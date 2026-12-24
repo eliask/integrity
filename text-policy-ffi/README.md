@@ -832,7 +832,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `tp.Options(*, input_bytes=0, output_bytes=0, storage_bytes=0)` | Caps for a call, shown as `Options(input_bytes=..., ...)`. The three attributes can be set later. | `INVALID_ARGUMENT` for a value outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Options.for_max_input(max_input_bytes, lib_path=None)` | The default caps for inputs up to `max_input_bytes` bytes | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
 | `tp.Policy.parse(pinned, lib_path=None)` | A `Policy` | `POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid) |
-| `tp.Policy.build(*, edition, repertoire="any", preset=None, actions=None, limits=None, bom="text", lib_path=None)` | A `Policy` | `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: an empty list of packs, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out. |
+| `tp.Policy.build(*, edition, repertoire="any", preset=None, actions=None, limits=None, bom=None, lib_path=None)` | A `Policy` | `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: an empty list of packs, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out. |
 | `policy.policy_string` | The pinned `tp1:` string, a `str`. Policies compare and hash by it. | `INVALID_ARGUMENT` once the policy is closed |
 | `policy.settings` | A `tp.PolicySettings` dict: the keyword arguments `Policy.build` takes, `edition`, `repertoire`, `actions`, `limits` and `bom`, that make this policy | `INVALID_ARGUMENT` once the policy is closed |
 | `policy.with_edition(edition)` | A new `Policy` with the same settings under `edition`, with its own pin ([Read a policy back](#read-a-policy-back-and-move-it-to-another-edition)) | `UNSUPPORTED` with `requested_edition` and `installed_editions` for an edition the library does not install |
@@ -852,7 +852,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 | `preset` | `str` or `None` | The preset whose rules the policy starts from, `"prose@1"` or `"label@1"`; `None` starts with every rule permitting |
 | `actions` | `dict` of rule ID to `"reject"`, `"repair"` or `"permit"`, or `None` | Each rule to change after the preset; `"permit"` removes the rule |
 | `limits` | `dict` of unit to bounds, or `None` | Units are `"bytes"`, `"scalars"`, `"utf16"` and `"graphemes"`; bounds are `{"min": n, "max": n}`, inclusive, counted on the accepted text. A bound left out or `None` is open. |
-| `bom` | `"text"` or `"strip"`; `"text"` | `"strip"` removes an exact initial signature of a byte encoding |
+| `bom` | `"text"` or `"strip"`; the preset's, `"strip"` for `source@1` and `"text"` otherwise | `"strip"` removes an exact initial signature of a byte encoding, except directly before `#!` |
 | `pinned` | `str`, or `bytes`, `bytearray` or `memoryview` | The stored pinned string, or its bytes as stored, UTF-8 or not. A policy file can end in one LF, which is not part of the string: remove it first. |
 | `input_data` | `str`, or `bytes`, `bytearray` or `memoryview` | The value. A `str` passes as UTF-16 code units, two input-cap bytes each, and its ranges count code points ([Where ranges point](#where-ranges-point)) |
 | `options` | `tp.Options` | The call's caps |
@@ -903,7 +903,7 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 | Parameter | Type and default | Meaning |
 | --- | --- | --- |
 | `source` | Bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL; optional | Where to load the module from |
-| `edition`, `repertoire`, `preset`, `bom` | As in Python; `bom` is `"text"` unless given | As in Python |
+| `edition`, `repertoire`, `preset`, `bom` | As in Python; `bom` is the preset's unless given | As in Python |
 | `actions` | Object of rule ID to `"reject"`, `"repair"` or `"permit"` | As in Python |
 | `limits` | Object of unit to `{ min, max }` | As in Python; a bound left out or `null` is open |
 | `pinned` | String, or the stored bytes as a `Uint8Array` or `ArrayBuffer` | As in Python |

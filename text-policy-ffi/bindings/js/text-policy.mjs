@@ -991,7 +991,7 @@ class WasmRuntime {
 
   buildPolicy(options) {
     checkMembers(plainObject(options, "the Policy.build argument"), BUILD_MEMBERS, "the Policy.build argument");
-    const { edition, preset, actions = {}, repertoire, limits = {}, bom = "text" } = options;
+    const { edition, preset, actions = {}, repertoire, limits = {}, bom } = options;
     plainObject(actions, "actions");
     plainObject(limits, "limits");
     const builder = this.withAlloc(4, (slot) => {
@@ -1053,7 +1053,9 @@ class WasmRuntime {
         );
         check(status, "tp_policy_builder_limit", `${unit} bounds`);
       }
-      check(this.exports.tp_policy_builder_bom(builder, choice(BOMS, bom, "bom")), "tp_policy_builder_bom", "");
+      if (bom !== undefined) {
+        check(this.exports.tp_policy_builder_bom(builder, choice(BOMS, bom, "bom")), "tp_policy_builder_bom", "");
+      }
       return new WasmPolicy(
         this,
         this.makeHandle((slot) => this.exports.tp_policy_builder_build(builder, slot), "tp_policy_builder_build"),
@@ -1709,8 +1711,9 @@ export async function loadTextPolicy(wasmSource) {
        * `repertoire` is "any" or pack IDs such as ["latin-text@1"]. `preset`, such as "prose@1",
        * gives the starting rules; `actions` then sets each named rule to "reject", "repair" or
        * "permit", which removes it. `limits` maps a unit ("bytes", "scalars", "utf16" or
-       * "graphemes") to inclusive bounds such as `{ max: 80 }`. `bom` is "text" (the default)
-       * or "strip", which removes an exact initial signature of the declared encoding. Any other
+       * "graphemes") to inclusive bounds such as `{ max: 80 }`. `bom` is "text" or "strip",
+       * which removes an exact initial signature of the declared encoding; left out, it is the
+       * preset's, "strip" for source@1 and "text" otherwise. Any other
        * member throws a TypeError, and in a bounds object STATUS_INVALID_ARGUMENT.
        */
       build(options) {
