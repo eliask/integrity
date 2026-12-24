@@ -1,0 +1,49 @@
+# Check the text an agent job will read before the agent runs. An issue, comment or pull
+# request body can carry instructions a reviewer cannot see, in tag characters or invisible
+# characters; source@1 refuses them, with direction controls and terminal controls. The agent
+# job needs: text-gate, so it starts only when every text passed.
+#
+# The texts reach the shell through env and are written to files with printf. Never put
+# ${{ github.event.* }} inside run: the shell would read the text as commands.
+name: agent-input
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+  # Reads the event's text only; this workflow never checks out the pull request's code.
+  pull_request_target:
+    types: [opened, edited, synchronize]
+
+permissions: {}
+
+jobs:
+  text-gate:
+    runs-on: ubuntu-24.04
+    steps:
+      # Until a release ships text-inspect, build it from source; see text-inspect.yml.
+      - name: Install text-inspect
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          cargo +1.95.0 install --locked --git https://github.com/eliask/integrity --branch master text-policy --bin text-inspect
+      - name: Check the title, body and comment the agent will read
+        shell: bash
+        env:
+          TITLE: ${{ github.event.issue.title || github.event.pull_request.title }}
+          BODY: ${{ github.event.issue.body || github.event.pull_request.body }}
+          COMMENT: ${{ github.event.comment.body }}
+        run: |
+          cd "$RUNNER_TEMP"
+          printf '%s' "$TITLE" > title.txt
+          printf '%s' "$BODY" > body.txt
+          printf '%s' "$COMMENT" > comment.txt
+          # For right-to-left languages, which put direction marks between words, add
+          # --permit direction-marks@1.
+          text-inspect --policy source@1 --format github title.txt body.txt comment.txt
+
+  agent:
+    needs: text-gate
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "Run the agent here. It starts only when text-gate passed."

@@ -1,0 +1,11 @@
+# A hook for pre-commit (https://pre-commit.com). It runs the text-inspect on your PATH, so
+# install that first; see text-policy/docs/recipes.md. pre-commit passes the names of the
+# staged text files and sets unstaged changes aside, so what is checked is what you commit.
+# To use the repository's own policy file, set args: [--policy, .text-policy, --].
+- id: text-inspect
+  name: text-inspect
+  description: Refuse direction controls, hidden characters, tag text and terminal controls.
+  entry: text-inspect --skip-binary
+  args: [--policy, source@1, --]
+  language: system
+  types: [text]
