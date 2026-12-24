@@ -3177,6 +3177,10 @@ fn run_one(
         file_finding: false,
         other: 0,
     };
+    shown::use_edition(match check {
+        Check::Inspect(edition) | Check::Measure(edition) | Check::Target(_, edition) => *edition,
+        Check::Policy { policy, .. } => policy.edition(),
+    });
     match check {
         Check::Inspect(edition) => run_review(out, args, source, *edition),
         Check::Measure(edition) => run_measure(out, args, source, *edition).map(plain),
@@ -3571,23 +3575,29 @@ fn run(args: &Args, stdout: &mut Stdout) -> Result<u8, CliError> {
             path,
             edition,
             range,
-        } => anatomy::run_anatomy(&mut out, args, *edition, path, range.clone(), args.encoding)
-            .map_err(fatal)?,
+        } => {
+            shown::use_edition(*edition);
+            anatomy::run_anatomy(&mut out, args, *edition, path, range.clone(), args.encoding)
+                .map_err(fatal)?
+        }
         Operation::Explain {
             policy,
             label,
             path,
             range,
-        } => explain::run_explain(
-            &mut out,
-            args,
-            policy,
-            label,
-            path,
-            range.clone(),
-            args.encoding,
-        )
-        .map_err(fatal)?,
+        } => {
+            shown::use_edition(policy.edition());
+            explain::run_explain(
+                &mut out,
+                args,
+                policy,
+                label,
+                path,
+                range.clone(),
+                args.encoding,
+            )
+            .map_err(fatal)?
+        }
     };
     if !args.quiet {
         stdout.send(out.as_bytes()).map_err(fatal)?;

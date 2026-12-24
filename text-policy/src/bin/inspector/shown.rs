@@ -75,6 +75,22 @@ fn display_dependent(edition: Option<Edition>, c: char) -> bool {
             .is_some_and(|script| RIGHT_TO_LEFT.contains(&script.code()))
 }
 
+thread_local! {
+    /// The edition of the report being written, whose data decides what a character is, so a
+    /// report reads the same in every build that installs that edition.
+    static EDITION: std::cell::Cell<Option<Edition>> = const { std::cell::Cell::new(None) };
+}
+
+/// Show characters by `edition`'s data in the reports that follow: the edition of the check.
+pub(super) fn use_edition(edition: Edition) {
+    EDITION.with(|cell| cell.set(Some(edition)));
+}
+
+/// The edition characters are shown by: the report's, or before any report, the newest.
+fn edition() -> Option<Edition> {
+    EDITION.with(std::cell::Cell::get).or_else(Edition::newest)
+}
+
 /// How a report shows input text: whether the readability set prints raw.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Shown {
@@ -89,7 +105,7 @@ impl Shown {
 
     /// Whether `c` prints as it is.
     pub(super) fn shows(self, c: char) -> bool {
-        let edition = Edition::newest();
+        let edition = edition();
         c != '\\' && !unsafe_char(edition, c) && (self.raw || !display_dependent(edition, c))
     }
 
