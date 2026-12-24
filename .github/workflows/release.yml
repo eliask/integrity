@@ -116,6 +116,11 @@ jobs:
             rustup component add llvm-tools --toolchain "$RUST_VERSION"
           fi
           cargo "+$RUST_VERSION" build --release --locked -p text-policy --bin text-inspect --target "$TARGET"
+      # The C library ships for this target: its header must compile and its structs keep the
+      # recorded layout here too.
+      - name: Check the C header and struct layout
+        run: |
+          "$PYTHON" -I packaging/check-layout.py "$TARGET"
       - name: Package and verify the archive
         run: |
           # One Unicode notice per edition input directory.

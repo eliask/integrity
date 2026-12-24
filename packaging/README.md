@@ -70,6 +70,8 @@ The same jobs build the `text-policy` Python package, the ctypes binding with th
 
 The job confirms each Linux tag with `auditwheel show`, checks the macOS minimum and the Windows imports, installs each wheel that the runner can load, and lists the library's editions through it. These wheels are attested and attached beside the others.
 
+Each job, and the Windows job in CI, also runs [check-layout.py](check-layout.py) on its own target: `text_policy.h` must compile as C11 and C++17 with warnings as errors, and its structs must have the offsets and sizes [layout.txt](../text-policy-ffi/abi/layout.txt) records, so a C caller sees the same layout on every platform. The Intel macOS probe runs under Rosetta 2.
+
 ### Publishing to PyPI and npm (written, not enabled)
 
 Both registries accept uploads from this workflow through Trusted Publishing: the registry trusts a short-lived OpenID Connect token that GitHub issues to the named workflow, so no long-lived token is stored anywhere. To enable it, set up the trusted publishers below, then add these jobs to `release.yml`. They take the files from the published release and check each file's attestation before uploading it, so a file swapped on the release page is never published.

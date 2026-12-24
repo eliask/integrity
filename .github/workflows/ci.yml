@@ -70,3 +70,6 @@ jobs:
         run: |
           cargo build --locked -p text-policy --bin text-inspect
           cargo test --locked -p text-policy
+      # clang compiles with the MSVC ABI that Windows callers of the C library use.
+      - name: Check the C header and struct layout
+        run: python -I packaging/check-layout.py x86_64-pc-windows-msvc
