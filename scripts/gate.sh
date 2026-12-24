@@ -320,6 +320,11 @@ cargo build -p text-policy --bin text-inspect --locked --offline
 "${run_python[@]}" destinations/check.py
 "${run_python[@]}" destinations/tests/test_check.py
 
+# The command-line tool, the Python and JavaScript bindings and the debugger's engine reach the
+# reviewed decision on every case of the reference tables, each located in its own offset units.
+echo "== Reference cases in every client =="
+"${run_python[@]}" text-policy/tests/client-agreement/run.py
+
 # The wheel and npm packages that ship the release binary hold it unchanged and run it.
 echo "== text-inspect packages =="
 "${run_python[@]}" packaging/test.py target/debug/text-inspect

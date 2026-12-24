@@ -1,0 +1,331 @@
+# FLORES-200 dev and devtest, archive SHA-256 b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6; facts under u18.0.0-e18.0-cldr49-r1.
+variety	ace_Arab	2009
+variety	ace_Latn	2009
+variety	acm_Arab	2009
+variety	acq_Arab	2009
+variety	aeb_Arab	2009
+variety	afr_Latn	2009
+variety	ajp_Arab	2009
+variety	aka_Latn	2009
+variety	als_Latn	2009
+variety	amh_Ethi	2009
+variety	apc_Arab	2009
+variety	arb_Arab	2009
+variety	arb_Latn	2009
+variety	ars_Arab	2009
+variety	ary_Arab	2009
+variety	arz_Arab	2009
+variety	asm_Beng	2009
+variety	ast_Latn	2009
+variety	awa_Deva	2009
+variety	ayr_Latn	2009
+variety	azb_Arab	2009
+variety	azj_Latn	2009
+variety	bak_Cyrl	2009
+variety	bam_Latn	2009
+variety	ban_Latn	2009
+variety	bel_Cyrl	2009
+variety	bem_Latn	2009
+variety	ben_Beng	2009
+variety	bho_Deva	2009
+variety	bjn_Arab	2009
+variety	bjn_Latn	2009
+variety	bod_Tibt	2009
+variety	bos_Latn	2009
+variety	bug_Latn	2009
+variety	bul_Cyrl	2009
+variety	cat_Latn	2009
+variety	ceb_Latn	2009
+variety	ces_Latn	2009
+variety	cjk_Latn	2009
+variety	ckb_Arab	2009
+variety	crh_Latn	2009
+variety	cym_Latn	2009
+variety	dan_Latn	2009
+variety	deu_Latn	2009
+variety	dik_Latn	2009
+variety	dyu_Latn	2009
+variety	dzo_Tibt	2009
+variety	ell_Grek	2009
+variety	eng_Latn	2009
+variety	epo_Latn	2009
+variety	est_Latn	2009
+variety	eus_Latn	2009
+variety	ewe_Latn	2009
+variety	fao_Latn	2009
+variety	fij_Latn	2009
+variety	fin_Latn	2009
+variety	fon_Latn	2009
+variety	fra_Latn	2009
+variety	fur_Latn	2009
+variety	fuv_Latn	2009
+variety	gaz_Latn	2009
+variety	gla_Latn	2009
+variety	gle_Latn	2009
+variety	glg_Latn	2009
+variety	grn_Latn	2009
+variety	guj_Gujr	2009
+variety	hat_Latn	2009
+variety	hau_Latn	2009
+variety	heb_Hebr	2009
+variety	hin_Deva	2009
+variety	hne_Deva	2009
+variety	hrv_Latn	2009
+variety	hun_Latn	2009
+variety	hye_Armn	2009
+variety	ibo_Latn	2009
+variety	ilo_Latn	2009
+variety	ind_Latn	2009
+variety	isl_Latn	2009
+variety	ita_Latn	2009
+variety	jav_Latn	2009
+variety	jpn_Jpan	2009
+variety	kab_Latn	2009
+variety	kac_Latn	2009
+variety	kam_Latn	2009
+variety	kan_Knda	2009
+variety	kas_Arab	2009
+variety	kas_Deva	2009
+variety	kat_Geor	2009
+variety	kaz_Cyrl	2009
+variety	kbp_Latn	2009
+variety	kea_Latn	2009
+variety	khk_Cyrl	2009
+variety	khm_Khmr	2009
+variety	kik_Latn	2009
+variety	kin_Latn	2009
+variety	kir_Cyrl	2009
+variety	kmb_Latn	2009
+variety	kmr_Latn	2009
+variety	knc_Arab	2009
+variety	knc_Latn	2009
+variety	kon_Latn	2009
+variety	kor_Hang	2009
+variety	lao_Laoo	2009
+variety	lij_Latn	2009
+variety	lim_Latn	2009
+variety	lin_Latn	2009
+variety	lit_Latn	2009
+variety	lmo_Latn	2009
+variety	ltg_Latn	2009
+variety	ltz_Latn	2009
+variety	lua_Latn	2009
+variety	lug_Latn	2009
+variety	luo_Latn	2009
+variety	lus_Latn	2009
+variety	lvs_Latn	2009
+variety	mag_Deva	2009
+variety	mai_Deva	2009
+variety	mal_Mlym	2009
+variety	mar_Deva	2009
+variety	min_Arab	2009
+variety	min_Latn	2009
+variety	mkd_Cyrl	2009
+variety	mlt_Latn	2009
+variety	mni_Beng	2009
+variety	mos_Latn	2009
+variety	mri_Latn	2009
+variety	mya_Mymr	2009
+variety	nld_Latn	2009
+variety	nno_Latn	2009
+variety	nob_Latn	2009
+variety	npi_Deva	2009
+variety	nso_Latn	2009
+variety	nus_Latn	2009
+variety	nya_Latn	2009
+variety	oci_Latn	2009
+variety	ory_Orya	2009
+variety	pag_Latn	2009
+variety	pan_Guru	2009
+variety	pap_Latn	2009
+variety	pbt_Arab	2009
+variety	pes_Arab	2009
+variety	plt_Latn	2009
+variety	pol_Latn	2009
+variety	por_Latn	2009
+variety	prs_Arab	2009
+variety	quy_Latn	2009
+variety	ron_Latn	2009
+variety	run_Latn	2009
+variety	rus_Cyrl	2009
+variety	sag_Latn	2009
+variety	san_Deva	2009
+variety	sat_Olck	2009
+variety	scn_Latn	2009
+variety	shn_Mymr	2009
+variety	sin_Sinh	2009
+variety	slk_Latn	2009
+variety	slv_Latn	2009
+variety	smo_Latn	2009
+variety	sna_Latn	2009
+variety	snd_Arab	2009
+variety	som_Latn	2009
+variety	sot_Latn	2009
+variety	spa_Latn	2009
+variety	srd_Latn	2009
+variety	srp_Cyrl	2009
+variety	ssw_Latn	2009
+variety	sun_Latn	2009
+variety	swe_Latn	2009
+variety	swh_Latn	2009
+variety	szl_Latn	2009
+variety	tam_Taml	2009
+variety	taq_Latn	2009
+variety	taq_Tfng	2009
+variety	tat_Cyrl	2009
+variety	tel_Telu	2009
+variety	tgk_Cyrl	2009
+variety	tgl_Latn	2009
+variety	tha_Thai	2009
+variety	tir_Ethi	2009
+variety	tpi_Latn	2009
+variety	tsn_Latn	2009
+variety	tso_Latn	2009
+variety	tuk_Latn	2009
+variety	tum_Latn	2009
+variety	tur_Latn	2009
+variety	twi_Latn	2009
+variety	tzm_Tfng	2009
+variety	uig_Arab	2009
+variety	ukr_Cyrl	2009
+variety	umb_Latn	2009
+variety	urd_Arab	2009
+variety	uzn_Latn	2009
+variety	vec_Latn	2009
+variety	vie_Latn	2009
+variety	war_Latn	2009
+variety	wol_Latn	2009
+variety	xho_Latn	2009
+variety	ydd_Hebr	2009
+variety	yor_Latn	2009
+variety	yue_Hant	2009
+variety	zho_Hans	2009
+variety	zho_Hant	2009
+variety	zsm_Latn	2009
+variety	zul_Latn	2009
+feature	ace_Arab	rule/direction-marks@1	39	44
+feature	ace_Arab	exempt/invisibles@1/joining-zwnj	96	124
+feature	afr_Latn	rule/space-variants@1	1	1
+feature	ajp_Arab	rule/direction-marks@1	5	8
+feature	aka_Latn	rule/space-variants@1	1	1
+feature	apc_Arab	rule/direction-marks@1	2	2
+feature	arz_Arab	rule/space-variants@1	1	1
+feature	asm_Beng	rule/space-variants@1	17	17
+feature	asm_Beng	exempt/invisibles@1/virama-joiner	9	10
+feature	awa_Deva	rule/space-variants@1	11	14
+feature	bam_Latn	rule/space-variants@1	3	3
+feature	ban_Latn	rule/space-variants@1	11	11
+feature	bel_Cyrl	rule/space-variants@1	18	21
+feature	ben_Beng	exempt/invisibles@1/virama-joiner	6	6
+feature	bjn_Latn	rule/space-variants@1	3	4
+feature	bul_Cyrl	rule/space-variants@1	10	22
+feature	cat_Latn	rule/space-variants@1	1	2
+feature	ces_Latn	rule/space-variants@1	42	72
+feature	crh_Latn	rule/space-variants@1	2	2
+feature	dyu_Latn	rule/space-variants@1	1	1
+feature	dzo_Tibt	rule/space-variants@1	1	1
+feature	eus_Latn	rule/space-variants@1	64	94
+feature	fin_Latn	rule/direction-marks@1	15	32
+feature	fin_Latn	rule/space-variants@1	1	1
+feature	fon_Latn	rule/space-variants@1	1	1
+feature	fra_Latn	rule/space-variants@1	332	671
+feature	glg_Latn	rule/space-variants@1	63	88
+feature	hin_Deva	exempt/invisibles@1/virama-joiner	3	3
+feature	hne_Deva	rule/space-variants@1	12	12
+feature	hne_Deva	exempt/invisibles@1/virama-joiner	93	106
+feature	hrv_Latn	rule/space-variants@1	249	351
+feature	hun_Latn	rule/space-variants@1	13	16
+feature	ilo_Latn	rule/space-variants@1	31	34
+feature	ind_Latn	rule/soft-hyphens@1	5	5
+feature	isl_Latn	rule/space-variants@1	1	1
+feature	kab_Latn	rule/space-variants@1	2	4
+feature	kam_Latn	rule/space-variants@1	1	1
+feature	kan_Knda	exempt/invisibles@1/virama-joiner	553	848
+feature	kbp_Latn	rule/soft-hyphens@1	3	3
+feature	kbp_Latn	rule/space-variants@1	82	100
+feature	khk_Cyrl	rule/space-variants@1	28	30
+feature	khm_Khmr	exempt/invisibles@1/word-break-zwsp	1299	16629
+feature	lao_Laoo	exempt/invisibles@1/word-break-zwsp	1	1
+feature	ltg_Latn	rule/space-variants@1	1	2
+feature	ltz_Latn	rule/space-variants@1	322	511
+feature	lus_Latn	rule/space-variants@1	4	7
+feature	lvs_Latn	rule/space-variants@1	232	309
+feature	mal_Mlym	exempt/invisibles@1/virama-joiner	407	632
+feature	mar_Deva	exempt/invisibles@1/virama-joiner	44	45
+feature	min_Arab	exempt/invisibles@1/joining-zwnj	7	8
+feature	mlt_Latn	rule/space-variants@1	105	132
+feature	mni_Beng	exempt/invisibles@1/virama-joiner	4	4
+feature	mos_Latn	rule/space-variants@1	26	35
+feature	mya_Mymr	exempt/invisibles@1/virama-joiner	1	1
+feature	nno_Latn	rule/space-variants@1	36	40
+feature	npi_Deva	rule/space-variants@1	2	2
+feature	npi_Deva	exempt/invisibles@1/virama-joiner	66	69
+feature	nus_Latn	rule/space-variants@1	1	2
+feature	ory_Orya	exempt/invisibles@1/virama-joiner	249	357
+feature	pbt_Arab	exempt/invisibles@1/joining-form-zwj	1	1
+feature	pes_Arab	exempt/invisibles@1/joining-zwnj	1437	3349
+feature	prs_Arab	exempt/invisibles@1/joining-zwnj	49	74
+feature	rus_Cyrl	rule/space-variants@1	2	2
+feature	sag_Latn	rule/space-variants@1	3	5
+feature	san_Deva	exempt/invisibles@1/virama-joiner	1	1
+feature	shn_Mymr	exempt/invisibles@1/word-break-zwsp	30	40
+feature	sin_Sinh	rule/space-variants@1	8	9
+feature	sin_Sinh	exempt/invisibles@1/virama-joiner	1336	2666
+feature	slk_Latn	rule/space-variants@1	24	37
+feature	slv_Latn	rule/space-variants@1	17	22
+feature	snd_Arab	rule/direction-marks@1	1	1
+feature	tat_Cyrl	rule/space-variants@1	7	13
+feature	tel_Telu	exempt/invisibles@1/virama-joiner	284	438
+feature	tgk_Cyrl	rule/soft-hyphens@1	1	1
+feature	tgl_Latn	rule/soft-hyphens@1	3	3
+feature	tha_Thai	exempt/invisibles@1/word-break-zwsp	5	8
+feature	tsn_Latn	rule/space-variants@1	8	10
+feature	uig_Arab	rule/direction-marks@1	5	5
+feature	ukr_Cyrl	rule/space-variants@1	2	2
+feature	uzn_Latn	rule/space-variants@1	3	5
+feature	wol_Latn	rule/space-variants@1	14	19
+feature	xho_Latn	rule/space-variants@1	4	4
+sequence	I19	tel_Telu	40
+sequence	I26	mal_Mlym	96
+sequence	I27	mal_Mlym	23
+sequence	I28	sin_Sinh	1057
+sequence	I29	sin_Sinh	661
+sequence	I3	hin_Deva	3
+sequence	I3	hne_Deva	93
+sequence	I3	mar_Deva	44
+sequence	I3	npi_Deva	65
+sequence	I3	san_Deva	1
+sequence	I30	sin_Sinh	1
+sequence	I32	mar_Deva	20
+sequence	I33	kan_Knda	36
+sequence	I34	mal_Mlym	1
+sequence	I35	tel_Telu	17
+sequence	I36	sat_Olck	2
+sequence	I37	sat_Olck	1
+sequence	I4	hne_Deva	8
+sequence	I4	mar_Deva	44
+sequence	I4	npi_Deva	57
+sequence	I7	ben_Beng	5
+sequence	P1	pes_Arab	26
+sequence	P1	prs_Arab	1
+sequence	P2	pes_Arab	25
+sequence	P2	prs_Arab	1
+sequence	S11n	khm_Khmr	2
+sequence	S3	khm_Khmr	13
+sequence	X7	kan_Knda	7
+sequence	X7	sin_Sinh	1
+sequence	X9	npi_Deva	10
+sequence	X9	san_Deva	4
+scalar	U+00A0	1492	2189
+scalar	U+00AD	12	12
+scalar	U+2009	64	131
+scalar	U+200B	1633	19393
+scalar	U+200C	3307	6256
+scalar	U+200D	1868	3512
+scalar	U+200E	66	91
+scalar	U+200F	1	1
+scalar	U+202A	1	1
+scalar	U+202F	39	61
+scalar	U+2060	2	2
+scalar	U+2063	79	84
+scalar	U+3000	266	370
