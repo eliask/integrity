@@ -119,7 +119,7 @@ REPAIRABLE = {
     "outer-whitespace@1": True, "paste-debris@1": True, "private-use@1": False,
     "repeated-spaces@1": False, "soft-hyphens@1": True, "space-variants@1": True,
     "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
-    "width-forms@1": False,
+    "width-forms@1": False, "word-joiners@1": True,
 }
 PACKS = ["cyrillic-text@1", "east-asian-text@1", "greek-text@1", "latin-text@1"]
 UNITS = ["bytes", "scalars", "utf16", "graphemes"]
@@ -147,17 +147,19 @@ PRESETS = {
         **dict.fromkeys(
             [
                 *PASTE_REPAIRS, *FOLDS, "direction-marks@1", "outer-whitespace@1",
-                "latin-ligatures@1", "non-nfc@1",
+                "latin-ligatures@1", "non-nfc@1", "word-joiners@1",
             ],
             "repair",
         ),
     },
-    # Literal source text: rejects every hidden character, repairs nothing.
+    # Literal source text: rejects the hidden characters no writing system explains, repairs
+    # nothing.
     "source@1": dict.fromkeys(
         [
             "bidi-controls@1", "blank-substitutes@1", "controls-except-tab-lf@1",
             "direction-marks@1", "invisibles@1", "nonstandard-separators@1",
             "object-replacements@1", "soft-hyphens@1", "tag-payloads@1", "unassigned@1",
+            "word-joiners@1",
         ],
         "reject",
     ),

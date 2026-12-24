@@ -296,6 +296,8 @@ class _MatchKindAndName(TypedDict):
         "blank_field",
         "ideographic_space_context",
         "mixed_script_word",
+        "repeated_word_break",
+        "mark_after_joiner",
     ]
     name: str
 
@@ -306,7 +308,7 @@ class Match(_MatchKindAndName, total=False):
 
     classes: list[str]
     scalar: int
-    tag: Literal["<font>", "<super>", "<sub>", "<circle>", "<square>"]
+    tag: Literal["<font>", "<super>", "<sub>", "<circle>", "<square>", "<compat>"]
 
 
 class RuleReason(TypedDict):

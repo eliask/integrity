@@ -371,9 +371,9 @@ A policy is built in a fixed order: the edition, one base, the modifiers, then v
 A policy changed by modifiers is labelled modified; JSON reports and --print-policy-string give
 its pinned string.
 Repairs run in fixed core@1 order: cr@1, soft-hyphens@1, direction-marks@1, paste-debris@1,
-space-variants@1, hyphen-variants@1, line-end-whitespace@1, outer-whitespace@1,
-latin-ligatures@1, non-nfc@1. Rejected rules guard the candidate before NFC and every selected
-rule must pass on the output.
+word-joiners@1, space-variants@1, hyphen-variants@1, line-end-whitespace@1,
+outer-whitespace@1, latin-ligatures@1, non-nfc@1. Rejected rules guard the candidate before NFC
+and every selected rule must pass on the output.
 Outcomes (JSON \"outcome\" and exit status):
   clear          0  inspect found nothing that warns
   pass           0  accepted text, valid input, identical bytes or nothing to flag

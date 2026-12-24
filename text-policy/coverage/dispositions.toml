@@ -218,7 +218,7 @@ kind = "rule"
 definition = "paste-debris@1"
 relation = "conditional"
 mechanism = "invisible-contexts"
-note = "U+200B passes between Southeast Asian letters. U+200C matches only beside a space, punctuation or an end of the text."
+note = "U+200B passes between Southeast Asian letters, the first of a run there. U+200C matches only beside a space, punctuation or an end of the text, with no combining mark directly after it. U+2060 matches outside word-joining context."
 
 [[disposition]]
 predicate = "exempt/invisibles@1/*"
@@ -295,7 +295,7 @@ predicate = "rule/styled-alphanumerics@1"
 kind = "rule"
 definition = "styled-alphanumerics@1"
 relation = "exact"
-note = "Defined by compatibility decomposition tags; ordinary superscripts in units match."
+note = "Defined by compatibility decomposition tags, and the Roman numerals U+2160 to U+217F; ordinary superscripts in units match."
 
 [[disposition]]
 predicate = "rule/non-nfc@1"
@@ -389,6 +389,14 @@ relation = "exact"
 note = "U+FB00 through U+FB06, the Latin ligatures of the Alphabetic Presentation Forms block."
 
 [[disposition]]
+predicate = "rule/word-joiners@1"
+kind = "rule"
+definition = "word-joiners@1"
+relation = "conditional"
+mechanism = "invisible-contexts"
+note = "U+2060 between two visible characters; alone it has no neighbours, so paste-debris@1 matches it."
+
+[[disposition]]
 predicate = "rule/width-forms@1"
 kind = "rule"
 definition = "width-forms@1"
@@ -456,8 +464,13 @@ facts = [
     "exempt/invisibles@1/word-break-zwsp",
     "exempt/invisibles@1/registered-variation",
     "exempt/invisibles@1/emoji-sequence",
+    "exempt/invisibles@1/jamo-separator",
+    "exempt/invisibles@1/reordering-cgj",
+    "exempt/invisibles@1/meteg-joiner",
+    "exempt/invisibles@1/arabic-ligature-control",
 ]
 tests = [
+    "every_case_has_its_reviewed_outcome",
     "joiners_in_their_contexts_are_counted_by_exemption",
     "zero_width_space_in_thai_word_break_is_a_fact_without_a_rule_match",
     "registered_variation_pair_passes_and_an_unregistered_selector_matches",

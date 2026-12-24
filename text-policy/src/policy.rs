@@ -315,6 +315,7 @@ const LABEL_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::STYLED_ALPHANUMERICS_V1, Action::Reject),
     (RuleId::TAG_PAYLOADS_V1, Action::Reject),
     (RuleId::UNASSIGNED_V1, Action::Reject),
+    (RuleId::WORD_JOINERS_V1, Action::Repair),
 ];
 
 /// Literal source text: every character a reviewer calls hidden is refused, and nothing is
@@ -330,6 +331,7 @@ const SOURCE_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::SOFT_HYPHENS_V1, Action::Reject),
     (RuleId::TAG_PAYLOADS_V1, Action::Reject),
     (RuleId::UNASSIGNED_V1, Action::Reject),
+    (RuleId::WORD_JOINERS_V1, Action::Reject),
 ];
 
 /// The action of every catalogue rule, indexed by rule.

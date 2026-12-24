@@ -515,7 +515,8 @@ const fn is_collapsed_space(c: char) -> bool {
 }
 
 /// What `collapse-spaces` takes into a run of spaces: the invisible characters that
-/// `paste-debris@1` and `soft-hyphens@1` delete beside a space.
+/// `paste-debris@1` and `soft-hyphens@1` delete beside a space. A U+200C directly before a
+/// combining mark is not among them, as `paste-debris@1` keeps it.
 const fn is_deleted_beside_spaces(c: char) -> bool {
     matches!(
         c,
@@ -553,10 +554,15 @@ fn apply(
                 }
                 Ok(())
             };
-            for (at, c) in text.char_indices() {
+            let mut chars = text.char_indices().peekable();
+            while let Some((at, c)) = chars.next() {
                 let end = at + c.len_utf8();
                 let space = is_collapsed_space(c);
-                if space || is_deleted_beside_spaces(c) {
+                let before_mark = c == '\u{200C}'
+                    && chars
+                        .peek()
+                        .is_some_and(|&(_, next)| edition.unicode().is_mark(next));
+                if space || (is_deleted_beside_spaces(c) && !before_mark) {
                     let (start, _, spaces) = run.unwrap_or((at, at, 0));
                     run = Some((start, end, spaces + usize::from(space)));
                 } else {

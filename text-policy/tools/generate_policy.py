@@ -62,6 +62,11 @@ def unihan_points(data, filename, property_name):
 # styled-alphanumerics@1 allows.
 STYLED_ALLOWED = {0xAA, 0xBA, 0x2122, 0x2139}
 
+# The Roman numerals U+2160 to U+217F, tagged <compat> rather than with a style tag, which
+# styled-alphanumerics@1 matches as well: an alternative spelling of Latin letters, as a styled
+# letter is.
+ROMAN_NUMERALS = range(0x2160, 0x2180)
+
 # Characters with a compatibility decomposition that are a writing system's ordinary spelling,
 # so the review notes none of them.
 ORDINARY_COMPATIBILITY = {
@@ -82,7 +87,7 @@ ORDINARY_COMPATIBILITY = {
 
 def styled_table(out, unicode_data):
     styles = {"<font>": "Font", "<super>": "Super", "<sub>": "Sub",
-              "<circle>": "Circle", "<square>": "Square"}
+              "<circle>": "Circle", "<square>": "Square", "<compat>": "Compat"}
     allowed = STYLED_ALLOWED
     alphanumeric = bytearray(LIMIT)
     for start, end, _, category, _ in unicode_data:
@@ -91,7 +96,8 @@ def styled_table(out, unicode_data):
     styled = [""] * LIMIT
     for _, cp, _, _, fields in unicode_data:
         tag, _, mapping = fields[2].partition(" ")
-        if tag in styles and cp not in allowed and any(
+        styled_tag = cp in ROMAN_NUMERALS if tag == "<compat>" else tag in styles
+        if styled_tag and cp not in allowed and any(
             alphanumeric[int(ch, 16)] for ch in mapping.split()
         ):
             styled[cp] = styles[tag]
