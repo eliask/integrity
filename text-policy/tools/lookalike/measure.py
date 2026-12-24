@@ -28,17 +28,17 @@ import json
 from pathlib import Path
 import re
 import sys
-import tarfile
 import tomllib
 import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lib  # noqa: E402
 import detectors as det  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "corpus"))
+from invisibles_incidence import sentences as corpus_sentences  # noqa: E402
 
 ROOT = lib.ROOT
 CORPUS_SOURCES = ROOT / "text-policy/tools/corpus/sources.toml"
-MEMBER = re.compile(r"\./flores200_dataset/(dev|devtest)/([a-z]{3}_[A-Z][a-z]{3})\.(dev|devtest)")
 WORD_KEYS = ("S", "S_strict", "S_chr", "D1", "D1_strict", "D1_67", "D1_67_L3", "D1_strict_67_L3",
              "D1_chr", "D1_chr_67_L3", "D2", "D2aux", "D2s", "D3and", "D3or", "D3or_67_L3")
 NAMED = [
@@ -57,16 +57,9 @@ RUSSIAN = set("\u0430\u0431\u0432\u0433\u0434\u0435\u0451\u0436\u0437\u0438\u043
 
 def flores_sentences(archive):
     """(variety, split, line number, text) for every dev and devtest sentence."""
-    with tarfile.open(archive, "r:gz") as tar:
-        for info in tar:
-            m = MEMBER.fullmatch(info.name)
-            if not m or not info.isreg():
-                continue
-            data = tar.extractfile(info).read()
-            if b"\r" in data or not data.endswith(b"\n"):
-                raise SystemExit(f"{info.name}: expected LF-terminated lines")
-            for n, line in enumerate(data[:-1].split(b"\n"), 1):
-                yield m.group(2), m.group(1), n, line.decode("utf-8")
+    for variety, sid, text in corpus_sentences(archive):
+        _, split, n = sid.split(":")
+        yield variety, split, int(n), text
 
 
 @lru_cache(None)
