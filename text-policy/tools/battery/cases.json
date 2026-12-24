@@ -1585,7 +1585,7 @@
   {
    "id": "persian_zwj_between_letters.txt",
    "text": "U+06A9 U+200D U+062A U+0627 U+0628",
-   "refuse": [
+   "pass": [
     "prose",
     "label",
     "source"
