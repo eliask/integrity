@@ -223,7 +223,8 @@ def sha256sums(directory: Path) -> None:
 
 
 def stripped(library: Path) -> bytes:
-    """`library` without debug sections; its exported symbols stay."""
+    """`library` without debug sections; its exported symbols stay. The release profile strips the
+    shared library already; a static library keeps the standard library's debug sections."""
     with tempfile.TemporaryDirectory(dir=WORK) as scratch:
         copy = Path(scratch) / library.name
         shutil.copyfile(library, copy)
@@ -261,7 +262,7 @@ def package_c(shared: Path, static: Path, commit: str) -> Path:
     write(c / "include/text_policy.h", (FFI / "include/text_policy.h").read_bytes())
     # The library under its SONAME, the major-version name programs load, and the name the
     # linker takes as a link to it.
-    write(c / f"lib/{SONAME}", stripped(shared), 0o755)
+    write(c / f"lib/{SONAME}", shared.read_bytes(), 0o755)
     if f"Library soname: [{SONAME}]" not in run(["readelf", "-d", str(c / f"lib/{SONAME}")]):
         sys.exit(f"the packaged library's SONAME is not {SONAME}")
     (c / "lib/libtext_policy_ffi.so").symlink_to(SONAME)
@@ -300,7 +301,7 @@ def package_python(shared: Path, commit: str) -> Path:
     files: list[tuple[str, bytes, int]] = [
         ("text_policy/__init__.py", (FFI / "bindings/python/text_policy.py").read_bytes(), 0o644),
         ("text_policy/py.typed", (FFI / "bindings/python/py.typed").read_bytes(), 0o644),
-        ("text_policy/libtext_policy_ffi.so", stripped(shared), 0o755),
+        ("text_policy/libtext_policy_ffi.so", shared.read_bytes(), 0o755),
         *[(f"{dist}/licenses/{name}", path.read_bytes(), 0o644) for name, path in LICENSES.items()],
         (f"{dist}/METADATA", metadata.encode("utf-8"), 0o644),
         (f"{dist}/WHEEL", wheel.encode("utf-8"), 0o644),
