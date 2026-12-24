@@ -5914,7 +5914,7 @@ fn near_miss_arguments_say_what_was_meant() {
     assert!(error(&["--stdin-filename", "", "-"]).contains("its name is empty"));
     assert!(
         error(&["--changed-lines", "x.diff"])
-            .contains("--changed-lines filters the findings of a policy check")
+            .contains("--changed-lines needs a policy, since it reports what a policy refuses")
     );
     assert!(
         error(&[

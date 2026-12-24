@@ -1843,17 +1843,29 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         .into());
     }
     if options.changed_lines.is_some() {
-        let refused = if !(operation.is_empty() && has_policy) {
+        let refused = if !operation.is_empty() {
+            Some(format!(
+                "applies to a policy check, not {operation}: text-inspect --policy source@1 \
+                 --changed-lines DIFF"
+            ))
+        } else if !has_policy {
             Some(
-                "filters the findings of a policy check: text-inspect --policy PRESET --changed-lines DIFF",
+                "needs a policy, since it reports what a policy refuses on the lines the diff \
+                 adds: text-inspect --policy source@1 --changed-lines DIFF"
+                    .to_owned(),
             )
         } else if !paths.is_empty() || files_from.is_some() {
-            Some("takes its inputs from the diff, so it takes no FILE and no --files-from")
+            Some(
+                "takes its inputs from the diff, so it takes no FILE and no --files-from"
+                    .to_owned(),
+            )
         } else if writes {
-            Some("checks files where they are and writes nothing")
+            Some("checks files where they are and writes nothing".to_owned())
         } else if options.require_unchanged {
             Some(
-                "reports what the policy refuses on the added lines; --require-unchanged would fail on repairs anywhere in the file",
+                "reports what the policy refuses on the added lines; --require-unchanged would fail \
+                 on repairs anywhere in the file"
+                    .to_owned(),
             )
         } else {
             None
