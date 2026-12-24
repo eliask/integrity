@@ -247,7 +247,7 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
       assert.deepEqual(snapshot.hiddenNonNone, [], `Visible [hidden] node at ${vp.width}x${vp.height}`);
       assert.equal(snapshot.detailHidden, true);
 
-      assert.match(snapshot.markerLabel, /zero-width space/i);
+      assert.match(snapshot.markerLabel, /U\+200B ZERO WIDTH SPACE/);
       assert.ok(snapshot.markerRect.width >= 14 && snapshot.markerRect.height >= 20);
       assert.ok(snapshot.markerRect.left >= snapshot.stageRect.left - 1);
       assert.ok(snapshot.markerRect.right <= snapshot.stageRect.right + 1);

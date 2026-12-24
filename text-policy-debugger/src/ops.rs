@@ -4,11 +4,14 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::mem::size_of;
 
+use text_policy::describe::DescribeError;
 use text_policy::inspection::review::{self, Medium, ReviewRequest};
 use text_policy::inspection::{
     DetailRequest, FeatureSelection, Inspection, InspectionOutcome, InspectionRequest, inspect,
 };
-use text_policy::{Accepted, Admission, Checks, Edition, Input, OperationError, Options, Policy};
+use text_policy::{
+    Accepted, Admission, Checks, Edition, Input, OperationError, Options, Policy, Refused,
+};
 
 use crate::json::JcsValue;
 use crate::records::{self, Style};
@@ -625,6 +628,23 @@ impl DemoEngine {
             .admit(input, options)
             .and_then(Admission::try_into_owned)
             .map_err(|err| operation_error(req, err, input))?;
+        // A refusal's findings in the library's words, which quote the input it read.
+        let mut described = FallibleString::new();
+        if let Admission::Refuse(refused) = &admission {
+            let style = Style {
+                edition: policy.edition(),
+                ascii: false,
+            };
+            write_described(&mut described, style, refused, input).map_err(|_| {
+                RequestError::new(
+                    &req.request_id,
+                    &req.worker_epoch,
+                    req.op_name,
+                    RpcErrorCode::ResourceLimit,
+                    "allocation failed describing the refusal",
+                )
+            })?;
+        }
         // The characters the page marks: what the original contains under the policy's edition,
         // whatever the policy decides. Counting properties runs no rule's matcher.
         // The debugger is built with the anatomy tables every inspection needs.
@@ -663,6 +683,7 @@ impl DemoEngine {
         let frame_res = write_eval_frame(
             key,
             &retained,
+            described.as_str(),
             checks_not_run,
             inspection.as_ref(),
             &mut out_buffers,
@@ -1241,6 +1262,38 @@ pub(crate) fn write_checks_not_run(out: &mut FallibleString, checks: Checks) -> 
     out.write_char(']')
 }
 
+/// `[{"location":{...},"words":"..."},...]`: each finding of a refusal in the library's words
+/// ([`text_policy::Finding::describe`]), such as "contains a word that mixes writing systems
+/// (CYRILLIC SMALL LETTER A, U+0430, Cyrillic, in a Latin word) after 'Hi p'", keyed by its
+/// location so the page can name what each violation found without words of its own. `input`
+/// is the input the refusal read. A finding the words cannot place in `input` is left out.
+pub(crate) fn write_described(
+    out: &mut FallibleString,
+    style: Style,
+    refused: &Refused,
+    input: Input<'_>,
+) -> fmt::Result {
+    out.write_char('[')?;
+    let mut first = true;
+    for finding in refused.findings(style.edition).iter() {
+        let words = match finding.describe(style.edition, input) {
+            Ok(words) => words,
+            Err(DescribeError::NotTheInput) => continue,
+            Err(_) => return Err(fmt::Error),
+        };
+        if !first {
+            out.write_char(',')?;
+        }
+        first = false;
+        out.write_str("{\"location\":")?;
+        records::location(out, &finding.location())?;
+        out.write_str(",\"words\":")?;
+        records::string(out, &words, style.ascii)?;
+        out.write_char('}')?;
+    }
+    out.write_char(']')
+}
+
 /// `n` with a comma between each group of three digits, as the page writes counts.
 pub(crate) fn grouped(n: u64) -> String {
     let digits = n.to_string();
@@ -1393,6 +1446,7 @@ fn ledger_page_json(ev: &RetainedEval, accepted: &Accepted<'_>) -> Result<String
 fn write_eval_frame(
     key: &ParsedRunKey,
     ev: &RetainedEval,
+    described: &str,
     checks_not_run: Checks,
     inspection: Option<&Inspection>,
     out_buffers: &mut Vec<OutboundBuffer>,
@@ -1448,6 +1502,8 @@ fn write_eval_frame(
             Admission::Refuse(refused) => {
                 out.write_str("{\"checks_not_run\":")?;
                 write_checks_not_run(out, checks_not_run)?;
+                out.write_str(",\"described\":")?;
+                out.write_str(described)?;
                 out.write_str(",\"ingress\":")?;
                 records::ingress(out, refused.ingress())?;
                 out.write_str(",\"kind\":\"refuse\",\"refusal\":")?;

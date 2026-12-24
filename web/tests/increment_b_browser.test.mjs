@@ -415,11 +415,11 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       assert.deepEqual(denseGeom.overlaps, [], `Marker overlaps at ${w}x${h}: ${JSON.stringify(denseGeom.overlaps)}`);
       assert.ok(denseGeom.markedTop <= denseGeom.stageTop, "Grouped summary must sit above text");
       assert.match(denseGeom.markedText, /8 marked:/);
-      assert.match(denseGeom.markedText, /Zero-width space ×3/);
-      assert.match(denseGeom.markedText, /No-break space ×2/);
-      assert.match(denseGeom.markedText, /Soft hyphen/);
-      assert.match(denseGeom.markedText, /Word joiner/);
-      assert.match(denseGeom.markedText, /Right-to-left override/);
+      assert.match(denseGeom.markedText, /U\+200B ZERO WIDTH SPACE ×3/);
+      assert.match(denseGeom.markedText, /U\+00A0 NO-BREAK SPACE ×2/);
+      assert.match(denseGeom.markedText, /U\+00AD SOFT HYPHEN/);
+      assert.match(denseGeom.markedText, /U\+2060 WORD JOINER/);
+      assert.match(denseGeom.markedText, /U\+202E RIGHT-TO-LEFT OVERRIDE/);
       assert.match(denseGeom.revealText, /Line 4 \(logical order, as stored\)/);
       assert.match(denseGeom.resultText, /On line 4, "Page 4 file: \[RLO\]txt\.exe" displays as "…exe\.txt"\./);
       assert.equal(denseGeom.jumpText.trim(), "Jump to line 4");
@@ -434,7 +434,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     // Select Soft hyphen on Line 2 -> active line moves to Line 2 & detail opens while [data-part="decision"] stays inside 1280x800 viewport!
     await setViewport(1280, 800);
     await cdp.evaluate(`(() => {
-      const btn = Array.from(document.querySelectorAll('.itd-marked-item-btn')).find((b) => b.textContent.includes('Soft hyphen'));
+      const btn = Array.from(document.querySelectorAll('.itd-marked-item-btn')).find((b) => b.textContent.includes('U+00AD SOFT HYPHEN'));
       btn.click();
     })()`);
     await cdp.waitFor(
@@ -461,7 +461,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
 
     // Cycle Zero-width space x3 -> confirms 1 of 3 -> 2 of 3 on Line 3!
     await cdp.evaluate(`(() => {
-      const btn = Array.from(document.querySelectorAll('.itd-marked-item-btn')).find((b) => b.textContent.includes('Zero-width space'));
+      const btn = Array.from(document.querySelectorAll('.itd-marked-item-btn')).find((b) => b.textContent.includes('U+200B ZERO WIDTH SPACE'));
       btn.click();
     })()`);
     await cdp.waitFor(
@@ -469,7 +469,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       "ZWSP group 1 of 3",
     );
     await cdp.evaluate(`(() => {
-      const btn = Array.from(document.querySelectorAll('.itd-marked-item-btn')).find((b) => b.textContent.includes('Zero-width space'));
+      const btn = Array.from(document.querySelectorAll('.itd-marked-item-btn')).find((b) => b.textContent.includes('U+200B ZERO WIDTH SPACE'));
       btn.click();
     })()`);
     await cdp.waitFor(

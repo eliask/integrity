@@ -204,7 +204,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       detail: document.querySelector('[data-part="character-detail"]').textContent,
       decision: document.querySelector('[data-part="decision"]').textContent,
     })`);
-    assert.match(mixedCheck.decision, /Latin and Cyrillic/);
+    assert.match(mixedCheck.decision, /\(CYRILLIC SMALL LETTER A, U\+0430, Cyrillic, in a Latin word\)/);
     assert.match(mixedCheck.detail, /U\+0430/);
     assert.match(mixedCheck.detail, /Script: Cyrillic/);
     await checkInvariants("Mixed-script Example #5 1280x800");
@@ -257,7 +257,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       { id: "east-asian-text@1", checked: false },
     ]);
     assert.equal(packCheck.diffText, "Multiline prose, plus Allowed characters: Latin text");
-    assert.match(packCheck.decText, /α \(Greek small letter alpha\) isn't in the selected packs \(Latin text\)\./);
+    assert.match(packCheck.decText, /α \(U\+03B1 GREEK SMALL LETTER ALPHA\) isn't in the selected packs \(Latin text\)\./);
     assert.match(packCheck.affectedRep, /Allowed characters/);
     await checkInvariants("Packs refusal 1280x800");
     await capture("increment-d-packs-1280x800");
@@ -441,7 +441,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       listShown: document.querySelector('[data-part="policy-other-rules"]').hidden === false,
     })`);
     assert.equal(emojiAfter.diffText, "Multiline prose, plus Emoji set to Refuse");
-    assert.match(emojiAfter.decText, /😀 Grinning face is an emoji, and this field's Emoji rule refuses emoji\./);
+    assert.match(emojiAfter.decText, /😀 U\+1F600 GRINNING FACE is an emoji, and this field's Emoji rule refuses emoji\./);
     assert.doesNotMatch(emojiAfter.decText, /Rejected by Emoji\./);
     assert.equal(emojiAfter.otherOpen, true, "Other rules <details> stays open across live toggles");
     assert.equal(emojiAfter.listShown, true, "Full rule list stays shown across live toggles");
