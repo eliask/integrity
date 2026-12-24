@@ -465,3 +465,31 @@ fn unresolved_spellings_are_manual_cases_that_no_selector_removes() {
         }
     }
 }
+
+/// A documented joiner survives suggested cleaning: the recipe for another invisible character
+/// leaves it, and the cleaned text passes.
+#[test]
+fn a_documented_indic_joiner_survives_suggested_cleaning() {
+    let source = preset(PresetId::SOURCE_V1);
+    for spelling in [
+        "\u{0930}\u{200D}\u{094D}\u{092F}",
+        "\u{0D15}\u{200C}\u{0D4D}\u{0D30}",
+        "\u{0997}\u{200D}\u{09C1}\u{09A3}",
+        "\u{0905}\u{200D}\u{0945}\u{0932}",
+    ] {
+        let text = format!("{spelling} pay\u{200B}pal");
+        let suggestion = suggest(&source, &text);
+        let recipe = suggestion
+            .recipe()
+            .expect("a recipe for the zero width space");
+        let cleaned = clean(
+            recipe,
+            &source,
+            text.as_str(),
+            &Options::for_max_input(1 << 20),
+        )
+        .unwrap();
+        assert_eq!(cleaned.transformed().as_str(), format!("{spelling} paypal"));
+        assert_eq!(suggestion.trial(), &Trial::Accepted, "{text:?}");
+    }
+}

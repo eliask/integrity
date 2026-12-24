@@ -4028,3 +4028,60 @@ fn unresolved_spellings_are_refused_never_deleted() {
     // Inside a word, before a consonant, a non-joiner after a virama still passes.
     assert!(passes(&prose, "\u{0C95}\u{0CCD}\u{200C}\u{0C95}"));
 }
+
+/// The joiners The Unicode Standard and the Marathi contribution L2/07-255 document in Indic
+/// scripts pass every preset unchanged, and the same joiners beside other letters are refused.
+#[test]
+fn documented_indic_joiners_pass_and_their_near_misses_are_refused() {
+    let presets = [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1].map(|preset| {
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap()
+    });
+    for text in [
+        // RA ZWJ VIRAMA before a consonant: Devanagari, Telugu and Kannada.
+        "\u{0930}\u{200D}\u{094D}\u{092F}",
+        "\u{0C30}\u{200D}\u{0C4D}\u{0C2E}",
+        "\u{0CB0}\u{200D}\u{0CCD}\u{0C95}",
+        // Any consonant, ZWJ, virama, consonant: Oriya half-form, Sinhala touching conjunct.
+        "\u{0B19}\u{200D}\u{0B4D}\u{0B15}",
+        "\u{0DAF}\u{200D}\u{0DCA}\u{0DB0}",
+        // Malayalam traditional and reformed conjuncts.
+        "\u{0D15}\u{200D}\u{0D4D}\u{0D30}",
+        "\u{0D15}\u{200C}\u{0D4D}\u{0D30}",
+        // Bengali consonant-vowel ligatures, requested and blocked, also at a word end.
+        "\u{0997}\u{200D}\u{09C1}\u{09A3}",
+        "\u{09B9}\u{200C}\u{09C3}",
+        "\u{0985}\u{09A8}\u{09C1}\u{0997}\u{200C}\u{09C1}",
+        // Bengali jihvamuliya before KA, the Oriya om, and the Marathi A ZWJ CANDRA E.
+        "\u{1CF5}\u{200C}\u{0995}",
+        "\u{0B13}\u{200D}\u{0B01}",
+        "\u{0B13}\u{200C}\u{0B01}",
+        "\u{0905}\u{200D}\u{0945}\u{0932}",
+    ] {
+        for policy in &presets {
+            assert_eq!(accept(policy, text).as_str(), text, "{policy}: {text:?}");
+        }
+    }
+    for text in [
+        // RA rules take RA only, and the cluster needs a consonant after the virama.
+        "\u{0915}\u{200D}\u{094D}\u{092F}",
+        "\u{0C15}\u{200D}\u{0C4D}\u{0C2E}",
+        "\u{0CB0}\u{200D}\u{0CCD}",
+        // ZWNJ before the virama is Malayalam's alone.
+        "\u{0B19}\u{200C}\u{0B4D}\u{0B15}",
+        // A vowel sign the Bengali ligature list does not name, a ZWJ after jihvamuliya.
+        "\u{0997}\u{200D}\u{09C7}",
+        "\u{1CF5}\u{200D}\u{0995}",
+        "\u{1CF5}\u{200C}\u{1CF5}",
+        // A and a vowel sign other than candra E; O and anusvara.
+        "\u{0905}\u{200D}\u{0947}",
+        "\u{0B13}\u{200D}\u{0B02}",
+    ] {
+        for policy in &presets {
+            assert!(!passes(policy, text), "{policy}: {text:?}");
+        }
+    }
+}

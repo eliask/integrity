@@ -176,6 +176,7 @@ impl InvisibleExemption {
             Self::ReorderingCgj => 7,
             Self::MetegJoiner => 8,
             Self::ArabicLigatureControl => 9,
+            Self::IndicLigatureControl => 10,
         }
     }
 }

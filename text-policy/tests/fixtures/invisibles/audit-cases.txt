@@ -100,29 +100,29 @@ I3n|not||Devanagari|ZWJ after a consonant at a word end, no virama|near miss of 
 I4|documented|I4n|Devanagari|RA VIRAMA ZWJ: eyelash ra, the Unicode 2.0 compatibility form (darya)|TUS 12.1 Rendering Devanagari, rule R5a|0926 0930 094D 200D 092F 093E|pass|pass|pass|
 I4n|not||Devanagari|two ZWJ after a virama|near miss of I4|0926 0930 094D 200D 200D 092F 093E|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I5|documented|X8|Devanagari|ZWNJ blocks i-matra reordering (R16)|TUS 12.1 Rendering Devanagari, rule R16|0924 094D 200C 0930 093F|pass|pass|pass|
-I6|documented|I6n|Devanagari|RA ZWJ VIRAMA YA: RA with reduced YA (Braj Bhasha)|TUS 12.1 Rendering Devanagari, Alternative Forms of Cluster-Initial RA|0930 200D 094D 092F|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I6|documented|I6n|Devanagari|RA ZWJ VIRAMA YA: RA with reduced YA (Braj Bhasha)|TUS 12.1 Rendering Devanagari, Alternative Forms of Cluster-Initial RA|0930 200D 094D 092F|pass|pass|pass|
 I6n|not||Devanagari|ZWJ between consonants, no virama follows|near miss of I6|0930 200D 0915|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I7|documented|I7n|Bengali|RA ZWJ VIRAMA YA: ya-phalaa after ra (rab)|TUS 12.2 Bengali, Interaction of Repha and Ya-phalaa|09B0 200D 09CD 09AF 09BE 09AC|pass|pass|pass|
 I7n|not||Bengali|ZWJ between consonants, no virama follows|near miss of I7|09B0 200D 09AF|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I8|documented|I8n|Bengali|ZWJ requests ga+u ligature, inside word|TUS 12.2 Bengali, Figure 12-12|0997 200D 09C1 09A3|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I8|documented|I8n|Bengali|ZWJ requests ga+u ligature, inside word|TUS 12.2 Bengali, Figure 12-12|0997 200D 09C1 09A3|pass|pass|pass|
 I8n|not||Bengali|ZWJ before a vowel sign the ligature list does not name|near miss of I8|0997 200D 09C7|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I9|documented|I9n|Bengali|ZWNJ blocks ga+u ligature, inside word|TUS 12.2 Bengali, Figure 12-13|0997 200C 09C1 09A3|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I9|documented|I9n|Bengali|ZWNJ blocks ga+u ligature, inside word|TUS 12.2 Bengali, Figure 12-13|0997 200C 09C1 09A3|pass|pass|pass|
 I9n|not||Bengali|ZWNJ after a consonant the ligature list does not name|near miss of I9|0995 200C 09C1|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I10|documented|I10n|Bengali|ZWNJ blocks ga+u ligature, word end|TUS 12.2 Bengali, Figure 12-13|0985 09A8 09C1 0997 200C 09C1|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I10|documented|I10n|Bengali|ZWNJ blocks ga+u ligature, word end|TUS 12.2 Bengali, Figure 12-13|0985 09A8 09C1 0997 200C 09C1|pass|pass|pass|
 I10n|not||Bengali|ZWNJ at the end of a word, no sign follows|near miss of I10|0985 09A8 09C1 0997 200C|repair:paste-debris@1=0985 09A8 09C1 0997|repair:paste-debris@1=0985 09A8 09C1 0997|refuse:invisibles@1|
 I11|documented|I11n|Bengali|ZWNJ explicit hasant in tta|TUS 12.2 Bengali, Khanda Ta, Figure 12-14|09A4 09CD 200C 09A4|pass|pass|pass|
 I11n|not||Bengali|ZWNJ between consonants without a hasant|near miss of I11|09A4 200C 09A4|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I12|documented|I12n|Bengali|ZWNJ after jihvamuliya before ka (linear form)|TUS 12.2 Bengali, Jihvamuliya and Upadhmaniya|1CF5 200C 0995|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I12|documented|I12n|Bengali|ZWNJ after jihvamuliya before ka (linear form)|TUS 12.2 Bengali, Jihvamuliya and Upadhmaniya|1CF5 200C 0995|pass|pass|pass|
 I12n|not||Bengali|ZWJ after jihvamuliya|near miss of I12|1CF5 200D 0995|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I13|documented|I13n|Gurmukhi|ZWJ / ZWNJ after virama s.va|TUS 12.3 Gurmukhi, Table 12-20|0A38 0A4D 200D 0A35 0020 0A38 0A4D 200C 0A35|pass|pass|pass|
 I13n|not||Gurmukhi|ZWJ between consonants without a virama|near miss of I13|0A38 200D 0A35|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I14|documented|I14n|Gujarati|ZWNJ explicit virama|TUS 12.4 Gujarati, Rendering Behavior (the Devanagari rules of 12.1)|0AA5 0ACD 200C 0AA5|pass|pass|pass|
 I14n|not||Gujarati|ZWNJ between consonants without a virama|near miss of I14|0AA5 200C 0AA5|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I15|documented|I15n|Oriya|NGA ZWJ VIRAMA KA: final half-form|TUS 12.1 Devanagari, Figure 12-7|0B19 200D 0B4D 0B15|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I15|documented|I15n|Oriya|NGA ZWJ VIRAMA KA: final half-form|TUS 12.1 Devanagari, Figure 12-7|0B19 200D 0B4D 0B15|pass|pass|pass|
 I15n|not||Oriya|ZWJ between consonants, no virama follows|near miss of I15|0B19 200D 0B15|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I16|documented|I16n|Oriya|O ZWJ candrabindu: om ligature requested|TUS 12.5 Oriya, Table 12-27|0B13 200D 0B01|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I16|documented|I16n|Oriya|O ZWJ candrabindu: om ligature requested|TUS 12.5 Oriya, Table 12-27|0B13 200D 0B01|pass|pass|pass|
 I16n|not||Oriya|O ZWJ anusvara|near miss of I16|0B13 200D 0B02|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I17|documented|I17n|Oriya|O ZWNJ candrabindu: om ligature blocked|TUS 12.5 Oriya, Table 12-27|0B13 200C 0B01|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I17|documented|I17n|Oriya|O ZWNJ candrabindu: om ligature blocked|TUS 12.5 Oriya, Table 12-27|0B13 200C 0B01|pass|pass|pass|
 I17n|not||Oriya|O ZWNJ at the end of the text|near miss of I17|0B13 200C|repair:paste-debris@1=0B13|repair:paste-debris@1=0B13|refuse:invisibles@1|
 I18|documented|I18n|Tamil|ZWNJ after pulli in k.ssa|TUS 12.6 Tamil, Virama, Figure 12-15|0B95 0BCD 200C 0BB7|pass|pass|pass|
 I18n|not||Tamil|ZWNJ between consonants without a pulli|near miss of I18|0B95 200C 0BB7|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
@@ -130,13 +130,13 @@ I19|documented|I19n|Telugu|ZWNJ prevents subscript kka|TUS 12.7 Telugu, Renderin
 I19n|not||Telugu|ZWNJ between consonants without a virama|near miss of I19|0C15 200C 0C15|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I20|documented|I20n|Telugu|RA VIRAMA ZWJ MA: explicit reph|TUS 12.7 Telugu, Reph|0C30 0C4D 200D 0C2E|pass|pass|pass|
 I20n|not||Telugu|ZWJ between consonants, no virama|near miss of I20 and I21|0C30 200D 0C2E|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I21|documented|I20n|Telugu|RA ZWJ VIRAMA MA: no reph|TUS 12.7 Telugu, Reph|0C30 200D 0C4D 0C2E|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
-I22|documented|I22n|Kannada|RA ZWJ VIRAMA KA|TUS 12.8 Kannada, Consonant Clusters Involving RA|0CB0 200D 0CCD 0C95|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I21|documented|I20n|Telugu|RA ZWJ VIRAMA MA: no reph|TUS 12.7 Telugu, Reph|0C30 200D 0C4D 0C2E|pass|pass|pass|
+I22|documented|I22n|Kannada|RA ZWJ VIRAMA KA|TUS 12.8 Kannada, Consonant Clusters Involving RA|0CB0 200D 0CCD 0C95|pass|pass|pass|
 I22n|not||Kannada|ZWJ between consonants, no virama|near miss of I22|0CB0 200D 0C95|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I23|documented|I23n|Malayalam|C1 VIRAMA ZWNJ C2 visible candrakkala k.ra|TUS 12.9 Malayalam, Table 12-39|0D15 0D4D 200C 0D30|pass|pass|pass|
 I23n|not||Malayalam|ZWNJ between consonants, no virama|near miss of I23, I24 and I25|0D15 200C 0D30|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I24|documented|I23n|Malayalam|C1 ZWJ VIRAMA C2 traditional ligature k.ra|TUS 12.9 Malayalam, Table 12-39|0D15 200D 0D4D 0D30|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
-I25|documented|I23n|Malayalam|C1 ZWNJ VIRAMA C2 reformed open form k.ra|TUS 12.9 Malayalam, Table 12-39|0D15 200C 0D4D 0D30|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I24|documented|I23n|Malayalam|C1 ZWJ VIRAMA C2 traditional ligature k.ra|TUS 12.9 Malayalam, Table 12-39|0D15 200D 0D4D 0D30|pass|pass|pass|
+I25|documented|I23n|Malayalam|C1 ZWNJ VIRAMA C2 reformed open form k.ra|TUS 12.9 Malayalam, Table 12-39|0D15 200C 0D4D 0D30|pass|pass|pass|
 I26|documented|I26n|Malayalam|legacy chillu n avan (pre-5.1)|TUS 12.9 Malayalam, Legacy Chillu Sequences, Table 12-43|0D05 0D35 0D28 0D4D 200D|pass|pass|pass|
 I26n|not||Malayalam|ZWJ after a consonant at a word end, no virama|near miss of I26 and I27|0D05 0D35 0D28 200D|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I27|documented|I26n|Malayalam|legacy nta na VIRAMA ZWJ rra|TUS 12.9 Malayalam, Legacy Representations of Conjunct nta|0D0E 0D28 0D4D 200D 0D31 0D46|pass|pass|pass|
@@ -144,7 +144,7 @@ I28|documented|I28n|Sinhala|rakaransaya in Sri (Sri Lanka)|TUS 13.2 Sinhala, Tab
 I28n|not||Sinhala|ZWJ between consonants, no al-lakuna|near miss of I28 to I31|0DC1 200D 0DBB|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I29|documented|I28n|Sinhala|yansaya satya|TUS 13.2 Sinhala, Table 13-3|0DC3 0DAD 0DCA 200D 0DBA|pass|pass|pass|
 I30|documented|I28n|Sinhala|repaya karma|TUS 13.2 Sinhala, Table 13-3|0D9A 0DBB 0DCA 200D 0DB8|pass|pass|pass|
-I31|documented|I28n|Sinhala|touching conjunct d ZWJ al-lakuna dha|TUS 13.2 Sinhala, Virama and Consonant Forms|0DAF 200D 0DCA 0DB0|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+I31|documented|I28n|Sinhala|touching conjunct d ZWJ al-lakuna dha|TUS 13.2 Sinhala, Virama and Consonant Forms|0DAF 200D 0DCA 0DB0|pass|pass|pass|
 S1|documented|S1n|Thai|ZWSP word break|TUS 16.1 Thai, Spacing|0E15 0E32 200B 0E01 0E25 0E21|pass|pass|pass|
 S1n|not||Thai|ZWSP before a space|near miss of S1 to S4|0E15 0E32 200B 0020 0E01|repair:paste-debris@1=0E15 0E32 0020 0E01|repair:paste-debris@1=0E15 0E32 0020 0E01|refuse:invisibles@1|
 S2|documented|S1n|Lao|ZWSP word break|TUS 16.2 Lao, Spacing|0E9E 0EB2 0EAA 0EB2 200B 0EA5 0EB2 0EA7|pass|pass|pass|
@@ -206,17 +206,18 @@ X16|not||Western|CGJ as blank name|No primary source found|034F|refuse:detached-
 X17|documented|I11n|Bengali|Legacy khanda ta, the representation before Unicode 4.1|TUS 12.2 Bengali, Khanda Ta (use U+09CE in new text)|0989 09A4 09CD 200D 09B8 09AC|pass|pass|pass|
 X18|not||Tamil|ZWNJ after pulli outside k.ssa and shrii|TUS 12.6 Tamil, Virama (documents it only for k.ssa and shrii)|0B9F 0BCD 200C 0B9F|pass|pass|pass|
 X19|not||Arabic|A run of eight tatweels|No source limits tatweel runs|0628 0640 0640 0640 0640 0640 0640 0640 0640 0633|pass|pass|pass|
-I32|observed||Devanagari|Marathi A ZWJ candra E (FLORES-200 pattern)|TUS 12.1 Devanagari, Table 12-1 (U+0972 for this vowel)|0905 200D 0945 0932|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I32|documented|I32n|Devanagari|Marathi A ZWJ candra E, the vowel of English apple (FLORES-200 pattern, also in CLDR, Organic Maps and Marathi Wikipedia)|L2/07-255 CDAC GIST remarks on ZWJ and ZWNJ, Marathi examples; TUS 12.1 Devanagari, Table 12-1 gives U+0972 for new text|0905 200D 0945 0932|pass|pass|pass|
+I32n|not||Devanagari|ZWJ between A and a vowel sign other than candra E|near miss of I32|0905 200D 0947 0932|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I33|observed||Kannada|VIRAMA ZWJ ZWNJ before a letter (FLORES-200 pattern, also in Kannada Wikipedia)|No primary source found|0CB8 0CCD 200D 200C 0C97|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I34|observed||Malayalam|chillu ZWNJ letter (FLORES-200 pattern, also in Malayalam Wikipedia)|No primary source found|0D2B 0D7D 200C 0D17|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I35|observed||Telugu|ZWSP between virama and letter, before a suffix (FLORES-200 pattern)|No primary source found; TUS 12.7 gives ZWNJ, not ZWSP, for a visible virama|0C38 0C4D 200B 0C32 0C4B|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I36|observed||Ol Chiki|ZWNJ between letters inside a word (FLORES-200 pattern)|No primary source found|1C66 1C69 200C 1C6D|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I37|observed||Ol Chiki|ZWNJ at the end of a word, before a space (FLORES-200 pattern)|No primary source found|1C68 1C6E 1C6D 1C5F 1C5C 200C 0020 1C70 1C69|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I38|observed||Kannada|ZWNJ after a virama at the end of a word, af (FLORES-200 pattern; the same word in LibreOffice, GNOME, Signal and Wikipedia)|No primary source found|0C86 0CAB 0CCD 200C|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I39|observed||Malayalam|ZWNJ after a virama at the end of a word, ennanu (FLORES-200 pattern; the same word in Firefox, MediaWiki and Wikipedia)|No primary source found|0D0E 0D28 0D4D 0D28 0D3E 0D23 0D4D 200C|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I40|observed||Oriya|ZWNJ after a virama at the end of a word (FLORES-200 pattern; the same word in CLDR)|No primary source found|0B15 0B2E 0B4D 200C|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I38|observed||Kannada|ZWNJ after a virama at the end of a word, af (FLORES-200 pattern; the same word in LibreOffice, GNOME, Signal and Wikipedia)|No primary source found|0C86 0CAB 0CCD 200C 0020 0C95|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I39|observed||Malayalam|ZWNJ after a virama at the end of a word, ennanu (FLORES-200 pattern; the same word in Firefox, MediaWiki and Wikipedia)|No primary source found|0D0E 0D28 0D4D 0D28 0D3E 0D23 0D4D 200C 0020 0D15|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I40|observed||Oriya|ZWNJ after a virama at the end of a word (FLORES-200 pattern; the same word in CLDR)|No primary source found|0B15 0B2E 0B4D 200C 0020 0B15|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I41|observed||Telugu|ZWNJ after a virama at the end of a word, before a space (FLORES-200 pattern; the same word in Wikipedia)|No primary source found|0C07 0C2E 0C46 0C2F 0C3F 0C32 0C4D 200C 0020 0C15|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
-I42|observed||Malayalam|ZWNJ after a chillu at the end of a word (FLORES-200 pattern)|No primary source found|0D2E 0D41 0D24 0D7D 200C|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+I42|observed||Malayalam|ZWNJ after a chillu at the end of a word (FLORES-200 pattern)|No primary source found|0D2E 0D41 0D24 0D7D 200C 0020 0D15|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I43|observed||Sinhala|two ZWNJ after a vowel sign, before a consonant (FLORES-200 sin_Sinh dev 428)|No primary source found; SLS 1134 uses ZWNJ only for stand-alone vowel signs, yansaya and repaya|0DB1 0DD0 200C 200C 0D9F 0DD9 0DB1 0DC4 0DD2 0DBB|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I44|observed||Ol Chiki|ZWNJ at the end of a word (FLORES-200 pattern; the same word in Firefox)|No primary source found|1C60 1C5A 200C 0020 1C60|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I45|not||Kannada|ZWNJ at the end of a word after a vowel sign, no virama|near miss of I38|0C95 0CBE 200C 0020 0C95|repair:paste-debris@1=0C95 0CBE 0020 0C95|repair:paste-debris@1=0C95 0CBE 0020 0C95|refuse:invisibles@1|
