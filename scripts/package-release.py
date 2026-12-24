@@ -148,10 +148,10 @@ def run(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = No
 
 
 def cargo(*args: str, target_dir: Path = ROOT / "target", rustc_args: tuple[str, ...] = (),
-          program: str = "cargo") -> None:
+          program: str = "cargo", extra_env: dict[str, str] | None = None) -> None:
     """Cargo as scripts/gate.sh runs it: offline, from the gate's cache. `rustc_args` go to the
     final crate's rustc, as `cargo rustc -- ARGS` passes them. `program` is cargo or a wrapper that
-    takes its arguments, such as cargo-zigbuild, whose caches and zig's stay under target/."""
+    takes its arguments, such as cargo-zigbuild, with `extra_env`."""
     env = dict(os.environ)
     env.update(
         CARGO_HOME=str(CARGO_HOME),
@@ -159,8 +159,7 @@ def cargo(*args: str, target_dir: Path = ROOT / "target", rustc_args: tuple[str,
         TMPDIR=str(ROOT / "target/gate/tmp"),
         CARGO_NET_OFFLINE="true",
         RUSTUP_AUTO_INSTALL="0",
-        XDG_CACHE_HOME=str(ROOT / "target/gate/cache"),
-        ZIG_GLOBAL_CACHE_DIR=str(ROOT / "target/gate/cache/zig"),
+        **(extra_env or {}),
     )
     Path(env["TMPDIR"]).mkdir(parents=True, exist_ok=True)
     run([program, *args, "--locked", "--offline", *(["--", *rustc_args] if rustc_args else [])], env=env)
@@ -618,30 +617,41 @@ def guide_edition() -> str:
     return found[0]
 
 
-def zigbuild() -> bool:
-    """Whether the cargo-zigbuild WHEEL_TOOLS pins is on PATH, to build the release library."""
-    pinned = re.findall(r"^cargo-zigbuild==(\S+)", WHEEL_TOOLS.read_text(encoding="utf-8"), re.M)
-    if len(pinned) != 1:
-        sys.exit(f"{WHEEL_TOOLS.relative_to(ROOT)} must pin cargo-zigbuild once")
+def zig_tools() -> dict[str, str] | None:
+    """How to run the cargo-zigbuild and zig that WHEEL_TOOLS pins, installed in one virtual
+    environment whose bin/ is on PATH: the environment cargo-zigbuild needs, with its caches and
+    zig's under target/. None, and the reason printed, when either is missing or another version."""
+    pins = dict(re.findall(r"^(cargo-zigbuild|ziglang)==(\S+)", WHEEL_TOOLS.read_text(encoding="utf-8"), re.M))
+    if len(pins) != 2:
+        sys.exit(f"{WHEEL_TOOLS.relative_to(ROOT)} must pin cargo-zigbuild and ziglang")
     found = shutil.which("cargo-zigbuild")
-    version = run([found, "--version"]).split()[-1] if found else None
-    if version != pinned[0]:
-        print(f"cargo-zigbuild {pinned[0]} is not on PATH ({version or 'none'} is): building the C library with "
-              "this machine's toolchain", flush=True)
-        return False
-    return True
+    # The environment's own Python, which runs its ziglang: uv run puts another Python first on PATH.
+    python = Path(found).parent / "python" if found else None
+    versions = {
+        "cargo-zigbuild": run([found, "--version"]).split()[-1] if found else "none",
+        "ziglang": run([str(python), "-I", "-m", "ziglang", "version"]).strip()
+        if python is not None and python.exists() else "none",
+    }
+    if versions != pins:
+        print(f"the pinned {pins} are not on PATH ({versions} are): building the C library with this machine's "
+              "toolchain", flush=True)
+        return None
+    cache = ROOT / "target/gate/cache"
+    return {"CARGO_ZIGBUILD_PYTHON_PATH": str(python), "CARGO_ZIGBUILD_CACHE_DIR": str(cache / "cargo-zigbuild"),
+            "ZIG_GLOBAL_CACHE_DIR": str(cache / "zig")}
 
 
-def build_shared(release_build: bool) -> Path:
+def build_shared(zig: dict[str, str] | None) -> Path:
     """The shared library with the packaged SONAME: the release build for glibc GLIBC_FLOOR through
-    cargo-zigbuild, as release.yml builds the manylinux wheel's, or a local build."""
+    cargo-zigbuild in the environment `zig`, as release.yml builds the manylinux wheel's, or a local
+    build without it."""
     link = ("-C", f"link-arg=-Wl,-soname,{SONAME}")
     build = ("rustc", "-p", "text-policy-ffi", "--release", "--lib", "--crate-type", "cdylib")
-    if not release_build:
+    if zig is None:
         cargo(*build, rustc_args=link)
         return ROOT / "target/release/libtext_policy_ffi.so"
     target = f"{platform.machine()}-unknown-linux-gnu"
-    cargo(*build, "--target", f"{target}.{GLIBC_FLOOR}", rustc_args=link, program="cargo-zigbuild")
+    cargo(*build, "--target", f"{target}.{GLIBC_FLOOR}", rustc_args=link, program="cargo-zigbuild", extra_env=zig)
     return ROOT / "target" / target / "release/libtext_policy_ffi.so"
 
 
@@ -687,8 +697,9 @@ def main() -> None:
     check_prerequisites()
     commit = built_commit()
     edition = guide_edition()
-    release_build = zigbuild()
-    shared = build_shared(release_build)
+    zig = zig_tools()
+    release_build = zig is not None
+    shared = build_shared(zig)
     cargo("build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release")
     shutil.rmtree(RELEASE, ignore_errors=True)
     shutil.rmtree(WORK, ignore_errors=True)
