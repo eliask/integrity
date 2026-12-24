@@ -74,10 +74,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The Linux jobs also build the library's manylinux and musllinux wheels for their CPU, the
+          # latter in the pypa image (pinned by digest) with rustup-init checked by its SHA-256.
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-musl
+            musllinux_image: quay.io/pypa/musllinux_1_2_x86_64@sha256:a62adf52e11a6fe6ae5e89dab77a417eab03c015f2cc78367b88ae5757f26ec9
+            rustup_sha256: a397e77f0ad7c5238e11a33ac1b3dfe93afe226fe58eea5193b137046c9e1fce
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
+            musllinux_image: quay.io/pypa/musllinux_1_2_aarch64@sha256:8f1ab723cbb01b40f4be5573a9d27fb342a8f320b8321125d4f55c6c16e33673
+            rustup_sha256: d1a89ace81f633bc00a712e34a95fb4131609ac7f1f1719657742709b18116c7
           - runner: macos-15
             target: aarch64-apple-darwin
           # Cross-compiled on the arm64 runner; its checks run the binary under Rosetta 2.
@@ -165,6 +171,11 @@ jobs:
       - name: Make the wheel and the npm platform package from the archive
         run: |
           "$PYTHON" -I packaging/build.py platform "text-inspect-$TAG-$TARGET.tar.gz" dist
+      - name: Make the Python library wheels
+        env:
+          MUSLLINUX_IMAGE: ${{ matrix.musllinux_image }}
+          RUSTUP_SHA256: ${{ matrix.rustup_sha256 }}
+        run: packaging/library-wheels.sh "$TARGET" dist
       - name: Attest the provenance of the archive and the packages
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

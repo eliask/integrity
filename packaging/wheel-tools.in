@@ -1,0 +1,6 @@
+# The Linux library wheels: cargo-zigbuild links glibc 2.17 (manylinux2014), auditwheel confirms
+# each tag. Regenerate with:
+#   uv pip compile --generate-hashes --universal --python-version 3.11 packaging/wheel-tools.in -o packaging/wheel-tools.txt
+cargo-zigbuild==0.25.1
+ziglang==0.17.1
+auditwheel==6.8.2
