@@ -15,6 +15,8 @@
 #define MAX_FIELDS 8
 
 static tp_options_t options = TP_OPTIONS_INIT;
+/* Experimental tier 7, which this agent requires. */
+static const tp_experimental_v7_t *x;
 static uint8_t json[1 << 20];
 static uint8_t findings[1 << 20];
 static uint8_t descriptions[1 << 20];
@@ -50,17 +52,19 @@ static void print_hex(const uint8_t *bytes, size_t len) {
     putchar('"');
 }
 
-/* A refusal's findings in words, from the input it read, as a JSON array of strings in
-   `descriptions`: 1 when every finding was described. */
-static int describe_all(const TpAdmission *admission, const uint8_t *input, size_t input_len, size_t *out_len) {
+/* A refusal's findings in words, as a JSON array of strings in `descriptions`: 1 when every
+   finding was described. */
+static int describe_all(const TpAdmission *admission, size_t *out_len) {
     static uint8_t words[1 << 16];
-    tp_finding_t finding = TP_FINDING_INIT;
+    size_t count = 0;
     size_t len = 0;
+    if (x->admission_finding_count(admission, &count) != TP_STATUS_OK) {
+        return 0;
+    }
     descriptions[len++] = '[';
-    for (size_t i = 0; tp_admission_finding(admission, i, &finding) == TP_STATUS_OK; i++) {
+    for (size_t i = 0; i < count; i++) {
         size_t words_len = 0;
-        if (tp_admission_finding_describe(admission, i, TP_ENCODING_UTF8, input, input_len, words, sizeof words,
-                                          &words_len) != TP_STATUS_OK ||
+        if (x->admission_finding_describe(admission, i, words, sizeof words, &words_len) != TP_STATUS_OK ||
             len + 6 * words_len + 4 > sizeof descriptions) {
             return 0;
         }
@@ -188,9 +192,7 @@ static void build(char **f) {
         return;
     }
     TpPolicy *policy = NULL;
-    char err[512];
-    size_t err_len = 0;
-    status = tp_policy_builder_build(builder, &policy, (uint8_t *)err, sizeof err, &err_len);
+    status = tp_policy_builder_build(builder, &policy);
     tp_policy_builder_free(builder);
     if (status == TP_STATUS_POLICY_ERROR) {
         puts("{\"error\":{\"status\":\"policy_error\"}}");
@@ -217,7 +219,7 @@ static void admit(const char *pin, const char *input_hex) {
     TpPolicy *policy = NULL;
     tp_policy_error_t error = TP_POLICY_ERROR_INIT;
     tp_status_t status =
-        tp_policy_parse(id(pin), strlen(pin), &policy, &error, NULL, 0, NULL);
+        tp_policy_parse(id(pin), strlen(pin), &policy, &error, NULL);
     if (status == TP_STATUS_POLICY_ERROR) {
         const char *kind = error.kind < sizeof KINDS / sizeof KINDS[0] ? KINDS[error.kind] : "other";
         printf("{\"error\":{\"kind\":\"%s\",\"span\":[%llu,%llu],\"stage\":\"parse\"}}\n", kind,
@@ -254,8 +256,8 @@ static void admit(const char *pin, const char *input_hex) {
     size_t findings_len = 0;
     size_t descriptions_len = 0;
     if (outcome == TP_OUTCOME_REFUSE &&
-        (tp_admission_findings_json(admission, findings, sizeof findings, &findings_len) != TP_STATUS_OK ||
-         !describe_all(admission, input, input_len, &descriptions_len))) {
+        (x->admission_findings_json(admission, findings, sizeof findings, &findings_len) != TP_STATUS_OK ||
+         !describe_all(admission, &descriptions_len))) {
         tp_admission_free(admission);
         tp_policy_free(policy);
         agent_error();
@@ -283,7 +285,6 @@ static void inspect(const char *edition, const char *input_hex) {
         return;
     }
     tp_inspection_request_t request = {
-        .version = TP_EXPERIMENTAL_ABI_VERSION,
         .occurrences = 32,
         .occurrences_per_feature = 8,
         .characters = 32,
@@ -292,7 +293,7 @@ static void inspect(const char *edition, const char *input_hex) {
         .packs = 1,
     };
     TpInspection *inspection = NULL;
-    tp_status_t status = tp_inspect_bytes(id(edition), strlen(edition), TP_ENCODING_UTF8, input,
+    tp_status_t status = x->inspect_bytes(id(edition), strlen(edition), TP_ENCODING_UTF8, input,
                                           input_len, &request, &options, &inspection);
     if (status == TP_STATUS_UNSUPPORTED) {
         puts("{\"error\":{\"status\":\"unsupported\"}}");
@@ -300,18 +301,18 @@ static void inspect(const char *edition, const char *input_hex) {
     }
     size_t len = 0;
     if (status != TP_STATUS_OK ||
-        tp_inspection_json(inspection, json, sizeof json, &len) != TP_STATUS_OK) {
-        tp_inspection_free(inspection);
+        x->inspection_json(inspection, json, sizeof json, &len) != TP_STATUS_OK) {
+        x->inspection_free(inspection);
         agent_error();
         return;
     }
     printf("{\"record\":%.*s}\n", (int)len, (const char *)json);
-    tp_inspection_free(inspection);
+    x->inspection_free(inspection);
 }
 
 int main(void) {
     if (!tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR) ||
-        tp_experimental_abi_version() != TP_EXPERIMENTAL_ABI_VERSION ||
+        (x = tp_experimental_v7()) == NULL ||
         tp_options_for_max_input(65536, &options) != TP_STATUS_OK) {
         fputs("ABI mismatch\n", stderr);
         return 1;

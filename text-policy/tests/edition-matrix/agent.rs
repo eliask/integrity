@@ -160,9 +160,7 @@ fn admit(pin: &str, input: &[u8]) -> Option<String> {
                 if index > 0 {
                     record.push(',');
                 }
-                let words = finding
-                    .describe(policy.edition(), Input::utf8_bytes(input))
-                    .ok()?;
+                let words = finding.describe_retained(policy.edition()).ok()?;
                 json::write_jcs_string(&words, &mut record).ok()?;
             }
             record.push_str("]}");

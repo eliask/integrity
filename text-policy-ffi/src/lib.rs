@@ -1,7 +1,10 @@
 //! C ABI and WebAssembly exports for `text-policy`. Admission is the stable ABI, whose major and
-//! minor versions [`TP_ABI_VERSION`] packs: a minor release only adds. Inspection, review,
-//! findings and cleaning are experimental and negotiated on their own with
-//! [`TP_EXPERIMENTAL_ABI_VERSION`]; inspection results also carry the inspection format tag.
+//! minor versions [`TP_ABI_VERSION`] packs: a minor release only adds. Findings, inspection,
+//! review, cleaning, the one-call check and scalar names are experimental: a native library
+//! exports none of them, and a caller reaches them through the exact-version function table
+//! that the stable [`tp_experimental_api`] returns, or `NULL` when the library has no such tier.
+//! A WebAssembly module also exports them by name, since JavaScript calls exports, not C
+//! function pointers. Inspection results also carry the inspection format tag.
 #![allow(unsafe_code)]
 #![deny(
     unsafe_op_in_unsafe_fn,
@@ -19,7 +22,7 @@ mod json;
 mod records;
 
 use std::alloc::{Layout, alloc, dealloc};
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, c_char, c_void};
 use std::fmt::{self, Write as _};
 use std::mem::{align_of, size_of};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -36,12 +39,13 @@ use text_policy::transform::{
     self as cleaning, RECIPE_PREFIX, Recipe, RecipeError, TransformError,
 };
 use text_policy::{
-    Action, Admission, BomMode, BuildError, Edition, EncodingFailure, Input, LimitBounds, Location,
-    OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, PolicyStringErrorKind,
-    PresetId, Reason, Repertoire, Resource, RuleId, Unit, Violation, catalogue,
+    Action, Admission, BomMode, BuildError, CheckPoint, Edition, EncodingFailure, Input,
+    LimitBounds, Location, OffsetUnit, OperationError, Options, PackId, PackSet, Policy,
+    PolicyBuilder, PolicyStringErrorKind, PresetId, Reason, Repertoire, Resource, RuleId,
+    SourceEncoding, Unit, Violation, catalogue,
 };
 
-use json::{Clipped, InputOffsets, InputUnit, Sink};
+use json::{InputOffsets, InputUnit, Sink};
 use records::Style;
 
 /// The stable admission ABI's major version: a library of another major version is not this ABI.
@@ -52,11 +56,10 @@ pub const TP_ABI_VERSION_MINOR: u32 = 1;
 /// Both, as `tp_abi_version()` returns them: the major in the high 16 bits, the minor in the low.
 pub const TP_ABI_VERSION: u32 = (TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MINOR;
 
-/// The experimental call interface, which must match exactly: the layout of
-/// [`tp_inspection_request_t`] and [`tp_finding_t`], the `tp_inspect_*`, `tp_review_*`,
-/// `tp_transform_*` and `tp_clean_*` entry points and the findings of an admission. Inspection
-/// results' meaning is the inspection format tag's.
-pub const TP_EXPERIMENTAL_ABI_VERSION: u32 = 6;
+/// The experimental tier this library implements: [`tp_experimental_v7_t`], with the exact
+/// layouts of [`tp_inspection_request_t`] and [`tp_finding_t`]. Inspection results' meaning is
+/// the inspection format tag's.
+const EXPERIMENTAL_TIER: u32 = 7;
 
 pub type TpStatus = u32;
 pub const TP_STATUS_OK: TpStatus = 0;
@@ -166,6 +169,20 @@ pub const TP_CHECK_RULES: TpChecks = 2;
 pub const TP_CHECK_NORMALIZATION: TpChecks = 4;
 pub const TP_CHECK_LIMITS: TpChecks = 8;
 
+/// The stage a refusal failed at, as `tp_admission_refusal_info()` gives it, in the order
+/// admission runs them.
+pub type TpStage = u32;
+pub const TP_STAGE_INGRESS: TpStage = 1;
+pub const TP_STAGE_REPAIR: TpStage = 2;
+pub const TP_STAGE_CANDIDATE: TpStage = 3;
+pub const TP_STAGE_OUTPUT: TpStage = 4;
+
+/// The unit a refusal's input locations count: bytes of a byte input, or code units of a native
+/// UTF-16 one.
+pub type TpOffsetUnit = u32;
+pub const TP_OFFSET_UNIT_BYTES: TpOffsetUnit = 1;
+pub const TP_OFFSET_UNIT_UTF16: TpOffsetUnit = 2;
+
 /// The caps of one call. Every caller-visible struct starts with its `size`, which the caller sets
 /// to `sizeof` the struct it was compiled with (`TP_OPTIONS_INIT` and the other init macros do),
 /// so a later minor version can add members at the end.
@@ -257,11 +274,11 @@ impl Default for tp_violation_t {
     }
 }
 
-/// Experimental: everything a refusal found at one location.
+/// Experimental: everything a refusal found at one location. Its layout is exact for the tier,
+/// with no `size`: a tier that changes it is a new tier.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct tp_finding_t {
-    pub size: u32,
     pub location: TpLocationKind,
     pub start: u64,
     pub end: u64,
@@ -276,7 +293,6 @@ pub struct tp_finding_t {
 impl Default for tp_finding_t {
     fn default() -> Self {
         Self {
-            size: size_u32::<Self>(),
             location: 0,
             start: 0,
             end: 0,
@@ -286,6 +302,62 @@ impl Default for tp_finding_t {
             edited_scalar: TP_SCALAR_NONE,
             edited_start: 0,
             edited_end: 0,
+        }
+    }
+}
+
+/// An optional secondary diagnostic: English words about why a call failed, which the caller
+/// may show. The caller sets `size`, `buf` and `cap`; the library sets `status` and `len` as
+/// every text writer does, without changing the call's own status.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct tp_diagnostic_t {
+    pub size: u32,
+    pub status: TpStatus,
+    pub buf: *mut u8,
+    pub cap: usize,
+    pub len: usize,
+}
+
+impl Default for tp_diagnostic_t {
+    fn default() -> Self {
+        Self {
+            size: size_u32::<Self>(),
+            status: TP_STATUS_OK,
+            buf: ptr::null_mut(),
+            cap: 0,
+            len: 0,
+        }
+    }
+}
+
+/// What a refusal is, without JSON: how many violations `tp_admission_violation()` reads and
+/// how many there are in all, the stage that failed, the repair pass's rule for a repair stage,
+/// and the input's encoding and offset unit, in which every location counts.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct tp_refusal_info_t {
+    pub size: u32,
+    pub stage: TpStage,
+    pub kept: usize,
+    pub total: u64,
+    pub repair_rule: *const u8,
+    pub repair_rule_len: usize,
+    pub encoding: TpEncoding,
+    pub offset_unit: TpOffsetUnit,
+}
+
+impl Default for tp_refusal_info_t {
+    fn default() -> Self {
+        Self {
+            size: size_u32::<Self>(),
+            stage: 0,
+            kept: 0,
+            total: 0,
+            repair_rule: ptr::null(),
+            repair_rule_len: 0,
+            encoding: 0,
+            offset_unit: 0,
         }
     }
 }
@@ -300,17 +372,17 @@ const fn size_u32<T>() -> u32 {
 const OPTIONS_SIZE_1_0: usize = 32;
 const POLICY_ERROR_SIZE_1_0: usize = 40;
 const VIOLATION_SIZE_1_0: usize = 32 + 4 * size_of::<usize>();
-const FINDING_SIZE_1_0: usize = 56;
+const DIAGNOSTIC_SIZE_1_0: usize = 8 + 3 * size_of::<usize>();
 /// `tp_violation_t` since 1.1: a limit's unit, padded to 8 bytes, its bound and actual length.
 const VIOLATION_SIZE_1_1: usize = VIOLATION_SIZE_1_0 + 24;
+/// `tp_refusal_info_t`, added in 1.1: 48 bytes on LP64, 40 on WebAssembly.
+const REFUSAL_INFO_SIZE_1_1: usize = size_of::<tp_refusal_info_t>();
 
-/// An inspection request. `version` comes first in every layout, so the library reads it before
-/// anything else and refuses a layout it does not know without reading the rest. It is
-/// `TP_EXPERIMENTAL_ABI_VERSION`, not a size: experimental calls are replaced, not grown.
+/// An inspection request, exact for the tier whose table takes it: a tier that changes it is a
+/// new tier, so it carries no version or size of its own.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct tp_inspection_request_t {
-    pub version: u32,
     pub occurrences: u32,
     pub occurrences_per_feature: u32,
     pub characters: u32,
@@ -325,7 +397,6 @@ pub struct tp_inspection_request_t {
 impl Default for tp_inspection_request_t {
     fn default() -> Self {
         Self {
-            version: TP_EXPERIMENTAL_ABI_VERSION,
             occurrences: 0,
             occurrences_per_feature: 0,
             characters: 0,
@@ -436,17 +507,26 @@ pub struct TpCleaning {
     record: String,
 }
 
+// What the header promises about threads: a policy is shared, every other handle may move to
+// another thread between calls, and the table is shared.
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
+    const fn assert_send<T: Send>() {}
     assert_send_sync::<TpPolicy>();
+    assert_send::<TpPolicyBuilder>();
+    assert_send::<TpAdmission>();
+    assert_send::<TpInspection>();
+    assert_send::<TpReview>();
+    assert_send::<TpCleaning>();
+    assert_send_sync::<tp_experimental_v7_t>();
     assert!(size_of::<tp_options_t>() == OPTIONS_SIZE_1_0);
     assert!(size_of::<tp_policy_error_t>() == POLICY_ERROR_SIZE_1_0);
     assert!(size_of::<tp_violation_t>() == VIOLATION_SIZE_1_1);
-    assert!(size_of::<tp_finding_t>() == FINDING_SIZE_1_0);
-    // The version, four counts and three flags padded to 24 bytes, then the rule list's pointer
-    // and length.
-    assert!(size_of::<tp_inspection_request_t>() == 24 + 2 * size_of::<usize>());
-    assert!(std::mem::offset_of!(tp_inspection_request_t, version) == 0);
+    assert!(size_of::<tp_diagnostic_t>() == DIAGNOSTIC_SIZE_1_0);
+    #[cfg(target_pointer_width = "64")]
+    assert!(REFUSAL_INFO_SIZE_1_1 == 48);
+    // The 1.0 prefix of `tp_violation_t`, which `TP_VIOLATION_V1_0_SIZE` publishes.
+    assert!(std::mem::offset_of!(tp_violation_t, unit) == VIOLATION_SIZE_1_0);
 };
 
 #[repr(align(8))]
@@ -524,76 +604,151 @@ fn byte_input(encoding: TpEncoding, bytes: &[u8]) -> Result<Input<'_>, TpStatus>
     }
 }
 
-/// Write the JSON that `write` produces into the caller's buffer and its length into `*out_len`.
-/// A first pass only counts bytes; the second writes them once the buffer is known to hold them
-/// all. A too-small buffer gets `TP_STATUS_BUFFER_TOO_SMALL` and no bytes, and no allocation the
-/// size of the JSON is made either way.
+/// Measure what `write` produces, then write all of it into `buf` if it fits in `cap` bytes:
+/// `(TP_STATUS_OK, length)` with the bytes written, `(TP_STATUS_BUFFER_TOO_SMALL, length)` with
+/// nothing written, or `(TP_STATUS_INTERNAL_ERROR, 0)`. The first pass only counts bytes, so no
+/// allocation the size of the text is made. Every call that writes text into a caller's buffer
+/// does it this way: the JSON writers, the names, the descriptions, the builder's message and the
+/// diagnostics.
+///
+/// # Safety
+/// `buf` must be writable for `cap` bytes when `cap > 0`, and nothing else may reference them
+/// during the call.
+unsafe fn write_measured(
+    buf: *mut u8,
+    cap: usize,
+    write: impl Fn(&mut Sink<'_>) -> fmt::Result,
+) -> (TpStatus, usize) {
+    let mut counter = Sink::counter();
+    if write(&mut counter).is_err() {
+        return (TP_STATUS_INTERNAL_ERROR, 0);
+    }
+    let needed = counter.len();
+    if cap < needed {
+        return (TP_STATUS_BUFFER_TOO_SMALL, needed);
+    }
+    if needed == 0 {
+        return (TP_STATUS_OK, 0);
+    }
+    // SAFETY: `buf` is writable for `cap >= needed > 0` bytes, which the caller guarantees, and so
+    // non-null.
+    let out = unsafe { slice::from_raw_parts_mut(buf, needed) };
+    let mut sink = Sink::buffer(out);
+    match write(&mut sink) {
+        Ok(()) if sink.len() == needed => (TP_STATUS_OK, needed),
+        _ => (TP_STATUS_INTERNAL_ERROR, 0),
+    }
+}
+
+/// Write the text that `write` produces into the caller's buffer, all of it or nothing, and its
+/// length into `*out_len`: the bytes written for `TP_STATUS_OK`, the bytes needed for
+/// `TP_STATUS_BUFFER_TOO_SMALL`, and 0 for any other status. A `NULL` buffer with a capacity of
+/// 0 measures.
 ///
 /// # Safety
 /// `out_len` must be `NULL` or writable, and `out_buf` writable for `out_cap` bytes when
 /// `out_cap > 0`.
-unsafe fn write_json(
+unsafe fn write_text(
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
     write: impl Fn(&mut Sink<'_>) -> fmt::Result,
 ) -> TpStatus {
-    if out_len.is_null() || (out_buf.is_null() && out_cap > 0) {
-        return TP_STATUS_INVALID_ARGUMENT;
+    // SAFETY: Upheld by the caller.
+    if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+        return status;
     }
-    // SAFETY: `out_len` was checked non-null above and caller guarantees valid writable `usize`.
+    // SAFETY: Checked above and upheld by the caller.
+    let (status, len) = unsafe { write_measured(out_buf, out_cap, write) };
+    // SAFETY: `out_len` was checked non-null above and the caller guarantees it is writable.
+    unsafe {
+        *out_len = len;
+    }
+    status
+}
+
+/// Check a text writer's buffer arguments and set `*out_len` to 0, as every text writer does
+/// before anything else, so a failure leaves 0 there.
+///
+/// # Safety
+/// `out_len` must be `NULL` or writable.
+unsafe fn begin_text(
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> Result<(), TpStatus> {
+    if out_len.is_null() {
+        return Err(TP_STATUS_INVALID_ARGUMENT);
+    }
+    // SAFETY: `out_len` is non-null and the caller guarantees it is writable.
     unsafe {
         *out_len = 0;
     }
-    let mut counter = Sink::counter();
-    if write(&mut counter).is_err() {
-        return TP_STATUS_INTERNAL_ERROR;
+    if out_buf.is_null() && out_cap > 0 {
+        return Err(TP_STATUS_INVALID_ARGUMENT);
     }
-    let needed = counter.len();
+    Ok(())
+}
+
+/// A caller's diagnostic descriptor, checked by [`begin_diagnostic`]: where the words go.
+struct Diagnostic {
+    raw: *mut tp_diagnostic_t,
+    buf: *mut u8,
+    cap: usize,
+}
+
+/// Check the caller's optional diagnostic descriptor before the call does anything, and set it
+/// to no diagnostic: `status` `TP_STATUS_OK` and `len` 0. `NULL` asks for none. A descriptor
+/// below its 1.0 size, misaligned, or with a `NULL` buffer and a nonzero capacity is
+/// `TP_STATUS_INVALID_ARGUMENT`.
+///
+/// # Safety
+/// `raw` must be `NULL` or writable for the `size` it starts with, and its `buf` writable for
+/// `cap` bytes.
+unsafe fn begin_diagnostic(raw: *mut tp_diagnostic_t) -> Result<Option<Diagnostic>, TpStatus> {
+    if raw.is_null() {
+        return Ok(None);
+    }
+    sized_capacity(raw, DIAGNOSTIC_SIZE_1_0)?;
+    // SAFETY: `raw` is non-null, aligned and at least the 1.0 size, which holds every member.
+    let (buf, cap) = unsafe { ((*raw).buf, (*raw).cap) };
+    if buf.is_null() && cap > 0 {
+        return Err(TP_STATUS_INVALID_ARGUMENT);
+    }
     // SAFETY: As above.
     unsafe {
-        *out_len = needed;
+        (*raw).status = TP_STATUS_OK;
+        (*raw).len = 0;
     }
-    if out_cap < needed {
-        return TP_STATUS_BUFFER_TOO_SMALL;
-    }
-    if needed == 0 {
-        return TP_STATUS_OK;
-    }
-    // SAFETY: `out_buf` is non-null (since `out_cap >= needed > 0`) and the caller guarantees it
-    // is writable for `out_cap >= needed` bytes that nothing else references during the call.
-    let buf = unsafe { slice::from_raw_parts_mut(out_buf, needed) };
-    let mut sink = Sink::buffer(buf);
-    match write(&mut sink) {
-        Ok(()) if sink.len() == needed => TP_STATUS_OK,
-        _ => TP_STATUS_INTERNAL_ERROR,
+    Ok(Some(Diagnostic { raw, buf, cap }))
+}
+
+impl Diagnostic {
+    /// Write `message` as every text writer does: all of it with `TP_STATUS_OK`, or nothing with
+    /// `TP_STATUS_BUFFER_TOO_SMALL` and the length needed. The call's own status is unchanged.
+    ///
+    /// # Safety
+    /// The descriptor [`begin_diagnostic`] checked must still be valid.
+    unsafe fn write(&self, message: &impl fmt::Display) {
+        // SAFETY: Upheld by the caller of `begin_diagnostic`.
+        let (status, len) =
+            unsafe { write_measured(self.buf, self.cap, |sink| write!(sink, "{message}")) };
+        // SAFETY: As above.
+        unsafe {
+            (*self.raw).status = status;
+            (*self.raw).len = len;
+        }
     }
 }
 
-/// Write as much of `message` as fits into `err_buf` and its whole length into `*err_len`.
+/// Write `message` to the diagnostic, when the caller asked for one.
 ///
 /// # Safety
-/// If non-null, `err_len` must be writable and `err_buf` writable for `err_cap` bytes.
-unsafe fn write_diagnostic(
-    message: &impl fmt::Display,
-    err_buf: *mut u8,
-    err_cap: usize,
-    err_len: *mut usize,
-) {
-    let buf: &mut [u8] = if err_buf.is_null() || err_cap == 0 {
-        &mut []
-    } else {
-        // SAFETY: `err_buf` is non-null and the caller guarantees it is writable for `err_cap`
-        // bytes that nothing else references during the call.
-        unsafe { slice::from_raw_parts_mut(err_buf, err_cap) }
-    };
-    let mut clipped = Clipped::new(buf);
-    let _ = write!(clipped, "{message}");
-    if !err_len.is_null() {
-        // SAFETY: `err_len` is non-null and caller guarantees a valid writable `usize`.
-        unsafe {
-            *err_len = clipped.len();
-        }
+/// As [`Diagnostic::write`].
+unsafe fn diagnose(diagnostic: Option<&Diagnostic>, message: &impl fmt::Display) {
+    if let Some(diagnostic) = diagnostic {
+        // SAFETY: Upheld by the caller.
+        unsafe { diagnostic.write(message) };
     }
 }
 
@@ -760,20 +915,12 @@ unsafe fn free_handle<T>(handle: *mut T) {
     }));
 }
 
-/// Return the experimental ABI version implemented by this library: the layout of
-/// `tp_inspection_request_t` and `tp_finding_t`, and the inspection, review, findings and
-/// cleaning calls.
-#[unsafe(no_mangle)]
-pub extern "C" fn tp_experimental_abi_version() -> u32 {
-    TP_EXPERIMENTAL_ABI_VERSION
-}
-
 /// Borrow the inspection format tag of this library's inspection results, which every result
 /// also carries. Valid for the life of the library.
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be non-null and writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_inspection_format(
     out_ptr: *mut *const u8,
     out_len: *mut usize,
@@ -804,7 +951,7 @@ pub unsafe extern "C" fn tp_editions_json(
 ) -> TpStatus {
     run_status_ffi(|| {
         // SAFETY: Pointer validity upheld by the caller.
-        unsafe { write_json(out_buf, out_cap, out_len, json::editions) }
+        unsafe { write_text(out_buf, out_cap, out_len, json::editions) }
     })
 }
 
@@ -859,7 +1006,7 @@ pub unsafe extern "C" fn tp_catalogue_json(
     run_status_ffi(|| {
         // SAFETY: Pointer validity upheld by the caller.
         unsafe {
-            write_json(out_buf, out_cap, out_len, |sink| {
+            write_text(out_buf, out_cap, out_len, |sink| {
                 catalogue::write_json(sink)
             })
         }
@@ -913,13 +1060,13 @@ pub unsafe extern "C" fn tp_explain(
 
 /// Experimental: write the name of `scalar` under the installed edition the `edition_len` bytes
 /// at `edition_ptr` name: its Unicode name, a label such as `PRIVATE USE` for a scalar without
-/// one, or `U+XXXX` in a build without names. Writes `out_buf` as far as it fits and the whole length to `*out_len`.
+/// one, or `U+XXXX` in a build without names, all of it or nothing, as every text writer does.
 ///
 /// # Safety
 /// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
 /// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
 ///   `out_cap > 0`.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_scalar_name(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -929,11 +1076,10 @@ pub unsafe extern "C" fn tp_scalar_name(
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
-        if out_len.is_null() || (out_buf.is_null() && out_cap > 0) {
-            return TP_STATUS_INVALID_ARGUMENT;
+        // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+            return status;
         }
-        // SAFETY: `out_len` is non-null and writable.
-        unsafe { *out_len = 0 };
         // SAFETY: Upheld by the caller.
         let edition = match unsafe { id_from_raw(edition_ptr, edition_len, Edition::from_id) } {
             Ok(edition) => edition,
@@ -948,28 +1094,19 @@ pub unsafe extern "C" fn tp_scalar_name(
             edition,
         };
         // SAFETY: Upheld by the caller.
-        unsafe { write_diagnostic(&name, out_buf, out_cap, out_len) };
-        TP_STATUS_OK
+        unsafe { write_text(out_buf, out_cap, out_len, |sink| write!(sink, "{name}")) }
     })
 }
 
-/// Clear `*err_len` and `*out_policy` and check the diagnostic buffer, as every call that makes a
-/// policy does first.
+/// Clear `*out_policy` and check the diagnostic descriptor, as every call that makes a policy
+/// does first, so a failure leaves no policy.
 ///
 /// # Safety
-/// If non-null, `out_policy` and `err_len` must be writable.
+/// `out_policy` must be `NULL` or writable, and `diagnostic` as for [`begin_diagnostic`].
 unsafe fn begin_policy_output(
     out_policy: *mut *mut TpPolicy,
-    err_buf: *mut u8,
-    err_cap: usize,
-    err_len: *mut usize,
-) -> Result<(), TpStatus> {
-    if !err_len.is_null() {
-        // SAFETY: `err_len` is non-null and caller guarantees a valid writable `usize`.
-        unsafe {
-            *err_len = 0;
-        }
-    }
+    diagnostic: *mut tp_diagnostic_t,
+) -> Result<Option<Diagnostic>, TpStatus> {
     if out_policy.is_null() {
         return Err(TP_STATUS_INVALID_ARGUMENT);
     }
@@ -977,10 +1114,8 @@ unsafe fn begin_policy_output(
     unsafe {
         *out_policy = ptr::null_mut();
     }
-    if err_buf.is_null() && err_cap > 0 {
-        return Err(TP_STATUS_INVALID_ARGUMENT);
-    }
-    Ok(())
+    // SAFETY: Upheld by the caller.
+    unsafe { begin_diagnostic(diagnostic) }
 }
 
 /// The ABI constant for `kind`, or `None` for a kind this ABI version does not name.
@@ -1009,17 +1144,15 @@ const fn policy_error_kind(kind: PolicyStringErrorKind) -> Option<TpPolicyErrorK
 /// - `out_policy` must be non-null and writable.
 /// - If `str_len > 0`, `str_ptr` must be non-null and valid for `str_len` bytes.
 /// - If `out_error` is non-null, it must be writable for the `size` it starts with.
-/// - If `err_len` is non-null, it must be writable.
-/// - If `err_cap > 0`, `err_buf` must be non-null and writable for `err_cap` bytes.
+/// - If `diagnostic` is non-null, it must be writable for the `size` it starts with, and its
+///   `buf` writable for `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tp_policy_parse(
     str_ptr: *const u8,
     str_len: usize,
     out_policy: *mut *mut TpPolicy,
     out_error: *mut tp_policy_error_t,
-    err_buf: *mut u8,
-    err_cap: usize,
-    err_len: *mut usize,
+    diagnostic: *mut tp_diagnostic_t,
 ) -> TpStatus {
     run_status_ffi(|| {
         if !out_error.is_null() {
@@ -1035,9 +1168,10 @@ pub unsafe extern "C" fn tp_policy_parse(
             }
         }
         // SAFETY: Upheld by the caller.
-        if let Err(status) = unsafe { begin_policy_output(out_policy, err_buf, err_cap, err_len) } {
-            return status;
-        }
+        let diagnostic = match unsafe { begin_policy_output(out_policy, diagnostic) } {
+            Ok(diagnostic) => diagnostic,
+            Err(status) => return status,
+        };
         // SAFETY: Caller guarantees `str_ptr` is valid for `str_len` bytes when `str_len > 0`.
         let Some(bytes) = (unsafe { slice_from_raw_bytes(str_ptr, str_len) }) else {
             return TP_STATUS_INVALID_ARGUMENT;
@@ -1075,8 +1209,8 @@ pub unsafe extern "C" fn tp_policy_parse(
                 .get(err.span())
                 .and_then(|id| std::str::from_utf8(id).ok()),
         };
-        // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
-        unsafe { write_diagnostic(&shown, err_buf, err_cap, err_len) };
+        // SAFETY: Checked above and upheld by the caller.
+        unsafe { diagnose(diagnostic.as_ref(), &shown) };
         TP_STATUS_POLICY_ERROR
     })
 }
@@ -1257,7 +1391,7 @@ pub unsafe extern "C" fn tp_policy_settings_json(
         };
         // SAFETY: `out_buf`/`out_len` validity upheld by caller.
         unsafe {
-            write_json(out_buf, out_cap, out_len, |sink| {
+            write_text(out_buf, out_cap, out_len, |sink| {
                 json::settings(sink, &policy.policy)
             })
         }
@@ -1271,23 +1405,22 @@ pub unsafe extern "C" fn tp_policy_settings_json(
 /// - `policy` must be `NULL` or point to a live `TpPolicy`.
 /// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
 /// - `out_policy` must be non-null and writable.
-/// - If `err_len` is non-null, it must be writable.
-/// - If `err_cap > 0`, `err_buf` must be non-null and writable for `err_cap` bytes.
+/// - If `diagnostic` is non-null, it must be writable for the `size` it starts with, and its
+///   `buf` writable for `cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tp_policy_with_edition(
     policy: *const TpPolicy,
     edition_ptr: *const u8,
     edition_len: usize,
     out_policy: *mut *mut TpPolicy,
-    err_buf: *mut u8,
-    err_cap: usize,
-    err_len: *mut usize,
+    diagnostic: *mut tp_diagnostic_t,
 ) -> TpStatus {
     run_status_ffi(|| {
         // SAFETY: Upheld by the caller.
-        if let Err(status) = unsafe { begin_policy_output(out_policy, err_buf, err_cap, err_len) } {
-            return status;
-        }
+        let diagnostic = match unsafe { begin_policy_output(out_policy, diagnostic) } {
+            Ok(diagnostic) => diagnostic,
+            Err(status) => return status,
+        };
         // SAFETY: Caller guarantees `policy` is `NULL` or live.
         let Some(policy) = (unsafe { policy.as_ref() }).map(|p| &p.policy) else {
             return TP_STATUS_INVALID_ARGUMENT;
@@ -1299,8 +1432,8 @@ pub unsafe extern "C" fn tp_policy_with_edition(
         let requested = String::from_utf8_lossy(requested);
         let Some(edition) = Edition::from_id(&requested) else {
             let shown = EditionNotInstalled(&requested);
-            // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
-            unsafe { write_diagnostic(&shown, err_buf, err_cap, err_len) };
+            // SAFETY: Checked above and upheld by the caller.
+            unsafe { diagnose(diagnostic.as_ref(), &shown) };
             return TP_STATUS_UNSUPPORTED;
         };
         match policy.with_edition(edition) {
@@ -1308,8 +1441,8 @@ pub unsafe extern "C" fn tp_policy_with_edition(
             Ok(policy) => unsafe { store_policy(policy, out_policy) },
             Err(BuildError::AllocationFailed) => TP_STATUS_ALLOCATION_FAILED,
             Err(err) => {
-                // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
-                unsafe { write_diagnostic(&err, err_buf, err_cap, err_len) };
+                // SAFETY: Checked above and upheld by the caller.
+                unsafe { diagnose(diagnostic.as_ref(), &err) };
                 TP_STATUS_POLICY_ERROR
             }
         }
@@ -1604,8 +1737,8 @@ pub unsafe extern "C" fn tp_policy_builder_bom(
     }
 }
 
-/// Write why the builder's most recent setter call was refused, or nothing if it succeeded: as
-/// much as fits into `out_buf`, and the whole length into `*out_len`.
+/// Write why the builder's most recent setter call was refused, or nothing if it succeeded, all
+/// of it or nothing, as every text writer does.
 ///
 /// # Safety
 /// - `builder` must be `NULL` or a live builder handle that no other call uses concurrently.
@@ -1619,45 +1752,39 @@ pub unsafe extern "C" fn tp_policy_builder_message(
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
-        if !out_len.is_null() {
-            // SAFETY: `out_len` is non-null and the caller guarantees it is writable.
-            unsafe {
-                *out_len = 0;
-            }
+        // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+            return status;
         }
         // SAFETY: Caller guarantees `builder` is `NULL` or a live builder handle.
         let Some(builder) = (unsafe { builder.as_ref() }) else {
             return TP_STATUS_INVALID_ARGUMENT;
         };
-        if out_len.is_null() || (out_buf.is_null() && out_cap > 0) {
-            return TP_STATUS_INVALID_ARGUMENT;
+        // SAFETY: Checked above and upheld by the caller.
+        unsafe {
+            write_text(out_buf, out_cap, out_len, |sink| match builder.refused {
+                Some(refusal) => write!(sink, "{refusal}"),
+                None => Ok(()),
+            })
         }
-        if let Some(refusal) = builder.refused {
-            // SAFETY: Checked above and upheld by the caller.
-            unsafe { write_diagnostic(&refusal, out_buf, out_cap, out_len) };
-        }
-        TP_STATUS_OK
     })
 }
 
 /// Build a policy from the builder's settings. The builder stays usable and owned by the caller.
+/// The setters refuse every setting that makes no policy, so building fails only for an
+/// allocation.
 ///
 /// # Safety
 /// - `builder` must be a live builder handle that no other call uses concurrently.
 /// - `out_policy` must be non-null and writable.
-/// - If `err_len` is non-null, it must be writable.
-/// - If `err_cap > 0`, `err_buf` must be non-null and writable for `err_cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tp_policy_builder_build(
     builder: *const TpPolicyBuilder,
     out_policy: *mut *mut TpPolicy,
-    err_buf: *mut u8,
-    err_cap: usize,
-    err_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
         // SAFETY: Upheld by the caller.
-        if let Err(status) = unsafe { begin_policy_output(out_policy, err_buf, err_cap, err_len) } {
+        if let Err(status) = unsafe { begin_policy_output(out_policy, ptr::null_mut()) } {
             return status;
         }
         // SAFETY: Caller guarantees `builder` is `NULL` or a live builder handle.
@@ -1668,11 +1795,9 @@ pub unsafe extern "C" fn tp_policy_builder_build(
             // SAFETY: `out_policy` is non-null and writable.
             Ok(policy) => unsafe { store_policy(policy, out_policy) },
             Err(BuildError::AllocationFailed) => TP_STATUS_ALLOCATION_FAILED,
-            Err(err) => {
-                // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
-                unsafe { write_diagnostic(&err, err_buf, err_cap, err_len) };
-                TP_STATUS_POLICY_ERROR
-            }
+            // Each setter checked its setting builds alone, and no combination of such settings
+            // fails, so another error is an inconsistency.
+            Err(_) => TP_STATUS_INTERNAL_ERROR,
         }
     })
 }
@@ -1848,7 +1973,7 @@ pub unsafe extern "C" fn tp_admission_json(
         };
         // SAFETY: `out_buf`/`out_len` validity upheld by caller.
         unsafe {
-            write_json(out_buf, out_cap, out_len, |sink| {
+            write_text(out_buf, out_cap, out_len, |sink| {
                 match &admission.admission {
                     Admission::Pass(accepted) => records::accepted(sink, style, accepted),
                     Admission::Refuse(refused) => records::refusal(sink, style, refused),
@@ -1999,35 +2124,103 @@ pub unsafe extern "C" fn tp_admission_violation(
     })
 }
 
+/// Write what the refusal is to `*out_info`: how many violations `tp_admission_violation()`
+/// reads (`kept`) and how many there are in all (`total`), the stage that failed with the repair
+/// pass's rule for a repair stage, and the input's encoding and offset unit, in which every
+/// location counts.
+///
+/// # Safety
+/// - `admission` must be `NULL` or point to a live `TpAdmission`.
+/// - `out_info` must be `NULL` or writable for the `size` it starts with.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_admission_refusal_info(
+    admission: *const TpAdmission,
+    out_info: *mut tp_refusal_info_t,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe {
+            write_sized(
+                out_info,
+                REFUSAL_INFO_SIZE_1_1,
+                &tp_refusal_info_t::default(),
+            )
+        } {
+            return status;
+        }
+        // SAFETY: Upheld by the caller.
+        let refused = match unsafe { refusal(admission) } {
+            Ok((_, refused)) => refused,
+            Err(status) => return status,
+        };
+        let (stage, rule) = match refused.at() {
+            CheckPoint::Ingress => (TP_STAGE_INGRESS, None),
+            CheckPoint::Repair(rule) => (TP_STAGE_REPAIR, Some(rule.as_str())),
+            CheckPoint::Candidate => (TP_STAGE_CANDIDATE, None),
+            CheckPoint::Output => (TP_STAGE_OUTPUT, None),
+            _ => return TP_STATUS_INTERNAL_ERROR,
+        };
+        let ingress = refused.ingress();
+        let encoding = match ingress.encoding() {
+            SourceEncoding::Utf8 => TP_ENCODING_UTF8,
+            SourceEncoding::Utf16Native => TP_ENCODING_UTF16_NATIVE,
+            SourceEncoding::Utf16Le => TP_ENCODING_UTF16_LE,
+            SourceEncoding::Utf16Be => TP_ENCODING_UTF16_BE,
+            _ => return TP_STATUS_INTERNAL_ERROR,
+        };
+        let offset_unit = match ingress.offset_unit() {
+            OffsetUnit::Bytes => TP_OFFSET_UNIT_BYTES,
+            OffsetUnit::Utf16Units => TP_OFFSET_UNIT_UTF16,
+            _ => return TP_STATUS_INTERNAL_ERROR,
+        };
+        let (repair_rule, repair_rule_len) = static_bytes(rule);
+        let info = tp_refusal_info_t {
+            stage,
+            kept: refused.violations().len(),
+            total: refused.total(),
+            repair_rule,
+            repair_rule_len,
+            encoding,
+            offset_unit,
+            ..tp_refusal_info_t::default()
+        };
+        // SAFETY: `out_info` is writable, and its size was checked above.
+        match unsafe { write_sized(out_info, REFUSAL_INFO_SIZE_1_1, &info) } {
+            Ok(()) => TP_STATUS_OK,
+            Err(status) => status,
+        }
+    })
+}
+
 /// Experimental: the checks of the refusing policy that a refusal left unrun, one `TP_CHECK_` bit
 /// each, or 0 for a pass, a refusal at the output stage or `NULL`.
 ///
 /// # Safety
 /// `admission` must be `NULL` or point to a live `TpAdmission`.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_admission_checks_not_run(admission: *const TpAdmission) -> TpChecks {
     // SAFETY: Upheld by the caller.
     unsafe { admission.as_ref() }.map_or(0, |handle| handle.checks_not_run)
 }
 
-/// Experimental: write the refusal's finding at `index`, one per location, to `*out_finding`.
+/// Experimental: write the refusal's finding at `index`, one per location, to `*out_finding`,
+/// whose layout is exact for the tier.
 ///
 /// # Safety
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
-/// - `out_finding` must be `NULL` or writable for the `size` it starts with.
-#[unsafe(no_mangle)]
+/// - `out_finding` must be `NULL` or writable.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_admission_finding(
     admission: *const TpAdmission,
     index: usize,
     out_finding: *mut tp_finding_t,
 ) -> TpStatus {
     run_status_ffi(|| {
-        // SAFETY: Upheld by the caller.
-        if let Err(status) =
-            unsafe { write_sized(out_finding, FINDING_SIZE_1_0, &tp_finding_t::default()) }
-        {
-            return status;
+        if out_finding.is_null() || !out_finding.is_aligned() {
+            return TP_STATUS_INVALID_ARGUMENT;
         }
+        // SAFETY: `out_finding` is non-null and aligned, and the caller guarantees it is writable.
+        unsafe { out_finding.write(tp_finding_t::default()) };
         // SAFETY: Upheld by the caller.
         let (handle, refused) = match unsafe { refusal(admission) } {
             Ok(found) => found,
@@ -2055,13 +2248,10 @@ pub unsafe extern "C" fn tp_admission_finding(
             edited_scalar,
             edited_start,
             edited_end,
-            ..tp_finding_t::default()
         };
-        // SAFETY: `out_finding` is writable, and its size was checked above.
-        match unsafe { write_sized(out_finding, FINDING_SIZE_1_0, &record) } {
-            Ok(()) => TP_STATUS_OK,
-            Err(status) => status,
-        }
+        // SAFETY: As above.
+        unsafe { out_finding.write(record) };
+        TP_STATUS_OK
     })
 }
 
@@ -2070,7 +2260,7 @@ pub unsafe extern "C" fn tp_admission_finding(
 /// # Safety
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
 /// - `out_violation` must be `NULL` or writable for the `size` it starts with.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_admission_finding_reason(
     admission: *const TpAdmission,
     index: usize,
@@ -2103,13 +2293,13 @@ pub unsafe extern "C" fn tp_admission_finding_reason(
 }
 
 /// Experimental: write the name of finding `index`'s character, or what its primary reason
-/// matched, into `out_buf` as far as it fits, and its whole length into `*out_len`.
+/// matched, all of it or nothing, as every text writer does.
 ///
 /// # Safety
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
 /// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
 ///   `out_cap > 0`.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_admission_finding_name(
     admission: *const TpAdmission,
     index: usize,
@@ -2118,22 +2308,17 @@ pub unsafe extern "C" fn tp_admission_finding_name(
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
-        if out_len.is_null() || (out_buf.is_null() && out_cap > 0) {
-            return TP_STATUS_INVALID_ARGUMENT;
+        // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+            return status;
         }
         // SAFETY: Upheld by the caller.
         let (handle, refused) = match unsafe { refusal(admission) } {
             Ok(found) => found,
-            Err(status) => {
-                // SAFETY: `out_len` is non-null and writable.
-                unsafe { *out_len = 0 };
-                return status;
-            }
+            Err(status) => return status,
         };
         let findings = refused.findings(handle.edition);
         let Some(finding) = findings.get(index) else {
-            // SAFETY: As above.
-            unsafe { *out_len = 0 };
             return TP_STATUS_INVALID_ARGUMENT;
         };
         let name = FindingName {
@@ -2142,8 +2327,7 @@ pub unsafe extern "C" fn tp_admission_finding_name(
             edition: handle.edition,
         };
         // SAFETY: Upheld by the caller.
-        unsafe { write_diagnostic(&name, out_buf, out_cap, out_len) };
-        TP_STATUS_OK
+        unsafe { write_text(out_buf, out_cap, out_len, |sink| write!(sink, "{name}")) }
     })
 }
 
@@ -2175,101 +2359,74 @@ impl fmt::Display for FindingName {
 }
 
 /// Experimental: write finding `index` of a refusal in words for the person who typed the text,
-/// from the catalogue's phrases ([`text_policy::Finding::describe`]). `input` must be the input the admission read, in
-/// the same encoding: the description quotes the text before the finding from it.
+/// from what the refusal kept alone ([`text_policy::Finding::describe_retained`]): the
+/// catalogue's phrase, the character and a limit's numbers, all of it or nothing, as every text
+/// writer does. It reads no input, so a saved admission describes itself correctly however long
+/// ago it was made; the one-call check adds the text before the finding, from the input it has
+/// in the same call.
 ///
 /// # Safety
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
-/// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
 /// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
 ///   `out_cap > 0`.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_admission_finding_describe(
     admission: *const TpAdmission,
     index: usize,
-    encoding: TpEncoding,
-    input_ptr: *const u8,
-    input_len: usize,
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
         // SAFETY: Upheld by the caller.
-        let input = unsafe { slice_from_raw_bytes(input_ptr, input_len) }
-            .ok_or(TP_STATUS_INVALID_ARGUMENT)
-            .and_then(|bytes| byte_input(encoding, bytes));
+        if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+            return status;
+        }
         // SAFETY: Upheld by the caller.
-        unsafe { describe_finding(admission, index, input, out_buf, out_cap, out_len) }
+        let (handle, refused) = match unsafe { refusal(admission) } {
+            Ok(found) => found,
+            Err(status) => return status,
+        };
+        let findings = refused.findings(handle.edition);
+        let Some(finding) = findings.get(index) else {
+            return TP_STATUS_INVALID_ARGUMENT;
+        };
+        let words = match finding.describe_retained(handle.edition) {
+            Ok(words) => words,
+            Err(DescribeError::AllocationFailed) => return TP_STATUS_ALLOCATION_FAILED,
+            Err(_) => return TP_STATUS_INTERNAL_ERROR,
+        };
+        // SAFETY: Upheld by the caller.
+        unsafe { write_text(out_buf, out_cap, out_len, |sink| sink.write_str(&words)) }
     })
 }
 
-/// Experimental: [`tp_admission_finding_describe`] for an admission of native-endian UTF-16 code
-/// units.
+/// Experimental: store in `*out_count` how many findings the refusal kept, one per location among
+/// its kept violations, which `tp_admission_finding()` reads from 0.
 ///
 /// # Safety
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
-/// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned and valid for `units_len`
-///   `u16`s.
-/// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
-///   `out_cap > 0`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tp_admission_finding_describe_utf16(
+/// - `out_count` must be `NULL` or writable.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub unsafe extern "C" fn tp_admission_finding_count(
     admission: *const TpAdmission,
-    index: usize,
-    units_ptr: *const u16,
-    units_len: usize,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_len: *mut usize,
+    out_count: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
+        if out_count.is_null() {
+            return TP_STATUS_INVALID_ARGUMENT;
+        }
+        // SAFETY: `out_count` is non-null and the caller guarantees it is writable.
+        unsafe { *out_count = 0 };
         // SAFETY: Upheld by the caller.
-        let input = unsafe { slice_from_raw_u16(units_ptr, units_len) }
-            .map(Input::Utf16Units)
-            .ok_or(TP_STATUS_INVALID_ARGUMENT);
-        // SAFETY: Upheld by the caller.
-        unsafe { describe_finding(admission, index, input, out_buf, out_cap, out_len) }
+        let (handle, refused) = match unsafe { refusal(admission) } {
+            Ok(found) => found,
+            Err(status) => return status,
+        };
+        // SAFETY: As above.
+        unsafe { *out_count = refused.findings(handle.edition).iter().count() };
+        TP_STATUS_OK
     })
-}
-
-/// Describe finding `index` of `admission`, quoting `input`.
-///
-/// # Safety
-/// `admission` must be `NULL` or live; `out_len` and `out_buf` as for [`write_json`].
-unsafe fn describe_finding(
-    admission: *const TpAdmission,
-    index: usize,
-    input: Result<Input<'_>, TpStatus>,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_len: *mut usize,
-) -> TpStatus {
-    if out_len.is_null() || (out_buf.is_null() && out_cap > 0) {
-        return TP_STATUS_INVALID_ARGUMENT;
-    }
-    // SAFETY: `out_len` is non-null and the caller guarantees it is writable.
-    unsafe { *out_len = 0 };
-    // SAFETY: Upheld by the caller.
-    let (handle, refused) = match unsafe { refusal(admission) } {
-        Ok(found) => found,
-        Err(status) => return status,
-    };
-    let input = match input {
-        Ok(input) => input,
-        Err(status) => return status,
-    };
-    let findings = refused.findings(handle.edition);
-    let Some(finding) = findings.get(index) else {
-        return TP_STATUS_INVALID_ARGUMENT;
-    };
-    let words = match finding.describe(handle.edition, input) {
-        Ok(words) => words,
-        Err(DescribeError::AllocationFailed) => return TP_STATUS_ALLOCATION_FAILED,
-        Err(_) => return TP_STATUS_INVALID_ARGUMENT,
-    };
-    // SAFETY: Upheld by the caller.
-    unsafe { write_json(out_buf, out_cap, out_len, |sink| sink.write_str(&words)) }
 }
 
 /// Experimental: write the refusal's findings as canonical JSON.
@@ -2278,7 +2435,7 @@ unsafe fn describe_finding(
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_admission_findings_json(
     admission: *const TpAdmission,
     out_buf: *mut u8,
@@ -2303,7 +2460,7 @@ pub unsafe extern "C" fn tp_admission_findings_json(
         };
         // SAFETY: Upheld by the caller.
         unsafe {
-            write_json(out_buf, out_cap, out_len, |sink| {
+            write_text(out_buf, out_cap, out_len, |sink| {
                 records::findings(sink, style, refused, handle.checks_not_run)
             })
         }
@@ -2323,21 +2480,10 @@ unsafe fn inspect(
     request: *const tp_inspection_request_t,
     options: *const tp_options_t,
 ) -> Result<*mut TpInspection, TpStatus> {
-    // Only the version is read until it is known: a request of another layout may be shorter or
-    // less strictly aligned, so only the leading `uint32_t` needs to be readable and aligned.
-    let version = request.cast::<u32>();
-    if version.is_null() || !version.is_aligned() {
-        return Err(TP_STATUS_INVALID_ARGUMENT);
-    }
-    // SAFETY: `version` is non-null and aligned, and the caller guarantees the request is readable
-    // for at least its leading `uint32_t`, which every layout has.
-    if unsafe { version.read() } != TP_EXPERIMENTAL_ABI_VERSION {
-        return Err(TP_STATUS_UNSUPPORTED);
-    }
     if !request.is_aligned() {
         return Err(TP_STATUS_INVALID_ARGUMENT);
     }
-    // SAFETY: Upheld by the caller, and the version says the layout is this one.
+    // SAFETY: Upheld by the caller: the request has this tier's layout, the only one it takes.
     let Some(request) = (unsafe { request.as_ref() }) else {
         return Err(TP_STATUS_INVALID_ARGUMENT);
     };
@@ -2406,7 +2552,7 @@ unsafe fn feature_selection(
 ///   `request.rules_len` bytes when that is nonzero.
 /// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
 /// - `out_inspection` must be non-null and writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_inspect_bytes(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -2436,7 +2582,7 @@ pub unsafe extern "C" fn tp_inspect_bytes(
 ///   `request.rules_len` bytes when that is nonzero.
 /// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
 /// - `out_inspection` must be non-null and writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_inspect_utf16(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -2462,7 +2608,7 @@ pub unsafe extern "C" fn tp_inspect_utf16(
 /// # Safety
 /// `inspection` must either be `NULL` or a handle returned by `tp_inspect_*` that has not
 /// already been freed and has no active concurrent readers.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_inspection_free(inspection: *mut TpInspection) {
     // SAFETY: Upheld by the caller.
     unsafe { free_handle(inspection) }
@@ -2472,7 +2618,7 @@ pub unsafe extern "C" fn tp_inspection_free(inspection: *mut TpInspection) {
 ///
 /// # Safety
 /// If `inspection` is non-null, it must point to a live `TpInspection`.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_inspection_outcome(
     inspection: *const TpInspection,
 ) -> TpInspectionOutcome {
@@ -2491,7 +2637,7 @@ pub unsafe extern "C" fn tp_inspection_outcome(
 /// - `inspection` must be `NULL` or point to a live `TpInspection`.
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_inspection_json(
     inspection: *const TpInspection,
     out_buf: *mut u8,
@@ -2509,7 +2655,7 @@ pub unsafe extern "C" fn tp_inspection_json(
         };
         // SAFETY: `out_buf`/`out_len` validity upheld by caller.
         unsafe {
-            write_json(out_buf, out_cap, out_len, |sink| {
+            write_text(out_buf, out_cap, out_len, |sink| {
                 match &inspection.outcome {
                     InspectionOutcome::Complete(counted) => {
                         records::inspection(sink, style, counted)
@@ -2570,7 +2716,7 @@ unsafe fn review(
 /// - `options` must be non-null and valid for reads.
 /// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
 /// - `out_review` must be non-null and writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_review_bytes(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -2600,7 +2746,7 @@ pub unsafe extern "C" fn tp_review_bytes(
 /// - `options` must be non-null and valid for reads.
 /// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
 /// - `out_review` must be non-null and writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_review_utf16(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -2627,7 +2773,7 @@ pub unsafe extern "C" fn tp_review_utf16(
 /// # Safety
 /// `review` must either be `NULL` or a handle returned by `tp_review_*` that has not already been
 /// freed and has no active concurrent readers.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_review_free(review: *mut TpReview) {
     // SAFETY: Upheld by the caller.
     unsafe { free_handle(review) }
@@ -2637,7 +2783,7 @@ pub unsafe extern "C" fn tp_review_free(review: *mut TpReview) {
 ///
 /// # Safety
 /// If `review` is non-null, it must point to a live `TpReview`.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_review_outcome(review: *const TpReview) -> TpReviewOutcome {
     // SAFETY: Upheld by the caller.
     match unsafe { review.as_ref() }.map(|r| &r.result) {
@@ -2659,7 +2805,7 @@ pub unsafe extern "C" fn tp_review_outcome(review: *const TpReview) -> TpReviewO
 /// - `review` must be `NULL` or point to a live `TpReview`.
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_review_json(
     review: *const TpReview,
     out_buf: *mut u8,
@@ -2673,7 +2819,7 @@ pub unsafe extern "C" fn tp_review_json(
         };
         // SAFETY: `out_buf`/`out_len` validity upheld by caller.
         unsafe {
-            write_json(out_buf, out_cap, out_len, |sink| {
+            write_text(out_buf, out_cap, out_len, |sink| {
                 review_tier::write_json(sink, &review.request, &review.result, false)
             })
         }
@@ -2805,6 +2951,7 @@ fn cleaning_handle(
     transformed: &cleaning::Transformed<'_>,
     changes: Option<&Changes<'_>>,
     unit: InputUnit,
+    ingress: &json::Ingress,
     admission: Option<TpAdmission>,
 ) -> Result<*mut TpCleaning, Stop> {
     let style = Style {
@@ -2814,9 +2961,20 @@ fn cleaning_handle(
     let base = transformed
         .consumed_signature()
         .map_or(0, |signature| signature.end);
+    let ingress = json::Ingress {
+        signature: transformed.consumed_signature(),
+        ..ingress.clone()
+    };
     let record = render(|sink| {
         let offsets = InputOffsets::new(transformed.original(), unit, base);
-        json::cleaning(sink, style, changes, offsets, transformed.history())
+        json::cleaning(
+            sink,
+            style,
+            changes,
+            offsets,
+            transformed.history(),
+            &ingress,
+        )
     })?;
     let handle = TpCleaning {
         proposed: Some(copy_text(transformed.as_str())?),
@@ -2877,12 +3035,13 @@ unsafe fn run_recipe(
     // SAFETY: Upheld by the caller.
     let recipe = unsafe { recipe_from_raw(recipe_ptr, recipe_len) }?;
     let unit = InputUnit::of(&input);
+    let ingress = json::Ingress::of(&input);
     let Some(policy) = policy else {
         return match cleaning::transform(&recipe, input, &options) {
             Ok(transformed) => {
                 let changes = change_view::proposed_changes(&transformed, &options)
                     .map_err(changes_status)?;
-                cleaning_handle(&transformed, Some(&changes), unit, None)
+                cleaning_handle(&transformed, Some(&changes), unit, &ingress, None)
             }
             Err(error) => transform_stop(error, &recipe),
         };
@@ -2909,6 +3068,7 @@ unsafe fn run_recipe(
                 cleaned.transformed(),
                 changes.as_ref(),
                 unit,
+                &ingress,
                 Some(admission),
             )
         }
@@ -2916,18 +3076,27 @@ unsafe fn run_recipe(
     }
 }
 
-/// Clear `*out` and `*err_len`, then store the handle `make` gives, or write why it stopped.
+/// Check the diagnostic descriptor, clear `*out`, then store the handle `make` gives, or write
+/// why it stopped to the diagnostic.
 ///
 /// # Safety
-/// `out` must be `NULL` or writable, and if non-null, `err_len` writable and `err_buf` writable
-/// for `err_cap` bytes.
+/// `out` must be `NULL` or writable, and `diagnostic` as for [`begin_diagnostic`].
 unsafe fn store_cleaning(
     out: *mut *mut TpCleaning,
-    err_buf: *mut u8,
-    err_cap: usize,
-    err_len: *mut usize,
+    diagnostic: *mut tp_diagnostic_t,
     make: impl FnOnce() -> Result<*mut TpCleaning, Stop>,
 ) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    let diagnostic = match unsafe { begin_diagnostic(diagnostic) } {
+        Ok(diagnostic) => diagnostic,
+        Err(status) => {
+            if !out.is_null() {
+                // SAFETY: `out` is non-null and the caller guarantees it is writable.
+                unsafe { *out = ptr::null_mut() };
+            }
+            return status;
+        }
+    };
     let mut stopped = None;
     // SAFETY: Upheld by the caller.
     let status = unsafe {
@@ -2939,9 +3108,10 @@ unsafe fn store_cleaning(
             })
         })
     };
-    let message = stopped.unwrap_or(Stop::Status(status));
-    // SAFETY: Upheld by the caller.
-    unsafe { write_diagnostic(&message, err_buf, err_cap, err_len) };
+    if let Some(stop) = stopped {
+        // SAFETY: Checked above and upheld by the caller.
+        unsafe { diagnose(diagnostic.as_ref(), &stop) };
+    }
     status
 }
 
@@ -2953,8 +3123,9 @@ unsafe fn store_cleaning(
 /// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
 /// - `options` must be non-null and valid for reads.
 /// - `out_cleaning` must be non-null and writable.
-/// - If non-null, `err_len` must be writable and `err_buf` writable for `err_cap` bytes.
-#[unsafe(no_mangle)]
+/// - If non-null, `diagnostic` must be writable for the `size` it starts with, and its `buf`
+///   writable for `cap` bytes.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_transform_bytes(
     recipe_ptr: *const u8,
     recipe_len: usize,
@@ -2963,13 +3134,11 @@ pub unsafe extern "C" fn tp_transform_bytes(
     input_len: usize,
     options: *const tp_options_t,
     out_cleaning: *mut *mut TpCleaning,
-    err_buf: *mut u8,
-    err_cap: usize,
-    err_len: *mut usize,
+    diagnostic: *mut tp_diagnostic_t,
 ) -> TpStatus {
     // SAFETY: Upheld by the caller.
     unsafe {
-        store_cleaning(out_cleaning, err_buf, err_cap, err_len, || {
+        store_cleaning(out_cleaning, diagnostic, || {
             let input = slice_from_raw_bytes(input_ptr, input_len)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT)
                 .and_then(|bytes| byte_input(encoding, bytes));
@@ -2985,8 +3154,9 @@ pub unsafe extern "C" fn tp_transform_bytes(
 /// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
 /// - `options` must be non-null and valid for reads.
 /// - `out_cleaning` must be non-null and writable.
-/// - If non-null, `err_len` must be writable and `err_buf` writable for `err_cap` bytes.
-#[unsafe(no_mangle)]
+/// - If non-null, `diagnostic` must be writable for the `size` it starts with, and its `buf`
+///   writable for `cap` bytes.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_transform_utf16(
     recipe_ptr: *const u8,
     recipe_len: usize,
@@ -2994,13 +3164,11 @@ pub unsafe extern "C" fn tp_transform_utf16(
     units_len: usize,
     options: *const tp_options_t,
     out_cleaning: *mut *mut TpCleaning,
-    err_buf: *mut u8,
-    err_cap: usize,
-    err_len: *mut usize,
+    diagnostic: *mut tp_diagnostic_t,
 ) -> TpStatus {
     // SAFETY: Upheld by the caller.
     unsafe {
-        store_cleaning(out_cleaning, err_buf, err_cap, err_len, || {
+        store_cleaning(out_cleaning, diagnostic, || {
             let input = slice_from_raw_u16(units_ptr, units_len)
                 .map(Input::Utf16Units)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT);
@@ -3017,8 +3185,9 @@ pub unsafe extern "C" fn tp_transform_utf16(
 /// - If `recipe_len > 0`, `recipe_ptr` must be non-null and valid for `recipe_len` bytes.
 /// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
 /// - `out_cleaning` must be non-null and writable.
-/// - If non-null, `err_len` must be writable and `err_buf` writable for `err_cap` bytes.
-#[unsafe(no_mangle)]
+/// - If non-null, `diagnostic` must be writable for the `size` it starts with, and its `buf`
+///   writable for `cap` bytes.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_clean_bytes(
     policy: *const TpPolicy,
     recipe_ptr: *const u8,
@@ -3028,13 +3197,11 @@ pub unsafe extern "C" fn tp_clean_bytes(
     input_len: usize,
     options: *const tp_options_t,
     out_cleaning: *mut *mut TpCleaning,
-    err_buf: *mut u8,
-    err_cap: usize,
-    err_len: *mut usize,
+    diagnostic: *mut tp_diagnostic_t,
 ) -> TpStatus {
     // SAFETY: Upheld by the caller.
     unsafe {
-        store_cleaning(out_cleaning, err_buf, err_cap, err_len, || {
+        store_cleaning(out_cleaning, diagnostic, || {
             let input = slice_from_raw_bytes(input_ptr, input_len)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT)
                 .and_then(|bytes| byte_input(encoding, bytes));
@@ -3050,8 +3217,9 @@ pub unsafe extern "C" fn tp_clean_bytes(
 /// - If `recipe_len > 0`, `recipe_ptr` must be non-null and valid for `recipe_len` bytes.
 /// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
 /// - `out_cleaning` must be non-null and writable.
-/// - If non-null, `err_len` must be writable and `err_buf` writable for `err_cap` bytes.
-#[unsafe(no_mangle)]
+/// - If non-null, `diagnostic` must be writable for the `size` it starts with, and its `buf`
+///   writable for `cap` bytes.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_clean_utf16(
     policy: *const TpPolicy,
     recipe_ptr: *const u8,
@@ -3060,13 +3228,11 @@ pub unsafe extern "C" fn tp_clean_utf16(
     units_len: usize,
     options: *const tp_options_t,
     out_cleaning: *mut *mut TpCleaning,
-    err_buf: *mut u8,
-    err_cap: usize,
-    err_len: *mut usize,
+    diagnostic: *mut tp_diagnostic_t,
 ) -> TpStatus {
     // SAFETY: Upheld by the caller.
     unsafe {
-        store_cleaning(out_cleaning, err_buf, err_cap, err_len, || {
+        store_cleaning(out_cleaning, diagnostic, || {
             let input = slice_from_raw_u16(units_ptr, units_len)
                 .map(Input::Utf16Units)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT);
@@ -3080,7 +3246,7 @@ pub unsafe extern "C" fn tp_clean_utf16(
 /// # Safety
 /// `cleaning` must either be `NULL` or a handle returned by `tp_transform_*` or `tp_clean_*`
 /// that has not already been freed and has no active concurrent readers.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_cleaning_free(cleaning: *mut TpCleaning) {
     // SAFETY: Upheld by the caller.
     unsafe { free_handle(cleaning) }
@@ -3090,7 +3256,7 @@ pub unsafe extern "C" fn tp_cleaning_free(cleaning: *mut TpCleaning) {
 ///
 /// # Safety
 /// If `cleaning` is non-null, it must point to a live `TpCleaning`.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_cleaning_outcome(cleaning: *const TpCleaning) -> TpCleaningOutcome {
     // SAFETY: Upheld by the caller.
     match unsafe { cleaning.as_ref() }.map(|c| c.proposed.is_some()) {
@@ -3105,7 +3271,7 @@ pub unsafe extern "C" fn tp_cleaning_outcome(cleaning: *const TpCleaning) -> TpC
 /// # Safety
 /// - `cleaning` must be `NULL` or point to a live `TpCleaning`.
 /// - `out_ptr` and `out_len` must be non-null and writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_cleaning_proposed_utf8(
     cleaning: *const TpCleaning,
     out_ptr: *mut *const u8,
@@ -3128,7 +3294,7 @@ pub unsafe extern "C" fn tp_cleaning_proposed_utf8(
 ///
 /// # Safety
 /// `cleaning` must be `NULL` or point to a live `TpCleaning`.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_cleaning_admission(cleaning: *const TpCleaning) -> *const TpAdmission {
     // SAFETY: Upheld by the caller.
     unsafe { cleaning.as_ref() }
@@ -3143,7 +3309,7 @@ pub unsafe extern "C" fn tp_cleaning_admission(cleaning: *const TpCleaning) -> *
 /// - `cleaning` must be `NULL` or point to a live `TpCleaning`.
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_cleaning_json(
     cleaning: *const TpCleaning,
     out_buf: *mut u8,
@@ -3157,7 +3323,7 @@ pub unsafe extern "C" fn tp_cleaning_json(
         };
         // SAFETY: `out_buf`/`out_len` validity upheld by caller.
         unsafe {
-            write_json(out_buf, out_cap, out_len, |sink| {
+            write_text(out_buf, out_cap, out_len, |sink| {
                 sink.write_str(&cleaning.record)
             })
         }
@@ -3224,7 +3390,7 @@ unsafe fn check_json(
     };
     // SAFETY: Upheld by the caller.
     unsafe {
-        write_json(out_buf, out_cap, out_len, |sink| {
+        write_text(out_buf, out_cap, out_len, |sink| {
             json::check(
                 sink,
                 style,
@@ -3246,7 +3412,7 @@ unsafe fn check_json(
 /// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
 /// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
 ///   `out_cap > 0`.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_check_bytes(
     policy: *const TpPolicy,
     encoding: TpEncoding,
@@ -3275,7 +3441,7 @@ pub unsafe extern "C" fn tp_check_bytes(
 /// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
 /// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
 ///   `out_cap > 0`.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_check_utf16(
     policy: *const TpPolicy,
     units_ptr: *const u16,
@@ -3294,6 +3460,190 @@ pub unsafe extern "C" fn tp_check_utf16(
             check_json(policy, input, options, out_buf, out_cap, out_len)
         }
     })
+}
+
+/// Experimental tier 7: every experimental call, as typed function pointers in an exact layout.
+/// [`tp_experimental_api`] returns the one table, which is immutable and lives as long as the
+/// library. A later tier is a new table type, never this one grown, and a library that drops
+/// tier 7 returns `NULL` for it, so a program built for it starts and keeps stable admission.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct tp_experimental_v7_t {
+    pub admission_checks_not_run: unsafe extern "C" fn(*const TpAdmission) -> TpChecks,
+    pub admission_finding_count: unsafe extern "C" fn(*const TpAdmission, *mut usize) -> TpStatus,
+    pub admission_finding:
+        unsafe extern "C" fn(*const TpAdmission, usize, *mut tp_finding_t) -> TpStatus,
+    pub admission_finding_reason:
+        unsafe extern "C" fn(*const TpAdmission, usize, usize, *mut tp_violation_t) -> TpStatus,
+    pub admission_finding_name:
+        unsafe extern "C" fn(*const TpAdmission, usize, *mut u8, usize, *mut usize) -> TpStatus,
+    pub admission_finding_describe:
+        unsafe extern "C" fn(*const TpAdmission, usize, *mut u8, usize, *mut usize) -> TpStatus,
+    pub admission_findings_json:
+        unsafe extern "C" fn(*const TpAdmission, *mut u8, usize, *mut usize) -> TpStatus,
+    pub inspection_format: unsafe extern "C" fn(*mut *const u8, *mut usize) -> TpStatus,
+    pub inspect_bytes: unsafe extern "C" fn(
+        *const u8,
+        usize,
+        TpEncoding,
+        *const u8,
+        usize,
+        *const tp_inspection_request_t,
+        *const tp_options_t,
+        *mut *mut TpInspection,
+    ) -> TpStatus,
+    pub inspect_utf16: unsafe extern "C" fn(
+        *const u8,
+        usize,
+        *const u16,
+        usize,
+        *const tp_inspection_request_t,
+        *const tp_options_t,
+        *mut *mut TpInspection,
+    ) -> TpStatus,
+    pub inspection_outcome: unsafe extern "C" fn(*const TpInspection) -> TpInspectionOutcome,
+    pub inspection_json:
+        unsafe extern "C" fn(*const TpInspection, *mut u8, usize, *mut usize) -> TpStatus,
+    pub inspection_free: unsafe extern "C" fn(*mut TpInspection),
+    pub review_bytes: unsafe extern "C" fn(
+        *const u8,
+        usize,
+        TpEncoding,
+        *const u8,
+        usize,
+        TpMedium,
+        u32,
+        *const tp_options_t,
+        *mut *mut TpReview,
+    ) -> TpStatus,
+    pub review_utf16: unsafe extern "C" fn(
+        *const u8,
+        usize,
+        *const u16,
+        usize,
+        TpMedium,
+        u32,
+        *const tp_options_t,
+        *mut *mut TpReview,
+    ) -> TpStatus,
+    pub review_outcome: unsafe extern "C" fn(*const TpReview) -> TpReviewOutcome,
+    pub review_json: unsafe extern "C" fn(*const TpReview, *mut u8, usize, *mut usize) -> TpStatus,
+    pub review_free: unsafe extern "C" fn(*mut TpReview),
+    pub transform_bytes: unsafe extern "C" fn(
+        *const u8,
+        usize,
+        TpEncoding,
+        *const u8,
+        usize,
+        *const tp_options_t,
+        *mut *mut TpCleaning,
+        *mut tp_diagnostic_t,
+    ) -> TpStatus,
+    pub transform_utf16: unsafe extern "C" fn(
+        *const u8,
+        usize,
+        *const u16,
+        usize,
+        *const tp_options_t,
+        *mut *mut TpCleaning,
+        *mut tp_diagnostic_t,
+    ) -> TpStatus,
+    pub clean_bytes: unsafe extern "C" fn(
+        *const TpPolicy,
+        *const u8,
+        usize,
+        TpEncoding,
+        *const u8,
+        usize,
+        *const tp_options_t,
+        *mut *mut TpCleaning,
+        *mut tp_diagnostic_t,
+    ) -> TpStatus,
+    pub clean_utf16: unsafe extern "C" fn(
+        *const TpPolicy,
+        *const u8,
+        usize,
+        *const u16,
+        usize,
+        *const tp_options_t,
+        *mut *mut TpCleaning,
+        *mut tp_diagnostic_t,
+    ) -> TpStatus,
+    pub cleaning_outcome: unsafe extern "C" fn(*const TpCleaning) -> TpCleaningOutcome,
+    pub cleaning_proposed_utf8:
+        unsafe extern "C" fn(*const TpCleaning, *mut *const u8, *mut usize) -> TpStatus,
+    pub cleaning_admission: unsafe extern "C" fn(*const TpCleaning) -> *const TpAdmission,
+    pub cleaning_json:
+        unsafe extern "C" fn(*const TpCleaning, *mut u8, usize, *mut usize) -> TpStatus,
+    pub cleaning_free: unsafe extern "C" fn(*mut TpCleaning),
+    pub check_bytes: unsafe extern "C" fn(
+        *const TpPolicy,
+        TpEncoding,
+        *const u8,
+        usize,
+        *const tp_options_t,
+        *mut u8,
+        usize,
+        *mut usize,
+    ) -> TpStatus,
+    pub check_utf16: unsafe extern "C" fn(
+        *const TpPolicy,
+        *const u16,
+        usize,
+        *const tp_options_t,
+        *mut u8,
+        usize,
+        *mut usize,
+    ) -> TpStatus,
+    pub scalar_name:
+        unsafe extern "C" fn(*const u8, usize, u32, *mut u8, usize, *mut usize) -> TpStatus,
+}
+
+/// The tier-7 table [`tp_experimental_api`] lends.
+static EXPERIMENTAL_V7: tp_experimental_v7_t = tp_experimental_v7_t {
+    admission_checks_not_run: tp_admission_checks_not_run,
+    admission_finding_count: tp_admission_finding_count,
+    admission_finding: tp_admission_finding,
+    admission_finding_reason: tp_admission_finding_reason,
+    admission_finding_name: tp_admission_finding_name,
+    admission_finding_describe: tp_admission_finding_describe,
+    admission_findings_json: tp_admission_findings_json,
+    inspection_format: tp_inspection_format,
+    inspect_bytes: tp_inspect_bytes,
+    inspect_utf16: tp_inspect_utf16,
+    inspection_outcome: tp_inspection_outcome,
+    inspection_json: tp_inspection_json,
+    inspection_free: tp_inspection_free,
+    review_bytes: tp_review_bytes,
+    review_utf16: tp_review_utf16,
+    review_outcome: tp_review_outcome,
+    review_json: tp_review_json,
+    review_free: tp_review_free,
+    transform_bytes: tp_transform_bytes,
+    transform_utf16: tp_transform_utf16,
+    clean_bytes: tp_clean_bytes,
+    clean_utf16: tp_clean_utf16,
+    cleaning_outcome: tp_cleaning_outcome,
+    cleaning_proposed_utf8: tp_cleaning_proposed_utf8,
+    cleaning_admission: tp_cleaning_admission,
+    cleaning_json: tp_cleaning_json,
+    cleaning_free: tp_cleaning_free,
+    check_bytes: tp_check_bytes,
+    check_utf16: tp_check_utf16,
+    scalar_name: tp_scalar_name,
+};
+
+/// Return the experimental function table of `requested_version` when this library implements
+/// exactly that tier, or `NULL`: 7 gives a [`tp_experimental_v7_t`]. The table is immutable,
+/// needs no release and is valid until the library is unloaded. This function is stable: every
+/// library of this major version exports it, even one with no experimental tier at all.
+#[unsafe(no_mangle)]
+pub extern "C" fn tp_experimental_api(requested_version: u32) -> *const c_void {
+    if requested_version == EXPERIMENTAL_TIER {
+        ptr::from_ref(&EXPERIMENTAL_V7).cast()
+    } else {
+        ptr::null()
+    }
 }
 
 /// WebAssembly linear-memory allocator keeping 8-byte alignment.

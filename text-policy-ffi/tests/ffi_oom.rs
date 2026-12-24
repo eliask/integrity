@@ -7,17 +7,17 @@ use std::ptr;
 use std::sync::Mutex;
 
 use text_policy_ffi::{
-    TP_ACTION_REJECT, TP_ACTION_REPAIR, TP_ENCODING_UTF8, TP_EXPERIMENTAL_ABI_VERSION,
-    TP_INSPECTION_COMPLETE, TP_INSPECTION_INVALID_ENCODING, TP_OUTCOME_PASS, TP_OUTCOME_REFUSE,
+    TP_ACTION_REJECT, TP_ACTION_REPAIR, TP_ENCODING_UTF8, TP_INSPECTION_COMPLETE,
+    TP_INSPECTION_INVALID_ENCODING, TP_OUTCOME_PASS, TP_OUTCOME_REFUSE,
     TP_STATUS_ALLOCATION_FAILED, TP_STATUS_BUFFER_TOO_SMALL, TP_STATUS_OK, TP_UNIT_BYTES,
     TP_UNIT_GRAPHEMES, TpAdmission, TpInspection, TpPolicy, TpPolicyBuilder, TpStatus,
-    tp_admission_free, tp_admission_json, tp_admission_outcome, tp_admit_bytes, tp_editions_json,
-    tp_inspect_bytes, tp_inspection_free, tp_inspection_json, tp_inspection_outcome,
-    tp_inspection_request_t, tp_options_for_max_input, tp_options_t, tp_policy_builder_action,
-    tp_policy_builder_build, tp_policy_builder_free, tp_policy_builder_limit,
-    tp_policy_builder_new, tp_policy_builder_preset, tp_policy_builder_repertoire_any,
-    tp_policy_builder_repertoire_pack, tp_policy_error_t, tp_policy_free, tp_policy_parse,
-    tp_policy_settings_json, tp_policy_string,
+    tp_admission_free, tp_admission_json, tp_admission_outcome, tp_admit_bytes, tp_diagnostic_t,
+    tp_editions_json, tp_inspect_bytes, tp_inspection_free, tp_inspection_json,
+    tp_inspection_outcome, tp_inspection_request_t, tp_options_for_max_input, tp_options_t,
+    tp_policy_builder_action, tp_policy_builder_build, tp_policy_builder_free,
+    tp_policy_builder_limit, tp_policy_builder_new, tp_policy_builder_preset,
+    tp_policy_builder_repertoire_any, tp_policy_builder_repertoire_pack, tp_policy_error_t,
+    tp_policy_free, tp_policy_parse, tp_policy_settings_json, tp_policy_string,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -152,13 +152,7 @@ fn build_policy() -> (TpStatus, *mut TpPolicy) {
             tp_policy_builder_free(builder);
             return (status, policy);
         }
-        let status = tp_policy_builder_build(
-            builder,
-            &raw mut policy,
-            ptr::null_mut(),
-            0,
-            ptr::null_mut(),
-        );
+        let status = tp_policy_builder_build(builder, &raw mut policy);
         tp_policy_builder_free(builder);
         (status, policy)
     }
@@ -167,8 +161,12 @@ fn build_policy() -> (TpStatus, *mut TpPolicy) {
 fn parse_policy(text: &[u8]) -> (TpStatus, *mut TpPolicy) {
     let mut policy: *mut TpPolicy = ptr::null_mut();
     let mut error = tp_policy_error_t::default();
-    let mut err_buf = [0u8; 64];
-    let mut err_len = 0usize;
+    let mut words = [0u8; 64];
+    let mut diagnostic = tp_diagnostic_t {
+        buf: words.as_mut_ptr(),
+        cap: words.len(),
+        ..tp_diagnostic_t::default()
+    };
     // SAFETY: Valid input bytes and stack output slots.
     let status = unsafe {
         tp_policy_parse(
@@ -176,9 +174,7 @@ fn parse_policy(text: &[u8]) -> (TpStatus, *mut TpPolicy) {
             text.len(),
             &raw mut policy,
             &raw mut error,
-            err_buf.as_mut_ptr(),
-            err_buf.len(),
-            &raw mut err_len,
+            &raw mut diagnostic,
         )
     };
     (status, policy)
@@ -275,13 +271,7 @@ fn policy_with(preset: &str, rule: &str, action: u32, max_bytes: Option<u64>) ->
             );
         }
         assert_eq!(
-            tp_policy_builder_build(
-                builder,
-                &raw mut policy,
-                ptr::null_mut(),
-                0,
-                ptr::null_mut()
-            ),
+            tp_policy_builder_build(builder, &raw mut policy),
             TP_STATUS_OK
         );
         tp_policy_builder_free(builder);
@@ -318,7 +308,6 @@ fn admit(policy: *const TpPolicy, input: &[u8]) -> (TpStatus, *mut TpAdmission) 
 
 /// Every feature, keeping every occurrence and character.
 const EVERYTHING: tp_inspection_request_t = tp_inspection_request_t {
-    version: TP_EXPERIMENTAL_ABI_VERSION,
     occurrences: u32::MAX,
     occurrences_per_feature: u32::MAX,
     characters: u32::MAX,
