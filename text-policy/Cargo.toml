@@ -173,5 +173,5 @@ name = "worst_case"
 required-features = ["edition-u18", "anatomy", "emoji-data", "pack-latin-text"]
 
 [[test]]
-name = "invisibles_audit"
-required-features = ["edition-u18", "emoji-data"]
+name = "reference_tables"
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data"]

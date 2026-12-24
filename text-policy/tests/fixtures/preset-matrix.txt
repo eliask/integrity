@@ -1,0 +1,64 @@
+# What each preset does with text that has led to inconsistent descriptions: the rows of the preset
+# table in docs/policies.md and of the per-preset results in docs/hidden-text-techniques.md.
+# Expected outcomes are written by hand from the reviewed decisions and are never regenerated from
+# the implementation; tests/reference_tables.rs runs each row under prose@1, label@1 and source@1,
+# fails on any difference, and only then renders the tables the pages must show.
+#
+# Columns, separated by |:
+#   id | pages | text | code points | prose@1 | label@1 | source@1 | to change it
+# pages: policies, techniques or both.
+# text: what the row shows, in Markdown; code points: the input, read as a file's UTF-8 bytes.
+# Outcomes are those of tests/fixtures/invisibles/audit-cases.txt, plus `signature` (accepted
+#   unchanged, with a leading U+FEFF read as the file's encoding rather than its text).
+# to change it: for a policies row, how a field changes the outcome, in Markdown.
+
+ligature|policies|A Latin ligature, such as U+FB01 for fi|FB01 006E 0065|pass|repair:latin-ligatures@1=0066 0069 006E 0065|pass|`latin-ligatures@1=reject`; `latin-text@1` admits them
+quotes|policies|Curly quotes and apostrophes|2018 0061 2019 0020 0069 0074 2019 0073|pass|pass|pass|No rule or pack refuses them: every pack shares them; check in the application
+dashes|policies|En and em dashes|0031 2013 0032 0020 2014 0020 0061|pass|pass|pass|The same as curly quotes
+two-spaces|policies|Two spaces in a row|0061 0020 0020 0062|pass|refuse:repeated-spaces@1|pass|`repeated-spaces@1=reject`
+no-break-space|policies|A no-break space, as in 10 000|0031 0030 00A0 0030 0030 0030|pass|repair:space-variants@1=0031 0030 0020 0030 0030 0030|pass|`space-variants@1=reject`
+ideographic-space|policies|An ideographic space between Latin words|004A 006F 0068 006E 3000 0053 006D 0069 0074 0068|refuse:nonstandard-separators@1|repair:space-variants@1=004A 006F 0068 006E 0020 0053 006D 0069 0074 0068|refuse:nonstandard-separators@1|Beside Chinese, Japanese or Korean text it passes every preset
+fullwidth|both|Fullwidth letters|FF33 FF2F FF2E FF39|pass|pass|pass|`width-forms@1=reject`, for identifier-like fields
+superscript|policies|A superscript digit, such as U+00B2 SUPERSCRIPT TWO|006D 00B2|pass|refuse:styled-alphanumerics@1|pass|`styled-alphanumerics@1=reject`
+math-bold|both|Mathematical bold letters|1D41A 1D41B|pass|refuse:styled-alphanumerics@1|pass|`styled-alphanumerics@1=reject`
+roman-numeral|policies|A Roman numeral character, such as U+2167 for VIII|2167|pass|refuse:styled-alphanumerics@1|pass|`styled-alphanumerics@1=reject`
+parenthesized|policies|A parenthesized letter, such as U+249C for (a)|249C|pass|refuse:styled-alphanumerics@1|pass|`styled-alphanumerics@1=reject`
+punctuated|policies|A digit with a full stop, such as U+2488 for 1.|2488|pass|refuse:styled-alphanumerics@1|pass|`styled-alphanumerics@1=reject`
+whole-script|both|A word spelled entirely with Cyrillic lookalikes of Latin letters|0430 0440 0440 04CF 0435|pass|pass|pass|A writing-system pack, such as `latin-text@1`, keeps other scripts out of a field
+whole-script-host|policies|The same word in a host name|0430 0440 0440 04CF 0435 002E 0063 006F 006D|pass|pass|pass|No preset reads host names; compare the host in the application
+homoglyph|techniques|A Cyrillic letter inside a Latin word|0070 0430 0079 0070 0061 006C|pass|refuse:mixed-script-words@1|pass|
+stacked-marks|techniques|Seven combining marks on one letter|0061 0301 0301 0301 0301 0301 0301 0301|refuse:excessive-marks@1|refuse:excessive-marks@1|pass|
+direction-mark|both|A direction mark at the end of a right-to-left name|05E9 05DC 05D5 05DD 200F|pass|refuse:direction-marks@1|refuse:direction-marks@1|`direction-marks@1=reject`; reviewed localization data checked with `source@1` permits it
+direction-marks-repeated|policies|Two direction marks in a row|05E9 05DC 05D5 05DD 200E 200E 0020 0035|pass|refuse:direction-marks@1|refuse:direction-marks@1|`direction-marks@1=reject`
+bidi-override|techniques|A right-to-left override|0061 202E 0062|refuse:bidi-controls@1+invisibles@1|refuse:bidi-controls@1+invisibles@1|refuse:bidi-controls@1+invisibles@1|
+word-joiner|both|A word joiner between two characters, as in base+delta|0062 0061 0073 0065 2060 002B 0064 0065 006C 0074 0061|pass|repair:word-joiners@1=0062 0061 0073 0065 002B 0064 0065 006C 0074 0061|refuse:word-joiners@1|`word-joiners@1=reject`
+thin-space-bracket|policies|A thin space bracketed by word joiners|0061 2060 2009 2060 0062|pass|repair:space-variants@1+word-joiners@1=0061 0020 0062|refuse:word-joiners@1|`word-joiners@1=reject`
+soft-hyphen|both|A soft hyphen inside a word|0069 0067 00AD 006E 006F 0072 0065|pass|repair:soft-hyphens@1=0069 0067 006E 006F 0072 0065|refuse:soft-hyphens@1|`soft-hyphens@1=reject`
+zero-width-space|both|A zero-width space inside a Latin word|0069 0067 200B 006E 006F 0072 0065|repair:paste-debris@1=0069 0067 006E 006F 0072 0065|repair:paste-debris@1=0069 0067 006E 006F 0072 0065|refuse:invisibles@1|`paste-debris@1=reject` refuses it instead of removing it
+word-break|policies|A zero-width space between Thai words|0E15 0E32 200B 0E01 0E25 0E21|pass|pass|pass|None: it marks the break between words
+word-break-repeated|policies|Two zero-width spaces between Thai words|0E15 0E32 200B 200B 0E01 0E25 0E21|repair:paste-debris@1=0E15 0E32 200B 0E01 0E25 0E21|repair:paste-debris@1=0E15 0E32 200B 0E01 0E25 0E21|refuse:invisibles@1|`paste-debris@1=reject` refuses the second instead of removing it
+non-joiner-before-mark|policies|A non-joiner before a Hebrew meteg, which places the meteg|05D0 05B2 200C 05BD|pass|pass|pass|None: it is a documented spelling
+arabic-mark-after-joiner|policies|An Arabic vowel mark after a non-joiner, where it belongs before it|0645 06CC 200C 064E 062E 0648|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|Refused by every preset
+registered-selectors|both|Variation selectors after their registered bases|263A FE0F 2764 FE0E|pass|pass|pass|None: each pair is a registered spelling; a writing-system pack refuses those symbols
+ideographic-selector|policies|An ideographic variation selector after its registered base|845B E0100|pass|pass|pass|A writing-system pack admits only its own spellings
+emoji-selector|policies|U+FE0F after an emoji that has no registered pair, such as U+1F99C PARROT|1F99C FE0F|pass|pass|pass|`emoji@1=reject` refuses the emoji
+unexpected-selector|policies|A variation selector after a letter that has no registered variant|0061 FE0F|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|Refused by every preset
+selector-run|both|A run of variation selectors after a letter|0041 FE00 FE01 FE02|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|Refused by every preset
+skin-tone|policies|A skin-tone swatch on its own|0063 0070 003D 0022 1F3FB 0022|pass|pass|pass|`emoji@1=reject`
+skin-tone-after-space|policies|A skin-tone swatch directly after a space|0061 0020 1F3FB 0062|refuse:detached-marks@1|refuse:detached-marks@1|pass|`detached-marks@1=reject`
+number-sign|policies|A prepended concatenation mark, such as U+0600 ARABIC NUMBER SIGN, before digits|0600 0661 0662 0663|pass|pass|pass|None: it is a visible sign
+tags|techniques|Tag characters that spell hi|006F 006B E0068 E0069|refuse:invisibles@1+tag-payloads@1|refuse:invisibles@1+tag-payloads@1|refuse:invisibles@1+tag-payloads@1|
+flag|techniques|The flag of England, a tag sequence|1F3F4 E0067 E0062 E0065 E006E E0067 E007F|pass|pass|pass|
+line-separator|both|U+2028 LINE SEPARATOR between words|0061 2028 0062|refuse:nonstandard-separators@1|refuse:line-breaks@1+nonstandard-separators@1|refuse:nonstandard-separators@1|Refused by every preset
+braille-blank|both|U+2800 BRAILLE PATTERN BLANK between words outside Braille|0078 0020 2800 0020 0079|pass|refuse:blank-substitutes@1|refuse:blank-substitutes@1|`blank-substitutes@1=reject`
+null-notehead|techniques|U+1D159 MUSICAL SYMBOL NULL NOTEHEAD alone|1D159|pass|refuse:blank-substitutes@1+blank@1|refuse:blank-substitutes@1|
+hangul-filler|both|U+3164 HANGUL FILLER alone|3164|refuse:invisibles@1|refuse:blank@1+invisibles@1|refuse:invisibles@1|Refused by every preset
+object-replacement|policies|U+FFFC OBJECT REPLACEMENT CHARACTER|0061 FFFC 0062|refuse:object-replacements@1|refuse:object-replacements@1|refuse:object-replacements@1|Refused by every preset
+unassigned|policies|An unassigned code point, such as U+0378|0061 0378 0062|refuse:unassigned@1|refuse:unassigned@1|refuse:unassigned@1|Refused by every preset
+private-use|both|A private-use character, such as U+E000|0061 E000 0062|refuse:private-use@1|refuse:private-use@1|pass|`private-use@1=reject`; `source@1` keeps icon-font characters
+bom|policies|A byte-order mark at the start of a file|FEFF 0061|repair:paste-debris@1=0061|repair:paste-debris@1=0061|signature|`bom=text` checks the signature as text, which `source@1` then refuses
+bom-before-shebang|policies|A byte-order mark before the #! of a script|FEFF 0023 0021 002F 0062 0069 006E 002F 0073 0068|repair:paste-debris@1=0023 0021 002F 0062 0069 006E 002F 0073 0068|repair:paste-debris@1=0023 0021 002F 0062 0069 006E 002F 0073 0068|refuse:invisibles@1|Save the script without the signature
+form-feed-alone|policies|A form feed alone on its line, as a page break|0061 000A 000C 000A 0062|refuse:controls-except-lf@1|refuse:controls-except-lf@1+line-breaks@1|pass|`source-controls@1` passes it; the other control rules refuse it
+form-feed-in-line|policies|A form feed with text on its line|0061 000C 0062|refuse:controls-except-lf@1|refuse:controls-except-lf@1+line-breaks@1|refuse:source-controls@1|Refused by every preset
+escape|techniques|Terminal escape sequences|006F 006B 0020 001B 005B 0038 006D 0068 0069 0064 0064 0065 006E 001B 005B 0030 006D|refuse:controls-except-lf@1|refuse:controls-except-lf@1|refuse:source-controls@1|
+lone-cr|techniques|A carriage return with no line feed after it|0076 0069 0073 0069 0062 006C 0065 000D 0068 0069 0064 0064 0065 006E|repair:cr@1=0076 0069 0073 0069 0062 006C 0065 000A 0068 0069 0064 0064 0065 006E|refuse:line-breaks@1|refuse:source-controls@1|

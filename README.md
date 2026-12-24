@@ -67,6 +67,8 @@ What text does in practice that you would not expect, from emoji selectors in RE
 
 The ways text is hidden from language models and reviewers, and which of them a character check closes: [hidden-text techniques](docs/hidden-text-techniques.md).
 
+Which invisible characters writing systems need, in which contexts, on what source, and what each preset does with them: [invisible characters that writing systems need](text-policy/docs/legitimate-invisibles.md).
+
 ## License
 
 Project code is MIT-licensed. When redistributing `text-policy`, include the notices listed for the components and tests you ship. [License](LICENSE) · [text-policy redistribution notices](bounded-unicode/src/normalization/LICENSES.md)
