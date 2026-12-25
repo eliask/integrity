@@ -184,6 +184,21 @@ prompt.txt:1:21: warning[tag-payload]: 6 hidden tag letters; hidden text (do not
 
 GitHub annotations and SARIF give only the length of hidden tag text and of a run of variation selectors, since a bot that reads them would read the hidden instructions too. JSON gives decoded hidden text in two fields, `tags.text` for tag characters and `possible_bytes.text` for variation selectors, and the text report shows both.
 
+## Check extracted text
+
+OCR and automated text extraction introduce Cyrillic and Greek lookalikes inside Latin words (such as U+0415 CYRILLIC CAPITAL LETTER IE in `EU`), C1 control characters (U+0080 to U+009F) from legacy code pages read as Latin-1, U+FFFD replacement characters where bytes were lost, and stray invisible characters. Constrain extracted text with a pinned field policy whenever you know its writing system, and run the inspector beside it when more than one script is allowed or no pack is selected. Almost no text is unconstrained, therefore constrain it.
+
+```sh
+text-inspect --policy prose@1 --allow latin-text@1 extracted.txt
+text-inspect extracted.txt
+```
+
+Store the pinned string from `--print-policy-string --policy prose@1 --allow latin-text@1` so every run checks the same rules; repeat `--allow` for any additional writing system the corpus actually contains (such as `greek-text@1`, `cyrillic-text@1`, or `east-asian-text@1`).
+
+- **What fails.** Exit status 1 fails either command: `refuse` when the policy rejects a character or rule violation, `attention` when the inspector warns (including `c1-control`, `replacement-character`, `mixed-script-word`, and hidden characters), and `invalid` when the bytes are not valid UTF-8. Exit status 3 means the file exceeded a cap and was not checked completely.
+- **When a pinned policy beats the inspector.** An unconstrained inspection only flags words that mix scripts: it passes a whole word spelled in Cyrillic lookalikes or a single stray Cyrillic letter standing alone. A field policy with writing-system packs (`prose@1` with `--allow latin-text@1`) refuses any Cyrillic or Greek letter outright, as well as C1 control characters, stray invisibles, and U+FFFD REPLACEMENT CHARACTER (which no pack covers), so unexpected scripts and lost bytes cannot slip through unnoticed.
+- **When to keep the inspector beside the policy.** Unrestricted `prose@1` (without `--allow`) passes U+FFFD REPLACEMENT CHARACTER with exit 0 (noting that the review warns about it), and a field that allows both Latin and Cyrillic passes a mixed-script word such as Cyrillic U+0415 inside `EU`. Running `text-inspect extracted.txt` alongside the policy check catches both as warnings (`replacement-character` and `mixed-script-word`) and exits 1.
+
 ## Clean pasted text
 
 Text copied from a PDF or a word processor can carry characters a field refuses, such as END OF TEXT (U+0003), FORM FEED, a Word line break (VERTICAL TAB) or a LINE SEPARATOR (U+2028). Check it against the field's policy; a refusal ends with the `clean` command that fixes what it names, which is the cleaning every client suggests:
