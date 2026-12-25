@@ -38,6 +38,20 @@ function wordSegments(location, sourceMap) {
   return Object.freeze(segments);
 }
 
+/**
+ * A mixed-script word in one line, each odd letter by its code, since it looks like the letter it
+ * imitates: "p[U+0430]ypal (Cyrillic)". `odd` holds the letters in the order of the word's segments.
+ */
+function wordSummary(segments, odd) {
+  const letters = [...odd].sort((a, b) => a.span[0] - b.span[0]);
+  let next = 0;
+  const text = segments
+    .map((seg) => (seg.odd ? `[${formatCodePointHex(letters[next++]?.scalar ?? 0)}]` : seg.text))
+    .join("");
+  const scripts = letters.length === 1 ? (letters[0].scripts ?? []).map((sc) => sc.name) : [];
+  return scripts.length > 0 ? `${text} (${formatListPlain(scripts)})` : text;
+}
+
 /** The text after a location to the end of its line, or null when the page does not hold that line. */
 function restOfLine(location, sourceMap) {
   const end = location.span[1];
@@ -193,6 +207,25 @@ export function buildReviewView({ review, phase, sourceMap, markers = [], catalo
       });
     });
 
+  // One line for the first warning, as the extension's headline gives it: the label, how many
+  // places, and the word, the hidden text's length or the character that shows it. Another kind
+  // of warning is counted, never dropped.
+  let summary = null;
+  if (review.outcome === "attention" && warnings.length > 0) {
+    const [top] = warnings;
+    const topLocation = items.find((item) => item.reason === top.reason) ?? null;
+    const oddLetters = topLocation?.word?.odd?.items ?? [];
+    const subject = topLocation?.word
+      ? wordSummary(top.word, oddLetters)
+      : topLocation?.tags
+        ? `${plural(topLocation.tags.length, "tag character")} spell hidden text`
+        : top.what;
+    const others = warnings.length - 1;
+    summary = `${top.label}${top.count > 1 ? ` (${count(top.count)})` : ""}${subject ? `: ${subject}` : ""}${
+      others > 0 ? `; ${plural(others, "other kind")} of warning below` : ""
+    }`;
+  }
+
   const descriptions = [];
   for (const [cls, name] of Object.entries(DESCRIBED_CLASS_NAMES)) {
     const reasons = review.reasons.filter((r) => String(r.class) === cls);
@@ -214,6 +247,7 @@ export function buildReviewView({ review, phase, sourceMap, markers = [], catalo
     status: "complete",
     outcome: review.outcome,
     headline,
+    summary,
     detail: size,
     warnings: Object.freeze(warnings),
     descriptions: Object.freeze(descriptions),

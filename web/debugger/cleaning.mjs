@@ -369,7 +369,7 @@ const SELECTOR_WORDS = Object.freeze({
  * replaces with a space because it stands inside a line, each ligature it spells as letters, the
  * byte-order-mark reading, and the cases to judge by hand.
  */
-function suggestionAdvice(suggestion, sourceMap) {
+function suggestionAdvice(suggestion, sourceMap, catalogueRules) {
   if (!suggestion) return [];
   const names = new Map(suggestion.names.map((n) => [n.scalar, n.name]));
   const advice = [];
@@ -391,8 +391,8 @@ function suggestionAdvice(suggestion, sourceMap) {
     const example = found.example === null ? null : String.fromCodePoint(found.example);
     advice.push(
       example
-        ? `${label}${at}${more} is inside a line, where it may have stood for a character, such as ${example} in text from a PDF: the suggestion writes a space there. For ${example}, use --replace ${formatCodePointHex(found.scalar)}=${formatCodePointHex(found.example)} in the command.`
-        : `${label}${at}${more} is inside a line, where it may have stood for a character: the suggestion writes a space there. To write that character instead, use --replace ${formatCodePointHex(found.scalar)}=U+XXXX in the command, with its code point.`,
+        ? `${label}${at}${more} is inside a line, where it may have stood for a character, such as ${example} in text from a PDF: the suggestion writes a space there. To write ${example} instead, type it in the text where the marked character is.`
+        : `${label}${at}${more} is inside a line, where it may have stood for a character: the suggestion writes a space there. To write that character instead, type it in the text where the marked character is.`,
     );
   }
   for (const cp of suggestion.spelled) {
@@ -407,12 +407,13 @@ function suggestionAdvice(suggestion, sourceMap) {
     } else if (manual.kind === "unresolved-spelling") {
       advice.push("A joiner or zero width space in a spelling that real text uses but no source documents is not removed automatically: check the word with someone who writes the language, and remove it only if it does nothing there.");
     } else if (manual.kind === "byte-order-mark-in-text") {
-      advice.push("A byte-order mark inside the text can keep a line from breaking or be the signature of a file joined onto another: use U+2060 WORD JOINER where the line must not break, or remove it if it is a signature, with --remove U+FEFF in the command.");
+      advice.push("A byte-order mark inside the text can keep a line from breaking or be the signature of a file joined onto another: use U+2060 WORD JOINER where the line must not break, or delete it from the text if it is a signature.");
     } else if (manual.kind === "direction-marks") {
+      const directionMarks = presentRule("direction-marks@1", catalogueRules).name;
       advice.push(
         manual.action === "repair"
-          ? "A direction mark controls reading order: check how the text reads without it, and if removing it is right, choose the field's repair on purpose: --repair direction-marks@1."
-          : "A direction mark controls reading order: check how the text reads without it; if the text is reviewed localization data, check it with the marks permitted: --permit direction-marks@1.",
+          ? `A direction mark controls reading order: check how the text reads without it, and if removing it is right, set ${directionMarks} to Repair in the rule list below.`
+          : `A direction mark controls reading order: check how the text reads without it; if the text is reviewed localization data, set ${directionMarks} to Permit in the rule list below.`,
       );
     }
   }
@@ -465,7 +466,7 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
       state.policyDraftError || state.policyLinkError
         ? null
         : cleaningCommand(state.policy, state.catalogueFields, state.cleanSteps, suggestion),
-    advice: Object.freeze(suggestionAdvice(suggestion, state.sourceMap)),
+    advice: Object.freeze(suggestionAdvice(suggestion, state.sourceMap, state.catalogueRules)),
     preview: null,
   };
   const status = (kind, heading, summary, extra = {}) =>
@@ -582,15 +583,23 @@ export function buildCleaningView({ state, markers, policyName, fieldActive }) {
       },
     );
   }
-  // Green only when the review leaves nothing; a copy only when the steps changed the text.
-  const heading = acceptedHeading(unchanged ? "Accepted" : "Accepted after cleaning", left);
+  // Green only when the field changed nothing and the review leaves nothing; a copy only when the
+  // steps changed the text. With no step chosen, the changes are the field's own repairs, which the
+  // verdict above counts: the text is not accepted "as it is", and the pill is not green.
+  const repairedByField = !anyChosen && clean.total > 0;
+  const heading = acceptedHeading(
+    repairedByField ? "Accepted with repairs" : unchanged ? "Accepted" : "Accepted after cleaning",
+    left,
+  );
   if (unchanged) {
+    const steps = unfixed.length > 0 ? `${changeNothing}, and ` : "";
+    const summary = repairedByField
+      ? `${steps}${steps ? "the field" : "The field"} accepts the text after its own repairs, which are shown above. No step is chosen, so nothing more is cleaned.`
+      : `${steps}${steps ? "the field" : "Nothing to clean: the field"} accepts the text as it is.`;
     return status(
-      nothingLeft(left) ? "accepted" : "accepted-unclear",
+      nothingLeft(left) ? (repairedByField ? "repaired" : "accepted") : "accepted-unclear",
       heading,
-      unfixed.length > 0
-        ? `${changeNothing}, and the field accepts the text as it is.`
-        : "Nothing to clean: the field accepts the text as it is.",
+      summary,
       { unfixed, unfixedHeading: unfixed.length > 0 ? "The steps cannot fix what the review found:" : null },
     );
   }

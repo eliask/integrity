@@ -50,6 +50,12 @@ function el(tag, props = {}, ...children) {
 const BIDI_OPENING_CONTROLS = new Set([0x202a, 0x202b, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068]);
 const BIDI_BOUNDARY_CONTROLS = new Set([0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]);
 
+// How many characters measureMarkerPosition probes, one DOM measurement each, on either side of a
+// marker that has no width of its own. Each measurement costs time in proportion to the text, so
+// an unbounded walk made the work per input the marker count (at most 64) times the text length
+// squared, and a text of 12,000 zero-width spaces never finished.
+const MAX_GLYPH_PROBE = 24;
+
 const KIND_PRIORITY = { refuse: 3, repair: 2, structure: 1 };
 
 function groupMeasuredMarkers(measuredItems) {
@@ -122,6 +128,9 @@ export function createMarkedTextView(container, callbacks = {}) {
   let fileInput = null;
   let openFileBtn = null;
   let sourceBadge = null;
+  let encodingPicker = null;
+  let encodingSelect = null;
+  let encodingHint = null;
 
   const root = el("section", {
     className: "itd-part itd-marked-text",
@@ -189,6 +198,20 @@ export function createMarkedTextView(container, callbacks = {}) {
       hidden: true,
     });
 
+    // How an opened file's bytes are read; shown only for a file.
+    encodingSelect = el("select", {
+      className: "itd-example-select",
+      "data-role": "file-encoding",
+    });
+    encodingSelect.addEventListener("change", () => callbacks.onFileEncoding?.(encodingSelect.value));
+    encodingPicker = el(
+      "label",
+      { className: "itd-example-picker", hidden: true },
+      el("span", { className: "itd-example-picker-label", textContent: "File encoding" }),
+      encodingSelect,
+    );
+    encodingHint = el("p", { className: "itd-file-encoding-hint", "data-role": "file-encoding-hint", hidden: true });
+
     const header = el(
       "div",
       { className: "itd-text-card-header" },
@@ -202,11 +225,13 @@ export function createMarkedTextView(container, callbacks = {}) {
         "div",
         { className: "itd-input-actions" },
         sourceBadge,
+        encodingPicker,
         openFileBtn,
         fileInput,
       ),
     );
     root.appendChild(header);
+    root.appendChild(encodingHint);
   }
 
   const markedList = el("div", {
@@ -639,7 +664,7 @@ export function createMarkedTextView(container, callbacks = {}) {
 
     // Walk backward on current line (e.g. collapsed ZWSP or CRLF at line end)
     let k = start;
-    while (k > 0 && text[k - 1] !== "\n") {
+    while (k > 0 && text[k - 1] !== "\n" && start - k < MAX_GLYPH_PROBE) {
       const r = document.createRange();
       r.setStart(mirrorTextNode, k - 1);
       r.setEnd(mirrorTextNode, k);
@@ -660,7 +685,7 @@ export function createMarkedTextView(container, callbacks = {}) {
 
     // Line start / index 0 (e.g. zero-width mark at start of line)
     let f = end;
-    while (f < textLen && text[f] !== "\n") {
+    while (f < textLen && text[f] !== "\n" && f - end < MAX_GLYPH_PROBE) {
       const r = document.createRange();
       r.setStart(mirrorTextNode, f);
       r.setEnd(mirrorTextNode, f + 1);
@@ -1294,6 +1319,19 @@ export function createMarkedTextView(container, callbacks = {}) {
           fileOpt.hidden = true;
           selExample.value = "__custom__";
         }
+      }
+
+      if (encodingPicker) {
+        const fe = vm.fileEncoding;
+        encodingPicker.hidden = !fe;
+        if (fe) {
+          if (encodingSelect.options.length !== fe.options.length) {
+            encodingSelect.replaceChildren(...fe.options.map((o) => el("option", { value: o.id, textContent: o.label })));
+          }
+          encodingSelect.value = fe.value;
+        }
+        encodingHint.hidden = !fe?.hint;
+        encodingHint.textContent = fe?.hint ?? "";
       }
 
       if (sourceBadge) {
