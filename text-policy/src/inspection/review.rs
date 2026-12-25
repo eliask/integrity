@@ -1223,6 +1223,11 @@ impl Classifier<'_> {
                 {
                     Reason::BoundaryNonJoiner
                 }
+                // A soft hyphen that repeats the one before it is the paste-debris match.
+                MatchKind::Scalar {
+                    scalar: '\u{00AD}',
+                    ..
+                } => Reason::SoftHyphen,
                 MatchKind::Scalar { scalar, classes } => invisible_reason(scalar, classes),
                 MatchKind::RepeatedWordBreak { .. } => Reason::ZeroWidthSpace,
                 MatchKind::MarkAfterJoiner { .. } => Reason::Joiner,

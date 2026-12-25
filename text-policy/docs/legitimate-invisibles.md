@@ -75,7 +75,7 @@ What would settle each: independent use in the same words, and a function in sha
   - **Presets.** `prose@1`: Passes. `label@1`: Removes U+00AD (`soft-hyphens@1`). `source@1`: Refuses (`soft-hyphens@1`). Review: Notes: soft hyphen.
   - **Evidence.** Documented spelling. **Implemented context.** `soft-hyphens@1`: every soft hyphen. **Source.** [TUS 23.2.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Line and Word Breaking, Hyphenation. **FLORES-200.** `soft-hyphens@1`: 11 of 255,143 Latin-script sentences; this sequence: none.
 - **W3n** `Wach\u{00AD}\u{00AD}stube`: two soft hyphens in a row, near miss of W3
-  - **Presets.** `prose@1`: Passes. `label@1`: Removes 2 U+00AD (`soft-hyphens@1`). `source@1`: Refuses (`soft-hyphens@1`). Review: Notes: soft hyphen.
+  - **Presets.** `prose@1`: Removes U+00AD (`paste-debris@1`). `label@1`: Removes 2 U+00AD (`soft-hyphens@1`). `source@1`: Refuses (`soft-hyphens@1`). Review: Notes: soft hyphen.
 - **W4** `f\u{200D}ine`: ZWJ requests f+i ligature
   - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: unjustified joiner.
   - **Evidence.** Deliberate restriction. **Implemented context.** None. **Source.** [TUS 23.2.2](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Cursive Connection and Ligatures, Implementation Notes. **FLORES-200.** this sequence: none.
@@ -236,7 +236,7 @@ What would settle each: independent use in the same words, and a function in sha
   - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`). Review: Notes: direction mark.
   - **Evidence.** Documented spelling. **Implemented context.** `direction-marks@1`: every direction mark. **Source.** [UAX #9](https://www.unicode.org/reports/tr9/tr9-52.html) implicit directional marks; [TUS 23.2.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Bidirectional Ordering Controls. **FLORES-200.** `direction-marks@1`: 52 of 44,198 Arabic-script sentences; this sequence: none.
 - **P18n** `\u{061C}\u{061C}4 - 1`: two ALM in a row, near miss of P18
-  - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`). Review: Notes: direction mark.
+  - **Presets.** `prose@1`: Removes U+061C (`paste-debris@1`). `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`). Review: Notes: direction mark.
 - **X5j** `\u{0628}\u{200D}\u{064E}\u{0633}`: Tashkil after ZWJ
   - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: unjustified joiner.
   - **Evidence.** Not a documented use. **Implemented context.** None. **Source.** [TUS 9.2](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-9/) Arabic, Tashkil Nonspacing Marks. **FLORES-200.** this sequence: none.
@@ -277,7 +277,7 @@ What would settle each: independent use in the same words, and a function in sha
   - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`). Review: Notes: direction mark.
   - **Evidence.** Documented spelling. **Implemented context.** `direction-marks@1`: every direction mark. **Source.** [UAX #9](https://www.unicode.org/reports/tr9/tr9-52.html) implicit directional marks; [TUS 23.2.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Bidirectional Ordering Controls. **FLORES-200.** `direction-marks@1`: 0 of 4,018 Hebrew sentences; this sequence: none.
 - **P17n** `\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200E}\u{200E} 5`: two LRM in a row, near miss of P17
-  - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`). Review: Notes: direction mark.
+  - **Presets.** `prose@1`: Removes U+200E (`paste-debris@1`). `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`). Review: Notes: direction mark.
 
 ## Indic and Southeast Asian
 

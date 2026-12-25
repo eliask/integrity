@@ -196,7 +196,7 @@ pub(crate) static RULES: [RuleText; 32] = [
         id: "paste-debris@1",
         title: "Hidden paste characters",
         summary: "A byte-order mark at the start, word joiners beside a space or another invisible character, and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. A zero-width space that separates Thai, Khmer, Lao or Myanmar words passes, and of several in a row there one is kept. A byte-order mark inside the text is left to the check for invisible characters, because it can be an old no-break space or the signature of a joined file.",
-        description: "A byte-order mark (U+FEFF) that starts the text; word joiners (U+2060) outside word-joining context; zero-width spaces (U+200B) outside Southeast Asian word-break context, and each after the first of a run in it; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them",
+        description: "A byte-order mark (U+FEFF) that starts the text; word joiners (U+2060) outside word-joining context; zero-width spaces (U+200B) outside Southeast Asian word-break context, and each after the first of a run in it; zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them; and each direction mark or soft hyphen that repeats the one before it, past U+200B and U+2060",
         content_label: None,
         repair_effect: Some("removes them"),
         next_step: "Remove the hidden character. Retyping the word removes it.",

@@ -4090,6 +4090,61 @@ fn a_non_joiner_after_a_word_final_virama_is_removed() {
     );
 }
 
+/// `paste-debris@1` keeps one of a run of the same direction mark or of soft hyphens, also across
+/// a U+200B or U+2060 it deletes between them, so `prose@1` repairs the run and its output passes
+/// again unchanged; a run of different direction marks stays as written, `label@1` refuses the
+/// mark that is left and `source@1` refuses every one.
+#[test]
+fn a_run_of_one_direction_mark_or_of_soft_hyphens_keeps_one() {
+    let [prose, label, source] =
+        [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1].map(|preset| {
+            PolicyBuilder::new(Edition::U18_0_2026)
+                .preset(preset)
+                .repertoire(Repertoire::unrestricted())
+                .build()
+                .unwrap()
+        });
+    for (text, accepted) in [
+        ("\u{05E9}\u{200F}\u{200F} 5", "\u{05E9}\u{200F} 5"),
+        ("a\u{200E}\u{200E}\u{200E}b", "a\u{200E}b"),
+        ("\u{0628}\u{061C}\u{061C}1", "\u{0628}\u{061C}1"),
+        ("ex\u{00AD}\u{00AD}ample", "ex\u{00AD}ample"),
+        // Across what the same pass deletes between them.
+        ("a\u{200E}\u{200B}\u{200E}b", "a\u{200E}b"),
+        ("ex\u{00AD}\u{2060}\u{00AD}ample", "ex\u{00AD}ample"),
+        // Beside a line end, a digit and punctuation.
+        ("1\u{200F}\u{200F}\n2", "1\u{200F}\n2"),
+        ("(\u{200E}\u{200E})", "(\u{200E})"),
+    ] {
+        let output = accept(&prose, text);
+        assert_eq!(output.as_str(), accepted, "{text:?}");
+        assert!(passes(&prose, accepted), "{accepted:?}");
+        assert_eq!(
+            witnesses(&refuse(&source, text))[0].split(' ').next(),
+            Some(if text.contains('\u{00AD}') {
+                "soft-hyphens@1"
+            } else {
+                "direction-marks@1"
+            }),
+            "{text:?}"
+        );
+    }
+    // A run of different marks, or marks apart, stays.
+    for text in [
+        "a\u{200F}\u{200E}b",
+        "a\u{200E}\u{200F}\u{200E}b",
+        "a\u{200E}x\u{200E}b",
+        "a\u{00AD}\u{200E}\u{00AD}b",
+    ] {
+        assert!(passes(&prose, text), "{text:?}");
+    }
+    // label@1 deletes the second and refuses the first.
+    assert_eq!(
+        witnesses(&refuse(&label, "a\u{200E}\u{200E}b")),
+        ["direction-marks@1 E[1,4)"]
+    );
+}
+
 /// A superscript two or three that ends a unit symbol passes `styled-alphanumerics@1`, so
 /// `label@1` accepts it: The Unicode Standard calls it "common legacy practice when referring to
 /// units of area and volume in general texts" (section 22.4). After a digit, inside a word, before

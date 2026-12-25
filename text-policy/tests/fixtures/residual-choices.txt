@@ -28,9 +28,9 @@ crlf|CRLF for LF|0061 000A 0062|0061 000D 000A 0062|closed:cr@1|plain-refused|ke
 nb-hyphen|U+2011 NON-BREAKING HYPHEN for a hyphen|0065 002D 006D 0061 0069 006C|0065 2011 006D 0061 0069 006C|kept|closed:hyphen-variants@1|kept
 saltillo|U+A78C LATIN SMALL LETTER SALTILLO for an apostrophe|0064 006F 006E 0027 0074|0064 006F 006E A78C 0074|kept|kept|kept
 soft-hyphen|A soft hyphen inside a word|0065 0078 0061 006D 0070 006C 0065|0065 0078 00AD 0061 006D 0070 006C 0065|kept|closed:soft-hyphens@1|refused:soft-hyphens@1
-soft-hyphens-repeated|Two soft hyphens for one|0065 0078 00AD 0061 006D 0070 006C 0065|0065 0078 00AD 00AD 0061 006D 0070 006C 0065|kept|closed-both:soft-hyphens@1|plain-refused
+soft-hyphens-repeated|Two soft hyphens for one|0065 0078 00AD 0061 006D 0070 006C 0065|0065 0078 00AD 00AD 0061 006D 0070 006C 0065|closed:paste-debris@1|closed-both:soft-hyphens@1|plain-refused
 lrm-beside-space|U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text|0061 0020 0062|0061 200E 0020 0062|kept|refused:direction-marks@1|refused:direction-marks@1
-lrm-repeated|Two left-to-right marks for one|0061 200E 0020 0062|0061 200E 200E 0020 0062|kept|plain-refused|plain-refused
+lrm-repeated|Two left-to-right marks for one|0061 200E 0020 0062|0061 200E 200E 0020 0062|closed:paste-debris@1|plain-refused|plain-refused
 zwnj-right-joining|U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right|06A9 0627 0631 0647 0627|06A9 0627 0631 200C 0647 0627|kept|kept|kept
 arabic-zwj|U+200D ZERO WIDTH JOINER between two joining Arabic letters, which asks for no ligature|0643 062A 0627 0628|0643 200D 062A 0627 0628|kept|kept|kept
 arabic-zwj-zwnj-zwj|ZWJ ZWNJ ZWJ between two joining Arabic letters, the longer spelling of the same request|0643 062A 0627 0628|0643 200D 200C 200D 062A 0627 0628|kept|kept|kept

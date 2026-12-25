@@ -29,7 +29,7 @@ W1n|not||Western|a run of word joiners|near miss of W1|0062 0061 0073 0065 2060 
 W2|documented|W2n|Western|WJ after VERTICAL FOUR DOTS in dictionary a.plomb|TUS 6.2.8 Hyphenation Point and Dictionary Syllabification|0061 205E 2060 0070 006C 006F 006D 0062|pass|repair:word-joiners@1=0061 205E 0070 006C 006F 006D 0062|refuse:word-joiners@1|
 W2n|not||Western|a word joiner beside a space|near miss of W2|0061 2060 0020 0070 006C 006F 006D 0062|repair:paste-debris@1=0061 0020 0070 006C 006F 006D 0062|repair:paste-debris@1=0061 0020 0070 006C 006F 006D 0062|refuse:invisibles@1|
 W3|documented|W3n|Western|Soft hyphen German Wach-stube|TUS 23.2.1 Line and Word Breaking, Hyphenation|0057 0061 0063 0068 00AD 0073 0074 0075 0062 0065|pass|repair:soft-hyphens@1=0057 0061 0063 0068 0073 0074 0075 0062 0065|refuse:soft-hyphens@1|
-W3n|not||Western|two soft hyphens in a row|near miss of W3|0057 0061 0063 0068 00AD 00AD 0073 0074 0075 0062 0065|pass|repair:soft-hyphens@1=0057 0061 0063 0068 0073 0074 0075 0062 0065|refuse:soft-hyphens@1|
+W3n|not||Western|two soft hyphens in a row|near miss of W3|0057 0061 0063 0068 00AD 00AD 0073 0074 0075 0062 0065|repair:paste-debris@1=0057 0061 0063 0068 00AD 0073 0074 0075 0062 0065|repair:soft-hyphens@1=0057 0061 0063 0068 0073 0074 0075 0062 0065|refuse:soft-hyphens@1|
 W4|restricted||Western|ZWJ requests f+i ligature|TUS 23.2.2 Cursive Connection and Ligatures, Implementation Notes|0066 200D 0069 006E 0065|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 W5|restricted||Western|ZWNJ blocks f+l ligature at compound seam (Auf-lage)|TUS 23.2.2 Cursive Connection and Ligatures, Non-joiner|0041 0075 0066 200C 006C 0061 0067 0065|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 W6|documented|W6n|Western|CGJ keeps acute above a ligature tie (t-s)|TUS 7.9 Combining Marks, Figure 7-11|0074 0361 034F 0301 0073|pass|pass|pass|
@@ -88,9 +88,9 @@ P15n|not||Hebrew|CGJ directly after a letter|near miss of P15|05D1 034F 05BD|ref
 P16|documented|P16n|Hebrew|CGJ: patah before hiriq (Yerushalaim ending)|TUS 23.2.4 Combining Grapheme Joiner, Blocking Reordering|05DC 05B7 034F 05B4 05DD|pass|pass|pass|
 P16n|not||Hebrew|CGJ between hiriq and patah, already in canonical order|near miss of P16|05DC 05B4 034F 05B7 05DD|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 P17|documented|P17n|Hebrew|LRM after Hebrew word before digit|UAX 9 implicit directional marks; TUS 23.2.5 Bidirectional Ordering Controls|05E9 05DC 05D5 05DD 200E 0020 0035|pass|refuse:direction-marks@1|refuse:direction-marks@1|
-P17n|not||Hebrew|two LRM in a row|near miss of P17|05E9 05DC 05D5 05DD 200E 200E 0020 0035|pass|refuse:direction-marks@1|refuse:direction-marks@1|
+P17n|not||Hebrew|two LRM in a row|near miss of P17|05E9 05DC 05D5 05DD 200E 200E 0020 0035|repair:paste-debris@1=05E9 05DC 05D5 05DD 200E 0020 0035|refuse:direction-marks@1|refuse:direction-marks@1|
 P18|documented|P18n|Arabic|ALM before digits of an Arabic formula|UAX 9 implicit directional marks; TUS 23.2.5 Bidirectional Ordering Controls|061C 0034 0020 002D 0020 0031 0020 003D 0020 0033|pass|refuse:direction-marks@1|refuse:direction-marks@1|
-P18n|not||Arabic|two ALM in a row|near miss of P18|061C 061C 0034 0020 002D 0020 0031|pass|refuse:direction-marks@1|refuse:direction-marks@1|
+P18n|not||Arabic|two ALM in a row|near miss of P18|061C 061C 0034 0020 002D 0020 0031|repair:paste-debris@1=061C 0034 0020 002D 0020 0031|refuse:direction-marks@1|refuse:direction-marks@1|
 I1|documented|I1n|Devanagari|ZWNJ explicit virama k.ssa|TUS 12.1 Devanagari, Explicit Virama, Figure 12-4|0915 094D 200C 0937|pass|pass|pass|
 I1n|not||Devanagari|ZWNJ between consonants without a virama|near miss of I1|0915 200C 0937|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 I2|documented|I2n|Devanagari|ZWJ half-form k.ssa|TUS 12.1 Devanagari, Explicit Half-Consonants, Figure 12-5|0915 094D 200D 0937|pass|pass|pass|

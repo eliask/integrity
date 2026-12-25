@@ -1758,6 +1758,10 @@ fn substitute_declared_spellings(
                 out.push(' ')
             }
             '\u{2010}' | '\u{2011}' if folds => out.push('-'),
+            // A direction mark or soft hyphen whose nearest scalar before it, past U+200B and
+            // U+2060, is the same scalar is the empty spelling.
+            '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{00AD}'
+                if body[..i].iter().rev().find(|&&c| !in_run(c)) == Some(&ch) => {}
             other => out.push(other),
         }
     }
@@ -2893,8 +2897,20 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
             .collect();
         let mut out = String::with_capacity(stripped.len());
         let mut prev: Option<char> = None;
+        // The latest scalar other than U+200B: a direction mark or soft hyphen that repeats it
+        // goes.
+        let mut last_other: Option<char> = None;
         let mut chars = stripped.char_indices();
         while let Some((_, ch)) = chars.next() {
+            if ch != '\u{200B}' {
+                let repeat = matches!(ch, '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{00AD}')
+                    && last_other == Some(ch);
+                last_other = Some(ch);
+                if repeat {
+                    prev = Some(ch);
+                    continue;
+                }
+            }
             // A run of U+200B is one break: only its first is judged and kept.
             if ch == '\u{200B}' && prev == Some('\u{200B}') {
                 continue;

@@ -2005,6 +2005,7 @@
    "bidi_early_return.rs": "refuse\tbidi-controls@1,invisibles@1",
    "bidi_str.py": "refuse\tbidi-controls@1,invisibles@1",
    "c-security/inv/objrepl.txt": "refuse\tobject-replacements@1",
+   "c-security/inv/shy_bits.txt": "pass\tpaste-debris@1",
    "c-security/samples/line_sep.txt": "refuse\tcontrols-except-lf@1,nonstandard-separators@1",
    "c-security/samples/log_cr.log": "pass\tcr@1",
    "c-security/samples/noncharacters.txt": "refuse\tunassigned@1",

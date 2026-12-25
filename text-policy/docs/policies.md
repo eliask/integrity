@@ -97,7 +97,11 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
   - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`).
   - **Review.** Notes: direction mark.
   - **To change it.** `direction-marks@1=reject`; reviewed localization data checked with `source@1` permits it.
-- **Two direction marks in a row**: `\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200E}\u{200E} 5`
+- **Two of the same direction mark in a row**: `\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200E}\u{200E} 5`
+  - **Presets.** `prose@1`: Removes U+200E (`paste-debris@1`). `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`).
+  - **Review.** Notes: direction mark.
+  - **To change it.** `paste-debris@1=reject` refuses the second instead of removing it.
+- **Two different direction marks in a row**: `\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F}\u{200E} 5`
   - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`).
   - **Review.** Notes: direction mark.
   - **To change it.** `direction-marks@1=reject`.
@@ -113,6 +117,10 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
   - **Presets.** `prose@1`: Passes. `label@1`: Removes U+00AD (`soft-hyphens@1`). `source@1`: Refuses (`soft-hyphens@1`).
   - **Review.** Notes: soft hyphen.
   - **To change it.** `soft-hyphens@1=reject`.
+- **Two soft hyphens in a row**: `ig\u{00AD}\u{00AD}nore`
+  - **Presets.** `prose@1`: Removes U+00AD (`paste-debris@1`). `label@1`: Removes 2 U+00AD (`soft-hyphens@1`). `source@1`: Refuses (`soft-hyphens@1`).
+  - **Review.** Notes: soft hyphen.
+  - **To change it.** `paste-debris@1=reject` refuses the second instead of removing it.
 - **A zero-width space inside a Latin word**: `ig\u{200B}nore`
   - **Presets.** `prose@1`: Removes U+200B (`paste-debris@1`). `label@1`: Removes U+200B (`paste-debris@1`). `source@1`: Refuses (`invisibles@1`).
   - **Review.** Warns: hidden spacing.
@@ -462,7 +470,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
   - **Location.** Each matched scalar. For example, `"a\u{00AD}b"` at `[1,3)`.
   - **Repair.** Removes them
   - **Data.** Fixed scalar
-- **`paste-debris@1`**: A byte-order mark (U+FEFF) that starts the text; word joiners (U+2060) outside word-joining context; zero-width spaces (U+200B) outside Southeast Asian word-break context, and each after the first of a run in it; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them
+- **`paste-debris@1`**: A byte-order mark (U+FEFF) that starts the text; word joiners (U+2060) outside word-joining context; zero-width spaces (U+200B) outside Southeast Asian word-break context, and each after the first of a run in it; zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them; and each direction mark or soft hyphen that repeats the one before it, past U+200B and U+2060
   - **Location.** Each matched scalar. For example, `"a\u{200B}b"` at `[1,4)`.
   - **Repair.** Removes them
   - **Data.** Unicode 18.0.0
@@ -563,6 +571,8 @@ U+00AD SOFT HYPHEN marks a possible hyphenated break inside a word. It normally 
 `word-joiners@1` matches a U+2060 WORD JOINER between two visible characters, an author's request that the line not break there, as in `base\u{2060}+delta` or a dictionary's `a\u{205E}\u{2060}plomb`: neither neighbour is white space or default ignorable, and the one after it is no combining mark. It also matches both word joiners of the complete bracket U+2060 U+2009 U+2060 between two visible characters, which The Unicode Standard gives for keeping a thin space, which has no nonbreaking variant, from breaking on either side; both are judged on the text before any repair, so a repair keeps or removes the pair. `prose@1` keeps it, as it keeps the other line-break instructions; `label@1` removes it, since a compact single line has nowhere to break, and then replaces the thin space with a space; `source@1` refuses it. A word joiner beside another space, at an edge of the text, in a run or in an incomplete bracket is `paste-debris@1`'s. A horizontal bar (U+2015) bracketed the same way needs no exception, since it is visible: each word joiner already stands between two visible characters. [The Unicode Standard 18.0, section 23.2, Word Joiner](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
 
 `paste-debris@1` also matches U+200C ZERO WIDTH NON-JOINER where the nearest character on either side is a space or punctuation, or the text ends, as after the Arabic comma in `،\u{200C} `, including one after a virama at the end of a word, which keyboards for the Indic scripts delete and which changes nothing there, unless it stands in a spelling whose purpose is unresolved, such as after a Malayalam chillu ([Invisibles and format characters](#invisibles-and-format-characters)); nor does it delete a U+200B between a virama and a letter of its script. It looks past combining marks, further non-joiners, U+2060, U+200B and the byte-order mark that starts the text, which it deletes in the same pass. There the non-joiner cannot change how letters join, and `invisibles@1` refuses it too. A non-joiner directly before a combining mark is never paste debris, even at the end of a word: a spelling can put it there on purpose, as a Hebrew meteg does, and deleting it would give the mark to another letter. Elsewhere it stays, and `invisibles@1` decides whether it passes. [Invisibles and format characters](#invisibles-and-format-characters)
+
+`paste-debris@1` also keeps one of a run of the same direction mark or of soft hyphens, as in `\u{05E9}\u{200F}\u{200F} 5` or `ex\u{00AD}\u{00AD}ample`, looking past U+200B and U+2060 between them, which it deletes too: two identical direction marks set the same direction as one, since each is a strong character of its direction to the bidirectional algorithm, and two soft hyphens give one break opportunity, since no line breaks before a soft hyphen. A run of different direction marks, such as U+200F U+200E, which can end one direction and start the other, stays as written for the review to list. `label@1` refuses the mark that is left; `source@1` refuses every one. [UAX #9, resolving neutral and weak types](https://www.unicode.org/reports/tr9/tr9-52.html#Resolving_Neutral_Types) · [UAX #14, rule LB21](https://www.unicode.org/reports/tr14/tr14-57.html#LB21)
 
 `space-variants@1` folds each U+00A0, U+2000–U+200A, U+202F and U+205F to U+0020 SPACE. `hyphen-variants@1` folds each U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN to `-`. Select them where the field can give up spacing widths and line-breaking behavior, as `label@1` does. U+00A0 NO-BREAK SPACE and U+2011 NON-BREAKING HYPHEN prevent a line break where they stand: in Chromium, folding them let the quantity `10\u{00A0}000` split across lines at 6 of 16 column widths and the name `Jean\u{2011}Pierre` at 11. Unicode gives U+202F NARROW NO-BREAK SPACE the same no-break line-breaking class (GL); it was not measured. U+3000 IDEOGRAPHIC SPACE keeps its full width beside Chinese, Japanese or Korean text, as between a family and a given name. Elsewhere, where `nonstandard-separators@1` matches it, `space-variants@1` folds it too: a Japanese input method types it between Latin words, as in `John\u{3000}Smith`, which `label@1` accepts as `John Smith`. `prose@1` does not repair the rule, so `nonstandard-separators@1` refuses that space there. [Unicode 18.0.0 line-break classes](../../bounded-unicode/tools/ucd-18.0.0/LineBreak.txt)
 

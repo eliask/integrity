@@ -17,7 +17,9 @@ use crate::{Edition, Exhaustion, MatchKind};
 /// of its script; and U+200C beside a space, punctuation or an end of the text, unless a combining
 /// mark directly follows it or it is in an unresolved spelling, such as after a Malayalam chillu.
 /// One after a virama at the end of a word is debris: keyboards for the Indic scripts delete it
-/// before a space or punctuation, and the virama shows without it.
+/// before a space or punctuation, and the virama shows without it. And each direction mark or
+/// U+00AD SOFT HYPHEN that repeats the one before it, looking past U+200B and U+2060, which this
+/// repair deletes between them: the run keeps one, which marks the same direction or break.
 pub(super) fn paste_debris(
     edition: Edition,
     text: &str,
@@ -25,6 +27,8 @@ pub(super) fn paste_debris(
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
     let mut prev = None;
+    // The latest scalar other than U+200B and U+2060: what a repeated mark repeats.
+    let mut repeated = None;
     let mut non_joiners = NonJoinerScan::new();
     let mut spaces = ZeroWidthSpaceScan::new();
     let mut chars = text.char_indices().peekable();
@@ -42,8 +46,12 @@ pub(super) fn paste_debris(
             '\u{200C}' => non_joiners.classify(edition, text, end)? == NonJoinerContext::Debris,
             '\u{2060}' => !is_word_joining(edition, text, at) && !is_jamo_separation(prev, next),
             '\u{FEFF}' => signature,
+            '\u{00AD}' | '\u{200E}' | '\u{200F}' | '\u{061C}' => repeated == Some(scalar),
             _ => false,
         };
+        if !matches!(scalar, '\u{200B}' | '\u{2060}') {
+            repeated = Some(scalar);
+        }
         // The neighbourhood tests read the text as the repair leaves it, without the signature.
         if !signature {
             non_joiners.advance(edition, scalar);
