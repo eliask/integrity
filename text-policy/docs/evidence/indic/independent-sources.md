@@ -1,6 +1,6 @@
 # Independent sources for contested Indic and Ol Chiki joiner spellings
 
-Outside FLORES-200, the same words with the same joiners recur in the most counted lineages for the Malayalam virama + ZWJ at the end of a word (10 lineages), the Kannada virama + ZWNJ at the end of a word (5, three of which may share a translator), the Malayalam virama + ZWNJ there (4) and the Marathi A ZWJ CANDRA E (3). The Telugu virama + ZWSP and the Sinhala ZWNJ spellings recur in none. Counts are leads, not verdicts: a same-word match in two lineages does not make a spelling established practice, since its function must be shown too, and a contested spelling needs a reader of the language.
+Outside FLORES-200, the same words with the same joiners recur in the most lineages for the Malayalam virama + ZWJ at the end of a word (10 lineages), the Kannada virama + ZWNJ at the end of a word (5, three of which may share a translator), the Malayalam virama + ZWNJ there (4) and the Marathi A ZWJ CANDRA E (3). The Telugu virama + ZWSP and the Sinhala ZWNJ spellings recur in none. Counts are leads, not verdicts: a same-word match in two lineages does not make a spelling established practice, since its function must be shown too, and a contested spelling needs a reader of the language.
 
 Each row counts, per source, the distinct word spellings of one construction and how many of them FLORES-200 dev and devtest also spell the same way (the same word and invisible characters, in NFC). [Generator](../../../tools/corpus/indic_sources.py) · [Written sources](written-sources.md)
 
