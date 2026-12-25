@@ -6060,7 +6060,7 @@ fn changed_lines_leave_out_a_submodule_bump() {
         text(&out)
     );
     assert!(
-        text(&out).ends_with("checked 2 inputs: 1 refused, 1 not checked\n"),
+        text(&out).contains("checked 2 inputs: 1 refused, 1 not checked\n"),
         "{}",
         text(&out)
     );
@@ -6100,14 +6100,16 @@ fn changed_lines_report_and_fail_only_what_the_diff_adds() {
          c.rs: source@1: nothing refused on the changed lines; 1 place refused on other lines\n\
          2 places in 2 files on lines the diff did not add were not reported; to see them, check \
          the whole files: text-inspect --policy source@1 a.rs c.rs\n\
-         checked 3 inputs: 2 refused, 1 passed with places refused on other lines\n"
+         checked 3 inputs: 2 refused, 1 passed with places refused on other lines\n\
+         A file that holds such characters on purpose, such as a test fixture or recorded output, \
+         is left out of the check with a git pathspec rather than cleaned.\n"
     );
     // A refusal is an error annotation, as the check fails; the lines after the annotations are
     // the job summary, in Markdown, naming the policy and each file that did not pass.
     let github = run("github");
     assert_eq!(github.status.code(), Some(1));
     let lines: Vec<&str> = text(&github).lines().collect();
-    assert_eq!(lines.len(), 7, "{}", text(&github));
+    assert_eq!(lines.len(), 8, "{}", text(&github));
     assert!(lines[0].starts_with("::error file=a.rs,line=3,col=2,"));
     assert!(lines[1].starts_with("::error file=b.rs,line=1,col=2,"));
     assert_eq!(
@@ -6123,6 +6125,8 @@ fn changed_lines_report_and_fail_only_what_the_diff_adds() {
             "- refused: `a.rs`",
             "- refused: `b.rs`",
             "- passed with places refused on other lines: `c.rs`",
+            "A file that holds such characters on purpose, such as a test fixture or recorded \
+             output, is left out of the check with a git pathspec rather than cleaned.",
         ]
     );
     let lowered = command()

@@ -3212,6 +3212,7 @@ fn suggest(
     Some(render::Hint {
         command,
         piped: source.piped(),
+        nfkc: suggestion.added().contains(&transform::Operation::Nfkc),
         check_only,
         in_line,
         spelled: suggestion.spelled().to_vec(),

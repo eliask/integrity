@@ -141,7 +141,7 @@ text-inspect --policy source@1 --reject mixed-script-words@1 --reject styled-alp
   --reject width-forms@1 --reject excessive-marks@1 --reject private-use@1 instructions.txt
 ```
 
-It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical and East Asian writing uses, such as a fullwidth letter, which `source@1` passes; an operator who writes instructions in Japanese leaves out `--reject width-forms@1`, as a deliberate part of the stored policy.
+It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical, technical and East Asian writing uses, which `source@1` passes: fullwidth letters and punctuation, superscript and subscript digits, as in square metres or a chemical formula, circled digits, unit signs such as the kilogram sign and Roman numeral characters. An operator who writes instructions in Japanese leaves out `--reject width-forms@1`, as a deliberate part of the stored policy, and the rest are still refused. The suggested cleaning for a superscript is `--nfkc`, which writes the plain digit and so changes what the text says; the report says so.
 
 For data, run the policy and the review on the same file:
 

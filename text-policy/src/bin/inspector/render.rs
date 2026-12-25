@@ -1950,6 +1950,8 @@ pub(super) struct Hint {
     pub(super) command: Option<String>,
     /// Whether the command reads standard input, which must be given the same text again.
     pub(super) piped: bool,
+    /// Whether the command applies NFKC, which can change what the text says.
+    pub(super) nfkc: bool,
     /// Whether it checks the text again, rather than previewing a cleaning.
     pub(super) check_only: bool,
     /// Each control the command replaces with a space, instead of deleting it, because it stands
@@ -3263,6 +3265,14 @@ fn hint_lines(
         ""
     };
     writeln!(out, "  {what}{piped}: {command}")?;
+    if hint.nfkc {
+        out.write_str(
+            "  --nfkc spells each compatibility character in its plain form, which can change \
+             what the text says, as a superscript two becomes the digit 2: read the preview before \
+             you write it\n",
+        )?;
+    }
+
     for &(c, at, count, example) in &hint.in_line {
         let place = match at {
             Some(at) => {
@@ -4696,6 +4706,14 @@ pub(super) fn batch_summary(
         for (words, name, _) in &tally.named {
             writeln!(out, "  {words}: {name}")?;
         }
+    }
+    // A change can add such characters on purpose, as a test fixture or recorded output does:
+    // the way to keep them is to leave the file out, not to clean it. Said once for the run.
+    if count("refuse") > 0 && args.changed_lines.is_some() {
+        out.write_str(
+            "A file that holds such characters on purpose, such as a test fixture or recorded \
+             output, is left out of the check with a git pathspec rather than cleaned.\n",
+        )?;
     }
     Ok(())
 }
