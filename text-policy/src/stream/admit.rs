@@ -636,26 +636,25 @@ impl<'a> WholeSink<'a> {
         }
         // 2. Candidate guards.
         if self.candidate_violations.found() {
-            let diagnostic = if self.track_candidate_diag {
-                if self.candidate_diag_alloc_failed {
-                    self.release_passes(acct);
-                    self.output_buf.release(acct.storage.as_deref_mut());
-                    return Err(Exhaustion::AllocationFailed);
-                } else if self.candidate_diag_overflow {
-                    None
-                } else {
-                    self.make_diagnostic(CheckPoint::Candidate, &self.candidate_diag)?
-                }
-            } else {
-                let text = if self.output_materialized {
-                    self.output_buf.inner.as_str()
-                } else {
-                    self.decoded
-                };
-                self.make_diagnostic(CheckPoint::Candidate, text)?
-            };
             self.release_passes(acct);
             self.output_buf.release(acct.storage.as_deref_mut());
+            let diagnostic = if self.track_candidate_diag {
+                if self.candidate_diag_alloc_failed {
+                    return Err(Exhaustion::AllocationFailed);
+                } else if self.candidate_diag_overflow
+                    || u64::try_from(self.candidate_diag.len())
+                        .map_or(true, |len| len > self.options.output_bytes())
+                {
+                    None
+                } else {
+                    Some(Diagnostic::new(
+                        CheckPoint::Candidate,
+                        std::mem::take(&mut self.candidate_diag),
+                    ))
+                }
+            } else {
+                None
+            };
             let (refused, all) = self.candidate_violations.finish(ingress_info, diagnostic)?;
             return Ok(WholeOutcome::Refuse(refused, all));
         }
@@ -667,14 +666,27 @@ impl<'a> WholeSink<'a> {
         }
         // 4. Output guards, postconditions, and limits.
         if self.output_violations.found() {
-            let text = if self.output_materialized {
-                self.output_buf.inner.as_str()
-            } else {
-                self.decoded
-            };
-            let diagnostic = self.make_diagnostic(CheckPoint::Output, text)?;
             self.release_passes(acct);
-            self.output_buf.release(acct.storage.as_deref_mut());
+            let diagnostic = if !self.options.diagnostic() {
+                self.output_buf.release(acct.storage.as_deref_mut());
+                None
+            } else if self.output_materialized {
+                let diag = if self.output_cap_exceeded_stage.is_some()
+                    || u64::try_from(self.output_buf.inner.len())
+                        .map_or(true, |len| len > self.options.output_bytes())
+                {
+                    None
+                } else {
+                    Some(Diagnostic::new(
+                        CheckPoint::Output,
+                        std::mem::take(&mut self.output_buf.inner),
+                    ))
+                };
+                self.output_buf.release(acct.storage.as_deref_mut());
+                diag
+            } else {
+                self.make_diagnostic(CheckPoint::Output, self.decoded)?
+            };
             let (refused, all) = self.output_violations.finish(ingress_info, diagnostic)?;
             return Ok(WholeOutcome::Refuse(refused, all));
         }

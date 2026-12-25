@@ -1365,7 +1365,7 @@ struct RleWsBuffer {
     end: u64,
     inline: [WsRun; 8],
     inline_len: usize,
-    overflow: Vec<WsRun>,
+    overflow: String,
     overflow_cap: usize,
 }
 
@@ -1379,7 +1379,7 @@ impl RleWsBuffer {
                 count: 0,
             }; 8],
             inline_len: 0,
-            overflow: Vec::new(),
+            overflow: String::new(),
             overflow_cap: 0,
         }
     }
@@ -1406,16 +1406,10 @@ impl RleWsBuffer {
             return Ok(());
         }
         self.end = in_end;
-        if let Some(last) = self.overflow.last_mut() {
-            if last.scalar == scalar {
-                last.count = last.count.saturating_add(1);
-                return Ok(());
-            }
-            return acct.push_tracked(
-                &mut self.overflow,
-                &mut self.overflow_cap,
-                WsRun { scalar, count: 1 },
-            );
+        if !self.overflow.is_empty() {
+            let mut buf = [0u8; 4];
+            let s = scalar.encode_utf8(&mut buf);
+            return acct.push_str_tracked(&mut self.overflow, &mut self.overflow_cap, s);
         }
         if let Some(last) = self.inline.get_mut(self.inline_len - 1)
             && last.scalar == scalar
@@ -1430,11 +1424,9 @@ impl RleWsBuffer {
             }
             Ok(())
         } else {
-            acct.push_tracked(
-                &mut self.overflow,
-                &mut self.overflow_cap,
-                WsRun { scalar, count: 1 },
-            )
+            let mut buf = [0u8; 4];
+            let s = scalar.encode_utf8(&mut buf);
+            acct.push_str_tracked(&mut self.overflow, &mut self.overflow_cap, s)
         }
     }
 
@@ -1454,12 +1446,14 @@ impl RleWsBuffer {
                     cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
             }
         }
-        for i in 0..self.overflow.len() {
-            if let Some(&run) = self.overflow.get(i) {
-                emit_keep_repeat(cursor, run.scalar, run.count, acct, emit)?;
-                cursor =
-                    cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
-            }
+        if !self.overflow.is_empty() {
+            emit(
+                RepairChunk::Keep {
+                    in_start: cursor,
+                    text: &self.overflow,
+                },
+                acct,
+            )?;
         }
         self.clear(acct);
         Ok(())
@@ -1481,12 +1475,24 @@ impl RleWsBuffer {
                     cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
             }
         }
-        for i in 0..self.overflow.len() {
-            if let Some(&run) = self.overflow.get(i) {
-                emit_delete_repeat(cursor, run.scalar, run.count, acct, emit)?;
-                cursor =
-                    cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
+        let mut cur_run: Option<(char, u64)> = None;
+        for ch in self.overflow.chars() {
+            match cur_run {
+                Some((rc, ref mut n)) if rc == ch => {
+                    *n = n.saturating_add(1);
+                }
+                Some((rc, n)) => {
+                    emit_delete_repeat(cursor, rc, n, acct, emit)?;
+                    cursor = cursor.saturating_add(n.saturating_mul(rc.len_utf8() as u64));
+                    cur_run = Some((ch, 1));
+                }
+                None => {
+                    cur_run = Some((ch, 1));
+                }
             }
+        }
+        if let Some((rc, n)) = cur_run {
+            emit_delete_repeat(cursor, rc, n, acct, emit)?;
         }
         self.clear(acct);
         Ok(())
@@ -1495,7 +1501,7 @@ impl RleWsBuffer {
     fn clear(&mut self, acct: &mut Accounting<'_>) {
         self.inline_len = 0;
         if self.overflow_cap > 0 {
-            acct.release_tracked_vec(&mut self.overflow, &mut self.overflow_cap);
+            acct.release_tracked_string(&mut self.overflow, &mut self.overflow_cap);
         }
     }
 }

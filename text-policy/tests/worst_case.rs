@@ -828,7 +828,14 @@ fn storage_density_at_the_cap() {
         let classes = || CLASSES.iter().chain(&DENSITY_CLASSES);
         let class = classes().find(|class| class.name == densest).unwrap();
         let text = class.text(bytes, encoding);
-        let need = storage_needed(&policies[0].1, text.input(), caps);
+        // Under single-pass streaming admission, `repair-everything` refuses `spaces-before-crs`
+        // at Candidate (`line-breaks@1=reject`) and prunes output/ledger storage, while `prose@1:any`
+        // accepts it and builds both; take the peak density across the tested policies on `densest`.
+        let need = policies
+            .iter()
+            .map(|(_, policy)| storage_needed(policy, text.input(), caps))
+            .max()
+            .unwrap();
         let _ = writeln!(
             report,
             "  {:6} {densest}: {need} bytes, {:.1} per input byte (default cap {:.1} per input byte)",
