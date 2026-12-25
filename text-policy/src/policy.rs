@@ -452,9 +452,12 @@ pub(crate) const fn check_rule_feature(rule: RuleId) -> Result<(), BuildError> {
 /// Whether this build can run `rule` under `repertoire`.
 ///
 /// `emoji@1` always needs `emoji-data`. `invisibles@1` needs `emoji-data` and `ivd-data` when the
-/// repertoire is `any`; under pack repertoires, emoji are never accepted, and `pack-east-asian-text`
-/// implies `ivd-data`, so packs without `east-asian-text@1` need neither.
-pub(crate) const fn check_policy_rule_feature(
+/// repertoire is `any` or holds explicit scalar additions (which can admit emoji sequences or
+/// ideographs with variation sequences, and without the omitted tables a reduced build cannot
+/// decide which additions start one); under pack-only repertoires, emoji sequences are never
+/// accepted, and `pack-east-asian-text` implies `ivd-data`, so packs without `east-asian-text@1`
+/// need neither.
+pub(crate) fn check_policy_rule_feature(
     repertoire: &Repertoire,
     rule: RuleId,
 ) -> Result<(), BuildError> {
@@ -464,7 +467,9 @@ pub(crate) const fn check_policy_rule_feature(
             id: rule.as_str(),
         });
     }
-    if matches!(rule, RuleId::INVISIBLES_V1) && repertoire.is_unrestricted() {
+    if matches!(rule, RuleId::INVISIBLES_V1)
+        && (repertoire.is_unrestricted() || !repertoire.scalar_set().is_empty())
+    {
         if !cfg!(feature = "emoji-data") {
             return Err(BuildError::FeatureDisabled {
                 feature: "emoji-data",
@@ -845,7 +850,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
+    #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
     #[test]
     fn an_action_replaces_a_preset_rule_and_the_label_follows_the_rule_map() {
         let prose = PolicyBuilder::new(Edition::U18_0_2026)

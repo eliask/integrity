@@ -416,7 +416,11 @@ mod tests {
     #[cfg(all(
         feature = "edition-u18",
         any(
-            all(feature = "emoji-data", feature = "pack-latin-text"),
+            all(
+                feature = "emoji-data",
+                feature = "ivd-data",
+                feature = "pack-latin-text"
+            ),
             all(
                 feature = "pack-latin-text",
                 feature = "pack-greek-text",
@@ -657,6 +661,7 @@ mod tests {
     #[cfg(all(
         feature = "edition-u18",
         feature = "emoji-data",
+        feature = "ivd-data",
         feature = "pack-latin-text"
     ))]
     #[test]

@@ -1032,23 +1032,21 @@ fn parse_short(input: &[u8], edition: Edition) -> Result<Policy, PolicyStringErr
         (3, [Some(p), Some(r), Some(s), ..]) => (Some(p), Some(r), Some(s)),
         _ => return Err(whole.syntax(SHORT)),
     };
-    let (start, start_bom) = match preset {
-        Some(token) => {
-            let preset = parse_preset(token)?;
-            let table = preset.table();
-            let probe = if repertoire.is_none_or(|r| r.text == "any") {
-                Repertoire::unrestricted()
-            } else {
-                Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1))
-            };
-            check_start(token, &probe, &table)?;
-            (table, preset.bom())
-        }
-        None => ([Action::Permit; RULE_COUNT], BomMode::Text),
+    let preset = match preset {
+        Some(token) => Some((token, parse_preset(token)?)),
+        None => None,
     };
     let repertoire = match repertoire {
         Some(token) => parse_repertoire(token, edition, Form::Short)?,
         None => Repertoire::unrestricted(),
+    };
+    let (start, start_bom) = match preset {
+        Some((token, preset)) => {
+            let table = preset.table();
+            check_start(token, &repertoire, &table)?;
+            (table, preset.bom())
+        }
+        None => ([Action::Permit; RULE_COUNT], BomMode::Text),
     };
     let parsed = parse_settings(settings, &repertoire, start, start_bom, Form::Short)?;
     Policy::from_parts(edition, repertoire, parsed.rules, parsed.limits, parsed.bom)

@@ -3,13 +3,13 @@ use crate::Edition;
 
 use crate::accounting::Unmetered;
 use crate::{Action, Admission, Exhaustion, Options, PolicyBuilder, Repertoire, RuleId};
-#[cfg(feature = "emoji-data")]
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 use crate::{Policy, Subject};
 
-#[cfg(feature = "emoji-data")]
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[path = "../../../../bounded-unicode/src/normalization/composition.rs"]
 mod composition;
-#[cfg(feature = "emoji-data")]
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[path = "../../../../bounded-unicode/src/normalization/decomposition.rs"]
 #[allow(dead_code)]
 mod decomposition;
@@ -22,7 +22,7 @@ fn nfc(input: &str) -> Result<String, Exhaustion> {
         .collect())
 }
 
-#[cfg(feature = "emoji-data")]
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     let budget = Options::for_max_input(u64::MAX).with_output_bytes(u64::MAX);
