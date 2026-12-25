@@ -394,6 +394,34 @@ pub(crate) fn run_single_char_machine<M: RuleMachine, const CTX: u8>(
     machine.finish(text.len(), acct, emit)
 }
 
+/// Monomorphized single-rule driver for a stateful [`RuleMachine`] requiring
+/// `facts.is_cluster_start` (`emoji@1`, `invisibles@1`).
+pub(crate) fn run_single_cluster_machine<M: RuleMachine, const CTX: u8>(
+    edition: Edition,
+    text: &str,
+    start: Start,
+    mut machine: M,
+    trigger: impl Fn(char, ScalarFacts) -> bool,
+    acct: &mut Accounting<'_>,
+    emit: &mut RuleSink<'_>,
+) -> Result<(), Exhaustion> {
+    let mut ctx = SharedContext::new();
+    let mut boundaries = edition.unicode().grapheme_boundaries();
+    for (at, scalar) in text.char_indices() {
+        let end = at + scalar.len_utf8();
+        let mut facts = ScalarFacts::of(edition, scalar);
+        facts.is_cluster_start = boundaries.starts_cluster_props(facts.props);
+        if !machine.is_idle() || trigger(scalar, facts) {
+            machine.push_scalar(scalar, facts, &ctx, at, end, acct, emit)?;
+            if machine.is_permanently_done() {
+                return Ok(());
+            }
+        }
+        advance_ctx::<CTX>(&mut ctx, scalar, facts, at, start);
+    }
+    machine.finish(text.len(), acct, emit)
+}
+
 /// Monomorphized single-rule driver for a rule with both a stateless component and a stateful
 /// [`RuleMachine`] (`controls-except-tab-lf@1`, `styled-alphanumerics@1`).
 pub(crate) fn run_single_hybrid<const RULE_IDX: usize, M: RuleMachine, const CTX: u8>(

@@ -4,15 +4,18 @@
 use super::blanks::{BlankSubstitutesMachine, blank_substitutes_trigger};
 use super::core::{
     CTX_BASIC, CTX_FULL, CTX_NONE, CTX_PREV, CtxMode, RuleMachine, RuleSink, ScalarFacts,
-    SharedContext, rule_bit, run_single_char_machine, run_single_hybrid, run_single_machine,
-    run_single_stateless,
+    SharedContext, rule_bit, run_single_char_machine, run_single_cluster_machine,
+    run_single_hybrid, run_single_machine, run_single_stateless,
 };
 use super::debris::{
     PasteDebrisMachine, WordJoinersMachine, paste_debris_trigger, word_joiners_trigger,
 };
+use super::emoji::{EmojiMachine, emoji_trigger};
+use super::invisibles::{InvisiblesMachine, invisibles_trigger};
 use super::marks::{
     DetachedMarksMachine, ExcessiveMarksMachine, detached_marks_trigger, excessive_marks_trigger,
 };
+use super::non_nfc::{NonNfcMachine, non_nfc_trigger};
 use super::scalars::{
     ControlsExceptTabLfCrMachine, STATELESS_RULES_MASK, SourceControlsMachine,
     StyledExponentMachine, controls_except_tab_lf_cr_trigger, emit_stateless_hit,
@@ -27,6 +30,7 @@ use super::whitespace::{
     RepeatedSpacesMachine, cr_trigger, line_breaks_trigger, line_end_whitespace_trigger,
     outer_whitespace_trigger, repeated_spaces_trigger,
 };
+use super::words::{MixedScriptWordsMachine, mixed_script_words_trigger};
 use super::{Event, Start};
 use crate::accounting::Accounting;
 use crate::editions::bmp_page_hit;
@@ -61,7 +65,14 @@ pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB
     | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
     | rule_bit(RuleId::SPACE_VARIANTS_V1)
     | rule_bit(RuleId::WORD_JOINERS_V1)
-    | rule_bit(RuleId::PASTE_DEBRIS_V1);
+    | rule_bit(RuleId::PASTE_DEBRIS_V1)
+    | rule_bit(RuleId::EMOJI_V1)
+    | rule_bit(RuleId::INVISIBLES_V1)
+    | rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)
+    | rule_bit(RuleId::NON_NFC_V1);
+
+/// Mask of rules that need grapheme-cluster start tracking.
+const CLUSTER_RULES_MASK: u64 = rule_bit(RuleId::EMOJI_V1) | rule_bit(RuleId::INVISIBLES_V1);
 
 /// Mask of every rule handled by the fused dispatcher.
 pub(crate) const FUSED_RULES_MASK: u64 = STATELESS_RULES_MASK | STEP3_STATEFUL_MASK;
@@ -95,7 +106,10 @@ const BASIC_CTX_RULES: u64 = rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
     | rule_bit(RuleId::SPACE_VARIANTS_V1);
 
 /// Rules that need full `SharedContext`.
-const FULL_CTX_RULES: u64 = rule_bit(RuleId::WORD_JOINERS_V1) | rule_bit(RuleId::PASTE_DEBRIS_V1);
+const FULL_CTX_RULES: u64 = rule_bit(RuleId::WORD_JOINERS_V1)
+    | rule_bit(RuleId::PASTE_DEBRIS_V1)
+    | rule_bit(RuleId::INVISIBLES_V1)
+    | rule_bit(RuleId::NON_NFC_V1);
 
 /// Compute the conservative trigger mask for enabled stateful rules on `scalar`.
 ///
@@ -177,6 +191,25 @@ pub(crate) fn stateful_trigger_mask(
     }
     if (enabled_stateful & rule_bit(RuleId::PASTE_DEBRIS_V1)) != 0 && paste_debris_trigger(scalar) {
         mask |= rule_bit(RuleId::PASTE_DEBRIS_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::EMOJI_V1)) != 0 && emoji_trigger(edition, scalar, facts)
+    {
+        mask |= rule_bit(RuleId::EMOJI_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::INVISIBLES_V1)) != 0
+        && invisibles_trigger(edition, scalar, facts)
+    {
+        mask |= rule_bit(RuleId::INVISIBLES_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0
+        && mixed_script_words_trigger(facts)
+    {
+        mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::NON_NFC_V1)) != 0
+        && non_nfc_trigger(edition, scalar, facts)
+    {
+        mask |= rule_bit(RuleId::NON_NFC_V1);
     }
     mask
 }
@@ -471,7 +504,42 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        _ => Err(Exhaustion::Internal),
+        RuleId::EMOJI_V1 => run_single_cluster_machine::<_, CTX_NONE>(
+            edition,
+            text,
+            start,
+            EmojiMachine::new(edition),
+            |scalar, facts| emoji_trigger(edition, scalar, facts),
+            acct,
+            emit,
+        ),
+        RuleId::INVISIBLES_V1 => run_single_cluster_machine::<_, CTX_FULL>(
+            edition,
+            text,
+            start,
+            InvisiblesMachine::new(edition, start),
+            |scalar, facts| invisibles_trigger(edition, scalar, facts),
+            acct,
+            emit,
+        ),
+        RuleId::MIXED_SCRIPT_WORDS_V1 => run_single_machine::<_, CTX_NONE>(
+            edition,
+            text,
+            start,
+            MixedScriptWordsMachine::new(edition),
+            |_, facts| mixed_script_words_trigger(facts),
+            acct,
+            emit,
+        ),
+        RuleId::NON_NFC_V1 => run_single_machine::<_, CTX_BASIC>(
+            edition,
+            text,
+            start,
+            NonNfcMachine::new(edition),
+            |scalar, facts| non_nfc_trigger(edition, scalar, facts),
+            acct,
+            emit,
+        ),
     }
 }
 
@@ -483,6 +551,7 @@ pub(crate) struct FusedDispatcher {
     enabled_stateful: u64,
     active_state_mask: u64,
     ctx_mode: CtxMode,
+    boundaries: Option<bounded_unicode::grapheme::Boundaries>,
     offset: usize,
     ctx: SharedContext,
     ctrl_tab_lf_cr: ControlsExceptTabLfCrMachine,
@@ -502,6 +571,10 @@ pub(crate) struct FusedDispatcher {
     space_variants: SeparatorsMachine,
     word_joiners: WordJoinersMachine,
     paste_debris: PasteDebrisMachine,
+    emoji: EmojiMachine,
+    invisibles: InvisiblesMachine,
+    mixed_script: MixedScriptWordsMachine,
+    non_nfc: NonNfcMachine,
 }
 
 impl FusedDispatcher {
@@ -520,6 +593,8 @@ impl FusedDispatcher {
         } else {
             CtxMode::None
         };
+        let boundaries = ((enabled_stateful & CLUSTER_RULES_MASK) != 0)
+            .then(|| edition.unicode().grapheme_boundaries());
         Self {
             edition,
             start,
@@ -527,6 +602,7 @@ impl FusedDispatcher {
             enabled_stateful,
             active_state_mask,
             ctx_mode,
+            boundaries,
             offset: 0,
             ctx: SharedContext::new(),
             ctrl_tab_lf_cr: ControlsExceptTabLfCrMachine::new(),
@@ -546,6 +622,10 @@ impl FusedDispatcher {
             space_variants: SeparatorsMachine::new(edition, false),
             word_joiners: WordJoinersMachine::new(edition),
             paste_debris: PasteDebrisMachine::new(edition, start),
+            emoji: EmojiMachine::new(edition),
+            invisibles: InvisiblesMachine::new(edition, start),
+            mixed_script: MixedScriptWordsMachine::new(edition),
+            non_nfc: NonNfcMachine::new(edition),
         }
     }
 
@@ -748,11 +828,14 @@ impl FusedDispatcher {
             return Ok(());
         }
 
-        // Full Step 3 fused path.
+        // Full fused path.
         for scalar in chunk.chars() {
             let at = self.offset;
             let end = at + scalar.len_utf8();
-            let facts = ScalarFacts::of(edition, scalar);
+            let mut facts = ScalarFacts::of(edition, scalar);
+            if let Some(boundaries) = &mut self.boundaries {
+                facts.is_cluster_start = boundaries.starts_cluster_props(facts.props);
+            }
 
             let triggers = stateful_trigger_mask(edition, scalar, facts, self.enabled_stateful);
             let wake = (triggers | self.active_state_mask) & self.enabled_stateful;
@@ -794,6 +877,10 @@ impl FusedDispatcher {
                 step_rule!(RuleId::SPACE_VARIANTS_V1, space_variants);
                 step_rule!(RuleId::WORD_JOINERS_V1, word_joiners);
                 step_rule!(RuleId::PASTE_DEBRIS_V1, paste_debris);
+                step_rule!(RuleId::EMOJI_V1, emoji);
+                step_rule!(RuleId::INVISIBLES_V1, invisibles);
+                step_rule!(RuleId::MIXED_SCRIPT_WORDS_V1, mixed_script);
+                step_rule!(RuleId::NON_NFC_V1, non_nfc);
             }
 
             if has_stateless {
@@ -866,6 +953,10 @@ impl FusedDispatcher {
         finish_rule!(RuleId::SPACE_VARIANTS_V1, space_variants);
         finish_rule!(RuleId::WORD_JOINERS_V1, word_joiners);
         finish_rule!(RuleId::PASTE_DEBRIS_V1, paste_debris);
+        finish_rule!(RuleId::EMOJI_V1, emoji);
+        finish_rule!(RuleId::INVISIBLES_V1, invisibles);
+        finish_rule!(RuleId::MIXED_SCRIPT_WORDS_V1, mixed_script);
+        finish_rule!(RuleId::NON_NFC_V1, non_nfc);
         self.active_state_mask = 0;
         Ok(())
     }

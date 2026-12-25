@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use crate::accounting::{Accounting, AccountingMatchMeter};
+use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind, PolicyMatcher, Repertoire, RuleId};
 
 mod blanks;
@@ -19,6 +19,7 @@ pub(crate) mod dispatcher;
 mod emoji;
 mod invisibles;
 mod marks;
+mod non_nfc;
 mod scalars;
 mod separators;
 mod tags;
@@ -79,10 +80,19 @@ impl Event<'_> {
 pub(crate) fn is_emoji(edition: Edition, scalar: char) -> bool {
     let mut buffer = [0; 4];
     let mut found = false;
-    emoji::emoji(edition, scalar.encode_utf8(&mut buffer), &mut |_| {
+    let mut acct = Accounting::new(None);
+    let mut sink = |_: Event<'_>, _: &mut Accounting<'_>| {
         found = true;
         Ok(())
-    })
+    };
+    dispatcher::run_single_step3_rule(
+        edition,
+        scalar.encode_utf8(&mut buffer),
+        Start::Input,
+        RuleId::EMOJI_V1,
+        &mut acct,
+        &mut sink,
+    )
     .is_ok()
         && found
 }
@@ -137,19 +147,15 @@ pub(crate) fn run(
     acct: &mut Accounting<'_>,
     mut sink: impl FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
 ) -> Result<(), Exhaustion> {
-    if let Matcher::Rule(rule) = matcher {
-        let bit = rule_bit(rule);
-        if (FUSED_RULES_MASK & bit) != 0 {
-            return dispatcher::run_single_step3_rule(edition, text, start, rule, acct, &mut sink);
-        }
-        if rule == RuleId::NON_NFC_V1 {
-            return non_nfc(edition, text, acct, &mut sink);
-        }
-    }
-    let mut emit = |event: Event<'_>| sink(event, acct);
     match matcher {
-        Matcher::Rule(rule) => rule_matches(edition, text, start, rule, &mut emit),
+        Matcher::Rule(RuleId::NON_NFC_V1) => {
+            non_nfc::non_nfc_with_replacement(edition, text, acct, &mut sink)
+        }
+        Matcher::Rule(rule) => {
+            dispatcher::run_single_step3_rule(edition, text, start, rule, acct, &mut sink)
+        }
         Matcher::Repertoire(repertoire, delegated) => {
+            let mut emit = |event: Event<'_>| sink(event, acct);
             crate::profile::repertoire::matches(edition, repertoire, delegated, text, &mut emit)
         }
     }
@@ -170,43 +176,4 @@ pub(crate) fn run_fused(
     let mut fused = FusedDispatcher::new(edition, start, rule_mask);
     fused.feed_str(text, acct, &mut sink)?;
     fused.finish(acct, &mut sink)
-}
-
-fn rule_matches(
-    edition: Edition,
-    text: &str,
-    start: Start,
-    rule: RuleId,
-    emit: &mut Emit<'_>,
-) -> Result<(), Exhaustion> {
-    match rule {
-        RuleId::EMOJI_V1 => emoji::emoji(edition, text, emit),
-        RuleId::INVISIBLES_V1 => invisibles::invisibles(edition, text, start, emit),
-        RuleId::MIXED_SCRIPT_WORDS_V1 => words::mixed_script_words(edition, text, emit),
-        _ => Err(Exhaustion::Internal),
-    }
-}
-
-/// `non-nfc@1`: each segment that NFC changes, replaced by its NFC. Normalization draws scratch
-/// storage from `acct`, which the sink receives too.
-fn non_nfc(
-    edition: Edition,
-    text: &str,
-    acct: &mut Accounting<'_>,
-    sink: &mut dyn FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
-) -> Result<(), Exhaustion> {
-    let mut meter = AccountingMatchMeter(acct);
-    edition
-        .unicode()
-        .normalization_changes(text, true, &mut meter, |change, meter| {
-            let event = Event::Complete {
-                span: change.start()..change.start() + change.source().len(),
-                kind: MatchKind::NonNfc,
-                replacement: Some(Replacement::Normalized {
-                    scalars: change.normalized_scalars(),
-                    utf8_len: change.normalized_utf8_len(),
-                }),
-            };
-            sink(event, meter.0)
-        })
 }
