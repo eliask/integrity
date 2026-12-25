@@ -47,11 +47,25 @@ fn word_scripts(edition: Edition, latin: ScriptSet, scalar: char) -> Option<Scri
     })
 }
 
-/// Whether `scalar` stays inside a word that has begun: a number or an underscore, as in `a1`
-/// or `v_x`. A letter after it is judged with the letters before it, so `a1` followed by a
-/// Cyrillic letter is one mixed-script word.
+/// Transparent format characters that do not end a word for `mixed-script-words@1` or the
+/// review's word scan: soft hyphen, word joiner and the three direction marks. These are the
+/// non-mark format characters governed by `soft-hyphens@1`, `word-joiners@1` and
+/// `direction-marks@1` (which `prose@1` permits); combining marks stay in words via `is_mark`,
+/// U+200B ends words, and U+200C/U+200D are governed by `invisibles@1`.
+pub(crate) const fn is_word_transparent(scalar: char) -> bool {
+    matches!(
+        scalar,
+        '\u{00AD}' | '\u{2060}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
+    )
+}
+
+/// Whether `scalar` stays inside a word that has begun: a number, an underscore, or a
+/// transparent format character (soft hyphen, word joiner or direction mark), as in `a1`,
+/// `v_x` or `p\u{00AD}\u{0430}\u{00AD}ypal`. A letter after it is judged with the letters before
+/// it, so `a1` followed by a Cyrillic letter is one mixed-script word.
 pub(crate) fn joins_word(edition: Edition, scalar: char) -> bool {
     matches!(scalar, '_' | '\u{FF3F}')
+        || is_word_transparent(scalar)
         || edition.unicode().major_category(scalar) == MajorCategory::Number
 }
 
@@ -71,8 +85,9 @@ fn script_change_ends_word(
 }
 
 /// The first letter after the run of letters from scripts written without spaces that starts
-/// `rest`, past marks and letters without a script of their own: its offset in `rest` and its
-/// scripts. `None` if a non-letter or the end of the text comes first.
+/// `rest`, past marks, letters without a script of their own, and scalars `joins_word` keeps
+/// inside a word (numbers, underscores and transparent format characters): its offset in `rest`
+/// and its scripts. `None` if another non-letter or the end of the text comes first.
 fn letter_after_unspaced_run(
     edition: Edition,
     rest: &str,
@@ -80,7 +95,7 @@ fn letter_after_unspaced_run(
 ) -> Option<(usize, ScriptSet)> {
     for (offset, scalar) in rest.char_indices() {
         match edition.unicode().letter_scripts(scalar) {
-            None if edition.unicode().is_mark(scalar) => {}
+            None if edition.unicode().is_mark(scalar) || joins_word(edition, scalar) => {}
             None => return None,
             Some(scripts) if scripts.is_empty() || scripts.intersects(unspaced) => {}
             Some(scripts) => return Some((offset, scripts)),

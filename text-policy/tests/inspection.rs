@@ -166,8 +166,8 @@ fn an_excessive_mark_run_is_one_occurrence() {
 #[test]
 fn a_trailing_whitespace_run_counts_once_per_rule() {
     let plan = plan(8);
-    // The run matches three rules. Each reports one completed span, although two of their
-    // matchers announce the match early before the run ends.
+    // The run matches all three rules across all four bytes. Each reports one completed span,
+    // although two of their matchers announce the match early before the run ends.
     let text = "word \u{00A0}\t";
     let inspection = inspect_text(&plan, text);
     for rule in [
@@ -176,6 +176,12 @@ fn a_trailing_whitespace_run_counts_once_per_rule() {
         "rule/repeated-spaces@1",
     ] {
         assert_eq!(spans(&inspection, rule), [(4, 8)], "{rule}");
+    }
+    // U+1680 is excluded from line-end-whitespace@1 and outer-whitespace@1.
+    let ogham = inspect_text(&plan, "word \u{1680}\t");
+    assert_eq!(spans(&ogham, "rule/repeated-spaces@1"), [(4, 9)]);
+    for rule in ["rule/line-end-whitespace@1", "rule/outer-whitespace@1"] {
+        assert_eq!(spans(&ogham, rule), [(8, 9)], "{rule}");
     }
     let all = occurrences(&plan, text);
     assert_eq!(count(&all, "rule/space-variants@1"), 1);

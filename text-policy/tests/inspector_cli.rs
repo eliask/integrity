@@ -6755,6 +6755,113 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
 }
 
 #[test]
+fn line_endings_crlf_respects_policy_bytes_limit() {
+    let dir = scratch("crlf-bytes-limit", &[("five.txt", b"a\nb\nc\nd\ne\n")]);
+    let out = dir.join("out.txt");
+    let json_out = dir.join("json-out.txt");
+
+    // --write -: 10 bytes LF passes admission, 15 bytes CRLF exceeds bytes=..10 and writes nothing.
+    let written = pipe(
+        &[
+            "--policy-string",
+            "source@1:any:bytes=..10",
+            "--line-endings",
+            "crlf",
+            "--write",
+            "-",
+        ],
+        b"a\nb\nc\nd\ne\n",
+    );
+    assert_eq!(written.status.code(), Some(1));
+    assert!(
+        written.stdout.is_empty(),
+        "stdout was not empty: {:?}",
+        text(&written)
+    );
+    let err = String::from_utf8_lossy(&written.stderr);
+    assert!(
+        err.contains("bytes: 15, maximum 10, 5 over"),
+        "unexpected stderr: {err}"
+    );
+
+    // -o PATH under prose@1: refuses before creating the output file.
+    let to_file = command()
+        .current_dir(&dir)
+        .args([
+            "--policy-string",
+            "prose@1:any:bytes=..10",
+            "--line-endings",
+            "crlf",
+            "-o",
+            "out.txt",
+            "five.txt",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(to_file.status.code(), Some(1));
+    assert!(!out.exists(), "output file should not be created");
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&to_file.stdout),
+        String::from_utf8_lossy(&to_file.stderr)
+    );
+    assert!(
+        combined.contains("bytes: 15, maximum 10, 5 over"),
+        "unexpected output: {combined}"
+    );
+
+    // --format json -o PATH: outcome refuse, nothing written, limit:max bytes 10 actual 15.
+    let json = command()
+        .current_dir(&dir)
+        .args([
+            "--policy-string",
+            "prose@1:any:bytes=..10",
+            "--line-endings",
+            "crlf",
+            "--format",
+            "json",
+            "-o",
+            "json-out.txt",
+            "five.txt",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(json.status.code(), Some(1));
+    assert!(!json_out.exists(), "json output file should not be created");
+    let report = Json::parse(&json.stdout);
+    assert_eq!(report.field("outcome").text(), "refuse");
+    assert!(
+        report
+            .get("written")
+            .is_none_or(|v| matches!(v, Json::Null))
+    );
+    let violation = first_violation(&report);
+    let reason = violation.field("reason");
+    assert_eq!(reason.field("kind").text(), "limit");
+    assert_eq!(reason.field("direction").text(), "max");
+    assert_eq!(reason.field("unit").text(), "bytes");
+    assert_eq!(reason.field("bound").num(), 10);
+    assert_eq!(reason.field("actual").num(), 15);
+
+    // Boundary pass: 6 bytes LF -> 9 bytes CRLF fits bytes=..9.
+    let boundary = pipe(
+        &[
+            "--policy-string",
+            "source@1:any:bytes=..9",
+            "--line-endings",
+            "crlf",
+            "--write",
+            "-",
+        ],
+        b"a\nb\nc\n",
+    );
+    assert_eq!(boundary.status.code(), Some(0));
+    assert_eq!(boundary.stdout, b"a\r\nb\r\nc\r\n");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn policy_json_counts_places_in_its_own_view_with_their_script() {
     // One override is two rule matches in the proof record and one place in the view.
     let trojan = pipe(

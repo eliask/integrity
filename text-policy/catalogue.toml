@@ -390,7 +390,7 @@ note = "Excludes U+20BB7 outside the three Han source lists."
 id = "tag-payloads@1"
 title = "Tag payload sequences"
 content_label = "Hidden tag text"
-summary = "Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass."
+summary = "Hidden text written in invisible tag characters, which software reads but people cannot see. The three RGI subdivision flags (England, Scotland and Wales), built from these characters, still pass."
 next_step = "Remove the hidden tag characters. If you copied the text, retype the visible part instead. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
 noun = "hidden text in invisible tag characters"
 found = "contains hidden text in invisible tag characters"
@@ -398,7 +398,7 @@ description = "Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI
 location = "Each run of tag payload scalars, whole"
 witness = 'a\u{E0061}\u{E0062}'
 witness_span = [1, 9]
-docs_data = "Unicode 18.0.0, Emoji 18.0, CLDR 49"
+docs_data = "Unicode 18.0.0, Emoji 18.0"
 doc_target = "text-policy/docs/policies.md#hidden-tag-payloads"
 
 [[rules.examples]]
@@ -408,7 +408,18 @@ kind = "positive"
 text = "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F"
 expect_verdict = "pass"
 expect_accepted = "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F"
-note = "Admits valid subdivision flag sequences."
+note = "Admits RGI subdivision flag sequences (England, Scotland and Wales)."
+
+[[rules.examples]]
+id = "tag-non-rgi-flag-refuse"
+label = "Negative: non-RGI CLDR subdivision flag tag sequence"
+kind = "negative"
+text = "\U0001F3F4\U000E0075\U000E0073\U000E0063\U000E0061\U000E007F"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "tag-payloads@1"
+expect_span = [4, 20]
+note = "Refuses non-RGI CLDR subdivision and region tag sequences such as usca, which render as a black flag plus invisible tags."
 
 [[rules.examples]]
 id = "tag-bare-payload-refuse"
@@ -1354,8 +1365,8 @@ summary = "Spaces or tabs at line ends, which the display hides and which can ca
 next_step = "Remove the spaces or tabs at the ends of lines."
 noun = "spaces at the end of a line"
 found = "has spaces at the end of a line"
-description = "Horizontal whitespace runs immediately before a hard line break or at field end"
-location = "Each maximal horizontal whitespace run before a hard break or the end of the text"
+description = "Horizontal space runs (U+0009 CHARACTER TABULATION and General_Category=Zs except U+1680 OGHAM SPACE MARK) immediately before a hard line break or at field end"
+location = "Each maximal run of horizontal spaces (TAB and Zs except U+1680) before a hard break or the end of the text"
 witness = 'a \t\nb'
 witness_span = [1, 3]
 repair_effect = "trims them"
@@ -1391,8 +1402,8 @@ summary = "Spaces and line breaks around a label, which the display discards and
 next_step = "Remove the spaces and line breaks at the start and end."
 noun = "spaces at the start or end"
 found = "starts or ends with spaces"
-description = "Leading and trailing White_Space runs at the edges of a field"
-location = "The leading run and the trailing run; a text of only whitespace is one run"
+description = "Leading and trailing whitespace runs (TAB, LF, CR and General_Category=Zs except U+1680 OGHAM SPACE MARK) at the edges of a field"
+location = "The leading run and the trailing run; a text made solely of those characters is one run"
 witness = '  a'
 witness_span = [0, 2]
 repair_effect = "trims them"
@@ -1649,7 +1660,7 @@ summary = "Words that mix writing systems to pass as another word, such as paypa
 next_step = "Retype the word in one writing system."
 noun = "a word that mixes writing systems"
 found = "contains a word that mixes writing systems"
-description = "Letter-and-mark words, which numbers and underscores do not end, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too"
+description = "Letter-and-mark words, which numbers, underscores and transparent format characters (U+00AD, U+2060, U+200E, U+200F, U+061C) do not end, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too"
 location = "The whole word"
 witness = 'p\u{0430}ypal pay'
 witness_span = [0, 7]

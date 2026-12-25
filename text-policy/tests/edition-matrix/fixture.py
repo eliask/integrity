@@ -63,9 +63,15 @@ DELTA = (
         "A790..A7DD    ; Latin # L&  [78] LATIN CAPITAL LETTER N WITH DESCENDER..LATIN CAPITAL LETTER CLOSED OMEGA\n"
         "A7DE          ; Latin # Ll       LATIN SMALL LETTER FIXTURE E\n",
     ),
-    # Subdivision fi99 becomes valid, so its flag tag sequence is an emoji flag rather than
+    # Subdivision fi99 becomes valid, so its flag tag sequence is an RGI emoji flag rather than
     # stray tag characters.
     ("subdivision.xml", "\t\t\tfi02~9 fi10~9\n", "\t\t\tfi02~9 fi10~9 fi99\n"),
+    (
+        "emoji-sequences.txt",
+        "1F3F4 E0067 E0062 E0077 E006C E0073 E007F; RGI_Emoji_Tag_Sequence; flag: Wales                                # E5.0   [1] (🏴󠁧󠁢󠁷󠁬󠁳󠁿)\n",
+        "1F3F4 E0067 E0062 E0077 E006C E0073 E007F; RGI_Emoji_Tag_Sequence; flag: Wales                                # E5.0   [1] (🏴󠁧󠁢󠁷󠁬󠁳󠁿)\n"
+        "1F3F4 E0066 E0069 E0039 E0039 E007F; RGI_Emoji_Tag_Sequence; flag: Fixture                                    # E18.0  [1] (🏴)\n",
+    ),
     # U+180E MONGOLIAN VOWEL SEPARATOR gains White_Space (Unicode 6.3 removed it): the scalar
     # table reports it as white space and the whitespace rules match it.
     (

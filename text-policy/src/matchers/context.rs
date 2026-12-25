@@ -19,6 +19,24 @@ pub(crate) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
     edition.classes(scalar).contains(Class::WhiteSpace) && !is_line_break(scalar)
 }
 
+/// Horizontal spaces trimmed by `line-end-whitespace@1`: U+0009 CHARACTER TABULATION and every
+/// `General_Category=Zs` scalar in the edition except U+1680 OGHAM SPACE MARK, which is visible.
+/// Exotic controls and separators (U+000B, U+000C, U+0085, U+1680, U+2028, U+2029) are left for
+/// their own rules.
+pub(crate) fn is_line_end_space(edition: Edition, scalar: char) -> bool {
+    scalar == '\t'
+        || (edition.unicode().major_category(scalar) == MajorCategory::Separator
+            && !is_line_break(scalar)
+            && scalar != '\u{1680}')
+}
+
+/// Edge whitespace trimmed by `outer-whitespace@1`: [`is_line_end_space`] plus U+000A LINE FEED
+/// and U+000D CARRIAGE RETURN. Exotic controls and separators (U+000B, U+000C, U+0085, U+1680,
+/// U+2028, U+2029) are left for their own rules.
+pub(crate) fn is_outer_whitespace(edition: Edition, scalar: char) -> bool {
+    matches!(scalar, '\n' | '\r') || is_line_end_space(edition, scalar)
+}
+
 /// Where a U+200C ZERO WIDTH NON-JOINER stands, judged past combining marks on each side.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum NonJoinerContext {
@@ -525,4 +543,46 @@ pub(crate) fn is_registered_variation(edition: Edition, base: char, selector: ch
             .registered_variation_sequence(base, selector),
         Some(VariationSequenceKind::Standardized | VariationSequenceKind::Ideographic)
     )
+}
+
+#[cfg(all(test, feature = "edition-u18", feature = "anatomy"))]
+mod tests {
+    use bounded_unicode::GeneralCategory;
+
+    use super::*;
+
+    #[test]
+    fn line_end_and_outer_whitespace_match_pinned_zs_definition() {
+        let edition = Edition::U18_0_2026;
+        let unicode = edition.unicode();
+        let mut line_end_count = 0usize;
+        let mut outer_count = 0usize;
+        for scalar in '\0'..=char::MAX {
+            let is_zs = unicode.general_category(scalar) == Some(GeneralCategory::Zs);
+            let want_line_end = scalar == '\t' || (is_zs && scalar != '\u{1680}');
+            let want_outer = matches!(scalar, '\n' | '\r') || want_line_end;
+            assert_eq!(
+                is_line_end_space(edition, scalar),
+                want_line_end,
+                "is_line_end_space mismatch at U+{:04X}",
+                u32::from(scalar)
+            );
+            assert_eq!(
+                is_outer_whitespace(edition, scalar),
+                want_outer,
+                "is_outer_whitespace mismatch at U+{:04X}",
+                u32::from(scalar)
+            );
+            line_end_count += usize::from(want_line_end);
+            outer_count += usize::from(want_outer);
+        }
+        assert_eq!(line_end_count, 17);
+        assert_eq!(outer_count, 19);
+        for excluded in [
+            '\u{000B}', '\u{000C}', '\u{0085}', '\u{1680}', '\u{2028}', '\u{2029}',
+        ] {
+            assert!(!is_line_end_space(edition, excluded));
+            assert!(!is_outer_whitespace(edition, excluded));
+        }
+    }
 }

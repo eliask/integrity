@@ -34,6 +34,15 @@ const HORIZONTAL: &[char] = &[
     '\u{2005}', '\u{2006}', '\u{2007}', '\u{2008}', '\u{2009}', '\u{200A}', '\u{202F}', '\u{205F}',
     '\u{3000}',
 ];
+const LINE_END_SPACES: &[char] = &[
+    '\t', ' ', '\u{00A0}', '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}', '\u{2004}', '\u{2005}',
+    '\u{2006}', '\u{2007}', '\u{2008}', '\u{2009}', '\u{200A}', '\u{202F}', '\u{205F}', '\u{3000}',
+];
+const OUTER_WHITESPACE: &[char] = &[
+    '\t', '\n', '\r', ' ', '\u{00A0}', '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}', '\u{2004}',
+    '\u{2005}', '\u{2006}', '\u{2007}', '\u{2008}', '\u{2009}', '\u{200A}', '\u{202F}', '\u{205F}',
+    '\u{3000}',
+];
 
 const ALL_REPAIRS: [RuleId; 11] = [
     RuleId::CR_V1,
@@ -268,7 +277,7 @@ fn line_end_marks_conflict(input: &str) -> bool {
         let Some((at, scalar)) = body[last.clone()]
             .char_indices()
             .rev()
-            .find(|(_, c)| HORIZONTAL.contains(c))
+            .find(|(_, c)| LINE_END_SPACES.contains(c))
         else {
             return false;
         };
@@ -276,7 +285,7 @@ fn line_end_marks_conflict(input: &str) -> bool {
         if end == body.len() {
             return false;
         }
-        let start = body[..end].trim_end_matches(HORIZONTAL).len();
+        let start = body[..end].trim_end_matches(LINE_END_SPACES).len();
         let trimmed = [&body[..start], &body[end..]].concat();
         segmentation_changed(
             body,
@@ -293,7 +302,7 @@ fn independent_line_ends(input: &str) -> Vec<Range<usize>> {
     for line in input.split_inclusive(LINE_BREAKS) {
         let body = line.strip_suffix(LINE_BREAKS).unwrap_or(line);
         let end = body.len();
-        let start = body.trim_end_matches(HORIZONTAL).len();
+        let start = body.trim_end_matches(LINE_END_SPACES).len();
         if start < end {
             spans.push(at + start..at + end);
         }
@@ -466,7 +475,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             .collect();
     }
     if rule == RuleId::OUTER_WHITESPACE_V1 {
-        let white_space = |c| HORIZONTAL.contains(&c) || LINE_BREAKS.contains(&c);
+        let white_space = |c| OUTER_WHITESPACE.contains(&c);
         let start = input.len() - input.trim_start_matches(white_space).len();
         let end = input.trim_end_matches(white_space).len().max(start);
         return [0..start, end..input.len()]
@@ -735,7 +744,7 @@ impl ReferenceField {
         } else if rule == RuleId::LINE_END_WHITESPACE_V1 {
             independent_line_ends(input)
         } else if rule == RuleId::OUTER_WHITESPACE_V1 {
-            let white_space = |c| HORIZONTAL.contains(&c) || LINE_BREAKS.contains(&c);
+            let white_space = |c| OUTER_WHITESPACE.contains(&c);
             let start = input.len() - input.trim_start_matches(white_space).len();
             let end = input.trim_end_matches(white_space).len().max(start);
             [0..start, end..input.len()]
@@ -1549,6 +1558,39 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
         );
     }
 
+    // Horizontal Zs spaces (except U+1680) are trimmed by line-end-whitespace@1; U+1680 is not.
+    for ch in ['\u{00A0}', '\u{2009}', '\u{202F}', '\u{3000}'] {
+        let line = format!("a{ch}\n");
+        let _ = refuse(&reject, line.as_str());
+        assert_eq!(accept(&repair, line.as_str()).as_str(), "a\n", "{ch:?}");
+    }
+    let ogham_line = "a\u{1680}\n";
+    assert!(passes(&reject, ogham_line));
+    assert_eq!(accept(&repair, ogham_line).as_str(), ogham_line);
+
+    let outer_reject = unrestricted_policy([(RuleId::OUTER_WHITESPACE_V1, Action::Reject)]);
+    let outer_repair = unrestricted_policy([(RuleId::OUTER_WHITESPACE_V1, Action::Repair)]);
+    for ch in [
+        '\u{000B}', '\u{000C}', '\u{0085}', '\u{1680}', '\u{2028}', '\u{2029}',
+    ] {
+        let padded = format!("{ch}a{ch}");
+        assert!(passes(&outer_reject, padded.as_str()), "{ch:?}");
+        assert_eq!(
+            accept(&outer_repair, padded.as_str()).as_str(),
+            padded,
+            "{ch:?}"
+        );
+    }
+    for ch in ['\u{00A0}', '\u{2009}', '\u{202F}', '\u{3000}'] {
+        let padded = format!("{ch}a{ch}");
+        let _ = refuse(&outer_reject, padded.as_str());
+        assert_eq!(
+            accept(&outer_repair, padded.as_str()).as_str(),
+            "a",
+            "{ch:?}"
+        );
+    }
+
     let input = "    code\n \n\u{3000}paragraph";
     assert_eq!(
         accept(&repair, input).as_str(),
@@ -1564,6 +1606,81 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
         assert_eq!(acc.as_str(), detached_mark);
         assert!(acc.repairs().is_empty());
     }
+}
+
+#[test]
+fn edge_and_line_end_repairs_do_not_launder_exotic_controls_or_separators() {
+    let label_any = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .build()
+        .unwrap();
+    let label_latin = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    let prose_any = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .build()
+        .unwrap();
+    let prose_latin = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+
+    for input in [
+        "\u{000B}a",
+        "\u{000C}a",
+        "\u{0085}a",
+        "\u{2028}a",
+        "\u{2029}a",
+        "\u{1680}a",
+        "a\u{000B}",
+        "a\u{000C}",
+        "a\u{0085}",
+        "a\u{2028}",
+        "a\u{2029}",
+        "a\u{1680}",
+    ] {
+        let _ = refuse(&label_any, input);
+        let _ = refuse(&label_latin, input);
+    }
+    for input in [
+        "a\u{000B}\n",
+        "a\u{000C}\n",
+        "a\u{0085}\n",
+        "a\u{1680}\n",
+        "a\u{2028}\n",
+        "a\u{2029}\n",
+        "a\u{000B}",
+        "a\u{000C}",
+        "a\u{0085}",
+        "a\u{1680}",
+        "a\u{2028}",
+        "a\u{2029}",
+    ] {
+        let _ = refuse(&prose_any, input);
+        let _ = refuse(&prose_latin, input);
+    }
+    // Trailing U+3000 and trailing U+00A0 are trimmed as horizontal spaces (Zs except U+1680).
+    assert_eq!(accept(&prose_any, "a\t\n").as_str(), "a\n");
+    assert_eq!(accept(&prose_any, "a\u{00A0}\n").as_str(), "a\n");
+    assert_eq!(accept(&prose_any, "a\u{00A0}").as_str(), "a");
+    assert_eq!(accept(&prose_any, "a\u{3000}\n").as_str(), "a\n");
+    assert_eq!(accept(&prose_any, "a\u{3000}").as_str(), "a");
+    assert_eq!(accept(&prose_latin, "a\u{00A0}\n").as_str(), "a\n");
+    assert_eq!(accept(&prose_latin, "a\u{00A0}").as_str(), "a");
+    assert_eq!(accept(&prose_latin, "a\u{3000}\n").as_str(), "a\n");
+    assert_eq!(accept(&prose_latin, "a\u{3000}").as_str(), "a");
+    assert_eq!(
+        accept(&prose_any, "\u{65E5}\u{3000}\n").as_str(),
+        "\u{65E5}\n"
+    );
+    assert_eq!(accept(&label_any, "\u{00A0}a\u{00A0}").as_str(), "a");
+    assert_eq!(accept(&label_any, "\u{3000}a\u{3000}").as_str(), "a");
+    assert_eq!(accept(&label_latin, "a\u{00A0}").as_str(), "a");
+    assert_eq!(accept(&label_latin, "a\u{3000}").as_str(), "a");
 }
 
 #[test]
@@ -3928,6 +4045,139 @@ fn mixed_script_words_join_across_digits_and_underscores_and_admit_greek_symbols
         "\u{0414}\u{043E}\u{043C}2",
         "x_1",
         "\u{03BB}\u{03CC}\u{03B3}\u{03BF}\u{03C2}",
+        "hand\u{00AD}book",
+    ] {
+        assert!(passes(&mixed, text), "{text:?}");
+    }
+}
+
+#[test]
+fn mixed_script_words_see_through_transparent_characters() {
+    let prose_any = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    let prose_lat_cyr = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::LATIN_TEXT_V1, PackId::CYRILLIC_TEXT_V1]).unwrap(),
+        ))
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    let label_any = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .build()
+        .unwrap();
+    let label_lat_cyr = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::LATIN_TEXT_V1, PackId::CYRILLIC_TEXT_V1]).unwrap(),
+        ))
+        .build()
+        .unwrap();
+
+    for ch in ['\u{00AD}', '\u{2060}', '\u{200E}', '\u{200F}', '\u{061C}'] {
+        let word = format!("p{ch}\u{0430}{ch}ypal");
+        let end = word.len();
+        let expected = format!("mixed-script-words@1 E[0,{end})");
+        assert_eq!(
+            witnesses(&refuse(&prose_any, word.as_str())),
+            std::slice::from_ref(&expected),
+            "{word:?}"
+        );
+        if ch == '\u{00AD}' {
+            assert_eq!(
+                witnesses(&refuse(&prose_lat_cyr, word.as_str())),
+                [expected],
+                "{word:?}"
+            );
+        } else {
+            assert!(
+                witnesses(&refuse(&prose_lat_cyr, word.as_str())).contains(&expected),
+                "{word:?}"
+            );
+        }
+        assert!(
+            refuse(&label_any, word.as_str())
+                .violations()
+                .iter()
+                .any(|v| matches!(
+                    v.reason(),
+                    Reason::Rule {
+                        id: RuleId::MIXED_SCRIPT_WORDS_V1,
+                        ..
+                    }
+                )),
+            "label@1:any should refuse mixed-script-words@1 for {word:?}"
+        );
+        assert!(
+            refuse(&label_lat_cyr, word.as_str())
+                .violations()
+                .iter()
+                .any(|v| matches!(
+                    v.reason(),
+                    Reason::Rule {
+                        id: RuleId::MIXED_SCRIPT_WORDS_V1,
+                        ..
+                    }
+                )),
+            "label@1:lat+cyr should refuse mixed-script-words@1 for {word:?}"
+        );
+    }
+
+    // Leading and trailing transparent characters do not widen the match span.
+    let padded = "\u{00AD}p\u{0430}ypal\u{00AD}";
+    assert_eq!(
+        witnesses(&refuse(&prose_any, padded)),
+        ["mixed-script-words@1 E[2,9)"]
+    );
+    assert!(passes(&prose_any, "hand\u{00AD}book"));
+    assert!(passes(&prose_lat_cyr, "hand\u{00AD}book"));
+}
+
+#[test]
+fn mixed_script_words_do_not_end_at_digit_or_underscore_after_unspaced_lookalike() {
+    let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)]);
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .build()
+        .unwrap();
+    let prose_mixed = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+
+    for (word, label_expected) in [
+        ("g\u{101D}1ogle", "mixed-script-words@1 E[0,9)"),
+        ("p\u{101D}_ypal", "mixed-script-words@1 E[0,9)"),
+        ("g\u{101D}\u{00AD}ogle", "mixed-script-words@1 D[0,4)[6,10)"),
+    ] {
+        let expected = format!("mixed-script-words@1 E[0,{})", word.len());
+        assert_eq!(
+            witnesses(&refuse(&mixed, word)),
+            std::slice::from_ref(&expected),
+            "{word:?}"
+        );
+        assert_eq!(
+            witnesses(&refuse(&label, word)),
+            [label_expected],
+            "{word:?}"
+        );
+        assert_eq!(
+            witnesses(&refuse(&prose_mixed, word)),
+            [expected],
+            "{word:?}"
+        );
+    }
+
+    // Legitimate boundaries without enclosing same-script letters still pass.
+    for text in [
+        "\u{0E15}\u{0E49}\u{0E2D}\u{0E07}wfh\u{0E23}\u{0E31}\u{0E1A}",
+        "100m\u{3068}200m",
+        "\u{0E01}123a",
     ] {
         assert!(passes(&mixed, text), "{text:?}");
     }
@@ -4547,5 +4797,76 @@ fn refuse_hidden_deletions_refuses_only_hidden_deletions_and_keeps_substitutions
     assert_eq!(
         witnesses(&refuse(&keep_shy, "Jo\u{200B}hn")),
         ["invisibles@1 E[2,5)", "paste-debris@1 E[2,5)"]
+    );
+}
+
+#[test]
+fn mixed_script_words_through_alm_with_arabic_script_pack() {
+    let edition = Edition::U18_0_2026;
+    let arab_only = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    // Pure Arabic words (and Arabic-Indic digits) containing U+061C pass.
+    for ok in [
+        "\u{0633}\u{0644}\u{061C}\u{0627}\u{0645}",
+        "\u{0633}\u{0644}\u{061C}\u{0661}\u{0627}",
+    ] {
+        assert!(passes(&arab_only, ok), "{ok:?}");
+    }
+
+    let arab_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::ARABIC_SCRIPT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
+        ))
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    // U+061C's Script_Extensions (Arab Syrc Thaa) does not trigger a false mix in Latin or Arabic.
+    assert!(passes(
+        &arab_latin,
+        "\u{0633}\u{0644}\u{061C}\u{0627}\u{0645}"
+    ));
+    assert!(passes(&arab_latin, "pay\u{061C}pal"));
+    // Arabic + Latin joined by U+061C is refused as one whole mixed-script word.
+    for mixed in ["\u{0633}\u{0644}\u{061C}abc", "a\u{061C}\u{0633}\u{0644}"] {
+        let expected = format!("mixed-script-words@1 E[0,{})", mixed.len());
+        assert_eq!(
+            witnesses(&refuse(&arab_latin, mixed)),
+            [expected],
+            "{mixed:?}"
+        );
+    }
+
+    // Under label@1:arabic-script@1,latin-text@1, direction-marks@1 and mixed-script-words@1
+    // both refuse with no duplicate repertoire@1 refusal on U+061C.
+    let label_arab_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::ARABIC_SCRIPT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
+        ))
+        .build()
+        .unwrap();
+    let label_refused = refuse(&label_arab_latin, "\u{0633}\u{0644}\u{061C}abc");
+    assert_eq!(
+        witnesses(&label_refused),
+        ["mixed-script-words@1 E[0,9)", "direction-marks@1 E[4,6)"]
+    );
+
+    // Without invisibles@1 or direction-marks@1, U+061C is refused by repertoire@1.
+    let no_cf_rule = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    assert_eq!(
+        witnesses(&refuse(
+            &no_cf_rule,
+            "\u{0633}\u{0644}\u{061C}\u{0627}\u{0645}"
+        )),
+        ["repertoire@1 E[4,6)"]
     );
 }

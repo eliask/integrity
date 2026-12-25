@@ -128,7 +128,7 @@
     },
     "prose-any mvs-end": {
       "real": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "pass; line-end-whitespace@1 1..4"
+      "fixture": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "prose-any mvs-run": {
       "real": "refuse at candidate; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
@@ -136,7 +136,7 @@
     },
     "prose-any mvs-alone": {
       "real": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "pass; line-end-whitespace@1 0..3"
+      "fixture": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "prose-any styled-fixture-e": {
       "real": "refuse at candidate; unassigned@1 4..7 UNASSIGNED [Cn]",
@@ -156,7 +156,7 @@
     },
     "prose-latin mvs-end": {
       "real": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "pass; line-end-whitespace@1 1..4"
+      "fixture": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "prose-latin mvs-run": {
       "real": "refuse at candidate; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
@@ -164,7 +164,7 @@
     },
     "prose-latin mvs-alone": {
       "real": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "pass; line-end-whitespace@1 0..3"
+      "fixture": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "prose-latin styled-fixture-e": {
       "real": "refuse at candidate; repertoire 0..4 MATHEMATICAL BOLD SMALL X; unassigned@1 4..7 UNASSIGNED [Cn]; repertoire 4..7 UNASSIGNED",
@@ -188,7 +188,7 @@
     },
     "label-any mvs-end": {
       "real": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "pass; outer-whitespace@1 1..4"
+      "fixture": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "label-any mvs-run": {
       "real": "refuse at candidate; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
@@ -196,7 +196,7 @@
     },
     "label-any mvs-alone": {
       "real": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; blank@1 0..3",
-      "fixture": "pass; outer-whitespace@1 0..3"
+      "fixture": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]; blank@1 0..3"
     },
     "label-any styled-fixture-e": {
       "real": "refuse at candidate; styled-alphanumerics@1 0..4 MATHEMATICAL BOLD SMALL X; unassigned@1 4..7 UNASSIGNED [Cn]",
@@ -220,7 +220,7 @@
     },
     "label-greek mvs-end": {
       "real": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A"
+      "fixture": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "label-greek mvs-run": {
       "real": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; repertoire 5..6 LATIN SMALL LETTER B",
@@ -228,7 +228,7 @@
     },
     "label-greek mvs-alone": {
       "real": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; blank@1 0..3",
-      "fixture": "pass; outer-whitespace@1 0..3"
+      "fixture": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]; blank@1 0..3"
     },
     "label-greek styled-fixture-e": {
       "real": "refuse at candidate; styled-alphanumerics@1 0..4 MATHEMATICAL BOLD SMALL X; repertoire 0..4 MATHEMATICAL BOLD SMALL X; unassigned@1 4..7 UNASSIGNED [Cn]; repertoire 4..7 UNASSIGNED",
@@ -250,17 +250,9 @@
       "real": "refuse at candidate; emoji@1 0..4; repertoire 0..4 WAVING BLACK FLAG; repertoire 4..8 TAG LATIN SMALL LETTER F; repertoire 8..12 TAG LATIN SMALL LETTER I; repertoire 12..16 TAG DIGIT NINE; repertoire 16..20 TAG DIGIT NINE; repertoire 20..24 CANCEL TAG",
       "fixture": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG; emoji@1 0..24; repertoire 4..8 TAG LATIN SMALL LETTER F; repertoire 8..12 TAG LATIN SMALL LETTER I; repertoire 12..16 TAG DIGIT NINE; repertoire 16..20 TAG DIGIT NINE; repertoire 20..24 CANCEL TAG"
     },
-    "custom mvs-end": {
-      "real": "refuse at candidate; repertoire 1..4 MONGOLIAN VOWEL SEPARATOR",
-      "fixture": "pass; outer-whitespace@1 1..4"
-    },
     "custom mvs-run": {
       "real": "refuse at candidate; repertoire 2..5 MONGOLIAN VOWEL SEPARATOR",
       "fixture": "refuse at candidate; repeated-spaces@1 1..5; repertoire 2..5 MONGOLIAN VOWEL SEPARATOR"
-    },
-    "custom mvs-alone": {
-      "real": "refuse at candidate; repertoire 0..3 MONGOLIAN VOWEL SEPARATOR",
-      "fixture": "refuse at output; limit field"
     },
     "custom styled-fixture-e": {
       "real": "refuse at candidate; repertoire 0..4 MATHEMATICAL BOLD SMALL X; unassigned@1 4..7 UNASSIGNED [Cn]; repertoire 4..7 UNASSIGNED",
@@ -319,8 +311,6 @@
     ],
     "mvs-end": [
       "prop/White_Space@1 0->1",
-      "rule/line-end-whitespace@1 0->1",
-      "rule/outer-whitespace@1 0->1",
       "U+180E Cf Mong -> Cf White_Space Mong"
     ],
     "mvs-run": [
@@ -330,8 +320,6 @@
     ],
     "mvs-alone": [
       "prop/White_Space@1 0->1",
-      "rule/line-end-whitespace@1 0->1",
-      "rule/outer-whitespace@1 0->1",
       "U+180E Cf Mong -> Cf White_Space Mong"
     ],
     "styled-fixture-e": [

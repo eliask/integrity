@@ -2524,17 +2524,22 @@ def _check_options(options: Any) -> None:
         )
 
 
-def _input_size(input_data: str | memoryview) -> int:
+def _input_size(input_data: str | memoryview, cap: int | None = None) -> tuple[int, bool]:
     """The bytes `input_data` counts against the input cap, counted without copying it.
 
-    A `str` counts as UTF-16: 2 bytes per code unit, and a scalar above U+FFFF takes two units.
+    Returns `(size, exact)`. A `str` counts as UTF-16: 2 bytes per code unit, and a scalar above
+    U+FFFF takes two units. When `cap` is given and `2 * len(input_data) > cap`, returns that lower
+    bound immediately without scanning the string (`exact` is True only when the string is ASCII).
     """
     if isinstance(input_data, memoryview):
-        return input_data.nbytes
+        return input_data.nbytes, True
     scalars = len(input_data)
+    lower = 2 * scalars
+    if cap is not None and lower > cap:
+        return lower, input_data.isascii()
     if input_data.isascii() or max(input_data, default="\0") <= "\uffff":
-        return 2 * scalars
-    return 2 * (scalars + sum(1 for ch in input_data if ch > "\uffff"))
+        return lower, True
+    return 2 * (scalars + sum(1 for ch in input_data if ch > "\uffff")), True
 
 
 def _encode_utf16(text: str) -> bytes:
@@ -2596,15 +2601,16 @@ def _input_buffer(
             unit="code_points",
         )
     cap = min(options.input_bytes, _CAP_CEILING)
-    size = _input_size(data)
+    size, exact = _input_size(data, cap)
     if size > cap:
+        shown = f"{size}" if exact else f"at least {size}"
         raise TextPolicyError(
             STATUS_INPUT_TOO_LARGE,
-            f"input not read: {size} bytes, longer than the {cap}-byte input cap",
+            f"input not read: {shown} bytes, longer than the {cap}-byte input cap",
             resource="input",
             limit=cap,
             actual=size,
-            actual_exact=True,
+            actual_exact=exact,
             unit="bytes",
         )
     raw = _encode_utf16(data) if isinstance(data, str) else data

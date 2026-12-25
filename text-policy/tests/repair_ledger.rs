@@ -391,6 +391,41 @@ fn worked_ledgers_all_eight_through_real_engine() {
 }
 
 #[test]
+fn disjoint_line_end_whitespace_after_paste_deletion() {
+    assert_ledger_table(
+        &prose_latin(),
+        "a \u{200B}\t\r",
+        "a\n",
+        &[
+            (
+                RuleId::CR_V1,
+                RepairImpact::Spelling,
+                6..7,
+                "\n",
+                Place::Exact(6..7),
+                Some(1..2),
+            ),
+            (
+                RuleId::PASTE_DEBRIS_V1,
+                RepairImpact::Layout,
+                2..5,
+                "",
+                Place::Exact(2..5),
+                None,
+            ),
+            (
+                RuleId::LINE_END_WHITESPACE_V1,
+                RepairImpact::DiscardedWhitespace,
+                1..3,
+                "",
+                Place::Disjoint(vec![1..2, 5..6]),
+                None,
+            ),
+        ],
+    );
+}
+
+#[test]
 fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())

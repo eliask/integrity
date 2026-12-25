@@ -275,3 +275,25 @@ tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-
 - **What stays repairing.** `--refuse-hidden-deletions` flips only the four repairs that delete default-ignorable or format (`Cf`) characters (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`, `word-joiners@1`). `cr@1`, `line-end-whitespace@1` and `non-nfc@1` stay repairing, and typographic spaces such as U+2009 THIN SPACE stay intact because `prose@1` does not enable `space-variants@1`. [Repair priority](../spec/core-1.md#repair-priority)
 - **Multilingual archives.** Repeat `--allow` for additional writing-system packs the archive actually holds (such as `greek-text@1` or `cyrillic-text@1`) and pin the resulting string; `mixed-script-words@1=reject` still refuses a Cyrillic U+0415 inside `EU` even when both packs are allowed.
 - **Machine-readable audit logs.** Under `--format json`, `--format jsonl` or `--format sarif`, `review_note` appears on non-ingress refusals as well as passes and carries sorted warning reason IDs and counts, so a CI wrapper sees `replacement-character` alongside any other refusal in a single run. [Machine-readable output](inspector.md#machine-readable-output)
+
+## Refuse a byte-order mark in sourced shell scripts and agent inputs
+
+`source@1` defaults to `bom=strip`, which refuses a leading U+FEFF only directly before `#!`. On a file without a shebang, such as a sourced shell script `env.sh`, `source@1` strips the leading U+FEFF and passes the file, while `bash` reads those three bytes as part of the first command name and fails with `command not found`. Raw-byte checks under `source@1` and checks of already-decoded strings also disagree on whether a leading U+FEFF is refused.
+
+Use `source@1:any:bom=text` (or `text-inspect --policy source@1 --bom text`) for shell scripts that may be sourced and for agent inputs:
+
+```sh
+printf '\357\273\277export FOO=1\n' > env.sh
+bash -c 'source ./env.sh'
+# ./env.sh: line 1: <U+FEFF>export: command not found
+
+text-inspect --policy-string source@1:any:bom=text env.sh
+```
+
+```text
+env.sh: source@1, modified (reads a byte-order mark as text): refused: 1 place
+env.sh:1:1: error[invisibles@1]: U+FEFF ZERO WIDTH NO-BREAK SPACE
+  to check it with the byte-order mark read as the file's signature: text-inspect --policy-string source@1:any:bom=text --bom strip-encoded-signature env.sh
+```
+
+`text-inspect --policy source@1 --bom text env.sh` selects the same rule set. The preset `source@1` itself is unchanged.

@@ -1,9 +1,11 @@
 //! Rules about line breaks, whitespace runs and blank fields.
 
 use super::blanks::is_blank_rendering;
-use super::context::{is_horizontal_whitespace, is_line_break};
+use super::context::{
+    is_horizontal_whitespace, is_line_break, is_line_end_space, is_outer_whitespace,
+};
 use super::{Emit, Event};
-use crate::{Class, Edition, Exhaustion, MatchKind, RuleId};
+use crate::{Edition, Exhaustion, MatchKind, RuleId};
 
 /// `cr@1`, which replaces a CR or CRLF with LF, or `line-breaks@1`, which also matches every
 /// other hard line break.
@@ -33,7 +35,8 @@ pub(super) fn line_breaks(text: &str, rule: RuleId, emit: &mut Emit<'_>) -> Resu
     Ok(())
 }
 
-/// Horizontal whitespace before a line break or the end of the text, deleted by the repair.
+/// Horizontal spaces (U+0009 CHARACTER TABULATION and `General_Category=Zs` except U+1680 OGHAM
+/// SPACE MARK) before a line break or the end of the text, deleted by the repair.
 pub(super) fn line_end_whitespace(
     edition: Edition,
     text: &str,
@@ -41,7 +44,7 @@ pub(super) fn line_end_whitespace(
 ) -> Result<(), Exhaustion> {
     let mut run = None;
     for (at, scalar) in text.char_indices() {
-        if is_horizontal_whitespace(edition, scalar) {
+        if is_line_end_space(edition, scalar) {
             run.get_or_insert(at);
         } else if let Some(start) = run.take()
             && is_line_break(scalar)
@@ -59,7 +62,8 @@ pub(super) fn line_end_whitespace(
     Ok(())
 }
 
-/// Whitespace at the start or the end of the text, deleted by the repair.
+/// Edge whitespace (U+0009 TAB, U+000A LF, U+000D CR and `General_Category=Zs` except U+1680 OGHAM
+/// SPACE MARK) at the start or the end of the text, deleted by the repair.
 pub(super) fn outer_whitespace(
     edition: Edition,
     text: &str,
@@ -67,7 +71,7 @@ pub(super) fn outer_whitespace(
 ) -> Result<(), Exhaustion> {
     let mut run = None;
     for (at, scalar) in text.char_indices() {
-        if edition.classes(scalar).contains(Class::WhiteSpace) {
+        if is_outer_whitespace(edition, scalar) {
             run.get_or_insert(at);
         } else if run.take() == Some(0) {
             emit(Event::repair(0..at, MatchKind::OuterWhitespace, ""))?;

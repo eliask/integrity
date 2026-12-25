@@ -1596,10 +1596,6 @@ fn is_hard_break_scalar(ch: char) -> bool {
     matches!(ch, '\n'..='\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
 }
 
-fn is_horiz_ws(ch: char) -> bool {
-    is_edition_ws(ch) && !is_hard_break_scalar(ch)
-}
-
 /// The scalars a field's declared equivalence identifies with the empty spelling outright.
 /// `label@1` removes soft hyphens before the paste repair runs; `prose@1` keeps them.
 /// What an earlier pass of the field deletes before the paste repair reads the text:
@@ -1830,21 +1826,27 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
     )?));
 
     // Step 2: Apply profile renderer equation.
+    let is_line_end_space = |ch: char| {
+        ch == '\t'
+            || (Edition::U18_0_2026.unicode().major_category(ch)
+                == bounded_unicode::MajorCategory::Separator
+                && !matches!(ch, '\u{1680}' | '\u{2028}' | '\u{2029}'))
+    };
     match preset {
         PresetId::PROSE_V1 => {
             for seg in &mut segments {
                 if let RefSegment::Body(body) = seg {
-                    let trimmed_end = body.trim_end_matches(is_horiz_ws).len();
+                    let trimmed_end = body.trim_end_matches(is_line_end_space).len();
                     body.truncate(trimmed_end);
                 }
             }
         }
         PresetId::LABEL_V1 => {
-            // Strip maximal initial run of White_Space (where every break token is whitespace at edge).
+            // Strip maximal initial run of edge whitespace (CR/LF break tokens, TAB, and Zs except U+1680).
             while let Some(first) = segments.first_mut() {
                 match first {
                     RefSegment::Body(body) => {
-                        let trimmed = body.trim_start_matches(is_horiz_ws);
+                        let trimmed = body.trim_start_matches(is_line_end_space);
                         let trimmed_len = trimmed.len();
                         if trimmed_len != body.len() {
                             let new_body = trimmed.to_owned();
@@ -1856,16 +1858,17 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
                             break;
                         }
                     }
-                    RefSegment::Break(_) => {
+                    RefSegment::Break(RefBreak::Line) => {
                         segments.remove(0);
                     }
+                    RefSegment::Break(RefBreak::Other(_)) => break,
                 }
             }
-            // Strip maximal final run of White_Space.
+            // Strip maximal final run of edge whitespace.
             while let Some(last) = segments.last_mut() {
                 match last {
                     RefSegment::Body(body) => {
-                        let trimmed_end = body.trim_end_matches(is_horiz_ws).len();
+                        let trimmed_end = body.trim_end_matches(is_line_end_space).len();
                         body.truncate(trimmed_end);
                         if body.is_empty() && segments.len() > 1 {
                             segments.pop();
@@ -1873,9 +1876,10 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
                             break;
                         }
                     }
-                    RefSegment::Break(_) => {
+                    RefSegment::Break(RefBreak::Line) => {
                         segments.pop();
                     }
+                    RefSegment::Break(RefBreak::Other(_)) => break,
                 }
             }
         }

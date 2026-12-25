@@ -673,13 +673,18 @@ fn wide_context_attaches_to_locations_of_its_class_or_higher() {
     assert_eq!(review.outcome(), Outcome::Attention);
     assert!(reasons(&review).contains(&Reason::MixedScriptWord));
     assert!(reasons(&review).contains(&Reason::DirectionMark));
-    // The mark splits the word: the mixed-script part and the mark each warn.
-    assert_reasons(
-        "p\u{430}y\u{200F}pal",
-        Outcome::Attention,
-        &[Reason::MixedScriptWord, Reason::DirectionMarkInWord],
+    // The mark no longer splits the word: the mixed-script word overlaps the mark, so
+    // `MixedScriptWord` attaches as a secondary reason on `DirectionMarkInWord` (same class).
+    let review = string("p\u{430}y\u{200F}pal");
+    assert_eq!(review.outcome(), Outcome::Attention);
+    assert_eq!(reasons(&review), [Reason::DirectionMarkInWord]);
+    assert!(
+        review.locations().items()[0]
+            .secondary()
+            .contains(Reason::MixedScriptWord)
     );
-    // Trailing no-break spaces are space variants with line-end whitespace as context.
+    // Trailing no-break spaces are space variants with line-end whitespace and repeated spaces as
+    // context.
     let review = string("a\u{A0}\u{A0}\nb");
     assert_eq!(
         reasons(&review),
@@ -687,6 +692,24 @@ fn wide_context_attaches_to_locations_of_its_class_or_higher() {
     );
     assert!(
         review.locations().items()[0]
+            .secondary()
+            .contains(Reason::LineEndWhitespace)
+    );
+    assert!(
+        review.locations().items()[0]
+            .secondary()
+            .contains(Reason::RepeatedSpaces)
+    );
+    let single = string("a\u{A0}\nb");
+    assert!(
+        single.locations().items()[0]
+            .secondary()
+            .contains(Reason::LineEndWhitespace)
+    );
+    // U+1680 is excluded from line-end whitespace.
+    let ogham = string("a\u{1680}\nb");
+    assert!(
+        !ogham.locations().items()[0]
             .secondary()
             .contains(Reason::LineEndWhitespace)
     );
@@ -722,6 +745,19 @@ fn tag_runs_are_marked_without_their_visible_base() {
         Outcome::Clear,
         &[Reason::Emoji],
     );
+    // Non-RGI CLDR subdivision and region flag tag sequences warn as hidden tag payloads.
+    for text in [
+        "\u{1F3F4}\u{E0075}\u{E0073}\u{E0063}\u{E0061}\u{E007F}",
+        "\u{1F3F4}\u{E0030}\u{E0030}\u{E0031}\u{E007F}",
+    ] {
+        let found = string(text);
+        assert_eq!(found.outcome(), Outcome::Attention, "{text:?}");
+        assert_eq!(
+            reasons(&found),
+            [Reason::TagPayload, Reason::Emoji],
+            "{text:?}"
+        );
+    }
 }
 
 #[test]
@@ -774,6 +810,97 @@ fn mixed_script_words_name_the_odd_letter() {
             .collect::<Vec<_>>(),
         ["Cyrillic"]
     );
+}
+
+#[test]
+fn review_sees_through_transparent_characters_in_mixed_script_words() {
+    for ch in ['\u{00AD}', '\u{2060}', '\u{200E}', '\u{200F}', '\u{061C}'] {
+        let text = format!("p{ch}\u{0430}{ch}ypal");
+        let found = string(&text);
+        assert_eq!(found.outcome(), Outcome::Attention, "{text:?}");
+        if let Some(location) = found
+            .locations()
+            .items()
+            .iter()
+            .find(|loc| loc.reason() == Reason::MixedScriptWord)
+        {
+            assert_eq!(&text[location.location()], text, "{text:?}");
+            let word = location.word().unwrap();
+            assert_eq!(word.majority().unwrap().name(), "Latin", "{text:?}");
+            let odd = word.odd().items();
+            assert_eq!(odd.len(), 1, "{text:?}: {odd:?}");
+            assert_eq!(odd[0].scalar(), '\u{0430}', "{text:?}");
+        } else {
+            // Direction marks in a word share class DeceptiveSpelling with MixedScriptWord, so
+            // the wide word finding attaches as secondary on DirectionMarkInWord.
+            assert!(
+                matches!(ch, '\u{200E}' | '\u{200F}' | '\u{061C}'),
+                "expected primary MixedScriptWord for {text:?}"
+            );
+            assert!(
+                found.locations().items().iter().any(|loc| {
+                    loc.reason() == Reason::DirectionMarkInWord
+                        && loc.secondary().contains(Reason::MixedScriptWord)
+                }),
+                "expected DirectionMarkInWord with MixedScriptWord secondary for {text:?}"
+            );
+        }
+    }
+    // Check odd-letter breakdown directly for U+061C (whose Script_Extensions is Arab Syrc Thaa).
+    let alm_text = "p\u{061C}\u{0430}\u{061C}ypal";
+    let (word, odd) = {
+        let refusal = text_policy::PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(text_policy::Repertoire::unrestricted())
+            .action(
+                text_policy::RuleId::MIXED_SCRIPT_WORDS_V1,
+                text_policy::Action::Reject,
+            )
+            .build()
+            .unwrap()
+            .admit(alm_text, &OPTIONS)
+            .unwrap();
+        let text_policy::Admission::Refuse(refused) = refusal else {
+            panic!()
+        };
+        let edition = Edition::U18_0_2026;
+        let letters = refused
+            .findings(edition)
+            .iter()
+            .next()
+            .unwrap()
+            .word_letters(edition, text_policy::Input::str(alm_text))
+            .unwrap()
+            .unwrap();
+        (
+            letters.majority().unwrap().name().to_owned(),
+            letters
+                .odd()
+                .items()
+                .iter()
+                .map(|l| l.scalar())
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(word, "Latin");
+    assert_eq!(odd, ['\u{0430}']);
+}
+
+#[test]
+fn review_warns_for_digit_or_underscore_after_unspaced_lookalike() {
+    for text in ["g\u{101D}1ogle", "p\u{101D}_ypal", "g\u{101D}\u{00AD}ogle"] {
+        let found = string(text);
+        assert_eq!(found.outcome(), Outcome::Attention, "{text:?}");
+        let location = found
+            .locations()
+            .items()
+            .iter()
+            .find(|loc| loc.reason() == Reason::MixedScriptWord)
+            .unwrap_or_else(|| panic!("expected MixedScriptWord for {text:?}"));
+        assert_eq!(&text[location.location()], text, "{text:?}");
+        let word = location.word().unwrap();
+        assert_eq!(word.majority().unwrap().name(), "Latin", "{text:?}");
+        assert_eq!(word.odd().items()[0].scalar(), '\u{101D}', "{text:?}");
+    }
 }
 
 #[test]
@@ -1285,4 +1412,47 @@ fn replacement_character_warns_as_unusual_text() {
     let next_step = text_policy::catalogue::review_reason(Reason::ReplacementCharacter).next_step;
     assert!(next_step.contains("lost"), "{next_step:?}");
     assert!(next_step.contains("source"), "{next_step:?}");
+}
+
+#[test]
+fn review_mixed_script_word_through_alm_with_arabic_letters() {
+    let text = "\u{0633}\u{0644}\u{061C}a";
+    let found = string(text);
+    assert_eq!(found.outcome(), Outcome::Attention);
+    assert!(found.locations().items().iter().any(|loc| {
+        loc.reason() == Reason::DirectionMarkInWord
+            && loc.secondary().contains(Reason::MixedScriptWord)
+    }));
+
+    // Verify odd-letter breakdown excludes U+061C directly via the policy API.
+    let edition = Edition::U18_0_2026;
+    let policy = text_policy::PolicyBuilder::new(edition)
+        .repertoire(text_policy::Repertoire::packs(
+            text_policy::PackId::ARABIC_SCRIPT_V1.into(),
+        ))
+        .action(
+            text_policy::RuleId::MIXED_SCRIPT_WORDS_V1,
+            text_policy::Action::Reject,
+        )
+        .action(
+            text_policy::RuleId::DIRECTION_MARKS_V1,
+            text_policy::Action::Reject,
+        )
+        .build()
+        .unwrap();
+    let Admission::Refuse(refused) = policy.admit(text, &OPTIONS).unwrap() else {
+        panic!("expected refusal for {text:?}");
+    };
+    let mixed = refused
+        .findings(edition)
+        .iter()
+        .find(|f| f.word_letters(edition, Input::str(text)).unwrap().is_some())
+        .unwrap();
+    let letters = mixed
+        .word_letters(edition, Input::str(text))
+        .unwrap()
+        .unwrap();
+    assert_eq!(letters.majority().unwrap().name(), "Arabic");
+    let odd: Vec<char> = letters.odd().items().iter().map(|l| l.scalar()).collect();
+    assert_eq!(odd, ['a']);
 }

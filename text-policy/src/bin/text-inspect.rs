@@ -2923,7 +2923,9 @@ fn run_admission(
     let grown = options.with_input_bytes(options.input_bytes().max(options.output_bytes()));
     let cleaned_slot;
     let plain_slot;
-    let (admission, cleaned) = match recipe
+    let crlf_refusal_slot;
+    let written_bytes_slot;
+    let (mut admission, cleaned) = match recipe
         .map(|recipe| transform::clean(recipe, policy, args.encoding.to_input(&input), &grown))
     {
         Some(Ok(result)) => {
@@ -2992,7 +2994,7 @@ fn run_admission(
     let changed = source
         .changed
         .map(|file| render::changed_lines(args, policy, admission, &input, file));
-    let status = match admission {
+    let mut status = match admission {
         Admission::Pass(accepted) if args.require_unchanged && differs(accepted) => Status::Changed,
         Admission::Pass(_) => Status::Pass,
         Admission::Refuse(_)
@@ -3008,7 +3010,7 @@ fn run_admission(
     // accepted text has its signature consumed, so it is reviewed as a string: a U+FEFF left at
     // its start is text. A refusal other than an encoding failure reviews the raw input as a
     // file, matching standalone `text-inspect FILE`.
-    let review_note = match admission {
+    let mut review_note = match admission {
         Admission::Pass(accepted)
             if recipe.is_none()
                 && (matches!(
@@ -3059,7 +3061,8 @@ fn run_admission(
         && let Admission::Pass(accepted) = admission
     {
         // The bytes written, which the output cap counts.
-        let written_bytes = serialized(args, signature > 0, accepted.as_str());
+        written_bytes_slot = serialized(args, signature > 0, accepted.as_str());
+        let written_bytes = &written_bytes_slot;
         if u64::try_from(written_bytes.len()).map_or(true, |len| len > args.caps.output_bytes()) {
             return stopped(
                 out,
@@ -3069,107 +3072,151 @@ fn run_admission(
                 },
             );
         }
+        // Check the converted UTF-8 byte length against the policy's bytes maximum before
+        // writing, reusing the policy's own limit refusal if CRLF expansion exceeds it.
+        let mut crlf_refused = false;
+        if args.crlf
+            && args.writing != Writing::None
+            && let Some(max) = policy.limit(Unit::Bytes).max
+            && u64::try_from(crlf_utf8_len(accepted.as_str())).is_ok_and(|len| len > max)
+        {
+            let limit_policy = match PolicyBuilder::new(policy.edition())
+                .repertoire(Repertoire::unrestricted())
+                .bom(if signature > 0 {
+                    BomMode::StripEncodedSignature
+                } else {
+                    BomMode::Text
+                })
+                .limit(Unit::Bytes, policy.limit(Unit::Bytes))
+                .build()
+            {
+                Ok(policy) => policy,
+                Err(error) => return Err(Failure::Fatal(CliError::usage(error.to_string()))),
+            };
+            let len = u64::try_from(written_bytes.len()).unwrap_or(u64::MAX);
+            let limit_options = options
+                .with_input_bytes(options.input_bytes().max(len))
+                .with_output_bytes(options.output_bytes().max(len));
+            match limit_policy.admit(args.encoding.to_input(written_bytes), &limit_options) {
+                Ok(refused @ Admission::Refuse(_)) => {
+                    crlf_refusal_slot = refused;
+                    admission = &crlf_refusal_slot;
+                    status = Status::Refuse;
+                    review_note = None;
+                    crlf_refused = true;
+                }
+                Ok(Admission::Pass(_)) => {}
+                Err(error) => return stopped(out, error),
+            }
+        }
         let bytes = written_bytes.as_slice();
-        match &args.writing {
-            Writing::None => {}
-            Writing::Stdout => {
-                stdout.send(bytes)?;
-                if stdout.reader_left() {
-                    // The accepted bytes were not delivered: an error, but the reader left, so
-                    // quietly.
-                    return Err(Failure::Fatal(CliError::io("")));
-                }
-                if !args.quiet {
-                    let mut line = format!("{}: {}: ", source.display, render::shown_label(label));
-                    let repairs = accepted.repairs().len();
-                    // A failed file check makes the exit status 1, so the line never reads as a
-                    // pass.
-                    if file_finding {
-                        line.push_str("final-newline check failed; ");
+        if !crlf_refused {
+            match &args.writing {
+                Writing::None => {}
+                Writing::Stdout => {
+                    stdout.send(bytes)?;
+                    if stdout.reader_left() {
+                        // The accepted bytes were not delivered: an error, but the reader left, so
+                        // quietly.
+                        return Err(Failure::Fatal(CliError::io("")));
                     }
-                    // A cleaning's words are the report's, as -o gives them.
-                    let changes = net.as_ref().map(Changes::len);
-                    match (recipe.is_some(), file_finding) {
-                        (true, false) => match changes {
-                            Some(0) => {
-                                line.push_str("requirements met; the cleaning changes nothing")
+                    if !args.quiet {
+                        let mut line =
+                            format!("{}: {}: ", source.display, render::shown_label(label));
+                        let repairs = accepted.repairs().len();
+                        // A failed file check makes the exit status 1, so the line never reads as a
+                        // pass.
+                        if file_finding {
+                            line.push_str("final-newline check failed; ");
+                        }
+                        // A cleaning's words are the report's, as -o gives them.
+                        let changes = net.as_ref().map(Changes::len);
+                        match (recipe.is_some(), file_finding) {
+                            (true, false) => match changes {
+                                Some(0) => {
+                                    line.push_str("requirements met; the cleaning changes nothing")
+                                }
+                                Some(n) => line.push_str(&format!(
+                                    "accepted after cleaning: {n} change{} (the output differs)",
+                                    render::s(n)
+                                )),
+                                None => line.push_str("accepted after cleaning"),
+                            },
+                            (true, true) if changes == Some(0) => {
+                                line.push_str("the cleaning changes nothing");
                             }
-                            Some(n) => line.push_str(&format!(
-                                "accepted after cleaning: {n} change{} (the output differs)",
-                                render::s(n)
+                            (true, true) => {
+                                line.push_str("the cleaning leaves nothing else to fix")
+                            }
+                            (false, true) if repairs == 0 => line.push_str("nothing else to fix"),
+                            (false, true) => line.push_str(&format!(
+                                "the policy repairs {repairs} place{} (the output differs)",
+                                render::s(repairs)
                             )),
-                            None => line.push_str("accepted after cleaning"),
-                        },
-                        (true, true) if changes == Some(0) => {
-                            line.push_str("the cleaning changes nothing");
+                            (false, false) => {
+                                let _ = render::pass_words(&mut line, label, repairs);
+                                let _ = render::review_note(&mut line, review_note.as_ref());
+                            }
                         }
-                        (true, true) => line.push_str("the cleaning leaves nothing else to fix"),
-                        (false, true) if repairs == 0 => line.push_str("nothing else to fix"),
-                        (false, true) => line.push_str(&format!(
-                            "the policy repairs {repairs} place{} (the output differs)",
-                            render::s(repairs)
-                        )),
-                        (false, false) => {
-                            let _ = render::pass_words(&mut line, label, repairs);
-                            let _ = render::review_note(&mut line, review_note.as_ref());
-                        }
+                        let line = format!(
+                            "{line} | wrote {} byte{} to standard output{}",
+                            bytes.len(),
+                            render::s(bytes.len()),
+                            if args.crlf {
+                                ", with each line ending written as CR LF"
+                            } else {
+                                ""
+                            }
+                        );
+                        // Standard output carries the accepted bytes, so the change lines that -o
+                        // prints go to standard error with the headline.
+                        let report = render::AdmissionReport {
+                            source,
+                            input: &input,
+                            policy,
+                            admission,
+                            checks: checks.as_ref(),
+                            written: render::Written::Nothing,
+                            recipe,
+                            proposed: cleaned.map(|cleaned| cleaned.transformed()),
+                            original,
+                            signature,
+                            changes: net.as_ref(),
+                            hint: None,
+                            changed: None,
+                            review: review_note.clone(),
+                        };
+                        let summary = render::write_summary(args, &line, &report);
+                        let _ = io::stderr().lock().write_all(summary.as_bytes());
                     }
-                    let line = format!(
-                        "{line} | wrote {} byte{} to standard output{}",
-                        bytes.len(),
-                        render::s(bytes.len()),
-                        if args.crlf {
-                            ", with each line ending written as CR LF"
-                        } else {
-                            ""
-                        }
-                    );
-                    // Standard output carries the accepted bytes, so the change lines that -o
-                    // prints go to standard error with the headline.
-                    let report = render::AdmissionReport {
-                        source,
-                        input: &input,
-                        policy,
-                        admission,
-                        checks: checks.as_ref(),
-                        written: render::Written::Nothing,
-                        recipe,
-                        proposed: cleaned.map(|cleaned| cleaned.transformed()),
-                        original,
-                        signature,
-                        changes: net.as_ref(),
-                        hint: None,
-                        changed: None,
-                        review: review_note.clone(),
-                    };
-                    let summary = render::write_summary(args, &line, &report);
-                    let _ = io::stderr().lock().write_all(summary.as_bytes());
+                    return Ok(Checked {
+                        status,
+                        file_finding,
+                        other: 0,
+                        undecided: None,
+                        repaired: false,
+                        has_review_note: review_note.is_some(),
+                    });
                 }
-                return Ok(Checked {
-                    status,
-                    file_finding,
-                    other: 0,
-                    undecided: None,
-                    repaired: false,
-                    has_review_note: review_note.is_some(),
-                });
-            }
-            Writing::File { path, overwrite } => {
-                write::to_file(path, bytes, *overwrite)
-                    .map_err(|problem| Failure::Fatal(problem.into()))?;
-                written = render::Written::File(path, bytes.len());
-            }
-            Writing::InPlace if bytes == input.as_slice() => {
-                written = render::Written::Unchanged;
-            }
-            Writing::InPlace => {
-                let identity = identity.ok_or_else(|| CliError::io("lost the input's identity"))?;
-                // A read-only file is replaced too, keeping its mode, and the report says so.
-                let read_only = std::fs::metadata(source.path)
-                    .is_ok_and(|metadata| metadata.permissions().readonly());
-                // Each input is replaced on its own: one that cannot be leaves the others.
-                write::in_place(source.path, &input, identity, bytes).map_err(Failure::Input)?;
-                written = render::Written::Replaced(source.name, bytes.len(), read_only);
+                Writing::File { path, overwrite } => {
+                    write::to_file(path, bytes, *overwrite)
+                        .map_err(|problem| Failure::Fatal(problem.into()))?;
+                    written = render::Written::File(path, bytes.len());
+                }
+                Writing::InPlace if bytes == input.as_slice() => {
+                    written = render::Written::Unchanged;
+                }
+                Writing::InPlace => {
+                    let identity =
+                        identity.ok_or_else(|| CliError::io("lost the input's identity"))?;
+                    // A read-only file is replaced too, keeping its mode, and the report says so.
+                    let read_only = std::fs::metadata(source.path)
+                        .is_ok_and(|metadata| metadata.permissions().readonly());
+                    // Each input is replaced on its own: one that cannot be leaves the others.
+                    write::in_place(source.path, &input, identity, bytes)
+                        .map_err(Failure::Input)?;
+                    written = render::Written::Replaced(source.name, bytes.len(), read_only);
+                }
             }
         }
     }
@@ -3283,6 +3330,19 @@ fn serialized(args: &Args, signature: bool, text: &str) -> Vec<u8> {
         InputEncoding::Utf16Le => whole.encode_utf16().flat_map(u16::to_le_bytes).collect(),
         InputEncoding::Utf16Be => whole.encode_utf16().flat_map(u16::to_be_bytes).collect(),
     }
+}
+
+/// The UTF-8 byte length of `text` after [`with_crlf`] writes each LF not following a CR as CR LF.
+fn crlf_utf8_len(text: &str) -> usize {
+    let mut added = 0usize;
+    let mut previous = b'\0';
+    for &byte in text.as_bytes() {
+        if byte == b'\n' && previous != b'\r' {
+            added += 1;
+        }
+        previous = byte;
+    }
+    text.len().saturating_add(added)
 }
 
 /// `text` onto `out` with each LF that does not follow a CR written as CR LF: a serialization

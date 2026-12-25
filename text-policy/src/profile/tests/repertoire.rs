@@ -1207,3 +1207,278 @@ fn latin_v1_admits_okina_and_modifier_letter_apostrophe() {
         assert_eq!(accept(&latin, word).as_str(), word);
     }
 }
+
+#[cfg(feature = "emoji-data")]
+#[test]
+fn conditional_delegation_with_zs_edge_whitespace_rules() {
+    let edition = Edition::U18_0_2026;
+    let assert_outside = |policy: &Policy, input: &str, expected: char| {
+        let Admission::Refuse(refused) = policy.admit(input, &FULL).unwrap() else {
+            panic!(
+                "expected refusal for U+{:04X} under {policy}",
+                u32::from(expected)
+            );
+        };
+        assert_eq!(
+            refused.violations().len(),
+            1,
+            "{policy} {input:?}: {refused:?}"
+        );
+        assert_eq!(
+            refused.violations()[0].reason(),
+            &Reason::OutsideRepertoire {
+                kind: MatchKind::OutsideRepertoire { scalar: expected }
+            },
+            "{policy} {input:?}"
+        );
+    };
+    let assert_rules_only = |policy: &Policy, input: &str, expected: &[RuleId]| {
+        let Admission::Refuse(refused) = policy.admit(input, &FULL).unwrap() else {
+            panic!("expected refusal for {input:?} under {policy}");
+        };
+        let mut actual = Vec::new();
+        for violation in refused.violations() {
+            match violation.reason() {
+                Reason::Rule { id, .. } => actual.push(*id),
+                other => panic!("unexpected non-rule violation for {input:?}: {other:?}"),
+            }
+        }
+        assert_eq!(actual.as_slice(), expected, "{policy} {input:?}");
+    };
+
+    // Edge-only whitespace rules repair edge Zs (except U+1680) in preliminary repair, so they
+    // pass repertoire@1, while leaving interior Zs and edge controls/separators undelegated.
+    let line_end_only = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+        .build()
+        .unwrap();
+    let outer_only = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .build()
+        .unwrap();
+    for edge_trimmed in ["a\u{00A0}", "a\u{2009}", "a\u{3000}"] {
+        assert_eq!(accept(&line_end_only, edge_trimmed).as_str(), "a");
+        assert_eq!(accept(&outer_only, edge_trimmed).as_str(), "a");
+    }
+    assert_eq!(accept(&outer_only, "\u{00A0}a\u{3000}").as_str(), "a");
+    for interior in [("a\u{00A0}b", '\u{00A0}'), ("a\u{3000}b", '\u{3000}')] {
+        assert_outside(&line_end_only, interior.0, interior.1);
+        assert_outside(&outer_only, interior.0, interior.1);
+    }
+    for ch in [
+        '\u{000B}', '\u{000C}', '\u{0085}', '\u{1680}', '\u{2028}', '\u{2029}',
+    ] {
+        let input = format!("a{ch}");
+        assert_outside(&line_end_only, &input, ch);
+        assert_outside(&outer_only, &input, ch);
+    }
+
+    // Adding nonstandard-separators@1 delegates non-Cc, non-Cf White_Space (U+1680, U+2028,
+    // U+2029), while Cc precedence keeps U+000B/U+000C/U+0085 under repertoire@1 until a controls
+    // rule is active.
+    let with_sep = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    assert_eq!(accept(&with_sep, "a\u{00A0}").as_str(), "a");
+    assert_eq!(accept(&with_sep, "a\u{2009}").as_str(), "a");
+    assert_eq!(accept(&with_sep, "a\u{3000}").as_str(), "a");
+    for ch in ['\u{1680}', '\u{2028}', '\u{2029}'] {
+        assert_rules_only(
+            &with_sep,
+            &format!("a{ch}"),
+            &[RuleId::NONSTANDARD_SEPARATORS_V1],
+        );
+    }
+    for ch in ['\u{000B}', '\u{000C}', '\u{0085}'] {
+        assert_outside(&with_sep, &format!("a{ch}"), ch);
+    }
+
+    let with_sep_and_ctrl = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject)
+        .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject)
+        .build()
+        .unwrap();
+    assert_eq!(
+        accept(&with_sep_and_ctrl, "\u{00A0}a\u{3000}").as_str(),
+        "a"
+    );
+    for ch in ['\u{1680}', '\u{2028}', '\u{2029}'] {
+        assert_rules_only(
+            &with_sep_and_ctrl,
+            &format!("a{ch}"),
+            &[RuleId::NONSTANDARD_SEPARATORS_V1],
+        );
+    }
+    for ch in ['\u{000B}', '\u{000C}', '\u{0085}'] {
+        assert_rules_only(
+            &with_sep_and_ctrl,
+            &format!("a{ch}"),
+            &[RuleId::CONTROLS_EXCEPT_LF_V1],
+        );
+    }
+
+    // Presets with latin-text@1: no duplicate repertoire@1 refusals at edges.
+    let prose_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    let label_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    for trimmed in ["a\u{00A0}", "a\u{2009}", "a\u{3000}"] {
+        assert_eq!(accept(&prose_latin, trimmed).as_str(), "a");
+        assert_eq!(accept(&label_latin, trimmed).as_str(), "a");
+    }
+    for ch in ['\u{1680}', '\u{2028}', '\u{2029}'] {
+        assert_rules_only(
+            &prose_latin,
+            &format!("a{ch}"),
+            &[RuleId::NONSTANDARD_SEPARATORS_V1],
+        );
+    }
+    for ch in ['\u{2028}', '\u{2029}'] {
+        assert_rules_only(
+            &label_latin,
+            &format!("a{ch}"),
+            &[RuleId::LINE_BREAKS_V1, RuleId::NONSTANDARD_SEPARATORS_V1],
+        );
+    }
+    assert_rules_only(
+        &label_latin,
+        "a\u{1680}",
+        &[RuleId::NONSTANDARD_SEPARATORS_V1],
+    );
+    for ch in ['\u{000B}', '\u{000C}', '\u{0085}'] {
+        assert_rules_only(
+            &prose_latin,
+            &format!("a{ch}"),
+            &[RuleId::CONTROLS_EXCEPT_LF_V1],
+        );
+        assert_rules_only(
+            &label_latin,
+            &format!("a{ch}"),
+            &[RuleId::CONTROLS_EXCEPT_LF_V1, RuleId::LINE_BREAKS_V1],
+        );
+    }
+}
+
+#[cfg(feature = "emoji-data")]
+#[test]
+fn rgi_only_flag_tags_with_explicit_scalar_additions() {
+    let edition = Edition::U18_0_2026;
+    // Tag characters are non-PCM Cf, so Gate 4 rejects explicit additions via both builder and
+    // policy-string parsing.
+    assert!(matches!(
+        PolicyBuilder::new(edition)
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+            .repertoire_scalar_range('\u{E0020}', '\u{E007F}')
+            .build(),
+        Err(BuildError::IneligibleRepertoireScalar('\u{E0020}'))
+    ));
+    for single in ['\u{E0061}', '\u{E007F}'] {
+        assert!(matches!(
+            PolicyBuilder::new(edition)
+                .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+                .repertoire_scalar(single)
+                .build(),
+            Err(BuildError::IneligibleRepertoireScalar(c)) if c == single
+        ));
+    }
+    assert_eq!(
+        Policy::parse_or_expand("prose@1:latin-text@1+ue0020..ue007f", edition)
+            .unwrap_err()
+            .kind(),
+        crate::PolicyStringErrorKind::InvalidRepertoireScalar
+    );
+
+    // Adding U+1F3F4 (waving black flag base) succeeds; RGI subdivision flags pass under
+    // prose@1 while non-RGI CLDR flags are refused by tag-payloads@1 and invisibles@1 (with no
+    // duplicate repertoire@1 refusal on U+1F3F4 or delegated Cf tags).
+    let flag = |id: &str| {
+        let mut s = String::from("\u{1F3F4}");
+        for b in id.bytes() {
+            s.push(char::from_u32(0xE0000 + u32::from(b)).unwrap());
+        }
+        s.push('\u{E007F}');
+        s
+    };
+    let prose_flag = Policy::parse_or_expand("prose@1:latin-text@1+u1f3f4", edition).unwrap();
+    for rgi in ["gbeng", "gbsct", "gbwls"] {
+        let text = flag(rgi);
+        assert_eq!(accept(&prose_flag, &text).as_str(), text, "{rgi}");
+    }
+    for non_rgi in ["usca", "001"] {
+        let text = flag(non_rgi);
+        let Admission::Refuse(refused) = prose_flag.admit(text.as_str(), &FULL).unwrap() else {
+            panic!("expected refusal for non-RGI flag {non_rgi}");
+        };
+        let rules: Vec<RuleId> = refused
+            .violations()
+            .iter()
+            .map(|v| match v.reason() {
+                Reason::Rule { id, .. } => *id,
+                other => panic!("unexpected violation for {non_rgi}: {other:?}"),
+            })
+            .collect();
+        assert!(
+            rules.contains(&RuleId::TAG_PAYLOADS_V1),
+            "{non_rgi}: {rules:?}"
+        );
+        assert!(
+            rules.contains(&RuleId::INVISIBLES_V1),
+            "{non_rgi}: {rules:?}"
+        );
+    }
+
+    // Under label@1:latin-text@1+u1f3f4 (which omits emoji@1), RGI flags pass while non-RGI flags
+    // are refused by tag-payloads@1 and invisibles@1. Adding emoji@1=reject refuses RGI flags via
+    // emoji@1 and non-RGI flags via emoji@1 (on U+1F3F4), tag-payloads@1, and invisibles@1.
+    let label_flag = Policy::parse_or_expand("label@1:latin-text@1+u1f3f4", edition).unwrap();
+    let rgi_text = flag("gbeng");
+    assert_eq!(accept(&label_flag, rgi_text.as_str()).as_str(), rgi_text);
+    let label_emoji_flag =
+        Policy::parse_or_expand("label@1:latin-text@1+u1f3f4:emoji@1=reject", edition).unwrap();
+    let Admission::Refuse(refused_rgi) = label_emoji_flag.admit(rgi_text.as_str(), &FULL).unwrap()
+    else {
+        panic!("expected emoji@1 refusal for RGI flag under label@1 with emoji@1=reject");
+    };
+    assert_eq!(refused_rgi.violations().len(), 1);
+    assert!(matches!(
+        refused_rgi.violations()[0].reason(),
+        Reason::Rule { id, .. } if *id == RuleId::EMOJI_V1
+    ));
+
+    let usca_text = flag("usca");
+    let Admission::Refuse(refused_usca) =
+        label_emoji_flag.admit(usca_text.as_str(), &FULL).unwrap()
+    else {
+        panic!("expected refusal for usca under label@1 with emoji@1=reject");
+    };
+    let usca_rules: Vec<RuleId> = refused_usca
+        .violations()
+        .iter()
+        .map(|v| match v.reason() {
+            Reason::Rule { id, .. } => *id,
+            other => panic!("unexpected violation for usca under label@1: {other:?}"),
+        })
+        .collect();
+    assert!(usca_rules.contains(&RuleId::EMOJI_V1), "{usca_rules:?}");
+    assert!(
+        usca_rules.contains(&RuleId::TAG_PAYLOADS_V1),
+        "{usca_rules:?}"
+    );
+    assert!(
+        usca_rules.contains(&RuleId::INVISIBLES_V1),
+        "{usca_rules:?}"
+    );
+}

@@ -263,7 +263,7 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 - **`invisibles@1`** (Refuses): Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.
 - **`controls-except-lf@1`** (Refuses, prose and labels only): Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass.
 - **`source-controls@1`** (Refuses, source text only): Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs, line breaks and a page break alone on its line pass.
-- **`tag-payloads@1`** (Refuses): Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass.
+- **`tag-payloads@1`** (Refuses): Hidden text written in invisible tag characters, which software reads but people cannot see. The three RGI subdivision flags (England, Scotland and Wales), built from these characters, still pass.
 - **`private-use@1`** (Refuses, prose and labels only): Characters whose look depends on a particular font or app, so readers elsewhere see something else.
 - **`unassigned@1`** (Refuses): Character codes Unicode has not assigned or has reserved, which have no defined meaning as text.
 - **`object-replacements@1`** (Refuses): Placeholders for an embedded object, such as an image, that copying left behind without the object.
@@ -434,7 +434,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 <!-- BEGIN TABLE: first-principles-rules -->
 - **`tag-payloads@1`**: Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences
   - **Location.** Each run of tag payload scalars, whole. For example, `"a\u{E0061}\u{E0062}"` at `[1,9)`.
-  - **Data.** Unicode 18.0.0, Emoji 18.0, CLDR 49
+  - **Data.** Unicode 18.0.0, Emoji 18.0
 - **`emoji@1`**: Emoji sequences and emoji presentation scalars outside registered text-presentation pairs
   - **Location.** A whole grapheme cluster that joins listed elements with U+200D; otherwise each longest listed spelling. For example, `"a\u{1F469}\u{200D}\u{1F4BB}"` at `[1,12)`.
   - **Data.** Unicode 18.0.0, Emoji 18.0, CLDR 49
@@ -505,12 +505,12 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 - **`nonstandard-separators@1`**: U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)
   - **Location.** Each matched scalar, each U+3000 of a run on its own. For example, `"a\u{2028}b"` at `[1,4)`.
   - **Data.** Unicode 18.0.0
-- **`line-end-whitespace@1`**: Horizontal whitespace runs immediately before a hard line break or at field end
-  - **Location.** Each maximal horizontal whitespace run before a hard break or the end of the text. For example, `"a \t\nb"` at `[1,3)`.
+- **`line-end-whitespace@1`**: Horizontal space runs (U+0009 CHARACTER TABULATION and General_Category=Zs except U+1680 OGHAM SPACE MARK) immediately before a hard line break or at field end
+  - **Location.** Each maximal run of horizontal spaces (TAB and Zs except U+1680) before a hard break or the end of the text. For example, `"a \t\nb"` at `[1,3)`.
   - **Repair.** Trims them
   - **Data.** Unicode 18.0.0
-- **`outer-whitespace@1`**: Leading and trailing White_Space runs at the edges of a field
-  - **Location.** The leading run and the trailing run; a text of only whitespace is one run. For example, `"  a"` at `[0,2)`.
+- **`outer-whitespace@1`**: Leading and trailing whitespace runs (TAB, LF, CR and General_Category=Zs except U+1680 OGHAM SPACE MARK) at the edges of a field
+  - **Location.** The leading run and the trailing run; a text made solely of those characters is one run. For example, `"  a"` at `[0,2)`.
   - **Repair.** Trims them
   - **Data.** Unicode 18.0.0
 - **`repeated-spaces@1`**: Runs of two or more consecutive horizontal whitespace characters
@@ -528,7 +528,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 - **`blank-substitutes@1`**: The characters the Unicode Standard says display blank that are neither White_Space nor Default_Ignorable_Code_Point: U+2800 BRAILLE PATTERN BLANK, except in a run that a non-blank Braille pattern (U+2801..=U+28FF) touches on either side; U+1D159 MUSICAL SYMBOL NULL NOTEHEAD, except before a combining mark; and U+13441 and U+13442 EGYPTIAN HIEROGLYPH FULL BLANK and HALF BLANK, except in a run that an Egyptian hieroglyph touches on either side
   - **Location.** Each matched scalar. For example, `"a\u{2800}b"` at `[1,4)`.
   - **Data.** The Unicode Standard 18.0, sections 11.4.3, 21.1 and 21.2
-- **`mixed-script-words@1`**: Letter-and-mark words, which numbers and underscores do not end, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too
+- **`mixed-script-words@1`**: Letter-and-mark words, which numbers, underscores and transparent format characters (U+00AD, U+2060, U+200E, U+200F, U+061C) do not end, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too
   - **Location.** The whole word. For example, `"p\u{0430}ypal pay"` at `[0,7)`.
   - **Data.** Unicode 18.0.0
 - **`latin-ligatures@1`**: U+FB00 LATIN SMALL LIGATURE FF through U+FB06 LATIN SMALL LIGATURE ST, the Latin ligatures of the Alphabetic Presentation Forms block
@@ -567,14 +567,14 @@ A rule or pack ID names a definition: an algorithm with its parameters and fixed
 
 Unicode tag characters encode ASCII and usually stay invisible. A payload is a maximal run of U+E0020–U+E007E. `tag-payloads@1` refuses the run at its original byte range except in one context.
 
-- A black flag U+1F3F4 immediately followed by the payload and U+E007F CANCEL TAG. Subtract U+E0000 from each payload scalar to get ASCII. The result must be a lowercase subdivision ID such as `usca` or a three-digit region code with CLDR status `regular`, `deprecated` or `macroregion`. The sequence has at most 32 scalars including its base and terminator. [Emoji Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences)
+- A black flag U+1F3F4 immediately followed by an RGI flag tag payload and U+E007F CANCEL TAG (`RGI_Emoji_Tag_Sequence` in Emoji 18.0: `gbeng` for England, `gbsct` for Scotland and `gbwls` for Wales). Non-RGI CLDR subdivision and region tag sequences such as `usca` or `001` are refused because renderers display them as a black flag plus invisible tag characters. [Emoji sequences](../../bounded-unicode/tools/ucd-18.0.0/emoji-sequences.txt) · [Emoji Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences)
 A payload after U+E0001 LANGUAGE TAG is refused like any other: Unicode deprecates language tags, and a well-formed tag such as `ja-JP` can spell hidden text as well as any other. [Unicode 18 §23.9](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
 
 The language and cancellation markers themselves pass. So do controls that affect text direction or join letters, variation selectors that choose a glyph form, and other format characters such as zero-width break hints and byte-order marks. Use inspection when the supplied text is a fragment or deliberately quotes a bare payload. [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters) · [Special characters](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
 
 ## Emoji matching
 
-`emoji@1` matches the Unicode repertoire recommended for general interchange (RGI), valid flag tag sequences, registered emoji-presentation pairs, and multi-scalar minimally qualified or unqualified entries in the Emoji 18 test data. Both keycap spellings and standalone skin-tone or hair components from `Basic_Emoji` count. Plain digits, bare © and a lone regional indicator pass. [Emoji definitions](https://www.unicode.org/reports/tr51/tr51-31.html#Definitions) · [Emoji 18 spellings](../../bounded-unicode/tools/ucd-18.0.0/emoji-test.txt)
+`emoji@1` matches the Unicode repertoire recommended for general interchange (RGI, including the three RGI subdivision flag tag sequences for England, Scotland and Wales), registered emoji-presentation pairs, and multi-scalar minimally qualified or unqualified entries in the Emoji 18 test data. Both keycap spellings and standalone skin-tone or hair components from `Basic_Emoji` count. Plain digits, bare © and a lone regional indicator pass. [Emoji definitions](https://www.unicode.org/reports/tr51/tr51-31.html#Definitions) · [Emoji 18 spellings](../../bounded-unicode/tools/ucd-18.0.0/emoji-test.txt)
 
 Matching is bounded by the grapheme cluster, the group of characters Unicode treats as one text unit. A cluster of recognized elements separated by U+200D ZERO WIDTH JOINER can match in full. Otherwise, the check takes the longest match starting at each position and skips both scalars of every registered text-presentation pair ending in U+FE0E. [Presentation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
@@ -598,9 +598,9 @@ U+00AD SOFT HYPHEN marks a possible hyphenated break inside a word. It normally 
 
 Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085, U+2028 and U+2029. It includes tabs and U+3000 IDEOGRAPHIC SPACE. [Unicode 18.0.0 `White_Space`](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt)
 
-`line-end-whitespace@1` matches each horizontal whitespace run immediately before a hard line break or at the end of the field. Repair suits renderers that show each line break as a break and discard the whitespace before it, such as plain text. It preserves leading indentation such as Japanese U+3000 paragraph indents. Normal HTML flow renders a line break as a space and keeps U+3000 and U+00A0, so there repair narrows a visible gap. In CommonMark bodies, permit `line-end-whitespace@1`. Two or more spaces before a line ending can make a hard line break. Let the parser decide whether they do. Refusing trailing spaces also refuses valid posts whose single trailing space has no effect on the rendered paragraph. [CommonMark 0.31.2 hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks) · [Markdown results](../../destinations/README.md#markdown-posts-and-plain-text)
+`line-end-whitespace@1` matches each run of horizontal spaces (U+0009 CHARACTER TABULATION and `General_Category=Zs` except U+1680 OGHAM SPACE MARK) immediately before a hard line break or at the end of the field; controls and separators (U+000B, U+000C, U+0085, U+1680, U+2028 and U+2029) stay for their own rules. Repair suits renderers that show each line break as a break and discard the whitespace before it, such as plain text. It preserves leading indentation such as Japanese U+3000 paragraph indents. Normal HTML flow renders a line break as a space and keeps U+3000 and U+00A0, so there repair narrows a visible gap. In CommonMark bodies, permit `line-end-whitespace@1`. Two or more spaces before a line ending can make a hard line break. Let the parser decide whether they do. Refusing trailing spaces also refuses valid posts whose single trailing space has no effect on the rendered paragraph. [CommonMark 0.31.2 hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks) · [Markdown results](../../destinations/README.md#markdown-posts-and-plain-text)
 
-`outer-whitespace@1` suits single-line labels. It matches leading and trailing runs of Unicode `White_Space`, including U+3000. A field made entirely of whitespace has one match.
+`outer-whitespace@1` suits single-line labels. It matches leading and trailing runs of edge whitespace (U+0009 CHARACTER TABULATION, U+000A LINE FEED, U+000D CARRIAGE RETURN and `General_Category=Zs` except U+1680 OGHAM SPACE MARK). Controls and separators at the edges (U+000B, U+000C, U+0085, U+1680, U+2028 and U+2029) are left for their own rules to refuse. A field made solely of those characters has one match.
 
 `repeated-spaces@1` rejects runs of two or more horizontal whitespace characters, including mixed runs such as `" \u{3000}"`. Enable it for single-spaced fields such as compact labels.
 

@@ -529,10 +529,22 @@ def emoji_tables(data, out):
     assert len(flags) == edition(data)["checks"]["flag_tag_ids"], len(flags)
     for flag in flags:
         add("🏴" + "".join(chr(0xE0000 + ord(c)) for c in flag) + "\U000e007f", "VALID_FLAG_TAG")
-    for filename in ("emoji-sequences.txt", "emoji-zwj-sequences.txt"):
-        for field, *_ in rows(data, filename):
-            for sequence in points(field):
-                add(sequence, "RGI")
+    for field, *_ in rows(data, "emoji-sequences.txt"):
+        for sequence in points(field):
+            add(sequence, "RGI")
+    for field, *_ in rows(data, "emoji-zwj-sequences.txt"):
+        for sequence in points(field):
+            add(sequence, "RGI")
+    rgi_flags = sorted(
+        "".join(chr(ord(ch) - 0xE0000) for ch in sequence[1:-1])
+        for sequence, mask in sequences.items()
+        if (mask & facts["RGI"])
+        and len(sequence) >= 3
+        and sequence[0] == "🏴"
+        and sequence[-1] == "\U000e007f"
+        and all(0xE0020 <= ord(ch) <= 0xE007E for ch in sequence[1:-1])
+    )
+    assert rgi_flags and set(rgi_flags).issubset(flags), rgi_flags
     text_bases = set()
     for field, style, *_ in rows(data, "emoji-variation-sequences.txt"):
         sequence, = points(field)
@@ -683,6 +695,27 @@ def emoji_tables(data, out):
         "FLAG_IDS_OFFSETS",
         "u16",
         (f"{off}" for off in flag_offsets),
+        16,
+        cfg='not(feature = "emoji")',
+    )
+    rgi_flag_bytes = bytearray()
+    rgi_flag_offsets = [0]
+    for flag in rgi_flags:
+        raw = flag.encode("ascii")
+        assert all(0x20 <= b <= 0x7E for b in raw), flag
+        rgi_flag_bytes.extend(raw)
+        rgi_flag_offsets.append(len(rgi_flag_bytes))
+    assert len(rgi_flag_bytes) <= 0xFFFF, len(rgi_flag_bytes)
+    out.write('\n#[cfg(not(feature = "emoji"))]\n#[rustfmt::skip]\n')
+    out.write(
+        "pub(super) static RGI_FLAG_IDS_BYTES: &[u8] = "
+        f"{_rust_byte_string_wrapped(bytes(rgi_flag_bytes))};\n"
+    )
+    chunked_table(
+        out,
+        "RGI_FLAG_IDS_OFFSETS",
+        "u16",
+        (f"{off}" for off in rgi_flag_offsets),
         16,
         cfg='not(feature = "emoji")',
     )
