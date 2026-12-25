@@ -75,7 +75,8 @@ jobs:
       matrix:
         include:
           # The Linux jobs also build the library's manylinux and musllinux wheels for their CPU, the
-          # latter in the pypa image (pinned by digest) with rustup-init checked by its SHA-256.
+          # latter in the pypa image (pinned by digest) with rustup-init checked by its SHA-256, and
+          # the C package around the manylinux wheel's glibc 2.17 library.
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-musl
             musllinux_image: quay.io/pypa/musllinux_1_2_x86_64@sha256:a62adf52e11a6fe6ae5e89dab77a417eab03c015f2cc78367b88ae5757f26ec9
@@ -176,11 +177,11 @@ jobs:
       - name: Make the wheel and the npm platform package from the archive
         run: |
           "$PYTHON" -I packaging/build.py platform "text-inspect-$TAG-$TARGET.tar.gz" dist
-      - name: Make the Python library wheels
+      - name: Make the Python library wheels and, on Linux, the C package
         env:
           MUSLLINUX_IMAGE: ${{ matrix.musllinux_image }}
           RUSTUP_SHA256: ${{ matrix.rustup_sha256 }}
-        run: packaging/library-wheels.sh "$TARGET" dist
+        run: packaging/library-packages.sh "$TARGET" dist
       - name: Attest the provenance of the archive and the packages
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -196,8 +197,39 @@ jobs:
           archive="text-inspect-$TAG-$TARGET.tar.gz"
           gh release upload "$TAG" "$archive" "$archive.sha256" dist/* --clobber
 
+  # The JavaScript package holds the WebAssembly module, the same on every platform, so it is made
+  # once. package-release.py installs it in a fresh directory and runs the FFI guide's example.
+  js:
+    needs: draft
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build the WebAssembly module, and make and prove the JavaScript package
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown --no-self-update
+          cargo "+$RUST_VERSION" build --release --locked -p text-policy-ffi --target wasm32-unknown-unknown
+          python3 -I scripts/package-release.py js target/wasm32-unknown-unknown/release/text_policy_ffi.wasm dist
+      - name: Attest its provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Upload it to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" --json isDraft,body |
+            jq -e --arg source "Built from commit $GITHUB_SHA." '.isDraft and (.body | startswith($source))'
+          gh release upload "$TAG" dist/* --clobber
+
   publish:
-    needs: [checks, build]
+    needs: [checks, build, js]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

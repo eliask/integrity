@@ -1839,6 +1839,7 @@ fn inspection_locates_occurrences_and_characters_in_the_input_units() {
     assert_eq!(
         inspection_json(invalid),
         "{\"error\":\"unpaired_low_surrogate\",\"format\":\"inspection-experimental-3\",\
+         \"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-16\",\"offset_unit\":\"utf16_units\"},\
          \"location\":{\"kind\":\"exact\",\"span\":[1,2]}}"
     );
     // SAFETY: Freed once.
@@ -3752,17 +3753,36 @@ fn recipe_errors_and_malformed_input_are_told_apart() {
         assert!(cleaning.is_null());
     }
     let policy = build(&[Set::Preset("prose@1")]);
+    let strip = build(PROSE_STRIP);
     let lone = [0x61, 0xD800];
+    // Each record names the input's form, so its location reads alone; a cleaning consumes the
+    // byte-order mark its policy strips, as admission does, and a transform reads it as text.
+    let signed = Text::Bytes(TP_ENCODING_UTF8, b"\xEF\xBB\xBFa\xFF");
     for (who, input, malformed) in [
         (
             None,
             Text::Bytes(TP_ENCODING_UTF8, b"a\xFF\x03"),
-            "{\"error\":\"invalid_utf8\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}}",
+            "{\"error\":\"invalid_utf8\",\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\
+             \"offset_unit\":\"bytes\"},\"location\":{\"kind\":\"exact\",\"span\":[1,2]}}",
         ),
         (
             Some(policy.cast_const()),
             Text::Units(&lone),
-            "{\"error\":\"unpaired_high_surrogate\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}}",
+            "{\"error\":\"unpaired_high_surrogate\",\"ingress\":{\"consumed_signature\":null,\
+             \"encoding\":\"utf-16\",\"offset_unit\":\"utf16_units\"},\"location\":{\"kind\":\"exact\",\
+             \"span\":[1,2]}}",
+        ),
+        (
+            Some(strip.cast_const()),
+            signed,
+            "{\"error\":\"invalid_utf8\",\"ingress\":{\"consumed_signature\":[0,3],\"encoding\":\"utf-8\",\
+             \"offset_unit\":\"bytes\"},\"location\":{\"kind\":\"exact\",\"span\":[4,5]}}",
+        ),
+        (
+            None,
+            signed,
+            "{\"error\":\"invalid_utf8\",\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\
+             \"offset_unit\":\"bytes\"},\"location\":{\"kind\":\"exact\",\"span\":[4,5]}}",
         ),
     ] {
         let (status, cleaning, message) = clean_raw(who, REMOVE_ETX.as_bytes(), input, &options);
@@ -3808,6 +3828,7 @@ fn recipe_errors_and_malformed_input_are_told_apart() {
         );
         tp_cleaning_free(ptr::null_mut());
         tp_policy_free(policy);
+        tp_policy_free(strip);
     }
 }
 

@@ -473,11 +473,6 @@ pub(super) fn report(
 /// Below it, [`report`] checks every format.
 pub(super) const MANDATORY_BOUND: usize = 1 << 20;
 
-/// What a written file adds to the accepted text when the policy read a leading U+FEFF as the
-/// file's encoding signature: the signature, put back.
-pub(super) const SIGNATURE_PUT_BACK: &str =
-    ", with the byte-order mark the policy read as the file's signature put back";
-
 /// The room a report of `format` has under a report cap of `cap` bytes: a SARIF log of one input
 /// spends some on its head and end, around its results.
 fn format_cap(cap: usize, format: Format) -> usize {
@@ -813,13 +808,32 @@ pub(super) fn human_edition(out: &mut impl Write, args: &Args, edition: Edition)
 /// nothing, or `accepted with N repairs`, which says the output differs from the input.
 /// `; the review warns about 2 places (run text-inspect FILE)`: the policy alone decides, but a
 /// pass never reads as clean while the review warns.
-pub(super) fn review_note(out: &mut impl Write, review: Option<&(u64, String)>) -> fmt::Result {
+/// What the default review says beside a pass, when it is not all clear.
+#[derive(Clone)]
+pub(super) enum ReviewNote {
+    /// The review warns about this many places, which the command shows.
+    Warns(u64, String),
+    /// The review stopped, for this reason, so the text is not known to be clear.
+    Unfinished(String),
+}
+
+/// Why an operation on an input of `len` bytes stopped, in the words a stop gives.
+pub(super) fn stop_reason(error: OperationError, len: usize) -> String {
+    let mut words = String::new();
+    let _ = Stop::new(error, len).words(&mut words);
+    words
+}
+
+pub(super) fn review_note(out: &mut impl Write, review: Option<&ReviewNote>) -> fmt::Result {
     match review {
-        Some((warnings, command)) => write!(
+        Some(ReviewNote::Warns(warnings, command)) => write!(
             out,
             "; the review warns about {warnings} place{} (run {command})",
             s(*warnings)
         ),
+        Some(ReviewNote::Unfinished(reason)) => {
+            write!(out, "; the review did not finish: {reason}")
+        }
         None => Ok(()),
     }
 }
@@ -1296,13 +1310,19 @@ fn refusal_places(
     // too, so a cut refusal counts at least those it knows of, and one that knows of none on a
     // changed line is incomplete.
     if let Some(changed) = changed {
-        if changed.undecided && places == 0 {
-            write!(
-                out,
-                ": no place on the changed lines among the first {} rule matches, which a \
-                 refusal keeps, but places past them may be, so the check is incomplete",
-                text_policy::WITNESSES
-            )?;
+        if let (Some(undecided), 0) = (changed.undecided, places) {
+            match undecided {
+                Undecided::Cut => write!(
+                    out,
+                    ": no place on the changed lines among the first {} rule matches, which a \
+                     refusal keeps, but places past them may be, so the check is incomplete",
+                    text_policy::WITNESSES
+                )?,
+                Undecided::Early => out.write_str(
+                    ": no place on the changed lines, but the check stopped before the rules ran \
+                     on them, so it is incomplete",
+                )?,
+            }
         } else {
             let at_least = if refused.is_truncated() {
                 "at least "
@@ -1899,7 +1919,7 @@ pub(super) struct AdmissionReport<'a> {
     pub(super) changed: Option<Changed>,
     /// For a policy check that passed, how many places the default review warns about and the
     /// command that shows them, when it warns.
-    pub(super) review: Option<(u64, String)>,
+    pub(super) review: Option<ReviewNote>,
 }
 
 /// With `--changed-lines`, how a refusal's places fall on `file`'s changed lines: the places on
@@ -1916,7 +1936,7 @@ pub(super) fn changed_lines(
         return Changed {
             reported: 0,
             other: 0,
-            undecided: false,
+            undecided: None,
         };
     };
     let naming = Naming {
@@ -1928,12 +1948,18 @@ pub(super) fn changed_lines(
     let lines = LineFilter::new(file, args.encoding, input);
     let (groups, other) =
         grouped_violations(naming, refused, refused.violations().len(), Some(&lines));
-    let undecided = refused.is_truncated()
-        && refused
-            .violations()
-            .last()
-            .and_then(|last| location_range(&last.location()))
-            .is_none_or(|range| file.adds_from(lines.line(range.start)));
+    // A refusal at decoding or at a repair comes before the rules, which then ran on no line.
+    let undecided = if matches!(refused.at(), CheckPoint::Ingress | CheckPoint::Repair(_)) {
+        Some(Undecided::Early)
+    } else {
+        (refused.is_truncated()
+            && refused
+                .violations()
+                .last()
+                .and_then(|last| location_range(&last.location()))
+                .is_none_or(|range| file.adds_from(lines.line(range.start))))
+        .then_some(Undecided::Cut)
+    };
     Changed {
         reported: groups.iter().map(|group| group.places).sum(),
         other,
@@ -2661,14 +2687,39 @@ impl<'a> LineFilter<'a> {
     }
 }
 
-/// What a check of a change left out: the places on lines it did not add, and whether a refusal
-/// that kept only its first violations may hold others on changed lines.
+/// What a check of a change left out: the places on lines it did not add, and whether the
+/// refusal may hold others on changed lines that it did not find.
 #[derive(Clone, Copy)]
 pub(super) struct Changed {
     /// The places on changed lines.
     pub(super) reported: usize,
     pub(super) other: usize,
-    pub(super) undecided: bool,
+    pub(super) undecided: Option<Undecided>,
+}
+
+/// Why a refusal under `--changed-lines` may hold places on changed lines that it does not list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Undecided {
+    /// It kept its first rule matches, and places past them may be on changed lines.
+    Cut,
+    /// It came at decoding or at a repair, before the rules, which then ran on no line.
+    Early,
+}
+
+impl Undecided {
+    /// Why the file fails although no place it lists is on a changed line, as a summary says it.
+    pub(super) const fn why(self) -> &'static str {
+        match self {
+            Self::Cut => {
+                "incomplete: a refusal keeps its first 64 rule matches, none on a changed line, \
+                 and places past them may be on changed lines"
+            }
+            Self::Early => {
+                "incomplete: the check stopped on another line, at decoding or a repair, before \
+                 the rules ran on the changed lines"
+            }
+        }
+    }
 }
 
 /// One finding as a diagnostic line, and with `--detail` in a text report its excerpt.
@@ -2785,7 +2836,9 @@ pub(super) fn admission(
                 write!(
                     out,
                     ",\"changed_lines\":{{\"reported\":{},\"other\":{},\"undecided\":{}}}",
-                    changed.reported, changed.other, changed.undecided
+                    changed.reported,
+                    changed.other,
+                    changed.undecided.is_some()
                 )?;
             }
             json_cleaning(out, args, cut, edition, report_of)?;
@@ -2930,13 +2983,23 @@ pub(super) fn admission(
                     }
                 }
                 let mut left_out = places_left_out(refused, &groups, kept, args.findings_cap);
-                if report_of
+                let undecided = report_of
                     .changed
-                    .is_some_and(|changed| changed.undecided && groups.is_empty())
-                {
+                    .and_then(|changed| changed.undecided)
+                    .filter(|_| groups.is_empty());
+                if let Some(undecided) = undecided {
                     left_out.push(format!(
-                        "the file fails, since a place past the kept matches may be on a changed \
-                         line; to see them, check the whole file: {}",
+                        "the file fails, since {}, check the whole file: {}",
+                        match undecided {
+                            Undecided::Cut => {
+                                "a place past the kept matches may be on a changed line; to see \
+                                 them"
+                            }
+                            Undecided::Early => {
+                                "the rules did not run on its changed lines; to see where the \
+                                 check stopped"
+                            }
+                        },
                         super::whole_check(args, &[source.path.as_encoded_bytes()])
                     ));
                 }
@@ -3022,11 +3085,9 @@ pub(super) fn admission(
         match written {
             Written::File(path, bytes) | Written::Replaced(path, bytes, _) => {
                 let read_only = matches!(written, Written::Replaced(_, _, true));
-                // The written bytes differ from the accepted text by the signature put back.
-                let signature = report_of.signature > 0 && recipe.is_none();
                 writeln!(
                     out,
-                    "  wrote {bytes} byte{} to {}{}{}{}",
+                    "  wrote {bytes} byte{} to {}{}{}",
                     s(bytes),
                     super::quote(path),
                     if read_only {
@@ -3034,7 +3095,6 @@ pub(super) fn admission(
                     } else {
                         ""
                     },
-                    SIGNATURE_PUT_BACK.repeat(usize::from(signature)),
                     if args.crlf {
                         ", the accepted text with each line ending written as CR LF"
                     } else {
@@ -3108,7 +3168,7 @@ fn human_pass(
     head: Head<'_>,
     accepted: &Accepted<'_>,
     cleaned: Option<Option<usize>>,
-    review: Option<&(u64, String)>,
+    review: Option<&ReviewNote>,
 ) -> fmt::Result {
     if !text(args) {
         return Ok(());
@@ -3988,7 +4048,7 @@ pub(super) fn terminal(
     source: &Source<'_>,
     bytes: &[u8],
     check: &Check,
-    review: Option<&(u64, String)>,
+    review: Option<&ReviewNote>,
 ) -> Result<Status, (u8, String)> {
     report(out, args, head, &source.paths(), |out, args, cut| {
         let kept = cut.keep(check.findings.len(), usize::MAX, 0);
@@ -4093,13 +4153,19 @@ pub(super) fn terminal(
             )?;
         }
         // A paste that runs nothing by itself can still carry hidden text the review warns of.
-        if let Some((warnings, command)) = review.filter(|_| head.status == Status::Pass) {
-            writeln!(
+        match review.filter(|_| head.status == Status::Pass) {
+            Some(ReviewNote::Warns(warnings, command)) => writeln!(
                 out,
                 "  terminal-paste checks what a paste does at a prompt, and the review warns \
                  about {warnings} place{} in the text: run {command}",
                 s(*warnings)
-            )?;
+            )?,
+            Some(ReviewNote::Unfinished(reason)) => writeln!(
+                out,
+                "  terminal-paste checks what a paste does at a prompt; the review of the text \
+                 did not finish: {reason}"
+            )?,
+            None => {}
         }
         if args.detail {
             further(out, kept, check.total, "finding")?;
@@ -4564,10 +4630,6 @@ pub(super) fn outcome_words(outcome: &str) -> &'static str {
         .find(|(id, _)| *id == outcome)
         .map_or("other", |(_, words)| words)
 }
-
-/// Why a refusal under `--changed-lines` that names no place on a changed line still fails.
-pub(super) const UNDECIDED: &str = "incomplete: a refusal keeps its first 64 rule matches, none \
-     on a changed line, and places past them may be on changed lines";
 
 /// With `--changed-lines`, the one line that counts the places left out because they are on
 /// lines the diff did not add, with the command that checks those files whole: in text, and as

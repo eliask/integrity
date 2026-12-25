@@ -3,9 +3,17 @@ prove that each one installs and runs outside the repository.
 
     uv run --offline --no-project python -I scripts/package-release.py
     python3 -I scripts/package-release.py wheel TARGET LIBRARY OUT_DIR
+    python3 -I scripts/package-release.py c TARGET LIBRARY OUT_DIR
+    python3 -I scripts/package-release.py js WASM OUT_DIR
 
-The second form, which release.yml runs once per target, writes the Python wheel for PyPI around
-a shared library built for TARGET, tagged as WHEEL_TARGETS says; release.yml checks each tag.
+The other forms are the release's, which release.yml runs with the libraries it built:
+
+- wheel, once per target: the Python wheel for PyPI around a shared library built for TARGET,
+  tagged as WHEEL_TARGETS says; release.yml checks each tag.
+- c, on each Linux CPU, with the glibc 2.17 library: c/ assembled as below, proved on this machine
+  as below, and packed as text-policy-c-VERSION-TARGET.tar.gz, with a .sha256 beside it.
+- js, once: js/ assembled and proved as below around the WebAssembly module, and its .tgz copied
+  to OUT_DIR.
 
 Packages, each directory with a SHA256SUMS of its files:
 
@@ -90,11 +98,23 @@ WHEEL_TARGETS = {
     "x86_64-pc-windows-msvc": ("text_policy_ffi.dll", "win_amd64"),
 }
 TOOLS = ["cargo", "readelf", "nm", "gcc", "g++", "node", "npm", "uv", "git"]
-# What the release library needs at run time on x86_64 Linux, exactly as the FFI guide's
-# Dependencies says: glibc alone. A local build may also need the GCC runtime, and a program linked
-# with the library the C runtime besides; nothing else.
-RELEASE_NEEDS = {"libc.so.6", "libpthread.so.0", "libdl.so.2", "ld-linux-x86-64.so.2"}
-C_RUNTIME = RELEASE_NEEDS | {"libgcc_s.so.1", "libm.so.6"}
+# The targets the C package is built for, each with its glibc dynamic loader.
+C_TARGETS = {"x86_64-unknown-linux-gnu": "ld-linux-x86-64.so.2", "aarch64-unknown-linux-gnu": "ld-linux-aarch64.so.1"}
+
+
+def release_needs(target: str) -> set[str]:
+    """What the release library needs at run time on `target`, exactly as the FFI guide's
+    Dependencies says: glibc alone."""
+    return {"libc.so.6", "libpthread.so.0", "libdl.so.2", C_TARGETS[target]}
+
+
+def c_runtime(target: str) -> set[str]:
+    """What a local build of the library may also need, the GCC runtime, and a program linked with
+    it the C runtime besides; nothing else."""
+    return release_needs(target) | {"libgcc_s.so.1", "libm.so.6"}
+
+
+
 # The release library's glibc, from the manylinux tag of the wheel built around it, and the tool
 # that links it, pinned in WHEEL_TOOLS.
 GLIBC_FLOOR = ".".join(re.findall(r"manylinux_(\d+)_(\d+)_", WHEEL_TARGETS["x86_64-unknown-linux-gnu"][1])[0])
@@ -307,9 +327,9 @@ def stated_glibc() -> tuple[int, ...]:
     return tuple(int(part) for part in GLIBC_FLOOR.split("."))
 
 
-def local_build_note(glibc: tuple[int, ...], needs: set[str]) -> str:
+def local_build_note(glibc: tuple[int, ...], needs: set[str], target: str) -> str:
     """What the packaged README says first under Dependencies when the library is a local build."""
-    extra = "".join(f" and `{name}`" for name in sorted(needs - RELEASE_NEEDS))
+    extra = "".join(f" and `{name}`" for name in sorted(needs - release_needs(target)))
     return (
         f"> **Local build.** This package was built with this machine's toolchain, not as a release: its library "
         f"needs glibc {dotted(glibc)} or newer{extra}, so it does not load on every system named below. The rest of "
@@ -317,10 +337,10 @@ def local_build_note(glibc: tuple[int, ...], needs: set[str]) -> str:
     )
 
 
-def package_c(shared: Path, release_build: bool, commit: str) -> tuple[Path, str | None]:
-    """The C package around `shared`, and the check that it needs no newer glibc than the README
-    says: the release build must not, and a local build says what it needs in its README. Returns
-    the package and, for a local build, what to tell the person who built it."""
+def package_c(shared: Path, release_build: bool, commit: str, target: str) -> tuple[Path, str | None]:
+    """The C package around `shared`, built for `target`, and the check that it needs no newer
+    glibc than the README says: the release build must not, and a local build says what it needs in
+    its README. Returns the package and, for a local build, what to tell the person who built it."""
     c = RELEASE / "c"
     write(c / "include/text_policy.h", (FFI / "include/text_policy.h").read_bytes())
     # The library under its SONAME, the major-version name programs load, and the name the
@@ -336,17 +356,17 @@ def package_c(shared: Path, release_build: bool, commit: str) -> tuple[Path, str
     if release_build:
         if glibc > floor:
             sys.exit(f"the release library needs glibc {dotted(glibc)}, newer than the {dotted(floor)} the README states")
-        if needs != RELEASE_NEEDS:
-            sys.exit(f"the release library needs {sorted(needs)}, the README states {sorted(RELEASE_NEEDS)}")
+        if needs != release_needs(target):
+            sys.exit(f"the release library needs {sorted(needs)}, the README states {sorted(release_needs(target))}")
         print(f"ok: the release library needs glibc {dotted(glibc)}, within the {dotted(floor)} the README states, "
               f"and only {sorted(needs)}", flush=True)
     else:
-        if not needs <= C_RUNTIME:
-            sys.exit(f"the local library needs {sorted(needs)}, more than the C runtime {sorted(C_RUNTIME)}")
+        if not needs <= c_runtime(target):
+            sys.exit(f"the local library needs {sorted(needs)}, more than the C runtime {sorted(c_runtime(target))}")
         heading = "### Dependencies\n\n"
         if readme.count(heading) != 1:
             sys.exit("the FFI guide needs one Dependencies section for the local build's note")
-        readme = readme.replace(heading, heading + local_build_note(glibc, needs))
+        readme = readme.replace(heading, heading + local_build_note(glibc, needs, target))
         local = (f"the C library needs glibc {dotted(glibc)} and {', '.join(sorted(needs))}, not the release "
                  f"library's glibc {dotted(floor)}, and the packaged README says so. For the release library, put "
                  f"the tools {WHEEL_TOOLS.relative_to(ROOT)} pins first on PATH.")
@@ -512,7 +532,7 @@ def needed(path: Path) -> set[str]:
     return set(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", run(["readelf", "-d", str(path)])))
 
 
-def prove_c(c: Path) -> None:
+def prove_c(c: Path, target: str) -> None:
     program, output = example("c")
     library = c / f"lib/{SONAME}"
     with tempfile.TemporaryDirectory(prefix="c-", dir=WORK) as scratch:
@@ -524,7 +544,7 @@ def prove_c(c: Path) -> None:
         if f"Shared library: [{SONAME}]" not in run(["readelf", "-d", "shared"], cwd=work):
             sys.exit(f"the C example linked against the package does not need {SONAME}")
         print(f"ok: the C example needs the packaged library as {SONAME}", flush=True)
-        if not needed(work / "shared") <= C_RUNTIME | {SONAME}:
+        if not needed(work / "shared") <= c_runtime(target) | {SONAME}:
             sys.exit(f"the C example needs {sorted(needed(work / 'shared'))}")
         print(f"ok: the C example needs only the C runtime and {SONAME}", flush=True)
         expect_output("C example", run(["./shared"], cwd=work, env=clean_env()), output)
@@ -556,14 +576,17 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { loadTextPolicy } from "text-policy";
 const tp = await loadTextPolicy();
-const pinned = await readFile(process.argv[2], "utf8");
-const policy = tp.Policy.parse(pinned);
-if (policy.policyString() !== pinned) throw new Error("the Python pin did not round-trip");
-policy.dispose();
 const editions = tp.editions().map((edition) => edition.id);
-if (JSON.stringify(editions) !== JSON.stringify([process.argv[3]])) throw new Error(editions);
+if (JSON.stringify(editions) !== JSON.stringify([process.argv[2]])) throw new Error(editions);
 const resolved = fileURLToPath(import.meta.resolve("text-policy"));
-console.log("installed module:", resolved, "parses the pin Python made");
+console.log("installed module:", resolved);
+if (process.argv[3] !== undefined) {
+  const pinned = await readFile(process.argv[3], "utf8");
+  const policy = tp.Policy.parse(pinned);
+  if (policy.policyString() !== pinned) throw new Error("the Python pin did not round-trip");
+  policy.dispose();
+  console.log("the installed module parses the pin Python made");
+}
 """
 
 
@@ -590,7 +613,9 @@ def prove_python(wheel: Path, edition: str) -> Path:
     return pin
 
 
-def prove_js(tgz: Path, pin: Path, edition: str) -> None:
+def prove_js(tgz: Path, pin: Path | None, edition: str) -> None:
+    """Install the package in a fresh directory and run the guide's example; with `pin`, the file
+    the Python proof wrote, the installed module must also parse that policy string."""
     program, output = example("js")
     command = install_command("npm")
     if command[:2] != ["npm", "install"] or Path(command[2]).name != tgz.name:
@@ -606,7 +631,8 @@ def prove_js(tgz: Path, pin: Path, edition: str) -> None:
         write(work / "example.mjs", program)
         write(work / "check.mjs", CHECK_MJS)
         expect_output("JavaScript example", run(["node", "example.mjs"], cwd=work, env=clean_env()), output)
-        print(run(["node", "check.mjs", str(pin), edition], cwd=work, env=clean_env()), end="", flush=True)
+        pinned = [] if pin is None else [str(pin)]
+        print(run(["node", "check.mjs", edition, *pinned], cwd=work, env=clean_env()), end="", flush=True)
 
 
 def guide_edition() -> str:
@@ -655,12 +681,16 @@ def build_shared(zig: dict[str, str] | None) -> Path:
     return ROOT / "target" / target / "release/libtext_policy_ffi.so"
 
 
+def require(tools: list[str]) -> None:
+    missing = [tool for tool in tools if shutil.which(tool) is None]
+    if missing:
+        sys.exit(f"Missing from PATH: {', '.join(missing)}.")
+
+
 def check_prerequisites() -> None:
     if platform.system() != "Linux":
         sys.exit("The packages are built for Linux: the shared library and the wheel tag name it.")
-    missing = [tool for tool in TOOLS if shutil.which(tool) is None]
-    if missing:
-        sys.exit(f"Missing from PATH: {', '.join(missing)}.")
+    require(TOOLS)
     if not (CARGO_HOME / "registry").is_dir():
         sys.exit(
             "The packages build offline from the gate's Cargo cache, target/gate/cargo, which is missing.\n"
@@ -685,14 +715,84 @@ def release_wheel(target: str, library: Path, out: Path) -> None:
     print(package_python(library, tag, built_commit(), out))
 
 
+def fresh(package: str) -> None:
+    """Remove `package`'s directory under RELEASE and the proofs' scratch, and make the scratch."""
+    shutil.rmtree(RELEASE / package, ignore_errors=True)
+    shutil.rmtree(WORK, ignore_errors=True)
+    WORK.mkdir(parents=True)
+
+
+def release_c(target: str, library: Path, out: Path) -> None:
+    """The C package for `target` around the release `library`, proved on this machine, packed into
+    `out` as text-policy-c-VERSION-TARGET.tar.gz with a .sha256 beside it. Built by release.yml."""
+    if target not in C_TARGETS:
+        sys.exit(f"no C package for {target!r}; expected one of {sorted(C_TARGETS)}")
+    if target.split("-")[0] != platform.machine():
+        sys.exit(f"the {target} package is proved by running it, so build it on {target.split('-')[0]}")
+    if library.name != "libtext_policy_ffi.so":
+        sys.exit(f"the {target} library is libtext_policy_ffi.so, not {library.name}")
+    require(["readelf", "gcc", "g++", "git"])
+    commit = built_commit()
+    fresh("c")
+    c, _ = package_c(library, True, commit, target)
+    prove_c(c, target)
+    shutil.rmtree(WORK)
+    print(pack_c(c, target, out))
+
+
+def pack_c(c: Path, target: str, out: Path) -> Path:
+    """`c` as `out`/text-policy-c-VERSION-TARGET.tar.gz, its files and the library's link under a
+    directory of that name, byte-reproducible, with a .sha256 beside it in shasum's form."""
+    stem = f"text-policy-c-{VERSION}-{target}"
+    tarball = io.BytesIO()
+    with tarfile.open(fileobj=tarball, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+        for path in sorted(c.rglob("*")):
+            info = tarfile.TarInfo(f"{stem}/{path.relative_to(c).as_posix()}")
+            if path.is_symlink():
+                info.type, info.linkname, info.mode = tarfile.SYMTYPE, os.readlink(path), 0o777
+                archive.addfile(info)
+            elif path.is_file():
+                data = path.read_bytes()
+                info.size, info.mode = len(data), path.stat().st_mode & 0o777
+                archive.addfile(info, io.BytesIO(data))
+    archive_path = out / f"{stem}.tar.gz"
+    write(archive_path, gzip.compress(tarball.getvalue(), mtime=0))
+    digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    write(out / f"{stem}.tar.gz.sha256", f"{digest}  {archive_path.name}\n")
+    return archive_path
+
+
+def release_js(wasm: Path, out: Path) -> None:
+    """The JavaScript package around the release WebAssembly module `wasm`, proved on this machine,
+    its .tgz copied into `out`. Built by release.yml."""
+    require(["node", "npm", "git"])
+    commit = built_commit()
+    edition = guide_edition()
+    fresh("js")
+    tgz = package_js(wasm, commit)
+    prove_js(tgz, None, edition)
+    shutil.rmtree(WORK)
+    out.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(tgz, out / tgz.name)
+    print(out / tgz.name)
+
+
+FORMS = {
+    "wheel": ("wheel TARGET LIBRARY OUT_DIR", lambda a: release_wheel(a[0], Path(a[1]), Path(a[2]))),
+    "c": ("c TARGET LIBRARY OUT_DIR", lambda a: release_c(a[0], Path(a[1]), Path(a[2]))),
+    "js": ("js WASM OUT_DIR", lambda a: release_js(Path(a[0]), Path(a[1]))),
+}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("wheel", nargs="*", metavar="wheel TARGET LIBRARY OUT_DIR")
-    arguments = parser.parse_args().wheel
+    parser.add_argument("form", nargs="*", metavar="FORM ARGUMENTS")
+    arguments = parser.parse_args().form
     if arguments:
-        if len(arguments) != 4 or arguments[0] != "wheel":
-            parser.error("give no arguments, or: wheel TARGET LIBRARY OUT_DIR")
-        release_wheel(arguments[1], Path(arguments[2]), Path(arguments[3]))
+        usage, build = FORMS.get(arguments[0], ("", None))
+        if build is None or len(arguments) != len(usage.split()):
+            parser.error("give no arguments, or one of: " + "; ".join(form for form, _ in FORMS.values()))
+        build(arguments[1:])
         return
     check_prerequisites()
     commit = built_commit()
@@ -705,13 +805,14 @@ def main() -> None:
     shutil.rmtree(WORK, ignore_errors=True)
     shutil.rmtree(DOC_TARGET / "doc", ignore_errors=True)
     WORK.mkdir(parents=True)
-    c, local = package_c(shared, release_build, commit)
+    target = f"{platform.machine()}-unknown-linux-gnu"
+    c, local = package_c(shared, release_build, commit, target)
     wheel = package_python(shared, f"linux_{platform.machine()}", commit, RELEASE / "python")
     sha256sums(RELEASE / "python")
     tgz = package_js(ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", commit)
     package_docs()
     package_spec_and_guides(commit)
-    prove_c(c)
+    prove_c(c, target)
     pin = prove_python(wheel, edition)
     prove_js(tgz, pin, edition)
     shutil.rmtree(WORK)

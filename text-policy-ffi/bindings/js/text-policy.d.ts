@@ -515,11 +515,15 @@ export interface Inspection {
   scripts: ScriptSet[];
 }
 
-/** Experimental: an input malformed in its encoding, so nothing was counted. */
+/**
+ * Experimental: an input malformed in its encoding, so nothing was counted. `ingress` names the
+ * input's form and the unit `location` counts.
+ */
 export interface InvalidEncoding {
   outcome: typeof INSPECTION_INVALID_ENCODING;
   error: InvalidEncodingReason["error"];
   format: string;
+  ingress: Ingress;
   location: ExactLocation;
 }
 
@@ -567,10 +571,14 @@ export interface Cleaned {
   ingress: Ingress;
 }
 
-/** Experimental: an input malformed in its encoding, so no recipe ran. */
+/**
+ * Experimental: an input malformed in its encoding, so no recipe ran. `ingress` names the input's
+ * form and the unit `location` counts.
+ */
 export interface MalformedInput {
   outcome: typeof CLEANING_INVALID_ENCODING;
   error: InvalidEncodingReason["error"];
+  ingress: Ingress;
   location: ExactLocation;
 }
 

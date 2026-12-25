@@ -242,14 +242,18 @@ extern "C" {
  * repairs nothing. A cap is not part of a policy: any caps that let a call
  * finish give the same result.
  *
- * Records: `tp_admission_json()` writes canonical JSON (RFC 8785): keys in
- * sorted order, no insignificant whitespace, strings in UTF-8. The text-policy
- * FFI guide gives the complete grammar. Every range is half-open,
+ * Records: every JSON document the library writes is record JSON: RFC 8785's
+ * form, with keys in sorted order, no insignificant whitespace, integers only
+ * and strings in UTF-8, except that each character of the output-safety set
+ * that comes from the input is written as a lowercase `\uXXXX` escape (two
+ * for one above U+FFFF), as the text-policy specification defines it in
+ * core-1.md under Refusals. The text-policy FFI guide gives the complete
+ * grammar. Every range is half-open,
  * `[start,end)`, written in JSON as the array `[start,end]`. Input locations
  * count in the input's own units, bytes of a byte input or UTF-16 code units
  * of `tp_admit_utf16()`, from the first unit passed, a consumed byte-order
  * mark included, which every record names in its `ingress`, so a stored
- * record reads alone. A `TP_LOCATION_DISJOINT` violation's separate spans are
+ * record reads alone; only a review of a malformed input does not. A `TP_LOCATION_DISJOINT` violation's separate spans are
  * only in the JSON; `tp_violation_t` gives the range covering them. Within one
  * major version an admission record keeps every member, type and value listed
  * here; a reader must ignore members it does not know, which a later release
@@ -538,7 +542,7 @@ const char *tp_status_name(tp_status_t status);
 uint8_t tp_policy_error_is_unavailable(tp_policy_error_kind_t kind);
 
 /*
- * Write a canonical JSON array of the editions this build installs, oldest
+ * Write the editions this build installs as a record JSON array, oldest
  * first, `[{"digest":...,"id":...},...]`, as every text writer does. A policy or
  * an inspection can name every listed edition and no other.
  */
@@ -553,7 +557,7 @@ tp_status_t tp_editions_json(uint8_t *out_buf, size_t out_cap, size_t *out_len);
 tp_status_t tp_options_for_max_input(uint64_t max_input_bytes, tp_options_t *out_options);
 
 /*
- * Write the shared catalogue as canonical JSON, as every text writer does: the
+ * Write the shared catalogue as record JSON, as every text writer does: the
  * installed editions, the presets with the rules
  * each sets, the packs, the rules with whether each can repair, the length
  * units, the checks a refusal can leave unrun, and for each rule and reason a
@@ -619,7 +623,7 @@ tp_status_t tp_policy_string(
 );
 
 /*
- * Write what `policy` is made of as canonical JSON, as every text writer does:
+ * Write what `policy` is made of as record JSON, as every text writer does:
  * `{"actions":{"cr@1":"repair",...},"bom":"text"|"strip","edition":"...",
  * "limits":{"graphemes":{"max":80},...},"repertoire":"any"|["latin-text@1",...]}`.
  * `actions` lists the rules that reject or repair, and `limits` the units with
@@ -879,7 +883,7 @@ tp_status_t tp_admission_refusal_info(
 );
 
 /*
- * Write the admission as canonical JSON, as every text writer does.
+ * Write the admission as record JSON, as every text writer does.
  *
  * A pass is `{"counts":C,"ingress":I,"repairs":[R,...]}`:
  * - `C`, the lengths of the accepted text:
@@ -1111,7 +1115,7 @@ typedef struct tp_experimental_v7_t {
         const TpAdmission *admission, size_t index, uint8_t *out_buf, size_t out_cap, size_t *out_len);
 
     /*
-     * Write the refusal's findings as canonical JSON:
+     * Write the refusal's findings as record JSON:
      * `{"at":P,"checks_not_run":["limits",...],"ingress":I,"items":[{"edited":E|null,
      * "location":L,"name":"..."|null,"reasons":[{"id":"...","reason":R},...],
      * "scalar":N|null},...],"total":N,"truncated":B}`, with `P`, `I`, `L` and `R`
@@ -1152,14 +1156,16 @@ typedef struct tp_experimental_v7_t {
     tp_inspection_outcome_t (*inspection_outcome)(const TpInspection *inspection);
 
     /*
-     * Write the inspection as canonical JSON. The FFI guide gives the grammar of
+     * Write the inspection as record JSON. The FFI guide gives the grammar of
      * the format this library's tag names. A complete inspection is
      * `{"characters":D,"counts":C,"features":[F,...],"format":T,"ingress":I,
      * "occurrences":D,"scalars":D|null,"scripts":[S,...]}` and a malformed input
-     * `{"error":E,"format":T,"location":L}`, where `T` is the format tag, `E` is
-     * `invalid_utf8`, `unpaired_high_surrogate`, `unpaired_low_surrogate` or
-     * `odd_utf16_byte_length` and `L` locates the first malformed code unit or
-     * subsequence.
+     * `{"error":E,"format":T,"ingress":I,"location":L}`, where `T` is the format
+     * tag, `E` is `invalid_utf8`, `unpaired_high_surrogate`,
+     * `unpaired_low_surrogate` or `odd_utf16_byte_length`, `I` is the input's
+     * form as in an admission record, with no byte-order mark consumed, and `L`
+     * locates the first malformed code unit or subsequence in the units `I`
+     * names.
      */
     tp_status_t (*inspection_json)(
         const TpInspection *inspection, uint8_t *out_buf, size_t out_cap, size_t *out_len);
@@ -1270,7 +1276,7 @@ typedef struct tp_experimental_v7_t {
     const TpAdmission *(*cleaning_admission)(const TpCleaning *cleaning);
 
     /*
-     * Write the cleaning record as canonical JSON. A completed transform or
+     * Write the cleaning record, in record JSON. A completed transform or
      * cleaning is `{"changes":[C,...]|null,"history":H,"ingress":I}`:
      * - `changes`, the net changes in position order, from the input to the
      *   proposed text of a transform or the accepted text of a cleaning; null
@@ -1287,8 +1293,9 @@ typedef struct tp_experimental_v7_t {
      *   "before":[S,E],"replacement":"..."},...],"index":N,"operation":"..."},...]}`,
      *   with `before` and `after` in UTF-8 bytes of the text the operation was
      *   given and of the text it made.
-     * A malformed input is `{"error":E,"location":L}`, with `E` and `L` as in an
-     * inspection's.
+     * A malformed input is `{"error":E,"ingress":I,"location":L}`, with `E`,
+     * `I` and `L` as in an inspection's, except that a cleaning's `I` names the
+     * byte-order mark an admission of the same input under the policy consumes.
      */
     tp_status_t (*cleaning_json)(const TpCleaning *cleaning, uint8_t *out_buf, size_t out_cap, size_t *out_len);
 
@@ -1297,7 +1304,7 @@ typedef struct tp_experimental_v7_t {
 
     /*
      * Admit raw encoded bytes under `policy` and write what a form shows, in one
-     * call, as canonical JSON:
+     * call, as record JSON:
      * `{"accepted":B,"changes":[C,...],"checks_not_run":["limits",...],
      * "ingress":I,"messages":[{"id":"...","next_step":"...","span":[S,E]|null,
      * "text":"..."},...],"text":"..."|null}`. `accepted` is true for a pass;

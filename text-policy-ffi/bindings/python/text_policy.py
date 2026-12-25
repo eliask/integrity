@@ -888,11 +888,13 @@ class Inspection:
 @dataclass(frozen=True)
 class InvalidEncoding:
     """An input malformed in its encoding, so nothing was counted: the `error`, the `location`
-    of the first malformed subsequence and the result's `format`."""
+    of the first malformed subsequence, the input's form (`ingress`), which names the unit
+    `location` counts in, and the result's `format`."""
 
     outcome: ClassVar[InspectionOutcome] = InspectionOutcome.INVALID_ENCODING
     error: Literal["invalid_utf8", "unpaired_high_surrogate", "unpaired_low_surrogate", "odd_utf16_byte_length"]
     format: str
+    ingress: Ingress
     location: ExactLocation
 
 
@@ -990,10 +992,12 @@ class Checked:
 @dataclass(frozen=True)
 class MalformedInput:
     """Experimental: an input malformed in its encoding, so no recipe ran and nothing was replaced:
-    the `error` and the `location` of the first malformed subsequence."""
+    the `error`, the `location` of the first malformed subsequence and the input's form
+    (`ingress`), which names the unit `location` counts in."""
 
     outcome: ClassVar[CleaningOutcome] = CleaningOutcome.INVALID_ENCODING
     error: Literal["invalid_utf8", "unpaired_high_surrogate", "unpaired_low_surrogate", "odd_utf16_byte_length"]
+    ingress: Ingress
     location: ExactLocation
 
 

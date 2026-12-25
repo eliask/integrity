@@ -11,6 +11,9 @@
  * - the refusal information names each stage as the record's `at` does, and the input's units;
  * - a consumed byte-order mark's length is in the refusal information, in the input's units, and
  *   every location counts it, in each encoding;
+ * - the same text with a supplementary scalar, admitted as UTF-8, as UTF-16LE bytes and as native
+ *   UTF-16 code units, gives the same record once each location is converted to code points, and
+ *   each record names its own encoding and units in `ingress`;
  * - a struct one byte below its first published size is refused and left unwritten;
  * - an empty accepted text is read by its length.
  *
@@ -230,6 +233,23 @@ static TpAdmission *admit(const TpPolicy *policy, tp_encoding_t encoding, const 
     TpAdmission *admission = NULL;
     check(tp_admit_bytes(policy, encoding, input, len, &options, 1, &admission) == TP_STATUS_OK, "admit");
     return admission;
+}
+
+/* The code points before `offset` units of `input`: UTF-8 bytes, UTF-16LE bytes or native code
+   units. A continuation byte or a low surrogate starts no code point. */
+static uint64_t code_points(tp_encoding_t encoding, const void *input, uint64_t offset) {
+    uint64_t count = 0;
+    for (uint64_t i = 0; i < offset; i++) {
+        if (encoding == TP_ENCODING_UTF8) {
+            count += (((const uint8_t *)input)[i] & 0xC0) != 0x80;
+        } else if (encoding == TP_ENCODING_UTF16_LE) {
+            const uint8_t *bytes = input;
+            count += i % 2 == 0 && (bytes[i + 1] & 0xFC) != 0xDC;
+        } else {
+            count += (((const uint16_t *)input)[i] & 0xFC00) != 0xDC00;
+        }
+    }
+    return count;
 }
 
 /* The refusal information's stage and units, and the record's `at` and `ingress`. */
@@ -510,6 +530,70 @@ int main(void) {
               "native code units have no signature: a leading U+FEFF is text");
         tp_admission_free(a);
         tp_policy_free(strip);
+    }
+
+    /* One text in three encodings: 'x', U+1F600, 'y', U+202E, 'z', U+0001. Each refusal's record
+       up to its `ingress`, the diagnostic included, is the same bytes, its `ingress` names its own form, and its violations
+       select the same code points. */
+    {
+        static const uint8_t utf8[] = {'x', 0xF0, 0x9F, 0x98, 0x80, 'y', 0xE2, 0x80, 0xAE, 'z', 0x01};
+        static const uint8_t utf16le[] = {'x', 0, 0x3D, 0xD8, 0x00, 0xDE, 'y', 0, 0x2E, 0x20, 'z', 0, 0x01, 0};
+        static const uint16_t units[] = {'x', 0xD83D, 0xDE00, 'y', 0x202E, 'z', 0x0001};
+        static const struct {
+            tp_encoding_t encoding;
+            const void *input;
+            size_t len;
+            const char *ingress;
+        } forms[] = {
+            {TP_ENCODING_UTF8, utf8, sizeof utf8,
+             "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"}"},
+            {TP_ENCODING_UTF16_LE, utf16le, sizeof utf16le,
+             "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-16le\",\"offset_unit\":\"bytes\"}"},
+            {TP_ENCODING_UTF16_NATIVE, units, sizeof units / sizeof units[0],
+             "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-16\",\"offset_unit\":\"utf16_units\"}"},
+        };
+        enum { FORMS = sizeof forms / sizeof forms[0], KEPT = 3 };
+        char head[FORMS][1024];
+        uint64_t where[FORMS][KEPT][2];
+        tp_options_t options = TP_OPTIONS_INIT;
+        tp_options_for_max_input(64, &options);
+        for (size_t f = 0; f < FORMS; f++) {
+            TpAdmission *a = NULL;
+            tp_status_t status = forms[f].encoding == TP_ENCODING_UTF16_NATIVE
+                                     ? tp_admit_utf16(prose, forms[f].input, forms[f].len, &options, 1, &a)
+                                     : tp_admit_bytes(prose, forms[f].encoding, forms[f].input, forms[f].len, &options,
+                                                      1, &a);
+            tp_refusal_info_t info = TP_REFUSAL_INFO_INIT;
+            char json[2048];
+            size_t json_len = 0;
+            check(status == TP_STATUS_OK && tp_admission_outcome(a) == TP_OUTCOME_REFUSE
+                      && tp_admission_refusal_info(a, &info) == TP_STATUS_OK && info.kept == KEPT
+                      && tp_admission_json(a, (uint8_t *)json, sizeof json - 1, &json_len) == TP_STATUS_OK,
+                  "each encoding refuses the text with three violations");
+            json[json_len] = '\0';
+            const char *ingress = strstr(json, "\"ingress\":");
+            check(ingress != NULL && strncmp(ingress, forms[f].ingress, strlen(forms[f].ingress)) == 0,
+                  "each record names its own encoding and units");
+            size_t head_len = ingress == NULL ? 0 : (size_t)(ingress - json);
+            memcpy(head[f], json, head_len);
+            head[f][head_len] = '\0';
+            for (size_t i = 0; i < KEPT; i++) {
+                tp_violation_t v = TP_VIOLATION_INIT;
+                check(tp_admission_violation(a, i, &v) == TP_STATUS_OK, "a violation");
+                where[f][i][0] = code_points(forms[f].encoding, forms[f].input, v.start);
+                where[f][i][1] = code_points(forms[f].encoding, forms[f].input, v.end);
+            }
+            tp_admission_free(a);
+        }
+        for (size_t f = 1; f < FORMS; f++) {
+            check(strcmp(head[f], head[0]) == 0, "the record before `ingress` is the same in every encoding");
+            check(memcmp(where[f], where[0], sizeof where[0]) == 0,
+                  "every violation selects the same code points in every encoding");
+        }
+        /* U+202E breaks two rules. */
+        check(where[0][0][0] == 3 && where[0][0][1] == 4 && where[0][1][0] == 3 && where[0][1][1] == 4
+                  && where[0][2][0] == 5 && where[0][2][1] == 6,
+              "U+202E is code point 3 and U+0001 code point 5, after the supplementary scalar");
     }
 
     /* A struct one byte below its first published size, which is this header's: refused, and

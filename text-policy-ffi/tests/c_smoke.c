@@ -594,7 +594,9 @@ int main(void) {
     check(x->cleaning_proposed_utf8(cleaned, &text, &text_len) == TP_STATUS_UNSUPPORTED, "no proposed text");
     record = cleaning_json(cleaned);
     check(
-        strcmp(record, "{\"error\":\"invalid_utf8\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}}") == 0,
+        strcmp(record,
+               "{\"error\":\"invalid_utf8\",\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\","
+               "\"offset_unit\":\"bytes\"},\"location\":{\"kind\":\"exact\",\"span\":[1,2]}}") == 0,
         "malformed record"
     );
     free(record);

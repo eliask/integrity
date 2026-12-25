@@ -1232,7 +1232,7 @@ class WasmRuntime {
   /**
    * Run `recipe` over `input` and, with `policyPtr` nonzero, admit the proposed text under that
    * policy: `{ outcome: "complete", proposed, changes, history, ingress }`, with `admission` for a
-   * cleaning, or `{ outcome: "invalid_encoding", error, location }`.
+   * cleaning, or `{ outcome: "invalid_encoding", error, ingress, location }`.
    */
   runRecipe(policyPtr, recipe, input, options, args, context) {
     this.checkExperimental();
@@ -1551,7 +1551,7 @@ class WasmPolicy {
    * `changes` lists what changed from the input to the accepted text, null when the policy refused
    * the proposed text: each `original` range counts the input as `admit` does, as `ingress` names
    * it, each `output` code units of the accepted text. `history` gives each operation's edits in UTF-8 bytes. A
-   * malformed input gives `{ outcome: "invalid_encoding", error, location }`: no recipe
+   * malformed input gives `{ outcome: "invalid_encoding", error, ingress, location }`: no recipe
    * ran. Throws STATUS_POLICY_ERROR for a recipe that does not parse, STATUS_UNSUPPORTED for a
    * recipe edition the module does not install (with `requestedEdition` and `installedEditions`)
    * or an operation it cannot run, and STATUS_INVALID_ARGUMENT for a recipe under another edition
@@ -1763,7 +1763,7 @@ export async function loadTextPolicy(wasmSource) {
      * with an inspection class, and the facts of the lowest `scalars` distinct scalars. Returns
      * `{ outcome: "complete", characters, counts, features, format, ingress,
      * occurrences, scalars, scripts }`, with `scalars` null unless asked for, or `{ outcome:
-     * "invalid_encoding", error, format, location }` for a malformed input. Locations
+     * "invalid_encoding", error, format, ingress, location }` for a malformed input. Locations
      * count as in `admit`. Throws STATUS_UNSUPPORTED when the module lacks the experimental tier or its inspection format
      * is not the one this binding reads (before calling its inspection), for an edition it does
      * not install or a rule ID it does not know; the caps throw as in `admit`.
@@ -1794,7 +1794,7 @@ export async function loadTextPolicy(wasmSource) {
      * proposed, changes, history, ingress }`, as `policy.clean` without `admission`; `proposed` is no
      * accepted text, so admit it, or use `policy.clean`, before storing it. Each change's
      * `output` counts code units of `proposed`. A malformed input gives `{ outcome:
-     * "invalid_encoding", error, location }`. Throws as `policy.clean` does.
+     * "invalid_encoding", error, ingress, location }`. Throws as `policy.clean` does.
      */
     transform(recipe, input, options, args = {}) {
       return rt.runRecipe(0, recipe, input, options, args, "transform");
