@@ -7765,14 +7765,10 @@ fn policy_pass_and_refusal_carry_review_note_with_reasons_in_json_jsonl_and_sari
     assert_eq!(sarif_res.field("ruleId").text(), "review-warnings");
     assert_eq!(sarif_res.field("level").text(), "note");
     assert!(
-        sarif_res
-            .field("message")
-            .field("text")
-            .text()
-            .contains(
-                "the review warns about 2 places (mixed-script-word: 1, replacement-character: 1; \
+        sarif_res.field("message").field("text").text().contains(
+            "the review warns about 2 places (mixed-script-word: 1, replacement-character: 1; \
                  run text-inspect warn.txt)"
-            ),
+        ),
         "{}",
         text(&sarif_warn)
     );
@@ -7834,10 +7830,15 @@ fn policy_pass_and_refusal_carry_review_note_with_reasons_in_json_jsonl_and_sari
     let sarif_ref_results = sarif_ref_doc.field("runs").list()[0]
         .field("results")
         .list();
-    let note_res = sarif_ref_results
+    let Some(note_res) = sarif_ref_results
         .iter()
         .find(|r| r.field("ruleId").text() == "review-warnings")
-        .expect("SARIF refusal should contain review-warnings note");
+    else {
+        panic!(
+            "SARIF refusal should contain review-warnings note: {}",
+            text(&sarif_ref)
+        );
+    };
     assert_eq!(note_res.field("level").text(), "note");
     assert_eq!(
         note_res
@@ -7942,7 +7943,10 @@ fn archival_audit_policy_pin_refuses_shy_and_mixed_script_eu_and_passes_finnish(
     .to_owned();
     assert_eq!(printed, PIN);
 
-    let shy = pipe(&["--policy-string", PIN, "-"], "hand\u{00AD}book\n".as_bytes());
+    let shy = pipe(
+        &["--policy-string", PIN, "-"],
+        "hand\u{00AD}book\n".as_bytes(),
+    );
     assert_eq!(shy.status.code(), Some(1), "{}", text(&shy));
     assert!(text(&shy).contains("soft-hyphens@1"), "{}", text(&shy));
 

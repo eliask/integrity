@@ -4471,10 +4471,22 @@ fn refuse_hidden_deletions_refuses_only_hidden_deletions_and_keeps_substitutions
         .refuse_hidden_deletions()
         .build()
         .unwrap();
-    assert_eq!(label_strict.action(RuleId::SPACE_VARIANTS_V1), Action::Repair);
-    assert_eq!(label_strict.action(RuleId::HYPHEN_VARIANTS_V1), Action::Repair);
-    assert_eq!(label_strict.action(RuleId::LATIN_LIGATURES_V1), Action::Repair);
-    assert_eq!(label_strict.action(RuleId::OUTER_WHITESPACE_V1), Action::Repair);
+    assert_eq!(
+        label_strict.action(RuleId::SPACE_VARIANTS_V1),
+        Action::Repair
+    );
+    assert_eq!(
+        label_strict.action(RuleId::HYPHEN_VARIANTS_V1),
+        Action::Repair
+    );
+    assert_eq!(
+        label_strict.action(RuleId::LATIN_LIGATURES_V1),
+        Action::Repair
+    );
+    assert_eq!(
+        label_strict.action(RuleId::OUTER_WHITESPACE_V1),
+        Action::Repair
+    );
     assert_eq!(label_strict.action(RuleId::NON_NFC_V1), Action::Repair);
     assert_eq!(label_strict.action(RuleId::CR_V1), Action::Repair);
     assert_eq!(label_strict.action(RuleId::PASTE_DEBRIS_V1), Action::Reject);
@@ -4497,12 +4509,18 @@ fn refuse_hidden_deletions_refuses_only_hidden_deletions_and_keeps_substitutions
         .refuse_hidden_deletions()
         .build()
         .unwrap();
-    assert_eq!(custom_strict.action(RuleId::SOFT_HYPHENS_V1), Action::Reject);
+    assert_eq!(
+        custom_strict.action(RuleId::SOFT_HYPHENS_V1),
+        Action::Reject
+    );
     assert_eq!(
         custom_strict.action(RuleId::DIRECTION_MARKS_V1),
         Action::Reject
     );
-    assert_eq!(custom_strict.action(RuleId::PASTE_DEBRIS_V1), Action::Reject);
+    assert_eq!(
+        custom_strict.action(RuleId::PASTE_DEBRIS_V1),
+        Action::Reject
+    );
     assert_eq!(custom_strict.action(RuleId::CR_V1), Action::Repair);
     assert_eq!(
         custom_strict.action(RuleId::LINE_END_WHITESPACE_V1),

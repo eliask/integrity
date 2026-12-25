@@ -1286,9 +1286,10 @@ class TestReference(unittest.TestCase):
         self.assertEqual(len(set(listed)), len(listed), "a parameter is listed twice")
         self.assertEqual(set(listed), named)
 
-    def test_the_tell_the_user_recipe_rejects_every_rule_its_preset_repairs(self) -> None:
-        # A rule the recipe leaves repairing still edits the value silently, as direction-marks@1
-        # did once label@1 began repairing it, so the listed rules must be the catalogue's.
+    def test_the_tell_the_user_recipe_refuses_hidden_deletions_and_keeps_substitutions(self) -> None:
+        # Verify the README lists the exact hidden-deleting rules flipped to reject and the
+        # substituting/trimming rules left repairing for label@1 and prose@1.
+        hidden_deleting = {"direction-marks@1", "paste-debris@1", "soft-hyphens@1", "word-joiners@1"}
         text = README.read_text(encoding="utf-8")
         start = text.index("\n### Tell the user instead of repairing\n")
         section = text[start : text.index("\n### ", start + 1)]
@@ -1296,21 +1297,45 @@ class TestReference(unittest.TestCase):
             preset["id"]: {rule for rule, action in preset["rules"].items() if action == "repair"}
             for preset in tp.catalogue()["presets"]
         }
-        listed = re.search(r"For `label@1` these are (.*?), and for `prose@1` (.*?)\.", section, re.S)
-        assert listed, "the recipe no longer lists each preset's repairing rules"
-        self.assertEqual(set(code_spans(listed[1])), repairing["label@1"])
-        self.assertEqual(set(code_spans(listed[2])), repairing["prose@1"])
+        label_match = re.search(
+            r"For `label@1` this turns (.*?) into `reject`, while leaving (.*?) repairing\.",
+            section,
+            re.S,
+        )
+        assert label_match, "the recipe no longer lists label@1's flipped and remaining rules"
+        self.assertEqual(set(code_spans(label_match[1])), repairing["label@1"] & hidden_deleting)
+        self.assertEqual(set(code_spans(label_match[2])), repairing["label@1"] - hidden_deleting)
+
+        prose_match = re.search(
+            r"For `prose@1` it turns (.*?) into `reject`, while leaving (.*?) repairing\.",
+            section,
+            re.S,
+        )
+        assert prose_match, "the recipe no longer lists prose@1's flipped and remaining rules"
+        self.assertEqual(set(code_spans(prose_match[1])), repairing["prose@1"] & hidden_deleting)
+        self.assertEqual(set(code_spans(prose_match[2])), repairing["prose@1"] - hidden_deleting)
 
         (snippet,) = re.findall(r"^```python\n(.*?)^```$", section, re.M | re.S)
         scope: dict[str, object] = {"tp": tp, "EDITION": EDITION_ID}
         exec(snippet, scope)
         with scope["policy"] as policy:  # type: ignore[attr-defined]
-            for value, rule, span in (("Jo\u200bhn", "paste-debris@1", [2, 3]), ("a\u00a0b", "space-variants@1", [1, 2])):
+            for value, rule, span in (
+                ("Jo\u200bhn", "paste-debris@1", [2, 3]),
+                ("hand\u00adbook", "soft-hyphens@1", [4, 5]),
+            ):
                 with self.subTest(value=value):
                     refused = policy.admit(value, policy.options_for_text(40))
                     self.assertIsInstance(refused, tp.Refused)
                     self.assertIn(rule, {v["reason"].get("rule") for v in refused.violations})
                     self.assertIn(span, [v["location"].get("span") for v in refused.violations])
+            for value, expected in (
+                ("12\u2009b\u00a7", "12 b\u00a7"),
+                ("a\u00a0b", "a b"),
+            ):
+                with self.subTest(value=value):
+                    accepted = policy.admit(value, policy.options_for_text(40))
+                    self.assertIsInstance(accepted, tp.Accepted)
+                    self.assertEqual(accepted.text, expected)
 
     def test_the_match_members_follow_the_specification(self) -> None:
         # The README's copy of core-1.md's match kinds went stale once; hold its kinds, the kinds
