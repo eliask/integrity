@@ -66,27 +66,35 @@ The call's `Options` bound every step: the input cap, the output cap for each te
 
 ## Operations
 
-| Operation | What it does | Watch for |
-| --- | --- | --- |
-| `remove=SELECTOR` | Deletes each match | Deleting a character between two letters joins them. A control inside a line often stood for a character: U+0003 for a `]` in text copied from a PDF, BELL between table cells, a tab between columns. The change view marks each such removal (`may_stand_for_character`); consider `replace=U+0009>U+0020` or the character it stood for instead |
-| `replace=SELECTOR>SCALARS` | Writes the replacement in place of each match | Adjacent matches each get one |
-| `collapse-spaces` | Replaces each run of spaces that holds two or more with one U+0020 SPACE. The spaces are U+0020, the no-break and width spaces that `space-variants@1` replaces and U+3000; the run also takes in the soft hyphens, zero-width spaces and other invisible characters that the policy's repairs would delete between them, so `a` SPACE ZERO WIDTH SPACE SPACE `b` becomes `a b` in one run, and running it again changes nothing | Runs last; a single space beside an invisible character is left to the policy's repairs |
-| `fold-width` | Applies the Unicode `<wide>` and `<narrow>` mappings, then NFC, except that IDEOGRAPHIC SPACE (U+3000) stays, as `width-forms@1` lets it | Halfwidth katakana and their voiced marks combine; add `replace=U+3000>U+0020` to turn the ideographic space into a space |
-| `nfkc` | Applies every compatibility mapping, then NFC | Folds ligatures (U+FB01 to `fi`), but also NO-BREAK SPACE to a space, superscripts to digits (`m²` to `m2`), `™` to `TM`, fractions to digits around U+2044, and Arabic presentation forms to letters. It rewrites Korean compatibility jamo as conjoining jamo, so `ㅋㅋ` (U+314B U+314B), ordinary Korean slang, becomes two leading consonants with no vowel (U+110F U+110F); and it turns FULLWIDTH TILDE U+FF5E, a Japanese range mark as in `月～金`, into ASCII `~` |
-| `ascii-punctuation` | Replaces curly quotation marks and apostrophes with `'` and `"`, figure and en dashes with `-`, the em dash with `--`, as in plain-text email and TeX, and the ellipsis with `...` | Leaves guillemets, primes, the minus sign and the hyphens U+2010 and U+2011, which `hyphen-variants@1` repairs |
+- **`remove=SELECTOR`**
+  - **What it does.** Deletes each match
+  - **Watch for.** Deleting a character between two letters joins them. A control inside a line often stood for a character: U+0003 for a `]` in text copied from a PDF, BELL between table cells, a tab between columns. The change view marks each such removal (`may_stand_for_character`); consider `replace=U+0009>U+0020` or the character it stood for instead
+- **`replace=SELECTOR>SCALARS`**
+  - **What it does.** Writes the replacement in place of each match
+  - **Watch for.** Adjacent matches each get one
+- **`collapse-spaces`**
+  - **What it does.** Replaces each run of spaces that holds two or more with one U+0020 SPACE. The spaces are U+0020, the no-break and width spaces that `space-variants@1` replaces and U+3000; the run also takes in the soft hyphens, zero-width spaces and other invisible characters that the policy's repairs would delete between them, so `a` SPACE ZERO WIDTH SPACE SPACE `b` becomes `a b` in one run, and running it again changes nothing
+  - **Watch for.** Runs last; a single space beside an invisible character is left to the policy's repairs
+- **`fold-width`**
+  - **What it does.** Applies the Unicode `<wide>` and `<narrow>` mappings, then NFC, except that IDEOGRAPHIC SPACE (U+3000) stays, as `width-forms@1` lets it
+  - **Watch for.** Halfwidth katakana and their voiced marks combine; add `replace=U+3000>U+0020` to turn the ideographic space into a space
+- **`nfkc`**
+  - **What it does.** Applies every compatibility mapping, then NFC
+  - **Watch for.** Folds ligatures (U+FB01 to `fi`), but also NO-BREAK SPACE to a space, superscripts to digits (`m²` to `m2`), `™` to `TM`, fractions to digits around U+2044, and Arabic presentation forms to letters. It rewrites Korean compatibility jamo as conjoining jamo, so `ㅋㅋ` (U+314B U+314B), ordinary Korean slang, becomes two leading consonants with no vowel (U+110F U+110F); and it turns FULLWIDTH TILDE U+FF5E, a Japanese range mark as in `月～金`, into ASCII `~`
+- **`ascii-punctuation`**
+  - **What it does.** Replaces curly quotation marks and apostrophes with `'` and `"`, figure and en dashes with `-`, the em dash with `--`, as in plain-text email and TeX, and the ellipsis with `...`
+  - **Watch for.** Leaves guillemets, primes, the minus sign and the hyphens U+2010 and U+2011, which `hyphen-variants@1` repairs
 
 The `ascii-punctuation` table is `ASCII_PUNCTUATION` in the transform module: U+2012, U+2013, U+2014, U+2018, U+2019, U+201A, U+201C, U+201D, U+201E and U+2026. [`ASCII_PUNCTUATION` in transform/mod.rs](../src/transform/mod.rs)
 
-| Selector | Matches |
-| --- | --- |
-| `U+XXXX`, joined by `+` | Those scalars, such as `U+0009+U+2028` |
-| `controls` | Every control character (category `Cc`), line endings included |
-| `controls-except-line-endings` | Every control character except LF and CR |
-| `controls-except-tab-line-endings` | Every control character except TAB, LF and CR |
-| `direction-controls` | Embeddings, overrides, isolates and their terminators (U+202A..U+202E, U+2066..U+2069) |
-| `direction-marks` | U+200E, U+200F and U+061C, wherever they are, including the marks at the start or end of the text that `direction-marks@1` permits |
-| `invalid-tags` | Each run of tag characters that is not a valid flag tag sequence, as one unit, so hidden tag text goes whole |
-| `unexpected-invisibles` | What `invisibles@1` matches: joiners in their scripts, emoji sequences and registered variation sequences are kept, and so are a U+FEFF inside the text and a joiner or zero-width space in a spelling whose purpose is unresolved, such as a non-joiner after a virama at the end of a word, which a person must judge; a scalar selector such as `U+FEFF` removes them |
+- **`U+XXXX`, joined by `+`**: Those scalars, such as `U+0009+U+2028`
+- **`controls`**: Every control character (category `Cc`), line endings included
+- **`controls-except-line-endings`**: Every control character except LF and CR
+- **`controls-except-tab-line-endings`**: Every control character except TAB, LF and CR
+- **`direction-controls`**: Embeddings, overrides, isolates and their terminators (U+202A..U+202E, U+2066..U+2069)
+- **`direction-marks`**: U+200E, U+200F and U+061C, wherever they are, including the marks at the start or end of the text that `direction-marks@1` permits
+- **`invalid-tags`**: Each run of tag characters that is not a valid flag tag sequence, as one unit, so hidden tag text goes whole
+- **`unexpected-invisibles`**: What `invisibles@1` matches: joiners in their scripts, emoji sequences and registered variation sequences are kept, and so are a U+FEFF inside the text and a joiner or zero-width space in a spelling whose purpose is unresolved, such as a non-joiner after a virama at the end of a word, which a person must judge; a scalar selector such as `U+FEFF` removes them
 
 There is no operation that removes everything a policy refuses, because a refusal can name a whole word, a length or a repertoire that no deletion fixes. There is no dehyphenation of line-end hyphens, which needs a dictionary and a language; no lossy decoding; and no emoji removal.
 

@@ -218,7 +218,7 @@ class TerminalTableTests(unittest.TestCase):
     def test_summary_tables_render_the_saved_capture_and_trial_results(self):
         tables = validator.terminal_tables()
         terminals = tables["terminal-defaults"]
-        self.assertEqual(len(terminals.splitlines()), 15)
+        self.assertEqual(len(terminals.splitlines()), 13)
         self.assertIn("Ghostty 1.3.0 (advisory and source, unmeasured)", terminals)
         self.assertIn("[Prompt, default visible symbols; **Paste anyway** keeps them][gui-terminals]", terminals)
         # A prompt protects only through what its default delivers, so each prompt cell names it.

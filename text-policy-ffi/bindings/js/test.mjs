@@ -554,7 +554,8 @@ test("every options object refuses a member it does not take with a TypeError, a
   );
 });
 
-/** The tables of the README section under `heading`, each as rows of cells without its header. */
+/** The entry lists of the README section under `heading`, each as entries of one bold key; a
+ * paragraph ends a list. */
 async function referenceTables(heading) {
   const text = await readFile(README_URL, "utf8");
   const start = text.indexOf(`\n${heading}\n`);
@@ -563,13 +564,16 @@ async function referenceTables(heading) {
   const tables = [];
   let current = null;
   for (const line of text.slice(start, end).split("\n")) {
-    if (!line.startsWith("|")) {
+    if (line.startsWith("- **")) {
+      if (current === null) {
+        current = [];
+        tables.push(current);
+      }
+      const key = /^- \*\*(.*?)\*\*(?: |$)/.exec(line);
+      assert.ok(key, line);
+      current.push([key[1]]);
+    } else if (line !== "" && !line.startsWith("  ")) {
       current = null;
-    } else if (current === null) {
-      current = [];
-      tables.push(current); // the header
-    } else if (!/^[|\- ]+$/.test(line)) {
-      current.push(line.slice(1, -1).split(" | ").map((cell) => cell.trim()));
     }
   }
   return tables;

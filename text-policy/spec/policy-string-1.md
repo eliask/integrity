@@ -103,51 +103,57 @@ A correct checksum cannot make a preset, `permit` or a noncanonical spelling val
 
 ### Negative examples
 
-Unless the last column says otherwise, each string carries the correct checksum of its malformed body, so the body error shows. The range column gives the range and the bytes it selects.
+Unless the explanation says otherwise, each string carries the correct checksum of its malformed body, so the body error shows. Each range is given with the bytes it selects.
 
-| String | Error | Range | Why |
-| --- | --- | --- | --- |
-| `tp2:u18.0.0-e18.0-cldr49-r1:any:fc70481d311f3d38` | `UnsupportedVersion` | `[0,3)` `tp2` | Another version marker is recognized first. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:bom=Strip:1ceeb69a088c05b4` | `InvalidSyntax` | `[36,37)` `S` | The first byte outside the alphabet. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:0123456789ABCDEF` | `InvalidSyntax` | `[42,43)` `A` | An uppercase checksum: the alphabet check comes before the checksum's shape. |
-| `tp1:u18.0.00-e18.0-cldr49-r1:any:425bfb5e0ffda5d7` | `InvalidSyntax` | `[4,28)` `u18.0.00-e18.0-cldr49-r1` | An edition ID with a leading zero. |
-| `tp1:u19.0.0-e19.0-cldr50-r1:any:c6815be1306675fc` | `UnsupportedEdition` | `[4,27)` `u19.0.0-e19.0-cldr50-r1` | A well-formed edition that the build does not install. |
-| `tp1:u19.0.0-e19.0-cldr50-r1` | `InvalidSyntax` | `[0,27)`, the whole input | No checksum: the number of sections is checked before the edition. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair:bom=strip:b41572ed8ea6fd3a` | `InvalidSyntax` | `[0,70)`, the whole input | Six sections. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:prose@1:462c3de51d95fd17` | `InvalidSyntax` | `[28,35)` `prose@1` | A preset where the repertoire belongs. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+greek-text@1:b4f3ecc2140e6342` | `Noncanonical` | `[41,53)` `greek-text@1` | Packs out of order. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+latin-text@1:e1115789c3536a47` | `Duplicate` | `[41,53)` `latin-text@1` | A pack repeated next to itself. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:east-asian-text@1+latin-text@1+east-asian-text@1:48621422d3260f82` | `Noncanonical` | `[59,76)` `east-asian-text@1` | A repeat that is not adjacent is out of order first. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:zzz@1+latin-text@1:cbf762d1a2ad0ffa` | `UnknownId` | `[28,33)` `zzz@1` | The first pack fails before the second is compared. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=permit:edcc668b4f508584` | `InvalidSyntax` | `[40,46)` `permit` | `permit` belongs only to short forms. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:zzz@1=permit:0917493b1c28f043` | `InvalidSyntax` | `[38,44)` `permit` | The value is checked before the rule ID. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@2=reject:0a0a4dbff1394a97` | `UnknownId` | `[32,39)` `emoji@2` | A well-formed rule ID that the catalogue does not define, in an intact pin: unavailable. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@2=reject:ee033dd648b36e5d` | `ChecksumMismatch` | `[47,63)` `ee033dd648b36e5d` | The same ID typed into a pin of `emoji@1`: the checksum, checked first, shows the edit, so the pin is invalid. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=repair:fa87898444d82084` | `NoRepair` | `[32,46)` `emoji@1=repair` | A rule without a repair. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:non-nfc@1=repair,foo=bar:b8043cc50407d6e1` | `Noncanonical` | `[49,56)` `foo=bar` | Order is checked before the key, so an unknown key out of order is out of order. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,zoo=bar:e85c48450b49e9f3` | `InvalidSyntax` | `[44,47)` `zoo` | An unknown key in order. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:bom=text:32ebee7891a5b2bd` | `RedundantSetting` | `[32,40)` `bom=text` | The default, spelled out. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..080:ba0096a2128425a2` | `InvalidSyntax` | `[40,43)` `080` | A leading zero. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..9007199254740992:674606deb1b99f35` | `IntegerOutOfRange` | `[40,56)` `9007199254740992` | One above the largest bound. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=9007199254740992..1:c9b03ed50136c962` | `IntegerOutOfRange` | `[38,54)` `9007199254740992` | Each number is read before the bounds are compared. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=5..4:8b76706bc9e4dd6a` | `ConflictingLimits` | `[38,42)` `5..4` | A minimum above its maximum. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..:cd132aae153b827a` | `InvalidSyntax` | `[38,40)` `..` | Neither bound. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,,non-nfc@1=repair:ed9fc81ef5e3bbd0` | `InvalidSyntax` | `[43,44)` `,` | An empty setting gives the separator before it. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1::e3a7358b0a43a04c` | `InvalidSyntax` | `[40,41)` `:` | An empty settings section. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=repair:0000000000000000` | `ChecksumMismatch` | `[47,63)` `0000000000000000` | With a wrong checksum as well, the checksum fails first. |
-| `tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84058` | `ChecksumMismatch` | `[32,48)` `3babb8a0dbc84058` | Only the checksum is wrong. |
+- `tp2:u18.0.0-e18.0-cldr49-r1:any:fc70481d311f3d38`: `UnsupportedVersion` at `[0,3)` `tp2`. Another version marker is recognized first.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:bom=Strip:1ceeb69a088c05b4`: `InvalidSyntax` at `[36,37)` `S`. The first byte outside the alphabet.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:0123456789ABCDEF`: `InvalidSyntax` at `[42,43)` `A`. An uppercase checksum: the alphabet check comes before the checksum's shape.
+- `tp1:u18.0.00-e18.0-cldr49-r1:any:425bfb5e0ffda5d7`: `InvalidSyntax` at `[4,28)` `u18.0.00-e18.0-cldr49-r1`. An edition ID with a leading zero.
+- `tp1:u19.0.0-e19.0-cldr50-r1:any:c6815be1306675fc`: `UnsupportedEdition` at `[4,27)` `u19.0.0-e19.0-cldr50-r1`. A well-formed edition that the build does not install.
+- `tp1:u19.0.0-e19.0-cldr50-r1`: `InvalidSyntax` at `[0,27)`, the whole input. No checksum: the number of sections is checked before the edition.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair:bom=strip:b41572ed8ea6fd3a`: `InvalidSyntax` at `[0,70)`, the whole input. Six sections.
+- `tp1:u18.0.0-e18.0-cldr49-r1:prose@1:462c3de51d95fd17`: `InvalidSyntax` at `[28,35)` `prose@1`. A preset where the repertoire belongs.
+- `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+greek-text@1:b4f3ecc2140e6342`: `Noncanonical` at `[41,53)` `greek-text@1`. Packs out of order.
+- `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+latin-text@1:e1115789c3536a47`: `Duplicate` at `[41,53)` `latin-text@1`. A pack repeated next to itself.
+- `tp1:u18.0.0-e18.0-cldr49-r1:east-asian-text@1+latin-text@1+east-asian-text@1:48621422d3260f82`: `Noncanonical` at `[59,76)` `east-asian-text@1`. A repeat that is not adjacent is out of order first.
+- `tp1:u18.0.0-e18.0-cldr49-r1:zzz@1+latin-text@1:cbf762d1a2ad0ffa`: `UnknownId` at `[28,33)` `zzz@1`. The first pack fails before the second is compared.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=permit:edcc668b4f508584`: `InvalidSyntax` at `[40,46)` `permit`. `permit` belongs only to short forms.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:zzz@1=permit:0917493b1c28f043`: `InvalidSyntax` at `[38,44)` `permit`. The value is checked before the rule ID.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@2=reject:0a0a4dbff1394a97`: `UnknownId` at `[32,39)` `emoji@2`. A well-formed rule ID that the catalogue does not define, in an intact pin: unavailable.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@2=reject:ee033dd648b36e5d`: `ChecksumMismatch` at `[47,63)` `ee033dd648b36e5d`. The same ID typed into a pin of `emoji@1`: the checksum, checked first, shows the edit, so the pin is invalid.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=repair:fa87898444d82084`: `NoRepair` at `[32,46)` `emoji@1=repair`. A rule without a repair.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:non-nfc@1=repair,foo=bar:b8043cc50407d6e1`: `Noncanonical` at `[49,56)` `foo=bar`. Order is checked before the key, so an unknown key out of order is out of order.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,zoo=bar:e85c48450b49e9f3`: `InvalidSyntax` at `[44,47)` `zoo`. An unknown key in order.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:bom=text:32ebee7891a5b2bd`: `RedundantSetting` at `[32,40)` `bom=text`. The default, spelled out.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..080:ba0096a2128425a2`: `InvalidSyntax` at `[40,43)` `080`. A leading zero.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..9007199254740992:674606deb1b99f35`: `IntegerOutOfRange` at `[40,56)` `9007199254740992`. One above the largest bound.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=9007199254740992..1:c9b03ed50136c962`: `IntegerOutOfRange` at `[38,54)` `9007199254740992`. Each number is read before the bounds are compared.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=5..4:8b76706bc9e4dd6a`: `ConflictingLimits` at `[38,42)` `5..4`. A minimum above its maximum.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..:cd132aae153b827a`: `InvalidSyntax` at `[38,40)` `..`. Neither bound.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,,non-nfc@1=repair:ed9fc81ef5e3bbd0`: `InvalidSyntax` at `[43,44)` `,`. An empty setting gives the separator before it.
+- `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1::e3a7358b0a43a04c`: `InvalidSyntax` at `[40,41)` `:`. An empty settings section.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=repair:0000000000000000`: `ChecksumMismatch` at `[47,63)` `0000000000000000`. With a wrong checksum as well, the checksum fails first.
+- `tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84058`: `ChecksumMismatch` at `[32,48)` `3babb8a0dbc84058`. Only the checksum is wrong.
 
 ## Unavailable or invalid
 
 A refused pinned string is one of two things, and its error kind alone says which. Four kinds mean that the string names something this build cannot evaluate, a later version of the format or an edition or definition the build lacks: the policy is unavailable here, not wrong. Every other kind means that the string is invalid: it is not a policy at all. No reader substitutes anything for either.
 
-| Error | Answer | Cause | What to do |
-| --- | --- | --- | --- |
-| `UnsupportedVersion` | Unavailable | The string starts with another version's marker, such as `tp2:`. This build reads only `tp1:`, so it cannot judge the rest. | Keep the pin. Use a release that reads that version. |
-| `UnsupportedEdition` | Unavailable | No installed edition has this ID, and the build does not know it. | Keep the pin. Use a build that installs the edition, or migrate the pin. [Migration](edition-manifest-1.md#migration) |
-| `UnknownId` | Unavailable | The build's catalogue defines no rule, pack or preset with this ID, such as one from a later release or one retired. | Keep the pin. Use a release whose catalogue defines the ID, or migrate the pin. |
-| `FeatureDisabled` | Unavailable | The build knows the edition, rule or pack but was compiled without its Cargo feature: `edition-u18`; `emoji-data`, which `emoji@1` and `invisibles@1`, and so both presets, need; or one of `pack-latin-text`, `pack-greek-text`, `pack-cyrillic-text` and `pack-east-asian-text`. | Keep the pin. Use a build with the named feature. |
-| Every other kind | Invalid | The bytes are not a pinned policy string: they break the grammar, the canonical spelling or the checksum. | Restore the stored string from a good copy, or build the policy again and store its new pin. |
+- **`UnsupportedVersion`** (Unavailable)
+  - **Cause.** The string starts with another version's marker, such as `tp2:`. This build reads only `tp1:`, so it cannot judge the rest.
+  - **What to do.** Keep the pin. Use a release that reads that version.
+- **`UnsupportedEdition`** (Unavailable)
+  - **Cause.** No installed edition has this ID, and the build does not know it.
+  - **What to do.** Keep the pin. Use a build that installs the edition, or migrate the pin. [Migration](edition-manifest-1.md#migration)
+- **`UnknownId`** (Unavailable)
+  - **Cause.** The build's catalogue defines no rule, pack or preset with this ID, such as one from a later release or one retired.
+  - **What to do.** Keep the pin. Use a release whose catalogue defines the ID, or migrate the pin.
+- **`FeatureDisabled`** (Unavailable)
+  - **Cause.** The build knows the edition, rule or pack but was compiled without its Cargo feature: `edition-u18`; `emoji-data`, which `emoji@1` and `invisibles@1`, and so both presets, need; or one of `pack-latin-text`, `pack-greek-text`, `pack-cyrillic-text` and `pack-east-asian-text`.
+  - **What to do.** Keep the pin. Use a build with the named feature.
+- **Every other kind** (Invalid)
+  - **Cause.** The bytes are not a pinned policy string: they break the grammar, the canonical spelling or the checksum.
+  - **What to do.** Restore the stored string from a good copy, or build the policy again and store its new pin.
 
 `AllocationFailed` is neither: the reader ran out of memory, which says nothing about the string. The C, Python and JavaScript bindings give the kind as a numbered code beside the policy error status, so they tell the two answers apart the same way. [Tell unavailable from invalid](../../text-policy-ffi/README.md#tell-unavailable-from-invalid)
 
@@ -155,22 +161,20 @@ An installed edition does not establish that a definition is available: the edit
 
 ## Errors
 
-| Error | Meaning |
-| --- | --- |
-| `InvalidSyntax` | The bytes do not match the grammar: a byte outside the alphabet, a wrong number of sections, a section that fails its production, an unknown setting key, an action other than `reject` and `repair` (or `permit` in a short form), a `bom` value other than `strip`, a preset where a repertoire belongs, or a short form where a pinned string belongs. |
-| `UnsupportedVersion` | A version marker other than `tp1`, such as `tp2:`. |
-| `UnsupportedEdition` | A well-formed edition ID that the build neither installs nor knows. |
-| `UnknownId` | A well-formed preset, pack or rule ID that the catalogue does not define. |
-| `Duplicate` | A pack or setting key equal to the one just before it. |
-| `Noncanonical` | Packs or setting keys out of byte order, or any other difference from the pinned spelling. |
-| `RedundantSetting` | `bom=text`, or in a short form an action the rule already has, including `permit` for a rule the start does not set. |
-| `NoRepair` | `repair` for a rule without a repair, such as `emoji@1`. |
-| `ConflictingLimits` | A minimum greater than its maximum. |
-| `IntegerOutOfRange` | A bound above 9,007,199,254,740,991. |
-| `ChecksumMismatch` | A pinned body whose checksum differs. |
-| `UnexpectedChecksum` | A short form that ends in a checksum. |
-| `FeatureDisabled` | A known edition or definition that needs a Cargo feature the build leaves out. |
-| `AllocationFailed` | The reader ran out of memory. It is not a verdict on the string. |
+- **`InvalidSyntax`**: The bytes do not match the grammar: a byte outside the alphabet, a wrong number of sections, a section that fails its production, an unknown setting key, an action other than `reject` and `repair` (or `permit` in a short form), a `bom` value other than `strip`, a preset where a repertoire belongs, or a short form where a pinned string belongs.
+- **`UnsupportedVersion`**: A version marker other than `tp1`, such as `tp2:`.
+- **`UnsupportedEdition`**: A well-formed edition ID that the build neither installs nor knows.
+- **`UnknownId`**: A well-formed preset, pack or rule ID that the catalogue does not define.
+- **`Duplicate`**: A pack or setting key equal to the one just before it.
+- **`Noncanonical`**: Packs or setting keys out of byte order, or any other difference from the pinned spelling.
+- **`RedundantSetting`**: `bom=text`, or in a short form an action the rule already has, including `permit` for a rule the start does not set.
+- **`NoRepair`**: `repair` for a rule without a repair, such as `emoji@1`.
+- **`ConflictingLimits`**: A minimum greater than its maximum.
+- **`IntegerOutOfRange`**: A bound above 9,007,199,254,740,991.
+- **`ChecksumMismatch`**: A pinned body whose checksum differs.
+- **`UnexpectedChecksum`**: A short form that ends in a checksum.
+- **`FeatureDisabled`**: A known edition or definition that needs a Cargo feature the build leaves out.
+- **`AllocationFailed`**: The reader ran out of memory. It is not a verdict on the string.
 
 The C, Python and JavaScript bindings report each kind as a numbered code with the same byte range; an allocation failure comes back as the allocation-failure status instead. [C header](../../text-policy-ffi/include/text_policy.h)
 
@@ -178,11 +182,15 @@ The C, Python and JavaScript bindings report each kind as a numbered code with t
 
 A policy holds no preset. `prose@1`, `label@1` and `source@1` are expansions that a builder, a short form or a selector uses to fill the rule map and the BOM handling, which later settings then change directly. `source@1` checks files, so it also sets `bom=strip`: a file's encoding signature is read as its encoding, not as text, and the other two presets leave a leading U+FEFF as text. A tool labels a policy with a preset's name when its rule map equals that expansion exactly, whatever its repertoire, limits, edition and BOM mode, and describes any other policy by what it checks. The field equivalences in `core@1` attach to these exact rule maps, however they were built. A preset's expansion never changes; a new recommendation gets a new preset ID. [Declared field equivalences](core-1.md#declared-field-equivalences)
 
-| Preset | `repair` | `reject` |
-| --- | --- | --- |
-| `prose@1` | `cr@1`, `line-end-whitespace@1`, `non-nfc@1`, `paste-debris@1` | `bidi-controls@1`, `controls-except-lf@1`, `detached-marks@1`, `excessive-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `private-use@1`, `tag-payloads@1`, `unassigned@1` |
-| `label@1` | `cr@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1`, `word-joiners@1` | `bidi-controls@1`, `blank-substitutes@1`, `blank@1`, `controls-except-lf@1`, `detached-marks@1`, `direction-marks@1`, `excessive-marks@1`, `invisibles@1`, `line-breaks@1`, `mixed-script-words@1`, `nonstandard-separators@1`, `object-replacements@1`, `private-use@1`, `repeated-spaces@1`, `styled-alphanumerics@1`, `tag-payloads@1`, `unassigned@1` |
-| `source@1` | none | `bidi-controls@1`, `blank-substitutes@1`, `direction-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `soft-hyphens@1`, `source-controls@1`, `tag-payloads@1`, `unassigned@1`, `word-joiners@1` |
+- **`prose@1`**
+  - **`repair`.** `cr@1`, `line-end-whitespace@1`, `non-nfc@1`, `paste-debris@1`
+  - **`reject`.** `bidi-controls@1`, `controls-except-lf@1`, `detached-marks@1`, `excessive-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `private-use@1`, `tag-payloads@1`, `unassigned@1`
+- **`label@1`**
+  - **`repair`.** `cr@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1`, `word-joiners@1`
+  - **`reject`.** `bidi-controls@1`, `blank-substitutes@1`, `blank@1`, `controls-except-lf@1`, `detached-marks@1`, `direction-marks@1`, `excessive-marks@1`, `invisibles@1`, `line-breaks@1`, `mixed-script-words@1`, `nonstandard-separators@1`, `object-replacements@1`, `private-use@1`, `repeated-spaces@1`, `styled-alphanumerics@1`, `tag-payloads@1`, `unassigned@1`
+- **`source@1`**
+  - **`repair`.** none
+  - **`reject`.** `bidi-controls@1`, `blank-substitutes@1`, `direction-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `soft-hyphens@1`, `source-controls@1`, `tag-payloads@1`, `unassigned@1`, `word-joiners@1`
 
 Spelled out, `prose@1` with `any` is 372 bytes and `label@1` with `any` is 658.
 
@@ -214,16 +222,14 @@ Read a short form in this order:
 
 There is no checksum and no spelling check: the expansion is written canonically, packs and settings sorted.
 
-| Short form | Error | Range | Why |
-| --- | --- | --- | --- |
-| `prose@1:any:cr@1=repair` | `RedundantSetting` | `[12,23)` `cr@1=repair` | The preset already repairs `cr@1`. |
-| `any:emoji@1=permit` | `RedundantSetting` | `[4,18)` `emoji@1=permit` | `permit` for a rule the start does not set. |
-| `prose@1:any:invisibles@1=repair` | `NoRepair` | `[12,31)` `invisibles@1=repair` | A changed action for a rule without a repair. |
-| `any:emoji@1=reject:0123456789abcdef` | `UnexpectedChecksum` | `[19,35)` `0123456789abcdef` | A checksum belongs only to a pinned string. |
-| `prose@1:any:cr@1=reject:bom=strip` | `InvalidSyntax` | `[0,33)`, the whole input | Four sections. |
-| `prose@9:any` | `UnknownId` | `[0,7)` `prose@9` | An unknown preset. |
-| `any:emoji@1=reject,bidi-controls@1=reject,emoji@1=permit` | `Duplicate` | `[42,56)` `emoji@1=permit` | Two settings for one rule. |
-| `u18.0.0-e18.0-cldr49-r1:prose@1:any` | `InvalidSyntax` | `[0,23)` `u18.0.0-e18.0-cldr49-r1` | A short form names no edition. |
+- `prose@1:any:cr@1=repair`: `RedundantSetting` at `[12,23)` `cr@1=repair`. The preset already repairs `cr@1`.
+- `any:emoji@1=permit`: `RedundantSetting` at `[4,18)` `emoji@1=permit`. `permit` for a rule the start does not set.
+- `prose@1:any:invisibles@1=repair`: `NoRepair` at `[12,31)` `invisibles@1=repair`. A changed action for a rule without a repair.
+- `any:emoji@1=reject:0123456789abcdef`: `UnexpectedChecksum` at `[19,35)` `0123456789abcdef`. A checksum belongs only to a pinned string.
+- `prose@1:any:cr@1=reject:bom=strip`: `InvalidSyntax` at `[0,33)`, the whole input. Four sections.
+- `prose@9:any`: `UnknownId` at `[0,7)` `prose@9`. An unknown preset.
+- `any:emoji@1=reject,bidi-controls@1=reject,emoji@1=permit`: `Duplicate` at `[42,56)` `emoji@1=permit`. Two settings for one rule.
+- `u18.0.0-e18.0-cldr49-r1:prose@1:any`: `InvalidSyntax` at `[0,23)` `u18.0.0-e18.0-cldr49-r1`. A short form names no edition.
 
 ### Where each form is accepted
 

@@ -22,5 +22,6 @@ Before changing a page or program output, identify what its reader needs to know
 
 - Give the problem or result and the recommended action in the first one to three sentences so a reader can act before reading the rationale. Give one default per target, with alternatives in notes.
 - Explain unfamiliar terms on first use and put supporting links at the end of the relevant text so readers can follow the argument without detours. Keep environments and run details in evidence records unless a reader needs them for a decision.
+- Use a table only for short values (a few words, numbers or a short code token per cell); put per-item prose, reproducers and links under a heading per item or in a list with bold labels, because GitHub shares a fixed width between columns, so long cells wrap into narrow strips and the table is cut off. `scripts/check-md-tables.py` checks it.
 - Rewrite a page that misses the reader’s goal and delete superseded material so readers can find one current answer.
 - Keep the owner’s framing decisions: the README title "Integrity engineering", its epigraph and its explanation of the project, and the repair specification that opens the paste model. Propose changes to them rather than applying them, because review against this standard alone has removed them before.

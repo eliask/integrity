@@ -488,16 +488,30 @@ To move a stored pin to another installed edition, call `policy.with_edition(edi
 
 Every C call that can fail returns a `uint32_t` status. The bindings retry `BUFFER_TOO_SMALL` themselves, and for every other status but `OK` they raise or throw `TextPolicyError` with the status in its `status`.
 
-| Status | Meaning | Publish |
-| --- | --- | --- |
-| `OK` from `tp_admit_*` | A decision: `TP_OUTCOME_PASS` with the accepted text, or `TP_OUTCOME_REFUSE` | The accepted text of a pass; nothing for a refusal |
-| `INPUT_TOO_LARGE` | The input is longer than the input cap and was not read | Nothing; say it is too large to check, with the maximum ([Size the caps](#size-the-caps)) |
-| `OUTPUT_CAPACITY`, `STORAGE_CAPACITY` | A text the call produced was longer than the output cap, or the call needed more working storage than its cap; how much more may be unknown | Nothing |
-| `ALLOCATION_FAILED`, `INTERNAL_ERROR` | The call stopped; a larger cap is no remedy for a failed allocation | Nothing |
-| `INVALID_ARGUMENT` | A null or misaligned pointer, an unknown constant, a value out of range, or a struct whose `size` is below its first published size | Nothing; fix the call |
-| `UNSUPPORTED` | What the library cannot do or does not have: an edition this build does not install or a rule, pack or preset ID it does not know; a recipe operation that needs Unicode data the build lacks; native UTF-16 passed to `*_bytes`; an ID `tp_explain()` does not know; a nonzero struct member this library does not know; and what a result lacks: accepted text of a refusal, refusal information, violations and findings of a pass, and the name of a finding that has none. In Python and JavaScript also an experimental call the library's tier does not provide; in C the tier's table is then `NULL` | Nothing |
-| `POLICY_ERROR` | A refused policy string, with its kind; a builder setting that makes no policy, including a definition the build's features leave out; or a cleaning recipe that does not parse | No policy was made, or nothing was cleaned |
-| `BUFFER_TOO_SMALL` | A text writer's buffer is too small: it is unchanged, and `*out_len` holds the size needed | Retry with that size |
+- **`OK` from `tp_admit_*`**
+  - **Meaning.** A decision: `TP_OUTCOME_PASS` with the accepted text, or `TP_OUTCOME_REFUSE`
+  - **Publish.** The accepted text of a pass; nothing for a refusal
+- **`INPUT_TOO_LARGE`**
+  - **Meaning.** The input is longer than the input cap and was not read
+  - **Publish.** Nothing; say it is too large to check, with the maximum ([Size the caps](#size-the-caps))
+- **`OUTPUT_CAPACITY`, `STORAGE_CAPACITY`**
+  - **Meaning.** A text the call produced was longer than the output cap, or the call needed more working storage than its cap; how much more may be unknown
+  - **Publish.** Nothing
+- **`ALLOCATION_FAILED`, `INTERNAL_ERROR`**
+  - **Meaning.** The call stopped; a larger cap is no remedy for a failed allocation
+  - **Publish.** Nothing
+- **`INVALID_ARGUMENT`**
+  - **Meaning.** A null or misaligned pointer, an unknown constant, a value out of range, or a struct whose `size` is below its first published size
+  - **Publish.** Nothing; fix the call
+- **`UNSUPPORTED`**
+  - **Meaning.** What the library cannot do or does not have: an edition this build does not install or a rule, pack or preset ID it does not know; a recipe operation that needs Unicode data the build lacks; native UTF-16 passed to `*_bytes`; an ID `tp_explain()` does not know; a nonzero struct member this library does not know; and what a result lacks: accepted text of a refusal, refusal information, violations and findings of a pass, and the name of a finding that has none. In Python and JavaScript also an experimental call the library's tier does not provide; in C the tier's table is then `NULL`
+  - **Publish.** Nothing
+- **`POLICY_ERROR`**
+  - **Meaning.** A refused policy string, with its kind; a builder setting that makes no policy, including a definition the build's features leave out; or a cleaning recipe that does not parse
+  - **Publish.** No policy was made, or nothing was cleaned
+- **`BUFFER_TOO_SMALL`**
+  - **Meaning.** A text writer's buffer is too small: it is unchanged, and `*out_len` holds the size needed
+  - **Publish.** Retry with that size
 
 Never retry a capacity failure with caps that grow by themselves: size the caps from what the application accepts ([Size the caps](#size-the-caps)). A malformed input is a decision, not an error: admission refuses it at `ingress` with an `invalid_encoding` violation, and inspection returns `TP_INSPECTION_INVALID_ENCODING`. A cap that is too small never changes a decision: all caps under which a call completes give the same result. [Failures and deadlines](../text-policy/docs/guarantees.md#failures-and-deadlines)
 
@@ -596,7 +610,7 @@ The input encodings take the names a pass's `ingress.encoding` reports: `"utf-8"
 
 A repair record `R` is `{"before":[S,E], "replacement":"...", "rule":"id", "source":L, "surviving":[S,E]|null}`:
 
-- `rule`: the repaired rule, such as `cr@1`. Its impact is in core-1's [repair priority table](../text-policy/spec/core-1.md#repair-priority).
+- `rule`: the repaired rule, such as `cr@1`. Its impact is in core-1's [repair priority list](../text-policy/spec/core-1.md#repair-priority).
 - `before`: the replaced range, in UTF-8 bytes of that pass's input: the decoded input for the first pass, the previous pass's output after that. Never empty.
 - `replacement`: the text that replaced it; empty for a deletion.
 - `source`: where `before` came from in the input, a location (below) of kind `exact`, `disjoint` or `covering`.
@@ -610,13 +624,11 @@ To replay the ledger, take consecutive records with the same `rule` as one pass:
 {"at":P, "counts":[{"count":N, "subject":S}, ...], "diagnostic":D, "ingress":I, "violations":{"items":[V, ...], "total":N, "truncated":B}}
 ```
 
-| Member | Content |
-| --- | --- |
-| `at` | The stage that failed: `{"stage":"ingress"}`, `{"stage":"candidate"}`, `{"stage":"output"}`, or `{"rule":"id","stage":"repair"}` for a repair pass. A refusal reports only that stage's violations. |
-| `counts` | The exact number of violations of each subject that has any, in this order: `{"kind":"encoding"}`; each `{"kind":"rule","rule":"id"}` in catalogue order, with `{"kind":"repertoire"}` just before `mixed-script-words@1`; then each `{"direction":X,"kind":"limit","unit":U}` with `X` `max` or `min`, maxima before minima, each in unit order `bytes`, `scalars`, `utf16`, `graphemes`. |
-| `diagnostic` | Present only when asked for (`keep_refused_text` nonzero in C, `diagnostic=True` in Python, `{ diagnostic: true }` in JavaScript), at a `candidate` or `output` refusal, and when the text fits the output cap: `{"at":P,"text":"..."}`, the value that failed at that stage. Python gives `None` and JavaScript `null` when it is absent. It is evidence for a reviewer, never accepted text: storing it would store what the policy refused. |
-| `ingress` | The input's form, as in a pass: `encoding`, the `offset_unit` every violation's location counts in, and `consumed_signature`. Python adds `ingress` to `Refused`, and JavaScript to the result. |
-| `violations` | The first 64 violations in order. `total` counts all of them, and `truncated` is true when some are left out. |
+- **`at`**: The stage that failed: `{"stage":"ingress"}`, `{"stage":"candidate"}`, `{"stage":"output"}`, or `{"rule":"id","stage":"repair"}` for a repair pass. A refusal reports only that stage's violations.
+- **`counts`**: The exact number of violations of each subject that has any, in this order: `{"kind":"encoding"}`; each `{"kind":"rule","rule":"id"}` in catalogue order, with `{"kind":"repertoire"}` just before `mixed-script-words@1`; then each `{"direction":X,"kind":"limit","unit":U}` with `X` `max` or `min`, maxima before minima, each in unit order `bytes`, `scalars`, `utf16`, `graphemes`.
+- **`diagnostic`**: Present only when asked for (`keep_refused_text` nonzero in C, `diagnostic=True` in Python, `{ diagnostic: true }` in JavaScript), at a `candidate` or `output` refusal, and when the text fits the output cap: `{"at":P,"text":"..."}`, the value that failed at that stage. Python gives `None` and JavaScript `null` when it is absent. It is evidence for a reviewer, never accepted text: storing it would store what the policy refused.
+- **`ingress`**: The input's form, as in a pass: `encoding`, the `offset_unit` every violation's location counts in, and `consumed_signature`. Python adds `ingress` to `Refused`, and JavaScript to the result.
+- **`violations`**: The first 64 violations in order. `total` counts all of them, and `truncated` is true when some are left out.
 
 A violation `V` is `{"at":P, "location":L, "reason":R}`. Violations are ordered by where their location starts, then where it ends, then in catalogue order, then as found; whole-field limits come last, maxima before minima, in unit order.
 
@@ -759,56 +771,52 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 
 `#include "text_policy.h"`. Every call that can fail returns a `tp_status_t` ([Publish only on a decision](#publish-only-on-a-decision)), and `tp_status_name(status)` names it for a log line. The header gives each call's parameters and the exact statuses.
 
-| Call | What it does |
-| --- | --- |
-| `tp_abi_version()` | The library's ABI version; before any other call, stop unless `tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR)` is nonzero: the same major version and at least your minor version, so a later 1.x library serves you |
-| `tp_status_name(status)` | The constant's name, such as `"TP_STATUS_INPUT_TOO_LARGE"`, NUL-terminated |
-| `tp_editions_json(buf, cap, len)` | The installed editions as JSON |
-| `tp_options_for_max_input(max, options)` | The default caps for inputs up to `max` bytes |
-| `tp_policy_options_for_input(policy, max, options)` | The caps `policy` gives inputs up to `max` bytes |
-| `tp_catalogue_json(buf, cap, len)` | The shared catalogue as JSON ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it)) |
-| `tp_explain(id, len, explanation, len, next_step, len)` | Borrow the explanation and next step of a rule or reason ID; `UNSUPPORTED` for an ID the library does not know |
-| `tp_policy_parse(pin, len, policy, error, diagnostic)` | Parse a pinned string; a refusal fills `tp_policy_error_t`: the kind, its range and the range of the edition the pin names, and the optional `tp_diagnostic_t` with words |
-| `tp_policy_error_is_unavailable(kind)` | 1 when a refused pin is unavailable here, 0 when it is invalid |
-| `tp_policy_string(policy, ptr, len)` | Borrow the pinned string |
-| `tp_policy_settings_json(policy, buf, cap, len)` | The policy's settings as JSON |
-| `tp_policy_with_edition(policy, edition, len, out, diagnostic)` | The same settings under another installed edition; `UNSUPPORTED`, with words naming the requested and installed editions, for one this build does not install |
-| `tp_policy_builder_new(edition, len, builder)` | Start a builder; `TP_STATUS_UNSUPPORTED` for an edition this build does not install |
-| `tp_policy_builder_preset`, `_action`, `_repertoire_any`, `_repertoire_pack`, `_limit`, `_bom` | Set one thing. Each refuses, at the call and leaving the builder unchanged, an unknown ID or constant and a setting that makes no policy even alone |
-| `tp_policy_builder_message(builder, buf, cap, len)` | Why the most recent setter call was refused; nothing after one that succeeded |
-| `tp_policy_builder_build(builder, policy)` | Build a policy; the setters have refused whatever makes no policy, so it fails only when memory runs out |
-| `tp_admit_bytes(policy, encoding, input, len, options, keep_refused_text, admission)`, `tp_admit_utf16(...)` | Admit a value; `options` is required, and `NULL` is `INVALID_ARGUMENT` |
-| `tp_admission_outcome(admission)` | `TP_OUTCOME_PASS` or `TP_OUTCOME_REFUSE`; treat any other value as no decision |
-| `tp_admission_accepted_utf8(admission, ptr, len)` | Borrow the accepted text of a pass |
-| `tp_admission_refusal_info(admission, info)` | How many violations a refusal keeps (`kept`) and has (`total`), the stage that failed with a repair's rule, the input's encoding and offset unit, and the consumed byte-order mark's length; `UNSUPPORTED` for a pass |
-| `tp_admission_violation(admission, index, violation)` | A refusal's violation, for `index` below `kept`: its location kind and range, its reason kind and catalogue ID, its rule and, for a limit, its unit, bound and actual length; `INVALID_ARGUMENT` at or past `kept`, and for a struct whose `size` was not set |
-| `tp_admission_json(admission, buf, cap, len)` | The whole record as JSON |
-| `tp_experimental_api(version)`, `tp_experimental_v7()` | The experimental tier-7 table, or `NULL` when the library has no tier 7; call every experimental function through it |
-| `x->admission_checks_not_run`, `x->admission_finding_count`, `x->admission_finding`, `x->admission_finding_reason`, `x->admission_finding_name`, `x->admission_finding_describe`, `x->admission_findings_json` | Experimental findings ([The findings record](#the-findings-record)) |
-| `x->inspection_format`, `x->inspect_bytes`, `x->inspect_utf16`, `x->inspection_outcome`, `x->inspection_json`, `x->inspection_free` | Experimental inspection ([The inspection record](#the-inspection-record)) |
-| `x->review_bytes`, `x->review_utf16`, `x->review_outcome`, `x->review_json`, `x->review_free` | Experimental review with `review@1` ([The review document](#the-review-document)) |
-| `x->transform_bytes`, `x->transform_utf16`, `x->clean_bytes`, `x->clean_utf16`, `x->cleaning_outcome`, `x->cleaning_proposed_utf8`, `x->cleaning_admission`, `x->cleaning_json`, `x->cleaning_free` | Experimental cleaning ([Clean text before admission](#clean-text-before-admission)), with an optional `tp_diagnostic_t` |
-| `x->check_bytes`, `x->check_utf16` | Experimental: write `{"accepted":B,"changes":[...],"checks_not_run":[...],"ingress":I,"messages":[...],"text":"..."|null}`, what a form shows, in one call ([Check a value in one call](#check-a-value-in-one-call)); a too-small buffer gets `BUFFER_TOO_SMALL`, and the retry checks again |
-| `x->scalar_name(edition, len, scalar, buf, cap, len)` | Experimental: write a scalar's name under an installed edition, such as `LATIN SMALL LETTER E WITH ACUTE`, at most 128 bytes; `UNSUPPORTED` for an edition the library does not install, `INVALID_ARGUMENT` for a surrogate or a value above U+10FFFF |
-| `tp_policy_free`, `tp_policy_builder_free`, `tp_admission_free` | Free a handle; `NULL` does nothing |
-| `tp_wasm_alloc(size)`, `tp_wasm_dealloc(ptr, size)` | A WebAssembly module's allocator, for its host; declared only when compiling for WebAssembly, and not exported by a native library |
+- **`tp_abi_version()`**: The library's ABI version; before any other call, stop unless `tp_abi_compatible(tp_abi_version(), TP_ABI_VERSION_MAJOR, TP_ABI_VERSION_MINOR)` is nonzero: the same major version and at least your minor version, so a later 1.x library serves you
+- **`tp_status_name(status)`**: The constant's name, such as `"TP_STATUS_INPUT_TOO_LARGE"`, NUL-terminated
+- **`tp_editions_json(buf, cap, len)`**: The installed editions as JSON
+- **`tp_options_for_max_input(max, options)`**: The default caps for inputs up to `max` bytes
+- **`tp_policy_options_for_input(policy, max, options)`**: The caps `policy` gives inputs up to `max` bytes
+- **`tp_catalogue_json(buf, cap, len)`**: The shared catalogue as JSON ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it))
+- **`tp_explain(id, len, explanation, len, next_step, len)`**: Borrow the explanation and next step of a rule or reason ID; `UNSUPPORTED` for an ID the library does not know
+- **`tp_policy_parse(pin, len, policy, error, diagnostic)`**: Parse a pinned string; a refusal fills `tp_policy_error_t`: the kind, its range and the range of the edition the pin names, and the optional `tp_diagnostic_t` with words
+- **`tp_policy_error_is_unavailable(kind)`**: 1 when a refused pin is unavailable here, 0 when it is invalid
+- **`tp_policy_string(policy, ptr, len)`**: Borrow the pinned string
+- **`tp_policy_settings_json(policy, buf, cap, len)`**: The policy's settings as JSON
+- **`tp_policy_with_edition(policy, edition, len, out, diagnostic)`**: The same settings under another installed edition; `UNSUPPORTED`, with words naming the requested and installed editions, for one this build does not install
+- **`tp_policy_builder_new(edition, len, builder)`**: Start a builder; `TP_STATUS_UNSUPPORTED` for an edition this build does not install
+- **`tp_policy_builder_preset`, `_action`, `_repertoire_any`, `_repertoire_pack`, `_limit`, `_bom`**: Set one thing. Each refuses, at the call and leaving the builder unchanged, an unknown ID or constant and a setting that makes no policy even alone
+- **`tp_policy_builder_message(builder, buf, cap, len)`**: Why the most recent setter call was refused; nothing after one that succeeded
+- **`tp_policy_builder_build(builder, policy)`**: Build a policy; the setters have refused whatever makes no policy, so it fails only when memory runs out
+- **`tp_admit_bytes(policy, encoding, input, len, options, keep_refused_text, admission)`, `tp_admit_utf16(...)`**: Admit a value; `options` is required, and `NULL` is `INVALID_ARGUMENT`
+- **`tp_admission_outcome(admission)`**: `TP_OUTCOME_PASS` or `TP_OUTCOME_REFUSE`; treat any other value as no decision
+- **`tp_admission_accepted_utf8(admission, ptr, len)`**: Borrow the accepted text of a pass
+- **`tp_admission_refusal_info(admission, info)`**: How many violations a refusal keeps (`kept`) and has (`total`), the stage that failed with a repair's rule, the input's encoding and offset unit, and the consumed byte-order mark's length; `UNSUPPORTED` for a pass
+- **`tp_admission_violation(admission, index, violation)`**: A refusal's violation, for `index` below `kept`: its location kind and range, its reason kind and catalogue ID, its rule and, for a limit, its unit, bound and actual length; `INVALID_ARGUMENT` at or past `kept`, and for a struct whose `size` was not set
+- **`tp_admission_json(admission, buf, cap, len)`**: The whole record as JSON
+- **`tp_experimental_api(version)`, `tp_experimental_v7()`**: The experimental tier-7 table, or `NULL` when the library has no tier 7; call every experimental function through it
+- **`x->admission_checks_not_run`, `x->admission_finding_count`, `x->admission_finding`, `x->admission_finding_reason`, `x->admission_finding_name`, `x->admission_finding_describe`, `x->admission_findings_json`**: Experimental findings ([The findings record](#the-findings-record))
+- **`x->inspection_format`, `x->inspect_bytes`, `x->inspect_utf16`, `x->inspection_outcome`, `x->inspection_json`, `x->inspection_free`**: Experimental inspection ([The inspection record](#the-inspection-record))
+- **`x->review_bytes`, `x->review_utf16`, `x->review_outcome`, `x->review_json`, `x->review_free`**: Experimental review with `review@1` ([The review document](#the-review-document))
+- **`x->transform_bytes`, `x->transform_utf16`, `x->clean_bytes`, `x->clean_utf16`, `x->cleaning_outcome`, `x->cleaning_proposed_utf8`, `x->cleaning_admission`, `x->cleaning_json`, `x->cleaning_free`**: Experimental cleaning ([Clean text before admission](#clean-text-before-admission)), with an optional `tp_diagnostic_t`
+- **`x->check_bytes`, `x->check_utf16`**: Experimental: write `{"accepted":B,"changes":[...],"checks_not_run":[...],"ingress":I,"messages":[...],"text":"..."
+- **`x->scalar_name(edition, len, scalar, buf, cap, len)`**: Experimental: write a scalar's name under an installed edition, such as `LATIN SMALL LETTER E WITH ACUTE`, at most 128 bytes; `UNSUPPORTED` for an edition the library does not install, `INVALID_ARGUMENT` for a surrogate or a value above U+10FFFF
+- **`tp_policy_free`, `tp_policy_builder_free`, `tp_admission_free`**: Free a handle; `NULL` does nothing
+- **`tp_wasm_alloc(size)`, `tp_wasm_dealloc(ptr, size)`**: A WebAssembly module's allocator, for its host; declared only when compiling for WebAssembly, and not exported by a native library
 
 ### Handles and ownership
 
-| What | Owner | Valid until | Free with |
-| --- | --- | --- | --- |
-| `TpPolicy *` | caller | freed | `tp_policy_free()` |
-| `TpPolicyBuilder *` | caller | freed | `tp_policy_builder_free()` |
-| `TpAdmission *` | caller | freed | `tp_admission_free()` |
-| `TpInspection *` | caller | freed | `x->inspection_free()` |
-| `TpReview *` | caller | freed | `x->review_free()` |
-| `TpCleaning *` | caller | freed | `x->cleaning_free()` |
-| `tp_policy_string()` bytes | the policy | `tp_policy_free(policy)` | borrowed |
-| `tp_admission_accepted_utf8()` bytes | the admission | `tp_admission_free(admission)` | borrowed |
-| `x->cleaning_proposed_utf8()` bytes, `x->cleaning_admission()` admission | the cleaning | `x->cleaning_free(cleaning)` | borrowed |
-| The experimental table, `x->inspection_format()` bytes, `tp_status_name()` strings, `tp_explain()` text, `tp_violation_t.rule`, `.reason_id` and `tp_refusal_info_t.repair_rule` bytes | the library | the library is unloaded | borrowed |
-| JSON, diagnostics, builder messages, names and descriptions | caller | your buffer | yours |
-| Input buffers | caller | the call returns | yours |
+- **`TpPolicy *`**. Owner: caller. Valid until: freed. Free with: `tp_policy_free()`.
+- **`TpPolicyBuilder *`**. Owner: caller. Valid until: freed. Free with: `tp_policy_builder_free()`.
+- **`TpAdmission *`**. Owner: caller. Valid until: freed. Free with: `tp_admission_free()`.
+- **`TpInspection *`**. Owner: caller. Valid until: freed. Free with: `x->inspection_free()`.
+- **`TpReview *`**. Owner: caller. Valid until: freed. Free with: `x->review_free()`.
+- **`TpCleaning *`**. Owner: caller. Valid until: freed. Free with: `x->cleaning_free()`.
+- **`tp_policy_string()` bytes**. Owner: the policy. Valid until: `tp_policy_free(policy)`. Free with: borrowed.
+- **`tp_admission_accepted_utf8()` bytes**. Owner: the admission. Valid until: `tp_admission_free(admission)`. Free with: borrowed.
+- **`x->cleaning_proposed_utf8()` bytes, `x->cleaning_admission()` admission**. Owner: the cleaning. Valid until: `x->cleaning_free(cleaning)`. Free with: borrowed.
+- **The experimental table, `x->inspection_format()` bytes, `tp_status_name()` strings, `tp_explain()` text, `tp_violation_t.rule`, `.reason_id` and `tp_refusal_info_t.repair_rule` bytes**. Owner: the library. Valid until: the library is unloaded. Free with: borrowed.
+- **JSON, diagnostics, builder messages, names and descriptions**. Owner: caller. Valid until: your buffer. Free with: yours.
+- **Input buffers**. Owner: caller. Valid until: the call returns. Free with: yours.
 
 - A result owns its text, so the input and the policy can be freed or reused once the call returns. `NULL` is a safe no-op for every free function. Borrowed bytes have no NUL terminator, and an empty borrowed text may come with any pointer: test its length first. Handles and the table belong to the library that made them.
 - Inputs are pointer and length and may contain NUL bytes; `TP_STR(s)` gives both for a NUL-terminated string, and needs `<string.h>`. A pointer may be `NULL` only when its length is zero, and UTF-16 units must be 2-byte aligned.
@@ -822,51 +830,86 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 
 `import text_policy as tp`. A failed call raises `tp.TextPolicyError`, whose `status` is a `tp.Status`; a policy string that does not parse also sets `kind`, a `tp.PolicyErrorKind`, and `span`, the `(start, end)` byte range that shows the defect, and `error.is_unavailable()` tells [unavailable from invalid](#tell-unavailable-from-invalid). A refused pin sets `requested_edition` to the edition it names whenever the reader got that far, for every kind but `INVALID_SYNTAX`, `UNSUPPORTED_VERSION` and `CHECKSUM_MISMATCH`, so `UNKNOWN_ID` and `NO_REPAIR` under an installed edition set it too; a call given an edition the library does not install sets it to that edition. `installed_editions`, the IDs the library installs, comes with it; both are `None` otherwise. A cap error sets `resource`, `limit`, `actual`, `actual_exact` and `unit` ([Size the caps](#size-the-caps)); all are `None` otherwise. Arguments fail as Python's own calls do: a wrong Python type, a keyword the call does not have or a missing one raises `TypeError`, and setting an attribute `Options` does not have raises `AttributeError`; a value of the right type that the library does not take, such as an unknown encoding name or a cap out of range, raises `TextPolicyError` with `INVALID_ARGUMENT`, or `UNSUPPORTED` for an ID it does not know. The package ships the `py.typed` marker, so type checkers read its annotations. The first call loads the library: the one `TEXT_POLICY_LIB` names, else the one installed beside the module, else a build in this repository's Cargo target directory; finding none raises `INVALID_ARGUMENT`, and a library of another major version or an earlier minor version raises `UNSUPPORTED` before any other call. Any call that reaches the library can also raise `ALLOCATION_FAILED` or `INTERNAL_ERROR`: it stopped.
 
-| Call | Returns | Raises |
-| --- | --- | --- |
-| `tp.editions(lib_path=None)` | The installed editions, oldest first: a list of `{"id": ..., "digest": ...}` | — |
-| `tp.catalogue(lib_path=None)` | The shared catalogue, a `tp.Catalogue` dict ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it)) | — |
-| `tp.explain(reason_id, lib_path=None)` | `(explanation, next_step)` for a rule ID, a reason ID such as a finding reason's `id`, or a `review@1` reason; `None` for an ID the library does not know | `TypeError` for an ID that is not a `str` |
-| `tp.scalar_labels(edition, text, lib_path=None)` | Experimental: each code point of `text` as `U+XXXX NAME`, named under `edition`, such as `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` for `"e\u0301"`; a surrogate, or any scalar in a build without names, as `U+XXXX` alone ([Tell the user instead of repairing](#tell-the-user-instead-of-repairing)) | `UNSUPPORTED` with `requested_edition` for an edition the library does not install, and when the library has no experimental tier 7; `TypeError` for an `edition` or `text` that is not a `str` |
-| `tp.utf16_range(value, start, end)` | `(start, end)`: a code-point range of the `str` `value` in UTF-16 code units, the range a browser selects ([Where ranges point](#where-ranges-point)); needs no library | `TypeError` for a `value` that is not a `str` or an index that is not an `int`; `INVALID_ARGUMENT` for a range outside `value` |
-| `tp.Options(*, input_bytes=0, output_bytes=0, storage_bytes=0)` | Caps for a call, shown as `Options(input_bytes=..., ...)`. The three attributes can be set later. | `INVALID_ARGUMENT` for a value outside 0 to 2<sup>64</sup> − 1 |
-| `tp.Options.for_max_input(max_input_bytes, lib_path=None)` | The default caps for inputs up to `max_input_bytes` bytes | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
-| `tp.Policy.parse(pinned, lib_path=None)` | A `Policy` | `POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid) |
-| `tp.Policy.build(*, edition, repertoire="any", preset=None, actions=None, limits=None, bom=None, lib_path=None)` | A `Policy` | `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: an empty list of packs, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out. |
-| `policy.policy_string` | The pinned `tp1:` string, a `str`. Policies compare and hash by it. | `INVALID_ARGUMENT` once the policy is closed |
-| `policy.settings` | A `tp.PolicySettings` dict: the keyword arguments `Policy.build` takes, `edition`, `repertoire`, `actions`, `limits` and `bom`, that make this policy | `INVALID_ARGUMENT` once the policy is closed |
-| `policy.with_edition(edition)` | A new `Policy` with the same settings under `edition`, with its own pin ([Read a policy back](#read-a-policy-back-and-move-it-to-another-edition)) | `UNSUPPORTED` with `requested_edition` and `installed_editions` for an edition the library does not install |
-| `policy.options_for_input(max_input_bytes)` | The caps for inputs of up to `max_input_bytes` bytes under this policy ([Size the caps](#size-the-caps)) | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
-| `policy.options_for_text(max_code_points)` | The caps for a `str` of up to `max_code_points` code points; a longer one raises `INPUT_TOO_LARGE` with `unit` `"code_points"` before it is copied | `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
-| `policy.admit(input_data, options, *, encoding=None, diagnostic=False)` | `tp.Accepted(text, counts, ingress, repairs)` or `tp.Refused(at, counts, ingress, violations, diagnostic, findings, descriptions)`, frozen dataclasses holding [the admission record](#the-admission-record); `violations` is a `tp.KeptList` of `tp.Violation`, `findings`, experimental, a `tp.Findings` dict ([The findings record](#the-findings-record)) or `None` when the library has no experimental tier 7, and `descriptions` a list of each finding in words ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it)), `None` with `findings` | `INPUT_TOO_LARGE`, before the input is copied; `OUTPUT_CAPACITY` or `STORAGE_CAPACITY`. `INVALID_ARGUMENT` for an unknown encoding, a `str` with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a closed policy. |
-| `policy.clean(recipe, input_data, options, *, encoding=None)` | Experimental: `tp.Cleaned(proposed, admission, changes, history, ingress)`, or `tp.MalformedInput(error, location)` for a malformed input ([Clean text before admission](#clean-text-before-admission)). `admission` is a `tp.Accepted` or `tp.Refused` of the proposed text, located in it; `changes` is a list of `tp.Change`, or `None` for a refusal; `history` a `tp.TransformHistory`. | `POLICY_ERROR` for a recipe that does not parse; `UNSUPPORTED` for a recipe edition the library does not install, with `requested_edition` and `installed_editions`, or an operation it cannot run, and when the library has no experimental tier 7; `INVALID_ARGUMENT` for a recipe under another edition; `TypeError` for a recipe that is not a `str`. The input and the caps as in `admit`. |
-| `policy.check(input_data, options, *, encoding=None)` | Experimental: `tp.Checked(accepted, text, messages, checks_not_run, changes, ingress)`, frozen: whether the policy accepted the value, the accepted text or `None`, each finding of a refusal as a `tp.CheckMessage` dict `{id, next_step, span, text}` with the words `descriptions` gives followed by where the character is, the checks a refusal never reached, and what a pass changed as `clean` with an empty recipe gives it ([Check a value in one call](#check-a-value-in-one-call)) | As `admit`; `UNSUPPORTED` when the library has no experimental tier 7 |
-| `policy.close()` | `None`. Frees the policy; a second call does nothing. `with` and garbage collection call it too. | — |
-| `tp.transform(recipe, input_data, options, *, encoding=None, lib_path=None)` | Experimental: `tp.Transformed(proposed, changes, history, ingress)` with no admission, or `tp.MalformedInput` | As `policy.clean`, less the check of the policy's edition |
-| `tp.inspect(edition, input_data, options, *, encoding=None, rules=None, packs=True, occurrences=0, occurrences_per_feature=0, characters=0, skip_plain_whitespace=False, scalars=0, lib_path=None)` | Experimental: `tp.Inspection`, or `tp.InvalidEncoding` for a malformed input, holding [the inspection record](#the-inspection-record) | `UNSUPPORTED` when the library's inspection ABI or format is not the one the binding reads, for an edition it does not install or a rule ID it does not know. `INVALID_ARGUMENT` for a kept amount outside 0 to 2<sup>32</sup> − 1. The encoding and the caps as in `admit`. |
+- **`tp.editions(lib_path=None)`**
+  - **Returns.** The installed editions, oldest first: a list of `{"id": ..., "digest": ...}`
+- **`tp.catalogue(lib_path=None)`**
+  - **Returns.** The shared catalogue, a `tp.Catalogue` dict ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it))
+- **`tp.explain(reason_id, lib_path=None)`**
+  - **Returns.** `(explanation, next_step)` for a rule ID, a reason ID such as a finding reason's `id`, or a `review@1` reason; `None` for an ID the library does not know
+  - **Raises.** `TypeError` for an ID that is not a `str`
+- **`tp.scalar_labels(edition, text, lib_path=None)`**
+  - **Returns.** Experimental: each code point of `text` as `U+XXXX NAME`, named under `edition`, such as `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` for `"e\u0301"`; a surrogate, or any scalar in a build without names, as `U+XXXX` alone ([Tell the user instead of repairing](#tell-the-user-instead-of-repairing))
+  - **Raises.** `UNSUPPORTED` with `requested_edition` for an edition the library does not install, and when the library has no experimental tier 7; `TypeError` for an `edition` or `text` that is not a `str`
+- **`tp.utf16_range(value, start, end)`**
+  - **Returns.** `(start, end)`: a code-point range of the `str` `value` in UTF-16 code units, the range a browser selects ([Where ranges point](#where-ranges-point)); needs no library
+  - **Raises.** `TypeError` for a `value` that is not a `str` or an index that is not an `int`; `INVALID_ARGUMENT` for a range outside `value`
+- **`tp.Options(*, input_bytes=0, output_bytes=0, storage_bytes=0)`**
+  - **Returns.** Caps for a call, shown as `Options(input_bytes=..., ...)`. The three attributes can be set later.
+  - **Raises.** `INVALID_ARGUMENT` for a value outside 0 to 2<sup>64</sup> − 1
+- **`tp.Options.for_max_input(max_input_bytes, lib_path=None)`**
+  - **Returns.** The default caps for inputs up to `max_input_bytes` bytes
+  - **Raises.** `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1
+- **`tp.Policy.parse(pinned, lib_path=None)`**
+  - **Returns.** A `Policy`
+  - **Raises.** `POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid)
+- **`tp.Policy.build(*, edition, repertoire="any", preset=None, actions=None, limits=None, bom=None, lib_path=None)`**
+  - **Returns.** A `Policy`
+  - **Raises.** `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: an empty list of packs, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out.
+- **`policy.policy_string`**
+  - **Returns.** The pinned `tp1:` string, a `str`. Policies compare and hash by it.
+  - **Raises.** `INVALID_ARGUMENT` once the policy is closed
+- **`policy.settings`**
+  - **Returns.** A `tp.PolicySettings` dict: the keyword arguments `Policy.build` takes, `edition`, `repertoire`, `actions`, `limits` and `bom`, that make this policy
+  - **Raises.** `INVALID_ARGUMENT` once the policy is closed
+- **`policy.with_edition(edition)`**
+  - **Returns.** A new `Policy` with the same settings under `edition`, with its own pin ([Read a policy back](#read-a-policy-back-and-move-it-to-another-edition))
+  - **Raises.** `UNSUPPORTED` with `requested_edition` and `installed_editions` for an edition the library does not install
+- **`policy.options_for_input(max_input_bytes)`**
+  - **Returns.** The caps for inputs of up to `max_input_bytes` bytes under this policy ([Size the caps](#size-the-caps))
+  - **Raises.** `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1
+- **`policy.options_for_text(max_code_points)`**
+  - **Returns.** The caps for a `str` of up to `max_code_points` code points; a longer one raises `INPUT_TOO_LARGE` with `unit` `"code_points"` before it is copied
+  - **Raises.** `INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1
+- **`policy.admit(input_data, options, *, encoding=None, diagnostic=False)`**
+  - **Returns.** `tp.Accepted(text, counts, ingress, repairs)` or `tp.Refused(at, counts, ingress, violations, diagnostic, findings, descriptions)`, frozen dataclasses holding [the admission record](#the-admission-record); `violations` is a `tp.KeptList` of `tp.Violation`, `findings`, experimental, a `tp.Findings` dict ([The findings record](#the-findings-record)) or `None` when the library has no experimental tier 7, and `descriptions` a list of each finding in words ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it)), `None` with `findings`
+  - **Raises.** `INPUT_TOO_LARGE`, before the input is copied; `OUTPUT_CAPACITY` or `STORAGE_CAPACITY`. `INVALID_ARGUMENT` for an unknown encoding, a `str` with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a closed policy.
+- **`policy.clean(recipe, input_data, options, *, encoding=None)`**
+  - **Returns.** Experimental: `tp.Cleaned(proposed, admission, changes, history, ingress)`, or `tp.MalformedInput(error, location)` for a malformed input ([Clean text before admission](#clean-text-before-admission)). `admission` is a `tp.Accepted` or `tp.Refused` of the proposed text, located in it; `changes` is a list of `tp.Change`, or `None` for a refusal; `history` a `tp.TransformHistory`.
+  - **Raises.** `POLICY_ERROR` for a recipe that does not parse; `UNSUPPORTED` for a recipe edition the library does not install, with `requested_edition` and `installed_editions`, or an operation it cannot run, and when the library has no experimental tier 7; `INVALID_ARGUMENT` for a recipe under another edition; `TypeError` for a recipe that is not a `str`. The input and the caps as in `admit`.
+- **`policy.check(input_data, options, *, encoding=None)`**
+  - **Returns.** Experimental: `tp.Checked(accepted, text, messages, checks_not_run, changes, ingress)`, frozen: whether the policy accepted the value, the accepted text or `None`, each finding of a refusal as a `tp.CheckMessage` dict `{id, next_step, span, text}` with the words `descriptions` gives followed by where the character is, the checks a refusal never reached, and what a pass changed as `clean` with an empty recipe gives it ([Check a value in one call](#check-a-value-in-one-call))
+  - **Raises.** As `admit`; `UNSUPPORTED` when the library has no experimental tier 7
+- **`policy.close()`**
+  - **Returns.** `None`. Frees the policy; a second call does nothing. `with` and garbage collection call it too.
+- **`tp.transform(recipe, input_data, options, *, encoding=None, lib_path=None)`**
+  - **Returns.** Experimental: `tp.Transformed(proposed, changes, history, ingress)` with no admission, or `tp.MalformedInput`
+  - **Raises.** As `policy.clean`, less the check of the policy's edition
+- **`tp.inspect(edition, input_data, options, *, encoding=None, rules=None, packs=True, occurrences=0, occurrences_per_feature=0, characters=0, skip_plain_whitespace=False, scalars=0, lib_path=None)`**
+  - **Returns.** Experimental: `tp.Inspection`, or `tp.InvalidEncoding` for a malformed input, holding [the inspection record](#the-inspection-record)
+  - **Raises.** `UNSUPPORTED` when the library's inspection ABI or format is not the one the binding reads, for an edition it does not install or a rule ID it does not know. `INVALID_ARGUMENT` for a kept amount outside 0 to 2<sup>32</sup> − 1. The encoding and the caps as in `admit`.
 
-| Parameter | Type and default | Meaning |
-| --- | --- | --- |
-| `edition` | `str` | An edition ID that `tp.editions()` lists, such as `"u18.0.0-e18.0-cldr49-r1"`; name it in your code, not as `editions()[-1]` |
-| `repertoire` | `"any"`, the default, or a list of pack IDs | Every character, or the union of the packs, such as `["latin-text@1"]` |
-| `preset` | `str` or `None` | The preset whose rules the policy starts from, `"prose@1"` or `"label@1"`; `None` starts with every rule permitting |
-| `actions` | `dict` of rule ID to `"reject"`, `"repair"` or `"permit"`, or `None` | Each rule to change after the preset; `"permit"` removes the rule |
-| `limits` | `dict` of unit to bounds, or `None` | Units are `"bytes"`, `"scalars"`, `"utf16"` and `"graphemes"`; bounds are `{"min": n, "max": n}`, inclusive, counted on the accepted text. A bound left out or `None` is open. |
-| `bom` | `"text"` or `"strip"`; the preset's, `"strip"` for `source@1` and `"text"` otherwise | `"strip"` removes an exact initial signature of a byte encoding, except directly before `#!` |
-| `pinned` | `str`, or `bytes`, `bytearray` or `memoryview` | The stored pinned string, or its bytes as stored, UTF-8 or not. A policy file can end in one LF, which is not part of the string: remove it first. |
-| `input_data` | `str`, or `bytes`, `bytearray` or `memoryview` | The value. A `str` passes as UTF-16 code units, two input-cap bytes each, and its ranges count code points ([Where ranges point](#where-ranges-point)) |
-| `options` | `tp.Options` | The call's caps |
-| `encoding` | `None`, `"utf-8"`, `"utf-16le"`, `"utf-16be"`, `"utf-16"` or an `ENCODING_` constant | How bytes are encoded, by the names `ingress["encoding"]` reports; `"utf-16"` is native-endian code units. `None` means UTF-8 for bytes and native UTF-16 for a `str` |
-| `diagnostic` | `bool`; `False` | Keep the refused text at the failing stage as `Refused.diagnostic`: evidence, never accepted text |
-| `max_input_bytes` | `int`, bytes | The longest input the field takes, never the length of the input at hand |
-| `input_bytes`, `output_bytes`, `storage_bytes` | `int`, bytes | The input, output and storage caps of the [cap table](../text-policy/docs/guarantees.md#enforced-limits) |
-| `lib_path` | `str`, a path, or `None` | A library to load instead of the one found as above |
-| `reason_id` | `str` | A catalogue ID: a rule ID, `kind:member` such as `limit:max`, or a `review@1` reason |
-| `value`, `start`, `end` | `str`, `int`, `int` | A `str` and a code-point range of it, as a finding's `location` gives it |
-| `text` | `str` | Text whose characters to label, such as a change's `removed` or `replacement` |
-| `max_code_points` | `int`, code points | The longest `str` the field takes, as `len()` counts it |
-| `rules`, `packs`, `occurrences`, `occurrences_per_feature`, `characters`, `skip_plain_whitespace`, `scalars` | As in the signature | What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep) |
-| `recipe` | `str` | A recipe's text form, such as `"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003"` ([Recipe text](../text-policy/docs/cleaning.md#recipe-text)) |
+The parameters, by name, with their types and defaults:
+
+- **`edition`** (`str`): An edition ID that `tp.editions()` lists, such as `"u18.0.0-e18.0-cldr49-r1"`; name it in your code, not as `editions()[-1]`
+- **`repertoire`** (`"any"`, the default, or a list of pack IDs): Every character, or the union of the packs, such as `["latin-text@1"]`
+- **`preset`** (`str` or `None`): The preset whose rules the policy starts from, `"prose@1"` or `"label@1"`; `None` starts with every rule permitting
+- **`actions`** (`dict` of rule ID to `"reject"`, `"repair"` or `"permit"`, or `None`): Each rule to change after the preset; `"permit"` removes the rule
+- **`limits`** (`dict` of unit to bounds, or `None`): Units are `"bytes"`, `"scalars"`, `"utf16"` and `"graphemes"`; bounds are `{"min": n, "max": n}`, inclusive, counted on the accepted text. A bound left out or `None` is open.
+- **`bom`** (`"text"` or `"strip"`; the preset's, `"strip"` for `source@1` and `"text"` otherwise): `"strip"` removes an exact initial signature of a byte encoding, except directly before `#!`
+- **`pinned`** (`str`, or `bytes`, `bytearray` or `memoryview`): The stored pinned string, or its bytes as stored, UTF-8 or not. A policy file can end in one LF, which is not part of the string: remove it first.
+- **`input_data`** (`str`, or `bytes`, `bytearray` or `memoryview`): The value. A `str` passes as UTF-16 code units, two input-cap bytes each, and its ranges count code points ([Where ranges point](#where-ranges-point))
+- **`options`** (`tp.Options`): The call's caps
+- **`encoding`** (`None`, `"utf-8"`, `"utf-16le"`, `"utf-16be"`, `"utf-16"` or an `ENCODING_` constant): How bytes are encoded, by the names `ingress["encoding"]` reports; `"utf-16"` is native-endian code units. `None` means UTF-8 for bytes and native UTF-16 for a `str`
+- **`diagnostic`** (`bool`; `False`): Keep the refused text at the failing stage as `Refused.diagnostic`: evidence, never accepted text
+- **`max_input_bytes`** (`int`, bytes): The longest input the field takes, never the length of the input at hand
+- **`input_bytes`, `output_bytes`, `storage_bytes`** (`int`, bytes): The input, output and storage caps of the [caps](../text-policy/docs/guarantees.md#enforced-limits)
+- **`lib_path`** (`str`, a path, or `None`): A library to load instead of the one found as above
+- **`reason_id`** (`str`): A catalogue ID: a rule ID, `kind:member` such as `limit:max`, or a `review@1` reason
+- **`value`, `start`, `end`** (`str`, `int`, `int`): A `str` and a code-point range of it, as a finding's `location` gives it
+- **`text`** (`str`): Text whose characters to label, such as a change's `removed` or `replacement`
+- **`max_code_points`** (`int`, code points): The longest `str` the field takes, as `len()` counts it
+- **`rules`, `packs`, `occurrences`, `occurrences_per_feature`, `characters`, `skip_plain_whitespace`, `scalars`** (As in the signature): What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep)
+- **`recipe`** (`str`): A recipe's text form, such as `"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003"` ([Recipe text](../text-policy/docs/cleaning.md#recipe-text))
 
 Every surrogate code point in a `str` is unpaired, even a high one followed by a low one: the first is refused at `ingress` as `unpaired_high_surrogate` or `unpaired_low_surrogate`, located at that code point, because joining a pair would make the accepted text differ from the `str` with no repair record. Each result class has an `outcome` class attribute, a `tp.Outcome`, `tp.InspectionOutcome` or `tp.CleaningOutcome`. `tp.KeptList(items, total, truncated)` iterates, indexes and measures its `items`.
 
@@ -874,52 +917,92 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 
 `import { loadTextPolicy } from "text-policy"` and `const tp = await loadTextPolicy()`. A failed call throws `TextPolicyError`, whose `status` is one of the `STATUS_` constants and `statusName` that constant's name, such as `"STATUS_INPUT_TOO_LARGE"`; a policy string that does not parse also sets `kind`, one of the `POLICY_ERROR_` constants, `kindName`, that constant's name for a log line, such as `"POLICY_ERROR_UNSUPPORTED_EDITION"`, and `span`, the half-open `[start, end]` byte range that shows the defect, and `error.isUnavailable()` tells [unavailable from invalid](#tell-unavailable-from-invalid). An error about an edition sets `requestedEdition` and `installedEditions` as in Python, and a cap error `resource`, `limit`, `actual`, `actualExact` and `unit`; all are `null` otherwise. Arguments fail as Python's do, with a message that names the argument: a wrong type, such as `null` or a `String` object for the input, or an options object with a member its call does not take throws `TypeError`, so a misspelled option never goes unnoticed; a value of the right type that the module does not take, such as an unknown encoding name, a negative cap or a member a bounds object does not have, throws `TextPolicyError` with `STATUS_INVALID_ARGUMENT`, or `STATUS_UNSUPPORTED` for an ID it does not know. Each result's `outcome` is a name: `"pass"` or `"refuse"` for an admission, `"complete"` or `"invalid_encoding"` for an inspection or a cleaning, and `"clear"`, `"attention"` or `"invalid"` for a review; the `OUTCOME_`, `INSPECTION_`, `CLEANING_` and `REVIEW_` constants hold the same names. The package ships `text-policy.d.ts`, declarations of every export and record. Any call can also throw `STATUS_ALLOCATION_FAILED` or `STATUS_INTERNAL_ERROR`: it stopped. `tp` also holds every constant the module exports, and `TextPolicyError`.
 
-| Call | Returns | Throws |
-| --- | --- | --- |
-| `loadTextPolicy(source)` | The API object `tp`. With no `source`, loads `text_policy_ffi.wasm` beside the module. Runs in Node.js and in browsers. | `STATUS_UNSUPPORTED` for a module of another major version or an earlier minor version; `STATUS_INVALID_ARGUMENT` for one without text-policy's exports or a failed fetch. Errors reading or compiling the module pass through. |
-| `tp.editions()` | The installed editions, oldest first: an array of `{ id, digest }` | — |
-| `tp.catalogue()` | The shared catalogue, as in Python | — |
-| `tp.explain(id)` | `{ explanation, nextStep }` for a rule or reason ID, as in Python; `null` for an ID the module does not know | `TypeError` for an ID that is not a string |
-| `tp.scalarLabels(edition, text)` | Experimental: each code point of `text` as `U+XXXX NAME`, as in Python | `STATUS_UNSUPPORTED` with `requestedEdition` for an edition the module does not install, and when the module has no experimental tier 7; `TypeError` for an `edition` or `text` that is not a string |
-| `new tp.Options({ inputBytes, outputBytes, storageBytes })` | Caps for a call; each member defaults to 0 and can be set later | `TypeError` for another member, now or at the call that uses it, or a value that is neither a number nor a BigInt; `STATUS_INVALID_ARGUMENT` for one that is not a non-negative safe integer or a BigInt up to 2<sup>64</sup> − 1 |
-| `tp.Options.forMaxInput(maxInputBytes)` | The default caps for inputs up to `maxInputBytes` bytes, as numbers | `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
-| `tp.Policy.parse(pinned)` | A policy | `STATUS_POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid) |
-| `tp.Policy.build({ edition, repertoire, preset, actions, limits, bom })` | A policy | `STATUS_UNSUPPORTED` for an edition the module does not install, or a preset, rule or pack ID it does not know. `TypeError` for another member, or a repertoire that is neither a string nor an array. `STATUS_INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a bound outside 0 to 2<sup>64</sup> − 1, or a repertoire string other than `"any"`. `STATUS_POLICY_ERROR` for settings that make no policy, as in Python. |
-| `policy.policyString()` | The pinned `tp1:` string | `STATUS_INVALID_ARGUMENT` once disposed |
-| `policy.equals(other)` | Whether `other` is a policy with the same pinned string | `STATUS_INVALID_ARGUMENT` once either is disposed |
-| `policy.settings()` | `{ edition, repertoire, actions, limits, bom }`, the object `Policy.build` takes, that makes this policy | `STATUS_INVALID_ARGUMENT` once disposed |
-| `policy.withEdition(edition)` | A new policy with the same settings under `edition`, as in Python | `STATUS_UNSUPPORTED` with `requestedEdition` and `installedEditions` for an edition the module does not install |
-| `policy.optionsForInput(maxInputBytes)` | The caps for inputs of up to `maxInputBytes` bytes under this policy | `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
-| `policy.optionsForText(maxUnits)` | The caps for a string of up to `maxUnits` UTF-16 code units; a longer one throws `STATUS_INPUT_TOO_LARGE` with `unit` `"utf16_units"` before it is copied | `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1 |
-| `policy.admit(input, options, { encoding, diagnostic })` | `{ outcome: "pass", text, counts, ingress, repairs }` or `{ outcome: "refuse", at, counts, violations, diagnostic, findings, descriptions }`, as in [the admission record](#the-admission-record); `violations` is an array with `total` and `truncated`, `diagnostic` is `null` unless asked for and kept, and `findings` and `descriptions` are experimental, as in Python | `STATUS_INPUT_TOO_LARGE`, before the input is copied; `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`. `TypeError` for `options` that are not `Options` or an input that is neither a string nor bytes. `STATUS_INVALID_ARGUMENT` for an unknown encoding, a string with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a disposed policy. |
-| `policy.clean(recipe, input, options, { encoding })` | Experimental: `{ outcome: "complete", proposed, admission, changes, history }` or `{ outcome: "invalid_encoding", error, location }`, as in Python | As in Python, with `STATUS_` names; `TypeError` for a recipe that is not a string |
-| `policy.check(input, options, { encoding })` | Experimental: `{ accepted, text, messages, checks_not_run, changes }`, as in Python, with spans in UTF-16 code units of a string | As `admit`, with `STATUS_` names; `TypeError` for another member |
-| `policy.dispose()` | Frees the policy; a second call does nothing. A policy has no finalizer, so call it. | — |
-| `tp.inspect(edition, input, options, { encoding, rules, packs, occurrences, occurrencesPerFeature, characters, skipPlainWhitespace, scalars })` | Experimental: `{ outcome: "complete", ... }` or `{ outcome: "invalid_encoding", error, format, location }`, as in [the inspection record](#the-inspection-record) | As in Python, with `STATUS_` names |
-| `tp.review(edition, input, options, { encoding, medium, shown })` | Experimental: [the review document](#the-review-document), with `outcome` `"clear"`, `"attention"` or `"invalid"` | `STATUS_INPUT_TOO_LARGE`, `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY` for a review that cannot finish; `STATUS_UNSUPPORTED` as for `tp.inspect`; `TypeError` for another member, `STATUS_INVALID_ARGUMENT` for another medium |
-| `tp.transform(recipe, input, options, { encoding })` | Experimental: `{ outcome: "complete", proposed, changes, history }` or `{ outcome: "invalid_encoding", error, location }`, as in Python | As for `policy.clean`, less the check of the policy's edition |
-| `tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)` | The module's memory, its raw exports and its allocator, for measurement and tests, outside the compatibility promise | — |
+- **`loadTextPolicy(source)`**
+  - **Returns.** The API object `tp`. With no `source`, loads `text_policy_ffi.wasm` beside the module. Runs in Node.js and in browsers.
+  - **Throws.** `STATUS_UNSUPPORTED` for a module of another major version or an earlier minor version; `STATUS_INVALID_ARGUMENT` for one without text-policy's exports or a failed fetch. Errors reading or compiling the module pass through.
+- **`tp.editions()`**
+  - **Returns.** The installed editions, oldest first: an array of `{ id, digest }`
+- **`tp.catalogue()`**
+  - **Returns.** The shared catalogue, as in Python
+- **`tp.explain(id)`**
+  - **Returns.** `{ explanation, nextStep }` for a rule or reason ID, as in Python; `null` for an ID the module does not know
+  - **Throws.** `TypeError` for an ID that is not a string
+- **`tp.scalarLabels(edition, text)`**
+  - **Returns.** Experimental: each code point of `text` as `U+XXXX NAME`, as in Python
+  - **Throws.** `STATUS_UNSUPPORTED` with `requestedEdition` for an edition the module does not install, and when the module has no experimental tier 7; `TypeError` for an `edition` or `text` that is not a string
+- **`new tp.Options({ inputBytes, outputBytes, storageBytes })`**
+  - **Returns.** Caps for a call; each member defaults to 0 and can be set later
+  - **Throws.** `TypeError` for another member, now or at the call that uses it, or a value that is neither a number nor a BigInt; `STATUS_INVALID_ARGUMENT` for one that is not a non-negative safe integer or a BigInt up to 2<sup>64</sup> − 1
+- **`tp.Options.forMaxInput(maxInputBytes)`**
+  - **Returns.** The default caps for inputs up to `maxInputBytes` bytes, as numbers
+  - **Throws.** `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1
+- **`tp.Policy.parse(pinned)`**
+  - **Returns.** A policy
+  - **Throws.** `STATUS_POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid)
+- **`tp.Policy.build({ edition, repertoire, preset, actions, limits, bom })`**
+  - **Returns.** A policy
+  - **Throws.** `STATUS_UNSUPPORTED` for an edition the module does not install, or a preset, rule or pack ID it does not know. `TypeError` for another member, or a repertoire that is neither a string nor an array. `STATUS_INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a bound outside 0 to 2<sup>64</sup> − 1, or a repertoire string other than `"any"`. `STATUS_POLICY_ERROR` for settings that make no policy, as in Python.
+- **`policy.policyString()`**
+  - **Returns.** The pinned `tp1:` string
+  - **Throws.** `STATUS_INVALID_ARGUMENT` once disposed
+- **`policy.equals(other)`**
+  - **Returns.** Whether `other` is a policy with the same pinned string
+  - **Throws.** `STATUS_INVALID_ARGUMENT` once either is disposed
+- **`policy.settings()`**
+  - **Returns.** `{ edition, repertoire, actions, limits, bom }`, the object `Policy.build` takes, that makes this policy
+  - **Throws.** `STATUS_INVALID_ARGUMENT` once disposed
+- **`policy.withEdition(edition)`**
+  - **Returns.** A new policy with the same settings under `edition`, as in Python
+  - **Throws.** `STATUS_UNSUPPORTED` with `requestedEdition` and `installedEditions` for an edition the module does not install
+- **`policy.optionsForInput(maxInputBytes)`**
+  - **Returns.** The caps for inputs of up to `maxInputBytes` bytes under this policy
+  - **Throws.** `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1
+- **`policy.optionsForText(maxUnits)`**
+  - **Returns.** The caps for a string of up to `maxUnits` UTF-16 code units; a longer one throws `STATUS_INPUT_TOO_LARGE` with `unit` `"utf16_units"` before it is copied
+  - **Throws.** `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1
+- **`policy.admit(input, options, { encoding, diagnostic })`**
+  - **Returns.** `{ outcome: "pass", text, counts, ingress, repairs }` or `{ outcome: "refuse", at, counts, violations, diagnostic, findings, descriptions }`, as in [the admission record](#the-admission-record); `violations` is an array with `total` and `truncated`, `diagnostic` is `null` unless asked for and kept, and `findings` and `descriptions` are experimental, as in Python
+  - **Throws.** `STATUS_INPUT_TOO_LARGE`, before the input is copied; `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`. `TypeError` for `options` that are not `Options` or an input that is neither a string nor bytes. `STATUS_INVALID_ARGUMENT` for an unknown encoding, a string with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a disposed policy.
+- **`policy.clean(recipe, input, options, { encoding })`**
+  - **Returns.** Experimental: `{ outcome: "complete", proposed, admission, changes, history }` or `{ outcome: "invalid_encoding", error, location }`, as in Python
+  - **Throws.** As in Python, with `STATUS_` names; `TypeError` for a recipe that is not a string
+- **`policy.check(input, options, { encoding })`**
+  - **Returns.** Experimental: `{ accepted, text, messages, checks_not_run, changes }`, as in Python, with spans in UTF-16 code units of a string
+  - **Throws.** As `admit`, with `STATUS_` names; `TypeError` for another member
+- **`policy.dispose()`**
+  - **Returns.** Frees the policy; a second call does nothing. A policy has no finalizer, so call it.
+- **`tp.inspect(edition, input, options, { encoding, rules, packs, occurrences, occurrencesPerFeature, characters, skipPlainWhitespace, scalars })`**
+  - **Returns.** Experimental: `{ outcome: "complete", ... }` or `{ outcome: "invalid_encoding", error, format, location }`, as in [the inspection record](#the-inspection-record)
+  - **Throws.** As in Python, with `STATUS_` names
+- **`tp.review(edition, input, options, { encoding, medium, shown })`**
+  - **Returns.** Experimental: [the review document](#the-review-document), with `outcome` `"clear"`, `"attention"` or `"invalid"`
+  - **Throws.** `STATUS_INPUT_TOO_LARGE`, `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY` for a review that cannot finish; `STATUS_UNSUPPORTED` as for `tp.inspect`; `TypeError` for another member, `STATUS_INVALID_ARGUMENT` for another medium
+- **`tp.transform(recipe, input, options, { encoding })`**
+  - **Returns.** Experimental: `{ outcome: "complete", proposed, changes, history }` or `{ outcome: "invalid_encoding", error, location }`, as in Python
+  - **Throws.** As for `policy.clean`, less the check of the policy's edition
+- **`tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)`**
+  - **Returns.** The module's memory, its raw exports and its allocator, for measurement and tests, outside the compatibility promise
 
-| Parameter | Type and default | Meaning |
-| --- | --- | --- |
-| `source` | Bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL; optional | Where to load the module from |
-| `edition`, `repertoire`, `preset`, `bom` | As in Python; `bom` is the preset's unless given | As in Python |
-| `actions` | Object of rule ID to `"reject"`, `"repair"` or `"permit"` | As in Python |
-| `limits` | Object of unit to `{ min, max }` | As in Python; a bound left out or `null` is open |
-| `pinned` | String, or the stored bytes as a `Uint8Array` or `ArrayBuffer` | As in Python |
-| `other` | A policy | The policy to compare with |
-| `id` | String | A catalogue ID, as Python's `reason_id` |
-| `text` | String | As in Python |
-| `maxUnits` | A non-negative safe integer or a BigInt, UTF-16 code units | The longest string the field takes, as `length` and `maxlength` count it |
-| `input` | String, or bytes as a `Uint8Array` or `ArrayBuffer` | The value. A string passes as its UTF-16 code units, two input-cap bytes each, and its ranges count code units ([Where ranges point](#where-ranges-point)) |
-| `options` | `Options` | The call's caps |
-| `encoding` | `"utf-8"`, `"utf-16le"`, `"utf-16be"`, `"utf-16"` or an `ENCODING_` constant; optional | As in Python; left out, UTF-8 for bytes and native UTF-16 for a string |
-| `diagnostic` | Boolean; `false` | As in Python |
-| `maxInputBytes`, `inputBytes`, `outputBytes`, `storageBytes` | A non-negative safe integer or a BigInt, bytes | As in Python's `max_input_bytes` and caps |
-| `rules`, `packs`, `occurrences`, `occurrencesPerFeature`, `characters`, `skipPlainWhitespace`, `scalars` | `rules` is `null` unless given, `packs` `true`, the others 0 or `false` | What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep) |
-| `recipe` | String | As in Python |
-| `medium`, `shown` | `"string"` unless given, and 64 | Where a reviewed text came from, and how many locations to keep: [The review document](#the-review-document) |
-| `size`, `ptr` | Numbers, bytes and a memory address | As `tp_wasm_alloc` and `tp_wasm_dealloc` take them |
+The parameters, by name, with their types and defaults:
+
+- **`source`** (Bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL; optional): Where to load the module from
+- **`edition`, `repertoire`, `preset`, `bom`** (As in Python; `bom` is the preset's unless given): As in Python
+- **`actions`** (Object of rule ID to `"reject"`, `"repair"` or `"permit"`): As in Python
+- **`limits`** (Object of unit to `{ min, max }`): As in Python; a bound left out or `null` is open
+- **`pinned`** (String, or the stored bytes as a `Uint8Array` or `ArrayBuffer`): As in Python
+- **`other`** (A policy): The policy to compare with
+- **`id`** (String): A catalogue ID, as Python's `reason_id`
+- **`text`** (String): As in Python
+- **`maxUnits`** (A non-negative safe integer or a BigInt, UTF-16 code units): The longest string the field takes, as `length` and `maxlength` count it
+- **`input`** (String, or bytes as a `Uint8Array` or `ArrayBuffer`): The value. A string passes as its UTF-16 code units, two input-cap bytes each, and its ranges count code units ([Where ranges point](#where-ranges-point))
+- **`options`** (`Options`): The call's caps
+- **`encoding`** (`"utf-8"`, `"utf-16le"`, `"utf-16be"`, `"utf-16"` or an `ENCODING_` constant; optional): As in Python; left out, UTF-8 for bytes and native UTF-16 for a string
+- **`diagnostic`** (Boolean; `false`): As in Python
+- **`maxInputBytes`, `inputBytes`, `outputBytes`, `storageBytes`** (A non-negative safe integer or a BigInt, bytes): As in Python's `max_input_bytes` and caps
+- **`rules`, `packs`, `occurrences`, `occurrencesPerFeature`, `characters`, `skipPlainWhitespace`, `scalars`** (`rules` is `null` unless given, `packs` `true`, the others 0 or `false`): What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep)
+- **`recipe`** (String): As in Python
+- **`medium`, `shown`** (`"string"` unless given, and 64): Where a reviewed text came from, and how many locations to keep: [The review document](#the-review-document)
+- **`size`, `ptr`** (Numbers, bytes and a memory address): As `tp_wasm_alloc` and `tp_wasm_dealloc` take them
 
 A lone surrogate in a string passes as it is and is refused at `ingress`, located at its code unit. No integer in a record exceeds 2<sup>53</sup> − 1, so `JSON.parse` reads every one exactly; a limit's `bound` can reach that value.
 

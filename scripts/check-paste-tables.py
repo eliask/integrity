@@ -30,10 +30,38 @@ def load(name):
         return tomllib.load(file)
 
 
-def markdown_table(headers, rows, numeric=()):
+def check_cells(headers, rows):
     for row in [headers, *rows]:
         if any(re.search(r"[\x00-\x1f\x7f-\x9f|]", cell) for cell in row):
             raise ValueError(f"table cells must be single lines without raw controls or pipes: {row}")
+
+
+def markdown_entries(headers, rows, *, inline=False):
+    """Render rows keyed by their first cell as a list with bold labels. Prose cells wrap into narrow
+    strips in a GitHub table, so the pages that readers outside the project use give each row its own entry,
+    on one line when `inline` is set and the values are short."""
+    check_cells(headers, rows)
+    lines = []
+    for key, *cells in rows:
+        if len(headers) == 2:
+            lines.append(f"- **{key}**: {cells[0]}")
+            continue
+        if inline:
+            groups = {}
+            for header, cell in zip(headers[1:], cells):
+                groups.setdefault(cell, []).append(header)
+            for cell, names in groups.items():
+                names[1:] = [name[0].lower() + name[1:] for name in names[1:]]
+            lines.append(f"- **{key}**. " + " ".join(
+                f"{', '.join(names[:-2] + [' and '.join(names[-2:])])}: {cell}." for cell, names in groups.items()))
+            continue
+        lines.append(f"- **{key}**")
+        lines.extend(f"  - **{header}.** {cell}" for header, cell in zip(headers[1:], cells) if cell.strip())
+    return "\n".join(lines)
+
+
+def markdown_table(headers, rows, numeric=()):
+    check_cells(headers, rows)
 
     columns = [index for index, _ in enumerate(headers) if any(row[index].strip() for row in rows)]
     alignment = ["---:" if header in numeric else "---" for header in headers]
@@ -112,7 +140,7 @@ def evidence_links(value, field):
 
 
 def comparison(table, leading, properties, *, discussion=False, sources=False, numeric=(),
-               render_results=prose_results):
+               render_results=prose_results, entries=False):
     headers = [header for header, _ in leading] + list(properties.values())
     if discussion:
         headers.append("Prior discussion")
@@ -155,7 +183,7 @@ def comparison(table, leading, properties, *, discussion=False, sources=False, n
         rows.append(cells)
     if not rows:
         raise ValueError("comparison table has no records")
-    rendered = markdown_table(headers, rows, numeric)
+    rendered = markdown_entries(headers, rows) if entries else markdown_table(headers, rows, numeric)
     if shared_evidence:
         rendered += "\n\n" + shared_evidence
     return rendered
@@ -266,7 +294,7 @@ def terminal_gestures(table):
         rows.append([f"{record['subject']} {version}", *cells, f"[{setting}]({setting_link})"])
     if listed != recorded.keys():
         raise ValueError(f"Missing measured terminals: {sorted(recorded.keys() - listed)}")
-    return markdown_table(["Terminal", *PASTE_ACTIONS.values(), "Filtering setting"], rows)
+    return markdown_entries(["Terminal", *PASTE_ACTIONS.values(), "Filtering setting"], rows, inline=True)
 
 
 MATRIX_STATUSES = {"pass", "fail", "refused", "inconclusive", "invalid", "n/a"}
@@ -916,16 +944,16 @@ def terminal_tables():
         "terminals": comparison(
             data["terminals"], [("Terminal and revision", subject_revision)],
             {"bracketed_on": "Bracketed on", "bracketed_off": "Bracketed off"},
-            discussion=True, sources=True,
+            discussion=True, sources=True, entries=True,
         ),
         "multiplexers": comparison(
             data["multiplexers"], [("Multiplexer and revision", with_configuration)],
             {"bracketed_on": "Pane bracketed on", "bracketed_off": "Pane bracketed off"},
-            discussion=True, sources=True,
+            discussion=True, sources=True, entries=True,
         ),
         "terminal-tests": comparison(
             data["tests"], [("Version and test method", with_configuration)], {"result": "Result"},
-            render_results=measured_results,
+            render_results=measured_results, entries=True,
         ),
     }
 
@@ -969,6 +997,7 @@ def extraction_tables():
             data["extraction"], [("Engine, version and entry point", with_configuration)],
             {"no_map": "Ten delimiters, `cm.pdf` with no map",
              "partial_map": "Ten delimiters, `cm.pdf` with a partial map", "paper": "arXiv 2612.06276v1"},
+            entries=True,
         ),
     }
 
@@ -1246,11 +1275,13 @@ def findings_tables():
         status = record["status"]
         return f"[{status}]({page_link(record['report'])})" if record.get("report") else status
 
-    ledger = markdown_table(
-        ["ID", "Found", "Layer", "Component", "Finding", "Class", "Property", "Status", "Evidence"],
-        [[f["id"], f["discovered"].isoformat(), f["layer"], f["component"], f["finding"],
-          f["classification"], f["property"], status_cell(f), " · ".join(finding_links(f["ev"], f["id"]))]
-         for f in findings])
+    # One entry per finding, whose text leads. A GitHub table would squeeze the nine fields into strips.
+    ledger = "\n".join(
+        f"- **{f['id']}.** {f['finding']}\n"
+        f"  - **Found.** {f['discovered'].isoformat()}. **Layer.** {f['layer']}. **Component.** {f['component']}.\n"
+        f"  - **Class.** {f['classification']}. **Property.** {f['property']}. **Status.** {status_cell(f)}.\n"
+        f"  - **Evidence.** {' · '.join(finding_links(f['ev'], f['id']))}"
+        for f in findings)
 
     def upstream(record):
         links = finding_links([ref.rsplit("|", 1)[0] for ref in record.get("refs", [])], record["id"])
@@ -1258,7 +1289,7 @@ def findings_tables():
             links.append("private correspondence")
         return " · ".join(links) or "—"
 
-    provenance = markdown_table(
+    provenance = markdown_entries(
         ["ID", "Earliest occurrence established", "Basis", "Upstream", "Measured again", "Found through"],
         [[f["id"], f["since_text"], SINCE_BASES[f["since_basis"]], upstream(f), f["remeasured"],
           f["through"].replace("incident", "the incident")] for f in findings])
@@ -1333,7 +1364,9 @@ def findings_tables():
     for label in order:
         if quiet[label]:
             adoption_rows.append([label, ", ".join(quiet[label]), "", ""])
-    adoption = markdown_table(["State", "Finding", "Component", "Why, or what is left"], adoption_rows)
+    adoption = markdown_entries(
+        ["Finding", "State", "Component", "Why, or what is left"],
+        [[ids_, state_, component, why] for state_, ids_, component, why in adoption_rows])
 
     events = sorted(data["events"], key=lambda e: (e["date"], e["finding"]))
     timeline = markdown_table(

@@ -321,16 +321,30 @@ def render_row(row, allowed, passed):
     example = text(row["example"])
     if TICK in example:
         raise ValueError("escape backticks in examples as U+0060")
-    description = f"**{text(row['class'])}.** {text(row['description'])}<br>{TICK}{example}{TICK}"
+    description = f"{text(row['description'])} Example: {TICK}{example}{TICK}"
     consequence = text(row["consequence"])
     for incident in row["incidents"]:
         consequence += " " + incident_link(incident, allowed)
     handling = POLICY_ID.sub(lambda match: f"{TICK}{match[0]}{TICK}", text(row["handling"]))
-    tests = [f"**{status.capitalize()}**", *(test_link(ref, passed) for ref in references)]
+    links = [test_link(ref, passed) for ref in references]
     if reproducer:
-        tests.append(reproducer)
-    cells = [description, consequence, handling, "<br>".join(tests), text(row["gaps"])]
-    return "| " + " | ".join(cells) + " |"
+        links.append(reproducer)
+    # A table would give each of these prose cells a narrow strip, so each class is a heading and a list.
+    tests = f"**Reproducer.** {status.capitalize()}"
+    if len(links) == 1:
+        tests += f": {links[0]}"
+    else:
+        tests += "".join(f"\n  - {link}" for link in links)
+    return "\n".join([
+        f"### {text(row['class'])}",
+        "",
+        description,
+        "",
+        f"- **Consequence.** {consequence}",
+        f"- **Configuration.** {handling}",
+        f"- {tests}",
+        f"- **Limits.** {text(row['gaps'])}",
+    ])
 
 
 def render(catalogue, allowed, passed):
@@ -352,7 +366,7 @@ def render(catalogue, allowed, passed):
     sections = [
         "<!-- Generated from comparisons/classes.toml by scripts/check-catalogue.py. -->",
         "# Text integrity failure classes",
-        "Choose a configuration for your field and renderer, then use the tables to find "
+        "Choose a configuration for your field and renderer, then use the failure classes to find "
         "the failure you need to prevent or reproduce. [Paste model](../paste/docs/model.md)",
         "## Choose a configuration",
         "1. Use `prose@1` for multiline body text and `label@1` for compact single-line labels and display names.\n"
@@ -380,12 +394,11 @@ def render(catalogue, allowed, passed):
         "NFKC (Form KC) also folds forms such as full-width letters. A grapheme is a text unit such as a letter "
         "with its combining marks.",
     ]
-    headers = "| Class and example | Consequence | Component and configuration | Reproducer | Limits |"
     for family, rows in tables.items():
         sections.extend([
             f"## {family}",
             f"Comparison candidates include {text(candidates[family])}",
-            "\n".join([headers, "| --- | --- | --- | --- | --- |", *rows]),
+            *rows,
         ])
     sections.extend(["## Gaps", "\n".join(f"- {text(gap)}" for gap in catalogue["gaps"])])
     return "\n\n".join(sections) + "\n"

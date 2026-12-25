@@ -4,14 +4,24 @@ Choose the configuration for what the destination does with the text, store its 
 
 ## Configurations
 
-| Destination | Short form | Why |
-| --- | --- | --- |
-| Plain multiline text | `prose@1:any` | A line feed is a line break, and spaces before it show nothing. |
-| CommonMark body | `prose@1:any:line-end-whitespace@1=permit` | Two spaces before a line feed make a hard line break, which trimming would delete. |
-| Required display name | `label@1:any:graphemes=1..` | `label@1` trims a blank name to an empty one, which the minimum refuses. |
-| Optional single-line label, where empty is a valid answer | `label@1:any` | The same repairs with no minimum. |
-| Required name in an HTML input with `maxlength="5"` | `label@1:any:graphemes=1..,utf16=..5` | `maxlength` counts UTF-16 code units and cuts longer text without a word. |
-| Source file, configuration or code review in CI | `source@1:any` | It checks the stored bytes and changes nothing; it cannot tell an identifier from a string or a comment, so it refuses what is wrong anywhere: direction controls and marks, hidden characters, lone carriage returns and terminal controls. |
+- **Plain multiline text**
+  - **Short form.** `prose@1:any`
+  - **Why.** A line feed is a line break, and spaces before it show nothing.
+- **CommonMark body**
+  - **Short form.** `prose@1:any:line-end-whitespace@1=permit`
+  - **Why.** Two spaces before a line feed make a hard line break, which trimming would delete.
+- **Required display name**
+  - **Short form.** `label@1:any:graphemes=1..`
+  - **Why.** `label@1` trims a blank name to an empty one, which the minimum refuses.
+- **Optional single-line label, where empty is a valid answer**
+  - **Short form.** `label@1:any`
+  - **Why.** The same repairs with no minimum.
+- **Required name in an HTML input with `maxlength="5"`**
+  - **Short form.** `label@1:any:graphemes=1..,utf16=..5`
+  - **Why.** `maxlength` counts UTF-16 code units and cuts longer text without a word.
+- **Source file, configuration or code review in CI**
+  - **Short form.** `source@1:any`
+  - **Why.** It checks the stored bytes and changes nothing; it cannot tell an identifier from a string or a comment, so it refuses what is wrong anywhere: direction controls and marks, hidden characters, lone carriage returns and terminal controls.
 
 Store the pinned string, not the short form: a short form names no edition, and `text-inspect --print-policy-string --policy-string SHORT_FORM` expands it under the newest edition the build installs. The release packages do not include the inspector, `text-inspect`: build it from the source repository, or build the policy with a binding's builder, as below for Rust. In this build, with edition `u18.0.0-e18.0-cldr49-r1`, the six configurations are:
 

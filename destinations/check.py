@@ -717,16 +717,18 @@ def observers_list(suite, problems):
 def tables(suite, experiments, header, attempts, judged, problems):
     module = paste_tables()
     table = module.markdown_table
+    # The per-case results and the case descriptions are prose in many columns: a list entry per case.
+    entries = module.markdown_entries
     # In page order: each destination's counts, then what reached its readers.
     out = {}
     for context in ("markdown", "plain", "narrow-prose", "label-form", "label-api", "maxlength-server", "maxlength-client"):
         out[f"summary-{context}"] = summary_table(suite, experiments, context, judged, table)
-        out[f"results-{context}"] = results_table(suite, experiments, context, attempts, judged, table)
+        out[f"results-{context}"] = results_table(suite, experiments, context, attempts, judged, entries)
     by_id = {experiment["experiment"]: experiment for experiment in experiments}
-    out["cases-markdown"] = cases_table(by_id["markdown-line-breaks"], table)
-    out["cases-nonbreaking"] = cases_table(by_id["nonbreaking-characters"], table)
-    out["cases-labels"] = cases_table(by_id["required-names"], table)
-    out["cases-length"] = cases_table(by_id["field-length"], table)
+    out["cases-markdown"] = cases_table(by_id["markdown-line-breaks"], entries)
+    out["cases-nonbreaking"] = cases_table(by_id["nonbreaking-characters"], entries)
+    out["cases-labels"] = cases_table(by_id["required-names"], entries)
+    out["cases-length"] = cases_table(by_id["field-length"], entries)
     out["witnesses"] = witness_table(suite, experiments, attempts, judged, table)
     out["components"] = components_table(suite, table)
     out["observers"] = observers_list(suite, problems)
