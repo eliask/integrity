@@ -409,7 +409,7 @@ impl InvisiblesMachine {
                         mark_after_joiner: nmaj,
                         ..
                     },
-                ) if *lcid == ncid
+                ) if (*lcid == ncid || (*lcl == Some(false) && ncl == Some(false)))
                     && *lb == nb
                     && *lcl == ncl
                     && *les == nes
@@ -446,7 +446,7 @@ impl InvisiblesMachine {
                         cluster_listed: ncl,
                         ..
                     },
-                ) if *lcid == ncid
+                ) if (*lcid == ncid || (*lcl == Some(false) && ncl == Some(false)))
                     && *ll == nl
                     && *ld == nd
                     && *lav == nav
