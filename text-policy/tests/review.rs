@@ -332,6 +332,59 @@ fn standalone_enclosed_and_symbol_styled_chars_are_typography_while_deceptive_on
 }
 
 #[test]
+fn enclosed_and_punctuated_digits_beside_cjk_letters_are_list_markers() {
+    // Korean statute marker, plus Han, Hiragana, Katakana, Bopomofo, and pure CJK Script_Extensions
+    // modifier letters; enclosed and <compat> No punctuated digits are typography here.
+    for text in [
+        "\u{2462}\u{C0C8} \u{BB38}\u{C7A5}.",
+        "\u{2460}\u{6761}\u{6587}",
+        "\u{6761}\u{2460}\u{6587}",
+        "\u{2460}\u{3042}",
+        "\u{2460}\u{30A2}",
+        "\u{2460}\u{3105}",
+        "\u{2460}\u{3005}",
+        "\u{2460}\u{30FC}",
+        "\u{2474}\u{C0C8}",
+        "\u{2488}\u{C0C8}",
+        "\u{1F100}\u{6761}",
+        "\u{2462}\u{0301}\u{C0C8}",
+    ] {
+        let review = string(text);
+        assert_eq!(review.outcome(), Outcome::Clear, "{text:?}: {review:?}");
+        assert!(
+            reasons(&review).iter().all(|&r| r == Reason::Typography),
+            "{text:?}: {:?}",
+            reasons(&review)
+        );
+    }
+
+    // Positive controls: beside a decimal digit or non-CJK letter (including mixed Bopo+Latn),
+    // and styled letters, circled letters, or mathematical <font> digits beside Hangul still warn.
+    for text in [
+        "\u{2462}a",
+        "\u{2462}New",
+        "1\u{2462}",
+        "1\u{2462}\u{C0C8}",
+        "a\u{2462}\u{C0C8}",
+        "\u{2462}\u{0430}",
+        "\u{FF11}\u{2462}",
+        "\u{2462}\u{0301}a",
+        "\u{2462}\u{02C7}",
+        "\u{1D41A}\u{C0C8}",
+        "\u{24B6}\u{C0C8}",
+        "\u{1D7CF}\u{C0C8}",
+    ] {
+        let review = string(text);
+        assert_eq!(review.outcome(), Outcome::Attention, "{text:?}: {review:?}");
+        assert!(
+            reasons(&review).contains(&Reason::StyledLetter),
+            "{text:?}: {:?}",
+            reasons(&review)
+        );
+    }
+}
+
+#[test]
 fn persian_non_joiner_at_a_word_boundary_is_quiet() {
     use Reason::*;
     // After a space, after the Arabic comma, and mid-word (which invisibles@1 already passes).

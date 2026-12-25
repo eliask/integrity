@@ -2210,7 +2210,7 @@ found = "contains a direction mark inside a word"
 
 [[review_reasons]]
 id = "styled-letter"
-explanation = "A styled letter that looks like an ordinary one but is a different character."
+explanation = "A styled letter that looks like an ordinary one but is a different character. Also covers mathematical digits and enclosed or punctuated digits beside a decimal digit or a non-CJK letter; standalone or beside Hangul, Han, kana or Bopomofo, enclosed or punctuated digits are ordinary typography."
 next_step = "Replace it with the ordinary character it stands for."
 noun = "a styled letter"
 found = "contains a styled letter"
@@ -2280,7 +2280,7 @@ found = "contains a direction mark"
 
 [[review_reasons]]
 id = "typography"
-explanation = "A compatibility character, such as a ligature, a superscript or a letterlike symbol: it looks like ordinary characters but searches and compares differently."
+explanation = "A compatibility character, such as a ligature, a superscript or a letterlike symbol: it looks like ordinary characters but searches and compares differently. Includes enclosed or punctuated digits used standalone or as list markers beside Hangul, Han, kana or Bopomofo."
 next_step = "Nothing for reading. Normalize the text to NFKC, or retype it, where it must match plain letters."
 noun = "a compatibility character"
 found = "contains a compatibility character, such as a ligature or a superscript"

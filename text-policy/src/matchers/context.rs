@@ -500,6 +500,14 @@ pub(crate) fn is_unit_exponent(edition: Edition, before: &str, after: &str) -> b
     })
 }
 
+/// The CJK scripts: Han, Hiragana, Katakana, Hangul and Bopomofo.
+pub(crate) const CJK_SCRIPTS: [&str; 5] = ["Hani", "Hira", "Kana", "Hang", "Bopo"];
+
+/// The CJK scripts resolved for `edition`.
+pub(crate) fn cjk_scripts(edition: Edition) -> ScriptSet {
+    resolve_script_set(edition, &CJK_SCRIPTS)
+}
+
 /// CJK punctuation that counts as CJK context for U+3000.
 pub(crate) const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 
