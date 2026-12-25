@@ -734,7 +734,7 @@ pub fn inspect<'a>(
         &mut acct,
     ) {
         IngressDecode::Decoded(decoded) => decoded.into_parts(),
-        IngressDecode::InvalidEncoding(failure) => {
+        IngressDecode::InvalidEncoding(failure, _) => {
             return Ok(InspectionOutcome::InvalidEncoding(
                 failure,
                 IngressInfo::of(input, None),

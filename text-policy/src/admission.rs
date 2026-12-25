@@ -21,9 +21,9 @@ use crate::location::{Attr, AttributedOutcome, EditMap, Loc};
 use crate::matchers::{self, Event, Start};
 use crate::profile::rewrite;
 use crate::{
-    ConflictCause, Counts, Edition, EncodingErrorKind, EncodingFailure, Exhaustion, IngressConfig,
-    Input, Location, MatchKind, Offset, OffsetUnit, OperationError, Options, Policy, PolicyMatcher,
-    RepairLedger, RuleId, SourceEncoding, SourceId, SourceInfo, Span, Spans, Unit,
+    ConflictCause, Counts, Edition, EncodingErrorKind, Exhaustion, Input, Location, MatchKind,
+    Offset, OffsetUnit, OperationError, Options, Policy, PolicyMatcher, RepairLedger, RuleId,
+    SourceEncoding, SourceId, SourceInfo, Span, Spans, Unit,
 };
 
 pub(crate) const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
@@ -753,13 +753,7 @@ fn run<'a>(
         &mut acct,
     ) {
         IngressDecode::Decoded(decoded) => decoded,
-        IngressDecode::InvalidEncoding(failure) => {
-            let signature = consumed_signature_on_invalid_encoding(
-                input,
-                ingress_config,
-                failure,
-                ORIGINAL_SOURCE,
-            );
+        IngressDecode::InvalidEncoding(failure, signature) => {
             let mut violations = Violations::new(CheckPoint::Ingress, witnesses);
             violations
                 .push(
@@ -1496,16 +1490,6 @@ pub(crate) fn attribute_ranges(
         return Ok(Attr::Unavailable);
     }
     merge_spans_to_attribution(&mut exact_spans, approximate, acct.storage.as_deref_mut())
-}
-
-pub(crate) fn consumed_signature_on_invalid_encoding(
-    input: Input<'_>,
-    config: IngressConfig,
-    failure: EncodingFailure,
-    orig_id: SourceId,
-) -> Option<Span> {
-    crate::ingress::consumed_signature(input, config.bom, orig_id)
-        .filter(|signature| failure.span().start() >= signature.end())
 }
 
 #[cfg(all(

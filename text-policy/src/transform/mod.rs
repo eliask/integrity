@@ -14,7 +14,7 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::accounting::Accounting;
-use crate::admission::{IngressInfo, consumed_signature_on_invalid_encoding};
+use crate::admission::IngressInfo;
 use crate::changes::{Contributor, NetItem, PassEdit, compose};
 use crate::coordinates::range_of;
 use crate::execution::{StorageAccount, TrackedString, TrackedVec, grow_tracked_string};
@@ -373,13 +373,7 @@ fn run<'a>(
         &mut acct,
     ) {
         IngressDecode::Decoded(decoded) => decoded.into_parts(),
-        IngressDecode::InvalidEncoding(failure) => {
-            let signature = consumed_signature_on_invalid_encoding(
-                input,
-                IngressConfig { bom },
-                failure,
-                ORIGINAL,
-            );
+        IngressDecode::InvalidEncoding(failure, signature) => {
             return Err(TransformError::InvalidEncoding(
                 failure,
                 IngressInfo::of(input, signature),

@@ -7,5 +7,6 @@ mod decoder;
 mod measure;
 
 pub use crate::inspection::review::ReviewStream;
+pub(crate) use decoder::DecodeError;
 pub use decoder::{StreamDecoder, StreamEncoding, StreamEncodingFailure};
 pub use measure::{MeasureCounts, MeasureStream};
