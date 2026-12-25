@@ -709,3 +709,78 @@ fn open_wide_track_matches_interior_narrow_without_false_trailing_attach() {
         .expect("styled-letter location");
     assert_eq!(sl.location(), 3..7);
 }
+
+#[test]
+fn wide_findings_stay_pending_until_narrow_watermark_passes() {
+    let ledger4 = review_checked("ledger4_outer_ws", "\r\u{200B} \ta\u{00A0}", Medium::File);
+    assert_eq!(ledger4.reason_count(Reason::OuterWhitespace), 0);
+    let cr = ledger4
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::LoneCarriageReturn)
+        .expect("lone CR location");
+    assert!(cr.secondary().contains(Reason::OuterWhitespace));
+    assert!(cr.rules().iter().any(|r| r == RuleId::OUTER_WHITESPACE_V1));
+
+    let cat_vs = review_checked(
+        "cat_vs_detached_mark",
+        "[\u{034F}\u{17B4}\u{17B5}\u{180B}-]",
+        Medium::File,
+    );
+    let vs = cat_vs
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::VariationSelectors)
+        .expect("variation-selectors location");
+    assert!(vs.secondary().contains(Reason::DetachedMark));
+    assert!(vs.rules().iter().any(|r| r == RuleId::DETACHED_MARKS_V1));
+
+    for (label, text, sep_cp) in [
+        (
+            "cat_sep_u3000",
+            "[\u{202F}\u{205F}\u{3000}\u{FEEF}]",
+            '\u{3000}',
+        ),
+        (
+            "picker_sep_u1680",
+            "[ \u{00A0}\u{1680}\u{180E}]",
+            '\u{1680}',
+        ),
+    ] {
+        let rev = review_checked(label, text, Medium::File);
+        let sep = rev
+            .locations()
+            .items()
+            .iter()
+            .find(|l| {
+                l.reason() == Reason::Separator && l.scalars().items().first() == Some(&sep_cp)
+            })
+            .expect("separator location");
+        assert!(sep.secondary().contains(Reason::RepeatedSpaces), "{label}");
+        assert!(
+            sep.rules().iter().any(|r| r == RuleId::REPEATED_SPACES_V1),
+            "{label}"
+        );
+    }
+
+    let idna_joiner = review_checked(
+        "idna_joiner_detached_mark",
+        "\u{E012B}\u{1DA64}\u{200D}\u{063E}",
+        Medium::File,
+    );
+    let joiner = idna_joiner
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::Joiner)
+        .expect("joiner location");
+    assert!(joiner.secondary().contains(Reason::DetachedMark));
+    assert!(
+        joiner
+            .rules()
+            .iter()
+            .any(|r| r == RuleId::DETACHED_MARKS_V1)
+    );
+}

@@ -2965,7 +2965,13 @@ impl ReviewStream {
                 collapsed_reasons: 0,
                 collapsed_rules: 0,
             });
-        } else if prev_outer_ws_open && post_open.outer_ws.is_none() {
+        } else if prev_outer_ws_open
+            && post_open.outer_ws.is_none()
+            && !state
+                .pending_wide_patches
+                .iter()
+                .any(|(pw, _)| pw.reason == Reason::OuterWhitespace)
+        {
             state.resolve_pending_outer_ws(&mut acct)?;
         }
 
@@ -4634,66 +4640,99 @@ impl ReviewState {
             attached |= pt.patch_narrow_with_wide(dec_start, dec_end, reason, source);
         }
 
-        if rule == RuleId::OUTER_WHITESPACE_V1 {
-            return self.resolve_pending_outer_ws_with_finding(wf, attached, acct);
-        }
+        let has_pending_narrow = !eof
+            && (wm < dec_end
+                || (self.narrow_queue_unsorted && self.narrow_queue_min_start < dec_end)
+                || self
+                    .narrow_queue
+                    .front()
+                    .is_some_and(|f| f.dec_start_usize() < dec_end)
+                || self
+                    .narrow_group
+                    .as_ref()
+                    .is_some_and(|g| g.start < dec_end && dec_start < g.end));
 
-        if !attached {
-            if let Some(pow) = &mut self.pending_outer_ws
-                && !pow.narrow_seen
-                && dec_start >= pow.start_dec
-            {
-                let (er, eru) = if wf.extra_idx != NO_EXTRA
-                    && let Some(ex) = self.wide_extras.get(wf.extra_idx as usize)
+        if rule == RuleId::OUTER_WHITESPACE_V1 {
+            if has_pending_narrow {
+                if let Some(pow) = self.pending_outer_ws.as_mut()
+                    && (pow.narrow_seen || attached)
+                    && let Some(mut pow) = self.pending_outer_ws.take()
                 {
-                    (ex.extra_reasons, ex.extra_rules)
-                } else {
-                    (0, 0)
-                };
-                pow.collapsed_reasons |= wf.reason.bit() | er;
-                pow.collapsed_rules |= source_bit(wf.source) | eru;
-                if let Some(current) = pow.wide_group.as_mut()
-                    && current.takes(&wf, &self.wide_extras)
-                {
-                    current.add(&wf, &self.wide_extras)?;
-                } else if let Some(done) = pow
-                    .wide_group
-                    .replace(StreamGroup::new(&wf, &self.wide_extras))
-                {
-                    let loc = done.finish()?;
-                    let pt = self
-                        .pow_tally
-                        .get_or_insert_with(|| StreamTally::new(self.shown))?;
-                    pt.record(loc)?;
-                    self.pow_has_items = true;
+                    pow.flush_to_main(
+                        &mut self.pow_tally,
+                        &mut self.pow_has_items,
+                        &mut self.main_tally,
+                        self.shown,
+                    )?;
                 }
-                return Ok(());
-            }
-            if !eof
-                && (wm < dec_end
-                    || self
-                        .narrow_queue
-                        .front()
-                        .is_some_and(|f| f.dec_start_usize() < dec_end)
-                    || self
-                        .narrow_group
-                        .as_ref()
-                        .is_some_and(|g| g.start < dec_end && dec_start < g.end))
-            {
                 return acct.push_tracked_deque(
                     &mut self.pending_wide_patches,
                     &mut self.pending_wide_patches_cap,
-                    (wf, false),
+                    (wf, attached),
                 );
             }
-            if wf.extra_idx != NO_EXTRA
-                && let Some(ex) = self.wide_extras.get_mut(wf.extra_idx as usize)
-            {
-                ex.extra_reasons &= !wf.reason.bit();
-            }
-            acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)?;
+            return self.resolve_pending_outer_ws_with_finding(wf, attached, acct);
+        }
+
+        if has_pending_narrow {
+            // Retain even when `attached == true` so any delayed narrow finding still pending
+            // inside `[dec_start, dec_end)` gets patched with this wide finding's secondary
+            // reason and rule in `close_narrow_group`.
+            return acct.push_tracked_deque(
+                &mut self.pending_wide_patches,
+                &mut self.pending_wide_patches_cap,
+                (wf, attached),
+            );
+        }
+
+        if !attached {
+            self.collapse_or_queue_wide(wf, acct)?;
         }
         Ok(())
+    }
+
+    fn collapse_or_queue_wide(
+        &mut self,
+        wf: StreamFinding,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let dec_start = wf.dec_start_usize();
+        if let Some(pow) = &mut self.pending_outer_ws
+            && !pow.narrow_seen
+            && dec_start >= pow.start_dec
+        {
+            let (er, eru) = if wf.extra_idx != NO_EXTRA
+                && let Some(ex) = self.wide_extras.get(wf.extra_idx as usize)
+            {
+                (ex.extra_reasons, ex.extra_rules)
+            } else {
+                (0, 0)
+            };
+            pow.collapsed_reasons |= wf.reason.bit() | er;
+            pow.collapsed_rules |= source_bit(wf.source) | eru;
+            if let Some(current) = pow.wide_group.as_mut()
+                && current.takes(&wf, &self.wide_extras)
+            {
+                current.add(&wf, &self.wide_extras)?;
+            } else if let Some(done) = pow
+                .wide_group
+                .replace(StreamGroup::new(&wf, &self.wide_extras))
+            {
+                let loc = done.finish()?;
+                let pt = self
+                    .pow_tally
+                    .get_or_insert_with(|| StreamTally::new(self.shown))?;
+                pt.record(loc)?;
+                self.pow_has_items = true;
+            }
+            return Ok(());
+        }
+        if wf.extra_idx != NO_EXTRA
+            && let Some(ex) = self.wide_extras.get_mut(wf.extra_idx as usize)
+        {
+            ex.extra_reasons &= !wf.reason.bit();
+        }
+        acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)
     }
 
     fn drain_pending_wide_patches(
@@ -4720,10 +4759,12 @@ impl ReviewState {
                         .is_none_or(|g| g.end <= ws || g.start >= we))
             };
             if can_drain {
-                if let Some((wf, attached)) = self.pending_wide_patches.remove(idx)
-                    && !attached
-                {
-                    acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)?;
+                if let Some((wf, attached)) = self.pending_wide_patches.remove(idx) {
+                    if wf.reason == Reason::OuterWhitespace {
+                        self.resolve_pending_outer_ws_with_finding(wf, attached, acct)?;
+                    } else if !attached {
+                        self.collapse_or_queue_wide(wf, acct)?;
+                    }
                 }
             } else {
                 idx += 1;
@@ -4756,8 +4797,16 @@ impl ReviewState {
         attached: bool,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
+        let clear_self_reason = |wf: &StreamFinding, extras: &mut [FindingExtra]| {
+            if wf.extra_idx != NO_EXTRA
+                && let Some(ex) = extras.get_mut(wf.extra_idx as usize)
+            {
+                ex.extra_reasons &= !wf.reason.bit();
+            }
+        };
         let Some(mut pow) = self.pending_outer_ws.take() else {
             if !attached {
+                clear_self_reason(&wf, &mut self.wide_extras);
                 acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)?;
             }
             return Ok(());
@@ -4771,6 +4820,7 @@ impl ReviewState {
                 &mut self.wide_extras_cap,
                 acct,
             )?;
+            clear_self_reason(&wf, &mut self.wide_extras);
             pow.wide_group = None;
             if self.pow_has_items {
                 if let Some(pt) = self.pow_tally.as_mut() {
@@ -4787,6 +4837,7 @@ impl ReviewState {
                 self.shown,
             )?;
             if !attached {
+                clear_self_reason(&wf, &mut self.wide_extras);
                 acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)?;
             }
             Ok(())
