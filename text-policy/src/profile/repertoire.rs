@@ -244,6 +244,7 @@ fn pack_scripts(edition: Edition, packs: &PackSet) -> ScriptSet {
     };
     for pack in packs.iter() {
         match pack {
+            PackId::ARABIC_SCRIPT_V1 => add("Arab"),
             PackId::LATIN_TEXT_V1 => add("Latn"),
             PackId::GREEK_TEXT_V1 => add("Grek"),
             PackId::CYRILLIC_TEXT_V1 => add("Cyrl"),
@@ -309,6 +310,7 @@ pub fn repertoire_warnings(edition: Edition, repertoire: &Repertoire) -> Vec<Rep
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum PackIdInner {
+    ArabicScriptV1,
     CyrillicTextV1,
     EastAsianTextV1,
     GreekTextV1,
@@ -320,6 +322,7 @@ enum PackIdInner {
 pub struct PackId(PackIdInner);
 
 impl PackId {
+    pub const ARABIC_SCRIPT_V1: Self = Self(PackIdInner::ArabicScriptV1);
     pub const LATIN_TEXT_V1: Self = Self(PackIdInner::LatinTextV1);
     pub const GREEK_TEXT_V1: Self = Self(PackIdInner::GreekTextV1);
     pub const CYRILLIC_TEXT_V1: Self = Self(PackIdInner::CyrillicTextV1);
@@ -327,6 +330,7 @@ impl PackId {
 
     /// All catalogue packs in canonical ASCII ID order.
     pub const ALL: &'static [Self] = &[
+        Self::ARABIC_SCRIPT_V1,
         Self::CYRILLIC_TEXT_V1,
         Self::EAST_ASIAN_TEXT_V1,
         Self::GREEK_TEXT_V1,
@@ -335,6 +339,7 @@ impl PackId {
 
     pub const fn as_str(&self) -> &'static str {
         match self.0 {
+            PackIdInner::ArabicScriptV1 => "arabic-script@1",
             PackIdInner::LatinTextV1 => "latin-text@1",
             PackIdInner::GreekTextV1 => "greek-text@1",
             PackIdInner::CyrillicTextV1 => "cyrillic-text@1",
@@ -359,6 +364,7 @@ impl PackId {
 
     const fn as_pack(&self) -> Pack {
         match self.0 {
+            PackIdInner::ArabicScriptV1 => Pack::ArabicScript,
             PackIdInner::LatinTextV1 => Pack::Latin,
             PackIdInner::GreekTextV1 => Pack::Greek,
             PackIdInner::CyrillicTextV1 => Pack::Cyrillic,
@@ -369,6 +375,7 @@ impl PackId {
     #[cfg(all(
         test,
         feature = "edition-u18",
+        feature = "pack-arabic-script",
         feature = "pack-latin-text",
         feature = "pack-greek-text",
         feature = "pack-cyrillic-text",
@@ -381,6 +388,7 @@ impl PackId {
     #[cfg(all(
         test,
         feature = "edition-u18",
+        feature = "pack-arabic-script",
         feature = "pack-latin-text",
         feature = "pack-greek-text",
         feature = "pack-cyrillic-text",
@@ -425,10 +433,41 @@ impl std::str::FromStr for PackId {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Pack {
+    ArabicScript,
     Latin,
     Greek,
     Cyrillic,
     EastAsian,
+}
+
+fn is_arabic_script_letter(tables: &PolicyTables, scalar: char) -> bool {
+    #[cfg(feature = "pack-arabic-script")]
+    {
+        range_value(tables.arabic_script_letters, scalar)
+    }
+    #[cfg(not(feature = "pack-arabic-script"))]
+    {
+        let _ = (tables, scalar);
+        false
+    }
+}
+
+const fn is_arabic_script_digit(scalar: char) -> bool {
+    matches!(scalar, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}')
+}
+
+/// TUS 18.0 Section 9.2 Arabic punctuation (excluding U+0640 tatweel and U+066D star).
+const fn is_arabic_script_punctuation(scalar: char) -> bool {
+    matches!(
+        scalar,
+        '\u{060C}' | '\u{061B}' | '\u{061F}' | '\u{06D4}' | '\u{066A}' | '\u{066B}' | '\u{066C}'
+    )
+}
+
+/// The 12 basic Arabic combining marks (U+064B..=U+0655, U+0670), admitted on any admitted
+/// Arabic `Lo` base letter.
+const fn is_arabic_script_mark(scalar: char) -> bool {
+    matches!(scalar, '\u{064B}'..='\u{0655}' | '\u{0670}')
 }
 
 #[cfg(feature = "pack-east-asian-text")]
@@ -471,6 +510,7 @@ fn mark_to_id(_tables: &PolicyTables, _mark: char) -> Option<u8> {
 impl Pack {
     fn contains_letter(self, tables: &PolicyTables, scalar: char) -> bool {
         match self {
+            Self::ArabicScript => is_arabic_script_letter(tables, scalar),
             Self::Latin => {
                 #[cfg(feature = "pack-latin-text")]
                 {
@@ -520,6 +560,8 @@ impl Pack {
 
     fn contains(self, tables: &PolicyTables, scalar: char) -> bool {
         shared(tables, scalar)
+            || (self == Self::ArabicScript
+                && (is_arabic_script_digit(scalar) || is_arabic_script_punctuation(scalar)))
             || (self == Self::EastAsian
                 && (CJK_PUNCTUATION.contains(scalar)
                     || EAST_ASIAN_SYMBOLS.contains(scalar)
@@ -529,6 +571,7 @@ impl Pack {
 
     fn marked_keys(self, tables: &'static PolicyTables) -> &'static [u32] {
         match self {
+            Self::ArabicScript => &[],
             Self::Latin => {
                 #[cfg(feature = "pack-latin-text")]
                 {
@@ -591,6 +634,7 @@ impl Pack {
     #[cfg(all(
         test,
         feature = "edition-u18",
+        feature = "pack-arabic-script",
         feature = "pack-latin-text",
         feature = "pack-greek-text",
         feature = "pack-cyrillic-text",
@@ -821,6 +865,12 @@ impl From<PackSet> for Repertoire {
 
 pub(crate) const fn check_pack_feature(pack: PackId) -> Result<(), BuildError> {
     match pack {
+        PackId::ARABIC_SCRIPT_V1 if !cfg!(feature = "pack-arabic-script") => {
+            Err(BuildError::FeatureDisabled {
+                feature: "pack-arabic-script",
+                id: pack.as_str(),
+            })
+        }
         PackId::LATIN_TEXT_V1 if !cfg!(feature = "pack-latin-text") => {
             Err(BuildError::FeatureDisabled {
                 feature: "pack-latin-text",
@@ -1007,7 +1057,6 @@ pub(crate) fn matches(
             ))?;
             continue;
         }
-        let mut invalid = detached;
         next = chars.next();
         let mut last_base = scalar;
         if cjk && let Some(syllable) = admitted_hangul_pair(edition, scalar, next)? {
@@ -1025,19 +1074,27 @@ pub(crate) fn matches(
             continue;
         }
 
+        let arabic_base = !detached
+            && packs.is_some_and(|p| p.contains(PackId::ARABIC_SCRIPT_V1))
+            && is_arabic_script_letter(tables, scalar);
+        let mut arabic_marks_ok = arabic_base;
         let mut base_key =
             (last_base == scalar && u32::from(scalar) < (1 << 14)).then(|| u32::from(scalar) << 15);
         let mut mark_count = 0u32;
         let mut boundaries = edition.unicode().grapheme_boundaries();
         boundaries.starts_cluster(last_base);
-        let mut accepted = !detached;
+        let mut prefix_accepted = !detached;
+        let mut prefix_invalid = detached;
         while let Some((_, mark)) =
             next.filter(|&(_, ch)| edition.unicode().is_mark(ch) && !boundaries.starts_cluster(ch))
         {
-            if !invalid {
+            if arabic_marks_ok && !is_arabic_script_mark(mark) {
+                arabic_marks_ok = false;
+            }
+            if !prefix_invalid {
                 mark_count += 1;
-                accepted = false;
-                invalid = true;
+                prefix_accepted = false;
+                prefix_invalid = true;
                 let mark_id = if mark_count <= 3 {
                     mark_to_id(tables, mark)
                 } else {
@@ -1052,9 +1109,9 @@ pub(crate) fn matches(
                         let pack = id.as_pack();
                         let (can_extend, exact) = pack.marked_prefix_key(tables, *key, pad);
                         if can_extend {
-                            invalid = false;
+                            prefix_invalid = false;
                             if exact {
-                                accepted = true;
+                                prefix_accepted = true;
                             }
                         }
                     }
@@ -1062,7 +1119,7 @@ pub(crate) fn matches(
             }
             next = chars.next();
         }
-        if !accepted {
+        if !(prefix_accepted || arabic_marks_ok) {
             let end = next.map_or(text.len(), |(at, _)| at);
             // A mark with no base is an invalid sequence; an admitted base with marks that no
             // pack spells is a spelling the packs do not support.

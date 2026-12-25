@@ -60,7 +60,7 @@ ROOT = HERE.parents[2]
 WORK = ROOT / "target/edition-matrix"
 FIXTURE = WORK / "fixture"
 BINDINGS = ("rust", "c", "python", "js")
-POLICY_FEATURES = "anatomy,scalar-names,emoji-data,pack-latin-text,pack-greek-text,pack-cyrillic-text,pack-east-asian-text"
+POLICY_FEATURES = "anatomy,scalar-names,emoji-data,pack-arabic-script,pack-latin-text,pack-greek-text,pack-cyrillic-text,pack-east-asian-text"
 # What each installation compiles: its target directory, its cfg flag and whether it keeps the
 # crates' default features, which install edition 1.
 BUILDS = {

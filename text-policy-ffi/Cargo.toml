@@ -21,4 +21,4 @@ default = ["edition-u18"]
 edition-u18 = ["text-policy/edition-u18"]
 
 [dependencies]
-text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["anatomy", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"] }
+text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["anatomy", "scalar-names", "emoji-data", "pack-arabic-script", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"] }

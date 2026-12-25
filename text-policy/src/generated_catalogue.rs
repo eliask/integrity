@@ -400,7 +400,14 @@ pub(crate) static PRESETS: [PresetText; 3] = [
 ];
 
 /// In `PackId::ALL` order.
-pub(crate) static PACKS: [PackText; 4] = [
+pub(crate) static PACKS: [PackText; 5] = [
+    PackText {
+        id: "arabic-script@1",
+        title: "Arabic script",
+        short_label: "Arabic script",
+        summary: "Arabic-script letters allowed by UTS #39, Arabic-Indic digits, standard punctuation and the twelve basic combining marks.",
+        description: "Script membership only, with no spelling judgments: admits the 155 Allowed Arabic Lo letters, Arabic-Indic and Extended Arabic-Indic digits, seven Unicode 18.0 section 9.2 punctuation characters, shared punctuation and symbols, and any sequence of the twelve basic combining marks U+064B..U+0655 and U+0670 on an admitted Arabic letter. Excludes tatweel (U+0640, add +u0640), presentation forms (fold with NFKC), and Quranic or Sindhi-specific marks.",
+    },
     PackText {
         id: "cyrillic-text@1",
         title: "Cyrillic text",

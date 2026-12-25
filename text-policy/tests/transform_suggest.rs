@@ -612,3 +612,47 @@ fn c1_controls_offer_per_code_page_manual_choices_without_auto_repair() {
         [('\u{008D}', '\u{00EC}')]
     );
 }
+
+#[test]
+fn arabic_presentation_forms_under_arabic_script_suggest_nfkc_and_name_the_scalar() {
+    use text_policy::{PackId, Repertoire};
+
+    let options = Options::for_max_input(4096);
+    for preset_id in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
+        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset_id)
+            .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+            .build()
+            .unwrap();
+        for sample in ["\u{FEE0}", "\u{FEF9}", "\u{FE8D}\u{FEDF}"] {
+            let Admission::Refuse(refused) = policy.admit(sample, &options).unwrap() else {
+                panic!("{preset_id} unexpectedly passed {sample:?}");
+            };
+            let findings = refused.findings(Edition::U18_0_2026);
+            assert!(
+                findings.get(0).unwrap().name().is_some(),
+                "expected scalar name for {sample:?}"
+            );
+            let suggestion =
+                suggest_cleaning(&policy, sample, &refused, None, &options).unwrap();
+            assert_eq!(suggestion.added(), [Operation::Nfkc], "{preset_id} {sample:?}");
+            assert_eq!(suggestion.trial(), &Trial::Accepted, "{preset_id} {sample:?}");
+        }
+    }
+
+    // Without arabic-script@1, an Arabic Presentation Form does not blindly suggest NFKC.
+    let latin = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    let Admission::Refuse(refused) = latin.admit("\u{FEE0}", &options).unwrap() else {
+        panic!("latin unexpectedly passed U+FEE0");
+    };
+    let suggestion = suggest_cleaning(&latin, "\u{FEE0}", &refused, None, &options).unwrap();
+    assert!(
+        !suggestion.added().contains(&Operation::Nfkc),
+        "latin should not suggest NFKC for Arabic presentation form: {:?}",
+        suggestion.added()
+    );
+}

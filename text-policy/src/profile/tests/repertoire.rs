@@ -909,7 +909,7 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
 
 #[test]
 fn shared_includes_horizontal_bar_and_inequalities_and_excludes_minus_sign() {
-    for pack in PACKS {
+    for &pack in PackId::ALL {
         for ch in ['\u{2015}', '\u{2264}', '\u{2265}'] {
             assert!(
                 pack.contains(Edition::U18_0_2026, ch),
@@ -922,6 +922,72 @@ fn shared_includes_horizontal_bar_and_inequalities_and_excludes_minus_sign() {
             "{pack:?} must keep U+2212 outside shared"
         );
     }
+}
+
+#[test]
+fn arabic_script_v1_matches_snapshot_and_membership_rules() {
+    let expected = include_str!("../../../tests/fixtures/arabic-script@1.txt");
+    let actual = membership_snapshot(PackId::ARABIC_SCRIPT_V1);
+    assert_eq!(actual, expected, "arabic-script@1 membership snapshot differs");
+
+    // Exactly 155 Arabic Lo letters beyond shared + 20 digits + 7 section 9.2 punctuation.
+    let shared_count = (0..=0x10FFFF)
+        .filter_map(char::from_u32)
+        .filter(|&c| {
+            matches!(c, '\n' | ' '..='@' | '['..='`' | '{'..='~' | '\u{2010}' | '\u{2011}')
+                || Edition::U18_0_2026.tables().shared_symbols.contains(c)
+        })
+        .count();
+    let arabic_count = (0..=0x10FFFF)
+        .filter_map(char::from_u32)
+        .filter(|&c| PackId::ARABIC_SCRIPT_V1.contains(Edition::U18_0_2026, c))
+        .count();
+    assert_eq!(arabic_count, shared_count + 155 + 20 + 7);
+
+    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+        .build()
+        .unwrap();
+    let options = Options::for_max_input(4096);
+
+    // Basic Arabic text, combining marks (including stacked shadda + fatha), digits, punctuation.
+    for ok in [
+        "\u{0645}\u{064E}\u{0631}\u{0652}\u{062D}\u{064E}\u{0628}\u{064B}\u{0627}",
+        "\u{0634}\u{062F}\u{0651}\u{064E}\u{0629}",
+        "\u{0660}\u{0669}\u{06F0}\u{06F9}",
+        "\u{060C}\u{061B}\u{061F}\u{06D4}\u{066A}\u{066B}\u{066C}",
+        "\u{0627}\u{0654}", // decomposes/composes to U+0623
+    ] {
+        assert_eq!(accept(&policy, ok).as_str(), ok, "{ok:?}");
+    }
+
+    // Excluded: detached Arabic mark, mark on Latin/digit base, tatweel, presentation form,
+    // Quranic mark U+06D6, Sindhi U+06FD.
+    for bad in [
+        "\u{064E}",
+        "a\u{064E}",
+        "\u{0660}\u{064E}",
+        "\u{0640}",
+        "\u{FEE0}",
+        "\u{0628}\u{06D6}",
+        "\u{06FD}",
+    ] {
+        assert!(
+            matches!(policy.admit(bad, &options).unwrap(), Admission::Refuse(_)),
+            "expected refusal for {bad:?}"
+        );
+    }
+
+    // Tatweel opted in explicitly via +u0640.
+    let with_tatweel = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+        .repertoire_scalar('\u{0640}')
+        .build()
+        .unwrap();
+    assert_eq!(
+        accept(&with_tatweel, "\u{0644}\u{0640}\u{0627}").as_str(),
+        "\u{0644}\u{0640}\u{0627}"
+    );
 }
 
 #[test]

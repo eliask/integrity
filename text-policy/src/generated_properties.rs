@@ -1809,6 +1809,41 @@ pub(super) static EAST_ASIAN_MARKED: &[u32] = &[
 ];
 pub(super) const SHARED_SYMBOLS: &str = "\u{2018}\u{2019}\u{201a}\u{201c}\u{201d}\u{201e}\u{ab}\u{bb}\u{2039}\u{203a}\u{2013}\u{2014}\u{2015}\u{2026}\u{bf}\u{a1}\u{b7}\u{d7}\u{f7}\u{b1}\u{a9}\u{ae}\u{2122}\u{bc}\u{bd}\u{be}\u{2022}\u{2020}\u{2021}\u{2030}\u{2190}\u{2192}\u{b0}\u{a2}\u{a3}\u{a5}\u{20ac}\u{a7}\u{b6}\u{2264}\u{2265}";
 
+#[cfg(feature = "pack-arabic-script")]
+#[rustfmt::skip]
+pub(super) static ARABIC_SCRIPT_LETTERS: &[(u32, u32, bool)] = &[
+    (0x620, 0x63A, true),
+    (0x63D, 0x63D, true),
+    (0x641, 0x64A, true),
+    (0x672, 0x672, true),
+    (0x674, 0x674, true),
+    (0x679, 0x68F, true),
+    (0x691, 0x69A, true),
+    (0x69F, 0x6A0, true),
+    (0x6A2, 0x6A2, true),
+    (0x6A4, 0x6AB, true),
+    (0x6AD, 0x6B1, true),
+    (0x6B3, 0x6B3, true),
+    (0x6B5, 0x6B7, true),
+    (0x6BA, 0x6BE, true),
+    (0x6C0, 0x6D3, true),
+    (0x6D5, 0x6D5, true),
+    (0x6EE, 0x6EF, true),
+    (0x6FF, 0x6FF, true),
+    (0x751, 0x752, true),
+    (0x756, 0x756, true),
+    (0x760, 0x760, true),
+    (0x762, 0x763, true),
+    (0x766, 0x768, true),
+    (0x76A, 0x76A, true),
+    (0x76E, 0x771, true),
+    (0x88F, 0x88F, true),
+    (0x8A0, 0x8A0, true),
+    (0x8A2, 0x8A9, true),
+    (0x8BB, 0x8C2, true),
+    (0x8C7, 0x8C7, true),
+];
+
 #[cfg(feature = "pack-latin-text")]
 #[rustfmt::skip]
 pub(super) static LATIN_CLEAN_INDEX: &[u8] = &[

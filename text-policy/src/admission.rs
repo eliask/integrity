@@ -672,6 +672,7 @@ pub(crate) fn admit<'a>(
     test,
     feature = "edition-u18",
     feature = "emoji-data",
+    feature = "pack-arabic-script",
     feature = "pack-latin-text",
     feature = "pack-greek-text",
     feature = "pack-cyrillic-text",
@@ -703,6 +704,7 @@ impl Modes {
     test,
     feature = "edition-u18",
     feature = "emoji-data",
+    feature = "pack-arabic-script",
     feature = "pack-latin-text",
     feature = "pack-greek-text",
     feature = "pack-cyrillic-text",
@@ -1486,6 +1488,7 @@ pub(crate) fn consumed_signature_on_invalid_encoding(
     test,
     feature = "edition-u18",
     feature = "emoji-data",
+    feature = "pack-arabic-script",
     feature = "pack-latin-text",
     feature = "pack-greek-text",
     feature = "pack-cyrillic-text",
@@ -1847,6 +1850,7 @@ mod tests {
     #[test]
     fn the_fast_path_gives_the_full_path_result_across_fields_packs_and_options() {
         let repertoires = [
+            ("arabic", PackSet::single(PackId::ARABIC_SCRIPT_V1)),
             ("latin", PackSet::single(PackId::LATIN_TEXT_V1)),
             ("greek", PackSet::single(PackId::GREEK_TEXT_V1)),
             ("cyrillic", PackSet::single(PackId::CYRILLIC_TEXT_V1)),

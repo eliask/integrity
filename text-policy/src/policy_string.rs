@@ -1079,6 +1079,7 @@ impl Policy {
     test,
     feature = "edition-u18",
     feature = "emoji-data",
+    feature = "pack-arabic-script",
     feature = "pack-latin-text",
     feature = "pack-greek-text",
     feature = "pack-cyrillic-text",

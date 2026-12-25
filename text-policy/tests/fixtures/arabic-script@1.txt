@@ -1,0 +1,66 @@
+# arabic-script@1 membership only
+# Scalar ranges include shared punctuation. Context checks for U+3000 and
+# algorithmic Hangul composition are covered by separate tests.
+# Marked spellings include NFD and other admitted forms.
+U+000A
+U+0020..U+0040
+U+005B..U+0060
+U+007B..U+007E
+U+00A1..U+00A3
+U+00A5
+U+00A7
+U+00A9
+U+00AB
+U+00AE
+U+00B0..U+00B1
+U+00B6..U+00B7
+U+00BB..U+00BF
+U+00D7
+U+00F7
+U+060C
+U+061B
+U+061F..U+063A
+U+063D
+U+0641..U+064A
+U+0660..U+066C
+U+0672
+U+0674
+U+0679..U+068F
+U+0691..U+069A
+U+069F..U+06A0
+U+06A2
+U+06A4..U+06AB
+U+06AD..U+06B1
+U+06B3
+U+06B5..U+06B7
+U+06BA..U+06BE
+U+06C0..U+06D5
+U+06EE..U+06F9
+U+06FF
+U+0751..U+0752
+U+0756
+U+0760
+U+0762..U+0763
+U+0766..U+0768
+U+076A
+U+076E..U+0771
+U+088F
+U+08A0
+U+08A2..U+08A9
+U+08BB..U+08C2
+U+08C7
+U+2010..U+2011
+U+2013..U+2015
+U+2018..U+201A
+U+201C..U+201E
+U+2020..U+2022
+U+2026
+U+2030
+U+2039..U+203A
+U+20AC
+U+2122
+U+2190
+U+2192
+U+2264..U+2265
+
+# Marked spellings

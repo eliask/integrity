@@ -96,6 +96,7 @@ fn registered_variation_pair_passes_and_an_unregistered_selector_matches() {
         registered,
         expect(&[
             ("exempt/invisibles@1/registered-variation", 1),
+            ("repertoire/arabic-script@1", 1),
             ("repertoire/east-asian-text@1", 1),
             ("repertoire/cyrillic-text@1", 1),
             ("repertoire/greek-text@1", 1),

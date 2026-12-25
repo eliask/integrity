@@ -728,6 +728,51 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
         )
 
     out.write(f"pub(super) const SHARED_SYMBOLS: &str = {rust_string_literal(SHARED_SYMBOLS)};\n")
+
+    # arabic-script@1: Script=Arabic, Identifier_Status=Allowed, General_Category=Lo.
+    # Script membership only; no spelling judgments.
+    arabic_marks = {*range(0x064B, 0x0656), 0x0670}
+    ny = property_values([
+        (*span(field), key)
+        for field, key, *_ in rows(data, "DerivedNormalizationProps.txt")
+        if key == "NFC_QC"
+    ])
+    arabic_lo = bytearray(LIMIT)
+    arabic_set = set()
+    for start, end, _, category, fields in unicode_data:
+        if category != "Lo":
+            continue
+        mapping = fields[2].split()
+        for cp in range(start, end + 1):
+            if primary[cp] != "Arab" or not allowed[cp]:
+                continue
+            assert cp not in ignored, hex(cp)
+            assert cp not in composition_excluded, hex(cp)
+            assert not mapping or mapping[0] not in excluded, hex(cp)
+            arabic_lo[cp] = 1
+            arabic_set.add(cp)
+    assert len(arabic_set) == 155, len(arabic_set)
+    assert all(not ny[cp] for cp in arabic_set), [hex(cp) for cp in arabic_set if ny[cp]]
+    decomposed_arabic = set()
+    for cp in arabic_set:
+        if cp in canonical:
+            base, *run = decompose(cp)
+            assert base in arabic_set and set(run) <= {0x0653, 0x0654, 0x0655}, (
+                hex(cp), hex(base), [hex(m) for m in run]
+            )
+            decomposed_arabic.add(cp)
+    assert len(decomposed_arabic) == 8, [hex(cp) for cp in sorted(decomposed_arabic)]
+    # NFC closure: composing any admitted Arabic Lo letter with any of the 12 marks stays in
+    # arabic_set (excluding Full_Composition_Exclusion pairs), so skipping output after NFC is sound.
+    for cp, parts in canonical.items():
+        if cp in composition_excluded or len(parts) != 2:
+            continue
+        if parts[0] in arabic_set and parts[1] in arabic_marks:
+            assert cp in arabic_set, (hex(cp), hex(parts[0]), hex(parts[1]))
+    table(out, "ARABIC_SCRIPT_LETTERS", "(u32, u32, bool)", (
+        f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(arabic_lo)
+    ), cfg='feature = "pack-arabic-script"')
+
     clean_fast_path_tables(
         data, out, unicode_data, masks, styled,
         aliases, primary, extensions, letters, marks, canonical, combining,

@@ -197,6 +197,11 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
 
     let cases = [
         (
+            PackId::ARABIC_SCRIPT_V1,
+            cfg!(feature = "pack-arabic-script"),
+            "pack-arabic-script",
+        ),
+        (
             PackId::LATIN_TEXT_V1,
             cfg!(feature = "pack-latin-text"),
             "pack-latin-text",

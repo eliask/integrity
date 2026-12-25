@@ -216,6 +216,44 @@ pub static CATALOGUE_FIELD_DOCS: &[EntryDoc] = &[
 
 pub static CATALOGUE_PACK_DOCS: &[EntryDoc] = &[
     EntryDoc {
+        id: "arabic-script@1",
+        doc_target: "text-policy/docs/policies.md#writing-system-packs",
+        examples: &[
+            ExampleDoc {
+                id: "arabic-script-pass",
+                label: "Positive: Arabic word with vowel marks and Arabic-Indic digits",
+                kind: "positive",
+                action: None,
+                extra_repairs: &[],
+                min_bytes: None,
+                text: "\u{0645}\u{064E}\u{0631}\u{0652}\u{062D}\u{064E}\u{0628}\u{064B}\u{0627} \u{0662}\u{0660}\u{0662}\u{0666}",
+                expect_verdict: "pass",
+                expect_accepted: Some(
+                    "\u{0645}\u{064E}\u{0631}\u{0652}\u{062D}\u{064E}\u{0628}\u{064B}\u{0627} \u{0662}\u{0660}\u{0662}\u{0666}",
+                ),
+                expect_refusal: None,
+                expect_rule: None,
+                expect_span: None,
+                note: "Includes Arabic letters, combining marks on Arabic bases, and Arabic-Indic digits.",
+            },
+            ExampleDoc {
+                id: "arabic-presentation-form-refuse",
+                label: "Negative: Arabic presentation form outside pack",
+                kind: "negative",
+                action: None,
+                extra_repairs: &[],
+                min_bytes: None,
+                text: "\u{FEE0}",
+                expect_verdict: "refuse",
+                expect_accepted: None,
+                expect_refusal: Some("rule"),
+                expect_rule: Some("repertoire@1"),
+                expect_span: Some([0, 3]),
+                note: "Excludes compatibility presentation forms; suggested cleaning offers NFKC.",
+            },
+        ],
+    },
+    EntryDoc {
         id: "latin-text@1",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
         examples: &[

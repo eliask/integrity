@@ -35,6 +35,8 @@ pub(crate) struct PolicyTables {
     pub(crate) joining_scripts: ScriptSet,
     pub(crate) unspaced_scripts: ScriptSet,
     pub(crate) shared_symbols: &'static str,
+    #[cfg(feature = "pack-arabic-script")]
+    pub(crate) arabic_script_letters: &'static [(u32, u32, bool)],
     #[cfg(feature = "pack-latin-text")]
     pub(crate) latin_letters: &'static [(u32, u32, bool)],
     #[cfg(feature = "pack-greek-text")]
@@ -167,6 +169,8 @@ macro_rules! install {
                 joining_scripts: script_set($unicode, crate::$tables::JOINING_SCRIPTS),
                 unspaced_scripts: script_set($unicode, crate::$tables::UNSPACED_SCRIPTS),
                 shared_symbols: crate::$tables::SHARED_SYMBOLS,
+                #[cfg(feature = "pack-arabic-script")]
+                arabic_script_letters: crate::$tables::ARABIC_SCRIPT_LETTERS,
                 #[cfg(feature = "pack-latin-text")]
                 latin_letters: crate::$tables::LATIN_LETTERS,
                 #[cfg(feature = "pack-greek-text")]

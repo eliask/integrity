@@ -781,6 +781,7 @@ mod tests {
     mod normalization_conformance;
     #[cfg(all(
         feature = "edition-u18",
+        feature = "pack-arabic-script",
         feature = "pack-latin-text",
         feature = "pack-greek-text",
         feature = "pack-cyrillic-text",

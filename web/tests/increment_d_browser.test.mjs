@@ -258,6 +258,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       { id: "greek-text@1", checked: false },
       { id: "cyrillic-text@1", checked: false },
       { id: "east-asian-text@1", checked: false },
+      { id: "arabic-script@1", checked: false },
     ]);
     assert.equal(packCheck.diffText, "Multiline prose, plus Allowed characters: Latin text");
     assert.match(packCheck.decText, /α \(U\+03B1 GREEK SMALL LETTER ALPHA\) isn't in the selected packs \(Latin text\)\./);

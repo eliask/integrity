@@ -8,6 +8,7 @@
     feature = "scalar-names",
     feature = "emoji-data",
     feature = "pack-latin-text",
+    feature = "pack-arabic-script",
     feature = "pack-east-asian-text"
 ))]
 #![forbid(unsafe_code)]
