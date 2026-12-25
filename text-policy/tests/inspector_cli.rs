@@ -5098,6 +5098,7 @@ mod hostile {
             "--output-bytes",
             "--report-bytes",
             "--findings",
+            "--jobs",
             "--remove",
             "--replace",
         ];

@@ -6,7 +6,10 @@ use std::io::{self, Write};
 
 use text_policy::{Options, PackId, PresetId, RuleId, WITNESSES};
 
-use super::{DEFAULT_FINDINGS, DEFAULT_INPUT_BYTES, REPORT_BYTES_PER_INPUT_BYTE, SCHEMA, facts};
+use super::{
+    DEFAULT_FINDINGS, DEFAULT_INPUT_BYTES, DEFAULT_STREAM_REPORT_BYTES,
+    DEFAULT_STREAM_STORAGE_BYTES, REPORT_BYTES_PER_INPUT_BYTE, SCHEMA, facts,
+};
 
 /// A help page: the reference, or one operation's page.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,7 +76,7 @@ pub(super) fn write(out: &mut impl Write, topic: Topic) -> io::Result<()> {
 /// The options of every operation that takes several inputs.
 const BATCH: &str = "\
 Inputs and caps: --files-from PATH (one path per line, or NUL-ended with --null),
---stdin-filename NAME, --skip-binary, --quiet, --input-bytes N, --findings N and
+--stdin-filename NAME, --skip-binary, --jobs N, --quiet, --input-bytes N, --findings N and
 --report-bytes N. text-inspect --help describes every option.
 ";
 
@@ -332,7 +335,9 @@ directory or a named pipe (outcome skipped, exit 0). A file without a NUL byte t
 not valid UTF-8 is checked as text and refused with its encoding hint. Put --
 before a FILE that starts with -, but a FILE argument - is standard input even after --: name
 a file called - as ./-. --changed-lines DIFF checks the files a diff changes and
-reports only what is on the lines it adds (text-inspect help policy). Each input is checked on its own, with its own caps; one that cannot be read is
+reports only what is on the lines it adds (text-inspect help policy). --jobs N checks several
+files in parallel (one reused 64 KiB buffer per worker) and emits results strictly in input
+order, byte for byte identical to --jobs 1. Each input is checked on its own, with its own caps; one that cannot be read is
 reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
 --quiet and -o --output.
@@ -463,17 +468,30 @@ fn reference(out: &mut impl Write) -> io::Result<()> {
         out,
         "
 Caps, each per input:
-  --input-bytes {DEFAULT_INPUT_BYTES}   bytes of the input; a longer one is not evaluated
+  --input-bytes {DEFAULT_INPUT_BYTES}   bytes of the input; a longer one is not evaluated.
+                measure and policy checks stream inputs of any size with no input cap unless
+                --input-bytes is given; inspect streams up to 4294967295 bytes (review@1's
+                32-bit span ceiling). Whole-input operations (anatomy, explain, compare,
+                target, clean and facts) keep the {DEFAULT_INPUT_BYTES}-byte default
   --storage-bytes {storage}   working storage of inspect, measure, a policy check and
-                explain, scaling with --input-bytes; it is charged as it is used, so inspect, a
-                policy check and explain need none for a text with nothing to list or repair,
-                and measure always needs some; anatomy, compare and the terminal targets use
-                none and do not take it
+                explain. Streaming operations default to {DEFAULT_STREAM_STORAGE_BYTES} bytes
+                (4 MiB) regardless of input size; whole-input operations scale with
+                --input-bytes. It is charged as it is used, so inspect and a policy check
+                need none for a text with nothing to list or repair; anatomy, compare and the
+                terminal targets use none and do not take it
   --output-bytes   bytes --write, -o or --in-place writes, and of each text made on the way
-                to it, such as a cleaned text; 4 per input byte by default
+                to it, such as a cleaned text; unbounded for streaming policy checks unless
+                --input-bytes or --output-bytes is given, and 4 per input byte otherwise
   --report-bytes {report}   bytes of each report, {REPORT_BYTES_PER_INPUT_BYTE} per input byte by default
+                ({DEFAULT_STREAM_REPORT_BYTES} bytes for streaming checks without --input-bytes)
   --findings {DEFAULT_FINDINGS}   entries listed per list; a refusal keeps at most its first {WITNESSES}
                 violations
+Streamed reports for inputs over 64 KiB keep exact verdicts, counts, review@1 locations,
+refusal stage/counts/first-64 violations with places, bounded --detail excerpts on regular
+files, exact repair_count with bounded per-pass repairs, review_note, --final-newline,
+--changed-lines filtering on regular files, and staged -o/--in-place/--write. They omit
+--full-source, --detail full output or diagnostic text, refusal trial clean suggestions,
+composed net changes and per-repair surviving spans, and excerpts on streamed standard input.
 When a cap stops a check, the report names the file, the resource, its amount and the option
 that raises it, and exits 3. A report longer than --report-bytes leaves out optional detail
 (texts, the decoded policy, edition versions), then list entries beyond a refusal's first
