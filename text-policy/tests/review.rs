@@ -892,10 +892,7 @@ fn json_carries_the_classification_edition_and_outcome_for_every_verdict() {
             let ingress = field(&value, "ingress");
             assert_eq!(field(ingress, "encoding").as_str(), Some(encoding));
             assert_eq!(field(ingress, "offset_unit").as_str(), Some(offset_unit));
-            assert_eq!(
-                field(ingress, "consumed_signature"),
-                &json::JcsValue::Null
-            );
+            assert_eq!(field(ingress, "consumed_signature"), &json::JcsValue::Null);
         }
     }
 }

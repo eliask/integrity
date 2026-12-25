@@ -253,8 +253,8 @@ fn malformed_input_is_never_replaced() {
             2..3,
         ),
     ] {
-        let err = text_policy::transform::clean(&recipe(vec![]), policy, input, &options())
-            .unwrap_err();
+        let err =
+            text_policy::transform::clean(&recipe(vec![]), policy, input, &options()).unwrap_err();
         let TransformError::InvalidEncoding(failure, ingress) = err else {
             panic!("{err:?}");
         };

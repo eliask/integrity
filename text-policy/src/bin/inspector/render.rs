@@ -2026,7 +2026,11 @@ pub(super) fn changed_lines(
     }
 }
 
-fn cut_undecided(refused: &Refused, file: &ChangedFile, lines: &LineFilter<'_>) -> Option<Undecided> {
+fn cut_undecided(
+    refused: &Refused,
+    file: &ChangedFile,
+    lines: &LineFilter<'_>,
+) -> Option<Undecided> {
     (refused.is_truncated()
         && refused
             .violations()

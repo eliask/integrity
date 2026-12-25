@@ -856,14 +856,23 @@ fn malformed_input_to_inspect_keeps_the_escaped_source() {
     assert!(review.get("locations").is_none());
     assert_eq!(report.field("source").text(), "a\\xFFb\\u{001B}\\u{202E}");
 
-    let utf16 = pipe(&["--encoding", "utf16le", "--format=json"], b"a\x00\x00\xD8");
+    let utf16 = pipe(
+        &["--encoding", "utf16le", "--format=json"],
+        b"a\x00\x00\xD8",
+    );
     assert_eq!(utf16.status.code(), Some(1));
     let utf16_report = Json::parse(&utf16.stdout);
     let review16 = utf16_report.field("review");
     assert_eq!(review16.field("outcome").text(), "invalid");
     assert_eq!(review16.field("error").text(), "unpaired_high_surrogate");
-    assert_eq!(review16.field("ingress").field("encoding").text(), "utf-16le");
-    assert_eq!(review16.field("ingress").field("offset_unit").text(), "bytes");
+    assert_eq!(
+        review16.field("ingress").field("encoding").text(),
+        "utf-16le"
+    );
+    assert_eq!(
+        review16.field("ingress").field("offset_unit").text(),
+        "bytes"
+    );
     assert!(matches!(
         review16.field("ingress").field("consumed_signature"),
         Json::Null
@@ -6384,7 +6393,10 @@ fn changed_lines_fail_when_a_candidate_refusal_skips_output_checks_or_limits() {
             // Line 1 (unchanged) fails candidate via U+202E.
             // Line 2 (added) holds a\u{0303}\u{200B}\u{0E01}, which passes candidate under
             // prose@1 (U+0303 has Thai in Script_Extensions) and fails output after NFC.
-            ("f.txt", "bad \u{202E}\na\u{0303}\u{200B}\u{0E01}\n".as_bytes()),
+            (
+                "f.txt",
+                "bad \u{202E}\na\u{0303}\u{200B}\u{0E01}\n".as_bytes(),
+            ),
             ("second.diff", diff),
         ],
     );
@@ -6439,7 +6451,11 @@ fn changed_lines_fail_when_a_candidate_refusal_skips_output_checks_or_limits() {
     );
 
     // source@1 with a length limit names only the length limits.
-    std::fs::write(dir.join("f.txt"), "bad \u{202E}\nadded line over limit\n".as_bytes()).unwrap();
+    std::fs::write(
+        dir.join("f.txt"),
+        "bad \u{202E}\nadded line over limit\n".as_bytes(),
+    )
+    .unwrap();
     let limited = run(&["--policy", "source@1", "--limit", "bytes=..10"]);
     assert_eq!(limited.status.code(), Some(1), "{}", shown(&limited));
     assert!(
