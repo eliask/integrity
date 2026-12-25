@@ -2933,17 +2933,18 @@ fn run_admission(
         }
         Admission::Refuse(_) => Status::Refuse,
     };
-    // A policy decides alone, but a pass says when the default review of the accepted text
-    // warns or did not finish, as the debugger does, so no headline reads as clean while the
-    // review warns. The accepted text's signature is consumed, so it is reviewed as a string: a
-    // U+FEFF left at its start is text.
+    // A policy decides alone, but reports say when the default review warns or did not finish,
+    // so no pass or refusal hides warnings (such as U+FFFD alongside another refusal). A pass's
+    // accepted text has its signature consumed, so it is reviewed as a string: a U+FEFF left at
+    // its start is text. A refusal other than an encoding failure reviews the raw input as a
+    // file, matching standalone `text-inspect FILE`.
     let review_note = match admission {
         Admission::Pass(accepted)
             if recipe.is_none()
-                && matches!(
+                && (matches!(
                     args.format,
                     Format::Text | Format::Json | Format::Jsonl | Format::Sarif
-                )
+                ) || args.report_bytes < render::MANDATORY_BOUND)
                 && !args.quiet =>
         {
             review_note(
@@ -2953,6 +2954,22 @@ fn run_admission(
                 Input::str(accepted.as_str()),
                 accepted.as_str().len(),
                 Medium::String,
+            )
+        }
+        Admission::Refuse(refused)
+            if recipe.is_none()
+                && refused.at() != text_policy::CheckPoint::Ingress
+                && (matches!(args.format, Format::Json | Format::Jsonl | Format::Sarif)
+                    || args.report_bytes < render::MANDATORY_BOUND)
+                && !args.quiet =>
+        {
+            review_note(
+                args,
+                policy.edition(),
+                source,
+                args.encoding.to_input(&input),
+                input.len(),
+                Medium::File,
             )
         }
         _ => None,
@@ -3160,14 +3177,21 @@ fn review_note(
     if warnings == 0 {
         return None;
     }
+    let mut reasons: Vec<(&'static str, u64)> = found
+        .reason_counts()
+        .filter(|(reason, _)| reason.class().is_warning())
+        .map(|(reason, count)| (reason.id(), count))
+        .collect();
+    reasons.sort_unstable_by_key(|&(id, _)| id);
     let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec()];
     words.extend(args.input_words());
     words.push(source.command_path());
     let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
-    Some(render::ReviewNote::Warns(
+    Some(render::ReviewNote::Warns {
         warnings,
-        change_list::shell_line(&words),
-    ))
+        reasons,
+        command: change_list::shell_line(&words),
+    })
 }
 
 /// What `-o`, `--write` and `--in-place` write: the accepted `text` in the input's encoding,

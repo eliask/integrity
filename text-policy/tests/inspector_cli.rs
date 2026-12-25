@@ -6505,7 +6505,7 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     let runs = log.field("runs").list();
     assert_eq!(runs[0].field("columnKind").text(), "unicodeCodePoints");
     let results = runs[0].field("results").list();
-    assert_eq!(results.len(), 1);
+    assert_eq!(results.len(), 2);
     assert_eq!(results[0].field("ruleId").text(), "bidi-controls@1");
     assert_eq!(results[0].field("level").text(), "error");
     assert_eq!(
@@ -6518,13 +6518,31 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
         "bidi.rs"
     );
     assert_eq!(location.field("region").field("startColumn").num(), 2);
+    assert_eq!(results[1].field("ruleId").text(), "review-warnings");
+    assert_eq!(results[1].field("level").text(), "note");
+    assert!(
+        results[1]
+            .field("message")
+            .field("text")
+            .text()
+            .contains("direction-override: 1")
+    );
+    assert_eq!(
+        results[1]
+            .field("properties")
+            .field("reasons")
+            .field("direction-override")
+            .num(),
+        1
+    );
     let invocation = &runs[0].field("invocations").list()[0];
     assert_eq!(invocation.field("exitCode").num(), 1);
     assert_eq!(invocation.field("executionSuccessful"), &Json::Bool(true));
     // A code-scanning viewer explains each rule the results name, in the catalogue's words.
     let rules = runs[0].field("tool").field("driver").field("rules").list();
-    assert_eq!(rules.len(), 1);
+    assert_eq!(rules.len(), 2);
     assert_eq!(rules[0].field("id").text(), "bidi-controls@1");
+    assert_eq!(rules[1].field("id").text(), "review-warnings");
     assert!(
         rules[0]
             .field("helpUri")
@@ -7697,53 +7715,167 @@ fn refuse_hidden_deletions_keeps_substitutions_and_refuses_invisibles() {
 }
 
 #[test]
-fn policy_pass_carries_review_note_in_json_jsonl_and_sarif() {
+fn policy_pass_and_refusal_carry_review_note_with_reasons_in_json_jsonl_and_sarif() {
     let dir = scratch(
         "review-note-formats",
         &[
-            ("warn.txt", "p\u{0430}ypal\n".as_bytes()),
+            ("warn.txt", "p\u{0430}ypal \u{FFFD}\n".as_bytes()),
+            ("refuse.txt", "a\u{202E}b \u{FFFD}\n".as_bytes()),
+            ("refuse_clean.txt", b"a\nb\n"),
+            ("bad.txt", b"a\xffb"),
             ("clean.txt", b"plain text\n"),
         ],
     );
 
     let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
 
-    // Passing file with review warning carries review_note in JSON and JSONL, and note in SARIF.
+    // Passing file with review warnings carries review_note with reason counts in JSON, JSONL and SARIF.
     let json_warn = run(&["--policy", "source@1", "--format", "json", "warn.txt"]);
     assert_eq!(json_warn.status.code(), Some(0), "{}", text(&json_warn));
     let doc = Json::parse(&json_warn.stdout);
     assert_eq!(doc.field("outcome").text(), "pass");
-    assert_eq!(doc.field("review_note").field("warnings").num(), 1);
-    assert!(
-        doc.field("review_note")
-            .field("command")
-            .text()
-            .contains("warn.txt")
+    let note = doc.field("review_note");
+    assert_eq!(note.field("warnings").num(), 2);
+    assert_eq!(note.field("reasons").field("mixed-script-word").num(), 1);
+    assert_eq!(
+        note.field("reasons").field("replacement-character").num(),
+        1
     );
+    assert!(note.field("command").text().contains("warn.txt"));
     assert!(!text(&json_warn).contains("\"review\":"));
 
     let jsonl_warn = run(&["--policy", "source@1", "--format", "jsonl", "warn.txt"]);
     assert_eq!(jsonl_warn.status.code(), Some(0), "{}", text(&jsonl_warn));
     let line = Json::parse(jsonl_warn.stdout.trim_ascii());
     assert_eq!(line.field("outcome").text(), "pass");
-    assert_eq!(line.field("review_note").field("warnings").num(), 1);
+    let line_note = line.field("review_note");
+    assert_eq!(line_note.field("warnings").num(), 2);
+    assert_eq!(
+        line_note
+            .field("reasons")
+            .field("replacement-character")
+            .num(),
+        1
+    );
 
     let sarif_warn = run(&["--policy", "source@1", "--format", "sarif", "warn.txt"]);
     assert_eq!(sarif_warn.status.code(), Some(0), "{}", text(&sarif_warn));
-    let sarif_text = text(&sarif_warn);
+    let sarif_doc = Json::parse(&sarif_warn.stdout);
+    let sarif_res = &sarif_doc.field("runs").list()[0].field("results").list()[0];
+    assert_eq!(sarif_res.field("ruleId").text(), "review-warnings");
+    assert_eq!(sarif_res.field("level").text(), "note");
     assert!(
-        sarif_text.contains("\"ruleId\":\"review-warnings\""),
-        "{sarif_text}"
+        sarif_res
+            .field("message")
+            .field("text")
+            .text()
+            .contains(
+                "the review warns about 2 places (mixed-script-word: 1, replacement-character: 1; \
+                 run text-inspect warn.txt)"
+            ),
+        "{}",
+        text(&sarif_warn)
     );
-    assert!(sarif_text.contains("\"level\":\"note\""), "{sarif_text}");
-    assert!(
-        sarif_text.contains("the review warns about 1 place (run text-inspect warn.txt)"),
-        "{sarif_text}"
+    assert_eq!(sarif_res.field("properties").field("warnings").num(), 2);
+    assert_eq!(
+        sarif_res
+            .field("properties")
+            .field("reasons")
+            .field("mixed-script-word")
+            .num(),
+        1
     );
-    assert!(
-        sarif_text.contains("\"id\":\"review-warnings\""),
-        "{sarif_text}"
+    assert_eq!(
+        sarif_res
+            .field("properties")
+            .field("reasons")
+            .field("replacement-character")
+            .num(),
+        1
     );
+    assert!(text(&sarif_warn).contains("\"id\":\"review-warnings\""));
+
+    // Refused file (non-ingress) also carries review_note in JSON, JSONL and SARIF, exposing U+FFFD.
+    let json_ref = run(&["--policy", "source@1", "--format", "json", "refuse.txt"]);
+    assert_eq!(json_ref.status.code(), Some(1), "{}", text(&json_ref));
+    let ref_doc = Json::parse(&json_ref.stdout);
+    assert_eq!(ref_doc.field("outcome").text(), "refuse");
+    let ref_note = ref_doc.field("review_note");
+    assert_eq!(ref_note.field("warnings").num(), 2);
+    assert_eq!(
+        ref_note.field("reasons").field("direction-override").num(),
+        1
+    );
+    assert_eq!(
+        ref_note
+            .field("reasons")
+            .field("replacement-character")
+            .num(),
+        1
+    );
+    assert!(ref_note.field("command").text().contains("refuse.txt"));
+
+    let jsonl_ref = run(&["--policy", "source@1", "--format", "jsonl", "refuse.txt"]);
+    assert_eq!(jsonl_ref.status.code(), Some(1), "{}", text(&jsonl_ref));
+    let ref_line = Json::parse(jsonl_ref.stdout.trim_ascii());
+    assert_eq!(ref_line.field("outcome").text(), "refuse");
+    assert_eq!(
+        ref_line
+            .field("review_note")
+            .field("reasons")
+            .field("replacement-character")
+            .num(),
+        1
+    );
+
+    let sarif_ref = run(&["--policy", "source@1", "--format", "sarif", "refuse.txt"]);
+    assert_eq!(sarif_ref.status.code(), Some(1), "{}", text(&sarif_ref));
+    let sarif_ref_doc = Json::parse(&sarif_ref.stdout);
+    let sarif_ref_results = sarif_ref_doc.field("runs").list()[0]
+        .field("results")
+        .list();
+    let note_res = sarif_ref_results
+        .iter()
+        .find(|r| r.field("ruleId").text() == "review-warnings")
+        .expect("SARIF refusal should contain review-warnings note");
+    assert_eq!(note_res.field("level").text(), "note");
+    assert_eq!(
+        note_res
+            .field("properties")
+            .field("reasons")
+            .field("replacement-character")
+            .num(),
+        1
+    );
+    assert_eq!(
+        note_res
+            .field("properties")
+            .field("reasons")
+            .field("direction-override")
+            .num(),
+        1
+    );
+
+    // Refusal with no review warnings omits review_note and review-warnings.
+    let json_ref_clean = run(&[
+        "--policy",
+        "label@1",
+        "--format",
+        "json",
+        "refuse_clean.txt",
+    ]);
+    assert_eq!(
+        json_ref_clean.status.code(),
+        Some(1),
+        "{}",
+        text(&json_ref_clean)
+    );
+    assert!(!text(&json_ref_clean).contains("review_note"));
+
+    // Ingress refusal (invalid UTF-8) omits review_note.
+    let json_bad = run(&["--policy", "source@1", "--format", "json", "bad.txt"]);
+    assert_eq!(json_bad.status.code(), Some(1), "{}", text(&json_bad));
+    assert!(!text(&json_bad).contains("review_note"));
 
     // Clean passing file omits review_note and SARIF result.
     let json_clean = run(&["--policy", "source@1", "--format", "json", "clean.txt"]);

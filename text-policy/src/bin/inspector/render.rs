@@ -808,13 +808,45 @@ pub(super) fn human_edition(out: &mut impl Write, args: &Args, edition: Edition)
 /// nothing, or `accepted with N repairs`, which says the output differs from the input.
 /// `; the review warns about 2 places (run text-inspect FILE)`: the policy alone decides, but a
 /// pass never reads as clean while the review warns.
-/// What the default review says beside a pass, when it is not all clear.
+/// What the default review says beside a pass or refusal, when it is not all clear.
 #[derive(Clone)]
 pub(super) enum ReviewNote {
-    /// The review warns about this many places, which the command shows.
-    Warns(u64, String),
+    /// The review warns about this many places across these warning reason IDs, which the command
+    /// shows.
+    Warns {
+        warnings: u64,
+        reasons: Vec<(&'static str, u64)>,
+        command: String,
+    },
     /// The review stopped, for this reason, so the text is not known to be clear.
     Unfinished(String),
+}
+
+impl ReviewNote {
+    fn write_json(&self, out: &mut impl Write) -> fmt::Result {
+        match self {
+            Self::Warns {
+                warnings,
+                reasons,
+                command,
+            } => {
+                out.write_str("{\"command\":")?;
+                records::string(out, command, true)?;
+                out.write_str(",\"reasons\":{")?;
+                for (i, (id, count)) in reasons.iter().enumerate() {
+                    comma(out, i)?;
+                    records::string(out, id, true)?;
+                    write!(out, ":{count}")?;
+                }
+                write!(out, "}},\"warnings\":{warnings}}}")
+            }
+            Self::Unfinished(reason) => {
+                out.write_str("{\"unfinished\":")?;
+                records::string(out, reason, true)?;
+                out.write_char('}')
+            }
+        }
+    }
 }
 
 /// Why an operation on an input of `len` bytes stopped, in the words a stop gives.
@@ -826,7 +858,9 @@ pub(super) fn stop_reason(error: OperationError, len: usize) -> String {
 
 pub(super) fn review_note(out: &mut impl Write, review: Option<&ReviewNote>) -> fmt::Result {
     match review {
-        Some(ReviewNote::Warns(warnings, command)) => write!(
+        Some(ReviewNote::Warns {
+            warnings, command, ..
+        }) => write!(
             out,
             "; the review warns about {warnings} place{} (run {command})",
             s(*warnings)
@@ -2856,18 +2890,9 @@ pub(super) fn admission(
                 )?;
             }
             json_cleaning(out, args, cut, edition, report_of)?;
-            match report_of.review.as_ref() {
-                Some(ReviewNote::Warns(warnings, command)) => {
-                    out.write_str(",\"review_note\":{\"command\":")?;
-                    records::string(out, command, true)?;
-                    write!(out, ",\"warnings\":{warnings}}}")?;
-                }
-                Some(ReviewNote::Unfinished(reason)) => {
-                    out.write_str(",\"review_note\":{\"unfinished\":")?;
-                    records::string(out, reason, true)?;
-                    out.write_char('}')?;
-                }
-                None => {}
+            if let Some(review) = report_of.review.as_ref() {
+                out.write_str(",\"review_note\":")?;
+                review.write_json(out)?;
             }
             file_checks(out, args, edition, &source.display, &mut locator, checks)?;
             if writes {
@@ -2905,28 +2930,6 @@ pub(super) fn admission(
                     cleaned,
                     report_of.review.as_ref(),
                 )?;
-                if args.format == Format::Sarif
-                    && let Some(review) = report_of.review.as_ref()
-                {
-                    let message = match review {
-                        ReviewNote::Warns(warnings, command) => format!(
-                            "the review warns about {warnings} place{} (run {command})",
-                            s(*warnings)
-                        ),
-                        ReviewNote::Unfinished(reason) => {
-                            format!("the review did not finish: {reason}")
-                        }
-                    };
-                    diagnostic::line(
-                        out,
-                        diagnostic::Style::Sarif,
-                        &source.display,
-                        "note",
-                        None,
-                        "review-warnings",
-                        &message,
-                    )?;
-                }
                 if let Some(conflict) = bom_conflict(input, args.encoding).filter(|_| text(args)) {
                     writeln!(out, "  {conflict}")?;
                 }
@@ -3168,6 +3171,41 @@ pub(super) fn admission(
                     }
                 }
             }
+        }
+        if args.format == Format::Sarif
+            && let Some(review) = report_of.review.as_ref()
+        {
+            let message = match review {
+                ReviewNote::Warns {
+                    warnings,
+                    reasons,
+                    command,
+                } => {
+                    let breakdown = reasons
+                        .iter()
+                        .map(|(id, count)| format!("{id}: {count}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!(
+                        "the review warns about {warnings} place{} ({breakdown}; run {command})",
+                        s(*warnings)
+                    )
+                }
+                ReviewNote::Unfinished(reason) => {
+                    format!("the review did not finish: {reason}")
+                }
+            };
+            let mut properties = String::new();
+            review.write_json(&mut properties)?;
+            diagnostic::sarif_result_with_properties(
+                out,
+                &source.display,
+                "note",
+                None,
+                "review-warnings",
+                &message,
+                Some(&properties),
+            )?;
         }
         file_checks(out, args, edition, &source.display, &mut locator, checks)?;
         if !text(args) {
@@ -4273,7 +4311,9 @@ pub(super) fn terminal(
         }
         // A paste that runs nothing by itself can still carry hidden text the review warns of.
         match review.filter(|_| head.status == Status::Pass) {
-            Some(ReviewNote::Warns(warnings, command)) => writeln!(
+            Some(ReviewNote::Warns {
+                warnings, command, ..
+            }) => writeln!(
                 out,
                 "  terminal-paste checks what a paste does at a prompt, and the review warns \
                  about {warnings} place{} in the text: run {command}",
@@ -4832,7 +4872,7 @@ fn rule_descriptor(out: &mut impl Write, id: &str) -> fmt::Result {
                 "Read the note; it names the option that lists more.",
             ),
             "review-warnings" => (
-                "The policy passed, but the default review@1 check warns or did not finish.",
+                "The default review@1 check warns or did not finish.",
                 "Run text-inspect on the file without --policy to inspect the review warnings.",
             ),
             _ => ("A finding of text-inspect.", "See the inspector guide."),
