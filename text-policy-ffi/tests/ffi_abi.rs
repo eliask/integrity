@@ -3936,7 +3936,11 @@ fn recipe_errors_and_malformed_input_are_told_apart() {
     let lone = [0x61, 0xD800];
     // Each record names the input's form, so its location reads alone; a cleaning consumes the
     // byte-order mark its policy strips, as admission does, and a transform reads it as text.
+    // Directly before `#!`, a byte-order mark is never consumed, even on malformed input.
     let signed = Text::Bytes(TP_ENCODING_UTF8, b"\xEF\xBB\xBFa\xFF");
+    let signed_shebang = Text::Bytes(TP_ENCODING_UTF8, b"\xEF\xBB\xBF#!/bin/sh\n\xFF");
+    let signed_shebang_le = Text::Bytes(TP_ENCODING_UTF16_LE, b"\xFF\xFE#\x00!\x00\x00\xD8");
+    let signed_shebang_be = Text::Bytes(TP_ENCODING_UTF16_BE, b"\xFE\xFF\x00#\x00!\xD8\x00");
     for (who, input, malformed) in [
         (
             None,
@@ -3963,6 +3967,26 @@ fn recipe_errors_and_malformed_input_are_told_apart() {
             "{\"error\":\"invalid_utf8\",\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\
              \"offset_unit\":\"bytes\"},\"location\":{\"kind\":\"exact\",\"span\":[4,5]}}",
         ),
+        (
+            Some(strip.cast_const()),
+            signed_shebang,
+            "{\"error\":\"invalid_utf8\",\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\
+             \"offset_unit\":\"bytes\"},\"location\":{\"kind\":\"exact\",\"span\":[13,14]}}",
+        ),
+        (
+            Some(strip.cast_const()),
+            signed_shebang_le,
+            "{\"error\":\"unpaired_high_surrogate\",\"ingress\":{\"consumed_signature\":null,\
+             \"encoding\":\"utf-16le\",\"offset_unit\":\"bytes\"},\"location\":{\"kind\":\"exact\",\
+             \"span\":[6,8]}}",
+        ),
+        (
+            Some(strip.cast_const()),
+            signed_shebang_be,
+            "{\"error\":\"unpaired_high_surrogate\",\"ingress\":{\"consumed_signature\":null,\
+             \"encoding\":\"utf-16be\",\"offset_unit\":\"bytes\"},\"location\":{\"kind\":\"exact\",\
+             \"span\":[6,8]}}",
+        ),
     ] {
         let (status, cleaning, message) = clean_raw(who, REMOVE_ETX.as_bytes(), input, &options);
         assert_eq!((status, message.as_str()), (TP_STATUS_OK, ""));
@@ -3972,6 +3996,51 @@ fn recipe_errors_and_malformed_input_are_told_apart() {
             (outcome, proposed, json.as_str()),
             (TP_CLEANING_INVALID_ENCODING, None, malformed)
         );
+    }
+    // Check tp_admission_refusal_info and tp_admission_json agree on BOM before #! vs plain BOM.
+    for (encoding, bytes, expected_sig_len, expected_sig_json) in [
+        (
+            TP_ENCODING_UTF8,
+            b"\xEF\xBB\xBFa\xFF".as_slice(),
+            3u64,
+            "\"consumed_signature\":[0,3]",
+        ),
+        (
+            TP_ENCODING_UTF8,
+            b"\xEF\xBB\xBF#!/bin/sh\n\xFF".as_slice(),
+            0u64,
+            "\"consumed_signature\":null",
+        ),
+        (
+            TP_ENCODING_UTF16_LE,
+            b"\xFF\xFE#\x00!\x00\x00\xD8".as_slice(),
+            0u64,
+            "\"consumed_signature\":null",
+        ),
+        (
+            TP_ENCODING_UTF16_BE,
+            b"\xFE\xFF\x00#\x00!\xD8\x00".as_slice(),
+            0u64,
+            "\"consumed_signature\":null",
+        ),
+    ] {
+        let (status, admission) = admit_bytes(strip.cast_const(), encoding, bytes, &options, false);
+        assert_eq!(status, TP_STATUS_OK);
+        let mut info = tp_refusal_info_t {
+            size: u32::try_from(size_of::<tp_refusal_info_t>()).unwrap_or(0),
+            ..tp_refusal_info_t::default()
+        };
+        // SAFETY: `admission` is live and `info` is initialized and writable.
+        assert_eq!(
+            unsafe { tp_admission_refusal_info(admission, &raw mut info) },
+            TP_STATUS_OK
+        );
+        assert_eq!(info.stage, TP_STAGE_INGRESS);
+        assert_eq!(info.signature_len, expected_sig_len);
+        let json = admission_json(admission);
+        assert!(json.contains(expected_sig_json), "{json}");
+        // SAFETY: Freed once.
+        unsafe { tp_admission_free(admission) };
     }
     // Arguments and caps fail as an admission's do, with no handle and no diagnostic.
     let long = Text::Bytes(TP_ENCODING_UTF8, b"abc");

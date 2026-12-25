@@ -2040,6 +2040,18 @@ test("a refusal names its input's form and units, as a pass does", () => {
       encoding: "utf-8",
       offset_unit: "bytes",
     });
+
+    // Malformed input with a leading BOM consumes it unless #! immediately follows.
+    const signedBad = new Uint8Array([0xef, 0xbb, 0xbf, 0x61, 0xff]);
+    const signedShebangBad = new Uint8Array([
+      0xef, 0xbb, 0xbf, 0x23, 0x21, 0x2f, 0x62, 0x69, 0x6e, 0x2f, 0x73, 0x68, 0x0a, 0xff,
+    ]);
+    const expectedPlainBom = { consumed_signature: [0, 3], encoding: "utf-8", offset_unit: "bytes" };
+    const expectedShebangBom = { consumed_signature: null, encoding: "utf-8", offset_unit: "bytes" };
+    assert.deepEqual(policy.admit(signedBad, options).ingress, expectedPlainBom);
+    assert.deepEqual(policy.clean(REMOVE_ETX, signedBad, options).ingress, expectedPlainBom);
+    assert.deepEqual(policy.admit(signedShebangBad, options).ingress, expectedShebangBom);
+    assert.deepEqual(policy.clean(REMOVE_ETX, signedShebangBad, options).ingress, expectedShebangBom);
   });
 });
 

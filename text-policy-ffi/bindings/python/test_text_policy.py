@@ -1613,13 +1613,18 @@ class TestCleaning(unittest.TestCase):
                 policy.clean(REMOVE_ETX, "abc", tp.Options.for_max_input(4))
             self.assertEqual(ctx.exception.status, tp.STATUS_INPUT_TOO_LARGE)
         # A cleaning consumes the byte-order mark its policy strips, as admission does; a
-        # transform reads it as text.
+        # transform reads it as text. Directly before #!, it is never consumed.
         signed = b"\xef\xbb\xbfa\xff"
+        signed_shebang = b"\xef\xbb\xbf#!/bin/sh\n\xff"
         with tp.Policy.build(edition=EDITION_ID, preset="prose@1", bom="strip") as policy:
             cleaned = policy.clean(REMOVE_ETX, signed, options)
             self.assertEqual(cleaned.ingress, {**in_bytes, "consumed_signature": [0, 3]})
             self.assertEqual(cleaned.ingress, policy.admit(signed, options).ingress)
+            cleaned_shebang = policy.clean(REMOVE_ETX, signed_shebang, options)
+            self.assertEqual(cleaned_shebang.ingress, in_bytes)
+            self.assertEqual(cleaned_shebang.ingress, policy.admit(signed_shebang, options).ingress)
         self.assertEqual(tp.transform(REMOVE_ETX, signed, options).ingress, in_bytes)
+        self.assertEqual(tp.transform(REMOVE_ETX, signed_shebang, options).ingress, in_bytes)
 
 
 class _OtherAbiLibrary:

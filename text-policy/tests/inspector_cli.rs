@@ -6023,6 +6023,74 @@ fn a_byte_order_mark_before_a_shebang_is_never_read_as_the_signature() {
         "{}",
         shown(&inspected)
     );
+    // Malformed input starting with U+FEFF before #! keeps consumed_signature null, matching
+    // decode; a malformed file with U+FEFF not before #! still reports [0, 3].
+    let shebang_path = temp_file("bom-shebang-invalid.sh");
+    let plain_path = temp_file("bom-plain-invalid.txt");
+    std::fs::write(&shebang_path, b"\xEF\xBB\xBF#!/bin/sh\n\xFF").unwrap();
+    std::fs::write(&plain_path, b"\xEF\xBB\xBFa\xFF").unwrap();
+    let shebang_out = pipe(
+        &[
+            "--policy",
+            "source@1",
+            "--format=json",
+            shebang_path.to_str().unwrap(),
+        ],
+        b"",
+    );
+    let plain_out = pipe(
+        &[
+            "--policy",
+            "source@1",
+            "--format=json",
+            plain_path.to_str().unwrap(),
+        ],
+        b"",
+    );
+    let _ = std::fs::remove_file(&shebang_path);
+    let _ = std::fs::remove_file(&plain_path);
+    assert_eq!(
+        shebang_out.status.code(),
+        Some(1),
+        "{}",
+        shown(&shebang_out)
+    );
+    assert_eq!(plain_out.status.code(), Some(1), "{}", shown(&plain_out));
+    let shebang_json = Json::parse(&shebang_out.stdout);
+    let plain_json = Json::parse(&plain_out.stdout);
+    assert_eq!(
+        shebang_json.field("ingress").field("consumed_signature"),
+        &Json::Null
+    );
+    assert_eq!(
+        shebang_json
+            .field("refusal")
+            .field("ingress")
+            .field("consumed_signature"),
+        &Json::Null
+    );
+    assert_eq!(
+        first_violation(&shebang_json)
+            .field("reason")
+            .field("error")
+            .text(),
+        "invalid_utf8"
+    );
+    assert_eq!(
+        plain_json
+            .field("ingress")
+            .field("consumed_signature")
+            .span(),
+        0..3
+    );
+    assert_eq!(
+        plain_json
+            .field("refusal")
+            .field("ingress")
+            .field("consumed_signature")
+            .span(),
+        0..3
+    );
 }
 
 /// Text that looks like UTF-16 read as UTF-8 says so, as the next step a refusal gives; an empty
