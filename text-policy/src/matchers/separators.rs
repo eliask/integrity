@@ -4,8 +4,10 @@
 
 use bounded_unicode::{Script, ScriptSet};
 
+use super::Event;
 use super::context::{CJK_PUNCTUATION, cjk_scripts, is_fullwidth_ascii};
-use super::{Emit, Event};
+use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
+use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind};
 
 fn is_ogham_letter(edition: Edition, ogam: Option<Script>, scalar: char) -> bool {
@@ -27,105 +29,209 @@ fn is_cjk_context_scalar(edition: Edition, cjk_scripts: ScriptSet, scalar: char)
             .is_some_and(|scripts| scripts.intersects(cjk_scripts))
 }
 
-/// Each no-break or typographic width space (U+00A0, U+2000..=U+200A, U+202F, U+205F), and each
-/// U+3000 that `nonstandard-separators@1` matches, such as one a Japanese input method typed
-/// between Latin words, each replaced by U+0020.
-pub(super) fn space_variants(
+/// Trigger predicate for `nonstandard-separators@1`.
+#[inline]
+pub(crate) const fn nonstandard_separators_trigger(scalar: char) -> bool {
+    matches!(scalar, '\u{2028}' | '\u{2029}' | '\u{1680}' | '\u{3000}')
+}
+
+/// Trigger predicate for `space-variants@1`.
+#[inline]
+pub(crate) const fn space_variants_trigger(scalar: char) -> bool {
+    matches!(
+        scalar,
+        '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+    )
+}
+
+#[derive(Clone, Copy)]
+enum SepState {
+    Idle,
+    Ogham {
+        start: usize,
+        end: usize,
+        prev_ogam: bool,
+    },
+    Ideographic {
+        start: usize,
+        count: usize,
+        prev_cjk: bool,
+    },
+}
+
+/// Resumable `RuleMachine` for both `nonstandard-separators@1` (`separators = true`) and
+/// `space-variants@1` (`separators = false`).
+pub(crate) struct SeparatorsMachine {
     edition: Edition,
-    text: &str,
-    emit: &mut Emit<'_>,
-) -> Result<(), Exhaustion> {
-    scan(edition, text, Rule::SpaceVariants, emit)
+    separators: bool,
+    ogam: Option<Script>,
+    cjk_scripts: ScriptSet,
+    state: SepState,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Rule {
-    NonstandardSeparators,
-    SpaceVariants,
-}
-
-/// Every U+2028 and U+2029, U+1680 without an Ogham letter on either side, and each U+3000 of a
-/// run with no CJK letter, listed CJK punctuation, U+3007 or fullwidth ASCII form
-/// (U+FF01..=U+FF5E) on either side.
-pub(super) fn nonstandard_separators(
-    edition: Edition,
-    text: &str,
-    emit: &mut Emit<'_>,
-) -> Result<(), Exhaustion> {
-    scan(edition, text, Rule::NonstandardSeparators, emit)
-}
-
-/// The separators `rule` matches, in text order: the context of a U+3000 is the same for both.
-fn scan(edition: Edition, text: &str, rule: Rule, emit: &mut Emit<'_>) -> Result<(), Exhaustion> {
-    let separators = rule == Rule::NonstandardSeparators;
-    let ogam = edition.unicode().script_from_name("Ogam");
-    let cjk_scripts = cjk_scripts(edition);
-    let mut prev_ogam = false;
-    let mut prev_cjk = false;
-    let mut cjk_space_run: Option<bool> = None;
-    let mut chars = text.char_indices();
-    while let Some((at, scalar)) = chars.next() {
-        let span = at..at + scalar.len_utf8();
-        let kind = || MatchKind::Scalar {
-            scalar,
-            classes: edition.classes(scalar),
-        };
-        if scalar != '\u{3000}' {
-            cjk_space_run = None;
+impl SeparatorsMachine {
+    pub(crate) fn new(edition: Edition, separators: bool) -> Self {
+        Self {
+            edition,
+            separators,
+            ogam: if separators {
+                edition.unicode().script_from_name("Ogam")
+            } else {
+                None
+            },
+            cjk_scripts: cjk_scripts(edition),
+            state: SepState::Idle,
         }
-        match scalar {
-            '\u{2028}' | '\u{2029}' => {
-                prev_ogam = false;
-                prev_cjk = false;
-                if separators {
-                    emit(Event::complete(span, kind()))?;
-                }
-            }
-            '\u{1680}' => {
+    }
+
+    fn flush(
+        &mut self,
+        after: Option<char>,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        let state = self.state;
+        self.state = SepState::Idle;
+        match state {
+            SepState::Idle => Ok(()),
+            SepState::Ogham {
+                start,
+                end,
+                prev_ogam,
+            } => {
                 let has_ogam = prev_ogam
-                    || chars
-                        .as_str()
-                        .chars()
-                        .next()
-                        .is_some_and(|next| is_ogham_letter(edition, ogam, next));
-                prev_ogam = false;
-                prev_cjk = false;
-                if !has_ogam && separators {
-                    emit(Event::complete(span, kind()))?;
+                    || after.is_some_and(|next| is_ogham_letter(self.edition, self.ogam, next));
+                if !has_ogam && self.separators {
+                    let scalar = '\u{1680}';
+                    let kind = MatchKind::Scalar {
+                        scalar,
+                        classes: self.edition.classes(scalar),
+                    };
+                    emit(Event::complete(start..end, kind), acct)?;
                 }
+                Ok(())
             }
-            '\u{3000}' => {
-                let has_cjk = if let Some(valid) = cjk_space_run {
-                    valid
-                } else if prev_cjk {
-                    true
-                } else {
-                    chars
-                        .as_str()
-                        .chars()
-                        .find(|&next| next != '\u{3000}')
-                        .is_some_and(|next| is_cjk_context_scalar(edition, cjk_scripts, next))
-                };
-                prev_ogam = false;
-                prev_cjk = false;
-                cjk_space_run = Some(has_cjk);
-                if !has_cjk && separators {
-                    emit(Event::complete(span, MatchKind::IdeographicSpaceContext))?;
-                } else if !has_cjk {
-                    emit(Event::repair(span, kind(), " "))?;
+            SepState::Ideographic {
+                start,
+                count,
+                prev_cjk,
+            } => {
+                let has_cjk = prev_cjk
+                    || after.is_some_and(|next| {
+                        is_cjk_context_scalar(self.edition, self.cjk_scripts, next)
+                    });
+                if !has_cjk {
+                    let len = '\u{3000}'.len_utf8();
+                    let classes = self.edition.classes('\u{3000}');
+                    for i in 0..count {
+                        let at = start + i * len;
+                        let event = if self.separators {
+                            Event::complete(at..at + len, MatchKind::IdeographicSpaceContext)
+                        } else {
+                            Event::repair(
+                                at..at + len,
+                                MatchKind::Scalar {
+                                    scalar: '\u{3000}',
+                                    classes,
+                                },
+                                " ",
+                            )
+                        };
+                        emit(event, acct)?;
+                    }
                 }
-            }
-            _ if edition.unicode().is_mark(scalar) => {}
-            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' if !separators => {
-                prev_ogam = false;
-                prev_cjk = false;
-                emit(Event::repair(span, kind(), " "))?;
-            }
-            _ => {
-                prev_ogam = is_ogham_letter(edition, ogam, scalar);
-                prev_cjk = is_cjk_context_scalar(edition, cjk_scripts, scalar);
+                Ok(())
             }
         }
     }
-    Ok(())
+}
+
+impl RuleMachine for SeparatorsMachine {
+    fn push_scalar(
+        &mut self,
+        scalar: char,
+        facts: ScalarFacts,
+        ctx: &SharedContext,
+        start: usize,
+        end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        if let SepState::Ideographic { count, .. } = &mut self.state
+            && scalar == '\u{3000}'
+        {
+            *count += 1;
+            return Ok(());
+        }
+
+        // Flush any open Ogham or U+3000 run against `scalar` before handling `scalar`.
+        let prev_was_space_sep = !matches!(self.state, SepState::Idle);
+        self.flush(Some(scalar), acct, emit)?;
+
+        match scalar {
+            '\u{2028}' | '\u{2029}' if self.separators => {
+                emit(
+                    Event::complete(
+                        start..end,
+                        MatchKind::Scalar {
+                            scalar,
+                            classes: facts.classes,
+                        },
+                    ),
+                    acct,
+                )?;
+            }
+            '\u{1680}' if self.separators => {
+                let prev_ogam = !prev_was_space_sep
+                    && ctx
+                        .prev_non_mark
+                        .is_some_and(|prev| is_ogham_letter(self.edition, self.ogam, prev));
+                self.state = SepState::Ogham {
+                    start,
+                    end,
+                    prev_ogam,
+                };
+            }
+            '\u{3000}' => {
+                let prev_cjk = !prev_was_space_sep
+                    && ctx.prev_non_mark.is_some_and(|prev| {
+                        is_cjk_context_scalar(self.edition, self.cjk_scripts, prev)
+                    });
+                self.state = SepState::Ideographic {
+                    start,
+                    count: 1,
+                    prev_cjk,
+                };
+            }
+            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' if !self.separators => {
+                emit(
+                    Event::repair(
+                        start..end,
+                        MatchKind::Scalar {
+                            scalar,
+                            classes: facts.classes,
+                        },
+                        " ",
+                    ),
+                    acct,
+                )?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn finish(
+        &mut self,
+        _end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        self.flush(None, acct, emit)
+    }
+
+    #[inline]
+    fn is_idle(&self) -> bool {
+        matches!(self.state, SepState::Idle)
+    }
 }

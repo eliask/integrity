@@ -8,22 +8,28 @@
 
 use std::ops::Range;
 
-use crate::accounting::{Accounting, AccountingMatchMeter};
+use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind, PolicyMatcher, Repertoire, RuleId};
 
 mod blanks;
+#[cfg(all(test, feature = "edition-u18"))]
+mod chunk_invariance;
 pub(crate) mod context;
+pub(crate) mod core;
 mod debris;
-mod direction;
+pub(crate) mod dispatcher;
 mod emoji;
 mod invisibles;
 mod marks;
+mod non_nfc;
 mod scalars;
 mod separators;
 mod tags;
 mod whitespace;
 mod words;
 
+pub(crate) use core::rule_bit;
+pub(crate) use dispatcher::FusedDispatcher;
 pub use invisibles::InvisibleExemption;
 pub(crate) use words::{is_word_transparent, joins_word};
 
@@ -76,10 +82,19 @@ impl Event<'_> {
 pub(crate) fn is_emoji(edition: Edition, scalar: char) -> bool {
     let mut buffer = [0; 4];
     let mut found = false;
-    emoji::emoji(edition, scalar.encode_utf8(&mut buffer), &mut |_| {
+    let mut acct = Accounting::new(None);
+    let mut sink = |_: Event<'_>, _: &mut Accounting<'_>| {
         found = true;
         Ok(())
-    })
+    };
+    dispatcher::run_single_step3_rule(
+        edition,
+        scalar.encode_utf8(&mut buffer),
+        Start::Input,
+        RuleId::EMOJI_V1,
+        &mut acct,
+        &mut sink,
+    )
     .is_ok()
         && found
 }
@@ -89,25 +104,6 @@ pub(crate) fn is_emoji(edition: Edition, scalar: char) -> bool {
 pub(crate) enum Matcher<'a> {
     Rule(RuleId),
     Repertoire(&'a Repertoire, crate::profile::repertoire::DelegatedClasses),
-}
-
-impl<'a> Matcher<'a> {
-    /// The matcher a policy with this repertoire runs for `matcher`.
-    pub(crate) fn of(
-        matcher: PolicyMatcher,
-        repertoire: &'a Repertoire,
-        delegated: crate::profile::repertoire::DelegatedClasses,
-    ) -> Result<Self, Exhaustion> {
-        Ok(match matcher {
-            PolicyMatcher::Rule(rule) => Self::Rule(rule),
-            PolicyMatcher::Repertoire => {
-                if repertoire.is_unrestricted() {
-                    return Err(Exhaustion::Internal);
-                }
-                Self::Repertoire(repertoire, delegated)
-            }
-        })
-    }
 }
 
 /// Where the text a matcher reads starts, which decides what a U+FEFF at its first byte is.
@@ -121,9 +117,6 @@ pub(crate) enum Start {
     Later,
 }
 
-/// Where a matcher sends its events.
-pub(crate) type Emit<'s> = dyn FnMut(Event<'_>) -> Result<(), Exhaustion> + 's;
-
 /// Run `matcher` over all of `text`, which starts at `start`, giving `sink` each event and the
 /// account the matcher draws its scratch storage from.
 pub(crate) fn run(
@@ -134,84 +127,33 @@ pub(crate) fn run(
     acct: &mut Accounting<'_>,
     mut sink: impl FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
 ) -> Result<(), Exhaustion> {
-    if matches!(matcher, Matcher::Rule(RuleId::NON_NFC_V1)) {
-        return non_nfc(edition, text, acct, &mut sink);
-    }
-    let mut emit = |event: Event<'_>| sink(event, acct);
     match matcher {
-        Matcher::Rule(rule) => rule_matches(edition, text, start, rule, &mut emit),
-        Matcher::Repertoire(repertoire, delegated) => {
-            crate::profile::repertoire::matches(edition, repertoire, delegated, text, &mut emit)
+        Matcher::Rule(RuleId::NON_NFC_V1) => {
+            non_nfc::non_nfc_with_replacement(edition, text, acct, &mut sink)
         }
+        Matcher::Rule(rule) => {
+            dispatcher::run_single_step3_rule(edition, text, start, rule, acct, &mut sink)
+        }
+        Matcher::Repertoire(repertoire, delegated) => crate::profile::repertoire::run_repertoire(
+            edition, repertoire, delegated, text, acct, &mut sink,
+        ),
     }
 }
 
-fn rule_matches(
+/// Run all rules selected by `rule_mask` plus optional `repertoire` in a single fused pass.
+pub(crate) fn run_fused_with_repertoire(
     edition: Edition,
     text: &str,
     start: Start,
-    rule: RuleId,
-    emit: &mut Emit<'_>,
-) -> Result<(), Exhaustion> {
-    match rule {
-        RuleId::TAG_PAYLOADS_V1 => tags::tags(edition, text, emit),
-        RuleId::EMOJI_V1 => emoji::emoji(edition, text, emit),
-        RuleId::INVISIBLES_V1 => invisibles::invisibles(edition, text, start, emit),
-        RuleId::DIRECTION_MARKS_V1 => direction::direction_marks(edition, text, emit),
-        RuleId::BLANK_SUBSTITUTES_V1 => blanks::blank_substitutes(edition, text, emit),
-        RuleId::BIDI_CONTROLS_V1
-        | RuleId::CONTROLS_V1
-        | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
-        | RuleId::SOURCE_CONTROLS_V1
-        | RuleId::CONTROLS_EXCEPT_LF_V1
-        | RuleId::STYLED_ALPHANUMERICS_V1
-        | RuleId::WIDTH_FORMS_V1
-        | RuleId::PRIVATE_USE_V1
-        | RuleId::UNASSIGNED_V1
-        | RuleId::OBJECT_REPLACEMENTS_V1
-        | RuleId::REPLACEMENT_CHARACTERS_V1
-        | RuleId::HYPHEN_VARIANTS_V1
-        | RuleId::SOFT_HYPHENS_V1
-        | RuleId::LATIN_LIGATURES_V1 => scalars::scalar_rule(edition, text, rule, emit),
-        RuleId::CR_V1 | RuleId::LINE_BREAKS_V1 => whitespace::line_breaks(text, rule, emit),
-        RuleId::PASTE_DEBRIS_V1 => debris::paste_debris(edition, text, start, emit),
-        RuleId::WORD_JOINERS_V1 => debris::word_joiners(edition, text, emit),
-        RuleId::NONSTANDARD_SEPARATORS_V1 => {
-            separators::nonstandard_separators(edition, text, emit)
-        }
-        RuleId::SPACE_VARIANTS_V1 => separators::space_variants(edition, text, emit),
-        RuleId::LINE_END_WHITESPACE_V1 => whitespace::line_end_whitespace(edition, text, emit),
-        RuleId::OUTER_WHITESPACE_V1 => whitespace::outer_whitespace(edition, text, emit),
-        RuleId::REPEATED_SPACES_V1 => whitespace::repeated_spaces(edition, text, emit),
-        RuleId::DETACHED_MARKS_V1 => marks::detached_marks(edition, text, emit),
-        RuleId::EXCESSIVE_MARKS_V1 => marks::excessive_marks(edition, text, emit),
-        RuleId::BLANK_V1 => whitespace::blank(edition, text, emit),
-        RuleId::MIXED_SCRIPT_WORDS_V1 => words::mixed_script_words(edition, text, emit),
-        // non-nfc@1 needs the storage account; `run` calls it directly.
-        _ => Err(Exhaustion::Internal),
-    }
-}
-
-/// `non-nfc@1`: each segment that NFC changes, replaced by its NFC. Normalization draws scratch
-/// storage from `acct`, which the sink receives too.
-fn non_nfc(
-    edition: Edition,
-    text: &str,
+    rule_mask: u64,
+    repertoire: Option<(&Repertoire, crate::profile::repertoire::DelegatedClasses)>,
     acct: &mut Accounting<'_>,
-    sink: &mut dyn FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+    mut sink: impl FnMut(PolicyMatcher, Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
 ) -> Result<(), Exhaustion> {
-    let mut meter = AccountingMatchMeter(acct);
-    edition
-        .unicode()
-        .normalization_changes(text, true, &mut meter, |change, meter| {
-            let event = Event::Complete {
-                span: change.start()..change.start() + change.source().len(),
-                kind: MatchKind::NonNfc,
-                replacement: Some(Replacement::Normalized {
-                    scalars: change.normalized_scalars(),
-                    utf8_len: change.normalized_utf8_len(),
-                }),
-            };
-            sink(event, meter.0)
-        })
+    if rule_mask == 0 && repertoire.is_none() {
+        return Ok(());
+    }
+    let mut fused = FusedDispatcher::with_repertoire(edition, start, rule_mask, repertoire);
+    fused.feed_str(text, acct, &mut sink)?;
+    fused.finish(acct, &mut sink)
 }

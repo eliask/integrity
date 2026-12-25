@@ -1,9 +1,13 @@
 //! `mixed-script-words@1`: words whose letters no single script, or allowed combination of
 //! scripts, covers.
 
+use std::ops::Range;
+
 use bounded_unicode::{JoiningType, MajorCategory, ScriptSet};
 
-use super::{Emit, Event};
+use super::Event;
+use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
+use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind};
 
 /// Greek letters that look like no Latin letter, which technical text writes inside Latin words,
@@ -84,148 +88,368 @@ fn script_change_ends_word(
         && !(previous.is_subset_of(restrictive) && next.is_subset_of(restrictive))
 }
 
-/// The first letter after the run of letters from scripts written without spaces that starts
-/// `rest`, past marks, letters without a script of their own, and scalars `joins_word` keeps
-/// inside a word (numbers, underscores and transparent format characters): its offset in `rest`
-/// and its scripts. `None` if another non-letter or the end of the text comes first.
-fn letter_after_unspaced_run(
-    edition: Edition,
-    rest: &str,
-    unspaced: ScriptSet,
-) -> Option<(usize, ScriptSet)> {
-    for (offset, scalar) in rest.char_indices() {
-        match edition.unicode().letter_scripts(scalar) {
-            None if edition.unicode().is_mark(scalar) || joins_word(edition, scalar) => {}
-            None => return None,
-            Some(scripts) if scripts.is_empty() || scripts.intersects(unspaced) => {}
-            Some(scripts) => return Some((offset, scripts)),
-        }
-    }
-    None
+/// Trigger predicate for `mixed-script-words@1`.
+#[inline]
+pub(crate) const fn mixed_script_words_trigger(facts: ScalarFacts) -> bool {
+    matches!(facts.major_category(), MajorCategory::Letter) || facts.is_mark()
 }
 
-pub(super) fn mixed_script_words(
-    edition: Edition,
-    text: &str,
-    emit: &mut Emit<'_>,
-) -> Result<(), Exhaustion> {
-    let tables = edition.tables();
-    let word_script_groups = tables.word_script_groups;
-    let all_word_script_groups = (1u32 << word_script_groups.len()) - 1;
-    let restrictive = word_script_groups
-        .iter()
-        .fold(ScriptSet::EMPTY, |all, &group| all.union(group));
-    // Scripts written without spaces between words: most of their letters have `Line_Break` SA,
-    // ID or CJ.
-    let unspaced = tables.unspaced_scripts;
-    // Cursive scripts, in which U+200C ZERO WIDTH NON-JOINER keeps letters apart in ordinary
-    // spelling: at least one of their letters has `Joining_Type` Dual, Left or Right.
-    let cursive = tables.joining_scripts;
-    let latin = super::context::resolve_script_set(edition, &["Latn"]);
-    let mut possible_scripts: Option<ScriptSet> = None;
-    let mut possible_groups = all_word_script_groups;
-    let mut failed = false;
-    let mut start = None;
-    // Where the latest letter or mark of the word ends: a word ends there, not after numbers or
-    // underscores that follow it.
-    let mut last_end = 0;
-    // Scripts of the latest letter in this run of letters that has a script of its own and does
-    // not cause joining.
-    let mut latest: Option<ScriptSet> = None;
-    // The letter that ends a run of letters from scripts written without spaces inserted into
-    // a word of another script.
-    let mut insertion_end: Option<usize> = None;
-    macro_rules! end_word {
-        () => {
-            if let Some(start) = start.take()
-                && failed
-            {
-                emit(Event::complete(start..last_end, MatchKind::MixedScriptWord))?;
-            }
-            possible_scripts = None;
-            possible_groups = all_word_script_groups;
-            failed = false;
-        };
+#[derive(Clone, Copy)]
+struct WordState {
+    start: usize,
+    last_end: usize,
+    possible_scripts: Option<ScriptSet>,
+    possible_groups: u32,
+    failed: bool,
+    latest: Option<ScriptSet>,
+}
+
+impl WordState {
+    const fn new(start: usize, all_groups: u32) -> Self {
+        Self {
+            start,
+            last_end: start,
+            possible_scripts: None,
+            possible_groups: all_groups,
+            failed: false,
+            latest: None,
+        }
     }
-    for (at, scalar) in text.char_indices() {
-        let scripts = word_scripts(edition, latin, scalar);
-        if scripts.is_none() && !edition.unicode().is_mark(scalar) {
-            if start.is_some() && joins_word(edition, scalar) {
-                continue;
-            }
-            end_word!();
-            latest = None;
-            insertion_end = None;
-            continue;
-        }
-        let concrete = scripts.filter(|scripts| !scripts.is_empty());
-        let joins =
-            scripts.is_some() && edition.unicode().joining_type(scalar) == JoiningType::JoinCausing;
-        if joins {
-            // Tatweel after a cursive letter ends a prefix such as Arabic LAM, which can come
-            // before a word in any script. Elsewhere it stays inside the word.
-            if latest.is_some_and(|previous| previous.intersects(cursive)) {
-                end_word!();
-                continue;
-            }
-        } else if let (Some(next), Some(previous)) = (concrete, latest) {
-            let inserted = insertion_end.is_some_and(|end| at <= end);
-            if !inserted && script_change_ends_word(previous, next, unspaced, restrictive) {
-                // Letters from scripts written without spaces between letters of one other
-                // script are inserted into its word, such as a Myanmar letter in a Latin word.
-                let enclosed = if !previous.intersects(unspaced) && next.intersects(unspaced) {
-                    let rest = text.get(at..).ok_or(Exhaustion::Internal)?;
-                    match letter_after_unspaced_run(edition, rest, unspaced) {
-                        Some((offset, after)) if after.intersects(previous) => {
-                            insertion_end = Some(at + offset);
-                            true
-                        }
-                        _ => false,
-                    }
-                } else {
-                    false
-                };
-                if !enclosed {
-                    end_word!();
-                }
-            }
-            if insertion_end.is_some_and(|end| at >= end) {
-                insertion_end = None;
-            }
-        }
-        start.get_or_insert(at);
-        last_end = at + scalar.len_utf8();
+
+    fn feed_scripts(
+        &mut self,
+        scripts: Option<ScriptSet>,
+        end: usize,
+        word_script_groups: &[ScriptSet],
+        joins: bool,
+    ) {
+        self.last_end = end;
+        let concrete = scripts.filter(|s| !s.is_empty());
         if let Some(next) = concrete
             && !joins
         {
-            latest = Some(next);
+            self.latest = Some(next);
         }
         if let Some(scripts) = scripts
             && !scripts.is_empty()
-            && !failed
+            && !self.failed
         {
-            // Marks and letters with only Common or Inherited leave the set untouched.
-            let next_scripts = match possible_scripts {
+            let next_scripts = match self.possible_scripts {
                 Some(remaining) => remaining.intersection(scripts),
                 None => scripts,
             };
-            possible_scripts = Some(next_scripts);
+            self.possible_scripts = Some(next_scripts);
             let mut matching_groups = 0u32;
             for (i, &group) in word_script_groups.iter().enumerate() {
                 if scripts.intersects(group) {
                     matching_groups |= 1 << i;
                 }
             }
-            possible_groups &= matching_groups;
-            if next_scripts.is_empty() && possible_groups == 0 {
-                failed = true;
+            self.possible_groups &= matching_groups;
+            if next_scripts.is_empty() && self.possible_groups == 0 {
+                self.failed = true;
             }
         }
     }
-    if let Some(start) = start
-        && failed
-    {
-        emit(Event::complete(start..last_end, MatchKind::MixedScriptWord))?;
+}
+
+/// Active 2-branch fork while scanning a run of unspaced-script letters after a spaced-script
+/// letter, resolving chunk-invariantly with zero unbounded lookahead.
+struct UnspacedFork {
+    before_scripts: ScriptSet,
+    /// Branch A: the unspaced run is enclosed by a letter matching `before_scripts`.
+    branch_a: WordState,
+    /// Branch B: the unspaced run is NOT enclosed.
+    branch_b_prev: WordState,
+    branch_b_curr: WordState,
+    b_inline: [Range<usize>; 4],
+    b_inline_len: usize,
+    b_overflow: Vec<Range<usize>>,
+    b_overflow_cap: usize,
+}
+
+impl UnspacedFork {
+    fn push_b_match(
+        &mut self,
+        span: Range<usize>,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        if self.b_inline_len < self.b_inline.len() && self.b_overflow.is_empty() {
+            if let Some(dst) = self.b_inline.get_mut(self.b_inline_len) {
+                *dst = span;
+                self.b_inline_len += 1;
+            }
+            Ok(())
+        } else {
+            acct.push_tracked(&mut self.b_overflow, &mut self.b_overflow_cap, span)
+        }
     }
-    Ok(())
+
+    fn flush_b_matches(
+        &mut self,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        for i in 0..self.b_inline_len {
+            if let Some(span) = self.b_inline.get(i).cloned() {
+                emit(Event::complete(span, MatchKind::MixedScriptWord), acct)?;
+            }
+        }
+        self.b_inline_len = 0;
+        for span in self.b_overflow.drain(..) {
+            emit(Event::complete(span, MatchKind::MixedScriptWord), acct)?;
+        }
+        if self.b_overflow_cap > 0 {
+            acct.release_tracked_vec(&mut self.b_overflow, &mut self.b_overflow_cap);
+        }
+        Ok(())
+    }
+
+    fn release(&mut self, acct: &mut Accounting<'_>) {
+        if self.b_overflow_cap > 0 {
+            acct.release_tracked_vec(&mut self.b_overflow, &mut self.b_overflow_cap);
+        }
+    }
+}
+
+/// Resumable `RuleMachine` for `mixed-script-words@1`.
+pub(crate) struct MixedScriptWordsMachine {
+    edition: Edition,
+    word_script_groups: &'static [ScriptSet],
+    all_groups: u32,
+    restrictive: ScriptSet,
+    unspaced: ScriptSet,
+    cursive: ScriptSet,
+    latin: ScriptSet,
+    word: Option<WordState>,
+    fork: Option<UnspacedFork>,
+}
+
+impl MixedScriptWordsMachine {
+    pub(crate) fn new(edition: Edition) -> Self {
+        let tables = edition.tables();
+        let word_script_groups = tables.word_script_groups;
+        let all_groups = (1u32 << word_script_groups.len()) - 1;
+        let restrictive = word_script_groups
+            .iter()
+            .fold(ScriptSet::EMPTY, |all, &group| all.union(group));
+        Self {
+            edition,
+            word_script_groups,
+            all_groups,
+            restrictive,
+            unspaced: tables.unspaced_scripts,
+            cursive: tables.joining_scripts,
+            latin: super::context::resolve_script_set(edition, &["Latn"]),
+            word: None,
+            fork: None,
+        }
+    }
+
+    fn emit_word(
+        word: WordState,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        if word.failed {
+            emit(
+                Event::complete(word.start..word.last_end, MatchKind::MixedScriptWord),
+                acct,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn resolve_fork(
+        &mut self,
+        enclosed: bool,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        let Some(mut fork) = self.fork.take() else {
+            return Ok(());
+        };
+        if enclosed {
+            fork.release(acct);
+            self.word = Some(fork.branch_a);
+            Ok(())
+        } else {
+            let res = Self::emit_word(fork.branch_b_prev, acct, emit)
+                .and_then(|()| fork.flush_b_matches(acct, emit));
+            fork.release(acct);
+            self.word = Some(fork.branch_b_curr);
+            res
+        }
+    }
+}
+
+impl RuleMachine for MixedScriptWordsMachine {
+    fn push_scalar(
+        &mut self,
+        scalar: char,
+        facts: ScalarFacts,
+        _ctx: &SharedContext,
+        start: usize,
+        end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        // ASCII Latin fast path when already inside a pure-Latin word.
+        if scalar.is_ascii_alphabetic()
+            && self.fork.is_none()
+            && let Some(word) = &mut self.word
+            && word.latest == Some(self.latin)
+            && word.possible_scripts == Some(self.latin)
+        {
+            word.last_end = end;
+            return Ok(());
+        }
+
+        let edition = self.edition;
+        let scripts = word_scripts(edition, self.latin, scalar);
+        let is_mark = facts.is_mark();
+
+        if let Some(fork) = self.fork.as_mut() {
+            if scripts.is_none() && !is_mark {
+                if joins_word(edition, scalar) {
+                    // Numbers, underscores and transparent format chars stay inside the unspaced
+                    // lookahead without resolving the fork (matching `letter_after_unspaced_run`).
+                    return Ok(());
+                }
+                self.resolve_fork(false, acct, emit)?;
+                if let Some(word) = self.word.take() {
+                    Self::emit_word(word, acct, emit)?;
+                }
+                return Ok(());
+            }
+
+            let raw_scripts = edition.unicode().letter_scripts(scalar);
+            match raw_scripts {
+                Some(s) if !s.is_empty() && !s.intersects(self.unspaced) => {
+                    let enclosed = s.intersects(fork.before_scripts);
+                    if enclosed {
+                        let mut fork = self.fork.take().ok_or(Exhaustion::Internal)?;
+                        fork.release(acct);
+                        let joins = facts.joining_type() == JoiningType::JoinCausing;
+                        if joins
+                            && fork
+                                .branch_a
+                                .latest
+                                .is_some_and(|prev| prev.intersects(self.cursive))
+                        {
+                            Self::emit_word(fork.branch_a, acct, emit)?;
+                            return Ok(());
+                        }
+                        fork.branch_a
+                            .feed_scripts(scripts, end, self.word_script_groups, joins);
+                        self.word = Some(fork.branch_a);
+                        return Ok(());
+                    }
+                    self.resolve_fork(false, acct, emit)?;
+                    return self.push_scalar(scalar, facts, _ctx, start, end, acct, emit);
+                }
+                None if !is_mark => {
+                    self.resolve_fork(false, acct, emit)?;
+                    return self.push_scalar(scalar, facts, _ctx, start, end, acct, emit);
+                }
+                _ => {
+                    // Still inside the unspaced run (mark, empty-script letter, or unspaced letter).
+                    let joins =
+                        scripts.is_some() && facts.joining_type() == JoiningType::JoinCausing;
+                    fork.branch_a
+                        .feed_scripts(scripts, end, self.word_script_groups, joins);
+                    let concrete = scripts.filter(|s| !s.is_empty());
+                    if let (Some(next), Some(prev)) = (concrete, fork.branch_b_curr.latest)
+                        && !joins
+                        && script_change_ends_word(prev, next, self.unspaced, self.restrictive)
+                    {
+                        if fork.branch_b_curr.failed {
+                            let span = fork.branch_b_curr.start..fork.branch_b_curr.last_end;
+                            fork.push_b_match(span, acct)?;
+                        }
+                        fork.branch_b_curr = WordState::new(start, self.all_groups);
+                    }
+                    fork.branch_b_curr
+                        .feed_scripts(scripts, end, self.word_script_groups, joins);
+                    return Ok(());
+                }
+            }
+        }
+
+        // Normal (unforked) state machine.
+        if scripts.is_none() && !is_mark {
+            if self.word.is_some() && joins_word(edition, scalar) {
+                return Ok(());
+            }
+            if let Some(word) = self.word.take() {
+                Self::emit_word(word, acct, emit)?;
+            }
+            return Ok(());
+        }
+        let concrete = scripts.filter(|s| !s.is_empty());
+        let joins = scripts.is_some() && facts.joining_type() == JoiningType::JoinCausing;
+        if joins {
+            if self
+                .word
+                .as_ref()
+                .and_then(|w| w.latest)
+                .is_some_and(|prev| prev.intersects(self.cursive))
+            {
+                if let Some(word) = self.word.take() {
+                    Self::emit_word(word, acct, emit)?;
+                }
+                return Ok(());
+            }
+        } else if let (Some(next), Some(word)) = (concrete, self.word.as_ref())
+            && let Some(previous) = word.latest
+            && script_change_ends_word(previous, next, self.unspaced, self.restrictive)
+        {
+            if !previous.intersects(self.unspaced) && next.intersects(self.unspaced) {
+                let mut branch_a = *word;
+                branch_a.feed_scripts(scripts, end, self.word_script_groups, false);
+                let branch_b_prev = *word;
+                let mut branch_b_curr = WordState::new(start, self.all_groups);
+                branch_b_curr.feed_scripts(scripts, end, self.word_script_groups, false);
+                self.word = None;
+                self.fork = Some(UnspacedFork {
+                    before_scripts: previous,
+                    branch_a,
+                    branch_b_prev,
+                    branch_b_curr,
+                    b_inline: [0..0, 0..0, 0..0, 0..0],
+                    b_inline_len: 0,
+                    b_overflow: Vec::new(),
+                    b_overflow_cap: 0,
+                });
+                return Ok(());
+            }
+            if let Some(word) = self.word.take() {
+                Self::emit_word(word, acct, emit)?;
+            }
+        }
+
+        let word = self
+            .word
+            .get_or_insert_with(|| WordState::new(start, self.all_groups));
+        word.feed_scripts(scripts, end, self.word_script_groups, joins);
+        Ok(())
+    }
+
+    fn finish(
+        &mut self,
+        _end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        self.resolve_fork(false, acct, emit)?;
+        if let Some(word) = self.word.take() {
+            Self::emit_word(word, acct, emit)?;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn is_idle(&self) -> bool {
+        self.word.is_none() && self.fork.is_none()
+    }
 }

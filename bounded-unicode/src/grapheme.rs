@@ -45,6 +45,17 @@ impl Boundaries {
         }
     }
 
+    /// Whether a cluster starts immediately before this scalar, using already-fetched
+    /// [`crate::ScalarProps`].
+    #[inline]
+    pub fn starts_cluster_props(&mut self, props: crate::ScalarProps) -> bool {
+        let class = props.grapheme_class();
+        let idx = usize::from(self.state) * self.backend.grapheme_classes + class;
+        let packed = self.backend.grapheme_dfa.get(idx).copied().unwrap_or(0x80);
+        self.state = packed & 0x7F;
+        (packed & 0x80) != 0
+    }
+
     /// Whether a cluster starts immediately before this scalar.
     pub fn starts_cluster(&mut self, c: char) -> bool {
         let class =

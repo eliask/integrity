@@ -62,6 +62,11 @@ impl ScalarClasses {
     /// Cancel tag scalar (`U+E007F`).
     pub const CANCEL_TAG: Self = Self(generated_properties::CLASS_CANCEL_TAG);
 
+    /// Raw bit representation of the property flags.
+    pub const fn bits(self) -> u16 {
+        self.0
+    }
+
     /// Whether no property flags are set.
     pub const fn is_empty(self) -> bool {
         self.0 == 0
@@ -295,6 +300,63 @@ impl CommonPropsSource {
     }
 }
 
+/// Packed single-lookup scalar properties for an [`Edition`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScalarProps(u32);
+
+impl ScalarProps {
+    /// General category and binary property flags.
+    #[inline]
+    pub const fn scalar_classes(self) -> ScalarClasses {
+        #[allow(clippy::cast_possible_truncation)]
+        ScalarClasses((self.0 & 0x1FFF) as u16)
+    }
+
+    /// Major `General_Category` group.
+    #[inline]
+    pub const fn major_category(self) -> MajorCategory {
+        match (self.0 >> 13) & 0x7 {
+            1 => MajorCategory::Letter,
+            2 => MajorCategory::Mark,
+            3 => MajorCategory::Number,
+            4 => MajorCategory::Punctuation,
+            5 => MajorCategory::Symbol,
+            6 => MajorCategory::Separator,
+            _ => MajorCategory::Other,
+        }
+    }
+
+    /// Joining type.
+    #[inline]
+    pub const fn joining_type(self) -> JoiningType {
+        match (self.0 >> 16) & 0x7 {
+            1 => JoiningType::JoinCausing,
+            2 => JoiningType::Dual,
+            3 => JoiningType::Left,
+            4 => JoiningType::Right,
+            5 => JoiningType::Transparent,
+            _ => JoiningType::NonJoining,
+        }
+    }
+
+    /// Whether the scalar is a combining mark (`Mn`, `Mc` or `Me`).
+    #[inline]
+    pub const fn is_mark(self) -> bool {
+        (self.0 & (1 << 19)) != 0
+    }
+
+    /// Whether the scalar has `NFC_Quick_Check = Yes`.
+    #[inline]
+    pub const fn is_nfc_quick_check_yes(self) -> bool {
+        (self.0 & (1 << 25)) == 0
+    }
+
+    #[inline]
+    pub(crate) const fn grapheme_class(self) -> usize {
+        ((self.0 >> 20) & 0x1F) as usize
+    }
+}
+
 pub(crate) struct EditionBackend {
     pub id: &'static str,
     pub digest: &'static str,
@@ -339,6 +401,10 @@ pub(crate) struct EditionBackend {
     pub emoji_ranks: &'static [u16],
     #[cfg(feature = "emoji")]
     pub text_presentation: &'static [u32],
+    /// 256-bit bitmap over BMP pages (`cp >> 8` in `0..256`) that contain at least one emoji
+    /// trie root starter or text-presentation base.
+    #[cfg(feature = "emoji")]
+    pub emoji_bmp_pages: [u64; 4],
     pub scalar_name_prefixes: &'static [(u32, u32, &'static str)],
     pub has_hangul_names: bool,
     pub has_scalar_names: bool,
@@ -354,6 +420,43 @@ impl EditionBackend {
     pub(crate) fn is_nfc_not_yes(&self, scalar: char) -> bool {
         (self.common_props.lookup(scalar) & (1 << 25)) != 0
     }
+}
+
+#[cfg(feature = "emoji")]
+#[cfg_attr(
+    not(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only)),
+    allow(dead_code)
+)]
+#[allow(clippy::indexing_slicing)] // All indices are explicitly bounds-checked below.
+const fn build_emoji_bmp_pages(
+    records: &[(u16, u8, u8)],
+    arcs: &[u32],
+    text_presentation: &[u32],
+) -> [u64; 4] {
+    let mut pages = [0u64; 4];
+    if records.len() >= 2 {
+        let start = records[0].0 as usize;
+        let end = records[1].0 as usize;
+        let mut i = start;
+        while i < end && i < arcs.len() {
+            let cp = arcs[i] >> 11;
+            if cp < 0x10000 {
+                let page = (cp >> 8) as usize;
+                pages[page / 64] |= 1u64 << (page % 64);
+            }
+            i += 1;
+        }
+    }
+    let mut i = 0usize;
+    while i < text_presentation.len() {
+        let cp = text_presentation[i];
+        if cp < 0x10000 {
+            let page = (cp >> 8) as usize;
+            pages[page / 64] |= 1u64 << (page % 64);
+        }
+        i += 1;
+    }
+    pages
 }
 
 /// The backend of an edition whose generated tables are in modules `$properties` and `$names`
@@ -434,6 +537,12 @@ macro_rules! edition_backend {
             emoji_ranks: $properties::EMOJI_RANKS,
             #[cfg(feature = "emoji")]
             text_presentation: $properties::TEXT_PRESENTATION,
+            #[cfg(feature = "emoji")]
+            emoji_bmp_pages: crate::build_emoji_bmp_pages(
+                $properties::EMOJI_RECORDS,
+                $properties::EMOJI_ARCS,
+                $properties::TEXT_PRESENTATION,
+            ),
             scalar_name_prefixes: $names::SCALAR_NAME_PREFIXES,
             has_hangul_names: true,
             has_scalar_names: cfg!(feature = "scalar-names"),
@@ -606,6 +715,12 @@ impl Edition {
         self.backend.cldr_version
     }
 
+    /// Look up packed common properties for `scalar` in a single table lookup.
+    #[inline]
+    pub fn scalar_props(&self, scalar: char) -> ScalarProps {
+        ScalarProps(self.backend.common_props.lookup(scalar))
+    }
+
     /// Return the available general category and binary property flags under this edition.
     pub fn scalar_classes(&self, scalar: char) -> ScalarClasses {
         let bits = self.backend.common_props.lookup(scalar) & 0x1FFF;
@@ -628,6 +743,13 @@ impl Edition {
     /// Whether `scalar` is a combining mark (`Mn`, `Mc` or `Me`) under this edition.
     pub fn is_mark(&self, scalar: char) -> bool {
         (self.backend.common_props.lookup(scalar) & (1 << 19)) != 0
+    }
+
+    /// Whether `scalar` extends a preceding grapheme cluster (`Extend` or `SpacingMark` under UAX #29),
+    /// using already-fetched [`ScalarProps`].
+    #[inline]
+    pub const fn is_grapheme_extender_props(&self, props: ScalarProps) -> bool {
+        ((self.backend.grapheme_extender_mask >> props.grapheme_class()) & 1) != 0
     }
 
     /// Whether `scalar` extends a preceding grapheme cluster (`Extend` or `SpacingMark` under UAX #29).
@@ -896,9 +1018,45 @@ impl Edition {
         emoji::EmojiCursor::new(*self)
     }
 
+    /// Canonically compose `(first, second)` under this edition, if a primary composite exists.
+    pub fn compose_pair(
+        &self,
+        first: char,
+        second: char,
+    ) -> Result<Option<char>, normalization::NormalizationError> {
+        normalization::tables::compose_in(self.backend, first, second)
+    }
+
     /// Whether `scalar` followed by U+FE0E is a registered text-presentation pair under this edition.
     pub fn text_presentation_base(&self, scalar: char) -> bool {
         emoji::text_presentation_base_in(self.backend, scalar)
+    }
+
+    /// Whether `scalar` can start a listed emoji sequence or registered text-presentation pair.
+    #[inline]
+    pub fn is_emoji_starter(&self, scalar: char) -> bool {
+        #[cfg(feature = "emoji")]
+        {
+            let cp = u32::from(scalar);
+            if cp < 0x10000 {
+                let page = (cp >> 8) as usize;
+                let word = match page / 64 {
+                    0 => self.backend.emoji_bmp_pages[0],
+                    1 => self.backend.emoji_bmp_pages[1],
+                    2 => self.backend.emoji_bmp_pages[2],
+                    _ => self.backend.emoji_bmp_pages[3],
+                };
+                if (word & (1u64 << (page % 64))) == 0 {
+                    return false;
+                }
+            }
+            self.emoji_cursor().step(scalar).is_some() || self.text_presentation_base(scalar)
+        }
+        #[cfg(not(feature = "emoji"))]
+        {
+            let _ = scalar;
+            false
+        }
     }
 
     /// Classify a sanctioned two-scalar `(base, selector)` variation sequence under this edition.
@@ -1362,6 +1520,12 @@ mod tests {
         emoji_ranks: TEST_EMOJI_RANKS,
         #[cfg(feature = "emoji")]
         text_presentation: TEST_TEXT_PRESENTATION,
+        #[cfg(feature = "emoji")]
+        emoji_bmp_pages: build_emoji_bmp_pages(
+            TEST_EMOJI_RECORDS,
+            TEST_EMOJI_ARCS,
+            TEST_TEXT_PRESENTATION,
+        ),
         scalar_name_prefixes: &[],
         has_hangul_names: false,
         has_scalar_names: false,
@@ -2105,5 +2269,41 @@ mod tests {
             .unwrap();
         assert_eq!(out, vec!['é']);
         assert_eq!(larger.reserved_bytes(), reserved_before);
+    }
+
+    #[cfg(feature = "edition-u18")]
+    #[test]
+    fn scalar_props_compose_pair_and_emoji_starter_match_existing_lookups() {
+        let edition = Edition::U18_0_2026;
+        let mut b1 = edition.grapheme_boundaries();
+        let mut b2 = edition.grapheme_boundaries();
+        for ch in '\0'..=char::MAX {
+            let props = edition.scalar_props(ch);
+            assert_eq!(props.scalar_classes(), edition.scalar_classes(ch));
+            assert_eq!(props.major_category(), edition.major_category(ch));
+            assert_eq!(props.joining_type(), edition.joining_type(ch));
+            assert_eq!(props.is_mark(), edition.is_mark(ch));
+            assert_eq!(
+                props.is_nfc_quick_check_yes(),
+                edition.is_nfc_quick_check_yes(ch)
+            );
+            assert_eq!(
+                edition.is_grapheme_extender_props(props),
+                edition.is_grapheme_extender(ch)
+            );
+            assert_eq!(b1.starts_cluster_props(props), b2.starts_cluster(ch));
+            let expected_starter =
+                edition.emoji_cursor().step(ch).is_some() || edition.text_presentation_base(ch);
+            assert_eq!(edition.is_emoji_starter(ch), expected_starter);
+        }
+        assert_eq!(
+            edition.compose_pair('e', '\u{0301}').unwrap(),
+            Some('\u{00E9}')
+        );
+        assert_eq!(
+            edition.compose_pair('\u{1100}', '\u{1161}').unwrap(),
+            Some('\u{AC00}')
+        );
+        assert_eq!(edition.compose_pair('a', 'b').unwrap(), None);
     }
 }

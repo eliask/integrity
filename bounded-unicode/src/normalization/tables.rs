@@ -216,7 +216,7 @@ pub(crate) fn unicode_decompose_hangul(ch: char) -> Option<([u32; 3], usize)> {
 }
 
 #[inline]
-pub(super) fn compose_in(
+pub(crate) fn compose_in(
     backend: &EditionBackend,
     first: char,
     second: char,
