@@ -183,3 +183,15 @@ required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "iv
 [[test]]
 name = "stream_measure"
 required-features = ["edition-u18"]
+
+[[test]]
+name = "stream_review"
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data"]
+
+[[test]]
+name = "stream_review_memory"
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data"]
+
+[[test]]
+name = "review_worst_case"
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "ivd-data"]

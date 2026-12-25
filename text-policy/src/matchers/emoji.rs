@@ -144,6 +144,26 @@ impl EmojiMachine {
         }
     }
 
+    #[inline]
+    pub(crate) const fn cluster_start(&self) -> Option<usize> {
+        if self.in_cluster {
+            Some(self.cluster_start)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn delayed_snap_start(&self) -> Option<usize> {
+        if self.in_cluster && self.joined_ok {
+            Some(self.cluster_start)
+        } else if self.fb_len() > 8 {
+            self.fb_get(0).map(|(_, s, _)| s)
+        } else {
+            None
+        }
+    }
+
     fn reset_cluster(&mut self, start: usize, acct: &mut Accounting<'_>) {
         if self.fb_overflow_cap > 0 {
             acct.release_tracked_vec(&mut self.fb_overflow, &mut self.fb_overflow_cap);

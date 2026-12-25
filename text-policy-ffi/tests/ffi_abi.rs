@@ -3255,7 +3255,7 @@ fn review_gives_the_review_document_and_never_an_unfinished_clear() {
         (TP_STATUS_INPUT_TOO_LARGE, ptr::null_mut())
     );
     let tight = tp_options_t {
-        storage_bytes: 1024,
+        storage_bytes: 0,
         ..options_for(1 << 16)
     };
     let long = "\u{200B}".repeat(4000);

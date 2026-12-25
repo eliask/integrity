@@ -1700,7 +1700,7 @@ test("review gives the review@1 document, located in the input's units", () => {
   assert.deepEqual(invalidBytes.ingress, { consumed_signature: null, encoding: "utf-8", offset_unit: "bytes" });
   // A review that cannot finish throws.
   assert.throws(() => tp.review(EDITION_ID, "abcdef", tp.Options.forMaxInput(2)), tooLarge);
-  const tight = new Options({ inputBytes: 1 << 16, outputBytes: 1 << 18, storageBytes: 1024 });
+  const tight = new Options({ inputBytes: 1 << 16, outputBytes: 1 << 18, storageBytes: 0 });
   assert.throws(
     () => tp.review(EDITION_ID, "\u200B".repeat(4000), tight),
     (err) => err instanceof TextPolicyError && err.status === STATUS_STORAGE_CAPACITY,

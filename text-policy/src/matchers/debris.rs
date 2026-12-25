@@ -41,6 +41,13 @@ impl WordJoinersMachine {
         }
     }
 
+    #[inline]
+    pub(crate) fn pending_start(&self) -> Option<usize> {
+        (self.len > 0)
+            .then(|| self.buf.first().map(|&(_, start, _)| start))
+            .flatten()
+    }
+
     #[allow(clippy::indexing_slicing)] // All accesses are bounded by `self.len <= 4`.
     fn drain(
         &mut self,
@@ -168,6 +175,17 @@ enum PendingDebris {
     },
 }
 
+impl PendingDebris {
+    #[inline]
+    const fn start(&self) -> usize {
+        match *self {
+            Self::Immediate { start, .. } | Self::Zwsp { start, .. } | Self::Zwnj { start, .. } => {
+                start
+            }
+        }
+    }
+}
+
 /// Resumable `RuleMachine` for `paste-debris@1`.
 ///
 /// Uses a 4-slot stack window for `U+2060` and `U+200C` fixed lookaheads and an inline-8 +
@@ -258,6 +276,24 @@ impl PasteDebrisMachine {
 
     fn pending_is_empty(&self) -> bool {
         self.inline_len == 0 && self.overflow_head >= self.overflow.len()
+    }
+
+    #[inline]
+    pub(crate) fn pending_start(&self) -> Option<usize> {
+        let win_s = (self.win_len > 0)
+            .then(|| self.win.first().map(|&(_, s, _)| s))
+            .flatten();
+        let q_s = if self.inline_len > 0 {
+            self.inline.first().map(PendingDebris::start)
+        } else {
+            self.overflow
+                .get(self.overflow_head)
+                .map(PendingDebris::start)
+        };
+        match (win_s, q_s) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn emit_debris(

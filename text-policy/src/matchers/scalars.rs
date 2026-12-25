@@ -296,6 +296,11 @@ impl StyledExponentMachine {
         }
     }
 
+    #[inline]
+    pub(crate) fn pending_start(&self) -> Option<usize> {
+        self.pending.map(|(start, _, _)| start)
+    }
+
     fn emit_exponent(
         &self,
         start: usize,

@@ -1,5 +1,6 @@
 //! Operational caps and engine-requested storage accounting.
 
+use std::collections::VecDeque;
 use std::mem::size_of;
 
 use crate::ingress::Input;
@@ -218,6 +219,43 @@ pub(crate) fn grow_tracked_vec_sublinear<T>(
     storage: Option<&mut StorageAccount>,
 ) -> Result<(), StorageFail> {
     grow_tracked_vec_inner(vec, requested_cap, needed_cap, true, true, storage)
+}
+
+pub(crate) fn grow_tracked_deque<T>(
+    deque: &mut VecDeque<T>,
+    requested_cap: &mut usize,
+    needed_cap: usize,
+    storage: Option<&mut StorageAccount>,
+) -> Result<(), StorageFail> {
+    if needed_cap <= *requested_cap {
+        return Ok(());
+    }
+    let elem_size = u64::try_from(size_of::<T>()).map_err(|_| StorageFail::WorkingStorage)?;
+    let target_cap = if needed_cap <= 4 {
+        4
+    } else {
+        requested_cap.saturating_mul(2).max(needed_cap)
+    };
+    let delta_bytes = u64::try_from(target_cap - *requested_cap)
+        .ok()
+        .and_then(|d| d.checked_mul(elem_size))
+        .ok_or(StorageFail::WorkingStorage)?;
+    if let Some(acc) = storage {
+        acc.reserve(delta_bytes)
+            .map_err(|()| StorageFail::WorkingStorage)?;
+        let additional = target_cap.saturating_sub(deque.len());
+        if deque.try_reserve_exact(additional).is_err() {
+            acc.release(delta_bytes);
+            return Err(StorageFail::AllocationFailed);
+        }
+    } else {
+        let additional = target_cap.saturating_sub(deque.len());
+        if deque.try_reserve_exact(additional).is_err() {
+            return Err(StorageFail::AllocationFailed);
+        }
+    }
+    *requested_cap = target_cap;
+    Ok(())
 }
 
 fn grow_tracked_vec_inner<T>(

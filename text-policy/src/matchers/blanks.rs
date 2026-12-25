@@ -99,6 +99,16 @@ impl BlankSubstitutesMachine {
         }
     }
 
+    #[inline]
+    pub(crate) const fn pending_start(&self) -> Option<usize> {
+        match self.run {
+            BlankRun::Idle => None,
+            BlankRun::Music { start, .. }
+            | BlankRun::Braille { start, .. }
+            | BlankRun::Egyptian { start, .. } => Some(start),
+        }
+    }
+
     fn beside(&self, writing: Writing, scalar: char) -> bool {
         match writing {
             Writing::Braille => matches!(scalar, '\u{2801}'..='\u{28FF}'),

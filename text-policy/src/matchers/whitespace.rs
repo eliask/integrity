@@ -97,6 +97,13 @@ impl RuleMachine for LineBreaksMachine {
     }
 }
 
+impl LineBreaksMachine {
+    #[inline]
+    pub(crate) const fn pending_start(&self) -> Option<usize> {
+        self.pending_cr
+    }
+}
+
 /// Trigger predicate for `line-end-whitespace@1`.
 #[inline]
 pub(crate) const fn line_end_whitespace_trigger(scalar: char, facts: ScalarFacts) -> bool {
@@ -161,7 +168,12 @@ impl RuleMachine for LineEndWhitespaceMachine {
     }
 }
 
-/// Trigger predicate for `outer-whitespace@1`.
+impl LineEndWhitespaceMachine {
+    #[inline]
+    pub(crate) const fn run_start(&self) -> Option<usize> {
+        self.run_start
+    }
+}
 #[inline]
 pub(crate) const fn outer_whitespace_trigger(scalar: char, facts: ScalarFacts) -> bool {
     facts.is_outer_whitespace(scalar)
@@ -177,6 +189,11 @@ pub(crate) struct OuterWhitespaceMachine {
 impl OuterWhitespaceMachine {
     pub(crate) const fn new() -> Self {
         Self { run_start: None }
+    }
+
+    #[inline]
+    pub(crate) const fn run_start(&self) -> Option<usize> {
+        self.run_start
     }
 }
 
@@ -238,6 +255,11 @@ pub(crate) struct RepeatedSpacesMachine {
 impl RepeatedSpacesMachine {
     pub(crate) const fn new() -> Self {
         Self { run: None }
+    }
+
+    #[inline]
+    pub(crate) const fn run_state(&self) -> Option<(usize, bool)> {
+        self.run
     }
 }
 
@@ -307,6 +329,11 @@ impl BlankMachine {
         Self {
             state: BlankState::Empty,
         }
+    }
+
+    #[inline]
+    pub(crate) const fn mark_not_blank(&mut self) {
+        self.state = BlankState::NotBlank;
     }
 }
 

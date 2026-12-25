@@ -940,9 +940,9 @@ fn an_incomplete_review_is_never_clear() {
     assert!(matches!(result, Err(OperationError::InputTooLarge { .. })));
     assert_eq!(Verdict::of(&result), Verdict::NotEvaluated);
     assert_eq!(Verdict::of(&result).exit_code(), 3);
-    // Storage too small for the matches of a long text: stopped, never a partial clear.
+    // Storage of 0 bytes cannot hold working state for the review: stopped, never a partial clear.
     let long = "\u{200B}".repeat(4_000);
-    let tight = Options::for_max_input(1 << 16).with_storage_bytes(16 * 1024);
+    let tight = Options::for_max_input(1 << 16).with_storage_bytes(0);
     let result = review(long.as_str(), &request, &tight);
     assert!(
         matches!(result, Err(OperationError::Capacity { .. })),

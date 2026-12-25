@@ -57,7 +57,12 @@ test("the first screen takes a paste at once, agrees with itself, and says when 
     assert.match(await text('[data-role="review-explanation"]'), /A word mixes letters from different alphabets/);
     assert.match(await text('[data-role="review-next-step"]'), /^What to do: Check the odd letter/);
     // No field policy refuses anything, so nothing is suggested or copied as cleaned, and there is
-    // no command until the reader chooses a step.
+    // no command until the reader chooses a step. The cleaning card settles after the review, so
+    // wait for its own result rather than for the review's.
+    await cdp.waitFor(
+      `() => { const heading = document.querySelector('[data-role="clean-heading"]')?.innerText; return heading != null && heading !== 'Cleaning\u2026'; }`,
+      "the cleaning card",
+    );
     assert.equal(await text('[data-role="clean-heading"]'), "Cannot be cleaned automatically");
     assert.equal(await cdp.evaluate(`document.querySelector('[data-role="copy-clean-proposed"]')`), null);
     assert.match(await text('[data-role="clean-unfixed"]'), /Mixed-script word: Check the odd letter/);

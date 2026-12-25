@@ -1,12 +1,14 @@
 //! Mandatory storage accounting at allocation boundaries.
 
+use std::collections::VecDeque;
 use std::mem::size_of;
 
 use bounded_unicode::{Meter, grapheme, normalization};
 
 use crate::Exhaustion;
 use crate::execution::{
-    StorageAccount, StorageFail, grow_tracked_string, grow_tracked_vec, grow_tracked_vec_sublinear,
+    StorageAccount, StorageFail, grow_tracked_deque, grow_tracked_string, grow_tracked_vec,
+    grow_tracked_vec_sublinear,
 };
 
 /// A `bounded_unicode` scratch meter that reserves nothing, for normalization in tests.
@@ -135,6 +137,39 @@ impl<'a> Accounting<'a> {
         }
         vec.push(value);
         Ok(())
+    }
+
+    pub(crate) fn push_tracked_deque<T>(
+        &mut self,
+        deque: &mut VecDeque<T>,
+        requested_cap: &mut usize,
+        value: T,
+    ) -> Result<(), Exhaustion> {
+        let needed = deque
+            .len()
+            .checked_add(1)
+            .ok_or(Exhaustion::WorkingStorage)?;
+        if needed > *requested_cap {
+            grow_tracked_deque(deque, requested_cap, needed, self.storage.as_deref_mut())
+                .map_err(Self::map_storage_fail)?;
+        }
+        deque.push_back(value);
+        Ok(())
+    }
+
+    pub(crate) fn release_tracked_deque<T>(
+        &mut self,
+        deque: &mut VecDeque<T>,
+        requested_cap: &mut usize,
+    ) {
+        let cap = std::mem::take(requested_cap);
+        *deque = VecDeque::new();
+        let bytes = u64::try_from(cap)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(u64::try_from(size_of::<T>()).unwrap_or(u64::MAX));
+        if let Some(acc) = self.storage.as_deref_mut() {
+            acc.release(bytes);
+        }
     }
 
     pub(crate) fn reserve_tracked_vec<T>(

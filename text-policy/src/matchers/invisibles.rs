@@ -192,6 +192,20 @@ enum PendingInv {
     },
 }
 
+impl PendingInv {
+    #[inline]
+    const fn start(&self) -> usize {
+        match *self {
+            Self::ReadySingle { start, .. }
+            | Self::ReadyExempt { start, .. }
+            | Self::TagPayload { start, .. }
+            | Self::Zwsp { start, .. }
+            | Self::Zwnj { start, .. }
+            | Self::AwaitingCluster { start, .. } => start,
+        }
+    }
+}
+
 /// Resumable `RuleMachine` for `invisibles@1`.
 ///
 /// Requires `facts.is_cluster_start` to be populated by the driver.
@@ -306,6 +320,22 @@ impl InvisiblesMachine {
 
     fn pending_is_empty(&self) -> bool {
         self.inline_len == 0 && self.overflow_head >= self.overflow.len()
+    }
+
+    #[inline]
+    pub(crate) fn pending_start(&self) -> Option<usize> {
+        let win_s = (self.win_len > 0)
+            .then(|| self.win.first().map(|&(_, _, s, _, _)| s))
+            .flatten();
+        let q_s = if self.inline_len > 0 {
+            self.inline.first().map(PendingInv::start)
+        } else {
+            self.overflow.get(self.overflow_head).map(PendingInv::start)
+        };
+        match (win_s, q_s) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn push_pending(
@@ -429,8 +459,8 @@ impl InvisiblesMachine {
                         after_virama: lav,
                         mark_after_joiner: lmaj,
                         emoji_selector: les,
-                        resolved_debris_opens: None,
-                        resolved_after_non_mark: None,
+                        resolved_debris_opens: lrdo,
+                        resolved_after_non_mark: lranm,
                         cluster_listed: lcl,
                     },
                     PendingInv::Zwnj {
@@ -441,8 +471,8 @@ impl InvisiblesMachine {
                         after_virama: nav,
                         mark_after_joiner: nmaj,
                         emoji_selector: nes,
-                        resolved_debris_opens: None,
-                        resolved_after_non_mark: None,
+                        resolved_debris_opens: nrdo,
+                        resolved_after_non_mark: nranm,
                         cluster_listed: ncl,
                         ..
                     },
@@ -452,6 +482,8 @@ impl InvisiblesMachine {
                     && *lav == nav
                     && *lmaj == nmaj
                     && *les == nes
+                    && *lrdo == nrdo
+                    && *lranm == nranm
                     && *lcl == ncl
                     && *ls + *lc * 3 == ns =>
                 {
@@ -1360,6 +1392,23 @@ impl InvisiblesMachine {
                                         )?;
                                     }
                                 } else {
+                                    let could_be_ortho = next.is_some_and(|after| {
+                                        non_joiner_is_orthographic(
+                                            edition,
+                                            self.nj_letter_side,
+                                            after,
+                                        )
+                                    });
+                                    let debris_known_left = self
+                                        .nj_debris_side
+                                        .is_none_or(|b| opens_text_pub(edition, b));
+                                    let resolved_debris_opens = if debris_known_left
+                                        || (!after_virama && !could_be_ortho)
+                                    {
+                                        Some(debris_known_left)
+                                    } else {
+                                        None
+                                    };
                                     self.push_pending(
                                         PendingInv::Zwnj {
                                             start: at,
@@ -1370,8 +1419,8 @@ impl InvisiblesMachine {
                                             after_virama,
                                             mark_after_joiner,
                                             emoji_selector,
-                                            resolved_debris_opens: None,
-                                            resolved_after_non_mark: None,
+                                            resolved_debris_opens,
+                                            resolved_after_non_mark: Some(next),
                                             cluster_listed,
                                         },
                                         acct,

@@ -75,6 +75,35 @@ pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB
 /// Mask of rules that need grapheme-cluster start tracking.
 const CLUSTER_RULES_MASK: u64 = rule_bit(RuleId::EMOJI_V1) | rule_bit(RuleId::INVISIBLES_V1);
 
+/// Mask of stateful rules that can emit narrow review findings with deferred lookahead.
+const REVIEW_NARROW_STATEFUL_MASK: u64 = rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
+    | rule_bit(RuleId::CR_V1)
+    | rule_bit(RuleId::TAG_PAYLOADS_V1)
+    | rule_bit(RuleId::BLANK_SUBSTITUTES_V1)
+    | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
+    | rule_bit(RuleId::SPACE_VARIANTS_V1)
+    | rule_bit(RuleId::WORD_JOINERS_V1)
+    | rule_bit(RuleId::PASTE_DEBRIS_V1)
+    | rule_bit(RuleId::EMOJI_V1)
+    | rule_bit(RuleId::INVISIBLES_V1);
+
+/// Active start offsets of wide stateful rules (and deferred-snap flag) for `ReviewStream`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct OpenWideStarts {
+    pub(crate) outer_ws: Option<usize>,
+    pub(crate) line_end_ws: Option<usize>,
+    pub(crate) repeated_spaces: Option<(usize, bool)>,
+    pub(crate) detached_marks: Option<usize>,
+    pub(crate) excessive_marks: Option<(usize, bool)>,
+    pub(crate) non_nfc: Option<usize>,
+    pub(crate) mixed_script_word: Option<(usize, usize)>,
+    pub(crate) mixed_script_fork: Option<[(usize, usize); 2]>,
+    pub(crate) mixed_script_has_fork: bool,
+    pub(crate) tag_payload_start: Option<usize>,
+    pub(crate) emoji_cluster_start: Option<usize>,
+    pub(crate) delayed_snap_start: Option<usize>,
+}
+
 /// Mask of every rule handled by the fused dispatcher.
 #[cfg(all(test, feature = "edition-u18"))]
 pub(crate) const FUSED_RULES_MASK: u64 = STATELESS_RULES_MASK | STEP3_STATEFUL_MASK;
@@ -654,7 +683,6 @@ impl<'r> FusedDispatcher<'r> {
             return Ok(());
         }
         let edition = self.edition;
-        let start_mode = self.start;
         let ctx_mode = self.ctx_mode;
         let has_stateful = self.enabled_stateful != 0;
         let has_stateless = self.enabled_stateless != 0;
@@ -837,111 +865,258 @@ impl<'r> FusedDispatcher<'r> {
         for scalar in chunk.chars() {
             let at = self.offset;
             let end = at + scalar.len_utf8();
-            let mut facts = ScalarFacts::of(edition, scalar);
-            if let Some(boundaries) = &mut self.boundaries {
-                facts.is_cluster_start = boundaries.starts_cluster_props(facts.props);
-            }
-
-            let triggers = stateful_trigger_mask(edition, scalar, facts, self.enabled_stateful);
-            let wake = (triggers | self.active_state_mask) & self.enabled_stateful;
-            if wake != 0 {
-                macro_rules! step_rule {
-                    ($rule:expr, $machine:ident) => {
-                        if (wake & rule_bit($rule)) != 0 {
-                            let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
-                                emit(PolicyMatcher::Rule($rule), ev, a)
-                            };
-                            self.$machine.push_scalar(
-                                scalar,
-                                facts,
-                                &self.ctx,
-                                at,
-                                end,
-                                acct,
-                                &mut rule_emit,
-                            )?;
-                            if self.$machine.is_permanently_done() {
-                                self.enabled_stateful &= !rule_bit($rule);
-                                self.active_state_mask &= !rule_bit($rule);
-                                if self.enabled_stateful == 0
-                                    && self.enabled_stateless == 0
-                                    && self.repertoire.is_none()
-                                {
-                                    return Ok(());
-                                }
-                            } else {
-                                self.set_active($rule, !self.$machine.is_idle());
-                            }
-                        }
-                    };
-                }
-                step_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, ctrl_tab_lf_cr);
-                step_rule!(RuleId::STYLED_ALPHANUMERICS_V1, styled_exp);
-                step_rule!(RuleId::SOURCE_CONTROLS_V1, source_controls);
-                step_rule!(RuleId::CR_V1, cr);
-                step_rule!(RuleId::LINE_BREAKS_V1, line_breaks);
-                step_rule!(RuleId::LINE_END_WHITESPACE_V1, line_end_ws);
-                step_rule!(RuleId::OUTER_WHITESPACE_V1, outer_ws);
-                step_rule!(RuleId::REPEATED_SPACES_V1, repeated_spaces);
-                step_rule!(RuleId::BLANK_V1, blank);
-                step_rule!(RuleId::TAG_PAYLOADS_V1, tags);
-                step_rule!(RuleId::DETACHED_MARKS_V1, detached_marks);
-                step_rule!(RuleId::EXCESSIVE_MARKS_V1, excessive_marks);
-                step_rule!(RuleId::BLANK_SUBSTITUTES_V1, blank_subs);
-                step_rule!(RuleId::NONSTANDARD_SEPARATORS_V1, nonstandard_seps);
-                step_rule!(RuleId::SPACE_VARIANTS_V1, space_variants);
-                step_rule!(RuleId::WORD_JOINERS_V1, word_joiners);
-                step_rule!(RuleId::PASTE_DEBRIS_V1, paste_debris);
-                step_rule!(RuleId::EMOJI_V1, emoji);
-                step_rule!(RuleId::INVISIBLES_V1, invisibles);
-                step_rule!(RuleId::MIXED_SCRIPT_WORDS_V1, mixed_script);
-                step_rule!(RuleId::NON_NFC_V1, non_nfc);
-            }
-
-            if let Some(rep) = &mut self.repertoire
-                && (!rep.is_idle() || rep.triggers(scalar, facts))
+            let _ = self.step_scalar_full(scalar, at, end, acct, emit)?;
+            if self.enabled_stateful == 0
+                && self.enabled_stateless == 0
+                && self.repertoire.is_none()
             {
-                let mut rep_emit =
-                    |ev: Event<'_>, a: &mut Accounting<'_>| emit(PolicyMatcher::Repertoire, ev, a);
-                rep.push_scalar(scalar, facts, &self.ctx, at, end, acct, &mut rep_emit)?;
-                if rep.is_idle() {
-                    self.active_state_mask &= !REPERTOIRE_BIT;
-                } else {
-                    self.active_state_mask |= REPERTOIRE_BIT;
-                }
+                return Ok(());
             }
+        }
+        Ok(())
+    }
 
-            if has_stateless {
-                let mut hits = stateless_hits(edition, scalar, facts, self.enabled_stateless);
-                while hits != 0 {
-                    let idx = hits.trailing_zeros() as usize;
-                    if let Some(&rule) = RuleId::ALL.get(idx) {
+    #[inline]
+    pub(crate) fn step_scalar_with_facts(
+        &mut self,
+        scalar: char,
+        at: usize,
+        end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut dyn FnMut(
+            PolicyMatcher,
+            Event<'_>,
+            &mut Accounting<'_>,
+        ) -> Result<(), Exhaustion>,
+    ) -> Result<ScalarFacts, Exhaustion> {
+        self.step_scalar_full(scalar, at, end, acct, emit)
+    }
+
+    #[inline]
+    fn step_scalar_full(
+        &mut self,
+        scalar: char,
+        at: usize,
+        end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut dyn FnMut(
+            PolicyMatcher,
+            Event<'_>,
+            &mut Accounting<'_>,
+        ) -> Result<(), Exhaustion>,
+    ) -> Result<ScalarFacts, Exhaustion> {
+        let edition = self.edition;
+        let start_mode = self.start;
+        let ctx_mode = self.ctx_mode;
+        let has_stateless = self.enabled_stateless != 0;
+
+        let mut facts = ScalarFacts::of(edition, scalar);
+        if let Some(boundaries) = &mut self.boundaries {
+            facts.is_cluster_start = boundaries.starts_cluster_props(facts.props);
+        }
+
+        let triggers = stateful_trigger_mask(edition, scalar, facts, self.enabled_stateful);
+        let wake = (triggers | self.active_state_mask) & self.enabled_stateful;
+        if wake != 0 {
+            macro_rules! step_rule {
+                ($rule:expr, $machine:ident) => {
+                    if (wake & rule_bit($rule)) != 0 {
                         let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
-                            emit(PolicyMatcher::Rule(rule), ev, a)
+                            emit(PolicyMatcher::Rule($rule), ev, a)
                         };
-                        emit_stateless_hit(
-                            edition,
-                            rule,
+                        self.$machine.push_scalar(
                             scalar,
                             facts,
-                            at..end,
+                            &self.ctx,
+                            at,
+                            end,
                             acct,
                             &mut rule_emit,
                         )?;
+                        if self.$machine.is_permanently_done() {
+                            self.enabled_stateful &= !rule_bit($rule);
+                            self.active_state_mask &= !rule_bit($rule);
+                        } else {
+                            self.set_active($rule, !self.$machine.is_idle());
+                        }
                     }
-                    hits &= hits - 1;
-                }
+                };
             }
-
-            match ctx_mode {
-                CtxMode::None => {}
-                CtxMode::PrevOnly => self.ctx.advance_prev_only(scalar),
-                CtxMode::Basic => self.ctx.advance_basic(scalar, facts, at),
-                CtxMode::Full => self.ctx.advance(scalar, facts, at, start_mode),
-            }
-            self.offset = end;
+            step_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, ctrl_tab_lf_cr);
+            step_rule!(RuleId::STYLED_ALPHANUMERICS_V1, styled_exp);
+            step_rule!(RuleId::SOURCE_CONTROLS_V1, source_controls);
+            step_rule!(RuleId::CR_V1, cr);
+            step_rule!(RuleId::LINE_BREAKS_V1, line_breaks);
+            step_rule!(RuleId::LINE_END_WHITESPACE_V1, line_end_ws);
+            step_rule!(RuleId::OUTER_WHITESPACE_V1, outer_ws);
+            step_rule!(RuleId::REPEATED_SPACES_V1, repeated_spaces);
+            step_rule!(RuleId::BLANK_V1, blank);
+            step_rule!(RuleId::TAG_PAYLOADS_V1, tags);
+            step_rule!(RuleId::DETACHED_MARKS_V1, detached_marks);
+            step_rule!(RuleId::EXCESSIVE_MARKS_V1, excessive_marks);
+            step_rule!(RuleId::BLANK_SUBSTITUTES_V1, blank_subs);
+            step_rule!(RuleId::NONSTANDARD_SEPARATORS_V1, nonstandard_seps);
+            step_rule!(RuleId::SPACE_VARIANTS_V1, space_variants);
+            step_rule!(RuleId::WORD_JOINERS_V1, word_joiners);
+            step_rule!(RuleId::PASTE_DEBRIS_V1, paste_debris);
+            step_rule!(RuleId::EMOJI_V1, emoji);
+            step_rule!(RuleId::INVISIBLES_V1, invisibles);
+            step_rule!(RuleId::MIXED_SCRIPT_WORDS_V1, mixed_script);
+            step_rule!(RuleId::NON_NFC_V1, non_nfc);
         }
-        Ok(())
+
+        if let Some(rep) = &mut self.repertoire
+            && (!rep.is_idle() || rep.triggers(scalar, facts))
+        {
+            let mut rep_emit =
+                |ev: Event<'_>, a: &mut Accounting<'_>| emit(PolicyMatcher::Repertoire, ev, a);
+            rep.push_scalar(scalar, facts, &self.ctx, at, end, acct, &mut rep_emit)?;
+            if rep.is_idle() {
+                self.active_state_mask &= !REPERTOIRE_BIT;
+            } else {
+                self.active_state_mask |= REPERTOIRE_BIT;
+            }
+        }
+
+        if has_stateless {
+            let mut hits = stateless_hits(edition, scalar, facts, self.enabled_stateless);
+            while hits != 0 {
+                let idx = hits.trailing_zeros() as usize;
+                if let Some(&rule) = RuleId::ALL.get(idx) {
+                    let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                        emit(PolicyMatcher::Rule(rule), ev, a)
+                    };
+                    emit_stateless_hit(
+                        edition,
+                        rule,
+                        scalar,
+                        facts,
+                        at..end,
+                        acct,
+                        &mut rule_emit,
+                    )?;
+                }
+                hits &= hits - 1;
+            }
+        }
+
+        match ctx_mode {
+            CtxMode::None => {}
+            CtxMode::PrevOnly => self.ctx.advance_prev_only(scalar),
+            CtxMode::Basic => self.ctx.advance_basic(scalar, facts, at),
+            CtxMode::Full => self.ctx.advance(scalar, facts, at, start_mode),
+        }
+        self.offset = end;
+        Ok(facts)
+    }
+
+    #[inline]
+    pub(crate) fn is_idle_for_review_tier1(&self) -> bool {
+        self.active_state_mask == 0
+            || (self.active_state_mask == rule_bit(RuleId::BLANK_V1) && self.offset == 0)
+    }
+
+    #[inline]
+    pub(crate) fn sync_after_clean_ascii(
+        &mut self,
+        dec_offset_after: usize,
+        last3: [Option<char>; 3],
+        trailing_ascii_word: Option<(usize, usize)>,
+    ) {
+        self.offset = dec_offset_after;
+        self.ctx.sync_clean_ascii(dec_offset_after, last3);
+        self.blank.mark_not_blank();
+        self.enabled_stateful &= !rule_bit(RuleId::BLANK_V1);
+        self.active_state_mask &= !rule_bit(RuleId::BLANK_V1);
+        if let Some(boundaries) = &mut self.boundaries
+            && let Some(last) = last3[2]
+        {
+            let _ = boundaries.starts_cluster(last);
+        }
+        if let Some((word_start, last_letter_end)) = trailing_ascii_word {
+            self.mixed_script
+                .seed_ascii_latin_word(word_start, last_letter_end);
+            self.active_state_mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn min_narrow_pending_start(&self) -> Option<usize> {
+        let active = self.active_state_mask & REVIEW_NARROW_STATEFUL_MASK;
+        if active == 0 {
+            return None;
+        }
+        let mut min: Option<usize> = None;
+        let mut note = |opt: Option<usize>| {
+            if let Some(s) = opt {
+                min = Some(min.map_or(s, |cur| cur.min(s)));
+            }
+        };
+        if (active & rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)) != 0 {
+            note(self.styled_exp.pending_start());
+        }
+        if (active & rule_bit(RuleId::CR_V1)) != 0 {
+            note(self.cr.pending_start());
+        }
+        if (active & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0 {
+            note(self.tags.run_start());
+        }
+        if (active & rule_bit(RuleId::BLANK_SUBSTITUTES_V1)) != 0 {
+            note(self.blank_subs.pending_start());
+        }
+        if (active & rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)) != 0 {
+            note(self.nonstandard_seps.pending_start());
+        }
+        if (active & rule_bit(RuleId::SPACE_VARIANTS_V1)) != 0 {
+            note(self.space_variants.pending_start());
+        }
+        if (active & rule_bit(RuleId::WORD_JOINERS_V1)) != 0 {
+            note(self.word_joiners.pending_start());
+        }
+        if (active & rule_bit(RuleId::PASTE_DEBRIS_V1)) != 0 {
+            note(self.paste_debris.pending_start());
+        }
+        if (active & rule_bit(RuleId::EMOJI_V1)) != 0 {
+            note(self.emoji.cluster_start());
+        }
+        if (active & rule_bit(RuleId::INVISIBLES_V1)) != 0 {
+            note(self.invisibles.pending_start());
+        }
+        min
+    }
+
+    #[inline]
+    pub(crate) fn open_wide_starts(&self) -> OpenWideStarts {
+        let mixed_script_word = self.mixed_script.active_word_span();
+        let mixed_script_fork = self.mixed_script.active_fork_spans();
+        let mut delayed_snap_start: Option<usize> = None;
+        let mut note_delay = |opt: Option<usize>| {
+            if let Some(s) = opt {
+                delayed_snap_start = Some(delayed_snap_start.map_or(s, |cur| cur.min(s)));
+            }
+        };
+        note_delay(self.emoji.delayed_snap_start());
+        note_delay(self.invisibles.pending_start());
+        note_delay(self.paste_debris.pending_start());
+        note_delay(self.blank_subs.pending_start());
+        note_delay(self.nonstandard_seps.pending_start());
+        note_delay(self.space_variants.pending_start());
+        note_delay(self.tags.run_start());
+        note_delay(self.mixed_script.fork_b_start());
+        OpenWideStarts {
+            outer_ws: self.outer_ws.run_start(),
+            line_end_ws: self.line_end_ws.run_start(),
+            repeated_spaces: self.repeated_spaces.run_state(),
+            detached_marks: self.detached_marks.bad_start(),
+            excessive_marks: self.excessive_marks.run_state(),
+            non_nfc: self.non_nfc.segment_start(),
+            mixed_script_word,
+            mixed_script_fork,
+            mixed_script_has_fork: self.mixed_script.has_fork(),
+            tag_payload_start: self.tags.run_start(),
+            emoji_cluster_start: self.emoji.cluster_start(),
+            delayed_snap_start,
+        }
     }
 
     pub(crate) fn finish(

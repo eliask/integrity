@@ -156,6 +156,7 @@ impl WordState {
 /// Active 2-branch fork while scanning a run of unspaced-script letters after a spaced-script
 /// letter, resolving chunk-invariantly with zero unbounded lookahead.
 struct UnspacedFork {
+    fork_start: usize,
     before_scripts: ScriptSet,
     /// Branch A: the unspaced run is enclosed by a letter matching `before_scripts`.
     branch_a: WordState,
@@ -280,6 +281,49 @@ impl MixedScriptWordsMachine {
             self.word = Some(fork.branch_b_curr);
             res
         }
+    }
+
+    #[inline]
+    pub(crate) fn seed_ascii_latin_word(&mut self, start: usize, last_end: usize) {
+        let mut possible_groups = 0u32;
+        for (i, &group) in self.word_script_groups.iter().enumerate() {
+            if self.latin.intersects(group) {
+                possible_groups |= 1 << i;
+            }
+        }
+        self.word = Some(WordState {
+            start,
+            last_end,
+            possible_scripts: Some(self.latin),
+            possible_groups,
+            failed: false,
+            latest: Some(self.latin),
+        });
+    }
+
+    #[inline]
+    pub(crate) fn active_word_span(&self) -> Option<(usize, usize)> {
+        self.word.map(|w| (w.start, w.last_end))
+    }
+
+    #[inline]
+    pub(crate) fn active_fork_spans(&self) -> Option<[(usize, usize); 2]> {
+        self.fork.as_ref().map(|f| {
+            [
+                (f.branch_a.start, f.branch_a.last_end),
+                (f.branch_b_curr.start, f.branch_b_curr.last_end),
+            ]
+        })
+    }
+
+    #[inline]
+    pub(crate) fn has_fork(&self) -> bool {
+        self.fork.is_some()
+    }
+
+    #[inline]
+    pub(crate) fn fork_b_start(&self) -> Option<usize> {
+        self.fork.as_ref().map(|f| f.fork_start)
     }
 }
 
@@ -412,6 +456,7 @@ impl RuleMachine for MixedScriptWordsMachine {
                 branch_b_curr.feed_scripts(scripts, end, self.word_script_groups, false);
                 self.word = None;
                 self.fork = Some(UnspacedFork {
+                    fork_start: start,
                     before_scripts: previous,
                     branch_a,
                     branch_b_prev,

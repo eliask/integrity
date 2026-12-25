@@ -162,6 +162,18 @@ impl IngressInfo {
         }
     }
 
+    pub(crate) const fn from_parts(
+        encoding: SourceEncoding,
+        offset_unit: OffsetUnit,
+        consumed_signature: Option<Span>,
+    ) -> Self {
+        Self {
+            encoding,
+            offset_unit,
+            consumed_signature,
+        }
+    }
+
     /// The encoding of the supplied input.
     pub const fn encoding(&self) -> SourceEncoding {
         self.encoding
