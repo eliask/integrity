@@ -203,3 +203,7 @@ required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek
 [[test]]
 name = "stream_admit_memory"
 required-features = ["edition-u18", "emoji-data", "pack-latin-text"]
+
+[[test]]
+name = "streaming_cli"
+required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text", "pack-arabic-script"]
