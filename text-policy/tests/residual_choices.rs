@@ -66,6 +66,7 @@ fn pairs() -> Vec<Pair<'static>> {
             for outcome in &cols[4..7] {
                 let known = ["kept", "kept-repaired", "plain-refused"].contains(outcome)
                     || outcome.starts_with("closed:")
+                    || outcome.starts_with("closed-both:")
                     || outcome.starts_with("refused:");
                 assert!(known, "{}: unknown outcome {outcome:?}", cols[0]);
             }
@@ -135,8 +136,12 @@ fn outcome(policy: &Policy, pair: &Pair<'_>) -> String {
         (Err(_), _) => "plain-refused".to_owned(),
         (Ok(_), Err(rules)) => format!("refused:{}", joined(rules)),
         (Ok((plain, plain_repairs)), Ok((variant, variant_repairs))) => {
-            if plain == variant {
+            if plain == variant && plain_repairs.is_empty() {
                 format!("closed:{}", joined(variant_repairs))
+            } else if plain == variant {
+                // The plain spelling is repaired too, so the repair does not turn the variant
+                // into it: both become a third spelling.
+                format!("closed-both:{}", joined(variant_repairs))
             } else if plain_repairs.is_empty() && variant_repairs.is_empty() {
                 "kept".to_owned()
             } else {
@@ -171,6 +176,8 @@ fn cell(outcome: &str) -> String {
         "**Kept** after a repair".to_owned()
     } else if outcome == "plain-refused" {
         "Refuses both".to_owned()
+    } else if let Some(list) = outcome.strip_prefix("closed-both:") {
+        format!("Repairs both to one spelling ({})", rules(list))
     } else if let Some(list) = outcome.strip_prefix("closed:") {
         format!("Repairs to the plain spelling ({})", rules(list))
     } else if let Some(list) = outcome.strip_prefix("refused:") {

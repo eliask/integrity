@@ -11,7 +11,10 @@
 # Outcomes, for the variant against the plain spelling under the same preset:
 #   kept            both pass unchanged and differ: the choice survives
 #   kept-repaired   both pass, at least one after a repair, and the accepted texts still differ
-#   closed:RULES    both pass and the accepted texts are equal: the repair removes the choice
+#   closed:RULES    both pass and the accepted texts are equal, the plain spelling unrepaired: the
+#                   repair turns the variant into the plain spelling
+#   closed-both:RULES  both pass and the accepted texts are equal, but the plain spelling is
+#                   repaired too: both become a third spelling
 #   refused:RULES   the plain spelling passes and the variant is refused
 #   plain-refused   the plain spelling is refused, so the preset offers no choice here
 # RULES: the rules that repaired or refused the variant, joined by +.
@@ -25,7 +28,7 @@ crlf|CRLF for LF|0061 000A 0062|0061 000D 000A 0062|closed:cr@1|plain-refused|ke
 nb-hyphen|U+2011 NON-BREAKING HYPHEN for a hyphen|0065 002D 006D 0061 0069 006C|0065 2011 006D 0061 0069 006C|kept|closed:hyphen-variants@1|kept
 saltillo|U+A78C LATIN SMALL LETTER SALTILLO for an apostrophe|0064 006F 006E 0027 0074|0064 006F 006E A78C 0074|kept|kept|kept
 soft-hyphen|A soft hyphen inside a word|0065 0078 0061 006D 0070 006C 0065|0065 0078 00AD 0061 006D 0070 006C 0065|kept|closed:soft-hyphens@1|refused:soft-hyphens@1
-soft-hyphens-repeated|Two soft hyphens for one|0065 0078 00AD 0061 006D 0070 006C 0065|0065 0078 00AD 00AD 0061 006D 0070 006C 0065|kept|closed:soft-hyphens@1|plain-refused
+soft-hyphens-repeated|Two soft hyphens for one|0065 0078 00AD 0061 006D 0070 006C 0065|0065 0078 00AD 00AD 0061 006D 0070 006C 0065|kept|closed-both:soft-hyphens@1|plain-refused
 lrm-beside-space|U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text|0061 0020 0062|0061 200E 0020 0062|kept|refused:direction-marks@1|refused:direction-marks@1
 lrm-repeated|Two left-to-right marks for one|0061 200E 0020 0062|0061 200E 200E 0020 0062|kept|plain-refused|plain-refused
 zwnj-right-joining|U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right|06A9 0627 0631 0647 0627|06A9 0627 0631 200C 0647 0627|kept|kept|kept

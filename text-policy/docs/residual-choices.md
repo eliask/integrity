@@ -28,7 +28,7 @@ Each entry is a plain spelling and a variant that can display the same. **Kept**
 - **A soft hyphen inside a word**: plain `example`, variant `ex\u{00AD}ample`
   - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`soft-hyphens@1`). `source@1`: Refuses (`soft-hyphens@1`).
 - **Two soft hyphens for one**: plain `ex\u{00AD}ample`, variant `ex\u{00AD}\u{00AD}ample`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`soft-hyphens@1`). `source@1`: Refuses both.
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs both to one spelling (`soft-hyphens@1`). `source@1`: Refuses both.
 - **U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text**: plain `a b`, variant `a\u{200E} b`
   - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`).
 - **Two left-to-right marks for one**: plain `a\u{200E} b`, variant `a\u{200E}\u{200E} b`
@@ -323,7 +323,7 @@ Another font, size, browser or operating system can make an identical pair visib
 
 ## Reproduce
 
-The rendering results are measured outside the ordinary tests, with pinned inputs; the admission list above is checked by them. From the repository root, with Node.js, Chromium and a release build of `text-inspect`:
+The rendering results are measured outside the ordinary tests, with pinned inputs; the admission list above is checked by them. These commands need a checkout of the repository, which holds the tools; the packaged documentation does not. From its root, with Node.js, Chromium and a release build of `text-inspect`:
 
 ```sh
 uv run --no-project python -I text-policy/tools/corpus/fetch.py
