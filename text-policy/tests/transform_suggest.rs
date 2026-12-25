@@ -633,10 +633,17 @@ fn arabic_presentation_forms_under_arabic_script_suggest_nfkc_and_name_the_scala
                 findings.get(0).unwrap().name().is_some(),
                 "expected scalar name for {sample:?}"
             );
-            let suggestion =
-                suggest_cleaning(&policy, sample, &refused, None, &options).unwrap();
-            assert_eq!(suggestion.added(), [Operation::Nfkc], "{preset_id} {sample:?}");
-            assert_eq!(suggestion.trial(), &Trial::Accepted, "{preset_id} {sample:?}");
+            let suggestion = suggest_cleaning(&policy, sample, &refused, None, &options).unwrap();
+            assert_eq!(
+                suggestion.added(),
+                [Operation::Nfkc],
+                "{preset_id} {sample:?}"
+            );
+            assert_eq!(
+                suggestion.trial(),
+                &Trial::Accepted,
+                "{preset_id} {sample:?}"
+            );
         }
     }
 

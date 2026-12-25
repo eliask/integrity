@@ -1013,20 +1013,24 @@ fn compile_policy_supports_scalar_additions_and_warnings() {
     let res = compile_policy_string(&mut engine, "prose@1:latin-text@1+u0430+u2160..u216f");
     assert_eq!(at(&res, &["kind"]).as_str(), Some("compiled"));
     let rep = at(&res, &["policy", "repertoire"]);
-    assert_eq!(at(&rep, &["mode"]).as_str(), Some("packs"));
-    let scalars = at(&rep, &["scalars"]).as_array().unwrap();
+    assert_eq!(at(rep, &["mode"]).as_str(), Some("packs"));
+    let scalars = at(rep, &["scalars"]).as_array().unwrap();
     assert_eq!(scalars.len(), 2);
     assert_eq!(scalars[0].as_str(), Some("u0430"));
     assert_eq!(scalars[1].as_str(), Some("u2160..u216f"));
     let warnings = at(&res, &["policy", "repertoireWarnings"])
         .as_array()
         .unwrap();
-    assert!(warnings
-        .iter()
-        .any(|w| at(w, &["kind"]).as_str() == Some("foreign-script-letter")));
-    assert!(warnings
-        .iter()
-        .any(|w| at(w, &["kind"]).as_str() == Some("compatibility-decomposition")));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| at(w, &["kind"]).as_str() == Some("foreign-script-letter"))
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| at(w, &["kind"]).as_str() == Some("compatibility-decomposition"))
+    );
     assert_eq!(
         compile_policy_draft(
             &mut engine,
@@ -1045,7 +1049,10 @@ fn compile_policy_supports_scalar_additions_and_warnings() {
     );
     let bad = compile_policy_string(&mut engine, "latin-text@1+u037e");
     assert_eq!(at(&bad, &["kind"]).as_str(), Some("invalid"));
-    assert_eq!(at(&bad, &["code"]).as_str(), Some("invalid-repertoire-scalar"));
+    assert_eq!(
+        at(&bad, &["code"]).as_str(),
+        Some("invalid-repertoire-scalar")
+    );
 }
 
 #[test]

@@ -1273,8 +1273,12 @@ fn apply_vector(builder: *mut TpPolicyBuilder, entry: &JcsValue) {
                         Some((a, b)) => (a, b),
                         None => (pack, pack),
                     };
-                    let start = u32::from_str_radix(&lo[1..], 16).unwrap();
-                    let end = u32::from_str_radix(&hi[1..], 16).unwrap();
+                    let start = u32::from_str_radix(lo.strip_prefix('u').unwrap_or(lo), 16);
+                    let end = u32::from_str_radix(hi.strip_prefix('u').unwrap_or(hi), 16);
+                    assert!(start.is_ok() && end.is_ok(), "{pack}");
+                    let (Ok(start), Ok(end)) = (start, end) else {
+                        return;
+                    };
                     assert_eq!(
                         unsafe { tp_policy_builder_repertoire_scalar_range(builder, start, end) },
                         TP_STATUS_OK,
@@ -4413,7 +4417,7 @@ fn repertoire_scalar_ranges_preserve_packs_round_trip_and_report_ineligible() {
             tp_policy_settings_json(policy, buf.as_mut_ptr(), buf.len(), &raw mut len),
             TP_STATUS_OK
         );
-        let json = std::str::from_utf8(&buf[..len]).unwrap();
+        let json = std::str::from_utf8(buf.get(..len).unwrap_or_default()).unwrap_or_default();
         assert!(
             json.contains("\"repertoire\":[\"latin-text@1\",\"u00b2..u00b3\",\"u2212\"]"),
             "{json}"

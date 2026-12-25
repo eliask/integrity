@@ -469,8 +469,14 @@ export function reduce(state, action) {
         baseRules: Object.freeze({ ...action.baseRules }),
         ruleOverrides: Object.freeze({ ...action.ruleOverrides }),
         repertoire: Object.freeze({
-          mode: action.repertoire.mode === "pack-union" ? "pack-union" : "unrestricted",
+          mode:
+            action.repertoire.mode === "pack-union" || action.repertoire.mode === "scalars"
+              ? action.repertoire.mode
+              : "unrestricted",
           packs: Object.freeze([...(action.repertoire.packs ?? [])]),
+          ...(action.repertoire.scalars?.length
+            ? { scalars: Object.freeze([...action.repertoire.scalars]) }
+            : {}),
         }),
         limits: Object.freeze(structuredClone(action.limits ?? {})),
         bom: action.bom ?? null,
@@ -1897,6 +1903,7 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   const canReset =
     Object.keys(state.ruleOverrides ?? {}).length > 0 ||
     state.repertoire?.mode === "pack-union" ||
+    state.repertoire?.mode === "scalars" ||
     hasLimitsOrBom;
 
   const { vm, refusal, characters, repairList, repairsTruncated, isInvalidEncoding, isIncompleteEval } =

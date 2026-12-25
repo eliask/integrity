@@ -1158,7 +1158,9 @@ fn explicit_scalar_additions_coalesce_validate_and_warn() {
         ]
     );
     assert!(matches!(
-        policy.admit("\u{2212}1 x\u{00B2} \u{03BC}m", &OPTIONS).unwrap(),
+        policy
+            .admit("\u{2212}1 x\u{00B2} \u{03BC}m", &OPTIONS)
+            .unwrap(),
         Admission::Pass(_)
     ));
 
@@ -1189,7 +1191,7 @@ fn explicit_scalar_additions_coalesce_validate_and_warn() {
     // Exceeding MAX_REPERTOIRE_SPANS fails with TooManyRepertoireSpans.
     let mut too_many = PolicyBuilder::new(ED);
     for i in 0..=MAX_REPERTOIRE_SPANS {
-        let ch = char::from_u32(0x2200 + (i as u32) * 2).unwrap();
+        let ch = char::from_u32(0x2200 + u32::try_from(i).unwrap() * 2).unwrap();
         too_many = too_many.repertoire_scalar(ch);
     }
     assert!(matches!(
@@ -1231,10 +1233,10 @@ fn explicit_scalar_additions_coalesce_validate_and_warn() {
 
     let warnings = repertoire_warnings(ED, policy.repertoire());
     assert!(
-        warnings
-            .iter()
-            .any(|w| w.kind() == RepertoireWarningKind::CompatibilityDecomposition
-                && w.span() == ScalarSpan::new('\u{00B2}', '\u{00B3}').unwrap()),
+        warnings.iter().any(
+            |w| w.kind() == RepertoireWarningKind::CompatibilityDecomposition
+                && w.span() == ScalarSpan::new('\u{00B2}', '\u{00B3}').unwrap()
+        ),
         "{warnings:?}"
     );
     assert!(

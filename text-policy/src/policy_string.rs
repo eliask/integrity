@@ -6,9 +6,7 @@ use std::fmt::{self, Write as _};
 use std::ops::Range;
 
 use crate::policy::{Limits, RULE_COUNT, RULES_BY_ID, RuleTable, check_rule_feature};
-use crate::profile::repertoire::{
-    check_pack_feature, first_ineligible_scalar,
-};
+use crate::profile::repertoire::{check_pack_feature, first_ineligible_scalar};
 use crate::sha256::sha256;
 use crate::{
     Action, BomMode, BuildError, Edition, LimitBounds, MAX_POLICY_INT, MAX_REPERTOIRE_SPANS,
@@ -532,9 +530,7 @@ fn build_error(error: BuildError) -> PolicyStringErrorKind {
         BuildError::InvalidScalarRange => PolicyStringErrorKind::InvalidSyntax {
             expected: "a valid non-inverted scalar span not crossing surrogates",
         },
-        BuildError::IneligibleRepertoireScalar(_) => {
-            PolicyStringErrorKind::InvalidRepertoireScalar
-        }
+        BuildError::IneligibleRepertoireScalar(_) => PolicyStringErrorKind::InvalidRepertoireScalar,
         BuildError::NoRepair(_) => PolicyStringErrorKind::NoRepair,
         BuildError::FeatureDisabled { feature, id } => {
             PolicyStringErrorKind::FeatureDisabled { feature, id }
@@ -629,12 +625,10 @@ fn parse_scalar_value(token: Token<'_>) -> Result<char, PolicyStringError> {
         return Err(token.syntax(EXPECTED));
     };
     let bytes = hex.as_bytes();
-    let valid_shape = match bytes.len() {
-        4 => bytes.iter().all(|&b| is_hex_lower(b)),
-        5 => {
-            bytes[0] != b'0' && bytes.iter().all(|&b| is_hex_lower(b))
-        }
-        6 => bytes[0] == b'1' && bytes[1] == b'0' && bytes.iter().all(|&b| is_hex_lower(b)),
+    let valid_shape = match bytes {
+        [_, _, _, _] => bytes.iter().all(|&b| is_hex_lower(b)),
+        [first, ..] if bytes.len() == 5 => *first != b'0' && bytes.iter().all(|&b| is_hex_lower(b)),
+        [b'1', b'0', ..] if bytes.len() == 6 => bytes.iter().all(|&b| is_hex_lower(b)),
         _ => false,
     };
     if !valid_shape {
@@ -1162,7 +1156,8 @@ mod tests {
                     if s.contains('@') {
                         packs.push(PackId::from_id(s).unwrap());
                     } else {
-                        let span = parse_scalar_span(Token { text: s, start: 0 }, Form::Pinned).unwrap();
+                        let span =
+                            parse_scalar_span(Token { text: s, start: 0 }, Form::Pinned).unwrap();
                         scalars.push(span);
                     }
                 }
@@ -1442,12 +1437,19 @@ mod tests {
             ED,
         )
         .unwrap();
-        assert!(a.as_str().contains(":latin-text@1+u00b2..u00b3+u03bc+u2212:"));
+        assert!(
+            a.as_str()
+                .contains(":latin-text@1+u00b2..u00b3+u03bc+u2212:")
+        );
         assert_eq!(Policy::parse(a.as_str()).unwrap(), a);
 
         // Bare scalar-list repertoire.
         let ident = Policy::parse_or_expand("u002d+u0030..u0039+u005f+u0061..u007a", ED).unwrap();
-        assert!(ident.as_str().contains(":u002d+u0030..u0039+u005f+u0061..u007a:"));
+        assert!(
+            ident
+                .as_str()
+                .contains(":u002d+u0030..u0039+u005f+u0061..u007a:")
+        );
         let opts = crate::Options::for_max_input(1024);
         assert!(matches!(
             ident.admit("abc_123-z", &opts).unwrap(),
@@ -1570,14 +1572,18 @@ mod tests {
 
         // Orthogonality: +u00b9 under label@1 is still refused by styled-alphanumerics@1.
         let lbl_sup = Policy::parse_or_expand("label@1:latin-text@1+u00b9", ED).unwrap();
-        let crate::Admission::Refuse(refused) = lbl_sup.admit("\u{00A7} 123\u{00B9}", &opts).unwrap()
+        let crate::Admission::Refuse(refused) =
+            lbl_sup.admit("\u{00A7} 123\u{00B9}", &opts).unwrap()
         else {
             panic!("expected styled-alphanumerics@1 refusal");
         };
-        assert!(refused
-            .violations()
-            .iter()
-            .any(|v| v.reason().subject() == crate::Subject::Rule(RuleId::STYLED_ALPHANUMERICS_V1)));
+        assert!(
+            refused
+                .violations()
+                .iter()
+                .any(|v| v.reason().subject()
+                    == crate::Subject::Rule(RuleId::STYLED_ALPHANUMERICS_V1))
+        );
         let lbl_sup_ok = Policy::parse_or_expand(
             "label@1:latin-text@1+u00b9:styled-alphanumerics@1=permit",
             ED,
@@ -1595,14 +1601,18 @@ mod tests {
             ED,
         )
         .unwrap();
-        assert!(matches!(mixed.admit("5\u{03BC}s", &opts).unwrap(), crate::Admission::Pass(_)));
+        assert!(matches!(
+            mixed.admit("5\u{03BC}s", &opts).unwrap(),
+            crate::Admission::Pass(_)
+        ));
         let crate::Admission::Refuse(refused) = mixed.admit("p\u{0430}ypal", &opts).unwrap() else {
             panic!("expected mixed-script-words@1 refusal");
         };
-        assert!(refused
-            .violations()
-            .iter()
-            .any(|v| v.reason().subject() == crate::Subject::Rule(RuleId::MIXED_SCRIPT_WORDS_V1)));
+        assert!(
+            refused.violations().iter().any(
+                |v| v.reason().subject() == crate::Subject::Rule(RuleId::MIXED_SCRIPT_WORDS_V1)
+            )
+        );
 
         // Repertoire warnings: foreign-script letter and compatibility decomposition.
         let warnings = crate::repertoire_warnings(
@@ -1611,14 +1621,12 @@ mod tests {
                 .unwrap()
                 .repertoire(),
         );
-        assert!(warnings
-            .iter()
-            .any(|w| w.kind() == crate::RepertoireWarningKind::ForeignScriptLetter
-                && w.span().to_string() == "u0430"));
-        assert!(warnings
-            .iter()
-            .any(|w| w.kind() == crate::RepertoireWarningKind::CompatibilityDecomposition
-                && w.span().to_string() == "u2160..u216f"));
+        assert!(warnings.iter().any(|w| w.kind()
+            == crate::RepertoireWarningKind::ForeignScriptLetter
+            && w.span().to_string() == "u0430"));
+        assert!(warnings.iter().any(|w| w.kind()
+            == crate::RepertoireWarningKind::CompatibilityDecomposition
+            && w.span().to_string() == "u2160..u216f"));
     }
 
     #[test]

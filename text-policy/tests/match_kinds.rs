@@ -161,11 +161,7 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
         "\u{1ECD}\u{0301}",
         &["unsupported_spelling"],
     ),
-    (
-        "east-asian-text@1",
-        "a\u{3000}b",
-        &["outside_repertoire"],
-    ),
+    ("east-asian-text@1", "a\u{3000}b", &["outside_repertoire"]),
 ];
 
 /// The set of match kinds in a refusal's violations.

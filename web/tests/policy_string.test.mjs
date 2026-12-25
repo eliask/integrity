@@ -131,6 +131,7 @@ test("the applied policy lists its repertoire, limits, BOM handling and edition"
       label: "Single-line label, modified",
       labelNote: null,
       repertoire: "Greek text and Latin text",
+      repertoireWarnings: [],
       length: "At most 80 grapheme clusters",
       bom: "Checked as text",
       edition: vector.edition,

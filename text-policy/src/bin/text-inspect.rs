@@ -861,19 +861,20 @@ fn parse_allow_scalar(text: &str) -> Result<char, String> {
         .strip_prefix('u')
         .ok_or_else(|| "scalar must start with lowercase u".to_owned())?;
     let bytes = hex.as_bytes();
-    let ok = match bytes.len() {
-        4 => bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
-        5 => bytes[0] != b'0' && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
-        6 => {
-            bytes[0] == b'1'
-                && bytes[1] == b'0'
-                && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    let ok = match bytes {
+        [_, _, _, _] => bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        [first, ..] if bytes.len() == 5 => {
+            *first != b'0' && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }
+        [b'1', b'0', ..] if bytes.len() == 6 => {
+            bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         }
         _ => false,
     };
     if !ok {
         return Err(
-            "expected lowercase uXXXX (4 to 6 hex digits, no leading zero past 4 digits)".to_owned(),
+            "expected lowercase uXXXX (4 to 6 hex digits, no leading zero past 4 digits)"
+                .to_owned(),
         );
     }
     let cp = u32::from_str_radix(hex, 16).map_err(|_| "invalid hex scalar".to_owned())?;
@@ -883,7 +884,11 @@ fn parse_allow_scalar(text: &str) -> Result<char, String> {
 fn parse_allow(value: &OsStr) -> Result<AllowItem, String> {
     let text = value.to_str().ok_or_else(|| {
         let ids: Vec<&str> = PackId::ALL.iter().map(PackId::as_str).collect();
-        invalid_value("--allow", value, format!("expected {} or uXXXX[..uYYYY]", list_or(&ids)))
+        invalid_value(
+            "--allow",
+            value,
+            format!("expected {} or uXXXX[..uYYYY]", list_or(&ids)),
+        )
     })?;
     if let Ok(pack) = text.parse::<PackId>() {
         return Ok(AllowItem::Pack(pack));
@@ -892,8 +897,7 @@ fn parse_allow(value: &OsStr) -> Result<AllowItem, String> {
         let span = if let Some((lo_s, hi_s)) = text.split_once("..") {
             let lo = parse_allow_scalar(lo_s).map_err(|e| invalid_value("--allow", value, e))?;
             let hi = parse_allow_scalar(hi_s).map_err(|e| invalid_value("--allow", value, e))?;
-            ScalarSpan::new(lo, hi)
-                .map_err(|e| invalid_value("--allow", value, e.to_string()))?
+            ScalarSpan::new(lo, hi).map_err(|e| invalid_value("--allow", value, e.to_string()))?
         } else {
             ScalarSpan::single(
                 parse_allow_scalar(text).map_err(|e| invalid_value("--allow", value, e))?,
@@ -1360,9 +1364,10 @@ impl PolicySelectors {
                     Some(edition) => edition,
                     None => select_edition(self.edition.as_deref())?,
                 };
-                let parsed = Policy::parse_or_expand(text.as_encoded_bytes(), edition).map_err(
-                    |error| policy_string_error("policy string", text.as_encoded_bytes(), &error),
-                )?;
+                let parsed =
+                    Policy::parse_or_expand(text.as_encoded_bytes(), edition).map_err(|error| {
+                        policy_string_error("policy string", text.as_encoded_bytes(), &error)
+                    })?;
                 existing_scalars = parsed.repertoire().scalar_set().spans().to_vec();
                 parsed.into_builder()
             }

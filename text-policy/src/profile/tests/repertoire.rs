@@ -689,21 +689,30 @@ fn repertoire_delegates_controls_whitespace_and_non_pcm_format_characters() {
         .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap();
-    assert_eq!(accept(&source_latin, "a\tb\n\u{000C}\nc").as_str(), "a\tb\n\u{000C}\nc");
+    assert_eq!(
+        accept(&source_latin, "a\tb\n\u{000C}\nc").as_str(),
+        "a\tb\n\u{000C}\nc"
+    );
 
     let prose_cjk = PolicyBuilder::new(edition)
         .preset(PresetId::PROSE_V1)
         .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
         .build()
         .unwrap();
-    assert_eq!(accept(&prose_cjk, "日本語\u{200B}の").as_str(), "日本語\u{200B}の");
+    assert_eq!(
+        accept(&prose_cjk, "日本語\u{200B}の").as_str(),
+        "日本語\u{200B}の"
+    );
 
     let prose_latin = PolicyBuilder::new(edition)
         .preset(PresetId::PROSE_V1)
         .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
         .build()
         .unwrap();
-    assert_eq!(accept(&prose_latin, "base\u{2060}+delta").as_str(), "base\u{2060}+delta");
+    assert_eq!(
+        accept(&prose_latin, "base\u{2060}+delta").as_str(),
+        "base\u{2060}+delta"
+    );
 
     // Variation selectors and Prepended_Concatenation_Marks stay under repertoire@1.
     for refused_ch in ['\u{FE0F}', '\u{E0100}', '\u{0600}'] {
@@ -716,8 +725,7 @@ fn repertoire_delegates_controls_whitespace_and_non_pcm_format_characters() {
                 matches!(
                     v.reason(),
                     Reason::OutsideRepertoire {
-                        kind: MatchKind::OutsideRepertoire { .. }
-                            | MatchKind::UnsupportedSpelling
+                        kind: MatchKind::OutsideRepertoire { .. } | MatchKind::UnsupportedSpelling
                     }
                 )
             }),
@@ -928,7 +936,10 @@ fn shared_includes_horizontal_bar_and_inequalities_and_excludes_minus_sign() {
 fn arabic_script_v1_matches_snapshot_and_membership_rules() {
     let expected = include_str!("../../../tests/fixtures/arabic-script@1.txt");
     let actual = membership_snapshot(PackId::ARABIC_SCRIPT_V1);
-    assert_eq!(actual, expected, "arabic-script@1 membership snapshot differs");
+    assert_eq!(
+        actual, expected,
+        "arabic-script@1 membership snapshot differs"
+    );
 
     // Exactly 155 Arabic Lo letters beyond shared + 20 digits + 7 section 9.2 punctuation.
     let shared_count = (0..=0x10FFFF)

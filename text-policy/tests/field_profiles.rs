@@ -580,7 +580,11 @@ fn packs_refuse_characters_outside_their_spelling_and_space_rules() {
             .action(RuleId::NON_NFC_V1, Action::Repair)
             .build()
             .unwrap();
-        assert_eq!(accepted(&repertoire_only, input).as_str(), input, "{input:?}");
+        assert_eq!(
+            accepted(&repertoire_only, input).as_str(),
+            input,
+            "{input:?}"
+        );
         let refused = refuse(&profile, input);
         assert_eq!(refused.at(), CheckPoint::Candidate, "{input:?}");
         violation(
@@ -602,7 +606,12 @@ fn packs_refuse_characters_outside_their_spelling_and_space_rules() {
             .unwrap();
         let refused = refuse(&repertoire_only, input);
         assert_eq!(
-            violation(&refused, Subject::Repertoire, &exact(range.start, range.end)).reason(),
+            violation(
+                &refused,
+                Subject::Repertoire,
+                &exact(range.start, range.end)
+            )
+            .reason(),
             &Reason::OutsideRepertoire {
                 kind: MatchKind::OutsideRepertoire { scalar }
             },

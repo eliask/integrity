@@ -1,7 +1,6 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use bounded_unicode::{ScalarClasses, ScriptSet};
 use crate::Edition;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
@@ -9,6 +8,7 @@ use crate::matchers::context::CJK_PUNCTUATION;
 use crate::matchers::{Emit, Event};
 use crate::range_value;
 use crate::{BuildError, Exhaustion, MatchKind, UnknownId};
+use bounded_unicode::{ScalarClasses, ScriptSet};
 
 /// Maximum number of explicit scalar spans in one repertoire.
 pub const MAX_REPERTOIRE_SPANS: usize = 64;

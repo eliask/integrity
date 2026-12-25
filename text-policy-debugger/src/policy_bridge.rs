@@ -219,13 +219,13 @@ fn build_draft(draft: &JcsValue) -> Result<Policy, PolicyCompileOutcome> {
 fn parse_scalar_hex(text: &str) -> Option<char> {
     let hex = text.strip_prefix('u')?;
     let bytes = hex.as_bytes();
-    let ok = match bytes.len() {
-        4 => bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
-        5 => bytes[0] != b'0' && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
-        6 => {
-            bytes[0] == b'1'
-                && bytes[1] == b'0'
-                && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    let ok = match bytes {
+        [_, _, _, _] => bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        [first, ..] if bytes.len() == 5 => {
+            *first != b'0' && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }
+        [b'1', b'0', ..] if bytes.len() == 6 => {
+            bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         }
         _ => false,
     };
@@ -241,8 +241,7 @@ fn parse_scalar_span(text: &str) -> Result<ScalarSpan, PolicyCompileOutcome> {
             .ok_or_else(|| invalid("invalid-value", format!("invalid scalar token: {lo_s}")))?;
         let hi = parse_scalar_hex(hi_s)
             .ok_or_else(|| invalid("invalid-value", format!("invalid scalar token: {hi_s}")))?;
-        ScalarSpan::new(lo, hi)
-            .map_err(|err| invalid(build_error_code(err), err.to_string()))
+        ScalarSpan::new(lo, hi).map_err(|err| invalid(build_error_code(err), err.to_string()))
     } else {
         let ch = parse_scalar_hex(text)
             .ok_or_else(|| invalid("invalid-value", format!("invalid scalar token: {text}")))?;
@@ -273,8 +272,7 @@ fn parse_repertoire(value: &JcsValue) -> Result<Repertoire, PolicyCompileOutcome
             let text = str_member(item, "draft.repertoire.scalars[]")?;
             spans.push(parse_scalar_span(text)?);
         }
-        ScalarSet::from_spans(spans)
-            .map_err(|err| invalid(build_error_code(err), err.to_string()))
+        ScalarSet::from_spans(spans).map_err(|err| invalid(build_error_code(err), err.to_string()))
     };
     let mode = obj
         .get("mode")
@@ -294,8 +292,8 @@ fn parse_repertoire(value: &JcsValue) -> Result<Repertoire, PolicyCompileOutcome
                         .ok_or_else(|| invalid("unknown-id", format!("unknown pack: {id}")))?,
                 );
             }
-            let pack_set = PackSet::new(ids)
-                .map_err(|err| invalid(build_error_code(err), err.to_string()))?;
+            let pack_set =
+                PackSet::new(ids).map_err(|err| invalid(build_error_code(err), err.to_string()))?;
             let scalars = match scalars_val {
                 Some(v) => parse_scalars(v)?,
                 None => ScalarSet::empty(),
