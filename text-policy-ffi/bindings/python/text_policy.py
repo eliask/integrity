@@ -48,7 +48,19 @@ INSPECTION_FORMAT = "inspection-experimental-3"
 """The inspection result format this binding reads, which every inspection result carries."""
 
 
-class Status(IntEnum):
+class _NamedIntEnum(IntEnum):
+    """An IntEnum whose str() and default format() return its name rather than its number."""
+
+    def __str__(self) -> str:
+        return f"{type(self).__name__}.{self.name}"
+
+    def __format__(self, format_spec: str) -> str:
+        if format_spec:
+            return format(int(self), format_spec)
+        return str(self)
+
+
+class Status(_NamedIntEnum):
     OK = 0
     INVALID_ARGUMENT = 1
     POLICY_ERROR = 2
@@ -61,39 +73,39 @@ class Status(IntEnum):
     STORAGE_CAPACITY = 9
 
 
-class Outcome(IntEnum):
+class Outcome(_NamedIntEnum):
     INVALID = 0
     PASS = 1
     REFUSE = 2
 
 
-class InspectionOutcome(IntEnum):
+class InspectionOutcome(_NamedIntEnum):
     INVALID = 0
     COMPLETE = 1
     INVALID_ENCODING = 2
 
 
-class ReviewOutcome(IntEnum):
+class ReviewOutcome(_NamedIntEnum):
     INVALID = 0
     CLEAR = 1
     ATTENTION = 2
     INVALID_ENCODING = 3
 
 
-class CleaningOutcome(IntEnum):
+class CleaningOutcome(_NamedIntEnum):
     INVALID = 0
     COMPLETE = 1
     INVALID_ENCODING = 2
 
 
-class Encoding(IntEnum):
+class Encoding(_NamedIntEnum):
     UTF8 = 1
     UTF16_NATIVE = 2
     UTF16_LE = 3
     UTF16_BE = 4
 
 
-class PolicyErrorKind(IntEnum):
+class PolicyErrorKind(_NamedIntEnum):
     """What is wrong with a policy string `Policy.parse` refuses.
 
     `UNSUPPORTED_VERSION`, `UNSUPPORTED_EDITION`, `UNKNOWN_ID` and `FEATURE_DISABLED` say the string

@@ -2085,6 +2085,38 @@ class TestCaps(unittest.TestCase):
                 tp.STATUS_STORAGE_CAPACITY,
             )
 
+    def test_enums_stringify_as_their_names(self) -> None:
+        from enum import IntEnum
+
+        enum_classes = [
+            getattr(tp, name)
+            for name in tp.__all__
+            if isinstance(getattr(tp, name), type) and issubclass(getattr(tp, name), IntEnum)
+        ]
+        self.assertEqual(
+            [cls.__name__ for cls in enum_classes],
+            [
+                "CleaningOutcome",
+                "Encoding",
+                "InspectionOutcome",
+                "Outcome",
+                "PolicyErrorKind",
+                "ReviewOutcome",
+                "Status",
+            ],
+        )
+        for cls in enum_classes:
+            for member in cls:
+                expected = f"{cls.__name__}.{member.name}"
+                with self.subTest(member=expected):
+                    self.assertEqual(str(member), expected)
+                    self.assertEqual(f"{member}", expected)
+                    self.assertEqual(f"{member:d}", str(int(member)))
+                    self.assertEqual(int(member), member.value)
+                    self.assertEqual(member, member.value)
+        self.assertEqual(str(tp.Status.INPUT_TOO_LARGE), "Status.INPUT_TOO_LARGE")
+        self.assertEqual(int(tp.Status.INPUT_TOO_LARGE), 7)
+
 
 if __name__ == "__main__":
     unittest.main()
