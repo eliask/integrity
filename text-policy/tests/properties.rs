@@ -2718,12 +2718,29 @@ fn edition_stability_and_manifest_identity() -> TestResult {
             }
         }
 
-        // Verify boundary scalars immediately outside snapshot ranges are refused by Repertoire.
+        // Verify boundary scalars immediately outside snapshot ranges are refused by Repertoire,
+        // unless delegated to dedicated rules (Cc, White_Space, non-PCM Cf).
         let contains_cp = |cp: u32| -> bool {
             let idx = included_ranges.partition_point(|&(start, _)| start <= cp);
             idx.checked_sub(1)
                 .and_then(|i| included_ranges.get(i))
                 .is_some_and(|&(start, end)| cp >= start && cp <= end)
+        };
+        let is_delegated = |ch: char| {
+            let classes = Edition::U18_0_2026.classes(ch);
+            classes.contains(text_policy::Class::Control)
+                || classes.contains(text_policy::Class::WhiteSpace)
+                || (classes.contains(text_policy::Class::Format)
+                    && !matches!(
+                        u32::from(ch),
+                        0x0600..=0x0605
+                            | 0x06DD
+                            | 0x070F
+                            | 0x0890..=0x0891
+                            | 0x08E2
+                            | 0x110BD
+                            | 0x110CD
+                    ))
         };
         for &(first, last) in &included_ranges {
             for candidate in [first.saturating_sub(1), last.saturating_add(1)] {
@@ -2732,6 +2749,13 @@ fn edition_stability_and_manifest_identity() -> TestResult {
                 {
                     buf.clear();
                     buf.push(ch);
+                    if is_delegated(ch) {
+                        assert!(
+                            matches!(admit(&pack_profile, buf.as_str())?, Admission::Pass(_)),
+                            "{pack}: delegated neighbor U+{candidate:04X} was refused"
+                        );
+                        continue;
+                    }
                     match admit(&pack_profile, buf.as_str())? {
                         Admission::Refuse(refused) => {
                             assert_eq!(
@@ -2751,19 +2775,26 @@ fn edition_stability_and_manifest_identity() -> TestResult {
         }
     }
 
-    // Contextual U+3000 and algorithmic Hangul composition in east-asian-text@1.
+    // U+3000 is delegated to nonstandard-separators@1; algorithmic Hangul composition stays in
+    // east-asian-text@1.
     let cjk_profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
         .build()
         .map_err(|e| format!("{e:?}"))?;
     assert!(accepted(&cjk_profile, "漢\u{3000}!")?.is_some());
-    match admit(&cjk_profile, "!\u{3000}!")? {
+    assert!(accepted(&cjk_profile, "!\u{3000}!")?.is_some());
+    let cjk_with_sep = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
+        .action(RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject)
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
+    match admit(&cjk_with_sep, "!\u{3000}!")? {
         Admission::Refuse(refused) => {
-            assert_eq!(witnesses(&refused), ["repertoire@1 E[1,4)"]);
+            assert_eq!(witnesses(&refused), ["nonstandard-separators@1 E[1,4)"]);
         }
         other @ Admission::Pass(_) => {
             return Err(format!(
-                "east-asian-text@1 accepted U+3000 between ASCII: {other:?}"
+                "nonstandard-separators@1 accepted U+3000 between ASCII: {other:?}"
             ));
         }
     }

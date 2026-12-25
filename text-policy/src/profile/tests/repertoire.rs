@@ -63,9 +63,9 @@ static IDENTIFIER_ALLOWED: LazyLock<BTreeSet<u32>> = LazyLock::new(|| {
 
 struct Reference {
     members: [Vec<bool>; 4],
-    cjk_letters: Vec<bool>,
     categories: Vec<u8>,
     marks: Vec<bool>,
+    delegated: Vec<bool>,
     admitted_marks: [BTreeSet<char>; 4],
     marked: [BTreeSet<String>; 4],
     hangul: BTreeSet<String>,
@@ -137,6 +137,10 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
         .filter(|&(_, p)| p == "White_Space")
         .flat_map(|(range, _)| range)
         .collect();
+    let pcm: BTreeSet<_> = properties(ucd!("PropList.txt"))
+        .filter(|&(_, p)| p == "Prepended_Concatenation_Mark")
+        .flat_map(|(range, _)| range)
+        .collect();
     let unified: BTreeSet<_> = properties(ucd!("PropList.txt"))
         .filter(|&(_, p)| p == "Unified_Ideograph")
         .flat_map(|(range, _)| range)
@@ -150,6 +154,7 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
     let mut shared = vec![false; LIMIT];
     let mut categories = vec![0; LIMIT];
     let mut marks = vec![false; LIMIT];
+    let mut delegated = vec![false; LIMIT];
     let mut combining_class = vec![0; LIMIT];
     let mut canonical = BTreeMap::new();
     let mut range_start = None;
@@ -177,12 +182,13 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
             combining_class[i] = columns[3].parse().unwrap();
             categories[i] = category;
             marks[i] = category == b'M';
-            // ASCII digits, punctuation, symbols, space and LF, and every space separator
-            // (Zs) except the Ogham and ideographic spaces, which other rules decide.
-            shared[i] = (value <= 0x7F
+            delegated[i] = columns[2] == "Cc"
+                || whitespace.contains(&value)
+                || (columns[2] == "Cf" && !pcm.contains(&value));
+            // ASCII digits, punctuation, symbols, space and LF.
+            shared[i] = value <= 0x7F
                 && (matches!(category, b'N' | b'P' | b'S')
-                    || (matches!(value, 0x0A | 0x20) && whitespace.contains(&value))))
-                || (columns[2] == "Zs" && !matches!(value, 0x1680 | 0x3000));
+                    || (matches!(value, 0x0A | 0x20) && whitespace.contains(&value)));
             if (category != b'L' && !is_letter_number)
                 || ignorables.contains(&value)
                 || non_nfc.contains(&value)
@@ -244,9 +250,8 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
             }
         }
     }
-    // The listed quotes, dashes and ordinary symbols, and the hyphens and soft hyphen that
-    // prose@1 keeps.
-    let listed = "‘’‚“”„«»‹›–—…¿¡·×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶\u{2010}\u{2011}\u{00AD}";
+    // The listed quotes, dashes and ordinary symbols, and the hyphens U+2010 and U+2011.
+    let listed = "‘’‚“”„«»‹›–—…¿¡·×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶\u{2010}\u{2011}";
     for ch in listed.chars() {
         shared[ch as usize] = true;
     }
@@ -270,9 +275,9 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
     }
     let mut reference = Reference {
         members,
-        cjk_letters: letters[3].clone(),
         categories,
         marks,
+        delegated,
         admitted_marks: std::array::from_fn(|_| BTreeSet::new()),
         marked: std::array::from_fn(|_| BTreeSet::new()),
         hangul: BTreeSet::new(),
@@ -341,36 +346,18 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
             .filter(|&end| REFERENCE.hangul.contains(&input[start..end]))
             .last()
     };
-    let cjk_scalar = |scalar: char| {
-        // The derived CJK letters include admitted Han letter numbers such as 〇.
-        REFERENCE.cjk_letters[scalar as usize]
-            || CJK_PUNCTUATION.contains(scalar)
-            || matches!(scalar, '\u{FF01}'..='\u{FF5E}')
-    };
-    let mut previous_cjk = false;
     for cluster in super::clusters(input) {
         let mut chars = input[cluster.clone()].char_indices().peekable();
         while let Some((at, scalar)) = chars.next() {
             let start = cluster.start + at;
             let mark = REFERENCE.marks[scalar as usize];
+            let delegated = REFERENCE.delegated[scalar as usize];
             let hangul = has_cjk.then(|| hangul_end(start, input)).flatten();
             let letter_end = hangul.unwrap_or(start + scalar.len_utf8());
             while chars
                 .next_if(|&(at, _)| cluster.start + at < letter_end)
                 .is_some()
             {}
-            let space = has_cjk && scalar == '\u{3000}';
-            if space {
-                let next_cjk = input[letter_end..]
-                    .chars()
-                    .next()
-                    .is_some_and(|ch| cjk_scalar(ch) || hangul_end(letter_end, input).is_some());
-                if !previous_cjk && !next_cjk {
-                    findings.push((start..letter_end, MatchKind::IdeographicSpaceContext));
-                    previous_cjk = false;
-                    continue;
-                }
-            }
             if has_cjk && matches!(scalar, '\u{FF9E}' | '\u{FF9F}') {
                 let base = input[..start].chars().next_back();
                 let voiced = base.is_some_and(|base| {
@@ -392,12 +379,10 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
                         None => findings.push((start..letter_end, MatchKind::InvalidMarkSequence)),
                     }
                 }
-                previous_cjk = false;
                 continue;
             }
-            previous_cjk = has_cjk && (cjk_scalar(scalar) || hangul.is_some());
             if !mark
-                && !space
+                && !delegated
                 && hangul.is_none()
                 && !indexes
                     .iter()
@@ -425,7 +410,6 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
                             || REFERENCE.admitted_marks[pack].contains(&ch)
                     }) && REFERENCE.marked[pack].contains(&nfd)
                 };
-                previous_cjk = !mark && has_cjk && admitted(3);
                 if !mark && indexes.iter().copied().any(admitted) {
                     continue;
                 }
@@ -686,36 +670,60 @@ fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
     }
 }
 
+#[cfg(feature = "emoji-data")]
 #[test]
-fn ideographic_space_context_agrees_for_every_admitted_scalar() {
-    for (i, pack) in PACKS.into_iter().enumerate() {
-        // Enable the contextual rule even when the neighbour comes from another pack.
-        let mut packs = PackSet::from(pack);
-        packs.insert(PackId::EAST_ASIAN_TEXT_V1);
-        let scalars = (0..=0x10FFFF)
-            .filter_map(char::from_u32)
-            .filter(|&ch| REFERENCE.members[i][ch as usize]);
-        for ch in scalars {
-            for input in [format!("{ch}\u{3000}!"), format!("!\u{3000}{ch}")] {
-                let expected = matches(&packs, &input);
-                let mut actual = Vec::new();
-                crate::matchers::run(
-                    Edition::U18_0_2026,
-                    &input,
-                    crate::matchers::Start::Input,
-                    crate::matchers::Matcher::Repertoire(&packs),
-                    &mut crate::accounting::Accounting::new(None),
-                    |event, _| {
-                        if let crate::matchers::Event::Complete { span, kind, .. } = event {
-                            actual.push((span, kind));
-                        }
-                        Ok(())
-                    },
+fn repertoire_delegates_controls_whitespace_and_non_pcm_format_characters() {
+    let edition = Edition::U18_0_2026;
+    let tab_policy = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Permit)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .build()
+        .unwrap();
+    assert_eq!(accept(&tab_policy, "a\tb\n").as_str(), "a\tb\n");
+
+    let source_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::SOURCE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    assert_eq!(accept(&source_latin, "a\tb\n\u{000C}\nc").as_str(), "a\tb\n\u{000C}\nc");
+
+    let prose_cjk = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    assert_eq!(accept(&prose_cjk, "日本語\u{200B}の").as_str(), "日本語\u{200B}の");
+
+    let prose_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    assert_eq!(accept(&prose_latin, "base\u{2060}+delta").as_str(), "base\u{2060}+delta");
+
+    // Variation selectors and Prepended_Concatenation_Marks stay under repertoire@1.
+    for refused_ch in ['\u{FE0F}', '\u{E0100}', '\u{0600}'] {
+        let input = format!("a{refused_ch}");
+        let Admission::Refuse(refused) = prose_latin.admit(input.as_str(), &FULL).unwrap() else {
+            panic!("expected refusal for U+{:04X}", u32::from(refused_ch));
+        };
+        assert!(
+            refused.violations().iter().any(|v| {
+                matches!(
+                    v.reason(),
+                    Reason::OutsideRepertoire {
+                        kind: MatchKind::OutsideRepertoire { .. }
+                            | MatchKind::UnsupportedSpelling
+                    }
                 )
-                .unwrap();
-                assert_eq!(actual, expected, "{pack:?}: {input:?}");
-            }
-        }
+            }),
+            "U+{:04X}: {:?}",
+            u32::from(refused_ch),
+            refused.violations()
+        );
     }
 }
 

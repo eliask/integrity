@@ -1,20 +1,14 @@
 use std::cmp::Ordering;
 use std::fmt;
 
+use bounded_unicode::ScalarClasses;
 use crate::Edition;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
-use crate::matchers::context::{CJK_PUNCTUATION, is_fullwidth_ascii};
+use crate::matchers::context::CJK_PUNCTUATION;
 use crate::matchers::{Emit, Event};
-#[cfg(any(
-    feature = "pack-latin-text",
-    feature = "pack-greek-text",
-    feature = "pack-cyrillic-text"
-))]
 use crate::range_value;
 use crate::{BuildError, Exhaustion, MatchKind, UnknownId};
-
-const IDEOGRAPHIC_SPACE: char = '\u{3000}';
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum PackIdInner {
@@ -544,28 +538,23 @@ const fn is_line_break(scalar: char) -> bool {
     matches!(scalar, '\n'..='\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
 }
 
-/// The no-break and typographic spaces, the hyphens U+2010 and U+2011 and the soft hyphen,
-/// which `prose@1` keeps, so a pack does not refuse correct typography such as French no-break
-/// and thin spaces.
-const fn is_kept_typography(scalar: char) -> bool {
-    matches!(
-        scalar,
-        '\u{00A0}' | '\u{00AD}' | '\u{2010}' | '\u{2011}' | '\u{202F}' | '\u{205F}'
-    ) || matches!(scalar, '\u{2000}'..='\u{200A}')
+/// Whether `scalar` is governed by dedicated rules rather than `repertoire@1`:
+/// controls (`Cc`), `White_Space`, and format characters (`Cf`) other than
+/// `Prepended_Concatenation_Mark`. `Variation_Selector`, `Prepended_Concatenation_Mark`,
+/// `Co`, `Cn`, and combining marks (`Mn`/`Mc`/`Me`) remain under `repertoire@1`.
+pub(crate) fn is_delegated_to_rules(edition: Edition, scalar: char) -> bool {
+    let classes = edition.unicode().scalar_classes(scalar);
+    if classes.contains(ScalarClasses::CC) || classes.contains(ScalarClasses::WHITE_SPACE) {
+        return true;
+    }
+    classes.contains(ScalarClasses::CF)
+        && !range_value(edition.tables().prepended_concatenation_marks, scalar)
 }
 
-fn cjk_neighbor(tables: &PolicyTables, scalar: char) -> bool {
-    #[cfg(feature = "pack-east-asian-text")]
-    {
-        cjk_letter_contains(tables, scalar)
-            || CJK_PUNCTUATION.contains(scalar)
-            || is_fullwidth_ascii(scalar)
-    }
-    #[cfg(not(feature = "pack-east-asian-text"))]
-    {
-        let _ = (tables, scalar);
-        false
-    }
+/// The hyphens U+2010 and U+2011, which `prose@1` keeps. Spaces and U+00AD are delegated to
+/// the whitespace, separator and soft-hyphen rules.
+const fn is_kept_typography(scalar: char) -> bool {
+    matches!(scalar, '\u{2010}' | '\u{2011}')
 }
 
 fn admitted_hangul_pair(
@@ -590,22 +579,10 @@ fn admitted_hangul_pair(
     }
 }
 
-fn cjk_on_right(
-    edition: Edition,
-    next: Option<(usize, char)>,
-    chars: &std::str::CharIndices<'_>,
-) -> Result<bool, Exhaustion> {
-    let Some((_, scalar)) = next else {
-        return Ok(false);
-    };
-    Ok(cjk_neighbor(edition.tables(), scalar)
-        || (edition.unicode().modern_hangul_lead(scalar)
-            && admitted_hangul_pair(edition, scalar, chars.clone().next())?.is_some()))
-}
-
-/// Each scalar outside the packs with the marks attached to it, each U+3000 with no CJK
-/// character beside it under `east-asian-text@1`, each combining sequence with an admitted base that no
-/// pack spells, from its base, and each mark without a base.
+/// Each visible graphic scalar outside the packs with the marks attached to it, each combining
+/// sequence with an admitted base that no pack spells (from its base), and each mark without a
+/// base. Controls (`Cc`), `White_Space` and non-PCM format characters (`Cf`) are delegated to
+/// their dedicated rules.
 pub(crate) fn matches(
     edition: Edition,
     packs: &PackSet,
@@ -614,7 +591,6 @@ pub(crate) fn matches(
 ) -> Result<(), Exhaustion> {
     let tables = edition.tables();
     let cjk = packs.contains(PackId::EAST_ASIAN_TEXT_V1);
-    let mut previous_cjk = false;
     let mut chars = text.char_indices();
     let mut next = chars.next();
     while let Some((start, scalar)) = next {
@@ -625,7 +601,6 @@ pub(crate) fn matches(
             )
         };
         let detached = edition.unicode().is_mark(scalar);
-        let space = cjk && scalar == IDEOGRAPHIC_SPACE;
         let hangul_lead = cjk && edition.unicode().modern_hangul_lead(scalar);
         if cjk && is_halfwidth_voicing(scalar) {
             // A voicing mark spells a voiced kana with the halfwidth kana before it.
@@ -641,12 +616,12 @@ pub(crate) fn matches(
                 };
                 emit(Event::complete(base_start..start + scalar.len_utf8(), kind))?;
             }
-            previous_cjk = false;
             next = chars.next();
             continue;
         }
+        let delegated = is_delegated_to_rules(edition, scalar);
         if !detached
-            && !space
+            && !delegated
             && !hangul_lead
             && !packs.iter().any(|id| id.as_pack().contains(tables, scalar))
         {
@@ -664,16 +639,13 @@ pub(crate) fn matches(
                 start..end,
                 MatchKind::OutsideRepertoire { scalar },
             ))?;
-            previous_cjk = false;
             continue;
         }
         let mut invalid = detached;
         next = chars.next();
         let mut last_base = scalar;
-        let mut current_cjk = cjk && cjk_neighbor(tables, scalar);
         if cjk && let Some(syllable) = admitted_hangul_pair(edition, scalar, next)? {
             last_base = syllable;
-            current_cjk = true;
             next = chars.next();
             if hangul_lead && let Some(syllable) = admitted_hangul_pair(edition, syllable, next)? {
                 last_base = syllable;
@@ -681,19 +653,9 @@ pub(crate) fn matches(
             }
         } else if hangul_lead {
             emit(outside(scalar))?;
-            previous_cjk = false;
-            continue;
-        }
-        if space && !previous_cjk && !cjk_on_right(edition, next, &chars)? {
-            emit(Event::complete(
-                start..start + scalar.len_utf8(),
-                MatchKind::IdeographicSpaceContext,
-            ))?;
-            previous_cjk = false;
             continue;
         }
         if !detached && !next.is_some_and(|(_, ch)| edition.unicode().is_mark(ch)) {
-            previous_cjk = current_cjk;
             continue;
         }
 
@@ -709,7 +671,6 @@ pub(crate) fn matches(
             if !invalid {
                 mark_count += 1;
                 accepted = false;
-                current_cjk = false;
                 invalid = true;
                 let mark_id = if mark_count <= 3 {
                     mark_to_id(tables, mark)
@@ -726,7 +687,6 @@ pub(crate) fn matches(
                             invalid = false;
                             if exact {
                                 accepted = true;
-                                current_cjk |= id == PackId::EAST_ASIAN_TEXT_V1;
                             }
                         }
                     }
@@ -734,7 +694,6 @@ pub(crate) fn matches(
             }
             next = chars.next();
         }
-        previous_cjk = accepted && current_cjk;
         if !accepted {
             let end = next.map_or(text.len(), |(at, _)| at);
             // A mark with no base is an invalid sequence; an admitted base with marks that no

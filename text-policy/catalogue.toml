@@ -45,8 +45,8 @@
 id = "repertoire@1"
 title = "Allowed characters"
 summary = "Characters outside the packs you chose, such as symbols, emoji and other writing systems."
-description = "Scalars and combining sequences outside the selected pack union"
-location = "Each scalar outside the packs, with the marks attached to it; a combining sequence whose base the packs admit but no pack spells, from its base through its last mark; a mark with no base, through its run of marks; and under `east-asian-text@1` each U+3000 with no CJK character beside it"
+description = "Visible graphic scalars and combining sequences outside the selected repertoire; controls (Cc), White_Space and non-PCM format characters (Cf) are delegated to their rules"
+location = "Each visible scalar outside the repertoire, with the marks attached to it; a combining sequence whose base the repertoire admits but no pack spells, from its base through its last mark; and a mark with no base, through its run of marks"
 witness = 'a\u{0430}'
 witness_span = [1, 3]
 docs_field_action = "Refuses"
