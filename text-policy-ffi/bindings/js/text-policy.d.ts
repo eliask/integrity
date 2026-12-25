@@ -232,6 +232,83 @@ export interface KeptScalars {
   total: number;
   truncated: boolean;
 }
+/** One scalar of a review location, with its Unicode name. */
+export interface ReviewScalar {
+  name: string | null;
+  scalar: number;
+}
+/** The scalars of a review location that a review kept, with how many there are in all. */
+export interface KeptReviewScalars {
+  items: ReviewScalar[];
+  total: number;
+  truncated: boolean;
+}
+/** A letter of a mixed-script word outside the script most of its letters share. */
+export interface ReviewLetter {
+  name: string | null;
+  scalar: number;
+  scripts: Script[];
+  span: number[];
+}
+/** The odd letters of a word that a review kept, with how many there are in all. */
+export interface KeptReviewLetters {
+  items: ReviewLetter[];
+  total: number;
+  truncated: boolean;
+}
+/** A mixed-script word: the script most of its letters share, and its odd letters. */
+export interface ReviewWord {
+  majority: Script | null;
+  odd: KeptReviewLetters;
+}
+/** Unexplained variation selectors read as bytes: a possibility, not a claim. */
+export interface ReviewPossibleBytes {
+  bytes: string;
+  length: number;
+  text: string | null;
+}
+/** A run of tag characters decoded: hidden text, for a reader of the review, never for a model. */
+export interface ReviewTags {
+  length: number;
+  text: string;
+  truncated: boolean;
+}
+export interface ReviewLocation {
+  class: number;
+  column: number;
+  line: number;
+  possible_bytes: ReviewPossibleBytes | null;
+  reason: string;
+  rules: string[];
+  scalars: KeptReviewScalars;
+  secondary: string[];
+  span: number[];
+  tags: ReviewTags | null;
+  word: ReviewWord | null;
+}
+/** The locations a review kept, best-ranked first, with how many there are in all. */
+export interface KeptReviewLocations {
+  items: ReviewLocation[];
+  total: number;
+  truncated: boolean;
+}
+export interface ReviewClass {
+  class: number;
+  id: string;
+  locations: number;
+  warning: boolean;
+}
+export interface ReviewReason {
+  class: number;
+  label: string;
+  locations: number;
+  reason: string;
+}
+/** A rule's raw matches in a review, several of which can fall on one location. */
+export interface ReviewRule {
+  matches: number;
+  rule: string;
+}
 /** Inclusive bounds on one unit, counted on the accepted text; a bound left out is open. */
 export interface Bounds {
   max?: number;
@@ -497,53 +574,19 @@ export interface MalformedInput {
   location: ExactLocation;
 }
 
-/** A list kept up to a count, with its exact total. */
-export interface KeptList<T> {
-  items: T[];
-  total: number;
-  truncated: boolean;
-}
-
-/** A script by its ISO 15924 code and UCD name. */
-export interface ScriptName {
-  code: string;
-  name: string;
-}
-
-/** Experimental: one location of a review, in the input's units. */
-export interface ReviewLocation {
-  class: 1 | 2 | 3 | 4 | 5 | 6;
-  /** 1-based, in scalars from the start of the line. */
-  column: number;
-  /** 1-based, counting line feeds. */
-  line: number;
-  /** A reading of unexplained variation selectors as bytes: a possibility, not a claim. */
-  possible_bytes: { bytes: string; length: number; text: string | null } | null;
-  reason: string;
-  rules: string[];
-  scalars: KeptList<{ name: string | null; scalar: number }>;
-  secondary: string[];
-  span: [number, number];
-  tags: { length: number; text: string; truncated: boolean } | null;
-  word: {
-    majority: ScriptName | null;
-    odd: KeptList<{ name: string | null; scalar: number; scripts: ScriptName[]; span: [number, number] }>;
-  } | null;
-}
-
 /** Experimental: a completed `review@1` review. */
 export interface Review {
-  classes: { class: number; id: string; locations: number; warning: boolean }[];
+  classes: ReviewClass[];
   classification: "review@1";
   counts: Counts;
   edition: { digest: string; id: string };
   format: string;
   ingress: Ingress;
-  locations: KeptList<ReviewLocation>;
+  locations: KeptReviewLocations;
   medium: "file" | "string";
   outcome: "clear" | "attention";
-  reasons: { class: number; label: string; locations: number; reason: string }[];
-  rules: { matches: number; rule: string }[];
+  reasons: ReviewReason[];
+  rules: ReviewRule[];
   warnings: number;
 }
 

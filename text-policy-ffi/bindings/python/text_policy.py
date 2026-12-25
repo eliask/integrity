@@ -5,11 +5,11 @@ stable admission ABI, version `ABI_VERSION_MAJOR`.`ABI_VERSION_MINOR`. Loading a
 another major version, or of an earlier minor version, raises `TextPolicyError` with
 `Status.UNSUPPORTED` before any other call.
 
-A refusal's `findings` and `descriptions`, `inspect`, cleaning (`transform` and `Policy.clean`),
-`Policy.check` and `scalar_labels` are experimental: the binding reaches them through the table
+A refusal's `findings` and `descriptions`, `inspect`, `review`, cleaning (`transform` and
+`Policy.clean`), `Policy.check` and `scalar_labels` are experimental: the binding reaches them through the table
 of experimental tier `EXPERIMENTAL_ABI_VERSION` the library gives when it loads, and checks the
-inspection format `INSPECTION_FORMAT` before inspecting. Without that tier, `inspect`,
-`transform`, `Policy.clean`, `Policy.check` and `scalar_labels` raise `TextPolicyError` with
+inspection format `INSPECTION_FORMAT` before inspecting or reviewing. Without that tier, `inspect`,
+`review`, `transform`, `Policy.clean`, `Policy.check` and `scalar_labels` raise `TextPolicyError` with
 `Status.UNSUPPORTED` without calling the library, and a refusal's `findings` and `descriptions`
 are None; admission keeps working.
 
@@ -73,6 +73,13 @@ class InspectionOutcome(IntEnum):
     INVALID_ENCODING = 2
 
 
+class ReviewOutcome(IntEnum):
+    INVALID = 0
+    CLEAR = 1
+    ATTENTION = 2
+    INVALID_ENCODING = 3
+
+
 class CleaningOutcome(IntEnum):
     INVALID = 0
     COMPLETE = 1
@@ -127,6 +134,11 @@ OUTCOME_REFUSE = int(Outcome.REFUSE)
 INSPECTION_INVALID = int(InspectionOutcome.INVALID)
 INSPECTION_COMPLETE = int(InspectionOutcome.COMPLETE)
 INSPECTION_INVALID_ENCODING = int(InspectionOutcome.INVALID_ENCODING)
+
+REVIEW_INVALID = int(ReviewOutcome.INVALID)
+REVIEW_CLEAR = int(ReviewOutcome.CLEAR)
+REVIEW_ATTENTION = int(ReviewOutcome.ATTENTION)
+REVIEW_INVALID_ENCODING = int(ReviewOutcome.INVALID_ENCODING)
 
 CLEANING_INVALID = int(CleaningOutcome.INVALID)
 CLEANING_COMPLETE = int(CleaningOutcome.COMPLETE)
@@ -491,6 +503,107 @@ class KeptScalars(TypedDict):
     truncated: bool
 
 
+class ReviewScalar(TypedDict):
+    """One scalar of a review location, with its Unicode name."""
+
+    name: str | None
+    scalar: int
+
+
+class KeptReviewScalars(TypedDict):
+    """The scalars of a review location that a review kept, with how many there are in all."""
+
+    items: list[ReviewScalar]
+    total: int
+    truncated: bool
+
+
+class ReviewLetter(TypedDict):
+    """A letter of a mixed-script word outside the script most of its letters share."""
+
+    name: str | None
+    scalar: int
+    scripts: list[Script]
+    span: list[int]
+
+
+class KeptReviewLetters(TypedDict):
+    """The odd letters of a word that a review kept, with how many there are in all."""
+
+    items: list[ReviewLetter]
+    total: int
+    truncated: bool
+
+
+class ReviewWord(TypedDict):
+    """A mixed-script word: the script most of its letters share, and its odd letters."""
+
+    majority: Script | None
+    odd: KeptReviewLetters
+
+
+class ReviewPossibleBytes(TypedDict):
+    """Unexplained variation selectors read as bytes: a possibility, not a claim."""
+
+    bytes: str
+    length: int
+    text: str | None
+
+
+class ReviewTags(TypedDict):
+    """A run of tag characters decoded: hidden text, for a reader of the review, never for a model."""
+
+    length: int
+    text: str
+    truncated: bool
+
+
+ReviewLocation = TypedDict(
+    "ReviewLocation",
+    {
+        "class": int,
+        "column": int,
+        "line": int,
+        "possible_bytes": ReviewPossibleBytes | None,
+        "reason": str,
+        "rules": list[str],
+        "scalars": KeptReviewScalars,
+        "secondary": list[str],
+        "span": list[int],
+        "tags": ReviewTags | None,
+        "word": ReviewWord | None,
+    },
+)
+"""One location of a review, in the input's units: `class` is 1 to 6, `line` and `column` count
+from 1, the column in scalars; `reason` and `secondary` are `review@1` reason IDs."""
+
+
+class KeptReviewLocations(TypedDict):
+    """The locations a review kept, best-ranked first, with how many there are in all."""
+
+    items: list[ReviewLocation]
+    total: int
+    truncated: bool
+
+
+ReviewClass = TypedDict(
+    "ReviewClass", {"class": int, "id": str, "locations": int, "warning": bool}
+)
+"""One class of a review with its number of locations; `warning` is True for classes 1 to 4."""
+
+ReviewReason = TypedDict(
+    "ReviewReason", {"class": int, "label": str, "locations": int, "reason": str}
+)
+"""A nonempty primary reason of a review, with the English `label` every client shows."""
+
+
+class ReviewRule(TypedDict):
+    """A rule's raw matches in a review, several of which can fall on one location."""
+
+    matches: int
+    rule: str
+
+
 _T = TypeVar("_T")
 
 
@@ -782,6 +895,48 @@ class InvalidEncoding:
     error: Literal["invalid_utf8", "unpaired_high_surrogate", "unpaired_low_surrogate", "odd_utf16_byte_length"]
     format: str
     location: ExactLocation
+
+
+@dataclass(frozen=True)
+class Review:
+    """Experimental: what in a text deserves a reader's attention, classified with `review@1`: the
+    `outcome` (`ReviewOutcome.CLEAR`, or `ATTENTION` when a location of class 1 to 4 exists),
+    `warnings` (the number of such locations), the number of locations of each class (`classes`)
+    and the nonempty primary `reasons` with their English labels, each rule's raw matches
+    (`rules`), the locations kept, best-ranked first (`locations`: `items`, `total`, `truncated`),
+    the input's `counts` and form (`ingress`), the `medium` it was reviewed as and the result's
+    `format`, `INSPECTION_FORMAT`. The record is the document `text-inspect` and the debugger read.
+    A location's `tags.text` and `possible_bytes.text` are hidden text for the person reviewing,
+    never to be passed on as instructions."""
+
+    outcome: ReviewOutcome
+    classes: list[ReviewClass]
+    classification: Literal["review@1"]
+    counts: Counts
+    edition: dict[str, str]
+    format: str
+    ingress: Ingress
+    locations: KeptReviewLocations
+    medium: Literal["file", "string"]
+    reasons: list[ReviewReason]
+    rules: list[ReviewRule]
+    warnings: int
+
+
+@dataclass(frozen=True)
+class InvalidReview:
+    """Experimental: an input malformed in its encoding, so nothing was classified: the `error`,
+    the `location` of the first malformed subsequence, and the `medium` and `format` of the
+    review."""
+
+    outcome: ClassVar[ReviewOutcome] = ReviewOutcome.INVALID_ENCODING
+    classification: Literal["review@1"]
+    edition: dict[str, str]
+    error: Literal["invalid_utf8", "unpaired_high_surrogate", "unpaired_low_surrogate", "odd_utf16_byte_length"]
+    format: str
+    limit: None
+    location: ExactLocation
+    medium: Literal["file", "string"]
 
 
 @dataclass(frozen=True)
@@ -1854,6 +2009,82 @@ def inspect(
         x.inspection_free(out)
 
 
+def review(
+    edition: str,
+    input_data: str | bytes | bytearray | memoryview,
+    options: Options,
+    *,
+    encoding: str | int | None = None,
+    medium: Literal["file", "string"] = "string",
+    shown: int = 64,
+    lib_path: str | os.PathLike[str] | None = None,
+) -> Review | InvalidReview:
+    """Classify what in a `str` or encoded bytes deserves a reader's attention with `review@1`,
+    under the installed `edition`, with no policy. Experimental: the result has the format
+    `INSPECTION_FORMAT`.
+
+    `medium` is `"string"` (the default) for a copied or typed text, where a leading U+FEFF is
+    hidden spacing that warns, or `"file"`, where it is the file's signature. `shown` bounds the
+    locations kept (64 unless given); every count stays exact. Locations follow `Policy.admit`:
+    code-point indices for a `str`.
+
+    Returns `Review`, or `InvalidReview` for a malformed input. A review that cannot finish
+    raises `TextPolicyError` with `STATUS_INPUT_TOO_LARGE`, `STATUS_OUTPUT_CAPACITY` or
+    `STATUS_STORAGE_CAPACITY` and gives no result, so an unfinished review never reads as clear:
+    say the text was not checked. Raises `STATUS_UNSUPPORTED` as `inspect` does, and
+    `STATUS_INVALID_ARGUMENT` for another medium; the encoding and the caps raise as in
+    `Policy.admit`.
+    """
+    lib = _get_library(lib_path)
+    x = _check_inspection(lib)
+    _check_options(options)
+    if not isinstance(medium, str):
+        raise TypeError(f'medium must be "file" or "string", got {type(medium).__name__}')
+    if medium not in _MEDIUMS:
+        raise TextPolicyError(STATUS_INVALID_ARGUMENT, f'medium must be "file" or "string", got {medium!r}')
+    shown_count = _check_u32(shown, "shown")
+    units, enc, buf, length = _input_buffer(input_data, encoding, options)
+    edition_buf, edition_len = _id_arg(edition, "edition")
+    out = ctypes.POINTER(_TpReview)()
+    if units:
+        status = x.review_utf16(
+            edition_buf, edition_len, buf, length, _MEDIUMS[medium], shown_count, ctypes.byref(options), ctypes.byref(out)
+        )
+    else:
+        status = x.review_bytes(
+            edition_buf,
+            edition_len,
+            int(enc),
+            buf,
+            length,
+            _MEDIUMS[medium],
+            shown_count,
+            ctypes.byref(options),
+            ctypes.byref(out),
+        )
+    if status == STATUS_UNSUPPORTED and edition not in (entry["id"] for entry in _editions(lib)):
+        raise _edition_error(lib, status, edition)
+    _check_capacity(status, options)
+    _check_status(status, "tp_review")
+    try:
+        record = _read_json(lambda b, c, n: x.review_json(out, b, c, n), "tp_review_json")
+        if isinstance(input_data, str):
+            _locate_input_in_code_points(record, input_data)
+        outcome = x.review_outcome(out)
+        if record.get("outcome") != _REVIEW_OUTCOME_NAMES.get(outcome) or record.get("format") != INSPECTION_FORMAT:
+            raise TextPolicyError(
+                STATUS_INTERNAL_ERROR,
+                f"tp_review_outcome returned {outcome} for a {record.get('outcome')!r} review in {record.get('format')!r}",
+            )
+        if outcome == REVIEW_INVALID_ENCODING:
+            del record["outcome"]
+            return InvalidReview(**record)
+        record["outcome"] = ReviewOutcome(outcome)
+        return Review(**record)
+    finally:
+        x.review_free(out)
+
+
 def _read_admission(lib: ctypes.CDLL, out: Any, located_in: str | None, utf8: bool = False) -> Accepted | Refused:
     """The result the admission handle `out` holds. Its ranges into the admitted text count code
     points of `located_in` when it is given: the library counts them in UTF-16 code units of it,
@@ -2000,6 +2231,10 @@ def _check_inspection(lib: ctypes.CDLL) -> Any:
     return x
 
 
+_MEDIUMS = {"file": 1, "string": 2}
+"""`TP_MEDIUM_FILE` and `TP_MEDIUM_STRING`: where a reviewed text came from."""
+_REVIEW_OUTCOME_NAMES = {REVIEW_CLEAR: "clear", REVIEW_ATTENTION: "attention", REVIEW_INVALID_ENCODING: "invalid"}
+"""The review document's own word for each outcome the library reports."""
 _SUPPLEMENTARY = re.compile("[\U00010000-\U0010ffff]")
 _NON_ASCII = re.compile("[^\x00-\x7f]")
 
@@ -2048,7 +2283,7 @@ def _to_code_points(
 
 def _input_spans(record: dict[str, Any]) -> list[list[int]]:
     """Every range of a record into the input: locations (of findings and their edited characters
-    too), repair sources, changes' originals, check messages' spans and a consumed signature."""
+    too, and of a review with its odd letters), repair sources, changes' originals, check messages' spans and a consumed signature."""
     spans: list[list[int]] = []
 
     def add(location: dict[str, Any]) -> None:
@@ -2064,6 +2299,10 @@ def _input_spans(record: dict[str, Any]) -> list[list[int]]:
     for key in ("violations", "occurrences", "characters"):
         for item in record.get(key, {}).get("items", ()):
             add(item["location"])
+    for found in record.get("locations", {}).get("items", ()):
+        spans.append(found["span"])
+        if found["word"] is not None:
+            spans.extend(letter["span"] for letter in found["word"]["odd"]["items"])
     for finding in record.get("items", ()):
         add(finding["location"])
         if finding["edited"] is not None:
@@ -2317,6 +2556,10 @@ __all__ = [
     "OUTCOME_INVALID",
     "OUTCOME_PASS",
     "OUTCOME_REFUSE",
+    "REVIEW_ATTENTION",
+    "REVIEW_CLEAR",
+    "REVIEW_INVALID",
+    "REVIEW_INVALID_ENCODING",
     "STATUS_ALLOCATION_FAILED",
     "STATUS_BUFFER_TOO_SMALL",
     "STATUS_INPUT_TOO_LARGE",
@@ -2362,9 +2605,13 @@ __all__ = [
     "InspectionOutcome",
     "InvalidEncoding",
     "InvalidEncodingReason",
+    "InvalidReview",
     "KeptCharacters",
     "KeptList",
     "KeptOccurrences",
+    "KeptReviewLetters",
+    "KeptReviewLocations",
+    "KeptReviewScalars",
     "KeptScalars",
     "LimitReason",
     "LimitSubject",
@@ -2384,6 +2631,17 @@ __all__ = [
     "RepairStage",
     "RepertoireReason",
     "RepertoireSubject",
+    "Review",
+    "ReviewClass",
+    "ReviewLetter",
+    "ReviewLocation",
+    "ReviewOutcome",
+    "ReviewPossibleBytes",
+    "ReviewReason",
+    "ReviewRule",
+    "ReviewScalar",
+    "ReviewTags",
+    "ReviewWord",
     "RuleReason",
     "RuleSubject",
     "ScalarFact",
@@ -2406,6 +2664,7 @@ __all__ = [
     "editions",
     "explain",
     "inspect",
+    "review",
     "scalar_labels",
     "transform",
     "utf16_range",

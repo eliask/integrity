@@ -9,9 +9,11 @@
 //! [`odd_letter_label`] writes them, and is placed at that letter. Where it is: the text before it on its line, at most
 //! [`CONTEXT_GRAPHEMES`] graphemes and [`CONTEXT_SCALARS`] scalars, cut at a grapheme boundary of
 //! the edition so no letter, emoji or flag is split, with the line number after the first line;
-//! "at the start"; or a length limit's numbers. A character in the quoted text that a reader could
-//! not see or that could change the display, such as an invisible character, a control, a
-//! direction mark or hidden tag text, appears as `<U+XXXX>`.
+//! "at the start"; or a length limit's numbers. Every character of the quoted text in the
+//! output-safety set (one that could not be seen or could change the display: an invisible
+//! character, a control, a direction mark, a joiner, any variation selector, hidden tag text, a
+//! space other than U+0020, a private-use or unassigned code point) appears as `<U+XXXX>`, inside
+//! an emoji sequence too, so no hidden message survives in the words.
 //!
 //! The words are the catalogue's English, which can change in any release: key translations by
 //! the reason's catalogue ID, never by these sentences.
@@ -24,9 +26,7 @@ use std::str;
 use crate::admission::ORIGINAL_SOURCE;
 use crate::execution::Exhaustion;
 use crate::inspection::review::{WordLetters, word_letters};
-use crate::{
-    Class, Direction, Edition, Finding, Input, Location, MatchKind, Reason, Span, catalogue,
-};
+use crate::{Direction, Edition, Finding, Input, Location, MatchKind, Reason, Span, catalogue};
 
 /// The most graphemes of text quoted before a finding.
 pub const CONTEXT_GRAPHEMES: usize = 12;
@@ -154,11 +154,24 @@ impl Finding<'_> {
     /// edition of the policy that refused, as for [`crate::Refused::findings`], and `input`, the
     /// input that admission read, in the same form: the words quote the text before the finding.
     pub fn describe(&self, edition: Edition, input: Input<'_>) -> Result<String, DescribeError> {
+        self.describe_reason(edition, input, 0)
+    }
+
+    /// This finding in words for reason `member`, the primary first ([`Finding::reasons`]); empty
+    /// for no such reason. A reason after the primary has its own catalogue phrase and no word or
+    /// character of the finding, which belong to the primary: it serves a whole-field finding,
+    /// whose reasons do not share a place.
+    pub(crate) fn describe_reason(
+        &self,
+        edition: Edition,
+        input: Input<'_>,
+        member: usize,
+    ) -> Result<String, DescribeError> {
         let mut words = String::new();
         words
             .try_reserve_exact(CAPACITY)
             .map_err(|_| DescribeError::AllocationFailed)?;
-        let Some(reason) = self.primary() else {
+        let Some(reason) = self.reasons().nth(member) else {
             return Ok(words);
         };
         let letters = self.word_letters(edition, input)?;
@@ -176,6 +189,7 @@ impl Finding<'_> {
             edition,
             before,
             letters: letters.as_ref(),
+            primary: member == 0,
         };
         // Within the capacity reserved above, so the writes do not allocate.
         write!(words, "{description}").map_err(|_| DescribeError::AllocationFailed)?;
@@ -204,6 +218,7 @@ impl Finding<'_> {
             edition,
             before: None,
             letters: None,
+            primary: true,
         };
         // Within the capacity reserved above, so the writes do not allocate.
         write!(words, "{description}").map_err(|_| DescribeError::AllocationFailed)?;
@@ -428,24 +443,28 @@ struct Description<'f, 'a> {
     before: Option<Prefix<'f>>,
     /// A mixed-script word's letters.
     letters: Option<&'f WordLetters>,
+    /// Whether `reason` is the finding's primary, whose character and words the finding gives.
+    primary: bool,
 }
 
 impl fmt::Display for Description<'_, '_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The finding's own explanation: a byte-order mark at the start is a signature, not an
         // invisible character.
-        let found = self
-            .finding
-            .explanation()
-            .map_or(catalogue::reason(self.reason).found, |words| words.found);
+        let found = match self.finding.explanation() {
+            Some(words) if self.primary => words.found,
+            _ => catalogue::reason(self.reason).found,
+        };
         out.write_str(found)?;
+        // The finding's character and word belong to its primary reason.
         if let Some(label) = self
             .letters
             .and_then(|letters| odd_letter_label(self.edition, letters))
+            .filter(|_| self.primary)
         {
             // `(U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word)`.
             write!(out, " ({label})")?;
-        } else if let Some(scalar) = self.finding.scalar() {
+        } else if let Some(scalar) = self.finding.scalar().filter(|_| self.primary) {
             write!(out, " ({})", scalar_label(self.edition, scalar))?;
         }
         if let Reason::Limit {
@@ -529,13 +548,11 @@ impl Description<'_, '_> {
         if cut > 0 {
             out.write_str("...")?;
         }
-        let mut boundaries = self.edition.unicode().grapheme_boundaries();
         for (index, c) in before.chars().skip(line_start).enumerate() {
-            let starts_cluster = boundaries.starts_cluster(c) || index == 0;
             if index < cut {
                 continue;
             }
-            if self.shows_raw(c, starts_cluster) {
+            if shows_raw(self.edition, c) {
                 out.write_char(c)?;
             } else {
                 write!(out, "<U+{:04X}>", u32::from(c))?;
@@ -547,30 +564,14 @@ impl Description<'_, '_> {
         }
         Ok(())
     }
+}
 
-    /// Whether `c` reads as itself: a character of none of the classes a match names, the space,
-    /// or a joiner or variation selector inside a cluster, as in an emoji sequence.
-    fn shows_raw(&self, c: char, starts_cluster: bool) -> bool {
-        if c == ' ' {
-            return true;
-        }
-        let classes = self.edition.classes(c);
-        if classes.is_empty() {
-            return true;
-        }
-        let in_sequence =
-            classes.contains(Class::JoinControl) || classes.contains(Class::VariationSelector);
-        let hidden = classes.iter().any(|class| {
-            !matches!(
-                class,
-                Class::Format
-                    | Class::JoinControl
-                    | Class::VariationSelector
-                    | Class::DefaultIgnorable
-            )
-        });
-        in_sequence && !hidden && !starts_cluster
-    }
+/// Whether `c` reads as itself in a quoted excerpt: the space, or a character of none of the
+/// classes a match names. Every other character is in the output-safety set, alone or inside an
+/// emoji or Indic sequence, and is written as `<U+XXXX>`: a joiner or variation selector can
+/// carry hidden text as well as a tag character.
+fn shows_raw(edition: Edition, c: char) -> bool {
+    c == ' ' || edition.classes(c).is_empty()
 }
 
 #[cfg(all(
@@ -583,6 +584,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
     use crate::{Action, Admission, Options, PolicyBuilder, RuleId};
+    use bounded_unicode::ScalarClasses;
 
     #[test]
     fn a_script_name_takes_the_article_its_sound_needs() {
@@ -716,6 +718,51 @@ mod tests {
             "U+0430 CYRILLIC SMALL LETTER A"
         );
         assert_eq!(scalar_label(edition, '\u{0007}').to_string(), "U+0007 BELL");
+    }
+
+    /// No character the inspector's reports always escape stands raw in an excerpt: controls,
+    /// direction and format characters, joiners, every variation selector, tags, noncharacters,
+    /// private use, unassigned code points and spaces other than U+0020.
+    #[test]
+    fn the_excerpt_escapes_the_whole_safety_set() {
+        let edition = Edition::U18_0_2026;
+        let data = edition.unicode();
+        for c in (0..=0x10FFFFu32).filter_map(char::from_u32) {
+            let classes = data.scalar_classes(c);
+            let in_set = c != ' '
+                && !c.is_ascii_graphic()
+                && (classes.contains(ScalarClasses::DEFAULT_IGNORABLE)
+                    || classes.contains(ScalarClasses::VARIATION_SELECTOR)
+                    || classes.contains(ScalarClasses::NONCHARACTER)
+                    || classes.contains(ScalarClasses::TAG_PAYLOAD)
+                    || classes.contains(ScalarClasses::LANGUAGE_TAG)
+                    || classes.contains(ScalarClasses::CANCEL_TAG)
+                    || data
+                        .general_category(c)
+                        .is_none_or(|gc| gc.code().starts_with(['C', 'Z'])));
+            assert_eq!(!shows_raw(edition, c), in_set, "U+{:04X}", u32::from(c));
+        }
+    }
+
+    /// The excerpt before a finding writes a joiner and every variation selector as `<U+XXXX>`,
+    /// as a hidden message spelled in them would otherwise survive in the words.
+    #[test]
+    fn a_joiner_or_variation_selector_in_the_excerpt_is_escaped() {
+        let hidden: String = ('\u{E0100}'..='\u{E01EF}').take(28).collect();
+        let text = format!("Thanks{hidden}ab\u{200D}c\u{FE0F}\u{1F600}\u{0007}");
+        let all = words(Input::str(&text));
+        let last = all.last().unwrap().as_ref().unwrap();
+        assert!(
+            last.chars()
+                .all(|c| c == ' ' || !edition_classes_nonempty(c)),
+            "{last}"
+        );
+        assert!(last.contains("<U+E0100>"), "{last}");
+        assert!(last.contains("ab<U+200D>c<U+FE0F>"), "{last}");
+    }
+
+    fn edition_classes_nonempty(c: char) -> bool {
+        !Edition::U18_0_2026.classes(c).is_empty()
     }
 
     #[test]

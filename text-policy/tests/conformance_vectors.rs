@@ -172,9 +172,36 @@ fn record(write: impl FnOnce(&mut String) -> fmt::Result, ctx: &str) -> Result<S
     Ok(out)
 }
 
-/// `actual` equals the expected record in `expected[key]`, compared as canonical JSON.
-fn ensure_record(actual: &str, expected: &JcsObject, key: &str, ctx: &str) -> Result<(), String> {
-    let want = jcs_field(expected, key, ctx)?.to_canonical_string();
+/// A canonical JSON string with every character of the output-safety set of `edition` written as
+/// a lowercase `\uXXXX` escape (two for a character above U+FFFF), the form of a record's bytes.
+/// Only a string holds such a character, and the escape stands for it there.
+fn escape_safety_set(canonical: &str, edition: Edition) -> String {
+    let mut out = String::with_capacity(canonical.len());
+    for c in canonical.chars() {
+        if !(' '..='~').contains(&c) && !edition.classes(c).is_empty() {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// `actual` equals the expected record in `expected[key]`, compared as canonical JSON with the
+/// safety set escaped.
+fn ensure_record(
+    actual: &str,
+    expected: &JcsObject,
+    key: &str,
+    edition: Edition,
+    ctx: &str,
+) -> Result<(), String> {
+    let want = escape_safety_set(
+        &jcs_field(expected, key, ctx)?.to_canonical_string(),
+        edition,
+    );
     ensure_eq(&actual, &want.as_str(), &format!("{ctx}.{key}"))
 }
 
@@ -195,7 +222,7 @@ fn verify_pass(
         ascii: false,
     };
     let actual = record(|out| records::accepted(out, style, accepted), ctx)?;
-    ensure_record(&actual, expected, "accepted", ctx)?;
+    ensure_record(&actual, expected, "accepted", policy.edition(), ctx)?;
     verify_replay(policy, input, accepted, output, ctx)
 }
 
@@ -237,7 +264,7 @@ fn verify_refusal(
         ascii: false,
     };
     let actual = record(|out| records::refusal(out, style, refused), ctx)?;
-    ensure_record(&actual, expected, "refusal", ctx)
+    ensure_record(&actual, expected, "refusal", policy.edition(), ctx)
 }
 
 fn verify(

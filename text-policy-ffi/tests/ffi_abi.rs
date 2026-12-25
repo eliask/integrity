@@ -1065,7 +1065,7 @@ fn a_refusal_lists_its_violations_in_order_and_names_their_characters() {
             "{{\"at\":{{\"stage\":\"candidate\"}},\"counts\":[{{\"count\":1,\"subject\":{{\"kind\":\
              \"rule\",\"rule\":\"bidi-controls@1\"}}}},{{\"count\":2,\"subject\":{{\"kind\":\"rule\",\
              \"rule\":\"space-variants@1\"}}}}],\"diagnostic\":{{\"at\":{{\"stage\":\"candidate\"}},\
-             \"text\":\"{text}\"}},\"ingress\":{{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"}},\"violations\":{{\"items\":[{},{},{}],\"total\":3,\
+             \"text\":\"a\\u00a0b\\u00a0c\\u202ed\"}},\"ingress\":{{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"}},\"violations\":{{\"items\":[{},{},{}],\"total\":3,\
              \"truncated\":false}}}}",
             nbsp([1, 3]),
             nbsp([4, 6]),
@@ -3938,10 +3938,10 @@ fn a_saved_finding_describes_itself_without_its_input() {
     }
 }
 
-/// The words of each message of a one-call check of `input` under `policy`.
-fn check_messages(policy: *const TpPolicy, input: Text<'_>) -> Vec<String> {
+/// The JSON of a one-call check of `input` under `policy`.
+fn check_record(policy: *const TpPolicy, input: Text<'_>) -> String {
     let options = options_for(4096);
-    let json = read_sized_json(|buf, cap, len| {
+    read_sized_json(|buf, cap, len| {
         // SAFETY: Every pointer is to a local that outlives the call, with its length.
         unsafe {
             match input {
@@ -3961,7 +3961,12 @@ fn check_messages(policy: *const TpPolicy, input: Text<'_>) -> Vec<String> {
             }
         }
     })
-    .unwrap_or_default();
+    .unwrap_or_default()
+}
+
+/// The words of each message of a one-call check of `input` under `policy`.
+fn check_messages(policy: *const TpPolicy, input: Text<'_>) -> Vec<String> {
+    let json = check_record(policy, input);
     let record = parse_json(&json).unwrap_or(JcsValue::Null);
     record
         .as_object()
@@ -4046,6 +4051,117 @@ fn the_one_call_check_quotes_the_text_before_each_finding() {
     assert_eq!(
         check_messages(policy, Text::Bytes(TP_ENCODING_UTF16_LE, &bytes)),
         [expected]
+    );
+    // SAFETY: Freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+#[test]
+fn the_one_call_check_writes_every_hidden_character_of_its_quote_as_a_code_point() {
+    let policy = build(&[Set::Preset("prose@1"), Set::Any]);
+    let utf8 = |text: &str| -> Vec<String> {
+        check_messages(policy, Text::Bytes(TP_ENCODING_UTF8, text.as_bytes()))
+    };
+    // A message spelled in supplementary variation selectors, a joiner, a variation selector
+    // inside an emoji and a tag character: none of them stays raw in the words.
+    let hidden: String = ('\u{E0100}'..='\u{E011B}').collect();
+    let words = utf8(&format!(
+        "Thanks{hidden}ab\u{200D}c\u{1F600}\u{FE0F}\u{E0041}\u{202E}"
+    ));
+    let last = words.last().cloned().unwrap_or_default();
+    assert!(last.contains("<U+E0100><U+E0101>"), "{last}");
+    assert!(
+        last.contains("ab<U+200D>c\u{1F600}<U+FE0F><U+E0041>"),
+        "{last}"
+    );
+    for message in &words {
+        assert!(
+            message
+                .chars()
+                .all(|c| c == ' ' || c == '\u{1F600}' || c.is_ascii_graphic() || c.is_alphabetic()),
+            "{message}"
+        );
+    }
+    // SAFETY: Freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+#[test]
+fn the_one_call_check_names_every_length_limit_that_failed() {
+    let policy = build(&[
+        Set::Preset("label@1"),
+        Set::Any,
+        Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(5)),
+        Set::Limit(TP_UNIT_UTF16, None, Some(6)),
+    ]);
+    let utf8 = |text: &str| -> Vec<String> {
+        check_messages(policy, Text::Bytes(TP_ENCODING_UTF8, text.as_bytes()))
+    };
+    let both = utf8("abcdefgh");
+    assert_eq!(both.len(), 2, "{both:?}");
+    assert!(
+        both.iter()
+            .any(|m| m.contains("(8 UTF-16 units, at most 6)")),
+        "{both:?}"
+    );
+    assert!(
+        both.iter().any(|m| m.contains("(8 graphemes, at most 5)")),
+        "{both:?}"
+    );
+    // One failed limit is one message.
+    assert_eq!(utf8("abcdef").len(), 1);
+    // SAFETY: Freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+#[test]
+fn a_check_record_never_carries_a_raw_safety_set_character() {
+    let policy = build(&[Set::Preset("prose@1"), Set::Any]);
+    let text = "a\u{200B}b\u{0007}\u{E0041}\u{FE0F}\u{00A0}\u{202E}\u{1F600}\u{E9}";
+    for record in [
+        check_record(policy, Text::Bytes(TP_ENCODING_UTF8, text.as_bytes())),
+        check_record(
+            policy,
+            Text::Bytes(TP_ENCODING_UTF8, "x\u{200B}y\u{00A0}z".as_bytes()),
+        ),
+    ] {
+        assert!(!record.is_empty());
+        for c in record.chars() {
+            let hidden = c.is_control()
+                || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{00A0}' | '\u{FE0F}')
+                || ('\u{E0000}'..='\u{E0FFF}').contains(&c);
+            assert!(!hidden, "raw U+{:04X} in {record}", u32::from(c));
+        }
+    }
+    // The pass of a text whose zero width space was repaired writes the removed text escaped.
+    let pass = check_record(
+        policy,
+        Text::Bytes(TP_ENCODING_UTF8, "x\u{200B}y".as_bytes()),
+    );
+    assert!(pass.contains("\"removed\":\"\\u200b\""), "{pass}");
+    // SAFETY: Freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+#[test]
+fn the_admission_record_writes_the_safety_set_as_escapes() {
+    let policy = build(&[
+        Set::Preset("prose@1"),
+        Set::Any,
+        Set::Action("bidi-controls@1", TP_ACTION_REJECT),
+    ]);
+    let (outcome, json) = admit_text(policy, "ok\u{200D}a\u{202E}\u{1F600}", true);
+    assert_eq!(outcome, TP_OUTCOME_REFUSE);
+    // The refused text is the diagnostic, with its direction control and joiner as escapes and its
+    // emoji, which is no hidden character, as itself.
+    assert!(
+        json.contains("\"text\":\"ok\\u200da\\u202e\u{1F600}\""),
+        "{json}"
+    );
+    assert!(
+        json.chars()
+            .all(|c| c.is_ascii_graphic() || c == ' ' || c == '\u{1F600}'),
+        "{json}"
     );
     // SAFETY: Freed once.
     unsafe { tp_policy_free(policy) };

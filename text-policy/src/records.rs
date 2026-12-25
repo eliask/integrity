@@ -18,8 +18,8 @@ use text_policy::{
     Refused, Repair, RepairImpact, SourceEncoding, Spans, Subject, Violation, catalogue,
 };
 
-/// How strings are written: as JCS does, with non-ASCII text raw, or with every non-ASCII
-/// character and DEL escaped as `\uXXXX`, for output read in a terminal.
+/// How text from the input is written: with `ascii`, every non-ASCII character as `\uXXXX`, for
+/// output read in a terminal; without it, only the output-safety set of `edition`. See [`text`].
 #[derive(Clone, Copy)]
 pub(crate) struct Style {
     pub(crate) edition: Edition,
@@ -49,6 +49,41 @@ pub(crate) fn string(out: &mut (impl Write + ?Sized), value: &str, ascii: bool) 
         }
     }
     out.write_char('"')
+}
+
+/// Text a record takes from the input, so that a stored or printed record never shows a raw
+/// control, direction or invisible character: with `ascii`, every non-ASCII character and DEL as
+/// lowercase `\uXXXX`; without it, the output-safety set of `edition` (every character with a
+/// class, as [`Edition::classes`] gives them: controls, spaces other than U+0020, format
+/// characters, joiners, every variation selector, tags, private use, noncharacters and unassigned
+/// code points) as `\uXXXX`, and the rest, letters and emoji, raw. [`string`] writes the fixed
+/// ASCII words of a record, and what the inspector and debugger write themselves.
+pub(crate) fn text(out: &mut (impl Write + ?Sized), style: Style, value: &str) -> fmt::Result {
+    out.write_char('"')?;
+    for c in value.chars() {
+        match c {
+            '"' => out.write_str("\\\"")?,
+            '\\' => out.write_str("\\\\")?,
+            '\x08' => out.write_str("\\b")?,
+            '\t' => out.write_str("\\t")?,
+            '\n' => out.write_str("\\n")?,
+            '\x0C' => out.write_str("\\f")?,
+            '\r' => out.write_str("\\r")?,
+            c if (style.ascii && !c.is_ascii()) || safety_set(style.edition, c) => {
+                for unit in c.encode_utf16(&mut [0; 2]) {
+                    write!(out, "\\u{unit:04x}")?;
+                }
+            }
+            c => out.write_char(c)?,
+        }
+    }
+    out.write_char('"')
+}
+
+/// Whether `text` writes `c` as an escape: any but printable ASCII and the characters of no class,
+/// which read as themselves.
+fn safety_set(edition: Edition, c: char) -> bool {
+    !(' '..='~').contains(&c) && !edition.classes(c).is_empty()
 }
 
 fn span_pair(out: &mut (impl Write + ?Sized), range: Range<usize>) -> fmt::Result {
@@ -220,7 +255,7 @@ pub(crate) fn match_kind(
             scalar_name(out, style.edition, scalar)?;
             write!(out, ",\"scalar\":{}", u32::from(scalar))?;
         }
-        None => string(out, &kind.label(style.edition), style.ascii)?,
+        None => text(out, style, &kind.label(style.edition))?,
     }
     if let MatchKind::StyledCompatibility { tag, .. } = kind {
         write!(out, ",\"tag\":\"{}\"", tag.name())?;
@@ -392,7 +427,7 @@ pub(crate) fn diagnostic(
     out.write_str("{\"at\":")?;
     checkpoint(out, diagnostic.at())?;
     out.write_str(",\"text\":")?;
-    string(out, diagnostic.text(), style.ascii)?;
+    text(out, style, diagnostic.text())?;
     out.write_char('}')
 }
 
@@ -462,7 +497,7 @@ pub(crate) fn findings(
         match finding.scalar() {
             Some(scalar) => scalar_name(out, style.edition, scalar)?,
             None => match finding.name() {
-                Some(name) => string(out, &name, style.ascii)?,
+                Some(name) => text(out, style, &name)?,
                 None => out.write_str("null")?,
             },
         }
@@ -504,7 +539,7 @@ pub(crate) fn repair(
     out.write_str("{\"before\":")?;
     span_pair(out, repair.before())?;
     out.write_str(",\"replacement\":")?;
-    string(out, repair.replacement(), style.ascii)?;
+    text(out, style, repair.replacement())?;
     write!(out, ",\"rule\":\"{}\",\"source\":", repair.rule().as_str())?;
     attribution(out, &repair.source())?;
     out.write_str(",\"surviving\":")?;
@@ -771,9 +806,9 @@ pub(crate) fn change_in(
         ",\"precision\":\"{}\",\"removed\":",
         change.precision().id()
     )?;
-    string(out, change.removed(), style.ascii)?;
+    text(out, style, change.removed())?;
     out.write_str(",\"replacement\":")?;
-    string(out, change.replacement(), style.ascii)?;
+    text(out, style, change.replacement())?;
     out.write_str(",\"rules\":[")?;
     for (i, rule) in change.rules().enumerate() {
         if i > 0 {
@@ -817,7 +852,7 @@ pub(crate) fn transform_history(
     history: &text_policy::transform::TransformHistory,
 ) -> fmt::Result {
     out.write_str("{\"recipe\":")?;
-    string(out, &history.recipe().to_string(), style.ascii)?;
+    text(out, style, &history.recipe().to_string())?;
     out.write_str(",\"steps\":[")?;
     for (i, step) in history.steps().enumerate() {
         if i > 0 {
@@ -833,11 +868,11 @@ pub(crate) fn transform_history(
             out.write_str(",\"before\":")?;
             span_pair(out, edit.before())?;
             out.write_str(",\"replacement\":")?;
-            string(out, edit.replacement(), style.ascii)?;
+            text(out, style, edit.replacement())?;
             out.write_char('}')?;
         }
         write!(out, "],\"index\":{},\"operation\":", step.index())?;
-        string(out, &step.operation().to_string(), style.ascii)?;
+        text(out, style, &step.operation().to_string())?;
         out.write_char('}')?;
     }
     out.write_str("]}")
@@ -925,27 +960,27 @@ pub(crate) fn suggestion(
             out.write_char(',')?;
         }
         out.write_str("{\"op\":")?;
-        string(out, operation.name(), style.ascii)?;
+        text(out, style, operation.name())?;
         match operation {
             Operation::Remove(selector) => {
                 out.write_str(",\"selector\":")?;
-                string(out, &selector.to_string(), style.ascii)?;
+                text(out, style, &selector.to_string())?;
             }
             Operation::Replace(selector, replacement) => {
                 out.write_str(",\"replacement\":")?;
-                string(out, replacement, style.ascii)?;
+                text(out, style, replacement)?;
                 out.write_str(",\"selector\":")?;
-                string(out, &selector.to_string(), style.ascii)?;
+                text(out, style, &selector.to_string())?;
             }
             _ => {}
         }
         out.write_str(",\"step\":")?;
-        string(out, &operation.to_string(), style.ascii)?;
+        text(out, style, &operation.to_string())?;
         out.write_char('}')?;
     }
     out.write_str("],\"recipe\":")?;
     match suggestion.recipe() {
-        Some(recipe) => string(out, &recipe.to_string(), style.ascii)?,
+        Some(recipe) => text(out, style, &recipe.to_string())?,
         None => out.write_str("null")?,
     }
     out.write_str(",\"spelled\":[")?;
