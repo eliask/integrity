@@ -111,7 +111,10 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     })`);
     assert.equal(bootLayout.packListHidden, true, "Packs must be hidden until Selected packs applies");
     assert.match(bootLayout.repertoireText, /Allowed characters/);
-    assert.ok(bootLayout.rulesTop < bootLayout.winHeight, "Affects this text must start inside 1280x800 fold");
+    assert.ok(
+      bootLayout.rulesTop < bootLayout.winHeight,
+      `Affects this text must start inside the 1280x800 fold: it starts at ${bootLayout.rulesTop}px of ${bootLayout.winHeight}px`,
+    );
     await checkInvariants("Initial 1280x800");
 
     // --- 1. Named field profiles: Multiline prose vs Single-line label ---
