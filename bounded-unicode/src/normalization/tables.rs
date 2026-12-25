@@ -55,7 +55,10 @@ pub(super) fn decomposition_in(
     ch: char,
 ) -> Result<Option<(u32, u8)>, NormalizationError> {
     let codepoint = ch as u32;
-    match backend.canonical_decomposition_keys.binary_search(&codepoint) {
+    match backend
+        .canonical_decomposition_keys
+        .binary_search(&codepoint)
+    {
         Ok(index) => {
             let start = backend
                 .canonical_decomposition_offsets
@@ -67,10 +70,14 @@ pub(super) fn decomposition_in(
                 })?;
             let end = backend
                 .canonical_decomposition_offsets
-                .get(index.checked_add(1).ok_or(NormalizationError::TableInvariant {
-                    table: "canonical decomposition",
-                    index,
-                })?)
+                .get(
+                    index
+                        .checked_add(1)
+                        .ok_or(NormalizationError::TableInvariant {
+                            table: "canonical decomposition",
+                            index,
+                        })?,
+                )
                 .copied()
                 .ok_or(NormalizationError::TableInvariant {
                     table: "canonical decomposition",
@@ -223,15 +230,12 @@ pub(super) fn compose_in(
         .binary_search_by_key(&pair_key, |&entry| entry >> 21)
     {
         Ok(index) => {
-            let entry =
-                backend
-                    .composition
-                    .get(index)
-                    .copied()
-                    .ok_or(NormalizationError::TableInvariant {
-                        table: "canonical composition",
-                        index,
-                    })?;
+            let entry = backend.composition.get(index).copied().ok_or(
+                NormalizationError::TableInvariant {
+                    table: "canonical composition",
+                    index,
+                },
+            )?;
             let value = u32::try_from(entry & 0x1F_FFFF).map_err(|_| {
                 NormalizationError::TableInvariant {
                     table: "canonical composition",

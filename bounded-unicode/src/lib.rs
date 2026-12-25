@@ -664,7 +664,11 @@ impl Edition {
 
     /// Effective scripts for a letter, excluding Common and Inherited, under this edition.
     pub fn letter_scripts(&self, scalar: char) -> Option<ScriptSet> {
-        script_range_value(self.backend.letter_scripts, self.backend.script_sets, scalar)
+        script_range_value(
+            self.backend.letter_scripts,
+            self.backend.script_sets,
+            scalar,
+        )
     }
 
     /// Effective scripts for a combining mark, excluding Common and Inherited, under this edition.
@@ -1774,12 +1778,12 @@ mod tests {
         assert!(u18.letter_scripts('\u{02B9}').unwrap().is_empty()); // Common letter
         assert_eq!(u18.letter_scripts('1'), None);
 
-        for pair in generated_properties::SCRIPT_CODES
+        for [a, b] in generated_properties::SCRIPT_CODES
             .chunks_exact(4)
             .collect::<Vec<_>>()
-            .windows(2)
+            .array_windows()
         {
-            assert!(pair[0] < pair[1], "SCRIPT_CODES not strictly sorted");
+            assert!(a < b, "SCRIPT_CODES not strictly sorted");
         }
     }
 
