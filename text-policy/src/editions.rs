@@ -20,7 +20,9 @@ use crate::{Classes, DecompositionTag};
 /// text-policy's generated tables for one edition.
 pub(crate) struct PolicyTables {
     pub(crate) styled_compatibility: &'static [(u32, u32, Option<DecompositionTag>)],
+    pub(crate) styled_bmp_pages: [u64; 4],
     pub(crate) width_forms: &'static [(u32, u32, bool)],
+    pub(crate) width_bmp_pages: [u64; 4],
     /// Scalars with the Emoji property.
     #[cfg(feature = "emoji-data")]
     pub(crate) emoji: &'static [(u32, u32, bool)],
@@ -30,6 +32,7 @@ pub(crate) struct PolicyTables {
     pub(crate) prepended_concatenation_marks: &'static [(u32, u32, bool)],
     /// The Latin ligatures and the letters of their compatibility decomposition.
     pub(crate) latin_ligatures: &'static [(u32, &'static str)],
+    pub(crate) latin_ligatures_bounds: (u32, u32),
     /// Scalars the review notes as compatibility characters.
     pub(crate) compatibility_notes: &'static [(u32, u32, bool)],
     pub(crate) word_script_groups: &'static [ScriptSet],
@@ -151,6 +154,68 @@ const fn script_sets<const N: usize>(
     out
 }
 
+/// Compute a 256-bit bitmap over BMP pages (`cp >> 8` in `0..256`) touched by any range in `table`.
+#[allow(clippy::indexing_slicing)] // All page/word indices are masked to 0..256 / 0..4.
+const fn bmp_pages_for_ranges<T: Copy>(table: &[(u32, u32, T)]) -> [u64; 4] {
+    let mut pages = [0u64; 4];
+    let mut i = 0usize;
+    while i < table.len() {
+        let (start, end, _) = table[i];
+        if start < 0x10000 {
+            let p_start = (start >> 8) as usize;
+            let p_end = if end >= 0x10000 {
+                255usize
+            } else {
+                (end >> 8) as usize
+            };
+            let mut p = p_start;
+            while p <= p_end {
+                pages[p / 64] |= 1u64 << (p % 64);
+                p += 1;
+            }
+        }
+        i += 1;
+    }
+    pages
+}
+
+#[inline]
+pub(crate) const fn bmp_page_hit(pages: &[u64; 4], scalar: char) -> bool {
+    let cp = scalar as u32;
+    if cp >= 0x10000 {
+        return true;
+    }
+    let page = (cp >> 8) as usize;
+    let word = match page / 64 {
+        0 => pages[0],
+        1 => pages[1],
+        2 => pages[2],
+        _ => pages[3],
+    };
+    (word & (1u64 << (page % 64))) != 0
+}
+
+#[allow(clippy::indexing_slicing)] // Loop condition guarantees `i < table.len()`.
+const fn ligature_bounds(table: &[(u32, &str)]) -> (u32, u32) {
+    if table.is_empty() {
+        return (1, 0);
+    }
+    let mut lo = u32::MAX;
+    let mut hi = 0u32;
+    let mut i = 0usize;
+    while i < table.len() {
+        let cp = table[i].0;
+        if cp < lo {
+            lo = cp;
+        }
+        if cp > hi {
+            hi = cp;
+        }
+        i += 1;
+    }
+    (lo, hi)
+}
+
 /// Install the edition whose generated text-policy tables are in module `$tables`, with
 /// bounded-unicode backend `$unicode`.
 macro_rules! install {
@@ -164,12 +229,15 @@ macro_rules! install {
             crate::$tables::EDITION_DIGEST,
             PolicyTables {
                 styled_compatibility: crate::$tables::STYLED_COMPATIBILITY,
+                styled_bmp_pages: bmp_pages_for_ranges(crate::$tables::STYLED_COMPATIBILITY),
                 width_forms: crate::$tables::WIDTH_FORMS,
+                width_bmp_pages: bmp_pages_for_ranges(crate::$tables::WIDTH_FORMS),
                 #[cfg(feature = "emoji-data")]
                 emoji: crate::$tables::EMOJI,
                 emoji_modifiers: crate::$tables::EMOJI_MODIFIERS,
                 prepended_concatenation_marks: crate::$tables::PREPENDED_CONCATENATION_MARKS,
                 latin_ligatures: crate::$tables::LATIN_LIGATURES,
+                latin_ligatures_bounds: ligature_bounds(crate::$tables::LATIN_LIGATURES),
                 compatibility_notes: crate::$tables::COMPATIBILITY_NOTES,
                 word_script_groups: &$groups,
                 joining_scripts: script_set($unicode, crate::$tables::JOINING_SCRIPTS),

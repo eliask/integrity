@@ -299,55 +299,37 @@ impl Classes {
         self.0 == 0
     }
 
-    pub(crate) fn for_edition(edition: bounded_unicode::Edition, scalar: char) -> Self {
-        let sc = edition.scalar_classes(scalar);
-        if sc.is_empty() {
-            return Self::EMPTY;
-        }
-        let mut mask = 0u16;
-        if sc.contains(ScalarClasses::CC) {
-            mask |= Class::Control as u16;
-        }
-        if sc.contains(ScalarClasses::CF) {
-            mask |= Class::Format as u16;
-        }
-        if sc.contains(ScalarClasses::CO) {
-            mask |= Class::PrivateUse as u16;
-        }
-        if sc.contains(ScalarClasses::CN) && !sc.contains(ScalarClasses::NONCHARACTER) {
-            mask |= Class::Unassigned as u16;
-        }
-        if sc.contains(ScalarClasses::NONCHARACTER) {
-            mask |= Class::Noncharacter as u16;
-        }
-        if sc.contains(ScalarClasses::WHITE_SPACE) {
-            mask |= Class::WhiteSpace as u16;
-        }
-        if sc.contains(ScalarClasses::BIDI_CONTROL) {
-            mask |= Class::BidiControl as u16;
-        }
-        if sc.contains(ScalarClasses::JOIN_CONTROL) {
-            mask |= Class::JoinControl as u16;
-        }
-        if sc.contains(ScalarClasses::VARIATION_SELECTOR) {
-            mask |= Class::VariationSelector as u16;
-        }
-        if sc.contains(ScalarClasses::DEFAULT_IGNORABLE) {
-            mask |= Class::DefaultIgnorable as u16;
-        }
-        if sc.contains(ScalarClasses::TAG_PAYLOAD) {
-            mask |= Class::TagPayload as u16;
-        }
-        if sc.contains(ScalarClasses::LANGUAGE_TAG) {
-            mask |= Class::LanguageTag as u16;
-        }
-        if sc.contains(ScalarClasses::CANCEL_TAG) {
-            mask |= Class::CancelTag as u16;
+    /// Convert from [`ScalarClasses`] in constant time without an extra table lookup.
+    #[inline]
+    pub(crate) const fn from_scalar_classes(sc: ScalarClasses) -> Self {
+        const _: () = {
+            assert!(ScalarClasses::CC.bits() == Class::Control as u16);
+            assert!(ScalarClasses::CF.bits() == Class::Format as u16);
+            assert!(ScalarClasses::CO.bits() == Class::PrivateUse as u16);
+            assert!(ScalarClasses::CN.bits() == Class::Unassigned as u16);
+            assert!(ScalarClasses::NONCHARACTER.bits() == Class::Noncharacter as u16);
+            assert!(ScalarClasses::WHITE_SPACE.bits() == Class::WhiteSpace as u16);
+            assert!(ScalarClasses::BIDI_CONTROL.bits() == Class::BidiControl as u16);
+            assert!(ScalarClasses::JOIN_CONTROL.bits() == Class::JoinControl as u16);
+            assert!(ScalarClasses::VARIATION_SELECTOR.bits() == Class::VariationSelector as u16);
+            assert!(ScalarClasses::DEFAULT_IGNORABLE.bits() == Class::DefaultIgnorable as u16);
+            assert!(ScalarClasses::TAG_PAYLOAD.bits() == Class::TagPayload as u16);
+            assert!(ScalarClasses::LANGUAGE_TAG.bits() == Class::LanguageTag as u16);
+            assert!(ScalarClasses::CANCEL_TAG.bits() == Class::CancelTag as u16);
+        };
+        let mut mask = sc.bits();
+        if (mask & (Class::Noncharacter as u16)) != 0 {
+            mask &= !(Class::Unassigned as u16);
         }
         Self(mask)
     }
 
-    pub fn contains(self, class: Class) -> bool {
+    pub(crate) fn for_edition(edition: bounded_unicode::Edition, scalar: char) -> Self {
+        Self::from_scalar_classes(edition.scalar_classes(scalar))
+    }
+
+    #[inline]
+    pub const fn contains(self, class: Class) -> bool {
         self.0 & class as u16 != 0
     }
 
