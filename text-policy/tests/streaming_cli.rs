@@ -658,19 +658,21 @@ fn falsifier7_jobs_determinism() {
 /// Spawn `timeout 120 <cmd>` via Python `os.wait4` to capture exact child `ru_maxrss` (KiB).
 fn run_with_peak_rss_kib(args: &[&str]) -> (i32, u64, String, String) {
     let py = r#"
-import json, os, subprocess, sys
-timeout_s = int(sys.argv[1])
-cmd = sys.argv[2:]
+import os, subprocess, sys
+timeout_s = sys.argv[1]
+cmd = ["timeout", timeout_s] + sys.argv[2:]
 proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 try:
     pid, status, rusage = os.wait4(proc.pid, 0)
-except Exception as e:
+except Exception:
     proc.kill()
     raise
-out = proc.stdout.read().decode("utf-8", "replace")
-err = proc.stderr.read().decode("utf-8", "replace")
+out = proc.stdout.read()
+err = proc.stderr.read()
 code = os.waitstatus_to_exitcode(status)
-print(json.dumps({"code": code, "maxrss_kib": rusage.ru_maxrss, "stdout": out, "stderr": err}))
+sys.stdout.buffer.write(f"{code}\n{rusage.ru_maxrss}\n{len(out)}\n".encode("ascii"))
+sys.stdout.buffer.write(out)
+sys.stdout.buffer.write(err)
 "#;
     let mut cmd = Command::new("uv");
     cmd.args([
@@ -682,8 +684,6 @@ print(json.dumps({"code": code, "maxrss_kib": rusage.ru_maxrss, "stdout": out, "
         "-c",
         py,
         "120",
-        "timeout",
-        "120",
         BIN,
     ]);
     cmd.args(args);
@@ -694,24 +694,19 @@ print(json.dumps({"code": code, "maxrss_kib": rusage.ru_maxrss, "stdout": out, "
         "runner stderr={}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let line = String::from_utf8(out.stdout).unwrap();
-    let get_num = |key: &str| -> i64 {
-        let needle = format!("\"{key}\":");
-        let start = line.find(&needle).unwrap() + needle.len();
-        let rest = line[start..].trim_start();
-        let end = rest
-            .find(|c: char| !c.is_ascii_digit() && c != '-')
-            .unwrap_or(rest.len());
-        rest[..end].parse().unwrap()
+    let mut rest = out.stdout.as_slice();
+    let mut next_line = || -> String {
+        let pos = rest.iter().position(|&b| b == b'\n').unwrap();
+        let line = String::from_utf8(rest[..pos].to_vec()).unwrap();
+        rest = &rest[pos + 1..];
+        line
     };
-    let code = i32::try_from(get_num("code")).unwrap();
-    let rss = u64::try_from(get_num("maxrss_kib")).unwrap();
-    (
-        code,
-        rss,
-        line,
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    let code: i32 = next_line().parse().unwrap();
+    let rss: u64 = next_line().parse().unwrap();
+    let out_len: usize = next_line().parse().unwrap();
+    let stdout = String::from_utf8_lossy(&rest[..out_len]).into_owned();
+    let stderr = String::from_utf8_lossy(&rest[out_len..]).into_owned();
+    (code, rss, stdout, stderr)
 }
 
 #[test]
@@ -719,12 +714,11 @@ print(json.dumps({"code": code, "maxrss_kib": rusage.ru_maxrss, "stdout": out, "
 fn one_gib_ordinary_text_vmhwm() {
     let dir = TempDir::new("1gib-ordinary");
     let path = dir.path().join("ordinary-1gib.txt");
-    let total = write_repeated(
-        &path,
-        b"ordinary streaming text line of ASCII characters.\n",
-        ONE_GIB,
-    );
-    assert_eq!(total, ONE_GIB);
+    let line = b"ordinary streaming text line of ASCII characters.\n"; // 50 B
+    // Round up to an exact multiple of line length so the file ends with LF.
+    let target = ONE_GIB.div_ceil(line.len() as u64) * line.len() as u64;
+    let total = write_repeated(&path, line, target);
+    assert!(total >= ONE_GIB);
     let p = path.to_str().unwrap();
 
     for (label, args) in [
