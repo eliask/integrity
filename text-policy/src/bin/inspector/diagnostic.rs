@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::fmt::{self, Write};
+use std::io::Read;
 use std::ops::Range;
 
 use super::InputEncoding;
@@ -269,6 +270,606 @@ impl<'a> Locator<'a> {
             }
         }
         text
+    }
+}
+
+/// Bounded window resolved from a regular file on disk without loading the whole file.
+#[derive(Clone, Debug)]
+pub(super) struct BoundedSnippet {
+    pub(super) start_pos: Position,
+    pub(super) end_line: u64,
+    pub(super) span_bytes: Vec<u8>,
+    pub(super) span_truncated: bool,
+    pub(super) excerpt: Option<String>,
+    pub(super) after_override: Option<String>,
+}
+
+/// Maximum raw span bytes captured per target in [`resolve_snippets`].
+const MAX_SNIPPET_SPAN_BYTES: usize = 256;
+/// Maximum scalars captured after a direction override for the `displays as` line.
+const MAX_OVERRIDE_AFTER_SCALARS: usize = 256;
+
+struct PreEntry {
+    raw_len: usize,
+    shown: String,
+    is_marked: bool,
+}
+
+struct ActiveSnippet {
+    start: u64,
+    end: u64,
+    want_excerpt: bool,
+    want_after: bool,
+    snippet: BoundedSnippet,
+    before: String,
+    before_cut: bool,
+    inside: String,
+    inside_cut: bool,
+    after: String,
+    after_cut: bool,
+    after_done: bool,
+    override_buf: String,
+    override_done: bool,
+    override_scalars: usize,
+}
+
+impl ActiveSnippet {
+    fn is_done(&self) -> bool {
+        (!self.want_excerpt || self.after_done) && (!self.want_after || self.override_done)
+    }
+
+    fn finish_span_if_started(&mut self, s_start: u64) -> bool {
+        s_start >= self.end
+    }
+
+    fn finalize(mut self) -> BoundedSnippet {
+        if self.want_excerpt {
+            let ellipsis = |cut: bool| if cut { "..." } else { "" };
+            self.snippet.excerpt = Some(format!(
+                "{}{}[[{}{}]]{}{}",
+                ellipsis(self.before_cut),
+                self.before,
+                self.inside,
+                ellipsis(self.inside_cut),
+                self.after,
+                ellipsis(self.after_cut)
+            ));
+        }
+        if self.want_after {
+            self.snippet.after_override = Some(self.override_buf);
+        }
+        self.snippet
+    }
+}
+
+/// Resolve positions, bounded span bytes, bounded `[[...]]` excerpts, and optional post-override
+/// text for `targets` on a regular file by streaming forward once in `read_buf`, stopping as soon
+/// as every target is finished.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_snippets(
+    path: &std::ffi::OsStr,
+    encoding: InputEncoding,
+    targets: &[Range<u64>],
+    marked_ranges: &[Range<u64>],
+    want_excerpt: bool,
+    after_override_starts: &[u64],
+    shown: Shown,
+    read_buf: &mut [u8],
+) -> std::collections::BTreeMap<u64, BoundedSnippet> {
+    let mut out = std::collections::BTreeMap::new();
+    if targets.is_empty() {
+        return out;
+    }
+    let path_os = if path == "-" {
+        std::ffi::OsStr::new("./-")
+    } else {
+        path
+    };
+    let Ok(mut file) = std::fs::File::open(std::path::Path::new(path_os)) else {
+        return out;
+    };
+
+    let mut sorted: Vec<Range<u64>> = targets.to_vec();
+    sorted.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+    sorted.dedup_by(|b, a| {
+        if a.start == b.start {
+            a.end = a.end.max(b.end);
+            true
+        } else {
+            false
+        }
+    });
+    let mut marked: Vec<Range<u64>> = marked_ranges
+        .iter()
+        .filter(|r| !r.is_empty())
+        .cloned()
+        .collect();
+    marked.sort_by_key(|r| (r.start, r.end));
+    let mut mark_idx = 0usize;
+    let is_marked = |offset: u64, idx: &mut usize| -> bool {
+        while let Some(r) = marked.get(*idx) {
+            if r.end <= offset {
+                *idx += 1;
+            } else {
+                break;
+            }
+        }
+        marked
+            .get(*idx)
+            .is_some_and(|r| r.start <= offset && offset < r.end)
+    };
+
+    let mut next_target = 0usize;
+    let mut active: Vec<ActiveSnippet> = Vec::new();
+    let mut pre: VecDeque<PreEntry> = VecDeque::new();
+    let mut pre_shown_bytes = 0usize;
+    let mut pre_dropped = false;
+    let mut line = 1u64;
+    let mut column = 1u64;
+    let mut at = 0u64;
+    let mut carry = [0u8; 4];
+    let mut carry_len = 0usize;
+    let mut stage = Vec::<u8>::with_capacity(read_buf.len() + 4);
+
+    let snapshot_pre = |pre: &VecDeque<PreEntry>, pre_dropped: bool| -> (String, bool) {
+        let mut s = String::new();
+        for entry in pre {
+            s.push_str(&entry.shown);
+        }
+        (s, pre_dropped)
+    };
+
+    let mut process_item =
+        |raw: &[u8], s_start: u64, s_end: u64, scalar: Option<char>, is_eof: bool| -> bool {
+            let mut m = mark_idx;
+            let item_marked = is_marked(s_start, &mut m);
+            mark_idx = m;
+            let piece_shown = {
+                let mut text = String::new();
+                match scalar {
+                    Some(ch) if item_marked => {
+                        let _ = shown::escaped(&mut text, ch);
+                    }
+                    Some(ch) => {
+                        let _ = shown.char(&mut text, ch);
+                    }
+                    None => {
+                        for &b in raw {
+                            let _ = write!(text, "\\x{b:02X}");
+                        }
+                    }
+                }
+                text
+            };
+            let piece_escaped = {
+                let mut text = String::new();
+                match scalar {
+                    Some(ch) => {
+                        let _ = shown::escaped(&mut text, ch);
+                    }
+                    None => {
+                        for &b in raw {
+                            let _ = write!(text, "\\x{b:02X}");
+                        }
+                    }
+                }
+                text
+            };
+
+            // Start any targets whose start offset lies within this scalar (or at EOF).
+            while let Some(t) = sorted.get(next_target) {
+                let hits = if is_eof {
+                    t.start >= s_start
+                } else {
+                    t.start < s_end
+                };
+                if !hits {
+                    break;
+                }
+                let (before, before_cut) = if want_excerpt {
+                    snapshot_pre(&pre, pre_dropped)
+                } else {
+                    (String::new(), false)
+                };
+                let want_after = after_override_starts.contains(&t.start);
+                let a = ActiveSnippet {
+                    start: t.start,
+                    end: t.end,
+                    want_excerpt,
+                    want_after,
+                    snippet: BoundedSnippet {
+                        start_pos: Position { line, column },
+                        end_line: line,
+                        span_bytes: Vec::new(),
+                        span_truncated: false,
+                        excerpt: None,
+                        after_override: None,
+                    },
+                    before,
+                    before_cut,
+                    inside: String::new(),
+                    inside_cut: false,
+                    after: String::new(),
+                    after_cut: false,
+                    after_done: !want_excerpt || is_eof,
+                    override_buf: String::new(),
+                    override_done: !want_after || is_eof,
+                    override_scalars: 0,
+                };
+                active.push(a);
+                next_target += 1;
+            }
+
+            // Update all active targets.
+            let mut i = 0usize;
+            while i < active.len() {
+                let finished = if let Some(a) = active.get_mut(i) {
+                    if is_eof {
+                        true
+                    } else {
+                        let in_span = s_start >= a.start && s_start < a.end;
+                        if in_span {
+                            a.snippet.end_line = line;
+                            let room =
+                                MAX_SNIPPET_SPAN_BYTES.saturating_sub(a.snippet.span_bytes.len());
+                            if raw.len() <= room {
+                                a.snippet.span_bytes.extend_from_slice(raw);
+                            } else {
+                                if let Some(head) = raw.get(..room) {
+                                    a.snippet.span_bytes.extend_from_slice(head);
+                                }
+                                a.snippet.span_truncated = true;
+                            }
+                            if a.want_excerpt {
+                                if scalar == Some('\n') && a.inside.is_empty() {
+                                    a.inside.push_str(&piece_escaped);
+                                    a.after_done = true;
+                                } else if a.inside_cut
+                                    || a.inside.len().saturating_add(piece_escaped.len())
+                                        > EXCERPT_SPAN
+                                {
+                                    a.inside_cut = true;
+                                } else {
+                                    a.inside.push_str(&piece_escaped);
+                                }
+                            }
+                        } else if a.finish_span_if_started(s_start) {
+                            if a.want_excerpt && !a.after_done {
+                                if scalar == Some('\n') {
+                                    a.after_done = true;
+                                } else if a.after.len().saturating_add(piece_shown.len())
+                                    <= EXCERPT_SIDE
+                                {
+                                    a.after.push_str(&piece_shown);
+                                } else {
+                                    a.after_cut = true;
+                                    a.after_done = true;
+                                }
+                            }
+                            if a.want_after && !a.override_done {
+                                match scalar {
+                                    Some('\n' | '\r') | None => {
+                                        a.override_done = true;
+                                    }
+                                    Some(ch) => {
+                                        a.override_buf.push(ch);
+                                        a.override_scalars += 1;
+                                        if a.override_scalars >= MAX_OVERRIDE_AFTER_SCALARS {
+                                            a.override_done = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        a.is_done() && s_start >= a.end
+                    }
+                } else {
+                    false
+                };
+                if finished {
+                    let done = active.swap_remove(i);
+                    out.insert(done.start, done.finalize());
+                } else {
+                    i += 1;
+                }
+            }
+
+            if !is_eof {
+                if scalar == Some('\n') {
+                    line = line.saturating_add(1);
+                    column = 1;
+                    pre.clear();
+                    pre_shown_bytes = 0;
+                    pre_dropped = false;
+                } else {
+                    column = column.saturating_add(1);
+                    if want_excerpt {
+                        let len = piece_shown.len();
+                        pre_shown_bytes = pre_shown_bytes.saturating_add(len);
+                        pre.push_back(PreEntry {
+                            raw_len: raw.len(),
+                            shown: piece_shown,
+                            is_marked: item_marked,
+                        });
+                        while pre_shown_bytes > EXCERPT_SIDE {
+                            if let Some(old) = pre.pop_front() {
+                                let _ = (old.raw_len, old.is_marked);
+                                pre_shown_bytes = pre_shown_bytes.saturating_sub(old.shown.len());
+                                pre_dropped = true;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            next_target >= sorted.len() && active.is_empty()
+        };
+
+    loop {
+        let n = match file.read(read_buf) {
+            Ok(n) => n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        let eof = n == 0;
+        stage.clear();
+        if let Some(c) = carry.get(..carry_len) {
+            stage.extend_from_slice(c);
+        }
+        if let Some(chunk) = read_buf.get(..n) {
+            stage.extend_from_slice(chunk);
+        }
+        carry_len = 0;
+
+        let mut pos = 0usize;
+        match encoding {
+            InputEncoding::Utf8 => {
+                while pos < stage.len() {
+                    let rest = stage.get(pos..).unwrap_or(&[]);
+                    let first = rest.first().copied().unwrap_or(0);
+                    let width = match first {
+                        0x00..=0x7F => 1,
+                        0xC2..=0xDF => 2,
+                        0xE0..=0xEF => 3,
+                        0xF0..=0xF4 => 4,
+                        _ => 0,
+                    };
+                    if width > 0
+                        && rest.len() < width
+                        && !eof
+                        && let Err(err) = std::str::from_utf8(rest)
+                        && err.valid_up_to() == 0
+                        && err.error_len().is_none()
+                    {
+                        let len = rest.len().min(carry.len());
+                        if let (Some(dst), Some(src)) = (carry.get_mut(..len), rest.get(..len)) {
+                            dst.copy_from_slice(src);
+                        }
+                        carry_len = len;
+                        break;
+                    }
+                    let (len, scalar) = if width > 0
+                        && let Some(Ok(text)) = rest.get(..width).map(std::str::from_utf8)
+                    {
+                        (width, text.chars().next())
+                    } else {
+                        (1, None)
+                    };
+                    let raw = rest.get(..len).unwrap_or(&[]);
+                    let s_start = at;
+                    let s_end = at.saturating_add(len as u64);
+                    if process_item(raw, s_start, s_end, scalar, false) {
+                        return out;
+                    }
+                    at = s_end;
+                    pos += len;
+                }
+            }
+            InputEncoding::Utf16Le | InputEncoding::Utf16Be => {
+                let le = encoding == InputEncoding::Utf16Le;
+                let unit = |slice: &[u8], i: usize| match (slice.get(i), slice.get(i + 1)) {
+                    (Some(&a), Some(&b)) if le => Some(u16::from_le_bytes([a, b])),
+                    (Some(&a), Some(&b)) => Some(u16::from_be_bytes([a, b])),
+                    _ => None,
+                };
+                while pos < stage.len() {
+                    let rest = stage.get(pos..).unwrap_or(&[]);
+                    if rest.len() < 2 {
+                        if !eof {
+                            let len = rest.len().min(carry.len());
+                            if let (Some(dst), Some(src)) = (carry.get_mut(..len), rest.get(..len))
+                            {
+                                dst.copy_from_slice(src);
+                            }
+                            carry_len = len;
+                            break;
+                        }
+                        let s_start = at;
+                        let s_end = at.saturating_add(rest.len() as u64);
+                        if process_item(rest, s_start, s_end, None, false) {
+                            return out;
+                        }
+                        at = s_end;
+                        break;
+                    }
+                    let u1 = unit(rest, 0).unwrap_or(0);
+                    if (0xD800..=0xDBFF).contains(&u1) && rest.len() < 4 && !eof {
+                        let len = rest.len().min(carry.len());
+                        if let (Some(dst), Some(src)) = (carry.get_mut(..len), rest.get(..len)) {
+                            dst.copy_from_slice(src);
+                        }
+                        carry_len = len;
+                        break;
+                    }
+                    let (len, scalar) = match (Some(u1), unit(rest, 2)) {
+                        (Some(high @ 0xD800..=0xDBFF), Some(low @ 0xDC00..=0xDFFF)) => {
+                            let code = 0x10000
+                                + ((u32::from(high) - 0xD800) << 10)
+                                + (u32::from(low) - 0xDC00);
+                            (4, char::from_u32(code))
+                        }
+                        _ => (2, char::from_u32(u32::from(u1))),
+                    };
+                    let raw = rest.get(..len).unwrap_or(&[]);
+                    let s_start = at;
+                    let s_end = at.saturating_add(len as u64);
+                    if process_item(raw, s_start, s_end, scalar, false) {
+                        return out;
+                    }
+                    at = s_end;
+                    pos += len;
+                }
+            }
+        }
+        if eof {
+            let _ = process_item(&[], at, at, None, true);
+            break;
+        }
+    }
+    out
+}
+
+/// Lightweight rolling position tracker for non-seekable stdin `measure` streams.
+pub(super) struct StdinLineTracker {
+    encoding: InputEncoding,
+    line: u64,
+    column: u64,
+    carry: [u8; 4],
+    carry_len: usize,
+}
+
+impl StdinLineTracker {
+    pub(super) const fn new(encoding: InputEncoding) -> Self {
+        Self {
+            encoding,
+            line: 1,
+            column: 1,
+            carry: [0; 4],
+            carry_len: 0,
+        }
+    }
+
+    pub(super) fn feed_up_to(&mut self, bytes: &[u8]) {
+        if self.encoding == InputEncoding::Utf8
+            && self.carry_len == 0
+            && let Some(last_lf) = bytes.iter().rposition(|&b| b == b'\n')
+        {
+            let feeds = bytes
+                .get(..=last_lf)
+                .unwrap_or(&[])
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count() as u64;
+            self.line = self.line.saturating_add(feeds);
+            self.column = 1;
+            let tail = bytes.get(last_lf + 1..).unwrap_or(&[]);
+            for chunk in tail.utf8_chunks() {
+                self.column = self
+                    .column
+                    .saturating_add(chunk.valid().chars().count() as u64);
+                self.column = self.column.saturating_add(chunk.invalid().len() as u64);
+            }
+            return;
+        }
+        let mut buf = Vec::with_capacity(self.carry_len + bytes.len());
+        if let Some(c) = self.carry.get(..self.carry_len) {
+            buf.extend_from_slice(c);
+        }
+        buf.extend_from_slice(bytes);
+        self.carry_len = 0;
+        let mut pos = 0usize;
+        match self.encoding {
+            InputEncoding::Utf8 => {
+                while pos < buf.len() {
+                    let rest = buf.get(pos..).unwrap_or(&[]);
+                    let first = rest.first().copied().unwrap_or(0);
+                    let width = match first {
+                        0x00..=0x7F => 1,
+                        0xC2..=0xDF => 2,
+                        0xE0..=0xEF => 3,
+                        0xF0..=0xF4 => 4,
+                        _ => 0,
+                    };
+                    if width > 0 && rest.len() < width {
+                        let len = rest.len().min(self.carry.len());
+                        if let (Some(dst), Some(src)) = (self.carry.get_mut(..len), rest.get(..len))
+                        {
+                            dst.copy_from_slice(src);
+                        }
+                        self.carry_len = len;
+                        break;
+                    }
+                    let (len, ch) = if width > 0
+                        && let Some(Ok(s)) = rest.get(..width).map(std::str::from_utf8)
+                    {
+                        (width, s.chars().next())
+                    } else {
+                        (1, None)
+                    };
+                    if ch == Some('\n') {
+                        self.line = self.line.saturating_add(1);
+                        self.column = 1;
+                    } else {
+                        self.column = self.column.saturating_add(1);
+                    }
+                    pos += len;
+                }
+            }
+            InputEncoding::Utf16Le | InputEncoding::Utf16Be => {
+                let le = self.encoding == InputEncoding::Utf16Le;
+                let unit = |slice: &[u8], i: usize| match (slice.get(i), slice.get(i + 1)) {
+                    (Some(&a), Some(&b)) if le => Some(u16::from_le_bytes([a, b])),
+                    (Some(&a), Some(&b)) => Some(u16::from_be_bytes([a, b])),
+                    _ => None,
+                };
+                while pos < buf.len() {
+                    let rest = buf.get(pos..).unwrap_or(&[]);
+                    if rest.len() < 2 {
+                        let len = rest.len().min(self.carry.len());
+                        if let (Some(dst), Some(src)) = (self.carry.get_mut(..len), rest.get(..len))
+                        {
+                            dst.copy_from_slice(src);
+                        }
+                        self.carry_len = len;
+                        break;
+                    }
+                    let u1 = unit(rest, 0).unwrap_or(0);
+                    if (0xD800..=0xDBFF).contains(&u1) && rest.len() < 4 {
+                        let len = rest.len().min(self.carry.len());
+                        if let (Some(dst), Some(src)) = (self.carry.get_mut(..len), rest.get(..len))
+                        {
+                            dst.copy_from_slice(src);
+                        }
+                        self.carry_len = len;
+                        break;
+                    }
+                    let (len, ch) = match (Some(u1), unit(rest, 2)) {
+                        (Some(high @ 0xD800..=0xDBFF), Some(low @ 0xDC00..=0xDFFF)) => {
+                            let code = 0x10000
+                                + ((u32::from(high) - 0xD800) << 10)
+                                + (u32::from(low) - 0xDC00);
+                            (4, char::from_u32(code))
+                        }
+                        _ => (2, char::from_u32(u32::from(u1))),
+                    };
+                    if ch == Some('\n') {
+                        self.line = self.line.saturating_add(1);
+                        self.column = 1;
+                    } else {
+                        self.column = self.column.saturating_add(1);
+                    }
+                    pos += len;
+                }
+            }
+        }
+    }
+
+    pub(super) const fn position(&self) -> Position {
+        Position {
+            line: self.line,
+            column: self.column,
+        }
     }
 }
 

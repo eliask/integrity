@@ -296,3 +296,41 @@ Each cap applies to each input on its own, each option means one thing, and each
   - **Scope.** Entries listed per list: inspection locations, a refusal's places (its violations in JSON), repairs, terminal findings, scalars and grapheme clusters. A refusal always lists its first violation and keeps at most its first 64. Counts and verdicts never depend on it.
 
 When a cap stops a check, the report says which input, the resource, its amount and the option that raises it, such as `big.log: source@1: not evaluated: 9000000 bytes, longer than the 8388608-byte input cap; to check it, raise --input-bytes to at least 9000000`, and the input exits 3. The size comes from the file's metadata, since the inspector reads at most one byte past the cap; for standard input or a pipe it is unknown and left out, as is a size within the cap, which a file in `/proc` reports. A check stopped by the storage cap says how far to raise it, the default for an input of that length, which is enough; one stopped by the output cap names the accepted text or a text the check made on the way to it, since the engine does not say which. An incomplete check never passes.
+
+### Streaming defaults and large-file behavior
+
+`measure`, `inspect`, and policy checks without `clean` read files and standard input in reused 64 KiB buffers and feed the streaming engines (`MeasureStream`, `ReviewStream`, and `AdmitStream`) in constant working memory, independent of file size or line length. `--final-newline` also streams in constant memory. Whole-input operations (`anatomy`, `explain`, `compare`, `target`, `clean`, and `facts`) keep the defaults listed above.
+
+Because streaming no longer holds the whole input in memory, the 8 MiB input cap no longer protects memory for those three operations. Their defaults instead bound what streaming can still allocate or emit:
+
+- **`--input-bytes` (streaming).** Unbounded by default for `measure` and policy checks. `inspect` defaults to 4,294,967,295 bytes (`u32::MAX`), because `review@1` stores 32-bit byte spans. Passing `--input-bytes N` always enforces that cap and exits 3 (`not-evaluated`) past `N`.
+- **`--storage-bytes` (streaming).** 4,194,304 bytes (4 MiB) regardless of input size. This bounds `review@1`'s sweep-line window and the four repair lookahead cases that cannot decide in constant memory under `core@1`: `repair(non-nfc@1)` without an active combining-mark refusal, deferred `paste-debris@1` non-joiner runs (`U+200C`), and heterogeneous whitespace runs in `repair(line-end-whitespace@1)` and `repair(outer-whitespace@1)`. Across 214.4 MB of FLORES-200 and public repositories, those buffers stayed far below 1 KiB. Exceeding the cap stops the check with exit 3 (`storage_capacity`) and publishes no output. Passing `--storage-bytes N` (including `0`) always enforces `N`.
+- **`--output-bytes` (streaming).** Unbounded by default when neither `--input-bytes` nor `--output-bytes` is given (and ignored when not writing). When `--input-bytes` is set without `--output-bytes`, the default is 4 bytes per input byte. Passing `--output-bytes N` always enforces `N` against the serialized bytes written (including a restored byte-order mark, encoding conversion, and `--line-endings crlf`).
+- **`--report-bytes` (streaming).** 134,217,728 bytes (128 MiB) when `--input-bytes` is unset, or `max(16 * input_bytes, 2,097,152)` when `--input-bytes` is set. Passing `--report-bytes N` always enforces `N`.
+- **`--findings`.** 100 entries per list, unchanged.
+
+### What streamed reports (over 64 KiB) can and cannot show
+
+Inputs up to 64 KiB fit in the first buffer read and use the full whole-slice report unchanged. Inputs over 64 KiB stream in constant memory.
+
+Streamed reports **can** show:
+
+- **Exact decisions and counts.** Outcome, exit code, 64-bit `bytes`, `scalars`, `utf16_units`, `graphemes`, and lines; `review@1` locations, classes, reasons, rules, lines, and columns; refusal stage, subject counts, and the first 64 violations with `places`; exact `repair_count` and bounded per-pass `repairs`.
+- **Bounded context on regular files.** When findings or repairs exist, one bounded streaming pass (reusing the 64 KiB buffer and stopping past the last target) resolves line and column numbers, `end_line` for `--changed-lines`, up to 256 bytes of span text, bounded `[[...]]` excerpts (60 bytes per side, 120 bytes of span) under `--detail`, and up to 256 scalars after a direction override for the `displays as` preview in `inspect --detail`.
+- **Side checks and staged writes.** `review_note`, `--final-newline` findings, `--changed-lines` filtering on regular files, and atomic `-o`, `--in-place`, and `--write`.
+
+Streamed reports **cannot** show (kept for inputs up to 64 KiB only, with a note in text mode when omitted):
+
+- **`--full-source`.** Embeds the entire input (`O(N)`).
+- **`--detail` full accepted `output` or refused `diagnostic` text.** Embeds the entire output or refused value (`O(N)`).
+- **Refusal cleaning suggestion (`hint`).** Requires a whole-input trial `clean` pass (`O(N)`).
+- **Composed net `changes` and per-repair `surviving` spans.** Require a whole-input `EditMap` and decoded original (`O(N)`); streamed policy checks report `repair_count` and bounded per-pass `repairs` (`surviving: null`).
+- **Excerpts and non-review positions on streamed standard input.** Standard input cannot be rewound past 64 KiB; `inspect` still reports exact `line` and `column` from `ReviewStream`, and `measure` tracks `line` and `column` up to an encoding failure via a rolling counter.
+
+### Staged output and refusal safety
+
+Accepted text is never published until the check finishes with a passing verdict. With `-o PATH` or `--in-place`, accepted bytes buffer up to 64 KiB in memory and spill lazily to a temporary file beside the destination, removed on drop if the check refuses, stops, or hits `--require-unchanged`. On pass, `-o` without `--overwrite` links the staged file into place atomically on Unix (refusing an existing destination), and `-o --overwrite` and `--in-place` rename atomically while syncing the parent directory. `--in-place` keeps every refusal for symlinks, non-regular files, and files with multiple hard links, hashes input and output streams with SHA-256 so an unchanged file keeps its inode and modification time without renaming, and verifies the target's identity and SHA-256 digest before renaming so a file modified mid-check is refused and left intact. With `--write`, accepted bytes spool lazily to a temporary file in the system temporary directory and copy to standard output only after the check passes, so zero bytes reach standard output on a refusal or stop.
+
+### Parallel batching with `--jobs N`
+
+`--jobs N` checks multi-file batches (not single inputs, `--write`, or standard input) with `N` worker threads via `std::thread::scope`, each owning one reused 64 KiB read buffer. Work-in-flight is bounded, standard output is buffered in 64 KiB chunks, and reports and input errors are emitted strictly in input order, byte for byte identical to `--jobs 1`. Passing `--jobs 0` or using `--jobs` on a non-batch operation (`anatomy`, `explain`, `compare`, or `--print-policy-string`) exits 2.
