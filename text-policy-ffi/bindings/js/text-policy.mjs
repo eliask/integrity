@@ -645,6 +645,20 @@ class WasmRuntime {
       typeof this.exports.tp_experimental_api === "function" &&
       this.exports.tp_experimental_api(EXPERIMENTAL_ABI_VERSION) !== 0 &&
       EXPERIMENTAL_EXPORTS.every((name) => typeof this.exports[name] === "function");
+    // Lazily probed on first catalogue()/explain() call so loading never invokes extra exports.
+    this.hasCatalogue = null;
+  }
+
+  /** Probe once whether the module includes the shared catalogue (the `describe` feature). */
+  checkCatalogue() {
+    if (this.hasCatalogue === null) {
+      this.hasCatalogue =
+        typeof this.exports.tp_catalogue_json === "function" &&
+        this.withAlloc(4, (outLen) => (this.exports.tp_catalogue_json(0, 0, outLen) >>> 0) !== STATUS_UNSUPPORTED);
+    }
+    if (!this.hasCatalogue) {
+      throw new TextPolicyError(STATUS_UNSUPPORTED, "the module does not include the catalogue (describe feature)");
+    }
   }
 
   /** Throw STATUS_UNSUPPORTED unless the module implements the experimental tier this binding uses. */
@@ -935,10 +949,12 @@ class WasmRuntime {
   }
 
   catalogue() {
+    this.checkCatalogue();
     return this.readJson((buf, cap, outLen) => this.exports.tp_catalogue_json(buf, cap, outLen), "tp_catalogue_json");
   }
 
   explain(id) {
+    this.checkCatalogue();
     return this.withId(id, "the ID", (ptr, len) =>
       this.withAlloc(16, (slots) => {
         const status = this.exports.tp_explain(ptr, len, slots, slots + 4, slots + 8, slots + 12) >>> 0;

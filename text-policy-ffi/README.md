@@ -140,6 +140,17 @@ In a browser, the bare name `text-policy` needs a bundler or an import map, and 
 
 A bundler must copy `text_policy_ffi.wasm` with the module; if yours does not follow `new URL(..., import.meta.url)`, copy the file to your static assets and call `loadTextPolicy(new URL("/assets/text_policy_ffi.wasm", location.href))`.
 
+#### Admission-only entry point (`text-policy/admit`)
+
+If you only need to parse pinned policies and admit text, import from `text-policy/admit` instead of `text-policy`. It loads `text_policy_ffi_admit.wasm`, built with `--profile wasm-size --no-default-features --features edition-u18`: all writing-system packs, emoji support and IVD sequence data are included, while inspection, review, cleaning, transforms, one-call `check`, the catalogue (`describe`) and scalar names are omitted. Use the default `text-policy` entry point when you need any of those surfaces, or build `text-policy-ffi` directly with the Cargo features you need (`describe`, `experimental` and `scalar-names`).
+
+| Entry point | WebAssembly file | Included |
+| --- | --- | --- |
+| `text-policy` | `text_policy_ffi.wasm` | Admission, catalogue, experimental tier, names |
+| `text-policy/admit` | `text_policy_ffi_admit.wasm` | Admission only (all packs, emoji, IVD) |
+
+With `text-policy/admit`, `tp.wasm.exports.tp_experimental_api(7)` returns `0`, a refusal's `findings` and `descriptions` are `null`, and `inspect`, `review`, `clean`, `transform`, `check`, `scalarLabels`, `catalogue` and `explain` throw `TextPolicyError` with `STATUS_UNSUPPORTED`.
+
 ### C
 
 Compile with `-std=c11 -Iinclude` (the header also compiles as C++17) and link `lib/libtext_policy_ffi.so`, the library to ship ([Dependencies](#dependencies)). The program needs ABI 1.0 and uses experimental tier 7 when the library has it. The package's `example.c` is this program:

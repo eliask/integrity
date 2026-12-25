@@ -2160,3 +2160,87 @@ test("repertoire scalar spans and arabic-script@1 round-trip", () => {
     (err) => err.status === STATUS_POLICY_ERROR && err.kind === tp.POLICY_ERROR_INVALID_REPERTOIRE_SCALAR && !err.isUnavailable(),
   );
 });
+
+test("admission-only WASM build via text-policy/admit", async () => {
+  const admitBinding = await import("./text-policy-admit.mjs");
+  const admitWasmUrl = new URL("target/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm", REPO_ROOT);
+  const admit = await admitBinding.loadTextPolicy(await readFile(admitWasmUrl));
+  assert.equal(admit.wasm.exports.tp_experimental_api(7), 0);
+  assert.deepEqual(admit.editions(), [{ id: EDITION_ID, digest: EDITION_DIGEST }]);
+
+  const caps = admit.Options.forMaxInput(1024);
+  const allPacks = admit.Policy.build({
+    edition: EDITION_ID,
+    preset: "prose@1",
+    repertoire: ["latin-text@1", "greek-text@1", "cyrillic-text@1", "east-asian-text@1"],
+  });
+  try {
+    const pinned = allPacks.policyString();
+    const parsed = admit.Policy.parse(pinned);
+    try {
+      assert.equal(parsed.policyString(), pinned);
+      // Verify all four packs work.
+      const ok = parsed.admit("Cafe \u03B1 \u0430 \u6F22", caps);
+      assert.equal(ok.outcome, OUTCOME_PASS);
+      assert.equal(ok.text, "Cafe \u03B1 \u0430 \u6F22");
+      // Verify IVD sequence handling matches the full build (east-asian-text@1 refuses IVS as unsupported_spelling).
+      const ivdPacks = parsed.admit("\u{845B}\u{E0100}", caps);
+      const fullIvdPacks = withPolicy(
+        {
+          edition: EDITION_ID,
+          preset: "prose@1",
+          repertoire: ["latin-text@1", "greek-text@1", "cyrillic-text@1", "east-asian-text@1"],
+        },
+        (p) => p.admit("\u{845B}\u{E0100}", tp.Options.forMaxInput(1024)),
+      );
+      assert.equal(ivdPacks.outcome, fullIvdPacks.outcome);
+      assert.deepEqual(asRecord(ivdPacks.violations), asRecord(fullIvdPacks.violations));
+      assert.equal(ivdPacks.findings, null);
+      assert.equal(ivdPacks.descriptions, null);
+      // Verify refusal keeps findings and descriptions null.
+      const refused = parsed.admit("a\u{202E}b", caps);
+      assert.equal(refused.outcome, OUTCOME_REFUSE);
+      assert.equal(refused.findings, null);
+      assert.equal(refused.descriptions, null);
+      assert.equal(refused.violations[0].reason.rule, "bidi-controls@1");
+      assert.deepEqual(refused.violations[0].location, { kind: "exact", span: [1, 2] });
+      // Every non-admission surface throws STATUS_UNSUPPORTED.
+      for (const call of [
+        () => admit.inspect(EDITION_ID, "a", caps),
+        () => admit.review(EDITION_ID, "a", caps),
+        () => admit.transform(REMOVE_ETX, "a", caps),
+        () => admit.scalarLabels(EDITION_ID, "a"),
+        () => admit.catalogue(),
+        () => admit.explain("bidi-controls@1"),
+        () => parsed.clean(REMOVE_ETX, "a", caps),
+        () => parsed.check("a", caps),
+      ]) {
+        assert.throws(call, (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED);
+      }
+    } finally {
+      parsed.dispose();
+    }
+  } finally {
+    allPacks.dispose();
+  }
+
+  // Verify emoji and IVD support under `any` repertoire match the full build byte-for-byte.
+  const anyPolicy = admit.Policy.build({ edition: EDITION_ID, preset: "prose@1", repertoire: "any" });
+  try {
+    const emoji = anyPolicy.admit("hi \u{1F600}", caps);
+    assert.equal(emoji.outcome, OUTCOME_PASS);
+    assert.equal(emoji.text, "hi \u{1F600}");
+    const full = withPolicy({ edition: EDITION_ID, preset: "prose@1", repertoire: "any" }, (p) =>
+      p.admit("hi \u{1F600}", tp.Options.forMaxInput(1024)),
+    );
+    assert.deepEqual(asRecord(emoji), asRecord(full));
+    const ivdAny = anyPolicy.admit("\u{845B}\u{E0100}", caps);
+    const fullIvdAny = withPolicy({ edition: EDITION_ID, preset: "prose@1", repertoire: "any" }, (p) =>
+      p.admit("\u{845B}\u{E0100}", tp.Options.forMaxInput(1024)),
+    );
+    assert.equal(ivdAny.outcome, OUTCOME_PASS);
+    assert.deepEqual(asRecord(ivdAny), asRecord(fullIvdAny));
+  } finally {
+    anyPolicy.dispose();
+  }
+});

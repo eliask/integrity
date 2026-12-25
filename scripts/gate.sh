@@ -212,6 +212,7 @@ fi
 
 echo "== WebAssembly build and JS/WASM bindings =="
 cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked --offline
+cargo build -p text-policy-ffi --target wasm32-unknown-unknown --profile wasm-size --no-default-features --features edition-u18 --locked --offline
 node --test text-policy-ffi/bindings/js/test.mjs
 
 echo "== Browser extension package and engine tests =="

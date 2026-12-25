@@ -2,18 +2,24 @@
 //! it writes around the shared records.
 
 use std::fmt::{self, Write as _};
+#[cfg(feature = "experimental")]
 use std::ops::Range;
 
+#[cfg(feature = "experimental")]
 use text_policy::changes::Changes;
+#[cfg(feature = "experimental")]
 use text_policy::check::Checked;
+#[cfg(feature = "experimental")]
 use text_policy::inspection::INSPECTION_FORMAT;
+#[cfg(feature = "experimental")]
 use text_policy::transform::TransformHistory;
-use text_policy::{
-    BomMode, Edition, EncodingFailure, IngressInfo, Input, LimitBounds, Location, OffsetUnit,
-    Policy, SourceEncoding, Unit,
-};
+use text_policy::{BomMode, Edition, LimitBounds, Policy, Unit};
+#[cfg(feature = "experimental")]
+use text_policy::{EncodingFailure, IngressInfo, Input, Location, OffsetUnit, SourceEncoding};
 
-use crate::records::{self, Style};
+use crate::records;
+#[cfg(feature = "experimental")]
+use crate::records::Style;
 
 /// Where a JSON writer puts its bytes: nowhere, only counting them, or a caller's buffer, which
 /// it never writes past.
@@ -70,6 +76,7 @@ pub(crate) fn editions(out: &mut Sink<'_>) -> fmt::Result {
 
 /// `{"error":"invalid_utf8","format":"inspection-experimental-3","ingress":{...},"location":{...}}`:
 /// where an inspected input stops being well formed, in the units `ingress` names.
+#[cfg(feature = "experimental")]
 pub(crate) fn encoding_failure(
     out: &mut Sink<'_>,
     failure: &EncodingFailure,
@@ -88,6 +95,7 @@ pub(crate) fn encoding_failure(
 
 /// `{"error":"invalid_utf8","ingress":{...},"location":{...}}`: where the input of a transform or
 /// cleaning stops being well formed, in the units `ingress` names.
+#[cfg(feature = "experimental")]
 pub(crate) fn malformed_input(
     out: &mut Sink<'_>,
     failure: &EncodingFailure,
@@ -101,6 +109,7 @@ pub(crate) fn malformed_input(
 }
 
 /// The unit an input's locations count, as the caller passed it.
+#[cfg(feature = "experimental")]
 #[derive(Clone, Copy)]
 pub(crate) enum InputUnit {
     /// Bytes of UTF-8.
@@ -111,6 +120,7 @@ pub(crate) enum InputUnit {
     Utf16Units,
 }
 
+#[cfg(feature = "experimental")]
 impl InputUnit {
     pub(crate) const fn of(input: &Input<'_>) -> Self {
         match input {
@@ -124,6 +134,7 @@ impl InputUnit {
 /// Offsets into a decoded text, given as its UTF-8 bytes, in the units of the input it was decoded
 /// from: `base` units of a consumed byte-order mark, then the units of the text before the offset.
 /// Offsets asked for in ascending order take one pass over the text in all.
+#[cfg(feature = "experimental")]
 pub(crate) struct InputOffsets<'t> {
     text: &'t str,
     unit: InputUnit,
@@ -132,6 +143,7 @@ pub(crate) struct InputOffsets<'t> {
     units: usize,
 }
 
+#[cfg(feature = "experimental")]
 impl<'t> InputOffsets<'t> {
     pub(crate) const fn new(text: &'t str, unit: InputUnit, base: usize) -> Self {
         Self {
@@ -161,6 +173,7 @@ impl<'t> InputOffsets<'t> {
 
 /// The form of an inspected or transformed input, as a record's `ingress` names it: the encoding,
 /// the unit its original ranges count in and the byte-order mark decoding consumed, if any.
+#[cfg(feature = "experimental")]
 #[derive(Clone)]
 pub(crate) struct Ingress {
     pub(crate) encoding: SourceEncoding,
@@ -168,6 +181,7 @@ pub(crate) struct Ingress {
     pub(crate) signature: Option<Range<usize>>,
 }
 
+#[cfg(feature = "experimental")]
 impl Ingress {
     /// The form of `input` with no byte-order mark consumed, as inspection and a transform without
     /// a policy decode it: they read a byte-order mark as text.
@@ -188,6 +202,7 @@ impl Ingress {
 /// `{"changes":[{...},...]|null,"history":{...},"ingress":{...}}`: the net changes of a transform
 /// or cleaning, each original range in the input's units by `offsets`, null for a refused
 /// cleaning, the transform history, and the input's form, which names those units.
+#[cfg(feature = "experimental")]
 pub(crate) fn cleaning(
     out: &mut Sink<'_>,
     style: Style,
@@ -223,6 +238,7 @@ pub(crate) fn cleaning(
 /// "messages":[{"id":"...","next_step":"...","span":[S,E]|null,"text":"..."},...],
 /// "text":"..."|null}`: a check, with each change's original range in the input's units by
 /// `offsets`, and the input's form, which names those units.
+#[cfg(feature = "experimental")]
 pub(crate) fn check(
     out: &mut Sink<'_>,
     style: Style,

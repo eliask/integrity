@@ -15,10 +15,18 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["edition-u18"]
+default = ["edition-u18", "describe", "experimental", "scalar-names"]
 # One feature per Unicode edition the library can install. A build that pins one edition
 # enables only that edition's feature and compiles no other edition's data.
 edition-u18 = ["text-policy/edition-u18"]
+# English rule and reason explanations (`tp_catalogue_json` and `tp_explain`).
+describe = []
+# Experimental tier 7: refusal findings, inspection, review, transform, cleaning, the one-call
+# check and scalar names. Without it, `tp_experimental_api(7)` returns NULL and admission keeps
+# working with every pack and emoji.
+experimental = ["describe", "text-policy/anatomy"]
+# Full non-algorithmic Unicode character name tables (~132 KB raw in WASM).
+scalar-names = ["text-policy/scalar-names"]
 
 [dependencies]
-text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["anatomy", "scalar-names", "emoji-data", "pack-arabic-script", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"] }
+text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["emoji-data", "ivd-data", "pack-arabic-script", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"] }

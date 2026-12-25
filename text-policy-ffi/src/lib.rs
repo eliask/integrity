@@ -31,23 +31,35 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 use std::slice;
 
+#[cfg(feature = "experimental")]
+use text_policy::EncodingFailure;
+#[cfg(feature = "experimental")]
+use text_policy::IngressInfo;
+use text_policy::catalogue;
+#[cfg(feature = "experimental")]
 use text_policy::changes::{self as change_view, Changes, ChangesError};
+#[cfg(feature = "experimental")]
 use text_policy::describe::DescribeError;
+#[cfg(feature = "experimental")]
 use text_policy::inspection::review::{self as review_tier, Medium, ReviewOutcome, ReviewRequest};
+#[cfg(feature = "experimental")]
 use text_policy::inspection::{
     self, DetailRequest, FeatureSelection, INSPECTION_FORMAT, InspectionOutcome, InspectionRequest,
 };
+#[cfg(feature = "experimental")]
 use text_policy::transform::{
     self as cleaning, RECIPE_PREFIX, Recipe, RecipeError, TransformError,
 };
 use text_policy::{
-    Action, Admission, BomMode, BuildError, CheckPoint, Edition, EncodingFailure, IngressInfo,
-    Input, LimitBounds, Location, OffsetUnit, OperationError, Options, PackId, PackSet, Policy,
-    PolicyBuilder, PolicyStringErrorKind, PresetId, Reason, Repertoire, Resource, RuleId,
-    ScalarSet, SourceEncoding, Unit, Violation, catalogue,
+    Action, Admission, BomMode, BuildError, CheckPoint, Edition, Input, LimitBounds, Location,
+    OffsetUnit, OperationError, Options, PackId, PackSet, Policy, PolicyBuilder,
+    PolicyStringErrorKind, PresetId, Reason, Repertoire, Resource, RuleId, ScalarSet,
+    SourceEncoding, Unit, Violation,
 };
 
-use json::{InputOffsets, InputUnit, Sink};
+use json::Sink;
+#[cfg(feature = "experimental")]
+use json::{InputOffsets, InputUnit};
 use records::Style;
 
 /// The stable admission ABI's major version: a library of another major version is not this ABI.
@@ -61,6 +73,7 @@ pub const TP_ABI_VERSION: u32 = (TP_ABI_VERSION_MAJOR << 16) | TP_ABI_VERSION_MI
 /// The experimental tier this library implements: [`tp_experimental_v7_t`], with the exact
 /// layouts of [`tp_inspection_request_t`] and [`tp_finding_t`]. Inspection results' meaning is
 /// the inspection format tag's.
+#[cfg(feature = "experimental")]
 const EXPERIMENTAL_TIER: u32 = 7;
 
 pub type TpStatus = u32;
@@ -491,10 +504,12 @@ impl TpPolicyBuilder {
 pub struct TpAdmission {
     admission: Admission<'static>,
     edition: Edition,
+    #[cfg(feature = "experimental")]
     checks_not_run: TpChecks,
 }
 
 /// Opaque single-owner inspection result, with the edition it was counted under.
+#[cfg(feature = "experimental")]
 pub struct TpInspection {
     outcome: InspectionOutcome,
     edition: Edition,
@@ -502,6 +517,7 @@ pub struct TpInspection {
 
 /// Opaque single-owner `review@1` result, with the request that made it. The result is always
 /// `Ok`: an unfinished review gives no handle.
+#[cfg(feature = "experimental")]
 pub struct TpReview {
     result: Result<ReviewOutcome, OperationError>,
     request: ReviewRequest,
@@ -511,6 +527,7 @@ pub struct TpReview {
 /// malformed input; for a cleaning, the admission of the proposed text; and the record
 /// `tp_cleaning_json` writes, made with the result, since the changes and history it holds
 /// borrow texts the handle does not keep.
+#[cfg(feature = "experimental")]
 pub struct TpCleaning {
     proposed: Option<String>,
     admission: Option<TpAdmission>,
@@ -525,10 +542,13 @@ const _: () = {
     assert_send_sync::<TpPolicy>();
     assert_send::<TpPolicyBuilder>();
     assert_send::<TpAdmission>();
-    assert_send::<TpInspection>();
-    assert_send::<TpReview>();
-    assert_send::<TpCleaning>();
-    assert_send_sync::<tp_experimental_v7_t>();
+    #[cfg(feature = "experimental")]
+    {
+        assert_send::<TpInspection>();
+        assert_send::<TpReview>();
+        assert_send::<TpCleaning>();
+        assert_send_sync::<tp_experimental_v7_t>();
+    }
     assert!(size_of::<tp_options_t>() == OPTIONS_SIZE_1_0);
     assert!(size_of::<tp_policy_error_t>() == POLICY_ERROR_SIZE_1_0);
     assert!(size_of::<tp_violation_t>() == VIOLATION_SIZE_1_0);
@@ -927,6 +947,7 @@ unsafe fn free_handle<T>(handle: *mut T) {
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be non-null and writable.
+#[cfg(feature = "experimental")]
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_inspection_format(
     out_ptr: *mut *const u8,
@@ -1010,14 +1031,27 @@ pub unsafe extern "C" fn tp_catalogue_json(
     out_cap: usize,
     out_len: *mut usize,
 ) -> TpStatus {
-    run_status_ffi(|| {
-        // SAFETY: Pointer validity upheld by the caller.
-        unsafe {
-            write_text(out_buf, out_cap, out_len, |sink| {
-                catalogue::write_json(sink)
-            })
-        }
-    })
+    #[cfg(feature = "describe")]
+    {
+        run_status_ffi(|| {
+            // SAFETY: Pointer validity upheld by the caller.
+            unsafe {
+                write_text(out_buf, out_cap, out_len, |sink| {
+                    catalogue::write_json(sink)
+                })
+            }
+        })
+    }
+    #[cfg(not(feature = "describe"))]
+    {
+        run_status_ffi(|| {
+            // SAFETY: Upheld by the caller.
+            if let Err(status) = unsafe { begin_text(out_buf, out_cap, out_len) } {
+                return status;
+            }
+            TP_STATUS_UNSUPPORTED
+        })
+    }
 }
 
 /// Borrow the catalogue's explanation and next step for a rule ID, a `kind:member` reason ID or
@@ -1035,34 +1069,56 @@ pub unsafe extern "C" fn tp_explain(
     out_next_step: *mut *const u8,
     out_next_step_len: *mut usize,
 ) -> TpStatus {
-    run_status_ffi(|| {
-        // SAFETY: Upheld by the caller.
-        let id = unsafe { slice_from_raw_bytes(id_ptr, id_len) };
-        let entry = match id {
-            None => Err(TP_STATUS_INVALID_ARGUMENT),
-            Some(id) => std::str::from_utf8(id)
-                .ok()
-                .and_then(catalogue::explain)
-                .ok_or(TP_STATUS_UNSUPPORTED),
-        };
-        // SAFETY: Upheld by the caller.
-        let first = unsafe {
-            borrow_bytes(
-                entry.map(|entry| entry.explanation.as_bytes()),
-                out_explanation,
-                out_explanation_len,
-            )
-        };
-        // SAFETY: Upheld by the caller.
-        let second = unsafe {
-            borrow_bytes(
-                entry.map(|entry| entry.next_step.as_bytes()),
-                out_next_step,
-                out_next_step_len,
-            )
-        };
-        if first == TP_STATUS_OK { second } else { first }
-    })
+    #[cfg(feature = "describe")]
+    {
+        run_status_ffi(|| {
+            // SAFETY: Upheld by the caller.
+            let id = unsafe { slice_from_raw_bytes(id_ptr, id_len) };
+            let entry = match id {
+                None => Err(TP_STATUS_INVALID_ARGUMENT),
+                Some(id) => std::str::from_utf8(id)
+                    .ok()
+                    .and_then(catalogue::explain)
+                    .ok_or(TP_STATUS_UNSUPPORTED),
+            };
+            // SAFETY: Upheld by the caller.
+            let first = unsafe {
+                borrow_bytes(
+                    entry.map(|entry| entry.explanation.as_bytes()),
+                    out_explanation,
+                    out_explanation_len,
+                )
+            };
+            // SAFETY: Upheld by the caller.
+            let second = unsafe {
+                borrow_bytes(
+                    entry.map(|entry| entry.next_step.as_bytes()),
+                    out_next_step,
+                    out_next_step_len,
+                )
+            };
+            if first == TP_STATUS_OK { second } else { first }
+        })
+    }
+    #[cfg(not(feature = "describe"))]
+    {
+        let _ = (id_ptr, id_len);
+        run_status_ffi(|| {
+            // SAFETY: Upheld by the caller.
+            let first = unsafe {
+                borrow_bytes(
+                    Err(TP_STATUS_UNSUPPORTED),
+                    out_explanation,
+                    out_explanation_len,
+                )
+            };
+            // SAFETY: Upheld by the caller.
+            let second = unsafe {
+                borrow_bytes(Err(TP_STATUS_UNSUPPORTED), out_next_step, out_next_step_len)
+            };
+            if first == TP_STATUS_OK { second } else { first }
+        })
+    }
 }
 
 /// Experimental: write the name of `scalar` under the installed edition the `edition_len` bytes
@@ -1073,6 +1129,7 @@ pub unsafe extern "C" fn tp_explain(
 /// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
 /// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
 ///   `out_cap > 0`.
+#[cfg(feature = "experimental")]
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub unsafe extern "C" fn tp_scalar_name(
     edition_ptr: *const u8,
@@ -1908,6 +1965,7 @@ unsafe fn admit(
         .admit(input, &options)
         .and_then(Admission::try_into_owned)
         .map_err(operation_status)?;
+    #[cfg(feature = "experimental")]
     let checks_not_run = match &admission {
         Admission::Refuse(refused) => refused.checks_not_run(&policy.policy).bits(),
         Admission::Pass(_) => 0,
@@ -1915,6 +1973,7 @@ unsafe fn admit(
     try_box(TpAdmission {
         admission,
         edition: policy.policy.edition(),
+        #[cfg(feature = "experimental")]
         checks_not_run,
     })
     .ok_or(TP_STATUS_ALLOCATION_FAILED)
@@ -2272,17 +2331,20 @@ pub unsafe extern "C" fn tp_admission_refusal_info(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: the checks of the refusing policy that a refusal left unrun, one `TP_CHECK_` bit
 /// each, or 0 for a pass, a refusal at the output stage or `NULL`.
 ///
 /// # Safety
 /// `admission` must be `NULL` or point to a live `TpAdmission`.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_admission_checks_not_run(admission: *const TpAdmission) -> TpChecks {
     // SAFETY: Upheld by the caller.
     unsafe { admission.as_ref() }.map_or(0, |handle| handle.checks_not_run)
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: write the refusal's finding at `index`, one per location, to `*out_finding`,
 /// whose layout is exact for the tier.
 ///
@@ -2290,6 +2352,7 @@ pub unsafe extern "C" fn tp_admission_checks_not_run(admission: *const TpAdmissi
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
 /// - `out_finding` must be `NULL` or writable.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_admission_finding(
     admission: *const TpAdmission,
     index: usize,
@@ -2335,12 +2398,14 @@ pub unsafe extern "C" fn tp_admission_finding(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: write reason `reason` of finding `index`, the primary first, as a violation.
 ///
 /// # Safety
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
 /// - `out_violation` must be `NULL` or writable for the `size` it starts with.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_admission_finding_reason(
     admission: *const TpAdmission,
     index: usize,
@@ -2372,6 +2437,7 @@ pub unsafe extern "C" fn tp_admission_finding_reason(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: write the name of finding `index`'s character, or what its primary reason
 /// matched, all of it or nothing, as every text writer does; `TP_STATUS_UNSUPPORTED` for a
 /// finding with neither, whose findings record says `"name":null`.
@@ -2381,6 +2447,7 @@ pub unsafe extern "C" fn tp_admission_finding_reason(
 /// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
 ///   `out_cap > 0`.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_admission_finding_name(
     admission: *const TpAdmission,
     index: usize,
@@ -2416,14 +2483,17 @@ pub unsafe extern "C" fn tp_admission_finding_name(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// A finding's name, written from the tables without allocating: its character's Unicode name or
 /// `U+XXXX`, or the label of what its primary reason matched.
+#[cfg(feature = "experimental")]
 struct FindingName {
     scalar: Option<char>,
     label: Option<text_policy::MatchKind>,
     edition: Edition,
 }
 
+#[cfg(feature = "experimental")]
 impl fmt::Display for FindingName {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(scalar) = self.scalar {
@@ -2443,6 +2513,7 @@ impl fmt::Display for FindingName {
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: write finding `index` of a refusal in words for the person who typed the text,
 /// from what the refusal kept alone ([`text_policy::Finding::describe_retained`]): the
 /// catalogue's phrase, the character and a limit's numbers, all of it or nothing, as every text
@@ -2455,6 +2526,7 @@ impl fmt::Display for FindingName {
 /// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
 ///   `out_cap > 0`.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_admission_finding_describe(
     admission: *const TpAdmission,
     index: usize,
@@ -2486,6 +2558,7 @@ pub unsafe extern "C" fn tp_admission_finding_describe(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: store in `*out_count` how many findings the refusal kept, one per location among
 /// its kept violations, which `tp_admission_finding()` reads from 0.
 ///
@@ -2493,6 +2566,7 @@ pub unsafe extern "C" fn tp_admission_finding_describe(
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
 /// - `out_count` must be `NULL` or writable.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_admission_finding_count(
     admission: *const TpAdmission,
     out_count: *mut usize,
@@ -2514,6 +2588,7 @@ pub unsafe extern "C" fn tp_admission_finding_count(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: write the refusal's findings as record JSON.
 ///
 /// # Safety
@@ -2521,6 +2596,7 @@ pub unsafe extern "C" fn tp_admission_finding_count(
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_admission_findings_json(
     admission: *const TpAdmission,
     out_buf: *mut u8,
@@ -2550,12 +2626,14 @@ pub unsafe extern "C" fn tp_admission_findings_json(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Inspect `input` under the installed edition named by `edition_ptr`/`edition_len`.
 ///
 /// # Safety
 /// `request` and `options` must be `NULL` or valid for reads for the call, `request.rules` valid
 /// for `request.rules_len` bytes when that is nonzero, and if `edition_len > 0`, `edition_ptr`
 /// must be non-null and valid for `edition_len` bytes.
+#[cfg(feature = "experimental")]
 unsafe fn inspect(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -2596,12 +2674,14 @@ unsafe fn inspect(
     try_box(TpInspection { outcome, edition }).ok_or(TP_STATUS_ALLOCATION_FAILED)
 }
 
+#[cfg(feature = "experimental")]
 /// The rules and packs `request` asks an inspection to count: every rule, or the comma-separated
 /// rule IDs in `request.rules`, and every pack or none. A rule ID this build does not know gives
 /// `TP_STATUS_UNSUPPORTED`, and `every_rule` with a list `TP_STATUS_INVALID_ARGUMENT`.
 ///
 /// # Safety
 /// If `request.rules_len > 0`, `request.rules` must be non-null and valid for that many bytes.
+#[cfg(feature = "experimental")]
 unsafe fn feature_selection(
     request: &tp_inspection_request_t,
 ) -> Result<FeatureSelection, TpStatus> {
@@ -2627,6 +2707,7 @@ unsafe fn feature_selection(
     Ok(selection)
 }
 
+#[cfg(feature = "experimental")]
 /// Inspect raw encoded bytes under an installed edition, within the caps in `options`.
 ///
 /// # Safety
@@ -2636,6 +2717,7 @@ unsafe fn feature_selection(
 /// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
 /// - `out_inspection` must be non-null and writable.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_inspect_bytes(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -2657,6 +2739,7 @@ pub unsafe extern "C" fn tp_inspect_bytes(
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Inspect native-endian UTF-16 code units under an installed edition, as [`tp_inspect_bytes`].
 ///
 /// # Safety
@@ -2666,6 +2749,7 @@ pub unsafe extern "C" fn tp_inspect_bytes(
 /// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
 /// - `out_inspection` must be non-null and writable.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_inspect_utf16(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -2686,22 +2770,26 @@ pub unsafe extern "C" fn tp_inspect_utf16(
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Free an inspection handle (`NULL` is a safe no-op).
 ///
 /// # Safety
 /// `inspection` must either be `NULL` or a handle returned by `tp_inspect_*` that has not
 /// already been freed and has no active concurrent readers.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_inspection_free(inspection: *mut TpInspection) {
     // SAFETY: Upheld by the caller.
     unsafe { free_handle(inspection) }
 }
 
+#[cfg(feature = "experimental")]
 /// Return the inspection outcome, or `TP_INSPECTION_INVALID` if `inspection == NULL`.
 ///
 /// # Safety
 /// If `inspection` is non-null, it must point to a live `TpInspection`.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_inspection_outcome(
     inspection: *const TpInspection,
 ) -> TpInspectionOutcome {
@@ -2713,6 +2801,7 @@ pub unsafe extern "C" fn tp_inspection_outcome(
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Write the inspection as record JSON: the inspection record, or where the input stops being
 /// well formed.
 ///
@@ -2721,6 +2810,7 @@ pub unsafe extern "C" fn tp_inspection_outcome(
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_inspection_json(
     inspection: *const TpInspection,
     out_buf: *mut u8,
@@ -2756,11 +2846,13 @@ pub unsafe extern "C" fn tp_inspection_json(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Review `input` with `review@1` under the installed edition named by `edition_ptr`/`edition_len`.
 ///
 /// # Safety
 /// `options` must be `NULL` or valid for reads for the call, and if `edition_len > 0`,
 /// `edition_ptr` must be non-null and valid for `edition_len` bytes.
+#[cfg(feature = "experimental")]
 unsafe fn review(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -2792,6 +2884,7 @@ unsafe fn review(
     .ok_or(TP_STATUS_ALLOCATION_FAILED)
 }
 
+#[cfg(feature = "experimental")]
 /// Review raw encoded bytes with `review@1` under an installed edition, within the caps in
 /// `options`, keeping at most `shown` locations. An input over the input cap gives
 /// `TP_STATUS_INPUT_TOO_LARGE` and a review that needs more output or storage than its caps
@@ -2804,6 +2897,7 @@ unsafe fn review(
 /// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
 /// - `out_review` must be non-null and writable.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_review_bytes(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -2826,6 +2920,7 @@ pub unsafe extern "C" fn tp_review_bytes(
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Review native-endian UTF-16 code units, as [`tp_review_bytes`]; locations count code units.
 ///
 /// # Safety
@@ -2834,6 +2929,7 @@ pub unsafe extern "C" fn tp_review_bytes(
 /// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
 /// - `out_review` must be non-null and writable.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_review_utf16(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -2855,22 +2951,26 @@ pub unsafe extern "C" fn tp_review_utf16(
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Free a review handle (`NULL` is a safe no-op).
 ///
 /// # Safety
 /// `review` must either be `NULL` or a handle returned by `tp_review_*` that has not already been
 /// freed and has no active concurrent readers.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_review_free(review: *mut TpReview) {
     // SAFETY: Upheld by the caller.
     unsafe { free_handle(review) }
 }
 
+#[cfg(feature = "experimental")]
 /// Return the review outcome, or `TP_REVIEW_INVALID` if `review == NULL`.
 ///
 /// # Safety
 /// If `review` is non-null, it must point to a live `TpReview`.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_review_outcome(review: *const TpReview) -> TpReviewOutcome {
     // SAFETY: Upheld by the caller.
     match unsafe { review.as_ref() }.map(|r| &r.result) {
@@ -2883,6 +2983,7 @@ pub unsafe extern "C" fn tp_review_outcome(review: *const TpReview) -> TpReviewO
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Write the review as JSON, the document `text-inspect` and the debugger read: `classification`,
 /// `edition`, `format`, `medium` and `outcome` always, then the classes, counts, locations,
 /// reasons, rules and warnings of a completed review, or the place an invalid input stops being
@@ -2893,6 +2994,7 @@ pub unsafe extern "C" fn tp_review_outcome(review: *const TpReview) -> TpReviewO
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_review_json(
     review: *const TpReview,
     out_buf: *mut u8,
@@ -2917,7 +3019,9 @@ pub unsafe extern "C" fn tp_review_json(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Why a transform or cleaning gave no result: a status, with a diagnostic when it has one.
+#[cfg(feature = "experimental")]
 enum Stop {
     Status(TpStatus),
     /// The recipe is not one: `TP_STATUS_POLICY_ERROR`.
@@ -2937,6 +3041,7 @@ enum Stop {
     },
 }
 
+#[cfg(feature = "experimental")]
 impl Stop {
     const fn status(&self) -> TpStatus {
         match self {
@@ -2948,12 +3053,14 @@ impl Stop {
     }
 }
 
+#[cfg(feature = "experimental")]
 impl From<TpStatus> for Stop {
     fn from(status: TpStatus) -> Self {
         Self::Status(status)
     }
 }
 
+#[cfg(feature = "experimental")]
 impl fmt::Display for Stop {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -2979,10 +3086,12 @@ impl fmt::Display for Stop {
     }
 }
 
+#[cfg(feature = "experimental")]
 /// The recipe in the `recipe_len` bytes at `recipe_ptr`, read from its text form.
 ///
 /// # Safety
 /// If `recipe_len > 0`, `recipe_ptr` must be non-null and valid for `recipe_len` bytes.
+#[cfg(feature = "experimental")]
 unsafe fn recipe_from_raw(recipe_ptr: *const u8, recipe_len: usize) -> Result<Recipe, Stop> {
     // SAFETY: Upheld by the caller.
     let bytes = unsafe { slice_from_raw_bytes(recipe_ptr, recipe_len) }
@@ -3004,7 +3113,9 @@ unsafe fn recipe_from_raw(recipe_ptr: *const u8, recipe_len: usize) -> Result<Re
     })
 }
 
+#[cfg(feature = "experimental")]
 /// A copy of `text` whose allocation can fail.
+#[cfg(feature = "experimental")]
 fn copy_text(text: &str) -> Result<String, TpStatus> {
     let mut copy = String::new();
     copy.try_reserve_exact(text.len())
@@ -3013,7 +3124,9 @@ fn copy_text(text: &str) -> Result<String, TpStatus> {
     Ok(copy)
 }
 
+#[cfg(feature = "experimental")]
 /// The JSON `write` produces, in a string allocated to its measured length.
+#[cfg(feature = "experimental")]
 fn render(write: impl Fn(&mut Sink<'_>) -> fmt::Result) -> Result<String, TpStatus> {
     let mut counter = Sink::counter();
     write(&mut counter).map_err(|_| TP_STATUS_INTERNAL_ERROR)?;
@@ -3029,6 +3142,7 @@ fn render(write: impl Fn(&mut Sink<'_>) -> fmt::Result) -> Result<String, TpStat
     String::from_utf8(buf).map_err(|_| TP_STATUS_INTERNAL_ERROR)
 }
 
+#[cfg(feature = "experimental")]
 fn changes_status(error: ChangesError) -> TpStatus {
     match error {
         ChangesError::Operation(error) => operation_status(error),
@@ -3036,8 +3150,10 @@ fn changes_status(error: ChangesError) -> TpStatus {
     }
 }
 
+#[cfg(feature = "experimental")]
 /// The handle for a transform's result: the proposed text, the record of `changes` and the
 /// history, and the admission of a cleaning.
+#[cfg(feature = "experimental")]
 fn cleaning_handle(
     transformed: &cleaning::Transformed<'_>,
     changes: Option<&Changes<'_>>,
@@ -3075,6 +3191,7 @@ fn cleaning_handle(
     Ok(try_box(handle).ok_or(TP_STATUS_ALLOCATION_FAILED)?)
 }
 
+#[cfg(feature = "experimental")]
 /// The result of a transform that stopped: a handle for a malformed input, else why it stopped.
 fn transform_stop(error: TransformError, recipe: &Recipe) -> Result<*mut TpCleaning, Stop> {
     match error {
@@ -3092,6 +3209,7 @@ fn transform_stop(error: TransformError, recipe: &Recipe) -> Result<*mut TpClean
     }
 }
 
+#[cfg(feature = "experimental")]
 fn malformed_handle(
     failure: &EncodingFailure,
     ingress: &IngressInfo,
@@ -3104,12 +3222,14 @@ fn malformed_handle(
     Ok(try_box(handle).ok_or(TP_STATUS_ALLOCATION_FAILED)?)
 }
 
+#[cfg(feature = "experimental")]
 /// Run the recipe in the `recipe_len` bytes at `recipe_ptr` over `input` and, with a policy,
 /// admit the proposed text under it.
 ///
 /// # Safety
 /// `policy` and `options` must be `NULL` or valid for reads for the call, and if
 /// `recipe_len > 0`, `recipe_ptr` must be non-null and valid for `recipe_len` bytes.
+#[cfg(feature = "experimental")]
 unsafe fn run_recipe(
     policy: Option<*const TpPolicy>,
     recipe_ptr: *const u8,
@@ -3170,11 +3290,13 @@ unsafe fn run_recipe(
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Check the diagnostic descriptor, clear `*out`, then store the handle `make` gives, or write
 /// why it stopped to the diagnostic.
 ///
 /// # Safety
 /// `out` must be `NULL` or writable, and `diagnostic` as for [`begin_diagnostic`].
+#[cfg(feature = "experimental")]
 unsafe fn store_cleaning(
     out: *mut *mut TpCleaning,
     diagnostic: *mut tp_diagnostic_t,
@@ -3209,6 +3331,7 @@ unsafe fn store_cleaning(
     status
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: run the recipe whose text form is the `recipe_len` bytes at `recipe_ptr` over
 /// raw encoded bytes, within the caps in `options`.
 ///
@@ -3220,6 +3343,7 @@ unsafe fn store_cleaning(
 /// - If non-null, `diagnostic` must be writable for the `size` it starts with, and its `buf`
 ///   writable for `cap` bytes.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_transform_bytes(
     recipe_ptr: *const u8,
     recipe_len: usize,
@@ -3241,6 +3365,7 @@ pub unsafe extern "C" fn tp_transform_bytes(
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: [`tp_transform_bytes`] for native-endian UTF-16 code units.
 ///
 /// # Safety
@@ -3251,6 +3376,7 @@ pub unsafe extern "C" fn tp_transform_bytes(
 /// - If non-null, `diagnostic` must be writable for the `size` it starts with, and its `buf`
 ///   writable for `cap` bytes.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_transform_utf16(
     recipe_ptr: *const u8,
     recipe_len: usize,
@@ -3271,6 +3397,7 @@ pub unsafe extern "C" fn tp_transform_utf16(
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: run the recipe over raw encoded bytes, then admit the whole proposed text under
 /// `policy`, within the caps in `options`.
 ///
@@ -3282,6 +3409,7 @@ pub unsafe extern "C" fn tp_transform_utf16(
 /// - If non-null, `diagnostic` must be writable for the `size` it starts with, and its `buf`
 ///   writable for `cap` bytes.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_clean_bytes(
     policy: *const TpPolicy,
     recipe_ptr: *const u8,
@@ -3304,6 +3432,7 @@ pub unsafe extern "C" fn tp_clean_bytes(
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: [`tp_clean_bytes`] for native-endian UTF-16 code units.
 ///
 /// # Safety
@@ -3314,6 +3443,7 @@ pub unsafe extern "C" fn tp_clean_bytes(
 /// - If non-null, `diagnostic` must be writable for the `size` it starts with, and its `buf`
 ///   writable for `cap` bytes.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_clean_utf16(
     policy: *const TpPolicy,
     recipe_ptr: *const u8,
@@ -3335,22 +3465,26 @@ pub unsafe extern "C" fn tp_clean_utf16(
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Free a cleaning handle (`NULL` is a safe no-op), with the admission it lends.
 ///
 /// # Safety
 /// `cleaning` must either be `NULL` or a handle returned by `tp_transform_*` or `tp_clean_*`
 /// that has not already been freed and has no active concurrent readers.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_cleaning_free(cleaning: *mut TpCleaning) {
     // SAFETY: Upheld by the caller.
     unsafe { free_handle(cleaning) }
 }
 
+#[cfg(feature = "experimental")]
 /// Return the cleaning outcome, or `TP_CLEANING_INVALID` if `cleaning == NULL`.
 ///
 /// # Safety
 /// If `cleaning` is non-null, it must point to a live `TpCleaning`.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_cleaning_outcome(cleaning: *const TpCleaning) -> TpCleaningOutcome {
     // SAFETY: Upheld by the caller.
     match unsafe { cleaning.as_ref() }.map(|c| c.proposed.is_some()) {
@@ -3360,12 +3494,14 @@ pub unsafe extern "C" fn tp_cleaning_outcome(cleaning: *const TpCleaning) -> TpC
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Borrow the proposed UTF-8 text: what the recipe made of the input, never accepted text.
 ///
 /// # Safety
 /// - `cleaning` must be `NULL` or point to a live `TpCleaning`.
 /// - `out_ptr` and `out_len` must be non-null and writable.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_cleaning_proposed_utf8(
     cleaning: *const TpCleaning,
     out_ptr: *mut *const u8,
@@ -3383,12 +3519,14 @@ pub unsafe extern "C" fn tp_cleaning_proposed_utf8(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Borrow the admission of a cleaning's proposed text, valid until `tp_cleaning_free(cleaning)`;
 /// `NULL` for a transform, a malformed input or `NULL`.
 ///
 /// # Safety
 /// `cleaning` must be `NULL` or point to a live `TpCleaning`.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_cleaning_admission(cleaning: *const TpCleaning) -> *const TpAdmission {
     // SAFETY: Upheld by the caller.
     unsafe { cleaning.as_ref() }
@@ -3396,6 +3534,7 @@ pub unsafe extern "C" fn tp_cleaning_admission(cleaning: *const TpCleaning) -> *
         .map_or(ptr::null(), ptr::from_ref)
 }
 
+#[cfg(feature = "experimental")]
 /// Write the cleaning record as record JSON: the net changes and the history, or where a
 /// malformed input stops being well formed.
 ///
@@ -3404,6 +3543,7 @@ pub unsafe extern "C" fn tp_cleaning_admission(cleaning: *const TpCleaning) -> *
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_cleaning_json(
     cleaning: *const TpCleaning,
     out_buf: *mut u8,
@@ -3428,11 +3568,13 @@ pub unsafe extern "C" fn tp_cleaning_json(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Admit `input` under `policy` and write the check as JSON ([`text_policy::check`]).
 ///
 /// # Safety
 /// `policy` and `options` must be `NULL` or valid for reads for the call, `out_len` `NULL` or
 /// writable, and `out_buf` writable for `out_cap` bytes when `out_cap > 0`.
+#[cfg(feature = "experimental")]
 unsafe fn check_json(
     policy: *const TpPolicy,
     input: Result<Input<'_>, TpStatus>,
@@ -3500,6 +3642,7 @@ unsafe fn check_json(
     }
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: admit raw encoded bytes under `policy` and write what a form shows as JSON: whether
 /// the policy accepted the value, the accepted text, each finding of a refusal in words and the
 /// changes of a pass. A buffer too small gets `TP_STATUS_BUFFER_TOO_SMALL` and the size needed;
@@ -3511,6 +3654,7 @@ unsafe fn check_json(
 /// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
 ///   `out_cap > 0`.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_check_bytes(
     policy: *const TpPolicy,
     encoding: TpEncoding,
@@ -3532,6 +3676,7 @@ pub unsafe extern "C" fn tp_check_bytes(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental: [`tp_check_bytes`] for native-endian UTF-16 code units.
 ///
 /// # Safety
@@ -3540,6 +3685,7 @@ pub unsafe extern "C" fn tp_check_bytes(
 /// - `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
 ///   `out_cap > 0`.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
 pub unsafe extern "C" fn tp_check_utf16(
     policy: *const TpPolicy,
     units_ptr: *const u16,
@@ -3560,12 +3706,14 @@ pub unsafe extern "C" fn tp_check_utf16(
     })
 }
 
+#[cfg(feature = "experimental")]
 /// Experimental tier 7: every experimental call, as typed function pointers in an exact layout.
 /// [`tp_experimental_api`] returns the one table, which is immutable and lives as long as the
 /// library. A later tier is a new table type, never this one grown, and a library that drops
 /// tier 7 returns `NULL` for it, so a program built for it starts and keeps stable admission.
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[cfg(feature = "experimental")]
 pub struct tp_experimental_v7_t {
     pub admission_checks_not_run: unsafe extern "C" fn(*const TpAdmission) -> TpChecks,
     pub admission_finding_count: unsafe extern "C" fn(*const TpAdmission, *mut usize) -> TpStatus,
@@ -3697,7 +3845,9 @@ pub struct tp_experimental_v7_t {
         unsafe extern "C" fn(*const u8, usize, u32, *mut u8, usize, *mut usize) -> TpStatus,
 }
 
+#[cfg(feature = "experimental")]
 /// The tier-7 table [`tp_experimental_api`] lends.
+#[cfg(feature = "experimental")]
 static EXPERIMENTAL_V7: tp_experimental_v7_t = tp_experimental_v7_t {
     admission_checks_not_run: tp_admission_checks_not_run,
     admission_finding_count: tp_admission_finding_count,
@@ -3737,11 +3887,13 @@ static EXPERIMENTAL_V7: tp_experimental_v7_t = tp_experimental_v7_t {
 /// library of this major version exports it, even one with no experimental tier at all.
 #[unsafe(no_mangle)]
 pub extern "C" fn tp_experimental_api(requested_version: u32) -> *const c_void {
+    #[cfg(feature = "experimental")]
     if requested_version == EXPERIMENTAL_TIER {
-        ptr::from_ref(&EXPERIMENTAL_V7).cast()
-    } else {
-        ptr::null()
+        return ptr::from_ref(&EXPERIMENTAL_V7).cast();
     }
+    #[cfg(not(feature = "experimental"))]
+    let _ = requested_version;
+    ptr::null()
 }
 
 /// WebAssembly linear-memory allocator keeping 8-byte alignment, exported by a WebAssembly

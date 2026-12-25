@@ -72,10 +72,7 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
         edition.unicode().has_emoji_data(),
         cfg!(feature = "emoji-data")
     );
-    assert_eq!(
-        edition.unicode().has_ivd_data(),
-        cfg!(feature = "ivd-data")
-    );
+    assert_eq!(edition.unicode().has_ivd_data(), cfg!(feature = "ivd-data"));
 
     let base = PolicyBuilder::new(edition)
         .repertoire(Repertoire::unrestricted())
@@ -198,8 +195,14 @@ fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
     if cfg!(feature = "pack-latin-text") {
         let latin = || Repertoire::packs(PackId::LATIN_TEXT_V1.into());
         for (built, expanded) in [
-            (build(PresetId::LABEL_V1, latin()), expand("label@1:latin-text@1")),
-            (build(PresetId::PROSE_V1, latin()), expand("prose@1:latin-text@1")),
+            (
+                build(PresetId::LABEL_V1, latin()),
+                expand("label@1:latin-text@1"),
+            ),
+            (
+                build(PresetId::PROSE_V1, latin()),
+                expand("prose@1:latin-text@1"),
+            ),
         ] {
             let policy = built.unwrap();
             assert_eq!(expanded.unwrap(), policy);

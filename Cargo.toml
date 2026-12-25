@@ -49,3 +49,8 @@ panic = "unwind"
 overflow-checks = true
 debug = false
 strip = "symbols"
+
+[profile.wasm-size]
+inherits = "release"
+opt-level = "z"
+lto = true

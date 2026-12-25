@@ -289,7 +289,31 @@ pub fn match_kind(kind: crate::MatchKind) -> Option<&'static Explanation> {
 /// The stable ID a reason's explanation is keyed by: the rule ID for a rule, otherwise
 /// `kind:member`, such as `limit:max`.
 pub fn reason_id(reason: &Reason) -> &'static str {
-    self::reason(reason).id
+    match *reason {
+        Reason::Rule { id, .. } => id.as_str(),
+        Reason::OutsideRepertoire { kind } => match kind {
+            MatchKind::UnsupportedSpelling => "repertoire:unsupported_spelling",
+            MatchKind::InvalidMarkSequence => "repertoire:invalid_mark_sequence",
+            MatchKind::IdeographicSpaceContext => "repertoire:ideographic_space_context",
+            _ => "repertoire:outside_repertoire",
+        },
+        Reason::RepairConflict { cause, .. } => match cause {
+            ConflictCause::StillMatches => "repair_conflict:still_matches",
+            ConflictCause::ChangesGraphemeSegmentation => {
+                "repair_conflict:changes_grapheme_segmentation"
+            }
+        },
+        Reason::Limit { direction, .. } => match direction {
+            Direction::Max => "limit:max",
+            Direction::Min => "limit:min",
+        },
+        Reason::InvalidEncoding(kind) => match kind {
+            EncodingErrorKind::InvalidUtf8 => "invalid_encoding:invalid_utf8",
+            EncodingErrorKind::UnpairedHighSurrogate => "invalid_encoding:unpaired_high_surrogate",
+            EncodingErrorKind::UnpairedLowSurrogate => "invalid_encoding:unpaired_low_surrogate",
+            EncodingErrorKind::OddUtf16ByteLength => "invalid_encoding:odd_utf16_byte_length",
+        },
+    }
 }
 
 /// The explanation of any ID this catalogue explains: a rule, a `kind:member` reason or a
@@ -530,5 +554,54 @@ mod tests {
         };
         assert_eq!(reason_id(&limit), "limit:min");
         assert_eq!(resource(Resource::Input).id, "resource:input");
+    }
+
+    #[test]
+    fn reason_id_matches_catalogue_reason() {
+        let cases = [
+            Reason::Rule {
+                id: RuleId::BIDI_CONTROLS_V1,
+                kind: MatchKind::TagPayload,
+            },
+            Reason::OutsideRepertoire {
+                kind: MatchKind::UnsupportedSpelling,
+            },
+            Reason::OutsideRepertoire {
+                kind: MatchKind::InvalidMarkSequence,
+            },
+            Reason::OutsideRepertoire {
+                kind: MatchKind::IdeographicSpaceContext,
+            },
+            Reason::OutsideRepertoire {
+                kind: MatchKind::TagPayload,
+            },
+            Reason::RepairConflict {
+                id: RuleId::LINE_END_WHITESPACE_V1,
+                cause: ConflictCause::StillMatches,
+            },
+            Reason::RepairConflict {
+                id: RuleId::LINE_END_WHITESPACE_V1,
+                cause: ConflictCause::ChangesGraphemeSegmentation,
+            },
+            Reason::Limit {
+                unit: Unit::Bytes,
+                direction: Direction::Max,
+                bound: 10,
+                actual: 11,
+            },
+            Reason::Limit {
+                unit: Unit::Graphemes,
+                direction: Direction::Min,
+                bound: 1,
+                actual: 0,
+            },
+            Reason::InvalidEncoding(EncodingErrorKind::InvalidUtf8),
+            Reason::InvalidEncoding(EncodingErrorKind::UnpairedHighSurrogate),
+            Reason::InvalidEncoding(EncodingErrorKind::UnpairedLowSurrogate),
+            Reason::InvalidEncoding(EncodingErrorKind::OddUtf16ByteLength),
+        ];
+        for r in &cases {
+            assert_eq!(reason_id(r), reason(r).id, "mismatch for {r:?}");
+        }
     }
 }
