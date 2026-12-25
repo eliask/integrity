@@ -7910,6 +7910,60 @@ fn policy_pass_and_refusal_carry_review_note_with_reasons_in_json_jsonl_and_sari
 }
 
 #[test]
+fn archival_audit_policy_pin_refuses_shy_and_mixed_script_eu_and_passes_finnish() {
+    const PIN: &str = "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,\
+        controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,\
+        excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,\
+        mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,\
+        object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,\
+        replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,\
+        unassigned@1=reject,word-joiners@1=reject:9dd415c549f9d645";
+
+    let printed = text(&pipe(
+        &[
+            "--print-policy-string",
+            "--policy",
+            "prose@1",
+            "--refuse-hidden-deletions",
+            "--reject",
+            "soft-hyphens@1",
+            "--reject",
+            "direction-marks@1",
+            "--reject",
+            "word-joiners@1",
+            "--reject",
+            "mixed-script-words@1",
+            "--allow",
+            "latin-text@1",
+        ],
+        b"",
+    ))
+    .trim()
+    .to_owned();
+    assert_eq!(printed, PIN);
+
+    let shy = pipe(&["--policy-string", PIN, "-"], "hand\u{00AD}book\n".as_bytes());
+    assert_eq!(shy.status.code(), Some(1), "{}", text(&shy));
+    assert!(text(&shy).contains("soft-hyphens@1"), "{}", text(&shy));
+
+    let eu = pipe(&["--policy-string", PIN, "-"], "\u{0415}U\n".as_bytes());
+    assert_eq!(eu.status.code(), Some(1), "{}", text(&eu));
+    assert!(text(&eu).contains("repertoire@1"), "{}", text(&eu));
+    assert!(text(&eu).contains("mixed-script-words@1"), "{}", text(&eu));
+
+    let finnish = pipe(
+        &["--policy-string", PIN, "-"],
+        "12\u{2009}b \u{00A7}: Hyv\u{00E4}ksytty p\u{00E4}\u{00E4}t\u{00F6}s.\n".as_bytes(),
+    );
+    assert_eq!(finnish.status.code(), Some(0), "{}", text(&finnish));
+    assert!(
+        text(&finnish).contains("requirements met"),
+        "{}",
+        text(&finnish)
+    );
+}
+
+#[test]
 fn skip_binary_probes_first_8000_bytes_for_nul() {
     let mut nul_at_7999 = vec![b'a'; 8_000];
     nul_at_7999[7_999] = 0;
