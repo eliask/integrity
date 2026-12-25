@@ -33,7 +33,7 @@ required-features = ["edition-u18"]
 
 [[test]]
 name = "protocol_integration"
-required-features = ["edition-u18"]
+required-features = ["edition-u18", "scalar-names"]
 
 [[test]]
 name = "retained_runs"

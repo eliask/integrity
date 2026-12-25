@@ -642,6 +642,14 @@ if (process.argv[3] !== undefined) {
   const accepted = admitPolicy.admit("Alice", admitPolicy.optionsForText(16));
   if (accepted.outcome !== "pass" || accepted.text !== "Alice") throw new Error("admit failed");
   admitPolicy.dispose();
+  const arabPolicy = admit.Policy.build({
+    edition: process.argv[2],
+    preset: "prose@1",
+    repertoire: ["arabic-script@1", "u0640"],
+  });
+  const arabAccepted = arabPolicy.admit("\\u0645\\u0640\\u0631\\u062d\\u0628\\u0627", arabPolicy.optionsForText(64));
+  if (arabAccepted.outcome !== "pass") throw new Error("admit arabic-script@1 + scalar span failed");
+  arabPolicy.dispose();
   console.log("the installed module parses the pin Python made");
 }
 """

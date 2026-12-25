@@ -60,7 +60,7 @@ ROOT = HERE.parents[2]
 WORK = ROOT / "target/edition-matrix"
 FIXTURE = WORK / "fixture"
 BINDINGS = ("rust", "c", "python", "js")
-POLICY_FEATURES = "anatomy,scalar-names,emoji-data,pack-arabic-script,pack-latin-text,pack-greek-text,pack-cyrillic-text,pack-east-asian-text"
+POLICY_FEATURES = "anatomy,scalar-names,emoji-data,ivd-data,pack-arabic-script,pack-latin-text,pack-greek-text,pack-cyrillic-text,pack-east-asian-text"
 # What each installation compiles: its target directory, its cfg flag and whether it keeps the
 # crates' default features, which install edition 1.
 BUILDS = {
@@ -530,7 +530,7 @@ def check_cli(cases, pins, installs) -> None:
     target = WORK / "build/definitions"
     env = cargo_env(target, "edition_fixture")
     run(["cargo", "build", "--locked", "--offline", "-p", "text-policy", "--bin", "text-inspect", "--no-default-features",
-         "--features", "edition-u18,anatomy,scalar-names,pack-latin-text,pack-cyrillic-text,pack-east-asian-text"], env)
+         "--features", "edition-u18,anatomy,scalar-names,pack-arabic-script,pack-latin-text,pack-cyrillic-text,pack-east-asian-text"], env)
     cli = str(target / "debug/text-inspect")
     left_out = cases["definitions_left_out"]
     refused = 0
@@ -541,9 +541,11 @@ def check_cli(cases, pins, installs) -> None:
             stderr = said(result)
             sections = pin.split(":")
             ids = sections[2].split("+") + (sections[3].split(",") if len(sections) == 5 else [])
+            rep_parts = sections[2].split("+")
+            needs_invisibles_tables = sections[2] == "any" or any("@" not in part for part in rep_parts)
             missing = [
                 d for d in left_out
-                if (d != "invisibles@1" or sections[2] == "any")
+                if (d != "invisibles@1" or needs_invisibles_tables)
                 and (d in ids or any(i.startswith(f"{d}=") for i in ids))
             ]
             if missing:

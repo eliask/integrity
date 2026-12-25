@@ -142,12 +142,12 @@ A bundler must copy `text_policy_ffi.wasm` with the module; if yours does not fo
 
 #### Admission-only entry point (`text-policy/admit`)
 
-If you only need to parse pinned policies and admit text, import from `text-policy/admit` instead of `text-policy`. It loads `text_policy_ffi_admit.wasm`, built with `--profile wasm-size --no-default-features --features edition-u18`: all writing-system packs, emoji support and IVD sequence data are included, while inspection, review, cleaning, transforms, one-call `check`, the catalogue (`describe`) and scalar names are omitted. Use the default `text-policy` entry point when you need any of those surfaces, or build `text-policy-ffi` directly with the Cargo features you need (`describe`, `experimental` and `scalar-names`).
+If you only need to parse pinned policies and admit text, import from `text-policy/admit` instead of `text-policy`. It loads `text_policy_ffi_admit.wasm`, built with `--profile wasm-size --no-default-features --features edition-u18`: all writing-system packs (including `arabic-script@1`), explicit scalar additions, emoji support and IVD sequence data are included, while inspection, review, cleaning, transforms, one-call `check`, the catalogue (`describe`) and scalar names are omitted. Use the default `text-policy` entry point when you need any of those surfaces, or build `text-policy-ffi` directly with the Cargo features you need (`describe`, `experimental` and `scalar-names`).
 
 | Entry point | WebAssembly file | Included |
 | --- | --- | --- |
 | `text-policy` | `text_policy_ffi.wasm` | Admission, catalogue, experimental tier, names |
-| `text-policy/admit` | `text_policy_ffi_admit.wasm` | Admission only (all packs, emoji, IVD) |
+| `text-policy/admit` | `text_policy_ffi_admit.wasm` | Admission only (all packs, scalars, emoji, IVD) |
 
 With `text-policy/admit`, `tp.wasm.exports.tp_experimental_api(7)` returns `0`, a refusal's `findings` and `descriptions` are `null`, and `inspect`, `review`, `clean`, `transform`, `check`, `scalarLabels`, `catalogue` and `explain` throw `TextPolicyError` with `STATUS_UNSUPPORTED`.
 
@@ -1080,7 +1080,7 @@ cargo build -p text-policy-ffi --release --locked
 cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked
 ```
 
-The first gives `target/release/libtext_policy_ffi.so`, the second `target/wasm32-unknown-unknown/release/text_policy_ffi.wasm`. Later builds can add `--offline`. Each edition the library can install is a Cargo feature, and `edition-u18` is the default. A build that pins one edition enables only its feature (`--no-default-features --features edition-u18`) and carries no other edition's data.
+The first gives `target/release/libtext_policy_ffi.so`, the second `target/wasm32-unknown-unknown/release/text_policy_ffi.wasm`. Later builds can add `--offline`. Each edition the library can install is a Cargo feature, and `edition-u18` is the default. A build that pins one edition enables only its feature (`--no-default-features --features edition-u18`) and carries no other edition's data. The default build also enables `describe`, `experimental` and `scalar-names`, so `--no-default-features --features edition-u18` builds the admission-only library (with all packs, explicit scalar additions, emoji and IVD); pass `--no-default-features --features edition-u18,describe,experimental,scalar-names` to keep all default surfaces.
 
 ### Use a build without packages
 
