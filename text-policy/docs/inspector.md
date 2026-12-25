@@ -18,7 +18,7 @@ Without a policy, each file gets a headline and one line per kind of warning, at
 ```text
 copied.txt: review recommended: 2 warning locations
 copied.txt:2:1: warning[zero-width-space]: U+200B ZERO WIDTH SPACE (2 locations)
-  what to do: Remove the hidden spacing, or retype the word. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
+  what to do: Remove the hidden spacing. Retyping the word removes it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
   Layout: Tab (1, first U+0009 CHARACTER TABULATION at 2:4)
 ```
 
@@ -38,7 +38,7 @@ The review's text report gives one line for each reason, at its first location, 
 invoice.txt:1:8: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE
     invoice[[\u{202E}]]fdp.exe
     stored as "fdp.exe", displays as "exe.pdf"
-    what to do: Remove it so text displays in stored order. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
+    what to do: Remove it. The text then displays in the order it is stored. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
 ```
 
 - **Output escaping.** What a report shows of the input, excerpts and file names included, is escaped by what it does to its reader. Characters that act or hide are always escaped, in every format: controls and ESC, direction controls, format and other invisible characters, tag characters, variation selectors, noncharacters, private-use and unassigned code points, spaces other than U+0020, malformed bytes as `\xFF`, and the finding's own characters, so no file can act on the terminal showing the report. Combining marks, emoji and letters of right-to-left scripts are escaped too, as `\u{05D0}`, in the text format, which a terminal shows: a terminal, a multiplexer and the program can disagree on their widths and order, and one disagreement corrupts the screen beyond the line. `--raw-unicode` shows them as they are, and GitHub annotations, read in a browser, always do. Every other letter, digit, punctuation mark and symbol prints as it is, so Latin, Greek, Cyrillic and CJK text reads normally, and so do characters of ambiguous width, such as curly quotes and dashes. A literal backslash is doubled. `--full-source` adds the whole input shown the same way.

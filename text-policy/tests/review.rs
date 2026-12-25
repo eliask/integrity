@@ -1182,10 +1182,16 @@ fn invisible_control_separator_and_direction_advice_has_intentional_use_branch()
             next_step.contains("escape") && next_step.contains("name it"),
             "{reason:?}: missing escape/name guidance in {next_step:?}"
         );
+        // The intentional-use branch is one closing sentence; the advice before it stays as
+        // reviewed, however many sentences it takes.
         assert_eq!(
-            next_step.split(". ").count(),
-            2,
-            "{reason:?}: expected two short sentences in {next_step:?}"
+            next_step.matches("If it is meant").count(),
+            1,
+            "{reason:?}: the intentional-use branch appears once in {next_step:?}"
+        );
+        assert!(
+            next_step.ends_with("so readers see it."),
+            "{reason:?}: the intentional-use branch closes the advice in {next_step:?}"
         );
     }
 }
