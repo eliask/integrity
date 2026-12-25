@@ -22,11 +22,11 @@ The kernel’s terminal device (tty) processes input before the application read
 - **Signals**
   - **Invariant.** Paste cannot trigger interrupt, quit or suspend under the active key assignments.
   - **Layer that can enforce it.** The paste-aware sender before the tty write, or the tty if it receives paste identity.
-  - **Results.** A pasted Ctrl+C, Ctrl+backslash or Ctrl+Z raised its signal in the reader on direct input and through GNU Screen, dvtm, herdr and Zellij before #6155. tmux master and Zellij main now remove or escape these characters. With interrupt assigned to `%`, or with input stripped to seven bits, the paste still raised the signal on every route except eliask/zellij and tmux with its fourth patch, which refused it. [Signals by route][conformance]
+  - **Results.** A pasted Ctrl+C, Ctrl+backslash or Ctrl+Z raised its signal in the reader on direct input and through GNU Screen, dvtm, herdr and older Zellij builds (before PR #6155). tmux master and Zellij main now remove or escape these characters, and TUIOS 0.13.3 removes them, though in 1 of 80 attempts a host paste at the zsh prompt still ran its second line. With interrupt assigned to `%`, or with input stripped to seven bits, the paste still raised the signal on every route except eliask/zellij and the four-patch tmux series, which refused it. [Signals by route][conformance]
 - **End of input (EOF)**
   - **Invariant.** Pasted data cannot make a reader see an end-of-input action.
   - **Layer that can enforce it.** The paste-aware sender or the tty’s line-by-line input processing. The receiving editor owns its own EOF binding.
-  - **Results.** Pasted Ctrl+D at the start of a line ended `cat` in 20/20 trials per shell on Zellij upstream main before #6155 (`34193e275`) and 0/20 on eliask/zellij. [Bash and zsh trials][zellij-controls]
+  - **Results.** Pasted Ctrl+D at the start of a line ended `cat` in 20/20 trials per shell on Zellij upstream main before PR #6155 (`34193e275`) and 0/20 on eliask/zellij. [Bash and zsh trials][zellij-controls]
 - **Canonical line editing**
   - **Invariant.** Pasted data cannot erase queued text or change how the tty treats the next key.
   - **Layer that can enforce it.** The tty’s canonical mode, which edits input one line at a time, or the paste-aware sender before that processing.
@@ -50,7 +50,7 @@ The tty acts on each byte before the reader sees it, but it follows the settings
 
 ### Keystrokes are a separate operation
 
-A paste delivers data. Sending control characters as keystrokes, for example a key sequence for a raw-mode program, is a different operation the user must ask for separately, with the characters named before they are sent. kitty asks per paste, with "Sanitize and paste" as the default; xterm's `allowPasteControls` switches it on globally. A control character that should simply be part of the content needs no such path. It needs a delivery that keeps it as data, such as reading the clipboard directly with `wl-paste`.
+A paste delivers data. Sending control characters as keystrokes, for example a key sequence for a raw-mode program, is a different operation the user must ask for separately, with the characters named before they are sent. kitty asks per paste, with "Sanitize and paste" as the default; xterm's `allowPasteControls` switches it on globally. A control character that should simply be part of the content needs no such path. It needs a delivery that keeps it as data, such as reading the clipboard directly with a Wayland clipboard tool like `wl-paste`.
 
 ## Framing, handoff and queues
 
@@ -69,7 +69,7 @@ A paste delivers data. Sending control characters as keystrokes, for example a k
 - **Cancellation**
   - **Invariant.** Canceling a paste invalidates its pending fragments.
   - **Layer that can enforce it.** The component accepting cancellation must propagate it to every queue holding that paste and to the active editor.
-  - **Results.** When the tty preserved queued input and the editor had read the opening marker, Bash kept the interrupted paste editable and zsh read through the closing marker and discarded the line. Canceling fragments still queued at the sender needs a test. [Split prompt trials][split-prompt]
+  - **Results.** When the tty preserved queued input and the editor had read the opening marker, Bash 5.3 on Linux kept the interrupted paste editable and zsh read through the closing marker and discarded the line. Bash devel and Bash 5.3 on OpenBSD abandon the paste on SIGINT and run the rest as typed commands. Canceling fragments still queued at the sender needs a test. [Split prompt trials][split-prompt] · [Readline NOFLSH results][readline-noflsh]
 - **Interleaving**
   - **Invariant.** Fresh keystrokes keep their order and identity while a paste is pending.
   - **Layer that can enforce it.** The terminal and forwarders must keep keys distinct from paste fragments through to the editor.
@@ -92,7 +92,7 @@ A paste delivers data. Sending control characters as keystrokes, for example a k
 - **Output-side interpretation**
   - **Invariant.** Displaying pasted text as data cannot invoke terminal operations.
   - **Layer that can enforce it.** The application or multiplexer that encodes the text for display, or a terminal interface that accepts text separately from controls.
-  - **Results.** A reader that rendered controls as text passed the display check on every tested route. Routes that filter pastes change the incoming sample, so the reader also received the original through its control FIFO to test display. [Display results by route][conformance]
+  - **Results.** A reader that rendered controls as text passed the display check on every tested route. [Display results by route][conformance]
 
 [recipient-bound]: ../evidence/2026-12-11-recipient-bound.md#what-reached-the-next-reader
 [read-limits]: ../evidence/2026-12-11-recipient-bound.md#what-remains-exposed
@@ -108,4 +108,5 @@ A paste delivers data. Sending control characters as keystrokes, for example a k
 [inventory]: ../evidence/zellij/results/inventory.txt
 [mode]: ../evidence/2026-12-10-filtering-sender.md#framing-at-job-handoff
 [split-prompt]: ../evidence/2026-12-10-races.md#a-paste-in-two-parts-at-the-prompt
-[typeahead]: ../evidence/2026-12-10-guard-configurations.md#keys-typed-around-a-discard
+[typeahead]: ../evidence/2026-12-10-default-guard.md#typeahead
+[readline-noflsh]: ../evidence/2026-12-22-readline-noflsh.md
