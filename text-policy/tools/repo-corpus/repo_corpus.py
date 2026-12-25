@@ -7,7 +7,7 @@ ignored, so diffs are those of a clean CI runner. Keep clones and results under 
 root outside the repository. Run from anywhere:
 
     uv run --offline --no-project python -I text-policy/tools/repo-corpus/repo_corpus.py \\
-        run --sources sources.toml --root ROOT --text-inspect BIN [--only NAME]... [--scan-only]
+        run --sources sources.toml --root ROOT --text-inspect BIN [--only NAME]... [--scan-only | --replay-only] [--force] [--allow-any-version]
     ... values   --sources sources.toml --root ROOT --text-inspect BIN --lib LIB --binding DIR
     ... controls --sources sources.toml --root ROOT --text-inspect BIN
     ... tables   --sources sources.toml --root ROOT --page PAGE [--before LABEL=DIR[..DIR]]...
@@ -16,9 +16,12 @@ root outside the repository. Run from anywhere:
     ... select   --sources sources.toml --measured DIR --out FILE
 
 run clones every member of sources.toml under ROOT/clones, scans its pinned tree whole with
-source@1, prose@1 and the default review, and replays its commits as pull requests: `git diff
--U0 PARENT COMMIT` with --changed-lines, on the files each commit adds or modifies, as
-committed. It writes ROOT/results and skips what a run with the same build finished. values
+source@1, prose@1 and the default review (passing --skip-binary), and replays its commits as
+pull requests: `git --attr-source=COMMIT diff -U0 PARENT COMMIT` with --changed-lines and no
+--skip-binary, on the files each commit adds or modifies, as committed. It writes ROOT/results
+and skips what a run with the same build (and skip_binary=false for replays) finished unless
+--force is passed. --scan-only runs only the whole-tree scans and --replay-only runs only the
+pull-request replays. values
 admits the human-readable values of the Unicode-spanning members under prose@1 and label@1;
 controls checks the positive controls; tables rewrites the evidence page's tables; findings
 groups refused places for review. measure and select made the Unicode-spanning choice: facts
@@ -351,7 +354,8 @@ def replay_commits(clone, commits, text_inspect_bin, policies, work, prefix, hea
     totals = {policy: {"commits": len(commits), "checked": 0, "files": {}, "exit": {}} for policy in policies}
     outs = {policy: open(f"{prefix}.replay.{policy}.jsonl", "w") for policy in policies}
     for policy, out in outs.items():
-        out.write(json.dumps({"version": version, "policy": policy, **header, "commits": len(commits)}) + "\n")
+        out.write(json.dumps({"version": version, "policy": policy, "skip_binary": False,
+                              **header, "commits": len(commits)}) + "\n")
     blobs = Blobs(clone)
     work.mkdir(parents=True, exist_ok=True)
     tree, patch = work / "tree", work / "change.patch"
@@ -370,11 +374,11 @@ def replay_commits(clone, commits, text_inspect_bin, policies, work, prefix, hea
             shutil.rmtree(tree)
         tree.mkdir()
         written, skipped = write_files(blobs, tree, entries)
-        patch.write_bytes(git(clone, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
-                              parent, commit))
+        patch.write_bytes(git(clone, f"--attr-source={commit}", "diff", "-U0", "--no-color",
+                              "--no-ext-diff", "--no-textconv", parent, commit))
         for policy in policies:
             status, stdout, stderr = text_inspect(text_inspect_bin, [
-                "--policy", policy, "--changed-lines", str(patch), "--skip-binary",
+                "--policy", policy, "--changed-lines", str(patch),
                 "--format", "jsonl"], cwd=tree)
             total = totals[policy]
             total["checked"] += 1
@@ -520,13 +524,14 @@ def ensure(clone, url, since, refs, branches):
             raise SystemExit(f"{url}: {ref} does not supply {commit}")
 
 
-def finished(prefix, policies, version):
-    """Whether a previous run left a complete scan and replays from this build."""
+def finished(prefix, policies, version, check_scan=True):
+    """Whether a previous run left a complete scan and replays from this build (without --skip-binary)."""
     try:
-        scan_version = json.loads(Path(f"{prefix}.scan.json").read_text())["version"]
+        scan_version = json.loads(Path(f"{prefix}.scan.json").read_text())["version"] if check_scan else version
         for policy in policies:
             lines = Path(f"{prefix}.replay.{policy}.jsonl").read_text().splitlines()
-            if json.loads(lines[0])["version"] != version or "totals" not in json.loads(lines[-1]):
+            hdr = json.loads(lines[0])
+            if hdr.get("version") != version or hdr.get("skip_binary") is not False or "totals" not in json.loads(lines[-1]):
                 return False
     except (OSError, KeyError, IndexError, ValueError):
         return False
@@ -537,9 +542,13 @@ def run(args):
     with open(args.sources, "rb") as file:
         sources = tomllib.load(file)
     settings = sources["run"]
+    if args.scan_only and args.replay_only:
+        raise SystemExit("pass at most one of --scan-only and --replay-only")
     version = text_inspect(args.text_inspect, ["--version"])[1].decode().strip()
-    if f"({settings['text_inspect']})" not in version:
-        raise SystemExit(f"{args.text_inspect} is {version!r}; sources.toml pins {settings['text_inspect']}")
+    if not args.allow_any_version:
+        expected = settings.get("replay_text_inspect", settings["text_inspect"]) if args.replay_only else settings["text_inspect"]
+        if f"({expected})" not in version:
+            raise SystemExit(f"{args.text_inspect} is {version!r}; sources.toml pins {expected}")
     jobs = []
     for member in sources["flagship"]:
         jobs.append((member["url"], member["clone_since"],
@@ -557,7 +566,7 @@ def run(args):
             continue
         clone, prefix = args.root / "clones" / f"{name}.git", args.root / "results" / name
         prefix.parent.mkdir(parents=True, exist_ok=True)
-        if finished(prefix, [] if args.scan_only else policies, version):
+        if not args.force and finished(prefix, [] if args.scan_only else policies, version, check_scan=not args.replay_only):
             print(f"{name}: done")
             continue
         ensure(clone, url, since, refs, branches=bool(old))
@@ -572,14 +581,15 @@ def run(args):
         # missing, so the range would hold commits OLD already contains.
         if old and shallow_commits(clone) & set(git(clone, "rev-list", f"{old}..{new}").decode().split()):
             raise SystemExit(f"{name}: {old}..{new} reaches the shallow boundary; clone from earlier")
-        try:
-            summary = json.loads(Path(f"{prefix}.scan.json").read_text())
-        except OSError:
-            summary = {}
-        if summary.get("version") != version or summary.get("commit") != new:
-            print(f"{name}: scan {new}", flush=True)
-            summary = scan_commit(clone, new, args.text_inspect, args.root / "trees" / name, prefix)
-        print(json.dumps({check: value["outcomes"] for check, value in summary["checks"].items()}), flush=True)
+        if not args.replay_only:
+            try:
+                summary = json.loads(Path(f"{prefix}.scan.json").read_text())
+            except OSError:
+                summary = {}
+            if args.force or summary.get("version") != version or summary.get("commit") != new:
+                print(f"{name}: scan {new}", flush=True)
+                summary = scan_commit(clone, new, args.text_inspect, args.root / "trees" / name, prefix)
+            print(json.dumps({check: value["outcomes"] for check, value in summary["checks"].items()}), flush=True)
         if args.scan_only:
             continue
         print(f"{name}: replay {len(commits)} commits with {', '.join(policies)}", flush=True)
@@ -750,6 +760,8 @@ def tables(args):
         checks = json.loads(Path(f"{prefix}.scan.json").read_text())["checks"]
         tree = checks["source@1"]["outcomes"]
         repo = member["url"].removeprefix("https://").removesuffix(".git").removeprefix("github.com/")
+        if source["exit"].get("2"):
+            raise SystemExit(f"{repo}: {source['exit']['2']} replayed commits failed; the unicode table has no column for it")
         rows.append(f"| {member['step']} | [{repo}]({member['url'].removesuffix('.git')}) | "
                     f"`{member['measured'][:12]}` | {source['checked']:,} | {source['exit'].get('1', 0):,} | "
                     f"{source['exit'].get('3', 0):,} | {sum(tree.values()) - tree.get('skipped', 0):,} | "
@@ -817,7 +829,7 @@ def tables(args):
             url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/"))
     generated["replay-builds"] = "\n".join(f"- **{build}:** {', '.join(repos)}" for build, repos in builds.items())
     page = args.page.read_text()
-    page = TABLE.sub(lambda m: m.group(1) + generated[m.group(2)] + m.group(3), page)
+    page = TABLE.sub(lambda m: (m.group(1) + generated[m.group(2)] + m.group(3)) if m.group(2) in generated else m.group(0), page)
     args.page.write_text(page)
     print("\n\n".join(generated.values()))
 
@@ -1021,6 +1033,9 @@ def main():
     p.add_argument("--text-inspect", required=True)
     p.add_argument("--only", action="append", help="a clone name; repeat for several")
     p.add_argument("--scan-only", action="store_true", help="scan the pinned trees, without replays")
+    p.add_argument("--replay-only", action="store_true", help="replay the commits, without scanning pinned trees")
+    p.add_argument("--force", action="store_true", help="rerun even when finished results exist")
+    p.add_argument("--allow-any-version", action="store_true", help="allow a text-inspect commit other than the one pinned in sources.toml")
     p = sub.add_parser("findings", help="group the refused places of a run for review")
     p.add_argument("--sources", required=True, type=Path)
     p.add_argument("--root", required=True, type=Path)
