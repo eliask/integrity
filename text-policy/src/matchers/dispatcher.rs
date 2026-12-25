@@ -673,7 +673,7 @@ impl<'r> FusedDispatcher<'r> {
         acct: &mut Accounting<'_>,
         emit: &mut dyn FnMut(
             PolicyMatcher,
-            Event<'_>,
+            Event,
             &mut Accounting<'_>,
         ) -> Result<(), Exhaustion>,
     ) -> Result<(), Exhaustion> {
@@ -707,7 +707,7 @@ impl<'r> FusedDispatcher<'r> {
                         while hits != 0 {
                             let idx = hits.trailing_zeros() as usize;
                             if let Some(&rule) = RuleId::ALL.get(idx) {
-                                let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                                let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
                                     emit(PolicyMatcher::Rule(rule), ev, a)
                                 };
                                 emit_stateless_hit(
@@ -758,7 +758,7 @@ impl<'r> FusedDispatcher<'r> {
                     let facts = ScalarFacts::of(edition, scalar);
                     if wake != 0 {
                         if (wake & rule_bit(RuleId::CR_V1)) != 0 {
-                            let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                            let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
                                 emit(PolicyMatcher::Rule(RuleId::CR_V1), ev, a)
                             };
                             self.cr.push_scalar(
@@ -773,7 +773,7 @@ impl<'r> FusedDispatcher<'r> {
                             self.set_active(RuleId::CR_V1, !self.cr.is_idle());
                         }
                         if (wake & rule_bit(RuleId::LINE_BREAKS_V1)) != 0 {
-                            let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                            let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
                                 emit(PolicyMatcher::Rule(RuleId::LINE_BREAKS_V1), ev, a)
                             };
                             self.line_breaks.push_scalar(
@@ -788,7 +788,7 @@ impl<'r> FusedDispatcher<'r> {
                             self.set_active(RuleId::LINE_BREAKS_V1, !self.line_breaks.is_idle());
                         }
                         if (wake & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0 {
-                            let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                            let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
                                 emit(PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1), ev, a)
                             };
                             self.tags.push_scalar(
@@ -806,7 +806,7 @@ impl<'r> FusedDispatcher<'r> {
                     while hits != 0 {
                         let idx = hits.trailing_zeros() as usize;
                         if let Some(&rule) = RuleId::ALL.get(idx) {
-                            let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                            let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
                                 emit(PolicyMatcher::Rule(rule), ev, a)
                             };
                             emit_stateless_hit(
@@ -841,7 +841,7 @@ impl<'r> FusedDispatcher<'r> {
                 while hits != 0 {
                     let idx = hits.trailing_zeros() as usize;
                     if let Some(&rule) = RuleId::ALL.get(idx) {
-                        let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                        let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
                             emit(PolicyMatcher::Rule(rule), ev, a)
                         };
                         emit_stateless_hit(
@@ -885,7 +885,7 @@ impl<'r> FusedDispatcher<'r> {
         acct: &mut Accounting<'_>,
         emit: &mut dyn FnMut(
             PolicyMatcher,
-            Event<'_>,
+            Event,
             &mut Accounting<'_>,
         ) -> Result<(), Exhaustion>,
     ) -> Result<ScalarFacts, Exhaustion> {
@@ -901,7 +901,7 @@ impl<'r> FusedDispatcher<'r> {
         acct: &mut Accounting<'_>,
         emit: &mut dyn FnMut(
             PolicyMatcher,
-            Event<'_>,
+            Event,
             &mut Accounting<'_>,
         ) -> Result<(), Exhaustion>,
     ) -> Result<ScalarFacts, Exhaustion> {
@@ -921,7 +921,7 @@ impl<'r> FusedDispatcher<'r> {
             macro_rules! step_rule {
                 ($rule:expr, $machine:ident) => {
                     if (wake & rule_bit($rule)) != 0 {
-                        let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                        let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
                             emit(PolicyMatcher::Rule($rule), ev, a)
                         };
                         self.$machine.push_scalar(
@@ -969,7 +969,7 @@ impl<'r> FusedDispatcher<'r> {
             && (!rep.is_idle() || rep.triggers(scalar, facts))
         {
             let mut rep_emit =
-                |ev: Event<'_>, a: &mut Accounting<'_>| emit(PolicyMatcher::Repertoire, ev, a);
+                |ev: Event, a: &mut Accounting<'_>| emit(PolicyMatcher::Repertoire, ev, a);
             rep.push_scalar(scalar, facts, &self.ctx, at, end, acct, &mut rep_emit)?;
             if rep.is_idle() {
                 self.active_state_mask &= !REPERTOIRE_BIT;
@@ -983,7 +983,7 @@ impl<'r> FusedDispatcher<'r> {
             while hits != 0 {
                 let idx = hits.trailing_zeros() as usize;
                 if let Some(&rule) = RuleId::ALL.get(idx) {
-                    let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                    let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
                         emit(PolicyMatcher::Rule(rule), ev, a)
                     };
                     emit_stateless_hit(
@@ -1124,7 +1124,7 @@ impl<'r> FusedDispatcher<'r> {
         acct: &mut Accounting<'_>,
         emit: &mut dyn FnMut(
             PolicyMatcher,
-            Event<'_>,
+            Event,
             &mut Accounting<'_>,
         ) -> Result<(), Exhaustion>,
     ) -> Result<(), Exhaustion> {
@@ -1133,7 +1133,7 @@ impl<'r> FusedDispatcher<'r> {
             && !rep.is_idle()
         {
             let mut rep_emit =
-                |ev: Event<'_>, a: &mut Accounting<'_>| emit(PolicyMatcher::Repertoire, ev, a);
+                |ev: Event, a: &mut Accounting<'_>| emit(PolicyMatcher::Repertoire, ev, a);
             rep.finish(end, acct, &mut rep_emit)?;
             self.active_state_mask &= !REPERTOIRE_BIT;
         }
@@ -1147,7 +1147,7 @@ impl<'r> FusedDispatcher<'r> {
         macro_rules! finish_rule {
             ($rule:expr, $machine:ident) => {
                 if (active & rule_bit($rule)) != 0 {
-                    let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                    let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
                         emit(PolicyMatcher::Rule($rule), ev, a)
                     };
                     self.$machine.finish(end, acct, &mut rule_emit)?;

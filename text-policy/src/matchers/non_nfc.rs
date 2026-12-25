@@ -5,7 +5,7 @@ use bounded_unicode::NormalizationScratch;
 
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use super::marks::visit_nfd_leaves;
-use super::{Event, Replacement};
+use super::Event;
 use crate::accounting::{Accounting, AccountingMatchMeter};
 use crate::{Edition, Exhaustion, MatchKind};
 
@@ -265,27 +265,4 @@ impl NonNfcMachine {
             None
         }
     }
-}
-
-/// `non-nfc@1` with normalized replacement text for repairs (`profile/rewrite.rs`, `transform`).
-pub(super) fn non_nfc_with_replacement(
-    edition: Edition,
-    text: &str,
-    acct: &mut Accounting<'_>,
-    sink: &mut dyn FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
-) -> Result<(), Exhaustion> {
-    let mut meter = AccountingMatchMeter(acct);
-    edition
-        .unicode()
-        .normalization_changes(text, true, &mut meter, |change, meter| {
-            let event = Event::Complete {
-                span: change.start()..change.start() + change.source().len(),
-                kind: MatchKind::NonNfc,
-                replacement: Some(Replacement::Normalized {
-                    scalars: change.normalized_scalars(),
-                    utf8_len: change.normalized_utf8_len(),
-                }),
-            };
-            sink(event, meter.0)
-        })
 }

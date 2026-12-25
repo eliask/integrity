@@ -9,7 +9,8 @@ use bounded_unicode::grapheme;
 use crate::accounting::{Accounting, require_output_bytes};
 use crate::location::{At, Edits, Pass};
 use crate::matchers::context::{is_line_break, is_line_end_space};
-use crate::matchers::{self, Event, Matcher, Replacement, Start};
+use crate::matchers::{self, Event, Matcher, Start};
+use crate::stream::repairs::{NonNfcRepair, RepairChunk};
 use crate::{Exhaustion, Offset, RuleId};
 
 pub(crate) struct ConflictSources {
@@ -208,6 +209,34 @@ fn run_rewrite(
     if rule == RuleId::LINE_END_WHITESPACE_V1 {
         check_line_end_marks(edition, input, acct, conflicts)?;
     }
+    if rule == RuleId::NON_NFC_V1 {
+        let mut repair = NonNfcRepair::new(edition);
+        let mut on_chunk =
+            |chunk: RepairChunk<'_>, acct: &mut Accounting<'_>| -> Result<(), Exhaustion> {
+                if let RepairChunk::Edit {
+                    in_start,
+                    in_end,
+                    replacement,
+                    prefix,
+                    suffix,
+                } = chunk
+                {
+                    let start = usize::try_from(in_start).map_err(|_| Exhaustion::Internal)?;
+                    let end = usize::try_from(in_end).map_err(|_| Exhaustion::Internal)?;
+                    let out_start = rewrite.write_prefix(&(start..end), replacement.len(), acct)?;
+                    rewrite.output.push_str(replacement);
+                    rewrite.cursor = end;
+                    rewrite
+                        .pass
+                        .push(start..end, out_start, replacement, prefix, suffix, acct)?;
+                }
+                Ok(())
+            };
+        repair.push_str(input, 0, acct, &mut on_chunk)?;
+        repair.finish(acct, &mut on_chunk)?;
+        rewrite.finish(acct)?;
+        return Ok(());
+    }
     matchers::run(
         edition,
         input,
@@ -219,12 +248,8 @@ fn run_rewrite(
                 span, replacement, ..
             } = event
             {
-                match replacement.ok_or(Exhaustion::Internal)? {
-                    Replacement::Text(text) => rewrite.replace(span, text, acct)?,
-                    Replacement::Normalized { scalars, utf8_len } => {
-                        rewrite.normalize(span, scalars, utf8_len, acct)?;
-                    }
-                }
+                let text = replacement.ok_or(Exhaustion::Internal)?;
+                rewrite.replace(span, text, acct)?;
             }
             Ok(())
         },

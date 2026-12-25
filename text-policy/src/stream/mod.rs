@@ -5,6 +5,7 @@
 
 mod decoder;
 mod measure;
+pub(crate) mod repairs;
 
 pub use crate::inspection::review::ReviewStream;
 pub(crate) use decoder::DecodeError;

@@ -271,7 +271,7 @@ impl SharedContext {
 
 /// Sink for events emitted by one [`RuleMachine`].
 pub(crate) type RuleSink<'s> =
-    dyn FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion> + 's;
+    dyn FnMut(Event, &mut Accounting<'_>) -> Result<(), Exhaustion> + 's;
 
 /// Resumable, chunk-invariant state machine implementing one matcher rule.
 pub(crate) trait RuleMachine {

@@ -28,19 +28,21 @@ mod tags;
 mod whitespace;
 mod words;
 
+pub(crate) use context::is_direction_mark as is_direction_mark_pub;
 pub(crate) use core::rule_bit;
 pub(crate) use dispatcher::FusedDispatcher;
 pub use invisibles::InvisibleExemption;
 pub(crate) use words::{is_word_transparent, joins_word};
 
 /// What a matcher reports.
-pub(crate) enum Event<'a> {
+pub(crate) enum Event {
     /// One complete occurrence. An occurrence of a repairable rule carries the text the rule
     /// replaces it with.
     Complete {
         span: Range<usize>,
         kind: MatchKind,
-        replacement: Option<Replacement<'a>>,
+        #[allow(dead_code)]
+        replacement: Option<&'static str>,
     },
     /// A scalar the matcher passes because of its context, and the exemption that passes it.
     Exempt {
@@ -49,18 +51,7 @@ pub(crate) enum Event<'a> {
     },
 }
 
-/// The text a repair writes in place of an occurrence.
-pub(crate) enum Replacement<'a> {
-    /// Text the rule defines.
-    Text(&'static str),
-    /// The occurrence in NFC: its scalars and their length in UTF-8 bytes.
-    Normalized {
-        scalars: &'a [char],
-        utf8_len: usize,
-    },
-}
-
-impl Event<'_> {
+impl Event {
     pub(crate) const fn complete(span: Range<usize>, kind: MatchKind) -> Self {
         Self::Complete {
             span,
@@ -73,7 +64,7 @@ impl Event<'_> {
         Self::Complete {
             span,
             kind,
-            replacement: Some(Replacement::Text(replacement)),
+            replacement: Some(replacement),
         }
     }
 }
@@ -83,7 +74,7 @@ pub(crate) fn is_emoji(edition: Edition, scalar: char) -> bool {
     let mut buffer = [0; 4];
     let mut found = false;
     let mut acct = Accounting::new(None);
-    let mut sink = |_: Event<'_>, _: &mut Accounting<'_>| {
+    let mut sink = |_: Event, _: &mut Accounting<'_>| {
         found = true;
         Ok(())
     };
@@ -125,12 +116,9 @@ pub(crate) fn run(
     start: Start,
     matcher: Matcher<'_>,
     acct: &mut Accounting<'_>,
-    mut sink: impl FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+    mut sink: impl FnMut(Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
 ) -> Result<(), Exhaustion> {
     match matcher {
-        Matcher::Rule(RuleId::NON_NFC_V1) => {
-            non_nfc::non_nfc_with_replacement(edition, text, acct, &mut sink)
-        }
         Matcher::Rule(rule) => {
             dispatcher::run_single_step3_rule(edition, text, start, rule, acct, &mut sink)
         }
@@ -148,7 +136,7 @@ pub(crate) fn run_fused_with_repertoire(
     rule_mask: u64,
     repertoire: Option<(&Repertoire, crate::profile::repertoire::DelegatedClasses)>,
     acct: &mut Accounting<'_>,
-    mut sink: impl FnMut(PolicyMatcher, Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+    mut sink: impl FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
 ) -> Result<(), Exhaustion> {
     if rule_mask == 0 && repertoire.is_none() {
         return Ok(());
