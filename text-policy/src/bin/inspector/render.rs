@@ -1091,6 +1091,16 @@ fn limit_words(unit: Unit, direction: Direction, actual: u64, bound: u64) -> Str
     }
 }
 
+/// A reason as programs store it, the same in every client: a rule's ID, such as
+/// `invisibles@1`, or the library's `kind:member` ID, such as `invalid_encoding:invalid_utf8` or
+/// `limit:max`. The text report and GitHub titles show shorter display names, such as `encoding`.
+fn machine_id(reason: &Reason) -> &'static str {
+    match reason {
+        Reason::Rule { id, .. } => id.as_str(),
+        other => catalogue::reason_id(other),
+    }
+}
+
 /// A length unit as every report names it: bytes, scalars, UTF-16 units or graphemes.
 pub(super) const fn unit_name(unit: Unit) -> &'static str {
     match unit {
@@ -1744,9 +1754,9 @@ fn json_places(
         out.write_str(",\"message\":")?;
         records::string(out, &message, true)?;
         out.write_str(",\"rules\":[")?;
-        let mut ids: Vec<String> = Vec::new();
+        let mut ids: Vec<&str> = Vec::new();
         for member in found.violations() {
-            let (id, _) = violation_words(edition, member.reason(), false);
+            let id = machine_id(member.reason());
             if !ids.contains(&id) {
                 ids.push(id);
             }
@@ -2153,7 +2163,10 @@ struct Grouped {
     range: Option<Range<usize>>,
     /// The places it stands for: one, or each character of a script outside the repertoire.
     places: usize,
+    /// The reasons as a person reads them, such as `encoding`, and as programs store them, the
+    /// library's IDs, such as `invalid_encoding:invalid_utf8`.
     ids: Vec<String>,
+    reasons: Vec<&'static str>,
     message: String,
     next_step: &'static str,
 }
@@ -2452,6 +2465,7 @@ fn grouped_violations(
                     range: None,
                     places: 1,
                     ids: vec![id],
+                    reasons: vec![machine_id(member.reason())],
                     message,
                     next_step: catalogue::reason(member.reason()).next_step,
                 });
@@ -2492,16 +2506,22 @@ fn grouped_violations(
             message = format!("{}: {}", scalar_label(edition, scalar), words.explanation);
         }
         let mut ids: Vec<String> = Vec::new();
+        let mut reasons: Vec<&'static str> = Vec::new();
         for member in &members {
             let (id, _) = violation_words(edition, member.reason(), false);
             if !ids.contains(&id) {
                 ids.push(id);
+            }
+            let reason = machine_id(member.reason());
+            if !reasons.contains(&reason) {
+                reasons.push(reason);
             }
         }
         groups.push(Grouped {
             range,
             places: 1,
             ids,
+            reasons,
             message,
             next_step: words.next_step,
         });
@@ -2821,10 +2841,15 @@ pub(super) fn admission(
                         // rule, and the message names the others.
                         &match args.format {
                             Format::Github => group.ids.join(" "),
-                            Format::Sarif => group.ids.first().cloned().unwrap_or_default(),
+                            Format::Sarif => group
+                                .reasons
+                                .first()
+                                .copied()
+                                .unwrap_or_default()
+                                .to_owned(),
                             _ => group.ids.join(", "),
                         },
-                        &match (args.format, group.ids.get(1..)) {
+                        &match (args.format, group.reasons.get(1..)) {
                             (Format::Sarif, Some(rest)) if !rest.is_empty() => {
                                 format!("{} (also {})", group.message, rest.join(", "))
                             }
@@ -3379,6 +3404,10 @@ fn encoding_failure(
     }
     let message = format!("{} at byte {}", failure.kind(), span.start);
     let mut locator = Locator::new(args.encoding, input);
+    let id = match args.format {
+        Format::Sarif => machine_id(&Reason::InvalidEncoding(failure.kind())),
+        _ => "encoding",
+    };
     finding(
         out,
         args,
@@ -3386,11 +3415,25 @@ fn encoding_failure(
         &source.display,
         "warning",
         Some(&span),
-        "encoding",
+        id,
         &message,
     )?;
     if let Some(line) = encoding_hint(input, args.encoding, true).filter(|_| text(args)) {
         writeln!(out, "  {line}")?;
+    }
+    // A raw byte from 0x80 to 0x9F is a C1 control to a terminal in 8-bit mode, which can read
+    // 0x9B as the start of a control sequence: what the bytes do is the terminal target's.
+    let c1 = input
+        .utf8_chunks()
+        .flat_map(|chunk| chunk.invalid().iter().copied())
+        .find(|byte| (0x80..=0x9F).contains(byte));
+    if let Some(byte) = c1.filter(|_| text(args) && args.encoding == super::InputEncoding::Utf8) {
+        writeln!(
+            out,
+            "  a raw byte from 0x80 to 0x9F, such as 0x{byte:02X} here, is a C1 control to a \
+             terminal in 8-bit mode: run text-inspect target terminal-output {}",
+            change_list::shell_line(&[source.path.as_encoded_bytes()])
+        )?;
     }
     Ok(())
 }
@@ -3862,6 +3905,7 @@ pub(super) fn terminal(
     source: &Source<'_>,
     bytes: &[u8],
     check: &Check,
+    review: Option<&(u64, String)>,
 ) -> Result<Status, (u8, String)> {
     report(out, args, head, &source.paths(), |out, args, cut| {
         let kept = cut.keep(check.findings.len(), usize::MAX, 0);
@@ -3963,6 +4007,15 @@ pub(super) fn terminal(
                 "  terminal-output checks what can act on a terminal; for hidden characters, run \
                  text-inspect {}",
                 change_list::shell_line(&[source.path.as_encoded_bytes()])
+            )?;
+        }
+        // A paste that runs nothing by itself can still carry hidden text the review warns of.
+        if let Some((warnings, command)) = review.filter(|_| head.status == Status::Pass) {
+            writeln!(
+                out,
+                "  terminal-paste checks what a paste does at a prompt, and the review warns \
+                 about {warnings} place{} in the text: run {command}",
+                s(*warnings)
             )?;
         }
         if args.detail {

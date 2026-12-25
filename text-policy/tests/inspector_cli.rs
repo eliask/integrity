@@ -6963,3 +6963,67 @@ fn cut_lists_say_so_and_every_format_fits_its_caps() {
         assert!(bytes < 2600, "{format}: {bytes} bytes");
     }
 }
+
+/// JSON and SARIF name each reason by the ID programs store, the library's: a rule's ID or a
+/// `kind:member` ID; the text report keeps its display names.
+#[test]
+fn machine_formats_use_the_library_reason_ids() {
+    let malformed: &[u8] = b"ab\xFFc\n";
+    let json =
+        Json::parse(&pipe(&["--policy", "prose@1", "--format", "json", "-"], malformed).stdout);
+    let place = &json.field("places").field("items").list()[0];
+    assert_eq!(
+        place.field("rules").list()[0].text(),
+        "invalid_encoding:invalid_utf8"
+    );
+    let sarif = text(&pipe(
+        &["--policy", "prose@1", "--format", "sarif", "-"],
+        malformed,
+    ))
+    .to_owned();
+    assert!(
+        sarif.contains("\"ruleId\":\"invalid_encoding:invalid_utf8\""),
+        "{sarif}"
+    );
+    let long = pipe(
+        &[
+            "--policy",
+            "label@1",
+            "--limit",
+            "scalars=..2",
+            "--format",
+            "json",
+            "-",
+        ],
+        b"abcd",
+    );
+    let long = Json::parse(&long.stdout);
+    let place = &long.field("places").field("items").list()[0];
+    assert_eq!(place.field("rules").list()[0].text(), "limit:max");
+    let human = text(&pipe(&["--policy", "prose@1", "-"], malformed)).to_owned();
+    assert!(human.contains("error[encoding]"), "{human}");
+}
+
+/// Each target and review points to the command that covers what it does not: a paste with
+/// nothing to flag whose review warns points to the review, and a malformed file with a raw C1
+/// byte points to the terminal target, which says what the byte does.
+#[test]
+fn reports_point_to_the_command_that_covers_what_they_leave_out() {
+    let tags = "ok \u{E0069}\u{E0067}\u{E006E}".as_bytes();
+    let paste = text(&pipe(&["target", "terminal-paste", "-"], tags)).to_owned();
+    assert!(
+        paste.ends_with(
+            "  terminal-paste checks what a paste does at a prompt, and the review warns about 1 \
+             place in the text: run text-inspect -\n"
+        ),
+        "{paste}"
+    );
+    let c1 = text(&pipe(&["-"], b"ERR \x9B2K done\n")).to_owned();
+    assert!(
+        c1.contains(
+            "  a raw byte from 0x80 to 0x9F, such as 0x9B here, is a C1 control to a terminal in \
+             8-bit mode: run text-inspect target terminal-output -\n"
+        ),
+        "{c1}"
+    );
+}

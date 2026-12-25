@@ -3328,8 +3328,20 @@ fn run_target(
         Ok(()) => {
             let check = terminal::check(direction, edition, &bytes, args.findings_cap);
             let head = head.with_status(check.status);
+            let review = (direction.id() == "terminal-paste"
+                && check.status == Status::Pass
+                && args.format == Format::Text)
+                .then(|| review_warnings(args, edition, source, &bytes))
+                .flatten();
             Ok(render::terminal(
-                out, args, head, edition, source, &bytes, &check,
+                out,
+                args,
+                head,
+                edition,
+                source,
+                &bytes,
+                &check,
+                review.as_ref(),
             )?)
         }
         Err(error) => stop(
