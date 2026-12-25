@@ -2386,6 +2386,37 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         }
     }
 
+    /// [`Self::push_cand_scalar_precomputed`] over `text` when nothing follows the candidate
+    /// guards but the kept output, as with no repair at all and a sink that keeps the output:
+    /// the guards see each scalar, and the sink takes the text once. After a candidate refusal it
+    /// takes the rest of the output too, which nothing then reads.
+    fn push_unrepaired_text(
+        &mut self,
+        text: &str,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let cand_post_mask = self.cand_post_mask;
+        let stages_len = self.stages_len;
+        for ch in text.chars() {
+            let facts = ScalarFacts::of(self.edition, ch);
+            let step = ch.len_utf8();
+            let at = usize::try_from(self.cand_offset).unwrap_or(0);
+            let sink = &mut self.sink;
+            self.cand_dispatcher.step_scalar_precomputed(
+                ch,
+                facts,
+                at,
+                at.wrapping_add(step),
+                acct,
+                &mut |m, ev, a| Self::emit_cand_event(cand_post_mask, stages_len, sink, m, ev, a),
+            )?;
+            self.cand_offset = self.cand_offset.saturating_add(step as u64);
+        }
+        self.sink.on_candidate_keep(text);
+        self.out_offset = self.out_offset.saturating_add(text.len() as u64);
+        self.sink.on_output_keep(text, false, acct)
+    }
+
     fn push_cand_str(&mut self, text: &str, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
         for ch in text.chars() {
             let facts = ScalarFacts::of(self.edition, ch);
@@ -3117,6 +3148,9 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     ) -> Result<(), Exhaustion> {
         if text.is_empty() {
             return Ok(());
+        }
+        if self.stages_len == 0 && self.tail.non_nfc.is_none() && self.tail.count_deferred {
+            return self.tail.push_unrepaired_text(text, acct);
         }
         if self.tail.fast_active
             && let Some(field) = self.tail.fast_mode
