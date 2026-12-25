@@ -483,7 +483,13 @@ fn suggested_cleaning_removes_a_word_final_virama_non_joiner_and_nothing_unresol
         [Operation::Remove(Selector::UnexpectedInvisibles)]
     );
     assert!(suggestion.manual().is_empty(), "{:?}", suggestion.manual());
-    let cleaned = clean(suggestion.recipe().unwrap(), &source, text.as_str(), &options).unwrap();
+    let cleaned = clean(
+        suggestion.recipe().unwrap(),
+        &source,
+        text.as_str(),
+        &options,
+    )
+    .unwrap();
     assert_eq!(cleaned.transformed().as_str(), plain.repeat(70));
     assert!(matches!(suggestion.trial(), Trial::Accepted));
     // Beside the five unresolved spellings, only the word-final ones go.
@@ -498,7 +504,13 @@ fn suggested_cleaning_removes_a_word_final_virama_non_joiner_and_nothing_unresol
     let text = format!("{}{unresolved}", kannada.repeat(70));
     let suggestion = suggest(&source, &text);
     assert!(suggestion.manual().contains(&Manual::UnresolvedSpelling));
-    let cleaned = clean(suggestion.recipe().unwrap(), &source, text.as_str(), &options).unwrap();
+    let cleaned = clean(
+        suggestion.recipe().unwrap(),
+        &source,
+        text.as_str(),
+        &options,
+    )
+    .unwrap();
     assert_eq!(
         cleaned.transformed().as_str(),
         format!("{}{unresolved}", plain.repeat(70))

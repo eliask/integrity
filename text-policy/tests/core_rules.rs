@@ -4032,7 +4032,11 @@ fn a_non_joiner_after_a_word_final_virama_is_removed() {
     for (text, accepted, (start, end)) in [
         // Kannada at the end of the text, Malayalam before a full stop, Telugu before a space,
         // a run of two in Odia, Nepali before a danda, Bengali before a comma.
-        ("\u{0C86}\u{0CAB}\u{0CCD}\u{200C}", "\u{0C86}\u{0CAB}\u{0CCD}", (9, 12)),
+        (
+            "\u{0C86}\u{0CAB}\u{0CCD}\u{200C}",
+            "\u{0C86}\u{0CAB}\u{0CCD}",
+            (9, 12),
+        ),
         ("\u{0D28}\u{0D4D}\u{200C}.", "\u{0D28}\u{0D4D}.", (6, 9)),
         (
             "\u{0C32}\u{0C4D}\u{200C} \u{0C15}",
@@ -4044,7 +4048,11 @@ fn a_non_joiner_after_a_word_final_virama_is_removed() {
             "\u{0B28}\u{0B4D} \u{0B15}",
             (6, 9),
         ),
-        ("\u{0915}\u{094D}\u{200C}\u{0964}", "\u{0915}\u{094D}\u{0964}", (6, 9)),
+        (
+            "\u{0915}\u{094D}\u{200C}\u{0964}",
+            "\u{0915}\u{094D}\u{0964}",
+            (6, 9),
+        ),
         (
             "\u{0995}\u{09CD}\u{200C}, \u{0996}",
             "\u{0995}\u{09CD}, \u{0996}",
@@ -4063,7 +4071,11 @@ fn a_non_joiner_after_a_word_final_virama_is_removed() {
             },
             "{text:?}"
         );
-        assert_eq!(Place::location(first.location()), exact(start, end), "{text:?}");
+        assert_eq!(
+            Place::location(first.location()),
+            exact(start, end),
+            "{text:?}"
+        );
     }
     // Inside a word, before a consonant, a non-joiner after a virama still passes.
     for policy in [&prose, &label, &source] {
