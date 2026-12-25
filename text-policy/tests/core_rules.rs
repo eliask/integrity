@@ -1817,7 +1817,8 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
         ("\u{1F101}", '\u{1F101}', DecompositionTag::Compat),
         ("\u{1F12A}", '\u{1F12A}', DecompositionTag::Compat),
     ] {
-        let draft = format!("é{text}");
+        // After a section sign, not a letter, so U+00B2 is no unit exponent.
+        let draft = format!("\u{00A7}{text}");
         let refused = refuse(&profile, draft.as_str());
         assert_rule_refusal(
             &refused,
@@ -4087,6 +4088,54 @@ fn a_non_joiner_after_a_word_final_virama_is_removed() {
         accept(&prose, many.as_str()).as_str(),
         "\u{0C86}\u{0CAB}\u{0CCD} ".repeat(70).trim_end()
     );
+}
+
+/// A superscript two or three that ends a unit symbol passes `styled-alphanumerics@1`, so
+/// `label@1` accepts it: The Unicode Standard calls it "common legacy practice when referring to
+/// units of area and volume in general texts" (section 22.4). After a digit, inside a word, before
+/// a digit or as any other superscript digit, it is still refused.
+#[test]
+fn a_superscript_two_or_three_ending_a_unit_symbol_passes() {
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    for text in [
+        "50 m\u{00B2}",
+        "5 km\u{00B3}",
+        "{0}/m\u{00B2}",
+        "\u{043C}/\u{0441}\u{00B2}",
+        "10 vt.\u{00B2}",
+        "\u{0915}\u{093F}\u{092E}\u{0940}\u{00B2} \u{0915}",
+        "5 km\u{00B2}\u{3067}",
+        "m\u{00B2}, m\u{00B3})",
+    ] {
+        assert!(passes(&label, text), "{text:?}");
+    }
+    for (text, start) in [
+        ("2\u{00B2}", 1),
+        ("m\u{00B2}s", 1),
+        ("m\u{00B2}\u{00B3}", 1),
+        ("m\u{00B2}2", 1),
+        ("\u{00B2}", 0),
+        ("Uni\u{00C3}\u{00B3}n", 5),
+        ("s\u{00B9}", 1),
+        ("x\u{2074}", 1),
+        ("m\u{00B2}\u{0301}", 1),
+    ] {
+        assert_eq!(
+            witnesses(&refuse(&label, text))
+                .iter()
+                .filter(|w| w.starts_with("styled-alphanumerics@1"))
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .first()
+                .map(|w| w.contains(&format!("[{start},"))),
+            Some(true),
+            "{text:?}"
+        );
+    }
 }
 
 /// U+180E MONGOLIAN VOWEL SEPARATOR before a word-final A or E passes every preset: The Unicode

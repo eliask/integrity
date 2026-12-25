@@ -1173,14 +1173,21 @@ impl Classifier<'_> {
 
     /// What the scan of scalar facts reports: the scalars [`Classifier::scalar_reason`] fixes,
     /// except CR, which `cr@1` reports with its LF; and each compatibility character that no
-    /// rule of the review reports, such as a ligature, which NFKC spells with other characters.
+    /// rule of the review reports, such as a ligature, which NFKC spells with other characters,
+    /// or a superscript two or three ending a unit symbol, which `styled-alphanumerics@1` passes.
     fn scan_reason(&self, scalar: char, at: usize) -> Option<Reason> {
         if scalar == '\r' {
             return None;
         }
         self.scalar_reason(scalar, at).or_else(|| {
-            range_value(self.edition.tables().compatibility_notes, scalar)
-                .then_some(Reason::Typography)
+            (range_value(self.edition.tables().compatibility_notes, scalar)
+                || (matches!(scalar, '\u{00B2}' | '\u{00B3}')
+                    && matchers::context::is_unit_exponent(
+                        self.edition,
+                        self.text.get(..at).unwrap_or(""),
+                        self.text.get(at + scalar.len_utf8()..).unwrap_or(""),
+                    )))
+            .then_some(Reason::Typography)
         })
     }
 

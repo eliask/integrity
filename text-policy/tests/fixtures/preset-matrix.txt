@@ -19,7 +19,8 @@ two-spaces|policies|Two spaces in a row|0061 0020 0020 0062|pass|refuse:repeated
 no-break-space|policies|A no-break space, as in 10 000|0031 0030 00A0 0030 0030 0030|pass|repair:space-variants@1=0031 0030 0020 0030 0030 0030|pass|`space-variants@1=reject`
 ideographic-space|policies|An ideographic space between Latin words|004A 006F 0068 006E 3000 0053 006D 0069 0074 0068|refuse:nonstandard-separators@1|repair:space-variants@1=004A 006F 0068 006E 0020 0053 006D 0069 0074 0068|refuse:nonstandard-separators@1|Beside Chinese, Japanese or Korean text it passes every preset
 fullwidth|both|Fullwidth letters|FF33 FF2F FF2E FF39|pass|pass|pass|`width-forms@1=reject`, for identifier-like fields
-superscript|policies|A superscript digit, such as U+00B2 SUPERSCRIPT TWO|006D 00B2|pass|refuse:styled-alphanumerics@1|pass|`styled-alphanumerics@1=reject`
+superscript|policies|A superscript two or three ending a unit symbol, as in square metres|006D 00B2|pass|pass|pass|None: The Unicode Standard (22.4) names it the usual spelling of area and volume units; a writing-system pack refuses it
+superscript-digit|policies|A superscript digit after a digit, such as U+00B2 SUPERSCRIPT TWO in 2 squared|0032 00B2|pass|refuse:styled-alphanumerics@1|pass|`styled-alphanumerics@1=reject`
 math-bold|both|Mathematical bold letters|1D41A 1D41B|pass|refuse:styled-alphanumerics@1|pass|`styled-alphanumerics@1=reject`
 roman-numeral|policies|A Roman numeral character, such as U+2167 for VIII|2167|pass|refuse:styled-alphanumerics@1|pass|`styled-alphanumerics@1=reject`
 parenthesized|policies|A parenthesized letter, such as U+249C for (a)|249C|pass|refuse:styled-alphanumerics@1|pass|`styled-alphanumerics@1=reject`

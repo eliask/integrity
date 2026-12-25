@@ -97,7 +97,7 @@ pub(crate) static RULES: [RuleText; 32] = [
         id: "styled-alphanumerics@1",
         title: "Styled letters and digits",
         summary: "Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly.",
-        description: "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, the Roman numerals U+2160 to U+217F, and the parenthesized, bracketed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A",
+        description: "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, the Roman numerals U+2160 to U+217F, and the parenthesized, bracketed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A, except U+00B2 and U+00B3 as the exponent that ends a unit symbol, as in m U+00B2: after a letter, past combining marks, or a letter and a full stop, and before no digit, mark or letter of that letter's script",
         content_label: None,
         repair_effect: None,
         next_step: "Replace the styled letters and digits with ordinary ones.",

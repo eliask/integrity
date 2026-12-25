@@ -118,14 +118,14 @@ Sixty-one short texts written for this project test what rules do with mathemati
 <!-- BEGIN TABLE: fixtures -->
 | Fixture | Rule matches and exemptions |
 | --- | --- |
-| `maths/area-unit` | `styled-alphanumerics@1` (2) |
-| `maths/mass-energy` | `styled-alphanumerics@1` |
+| `maths/area-unit` | none |
+| `maths/mass-energy` | none |
 | `maths/subscripts` | `styled-alphanumerics@1` (2) |
 | `maths/water` | `styled-alphanumerics@1` |
 | `maths/number-sets` | `styled-alphanumerics@1` (2) |
 | `maths/fraction-degree` | none |
 | `maths/bold-vector` | `styled-alphanumerics@1` |
-| `maths/prime-minus` | `styled-alphanumerics@1` |
+| `maths/prime-minus` | none |
 | `maths/inequality` | none |
 | `maths/temperature` | none |
 | `maths/exponent` | `styled-alphanumerics@1` |
@@ -280,14 +280,14 @@ For the project fixtures, the table gives the decisions of both fields with any 
 <!-- BEGIN TABLE: fixture-outcomes -->
 | Fixture | `prose@1` | `label@1` | Extension headline |
 | --- | --- | --- | --- |
-| `maths/area-unit` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Compatibility character (2)` |
-| `maths/mass-energy` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · <00B2> SUPERSCRIPT TWO` |
+| `maths/area-unit` | passes | passes | names: `No warnings · Latin text · Compatibility character (2)` |
+| `maths/mass-energy` | passes | passes | names: `No warnings · Latin text · <00B2> SUPERSCRIPT TWO` |
 | `maths/subscripts` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Compatibility character (2)` |
 | `maths/water` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · <2082> SUBSCRIPT TWO` |
 | `maths/number-sets` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Compatibility character (2)` |
 | `maths/fraction-degree` | passes | passes | names: `No warnings · Latin text · <00BD> VULGAR FRACTION ONE HALF` |
 | `maths/bold-vector` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · <1D42F> MATHEMATICAL BOLD SMALL V` |
-| `maths/prime-minus` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · <00B2> SUPERSCRIPT TWO` |
+| `maths/prime-minus` | passes | passes | names: `No warnings · Latin text · <00B2> SUPERSCRIPT TWO` |
 | `maths/inequality` | passes | passes | names: `No warnings · Latin text` |
 | `maths/temperature` | passes | passes | names: `No warnings · Latin text` |
 | `maths/exponent` | passes | refuses: `styled-alphanumerics@1` | names: `No warnings · Latin text · Compatibility character (2)` |
