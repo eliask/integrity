@@ -421,6 +421,119 @@ pub(crate) const fn is_jamo_separation(before: Option<char>, after: Option<char>
     )
 }
 
+/// Whether a U+200C belongs to an unresolved spelling given the two latest scalars other than
+/// U+200C (`previous`, `before`) and the letter a preceding mark follows (`mark_base`).
+pub(crate) fn non_joiner_unresolved(
+    edition: Edition,
+    previous: Option<char>,
+    before: Option<char>,
+    mark_base: Option<char>,
+) -> Option<Unresolved> {
+    let unicode = edition.unicode();
+    let previous = previous?;
+    if previous == '\u{200D}' && before.is_some_and(|c| is_virama(edition, c)) {
+        return Some(Unresolved::ViramaJoinerPair);
+    }
+    if is_chillu(previous) {
+        return Some(Unresolved::Chillu);
+    }
+    let olck = resolve_script_set(edition, &["Olck"]);
+    if unicode
+        .letter_scripts(previous)
+        .is_some_and(|scripts| scripts.intersects(olck))
+    {
+        return Some(Unresolved::OlChiki);
+    }
+    let sinh = resolve_script_set(edition, &["Sinh"]);
+    if is_sinhala_vowel_sign(previous)
+        && mark_base.is_some_and(|letter| {
+            unicode
+                .letter_scripts(letter)
+                .is_some_and(|scripts| scripts.intersects(sinh))
+        })
+    {
+        return Some(Unresolved::SinhalaVowelSign);
+    }
+    None
+}
+
+/// Whether a U+200C between `letter_side` (latest non-mark) and `after_non_mark` (first non-mark
+/// after the non-joiner) is orthographic (two letters sharing a cursive-joining script).
+pub(crate) fn non_joiner_is_orthographic(
+    edition: Edition,
+    letter_side: Option<char>,
+    after_non_mark: char,
+) -> bool {
+    letter_side
+        .and_then(|before| joining_side_scripts(edition, before))
+        .zip(edition.unicode().letter_scripts(after_non_mark))
+        .is_some_and(|(before, after)| {
+            before
+                .intersection(after)
+                .intersects(edition.tables().joining_scripts)
+        })
+}
+
+pub(crate) fn passed_by_debris_test_pub(edition: Edition, scalar: char) -> bool {
+    passed_by_debris_test(edition, scalar)
+}
+
+pub(crate) fn opens_text_pub(edition: Edition, scalar: char) -> bool {
+    opens_text(edition, scalar)
+}
+
+pub(crate) const fn in_zero_width_run_pub(scalar: char) -> bool {
+    in_zero_width_run(scalar)
+}
+
+pub(crate) fn zwsp_classify_with_after(
+    edition: Edition,
+    before: Option<char>,
+    after: Option<char>,
+    seen_zwsp_before: bool,
+) -> ZeroWidthSpaceContext {
+    let word_break = is_word_break(edition, before, after);
+    match (word_break, seen_zwsp_before) {
+        (true, false) => ZeroWidthSpaceContext::WordBreak,
+        (true, true) => ZeroWidthSpaceContext::RepeatedWordBreak,
+        (false, false) if is_jamo_separation(before, after) => ZeroWidthSpaceContext::JamoSeparation,
+        (false, _)
+            if before.zip(after).is_some_and(|(virama, letter)| {
+                is_virama(edition, virama) && shares_virama_script(edition, virama, letter)
+            }) =>
+        {
+            ZeroWidthSpaceContext::ViramaBoundary
+        }
+        (false, _) => ZeroWidthSpaceContext::Debris,
+    }
+}
+
+/// Pure 6-scalar-window equivalent of [`is_word_joining`] for streaming `RuleMachine`s.
+pub(crate) fn is_word_joining_window(
+    edition: Edition,
+    back3: Option<char>,
+    back2: Option<char>,
+    before: Option<char>,
+    after: Option<char>,
+    ahead2: Option<char>,
+    ahead3: Option<char>,
+) -> bool {
+    let visible = |scalar: char| {
+        let classes = edition.classes(scalar);
+        !classes.contains(Class::WhiteSpace) && !classes.contains(Class::DefaultIgnorable)
+    };
+    let opens = |scalar: Option<char>| scalar.is_some_and(visible);
+    let closes =
+        |scalar: Option<char>| scalar.is_some_and(|c| visible(c) && !edition.unicode().is_mark(c));
+    match (before, after) {
+        // The opening joiner of a bracket.
+        (_, Some(THIN_SPACE)) => opens(before) && ahead2 == Some('\u{2060}') && closes(ahead3),
+        // The closing joiner of a bracket.
+        (Some(THIN_SPACE), _) => closes(after) && back2 == Some('\u{2060}') && opens(back3),
+        _ => !is_jamo_separation(before, after) && opens(before) && closes(after),
+    }
+}
+
 /// Whether the U+2060 WORD JOINER at byte `at` of `text` asks that no line break fall beside a
 /// visible character. Either it joins its two immediate neighbours: neither is white space or
 /// default ignorable, the one after it is not a combining mark, and they are not two Hangul

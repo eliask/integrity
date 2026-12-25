@@ -1,9 +1,14 @@
 //! Fused single-pass dispatcher driving all `RuleMachine` implementations and the 14 stateless
 //! rules from one `ScalarFacts` lookup per scalar.
 
+use super::blanks::{BlankSubstitutesMachine, blank_substitutes_trigger};
 use super::core::{
-    CTX_BASIC, CTX_NONE, CTX_PREV, CtxMode, RuleMachine, RuleSink, ScalarFacts, SharedContext,
-    rule_bit, run_single_char_machine, run_single_hybrid, run_single_machine, run_single_stateless,
+    CTX_BASIC, CTX_FULL, CTX_NONE, CTX_PREV, CtxMode, RuleMachine, RuleSink, ScalarFacts,
+    SharedContext, rule_bit, run_single_char_machine, run_single_hybrid, run_single_machine,
+    run_single_stateless,
+};
+use super::debris::{
+    PasteDebrisMachine, WordJoinersMachine, paste_debris_trigger, word_joiners_trigger,
 };
 use super::marks::{
     DetachedMarksMachine, ExcessiveMarksMachine, detached_marks_trigger, excessive_marks_trigger,
@@ -12,6 +17,9 @@ use super::scalars::{
     ControlsExceptTabLfCrMachine, STATELESS_RULES_MASK, SourceControlsMachine,
     StyledExponentMachine, controls_except_tab_lf_cr_trigger, emit_stateless_hit,
     source_controls_trigger, stateless_hits, styled_exponent_trigger,
+};
+use super::separators::{
+    SeparatorsMachine, nonstandard_separators_trigger, space_variants_trigger,
 };
 use super::tags::{TagPayloadsMachine, tag_payloads_trigger};
 use super::whitespace::{
@@ -36,7 +44,7 @@ const _: () = {
     }
 };
 
-/// Mask of every stateful rule handled by the Step 3 fused dispatcher.
+/// Mask of every stateful rule handled by the fused dispatcher.
 pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
     | rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
     | rule_bit(RuleId::SOURCE_CONTROLS_V1)
@@ -48,9 +56,14 @@ pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB
     | rule_bit(RuleId::BLANK_V1)
     | rule_bit(RuleId::TAG_PAYLOADS_V1)
     | rule_bit(RuleId::DETACHED_MARKS_V1)
-    | rule_bit(RuleId::EXCESSIVE_MARKS_V1);
+    | rule_bit(RuleId::EXCESSIVE_MARKS_V1)
+    | rule_bit(RuleId::BLANK_SUBSTITUTES_V1)
+    | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
+    | rule_bit(RuleId::SPACE_VARIANTS_V1)
+    | rule_bit(RuleId::WORD_JOINERS_V1)
+    | rule_bit(RuleId::PASTE_DEBRIS_V1);
 
-/// Mask of every rule handled by the Step 3 fused dispatcher (stateless + simple stateful).
+/// Mask of every rule handled by the fused dispatcher.
 pub(crate) const FUSED_RULES_MASK: u64 = STATELESS_RULES_MASK | STEP3_STATEFUL_MASK;
 
 /// Rules whose trigger or stateless check reads `ScalarFacts` (`common_props.lookup`).
@@ -70,13 +83,19 @@ const NEEDS_FACTS_FOR_TRIGGER_MASK: u64 = rule_bit(RuleId::BIDI_CONTROLS_V1)
     | rule_bit(RuleId::EXCESSIVE_MARKS_V1);
 
 /// Rules that need `ctx.prev` only.
-const PREV_ONLY_CTX_RULES: u64 =
-    rule_bit(RuleId::SOURCE_CONTROLS_V1) | rule_bit(RuleId::TAG_PAYLOADS_V1);
+const PREV_ONLY_CTX_RULES: u64 = rule_bit(RuleId::SOURCE_CONTROLS_V1)
+    | rule_bit(RuleId::TAG_PAYLOADS_V1)
+    | rule_bit(RuleId::BLANK_SUBSTITUTES_V1);
 
 /// Rules that need `prev`, `prev_start`, `prev_non_mark`, `prev_before_non_mark`, and
 /// `prev_non_format_extender`.
-const BASIC_CTX_RULES: u64 =
-    rule_bit(RuleId::STYLED_ALPHANUMERICS_V1) | rule_bit(RuleId::DETACHED_MARKS_V1);
+const BASIC_CTX_RULES: u64 = rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
+    | rule_bit(RuleId::DETACHED_MARKS_V1)
+    | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
+    | rule_bit(RuleId::SPACE_VARIANTS_V1);
+
+/// Rules that need full `SharedContext`.
+const FULL_CTX_RULES: u64 = rule_bit(RuleId::WORD_JOINERS_V1) | rule_bit(RuleId::PASTE_DEBRIS_V1);
 
 /// Compute the conservative trigger mask for enabled stateful rules on `scalar`.
 ///
@@ -137,6 +156,27 @@ pub(crate) fn stateful_trigger_mask(
         && excessive_marks_trigger(edition, scalar, facts)
     {
         mask |= rule_bit(RuleId::EXCESSIVE_MARKS_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::BLANK_SUBSTITUTES_V1)) != 0
+        && blank_substitutes_trigger(scalar)
+    {
+        mask |= rule_bit(RuleId::BLANK_SUBSTITUTES_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)) != 0
+        && nonstandard_separators_trigger(scalar)
+    {
+        mask |= rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::SPACE_VARIANTS_V1)) != 0
+        && space_variants_trigger(scalar)
+    {
+        mask |= rule_bit(RuleId::SPACE_VARIANTS_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::WORD_JOINERS_V1)) != 0 && word_joiners_trigger(scalar) {
+        mask |= rule_bit(RuleId::WORD_JOINERS_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::PASTE_DEBRIS_V1)) != 0 && paste_debris_trigger(scalar) {
+        mask |= rule_bit(RuleId::PASTE_DEBRIS_V1);
     }
     mask
 }
@@ -386,6 +426,51 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
+        RuleId::BLANK_SUBSTITUTES_V1 => run_single_char_machine::<_, CTX_PREV>(
+            edition,
+            text,
+            start,
+            BlankSubstitutesMachine::new(edition),
+            blank_substitutes_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::NONSTANDARD_SEPARATORS_V1 => run_single_char_machine::<_, CTX_BASIC>(
+            edition,
+            text,
+            start,
+            SeparatorsMachine::new(edition, true),
+            nonstandard_separators_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::SPACE_VARIANTS_V1 => run_single_char_machine::<_, CTX_BASIC>(
+            edition,
+            text,
+            start,
+            SeparatorsMachine::new(edition, false),
+            space_variants_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::WORD_JOINERS_V1 => run_single_char_machine::<_, CTX_FULL>(
+            edition,
+            text,
+            start,
+            WordJoinersMachine::new(edition),
+            word_joiners_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::PASTE_DEBRIS_V1 => run_single_char_machine::<_, CTX_FULL>(
+            edition,
+            text,
+            start,
+            PasteDebrisMachine::new(edition, start),
+            paste_debris_trigger,
+            acct,
+            emit,
+        ),
         _ => Err(Exhaustion::Internal),
     }
 }
@@ -412,16 +497,23 @@ pub(crate) struct FusedDispatcher {
     tags: TagPayloadsMachine,
     detached_marks: DetachedMarksMachine,
     excessive_marks: ExcessiveMarksMachine,
+    blank_subs: BlankSubstitutesMachine,
+    nonstandard_seps: SeparatorsMachine,
+    space_variants: SeparatorsMachine,
+    word_joiners: WordJoinersMachine,
+    paste_debris: PasteDebrisMachine,
 }
 
 impl FusedDispatcher {
-    pub(crate) const fn new(edition: Edition, start: Start, rule_mask: u64) -> Self {
+    pub(crate) fn new(edition: Edition, start: Start, rule_mask: u64) -> Self {
         let enabled_stateless = rule_mask & STATELESS_RULES_MASK;
         let enabled_stateful = rule_mask & STEP3_STATEFUL_MASK;
         // `blank@1` starts awake so it inspects scalar 0 and deactivates permanently on the first
         // non-blank scalar.
         let active_state_mask = enabled_stateful & rule_bit(RuleId::BLANK_V1);
-        let ctx_mode = if (enabled_stateful & BASIC_CTX_RULES) != 0 {
+        let ctx_mode = if (enabled_stateful & FULL_CTX_RULES) != 0 {
+            CtxMode::Full
+        } else if (enabled_stateful & BASIC_CTX_RULES) != 0 {
             CtxMode::Basic
         } else if (enabled_stateful & PREV_ONLY_CTX_RULES) != 0 {
             CtxMode::PrevOnly
@@ -449,6 +541,11 @@ impl FusedDispatcher {
             tags: TagPayloadsMachine::new(edition),
             detached_marks: DetachedMarksMachine::new(edition),
             excessive_marks: ExcessiveMarksMachine::new(edition),
+            blank_subs: BlankSubstitutesMachine::new(edition),
+            nonstandard_seps: SeparatorsMachine::new(edition, true),
+            space_variants: SeparatorsMachine::new(edition, false),
+            word_joiners: WordJoinersMachine::new(edition),
+            paste_debris: PasteDebrisMachine::new(edition, start),
         }
     }
 
@@ -480,7 +577,12 @@ impl FusedDispatcher {
 
         // Fast path 1: rules whose trigger/stateless check never reads `ScalarFacts`
         // (avoids `common_props.lookup` completely on non-matching scalars).
-        if (enabled_all & NEEDS_FACTS_FOR_TRIGGER_MASK) == 0 {
+        const FAST_CHAR_STATEFUL_MASK: u64 = rule_bit(RuleId::CR_V1)
+            | rule_bit(RuleId::LINE_BREAKS_V1)
+            | rule_bit(RuleId::TAG_PAYLOADS_V1);
+        if (enabled_all & NEEDS_FACTS_FOR_TRIGGER_MASK) == 0
+            && (self.enabled_stateful & !FAST_CHAR_STATEFUL_MASK) == 0
+        {
             if !has_stateful {
                 let active_stateless = self.enabled_stateless;
                 for scalar in chunk.chars() {
@@ -687,6 +789,11 @@ impl FusedDispatcher {
                 step_rule!(RuleId::TAG_PAYLOADS_V1, tags);
                 step_rule!(RuleId::DETACHED_MARKS_V1, detached_marks);
                 step_rule!(RuleId::EXCESSIVE_MARKS_V1, excessive_marks);
+                step_rule!(RuleId::BLANK_SUBSTITUTES_V1, blank_subs);
+                step_rule!(RuleId::NONSTANDARD_SEPARATORS_V1, nonstandard_seps);
+                step_rule!(RuleId::SPACE_VARIANTS_V1, space_variants);
+                step_rule!(RuleId::WORD_JOINERS_V1, word_joiners);
+                step_rule!(RuleId::PASTE_DEBRIS_V1, paste_debris);
             }
 
             if has_stateless {
@@ -754,6 +861,11 @@ impl FusedDispatcher {
         finish_rule!(RuleId::TAG_PAYLOADS_V1, tags);
         finish_rule!(RuleId::DETACHED_MARKS_V1, detached_marks);
         finish_rule!(RuleId::EXCESSIVE_MARKS_V1, excessive_marks);
+        finish_rule!(RuleId::BLANK_SUBSTITUTES_V1, blank_subs);
+        finish_rule!(RuleId::NONSTANDARD_SEPARATORS_V1, nonstandard_seps);
+        finish_rule!(RuleId::SPACE_VARIANTS_V1, space_variants);
+        finish_rule!(RuleId::WORD_JOINERS_V1, word_joiners);
+        finish_rule!(RuleId::PASTE_DEBRIS_V1, paste_debris);
         self.active_state_mask = 0;
         Ok(())
     }

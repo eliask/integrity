@@ -127,8 +127,10 @@ pub(crate) struct SharedContext {
     // Context excluding a leading signature U+FEFF (when `start == Start::Input && !seen_any`),
     // used by `paste-debris@1` and `invisibles@1`.
     pub(crate) prev_non_sig: Option<char>,
-    pub(crate) prev2_non_sig: Option<char>,
-    pub(crate) prev_non_sig_is_mark: bool,
+    pub(crate) prev_non_zwnj: Option<char>,
+    pub(crate) prev2_non_zwnj: Option<char>,
+    pub(crate) prev_non_zwnj_is_mark: bool,
+    pub(crate) prev_non_mark_non_zwnj: Option<char>,
     pub(crate) prev_non_mark_non_sig: Option<char>,
     pub(crate) prev_debris_side: Option<char>,
     pub(crate) prev_zwsp_side: Option<char>,
@@ -159,8 +161,10 @@ impl SharedContext {
             prev_non_format_extender: None,
             seen_any: false,
             prev_non_sig: None,
-            prev2_non_sig: None,
-            prev_non_sig_is_mark: false,
+            prev_non_zwnj: None,
+            prev2_non_zwnj: None,
+            prev_non_zwnj_is_mark: false,
+            prev_non_mark_non_zwnj: None,
             prev_non_mark_non_sig: None,
             prev_debris_side: None,
             prev_zwsp_side: None,
@@ -218,9 +222,15 @@ impl SharedContext {
         }
 
         if !signature {
-            self.prev2_non_sig = self.prev_non_sig;
             self.prev_non_sig = Some(scalar);
-            self.prev_non_sig_is_mark = is_mark;
+            if scalar != '\u{200C}' {
+                self.prev2_non_zwnj = self.prev_non_zwnj;
+                self.prev_non_zwnj = Some(scalar);
+                self.prev_non_zwnj_is_mark = is_mark;
+                if !is_mark {
+                    self.prev_non_mark_non_zwnj = Some(scalar);
+                }
+            }
             if !is_mark {
                 self.prev_non_mark_non_sig = Some(scalar);
                 if !matches!(scalar, '\u{200B}' | '\u{200C}' | '\u{2060}') {

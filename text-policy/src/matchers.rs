@@ -182,13 +182,6 @@ fn rule_matches(
     match rule {
         RuleId::EMOJI_V1 => emoji::emoji(edition, text, emit),
         RuleId::INVISIBLES_V1 => invisibles::invisibles(edition, text, start, emit),
-        RuleId::BLANK_SUBSTITUTES_V1 => blanks::blank_substitutes(edition, text, emit),
-        RuleId::PASTE_DEBRIS_V1 => debris::paste_debris(edition, text, start, emit),
-        RuleId::WORD_JOINERS_V1 => debris::word_joiners(edition, text, emit),
-        RuleId::NONSTANDARD_SEPARATORS_V1 => {
-            separators::nonstandard_separators(edition, text, emit)
-        }
-        RuleId::SPACE_VARIANTS_V1 => separators::space_variants(edition, text, emit),
         RuleId::MIXED_SCRIPT_WORDS_V1 => words::mixed_script_words(edition, text, emit),
         _ => Err(Exhaustion::Internal),
     }
