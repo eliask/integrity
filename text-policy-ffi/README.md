@@ -997,15 +997,26 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 - **`tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)`**
   - **Returns.** The module's memory, its raw exports and its allocator, for measurement and tests, outside the compatibility promise
 
-Parameters match the [Python reference](#python-reference) except for these JavaScript differences:
+The parameters, by name, with their types and defaults:
 
-- **`source`** (optional): bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL to load the module from.
-- **`input`**: a `string` (passed as UTF-16 code units, two input-cap bytes each, with ranges in code units) or bytes (`Uint8Array` or `ArrayBuffer`).
-- **`maxUnits`**: non-negative safe integer or `BigInt` counting UTF-16 code units (as `length` and `maxlength` count them).
-- **Camel-case option names**: `maxInputBytes`, `inputBytes`, `outputBytes`, `storageBytes`, `occurrencesPerFeature`, `skipPlainWhitespace`.
-- **`other`**: the `Policy` to compare with `policy.equals(other)`.
-- **`id`**: catalogue ID (Python's `reason_id`).
-- **`size`, `ptr`**: numbers (bytes and a memory address) for `tp.wasm.alloc` and `tp.wasm.dealloc`.
+- **`source`** (Bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL; optional): Where to load the module from
+- **`edition`, `repertoire`, `preset`, `bom`** (As in Python; `bom` is the preset's unless given): As in Python
+- **`actions`** (Object of rule ID to `"reject"`, `"repair"` or `"permit"`): As in Python
+- **`limits`** (Object of unit to `{ min, max }`): As in Python; a bound left out or `null` is open
+- **`pinned`** (String, or the stored bytes as a `Uint8Array` or `ArrayBuffer`): As in Python
+- **`other`** (A policy): The policy to compare with
+- **`id`** (String): A catalogue ID, as Python's `reason_id`
+- **`text`** (String): As in Python
+- **`maxUnits`** (A non-negative safe integer or a BigInt, UTF-16 code units): The longest string the field takes, as `length` and `maxlength` count it
+- **`input`** (String, or bytes as a `Uint8Array` or `ArrayBuffer`): The value. A string passes as its UTF-16 code units, two input-cap bytes each, and its ranges count code units ([Where ranges point](#where-ranges-point))
+- **`options`** (`Options`): The call's caps
+- **`encoding`** (`"utf-8"`, `"utf-16le"`, `"utf-16be"`, `"utf-16"` or an `ENCODING_` constant; optional): As in Python; left out, UTF-8 for bytes and native UTF-16 for a string
+- **`diagnostic`** (Boolean; `false`): As in Python
+- **`maxInputBytes`, `inputBytes`, `outputBytes`, `storageBytes`** (A non-negative safe integer or a BigInt, bytes): As in Python's `max_input_bytes` and caps
+- **`rules`, `packs`, `occurrences`, `occurrencesPerFeature`, `characters`, `skipPlainWhitespace`, `scalars`** (`rules` is `null` unless given, `packs` `true`, the others 0 or `false`): What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep)
+- **`recipe`** (String): As in Python
+- **`medium`, `shown`** (`"string"` unless given, and 64): Where a reviewed text came from, and how many locations to keep: [The review document](#the-review-document)
+- **`size`, `ptr`** (Numbers, bytes and a memory address): As `tp_wasm_alloc` and `tp_wasm_dealloc` take them
 
 A lone surrogate in a string passes as it is and is refused at `ingress`, located at its code unit. No integer in a record exceeds 2<sup>53</sup> − 1, so `JSON.parse` reads every one exactly; a limit's `bound` can reach that value.
 
