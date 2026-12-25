@@ -291,7 +291,8 @@ fn assert_chunk_invariant(
     ] {
         let actual = run_streamed(edition, text, start, rule_mask, repertoire, splits);
         assert_eq!(
-            actual, baseline,
+            actual,
+            baseline,
             "chunk-invariance mismatch for {label} ({strategy}, start={start:?}, len={})",
             bytes.len()
         );
@@ -302,7 +303,8 @@ fn assert_chunk_invariant(
     let mut per_sorted = run_per_matcher(edition, text, start, rule_mask, repertoire);
     per_sorted.sort_by_key(RecordedEvent::sort_key);
     assert_eq!(
-        fused_sorted, per_sorted,
+        fused_sorted,
+        per_sorted,
         "fused vs per-matcher mismatch for {label} (start={start:?}, len={})",
         bytes.len()
     );
@@ -444,7 +446,8 @@ fn pathological_inputs() -> Vec<(&'static str, String)> {
     cases.push(("marks-85-ooo", marks_long));
 
     // Detached and excessive marks across line breaks.
-    let detached = "\u{0301}\u{0302}\n\u{0303}a\u{0300}\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\r\n\u{0323}";
+    let detached =
+        "\u{0301}\u{0302}\n\u{0303}a\u{0300}\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\r\n\u{0323}";
     cases.push(("detached-excessive-marks", detached.to_owned()));
 
     // Blank substitutes: Egyptian, Braille, Music noteheads.
@@ -489,6 +492,7 @@ fn pathological_inputs() -> Vec<(&'static str, String)> {
 
     // RGI and non-RGI flag tag sequences.
     let flags = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}\
+        \u{1F3F4}\u{E0067}\u{E0061}\u{E0031}\u{E007F}\
         \u{1F3F4}\u{E007A}\u{E007A}\u{E007A}\u{E007F}\
         hi\u{E0041}\u{E0042}\u{E007F}end";
     cases.push(("flag-tags", flags.to_owned()));
@@ -783,7 +787,8 @@ fn chunk_invariance_crosses_64kib_boundary() {
     ] {
         let actual = run_streamed(edition, &big, Start::Input, available, rep_arg, splits);
         assert_eq!(
-            actual, baseline,
+            actual,
+            baseline,
             "64 KiB cross-boundary mismatch ({strategy}, len={})",
             bytes.len()
         );

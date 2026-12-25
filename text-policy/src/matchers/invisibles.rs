@@ -4,10 +4,10 @@
 use bounded_unicode::JoiningType;
 
 use super::context::{
-    in_zero_width_run_pub, is_direction_mark, is_jamo_separation, is_mark_after_joiner,
-    is_registered_variation, is_virama, is_word_joining_window, non_joiner_is_orthographic,
-    non_joiner_unresolved, opens_text_pub, passed_by_debris_test_pub, resolve_script_set,
-    zwsp_classify_with_after, ZeroWidthSpaceContext,
+    ZeroWidthSpaceContext, in_zero_width_run_pub, is_direction_mark, is_jamo_separation,
+    is_mark_after_joiner, is_registered_variation, is_virama, is_word_joining_window,
+    non_joiner_is_orthographic, non_joiner_unresolved, opens_text_pub, passed_by_debris_test_pub,
+    resolve_script_set, zwsp_classify_with_after,
 };
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use super::emoji::ListedClusterTracker;
@@ -346,6 +346,31 @@ impl InvisiblesMachine {
                 .and_then(|i| self.inline.get_mut(i))
         };
         if let Some(last) = last_mut {
+            if let (
+                PendingInv::AwaitingCluster {
+                    start: ls,
+                    end: le,
+                    cluster_id: lc,
+                    tag_payload: true,
+                    cluster_listed: Some(false),
+                    ..
+                },
+                PendingInv::TagPayload {
+                    start: ns,
+                    end: ne,
+                    cluster_id: nc,
+                },
+            ) = (*last, item)
+                && lc == nc
+                && le == ns
+            {
+                *last = PendingInv::TagPayload {
+                    start: ls,
+                    end: ne,
+                    cluster_id: lc,
+                };
+                return Ok(());
+            }
             match (last, item) {
                 (
                     PendingInv::TagPayload {
@@ -593,8 +618,76 @@ impl InvisiblesMachine {
     ) -> Result<(), Exhaustion> {
         let edition = self.edition;
         while self.inline_len > 0 {
-            let Some(&front) = self.inline.first() else {
+            let Some(&first_item) = self.inline.first() else {
                 break;
+            };
+            // Normalize a resolved tag payload at the front and coalesce any contiguous
+            // same-cluster resolved tag payloads immediately following it before checking
+            // readiness, so `inline_len >= 2` implies a strictly subsequent item arrived.
+            let front = match first_item {
+                PendingInv::TagPayload {
+                    start,
+                    mut end,
+                    cluster_id,
+                }
+                | PendingInv::AwaitingCluster {
+                    start,
+                    mut end,
+                    cluster_id,
+                    tag_payload: true,
+                    cluster_listed: Some(false),
+                    ..
+                } => {
+                    while self.inline_len >= 2 {
+                        let merge_end = match self.inline.get(1) {
+                            Some(&PendingInv::TagPayload {
+                                start: ns,
+                                end: ne,
+                                cluster_id: nc,
+                            })
+                            | Some(&PendingInv::AwaitingCluster {
+                                start: ns,
+                                end: ne,
+                                cluster_id: nc,
+                                tag_payload: true,
+                                cluster_listed: Some(false),
+                                ..
+                            }) if nc == cluster_id && ns == end => Some(ne),
+                            _ => None,
+                        };
+                        let Some(ne) = merge_end else {
+                            break;
+                        };
+                        end = ne;
+                        for i in 2..self.inline_len {
+                            if let Some(&next) = self.inline.get(i)
+                                && let Some(dst) = self.inline.get_mut(i - 1)
+                            {
+                                *dst = next;
+                            }
+                        }
+                        self.inline_len -= 1;
+                        if self.overflow_head < self.overflow.len() {
+                            if let Some(&first_ov) = self.overflow.get(self.overflow_head)
+                                && let Some(dst) = self.inline.get_mut(self.inline_len)
+                            {
+                                *dst = first_ov;
+                                self.inline_len += 1;
+                            }
+                            self.overflow_head += 1;
+                        }
+                    }
+                    let normalized = PendingInv::TagPayload {
+                        start,
+                        end,
+                        cluster_id,
+                    };
+                    if let Some(slot) = self.inline.first_mut() {
+                        *slot = normalized;
+                    }
+                    normalized
+                }
+                other => other,
             };
             let ready = match front {
                 PendingInv::ReadySingle { .. } | PendingInv::ReadyExempt { .. } => true,
@@ -757,12 +850,11 @@ impl InvisiblesMachine {
                 } => {
                     let len = '\u{200C}'.len_utf8();
                     let classes = edition.classes('\u{200C}');
-                    let is_debris = debris_side
-                        .is_none_or(|b| opens_text_pub(edition, b))
-                        || opens;
+                    let is_debris = debris_side.is_none_or(|b| opens_text_pub(edition, b)) || opens;
                     let is_ortho = !is_debris
-                        && after_non_mark
-                            .is_some_and(|after| non_joiner_is_orthographic(edition, letter_side, after));
+                        && after_non_mark.is_some_and(|after| {
+                            non_joiner_is_orthographic(edition, letter_side, after)
+                        });
                     for i in 0..count {
                         let at = start + i * len;
                         let end = at + len;
@@ -913,7 +1005,13 @@ impl InvisiblesMachine {
                 // Only wait if `scalar` needs lookahead.
                 let needs = matches!(
                     scalar,
-                    '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{034F}' | '\u{180E}' | '\u{FE0E}' | '\u{FE0F}'
+                    '\u{200C}'
+                        | '\u{200D}'
+                        | '\u{2060}'
+                        | '\u{034F}'
+                        | '\u{180E}'
+                        | '\u{FE0E}'
+                        | '\u{FE0F}'
                 );
                 if needs {
                     break;
@@ -982,13 +1080,7 @@ impl InvisiblesMachine {
             if is_invisible {
                 let word_joiner = scalar == '\u{2060}'
                     && is_word_joining_window(
-                        edition,
-                        self.back3,
-                        self.back2,
-                        self.back1,
-                        next,
-                        ahead2,
-                        ahead3,
+                        edition, self.back3, self.back2, self.back1, next, ahead2, ahead3,
                     );
                 if !word_joiner && at >= self.pair_until {
                     let after_virama = matches!(scalar, '\u{200C}' | '\u{200D}')
@@ -1086,10 +1178,9 @@ impl InvisiblesMachine {
                                         .is_some_and(|scripts| scripts.intersects(self.bengali))
                                 });
                             let joining_form = scalar == '\u{200D}'
-                                && ((self
-                                    .prev_base
-                                    .is_some_and(|c| unicode.joining_type(c) == JoiningType::Dual)
-                                    && next.is_none_or(opens))
+                                && ((self.prev_base.is_some_and(|c| {
+                                    unicode.joining_type(c) == JoiningType::Dual
+                                }) && next.is_none_or(opens))
                                     || (prev_scalar.is_none_or(opens)
                                         && next.is_some_and(|n| self.joins_right(n))));
                             let control = if at < self.control_until {
@@ -1108,7 +1199,8 @@ impl InvisiblesMachine {
                                         Some('\u{200C}'.len_utf8())
                                     }
                                     (Some('\u{200C}'), Some('\u{200D}'))
-                                        if ahead3.is_some_and(|letter| self.joins_right(letter)) =>
+                                        if ahead3
+                                            .is_some_and(|letter| self.joins_right(letter)) =>
                                     {
                                         Some('\u{200C}'.len_utf8() + '\u{200D}'.len_utf8())
                                     }
@@ -1169,11 +1261,7 @@ impl InvisiblesMachine {
                                 });
                             let vowel_separator = scalar == MVS
                                 && separated_final_vowel_window(
-                                    self.back2,
-                                    self.back1,
-                                    next,
-                                    ahead2,
-                                    opens,
+                                    self.back2, self.back1, next, ahead2, opens,
                                 );
                             let mark_after_joiner = matches!(scalar, '\u{200C}' | '\u{200D}')
                                 && is_mark_after_joiner(edition, self.prev_base, next);
@@ -1181,7 +1269,8 @@ impl InvisiblesMachine {
                             let emoji_selector = !is_first_in_cluster
                                 && cluster_ends_here
                                 && matches!(scalar, '\u{FE0E}' | '\u{FE0F}')
-                                && prev_scalar.is_some_and(|c| range_value(edition.tables().emoji, c));
+                                && prev_scalar
+                                    .is_some_and(|c| range_value(edition.tables().emoji, c));
                             #[cfg(not(feature = "emoji-data"))]
                             let emoji_selector = false;
 
