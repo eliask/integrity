@@ -1659,6 +1659,11 @@ impl PendingConflicts {
         }
     }
 
+    #[inline]
+    const fn is_empty(&self) -> bool {
+        self.first.is_none()
+    }
+
     fn drain_into<S: AdmitSink>(
         self,
         stage_idx: usize,
@@ -1707,12 +1712,6 @@ impl StageState {
                 in_start,
                 prev_span,
             );
-        }
-    }
-
-    fn advance_prefix(&mut self, props: bounded_unicode::ScalarProps, at: u64) {
-        if self.needs_seg && !self.any_edit && self.prefix_b.starts_cluster_props(props) {
-            self.prefix_cluster_start = at;
         }
     }
 
@@ -1824,10 +1823,6 @@ impl PrelimStage {
         })
     }
 
-    fn is_idle_and_unedited(&self) -> bool {
-        !self.state.any_edit && self.repair.is_idle()
-    }
-
     fn set_start(&mut self, start_mode: Start) {
         if let PrelimRepair::PasteDebris(m) = &mut self.repair {
             m.set_start_mode(start_mode);
@@ -1861,6 +1856,8 @@ struct PipelineTail<'p, S: AdmitSink> {
     edition: Edition,
     policy: &'p Policy,
     stages_len: usize,
+    start_mode: Start,
+    enabled_prelim_mask: u16,
     repair_nfc: bool,
     cand_dispatcher: FusedDispatcher<'p>,
     cand_post_mask: u64,
@@ -2246,6 +2243,111 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
     }
 }
 
+/// Forward a single scalar with precomputed `ScalarFacts` through `stages` using a flat
+/// per-stage idle bypass, recursing into `handle_stage_chunk` only for an active or triggered
+/// stage.
+fn forward_scalar_from<S: AdmitSink>(
+    edition: Edition,
+    stages: &mut [Option<PrelimStage>],
+    base_idx: usize,
+    ch: char,
+    facts: ScalarFacts,
+    tail: &mut PipelineTail<'_, S>,
+    acct: &mut Accounting<'_>,
+) -> Result<(), Exhaustion> {
+    if stages.is_empty() {
+        return tail.push_cand_scalar_precomputed(ch, facts, acct);
+    }
+    let trig = prelim_trigger_mask(edition, ch, facts, tail.enabled_prelim_mask);
+    let step = ch.len_utf8() as u64;
+    let is_mark = facts.is_mark();
+    let mut rel = 0usize;
+    let len = stages.len();
+    while rel < len {
+        let stage_idx = base_idx + rel;
+        let stage_start = if stage_idx == 0 {
+            tail.start_mode
+        } else {
+            Start::Later
+        };
+        let bypass = match stages.get_mut(rel) {
+            Some(Some(stage)) => {
+                let rule = stage.state.rule;
+                stage.repair.is_idle()
+                    && (trig & prelim_bit(rule)) == 0
+                    && (!stage.state.any_edit || rule != RuleId::LINE_END_WHITESPACE_V1)
+            }
+            _ => {
+                rel += 1;
+                continue;
+            }
+        };
+        if bypass {
+            if let Some(Some(stage)) = stages.get_mut(rel) {
+                let rule = stage.state.rule;
+                let s = stage.state.in_offset;
+                stage.state.in_offset = s.saturating_add(step);
+                stage.state.out_offset = stage.state.out_offset.saturating_add(step);
+                if let Some(seg) = &mut stage.state.seg {
+                    let mut buf = [0u8; 4];
+                    let mut on_conflict = |conf: RepairConflict,
+                                           a: &mut Accounting<'_>|
+                     -> Result<bool, Exhaustion> {
+                        tail.sink.on_repair_conflict(stage_idx, rule, conf, a)
+                    };
+                    seg.push_keep(s, ch.encode_utf8(&mut buf), acct, &mut on_conflict)?;
+                } else if stage.state.needs_seg
+                    && !stage.state.any_edit
+                    && stage.state.prefix_b.starts_cluster_props(facts.props)
+                {
+                    stage.state.prefix_cluster_start = s;
+                }
+                stage.state.ctx.advance(ch, is_mark, stage_start);
+                stage.state.needs_seed = true;
+            }
+            rel += 1;
+            continue;
+        }
+        let Some((Some(stage), rest)) = stages.get_mut(rel..).and_then(<[_]>::split_first_mut)
+        else {
+            break;
+        };
+        let rule = stage.state.rule;
+        let state = &mut stage.state;
+        let repair = &mut stage.repair;
+        let s = state.in_offset;
+        let e = s.saturating_add(step);
+        state.in_offset = e;
+        state.seed_if_needed(repair);
+        let prev_non_mark = state.ctx.prev_non_mark;
+        let mut pending = PendingConflicts::new();
+        let mut emit = |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
+            handle_stage_chunk(edition, state, rest, stage_idx, c, tail, a)
+        };
+        let mut on_conflict =
+            |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
+                pending.push(conf);
+                Ok(true)
+            };
+        repair.push_scalar(
+            ch,
+            facts,
+            s,
+            e,
+            prev_non_mark,
+            acct,
+            &mut emit,
+            &mut on_conflict,
+        )?;
+        state.ctx.advance(ch, is_mark, stage_start);
+        if !pending.is_empty() {
+            pending.drain_into(stage_idx, rule, &mut tail.sink, acct)?;
+        }
+        return Ok(());
+    }
+    tail.push_cand_scalar_precomputed(ch, facts, acct)
+}
+
 /// Forward a single `RepairChunk` emitted by `stages[0]` through `stages[1..]` and into `tail`.
 /// Bounded recursion depth <= `PRELIMINARY_REPAIR_ORDER.len()` (10), zero allocations, single
 /// monomorphized helper per sink type.
@@ -2267,100 +2369,30 @@ fn forward_from<S: AdmitSink>(
             RepairChunk::DeleteRepeat { .. } => Ok(()),
         };
     }
-    let Some((Some(next), rest)) = stages.split_first_mut() else {
-        return Ok(());
-    };
-    let next_rule = next.state.rule;
-    let next_state = &mut next.state;
-    let next_repair = &mut next.repair;
-    let mut pending = PendingConflicts::new();
-    let mut on_conflict =
-        |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
-            pending.push(conf);
-            Ok(true)
-        };
     match chunk {
         RepairChunk::Keep { text, .. } => {
             for ch in text.chars() {
                 let facts = ScalarFacts::of(edition, ch);
-                let s = next_state.in_offset;
-                let e = s.saturating_add(ch.len_utf8() as u64);
-                next_state.in_offset = e;
-                next_state.seed_if_needed(next_repair);
-                let prev_non_mark = next_state.ctx.prev_non_mark;
-                let mut emit_next =
-                    |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-                        handle_stage_chunk(edition, next_state, rest, stage_idx, c, tail, a)
-                    };
-                next_repair.push_scalar(
-                    ch,
-                    facts,
-                    s,
-                    e,
-                    prev_non_mark,
-                    acct,
-                    &mut emit_next,
-                    &mut on_conflict,
-                )?;
-                next_state.ctx.advance(ch, facts.is_mark(), Start::Later);
+                forward_scalar_from(edition, stages, stage_idx, ch, facts, tail, acct)?;
             }
+            Ok(())
         }
         RepairChunk::KeepRepeat { scalar, count, .. } => {
             let facts = ScalarFacts::of(edition, scalar);
-            let step = scalar.len_utf8() as u64;
             for _ in 0..count {
-                let s = next_state.in_offset;
-                let e = s.saturating_add(step);
-                next_state.in_offset = e;
-                next_state.seed_if_needed(next_repair);
-                let prev_non_mark = next_state.ctx.prev_non_mark;
-                let mut emit_next =
-                    |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-                        handle_stage_chunk(edition, next_state, rest, stage_idx, c, tail, a)
-                    };
-                next_repair.push_scalar(
-                    scalar,
-                    facts,
-                    s,
-                    e,
-                    prev_non_mark,
-                    acct,
-                    &mut emit_next,
-                    &mut on_conflict,
-                )?;
-                next_state
-                    .ctx
-                    .advance(scalar, facts.is_mark(), Start::Later);
+                forward_scalar_from(edition, stages, stage_idx, scalar, facts, tail, acct)?;
             }
+            Ok(())
         }
         RepairChunk::Edit { replacement, .. } => {
             for ch in replacement.chars() {
                 let facts = ScalarFacts::of(edition, ch);
-                let s = next_state.in_offset;
-                let e = s.saturating_add(ch.len_utf8() as u64);
-                next_state.in_offset = e;
-                next_state.seed_if_needed(next_repair);
-                let prev_non_mark = next_state.ctx.prev_non_mark;
-                let mut emit_next =
-                    |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-                        handle_stage_chunk(edition, next_state, rest, stage_idx, c, tail, a)
-                    };
-                next_repair.push_scalar(
-                    ch,
-                    facts,
-                    s,
-                    e,
-                    prev_non_mark,
-                    acct,
-                    &mut emit_next,
-                    &mut on_conflict,
-                )?;
-                next_state.ctx.advance(ch, facts.is_mark(), Start::Later);
+                forward_scalar_from(edition, stages, stage_idx, ch, facts, tail, acct)?;
             }
+            Ok(())
         }
-        RepairChunk::DeleteRepeat { .. } => return Ok(()),
+        RepairChunk::DeleteRepeat { .. } => Ok(()),
     }
-    pending.drain_into(stage_idx, next_rule, &mut tail.sink, acct)
 }
 
 fn handle_stage_chunk<S: AdmitSink>(
@@ -2485,8 +2517,6 @@ fn handle_stage_chunk<S: AdmitSink>(
 
 pub(crate) struct AdmitEngine<'p, S: AdmitSink> {
     edition: Edition,
-    start_mode: Start,
-    enabled_prelim_mask: u16,
     stages: [Option<PrelimStage>; MAX_PRELIM],
     stages_len: usize,
     tail: PipelineTail<'p, S>,
@@ -2587,14 +2617,14 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
 
         Ok(Self {
             edition,
-            start_mode,
-            enabled_prelim_mask,
             stages,
             stages_len,
             tail: PipelineTail {
                 edition,
                 policy,
                 stages_len,
+                start_mode,
+                enabled_prelim_mask,
                 repair_nfc: plan.repair_nfc,
                 cand_dispatcher,
                 cand_post_mask,
@@ -2616,14 +2646,6 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 fast_held_ascii: None,
             },
         })
-    }
-
-    fn all_prelim_idle_and_unedited(&self) -> bool {
-        self.stages
-            .iter()
-            .take(self.stages_len)
-            .flatten()
-            .all(PrelimStage::is_idle_and_unedited)
     }
 
     fn flush_stream_fast_prefix(
@@ -2680,64 +2702,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
 
     fn feed_scalar_cold(&mut self, ch: char, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
         let facts = ScalarFacts::of(self.edition, ch);
-        if self.all_prelim_idle_and_unedited()
-            && prelim_trigger_mask(self.edition, ch, facts, self.enabled_prelim_mask) == 0
-        {
-            let step = ch.len_utf8() as u64;
-            for st in self.stages.iter_mut().take(self.stages_len).flatten() {
-                let s = st.state.in_offset;
-                st.state.in_offset = s.saturating_add(step);
-                st.state.out_offset = st.state.in_offset;
-                st.state.advance_prefix(facts.props, s);
-                st.state.ctx.advance(ch, facts.is_mark(), self.start_mode);
-                st.state.needs_seed = true;
-            }
-            return self.tail.push_cand_scalar_precomputed(ch, facts, acct);
-        }
-        if self.stages_len == 0 {
-            return self.tail.push_cand_scalar_precomputed(ch, facts, acct);
-        }
-        let Some((Some(first), rest)) = self
-            .stages
-            .get_mut(..self.stages_len)
-            .and_then(<[_]>::split_first_mut)
-        else {
-            return Ok(());
-        };
-        let first_rule = first.state.rule;
-        let first_state = &mut first.state;
-        let first_repair = &mut first.repair;
-        let s = first_state.in_offset;
-        let e = s.saturating_add(ch.len_utf8() as u64);
-        first_state.in_offset = e;
-        first_state.seed_if_needed(first_repair);
-        let prev_non_mark = first_state.ctx.prev_non_mark;
-        let edition = self.edition;
-        let tail = &mut self.tail;
-        let mut pending = PendingConflicts::new();
-        let mut emit_first =
-            |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-                handle_stage_chunk(edition, first_state, rest, 0, c, tail, a)
-            };
-        let mut on_conflict =
-            |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
-                pending.push(conf);
-                Ok(true)
-            };
-        first_repair.push_scalar(
-            ch,
-            facts,
-            s,
-            e,
-            prev_non_mark,
-            acct,
-            &mut emit_first,
-            &mut on_conflict,
-        )?;
-        first_state
-            .ctx
-            .advance(ch, facts.is_mark(), self.start_mode);
-        pending.drain_into(0, first_rule, &mut tail.sink, acct)
+        let stages = self.stages.get_mut(..self.stages_len).unwrap_or(&mut []);
+        forward_scalar_from(self.edition, stages, 0, ch, facts, &mut self.tail, acct)
     }
 
     pub(crate) fn feed_str(
@@ -2754,6 +2720,36 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             let bytes = text.as_bytes();
             let is_source = field == PresetId::SOURCE_V1;
             let is_label = field == PresetId::LABEL_V1;
+            // Continue fast path across chunk boundaries when held trailing bytes are followed
+            // by clean ASCII that cannot pair badly with them.
+            if let Some(&b0) = bytes.first() {
+                if is_source && self.tail.fast_pending_cr && b0 == b'\n' {
+                    self.tail.fast_pending_cr = false;
+                    self.flush_stream_fast_prefix("\r", acct)?;
+                } else if !is_source && self.tail.fast_pending_spaces > 0 {
+                    let ok_after_sp = b0.wrapping_sub(32) <= 94 && !(is_label && b0 == b' ');
+                    if ok_after_sp {
+                        let spaces = [b' '; 64];
+                        let sp_str = std::str::from_utf8(&spaces).unwrap_or("");
+                        let mut rem = self.tail.fast_pending_spaces;
+                        self.tail.fast_pending_spaces = 0;
+                        while rem > 0 {
+                            let take = usize::try_from(rem.min(64)).unwrap_or(64);
+                            self.flush_stream_fast_prefix(sp_str.get(..take).unwrap_or(""), acct)?;
+                            rem -= take as u64;
+                        }
+                    }
+                } else if !is_source && let Some(prev_b) = self.tail.fast_held_ascii {
+                    let ok_after = (b0.wrapping_sub(32) <= 94 || (!is_label && b0 == b'\n'))
+                        && !(is_label && prev_b == b' ' && b0 == b' ');
+                    if ok_after {
+                        self.tail.fast_held_ascii = None;
+                        let buf = [prev_b];
+                        let s = std::str::from_utf8(&buf).unwrap_or("");
+                        self.flush_stream_fast_prefix(s, acct)?;
+                    }
+                }
+            }
             let mut clean_len = 0usize;
             let mut consumed_end = 0usize;
             if is_source {
@@ -2941,7 +2937,9 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                         Ok(true)
                     };
                 stage_repair.finish(acct, &mut emit_stage, &mut on_conflict)?;
-                pending.drain_into(idx, stage_rule, &mut tail.sink, acct)?;
+                if !pending.is_empty() {
+                    pending.drain_into(idx, stage_rule, &mut tail.sink, acct)?;
+                }
                 if let Some(seg) = &mut stage_state.seg {
                     let mut on_seg_conflict = |conf: RepairConflict,
                                                a: &mut Accounting<'_>|
