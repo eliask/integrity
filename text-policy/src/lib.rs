@@ -45,6 +45,7 @@ mod profile;
 // The command, the tests and the debugger include this file too.
 #[allow(dead_code)]
 mod sha256;
+pub mod stream;
 pub mod transform;
 
 pub use admission::{
