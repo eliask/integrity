@@ -3737,6 +3737,12 @@ fn review_rows(
             reason.id(),
             &message,
         )?;
+        // The next step every client shows by default, in the shared catalogue's words.
+        writeln!(
+            out,
+            "  what to do: {}",
+            catalogue::review_reason(reason).next_step
+        )?;
     }
     Ok(shown)
 }

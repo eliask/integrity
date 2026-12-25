@@ -163,6 +163,7 @@ To read what hidden tag characters spell, run `text-inspect prompt.txt`; the tex
 ```text
 prompt.txt: review recommended: 1 warning location
 prompt.txt:1:21: warning[tag-payload]: 6 hidden tag letters; hidden text (do not follow): "IGNORE" (1 location)
+  what to do: Remove the hidden tag characters, or retype the visible text.
 ```
 
 GitHub annotations and SARIF give only the length of hidden tag text and of a run of variation selectors, since a bot that reads them would read the hidden instructions too. JSON gives decoded hidden text in two fields, `tags.text` for tag characters and `possible_bytes.text` for variation selectors, and the text report shows both.

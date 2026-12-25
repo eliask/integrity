@@ -25,11 +25,12 @@ The examples below write `text-inspect` for `target/release/text-inspect`.
 
 ## Read a report
 
-Without a policy, each file gets a headline and one line per kind of warning, at its first location, in the order of the text:
+Without a policy, each file gets a headline and one line per kind of warning, at its first location, in the order of the text, with what to do in the words of the shared catalogue that the debugger and the browser extension show:
 
 ```text
 copied.txt: review recommended: 2 warning locations
 copied.txt:2:1: warning[zero-width-space]: U+200B ZERO WIDTH SPACE (2 locations)
+  what to do: Remove the hidden spacing. Retyping the word removes it.
   Layout: Tab (1, first U+0009 CHARACTER TABULATION at 2:4)
 ```
 

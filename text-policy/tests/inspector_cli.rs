@@ -813,7 +813,9 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
         text(&human),
         "<stdin>: review recommended: 2 warning locations\n\
          <stdin>:2:1: warning[escape]: U+001B ESCAPE (1 location)\n\
-         <stdin>:2:2: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (1 location)\n"
+         \x20 what to do: Remove the escape character before pasting the text into a terminal.\n\
+         <stdin>:2:2: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (1 location)\n\
+         \x20 what to do: Remove it. The text then displays in the order it is stored.\n"
     );
     let clear = pipe(&[], b"plain text\n");
     assert_eq!(clear.status.code(), Some(0));
