@@ -506,7 +506,12 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "edition-u18")]
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "anatomy",
+        feature = "emoji-data",
+        feature = "ivd-data"
+    ))]
     #[test]
     fn complete_json_in_position_order_matches_cloned_path() {
         use super::{write_complete_json_in_position_order, write_json};
