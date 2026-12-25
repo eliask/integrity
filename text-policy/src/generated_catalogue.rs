@@ -53,7 +53,7 @@ pub(crate) static RULES: [RuleText; 32] = [
         id: "invisibles@1",
         title: "Invisible characters",
         summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.",
-        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala and other documented joiners before a virama, a Persian suffix after a number, a joined form at a word's start or end, and Arabic and documented Indic ligature control), Hebrew meteg, canonical-order CGJ, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own",
+        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala and other documented joiners before a virama, a Persian suffix after a number, a joined form at a word's start or end, and Arabic and documented Indic ligature control), Hebrew meteg, canonical-order CGJ, the Mongolian vowel separator before a word-final A or E, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own",
         content_label: None,
         repair_effect: None,
         next_step: "Remove the invisible character; if it is inside a word, retyping the word removes it.",
@@ -97,7 +97,7 @@ pub(crate) static RULES: [RuleText; 32] = [
         id: "styled-alphanumerics@1",
         title: "Styled letters and digits",
         summary: "Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly.",
-        description: "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, the Roman numerals U+2160 to U+217F, and the parenthesized, bracketed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A",
+        description: "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, the Roman numerals U+2160 to U+217F, and the parenthesized, bracketed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A, except U+00B2 and U+00B3 as the exponent that ends a unit symbol, as in m U+00B2: after a letter, past combining marks, or a letter and a full stop, and before no digit, mark or letter of that letter's script",
         content_label: None,
         repair_effect: None,
         next_step: "Replace the styled letters and digits with ordinary ones.",
@@ -196,7 +196,7 @@ pub(crate) static RULES: [RuleText; 32] = [
         id: "paste-debris@1",
         title: "Hidden paste characters",
         summary: "A byte-order mark at the start, word joiners beside a space or another invisible character, and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. A zero-width space that separates Thai, Khmer, Lao, Myanmar or Japanese kana words, or a zero-width space or word joiner between two Hangul compatibility jamo, passes, and of several zero-width spaces in a row there one is kept. A byte-order mark inside the text is left to the check for invisible characters, because it can be an old no-break space or the signature of a joined file.",
-        description: "A byte-order mark (U+FEFF) that starts the text; word joiners (U+2060) outside word-joining context and not between two Hangul compatibility jamo; zero-width spaces (U+200B) outside Southeast Asian or Japanese kana word-break context, Hangul compatibility jamo separation, or a virama-to-letter boundary, and each after the first of a run in a word-break or jamo-separation context; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them (except unresolved spellings)",
+        description: "A byte-order mark (U+FEFF) that starts the text; word joiners (U+2060) outside word-joining context and not between two Hangul compatibility jamo; zero-width spaces (U+200B) outside Southeast Asian or Japanese kana word-break context, Hangul compatibility jamo separation, or a virama-to-letter boundary, and each after the first of a run in a word-break or jamo-separation context; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them (except unresolved spellings); and each direction mark or soft hyphen that repeats the one before it, past U+200B and U+2060",
         content_label: None,
         repair_effect: Some("removes them"),
         next_step: "Remove the hidden character. Retyping the word removes it.",
@@ -423,6 +423,13 @@ pub(crate) static REASONS: [Explanation; 26] = [
         found: "contains a character this field does not accept",
     },
     Explanation {
+        id: "repertoire:emoji",
+        explanation: "An emoji, which no writing-system pack includes, so a field restricted to packs refuses it.",
+        next_step: "Remove the emoji, or let the field accept any writing system, the only repertoire that takes emoji: the same preset with no packs, or a custom policy whose repertoire is any. No policy adds emoji to a pack.",
+        noun: "an emoji this field does not accept",
+        found: "contains an emoji this field does not accept",
+    },
+    Explanation {
         id: "repertoire:unsupported_spelling",
         explanation: "A letter with accents spelled in a way the field's character set does not support.",
         next_step: "This field's character set does not cover this spelling, which some languages, such as Yoruba, need; the field must accept any writing system to take it.",
@@ -556,13 +563,6 @@ pub(crate) static REASONS: [Explanation; 26] = [
         found: "contains a repeated zero-width space",
     },
     Explanation {
-        id: "match:final_virama_non_joiner",
-        explanation: "A zero width non-joiner after a virama at the end of a word. Kannada, Malayalam, Odia, Telugu and Nepali text has it, but no standard or orthographic source says what it does there, so it is not removed automatically: removing it could change how someone wrote the word.",
-        next_step: "Check the word: if the non-joiner does nothing there, remove it; if it does, this field cannot take the spelling yet.",
-        noun: "a non-joiner after a virama at the end of a word",
-        found: "contains a non-joiner after a virama at the end of a word",
-    },
-    Explanation {
         id: "match:virama_joiner_pair",
         explanation: "A zero width joiner and a zero width non-joiner together after a virama. Kannada text has the pair, but no source says which of the two the word needs, so neither is removed automatically.",
         next_step: "Check the word and keep the one control it needs, if any.",
@@ -600,26 +600,26 @@ pub(crate) static REASONS: [Explanation; 26] = [
 ];
 
 pub(crate) const REPERTOIRE_OUTSIDE_REPERTOIRE: usize = 0;
-pub(crate) const REPERTOIRE_UNSUPPORTED_SPELLING: usize = 1;
-pub(crate) const REPERTOIRE_INVALID_MARK_SEQUENCE: usize = 2;
-pub(crate) const REPERTOIRE_IDEOGRAPHIC_SPACE_CONTEXT: usize = 3;
-pub(crate) const REPAIR_CONFLICT_STILL_MATCHES: usize = 4;
-pub(crate) const REPAIR_CONFLICT_CHANGES_GRAPHEME_SEGMENTATION: usize = 5;
-pub(crate) const REPAIR_CONFLICT_ATTACHED_AFTER_WHITESPACE: usize = 6;
-pub(crate) const LIMIT_MAX: usize = 7;
-pub(crate) const LIMIT_MIN: usize = 8;
-pub(crate) const INVALID_ENCODING_INVALID_UTF8: usize = 9;
-pub(crate) const INVALID_ENCODING_UNPAIRED_HIGH_SURROGATE: usize = 10;
-pub(crate) const INVALID_ENCODING_UNPAIRED_LOW_SURROGATE: usize = 11;
-pub(crate) const INVALID_ENCODING_ODD_UTF16_BYTE_LENGTH: usize = 12;
-pub(crate) const RESOURCE_INPUT: usize = 13;
-pub(crate) const RESOURCE_OUTPUT: usize = 14;
-pub(crate) const RESOURCE_STORAGE: usize = 15;
-pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 16;
-pub(crate) const SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT: usize = 17;
-pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 18;
-pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 19;
-pub(crate) const MATCH_FINAL_VIRAMA_NON_JOINER: usize = 20;
+pub(crate) const REPERTOIRE_EMOJI: usize = 1;
+pub(crate) const REPERTOIRE_UNSUPPORTED_SPELLING: usize = 2;
+pub(crate) const REPERTOIRE_INVALID_MARK_SEQUENCE: usize = 3;
+pub(crate) const REPERTOIRE_IDEOGRAPHIC_SPACE_CONTEXT: usize = 4;
+pub(crate) const REPAIR_CONFLICT_STILL_MATCHES: usize = 5;
+pub(crate) const REPAIR_CONFLICT_CHANGES_GRAPHEME_SEGMENTATION: usize = 6;
+pub(crate) const REPAIR_CONFLICT_ATTACHED_AFTER_WHITESPACE: usize = 7;
+pub(crate) const LIMIT_MAX: usize = 8;
+pub(crate) const LIMIT_MIN: usize = 9;
+pub(crate) const INVALID_ENCODING_INVALID_UTF8: usize = 10;
+pub(crate) const INVALID_ENCODING_UNPAIRED_HIGH_SURROGATE: usize = 11;
+pub(crate) const INVALID_ENCODING_UNPAIRED_LOW_SURROGATE: usize = 12;
+pub(crate) const INVALID_ENCODING_ODD_UTF16_BYTE_LENGTH: usize = 13;
+pub(crate) const RESOURCE_INPUT: usize = 14;
+pub(crate) const RESOURCE_OUTPUT: usize = 15;
+pub(crate) const RESOURCE_STORAGE: usize = 16;
+pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 17;
+pub(crate) const SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT: usize = 18;
+pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 19;
+pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 20;
 pub(crate) const MATCH_VIRAMA_JOINER_PAIR: usize = 21;
 pub(crate) const MATCH_CHILLU_NON_JOINER: usize = 22;
 pub(crate) const MATCH_VIRAMA_ZERO_WIDTH_SPACE: usize = 23;
@@ -819,8 +819,8 @@ pub(crate) static REVIEW_REASONS: [Explanation; 41] = [
     },
     Explanation {
         id: "boundary-non-joiner",
-        explanation: "A zero width non-joiner at the edge of a word, as Persian writing uses it.",
-        next_step: "Nothing; it is normal in Persian text.",
+        explanation: "A zero width non-joiner at the edge of a word, as Persian writing uses it, or after a virama that ends a word, where Indic keyboards delete it and it changes nothing.",
+        next_step: "Nothing; it is normal in Persian text, and after a virama the policies that clean pasted text remove it.",
         noun: "a zero width non-joiner at the edge of a word",
         found: "contains a zero width non-joiner at the edge of a word",
     },

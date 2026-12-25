@@ -1,6 +1,6 @@
 //! Rules that judge each scalar by itself.
 
-use super::context::is_direction_mark;
+use super::context::{is_direction_mark, is_unit_exponent};
 use super::{Emit, Event};
 use crate::{Class, Edition, Exhaustion, MatchKind, RuleId, range_value};
 
@@ -64,6 +64,13 @@ pub(super) fn scalar_rule(
                     ) =>
             {
                 Event::complete(span, kind)
+            }
+            // A superscript two or three that ends a unit symbol is ordinary spelling.
+            RuleId::STYLED_ALPHANUMERICS_V1
+                if matches!(scalar, '\u{00B2}' | '\u{00B3}')
+                    && is_unit_exponent(edition, text.get(..at).unwrap_or(""), chars.as_str()) =>
+            {
+                continue;
             }
             RuleId::STYLED_ALPHANUMERICS_V1 => {
                 match range_value(edition.tables().styled_compatibility, scalar) {

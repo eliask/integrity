@@ -102,7 +102,7 @@ export interface Repair {
 /** What a rule or the repertoire found. `scalar` and `name` name one scalar; `name` otherwise describes the match. `classes` comes with kind `scalar`, `tag` with `styled_compatibility`. */
 export interface Match {
   classes?: string[];
-  kind: "scalar" | "styled_compatibility" | "tag_payload" | "emoji" | "non_nfc" | "crlf" | "cr" | "hard_break" | "line_end_whitespace" | "outer_whitespace" | "repeated_spaces" | "outside_repertoire" | "unsupported_spelling" | "invalid_mark_sequence" | "excessive_marks" | "blank_field" | "ideographic_space_context" | "mixed_script_word" | "repeated_word_break" | "mark_after_joiner" | "final_virama_non_joiner" | "virama_joiner_pair" | "chillu_non_joiner" | "virama_zero_width_space" | "ol_chiki_non_joiner" | "sinhala_vowel_sign_non_joiner";
+  kind: "scalar" | "styled_compatibility" | "tag_payload" | "emoji" | "non_nfc" | "crlf" | "cr" | "hard_break" | "line_end_whitespace" | "outer_whitespace" | "repeated_spaces" | "outside_repertoire" | "unsupported_spelling" | "invalid_mark_sequence" | "excessive_marks" | "blank_field" | "ideographic_space_context" | "mixed_script_word" | "repeated_word_break" | "mark_after_joiner" | "virama_joiner_pair" | "chillu_non_joiner" | "virama_zero_width_space" | "ol_chiki_non_joiner" | "sinhala_vowel_sign_non_joiner";
   name: string;
   scalar?: number;
   tag?: "<font>" | "<super>" | "<sub>" | "<circle>" | "<square>" | "<compat>";

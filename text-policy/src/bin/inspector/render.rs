@@ -15,7 +15,7 @@ use text_policy::inspection::review::{
 };
 use text_policy::transform::{Manual, Recipe, Transformed};
 use text_policy::{
-    Accepted, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
+    Accepted, Action, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
     EncodingFailure, Finding, Input, LimitBounds, Location, MatchKind, OffsetUnit, OperationError,
     Options, PackId, PackSet, Policy, PolicyBuilder, Reason, Refused, Repertoire, Resource, RuleId,
     Subject, Unit, Violation, catalogue, escape,
@@ -983,9 +983,6 @@ impl fmt::Display for MatchText {
             MatchKind::MarkAfterJoiner { .. } => {
                 out.write_str(" before a vowel mark, which belongs before the joiner")?;
             }
-            MatchKind::FinalViramaNonJoiner { .. } => {
-                out.write_str(" after a virama at the end of a word")?;
-            }
             MatchKind::ChilluNonJoiner { .. } => out.write_str(" after a Malayalam chillu")?,
             MatchKind::ViramaZeroWidthSpace { .. } => {
                 out.write_str(" between a virama and a letter, which removing it would join")?;
@@ -1004,6 +1001,7 @@ impl fmt::Display for MatchText {
                 ))?;
                 if scalar == '\u{200C}' {
                     out.write_str(concat!(
+                        " and no space, punctuation or end of text after it",
                         ", or letters of one cursive script on both sides or an Arabic-script",
                         " digit before a letter of that script,",
                         " and no space, punctuation or end of text beside it",
@@ -2438,6 +2436,17 @@ fn repertoire_remedy(edition: Edition, scalar: char, script: &str) -> String {
         named => named,
     };
     match covering.as_slice() {
+        // No pack includes emoji: name the repertoire that takes them.
+        [] if PolicyBuilder::new(edition)
+            .action(RuleId::EMOJI_V1, Action::Reject)
+            .build()
+            .ok()
+            .and_then(|policy| policy.admit(Input::str(text), &Options::for_max_input(4)).ok())
+            .is_some_and(|admission| matches!(admission, Admission::Refuse(_))) =>
+        {
+            "; no pack includes emoji: a policy whose repertoire is any, such as label@1:any, takes it"
+                .to_owned()
+        }
         [] => format!(
             "; no pack covers {what}, so only a field that accepts any writing system takes it"
         ),

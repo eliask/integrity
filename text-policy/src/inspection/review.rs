@@ -933,7 +933,8 @@ impl Group {
     }
 
     /// The location: its best reason is primary. A non-joiner at a word boundary between
-    /// Arabic-script letters is quiet whatever else matched it, as the extension decided.
+    /// Arabic-script letters, or after a virama at the end of a word, is quiet whatever else
+    /// matched it, as the extension decided for the first.
     fn finish(&self) -> Loc {
         let mut reasons = Reasons(self.reasons);
         if reasons.contains(Reason::BoundaryNonJoiner) {
@@ -1172,14 +1173,21 @@ impl Classifier<'_> {
 
     /// What the scan of scalar facts reports: the scalars [`Classifier::scalar_reason`] fixes,
     /// except CR, which `cr@1` reports with its LF; and each compatibility character that no
-    /// rule of the review reports, such as a ligature, which NFKC spells with other characters.
+    /// rule of the review reports, such as a ligature, which NFKC spells with other characters,
+    /// or a superscript two or three ending a unit symbol, which `styled-alphanumerics@1` passes.
     fn scan_reason(&self, scalar: char, at: usize) -> Option<Reason> {
         if scalar == '\r' {
             return None;
         }
         self.scalar_reason(scalar, at).or_else(|| {
-            range_value(self.edition.tables().compatibility_notes, scalar)
-                .then_some(Reason::Typography)
+            (range_value(self.edition.tables().compatibility_notes, scalar)
+                || (matches!(scalar, '\u{00B2}' | '\u{00B3}')
+                    && matchers::context::is_unit_exponent(
+                        self.edition,
+                        self.text.get(..at).unwrap_or(""),
+                        self.text.get(at + scalar.len_utf8()..).unwrap_or(""),
+                    )))
+            .then_some(Reason::Typography)
         })
     }
 
@@ -1209,9 +1217,16 @@ impl Classifier<'_> {
             RuleId::INVISIBLES_V1 | RuleId::PASTE_DEBRIS_V1 => match kind {
                 MatchKind::Scalar {
                     scalar: '\u{200C}', ..
-                } if rule == RuleId::PASTE_DEBRIS_V1 && self.non_joiner_in_arabic(span) => {
+                } if rule == RuleId::PASTE_DEBRIS_V1
+                    && (self.non_joiner_in_arabic(span.clone())
+                        || self.non_joiner_after_virama(span.start)) =>
+                {
                     Reason::BoundaryNonJoiner
                 }
+                // A soft hyphen that repeats the one before it is the paste-debris match.
+                MatchKind::Scalar {
+                    scalar: '\u{00AD}', ..
+                } => Reason::SoftHyphen,
                 MatchKind::Scalar { scalar, classes } => invisible_reason(scalar, classes),
                 MatchKind::RepeatedWordBreak { .. } => Reason::ZeroWidthSpace,
                 MatchKind::MarkAfterJoiner { .. } => Reason::Joiner,
@@ -1344,6 +1359,18 @@ impl Classifier<'_> {
             .get(span.end..)
             .and_then(|tail| tail.chars().find(|&c| !unicode.is_mark(c)));
         before.is_some_and(letter) || after.is_some_and(letter)
+    }
+
+    /// Whether the non-joiner that starts at `at`, which `paste-debris@1` matched, follows a
+    /// virama, past the earlier non-joiners of its run: one that ends a word, which keyboards for
+    /// the Indic scripts delete before a space or punctuation and which changes nothing there.
+    fn non_joiner_after_virama(&self, at: usize) -> bool {
+        self.text.get(..at).is_some_and(|head| {
+            head.chars()
+                .rev()
+                .find(|&c| c != '\u{200C}')
+                .is_some_and(|c| matchers::context::is_virama(self.edition, c))
+        })
     }
 
     /// Whether the nearest letters on each side of a non-joiner, looked for past at most four

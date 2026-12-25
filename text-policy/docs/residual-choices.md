@@ -26,11 +26,11 @@ Each entry is a plain spelling and a variant that can display the same. **Kept**
 - **A soft hyphen inside a word**: plain `example`, variant `ex\u{00AD}ample`
   - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`soft-hyphens@1`). `source@1`: Refuses (`soft-hyphens@1`).
 - **Two soft hyphens for one**: plain `ex\u{00AD}ample`, variant `ex\u{00AD}\u{00AD}ample`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs both to one spelling (`soft-hyphens@1`). `source@1`: Refuses both.
+  - **Presets.** `prose@1`: Repairs to the plain spelling (`paste-debris@1`). `label@1`: Repairs both to one spelling (`soft-hyphens@1`). `source@1`: Refuses both.
 - **U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text**: plain `a b`, variant `a\u{200E} b`
   - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`).
 - **Two left-to-right marks for one**: plain `a\u{200E} b`, variant `a\u{200E}\u{200E} b`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses both. `source@1`: Refuses both.
+  - **Presets.** `prose@1`: Repairs to the plain spelling (`paste-debris@1`). `label@1`: Refuses both. `source@1`: Refuses both.
 - **U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right**: plain `\u{06A9}\u{0627}\u{0631}\u{0647}\u{0627}`, variant `\u{06A9}\u{0627}\u{0631}\u{200C}\u{0647}\u{0627}`
   - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
 - **U+200D ZERO WIDTH JOINER between two joining Arabic letters, which asks for no ligature**: plain `\u{0643}\u{062A}\u{0627}\u{0628}`, variant `\u{0643}\u{200D}\u{062A}\u{0627}\u{0628}`
@@ -64,7 +64,7 @@ Each entry is a plain spelling and a variant that can display the same. **Kept**
 - **A decomposed accent for a precomposed letter**: plain `caf\u{00E9}`, variant `cafe\u{0301}`
   - **Presets.** `prose@1`: Repairs to the plain spelling (`non-nfc@1`). `label@1`: Repairs to the plain spelling (`non-nfc@1`). `source@1`: **Kept**.
 
-Of these 28 choices, `prose@1` keeps 25, `label@1` keeps 12 and `source@1` keeps 24.
+Of these 28 choices, `prose@1` keeps 23, `label@1` keeps 12 and `source@1` keeps 24.
 <!-- END GENERATED: admission -->
 
 ## Which of them look identical
@@ -288,15 +288,15 @@ A preset could close a choice by refusing or repairing it. The cost is the ordin
 | U+00A0 | 1,492 | 48 | 1,438 | 0 | 1,491 |
 | U+202F | 39 | 2 | 39 | 0 | 39 |
 | other typographic spaces | 64 | 1 | 64 | 0 | 64 |
-| two spaces in a row | 6,136 | 106 | 5,494 | 0 | 6,022 |
+| two spaces in a row | 6,136 | 106 | 5,494 | 0 | 6,025 |
 | U+2010, U+2011 | 55 | 5 | 55 | 0 | 55 |
 | U+00AD | 12 | 4 | 12 | 0 | 0 |
 | repeated U+00AD | 0 | 0 | 0 | 0 | 0 |
 | direction marks | 67 | 6 | 67 | 0 | 0 |
 | direction marks with no right-to-left letter | 15 | 1 | 15 | 0 | 0 |
-| repeated direction marks | 2 | 2 | 2 | 0 | 0 |
+| repeated direction marks | 2 | 2 | 0 | 0 | 0 |
 | U+200C after a right-joining Arabic letter | 31 | 3 | 31 | 31 | 29 |
-| U+200B between Southeast Asian letters | 1,339 | 4 | 1,334 | 1,323 | 714 |
+| U+200B between Southeast Asian letters | 1,339 | 4 | 1,334 | 1,325 | 714 |
 | variation selectors | 0 | 0 | 0 | 0 | 0 |
 | Cyrillic or Greek letter in a Latin word | 2,513 | 28 | 2,513 | 30 | 2,513 |
 | Roman numerals | 0 | 0 | 0 | 0 | 0 |

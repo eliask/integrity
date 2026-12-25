@@ -229,7 +229,7 @@ fixture-maths	script/sc/Latn@1	125	13	13	239	523012.6	1000.0	27	fixtures/attenti
 fixture-maths	script/sc/Zyyy@1	114	13	13	239	476987.4	1000.0	15	fixtures/attention-1/maths/area-unit
 fixture-maths	script/scx/Latn@1	125	13	13	239	523012.6	1000.0	27	fixtures/attention-1/maths/number-sets
 fixture-maths	script/scx/Zyyy@1	114	13	13	239	476987.4	1000.0	15	fixtures/attention-1/maths/area-unit
-fixture-maths	rule/styled-alphanumerics@1	14	10	13	239	58577.4	769.2	2	fixtures/attention-1/maths/area-unit
+fixture-maths	rule/styled-alphanumerics@1	10	7	13	239	41841.0	538.5	2	fixtures/attention-1/maths/number-sets
 fixture-maths	repertoire/cyrillic-text@1	143	13	13	239	598326.4	1000.0	29	fixtures/attention-1/maths/number-sets
 fixture-maths	repertoire/east-asian-text@1	143	13	13	239	598326.4	1000.0	29	fixtures/attention-1/maths/number-sets
 fixture-maths	repertoire/greek-text@1	143	13	13	239	598326.4	1000.0	29	fixtures/attention-1/maths/number-sets

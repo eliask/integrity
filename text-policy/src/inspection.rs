@@ -177,6 +177,7 @@ impl InvisibleExemption {
             Self::MetegJoiner => 8,
             Self::ArabicLigatureControl => 9,
             Self::IndicLigatureControl => 10,
+            Self::VowelSeparator => 11,
         }
     }
 }
