@@ -3973,7 +3973,7 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
     );
     assert!(
         report.contains(
-            "    what to do: Remove the direction control so text displays in stored order."
+            "    what to do: Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it."
         ),
         "{report}"
     );

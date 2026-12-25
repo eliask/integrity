@@ -30,42 +30,6 @@ impl CodePageReadings {
     }
 }
 
-/// Exact table for `0x80..=0x9F` in Windows-1252 and code page 850.
-const TABLE: [(Option<char>, Option<char>); 32] = [
-    (Some('\u{20AC}'), Some('\u{00C7}')), // 0x80
-    (None, Some('\u{00FC}')),             // 0x81
-    (Some('\u{201A}'), Some('\u{00E9}')), // 0x82
-    (Some('\u{0192}'), Some('\u{00E2}')), // 0x83
-    (Some('\u{201E}'), Some('\u{00E4}')), // 0x84
-    (Some('\u{2026}'), Some('\u{00E0}')), // 0x85
-    (Some('\u{2020}'), Some('\u{00E5}')), // 0x86
-    (Some('\u{2021}'), Some('\u{00E7}')), // 0x87
-    (Some('\u{02C6}'), Some('\u{00EA}')), // 0x88
-    (Some('\u{2030}'), Some('\u{00EB}')), // 0x89
-    (Some('\u{0160}'), Some('\u{00E8}')), // 0x8A
-    (Some('\u{2039}'), Some('\u{00EF}')), // 0x8B
-    (Some('\u{0152}'), Some('\u{00EE}')), // 0x8C
-    (None, Some('\u{00EC}')),             // 0x8D
-    (Some('\u{017D}'), Some('\u{00C4}')), // 0x8E
-    (None, Some('\u{00C5}')),             // 0x8F
-    (None, Some('\u{00C9}')),             // 0x90
-    (Some('\u{2018}'), Some('\u{00E6}')), // 0x91
-    (Some('\u{2019}'), Some('\u{00C6}')), // 0x92
-    (Some('\u{201C}'), Some('\u{00F4}')), // 0x93
-    (Some('\u{201D}'), Some('\u{00F6}')), // 0x94
-    (Some('\u{2022}'), Some('\u{00F2}')), // 0x95
-    (Some('\u{2013}'), Some('\u{00FB}')), // 0x96
-    (Some('\u{2014}'), Some('\u{00F9}')), // 0x97
-    (Some('\u{02DC}'), Some('\u{00FF}')), // 0x98
-    (Some('\u{2122}'), Some('\u{00D6}')), // 0x99
-    (Some('\u{0161}'), Some('\u{00DC}')), // 0x9A
-    (Some('\u{203A}'), Some('\u{00F8}')), // 0x9B
-    (Some('\u{0153}'), Some('\u{00A3}')), // 0x9C
-    (None, Some('\u{00D8}')),             // 0x9D
-    (Some('\u{017E}'), Some('\u{00D7}')), // 0x9E
-    (Some('\u{0178}'), Some('\u{0192}')), // 0x9F
-];
-
 /// Whether `scalar` is a C1 control character (`U+0080..=U+009F`).
 pub const fn is_c1(scalar: char) -> bool {
     matches!(scalar, '\u{0080}'..='\u{009F}')
@@ -74,11 +38,41 @@ pub const fn is_c1(scalar: char) -> bool {
 /// The Windows-1252 and code page 850 readings for a C1 control character, or `None` for any
 /// other scalar.
 pub const fn readings(scalar: char) -> Option<CodePageReadings> {
-    let code = scalar as u32;
-    if code < 0x80 || code > 0x9F {
-        return None;
-    }
-    let (windows_1252, cp850) = TABLE[(code - 0x80) as usize];
+    let (windows_1252, cp850) = match scalar {
+        '\u{0080}' => (Some('\u{20AC}'), Some('\u{00C7}')),
+        '\u{0081}' => (None, Some('\u{00FC}')),
+        '\u{0082}' => (Some('\u{201A}'), Some('\u{00E9}')),
+        '\u{0083}' => (Some('\u{0192}'), Some('\u{00E2}')),
+        '\u{0084}' => (Some('\u{201E}'), Some('\u{00E4}')),
+        '\u{0085}' => (Some('\u{2026}'), Some('\u{00E0}')),
+        '\u{0086}' => (Some('\u{2020}'), Some('\u{00E5}')),
+        '\u{0087}' => (Some('\u{2021}'), Some('\u{00E7}')),
+        '\u{0088}' => (Some('\u{02C6}'), Some('\u{00EA}')),
+        '\u{0089}' => (Some('\u{2030}'), Some('\u{00EB}')),
+        '\u{008A}' => (Some('\u{0160}'), Some('\u{00E8}')),
+        '\u{008B}' => (Some('\u{2039}'), Some('\u{00EF}')),
+        '\u{008C}' => (Some('\u{0152}'), Some('\u{00EE}')),
+        '\u{008D}' => (None, Some('\u{00EC}')),
+        '\u{008E}' => (Some('\u{017D}'), Some('\u{00C4}')),
+        '\u{008F}' => (None, Some('\u{00C5}')),
+        '\u{0090}' => (None, Some('\u{00C9}')),
+        '\u{0091}' => (Some('\u{2018}'), Some('\u{00E6}')),
+        '\u{0092}' => (Some('\u{2019}'), Some('\u{00C6}')),
+        '\u{0093}' => (Some('\u{201C}'), Some('\u{00F4}')),
+        '\u{0094}' => (Some('\u{201D}'), Some('\u{00F6}')),
+        '\u{0095}' => (Some('\u{2022}'), Some('\u{00F2}')),
+        '\u{0096}' => (Some('\u{2013}'), Some('\u{00FB}')),
+        '\u{0097}' => (Some('\u{2014}'), Some('\u{00F9}')),
+        '\u{0098}' => (Some('\u{02DC}'), Some('\u{00FF}')),
+        '\u{0099}' => (Some('\u{2122}'), Some('\u{00D6}')),
+        '\u{009A}' => (Some('\u{0161}'), Some('\u{00DC}')),
+        '\u{009B}' => (Some('\u{203A}'), Some('\u{00F8}')),
+        '\u{009C}' => (Some('\u{0153}'), Some('\u{00A3}')),
+        '\u{009D}' => (None, Some('\u{00D8}')),
+        '\u{009E}' => (Some('\u{017E}'), Some('\u{00D7}')),
+        '\u{009F}' => (Some('\u{0178}'), Some('\u{0192}')),
+        _ => return None,
+    };
     Some(CodePageReadings {
         windows_1252,
         cp850,
