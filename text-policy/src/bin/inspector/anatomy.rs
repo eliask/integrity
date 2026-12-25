@@ -647,6 +647,9 @@ fn human_anatomy(
         write!(out, " | edition {}", report.edition.id())?;
     }
     out.write_char('\n')?;
+    if let Some(conflict) = super::render::bom_conflict(input, args.encoding) {
+        writeln!(out, "  {conflict}")?;
+    }
     if let Some(ref span) = report.range {
         write!(out, "  range    [{}..{})", span.start, span.end)?;
         if let Some(edge) = super::range_inside_scalar(report.encoding, input, span) {

@@ -1486,6 +1486,9 @@ pub(super) fn encoding_hint(
     encoding: super::InputEncoding,
     malformed: bool,
 ) -> Option<String> {
+    if let Some(conflict) = bom_conflict(input, encoding) {
+        return Some(conflict);
+    }
     let utf8 = encoding == super::InputEncoding::Utf8;
     let signature = match input {
         [0xFF, 0xFE, ..] if utf8 => Some(("UTF-16LE", "utf16le")),
@@ -1509,6 +1512,23 @@ pub(super) fn encoding_hint(
             encoding.name()
         )
     })
+}
+
+/// `starts with a UTF-16LE byte-order mark (FF FE), not the --encoding utf16be one; check it
+/// with --encoding utf16le`: a mark that contradicts the UTF-16 encoding given, which decoding
+/// as given reads as a noncharacter rather than as a signature.
+pub(super) fn bom_conflict(input: &[u8], encoding: super::InputEncoding) -> Option<String> {
+    use super::InputEncoding::{Utf16Be, Utf16Le};
+    let (found, bytes, id) = match (encoding, input) {
+        (Utf16Be, [0xFF, 0xFE, ..]) => ("UTF-16LE", "FF FE", "utf16le"),
+        (Utf16Le, [0xFE, 0xFF, ..]) => ("UTF-16BE", "FE FF", "utf16be"),
+        _ => return None,
+    };
+    Some(format!(
+        "starts with a {found} byte-order mark ({bytes}), not the --encoding {} one; check it \
+         with --encoding {id}",
+        encoding.option()
+    ))
 }
 
 /// The UTF-16 encoding `input` reads as when it has no byte-order mark: an even length that
@@ -2716,6 +2736,9 @@ pub(super) fn admission(
                     cleaned,
                     report_of.review.as_ref(),
                 )?;
+                if let Some(conflict) = bom_conflict(input, args.encoding).filter(|_| text(args)) {
+                    writeln!(out, "  {conflict}")?;
+                }
                 if text(args) && (!accepted.repairs().is_empty() || proposed.is_some()) {
                     report_of.change_lines(out, args, cut, &mut locator)?;
                 }
@@ -3292,14 +3315,30 @@ pub(super) fn measure(
         match inspection {
             Ok(inspection) => {
                 if text(args) {
-                    out.write_str(" | input ")?;
-                    human_counts(out, inspection.counts())?;
+                    // The input's own bytes; the counts are of the decoded text, whose bytes are
+                    // UTF-8, as a limit counts them.
+                    let mut counts = String::new();
+                    human_counts(&mut counts, inspection.counts())?;
+                    if args.encoding == super::InputEncoding::Utf8 {
+                        write!(out, " | input {counts}")?;
+                    } else {
+                        write!(
+                            out,
+                            " | input {} byte{}; decoded {}",
+                            input.len(),
+                            s(input.len()),
+                            counts.replacen(" byte", " UTF-8 byte", 1)
+                        )?;
+                    }
                     // measure checks the encoding alone, which a reader may take for more.
                     out.write_str(
                         " (the units a --limit counts; measure checks nothing but the encoding)",
                     )?;
                     human_edition(out, args, edition)?;
                     out.write_char('\n')?;
+                    if let Some(conflict) = bom_conflict(input, args.encoding) {
+                        writeln!(out, "  {conflict}")?;
+                    }
                 }
             }
             Err(failure) => encoding_failure(out, args, edition, source, input, failure)?,

@@ -6806,6 +6806,29 @@ fn utf16_without_a_mark_gets_the_one_hint_from_every_command() {
     }
 }
 
+/// A byte-order mark that contradicts --encoding is reported by every command that decodes the
+/// input, and measure counts the input's own bytes apart from the decoded text's.
+#[test]
+fn a_mark_that_contradicts_the_encoding_is_reported_and_input_bytes_are_the_inputs() {
+    let input: &[u8] = b"\xFF\xFEh\0i\0\n\0";
+    let conflict = "  starts with a UTF-16LE byte-order mark (FF FE), not the --encoding utf16be \
+                    one; check it with --encoding utf16le\n";
+    for args in [
+        &["--encoding", "utf16be", "-"][..],
+        &["measure", "--encoding", "utf16be", "-"],
+        &["anatomy", "--encoding", "utf16be", "-"],
+        &["--policy", "prose@1", "--encoding", "utf16be", "-"],
+    ] {
+        let report = text(&pipe(args, input)).to_owned();
+        assert!(report.contains(conflict), "{args:?}: {report}");
+    }
+    let measured = text(&pipe(&["measure", "--encoding", "utf16le", "-"], input)).to_owned();
+    assert!(
+        measured.contains("| input 8 bytes; decoded 6 UTF-8 bytes, 4 scalars,"),
+        "{measured}"
+    );
+}
+
 /// Standard input is a file's bytes: a leading U+FEFF is its signature, and the review says a
 /// field would read it as an invisible character. A policy check that reads it as a signature
 /// writes it back, as U+FEFF in UTF-8, whatever the input's encoding, and says so.
