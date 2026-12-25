@@ -1965,20 +1965,6 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         .into());
     }
     options.encoding = encoding.unwrap_or(InputEncoding::Utf8);
-    // Accepted text is UTF-8; writing it over a UTF-16 file, or beside it, would change its
-    // encoding without a word.
-    if options.encoding != InputEncoding::Utf8
-        && matches!(options.writing, Writing::File { .. } | Writing::InPlace)
-    {
-        return Err(format!(
-            "-o and --in-place write UTF-8, but --encoding {} reads another encoding; convert \
-             the file first, as with iconv -f {} -t UTF-8, or use --write, which puts the \
-             accepted text on standard output as UTF-8",
-            options.encoding.id().replace('-', ""),
-            options.encoding.name()
-        )
-        .into());
-    }
     if writes && !(matches!(operation, "" | "clean") && has_policy) {
         return Err(if operation.is_empty() {
             requires_policy("--write, -o and --in-place each")
@@ -2738,9 +2724,9 @@ struct Checked {
     status: Status,
     file_finding: bool,
     other: usize,
-    /// With `--changed-lines`, whether places past the 64 a refusal keeps may be on changed
-    /// lines, so the check is incomplete.
-    undecided: bool,
+    /// With `--changed-lines`, why a refusal that lists no place on a changed line may hold one
+    /// there, so the check is incomplete.
+    undecided: Option<render::Undecided>,
     /// Whether the policy accepted the input only with repairs, so the accepted text differs.
     repaired: bool,
 }
@@ -2798,7 +2784,7 @@ fn run_admission(
             status,
             file_finding: false,
             other: 0,
-            undecided: false,
+            undecided: None,
             repaired: false,
         })
     };
@@ -2877,9 +2863,9 @@ fn run_admission(
         _ => None,
     };
     // Whether the accepted text differs from the input: by a repair, or for a cleaning by any
-    // change, a removed byte-order mark included.
+    // change.
     let differs = |accepted: &text_policy::Accepted<'_>| match cleaned {
-        Some(_) => signature > 0 || original.is_none_or(|original| original != accepted.as_str()),
+        Some(_) => original.is_none_or(|original| original != accepted.as_str()),
         None => !accepted.repairs().is_empty(),
     };
     let changed = source
@@ -2889,17 +2875,29 @@ fn run_admission(
         Admission::Pass(accepted) if args.require_unchanged && differs(accepted) => Status::Changed,
         Admission::Pass(_) => Status::Pass,
         Admission::Refuse(_)
-            if changed.is_some_and(|changed| changed.reported == 0 && !changed.undecided) =>
+            if changed
+                .is_some_and(|changed| changed.reported == 0 && changed.undecided.is_none()) =>
         {
             Status::ChangedLinesPass
         }
         Admission::Refuse(_) => Status::Refuse,
     };
-    // A policy decides alone, but a pass says when the default review would warn, as the
-    // debugger does, so no headline reads as clean while the review warns.
+    // A policy decides alone, but a pass says when the default review of the accepted text
+    // warns or did not finish, as the debugger does, so no headline reads as clean while the
+    // review warns. The accepted text's signature is consumed, so it is reviewed as a string: a
+    // U+FEFF left at its start is text.
     let review_note = match admission {
-        Admission::Pass(_) if recipe.is_none() && args.format == Format::Text && !args.quiet => {
-            review_warnings(args, policy.edition(), source, &input)
+        Admission::Pass(accepted)
+            if recipe.is_none() && args.format == Format::Text && !args.quiet =>
+        {
+            review_note(
+                args,
+                policy.edition(),
+                source,
+                Input::str(accepted.as_str()),
+                accepted.as_str().len(),
+                Medium::String,
+            )
         }
         _ => None,
     };
@@ -2917,37 +2915,18 @@ fn run_admission(
     if status == Status::Pass
         && let Admission::Pass(accepted) = admission
     {
-        // --line-endings crlf: the accepted text with each line ending written as CR LF, after
-        // acceptance, within the output cap. A policy check writes the encoding signature it
-        // read back before the text, as U+FEFF in UTF-8, since the policy read it as the file's
-        // encoding rather than as text, so a check that changes nothing leaves a UTF-8 file as it
-        // was and every encoding is written alike; a cleaning removes it, which it reports as a
-        // change.
-        let kept_signature = match recipe {
-            None if signature > 0 => "\u{FEFF}".as_bytes(),
-            _ => &[],
-        };
-        let converted;
-        let bytes = if args.crlf || !kept_signature.is_empty() {
-            let text = if args.crlf {
-                with_crlf(accepted.as_str())
-            } else {
-                accepted.as_str().to_owned()
-            };
-            converted = [kept_signature, text.as_bytes()].concat();
-            if u64::try_from(converted.len()).map_or(true, |len| len > args.caps.output_bytes()) {
-                return stopped(
-                    out,
-                    OperationError::Capacity {
-                        resource: text_policy::Resource::Output,
-                        limit: args.caps.output_bytes(),
-                    },
-                );
-            }
-            converted.as_slice()
-        } else {
-            accepted.as_str().as_bytes()
-        };
+        // The bytes written, which the output cap counts.
+        let written_bytes = serialized(args, signature > 0, accepted.as_str());
+        if u64::try_from(written_bytes.len()).map_or(true, |len| len > args.caps.output_bytes()) {
+            return stopped(
+                out,
+                OperationError::Capacity {
+                    resource: text_policy::Resource::Output,
+                    limit: args.caps.output_bytes(),
+                },
+            );
+        }
+        let bytes = written_bytes.as_slice();
         match &args.writing {
             Writing::None => {}
             Writing::Stdout => {
@@ -2965,14 +2944,22 @@ fn run_admission(
                     if file_finding {
                         line.push_str("final-newline check failed; ");
                     }
+                    // A cleaning's words are the report's, as -o gives them.
+                    let changes = net.as_ref().map(Changes::len);
                     match (recipe.is_some(), file_finding) {
-                        (true, false) => match net.as_ref().map(Changes::len) {
+                        (true, false) => match changes {
+                            Some(0) => {
+                                line.push_str("requirements met; the cleaning changes nothing")
+                            }
                             Some(n) => line.push_str(&format!(
                                 "accepted after cleaning: {n} change{} (the output differs)",
                                 render::s(n)
                             )),
                             None => line.push_str("accepted after cleaning"),
                         },
+                        (true, true) if changes == Some(0) => {
+                            line.push_str("the cleaning changes nothing");
+                        }
                         (true, true) => line.push_str("the cleaning leaves nothing else to fix"),
                         (false, true) if repairs == 0 => line.push_str("nothing else to fix"),
                         (false, true) => line.push_str(&format!(
@@ -2985,10 +2972,9 @@ fn run_admission(
                         }
                     }
                     let line = format!(
-                        "{line} | wrote {} byte{} to standard output{}{}",
+                        "{line} | wrote {} byte{} to standard output{}",
                         bytes.len(),
                         render::s(bytes.len()),
-                        render::SIGNATURE_PUT_BACK.repeat(usize::from(!kept_signature.is_empty())),
                         if args.crlf {
                             ", with each line ending written as CR LF"
                         } else {
@@ -3020,7 +3006,7 @@ fn run_admission(
                     status,
                     file_finding,
                     other: 0,
-                    undecided: false,
+                    undecided: None,
                     repaired: false,
                 });
             }
@@ -3075,25 +3061,41 @@ fn run_admission(
         status,
         file_finding,
         other,
-        undecided: changed.is_some_and(|changed| changed.undecided && changed.reported == 0),
+        undecided: changed
+            .filter(|changed| changed.reported == 0)
+            .and_then(|changed| changed.undecided),
         repaired: status == Status::Pass
             && matches!(admission, Admission::Pass(accepted) if differs(accepted)),
     })
 }
 
-/// How many places the default review of `input` warns about, and the command that shows them,
-/// when it warns.
-fn review_warnings(
+/// What the default review of `input`, `len` bytes long, says for a headline: how many places it
+/// warns about, with the command that shows them, or why it did not finish; nothing when it warns
+/// about none.
+fn review_note(
     args: &Args,
     edition: Edition,
     source: &Source<'_>,
-    input: &[u8],
-) -> Option<(u64, String)> {
-    let request = ReviewRequest::new(edition, Medium::File).ok()?;
-    let Ok(ReviewOutcome::Complete(found)) =
-        review(args.encoding.to_input(input), &request, &args.caps)
-    else {
-        return None;
+    input: Input<'_>,
+    len: usize,
+    medium: Medium,
+) -> Option<render::ReviewNote> {
+    let request = match ReviewRequest::new(edition, medium) {
+        Ok(request) => request,
+        Err(error) => return Some(render::ReviewNote::Unfinished(error.to_string())),
+    };
+    let found = match review(input, &request, &args.caps) {
+        Ok(ReviewOutcome::Complete(found)) => found,
+        Ok(ReviewOutcome::InvalidEncoding(_)) => {
+            return Some(render::ReviewNote::Unfinished(
+                "the text is not valid in its encoding".to_owned(),
+            ));
+        }
+        Err(error) => {
+            return Some(render::ReviewNote::Unfinished(render::stop_reason(
+                error, len,
+            )));
+        }
     };
     let warnings = found.warnings();
     if warnings == 0 {
@@ -3103,13 +3105,37 @@ fn review_warnings(
     words.extend(args.input_words());
     words.push(source.command_path());
     let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
-    Some((warnings, change_list::shell_line(&words)))
+    Some(render::ReviewNote::Warns(
+        warnings,
+        change_list::shell_line(&words),
+    ))
 }
 
-/// `text` with each LF that does not follow a CR written as CR LF: a serialization after
-/// acceptance, which changes nothing else.
-fn with_crlf(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + text.len() / 16);
+/// What `-o`, `--write` and `--in-place` write: the accepted `text` in the input's encoding,
+/// after the signature the policy read as the input's encoding when `signature` says it had one,
+/// since a signature is encoding, not text, with each line ending as CR LF under
+/// `--line-endings crlf`. A file the policy accepts unchanged is written as it was.
+fn serialized(args: &Args, signature: bool, text: &str) -> Vec<u8> {
+    let mut whole = String::with_capacity(text.len() + 3);
+    if signature {
+        whole.push('\u{FEFF}');
+    }
+    if args.crlf {
+        with_crlf(&mut whole, text);
+    } else {
+        whole.push_str(text);
+    }
+    match args.encoding {
+        InputEncoding::Utf8 => whole.into_bytes(),
+        InputEncoding::Utf16Le => whole.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+        InputEncoding::Utf16Be => whole.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+    }
+}
+
+/// `text` onto `out` with each LF that does not follow a CR written as CR LF: a serialization
+/// after acceptance, which changes nothing else.
+fn with_crlf(out: &mut String, text: &str) {
+    out.reserve(text.len() / 16);
     let mut previous = '\0';
     for c in text.chars() {
         if c == '\n' && previous != '\r' {
@@ -3118,7 +3144,6 @@ fn with_crlf(text: &str) -> String {
         out.push(c);
         previous = c;
     }
-    out
 }
 
 /// The next step a refusal suggests, from the library's suggestion: a command to run as it
@@ -3277,7 +3302,7 @@ fn run_review(
                 )?,
                 file_finding: false,
                 other: 0,
-                undecided: false,
+                undecided: None,
                 repaired: false,
             });
         }
@@ -3286,7 +3311,7 @@ fn run_review(
         status,
         file_finding,
         other: 0,
-        undecided: false,
+        undecided: None,
         repaired: false,
     })
 }
@@ -3343,7 +3368,16 @@ fn run_target(
             let review = (direction.id() == "terminal-paste"
                 && check.status == Status::Pass
                 && args.format == Format::Text)
-                .then(|| review_warnings(args, edition, source, &bytes))
+                .then(|| {
+                    review_note(
+                        args,
+                        edition,
+                        source,
+                        Input::utf8_bytes(&bytes),
+                        bytes.len(),
+                        Medium::File,
+                    )
+                })
                 .flatten();
             Ok(render::terminal(
                 out,
@@ -3379,7 +3413,7 @@ fn run_one(
         status,
         file_finding: false,
         other: 0,
-        undecided: false,
+        undecided: None,
         repaired: false,
     };
     shown::use_edition(match check {
@@ -3619,8 +3653,8 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 }
                 tally.repaired += u64::from(checked.repaired);
                 repaired = checked.repaired;
-                if checked.undecided {
-                    why = Some(render::UNDECIDED.to_owned());
+                if let Some(undecided) = checked.undecided {
+                    why = Some(undecided.why().to_owned());
                 }
                 (
                     outcome_id(checked.status, checked.file_finding),

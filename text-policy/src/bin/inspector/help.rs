@@ -172,8 +172,9 @@ policy would repair (outcome changed), for CI checks that must not rewrite. Writ
 accepted text: -o PATH writes a new file for one input (--overwrite replaces an existing one,
 never the input); --in-place replaces each input file atomically and on its own, a read-only
 one too, keeping its mode; --write puts the bytes of one input
-alone on standard output, and the headline and change lines on standard error. Nothing is
-written for a refusal. --line-endings crlf writes each line ending of the accepted text as CR LF;
+alone on standard output, and the headline and change lines on standard error. Each writes
+the input's encoding and the signature the policy read as encoding. Nothing is written for a
+refusal. --line-endings crlf writes each line ending of the accepted text as CR LF;
 lf, the default, writes it as accepted. Never redirect onto the input (text-inspect ... f > f): the shell
 empties f before text-inspect reads it, and text-inspect refuses the run (exit 2).
 --print-policy-string with a POLICY prints its pinned tp1: string instead of checking input.
@@ -451,8 +452,8 @@ Caps, each per input:
                 policy check and explain need none for a text with nothing to list or repair,
                 and measure always needs some; anatomy, compare and the terminal targets use
                 none and do not take it
-  --output-bytes   bytes of the accepted text --write, -o or --in-place writes, and of each
-                text made on the way to it, such as a cleaned text; 4 per input byte by default
+  --output-bytes   bytes --write, -o or --in-place writes, and of each text made on the way
+                to it, such as a cleaned text; 4 per input byte by default
   --report-bytes {report}   bytes of each report, {REPORT_BYTES_PER_INPUT_BYTE} per input byte by default
   --findings {DEFAULT_FINDINGS}   entries listed per list; a refusal keeps at most its first {WITNESSES}
                 violations

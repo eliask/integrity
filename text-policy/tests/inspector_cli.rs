@@ -1695,30 +1695,6 @@ fn usage_errors_name_the_real_problem() {
             &["--final-newline", "one", file][..],
             "--final-newline takes its mode after =, as --final-newline=one",
         ),
-        // Accepted text is UTF-8, so it is never written over or beside a UTF-16 file.
-        (
-            &[
-                "--encoding",
-                "utf16le",
-                "--policy",
-                "prose@1",
-                "--in-place",
-                file,
-            ][..],
-            "-o and --in-place write UTF-8, but --encoding utf16le reads another encoding",
-        ),
-        (
-            &[
-                "--encoding",
-                "utf16be",
-                "--policy",
-                "prose@1",
-                "-o",
-                "x.txt",
-                file,
-            ][..],
-            "convert the file first, as with iconv -f UTF-16BE -t UTF-8",
-        ),
         // A cap takes one value, as every other option does, never the last of several.
         (
             &["--input-bytes", "100", "--input-bytes", "1", file][..],
@@ -4239,10 +4215,11 @@ fn writing_to_a_file_never_loses_text() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// No pass headline reads as clean while the default review warns or the accepted text differs
-/// from the file: a pass says how many places the review warns about and the command that shows
-/// them, and a repaired pass that wrote nothing says how to write the accepted text. The policy
-/// alone decides the exit status.
+/// No pass headline reads as clean while the default review of the accepted text warns or did
+/// not finish, or the accepted text differs from the file: a pass says how many places the
+/// review warns about and the command that shows them, or that the review did not finish and
+/// why, and a repaired pass that wrote nothing says how to write the accepted text. What a repair
+/// removed is not warned about again. The policy alone decides the exit status.
 #[test]
 fn a_pass_says_when_the_review_warns_and_how_to_write_a_repaired_text() {
     let dir = scratch(
@@ -4250,6 +4227,8 @@ fn a_pass_says_when_the_review_warns_and_how_to_write_a_repaired_text() {
         &[
             ("paypal.txt", "Pay at p\u{0430}ypal.com\n".as_bytes()),
             ("crlf.txt", b"one\r\ntwo\r\n"),
+            ("ignore.txt", "ig\u{200B}nore\n".as_bytes()),
+            ("both.txt", "ig\u{200B}nore p\u{0430}ypal\n".as_bytes()),
         ],
     );
     let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
@@ -4259,6 +4238,36 @@ fn a_pass_says_when_the_review_warns_and_how_to_write_a_repaired_text() {
         text(&lookalike),
         "paypal.txt: prose@1: requirements met; the review warns about 1 place (run text-inspect \
          paypal.txt)\n"
+    );
+    // The repair removed the only place the review would warn about.
+    let removed = run(&["--policy", "prose@1", "ignore.txt"]);
+    assert_eq!(removed.status.code(), Some(0));
+    assert!(
+        text(&removed)
+            .starts_with("ignore.txt: prose@1: accepted with 1 repair (the output differs)\n"),
+        "{}",
+        text(&removed)
+    );
+    // The accepted text still holds a lookalike letter.
+    let left = run(&["--policy", "prose@1", "both.txt"]);
+    assert!(
+        text(&left).starts_with(
+            "both.txt: prose@1: accepted with 1 repair (the output differs); the review warns \
+             about 1 place (run text-inspect both.txt)\n"
+        ),
+        "{}",
+        text(&left)
+    );
+    // A review a cap stopped says so, with the stop's reason.
+    let capped = run(&["--policy", "prose@1", "--storage-bytes", "0", "paypal.txt"]);
+    assert_eq!(capped.status.code(), Some(0));
+    assert!(
+        text(&capped).starts_with(
+            "paypal.txt: prose@1: requirements met; the review did not finish: needs more working \
+             storage than the 0-byte storage cap; raise --storage-bytes"
+        ),
+        "{}",
+        text(&capped)
     );
     let repaired = run(&["--policy", "prose@1", "crlf.txt"]);
     assert_eq!(repaired.status.code(), Some(0));
@@ -6265,6 +6274,54 @@ fn changed_lines_fail_when_matches_past_the_kept_ones_may_be_on_a_changed_line()
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A refusal at decoding or at a repair comes before the rules, which then run on no line: a
+/// change that adds a direction control to a file with an old byte that is not UTF-8, or an old
+/// place a repair refuses, fails as incomplete instead of passing.
+#[test]
+fn changed_lines_fail_when_the_check_stopped_before_the_rules() {
+    let diff = b"--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1 @@\n+x\n";
+    let dir = scratch(
+        "changed-lines-early",
+        &[
+            ("f.txt", b"evil \xE2\x80\xAE\nb\ncaf\xE9\n"),
+            ("first.diff", diff),
+        ],
+    );
+    let run = |policy: &str| {
+        command()
+            .current_dir(&dir)
+            .args(["--policy", policy, "--changed-lines", "first.diff"])
+            .output()
+            .unwrap()
+    };
+    let out = run("source@1");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).starts_with(
+            "f.txt: source@1: refused at ingress: no place on the changed lines, but the check \
+             stopped before the rules ran on them, so it is incomplete; 1 on other lines\n  the \
+             file fails, since the rules did not run on its changed lines; to see where the check \
+             stopped, check the whole file: text-inspect --policy source@1 f.txt\n"
+        ),
+        "{}",
+        text(&out)
+    );
+    // A zero width space between a letter and its accent stops prose@1 at its repair.
+    std::fs::write(
+        dir.join("f.txt"),
+        "evil \u{202E}\nb\ne\u{200B}\u{0301}\n".as_bytes(),
+    )
+    .unwrap();
+    let out = run("prose@1");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).starts_with("f.txt: prose@1: refused at the paste-debris@1 repair: no place"),
+        "{}",
+        text(&out)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[cfg(unix)]
 #[test]
 fn lists_take_crlf_and_blank_lines_and_skip_what_is_not_a_file() {
@@ -6946,10 +7003,9 @@ fn a_mark_that_contradicts_the_encoding_is_reported_and_input_bytes_are_the_inpu
 }
 
 /// Standard input is a file's bytes: a leading U+FEFF is its signature, and the review says a
-/// field would read it as an invisible character. A policy check that reads it as a signature
-/// writes it back, as U+FEFF in UTF-8, whatever the input's encoding, and says so.
+/// field would read it as an invisible character.
 #[test]
-fn a_signature_is_named_on_standard_input_and_written_back_in_every_encoding() {
+fn a_signature_is_named_on_standard_input() {
     let review = text(&pipe(&["-"], b"\xEF\xBB\xBFhi\n")).to_owned();
     assert!(
         review.contains(
@@ -6958,34 +7014,150 @@ fn a_signature_is_named_on_standard_input_and_written_back_in_every_encoding() {
         ),
         "{review}"
     );
-    for (args, bytes) in [
-        (
-            &["--policy", "source@1", "--write", "-"][..],
-            &b"\xEF\xBB\xBFSum\n"[..],
-        ),
-        (
-            &[
+}
+
+/// A written text keeps the input's encoding form, in a policy check and in `clean` alike: its
+/// encoding, and the signature the policy read as encoding, so a text the policy accepts
+/// unchanged is written byte for byte as it was.
+#[test]
+fn a_written_text_keeps_the_input_encoding_and_signature() {
+    let inputs: [(&str, &[u8]); 6] = [
+        ("utf8", b"\xEF\xBB\xBFSum\n"),
+        ("utf8", b"Sum\n"),
+        ("utf16le", b"\xFF\xFES\0u\0m\0\n\0"),
+        ("utf16le", b"S\0u\0m\0\n\0"),
+        ("utf16be", b"\xFE\xFF\0S\0u\0m\0\n"),
+        ("utf16be", b"\0S\0u\0m\0\n"),
+    ];
+    for (encoding, input) in inputs {
+        for operation in [&[][..], &["clean"]] {
+            let mut args = operation.to_vec();
+            args.extend([
                 "--policy",
                 "source@1",
                 "--encoding",
-                "utf16le",
+                encoding,
                 "--write",
                 "-",
-            ],
-            b"\xFF\xFES\0u\0m\0\n\0",
-        ),
-    ] {
-        let output = pipe(args, bytes);
-        assert_eq!(output.stdout, b"\xEF\xBB\xBFSum\n", "{args:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains(
-                "wrote 7 bytes to standard output, with the byte-order mark the policy read as the \
-                 file's signature put back"
-            ),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+            ]);
+            let output = pipe(&args, input);
+            assert_eq!(output.status.code(), Some(0), "{args:?}");
+            assert_eq!(output.stdout, input, "{args:?}");
+            let report = String::from_utf8_lossy(&output.stderr);
+            let wrote = format!("| wrote {} bytes to standard output\n", input.len());
+            assert!(report.ends_with(&wrote), "{args:?}: {report}");
+            if !operation.is_empty() {
+                assert!(
+                    report.contains("requirements met; the cleaning changes nothing"),
+                    "{args:?}: {report}"
+                );
+            }
+        }
     }
+    // A cleaning changes the text and keeps the form; a CR LF ending is written in it too.
+    let cleaned = pipe(
+        &[
+            "clean",
+            "--policy",
+            "source@1",
+            "--encoding",
+            "utf16le",
+            "--remove",
+            "U+200B",
+            "--write",
+            "-",
+        ],
+        b"\xFF\xFEa\0\x0B\x20b\0\n\0",
+    );
+    assert_eq!(cleaned.stdout, b"\xFF\xFEa\0b\0\n\0");
+    let crlf = pipe(
+        &[
+            "--policy",
+            "source@1",
+            "--encoding",
+            "utf16be",
+            "--line-endings",
+            "crlf",
+            "--write",
+            "-",
+        ],
+        b"\xFE\xFF\0S\0\n",
+    );
+    assert_eq!(crlf.stdout, b"\xFE\xFF\0S\0\r\0\n");
+    // Under --bom text a leading U+FEFF is text, which clean --remove U+FEFF removes.
+    let removed = pipe(
+        &[
+            "clean",
+            "--policy",
+            "source@1",
+            "--bom",
+            "text",
+            "--encoding",
+            "utf16le",
+            "--remove",
+            "U+FEFF",
+            "--write",
+            "-",
+        ],
+        b"\xFF\xFES\0\n\0",
+    );
+    assert_eq!(removed.stdout, b"S\0\n\0");
+    // -o and --in-place write UTF-16 files as UTF-16, and leave one the policy accepts unchanged.
+    let input = b"\xFF\xFEa\0\x0B\x20b\0\n\0";
+    let dir = scratch("utf16-write", &[("in.txt", input)]);
+    let file = dir.join("in.txt");
+    let file = file.to_str().unwrap();
+    let out = dir.join("out.txt");
+    let out = out.to_str().unwrap();
+    let written = command()
+        .args(["clean", "--policy", "source@1", "--encoding", "utf16le"])
+        .args(["--remove", "U+200B", "-o", out, file])
+        .output()
+        .unwrap();
+    assert_eq!(written.status.code(), Some(0), "{written:?}");
+    assert_eq!(std::fs::read(out).unwrap(), b"\xFF\xFEa\0b\0\n\0");
+    let unchanged = command()
+        .args([
+            "--policy",
+            "source@1",
+            "--encoding",
+            "utf16le",
+            "--in-place",
+            out,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        text(&unchanged).ends_with("  unchanged: nothing to write\n"),
+        "{}",
+        text(&unchanged)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The output cap counts the bytes written: UTF-16 and a signature take more bytes than the
+/// accepted text in UTF-8.
+#[test]
+fn the_output_cap_counts_the_bytes_written() {
+    let input = b"\xFF\xFES\0u\0m\0\n\0";
+    let args = |cap: &'static str| {
+        [
+            "--policy",
+            "source@1",
+            "--encoding",
+            "utf16le",
+            "--output-bytes",
+            cap,
+            "--write",
+            "-",
+        ]
+    };
+    let over = pipe(&args("9"), input);
+    assert_eq!(over.status.code(), Some(3), "{over:?}");
+    assert!(over.stdout.is_empty());
+    let fits = pipe(&args("10"), input);
+    assert_eq!(fits.status.code(), Some(0), "{fits:?}");
+    assert_eq!(fits.stdout, input);
 }
 
 /// --input-bytes bounds the input alone: a cleaning that grows the text is bounded by the output
