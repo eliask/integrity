@@ -190,9 +190,9 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
   - **Review.** Warns: object placeholder.
   - **To change it.** Refused by every preset.
 - **U+FFFD REPLACEMENT CHARACTER**: `a\u{FFFD}b`
-  - **Presets.** `prose@1`: Refuses (`replacement-characters@1`). `label@1`: Refuses (`replacement-characters@1`). `source@1`: Refuses (`replacement-characters@1`).
+  - **Presets.** `prose@1`: Refuses (`replacement-characters@1`). `label@1`: Refuses (`replacement-characters@1`). `source@1`: Passes.
   - **Review.** Warns: replacement character.
-  - **To change it.** Refused by every preset.
+  - **To change it.** `replacement-characters@1=reject`; `source@1` leaves it to the review ([Replacement characters](#replacement-characters)).
 - **An unassigned code point, such as U+0378**: `a\u{0378}b`
   - **Presets.** `prose@1`: Refuses (`unassigned@1`). `label@1`: Refuses (`unassigned@1`). `source@1`: Refuses (`unassigned@1`).
   - **Review.** Warns: unassigned character.
@@ -265,7 +265,7 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 - **`private-use@1`** (Refuses, prose and labels only): Characters whose look depends on a particular font or app, so readers elsewhere see something else.
 - **`unassigned@1`** (Refuses): Character codes Unicode has not assigned or has reserved, which have no defined meaning as text.
 - **`object-replacements@1`** (Refuses): Placeholders for an embedded object, such as an image, that copying left behind without the object.
-- **`replacement-characters@1`** (Refuses): Replacement characters (U+FFFD), which mean an earlier decoding step failed on some bytes and replaced them, so the original character is lost.
+- **`replacement-characters@1`** (Refuses, prose and labels only): Replacement characters (U+FFFD), which mean an earlier decoding step failed on some bytes and replaced them, so the original character is lost.
 - **`nonstandard-separators@1`** (Refuses): Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data.
 - **`detached-marks@1`** (Refuses, prose and labels only): Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols.
 - **`excessive-marks@1`** (Refuses, prose and labels only): Stacks of seven or more marks on one letter, which can spill over neighboring lines.
@@ -676,7 +676,7 @@ The rule is reject-only and no preset selects it: fullwidth digits, Latin letter
 
 ## Replacement characters
 
-`replacement-characters@1` matches U+FFFD REPLACEMENT CHARACTER, which means an earlier decoding step failed on some bytes and substituted it, so the original character is lost. Every preset rejects it. It is separate from `object-replacements@1` because the cause and remedy differ: recover the original text from its source with the right encoding rather than removing a dropped object placeholder, and encoding tests that must hold U+FFFD literally can permit `replacement-characters@1` without permitting U+FFFC.
+`replacement-characters@1` matches U+FFFD REPLACEMENT CHARACTER, which means an earlier decoding step failed on some bytes and substituted it, so the original character is lost. `prose@1` and `label@1` reject it; `source@1` omits it and leaves U+FFFD to the review, and the rule remains available for any custom policy. It is separate from `object-replacements@1` because the cause and remedy differ: recover the original text from its source with the right encoding rather than removing a dropped object placeholder. Across FLORES-200, U+FFFD appeared in 1 of 409,836 lines (mojibake); across the repository corpus, it appeared in 289 files and 2,936 places across 21 repositories, mostly deliberate uses in source code and tests (unicode-org unicodetools 92, PHP 28, Node 25, CLDR 16, TypeScript 15, and others) testing replacement behaviour and Unicode tooling. [Active matchers](../spec/core-1.md#active-matchers)
 
 ## Blank characters that are not spaces
 

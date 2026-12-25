@@ -343,7 +343,6 @@ const SOURCE_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::INVISIBLES_V1, Action::Reject),
     (RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject),
     (RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject),
-    (RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject),
     (RuleId::SOFT_HYPHENS_V1, Action::Reject),
     (RuleId::SOURCE_CONTROLS_V1, Action::Reject),
     (RuleId::TAG_PAYLOADS_V1, Action::Reject),

@@ -188,9 +188,9 @@ A policy holds no preset. `prose@1`, `label@1` and `source@1` are expansions tha
   - **`reject`.** `bidi-controls@1`, `blank-substitutes@1`, `blank@1`, `controls-except-lf@1`, `detached-marks@1`, `direction-marks@1`, `excessive-marks@1`, `invisibles@1`, `line-breaks@1`, `mixed-script-words@1`, `nonstandard-separators@1`, `object-replacements@1`, `private-use@1`, `repeated-spaces@1`, `replacement-characters@1`, `styled-alphanumerics@1`, `tag-payloads@1`, `unassigned@1`
 - **`source@1`**
   - **`repair`.** none
-  - **`reject`.** `bidi-controls@1`, `blank-substitutes@1`, `direction-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `replacement-characters@1`, `soft-hyphens@1`, `source-controls@1`, `tag-payloads@1`, `unassigned@1`, `word-joiners@1`
+  - **`reject`.** `bidi-controls@1`, `blank-substitutes@1`, `direction-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `soft-hyphens@1`, `source-controls@1`, `tag-payloads@1`, `unassigned@1`, `word-joiners@1`
 
-Spelled out, `prose@1` with `any` is 404 bytes, `label@1` with `any` is 690, and `source@1` with `any` is 357.
+Spelled out, `prose@1` with `any` is 404 bytes, `label@1` with `any` is 690, and `source@1` with `any` is 325.
 
 ## Short forms
 

@@ -158,7 +158,7 @@ PRESETS = {
     "source@1": dict.fromkeys(
         [
             "bidi-controls@1", "blank-substitutes@1", "direction-marks@1", "invisibles@1",
-            "nonstandard-separators@1", "object-replacements@1", "replacement-characters@1", "soft-hyphens@1",
+            "nonstandard-separators@1", "object-replacements@1", "soft-hyphens@1",
             "source-controls@1", "tag-payloads@1", "unassigned@1", "word-joiners@1",
         ],
         "reject",

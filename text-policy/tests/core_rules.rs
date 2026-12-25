@@ -3652,11 +3652,25 @@ fn object_replacements_width_forms_and_source_controls_match_their_scalars() {
             .preset(preset)
             .build()
             .unwrap();
-        assert_eq!(
-            witnesses(&refuse(&policy, "a\u{FFFD}b")),
-            ["replacement-characters@1 E[1,4)"],
-            "{preset}"
-        );
+        if preset == PresetId::SOURCE_V1 {
+            assert!(passes(&policy, "a\u{FFFD}b"), "{preset}");
+            let strict = policy
+                .into_builder()
+                .action(RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject)
+                .build()
+                .unwrap();
+            assert_eq!(
+                witnesses(&refuse(&strict, "a\u{FFFD}b")),
+                ["replacement-characters@1 E[1,4)"],
+                "{preset} with replacement-characters@1=reject"
+            );
+        } else {
+            assert_eq!(
+                witnesses(&refuse(&policy, "a\u{FFFD}b")),
+                ["replacement-characters@1 E[1,4)"],
+                "{preset}"
+            );
+        }
     }
 
     // Every <wide> and <narrow> form but U+3000.

@@ -1104,7 +1104,6 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::INVISIBLES_V1, Reject),
         (RuleId::NONSTANDARD_SEPARATORS_V1, Reject),
         (RuleId::OBJECT_REPLACEMENTS_V1, Reject),
-        (RuleId::REPLACEMENT_CHARACTERS_V1, Reject),
         (RuleId::SOFT_HYPHENS_V1, Reject),
         (RuleId::SOURCE_CONTROLS_V1, Reject),
         (RuleId::TAG_PAYLOADS_V1, Reject),

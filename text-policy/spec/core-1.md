@@ -168,6 +168,8 @@ For `nonstandard-separators@1`, contiguous runs of U+3000 adjacent to a CJK scri
 
 `replacement-characters@1` matches U+FFFD REPLACEMENT CHARACTER as its own reject-only rule rather than widening `object-replacements@1` (U+FFFC). The two characters have different causes and remediations: U+FFFD signals that an earlier decoding step lost the original bytes (so the text must be recovered from its source encoding), whereas U+FFFC marks an embedded object dropped during copy-paste (which can be removed). Keeping them separate preserves `object-replacements@1`'s fixed-scalar contract, mirrors `review@1`'s distinction between `replacement-character` and `object-placeholder`, and lets encoding-test callers permit `replacement-characters@1` without permitting U+FFFC.
 
+`prose@1` and `label@1` reject `replacement-characters@1`: across FLORES-200, U+FFFD appeared in 1 of 409,836 lines (mojibake from an earlier lossy decode), so in prose and labels it signals lost bytes. `source@1` omits `replacement-characters@1` and leaves U+FFFD to the review: across the repository corpus, U+FFFD appeared in 289 files and 2,936 places across 21 repositories, mostly deliberate uses in source code and tests (unicode-org unicodetools 92, PHP 28, Node 25, CLDR 16, TypeScript 15, and others) testing replacement behaviour and Unicode tooling. The rule remains available for any custom policy.
+
 ### Length limits
 
 Final counts use the number of UTF-8 bytes, Unicode scalar values, 16-bit UTF-16 code units, or default extended grapheme clusters in `y`. Minima and maxima are independent across units.
