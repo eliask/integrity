@@ -4,7 +4,7 @@
 
 use bounded_unicode::{Script, ScriptSet};
 
-use super::context::{CJK_PUNCTUATION, is_fullwidth_ascii, resolve_script_set};
+use super::context::{CJK_PUNCTUATION, cjk_scripts, is_fullwidth_ascii};
 use super::{Emit, Event};
 use crate::{Edition, Exhaustion, MatchKind};
 
@@ -59,7 +59,7 @@ pub(super) fn nonstandard_separators(
 fn scan(edition: Edition, text: &str, rule: Rule, emit: &mut Emit<'_>) -> Result<(), Exhaustion> {
     let separators = rule == Rule::NonstandardSeparators;
     let ogam = edition.unicode().script_from_name("Ogam");
-    let cjk_scripts = resolve_script_set(edition, &["Hani", "Hira", "Kana", "Hang", "Bopo"]);
+    let cjk_scripts = cjk_scripts(edition);
     let mut prev_ogam = false;
     let mut prev_cjk = false;
     let mut cjk_space_run: Option<bool> = None;

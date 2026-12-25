@@ -250,7 +250,7 @@ fn pack_scripts(edition: Edition, packs: &PackSet) -> ScriptSet {
             PackId::GREEK_TEXT_V1 => add("Grek"),
             PackId::CYRILLIC_TEXT_V1 => add("Cyrl"),
             PackId::EAST_ASIAN_TEXT_V1 => {
-                for name in ["Hani", "Hira", "Kana", "Hang", "Bopo"] {
+                for name in crate::matchers::context::CJK_SCRIPTS {
                     add(name);
                 }
             }

@@ -1344,10 +1344,11 @@ impl Classifier<'_> {
     /// in m² and CO₂, a Roman numeral, a styled letter or symbol with no letter beside it (as ℝ,
     /// a mathematical italic x in a formula, a standalone circled or parenthesized letter, or a
     /// unit square such as U+339E after a digit), or an enclosed or punctuated number (such as a
-    /// circled, parenthesized or full-stop digit) with no letter or decimal digit beside it.
+    /// circled, parenthesized or full-stop digit) with no decimal digit or non-CJK letter beside
+    /// it. Beside a letter of Hangul, Han, Hiragana, Katakana or Bopomofo it is a list marker.
     /// A styled letter or symbol beside a letter, such as a bold a in "paypal" or U+2120 after a
     /// word, stays a warning, as do all mathematical `<font>` digits and any enclosed or
-    /// punctuated digit beside a letter or decimal digit.
+    /// punctuated digit beside a decimal digit or a non-CJK letter.
     fn ordinary_typography(&self, scalar: char, tag: DecompositionTag, span: Range<usize>) -> bool {
         let unicode = self.edition.unicode();
         match unicode.major_category(scalar) {
@@ -1360,10 +1361,10 @@ impl Classifier<'_> {
                     .map(|category| category.code())
                 {
                     Some("Nl") => true,
-                    Some("No") => !self.letter_or_decimal_digit_beside(span),
+                    Some("No") => !self.non_cjk_letter_or_decimal_digit_beside(span),
                     _ => false,
                 },
-                DecompositionTag::Circle => !self.letter_or_decimal_digit_beside(span),
+                DecompositionTag::Circle => !self.non_cjk_letter_or_decimal_digit_beside(span),
                 _ => false,
             },
             MajorCategory::Letter | MajorCategory::Symbol => !self.letter_beside(span),
@@ -1386,12 +1387,16 @@ impl Classifier<'_> {
         before.is_some_and(letter) || after.is_some_and(letter)
     }
 
-    /// Whether the nearest scalar before or after `span`, past combining marks, is a letter or a
-    /// decimal digit (`Nd`).
-    fn letter_or_decimal_digit_beside(&self, span: Range<usize>) -> bool {
+    /// Whether the nearest scalar before or after `span`, past combining marks, is a decimal
+    /// digit (`Nd`) or a letter outside the CJK scripts (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`).
+    fn non_cjk_letter_or_decimal_digit_beside(&self, span: Range<usize>) -> bool {
         let unicode = self.edition.unicode();
+        let cjk = matchers::context::cjk_scripts(self.edition);
         let neighbor = |scalar: char| {
-            unicode.major_category(scalar) == MajorCategory::Letter
+            let is_cjk_letter = unicode
+                .letter_scripts(scalar)
+                .is_some_and(|scripts| !scripts.is_empty() && scripts.is_subset_of(cjk));
+            (unicode.major_category(scalar) == MajorCategory::Letter && !is_cjk_letter)
                 || unicode
                     .general_category(scalar)
                     .is_some_and(|category| category.code() == "Nd")
