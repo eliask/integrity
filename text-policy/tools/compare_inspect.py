@@ -1249,6 +1249,134 @@ def compare_write_stdin(
                 recorder.record_diff(corpus, lid, sig, diffs, data, extra)
 
 
+def _strip_format_args(args: list[str]) -> list[str]:
+    out: list[str] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--":
+            break
+        if tok == "--format" and i + 1 < len(args):
+            i += 2
+            continue
+        if tok.startswith("--format="):
+            i += 1
+            continue
+        out.append(tok)
+        i += 1
+    return out
+
+
+def _normalize_path_bytes(data: bytes, raw_path: bytes, logical_id: str) -> bytes:
+    rep = logical_id.encode("utf-8", errors="replace")
+    return data.replace(raw_path, rep)
+
+
+def _compare_one_format(
+    old_bin: str,
+    new_bin: str,
+    cmd_args: list[str],
+    raw_path: bytes,
+    logical_id: str,
+    timeout: int,
+) -> tuple[str, Any]:
+    try:
+        po = _run_binary(old_bin, cmd_args, None, timeout)
+    except subprocess.TimeoutExpired:
+        return ("error", f"old binary timed out after {timeout}s")
+    try:
+        pn = _run_binary(new_bin, cmd_args, None, timeout)
+    except subprocess.TimeoutExpired:
+        return ("error", f"new binary timed out after {timeout}s")
+    old_out = _normalize_path_bytes(po.stdout, raw_path, logical_id)
+    new_out = _normalize_path_bytes(pn.stdout, raw_path, logical_id)
+    old_err = _normalize_path_bytes(po.stderr, raw_path, logical_id)
+    new_err = _normalize_path_bytes(pn.stderr, raw_path, logical_id)
+    if po.returncode == pn.returncode and old_out == new_out and old_err == new_err:
+        return ("match", None)
+    diffs: list[tuple[str, Any, Any]] = []
+    parts: list[str] = ["format_bytes"]
+    if po.returncode != pn.returncode:
+        diffs.append(("$._rc", po.returncode, pn.returncode))
+        parts.append(f"rc:{po.returncode}->{pn.returncode}")
+    for stream, ob, nb in (("stdout", old_out, new_out), ("stderr", old_err, new_err)):
+        if ob != nb:
+            min_len = min(len(ob), len(nb))
+            first = min_len
+            for idx in range(min_len):
+                if ob[idx] != nb[idx]:
+                    first = idx
+                    break
+            lo = max(0, first - 16)
+            hi_o = min(len(ob), first + 48)
+            hi_n = min(len(nb), first + 48)
+            diffs.append(
+                (
+                    f"$.{stream}",
+                    f"len={len(ob)} @{first}: {escape_bytes(ob[lo:hi_o], limit=160)}",
+                    f"len={len(nb)} @{first}: {escape_bytes(nb[lo:hi_n], limit=160)}",
+                )
+            )
+            parts.append(f"{stream}:{len(ob)}->{len(nb)}@{first}")
+    return ("diff", ("|".join(parts), diffs, None))
+
+
+def compare_format_bytes(
+    recorder: DiffRecorder,
+    corpus: str,
+    old_bin: str,
+    new_bin: str,
+    base_args: list[str],
+    fmt: str,
+    entries: list[tuple[str, bytes]],
+    max_bytes: int,
+    timeout: int,
+    workers: int = 8,
+) -> None:
+    """Compare exact normalized stdout, stderr, and exit code bytes for one `--format`."""
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f"oracle-fmt-{fmt}-"))
+    try:
+        items: list[tuple[str, Path, bytes]] = []
+        for idx, (lid, data) in enumerate(entries):
+            if len(data) > max_bytes:
+                recorder.record_skip(corpus)
+                continue
+            fp = tmp_dir / f"f{idx:05d}.bin"
+            fp.write_bytes(data)
+            items.append((lid, fp, data))
+        if not items:
+            return
+        stripped = _strip_format_args(base_args)
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            futures = [
+                (
+                    lid,
+                    data,
+                    pool.submit(
+                        _compare_one_format,
+                        old_bin,
+                        new_bin,
+                        ["--format", fmt, *stripped, "--", str(fp)],
+                        os.fsencode(fp),
+                        lid,
+                        timeout,
+                    ),
+                )
+                for lid, fp, data in items
+            ]
+            for lid, data, fut in futures:
+                kind, payload = fut.result()
+                if kind == "match":
+                    recorder.record_match(corpus)
+                elif kind == "error":
+                    recorder.record_error(corpus, str(payload), lid)
+                else:
+                    sig, diffs, extra = payload
+                    recorder.record_diff(corpus, lid, sig, diffs, data, extra)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def compare_ffi_reviews(
     recorder: DiffRecorder,
     corpus: str,
@@ -1523,6 +1651,52 @@ def run_self_test() -> int:
             max_bytes=4096,
             extra_args=["--policy", "source@1"],
         ) == ["--format", "json", "--detail", "--findings", "100", "--input-bytes", "4096", "--policy", "source@1"]
+
+        # 3c. --compare-formats byte comparison with temp path normalization.
+        fmt_ok = tmp / "fmt_ok.py"
+        fmt_ok.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "path = sys.argv[-1]\n"
+            "b = open(path, 'rb').read()\n"
+            "sys.stdout.buffer.write(path.encode() + b': ' + b + b'\\n')\n",
+            encoding="utf-8",
+        )
+        fmt_ok.chmod(0o755)
+        fmt_diff = tmp / "fmt_diff.py"
+        fmt_diff.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "path = sys.argv[-1]\n"
+            "b = open(path, 'rb').read()\n"
+            "if b == b'bad':\n"
+            "    sys.stdout.buffer.write(path.encode() + b': BAD\\n')\n"
+            "else:\n"
+            "    sys.stdout.buffer.write(path.encode() + b': ' + b + b'\\n')\n",
+            encoding="utf-8",
+        )
+        fmt_diff.chmod(0o755)
+        rec_fmt = DiffRecorder()
+        compare_format_bytes(
+            rec_fmt,
+            "format/text",
+            str(fmt_ok),
+            str(fmt_diff),
+            ["--format", "jsonl", "--detail"],
+            "text",
+            [("id1", b"good"), ("id2", b"bad")],
+            max_bytes=16,
+            timeout=10,
+            workers=2,
+        )
+        assert rec_fmt.counts["format/text"]["compared"] == 2
+        assert rec_fmt.counts["format/text"]["matched"] == 1
+        assert rec_fmt.counts["format/text"]["diff"] == 1
+        assert _strip_format_args(["--format", "jsonl", "--detail", "--format=json", "--policy", "prose@1"]) == [
+            "--detail",
+            "--policy",
+            "prose@1",
+        ]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1560,6 +1734,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--write-stdin", action="store_true", help="Compare `--write -` exit codes and stdout bytes on stdin.")
     parser.add_argument("--write-workers", type=int, default=8, help="Parallel worker pairs for --write-stdin.")
     parser.add_argument("--write-max-records", type=int, default=2000, help="Max sampled FLORES lines and repo blobs for --write-stdin.")
+    parser.add_argument("--compare-formats", action="store_true", help="Compare exact stdout/stderr bytes and exit code for each format in --formats.")
+    parser.add_argument("--formats", default="text,json,jsonl,github,sarif", help="Comma-separated formats for --compare-formats.")
+    parser.add_argument("--format-max-records", type=int, default=200, help="Max records per pool for --compare-formats.")
     parser.add_argument("--old-ffi", help="Path to old libtext_policy_ffi.so for Medium::String/File review comparison.")
     parser.add_argument("--new-ffi", help="Path to new libtext_policy_ffi.so for Medium::String/File review comparison.")
     parser.add_argument("--ffi-binding-dir", default="text-policy-ffi/bindings/python")
@@ -1766,6 +1943,40 @@ def main(argv: list[str] | None = None) -> int:
         if repo_sample_bytes:
             log(f"write-stdin/repo-corpus: comparing {len(repo_sample_bytes)} sampled blobs")
             compare_write_stdin(recorder, "write-stdin/repo-corpus", args.old, args.new, write_args, repo_sample_bytes, args.max_bytes, args.timeout, args.write_workers)
+
+    # 6c. Exact multi-format byte comparison
+    if args.compare_formats:
+        fmt_list = [f.strip() for f in args.formats.split(",") if f.strip()]
+        fmt_pool: list[tuple[str, bytes]] = []
+        if fix_utf8:
+            fmt_pool.extend(fix_utf8[: args.format_max_records])
+        if syns:
+            fmt_pool.extend(syns[: args.format_max_records])
+        if flores_sample_lines:
+            fmt_pool.extend(flores_sample_lines[: args.format_max_records])
+        if repo_sample_bytes:
+            fmt_pool.extend(repo_sample_bytes[: args.format_max_records])
+        if not fmt_pool and explicit_items:
+            for lid, p in explicit_items[: args.format_max_records]:
+                try:
+                    fmt_pool.append((lid, p.read_bytes()))
+                except OSError:
+                    continue
+        if fmt_pool:
+            for fmt in fmt_list:
+                log(f"format/{fmt}: comparing {len(fmt_pool)} inputs byte for byte")
+                compare_format_bytes(
+                    recorder,
+                    f"format/{fmt}",
+                    args.old,
+                    args.new,
+                    inspect_args,
+                    fmt,
+                    fmt_pool,
+                    args.max_bytes,
+                    args.timeout,
+                    args.write_workers,
+                )
 
     # 7. FFI Medium::String and Medium::File comparison
     if args.old_ffi and args.new_ffi:
