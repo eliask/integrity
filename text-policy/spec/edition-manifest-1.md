@@ -65,7 +65,7 @@ At least twelve months before a removal, publish a notice that names the edition
 ### Migration
 
 1. **Inventory** every stored `tp1:` string that names the retiring edition. The edition is the string's second `:`-separated section, so the inventory is exact.
-2. **Construct** each successor policy explicitly: the same repertoire, rule actions, limits and BOM mode under the successor edition. In Rust, start `PolicyBuilder::new(successor)` and set the old policy's components; any writer of [Policy string 1](policy-string-1.md) gives the same string by replacing the edition section and recomputing the checksum.
+2. **Construct** each successor policy explicitly: the same repertoire, rule actions, limits and BOM mode under the successor edition. In Rust, call `policy.with_edition(successor)` (or start `PolicyBuilder::new(successor)` and set the old policy's components); any writer of [Policy string 1](policy-string-1.md) gives the same string by replacing the edition section and recomputing the checksum.
 3. **Compare** decisions and evidence on the original inputs you retained, in a build that installs both editions: outcome, accepted text, repair ledger and violations under the old and the new pin.
 4. **Review** every difference before adopting the successor.
 5. **Store** the new pins deliberately, for new evaluations.

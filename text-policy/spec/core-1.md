@@ -49,7 +49,7 @@ A refusal carries the exact number of violations for each subject (each rule, th
 
 ### Match kinds
 
-A `Rule` violation, and an `OutsideRepertoire` violation, carries a match object that says what was found. Its members are `kind` and `name`, always, and `classes`, `scalar` and `tag` for some kinds. `kind` is one of the identifiers below, which an implementation spells exactly. The `scalar` member is the scalar's code point as a number, and is separate from kind `scalar`: seven other kinds carry it too.
+A `Rule` violation, and an `OutsideRepertoire` violation, carries a match object that says what was found. Its members are `kind` and `name`, always, and `classes`, `scalar` and `tag` for some kinds. `kind` is one of the identifiers below, which an implementation spells exactly. The `scalar` member is the scalar's code point as a number, and is separate from kind `scalar`: twelve other kinds carry it too.
 
 - **`scalar`**
   - **Members besides `kind` and `name`.** `classes`, `scalar`
@@ -125,7 +125,7 @@ A `Rule` violation, and an `OutsideRepertoire` violation, carries a match object
   - **`name`, as this release writes it.** `word with incompatible scripts`
 - **`repeated_word_break`**
   - **Members besides `kind` and `name`.** `scalar`
-  - **Produced by.** `invisibles`, for each U+200B after the first of a run at a Southeast Asian word break, where one already marks the break
+  - **Produced by.** `invisibles`, for each U+200B after the first of a run at a Southeast Asian or Japanese word break, where one already marks the break
   - **`name`, as this release writes it.** The scalar's name.
 - **`mark_after_joiner`**
   - **Members besides `kind` and `name`.** `scalar`
@@ -153,7 +153,7 @@ A `Rule` violation, and an `OutsideRepertoire` violation, carries a match object
   - **`name`, as this release writes it.** The scalar's name.
 - **`sinhala_vowel_sign_non_joiner`**
   - **Members besides `kind` and `name`.** `scalar`
-  - **Produced by.** `invisibles`, for a U+200C whose nearest scalar before it other than U+200C is a Sinhala vowel sign after a Sinhala letter
+  - **Produced by.** `invisibles`, for a U+200C whose nearest scalar before it other than U+200C is a Sinhala dependent vowel sign (U+0DCF–U+0DD4, U+0DD6, U+0DD8–U+0DDF, U+0DF2 or U+0DF3) after a Sinhala letter
   - **`name`, as this release writes it.** The scalar's name.
 
 The list leaves out the `@1` of each rule ID. A `RepairConflict` violation has no match object, only its rule and cause.
@@ -332,9 +332,9 @@ Hard-break scalars are U+000A–U+000D (LF through CR), U+0085, U+2028 and U+202
 3. **`direction-marks@1`** (impact `layout`): Delete each U+200E, U+200F and U+061C.
 4. **`paste-debris@1`** (impact `layout`):
    - **U+FEFF.** Delete a U+FEFF that is the first scalar of the pass input, when the pass input starts at the decoded input's start (no earlier pass edited the input's first scalar) and ingress consumed no signature; any other U+FEFF is text.
-   - **U+2060.** Delete each U+2060 that is neither in word-joining context nor directly between two Hangul compatibility jamo (U+3131 to U+318E): a U+2060 is in word-joining context when the scalars directly before and after it are neither `White_Space` nor `Default_Ignorable_Code_Point`, the one after it is no combining mark (`Mn`, `Mc`, `Me`), and they are not two Hangul compatibility jamo.
+   - **U+2060.** Delete each U+2060 that is neither in word-joining context nor directly between two Hangul compatibility jamo (U+3131 to U+318E): a U+2060 is in word-joining context when the scalars directly before and after it are neither `White_Space` nor `Default_Ignorable_Code_Point`, the one after it is no combining mark (`Mn`, `Mc`, `Me`), and they are not two Hangul compatibility jamo; or when it is either U+2060 of a complete bracket U+2060 U+2009 U+2060 whose scalar before the first joiner is neither `White_Space` nor `Default_Ignorable_Code_Point` and whose scalar after the second is neither `White_Space`, `Default_Ignorable_Code_Point` nor a combining mark.
    - **U+200B.** For U+200B, take the maximal run of U+200B and U+2060 around it: when the scalar before the run and the scalar after it make a word break, a Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark before and a Southeast Asian letter after, or two letters of `Hani`, `Hira` or `Kana` of which at least one is `Hira` or `Kana`, or are two Hangul compatibility jamo, keep the run's first U+200B and delete every other; otherwise delete every U+200B of the run. A U+200B whose run stands between a virama (`Canonical_Combining_Class=9`) and a letter of a script the virama belongs to is neither kept as a break nor deleted: it stays, and `invisibles` refuses it.
-   - **U+200C.** Delete each U+200C that no combining mark directly follows where, skipping combining marks, U+2060, U+200B and U+200C, the nearest scalar on either side is `White_Space` or punctuation (`P*`) or the pass input ends, except one whose nearest scalar before it other than U+200C is a virama after a letter of the virama's script, a U+200D directly after a virama, a Malayalam chillu (U+0D54 to U+0D56, U+0D7A to U+0D7F), an Ol Chiki letter, or a Sinhala vowel sign after a Sinhala letter: those spellings are unresolved, and `invisibles` refuses them.
+   - **U+200C.** Delete each U+200C that no combining mark directly follows where, skipping combining marks, U+2060, U+200B and U+200C, the nearest scalar on either side is `White_Space` or punctuation (`P*`) or the pass input ends, except one whose nearest scalar before it other than U+200C is a virama after a letter of the virama's script where the next scalar other than U+200C is `White_Space` or punctuation (`P*`) or the pass input ends, a U+200D directly after a virama, a Malayalam chillu (U+0D54 to U+0D56, U+0D7A to U+0D7F), an Ol Chiki letter, or a Sinhala dependent vowel sign (U+0DCF–U+0DD4, U+0DD6, U+0DD8–U+0DDF, U+0DF2 or U+0DF3) after a Sinhala letter: those spellings are unresolved, and `invisibles` refuses them.
    - Both tests read the pass input without a U+FEFF the pass deletes. Any other scalar is a neighbour, including a U+FEFF the pass keeps, a U+00AD or a direction mark that no earlier pass removed.
 5. **`word-joiners@1`** (impact `layout`): Delete each U+2060 in word-joining context.
 6. **`space-variants@1`** (impact `layout`): Each matched scalar becomes one U+0020.
@@ -494,7 +494,7 @@ Exit status: 1
 
 ## Declared field equivalences
 
-The domain of each guarantee is pairs of accepted texts under one policy whose rule map is exactly the `prose@1`, `label@1` or `source@1` expansion, with any repertoire, limits and BOM mode, however it was built. Both fields promise completeness (equivalent inputs yield identical output bytes) and soundness (identical output bytes imply equivalent accepted inputs). A policy with any other rule map inherits neither equivalence guarantee, even when its rules are similar. These equivalences concern the stated field renderer.
+The domain of each guarantee is pairs of accepted texts under one policy whose rule map is exactly the `prose@1`, `label@1` or `source@1` expansion, with any repertoire, limits and BOM mode, however it was built. All three presets promise completeness (equivalent inputs yield identical output bytes) and soundness (identical output bytes imply equivalent accepted inputs). A policy with any other rule map inherits neither equivalence guarantee, even when its rules are similar. These equivalences concern the stated field renderer.
 
 Define the relation on decoded strings as follows. First parse a sequence of line bodies and break tokens, including empty bodies. Scan from left to right. An adjacent CRLF is one token. Each other hard-break scalar is its own token. Identify CRLF, CR and LF as the same break type. Parse once. A later deletion cannot fuse two break tokens.
 
@@ -512,7 +512,7 @@ Apply the field's renderer equation below to the parsed structure after those su
 - **`source@1`.** Equivalence is byte identity of the decoded text: the preset repairs nothing, so two accepted texts give the same output exactly when they are the same text.
 - **`label@1`.** A maximal initial or final run of `White_Space` in the whole structure is equivalent to empty. Every parsed break token counts as whitespace at an edge. An all-whitespace label is equivalent to the empty label. An interior break or run of two or more horizontal whitespace scalars is grounds for refusal. The equivalence has no interior space-collapse equation. One U+200B for each run at a word break or between two jamo, a U+2060 between two jamo, and U+200C that the rule above keeps, stay distinct from empty; every other U+2060 is empty.
 
-Each pair below gives the stated result with `text-inspect --write` under both `latin-text@1` and `any`, except where the explanation names a refusal.
+Each pair below gives the stated result with `text-inspect --write` under both `latin-text@1` and `any`, except where the explanation names a refusal. Here **Both** means `prose@1` and `label@1` (`source@1` repairs nothing, so distinct accepted texts are never equivalent).
 
 - **Both**: `"a\u{200B}b"` and `"ab"`: Yes. U+200B is declared paste debris.
 - **Both**: `"a\u{200C} b"` and `"a b"`: Yes. U+200C beside a space is declared paste debris.
