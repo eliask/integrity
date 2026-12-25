@@ -11,9 +11,7 @@ use std::process::ExitCode;
 use bounded_unicode::anatomy::RawSource;
 use text_policy::changes::{Changes, changes, cleaned_changes, proposed_changes};
 use text_policy::inspection::review::{Medium, ReviewOutcome, ReviewRequest, review};
-use text_policy::inspection::{
-    DetailRequest, FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
-};
+use text_policy::stream::{MeasureStream, StreamEncoding};
 use text_policy::transform::{self, Recipe, TransformError, Trial};
 use text_policy::{
     Action, Admission, BomMode, Edition, Input, LimitBounds, OperationError, Options, PackId,
@@ -3772,7 +3770,7 @@ fn run_review(
     })
 }
 
-/// Check that `file` is valid UTF-8 and count it.
+/// Check that `file` is valid in its encoding and count it via [`MeasureStream`].
 fn run_measure(
     out: &mut render::Output,
     args: &Args,
@@ -3781,28 +3779,53 @@ fn run_measure(
 ) -> Result<Status, Failure> {
     let head = Head::plain("measure", Status::Pass).with_display(&source.display);
     let input = source.read(input_cap(args.caps))?;
-    let request = InspectionRequest::new(edition)
-        .map_err(|error| CliError::usage(error.to_string()))?
-        .features(FeatureSelection::PROPERTIES)
-        .detail(DetailRequest::NONE);
-    let status = match inspect(args.encoding.to_input(&input), &request, &args.caps) {
-        Ok(InspectionOutcome::Complete(inspection)) => {
-            render::measure(out, args, head, edition, source, &input, Ok(&inspection))?
-        }
-        Ok(InspectionOutcome::InvalidEncoding(failure, _)) => {
-            let head = head.with_status(Status::Invalid);
-            render::measure(out, args, head, edition, source, &input, Err(&failure))?
-        }
-        Err(error) => {
-            return stop(
-                out,
-                args,
-                head,
-                &source.paths(),
-                source.measured(error),
-                input.len(),
-            );
-        }
+    if let Err(error) = admit(input.len(), args.caps) {
+        return stop(
+            out,
+            args,
+            head,
+            &source.paths(),
+            source.measured(error),
+            input.len(),
+        );
+    }
+    let encoding = match args.encoding {
+        InputEncoding::Utf8 => StreamEncoding::Utf8,
+        InputEncoding::Utf16Le => StreamEncoding::Utf16Le,
+        InputEncoding::Utf16Be => StreamEncoding::Utf16Be,
+    };
+    let mut measurer = MeasureStream::new(edition, encoding, BomMode::Text);
+    let result = measurer.feed(&input).and_then(|()| measurer.finish());
+    let status = match result {
+        Ok(counts) => match counts.to_counts() {
+            Some(counts) => render::measure(out, args, head, edition, source, &input, Ok(&counts))?,
+            None => {
+                return stop(
+                    out,
+                    args,
+                    head,
+                    &source.paths(),
+                    OperationError::Internal,
+                    input.len(),
+                );
+            }
+        },
+        Err(failure) => match failure.to_encoding_failure() {
+            Some(failure) => {
+                let head = head.with_status(Status::Invalid);
+                render::measure(out, args, head, edition, source, &input, Err(&failure))?
+            }
+            None => {
+                return stop(
+                    out,
+                    args,
+                    head,
+                    &source.paths(),
+                    OperationError::Internal,
+                    input.len(),
+                );
+            }
+        },
     };
     Ok(status)
 }
