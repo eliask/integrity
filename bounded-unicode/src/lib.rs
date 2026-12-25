@@ -309,7 +309,8 @@ pub(crate) struct EditionBackend {
     pub script_names: &'static [(&'static str, Script)],
     pub letter_scripts: &'static [(u32, u32, Option<ScriptSet>)],
     pub mark_scripts: &'static [(u32, u32, Option<ScriptSet>)],
-    pub flag_ids: &'static [&'static str],
+    pub flag_ids_bytes: &'static [u8],
+    pub flag_ids_offsets: &'static [u16],
     pub canonical_combining_class: &'static [(u32, u8)],
     pub canonical_decomposition: &'static [(u32, u32, u8)],
     pub canonical_decomposition_chars: &'static [u32],
@@ -379,7 +380,14 @@ macro_rules! edition_backend {
             script_names: $properties::SCRIPT_NAMES,
             letter_scripts: $properties::LETTER_SCRIPTS,
             mark_scripts: $properties::MARK_SCRIPTS,
-            flag_ids: $properties::FLAG_IDS,
+            #[cfg(feature = "emoji")]
+            flag_ids_bytes: &[],
+            #[cfg(feature = "emoji")]
+            flag_ids_offsets: &[],
+            #[cfg(not(feature = "emoji"))]
+            flag_ids_bytes: $properties::FLAG_IDS_BYTES,
+            #[cfg(not(feature = "emoji"))]
+            flag_ids_offsets: $properties::FLAG_IDS_OFFSETS,
             canonical_combining_class: $($normalization)::+::CANONICAL_COMBINING_CLASS,
             canonical_decomposition: $($normalization)::+::CANONICAL_DECOMPOSITION,
             canonical_decomposition_chars:
@@ -610,7 +618,47 @@ impl Edition {
 
     /// Whether `id` is a valid CLDR Annex C flag tag payload under this edition.
     pub fn is_flag_id(&self, id: &str) -> bool {
-        self.backend.flag_ids.binary_search(&id).is_ok()
+        #[cfg(feature = "emoji")]
+        if self.has_emoji_data() && self.backend.flag_ids_offsets.is_empty() {
+            let Some(mut cursor) = self.emoji_cursor().step('\u{1F3F4}') else {
+                return false;
+            };
+            for byte in id.bytes() {
+                if !(0x20..=0x7E).contains(&byte) {
+                    return false;
+                }
+                let Some(tag) = char::from_u32(0xE0000 + u32::from(byte)) else {
+                    return false;
+                };
+                let Some(next) = cursor.step(tag) else {
+                    return false;
+                };
+                cursor = next;
+            }
+            return cursor
+                .step('\u{E007F}')
+                .is_some_and(|end| end.facts().contains(emoji::SequenceFacts::VALID_FLAG_TAG));
+        }
+        let target = id.as_bytes();
+        let bytes = self.backend.flag_ids_bytes;
+        let offsets = self.backend.flag_ids_offsets;
+        let mut lo = 0usize;
+        let mut hi = offsets.len().saturating_sub(1);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let (Some(&start), Some(&end)) = (offsets.get(mid), offsets.get(mid + 1)) else {
+                return false;
+            };
+            let Some(entry) = bytes.get(usize::from(start)..usize::from(end)) else {
+                return false;
+            };
+            match entry.cmp(target) {
+                Ordering::Equal => return true,
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+            }
+        }
+        false
     }
 
     /// Create a grapheme-boundary scanner for this edition.
@@ -1046,7 +1094,8 @@ mod tests {
     static TEST_MARK_SCRIPTS: &[(u32, u32, Option<ScriptSet>)] =
         &[(0x5A, 0x5A, Some(ScriptSet::from_raw([0x10, 0, 0])))];
     static TEST_JOINING_TYPE: &[(u32, u32, JoiningType)] = &[(0x41, 0x41, JoiningType::Dual)];
-    static TEST_FLAG_IDS: &[&str] = &["zz01", "zz99"];
+    static TEST_FLAG_IDS_BYTES: &[u8] = b"zz01zz99";
+    static TEST_FLAG_IDS_OFFSETS: &[u16] = &[0, 4, 8];
 
     // Grapheme Break indices:
     // 3 = Control, 9 = Extend, 10 = ZWJ, 12 = Prepend, 13 = Regional_Indicator
@@ -1130,7 +1179,8 @@ mod tests {
         script_names: TEST_SCRIPT_NAMES,
         letter_scripts: TEST_LETTER_SCRIPTS,
         mark_scripts: TEST_MARK_SCRIPTS,
-        flag_ids: TEST_FLAG_IDS,
+        flag_ids_bytes: TEST_FLAG_IDS_BYTES,
+        flag_ids_offsets: TEST_FLAG_IDS_OFFSETS,
         canonical_combining_class: TEST_COMBINING_CLASS,
         canonical_decomposition: TEST_DECOMPOSITION,
         canonical_decomposition_chars: TEST_DECOMPOSITION_CHARS,

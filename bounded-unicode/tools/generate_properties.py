@@ -599,7 +599,27 @@ def emoji_tables(data, out):
         (f"0x{cp:X}" for cp in sorted(text_bases)),
         cfg='feature = "emoji"',
     )
-    table(out, "FLAG_IDS", "&str", (f'"{flag}"' for flag in flags))
+    flag_bytes = bytearray()
+    flag_offsets = [0]
+    for flag in flags:
+        raw = flag.encode("ascii")
+        assert all(0x20 <= b <= 0x7E for b in raw), flag
+        flag_bytes.extend(raw)
+        flag_offsets.append(len(flag_bytes))
+    assert len(flag_bytes) <= 0xFFFF, len(flag_bytes)
+    out.write('\n#[cfg(not(feature = "emoji"))]\n#[rustfmt::skip]\n')
+    out.write(
+        "pub(super) static FLAG_IDS_BYTES: &[u8] = "
+        f"{_rust_byte_string_wrapped(bytes(flag_bytes))};\n"
+    )
+    chunked_table(
+        out,
+        "FLAG_IDS_OFFSETS",
+        "u16",
+        (f"{off}" for off in flag_offsets),
+        16,
+        cfg='not(feature = "emoji")',
+    )
 
 
 def jcs_quote(value):
