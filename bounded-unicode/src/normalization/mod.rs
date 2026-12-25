@@ -156,6 +156,14 @@ impl NormalizationScratch {
         self.composed.clear();
     }
 
+    /// Free all buffered scratch storage and report released bytes to `meter`.
+    pub fn release<M: Meter + ?Sized>(&mut self, meter: &mut M) {
+        let accounted = self.take_accounted_bytes();
+        self.decomposed = Vec::new();
+        self.composed = Vec::new();
+        meter.release_scratch_bytes(accounted);
+    }
+
     fn take_accounted_bytes(&mut self) -> usize {
         let total = self
             .decomposed_accounted_cap
@@ -509,6 +517,19 @@ where
     meter.release_scratch_bytes(accounted);
     res?;
     Ok(composed)
+}
+
+pub(crate) fn nfc_into_scratch_for_edition<'s, M: Meter + ?Sized>(
+    edition: Edition,
+    input: &str,
+    meter: &mut M,
+    scratch: &'s mut NormalizationScratch,
+) -> Result<&'s [char], M::Error>
+where
+    M::Error: From<NormalizationError>,
+{
+    nfc_scalars_in_with_scratch(edition.backend, input, meter, scratch)?;
+    Ok(&scratch.composed)
 }
 
 pub(crate) fn nfc_scalars_into_for_edition<M: Meter + ?Sized>(

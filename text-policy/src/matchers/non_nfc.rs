@@ -22,8 +22,9 @@ pub(crate) fn non_nfc_trigger(edition: Edition, scalar: char, facts: ScalarFacts
 /// Resumable match-only `RuleMachine` for `non-nfc@1`.
 ///
 /// Single `NFC_QC=Yes` starters never wake the machine (0 heap allocations on already-NFC text).
-/// Segments up to 64 scalars are checked with reusable `NormalizationScratch`; longer segments
-/// transition to O(1) streaming canonical-ordering and composition verification.
+/// Segments up to 64 scalars are checked with one reused metered buffer and
+/// `NormalizationScratch`; longer segments transition to O(1) streaming canonical-ordering and
+/// composition verification.
 pub(crate) struct NonNfcMachine {
     edition: Edition,
     in_segment: bool,
@@ -33,7 +34,6 @@ pub(crate) struct NonNfcMachine {
     small_cap: usize,
     small_chars: usize,
     scratch: NormalizationScratch,
-    composed: Vec<char>,
     streaming: bool,
     stream_changed: bool,
     stream_starter: Option<char>,
@@ -51,12 +51,21 @@ impl NonNfcMachine {
             small_cap: 0,
             small_chars: 0,
             scratch: NormalizationScratch::new(),
-            composed: Vec::new(),
             streaming: false,
             stream_changed: false,
             stream_starter: None,
             stream_last_ccc: 0,
         }
+    }
+
+    pub(crate) fn release_scratch(&mut self, acct: &mut Accounting<'_>) {
+        if self.small_cap > 0 {
+            acct.release_tracked_string(&mut self.small, &mut self.small_cap);
+        } else {
+            self.small.clear();
+        }
+        let mut meter = AccountingMatchMeter(acct);
+        self.scratch.release(&mut meter);
     }
 
     fn flush_segment(
@@ -73,18 +82,17 @@ impl NonNfcMachine {
         } else {
             let mut meter = AccountingMatchMeter(acct);
             self.scratch.clear();
-            self.edition.unicode().nfc_scalars_into(
-                &self.small,
-                &mut meter,
-                &mut self.scratch,
-                &mut self.composed,
-            )?;
-            !self.small.chars().eq(self.composed.iter().copied())
+            let composed =
+                self.edition
+                    .unicode()
+                    .nfc_into_scratch(&self.small, &mut meter, &mut self.scratch)?;
+            !self.small.chars().eq(composed.iter().copied())
         };
         let seg_start = self.seg_start;
         let seg_end = self.seg_end;
+        // Keep the single metered `small` and `scratch` buffers alive for the duration of the
+        // call to avoid per-segment alloc/free churn.
         self.small.clear();
-        acct.release_tracked_string(&mut self.small, &mut self.small_cap);
         self.small_chars = 0;
         self.streaming = false;
         self.stream_changed = false;
@@ -175,18 +183,13 @@ impl NonNfcMachine {
             let unicode = self.edition.unicode();
             let mut meter = AccountingMatchMeter(acct);
             self.scratch.clear();
-            unicode.nfc_scalars_into(
-                &self.small,
-                &mut meter,
-                &mut self.scratch,
-                &mut self.composed,
-            )?;
-            if !self.small.chars().eq(self.composed.iter().copied()) {
+            let composed = unicode.nfc_into_scratch(&self.small, &mut meter, &mut self.scratch)?;
+            if !self.small.chars().eq(composed.iter().copied()) {
                 self.stream_changed = true;
             } else {
                 let mut starter = None;
                 let mut last_ccc = 0u8;
-                for &c in &self.composed {
+                for &c in composed {
                     if unicode.combining_class(c) == 0 {
                         starter = Some(c);
                         last_ccc = 0;
@@ -202,8 +205,7 @@ impl NonNfcMachine {
                 self.stream_starter = starter;
                 self.stream_last_ccc = last_ccc;
             }
-            self.small.clear();
-            acct.release_tracked_string(&mut self.small, &mut self.small_cap);
+            self.release_scratch(acct);
         }
         self.feed_streaming_scalar(ch)
     }
@@ -243,7 +245,9 @@ impl RuleMachine for NonNfcMachine {
         acct: &mut Accounting<'_>,
         emit: &mut RuleSink<'_>,
     ) -> Result<(), Exhaustion> {
-        self.flush_segment(acct, emit)
+        let res = self.flush_segment(acct, emit);
+        self.release_scratch(acct);
+        res
     }
 
     #[inline]

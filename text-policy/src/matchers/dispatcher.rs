@@ -1139,6 +1139,9 @@ impl<'r> FusedDispatcher<'r> {
         }
         let active = self.active_state_mask & self.enabled_stateful;
         if active == 0 {
+            if (self.enabled_stateful & rule_bit(RuleId::NON_NFC_V1)) != 0 {
+                self.non_nfc.release_scratch(acct);
+            }
             return Ok(());
         }
         macro_rules! finish_rule {
@@ -1172,6 +1175,9 @@ impl<'r> FusedDispatcher<'r> {
         finish_rule!(RuleId::INVISIBLES_V1, invisibles);
         finish_rule!(RuleId::MIXED_SCRIPT_WORDS_V1, mixed_script);
         finish_rule!(RuleId::NON_NFC_V1, non_nfc);
+        if (self.enabled_stateful & rule_bit(RuleId::NON_NFC_V1)) != 0 {
+            self.non_nfc.release_scratch(acct);
+        }
         self.active_state_mask = 0;
         Ok(())
     }
