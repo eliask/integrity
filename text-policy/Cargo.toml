@@ -179,3 +179,7 @@ required-features = ["edition-u18", "anatomy", "emoji-data", "ivd-data", "pack-l
 [[test]]
 name = "reference_tables"
 required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "ivd-data"]
+
+[[test]]
+name = "stream_measure"
+required-features = ["edition-u18"]
