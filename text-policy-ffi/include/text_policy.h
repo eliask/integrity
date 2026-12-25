@@ -253,7 +253,7 @@ extern "C" {
  * count in the input's own units, bytes of a byte input or UTF-16 code units
  * of `tp_admit_utf16()`, from the first unit passed, a consumed byte-order
  * mark included, which every record names in its `ingress`, so a stored
- * record reads alone. A `TP_LOCATION_DISJOINT` violation's separate spans are
+ * record reads alone; only a review of a malformed input does not. A `TP_LOCATION_DISJOINT` violation's separate spans are
  * only in the JSON; `tp_violation_t` gives the range covering them. Within one
  * major version an admission record keeps every member, type and value listed
  * here; a reader must ignore members it does not know, which a later release
