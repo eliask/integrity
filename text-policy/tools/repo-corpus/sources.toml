@@ -1,0 +1,870 @@
+# Pinned public repositories for checking text-policy on real git histories. Data stays out
+# of this repository: `repo_corpus.py run --root DIR` clones each URL under DIR and checks the
+# pinned commits. Clones are read through git plumbing only; nothing in them is checked out,
+# built or run.
+
+[run]
+# Every scan and replay uses text-inspect built from this commit of this repository; run
+# refuses a binary whose --version names another.
+text_inspect = "9d3b4ce9acc2a2753ba990e1005024290579da75"
+# Earlier builds whose results the evidence page compares or still uses, by the rule round
+# they end; pages name builds this way, since they never cite this repository's commits.
+builds = { "570f0ff5d1bddcbf68920ac8ed3ba9e5f67c46f7" = "before RULES4B", "a41214664007d74158237c42525c19ecadc6dd37" = "after RULES4B", "9d3b4ce9acc2a2753ba990e1005024290579da75" = "after RULES4C" }
+# The selection below was measured with text-inspect facts from this commit.
+measured_with = "c18686ddf053d0c768422fc66d6796d10a9468fc"
+# Unicode-spanning members replay their commits since this date with source@1, from clones
+# with history since unicode_clone_since; prose@1 and label@1 judge their extracted values.
+# An exact instant: git fills a bare date with the current time of day.
+replay_since = "2025-12-24T00:00:00Z"
+unicode_clone_since = "2025-12-01"
+
+# Flagship corpus, frequency-like. Rule: for each of the ten languages GitHub's Octoverse 2025
+# ranks highest by contributors, take the public repository where its reference compiler,
+# interpreter or runtime is developed (the most-used implementation where there is no reference
+# one), plus git, since every repository's changes pass through it; pin each at the first final
+# tags of its two most recent feature releases published by 2026-12-24, replay every non-merge
+# commit OLD..NEW with --changed-lines and source@1, and scan the tree at NEW.
+# Octoverse 2025: https://github.blog/news-insights/octoverse/octoverse-a-new-developer-joins-github-every-second-as-ai-leads-typescript-to-1/
+# clone_since bounds each clone; run refuses a range that reaches its shallow boundary.
+
+[[flagship]]
+language = "TypeScript"
+url = "https://github.com/microsoft/TypeScript.git"
+old = { tag = "v7.0.2", commit = "1e4744d68260a7cb91b62b12edc3f6a2187faaf1" }
+new = { tag = "v7.1.2", commit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7" }
+clone_since = "2024-01-01"
+
+[[flagship]]
+language = "Python"
+url = "https://github.com/python/cpython.git"
+old = { tag = "v3.14.0", commit = "ebf955df7a89ed0c7968f79faec1de49f61ed7cb" }
+new = { tag = "v3.15.0", commit = "d220409a13b77de7a6c30abe16ea90db01528edc" }
+clone_since = "2025-01-01"
+
+# JavaScript has no reference implementation. Its most-used engine, V8, publishes no releases
+# of its own, so the runtime that embeds it and does is taken.
+[[flagship]]
+language = "JavaScript"
+url = "https://github.com/nodejs/node.git"
+old = { tag = "v25.0.0", commit = "0b3a10d4c8ba5e15429287e725d22615be896e95" }
+new = { tag = "v26.0.0", commit = "1eaf8a9bd9b665c104bc49f1890e962dddc87d8c" }
+clone_since = "2025-07-01"
+
+[[flagship]]
+language = "Java"
+url = "https://github.com/openjdk/jdk.git"
+old = { tag = "jdk-26-ga", commit = "4408cd2a07a14243a58cd9d30813302bfbe81133" }
+new = { tag = "jdk-27-ga", commit = "815ff4dc327fe17f2433c7d115a5a503af10f3c4" }
+clone_since = "2025-10-01"
+
+# Roslyn tags no v10.0.0; v10.0.4 is the first final tag of the 10.0 release. Its range holds
+# 1,119 commits from 2018 to 2024 that a merged-in history brought into this release.
+[[flagship]]
+language = "C#"
+url = "https://github.com/dotnet/roslyn.git"
+old = { tag = "v10.0.4", commit = "c0cf609ba9b823d37972c26b97ca7e56954e1b13" }
+new = { tag = "v11.0.0", commit = "3a38d0c1ca5f8d11dcbb01400ec26eff6d51f609" }
+clone_since = "2017-01-01"
+
+[[flagship]]
+language = "PHP"
+url = "https://github.com/php/php-src.git"
+old = { tag = "php-8.5.0", commit = "685e99655ae97c667950f7f7d176985958718f56" }
+new = { tag = "php-8.6.0", commit = "8aaada3f9605d81a38b8240f93c7389dfbc77ef9" }
+clone_since = "2025-06-01"
+
+[[flagship]]
+language = "Shell"
+url = "https://git.savannah.gnu.org/git/bash.git"
+old = { tag = "bash-5.2", commit = "74091dd4e8086db518b30df7f222691524469998" }
+new = { tag = "bash-5.3", commit = "b8c60bc9ca365f8261fa97900b6fa939f6ebc303" }
+clone_since = "2020-01-01"
+
+# C++ has no reference implementation; GCC is the most used compiler (70% of C++ developers,
+# JetBrains State of C++ 2025: https://lp.jetbrains.com/the-state-of-cpp-2025/).
+[[flagship]]
+language = "C++"
+url = "https://gcc.gnu.org/git/gcc.git"
+old = { tag = "releases/gcc-15.1.0", commit = "1b306039ac49f8ad91ca71d3de3150a3c9fa792a" }
+new = { tag = "releases/gcc-16.1.0", commit = "6afcc4f6da931eb93f3ab001a0dd9650ea71d1ea" }
+clone_since = "2025-03-01"
+
+[[flagship]]
+language = "HCL"
+url = "https://github.com/hashicorp/hcl.git"
+old = { tag = "v2.25.0", commit = "00057cf06d7b38a3f89e6e54d622eee98322b314" }
+new = { tag = "v2.26.0", commit = "94e232b58b12531a80299e3aa7566f345e17c21b" }
+clone_since = "2024-01-01"
+
+[[flagship]]
+language = "Go"
+url = "https://github.com/golang/go.git"
+old = { tag = "go1.26.0", commit = "d90b98e65320778f3b1f99a6951ab20f04d218b3" }
+new = { tag = "go1.27.0", commit = "8af21751f066eced273ca3ce49506b366847c623" }
+clone_since = "2025-10-01"
+
+[[flagship]]
+language = "git"
+url = "https://github.com/git/git.git"
+old = { tag = "v2.56.0", commit = "a018953688f1b10bddf91bff8747068f5f4746a4" }
+new = { tag = "v2.98.0", commit = "dec13ab65fd1479d0d70a320aeac692fd289dcf2" }
+clone_since = "2025-01-01"
+
+# Unicode-spanning corpus, a stress grid. Rule: from a pool built from four categories
+# (translation-heavy projects that keep locales in git, language-data repositories,
+# script-specific text libraries, emoji and font repositories), measure each candidate's
+# default-branch head with text-inspect facts, then repeatedly add the candidate that covers
+# the most scripts and (script, feature) pairs not yet covered, ties going to the smaller
+# text, until no candidate adds one (repo_corpus.py select states what counts as covered).
+# origin: chosen = picked from the four categories by hand; report = a lead from a research
+# report's catalogue, kept only through this measurement. step = its place in the greedy choice; the 24
+# candidates with a step are the members, pinned at their measured commit.
+
+[[candidate]]
+url = "https://github.com/unicode-org/cldr.git"
+category = "language-data"
+origin = "chosen"
+measured = "c8f03665aafde887915b11c43f249acab9af3758"
+step = 1
+
+[[candidate]]
+url = "https://github.com/virtualvinodh/aksharamukha-python.git"
+category = "script-library"
+origin = "report"
+measured = "09df29813a7a2eac71d4935ea1f8c024502529e0"
+step = 2
+
+[[candidate]]
+url = "https://github.com/keymanapp/keyboards.git"
+category = "language-data"
+origin = "chosen"
+measured = "4f5c68440d57f6df93837e12f9e29fd70b71874a"
+step = 3
+
+[[candidate]]
+url = "https://github.com/googlefonts/lang.git"
+category = "language-data"
+origin = "chosen"
+measured = "732e9ed80b578ff86b2b90fa87b2cb389624bd31"
+step = 4
+
+[[candidate]]
+url = "https://github.com/LibreOffice/translations.git"
+category = "translation"
+origin = "chosen"
+measured = "da48e72c31464c0c6193df2502a680aedc086bcc"
+step = 5
+
+[[candidate]]
+url = "https://github.com/unicode-org/cldr-json.git"
+category = "language-data"
+origin = "report"
+measured = "7d2b9cb11cec08f4d333ad73209deb3df0711c3b"
+step = 6
+
+[[candidate]]
+url = "https://github.com/wikimedia/mediawiki.git"
+category = "translation"
+origin = "chosen"
+measured = "22b01e67d25311f3aff1f3f7543678de41f16a01"
+step = 7
+
+[[candidate]]
+url = "https://github.com/hermitdave/FrequencyWords.git"
+category = "language-data"
+origin = "chosen"
+measured = "525f9b560de45753a5ea01069454e72e9aa541c6"
+step = 8
+
+[[candidate]]
+url = "https://github.com/unicode-org/unicodetools.git"
+category = "language-data"
+origin = "chosen"
+measured = "243a758f24ad7d9a900235c580d3ac97de8668e8"
+step = 9
+
+[[candidate]]
+url = "https://github.com/hailaykidu/MoVoC.git"
+category = "script-library"
+origin = "report"
+measured = "380a02a6a57b192486f5969d95ee446b0c801967"
+step = 10
+
+[[candidate]]
+url = "https://github.com/google/language-resources.git"
+category = "language-data"
+origin = "chosen"
+measured = "a90601024f07ab7e96c911243324e0adeb16da96"
+step = 11
+
+[[candidate]]
+url = "https://github.com/silnrsi/sldr.git"
+category = "language-data"
+origin = "report"
+measured = "6ce8c0702dc61f395ada7a0dd098d420e59ec07d"
+step = 12
+
+[[candidate]]
+url = "https://github.com/milesj/emojibase.git"
+category = "emoji-font"
+origin = "chosen"
+measured = "eccb5b07e696cc06fc0903ceaf5f17e132a86461"
+step = 13
+
+[[candidate]]
+url = "https://github.com/silnrsi/font-padauk.git"
+category = "emoji-font"
+origin = "chosen"
+measured = "306e1a9b83343829f62f6720103c9d86d86a262d"
+step = 14
+
+[[candidate]]
+url = "https://github.com/kaunghtetsan275/ricelang.git"
+category = "script-library"
+origin = "report"
+measured = "21305d824714ecc1fd0e2cdaf47bbf29630043cf"
+step = 15
+
+[[candidate]]
+url = "https://github.com/nextcloud/server.git"
+category = "translation"
+origin = "report"
+measured = "b5c60d1dc021f46c64e4f057e4cd226180a46686"
+step = 16
+
+[[candidate]]
+url = "https://github.com/mozilla-l10n/firefox-l10n.git"
+category = "translation"
+origin = "chosen"
+measured = "10e318a3a5ae5ab64f2245bcec100655f455fd13"
+step = 17
+
+[[candidate]]
+url = "https://github.com/gege-mn/gege-converter.git"
+category = "script-library"
+origin = "report"
+measured = "20fb6b8c33988dd3bb683c7eae14ae3c60bc8197"
+step = 18
+
+[[candidate]]
+url = "https://github.com/PyThaiNLP/pythainlp.git"
+category = "script-library"
+origin = "chosen"
+measured = "ed01f9add34139ed1852f1fa0c19bf4cb8d1762f"
+step = 19
+
+[[candidate]]
+url = "https://github.com/Ezhil-Language-Foundation/open-tamil.git"
+category = "script-library"
+origin = "report"
+measured = "5ce20bd727a6a9d1e5969b212ab8fdae571b132f"
+step = 20
+
+[[candidate]]
+url = "https://github.com/Sefaria/Sefaria-Project.git"
+category = "script-library"
+origin = "chosen"
+measured = "02751e3f2f571a1f46c443b781fe159ccfb2f508"
+step = 21
+
+[[candidate]]
+url = "https://github.com/open-korean-text/open-korean-text.git"
+category = "script-library"
+origin = "chosen"
+measured = "74cc4ae7d3dab232747cd5ddb723e4b73c476e4f"
+step = 22
+
+[[candidate]]
+url = "https://github.com/rosettatype/hyperglot.git"
+category = "language-data"
+origin = "report"
+measured = "12d0c093c800a3966e0fd84f60b492cb670696d3"
+step = 23
+
+[[candidate]]
+url = "https://github.com/organicmaps/organicmaps.git"
+category = "translation"
+origin = "report"
+measured = "7af3aab267f6d413d1dcad3e5ee9209c3adcbe0a"
+step = 24
+
+[[candidate]]
+url = "https://github.com/AltangerelG/react-mongol.git"
+category = "script-library"
+origin = "report"
+measured = "371fc5de16d0498d540db19c68b7d2ee0f5265a9"
+
+[[candidate]]
+url = "https://github.com/BYVoid/OpenCC.git"
+category = "script-library"
+origin = "chosen"
+measured = "6ec93bf4313c660b3e47ae275670c28eebde6aff"
+
+[[candidate]]
+url = "https://github.com/CAMeL-Lab/camel_tools.git"
+category = "script-library"
+origin = "chosen"
+measured = "28e5100ad5923dd25425f95ec7131fc5f3feb17a"
+
+[[candidate]]
+url = "https://github.com/Dadmatech/DadmaTools.git"
+category = "script-library"
+origin = "report"
+measured = "8e779244b980672be90f032c1e7a3a5360aa77c4"
+
+[[candidate]]
+url = "https://github.com/GNOME/gnome-shell.git"
+category = "translation"
+origin = "chosen"
+measured = "119761e55a61a56d1098ef1bb402cd7da60bf3cf"
+
+[[candidate]]
+url = "https://github.com/OpenPecha/Botok.git"
+category = "script-library"
+origin = "chosen"
+measured = "163566fd0faef16075b8917fce2130ac2ad96179"
+
+[[candidate]]
+url = "https://github.com/Rabbit-Converter/Rabbit.git"
+category = "script-library"
+origin = "chosen"
+measured = "081d464a91ab4dde14b799a54d1e89dde55b438e"
+
+[[candidate]]
+url = "https://github.com/WeBuddhist/botok-rs.git"
+category = "script-library"
+origin = "report"
+measured = "3997837fe56febf13a14a665a91f5a940e1a1cf9"
+
+[[candidate]]
+url = "https://github.com/WordPress/wordpress-develop.git"
+category = "translation"
+origin = "chosen"
+measured = "181ec4c026520ca5ccdecdeb38fc0dface6435b1"
+
+[[candidate]]
+url = "https://github.com/WorksApplications/Sudachi.git"
+category = "script-library"
+origin = "chosen"
+measured = "434f31d8af6ef99eee97c57317e5f097dfdfe561"
+
+[[candidate]]
+url = "https://github.com/anoopkunchukuttan/indic_nlp_library.git"
+category = "script-library"
+origin = "chosen"
+measured = "4cead0ae6c78fe9a19a51ef679f586206df9c476"
+
+[[candidate]]
+url = "https://github.com/anoopkunchukuttan/indic_nlp_resources.git"
+category = "script-library"
+origin = "report"
+measured = "5b4ff17c080db4bc4cfc068deaa794aa87562eed"
+
+[[candidate]]
+url = "https://github.com/bab2min/Kiwi.git"
+category = "script-library"
+origin = "report"
+measured = "15e2036afdbf2c81164417685457054a01b50260"
+
+[[candidate]]
+url = "https://github.com/charlesLoder/hebrew-transliteration.git"
+category = "script-library"
+origin = "chosen"
+measured = "880cc68811a1b46d2f2731c204f5773f17d46cf9"
+
+[[candidate]]
+url = "https://code.videolan.org/videolan/vlc.git"
+category = "translation"
+origin = "report"
+measured = "22cd4ae19d84637f1129db2ae9d0db5fcd4c9f99"
+
+[[candidate]]
+url = "https://codeberg.org/Freeyourgadget/Gadgetbridge.git"
+category = "translation"
+origin = "report"
+measured = "9fb255f35809876a4fbe874c7dd96aced6ee549b"
+
+[[candidate]]
+url = "https://codeberg.org/forgejo/forgejo.git"
+category = "translation"
+origin = "report"
+measured = "7f995ae9a18438e46a88d709dbb7a2f279fdc369"
+
+[[candidate]]
+url = "https://github.com/discourse/discourse.git"
+category = "translation"
+origin = "chosen"
+measured = "2d8a2987edad71c878b4a3b5cd5df51175ce4dd8"
+
+[[candidate]]
+url = "https://github.com/django/django.git"
+category = "translation"
+origin = "chosen"
+measured = "bb4be85f88aa6535bcebf2cf2f7ea5661d8b45b5"
+
+[[candidate]]
+url = "https://github.com/elazarg/nakdimon.git"
+category = "script-library"
+origin = "report"
+measured = "66ec5b615b448f442565bf8b13320ae8565f9c4b"
+
+[[candidate]]
+url = "https://github.com/eric-muller/udhr.git"
+category = "language-data"
+origin = "chosen"
+measured = "e6a1b6f8cb048fba115d6b81bab47875a4eca0d8"
+
+[[candidate]]
+url = "https://github.com/fribidi/fribidi.git"
+category = "script-library"
+origin = "chosen"
+measured = "15393e4937aa95bcf865d92143735746aeb654fa"
+
+[[candidate]]
+url = "https://github.com/fxsjy/jieba.git"
+category = "script-library"
+origin = "chosen"
+measured = "67fa2e36e72f69d9134b8a1037b83fbb070b9775"
+
+[[candidate]]
+url = "https://github.com/github/gemoji.git"
+category = "emoji-font"
+origin = "chosen"
+measured = "fadaeaf1f1a9be82b321316a6c5502e43138b2f6"
+
+[[candidate]]
+url = "https://gitlab.com/fdroid/fdroidclient.git"
+category = "translation"
+origin = "report"
+measured = "811ce654316b604af83277c6ee3e6cae06c70eb5"
+
+[[candidate]]
+url = "https://gitlab.com/inkscape/inkscape.git"
+category = "translation"
+origin = "report"
+measured = "4c39eccb3adaa568a8b535c4a522058c57405a65"
+
+[[candidate]]
+url = "https://gitlab.com/smc/mlmorph.git"
+category = "script-library"
+origin = "report"
+measured = "f96f267ac6cb5558c46476fbd6d8e9b9d0d0b125"
+
+[[candidate]]
+url = "https://gitlab.freedesktop.org/fontconfig/fontconfig.git"
+category = "emoji-font"
+origin = "report"
+measured = "ae86e0bdf03d1440523af008e0bac7b58837dba7"
+
+[[candidate]]
+url = "https://gitlab.gnome.org/GNOME/gimp.git"
+category = "translation"
+origin = "report"
+measured = "233bea6bac344e16e7d70f4cee4d2356c072d529"
+
+[[candidate]]
+url = "https://gitlab.gnome.org/GNOME/pango.git"
+category = "emoji-font"
+origin = "report"
+measured = "f6fbb7cc45e577fa95c95ee434282613b87822a7"
+
+[[candidate]]
+url = "https://github.com/google/myanmar-tools.git"
+category = "script-library"
+origin = "chosen"
+measured = "13e4af6aaac63849fa122374f93bc77a42674027"
+
+[[candidate]]
+url = "https://github.com/googlefonts/glyphsets.git"
+category = "language-data"
+origin = "chosen"
+measured = "0ac0e515473e39247683ed473fd74728671e2364"
+
+[[candidate]]
+url = "https://github.com/googlefonts/noto-emoji.git"
+category = "emoji-font"
+origin = "chosen"
+measured = "3f09871afd5de7289104b2feb6192f5c196af32a"
+
+[[candidate]]
+url = "https://github.com/harfbuzz/harfbuzz.git"
+category = "emoji-font"
+origin = "report"
+measured = "8b91135df759d0a43ae1774ca9a9f4d2e07eb7fd"
+
+[[candidate]]
+url = "https://github.com/harfbuzz/harfbuzz-testing-wikipedia.git"
+category = "emoji-font"
+origin = "report"
+measured = "6accbb2db8e8019fc3866b3a449e5bf6e13fd618"
+
+[[candidate]]
+url = "https://github.com/hfg-gmuend/openmoji.git"
+category = "emoji-font"
+origin = "report"
+measured = "122132b88b586f31f75e50794908a81c9718314e"
+
+[[candidate]]
+url = "https://github.com/hltdi/HornMorpho.git"
+category = "script-library"
+origin = "chosen"
+measured = "7e3d93af760e27ea6dbc3b7a078d2d9c3335f618"
+
+[[candidate]]
+url = "https://github.com/home-assistant/core.git"
+category = "translation"
+origin = "chosen"
+measured = "405d451f6e152405178ed2769cf8e83a4a22bde7"
+
+[[candidate]]
+url = "https://github.com/home-assistant/frontend.git"
+category = "translation"
+origin = "chosen"
+measured = "3ad0e15682654429afbcedbbfa250ad0e49731ba"
+
+[[candidate]]
+url = "https://github.com/iamcal/emoji-data.git"
+category = "emoji-font"
+origin = "chosen"
+measured = "e77759c296ed37beb0dbd63908b43d8619509c6d"
+
+[[candidate]]
+url = "https://github.com/ikegami-yukino/neologdn.git"
+category = "script-library"
+origin = "chosen"
+measured = "4970f512a2a49166208f22fa41b8d0a4dc5636f8"
+
+[[candidate]]
+url = "https://github.com/indic-transliteration/indic_transliteration_py.git"
+category = "script-library"
+origin = "chosen"
+measured = "19ab606bb483e7268ed66750a4f36cb930bc40f8"
+
+[[candidate]]
+url = "https://github.com/jdecked/twemoji.git"
+category = "emoji-font"
+origin = "chosen"
+measured = "b6b55fef1e8636b540a6d016a4729ca8cdf2e60b"
+
+[[candidate]]
+url = "https://github.com/keymanapp/lexical-models.git"
+category = "language-data"
+origin = "chosen"
+measured = "5914446e71a9494d4bc58ed0b6538efd9bcba675"
+
+[[candidate]]
+url = "https://github.com/konlpy/konlpy.git"
+category = "script-library"
+origin = "chosen"
+measured = "943f2cc61d3da26a00efe07ad327a8b35436118d"
+
+[[candidate]]
+url = "https://github.com/linuxscout/pyarabic.git"
+category = "script-library"
+origin = "chosen"
+measured = "19d18467235a20c1b7ef45adc37b18401bf508c1"
+
+[[candidate]]
+url = "https://github.com/mastodon/mastodon.git"
+category = "translation"
+origin = "chosen"
+measured = "aa681189f3ef03f319cdb8674c3bdb623f6da4f1"
+
+[[candidate]]
+url = "https://github.com/microsoft/vscode-loc.git"
+category = "translation"
+origin = "chosen"
+measured = "08d3d9bcc308ad3acbc578ddbf13a5e0e25567ce"
+
+[[candidate]]
+url = "https://github.com/mocobeta/janome.git"
+category = "script-library"
+origin = "report"
+measured = "b3de017eafc97453217894cab71ee786cd5d0d3e"
+
+[[candidate]]
+url = "https://github.com/osmandapp/OsmAnd.git"
+category = "translation"
+origin = "chosen"
+measured = "632f4a77c2bb6884cb99aff3d58a6fb28bd0cd3b"
+
+[[candidate]]
+url = "https://github.com/phonikud/phonikud.git"
+category = "script-library"
+origin = "report"
+measured = "a29a75b473b0f132a0bbee41dad38763035211dc"
+
+[[candidate]]
+url = "https://github.com/rastikerdar/vazirmatn.git"
+category = "script-library"
+origin = "chosen"
+measured = "6e553e33489a8f9dfaccc76860a2e3f3c1e66de7"
+
+[[candidate]]
+url = "https://github.com/roshan-research/hazm.git"
+category = "script-library"
+origin = "chosen"
+measured = "a399c8293c5165544aaef76ead78bda9f4275888"
+
+[[candidate]]
+url = "https://github.com/sagorbrur/bnlp.git"
+category = "script-library"
+origin = "report"
+measured = "7161c990a3299807a3c479107090eaf531734b05"
+
+[[candidate]]
+url = "https://salsa.debian.org/iso-codes-team/iso-codes.git"
+category = "language-data"
+origin = "report"
+measured = "ec1dfb81632503ccc7a2575c5ca9df7e277f3937"
+
+[[candidate]]
+url = "https://github.com/seanghay/khmercut.git"
+category = "script-library"
+origin = "report"
+measured = "15000b2a1c10571789f24e83f4a5a1471de02e65"
+
+[[candidate]]
+url = "https://github.com/seanghay/tha.git"
+category = "script-library"
+origin = "report"
+measured = "62d72b40961bc050e70f59461d3aa0ebd8cdb306"
+
+[[candidate]]
+url = "https://github.com/signalapp/Signal-Android.git"
+category = "translation"
+origin = "chosen"
+measured = "c05596c69b6af86bd7383ff32c30090f6d80d0d2"
+
+[[candidate]]
+url = "https://github.com/silnrsi/font-scheherazade.git"
+category = "emoji-font"
+origin = "report"
+measured = "6e9c3b70922718af21fcfed1ada9343b7435c62c"
+
+[[candidate]]
+url = "https://github.com/skk-dev/dict.git"
+category = "script-library"
+origin = "report"
+measured = "0a164e6b990c5eb5b59eb7d8789f08865dc2f644"
+
+[[candidate]]
+url = "https://github.com/tugstugi/mongolian-nlp.git"
+category = "script-library"
+origin = "chosen"
+measured = "465a9a5f01a810b25c45ac175be776fffbf6cd66"
+
+[[candidate]]
+url = "https://github.com/wannaphong/LaoNLP.git"
+category = "script-library"
+origin = "report"
+measured = "1218d856665e35fdf015e85df5bad43fcb80d21f"
+
+[[candidate]]
+url = "https://github.com/wikimedia/language-data.git"
+category = "language-data"
+origin = "chosen"
+measured = "ff55e54921e20c2d5b23d1c98c6d8a93672d7e99"
+
+[[candidate]]
+url = "https://github.com/wooorm/udhr.git"
+category = "language-data"
+origin = "report"
+measured = "d3d38276c91668df9ac4e33e5dac7cd3a14c12b2"
+
+[[candidate]]
+url = "https://github.com/ye-kyaw-thu/myPOS.git"
+category = "script-library"
+origin = "report"
+measured = "f1a620ba271cae3d8658441eb626450fca09cdfa"
+
+[[candidate]]
+url = "https://github.com/ysenarath/sinling.git"
+category = "script-library"
+origin = "report"
+measured = "37138bba6c8bba117ce44c61388e8bd347619510"
+
+# Positive controls: real defects in these repositories that every build must keep finding.
+# `repo_corpus.py controls` checks each with the given check on the file at its commit, or on
+# that one line with line_only.
+[[control]]
+what = "C1 control before a quoted placeholder in a shipped Polish compiler message"
+url = "https://github.com/microsoft/TypeScript.git"
+commit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
+path = "tsc/internal/diagnostics/loc/pl-PL.generated.json"
+line = 1442
+scalar = "U+0083"
+check = "source@1"
+
+[[control]]
+what = "doubled zero-width space in a shipped Korean compiler message"
+url = "https://github.com/microsoft/TypeScript.git"
+commit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
+path = "tsc/internal/diagnostics/loc/ko-KR.generated.json"
+line = 638
+scalar = "U+200B"
+check = "source@1"
+
+[[control]]
+what = "zero-width space inside quotes before a placeholder in a shipped Chinese message"
+url = "https://github.com/microsoft/TypeScript.git"
+commit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
+path = "tsc/internal/diagnostics/loc/zh-TW.generated.json"
+line = 1628
+scalar = "U+200B"
+check = "source@1"
+
+[[control]]
+what = "Cyrillic es in place of Latin letters in the file name tsconfig.json, Russian message"
+url = "https://github.com/microsoft/TypeScript.git"
+commit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
+path = "tsc/internal/diagnostics/loc/ru-RU.generated.json"
+line = 567
+scalar = "U+0441"
+check = "review@1"
+
+[[control]]
+what = "doubled zero-width space in an Irish translation"
+url = "https://github.com/git/git.git"
+commit = "dec13ab65fd1479d0d70a320aeac692fd289dcf2"
+path = "po/ga.po"
+line = 18198
+scalar = "U+200B"
+check = "source@1"
+
+[[control]]
+what = "ideographic space at the end of an English line"
+url = "https://github.com/git/git.git"
+commit = "dec13ab65fd1479d0d70a320aeac692fd289dcf2"
+path = "Documentation/RelNotes/2.3.0.adoc"
+line = 98
+scalar = "U+3000"
+check = "source@1"
+
+[[control]]
+what = "soft hyphen that renders key-value as keyvalue"
+url = "https://github.com/python/cpython.git"
+commit = "d220409a13b77de7a6c30abe16ea90db01528edc"
+path = "Doc/glossary.rst"
+line = 326
+scalar = "U+00AD"
+check = "source@1"
+
+[[control]]
+what = "object replacement character at the end of a Burmese annotation"
+url = "https://github.com/unicode-org/cldr.git"
+commit = "c8f03665aafde887915b11c43f249acab9af3758"
+path = "common/annotations/my.xml"
+line = 737
+scalar = "U+FFFC"
+check = "source@1"
+
+[[control]]
+what = "doubled Mongolian free variation selector"
+url = "https://github.com/unicode-org/cldr.git"
+commit = "c8f03665aafde887915b11c43f249acab9af3758"
+path = "common/main/mn_Mong_MN.xml"
+line = 61
+scalar = "U+180B"
+check = "source@1"
+
+[[control]]
+what = "doubled emoji variation selector in the collation specification"
+url = "https://github.com/unicode-org/cldr.git"
+commit = "c8f03665aafde887915b11c43f249acab9af3758"
+path = "docs/ldml/tr35-collation.md"
+line = 209
+scalar = "U+FE0F"
+check = "source@1"
+
+[[control]]
+what = "zero-width joiner between a vowel sign and a letter in a Nepali annotation"
+url = "https://github.com/unicode-org/cldr.git"
+commit = "c8f03665aafde887915b11c43f249acab9af3758"
+path = "common/annotations/ne.xml"
+line = 265
+scalar = "U+200D"
+check = "source@1"
+
+[[control]]
+what = "zero-width joiner after an independent vowel in a Sinhala annotation"
+url = "https://github.com/unicode-org/cldr.git"
+commit = "c8f03665aafde887915b11c43f249acab9af3758"
+path = "common/annotations/si.xml"
+line = 1680
+scalar = "U+200D"
+check = "source@1"
+
+[[control]]
+what = "byte order mark inside a help page, at line 7"
+url = "https://github.com/keymanapp/keyboards.git"
+commit = "4f5c68440d57f6df93837e12f9e29fd70b71874a"
+path = "legacy/a/amazigh_lat/source/help/amazigh_lat.php"
+line = 7
+scalar = "U+FEFF"
+check = "source@1"
+
+[[control]]
+what = "byte order mark before #!, which stops the script from running"
+url = "https://github.com/nodejs/node.git"
+commit = "1eaf8a9bd9b665c104bc49f1890e962dddc87d8c"
+path = "deps/v8/third_party/ittapi/buildall.py"
+line = 1
+scalar = "U+FEFF"
+check = "source@1"
+
+[[control]]
+what = "byte order mark before #! in a C# script"
+url = "https://github.com/dotnet/roslyn.git"
+commit = "3a38d0c1ca5f8d11dcbb01400ec26eff6d51f609"
+path = "eng/snap.cs"
+line = 1
+scalar = "U+FEFF"
+check = "source@1"
+
+[[control]]
+what = "doubled zero-width space in a Portuguese translation"
+url = "https://git.savannah.gnu.org/git/bash.git"
+commit = "b8c60bc9ca365f8261fa97900b6fa939f6ebc303"
+path = "po/pt_BR.po"
+line = 4656
+scalar = "U+200B"
+check = "source@1"
+
+[[control]]
+what = "Greek epsilon in place of Latin open e in an Akan annotation"
+url = "https://github.com/unicode-org/cldr.git"
+commit = "c8f03665aafde887915b11c43f249acab9af3758"
+path = "common/annotations/ak.xml"
+line = 17
+scalar = "U+03B5"
+check = "label@1"
+line_only = true
+
+[[control]]
+what = "unassigned U+0B64 in place of a danda in an Odia message"
+url = "https://github.com/LibreOffice/translations.git"
+commit = "da48e72c31464c0c6193df2502a680aedc086bcc"
+path = "source/or/basctl/messages.po"
+line = 41
+scalar = "U+0B64"
+check = "source@1"
+
+[[control]]
+what = "kasra after a space, with no letter to sit on, in Mazanderani"
+url = "https://github.com/unicode-org/cldr.git"
+commit = "c8f03665aafde887915b11c43f249acab9af3758"
+path = "common/main/mzn.xml"
+line = 30
+scalar = "U+0650"
+check = "prose@1"
+line_only = true
+
+[[control]]
+what = "doubled zero-width non-joiner in Bakhtiari"
+url = "https://github.com/unicode-org/cldr.git"
+commit = "c8f03665aafde887915b11c43f249acab9af3758"
+path = "common/main/bqi.xml"
+line = 2677
+scalar = "U+200C"
+check = "source@1"
