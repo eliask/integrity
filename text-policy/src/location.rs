@@ -1142,9 +1142,10 @@ impl EditMap {
                 return Err(Exhaustion::Internal);
             }
             if approximate {
-                let (Some(first), Some(last)) =
-                    (scratch.ranges.as_slice().first(), scratch.ranges.as_slice().last())
-                else {
+                let (Some(first), Some(last)) = (
+                    scratch.ranges.as_slice().first(),
+                    scratch.ranges.as_slice().last(),
+                ) else {
                     return Ok(Attr::Unavailable);
                 };
                 return Ok(
@@ -1155,11 +1156,13 @@ impl EditMap {
                 );
             }
             if let [only] = scratch.ranges.as_slice() {
-                return Ok(match ingress.map_decoded_range_backward(only.start, only.end) {
-                    Some((span, true)) => Attr::Covering(span),
-                    Some((span, false)) => Attr::Exact(span),
-                    None => Attr::Unavailable,
-                });
+                return Ok(
+                    match ingress.map_decoded_range_backward(only.start, only.end) {
+                        Some((span, true)) => Attr::Covering(span),
+                        Some((span, false)) => Attr::Exact(span),
+                        None => Attr::Unavailable,
+                    },
+                );
             }
             scratch
                 .spans
@@ -1170,7 +1173,8 @@ impl EditMap {
                 })?;
             let mut ingress_approx = false;
             for range in scratch.ranges.as_slice() {
-                let Some((span, approx)) = ingress.map_decoded_range_backward(range.start, range.end)
+                let Some((span, approx)) =
+                    ingress.map_decoded_range_backward(range.start, range.end)
                 else {
                     return Ok(Attr::Unavailable);
                 };

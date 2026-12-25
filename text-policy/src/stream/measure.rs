@@ -120,7 +120,9 @@ impl MeasureCounter {
         let mid_count = count - 2;
         let len_utf8 = ch.len_utf8() as u64;
         let len_utf16 = u64::from(1u8 + u8::from(u32::from(ch) >= 0x10000));
-        self.bytes = self.bytes.saturating_add(mid_count.saturating_mul(len_utf8));
+        self.bytes = self
+            .bytes
+            .saturating_add(mid_count.saturating_mul(len_utf8));
         self.scalars = self.scalars.saturating_add(mid_count);
         self.utf16_units = self
             .utf16_units
@@ -298,7 +300,11 @@ impl MeasureCounter {
         }
     }
 
-    pub(crate) fn finish(self, edition: Edition, consumed_signature: Option<Range<u64>>) -> MeasureCounts {
+    pub(crate) fn finish(
+        self,
+        edition: Edition,
+        consumed_signature: Option<Range<u64>>,
+    ) -> MeasureCounts {
         MeasureCounts {
             bytes: self.bytes,
             scalars: self.scalars,

@@ -15,9 +15,9 @@ use bounded_unicode::{NormalizationScratch, ScriptSet, grapheme};
 use crate::accounting::{Accounting, AccountingMatchMeter};
 use crate::admission::MAX_LOCATION_SPANS;
 use crate::matchers::context::{
-    CJK_PUNCTUATION, ZeroWidthSpaceContext, cjk_scripts, in_zero_width_run_pub,
-    is_fullwidth_ascii, is_jamo_separation, is_line_break, is_word_joining_window,
-    non_joiner_unresolved, opens_text_pub, passed_by_debris_test_pub, zwsp_classify_with_after,
+    CJK_PUNCTUATION, ZeroWidthSpaceContext, cjk_scripts, in_zero_width_run_pub, is_fullwidth_ascii,
+    is_jamo_separation, is_line_break, is_word_joining_window, non_joiner_unresolved,
+    opens_text_pub, passed_by_debris_test_pub, zwsp_classify_with_after,
 };
 use crate::matchers::core::ScalarFacts;
 use crate::matchers::{Start, is_direction_mark_pub};
@@ -27,10 +27,7 @@ use crate::{Edition, Exhaustion, RuleId};
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RepairChunk<'a> {
     /// Unchanged bytes covering `in_start..in_end`.
-    Keep {
-        in_start: u64,
-        text: &'a str,
-    },
+    Keep { in_start: u64, text: &'a str },
     /// Homogeneous unchanged run of `count` copies of `scalar` starting at `in_start`.
     KeepRepeat {
         in_start: u64,
@@ -171,13 +168,7 @@ fn emit_keep_char(
 ) -> Result<(), Exhaustion> {
     let mut buf = [0u8; 4];
     let text = scalar.encode_utf8(&mut buf);
-    emit(
-        RepairChunk::Keep {
-            in_start,
-            text,
-        },
-        acct,
-    )
+    emit(RepairChunk::Keep { in_start, text }, acct)
 }
 
 /// Emit a single replacement edit.
@@ -503,7 +494,14 @@ impl CrRepair {
             if scalar == '\n' {
                 return emit_edit(cr_start, in_end, Some('\r'), "\n", acct, emit);
             }
-            emit_edit(cr_start, cr_start.saturating_add(1), Some('\r'), "\n", acct, emit)?;
+            emit_edit(
+                cr_start,
+                cr_start.saturating_add(1),
+                Some('\r'),
+                "\n",
+                acct,
+                emit,
+            )?;
         }
         if scalar == '\r' {
             self.pending_cr = Some(in_start);
@@ -519,7 +517,14 @@ impl CrRepair {
         emit: &mut RepairSink<'_>,
     ) -> Result<(), Exhaustion> {
         if let Some(cr_start) = self.pending_cr.take() {
-            emit_edit(cr_start, cr_start.saturating_add(1), Some('\r'), "\n", acct, emit)?;
+            emit_edit(
+                cr_start,
+                cr_start.saturating_add(1),
+                Some('\r'),
+                "\n",
+                acct,
+                emit,
+            )?;
         }
         Ok(())
     }
@@ -1293,7 +1298,8 @@ impl SpaceVariantsRepair {
             return Ok(());
         };
         let has_cjk = prev_cjk
-            || after.is_some_and(|next| is_cjk_context_scalar(self.edition, self.cjk_scripts, next));
+            || after
+                .is_some_and(|next| is_cjk_context_scalar(self.edition, self.cjk_scripts, next));
         if has_cjk {
             emit_keep_repeat(start, '\u{3000}', count, acct, emit)
         } else {
@@ -1405,7 +1411,11 @@ impl RleWsBuffer {
                 last.count = last.count.saturating_add(1);
                 return Ok(());
             }
-            return acct.push_tracked(&mut self.overflow, &mut self.overflow_cap, WsRun { scalar, count: 1 });
+            return acct.push_tracked(
+                &mut self.overflow,
+                &mut self.overflow_cap,
+                WsRun { scalar, count: 1 },
+            );
         }
         if let Some(last) = self.inline.get_mut(self.inline_len - 1)
             && last.scalar == scalar
@@ -1420,7 +1430,11 @@ impl RleWsBuffer {
             }
             Ok(())
         } else {
-            acct.push_tracked(&mut self.overflow, &mut self.overflow_cap, WsRun { scalar, count: 1 })
+            acct.push_tracked(
+                &mut self.overflow,
+                &mut self.overflow_cap,
+                WsRun { scalar, count: 1 },
+            )
         }
     }
 
@@ -1436,13 +1450,15 @@ impl RleWsBuffer {
         for i in 0..self.inline_len {
             if let Some(&run) = self.inline.get(i) {
                 emit_keep_repeat(cursor, run.scalar, run.count, acct, emit)?;
-                cursor = cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
+                cursor =
+                    cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
             }
         }
         for i in 0..self.overflow.len() {
             if let Some(&run) = self.overflow.get(i) {
                 emit_keep_repeat(cursor, run.scalar, run.count, acct, emit)?;
-                cursor = cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
+                cursor =
+                    cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
             }
         }
         self.clear(acct);
@@ -1461,13 +1477,15 @@ impl RleWsBuffer {
         for i in 0..self.inline_len {
             if let Some(&run) = self.inline.get(i) {
                 emit_delete_repeat(cursor, run.scalar, run.count, acct, emit)?;
-                cursor = cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
+                cursor =
+                    cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
             }
         }
         for i in 0..self.overflow.len() {
             if let Some(&run) = self.overflow.get(i) {
                 emit_delete_repeat(cursor, run.scalar, run.count, acct, emit)?;
-                cursor = cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
+                cursor =
+                    cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
             }
         }
         self.clear(acct);
@@ -1517,9 +1535,9 @@ impl LineEndWhitespaceRepair {
         emit: &mut RepairSink<'_>,
         on_conflict: &mut ConflictCallback<'_>,
     ) -> Result<(), Exhaustion> {
-        let stop = self
-            .marks_check
-            .push_scalar(scalar, facts, in_start, in_end, acct, on_conflict)?;
+        let stop =
+            self.marks_check
+                .push_scalar(scalar, facts, in_start, in_end, acct, on_conflict)?;
         if stop {
             self.marks_conflict = true;
             self.buf.clear(acct);
@@ -1833,10 +1851,11 @@ impl NonNfcRepair {
         let (seg_start, seg_end) = (self.seg_start, self.seg_end);
         let mut meter = AccountingMatchMeter(acct);
         self.scratch.clear();
-        let composed =
-            self.edition
-                .unicode()
-                .nfc_into_scratch(&self.seg_buf, &mut meter, &mut self.scratch)?;
+        let composed = self.edition.unicode().nfc_into_scratch(
+            &self.seg_buf,
+            &mut meter,
+            &mut self.scratch,
+        )?;
         if self.seg_buf.chars().eq(composed.iter().copied()) {
             let res = emit(
                 RepairChunk::Keep {
@@ -1859,8 +1878,14 @@ impl NonNfcRepair {
         }
         let prefix = common_edge(self.seg_buf.chars(), self.nfc_buf.chars(), |cs| cs.next())?;
         let suffix = common_edge(
-            self.seg_buf.get(prefix..).ok_or(Exhaustion::Internal)?.chars(),
-            self.nfc_buf.get(prefix..).ok_or(Exhaustion::Internal)?.chars(),
+            self.seg_buf
+                .get(prefix..)
+                .ok_or(Exhaustion::Internal)?
+                .chars(),
+            self.nfc_buf
+                .get(prefix..)
+                .ok_or(Exhaustion::Internal)?
+                .chars(),
             |cs| cs.next_back(),
         )?;
         let res = emit(
@@ -1980,7 +2005,9 @@ impl PrelimRepair {
             RuleId::CR_V1 => Self::Cr(CrRepair::new()),
             RuleId::SOFT_HYPHENS_V1 => Self::SoftHyphens,
             RuleId::DIRECTION_MARKS_V1 => Self::DirectionMarks,
-            RuleId::PASTE_DEBRIS_V1 => Self::PasteDebris(PasteDebrisRepair::new(edition, start_mode)),
+            RuleId::PASTE_DEBRIS_V1 => {
+                Self::PasteDebris(PasteDebrisRepair::new(edition, start_mode))
+            }
             RuleId::WORD_JOINERS_V1 => Self::WordJoiners(WordJoinersRepair::new(edition)),
             RuleId::SPACE_VARIANTS_V1 => Self::SpaceVariants(SpaceVariantsRepair::new(edition)),
             RuleId::HYPHEN_VARIANTS_V1 => Self::HyphenVariants,
@@ -2002,9 +2029,10 @@ impl PrelimRepair {
             Self::SpaceVariants(m) => m.is_idle(),
             Self::LineEndWhitespace(m) => m.is_idle(),
             Self::OuterWhitespace(m) => m.is_idle(),
-            Self::SoftHyphens | Self::DirectionMarks | Self::HyphenVariants | Self::LatinLigatures(_) => {
-                true
-            }
+            Self::SoftHyphens
+            | Self::DirectionMarks
+            | Self::HyphenVariants
+            | Self::LatinLigatures(_) => true,
         }
     }
 
@@ -2057,10 +2085,8 @@ impl PrelimRepair {
                 let (lo, hi) = tables.latin_ligatures_bounds;
                 if cp >= lo
                     && cp <= hi
-                    && let Some(&(_, letters)) = tables
-                        .latin_ligatures
-                        .iter()
-                        .find(|&&(lig, _)| lig == cp)
+                    && let Some(&(_, letters)) =
+                        tables.latin_ligatures.iter().find(|&&(lig, _)| lig == cp)
                 {
                     emit_edit(in_start, in_end, Some(scalar), letters, acct, emit)
                 } else {
@@ -2083,9 +2109,10 @@ impl PrelimRepair {
             Self::SpaceVariants(m) => m.finish(acct, emit),
             Self::LineEndWhitespace(m) => m.finish(acct, emit, on_conflict),
             Self::OuterWhitespace(m) => m.finish(acct, emit),
-            Self::SoftHyphens | Self::DirectionMarks | Self::HyphenVariants | Self::LatinLigatures(_) => {
-                Ok(())
-            }
+            Self::SoftHyphens
+            | Self::DirectionMarks
+            | Self::HyphenVariants
+            | Self::LatinLigatures(_) => Ok(()),
         }
     }
 
@@ -2484,7 +2511,12 @@ impl StreamingSegCheck {
         // Only compress when count > 3 and scalar is not a Regional Indicator.
         if count <= 3 || ('\u{1F1E6}'..='\u{1F1FF}').contains(&scalar) {
             for i in 0..count {
-                self.push_keep(in_start.saturating_add(i.saturating_mul(step)), s, acct, on_conflict)?;
+                self.push_keep(
+                    in_start.saturating_add(i.saturating_mul(step)),
+                    s,
+                    acct,
+                    on_conflict,
+                )?;
                 if self.stopped {
                     return Ok(());
                 }
@@ -2569,9 +2601,7 @@ impl StreamingSegCheck {
         // Advance `after_b` across the replacement text (if non-empty).
         for (i, ch) in replacement.char_indices() {
             let is_first = i == 0;
-            if is_first
-                && let Some(mut edge) = self.pending_edge.take()
-            {
+            if is_first && let Some(mut edge) = self.pending_edge.take() {
                 let n = self.after_b.starts_cluster(ch);
                 edge.new_resolved = Some(n);
                 if n && self.pending_after.is_some() {
@@ -2661,12 +2691,8 @@ impl StreamingSegCheck {
         }
         if !self.stopped {
             let _ = self.before_b.starts_cluster(scalar);
-            let _ = self.step_before_scalar(
-                scalar,
-                in_end.saturating_sub(step),
-                acct,
-                on_conflict,
-            )?;
+            let _ =
+                self.step_before_scalar(scalar, in_end.saturating_sub(step), acct, on_conflict)?;
         }
         self.last_edit = Some((edit_range, Some(scalar)));
         self.in_cursor = in_end;

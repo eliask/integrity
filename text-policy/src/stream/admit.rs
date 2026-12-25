@@ -18,7 +18,7 @@ use std::ops::Range;
 use bounded_unicode::grapheme;
 
 use super::decoder::{DecodeError, StreamDecoder, StreamEncoding};
-use super::measure::{MeasureCounts, MeasureCounter};
+use super::measure::{MeasureCounter, MeasureCounts};
 use super::repairs::{
     NonNfcRepair, PrelimRepair, RepairChunk, RepairConflict, RepairContext, StreamingSegCheck,
     prelim_bit, prelim_trigger_mask,
@@ -35,9 +35,9 @@ use crate::matchers::core::ScalarFacts;
 use crate::matchers::{self, Event, FusedDispatcher, Start};
 use crate::profile::PRELIMINARY_REPAIR_ORDER;
 use crate::{
-    CheckPoint, ConflictCause, Counts, Direction, Edition, Exhaustion,
-    OffsetUnit, OperationError, Options, PackId, Policy, PolicyMatcher, PresetId, RepairLedger,
-    Resource, RuleId, SourceEncoding, Span, Subject, Unit,
+    CheckPoint, ConflictCause, Counts, Direction, Edition, Exhaustion, OffsetUnit, OperationError,
+    Options, PackId, Policy, PolicyMatcher, PresetId, RepairLedger, Resource, RuleId,
+    SourceEncoding, Span, Subject, Unit,
 };
 
 const DEFAULT_STREAM_STORAGE_BYTES: u64 = 4 * 1024 * 1024;
@@ -247,10 +247,7 @@ impl StreamRefused {
     }
 
     pub fn count(&self, subject: Subject) -> u64 {
-        self.counts
-            .get(subject.position())
-            .copied()
-            .unwrap_or(0)
+        self.counts.get(subject.position()).copied().unwrap_or(0)
     }
 
     pub fn counts(&self) -> impl Iterator<Item = (Subject, u64)> + '_ {
@@ -343,8 +340,11 @@ pub(crate) trait AdmitSink {
     ) -> Result<(), Exhaustion>;
 
     /// Record a whole-field violation (e.g. a length limit).
-    fn on_whole_field_violation(&mut self, at: CheckPoint, reason: Reason)
-    -> Result<(), Exhaustion>;
+    fn on_whole_field_violation(
+        &mut self,
+        at: CheckPoint,
+        reason: Reason,
+    ) -> Result<(), Exhaustion>;
 
     /// Record a structural repair conflict at preliminary pass `stage_idx`.
     /// Returns `Ok(true)` to keep scanning or `Ok(false)` to stop.
@@ -510,12 +510,10 @@ impl<'a> WholeSink<'a> {
                 Loc::Covering(set.covering_span())
             }
             Attr::Disjoint(set) => Loc::Disjoint(set),
-            Attr::Unavailable => Span::new(
-                self.ingress.original().id(),
-                0,
-                self.ingress.original_len(),
-            )
-            .map_or(Loc::WholeField, Loc::Covering),
+            Attr::Unavailable => {
+                Span::new(self.ingress.original().id(), 0, self.ingress.original_len())
+                    .map_or(Loc::WholeField, Loc::Covering)
+            }
         })
     }
 
@@ -526,12 +524,10 @@ impl<'a> WholeSink<'a> {
         acct: &mut Accounting<'_>,
     ) -> Result<Loc, Exhaustion> {
         if ranges.is_empty() {
-            return Ok(Span::new(
-                self.ingress.original().id(),
-                0,
-                self.ingress.original_len(),
-            )
-            .map_or(Loc::WholeField, Loc::Covering));
+            return Ok(
+                Span::new(self.ingress.original().id(), 0, self.ingress.original_len())
+                    .map_or(Loc::WholeField, Loc::Covering),
+            );
         }
         if let [only] = ranges {
             return self.attribute_live(pass_idx, only.start, only.end, acct);
@@ -582,16 +578,18 @@ impl<'a> WholeSink<'a> {
                 Loc::Covering(set.covering_span())
             }
             Attr::Disjoint(set) => Loc::Disjoint(set),
-            Attr::Unavailable => Span::new(
-                self.ingress.original().id(),
-                0,
-                self.ingress.original_len(),
-            )
-            .map_or(Loc::WholeField, Loc::Covering),
+            Attr::Unavailable => {
+                Span::new(self.ingress.original().id(), 0, self.ingress.original_len())
+                    .map_or(Loc::WholeField, Loc::Covering)
+            }
         })
     }
 
-    fn make_diagnostic(&self, at: CheckPoint, text: &str) -> Result<Option<Diagnostic>, Exhaustion> {
+    fn make_diagnostic(
+        &self,
+        at: CheckPoint,
+        text: &str,
+    ) -> Result<Option<Diagnostic>, Exhaustion> {
         if !self.options.diagnostic()
             || u64::try_from(text.len()).map_or(true, |len| len > self.options.output_bytes())
         {
@@ -1098,8 +1096,14 @@ impl ProvWindow {
             return (start..end, false);
         }
         if self.has_eviction && start < self.evicted_after_end {
-            let approx_s = start.saturating_add(self.evicted_before_end.saturating_sub(self.evicted_after_end));
-            let approx_e = end.saturating_add(self.evicted_before_end.saturating_sub(self.evicted_after_end));
+            let approx_s = start.saturating_add(
+                self.evicted_before_end
+                    .saturating_sub(self.evicted_after_end),
+            );
+            let approx_e = end.saturating_add(
+                self.evicted_before_end
+                    .saturating_sub(self.evicted_after_end),
+            );
             return (approx_s..approx_e, true);
         }
         let mut approx = false;
@@ -1124,7 +1128,8 @@ impl ProvWindow {
                 });
             }
             if end <= ed.after_start {
-                mapped_end = Some(prev_before_end.saturating_add(end.saturating_sub(prev_after_end)));
+                mapped_end =
+                    Some(prev_before_end.saturating_add(end.saturating_sub(prev_after_end)));
                 break;
             }
             if end <= ed.after_end {
@@ -1137,8 +1142,9 @@ impl ProvWindow {
             prev_before_end = ed.before_end;
             prev_after_end = ed.after_end;
         }
-        let ms = mapped_start
-            .unwrap_or_else(|| prev_before_end.saturating_add(start.saturating_sub(prev_after_end)));
+        let ms = mapped_start.unwrap_or_else(|| {
+            prev_before_end.saturating_add(start.saturating_sub(prev_after_end))
+        });
         let me = mapped_end
             .unwrap_or_else(|| prev_before_end.saturating_add(end.saturating_sub(prev_after_end)));
         (ms..me.max(ms), approx)
@@ -1591,7 +1597,9 @@ impl AdmitSink for StreamSink<'_> {
         _acct: &mut Accounting<'_>,
     ) -> Result<bool, Exhaustion> {
         let loc = match conflict.sources.bounds() {
-            Some(b) if !conflict.sources.is_covering() && conflict.sources.as_slice().len() == 1 => {
+            Some(b)
+                if !conflict.sources.is_covering() && conflict.sources.as_slice().len() == 1 =>
+            {
                 self.map_to_original(stage_idx, b.start, b.end)
             }
             Some(b) => {
@@ -1687,7 +1695,9 @@ impl StageState {
         if !self.needs_seg {
             return;
         }
-        let seg = self.seg.get_or_insert_with(|| StreamingSegCheck::new(edition));
+        let seg = self
+            .seg
+            .get_or_insert_with(|| StreamingSegCheck::new(edition));
         if !seg.is_active() {
             let prev_span = (in_start > self.prefix_cluster_start)
                 .then_some(self.prefix_cluster_start..in_start);
@@ -1901,7 +1911,13 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
             }
             _ => CheckPoint::Candidate,
         };
-        sink.on_violation(at, stages_len, reason, span.start as u64..span.end as u64, acct)
+        sink.on_violation(
+            at,
+            stages_len,
+            reason,
+            span.start as u64..span.end as u64,
+            acct,
+        )
     }
 
     fn emit_out_event(
@@ -2074,16 +2090,22 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         let cand_post_mask = self.cand_post_mask;
         let stages_len = self.stages_len;
         let sink = &mut self.sink;
-        self.cand_dispatcher
-            .step_scalar_precomputed(ch, facts, at, end, acct, &mut |m, ev, a| {
-                Self::emit_cand_event(cand_post_mask, stages_len, sink, m, ev, a)
-            })?;
+        self.cand_dispatcher.step_scalar_precomputed(
+            ch,
+            facts,
+            at,
+            end,
+            acct,
+            &mut |m, ev, a| Self::emit_cand_event(cand_post_mask, stages_len, sink, m, ev, a),
+        )?;
         self.cand_offset = self.cand_offset.saturating_add(s.len() as u64);
         self.sink.on_candidate_keep(s);
 
         // If candidate refused, stop feeding NonNfcRepair and output immediately (bounds 2M
         // combining marks under prose@1 / label@1 in O(1)!).
-        if self.sink.has_candidate_refusal() {
+        if self.sink.has_candidate_refusal()
+            || self.cand_dispatcher.has_guaranteed_excessive_marks()
+        {
             if !self.cand_pruned {
                 self.cand_pruned = true;
                 if let Some(nfc) = &mut self.non_nfc {
@@ -2166,8 +2188,12 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         if let Some(mut nfc) = self.non_nfc.take() {
             if !self.cand_pruned && !self.sink.has_candidate_refusal() {
                 nfc.finish(acct, &mut |c, a| self.handle_nfc_chunk(c, a))?;
-                self.sink
-                    .on_pass_finished(NFC_STAGE_ID, self.cand_offset, self.out_offset, acct)?;
+                self.sink.on_pass_finished(
+                    NFC_STAGE_ID,
+                    self.cand_offset,
+                    self.out_offset,
+                    acct,
+                )?;
             } else {
                 nfc.release(acct);
             }
@@ -2302,7 +2328,9 @@ fn forward_from<S: AdmitSink>(
                     &mut emit_next,
                     &mut on_conflict,
                 )?;
-                next_state.ctx.advance(scalar, facts.is_mark(), Start::Later);
+                next_state
+                    .ctx
+                    .advance(scalar, facts.is_mark(), Start::Later);
             }
         }
         RepairChunk::Edit { replacement, .. } => {
@@ -2402,7 +2430,14 @@ fn handle_stage_chunk<S: AdmitSink>(
                     |conf: RepairConflict, a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
                         tail.sink.on_repair_conflict(stage_idx, rule, conf, a)
                     };
-                seg.push_edit(in_start, in_end, before_s, replacement, acct, &mut on_conflict)?;
+                seg.push_edit(
+                    in_start,
+                    in_end,
+                    before_s,
+                    replacement,
+                    acct,
+                    &mut on_conflict,
+                )?;
             }
             let out_start = stage.out_offset;
             tail.sink.on_pass_edit(
@@ -2441,15 +2476,8 @@ fn handle_stage_chunk<S: AdmitSink>(
                 seg.push_delete_repeat(in_start, scalar, count, acct, &mut on_conflict)?;
             }
             let out_start = stage.out_offset;
-            tail.sink.on_pass_delete_repeat(
-                stage_idx,
-                rule,
-                in_start,
-                scalar,
-                count,
-                out_start,
-                acct,
-            )?;
+            tail.sink
+                .on_pass_delete_repeat(stage_idx, rule, in_start, scalar, count, out_start, acct)?;
             Ok(())
         }
     }
@@ -2624,9 +2652,11 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         for st in self.stages.iter_mut().take(self.stages_len).flatten() {
             st.sync_clean_ascii(offset, last_bytes);
         }
-        self.tail
-            .cand_dispatcher
-            .sync_after_clean_ascii(usize::try_from(offset).unwrap_or(0), last_bytes, None);
+        self.tail.cand_dispatcher.sync_after_clean_ascii(
+            usize::try_from(offset).unwrap_or(0),
+            last_bytes,
+            None,
+        );
         if let Some(out) = &mut self.tail.out_dispatcher {
             out.sync_after_clean_ascii(usize::try_from(offset).unwrap_or(0), last_bytes, None);
         }
@@ -2685,9 +2715,10 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         let edition = self.edition;
         let tail = &mut self.tail;
         let mut pending = PendingConflicts::new();
-        let mut emit_first = |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-            handle_stage_chunk(edition, first_state, rest, 0, c, tail, a)
-        };
+        let mut emit_first =
+            |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
+                handle_stage_chunk(edition, first_state, rest, 0, c, tail, a)
+            };
         let mut on_conflict =
             |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
                 pending.push(conf);
@@ -2703,7 +2734,9 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             &mut emit_first,
             &mut on_conflict,
         )?;
-        first_state.ctx.advance(ch, facts.is_mark(), self.start_mode);
+        first_state
+            .ctx
+            .advance(ch, facts.is_mark(), self.start_mode);
         pending.drain_into(0, first_rule, &mut tail.sink, acct)
     }
 
@@ -2722,6 +2755,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             let is_source = field == PresetId::SOURCE_V1;
             let is_label = field == PresetId::LABEL_V1;
             let mut clean_len = 0usize;
+            let mut consumed_end = 0usize;
             if is_source {
                 if !self.tail.fast_pending_cr && !bytes.is_empty() {
                     let b0 = bytes.first().copied().unwrap_or(0);
@@ -2729,8 +2763,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                         let mut i = 1usize;
                         while bytes.len() - i >= ASCII_BLOCK {
                             let end = i + ASCII_BLOCK;
-                            let (Some(p), Some(c)) =
-                                (bytes.get(i - 1..end - 1), bytes.get(i..end))
+                            let (Some(p), Some(c)) = (bytes.get(i - 1..end - 1), bytes.get(i..end))
                             else {
                                 break;
                             };
@@ -2748,7 +2781,11 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                             i = bytes.len();
                         }
                         clean_len = i;
-                        if clean_len > 0 && bytes.get(clean_len - 1) == Some(&b'\r') {
+                        consumed_end = i;
+                        if i == bytes.len()
+                            && clean_len > 0
+                            && bytes.get(clean_len - 1) == Some(&b'\r')
+                        {
                             clean_len -= 1;
                             self.tail.fast_pending_cr = true;
                         }
@@ -2758,13 +2795,17 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 // prose@1 / label@1: require clean ASCII block without leading space (label) or
                 // trailing space (held across chunk boundary).
                 let ok_start = if self.tail.cand_offset == 0 && is_label {
-                    bytes.first().is_some_and(|&b| b != b' ' && b.wrapping_sub(33) <= 93)
+                    bytes
+                        .first()
+                        .is_some_and(|&b| b != b' ' && b.wrapping_sub(33) <= 93)
                 } else {
                     bytes
                         .first()
                         .is_some_and(|&b| b.wrapping_sub(32) <= 94 || (!is_label && b == b'\n'))
                 };
-                if ok_start && self.tail.fast_pending_spaces == 0 && self.tail.fast_held_ascii.is_none()
+                if ok_start
+                    && self.tail.fast_pending_spaces == 0
+                    && self.tail.fast_held_ascii.is_none()
                 {
                     let mut i = 1usize;
                     while bytes.len() - i >= ASCII_BLOCK {
@@ -2797,20 +2838,34 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                         }
                     }
                     clean_len = i;
-                    // Hold trailing spaces across chunk boundary for prose@1 / label@1.
-                    while clean_len > 0 && bytes.get(clean_len - 1) == Some(&b' ') {
-                        clean_len -= 1;
-                        self.tail.fast_pending_spaces += 1;
-                    }
-                    // Hold last non-space ASCII byte when NFC repair is enabled so a following
-                    // chunk starting with a combining mark merges cleanly.
-                    if self.tail.repair_nfc
-                        && self.tail.fast_pending_spaces == 0
-                        && clean_len > 0
-                        && let Some(&last) = bytes.get(clean_len - 1)
-                    {
-                        clean_len -= 1;
-                        self.tail.fast_held_ascii = Some(last);
+                    consumed_end = i;
+                    if i == bytes.len() {
+                        // Hold trailing spaces across chunk boundary for prose@1 / label@1.
+                        while clean_len > 0 && bytes.get(clean_len - 1) == Some(&b' ') {
+                            clean_len -= 1;
+                            self.tail.fast_pending_spaces += 1;
+                        }
+                        // Hold last non-space ASCII byte when NFC repair is enabled so a following
+                        // chunk starting with a combining mark merges cleanly.
+                        if self.tail.repair_nfc
+                            && self.tail.fast_pending_spaces == 0
+                            && clean_len > 0
+                            && let Some(&last) = bytes.get(clean_len - 1)
+                        {
+                            clean_len -= 1;
+                            self.tail.fast_held_ascii = Some(last);
+                        }
+                    } else {
+                        // Exiting mid-chunk: let trailing spaces (for whitespace/mark checks) and
+                        // the last ASCII byte (for NFC composition with a following combining mark)
+                        // flow directly into `feed_scalar_cold`.
+                        while clean_len > 0 && bytes.get(clean_len - 1) == Some(&b' ') {
+                            clean_len -= 1;
+                        }
+                        if self.tail.repair_nfc && clean_len > 0 {
+                            clean_len -= 1;
+                        }
+                        consumed_end = clean_len;
                     }
                 }
             }
@@ -2818,10 +2873,10 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             if clean_len > 0 {
                 let prefix = text.get(..clean_len).unwrap_or("");
                 self.flush_stream_fast_prefix(prefix, acct)?;
-                text = text.get(clean_len..).unwrap_or("");
-                if text.is_empty() {
-                    return Ok(());
-                }
+            }
+            text = text.get(consumed_end..).unwrap_or("");
+            if text.is_empty() {
+                return Ok(());
             }
 
             let consumed_bytes = bytes.get(..clean_len).unwrap_or(&[]);
@@ -2845,7 +2900,10 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         Ok(())
     }
 
-    pub(crate) fn finish(mut self, acct: &mut Accounting<'_>) -> Result<(S, MeasureCounts), Exhaustion> {
+    pub(crate) fn finish(
+        mut self,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(S, MeasureCounts), Exhaustion> {
         if self.tail.fast_active {
             if self.tail.fast_pending_cr || self.tail.fast_pending_spaces > 0 {
                 self.exit_fast_path([None, None, None], acct)?;
@@ -2885,14 +2943,20 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 stage_repair.finish(acct, &mut emit_stage, &mut on_conflict)?;
                 pending.drain_into(idx, stage_rule, &mut tail.sink, acct)?;
                 if let Some(seg) = &mut stage_state.seg {
-                    let mut on_seg_conflict = |conf: RepairConflict, a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
+                    let mut on_seg_conflict = |conf: RepairConflict,
+                                               a: &mut Accounting<'_>|
+                     -> Result<bool, Exhaustion> {
                         tail.sink.on_repair_conflict(idx, stage_rule, conf, a)
                     };
                     seg.finish(acct, &mut on_seg_conflict)?;
                 }
                 stage_repair.release(acct);
-                tail.sink
-                    .on_pass_finished(idx, stage_state.in_offset, stage_state.out_offset, acct)?;
+                tail.sink.on_pass_finished(
+                    idx,
+                    stage_state.in_offset,
+                    stage_state.out_offset,
+                    acct,
+                )?;
             }
         }
         self.tail.finish_tail(acct)?;
@@ -3018,7 +3082,10 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         }
     }
 
-    fn ensure_engine(&mut self, sig_len: u64) -> Result<&mut AdmitEngine<'p, StreamSink<'w>>, OperationError> {
+    fn ensure_engine(
+        &mut self,
+        sig_len: u64,
+    ) -> Result<&mut AdmitEngine<'p, StreamSink<'w>>, OperationError> {
         if self.engine.is_none() {
             let Some(cb) = self.callback_slot.take() else {
                 return Err(OperationError::Internal);
@@ -3102,11 +3169,17 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         let options = self.options;
         let encoding = self.encoding;
         let storage = &mut self.storage;
-        let prelim_rules: Vec<RuleId> = if engine_opt.is_none() {
-            policy.plan().prelim_repairs().collect()
-        } else {
-            Vec::new()
-        };
+        let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
+        let mut prelim_len = 0usize;
+        if engine_opt.is_none() {
+            for rule in policy.plan().prelim_repairs() {
+                if let Some(slot) = prelim_rules.get_mut(prelim_len) {
+                    *slot = rule;
+                    prelim_len += 1;
+                }
+            }
+        }
+        let prelim_slice = prelim_rules.get(..prelim_len).unwrap_or(&[]);
 
         let dec_res = self.decoder.try_feed_with_sig(bytes, |chunk, sig_len| {
             let engine = match engine_opt.as_mut() {
@@ -3123,7 +3196,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                     let mut sink = StreamSink::new(
                         options,
                         encoding.source_encoding(),
-                        &prelim_rules,
+                        prelim_slice,
                         policy.plan().repair_nfc,
                         cb,
                     );
@@ -3192,18 +3265,21 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         let options = self.options;
         let encoding = self.encoding;
         let storage = &mut self.storage;
-        let prelim_rules: Vec<RuleId> = if engine_opt.is_none() {
-            policy.plan().prelim_repairs().collect()
-        } else {
-            Vec::new()
-        };
+        let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
+        let mut prelim_len = 0usize;
+        if engine_opt.is_none() {
+            for rule in policy.plan().prelim_repairs() {
+                if let Some(slot) = prelim_rules.get_mut(prelim_len) {
+                    *slot = rule;
+                    prelim_len += 1;
+                }
+            }
+        }
+        let prelim_slice = prelim_rules.get(..prelim_len).unwrap_or(&[]);
 
         if let Some((fail, sig)) = self.latched_enc_err.take() {
-            let ingress = IngressInfo::from_parts(
-                encoding.source_encoding(),
-                OffsetUnit::Bytes,
-                sig,
-            );
+            let ingress =
+                IngressInfo::from_parts(encoding.source_encoding(), OffsetUnit::Bytes, sig);
             let mut counts = [0u64; SUBJECTS];
             if let Some(c) = counts.get_mut(Subject::Encoding.position()) {
                 *c = 1;
@@ -3236,7 +3312,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                     let mut sink = StreamSink::new(
                         options,
                         encoding.source_encoding(),
-                        &prelim_rules,
+                        prelim_slice,
                         policy.plan().repair_nfc,
                         cb,
                     );
@@ -3265,11 +3341,8 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                     .consumed_signature()
                     .and_then(|r| Span::new(ORIGINAL_SOURCE, r.start, r.end))
                     .filter(|s| fail.span().start() >= s.end());
-                let ingress = IngressInfo::from_parts(
-                    encoding.source_encoding(),
-                    OffsetUnit::Bytes,
-                    sig,
-                );
+                let ingress =
+                    IngressInfo::from_parts(encoding.source_encoding(), OffsetUnit::Bytes, sig);
                 let mut counts = [0u64; SUBJECTS];
                 if let Some(c) = counts.get_mut(Subject::Encoding.position()) {
                     *c = 1;

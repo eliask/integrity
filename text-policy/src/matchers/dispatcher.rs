@@ -671,11 +671,7 @@ impl<'r> FusedDispatcher<'r> {
         &mut self,
         chunk: &str,
         acct: &mut Accounting<'_>,
-        emit: &mut dyn FnMut(
-            PolicyMatcher,
-            Event,
-            &mut Accounting<'_>,
-        ) -> Result<(), Exhaustion>,
+        emit: &mut dyn FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
     ) -> Result<(), Exhaustion> {
         let has_rep = self.repertoire.is_some();
         let enabled_all = self.enabled_stateless | self.enabled_stateful;
@@ -922,11 +918,7 @@ impl<'r> FusedDispatcher<'r> {
         at: usize,
         end: usize,
         acct: &mut Accounting<'_>,
-        emit: &mut dyn FnMut(
-            PolicyMatcher,
-            Event,
-            &mut Accounting<'_>,
-        ) -> Result<(), Exhaustion>,
+        emit: &mut dyn FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
     ) -> Result<ScalarFacts, Exhaustion> {
         self.step_scalar_full(scalar, at, end, acct, emit)
     }
@@ -938,11 +930,7 @@ impl<'r> FusedDispatcher<'r> {
         at: usize,
         end: usize,
         acct: &mut Accounting<'_>,
-        emit: &mut dyn FnMut(
-            PolicyMatcher,
-            Event,
-            &mut Accounting<'_>,
-        ) -> Result<(), Exhaustion>,
+        emit: &mut dyn FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
     ) -> Result<ScalarFacts, Exhaustion> {
         let edition = self.edition;
         let start_mode = self.start;
@@ -1051,9 +1039,8 @@ impl<'r> FusedDispatcher<'r> {
             while hits != 0 {
                 let idx = hits.trailing_zeros() as usize;
                 if let Some(&rule) = RuleId::ALL.get(idx) {
-                    let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
-                        emit(PolicyMatcher::Rule(rule), ev, a)
-                    };
+                    let mut rule_emit =
+                        |ev: Event, a: &mut Accounting<'_>| emit(PolicyMatcher::Rule(rule), ev, a);
                     emit_stateless_hit(
                         edition,
                         rule,
@@ -1154,6 +1141,11 @@ impl<'r> FusedDispatcher<'r> {
     }
 
     #[inline]
+    pub(crate) const fn has_guaranteed_excessive_marks(&self) -> bool {
+        matches!(self.excessive_marks.run_state(), Some((_, true)))
+    }
+
+    #[inline]
     pub(crate) fn open_wide_starts(&self) -> OpenWideStarts {
         let mixed_script_word = self.mixed_script.active_word_span();
         let mixed_script_fork = self.mixed_script.active_fork_spans();
@@ -1190,11 +1182,7 @@ impl<'r> FusedDispatcher<'r> {
     pub(crate) fn finish(
         &mut self,
         acct: &mut Accounting<'_>,
-        emit: &mut dyn FnMut(
-            PolicyMatcher,
-            Event,
-            &mut Accounting<'_>,
-        ) -> Result<(), Exhaustion>,
+        emit: &mut dyn FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
     ) -> Result<(), Exhaustion> {
         let end = self.offset;
         if let Some(rep) = &mut self.repertoire
@@ -1215,9 +1203,8 @@ impl<'r> FusedDispatcher<'r> {
         macro_rules! finish_rule {
             ($rule:expr, $machine:ident) => {
                 if (active & rule_bit($rule)) != 0 {
-                    let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
-                        emit(PolicyMatcher::Rule($rule), ev, a)
-                    };
+                    let mut rule_emit =
+                        |ev: Event, a: &mut Accounting<'_>| emit(PolicyMatcher::Rule($rule), ev, a);
                     self.$machine.finish(end, acct, &mut rule_emit)?;
                 }
             };

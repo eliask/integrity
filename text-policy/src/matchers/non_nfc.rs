@@ -3,9 +3,9 @@
 
 use bounded_unicode::NormalizationScratch;
 
+use super::Event;
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use super::marks::visit_nfd_leaves;
-use super::Event;
 use crate::accounting::{Accounting, AccountingMatchMeter};
 use crate::{Edition, Exhaustion, MatchKind};
 
@@ -82,10 +82,11 @@ impl NonNfcMachine {
         } else {
             let mut meter = AccountingMatchMeter(acct);
             self.scratch.clear();
-            let composed =
-                self.edition
-                    .unicode()
-                    .nfc_into_scratch(&self.small, &mut meter, &mut self.scratch)?;
+            let composed = self.edition.unicode().nfc_into_scratch(
+                &self.small,
+                &mut meter,
+                &mut self.scratch,
+            )?;
             !self.small.chars().eq(composed.iter().copied())
         };
         let seg_start = self.seg_start;

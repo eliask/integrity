@@ -195,3 +195,11 @@ required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data"]
 [[test]]
 name = "review_worst_case"
 required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "ivd-data"]
+
+[[test]]
+name = "stream_admit"
+required-features = ["edition-u18", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text", "pack-arabic-script"]
+
+[[test]]
+name = "stream_admit_memory"
+required-features = ["edition-u18", "emoji-data", "pack-latin-text"]

@@ -10,8 +10,8 @@ pub(crate) mod repairs;
 
 pub use crate::inspection::review::ReviewStream;
 pub use admit::{
-    AdmitStream, StreamAccepted, StreamAdmission, StreamLocation, StreamOptions,
-    StreamPassRepairs, StreamRefused, StreamRepair, StreamViolation,
+    AdmitStream, StreamAccepted, StreamAdmission, StreamLocation, StreamOptions, StreamPassRepairs,
+    StreamRefused, StreamRepair, StreamViolation,
 };
 pub(crate) use decoder::DecodeError;
 pub use decoder::{StreamDecoder, StreamEncoding, StreamEncodingFailure};

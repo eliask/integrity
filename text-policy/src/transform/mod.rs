@@ -654,31 +654,32 @@ fn then_nfc(
     let mut nfc = Builder::new(&mapped.inner, output_cap);
     let mut second = TrackedVec::<PassEdit>::new();
     let mut repair = NonNfcRepair::new(edition);
-    let mut on_chunk = |chunk: RepairChunk<'_>, acct: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-        if let RepairChunk::Edit {
-            in_start,
-            in_end,
-            replacement,
-            ..
-        } = chunk
-        {
-            let start = usize::try_from(in_start).map_err(|_| Exhaustion::Internal)?;
-            let end = usize::try_from(in_end).map_err(|_| Exhaustion::Internal)?;
-            nfc.replace(start, end, acct)?;
-            nfc.write(replacement, acct)?;
-            second
-                .try_push(
-                    PassEdit {
-                        start,
-                        end,
-                        replacement_len: replacement.len(),
-                    },
-                    acct.storage.as_deref_mut(),
-                )
-                .map_err(Accounting::map_storage_fail)?;
-        }
-        Ok(())
-    };
+    let mut on_chunk =
+        |chunk: RepairChunk<'_>, acct: &mut Accounting<'_>| -> Result<(), Exhaustion> {
+            if let RepairChunk::Edit {
+                in_start,
+                in_end,
+                replacement,
+                ..
+            } = chunk
+            {
+                let start = usize::try_from(in_start).map_err(|_| Exhaustion::Internal)?;
+                let end = usize::try_from(in_end).map_err(|_| Exhaustion::Internal)?;
+                nfc.replace(start, end, acct)?;
+                nfc.write(replacement, acct)?;
+                second
+                    .try_push(
+                        PassEdit {
+                            start,
+                            end,
+                            replacement_len: replacement.len(),
+                        },
+                        acct.storage.as_deref_mut(),
+                    )
+                    .map_err(Accounting::map_storage_fail)?;
+            }
+            Ok(())
+        };
     repair.push_str(&mapped.inner, 0, acct, &mut on_chunk)?;
     repair.finish(acct, &mut on_chunk)?;
     let (out, _) = nfc.finish(acct)?;

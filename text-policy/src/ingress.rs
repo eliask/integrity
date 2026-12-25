@@ -341,8 +341,7 @@ fn decode_utf8_bytes<'a>(
     let Ok(decoded_len) = Offset::try_from(text.len()) else {
         return IngressDecode::Failed(Exhaustion::InputBytes);
     };
-    let Some(map) =
-        IngressMap::utf8_with_signature(orig_info, dec_info, decoded_len, text_start)
+    let Some(map) = IngressMap::utf8_with_signature(orig_info, dec_info, decoded_len, text_start)
     else {
         return IngressDecode::Failed(Exhaustion::Internal);
     };

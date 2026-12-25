@@ -431,7 +431,9 @@ impl StreamDecoder {
         if let Some(err) = fail {
             return Err((err, sig));
         }
-        let start = sig.as_ref().map_or(0, |r| usize::try_from(r.end).unwrap_or(0));
+        let start = sig
+            .as_ref()
+            .map_or(0, |r| usize::try_from(r.end).unwrap_or(0));
         let body = bytes.get(start..).unwrap_or(&[]);
         match std::str::from_utf8(body) {
             Ok(text) => Ok((text, sig)),
