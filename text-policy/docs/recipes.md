@@ -22,22 +22,23 @@ A refused commit shows the file, line and column:
 ```text
 trojan.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)
 trojan.rs:1:11: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE
+  to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls trojan.rs
 ```
 
 `source@1` reads the literal bytes: an escape spelling such as `\u202E` in a string passes, and it cannot tell an identifier from a string or a comment.
 
 ## Check a pull request
 
-Copy [examples/github/text-inspect.yml](../../examples/github/text-inspect.yml) to `.github/workflows/` in your repository. It annotates each finding on a line the pull request adds and fails the check; findings on lines the pull request did not touch are counted in one notice and do not fail it, so an old file never blocks an unrelated change. Its core is two commands, run from the top of the repository:
+Copy [examples/github/text-inspect.yml](../../examples/github/text-inspect.yml) to `.github/workflows/` in your repository. It annotates each finding on a line the pull request adds as an error and fails the check. Findings on lines the pull request did not touch are counted in one notice, with the command that shows them, and do not fail it, so an old file does not block an unrelated change. One case is an exception: when the first 64 rule matches of a refusal, which it keeps, all stand on other lines, the file fails as incomplete, since a later match may stand on a changed line. A file that is not UTF-8 fails the check, and a file git diff records as binary, such as an image or a file with a NUL byte, is named in a warning. Its core is two commands, run from the top of the repository:
 
 ```sh
 git diff -U0 "$BASE"...HEAD > change.diff
-text-inspect --policy source@1 --skip-binary --changed-lines change.diff --format github
+text-inspect --policy source@1 --changed-lines change.diff --format github
 ```
 
-`--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. In a replay of the last 300 commits of each of four open-source repositories, checking each commit's changed files whole failed 8 commits of three of them only for lines the commit did not touch; `--changed-lines` failed none of those and still failed the 4 commits that added a finding. The workflow also writes the summary line to the job's summary page. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
+`--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. In a replay of the last 300 commits of each of four open-source repositories, checking each commit's changed files whole failed 8 commits of three of them only for lines the commit did not touch; `--changed-lines` failed none of those and still failed the 4 commits that added a finding. The workflow writes a summary to the job's summary page: the policy, the counts, and each file that did not pass or was not checked. It takes its status from `text-inspect` itself, not from a pipeline, so the step fails in any shell. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
 
-To choose another policy for the whole repository, commit a policy file named `.text-policy` at its top: the workflow, the action and the hook below use it in place of `source@1`. Write it with `text-inspect --print-policy-string --policy source@1 --reject styled-alphanumerics@1 > .text-policy`, for example, for Python source, where a styled letter names the same identifier as its plain one.
+To choose another policy for the whole repository, commit a policy file named `.text-policy` at its top: the workflow, the action and the hook below use it in place of `source@1`. The workflow and the action read it from the pull request's base commit, so a pull request cannot change the policy that judges it: one that changes `.text-policy` gets a notice, and the new policy takes effect after merge. A pull request can still change the workflow file itself, so have code owners review `.github/`. Write it with `text-inspect --print-policy-string --policy source@1 --reject styled-alphanumerics@1 > .text-policy`, for example, for Python source, where a styled letter names the same identifier as its plain one.
 
 ## Leave out files that hold such characters on purpose
 
@@ -61,8 +62,8 @@ Translations and locale data for Arabic, Persian, Hebrew and other right-to-left
 ```sh
 git diff -U0 "$BASE"...HEAD -- . ':(exclude,glob)locales/**' > code.diff
 git diff -U0 "$BASE"...HEAD -- ':(glob)locales/**' > locales.diff
-text-inspect --policy source@1 --skip-binary --changed-lines code.diff --format github
-text-inspect --policy-string source@1:any:direction-marks@1=permit --skip-binary --changed-lines locales.diff --format github
+text-inspect --policy source@1 --changed-lines code.diff --format github
+text-inspect --policy-string source@1:any:direction-marks@1=permit --changed-lines locales.diff --format github
 ```
 
 Use it for directories of translation catalogues and locale formatting data that a reader of the language reviews, such as `locales/`, `po/` or CLDR's `common/main/`. Don't use it for code or configuration, and don't choose the directories by the characters they contain, a file extension or a guessed language: a direction mark that nobody reviewed is exactly what the default refuses. The review still warns about a direction mark between two letters or digits, where it can make `photo.png` followed by U+200F and `x.exe` read as another name. [Direction marks](policies.md#direction-marks)
@@ -97,7 +98,7 @@ In a GitHub Actions workflow, after checking out the repository and installing R
 - run: git ls-files -z | target/release/text-inspect --policy source@1 --skip-binary --files-from - --null --format github
 ```
 
-`--skip-binary` skips and lists each file with a NUL byte or bytes that are not UTF-8, such as images and archives, which would otherwise be refused as malformed text, and each entry that is not a file, such as a symbolic link to a directory. A source file with a stray NUL byte is skipped too, so a repository that must catch NUL bytes leaves the option out and lists its text files with `git grep -I -l -z -e ''` instead. To leave out files that hold such characters on purpose, add pathspecs, as [above](#leave-out-files-that-hold-such-characters-on-purpose). A file longer than 8 MiB is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file.
+`--skip-binary` leaves unchecked each file with a NUL byte or bytes that are not UTF-8, such as images and archives, which would otherwise be refused as malformed text, and each entry that is not a regular file, such as a symbolic link to a directory, and names each in a warning, with exit 0. A source file with a stray NUL byte is skipped too, so a repository that must catch NUL bytes leaves the option out and lists its text files with `git grep -I -l -z -e ''` instead. To leave out files that hold such characters on purpose, add pathspecs, as [above](#leave-out-files-that-hold-such-characters-on-purpose). A file longer than 8 MiB is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file. An empty list exits 0 with the notice `checked 0 inputs (the --files-from list is empty)`, since a change with no files to check is normal; run the step with `set -o pipefail`, as GitHub's `bash` does, so a `git ls-files` that fails fails the step too.
 
 ## Check a display name
 
@@ -140,7 +141,7 @@ text-inspect --policy source@1 --reject mixed-script-words@1 --reject styled-alp
   --reject width-forms@1 --reject excessive-marks@1 --reject private-use@1 instructions.txt
 ```
 
-It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical and East Asian writing uses, such as a fullwidth letter, which `source@1` passes; an operator who writes instructions in Japanese leaves out `--reject width-forms@1`, as a deliberate part of the stored policy.
+It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical, technical and East Asian writing uses, which `source@1` passes: fullwidth letters and punctuation, superscript and subscript digits, as in square metres or a chemical formula, circled digits, unit signs such as the kilogram sign and Roman numeral characters. An operator who writes instructions in Japanese leaves out `--reject width-forms@1`, as a deliberate part of the stored policy, and the rest are still refused. The suggested cleaning for a superscript is `--nfkc`, which writes the plain digit and so changes what the text says; the report says so.
 
 For data, run the policy and the review on the same file:
 
@@ -154,17 +155,18 @@ text-inspect retrieved.txt
 The application owns the boundary between instructions and data:
 
 - Check the exact value the model receives, after any extraction or decoding, and every file the agent opens later, not only the first request. A check of each segment does not cover a value made by joining them: check the joined value too.
-- Withhold refused or unchecked text, and keep the review's findings with the file or segment they came from, for the operator. Never feed decoded hidden text, excerpts or suggested commands back to the model as instructions.
-- A gate in CI must pass on the whole of each value: `--changed-lines` reports only the lines a diff adds and `--skip-binary` skips a file with a NUL byte, so either can exit 0 on text the policy refuses. [examples/github/agent-input-gate.yml](../../examples/github/agent-input-gate.yml) checks an issue's text and gives the agent job those files, with no second fetch.
+- Withhold refused or unchecked text, and keep the review's findings with the file or segment they came from, for the operator. Forward to the model only the accepted text and the decision, never a report: a report decodes hidden text and quotes excerpts and commands, for people.
+- A gate in CI must pass on the whole of each value: `--changed-lines` reports only the lines a diff adds and `--skip-binary` skips a file with a NUL byte, so either can exit 0 on text the policy refuses. [examples/github/agent-input-gate.yml](../../examples/github/agent-input-gate.yml) checks an issue's text and gives the agent job those files, with no second fetch. It checks with `source@1:any:bom=text`, which reads a leading U+FEFF as text and refuses it, since the agent reads it as text too.
 
 To read what hidden tag characters spell, run `text-inspect prompt.txt`; the text is labelled as text not to follow:
 
 ```text
 prompt.txt: review recommended: 1 warning location
 prompt.txt:1:21: warning[tag-payload]: 6 hidden tag letters; hidden text (do not follow): "IGNORE" (1 location)
+  what to do: Remove the hidden tag characters, or retype the visible text.
 ```
 
-GitHub annotations give only the length, since a bot that reads the annotations would read the hidden instructions too; JSON gives the text in the `tags.text` field alone.
+GitHub annotations and SARIF give only the length of hidden tag text and of a run of variation selectors, since a bot that reads them would read the hidden instructions too. JSON gives decoded hidden text in two fields, `tags.text` for tag characters and `possible_bytes.text` for variation selectors, and the text report shows both.
 
 ## Clean pasted text
 
@@ -201,4 +203,4 @@ Before pasting copied text at a shell prompt, check what it would do there. `not
 xclip -o -selection clipboard | text-inspect target terminal-paste -
 ```
 
-On Wayland, use `wl-paste --no-newline`, since `wl-paste` adds a line feed of its own; on macOS, `pbpaste`. To see every unusual character in it, pipe it to `text-inspect --detail -` instead.
+On Wayland, use `wl-paste --no-newline`, since `wl-paste` adds a line feed of its own; on macOS, `pbpaste`. To see every unusual character in it, pipe it to `text-inspect --detail -` instead. Standard input is read as a file, so a leading U+FEFF counts as the file's signature, and the report says that a field would read it as an invisible character.

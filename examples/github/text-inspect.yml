@@ -1,8 +1,11 @@
 # Fail a pull request that adds hidden characters, direction controls or terminal controls.
 # Copy this file to .github/workflows/text-inspect.yml. Each finding on a line the pull request
-# adds is annotated on that line; findings on lines it did not touch are counted in one notice
-# and do not fail the check. The policy is .text-policy when the repository has one, else
-# source@1. Guide: text-policy/docs/recipes.md#check-a-pull-request in eliask/integrity.
+# adds is annotated on that line as an error and fails the check; findings on lines it did not
+# touch are counted in one notice, with the command that shows them, and do not fail it. A file
+# the check could not read as text, such as one git diff records as binary, is named in a warning.
+# The policy is .text-policy as the base commit has it, else source@1, so a pull request cannot
+# change the check that judges it. Guide: text-policy/docs/recipes.md#check-a-pull-request in
+# eliask/integrity.
 name: text-inspect
 
 on:
@@ -32,15 +35,35 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          # A new or changed .text-policy takes effect after merge: the base commit's is written
+          # over the checkout's copy, so the commands the check prints name .text-policy.
           policy=source@1
-          if [ -f .text-policy ]; then policy=.text-policy; fi
+          if git cat-file -e "$BASE:.text-policy" 2>/dev/null; then
+            git show "$BASE:.text-policy" > .text-policy
+            policy=.text-policy
+          fi
+          if ! git diff --quiet "$BASE"...HEAD -- .text-policy; then
+            changed="This pull request changes .text-policy; the check used the base commit's policy, and the new one takes effect after merge."
+            echo "::notice file=.text-policy::$changed"
+          fi
           # Leave out files that hold such characters on purpose; see the guide's pathspecs.
-          git diff -U0 --no-color "$BASE"...HEAD -- . \
-            ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' \
+          skip=('**/fixtures/**' '**/__snapshots__/**')
+          git diff -U0 --no-color "$BASE"...HEAD -- . "${skip[@]/#/:(exclude,glob)}" \
             > "$RUNNER_TEMP/change.diff"
+          left_out=$(git diff --name-only "$BASE"...HEAD -- "${skip[@]/#/:(glob)}" | wc -l)
+          # The status is text-inspect's own, not a pipeline's, so the step fails in any shell.
           status=0
-          text-inspect --policy "$policy" --skip-binary --changed-lines "$RUNNER_TEMP/change.diff" \
-            --format github | tee "$RUNNER_TEMP/text-inspect.log" || status=$?
-          # The summary lines name no file and quote no text, so they are safe as Markdown.
-          { echo '### text-inspect'; grep -v '^::' "$RUNNER_TEMP/text-inspect.log" || true; } >> "$GITHUB_STEP_SUMMARY"
+          text-inspect --policy "$policy" --changed-lines "$RUNNER_TEMP/change.diff" \
+            --format github > "$RUNNER_TEMP/text-inspect.log" || status=$?
+          cat "$RUNNER_TEMP/text-inspect.log"
+          # The lines that are not workflow commands are the summary, in Markdown: the policy,
+          # the counts and each file that did not pass, escaped, with no text from the files.
+          {
+            echo '### text-inspect'
+            grep -v '^::' "$RUNNER_TEMP/text-inspect.log" || true
+            if [ -n "${changed:-}" ]; then echo "$changed"; fi
+            if [ "$left_out" -gt 0 ]; then
+              echo "Changed files the workflow's pathspecs left out, not checked: $left_out"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

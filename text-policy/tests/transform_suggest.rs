@@ -493,3 +493,27 @@ fn a_documented_indic_joiner_survives_suggested_cleaning() {
         assert_eq!(suggestion.trial(), &Trial::Accepted, "{text:?}");
     }
 }
+
+/// A suggestion never changes a character the policy accepts. `source@1` accepts a form feed
+/// alone on its line, a page break, and refuses one beside text; a selector takes every
+/// occurrence, so the recipe leaves the form feed to be changed by hand at the refused place,
+/// and still fixes the rest. A policy that refuses every form feed still gets the selector.
+#[test]
+fn a_scalar_the_policy_accepts_elsewhere_is_left_to_a_person() {
+    let text = "int a;\n\u{C}\nint b;\n\u{C}\nint c;\n\u{C}x\u{1B}\n";
+    let suggestion = suggest(&preset(PresetId::SOURCE_V1), text);
+    assert_eq!(
+        suggestion.manual(),
+        [Manual::AcceptedElsewhere { scalar: '\u{C}' }]
+    );
+    assert_eq!(
+        suggestion.added(),
+        [Operation::Remove(scalars(&['\u{1B}']))]
+    );
+    let every = suggest(&preset(PresetId::PROSE_V1), text);
+    assert!(every.manual().is_empty(), "{:?}", every.manual());
+    assert_eq!(
+        every.added(),
+        [Operation::Remove(scalars(&['\u{C}', '\u{1B}']))]
+    );
+}
