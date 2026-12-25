@@ -3148,6 +3148,7 @@ impl ReviewState {
             && !self.open_wide_any
             && self.zwnj_runs.is_empty()
             && self.delayed.is_empty()
+            && (self.dec_offset == 0 || self.last_byte.is_some_and(is_review_clean_ascii))
     }
 
     /// Tier-1 32-byte clean-ASCII skim (printable ASCII `0x20..=0x7E` and `U+000A`, stopping

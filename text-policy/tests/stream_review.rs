@@ -553,3 +553,21 @@ fn tier1_ascii_skim_backs_up_over_emoji_keycap_bases() {
         assert!(loc.possible_bytes().is_none(), "{label}");
     }
 }
+
+#[test]
+fn tier1_requires_clean_ascii_grapheme_state_after_prepend() {
+    let suffix = "a".repeat(40);
+    for (label, text) in [
+        ("u0600_dash", format!("\u{0600}-{suffix}")),
+        ("u0602_space", format!("\u{0602} 245\n{suffix}")),
+        ("u110bd_dash", format!("\u{110BD}-{suffix}")),
+    ] {
+        let rev = review_checked(label, &text, Medium::File);
+        // UAX #29 GB9b: Prepend x Any merges the Prepend scalar with the following character.
+        assert_eq!(
+            rev.counts().graphemes,
+            text.chars().count() - 1,
+            "{label}: grapheme count"
+        );
+    }
+}
