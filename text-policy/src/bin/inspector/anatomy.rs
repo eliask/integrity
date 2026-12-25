@@ -224,7 +224,7 @@ pub(super) fn run_anatomy(
         return super::stop(
             out,
             args,
-            Head::plain("anatomy", Status::Pass),
+            Head::plain("anatomy", Status::Pass).with_display(&super::display_of(file, args)),
             &[("path", super::json_name(file))],
             super::with_size(error, super::file_size(file)),
             input.len(),
@@ -377,7 +377,7 @@ pub(super) fn run_anatomy(
             return super::stop(
                 out,
                 args,
-                Head::plain("anatomy", Status::Pass),
+                Head::plain("anatomy", Status::Pass).with_display(&super::display_of(file, args)),
                 &[("path", super::json_name(file))],
                 error,
                 input.len(),
@@ -434,7 +434,8 @@ fn render_anatomy(
     input: &[u8],
     anatomy: &AnatomyReport,
 ) -> Result<Status, (u8, String)> {
-    let head = Head::plain("anatomy", anatomy.decode_status.cli_status());
+    let display = super::display_of(file, args);
+    let head = Head::plain("anatomy", anatomy.decode_status.cli_status()).with_display(&display);
     report(
         out,
         args,

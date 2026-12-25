@@ -2472,8 +2472,9 @@ fn stop(
 ) -> Result<Status, Failure> {
     // A report that names no input in its headline names the one over the cap: the first unless
     // the caller named another.
+    // A comparison names both inputs, so it says which one was over the cap.
     let head = match (head.subject, paths.first()) {
-        (None, Some(&first)) if !head.has_display() => head.with_subject(first),
+        (None, Some(&first)) if !head.has_display() || paths.len() > 1 => head.with_subject(first),
         _ => head,
     };
     let status = render::stopped(
@@ -3770,6 +3771,19 @@ fn whole_check(args: &Args, paths: &[&[u8]]) -> String {
     change_list::shell_line(&words)
 }
 
+/// The name a human report starts its headline with: the path as a reader sees it, or `<stdin>`.
+fn display_of(path: &OsStr, args: &Args) -> String {
+    if path == "-" {
+        return "<stdin>".to_owned();
+    }
+    diagnostic::display_name(
+        path.as_encoded_bytes(),
+        shown::Shown {
+            raw: args.raw_unicode,
+        },
+    )
+}
+
 /// A path as reports name it: `-`, standard input, as `<stdin>`, in every format.
 fn json_name(path: &OsStr) -> &OsStr {
     if path == "-" {
@@ -3909,7 +3923,9 @@ fn run_compare(
     after: &OsStr,
 ) -> Result<Status, Failure> {
     let caps = args.caps;
-    let head = Head::plain("compare", Status::Pass);
+    // Every headline starts with what it is about, here both inputs.
+    let display = format!("{}, {}", display_of(before, args), display_of(after, args));
+    let head = Head::plain("compare", Status::Pass).with_display(&display);
     let paths = [("before", json_name(before)), ("after", json_name(after))];
     // The input cap bounds each input on its own.
     let a = read(before, input_cap(caps)).map_err(Failure::fatal)?;

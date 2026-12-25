@@ -164,7 +164,8 @@ pub(super) fn run_explain(
     range: Option<ByteSpan>,
     encoding: InputEncoding,
 ) -> Result<Status, Failure> {
-    let head = Head::explain(label, Status::Pass);
+    let display = super::display_of(file, args);
+    let head = Head::explain(label, Status::Pass).with_display(&display);
     let input = super::read(file, super::input_cap(args.caps)).map_err(Failure::fatal)?;
     if let Err(error) = super::admit(input.len(), args.caps) {
         let error = super::with_size(error, super::file_size(file));

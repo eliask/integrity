@@ -498,15 +498,15 @@ fn compare_classifies_each_difference_with_both_locations() {
     std::fs::write(&before, "Free\u{200B} gift\u{00A0}card\r\nok\n").unwrap();
     std::fs::write(&after, "Free gift card\nok\n").unwrap();
     let output = command()
-        .arg("compare")
-        .arg(&before)
-        .arg(&after)
+        .current_dir(before.parent().unwrap())
+        .args(["compare", "before.txt", "after.txt"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output),
-        "compare: bytes differ at byte 4 | 3 differences: 2 removals, 1 replacement\n  \
+        "before.txt, after.txt: compare: bytes differ at byte 4 | 3 differences: 2 removals, 1 \
+         replacement\n  \
          before 1:5, after 1:5: removed U+200B ZERO WIDTH SPACE\n  \
          before 1:11, after 1:10: replaced U+00A0 NO-BREAK SPACE with U+0020 SPACE\n  \
          before 1:16, after 1:15: removed U+000D CARRIAGE RETURN (CR)\n"

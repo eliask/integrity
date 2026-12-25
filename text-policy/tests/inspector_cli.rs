@@ -649,6 +649,8 @@ fn each_conclusion_has_its_own_outcome_and_verdict() {
     std::fs::write(&a, b"abc").unwrap();
     std::fs::write(&b, b"abd").unwrap();
     let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
+    // Every headline starts with what it is about: here both inputs.
+    let compared = format!("{a}, {b}: compare: bytes differ at byte 2");
     for (args, input, outcome, verdict) in [
         (
             &["--reject", "controls@1"][..],
@@ -663,12 +665,7 @@ fn each_conclusion_has_its_own_outcome_and_verdict() {
             "refuse",
             "<stdin>: Selected checks (rejects controls@1): refused at ingress: 1 place\n",
         ),
-        (
-            &["compare", a, b][..],
-            b"",
-            "different",
-            "compare: bytes differ at byte 2",
-        ),
+        (&["compare", a, b][..], b"", "different", compared.as_str()),
         (
             &["--repair", "cr@1", "--require-unchanged"][..],
             b"a\rb",
@@ -710,7 +707,7 @@ fn each_conclusion_has_its_own_outcome_and_verdict() {
             &["anatomy"][..],
             b"a\xFF",
             "invalid",
-            "anatomy: decode failed",
+            "<stdin>: anatomy: decode failed",
         ),
     ] {
         let human = pipe(args, input);
@@ -933,9 +930,11 @@ fn compare_reports_a_length_difference_with_source_detail() {
         .unwrap();
     assert_eq!(
         text(&output),
-        "compare: bytes differ at byte 4 (before ends there; after is 6 bytes) | 1 difference: 1 \
-         addition\n  before 1:5, after 1:5: added \"ef\"\n  Before  abcd[[]]\n  After   \
-         abcd[[e]]f\n"
+        format!(
+            "{a_s}, {b_s}: compare: bytes differ at byte 4 (before ends there; after is 6 bytes) | \
+             1 difference: 1 addition\n  before 1:5, after 1:5: added \"ef\"\n  Before  \
+             abcd[[]]\n  After   abcd[[e]]f\n"
+        )
     );
 
     let _ = std::fs::remove_file(a);
@@ -1012,9 +1011,8 @@ fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
         // The headline names the input over the cap, the cap and the option that raises it.
         let stdout = text(&human);
         let start = match name {
-            "compare" => format!("compare: not evaluated: before \"{f}\" is "),
-            "anatomy" => format!("anatomy: not evaluated: \"{f}\" is "),
-            "explain" => format!("explain: not evaluated: \"{f}\" is "),
+            "compare" => format!("{f}, {f}: compare: not evaluated: before \"{f}\" is "),
+            "anatomy" | "explain" => format!("{f}: {name}: not evaluated: "),
             _ if name == f => format!("{f}: not evaluated: "),
             _ => format!("{f}: {name}: not evaluated: "),
         };
@@ -2245,8 +2243,10 @@ fn compare_caps_each_input_and_names_the_one_that_ended() {
         .unwrap();
     assert_eq!(output.status.code(), Some(3));
     let expected = format!(
-        "compare: not evaluated: after \"{}\" is 6 bytes, longer than the 5-byte input cap; to \
-         check it, raise --input-bytes to at least 6\n",
+        "{}, {}: compare: not evaluated: after \"{}\" is 6 bytes, longer than the 5-byte input \
+         cap; to check it, raise --input-bytes to at least 6\n",
+        short.to_str().unwrap(),
+        long.to_str().unwrap(),
         long.to_str().unwrap()
     );
     assert_eq!(text(&output), expected);
@@ -2260,8 +2260,12 @@ fn compare_caps_each_input_and_names_the_one_that_ended() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output),
-        "compare: bytes differ at byte 5 (after ends there; before is 6 bytes) | 1 difference: 1 \
-         removal\n  before 1:6, after 1:6: removed U+000A LINE FEED (LF)\n"
+        format!(
+            "{}, {}: compare: bytes differ at byte 5 (after ends there; before is 6 bytes) | 1 \
+             difference: 1 removal\n  before 1:6, after 1:6: removed U+000A LINE FEED (LF)\n",
+            long.to_str().unwrap(),
+            short.to_str().unwrap()
+        )
     );
     let output = command()
         .args(["compare", "--format=json"])
@@ -2818,7 +2822,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(human.status.code(), Some(0));
     assert_eq!(
         text(&human),
-        "explain: pass | Selected checks (repairs non-nfc@1)\n\
+        "<stdin>: explain: pass | Selected checks (repairs non-nfc@1)\n\
          \x20 counts   output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme\n\
          \x20 accepted [0..2)  \"\\u{00E9}\"\n\
          \x20 repair   non-nfc@1 | orig [0..3) -> pass [0..3) -> output [0..2)\n\
@@ -2886,7 +2890,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert!(!ref_out.stdout.contains(&0x07));
     assert_eq!(
         text(&ref_out),
-        "explain: refused (controls@1 matched U+0007 BELL at bytes 1..2) | Selected checks (rejects bidi-controls@1, rejects \
+        "<stdin>: explain: refused (controls@1 matched U+0007 BELL at bytes 1..2) | Selected checks (rejects bidi-controls@1, rejects \
          controls@1)\n\
          \x20 refused: 2 violations (bidi-controls@1 1; controls@1 1)\n\
          \x20 range    [2..5)  hex: E2 80 AE  \"\\u{202E}\"\n\
@@ -2954,7 +2958,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(stop_out.status.code(), Some(3));
     assert_eq!(
         text(&stop_out),
-        "explain: stopped: needs more working storage than the 0-byte storage cap; raise \
+        "<stdin>: explain: stopped: needs more working storage than the 0-byte storage cap; raise \
          --storage-bytes, to at most 66400, the default for an input of this length\n"
     );
 
@@ -2999,8 +3003,8 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     let ib_stdout = text(&ib_out);
     assert!(
         ib_stdout.contains(
-            "explain: not evaluated: standard input is longer than the 2-byte input cap; to \
-             check it, raise --input-bytes"
+            "<stdin>: explain: not evaluated: longer than the 2-byte input cap; to check it, \
+             raise --input-bytes"
         ),
         "{ib_stdout}"
     );
@@ -3088,7 +3092,7 @@ fn explain_gives_the_refused_value_only_with_detail() {
     assert!(capped.stderr.is_empty());
     assert_eq!(
         text(&capped),
-        "explain: stopped: the report does not fit the 16-byte report cap; raise --report-bytes\n"
+        "<stdin>: explain: stopped: the report does not fit the 16-byte report cap; raise --report-bytes\n"
     );
 }
 
@@ -3181,7 +3185,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     );
     assert_eq!(output.status.code(), Some(1));
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.starts_with("explain: refused"), "{stdout}");
+    assert!(stdout.starts_with("<stdin>: explain: refused"), "{stdout}");
     assert!(
         stdout
             .lines()
@@ -4265,7 +4269,7 @@ fn malformed_input_reports_name_the_encoding_and_count_what_was_decoded() {
     let anatomy = pipe(&["anatomy", "-"], b"ab\xE2\x80");
     assert!(
         text(&anatomy).starts_with(
-            "anatomy: decode failed (truncated UTF-8 byte sequence at bytes 2..4) | input 4 bytes; \
+            "<stdin>: anatomy: decode failed (truncated UTF-8 byte sequence at bytes 2..4) | input 4 bytes; \
              decoded before the failure 2 bytes, 2 scalars,"
         ),
         "{}",

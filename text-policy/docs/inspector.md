@@ -95,7 +95,7 @@ A pass says `requirements met` when the policy changed nothing, `valid UTF-8` fo
   the accepted text differs from the input: write it with -o PATH or --write
 ```
 
-`explain` shows one admission with the original bytes in hex behind each violation and repair, each repair's ranges in the original input, in its pass and in the output, and takes `--range START..END` to mark and filter them. A range that starts or ends inside a scalar is marked so, in `explain` and in `anatomy`, which lists the scalars it overlaps whole.
+Every operation's headline starts with what it is about: the path, as in `notes.txt: explain: pass | prose@1`, or for `compare` both paths. `explain` shows one admission with the original bytes in hex behind each violation and repair, each repair's ranges in the original input, in its pass and in the output, and takes `--range START..END` to mark and filter them. A range that starts or ends inside a scalar is marked so, in `explain` and in `anatomy`, which lists the scalars it overlaps whole.
 
 ## Build a policy
 
