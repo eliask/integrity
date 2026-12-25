@@ -1533,6 +1533,9 @@ pub(crate) fn word_letters(
 ) -> Result<WordLetters, Exhaustion> {
     let unicode = edition.unicode();
     let own_scripts = |scalar: char| {
+        if crate::matchers::is_word_transparent(scalar) {
+            return None;
+        }
         unicode
             .script_extensions(scalar)
             .filter(|scripts| !no_script_of_its_own(*scripts))

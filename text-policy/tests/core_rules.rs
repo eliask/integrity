@@ -3928,9 +3928,96 @@ fn mixed_script_words_join_across_digits_and_underscores_and_admit_greek_symbols
         "\u{0414}\u{043E}\u{043C}2",
         "x_1",
         "\u{03BB}\u{03CC}\u{03B3}\u{03BF}\u{03C2}",
+        "hand\u{00AD}book",
     ] {
         assert!(passes(&mixed, text), "{text:?}");
     }
+}
+
+#[test]
+fn mixed_script_words_see_through_transparent_characters() {
+    let prose_any = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    let prose_lat_cyr = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::LATIN_TEXT_V1, PackId::CYRILLIC_TEXT_V1]).unwrap(),
+        ))
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    let label_any = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .build()
+        .unwrap();
+    let label_lat_cyr = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::LATIN_TEXT_V1, PackId::CYRILLIC_TEXT_V1]).unwrap(),
+        ))
+        .build()
+        .unwrap();
+
+    for ch in ['\u{00AD}', '\u{2060}', '\u{200E}', '\u{200F}', '\u{061C}'] {
+        let word = format!("p{ch}\u{0430}{ch}ypal");
+        let end = word.len();
+        let expected = format!("mixed-script-words@1 E[0,{end})");
+        assert_eq!(
+            witnesses(&refuse(&prose_any, word.as_str())),
+            [expected.clone()],
+            "{word:?}"
+        );
+        if ch == '\u{00AD}' {
+            assert_eq!(
+                witnesses(&refuse(&prose_lat_cyr, word.as_str())),
+                [expected],
+                "{word:?}"
+            );
+        } else {
+            assert!(
+                witnesses(&refuse(&prose_lat_cyr, word.as_str())).contains(&expected),
+                "{word:?}"
+            );
+        }
+        assert!(
+            refuse(&label_any, word.as_str())
+                .violations()
+                .iter()
+                .any(|v| matches!(
+                    v.reason(),
+                    Reason::Rule {
+                        id: RuleId::MIXED_SCRIPT_WORDS_V1,
+                        ..
+                    }
+                )),
+            "label@1:any should refuse mixed-script-words@1 for {word:?}"
+        );
+        assert!(
+            refuse(&label_lat_cyr, word.as_str())
+                .violations()
+                .iter()
+                .any(|v| matches!(
+                    v.reason(),
+                    Reason::Rule {
+                        id: RuleId::MIXED_SCRIPT_WORDS_V1,
+                        ..
+                    }
+                )),
+            "label@1:lat+cyr should refuse mixed-script-words@1 for {word:?}"
+        );
+    }
+
+    // Leading and trailing transparent characters do not widen the match span.
+    let padded = "\u{00AD}p\u{0430}ypal\u{00AD}";
+    assert_eq!(
+        witnesses(&refuse(&prose_any, padded)),
+        ["mixed-script-words@1 E[2,9)"]
+    );
+    assert!(passes(&prose_any, "hand\u{00AD}book"));
+    assert!(passes(&prose_lat_cyr, "hand\u{00AD}book"));
 }
 
 #[test]

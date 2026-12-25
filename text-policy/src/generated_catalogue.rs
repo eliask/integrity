@@ -318,7 +318,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         id: "mixed-script-words@1",
         title: "Mixed-script words",
         summary: "Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a.",
-        description: "Letter-and-mark words, which numbers and underscores do not end, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too",
+        description: "Letter-and-mark words, which numbers, underscores and transparent format characters (U+00AD, U+2060, U+200E, U+200F, U+061C) do not end, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too",
         content_label: None,
         repair_effect: None,
         next_step: "Retype the word in one writing system.",
