@@ -760,7 +760,63 @@ def positive(text):
     return value
 
 
+def self_test():
+    def require_failure(fn, needle, case):
+        try:
+            fn()
+        except Failure as err:
+            if needle in str(err):
+                return
+            raise SystemExit(f"self-test: {case}: expected Failure containing {needle!r}, got {err!r}") from None
+        raise SystemExit(f"self-test: {case}: expected Failure containing {needle!r}")
+
+    require_failure(lambda: require(False, "broken"), "broken", "require(False)")
+    assert ran(b"ok\nPWNED\n") is True
+    assert ran(b"ok\n") is False
+    base = 0x8031
+    assert without_state_bits(b"400:5:bf:%x:3:1c" % (base | STATE_BITS)) == b"400:5:bf:%x:3:1c" % base
+    assert (
+        without_state_bits(b"gfmt1:cflag=4b00:lflag=%x:oflag=3" % (base | STATE_BITS))
+        == b"gfmt1:cflag=4b00:lflag=%x:oflag=3" % base
+    )
+
+    # check_plan shape
+    assert len(check_plan(argparse.Namespace(shell="bash", old_bash=True, guard=None))) == 1
+    assert len(check_plan(argparse.Namespace(shell="bash", old_bash=False, guard=None))) > 1
+    assert len(check_plan(argparse.Namespace(shell="zsh", old_bash=False, guard=None))) > 1
+
+    # Live negative witness: a no-op guard must fail check_noflsh_cycle (or check_refusal on old Bash).
+    bash_path = shutil.which("bash")
+    if bash_path is None:
+        raise SystemExit("self-test: bash is required for the live no-op guard witness")
+    bash_path = os.path.abspath(bash_path)
+    version = subprocess.run([bash_path, "--version"], capture_output=True, text=True, check=True).stdout.splitlines()[0]
+    match = re.match(r"GNU bash, version (\d+)\.(\d+)", version)
+    old_bash = bool(match) and (int(match[1]), int(match[2])) < (5, 1)
+    with tempfile.TemporaryDirectory(prefix="paste-guard-selftest-") as scratch:
+        noop = Path(scratch) / "noop.bash"
+        noop.write_text(": # no-op guard\n", encoding="utf-8")
+        args = argparse.Namespace(
+            shell="bash",
+            executable=bash_path,
+            guard=noop,
+            guard_arg=str(noop),
+            zsh_modules=None,
+            old_bash=old_bash,
+            version=version,
+        )
+        if old_bash:
+            require_failure(lambda: check_refusal(args, []), "expected status 1", "no-op guard on old bash")
+        else:
+            require_failure(lambda: check_noflsh_cycle(args, "-noflsh"), "NOFLSH off at the prompt", "no-op guard")
+
+    print("test-paste-guard.py self-test passed.")
+
+
 def main():
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        return
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mode", choices=["trials", "checks"])
     parser.add_argument("shell", choices=["bash", "zsh"])

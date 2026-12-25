@@ -96,6 +96,8 @@ done
 
 echo "== Paste conformance self-test =="
 "${run_python[@]}" paste/tests/conformance.py --self-test
+"${run_python[@]}" paste/tests/test-paste-guard.py --self-test
+"${run_python[@]}" paste/tests/test-paste-guard.py checks bash --guard paste/mitigations/bash/paste-guard.bash
 
 echo "== Unicode input checksums =="
 if ! command -v sha256sum >/dev/null; then
@@ -213,6 +215,7 @@ cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locke
 node --test text-policy-ffi/bindings/js/test.mjs
 
 echo "== Browser extension package and engine tests =="
+"${run_python[@]}" scripts/build-extension.py --self-test
 "${run_python[@]}" scripts/build-extension.py
 node --test browser-extension/tests/*.test.mjs
 
@@ -222,6 +225,16 @@ cargo build -p text-policy-debugger --target wasm32-unknown-unknown --release --
 for module in web/shared/*.mjs web/debugger/*.mjs web/debugger/parts/*.mjs web/tests/*.mjs; do
     node --check "$module"
 done
+"${run_python[@]}" scripts/build-debugger.py --self-test
+(
+    scratch=$(mktemp -d "$TMPDIR/debugger-site.XXXXXX")
+    trap 'rm -rf -- "$scratch"' EXIT
+    "${run_python[@]}" scripts/build-debugger.py --out "$scratch/site-a" --zip "$scratch/a.zip"
+    "${run_python[@]}" scripts/build-debugger.py --out "$scratch/site-b" --zip "$scratch/b.zip"
+    cmp -s -- "$scratch/site-a/manifest.json" "$scratch/site-b/manifest.json"
+    cmp -s -- "$scratch/site-a/text-policy/build-meta.json" "$scratch/site-b/text-policy/build-meta.json"
+    cmp -s -- "$scratch/a.zip" "$scratch/b.zip"
+)
 # Render with CI's fonts (DejaVu Sans) so local layout checks match GitHub's.
 FONTCONFIG_FILE="$PWD/web/tests/fonts.conf" node --test web/tests/*.test.mjs
 
@@ -237,7 +250,6 @@ if $full; then
     # Pinned strings from every binding load with the same meaning in every binding, and adding,
     # combining or half installing an edition changes no pinned string's results.
     echo "== Edition matrix =="
-    "${run_python[@]}" text-policy/tests/edition-matrix/run.py --self-test
     "${run_python[@]}" text-policy/tests/edition-matrix/run.py
 
     # The release packages build from this tree, install outside it and print what the FFI README's
@@ -250,6 +262,7 @@ echo "== Destination results =="
 # The components and the CommonMark parse are deterministic and local, so they run again against
 # the saved evidence. The pandoc and Chromium observations are checked as saved.
 cargo build -p text-policy --bin text-inspect --locked --offline
+"${run_python[@]}" destinations/run.py --self-test
 "${run_destinations[@]}" destinations/run.py --verify
 "${run_python[@]}" destinations/check.py
 "${run_python[@]}" destinations/tests/test_check.py
@@ -263,6 +276,9 @@ echo "== Reference cases in every client =="
 
 # The wheel and npm packages that ship the release binary hold it unchanged and run it.
 echo "== text-inspect packages =="
+"${run_python[@]}" packaging/build.py --self-test
+"${run_python[@]}" packaging/test.py --self-test
+"${run_python[@]}" scripts/package-release.py --self-test
 "${run_python[@]}" packaging/test.py target/debug/text-inspect
 
 echo "== Markdown checks =="

@@ -114,8 +114,7 @@ def self_test(suite):
     """Replay the recorded positive controls and check that each known failure is still seen."""
     load()
     controls = RIG / "controls.jsonl"
-    if not controls.exists():
-        return
+    assert controls.exists(), f"missing {controls}"
     expected = H.CONTROLS
     seen = set()
     for line in controls.read_text().splitlines():

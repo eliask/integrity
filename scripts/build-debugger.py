@@ -328,9 +328,54 @@ def serve_site(site_dir: Path, port: int) -> None:
             pass
 
 
+def self_test(repo_root: Path) -> None:
+    import tempfile
+
+    def require_missing(fn, needle: str, case: str) -> None:
+        try:
+            fn()
+        except FileNotFoundError as err:
+            if needle in str(err):
+                return
+            raise SystemExit(f"self-test: {case}: expected {needle!r}, got {err!r}") from None
+        raise SystemExit(f"self-test: {case}: expected FileNotFoundError containing {needle!r}")
+
+    with tempfile.TemporaryDirectory() as scratch:
+        tmp = Path(scratch)
+        require_missing(
+            lambda: assemble_site(repo_root, tmp / "site", tmp / "missing.wasm"),
+            "WASM binary not found",
+            "missing wasm",
+        )
+        empty = tmp / "empty"
+        empty.mkdir()
+        require_missing(
+            lambda: copy_notices(empty, tmp / "notices"),
+            "Licence notice missing",
+            "missing notice",
+        )
+        dummy_wasm = tmp / "dummy.wasm"
+        dummy_wasm.write_bytes(b"\0asm\x01\0\0\0")
+        for label in ("a", "b"):
+            site = tmp / f"site-{label}"
+            assemble_site(repo_root, site, dummy_wasm)
+            write_deterministic_zip(site, tmp / f"out-{label}.zip")
+        for rel in ("manifest.json", "text-policy/build-meta.json"):
+            if (tmp / "site-a" / rel).read_bytes() != (tmp / "site-b" / rel).read_bytes():
+                raise SystemExit(f"self-test: {rel} was not deterministic across two builds")
+        if (tmp / "out-a.zip").read_bytes() != (tmp / "out-b.zip").read_bytes():
+            raise SystemExit("self-test: offline ZIP was not deterministic across two builds")
+    print("build-debugger.py self-test passed.")
+
+
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description="Assemble the deterministic text-policy debugger static site")
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="check missing-input refusals and double-build determinism",
+    )
     parser.add_argument(
         "--out",
         type=Path,
@@ -362,6 +407,9 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
+    if args.self_test:
+        self_test(repo_root)
+        return 0
     out_dir = args.out if args.out.is_absolute() else (repo_root / args.out)
     wasm_path = args.wasm if args.wasm.is_absolute() else (repo_root / args.wasm)
 
