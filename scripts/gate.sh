@@ -157,7 +157,10 @@ cargo clippy --workspace --locked --offline --all-targets --all-features -- -D w
 cargo clippy --workspace --locked --offline --no-default-features --all-targets -- -D warnings
 
 echo "== Minimal-feature core checks =="
-cargo test -p text-policy --locked --offline --no-default-features --features edition-u18 --lib --test feature_flags
+for features in edition-u18 edition-u18,pack-latin-text; do
+    RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-D warnings" \
+        cargo test -p text-policy --locked --offline --no-default-features --features "$features" --lib --test feature_flags
+done
 
 echo "== Tests (including byte-for-byte Unicode table regeneration) =="
 catalogue_tests=$(mktemp "$TMPDIR/catalogue-tests.XXXXXX")

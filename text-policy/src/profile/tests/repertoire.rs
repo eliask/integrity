@@ -3,9 +3,11 @@ use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 use super::*;
+#[cfg(feature = "emoji-data")]
+use crate::PresetId;
 use crate::{
     Accepted, Action, Admission, CheckPoint, Location, MatchKind, PackId, Policy, PolicyBuilder,
-    PresetId, Reason, RuleId,
+    Reason, RuleId,
 };
 
 macro_rules! ucd {

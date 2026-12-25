@@ -389,6 +389,7 @@ mod tests {
         any(
             feature = "emoji-data",
             all(
+                feature = "pack-arabic-script",
                 feature = "pack-latin-text",
                 feature = "pack-greek-text",
                 feature = "pack-cyrillic-text",
@@ -398,21 +399,52 @@ mod tests {
     ))]
     use std::ops::Range;
 
-    #[cfg(feature = "edition-u18")]
+    #[cfg(all(
+        feature = "edition-u18",
+        any(
+            feature = "emoji-data",
+            all(
+                feature = "pack-arabic-script",
+                feature = "pack-latin-text",
+                feature = "pack-greek-text",
+                feature = "pack-cyrillic-text",
+                feature = "pack-east-asian-text"
+            )
+        )
+    ))]
     use super::*;
     #[cfg(all(
         feature = "edition-u18",
+        feature = "pack-arabic-script",
         feature = "pack-latin-text",
         feature = "pack-greek-text",
         feature = "pack-cyrillic-text",
         feature = "pack-east-asian-text"
     ))]
     use crate::Exhaustion;
+    #[cfg(all(
+        feature = "edition-u18",
+        any(
+            feature = "emoji-data",
+            all(
+                feature = "pack-arabic-script",
+                feature = "pack-latin-text",
+                feature = "pack-greek-text",
+                feature = "pack-cyrillic-text",
+                feature = "pack-east-asian-text"
+            )
+        )
+    ))]
+    use crate::Options;
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "ivd-data",
+        feature = "pack-latin-text"
+    ))]
+    use crate::Subject;
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
-    use crate::MatchKind;
-    #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
-    #[cfg(feature = "edition-u18")]
-    use crate::{Admission, CheckPoint, Options, PolicyBuilder, Reason, Subject};
+    use crate::{Admission, CheckPoint, MatchKind, PolicyBuilder, Reason};
     #[cfg(all(
         feature = "edition-u18",
         any(
@@ -422,6 +454,7 @@ mod tests {
                 feature = "pack-latin-text"
             ),
             all(
+                feature = "pack-arabic-script",
                 feature = "pack-latin-text",
                 feature = "pack-greek-text",
                 feature = "pack-cyrillic-text",
@@ -436,6 +469,7 @@ mod tests {
         any(
             feature = "emoji-data",
             all(
+                feature = "pack-arabic-script",
                 feature = "pack-latin-text",
                 feature = "pack-greek-text",
                 feature = "pack-cyrillic-text",
@@ -468,6 +502,7 @@ mod tests {
 
     #[cfg(all(
         feature = "edition-u18",
+        feature = "pack-arabic-script",
         feature = "pack-latin-text",
         feature = "pack-greek-text",
         feature = "pack-cyrillic-text",
