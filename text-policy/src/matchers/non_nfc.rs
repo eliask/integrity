@@ -252,6 +252,17 @@ impl RuleMachine for NonNfcMachine {
     }
 }
 
+impl NonNfcMachine {
+    #[inline]
+    pub(crate) const fn segment_start(&self) -> Option<usize> {
+        if self.in_segment {
+            Some(self.seg_start)
+        } else {
+            None
+        }
+    }
+}
+
 /// `non-nfc@1` with normalized replacement text for repairs (`profile/rewrite.rs`, `transform`).
 pub(super) fn non_nfc_with_replacement(
     edition: Edition,

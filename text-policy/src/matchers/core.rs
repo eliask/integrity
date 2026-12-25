@@ -242,6 +242,31 @@ impl SharedContext {
             }
         }
     }
+
+    /// Sync all context fields after a non-empty clean-ASCII run `(0x20..=0x7E) | '\n'` ending
+    /// at byte offset `dec_offset_after`. `last3` is `[prev3, prev2, last]`.
+    #[inline]
+    pub(crate) fn sync_clean_ascii(&mut self, dec_offset_after: usize, last3: [Option<char>; 3]) {
+        let [p3, p2, p1] = last3;
+        self.prev3 = p3;
+        self.prev2 = p2;
+        self.prev = p1;
+        self.prev_start = dec_offset_after.saturating_sub(1);
+        self.prev_is_mark = false;
+        self.prev_non_mark = p1;
+        self.prev_before_non_mark = p2;
+        self.prev_non_format_extender = p1;
+        self.seen_any = dec_offset_after > 0;
+        self.prev_non_sig = p1;
+        self.prev_non_zwnj = p1;
+        self.prev2_non_zwnj = p2;
+        self.prev_non_zwnj_is_mark = false;
+        self.prev_non_mark_non_zwnj = p1;
+        self.prev_non_mark_non_sig = p1;
+        self.prev_debris_side = p1;
+        self.prev_zwsp_side = p1;
+        self.prev_non_zwsp_wj = p1;
+    }
 }
 
 /// Sink for events emitted by one [`RuleMachine`].

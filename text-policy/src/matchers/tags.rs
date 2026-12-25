@@ -38,6 +38,11 @@ impl TagPayloadsMachine {
     pub(crate) const fn new(edition: Edition) -> Self {
         Self { edition, run: None }
     }
+
+    #[inline]
+    pub(crate) fn run_start(&self) -> Option<usize> {
+        self.run.map(|run| run.start)
+    }
 }
 
 impl RuleMachine for TagPayloadsMachine {

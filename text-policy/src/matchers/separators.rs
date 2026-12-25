@@ -84,6 +84,14 @@ impl SeparatorsMachine {
         }
     }
 
+    #[inline]
+    pub(crate) const fn pending_start(&self) -> Option<usize> {
+        match self.state {
+            SepState::Idle => None,
+            SepState::Ogham { start, .. } | SepState::Ideographic { start, .. } => Some(start),
+        }
+    }
+
     fn flush(
         &mut self,
         after: Option<char>,

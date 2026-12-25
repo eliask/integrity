@@ -65,6 +65,14 @@ impl ExcessiveMarksMachine {
             run_start: None,
         }
     }
+
+    #[inline]
+    pub(crate) const fn run_state(&self) -> Option<(usize, bool)> {
+        match self.run_start {
+            Some(start) => Some((start, self.mark_count > MAX_CONSECUTIVE_NFD_MARKS)),
+            None => None,
+        }
+    }
 }
 
 impl RuleMachine for ExcessiveMarksMachine {
@@ -199,6 +207,11 @@ impl DetachedMarksMachine {
             prev_scalar: None,
             bad_start: None,
         }
+    }
+
+    #[inline]
+    pub(crate) const fn bad_start(&self) -> Option<usize> {
+        self.bad_start
     }
 }
 

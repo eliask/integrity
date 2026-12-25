@@ -314,6 +314,7 @@ pub(crate) fn is_mark_after_joiner(
 /// that letter belongs to, so the exponent ends the symbol. The Unicode Standard: "The use of
 /// superscript two and superscript three is common legacy practice when referring to units of
 /// area and volume in general texts" (section 22.4); CLDR spells its unit symbols so.
+#[cfg(all(test, feature = "edition-u18"))]
 pub(crate) fn is_unit_exponent(edition: Edition, before: &str, after: &str) -> bool {
     let unicode = edition.unicode();
     let letter = |c: char| unicode.major_category(c) == MajorCategory::Letter;
