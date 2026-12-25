@@ -2478,6 +2478,38 @@ impl StreamingSegCheck {
         Ok(boundary)
     }
 
+    /// Nothing pending and both sides in the same grapheme state: a kept scalar moves both the
+    /// same way, so no conflict can start at it.
+    #[inline]
+    fn is_quiet(&self) -> bool {
+        self.pending_edge.is_none()
+            && self.pending_before.is_none()
+            && self.pending_after.is_none()
+            && self.before_b == self.after_b
+    }
+
+    /// What the general path of [`Self::push_keep`] does with a kept scalar in a quiet state,
+    /// stepping the shared grapheme state once.
+    #[inline]
+    fn keep_quiet(&mut self, ch: char, at: u64, end: u64) {
+        let boundary = self.before_b.starts_cluster(ch);
+        self.after_b = self.before_b;
+        if boundary {
+            let edited = self
+                .last_edit
+                .as_ref()
+                .filter(|(r, _)| r.end == at)
+                .cloned();
+            self.before_cluster_start = at;
+            self.before_cluster_edited.clone_from(&edited);
+            self.after_cluster_spans.clear();
+            self.after_cluster_edited = edited;
+        }
+        self.after_cluster_spans.push(at..end);
+        self.in_unchanged_run = true;
+        self.in_cursor = end;
+    }
+
     pub(crate) fn push_keep(
         &mut self,
         in_start: u64,
@@ -2494,6 +2526,11 @@ impl StreamingSegCheck {
                 return Ok(());
             }
             let end = at.saturating_add(ch.len_utf8() as u64);
+            if self.is_quiet() {
+                self.keep_quiet(ch, at, end);
+                at = end;
+                continue;
+            }
             let old = self.step_before_scalar(ch, at, acct, &mut *on_conflict)?;
             if self.stopped {
                 return Ok(());
