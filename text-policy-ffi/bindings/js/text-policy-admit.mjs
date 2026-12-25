@@ -3,8 +3,9 @@
  *
  * Defaults to loading `text_policy_ffi_admit.wasm` beside this module: `Policy.parse`,
  * `Policy.build`, `policy.admit` and `editions`, with every writing-system pack, emoji support and
- * IVD sequence data, and without the inspection, review, transform, describe, check, catalogue or
- * scalar-names surfaces. Use the default `text-policy` entry point when you need those surfaces.
+ * IVD sequence data, and without the inspection, review, transform, describe, check, batch
+ * admission, catalogue or scalar-names surfaces. Use the default `text-policy` entry point when you
+ * need those surfaces.
  */
 import { loadTextPolicy as loadFull } from "./text-policy.mjs";
 

@@ -1,8 +1,9 @@
 //! C ABI and WebAssembly exports for `text-policy`. Admission is the stable ABI, whose major and
 //! minor versions [`TP_ABI_VERSION`] packs: a minor release only adds. Findings, inspection,
-//! review, cleaning, the one-call check and scalar names are experimental: a native library
-//! exports none of them, and a caller reaches them through the exact-version function table
-//! that the stable [`tp_experimental_api`] returns, or `NULL` when the library has no such tier.
+//! review, cleaning, the one-call check, scalar names and batch admission are experimental: a
+//! native library exports none of them, and a caller reaches them through the exact-version
+//! function table that the stable [`tp_experimental_api`] returns, or `NULL` when the library has
+//! no such tier.
 //! A WebAssembly module also exports them by name, since JavaScript calls exports, not C
 //! function pointers. Inspection results also carry the inspection format tag. Every JSON document
 //! is record JSON, as the header defines it: RFC 8785's form, except that each character of the
@@ -431,6 +432,17 @@ impl Default for tp_inspection_request_t {
     }
 }
 
+/// Experimental: one input of a batch admission, exact for the tier: `len` units at `ptr` in
+/// `encoding`, bytes for a byte encoding and native-endian code units, at a 2-byte aligned
+/// `ptr`, for `TP_ENCODING_UTF16_NATIVE`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct tp_input_t {
+    pub encoding: TpEncoding,
+    pub ptr: *const c_void,
+    pub len: usize,
+}
+
 /// Opaque immutable policy handle (`Send + Sync`).
 pub struct TpPolicy {
     policy: Policy,
@@ -596,28 +608,43 @@ unsafe fn free_boxed<T>(ptr: *mut T) {
     }
 }
 
-unsafe fn slice_from_raw_bytes<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
-    if len == 0 {
-        return Some(&[]);
-    }
-    if ptr.is_null() || len > isize::MAX as usize {
-        return None;
-    }
-    // SAFETY: `ptr` is non-null, `len <= isize::MAX`, and the caller guarantees `len` valid bytes.
-    Some(unsafe { slice::from_raw_parts(ptr, len) })
+/// Whether `len` elements at `ptr` can be a slice: a non-null pointer aligned for `T`, spanning
+/// at most `isize::MAX` bytes.
+fn is_slice<T>(ptr: *const T, len: usize) -> bool {
+    !ptr.is_null()
+        && ptr.is_aligned()
+        && len
+            .checked_mul(size_of::<T>())
+            .is_some_and(|bytes| bytes <= isize::MAX as usize)
 }
 
-unsafe fn slice_from_raw_u16<'a>(ptr: *const u16, len: usize) -> Option<&'a [u16]> {
+/// The caller's `len` elements at `ptr`, or `None` for a `NULL` or misaligned pointer with a
+/// nonzero length. An empty slice never reads `ptr`.
+///
+/// # Safety
+/// When `len > 0` and `ptr` is non-null and aligned, it must be valid for reads of `len`
+/// elements for `'a`.
+unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: usize) -> Option<&'a [T]> {
     if len == 0 {
         return Some(&[]);
     }
-    let byte_len = len.checked_mul(size_of::<u16>())?;
-    if ptr.is_null() || !ptr.is_aligned() || byte_len > isize::MAX as usize {
-        return None;
+    // SAFETY: `ptr` is non-null and aligned, the slice spans at most `isize::MAX` bytes, and the
+    // caller guarantees `len` valid elements.
+    is_slice(ptr, len).then(|| unsafe { slice::from_raw_parts(ptr, len) })
+}
+
+#[cfg(feature = "experimental")]
+/// [`slice_from_raw`] for the caller's writable elements.
+///
+/// # Safety
+/// When `len > 0` and `ptr` is non-null and aligned, it must be valid for reads and writes of
+/// `len` elements for `'a`, which nothing else references.
+unsafe fn slice_from_raw_mut<'a, T>(ptr: *mut T, len: usize) -> Option<&'a mut [T]> {
+    if len == 0 {
+        return Some(&mut []);
     }
-    // SAFETY: `ptr` is non-null, aligned for `u16`, `byte_len <= isize::MAX`, and caller
-    // guarantees `len` valid `u16` elements for the duration of the call.
-    Some(unsafe { slice::from_raw_parts(ptr, len) })
+    // SAFETY: As in `slice_from_raw`, and the caller guarantees nothing else references them.
+    is_slice(ptr, len).then(|| unsafe { slice::from_raw_parts_mut(ptr, len) })
 }
 
 /// `bytes` in the declared byte `encoding`; native UTF-16 has its own entry points.
@@ -1073,7 +1100,7 @@ pub unsafe extern "C" fn tp_explain(
     {
         run_status_ffi(|| {
             // SAFETY: Upheld by the caller.
-            let id = unsafe { slice_from_raw_bytes(id_ptr, id_len) };
+            let id = unsafe { slice_from_raw(id_ptr, id_len) };
             let entry = match id {
                 None => Err(TP_STATUS_INVALID_ARGUMENT),
                 Some(id) => std::str::from_utf8(id)
@@ -1238,7 +1265,7 @@ pub unsafe extern "C" fn tp_policy_parse(
             Err(status) => return status,
         };
         // SAFETY: Caller guarantees `str_ptr` is valid for `str_len` bytes when `str_len > 0`.
-        let Some(bytes) = (unsafe { slice_from_raw_bytes(str_ptr, str_len) }) else {
+        let Some(bytes) = (unsafe { slice_from_raw(str_ptr, str_len) }) else {
             return TP_STATUS_INVALID_ARGUMENT;
         };
         let err = match Policy::parse(bytes) {
@@ -1495,7 +1522,7 @@ pub unsafe extern "C" fn tp_policy_with_edition(
             return TP_STATUS_INVALID_ARGUMENT;
         };
         // SAFETY: Caller guarantees `edition_ptr` is valid for `edition_len` bytes when nonzero.
-        let Some(requested) = (unsafe { slice_from_raw_bytes(edition_ptr, edition_len) }) else {
+        let Some(requested) = (unsafe { slice_from_raw(edition_ptr, edition_len) }) else {
             return TP_STATUS_INVALID_ARGUMENT;
         };
         let requested = String::from_utf8_lossy(requested);
@@ -1579,8 +1606,7 @@ unsafe fn id_from_raw<T>(
     from_id: impl FnOnce(&str) -> Option<T>,
 ) -> Result<T, TpStatus> {
     // SAFETY: Caller guarantees `id_ptr` is valid for `id_len` bytes when nonzero.
-    let bytes =
-        unsafe { slice_from_raw_bytes(id_ptr, id_len) }.ok_or(TP_STATUS_INVALID_ARGUMENT)?;
+    let bytes = unsafe { slice_from_raw(id_ptr, id_len) }.ok_or(TP_STATUS_INVALID_ARGUMENT)?;
     std::str::from_utf8(bytes)
         .ok()
         .and_then(from_id)
@@ -1943,6 +1969,25 @@ pub unsafe extern "C" fn tp_policy_builder_free(builder: *mut TpPolicyBuilder) {
     unsafe { free_handle(builder) }
 }
 
+/// The policy and the caps of an admission, checked in the order every admission checks them:
+/// a `NULL` policy, then the caps, with the refused text kept when `keep_refused_text` asks.
+///
+/// # Safety
+/// `policy` and `options` must be `NULL` or valid for reads for the call.
+unsafe fn admission_arguments<'p>(
+    policy: *const TpPolicy,
+    options: *const tp_options_t,
+    keep_refused_text: u8,
+) -> Result<(&'p TpPolicy, Options), TpStatus> {
+    // SAFETY: Upheld by the caller.
+    let Some(policy) = (unsafe { policy.as_ref() }) else {
+        return Err(TP_STATUS_INVALID_ARGUMENT);
+    };
+    // SAFETY: Upheld by the caller.
+    let options = unsafe { options_from_ffi(options) }?.with_diagnostic(keep_refused_text != 0);
+    Ok((policy, options))
+}
+
 /// Admit `input` under `policy`, keeping the refused text when `keep_refused_text` asks for it.
 ///
 /// # Safety
@@ -1954,15 +1999,19 @@ unsafe fn admit(
     keep_refused_text: u8,
 ) -> Result<*mut TpAdmission, TpStatus> {
     // SAFETY: Upheld by the caller.
-    let Some(policy) = (unsafe { policy.as_ref() }) else {
-        return Err(TP_STATUS_INVALID_ARGUMENT);
-    };
-    // SAFETY: Upheld by the caller.
-    let options = unsafe { options_from_ffi(options) }?.with_diagnostic(keep_refused_text != 0);
-    let input = input?;
+    let (policy, options) = unsafe { admission_arguments(policy, options, keep_refused_text) }?;
+    admit_checked(policy, input?, &options)
+}
+
+/// Admit `input` under `policy` within `options`, as an owned handle.
+fn admit_checked(
+    policy: &TpPolicy,
+    input: Input<'_>,
+    options: &Options,
+) -> Result<*mut TpAdmission, TpStatus> {
     let admission = policy
         .policy
-        .admit(input, &options)
+        .admit(input, options)
         .and_then(Admission::try_into_owned)
         .map_err(operation_status)?;
     #[cfg(feature = "experimental")]
@@ -1998,7 +2047,7 @@ pub unsafe extern "C" fn tp_admit_bytes(
     // SAFETY: Upheld by the caller.
     unsafe {
         store_handle(out_admission, || {
-            let input = slice_from_raw_bytes(input_ptr, input_len)
+            let input = slice_from_raw(input_ptr, input_len)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT)
                 .and_then(|bytes| byte_input(encoding, bytes));
             admit(policy, input, options, keep_refused_text)
@@ -2024,7 +2073,7 @@ pub unsafe extern "C" fn tp_admit_utf16(
     // SAFETY: Upheld by the caller.
     unsafe {
         store_handle(out_admission, || {
-            let input = slice_from_raw_u16(units_ptr, units_len)
+            let input = slice_from_raw(units_ptr, units_len)
                 .map(Input::Utf16Units)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT);
             admit(policy, input, options, keep_refused_text)
@@ -2686,7 +2735,7 @@ unsafe fn feature_selection(
     request: &tp_inspection_request_t,
 ) -> Result<FeatureSelection, TpStatus> {
     // SAFETY: Upheld by the caller.
-    let ids = unsafe { slice_from_raw_bytes(request.rules, request.rules_len) }
+    let ids = unsafe { slice_from_raw(request.rules, request.rules_len) }
         .ok_or(TP_STATUS_INVALID_ARGUMENT)?;
     let packs = request.packs != 0;
     if request.every_rule != 0 {
@@ -2731,7 +2780,7 @@ pub unsafe extern "C" fn tp_inspect_bytes(
     // SAFETY: Upheld by the caller.
     unsafe {
         store_handle(out_inspection, || {
-            let input = slice_from_raw_bytes(input_ptr, input_len)
+            let input = slice_from_raw(input_ptr, input_len)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT)
                 .and_then(|bytes| byte_input(encoding, bytes));
             inspect(edition_ptr, edition_len, input, request, options)
@@ -2762,7 +2811,7 @@ pub unsafe extern "C" fn tp_inspect_utf16(
     // SAFETY: Upheld by the caller.
     unsafe {
         store_handle(out_inspection, || {
-            let input = slice_from_raw_u16(units_ptr, units_len)
+            let input = slice_from_raw(units_ptr, units_len)
                 .map(Input::Utf16Units)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT);
             inspect(edition_ptr, edition_len, input, request, options)
@@ -2912,7 +2961,7 @@ pub unsafe extern "C" fn tp_review_bytes(
     // SAFETY: Upheld by the caller.
     unsafe {
         store_handle(out_review, || {
-            let input = slice_from_raw_bytes(input_ptr, input_len)
+            let input = slice_from_raw(input_ptr, input_len)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT)
                 .and_then(|bytes| byte_input(encoding, bytes));
             review(edition_ptr, edition_len, input, medium, shown, options)
@@ -2943,7 +2992,7 @@ pub unsafe extern "C" fn tp_review_utf16(
     // SAFETY: Upheld by the caller.
     unsafe {
         store_handle(out_review, || {
-            let input = slice_from_raw_u16(units_ptr, units_len)
+            let input = slice_from_raw(units_ptr, units_len)
                 .map(Input::Utf16Units)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT);
             review(edition_ptr, edition_len, input, medium, shown, options)
@@ -3094,7 +3143,7 @@ impl fmt::Display for Stop {
 #[cfg(feature = "experimental")]
 unsafe fn recipe_from_raw(recipe_ptr: *const u8, recipe_len: usize) -> Result<Recipe, Stop> {
     // SAFETY: Upheld by the caller.
-    let bytes = unsafe { slice_from_raw_bytes(recipe_ptr, recipe_len) }
+    let bytes = unsafe { slice_from_raw(recipe_ptr, recipe_len) }
         .ok_or(Stop::Status(TP_STATUS_INVALID_ARGUMENT))?;
     let text = std::str::from_utf8(bytes).map_err(|error| {
         Stop::Recipe(RecipeError::Syntax {
@@ -3357,7 +3406,7 @@ pub unsafe extern "C" fn tp_transform_bytes(
     // SAFETY: Upheld by the caller.
     unsafe {
         store_cleaning(out_cleaning, diagnostic, || {
-            let input = slice_from_raw_bytes(input_ptr, input_len)
+            let input = slice_from_raw(input_ptr, input_len)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT)
                 .and_then(|bytes| byte_input(encoding, bytes));
             run_recipe(None, recipe_ptr, recipe_len, input, options)
@@ -3389,7 +3438,7 @@ pub unsafe extern "C" fn tp_transform_utf16(
     // SAFETY: Upheld by the caller.
     unsafe {
         store_cleaning(out_cleaning, diagnostic, || {
-            let input = slice_from_raw_u16(units_ptr, units_len)
+            let input = slice_from_raw(units_ptr, units_len)
                 .map(Input::Utf16Units)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT);
             run_recipe(None, recipe_ptr, recipe_len, input, options)
@@ -3424,7 +3473,7 @@ pub unsafe extern "C" fn tp_clean_bytes(
     // SAFETY: Upheld by the caller.
     unsafe {
         store_cleaning(out_cleaning, diagnostic, || {
-            let input = slice_from_raw_bytes(input_ptr, input_len)
+            let input = slice_from_raw(input_ptr, input_len)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT)
                 .and_then(|bytes| byte_input(encoding, bytes));
             run_recipe(Some(policy), recipe_ptr, recipe_len, input, options)
@@ -3457,7 +3506,7 @@ pub unsafe extern "C" fn tp_clean_utf16(
     // SAFETY: Upheld by the caller.
     unsafe {
         store_cleaning(out_cleaning, diagnostic, || {
-            let input = slice_from_raw_u16(units_ptr, units_len)
+            let input = slice_from_raw(units_ptr, units_len)
                 .map(Input::Utf16Units)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT);
             run_recipe(Some(policy), recipe_ptr, recipe_len, input, options)
@@ -3668,7 +3717,7 @@ pub unsafe extern "C" fn tp_check_bytes(
     run_status_ffi(|| {
         // SAFETY: Upheld by the caller.
         unsafe {
-            let input = slice_from_raw_bytes(input_ptr, input_len)
+            let input = slice_from_raw(input_ptr, input_len)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT)
                 .and_then(|bytes| byte_input(encoding, bytes));
             check_json(policy, input, options, out_buf, out_cap, out_len)
@@ -3698,11 +3747,97 @@ pub unsafe extern "C" fn tp_check_utf16(
     run_status_ffi(|| {
         // SAFETY: Upheld by the caller.
         unsafe {
-            let input = slice_from_raw_u16(units_ptr, units_len)
+            let input = slice_from_raw(units_ptr, units_len)
                 .map(Input::Utf16Units)
                 .ok_or(TP_STATUS_INVALID_ARGUMENT);
             check_json(policy, input, options, out_buf, out_cap, out_len)
         }
+    })
+}
+
+/// The input a batch entry names: native code units as [`tp_admit_utf16`] takes them, or bytes
+/// in a byte encoding as [`tp_admit_bytes`] takes them.
+///
+/// # Safety
+/// `entry.ptr` must be valid for `entry.len` units of its encoding when it is non-null and
+/// aligned.
+#[cfg(feature = "experimental")]
+unsafe fn batch_input<'a>(entry: &tp_input_t) -> Result<Input<'a>, TpStatus> {
+    if entry.encoding == TP_ENCODING_UTF16_NATIVE {
+        // SAFETY: Upheld by the caller.
+        unsafe { slice_from_raw(entry.ptr.cast::<u16>(), entry.len) }
+            .map(Input::Utf16Units)
+            .ok_or(TP_STATUS_INVALID_ARGUMENT)
+    } else {
+        // SAFETY: Upheld by the caller.
+        unsafe { slice_from_raw(entry.ptr.cast::<u8>(), entry.len) }
+            .ok_or(TP_STATUS_INVALID_ARGUMENT)
+            .and_then(|bytes| byte_input(entry.encoding, bytes))
+    }
+}
+
+#[cfg(feature = "experimental")]
+/// Experimental: admit each of `count` inputs under `policy` within one `options`, as
+/// [`tp_admit_bytes`] or [`tp_admit_utf16`] admits it alone: input `i`'s status goes to
+/// `out_statuses[i]` and its handle, null unless the status is OK, to `out_admissions[i]`. A
+/// failure of what the inputs share (the policy, the caps or the input array) is every input's
+/// status and the call's.
+///
+/// # Safety
+/// - `policy` and `options` must be `NULL` or valid for reads.
+/// - When `count > 0`, `inputs` must be `NULL` or valid for `count` entries, each valid for its
+///   `len` units, and `out_admissions` and `out_statuses` `NULL` or writable for `count` entries;
+///   the three arrays must not overlap.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[cfg(feature = "experimental")]
+pub unsafe extern "C" fn tp_admit_many(
+    policy: *const TpPolicy,
+    inputs: *const tp_input_t,
+    count: usize,
+    options: *const tp_options_t,
+    keep_refused_text: u8,
+    out_admissions: *mut *mut TpAdmission,
+    out_statuses: *mut TpStatus,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        let (Some(admissions), Some(statuses)) = (unsafe {
+            (
+                slice_from_raw_mut(out_admissions, count),
+                slice_from_raw_mut(out_statuses, count),
+            )
+        }) else {
+            return TP_STATUS_INVALID_ARGUMENT;
+        };
+        admissions.fill(ptr::null_mut());
+        // SAFETY: Upheld by the caller.
+        let shared = unsafe {
+            admission_arguments(policy, options, keep_refused_text).and_then(|arguments| {
+                slice_from_raw(inputs, count)
+                    .map(|inputs| (arguments, inputs))
+                    .ok_or(TP_STATUS_INVALID_ARGUMENT)
+            })
+        };
+        let ((policy, options), inputs) = match shared {
+            Ok(shared) => shared,
+            Err(status) => {
+                statuses.fill(status);
+                return status;
+            }
+        };
+        for ((entry, admission), status) in inputs.iter().zip(admissions).zip(statuses) {
+            // Each input on its own, as one call admits it: a panic fails that input alone.
+            let made = catch_unwind(AssertUnwindSafe(|| {
+                // SAFETY: Upheld by the caller.
+                admit_checked(policy, unsafe { batch_input(entry) }?, &options)
+            }))
+            .unwrap_or(Err(TP_STATUS_INTERNAL_ERROR));
+            (*admission, *status) = match made {
+                Ok(handle) => (handle, TP_STATUS_OK),
+                Err(failed) => (ptr::null_mut(), failed),
+            };
+        }
+        TP_STATUS_OK
     })
 }
 
@@ -3843,6 +3978,15 @@ pub struct tp_experimental_v7_t {
     ) -> TpStatus,
     pub scalar_name:
         unsafe extern "C" fn(*const u8, usize, u32, *mut u8, usize, *mut usize) -> TpStatus,
+    pub admit_many: unsafe extern "C" fn(
+        *const TpPolicy,
+        *const tp_input_t,
+        usize,
+        *const tp_options_t,
+        u8,
+        *mut *mut TpAdmission,
+        *mut TpStatus,
+    ) -> TpStatus,
 }
 
 #[cfg(feature = "experimental")]
@@ -3879,6 +4023,7 @@ static EXPERIMENTAL_V7: tp_experimental_v7_t = tp_experimental_v7_t {
     check_bytes: tp_check_bytes,
     check_utf16: tp_check_utf16,
     scalar_name: tp_scalar_name,
+    admit_many: tp_admit_many,
 };
 
 /// Return the experimental function table of `requested_version` when this library implements

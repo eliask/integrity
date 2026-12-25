@@ -22,8 +22,8 @@ edition-u18 = ["text-policy/edition-u18"]
 # English rule and reason explanations (`tp_catalogue_json` and `tp_explain`).
 describe = []
 # Experimental tier 7: refusal findings, inspection, review, transform, cleaning, the one-call
-# check and scalar names. Without it, `tp_experimental_api(7)` returns NULL and admission keeps
-# working with every pack and emoji.
+# check, scalar names and batch admission. Without it, `tp_experimental_api(7)` returns NULL and
+# admission keeps working with every pack and emoji.
 experimental = ["describe", "text-policy/anatomy"]
 # Full non-algorithmic Unicode character name tables (~132 KB raw in WASM).
 scalar-names = ["text-policy/scalar-names"]

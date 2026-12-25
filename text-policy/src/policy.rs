@@ -787,6 +787,24 @@ impl Policy {
     ) -> Result<crate::admission::Admission<'a>, crate::OperationError> {
         crate::admission::admit(self, input.into(), options)
     }
+
+    /// Experimental: decide each of `inputs` under this policy within the caps of `options`, one
+    /// result per input, in order, each what [`Policy::admit`] gives that input alone: an input
+    /// over a cap or refused changes no other input's result. The caps apply to each input, not
+    /// to their total. The iterator admits each input as it is reached.
+    pub fn admit_many<'a, I>(
+        &self,
+        inputs: I,
+        options: &Options,
+    ) -> impl Iterator<Item = Result<crate::admission::Admission<'a>, crate::OperationError>>
+    where
+        I: IntoIterator,
+        I::Item: Into<Input<'a>>,
+    {
+        inputs
+            .into_iter()
+            .map(move |input| self.admit(input, options))
+    }
 }
 
 impl PartialEq for Policy {

@@ -719,14 +719,10 @@ pub(crate) fn admit_unbounded<'a>(
 #[derive(Clone, Copy)]
 pub(crate) struct Modes {
     pub(crate) fast_path: bool,
-    pub(crate) nfc_closure_skip: bool,
 }
 
 impl Modes {
-    pub(crate) const ALL: Self = Self {
-        fast_path: true,
-        nfc_closure_skip: true,
-    };
+    pub(crate) const ALL: Self = Self { fast_path: true };
 }
 
 #[cfg(all(
@@ -800,29 +796,12 @@ fn run<'a>(
         start,
         options,
         modes.fast_path,
-        modes.nfc_closure_skip,
         witnesses,
         &mut acct,
     ) {
         Ok(res) => Ok(res),
         Err(ex) => Err(options.error(ex)),
     }
-}
-
-/// Scalars whose context an exemption or a contextual rule reads: U+200B, the joiners, U+2060,
-/// U+FEFF, U+034F, U+3000 and U+1680.
-pub(crate) const fn is_contextual_trigger(scalar: char) -> bool {
-    matches!(
-        scalar,
-        '\u{200B}'
-            | '\u{200C}'
-            | '\u{200D}'
-            | '\u{2060}'
-            | '\u{FEFF}'
-            | '\u{034F}'
-            | '\u{3000}'
-            | '\u{1680}'
-    )
 }
 
 /// The lengths of `text` in the four units, with `edition`'s grapheme clusters.
@@ -1023,10 +1002,7 @@ mod tests {
     use crate::{Action, LimitBounds, PackId, PackSet, PolicyBuilder, PresetId, Repertoire};
 
     const OPTIONS: Options = Options::for_max_input(65_536);
-    const FULL_PATH: Modes = Modes {
-        fast_path: false,
-        nfc_closure_skip: false,
-    };
+    const FULL_PATH: Modes = Modes { fast_path: false };
 
     fn policy(actions: &[(RuleId, Action)]) -> Policy {
         actions

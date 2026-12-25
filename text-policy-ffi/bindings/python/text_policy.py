@@ -6,12 +6,13 @@ another major version, or of an earlier minor version, raises `TextPolicyError` 
 `Status.UNSUPPORTED` before any other call.
 
 A refusal's `findings` and `descriptions`, `inspect`, `review`, cleaning (`transform` and
-`Policy.clean`), `Policy.check` and `scalar_labels` are experimental: the binding reaches them through the table
-of experimental tier `EXPERIMENTAL_ABI_VERSION` the library gives when it loads, and checks the
-inspection format `INSPECTION_FORMAT` before inspecting or reviewing. Without that tier, `inspect`,
-`review`, `transform`, `Policy.clean`, `Policy.check` and `scalar_labels` raise `TextPolicyError` with
-`Status.UNSUPPORTED` without calling the library, and a refusal's `findings` and `descriptions`
-are None; admission keeps working.
+`Policy.clean`), `Policy.check`, `scalar_labels` and `Policy.admit_many` are experimental: the
+binding reaches them through the table of experimental tier `EXPERIMENTAL_ABI_VERSION` the library
+gives when it loads, and checks the inspection format `INSPECTION_FORMAT` before inspecting or
+reviewing. Without that tier, `inspect`, `review`, `transform`, `Policy.clean`, `Policy.check`,
+`scalar_labels` and `Policy.admit_many` raise `TextPolicyError` with `Status.UNSUPPORTED` without
+calling the library, and a refusal's `findings` and `descriptions` are None; admission keeps
+working.
 
 `catalogue()` and `explain()` give the shared catalogue's English explanations and next steps,
 keyed by IDs that stay when the words change.
@@ -31,12 +32,13 @@ import ctypes
 import json
 import os
 import re
+import struct
 import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
-from typing import Any, ClassVar, Generic, Literal, TypedDict, TypeVar
+from typing import Any, ClassVar, Generic, Literal, TypedDict, TypeVar, cast
 
 ABI_VERSION_MAJOR = 1
 """The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`."""
@@ -1232,6 +1234,23 @@ class _tp_inspection_request_t(ctypes.Structure):
     ]
 
 
+class _tp_input_t(ctypes.Structure):
+    """`tp_input_t` of experimental tier `EXPERIMENTAL_ABI_VERSION`: one input of a batch."""
+
+    _fields_ = [
+        ("encoding", ctypes.c_uint32),
+        ("ptr", ctypes.c_void_p),
+        ("len", ctypes.c_size_t),
+    ]
+
+
+# `tp_input_t` packed as the C layout of this platform, which a batch fills without a ctypes
+# object per input.
+_INPUT_ENTRY = struct.Struct("@IPN")
+if _INPUT_ENTRY.size != ctypes.sizeof(_tp_input_t):
+    raise ImportError("struct and ctypes disagree on the layout of tp_input_t")
+
+
 class _TpReview(ctypes.Structure):
     pass
 
@@ -1281,6 +1300,19 @@ def _experimental_table() -> type[ctypes.Structure]:
         ("check_bytes", fn(u32, _TpPolicyPtr, u32, u8_ptr, size, options, *writer)),
         ("check_utf16", fn(u32, _TpPolicyPtr, u16_ptr, size, options, *writer)),
         ("scalar_name", fn(u32, u8_ptr, size, u32, *writer)),
+        (
+            "admit_many",
+            fn(
+                u32,
+                _TpPolicyPtr,
+                ctypes.POINTER(_tp_input_t),
+                size,
+                options,
+                u8,
+                ctypes.POINTER(_TpAdmissionPtr),
+                ctypes.POINTER(u32),
+            ),
+        ),
     ]
     return type("_tp_experimental_v7_t", (ctypes.Structure,), {"_fields_": members})
 
@@ -1304,9 +1336,10 @@ def _check_u32(value: int, name: str) -> int:
     return value
 
 
-def _check_status(status: int, context: str, detail: str | None = None) -> None:
+def _status_error(status: int, context: str, detail: str | None = None) -> TextPolicyError | None:
+    """The error a failed `status` of the call `context` raises, or None for `STATUS_OK`."""
     if status == STATUS_OK:
-        return
+        return None
     try:
         status_name = Status(status).name
     except ValueError:
@@ -1314,7 +1347,13 @@ def _check_status(status: int, context: str, detail: str | None = None) -> None:
     msg = f"{context} failed with {status_name}"
     if detail:
         msg = f"{msg}: {detail}"
-    raise TextPolicyError(status, msg)
+    return TextPolicyError(status, msg)
+
+
+def _check_status(status: int, context: str, detail: str | None = None) -> None:
+    error = _status_error(status, context, detail)
+    if error is not None:
+        raise error
 
 
 def _platform_lib_names() -> tuple[str, ...]:
@@ -1941,6 +1980,89 @@ class Policy:
         finally:
             lib.tp_admission_free(out)
 
+    def admit_many(
+        self,
+        values: Iterable[str | bytes | bytearray | memoryview],
+        options: Options,
+        *,
+        encoding: str | int | None = None,
+        diagnostic: bool = False,
+    ) -> list[Accepted | Refused | TextPolicyError]:
+        """Experimental: admit every value of `values` in one library call, with one `options`,
+        `encoding` and `diagnostic` for all.
+
+        Returns a list with one item per value, in order: what `admit(value, options,
+        encoding=encoding, diagnostic=diagnostic)` returns, or the `TextPolicyError` it would
+        raise, unraised, so a value over a cap or refused changes no other value's result. Only an
+        `Accepted` item carries accepted text; an error item has no `outcome`, so code that reads
+        one as a result fails instead of accepting. The caps apply to each value, not to their
+        total, and every value and result is held until the call returns. Raises before admitting
+        anything when the call itself is wrong: `TypeError` for `values` that are one `str` or
+        bytes rather than a collection of them, a value that is not a `str` or bytes, or `options`
+        that are not `Options`; `INVALID_ARGUMENT` for an unknown encoding or a closed policy;
+        `UNSUPPORTED` when the library has no experimental tier `EXPERIMENTAL_ABI_VERSION`.
+        """
+        ptr = self._require_ptr()
+        lib = self._lib
+        x = _tier(lib)
+        _check_options(options)
+        if encoding is not None:
+            _normalize_encoding(encoding)
+        if isinstance(values, (str, bytes, bytearray, memoryview)):
+            raise TypeError("values must be a collection of values, such as a list; admit takes one value")
+        values = list(values)
+        results: list[Accepted | Refused | TextPolicyError | None] = [None] * len(values)
+        # The values the library admits: their places in `values`, their encodings, offsets and
+        # lengths in units within one buffer, each at an even offset for UTF-16 code units.
+        admitted: list[tuple[int, int, int, int]] = []
+        parts: list[bytes | memoryview] = []
+        size = 0
+        for index, value in enumerate(values):
+            try:
+                units, enc, raw = _input_raw(value, encoding, options)
+            except TextPolicyError as error:
+                results[index] = error
+                continue
+            admitted.append((index, int(enc), size, len(raw) // 2 if units else len(raw)))
+            parts.append(raw)
+            size += len(raw) + len(raw) % 2
+            if len(raw) % 2:
+                parts.append(b"\0")
+        if admitted:
+            data = (ctypes.c_uint16 * (size // 2)).from_buffer_copy(b"".join(parts))
+            base = ctypes.addressof(data)
+            table = bytearray(len(admitted) * _INPUT_ENTRY.size)
+            for slot, (_, enc, start, length) in enumerate(admitted):
+                _INPUT_ENTRY.pack_into(table, slot * _INPUT_ENTRY.size, enc, base + start if length else 0, length)
+            count = len(admitted)
+            handles = (_TpAdmissionPtr * count)()
+            statuses = (ctypes.c_uint32 * count)()
+            status = x.admit_many(
+                ptr,
+                (_tp_input_t * count).from_buffer(table),
+                count,
+                ctypes.byref(options),
+                int(bool(diagnostic)),
+                handles,
+                statuses,
+            )
+            _check_status(status, "tp_admit_many")
+            try:
+                for (index, *_), handle, failed in zip(admitted, handles, statuses):
+                    if failed != STATUS_OK:
+                        results[index] = _capacity_error(failed, options) or _status_error(failed, "tp_admit")
+                        continue
+                    value = values[index]
+                    try:
+                        results[index] = _read_admission(lib, handle, value if isinstance(value, str) else None)
+                    except TextPolicyError as error:
+                        results[index] = error
+            finally:
+                for handle in handles:
+                    if handle:
+                        lib.tp_admission_free(handle)
+        return cast(list[Accepted | Refused | TextPolicyError], results)
+
     def check(
         self,
         input_data: str | bytes | bytearray | memoryview,
@@ -2417,11 +2539,18 @@ def _locate_surviving_in_code_points(repairs: list[dict[str, Any]], accepted: st
 
 def _check_capacity(status: int, options: Options) -> None:
     """Raise a library's output or storage cap failure with its resource and maximum."""
+    error = _capacity_error(status, options)
+    if error is not None:
+        raise error
+
+
+def _capacity_error(status: int, options: Options) -> TextPolicyError | None:
+    """A library's output or storage cap failure with its resource and maximum, or None."""
     resource = {STATUS_OUTPUT_CAPACITY: "output", STATUS_STORAGE_CAPACITY: "storage"}.get(status)
     if resource is None:
-        return
+        return None
     limit = options.output_bytes if resource == "output" else options.storage_bytes
-    raise TextPolicyError(
+    return TextPolicyError(
         status,
         f"no decision: the call needs more {resource} than its {limit}-byte cap",
         resource=resource,  # type: ignore[arg-type]
@@ -2566,7 +2695,17 @@ def _copy_input(raw: bytes | memoryview, units: bool) -> Any:
 def _input_buffer(
     input_data: str | bytes | bytearray | memoryview, encoding: str | int | None, options: Options
 ) -> tuple[bool, Encoding, Any, int]:
-    """`(units, encoding, buffer, length)`: native UTF-16 code units when `units`, else encoded bytes.
+    """`(units, encoding, buffer, length)`: a ctypes copy of the input `_input_raw` gives, as
+    native UTF-16 code units when `units`, else encoded bytes, and its length in those units."""
+    units, enc, raw = _input_raw(input_data, encoding, options)
+    return units, enc, _copy_input(raw, units), len(raw) // 2 if units else len(raw)
+
+
+def _input_raw(
+    input_data: str | bytes | bytearray | memoryview, encoding: str | int | None, options: Options
+) -> tuple[bool, Encoding, bytes | memoryview]:
+    """`(units, encoding, raw)`: the bytes of native UTF-16 code units when `units`, else encoded
+    bytes.
 
     A `str` passes as native UTF-16 code units, and a surrogate code point in it is refused as
     unpaired (see `_encode_utf16`). A `str` longer than `options.max_code_points`, or an input
@@ -2614,14 +2753,12 @@ def _input_buffer(
             unit="bytes",
         )
     raw = _encode_utf16(data) if isinstance(data, str) else data
-    if enc == Encoding.UTF16_NATIVE:
-        if len(raw) % 2 != 0:
-            raise TextPolicyError(
-                STATUS_INVALID_ARGUMENT,
-                '"utf-16" bytes must have an even length',
-            )
-        return True, enc, _copy_input(raw, True), len(raw) // 2
-    return False, enc, _copy_input(raw, False), len(raw)
+    if enc == Encoding.UTF16_NATIVE and len(raw) % 2 != 0:
+        raise TextPolicyError(
+            STATUS_INVALID_ARGUMENT,
+            '"utf-16" bytes must have an even length',
+        )
+    return enc == Encoding.UTF16_NATIVE, enc, raw
 
 
 __all__ = [

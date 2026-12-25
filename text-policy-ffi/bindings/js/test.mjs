@@ -673,6 +673,7 @@ test("the README's JavaScript reference names every call with its real parameter
     "tp.Policy.build": tp.Policy.build,
     "policy.policyString": policy.policyString,
     "policy.admit": policy.admit,
+    "policy.admitMany": policy.admitMany,
     "policy.dispose": policy.dispose,
     "tp.inspect": tp.inspect,
     "tp.review": tp.review,
@@ -705,6 +706,7 @@ test("the README's JavaScript reference names every call with its real parameter
     "new tp.Options": (group) => new tp.Options(group),
     "tp.Policy.build": (group) => tp.Policy.build(group),
     "policy.admit": (group) => policy.admit("a", tp.Options.forMaxInput(8), group),
+    "policy.admitMany": (group) => policy.admitMany(["a"], tp.Options.forMaxInput(8), group),
     "tp.inspect": (group) => tp.inspect(EDITION_ID, "a", tp.Options.forMaxInput(8), group),
     "tp.review": (group) => tp.review(EDITION_ID, "a", tp.Options.forMaxInput(8), group),
     "tp.transform": (group) => tp.transform(REMOVE_ETX, "a", tp.Options.forMaxInput(8), group),
@@ -2072,7 +2074,7 @@ async function loadWithExports(change) {
 
 test("without the experimental tier, admission works and the experimental calls throw without calling the module", async () => {
   const experimental = (name) =>
-    /^tp_(admission_finding|admission_checks|inspect|review|transform|clean|check_|scalar_name)/.test(name);
+    /^tp_(admission_finding|admission_checks|inspect|review|transform|clean|check_|scalar_name|admit_many)/.test(name);
   // Every experimental export left in place throws if the binding calls it.
   const trapped = (exports) => {
     for (const name of Object.keys(exports).filter(experimental)) {
@@ -2115,6 +2117,7 @@ test("without the experimental tier, admission works and the experimental calls 
         () => lacking.scalarLabels(EDITION_ID, "a"),
         () => policy.clean(REMOVE_ETX, "a", caps),
         () => policy.check("a", caps),
+        () => policy.admitMany(["a"], caps),
       ]) {
         assert.throws(call, unsupported(NO_TIER), `${variant}: ${call}`);
       }
@@ -2122,6 +2125,113 @@ test("without the experimental tier, admission works and the experimental calls 
       policy.dispose();
     }
   }
+});
+
+/** What `admit` gives `value` under `policy`: its result, or the TextPolicyError it throws. */
+function admittedAlone(policy, value, options, args) {
+  try {
+    return policy.admit(value, options, args);
+  } catch (error) {
+    if (!(error instanceof TextPolicyError)) throw error;
+    return error;
+  }
+}
+
+/** Assert that `policy.admitMany(values, ...)` gives each value what `admit` gives it alone. */
+function assertEachAsAlone(policy, values, options, args = {}) {
+  const batch = policy.admitMany(values, options, args);
+  assert.equal(batch.length, values.length);
+  values.forEach((value, index) => {
+    const alone = admittedAlone(policy, value, options, args);
+    const result = batch[index];
+    if (alone instanceof TextPolicyError) {
+      assert.ok(result instanceof TextPolicyError, `value ${index}`);
+      assert.deepEqual([result.message, { ...result }], [alone.message, { ...alone }], `value ${index}`);
+    } else {
+      assert.deepEqual(asRecord(result), asRecord(alone), `value ${index}`);
+    }
+  });
+  return batch;
+}
+
+test("admitMany gives each value what admit gives it alone", () => {
+  const texts = ["Alice", "  Jo\u200bhn\u00a0Smith  ", "Jose\u0301", "Ali\u202ece", "", "a\r\nb", "p\u0430ypal"];
+  const utf8 = new TextEncoder();
+  const values = [
+    ...texts,
+    ...texts.map((text) => utf8.encode(text)),
+    new Uint8Array([0x61, 0xff, 0x62]),
+    "a\uD800b",
+    new Uint8Array(0),
+    utf8.encode("bytes").buffer,
+    u16ArrayToNativeBytes([0x48, 0xe4]),
+    "x".repeat(41),
+  ];
+  const outputCapped = new tp.Options({ inputBytes: 4096, outputBytes: 12, storageBytes: 1 << 20 });
+  for (const settings of [LABEL_ANY, PROSE_STRIP, { ...LABEL_ANY, limits: { graphemes: { min: 1, max: 20 } } }]) {
+    withPolicy(settings, (policy) => {
+      for (const options of [policy.optionsForText(40), outputCapped]) {
+        for (const diagnostic of [false, true]) {
+          const batch = assertEachAsAlone(policy, values, options, { diagnostic });
+          const kinds = new Set(batch.map((result) => (result instanceof TextPolicyError ? "error" : result.outcome)));
+          assert.deepEqual([...kinds].sort(), ["error", OUTCOME_PASS, OUTCOME_REFUSE].sort());
+        }
+      }
+    });
+  }
+  // A pass with and without repairs, a refusal at every stage and a value over the cap.
+  withPolicy({ edition: EDITION_ID, preset: "prose@1", limits: { graphemes: { max: 12 } } }, (policy) => {
+    const batch = assertEachAsAlone(
+      policy,
+      ["Hyv\u00e4\u00e4 p\u00e4iv\u00e4\u00e4", "a\r\nb", "a \u0301", "a\u202eb", "kolmetoista merkki\u00e4", new Uint8Array([0x61, 0xff]), "x".repeat(41)],
+      policy.optionsForText(40),
+    );
+    assert.deepEqual(
+      batch.map((result) => result.at?.stage ?? null),
+      [null, null, "repair", "candidate", "output", "ingress", null],
+    );
+    assert.deepEqual([batch[0].repairs.length, batch[1].repairs.length], [0, 1]);
+    assert.ok(batch[6] instanceof TextPolicyError && batch[6].status === STATUS_INPUT_TOO_LARGE);
+  });
+  // One encoding for every bytes value, and a string refused as admit refuses it.
+  withPolicy(PROSE_STRIP, (policy) => {
+    const values = [new Uint8Array([0x4f, 0, 0x6b, 0]), new Uint8Array([0x61, 0, 0x62]), "a string"];
+    const batch = assertEachAsAlone(policy, values, policy.optionsForInput(256), { encoding: "utf-16le" });
+    assert.deepEqual(
+      batch.map((result) => (result instanceof TextPolicyError ? result.status : result.outcome)),
+      [OUTCOME_PASS, OUTCOME_REFUSE, STATUS_INVALID_ARGUMENT],
+    );
+  });
+});
+
+test("admitMany throws for what the call itself gets wrong before it admits any value", async () => {
+  const trapped = await loadWithExports((exports) => ({
+    ...exports,
+    tp_admit_many: () => {
+      throw new Error("the binding admitted values of a call it should have refused");
+    },
+  }));
+  const policy = trapped.Policy.build(PROSE_STRIP);
+  const caps = trapped.Options.forMaxInput(64);
+  try {
+    assert.deepEqual(policy.admitMany([], caps), []);
+    for (const [call, thrown] of [
+      [() => policy.admitMany("abc", caps), TypeError],
+      [() => policy.admitMany(new Uint8Array(3), caps), TypeError],
+      [() => policy.admitMany(["ok", 3], caps), TypeError],
+      [() => policy.admitMany(["ok"], { inputBytes: 64 }), TypeError],
+      [() => policy.admitMany(["ok"], caps, { other: 1 }), TypeError],
+      [() => policy.admitMany(["ok"], caps, { encoding: "latin-1" }), TextPolicyError],
+    ]) {
+      assert.throws(call, thrown, String(call));
+    }
+    // A value the binding refuses before the module reads it needs no call.
+    const [tooLong] = policy.admitMany(["x".repeat(33)], caps);
+    assert.ok(tooLong instanceof TextPolicyError && tooLong.status === STATUS_INPUT_TOO_LARGE);
+  } finally {
+    policy.dispose();
+  }
+  assert.throws(() => policy.admitMany(["ok"], caps), (err) => err.status === STATUS_INVALID_ARGUMENT);
 });
 
 test("a long parse diagnostic arrives whole", () => {
@@ -2261,6 +2371,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
         () => admit.explain("bidi-controls@1"),
         () => parsed.clean(REMOVE_ETX, "a", caps),
         () => parsed.check("a", caps),
+        () => parsed.admitMany(["a"], caps),
       ]) {
         assert.throws(call, (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED);
       }

@@ -35,9 +35,9 @@ use crate::matchers::core::ScalarFacts;
 use crate::matchers::{self, Event, FusedDispatcher, Start};
 use crate::profile::PRELIMINARY_REPAIR_ORDER;
 use crate::{
-    CheckPoint, ConflictCause, Counts, Direction, Edition, Exhaustion, OffsetUnit, OperationError,
-    Options, PackId, Policy, PolicyMatcher, PresetId, RepairLedger, Resource, RuleId,
-    SourceEncoding, Span, Subject, Unit,
+    CheckPoint, ConflictCause, Counts, Direction, Edition, Exhaustion, MatchKind, OffsetUnit,
+    OperationError, Options, PackId, Policy, PolicyMatcher, PresetId, RepairLedger, Resource,
+    RuleId, SourceEncoding, Span, Subject, Unit,
 };
 
 const DEFAULT_STREAM_STORAGE_BYTES: u64 = 4 * 1024 * 1024;
@@ -49,6 +49,8 @@ const MAX_PRELIM: usize = PRELIMINARY_REPAIR_ORDER.len();
 const MAX_PASSES: usize = MAX_PRELIM + 1;
 const NFC_STAGE_ID: usize = MAX_PRELIM;
 const OUTPUT_STAGE_ID: usize = MAX_PRELIM + 1;
+/// Bytes of output a deferred run of the output guards scans between handing events to the sink.
+const DEFERRED_OUT_SLICE: usize = 4_096;
 
 // ---------------------------------------------------------------------------------------------
 // Public streaming admission types
@@ -362,6 +364,16 @@ pub(crate) trait AdmitSink {
     /// Notify the sink that `output_bytes` exceeded its configured cap during an edit at
     /// `stage_idx` (`0..=NFC_STAGE_ID`).
     fn on_output_cap_exceeded(&mut self, stage_idx: usize) -> Result<(), Exhaustion>;
+
+    /// Whether [`Self::output_so_far`] gives the whole output at the end, so the output guards
+    /// can run once over it then instead of alongside.
+    const KEEPS_OUTPUT: bool = false;
+
+    /// Every output byte so far, or `None` if the sink does not keep it or an output cap was
+    /// exceeded, which ends the admission before the output guards count.
+    fn output_so_far(&self) -> Option<&str> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1057,6 +1069,18 @@ impl AdmitSink for WholeSink<'_> {
         }
         Ok(())
     }
+
+    const KEEPS_OUTPUT: bool = true;
+
+    fn output_so_far(&self) -> Option<&str> {
+        if self.output_cap_exceeded_stage.is_some() {
+            None
+        } else if self.output_materialized {
+            Some(&self.output_buf.inner)
+        } else {
+            self.decoded.get(..self.borrowed_len)
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1695,6 +1719,8 @@ impl PendingConflicts {
 
 struct StageState {
     rule: RuleId,
+    /// `prelim_bit(rule)`, the stage's bit in a trigger mask.
+    bit: u16,
     seg: Option<StreamingSegCheck>,
     ctx: RepairContext,
     in_offset: u64,
@@ -1821,6 +1847,7 @@ impl PrelimStage {
             repair,
             state: StageState {
                 rule,
+                bit: prelim_bit(rule),
                 seg: None,
                 ctx: RepairContext::new(),
                 in_offset: 0,
@@ -1848,16 +1875,133 @@ impl PrelimStage {
         if offset > 0 {
             self.state.needs_seed = true;
         }
-        if let PrelimRepair::OuterWhitespace(m) = &mut self.repair
-            && offset > 0
-        {
-            m.mark_seen_non_ws();
-        }
+        self.sync_repair_clean_ascii(offset);
         if let Some(last) = last3[2]
             && self.state.needs_seg
         {
             let _ = self.state.prefix_b.starts_cluster(last);
             self.state.prefix_cluster_start = offset.saturating_sub(1);
+        }
+    }
+
+    /// The repair machine's part of [`Self::sync_clean_ascii`], for a stage whose state the
+    /// [`LeadState`] keeps.
+    fn sync_repair_clean_ascii(&mut self, offset: u64) {
+        if let PrelimRepair::OuterWhitespace(m) = &mut self.repair
+            && offset > 0
+        {
+            m.mark_seen_non_ws();
+        }
+    }
+
+    /// Whether this stage passes `trig`'s scalar through unchanged without running its repair.
+    #[inline]
+    fn bypasses(&self, trig: u16) -> bool {
+        self.repair.is_idle() && (trig & self.state.bit) == 0
+    }
+}
+
+/// The state every preliminary stage tracks while it has seen exactly the decoded input, edited
+/// nothing and holds nothing: its repair context, offsets and grapheme prefix are then the same
+/// for all such stages. The engine keeps one copy, advanced once per input scalar, for the stages
+/// in `AdmitEngine::synced`, instead of advancing each stage's own copy. A stage takes its own
+/// copy (`materialize`) before it runs its repair or falls behind the input, and shares again once
+/// its own state equals this one.
+#[derive(Clone, Copy)]
+struct LeadState {
+    ctx: RepairContext,
+    offset: u64,
+    prefix_b: grapheme::Boundaries,
+    prefix_cluster_start: u64,
+}
+
+impl LeadState {
+    fn new(edition: Edition) -> Self {
+        Self {
+            ctx: RepairContext::new(),
+            offset: 0,
+            prefix_b: edition.unicode().grapheme_boundaries(),
+            prefix_cluster_start: 0,
+        }
+    }
+
+    /// What a bypassed stage after the first does with `ch` (stage 0 differs only when it reads a
+    /// leading U+FEFF as a signature, which the caller handles).
+    #[inline]
+    fn advance(&mut self, ch: char, facts: ScalarFacts, step: u64, is_mark: bool) {
+        let s = self.offset;
+        self.offset = s.saturating_add(step);
+        if self.prefix_b.starts_cluster_props(facts.props) {
+            self.prefix_cluster_start = s;
+        }
+        self.ctx.advance(ch, is_mark, Start::Later);
+    }
+
+    /// What [`PrelimStage::sync_clean_ascii`] does to the state of a stage that tracks a prefix.
+    fn sync_clean_ascii(&mut self, offset: u64, last3: [Option<char>; 3]) {
+        self.offset = offset;
+        self.ctx.sync_clean_ascii(offset > 0, last3);
+        if let Some(last) = last3[2] {
+            let _ = self.prefix_b.starts_cluster(last);
+            self.prefix_cluster_start = offset.saturating_sub(1);
+        }
+    }
+
+    /// Whether `state` is exactly what this lead holds, so the stage can share it from here on.
+    fn matches(&self, state: &StageState) -> bool {
+        !state.any_edit
+            && state.seg.is_none()
+            && state.in_offset == self.offset
+            && state.out_offset == self.offset
+            && state.ctx == self.ctx
+            && (!state.needs_seg
+                || (state.prefix_b == self.prefix_b
+                    && state.prefix_cluster_start == self.prefix_cluster_start))
+    }
+
+    /// Give `state` its own copy of the shared state. A stage that shared the lead over at least
+    /// one scalar bypassed it, so it reseeds its repair machine when it next runs.
+    fn materialize_into(&self, state: &mut StageState) {
+        state.ctx = self.ctx;
+        state.in_offset = self.offset;
+        state.out_offset = self.offset;
+        if state.needs_seg {
+            state.prefix_b = self.prefix_b;
+            state.prefix_cluster_start = self.prefix_cluster_start;
+        }
+        if self.offset > 0 {
+            state.needs_seed = true;
+        }
+    }
+}
+
+/// The bits of the first `len` stages.
+const fn stage_mask(len: usize) -> u16 {
+    if len >= 16 {
+        u16::MAX
+    } else {
+        (1u16 << len) - 1
+    }
+}
+
+/// Give each stage from `from` on that shares `lead` its own copy of it.
+fn materialize_from(
+    stages: &mut [Option<PrelimStage>],
+    from: usize,
+    lead: &LeadState,
+    synced: &mut u16,
+) {
+    let pending = *synced >> from;
+    if pending == 0 {
+        return;
+    }
+    for (rel, stage) in stages.iter_mut().enumerate().skip(from) {
+        let bit = 1u16 << rel;
+        if *synced & bit != 0
+            && let Some(stage) = stage
+        {
+            lead.materialize_into(&mut stage.state);
+            *synced &= !bit;
         }
     }
 }
@@ -1874,14 +2018,23 @@ struct PipelineTail<'p, S: AdmitSink> {
     cand_dispatcher: FusedDispatcher<'p>,
     cand_post_mask: u64,
     non_nfc: Option<NonNfcRepair>,
+    /// The output guards after NFC, fed alongside unless `out_deferred`.
     out_dispatcher: Option<FusedDispatcher<'p>>,
+    /// With a sink that keeps the output, the output guards run once over it at the end, and
+    /// only when they can count: not after a candidate refusal, and, while NFC changed nothing,
+    /// only the repair postconditions (`out_post_mask`), since the output is then the candidate
+    /// and the other guards are the candidate guards from the same start, which found nothing.
+    out_deferred: bool,
+    /// The start the output guards read from, for the postconditions run alone.
+    out_start: Start,
     out_post_mask: u64,
     cand_offset: u64,
     out_offset: u64,
     nfc_changed: bool,
-    can_skip_out_after_nfc: bool,
-    saw_ctx_trigger: bool,
     counter: MeasureCounter,
+    /// With a sink that keeps the output, `counter` counts it once at the end instead of piece
+    /// by piece.
+    count_deferred: bool,
     sink: S,
     cand_pruned: bool,
     // Fast-path ASCII trailing state for `StreamSink`.
@@ -1960,9 +2113,96 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
 
     fn set_start(&mut self, start: Start) {
         self.cand_dispatcher.set_start(start);
+        self.set_out_start(start);
+    }
+
+    /// The preliminary repairs `ch` triggers.
+    #[inline]
+    fn prelim_triggers(&self, ch: char, facts: ScalarFacts) -> u16 {
+        match self.policy.plan().prelim_ascii_triggers.get(ch as usize) {
+            Some(&mask) => mask,
+            None => prelim_trigger_mask(self.edition, ch, facts, self.enabled_prelim_mask),
+        }
+    }
+
+    /// Every such call comes before the output guards read a byte: it follows an edit at the
+    /// start, before which nothing reached the output.
+    fn set_out_start(&mut self, start: Start) {
+        self.out_start = start;
         if let Some(out) = &mut self.out_dispatcher {
             out.set_start(start);
         }
+    }
+
+    /// Run the deferred output guards once over the whole output, as feeding them alongside
+    /// would have: their events locate the same through the finished passes, which hold every
+    /// edit before a span's end, and one matcher's events keep their order.
+    fn run_deferred_out_guards(&mut self, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
+        if !self.out_deferred || self.sink.has_candidate_refusal() {
+            return Ok(());
+        }
+        let Some(len) = self.sink.output_so_far().map(str::len) else {
+            // An output cap was exceeded: the admission fails before output guards count.
+            return Ok(());
+        };
+        if u64::try_from(len).ok() != Some(self.out_offset) {
+            return Err(Exhaustion::Internal);
+        }
+        let mut post_only;
+        let out_d = if self.nfc_changed {
+            match &mut self.out_dispatcher {
+                Some(out_d) => out_d,
+                None => return Ok(()),
+            }
+        } else if self.out_post_mask != 0 {
+            post_only = FusedDispatcher::with_repertoire(
+                self.edition,
+                self.out_start,
+                self.out_post_mask,
+                None,
+            );
+            &mut post_only
+        } else {
+            return Ok(());
+        };
+        let out_post_mask = self.out_post_mask;
+        // The output stays borrowed from the sink while a slice is scanned, so each slice's
+        // events wait in a metered buffer and reach the sink after it.
+        let mut events: Vec<(PolicyMatcher, Range<usize>, MatchKind)> = Vec::new();
+        let mut events_cap = 0usize;
+        let mut at = 0usize;
+        let result = (|| -> Result<(), Exhaustion> {
+            while at < len {
+                let text = self.sink.output_so_far().ok_or(Exhaustion::Internal)?;
+                let mut end = at.saturating_add(DEFERRED_OUT_SLICE).min(len);
+                while !text.is_char_boundary(end) {
+                    end += 1;
+                }
+                let slice = text.get(at..end).ok_or(Exhaustion::Internal)?;
+                out_d.feed_str(slice, acct, &mut |m, ev, a| {
+                    if let Event::Complete { span, kind, .. } = ev {
+                        a.push_tracked(&mut events, &mut events_cap, (m, span, kind))?;
+                    }
+                    Ok(())
+                })?;
+                for (m, span, kind) in events.drain(..) {
+                    Self::emit_out_event(
+                        out_post_mask,
+                        &mut self.sink,
+                        m,
+                        Event::complete(span, kind),
+                        acct,
+                    )?;
+                }
+                at = end;
+            }
+            let sink = &mut self.sink;
+            out_d.finish(acct, &mut |m, ev, a| {
+                Self::emit_out_event(out_post_mask, sink, m, ev, a)
+            })
+        })();
+        acct.release_tracked_vec(&mut events, &mut events_cap);
+        result
     }
 
     fn push_output_keep(
@@ -1971,14 +2211,18 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         from_edit: bool,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        if let Some(out_d) = &mut self.out_dispatcher {
+        if !self.out_deferred
+            && let Some(out_d) = &mut self.out_dispatcher
+        {
             let out_post_mask = self.out_post_mask;
             let sink = &mut self.sink;
             out_d.feed_str(text, acct, &mut |m, ev, a| {
                 Self::emit_out_event(out_post_mask, sink, m, ev, a)
             })?;
         }
-        self.counter.feed_str(text);
+        if !self.count_deferred {
+            self.counter.feed_str(text);
+        }
         self.out_offset = self.out_offset.saturating_add(text.len() as u64);
         self.sink.on_output_keep(text, from_edit, acct)
     }
@@ -1993,14 +2237,18 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         let s = ch.encode_utf8(&mut buf);
         let at = usize::try_from(self.out_offset).unwrap_or(0);
         let end = at.wrapping_add(s.len());
-        if let Some(out_d) = &mut self.out_dispatcher {
+        if !self.out_deferred
+            && let Some(out_d) = &mut self.out_dispatcher
+        {
             let out_post_mask = self.out_post_mask;
             let sink = &mut self.sink;
             out_d.step_scalar_precomputed(ch, facts, at, end, acct, &mut |m, ev, a| {
                 Self::emit_out_event(out_post_mask, sink, m, ev, a)
             })?;
         }
-        self.counter.feed_scalar(ch);
+        if !self.count_deferred {
+            self.counter.feed_scalar(ch);
+        }
         self.out_offset = self.out_offset.saturating_add(s.len() as u64);
         self.sink.on_output_keep(s, false, acct)
     }
@@ -2014,7 +2262,9 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         if count == 0 {
             return Ok(());
         }
-        if let Some(out_d) = &mut self.out_dispatcher {
+        if !self.out_deferred
+            && let Some(out_d) = &mut self.out_dispatcher
+        {
             let mut buf = [0u8; 4];
             let s = scalar.encode_utf8(&mut buf);
             let out_post_mask = self.out_post_mask;
@@ -2025,7 +2275,9 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 })?;
             }
         }
-        self.counter.feed_repeat(scalar, count);
+        if !self.count_deferred {
+            self.counter.feed_repeat(scalar, count);
+        }
         self.out_offset = self
             .out_offset
             .saturating_add(count.saturating_mul(scalar.len_utf8() as u64));
@@ -2052,10 +2304,8 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
             } => {
                 self.nfc_changed = true;
                 let out_start = self.out_offset;
-                if in_start == 0
-                    && let Some(out_d) = &mut self.out_dispatcher
-                {
-                    out_d.set_start(Start::Later);
+                if in_start == 0 {
+                    self.set_out_start(Start::Later);
                 }
                 self.sink.on_pass_edit(
                     NFC_STAGE_ID,
@@ -2068,14 +2318,18 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                     suffix,
                     acct,
                 )?;
-                if let Some(out_d) = &mut self.out_dispatcher {
+                if !self.out_deferred
+                    && let Some(out_d) = &mut self.out_dispatcher
+                {
                     let out_post_mask = self.out_post_mask;
                     let sink = &mut self.sink;
                     out_d.feed_str(replacement, acct, &mut |m, ev, a| {
                         Self::emit_out_event(out_post_mask, sink, m, ev, a)
                     })?;
                 }
-                self.counter.feed_str(replacement);
+                if !self.count_deferred {
+                    self.counter.feed_str(replacement);
+                }
                 self.out_offset = self.out_offset.saturating_add(replacement.len() as u64);
                 self.sink.on_output_replacement(replacement, acct)
             }
@@ -2093,9 +2347,6 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         let s = ch.encode_utf8(&mut buf);
         let at = usize::try_from(self.cand_offset).unwrap_or(0);
         let end = at.wrapping_add(s.len());
-        if self.can_skip_out_after_nfc && crate::admission::is_contextual_trigger(ch) {
-            self.saw_ctx_trigger = true;
-        }
         let cand_post_mask = self.cand_post_mask;
         let stages_len = self.stages_len;
         let sink = &mut self.sink;
@@ -2135,6 +2386,37 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         }
     }
 
+    /// [`Self::push_cand_scalar_precomputed`] over `text` when nothing follows the candidate
+    /// guards but the kept output, as with no repair at all and a sink that keeps the output:
+    /// the guards see each scalar, and the sink takes the text once. After a candidate refusal it
+    /// takes the rest of the output too, which nothing then reads.
+    fn push_unrepaired_text(
+        &mut self,
+        text: &str,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let cand_post_mask = self.cand_post_mask;
+        let stages_len = self.stages_len;
+        for ch in text.chars() {
+            let facts = ScalarFacts::of(self.edition, ch);
+            let step = ch.len_utf8();
+            let at = usize::try_from(self.cand_offset).unwrap_or(0);
+            let sink = &mut self.sink;
+            self.cand_dispatcher.step_scalar_precomputed(
+                ch,
+                facts,
+                at,
+                at.wrapping_add(step),
+                acct,
+                &mut |m, ev, a| Self::emit_cand_event(cand_post_mask, stages_len, sink, m, ev, a),
+            )?;
+            self.cand_offset = self.cand_offset.saturating_add(step as u64);
+        }
+        self.sink.on_candidate_keep(text);
+        self.out_offset = self.out_offset.saturating_add(text.len() as u64);
+        self.sink.on_output_keep(text, false, acct)
+    }
+
     fn push_cand_str(&mut self, text: &str, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
         for ch in text.chars() {
             let facts = ScalarFacts::of(self.edition, ch);
@@ -2151,9 +2433,6 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
     ) -> Result<(), Exhaustion> {
         if count == 0 {
             return Ok(());
-        }
-        if self.can_skip_out_after_nfc && crate::admission::is_contextual_trigger(scalar) {
-            self.saw_ctx_trigger = true;
         }
         let mut buf = [0u8; 4];
         let s = scalar.encode_utf8(&mut buf);
@@ -2172,7 +2451,9 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 let mid = count - 4;
                 self.cand_offset = self.cand_offset.saturating_add(mid.saturating_mul(step));
                 self.sink.on_candidate_keep_repeat(scalar, mid);
-                self.counter.feed_repeat(scalar, mid);
+                if !self.count_deferred {
+                    self.counter.feed_repeat(scalar, mid);
+                }
                 self.out_offset = self.out_offset.saturating_add(mid.saturating_mul(step));
                 self.sink.on_output_keep_repeat(scalar, mid, acct)?;
                 for _ in 0..2 {
@@ -2207,12 +2488,21 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 nfc.release(acct);
             }
         }
-        if let Some(out_d) = &mut self.out_dispatcher {
+        if self.out_deferred {
+            self.run_deferred_out_guards(acct)?;
+        } else if let Some(out_d) = &mut self.out_dispatcher {
             let out_post_mask = self.out_post_mask;
             let sink = &mut self.sink;
             out_d.finish(acct, &mut |m, ev, a| {
                 Self::emit_out_event(out_post_mask, sink, m, ev, a)
             })?;
+        }
+        if self.count_deferred
+            && let Some(output) = self.sink.output_so_far()
+        {
+            // Counting is chunk-invariant, so one pass over the output counts what feeding each
+            // piece would have. Without the output, a cap was exceeded and the counts never count.
+            self.counter.feed_str(output);
         }
         // Check length limits at Output stage from MeasureCounter.
         let vals = [
@@ -2255,6 +2545,101 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
     }
 }
 
+/// Advance an idle stage over one scalar it passes through unchanged.
+#[inline]
+fn bypass_stage<S: AdmitSink>(
+    stage: &mut PrelimStage,
+    stage_idx: usize,
+    stage_start: Start,
+    ch: char,
+    facts: ScalarFacts,
+    tail: &mut PipelineTail<'_, S>,
+    acct: &mut Accounting<'_>,
+) -> Result<(), Exhaustion> {
+    let step = ch.len_utf8() as u64;
+    let rule = stage.state.rule;
+    let s = stage.state.in_offset;
+    stage.state.in_offset = s.saturating_add(step);
+    stage.state.out_offset = stage.state.out_offset.saturating_add(step);
+    if let Some(seg) = &mut stage.state.seg {
+        let mut buf = [0u8; 4];
+        let mut on_conflict =
+            |conf: RepairConflict, a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
+                tail.sink.on_repair_conflict(stage_idx, rule, conf, a)
+            };
+        seg.push_keep(s, ch.encode_utf8(&mut buf), acct, &mut on_conflict)?;
+    }
+    // `line-end-whitespace@1` reseeds its mark check from the prefix even after it has edited.
+    if stage.state.needs_seg
+        && (!stage.state.any_edit || rule == RuleId::LINE_END_WHITESPACE_V1)
+        && stage.state.prefix_b.starts_cluster_props(facts.props)
+    {
+        stage.state.prefix_cluster_start = s;
+    }
+    stage.state.ctx.advance(ch, facts.is_mark(), stage_start);
+    stage.state.needs_seed = true;
+    Ok(())
+}
+
+/// Run the repair of `stages[rel]` on one scalar, forwarding what it emits through the stages
+/// after it.
+fn run_stage<S: AdmitSink>(
+    edition: Edition,
+    stages: &mut [Option<PrelimStage>],
+    rel: usize,
+    stage_idx: usize,
+    stage_start: Start,
+    ch: char,
+    facts: ScalarFacts,
+    tail: &mut PipelineTail<'_, S>,
+    acct: &mut Accounting<'_>,
+) -> Result<(), Exhaustion> {
+    let Some((Some(stage), rest)) = stages.get_mut(rel..).and_then(<[_]>::split_first_mut) else {
+        return tail.push_cand_scalar_precomputed(ch, facts, acct);
+    };
+    let rule = stage.state.rule;
+    let state = &mut stage.state;
+    let repair = &mut stage.repair;
+    let s = state.in_offset;
+    let e = s.saturating_add(ch.len_utf8() as u64);
+    state.in_offset = e;
+    state.seed_if_needed(repair);
+    let prev_non_mark = state.ctx.prev_non_mark;
+    let mut pending = PendingConflicts::new();
+    let mut emit = |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
+        handle_stage_chunk(edition, state, rest, stage_idx, c, tail, a)
+    };
+    let mut on_conflict =
+        |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
+            pending.push(conf);
+            Ok(true)
+        };
+    repair.push_scalar(
+        ch,
+        facts,
+        s,
+        e,
+        prev_non_mark,
+        acct,
+        &mut emit,
+        &mut on_conflict,
+    )?;
+    state.ctx.advance(ch, facts.is_mark(), stage_start);
+    // Once `line-end-whitespace@1` has edited, its output no longer tracks the prefix of its
+    // input, so the prefix it reseeds from on waking comes from its own mark check whenever it
+    // goes idle.
+    if state.any_edit
+        && let PrelimRepair::LineEndWhitespace(m) = repair
+        && m.is_idle()
+    {
+        (state.prefix_b, state.prefix_cluster_start) = m.boundaries();
+    }
+    if !pending.is_empty() {
+        pending.drain_into(stage_idx, rule, &mut tail.sink, acct)?;
+    }
+    Ok(())
+}
+
 /// Forward a single scalar with precomputed `ScalarFacts` through `stages` using a flat
 /// per-stage idle bypass, recursing into `handle_stage_chunk` only for an active or triggered
 /// stage.
@@ -2270,93 +2655,107 @@ fn forward_scalar_from<S: AdmitSink>(
     if stages.is_empty() {
         return tail.push_cand_scalar_precomputed(ch, facts, acct);
     }
-    let trig = prelim_trigger_mask(edition, ch, facts, tail.enabled_prelim_mask);
-    let step = ch.len_utf8() as u64;
-    let is_mark = facts.is_mark();
-    let mut rel = 0usize;
-    let len = stages.len();
-    while rel < len {
+    let trig = tail.prelim_triggers(ch, facts);
+    for rel in 0..stages.len() {
         let stage_idx = base_idx + rel;
         let stage_start = if stage_idx == 0 {
             tail.start_mode
         } else {
             Start::Later
         };
-        let bypass = match stages.get_mut(rel) {
-            Some(Some(stage)) => {
-                let rule = stage.state.rule;
-                stage.repair.is_idle()
-                    && (trig & prelim_bit(rule)) == 0
-                    && (!stage.state.any_edit || rule != RuleId::LINE_END_WHITESPACE_V1)
-            }
-            _ => {
-                rel += 1;
-                continue;
-            }
+        let Some(Some(stage)) = stages.get_mut(rel) else {
+            continue;
         };
-        if bypass {
-            if let Some(Some(stage)) = stages.get_mut(rel) {
-                let rule = stage.state.rule;
-                let s = stage.state.in_offset;
-                stage.state.in_offset = s.saturating_add(step);
-                stage.state.out_offset = stage.state.out_offset.saturating_add(step);
-                if let Some(seg) = &mut stage.state.seg {
-                    let mut buf = [0u8; 4];
-                    let mut on_conflict = |conf: RepairConflict,
-                                           a: &mut Accounting<'_>|
-                     -> Result<bool, Exhaustion> {
-                        tail.sink.on_repair_conflict(stage_idx, rule, conf, a)
-                    };
-                    seg.push_keep(s, ch.encode_utf8(&mut buf), acct, &mut on_conflict)?;
-                } else if stage.state.needs_seg
-                    && !stage.state.any_edit
-                    && stage.state.prefix_b.starts_cluster_props(facts.props)
-                {
-                    stage.state.prefix_cluster_start = s;
-                }
-                stage.state.ctx.advance(ch, is_mark, stage_start);
-                stage.state.needs_seed = true;
-            }
-            rel += 1;
+        if stage.bypasses(trig) {
+            bypass_stage(stage, stage_idx, stage_start, ch, facts, tail, acct)?;
             continue;
         }
-        let Some((Some(stage), rest)) = stages.get_mut(rel..).and_then(<[_]>::split_first_mut)
-        else {
-            break;
-        };
-        let rule = stage.state.rule;
-        let state = &mut stage.state;
-        let repair = &mut stage.repair;
-        let s = state.in_offset;
-        let e = s.saturating_add(step);
-        state.in_offset = e;
-        state.seed_if_needed(repair);
-        let prev_non_mark = state.ctx.prev_non_mark;
-        let mut pending = PendingConflicts::new();
-        let mut emit = |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-            handle_stage_chunk(edition, state, rest, stage_idx, c, tail, a)
-        };
-        let mut on_conflict =
-            |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
-                pending.push(conf);
-                Ok(true)
-            };
-        repair.push_scalar(
+        return run_stage(
+            edition,
+            stages,
+            rel,
+            stage_idx,
+            stage_start,
             ch,
             facts,
-            s,
-            e,
-            prev_non_mark,
+            tail,
             acct,
-            &mut emit,
-            &mut on_conflict,
-        )?;
-        state.ctx.advance(ch, is_mark, stage_start);
-        if !pending.is_empty() {
-            pending.drain_into(stage_idx, rule, &mut tail.sink, acct)?;
+        );
+    }
+    tail.push_cand_scalar_precomputed(ch, facts, acct)
+}
+
+/// Forward one input scalar through every stage, as [`forward_scalar_from`] does from stage 0,
+/// letting the stages in `synced` share `lead`: a bypassed stage there costs nothing, and the lead
+/// advances once for all of them.
+fn forward_input_scalar<S: AdmitSink>(
+    edition: Edition,
+    stages: &mut [Option<PrelimStage>],
+    lead: &mut LeadState,
+    synced: &mut u16,
+    ch: char,
+    facts: ScalarFacts,
+    tail: &mut PipelineTail<'_, S>,
+    acct: &mut Accounting<'_>,
+) -> Result<(), Exhaustion> {
+    if stages.is_empty() {
+        return tail.push_cand_scalar_precomputed(ch, facts, acct);
+    }
+    let trig = tail.prelim_triggers(ch, facts);
+    let step = ch.len_utf8() as u64;
+    let is_mark = facts.is_mark();
+    if *synced & 1 != 0 && !lead.ctx.seen_any && tail.start_mode == Start::Input && ch == '\u{FEFF}'
+    {
+        // Stage 0 reads a leading U+FEFF as a signature in its context; the lead does not.
+        materialize_from(stages, 0, lead, synced);
+    }
+    if trig == 0 && *synced == stage_mask(stages.len()) {
+        lead.advance(ch, facts, step, is_mark);
+        return tail.push_cand_scalar_precomputed(ch, facts, acct);
+    }
+    let mut prior_unedited = true;
+    for rel in 0..stages.len() {
+        let bit = 1u16 << rel;
+        let stage_start = if rel == 0 {
+            tail.start_mode
+        } else {
+            Start::Later
+        };
+        let Some(Some(stage)) = stages.get_mut(rel) else {
+            continue;
+        };
+        if *synced & bit != 0 {
+            if trig & stage.state.bit == 0 {
+                continue;
+            }
+            materialize_from(stages, rel, lead, synced);
+        } else if stage.bypasses(trig) {
+            if prior_unedited && lead.matches(&stage.state) {
+                stage.state.needs_seed = true;
+                *synced |= bit;
+            } else {
+                prior_unedited &= !stage.state.any_edit;
+                bypass_stage(stage, rel, stage_start, ch, facts, tail, acct)?;
+            }
+            continue;
+        } else {
+            materialize_from(stages, rel + 1, lead, synced);
         }
+        run_stage(
+            edition,
+            stages,
+            rel,
+            rel,
+            stage_start,
+            ch,
+            facts,
+            tail,
+            acct,
+        )?;
+        lead.advance(ch, facts, step, is_mark);
         return Ok(());
     }
+    lead.advance(ch, facts, step, is_mark);
     tail.push_cand_scalar_precomputed(ch, facts, acct)
 }
 
@@ -2531,6 +2930,10 @@ pub(crate) struct AdmitEngine<'p, S: AdmitSink> {
     edition: Edition,
     stages: [Option<PrelimStage>; MAX_PRELIM],
     stages_len: usize,
+    /// The state the stages in `synced` share.
+    lead: LeadState,
+    /// Bit `i` set: stage `i` reads its context, offsets and prefix from `lead`, not its own.
+    synced: u16,
     tail: PipelineTail<'p, S>,
 }
 
@@ -2539,7 +2942,6 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         policy: &'p Policy,
         start_mode: Start,
         fast_path_enabled: bool,
-        nfc_closure_skip: bool,
         sink: S,
     ) -> Result<Self, Exhaustion> {
         let plan = policy.plan();
@@ -2582,6 +2984,18 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             }
         }
 
+        let ascii_admits_latin = repertoire
+            .pack_set()
+            .is_none_or(|p| p.contains(PackId::LATIN_TEXT_V1));
+        let fast_mode = if fast_path_enabled
+            && (repertoire.is_unrestricted() || repertoire.pack_set().is_some())
+            && ascii_admits_latin
+        {
+            plan.clean_field_kind
+        } else {
+            None
+        };
+
         let mut out_mask = 0u64;
         let mut out_post_mask = 0u64;
         let mut out_rep = None;
@@ -2613,24 +3027,17 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         let cand_dispatcher =
             FusedDispatcher::with_repertoire(edition, start_mode, cand_mask, cand_rep);
         let non_nfc = plan.repair_nfc.then(|| NonNfcRepair::new(edition));
-
-        let ascii_admits_latin = repertoire
-            .pack_set()
-            .is_none_or(|p| p.contains(PackId::LATIN_TEXT_V1));
-        let fast_mode = if fast_path_enabled
-            && (repertoire.is_unrestricted() || repertoire.pack_set().is_some())
-            && ascii_admits_latin
-        {
-            plan.clean_field_kind
-        } else {
-            None
-        };
-        let can_skip_out_after_nfc = nfc_closure_skip && plan.can_skip_output_after_nfc;
+        // The fast path syncs the output guards past clean ASCII instead of feeding them, so a
+        // deferred run could not replay it.
+        let out_deferred = S::KEEPS_OUTPUT && out_dispatcher.is_some() && fast_mode.is_none();
+        let count_deferred = S::KEEPS_OUTPUT && fast_mode.is_none();
 
         Ok(Self {
             edition,
             stages,
             stages_len,
+            lead: LeadState::new(edition),
+            synced: stage_mask(stages_len),
             tail: PipelineTail {
                 edition,
                 policy,
@@ -2642,13 +3049,14 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 cand_post_mask,
                 non_nfc,
                 out_dispatcher,
+                out_deferred,
+                out_start: start_mode,
                 out_post_mask,
                 cand_offset: 0,
                 out_offset: 0,
                 nfc_changed: false,
-                can_skip_out_after_nfc,
-                saw_ctx_trigger: false,
                 counter: MeasureCounter::new(edition),
+                count_deferred,
                 sink,
                 cand_pruned: false,
                 fast_mode,
@@ -2683,9 +3091,15 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     ) -> Result<(), Exhaustion> {
         self.tail.fast_active = false;
         let offset = self.tail.cand_offset;
-        for st in self.stages.iter_mut().take(self.stages_len).flatten() {
-            st.sync_clean_ascii(offset, last_bytes);
+        for (rel, st) in self.stages.iter_mut().take(self.stages_len).enumerate() {
+            let Some(st) = st else { continue };
+            if self.synced & (1u16 << rel) != 0 {
+                st.sync_repair_clean_ascii(offset);
+            } else {
+                st.sync_clean_ascii(offset, last_bytes);
+            }
         }
+        self.lead.sync_clean_ascii(offset, last_bytes);
         self.tail.cand_dispatcher.sync_after_clean_ascii(
             usize::try_from(offset).unwrap_or(0),
             last_bytes,
@@ -2715,7 +3129,16 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     fn feed_scalar_cold(&mut self, ch: char, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
         let facts = ScalarFacts::of(self.edition, ch);
         let stages = self.stages.get_mut(..self.stages_len).unwrap_or(&mut []);
-        forward_scalar_from(self.edition, stages, 0, ch, facts, &mut self.tail, acct)
+        forward_input_scalar(
+            self.edition,
+            stages,
+            &mut self.lead,
+            &mut self.synced,
+            ch,
+            facts,
+            &mut self.tail,
+            acct,
+        )
     }
 
     pub(crate) fn feed_str(
@@ -2725,6 +3148,9 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     ) -> Result<(), Exhaustion> {
         if text.is_empty() {
             return Ok(());
+        }
+        if self.stages_len == 0 && self.tail.non_nfc.is_none() && self.tail.count_deferred {
+            return self.tail.push_unrepaired_text(text, acct);
         }
         if self.tail.fast_active
             && let Some(field) = self.tail.fast_mode
@@ -2930,6 +3356,9 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         // Finish preliminary stages in order, draining each into downstream stages.
         let edition = self.edition;
         let n = self.stages_len;
+        if let Some(stages) = self.stages.get_mut(..n) {
+            materialize_from(stages, 0, &self.lead, &mut self.synced);
+        }
         for idx in 0..n {
             if let Some(slice) = self.stages.get_mut(idx..n)
                 && let Some((Some(stage), rest)) = slice.split_first_mut()
@@ -2984,7 +3413,6 @@ pub(crate) fn run_whole<'a>(
     start: Start,
     options: &Options,
     fast_path: bool,
-    nfc_closure_skip: bool,
     witnesses: usize,
     acct: &mut Accounting<'_>,
 ) -> Result<(Admission<'a>, Vec<Violation>), Exhaustion> {
@@ -3022,7 +3450,7 @@ pub(crate) fn run_whole<'a>(
             plan.repair_nfc,
         )?;
         // `try_clean_fast_path` already checked the whole-text fast path above; run Tier 2/3 directly.
-        let mut engine = AdmitEngine::new(policy, start, false, nfc_closure_skip, sink)?;
+        let mut engine = AdmitEngine::new(policy, start, false, sink)?;
         engine.feed_str(&decoded, acct)?;
         let (sink, measured) = engine.finish(acct)?;
         let counts = measured.to_counts().ok_or(Exhaustion::Internal)?;
@@ -3121,7 +3549,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                 cb,
             );
             sink.sig_bytes = sig_len;
-            let engine = AdmitEngine::new(self.policy, start, true, true, sink)
+            let engine = AdmitEngine::new(self.policy, start, true, sink)
                 .map_err(|ex| self.map_error(ex))?;
             self.engine = Some(engine);
         }
@@ -3211,7 +3639,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                         cb,
                     );
                     sink.sig_bytes = sig_len;
-                    let created = AdmitEngine::new(policy, start, true, true, sink)?;
+                    let created = AdmitEngine::new(policy, start, true, sink)?;
                     engine_opt.insert(created)
                 }
             };
@@ -3327,7 +3755,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                         cb,
                     );
                     sink.sig_bytes = sig_len;
-                    let created = AdmitEngine::new(policy, start, true, true, sink)?;
+                    let created = AdmitEngine::new(policy, start, true, sink)?;
                     engine_opt.insert(created)
                 }
             };

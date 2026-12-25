@@ -97,6 +97,10 @@ name = "evaluation_types"
 required-features = ["edition-u18", "emoji-data", "ivd-data", "pack-latin-text"]
 
 [[test]]
+name = "admit_many"
+required-features = ["edition-u18", "emoji-data"]
+
+[[test]]
 name = "field_profiles"
 required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text", "pack-arabic-script"]
 

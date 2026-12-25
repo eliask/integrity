@@ -3022,7 +3022,7 @@ fn the_header_declares_what_the_library_exports() {
         .matches("#[cfg_attr(target_arch = \"wasm32\", unsafe(no_mangle))]")
         .count();
     assert_eq!(table.len(), experimental);
-    assert_eq!(table.len(), 30);
+    assert_eq!(table.len(), 31);
     for (member, _) in &table {
         assert!(
             source.contains(&format!("    {member}: tp_{member},")),
@@ -4502,4 +4502,303 @@ fn repertoire_scalar_ranges_preserve_packs_round_trip_and_report_ineligible() {
     assert!(ppol.is_null());
     assert_eq!(perr.kind, TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR);
     assert_eq!(tp_policy_error_is_unavailable(perr.kind), 0);
+}
+
+/// What one admission gives a caller: its status and, for a handle, the outcome, the record, the
+/// accepted text and a refusal's findings with the checks left unrun.
+type View = (
+    TpStatus,
+    Option<(TpOutcome, String, Option<Vec<u8>>, String)>,
+);
+
+/// The view of an admission's status and handle. Frees the handle.
+fn admission_view(status: TpStatus, admission: *mut TpAdmission) -> View {
+    if status != TP_STATUS_OK {
+        assert!(admission.is_null(), "a failed admission leaves no handle");
+        return (status, None);
+    }
+    // SAFETY: `admission` is live until freed below.
+    let outcome = unsafe { tp_admission_outcome(admission) };
+    let findings = read_sized_json(|b, c, l| {
+        // SAFETY: As above; the buffer arguments follow the probe protocol.
+        unsafe { tp_admission_findings_json(admission, b, c, l) }
+    })
+    .unwrap_or_default();
+    let view = (
+        outcome,
+        admission_json(admission),
+        accepted(admission),
+        findings,
+    );
+    // SAFETY: Freed once.
+    unsafe { tp_admission_free(admission) };
+    (status, Some(view))
+}
+
+/// Admit `inputs` in one batch: the call's status and each input's status and view.
+fn admit_batch(
+    policy: *const TpPolicy,
+    inputs: &[tp_input_t],
+    options: &tp_options_t,
+    keep_refused_text: bool,
+) -> (TpStatus, Vec<View>) {
+    let mut admissions = vec![ptr::dangling_mut::<TpAdmission>(); inputs.len()];
+    let mut statuses = vec![u32::MAX; inputs.len()];
+    // SAFETY: Every array has `inputs.len()` entries and outlives the call, and each entry
+    // names memory that outlives it.
+    let status = unsafe {
+        tp_admit_many(
+            policy,
+            inputs.as_ptr(),
+            inputs.len(),
+            options,
+            u8::from(keep_refused_text),
+            admissions.as_mut_ptr(),
+            statuses.as_mut_ptr(),
+        )
+    };
+    let views = statuses
+        .into_iter()
+        .zip(admissions)
+        .map(|(status, admission)| admission_view(status, admission))
+        .collect();
+    (status, views)
+}
+
+/// A batch entry for `text`.
+fn entry(text: Text<'_>) -> tp_input_t {
+    match text {
+        Text::Bytes(encoding, bytes) => tp_input_t {
+            encoding,
+            ptr: bytes.as_ptr().cast(),
+            len: bytes.len(),
+        },
+        Text::Units(units) => tp_input_t {
+            encoding: TP_ENCODING_UTF16_NATIVE,
+            ptr: units.as_ptr().cast(),
+            len: units.len(),
+        },
+    }
+}
+
+#[test]
+fn a_batch_admits_each_input_as_one_call_admits_it() {
+    let policy = build(&[
+        Set::Preset("prose@1"),
+        Set::Limit(TP_UNIT_GRAPHEMES, None, Some(12)),
+    ]);
+    let units: Vec<u16> = "Hyvää päivää".encode_utf16().collect();
+    let le: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    let be: Vec<u8> = units.iter().flat_map(|unit| unit.to_be_bytes()).collect();
+    let lone_surrogate = [0x61u16, 0xD800, 0x62];
+    let over_cap = "a".repeat(65);
+    // Units at an odd address: a misaligned pointer.
+    let odd = [0u8; 8];
+    let misaligned = tp_input_t {
+        encoding: TP_ENCODING_UTF16_NATIVE,
+        ptr: odd
+            .as_ptr()
+            .wrapping_add(usize::from(odd.as_ptr().align_offset(2) == 0))
+            .cast(),
+        len: 2,
+    };
+    let utf8 = |text: &'static str| entry(Text::Bytes(TP_ENCODING_UTF8, text.as_bytes()));
+    let inputs = [
+        utf8("Hyvää päivää"),
+        utf8("a\r\nb"),
+        utf8("e\u{301}"),
+        utf8("a \u{301}"),
+        utf8("a\u{202E}b"),
+        utf8("kolmetoista merkkiä"),
+        entry(Text::Bytes(TP_ENCODING_UTF8, b"ab\xffc")),
+        entry(Text::Units(&lone_surrogate)),
+        utf8(""),
+        entry(Text::Bytes(TP_ENCODING_UTF8, over_cap.as_bytes())),
+        entry(Text::Units(&units)),
+        entry(Text::Bytes(TP_ENCODING_UTF16_LE, &le)),
+        entry(Text::Bytes(TP_ENCODING_UTF16_BE, &be)),
+        entry(Text::Bytes(TP_ENCODING_UTF16_LE, b"a\x00b")),
+        // An empty input may have a null pointer, a nonempty one may not.
+        tp_input_t {
+            encoding: TP_ENCODING_UTF16_NATIVE,
+            ptr: ptr::null(),
+            len: 0,
+        },
+        tp_input_t {
+            encoding: TP_ENCODING_UTF8,
+            ptr: ptr::null(),
+            len: 3,
+        },
+        entry(Text::Bytes(99, b"abc")),
+        misaligned,
+    ];
+    let options = options_for(64);
+    for keep in [false, true] {
+        // Each input alone, through the call for its form.
+        let alone: Vec<_> = inputs
+            .iter()
+            .map(|input| {
+                let mut admission: *mut TpAdmission = ptr::dangling_mut();
+                // SAFETY: Each entry names memory that outlives the call, or is null or
+                // misaligned on purpose.
+                let status = unsafe {
+                    if input.encoding == TP_ENCODING_UTF16_NATIVE {
+                        tp_admit_utf16(
+                            policy,
+                            input.ptr.cast(),
+                            input.len,
+                            &options,
+                            u8::from(keep),
+                            &raw mut admission,
+                        )
+                    } else {
+                        tp_admit_bytes(
+                            policy,
+                            input.encoding,
+                            input.ptr.cast(),
+                            input.len,
+                            &options,
+                            u8::from(keep),
+                            &raw mut admission,
+                        )
+                    }
+                };
+                admission_view(status, admission)
+            })
+            .collect();
+        let (status, batch) = admit_batch(policy, &inputs, &options, keep);
+        assert_eq!(status, TP_STATUS_OK);
+        assert_eq!(batch, alone, "keep_refused_text {keep}");
+        let statuses: Vec<TpStatus> = batch.iter().map(|(status, _)| *status).collect();
+        assert_eq!(
+            statuses.get(9..),
+            Some(
+                [
+                    TP_STATUS_INPUT_TOO_LARGE,
+                    TP_STATUS_OK,
+                    TP_STATUS_OK,
+                    TP_STATUS_OK,
+                    TP_STATUS_OK,
+                    TP_STATUS_OK,
+                    TP_STATUS_INVALID_ARGUMENT,
+                    TP_STATUS_INVALID_ARGUMENT,
+                    TP_STATUS_INVALID_ARGUMENT,
+                ]
+                .as_slice()
+            )
+        );
+        // A pass with and without repairs, and a refusal at every stage.
+        let records: Vec<&str> = batch
+            .iter()
+            .filter_map(|(_, view)| view.as_ref().map(|(_, json, _, _)| json.as_str()))
+            .collect();
+        for stage in ["ingress", "repair", "candidate", "output"] {
+            let at = format!("\"stage\":\"{stage}\"}},\"counts\"");
+            assert!(records.iter().any(|json| json.contains(&at)), "{stage}");
+        }
+        assert!(records.iter().any(|json| json.contains("\"repairs\":[]")));
+        assert!(records.iter().any(|json| json.contains("\"repairs\":[{")));
+        if keep {
+            assert!(records.iter().any(|json| json.contains("\"diagnostic\":{")));
+        }
+    }
+    // SAFETY: Freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+#[test]
+fn a_batch_fails_closed_on_what_its_inputs_share() {
+    let policy = build(&[Set::Preset("prose@1")]);
+    let options = options_for(64);
+    let inputs = [
+        entry(Text::Bytes(TP_ENCODING_UTF8, b"ok")),
+        entry(Text::Bytes(TP_ENCODING_UTF8, b"fine")),
+    ];
+    let zeroed = tp_options_t { size: 0, ..options };
+    // A shared argument that fails is every input's status, with no handle.
+    let shared: [(
+        *const TpPolicy,
+        *const tp_input_t,
+        *const tp_options_t,
+        TpStatus,
+    ); 4] = [
+        (
+            ptr::null(),
+            inputs.as_ptr(),
+            &options,
+            TP_STATUS_INVALID_ARGUMENT,
+        ),
+        (policy, ptr::null(), &options, TP_STATUS_INVALID_ARGUMENT),
+        (
+            policy,
+            inputs.as_ptr(),
+            ptr::null(),
+            TP_STATUS_INVALID_ARGUMENT,
+        ),
+        (policy, inputs.as_ptr(), &zeroed, TP_STATUS_INVALID_ARGUMENT),
+    ];
+    for (policy, inputs, options, want) in shared {
+        let mut admissions = [ptr::dangling_mut::<TpAdmission>(); 2];
+        let mut statuses = [u32::MAX; 2];
+        // SAFETY: The arrays have two entries each; the null arguments are refused unread.
+        let status = unsafe {
+            tp_admit_many(
+                policy,
+                inputs,
+                2,
+                options,
+                0,
+                admissions.as_mut_ptr(),
+                statuses.as_mut_ptr(),
+            )
+        };
+        assert_eq!(status, want);
+        assert_eq!(statuses, [want; 2]);
+        assert_eq!(admissions, [ptr::null_mut(); 2]);
+    }
+    // An output array it cannot write: nothing written.
+    let mut admissions = [ptr::dangling_mut::<TpAdmission>(); 2];
+    let mut statuses = [u32::MAX; 3];
+    let misaligned = statuses
+        .as_mut_ptr()
+        .cast::<u8>()
+        .wrapping_add(1)
+        .cast::<TpStatus>();
+    for out_statuses in [ptr::null_mut(), misaligned] {
+        // SAFETY: The handle array has two entries; the status array is refused unread.
+        let status = unsafe {
+            tp_admit_many(
+                policy,
+                inputs.as_ptr(),
+                2,
+                &options,
+                0,
+                admissions.as_mut_ptr(),
+                out_statuses,
+            )
+        };
+        assert_eq!(status, TP_STATUS_INVALID_ARGUMENT);
+        assert_eq!(admissions, [ptr::dangling_mut::<TpAdmission>(); 2]);
+    }
+    assert_eq!(statuses, [u32::MAX; 3]);
+    // An empty batch needs no arrays.
+    // SAFETY: Nothing is read or written for a count of 0.
+    let status = unsafe {
+        tp_admit_many(
+            policy,
+            ptr::null(),
+            0,
+            &options,
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
+    };
+    assert_eq!(status, TP_STATUS_OK);
+    assert_eq!(
+        admit_batch(policy, &[], &options, false),
+        (TP_STATUS_OK, vec![])
+    );
+    // SAFETY: Freed once.
+    unsafe { tp_policy_free(policy) };
 }
