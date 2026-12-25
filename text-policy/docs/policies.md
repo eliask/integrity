@@ -75,11 +75,11 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
   - **To change it.** `styled-alphanumerics@1=reject`.
 - **A parenthesized letter, such as U+249C for (a)**: `\u{249C}`
   - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`styled-alphanumerics@1`). `source@1`: Passes.
-  - **Review.** Warns: styled lookalike.
+  - **Review.** Notes: compatibility character.
   - **To change it.** `styled-alphanumerics@1=reject`.
 - **A digit with a full stop, such as U+2488 for 1.**: `\u{2488}`
   - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`styled-alphanumerics@1`). `source@1`: Passes.
-  - **Review.** Warns: styled lookalike.
+  - **Review.** Notes: compatibility character.
   - **To change it.** `styled-alphanumerics@1=reject`.
 - **A word spelled entirely with Cyrillic lookalikes of Latin letters**: `\u{0430}\u{0440}\u{0440}\u{04CF}\u{0435}`
   - **Presets.** `prose@1`: Passes. `label@1`: Passes. `source@1`: Passes.

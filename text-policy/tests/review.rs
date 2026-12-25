@@ -288,6 +288,50 @@ fn ordinary_superscripts_subscripts_and_lone_styled_letters_are_typography() {
 }
 
 #[test]
+fn standalone_enclosed_and_symbol_styled_chars_are_typography_while_deceptive_ones_warn() {
+    // Standalone enclosed/decorated digits, letters, and square units become typography notes.
+    for text in [
+        "<\u{D56D}\u{BC88}\u{D638}>\u{2460}</\u{D56D}\u{BC88}\u{D638}>",
+        "6,387\u{339E}(3,980\u{B9C8}\u{C77C})",
+        "\u{2460}\u{2461}",
+        "\u{2474} First",
+        "\u{2488} First",
+        "\u{249C}",
+        "\u{24B6}",
+    ] {
+        let review = string(text);
+        assert_eq!(review.outcome(), Outcome::Clear, "{text:?}: {review:?}");
+        assert!(
+            reasons(&review).iter().all(|&r| r == Reason::Typography),
+            "{text:?}: {:?}",
+            reasons(&review)
+        );
+    }
+
+    // Deceptive or inside-word cases, and all mathematical <font> digits, remain warnings.
+    for text in [
+        "p\u{1D41A}ypal",
+        "\u{1D41A}\u{1D41B}",
+        "p\u{24B6}ypal",
+        "a\u{2460}b",
+        "a\u{2488}com",
+        "192.168.\u{2488}1",
+        "\u{1D7CF}00",
+        "\u{1D7CF}\u{1D7D0}\u{1D7D1}",
+        "port: \u{1D7CF}",
+        "App Store\u{2120}",
+    ] {
+        let review = string(text);
+        assert_eq!(review.outcome(), Outcome::Attention, "{text:?}: {review:?}");
+        assert!(
+            reasons(&review).contains(&Reason::StyledLetter),
+            "{text:?}: {:?}",
+            reasons(&review)
+        );
+    }
+}
+
+#[test]
 fn persian_non_joiner_at_a_word_boundary_is_quiet() {
     use Reason::*;
     // After a space, after the Arabic comma, and mid-word (which invisibles@1 already passes).

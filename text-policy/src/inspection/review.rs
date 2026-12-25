@@ -1319,10 +1319,13 @@ impl Classifier<'_> {
     }
 
     /// Whether a styled character is ordinary typography: a superscript or subscript number, as
-    /// in m² and CO₂, a Roman numeral, or a styled letter with no letter beside it, as ℝ or a mathematical
-    /// italic x in a formula. A styled letter beside another letter, such as a bold a in
-    /// "paypal", is not, nor is an enclosed or decorated number, such as a circled, parenthesized
-    /// or full-stop digit.
+    /// in m² and CO₂, a Roman numeral, a styled letter or symbol with no letter beside it (as ℝ,
+    /// a mathematical italic x in a formula, a standalone circled or parenthesized letter, or a
+    /// unit square such as U+339E after a digit), or an enclosed or punctuated number (such as a
+    /// circled, parenthesized or full-stop digit) with no letter or decimal digit beside it.
+    /// A styled letter or symbol beside a letter, such as a bold a in "paypal" or U+2120 after a
+    /// word, stays a warning, as do all mathematical `<font>` digits and any enclosed or
+    /// punctuated digit beside a letter or decimal digit.
     fn ordinary_typography(&self, scalar: char, tag: DecompositionTag, span: Range<usize>) -> bool {
         let unicode = self.edition.unicode();
         match unicode.major_category(scalar) {
@@ -1330,12 +1333,18 @@ impl Classifier<'_> {
                 DecompositionTag::Super | DecompositionTag::Sub => true,
                 // The Roman numerals are letter numbers (Nl); the enclosed and decorated digits
                 // tagged <compat> are other numbers (No).
-                DecompositionTag::Compat => unicode
+                DecompositionTag::Compat => match unicode
                     .general_category(scalar)
-                    .is_some_and(|category| category.code() == "Nl"),
+                    .map(|category| category.code())
+                {
+                    Some("Nl") => true,
+                    Some("No") => !self.letter_or_decimal_digit_beside(span),
+                    _ => false,
+                },
+                DecompositionTag::Circle => !self.letter_or_decimal_digit_beside(span),
                 _ => false,
             },
-            MajorCategory::Letter => !self.letter_beside(span),
+            MajorCategory::Letter | MajorCategory::Symbol => !self.letter_beside(span),
             _ => false,
         }
     }
@@ -1353,6 +1362,27 @@ impl Classifier<'_> {
             .get(span.end..)
             .and_then(|tail| tail.chars().find(|&c| !unicode.is_mark(c)));
         before.is_some_and(letter) || after.is_some_and(letter)
+    }
+
+    /// Whether the nearest scalar before or after `span`, past combining marks, is a letter or a
+    /// decimal digit (`Nd`).
+    fn letter_or_decimal_digit_beside(&self, span: Range<usize>) -> bool {
+        let unicode = self.edition.unicode();
+        let neighbor = |scalar: char| {
+            unicode.major_category(scalar) == MajorCategory::Letter
+                || unicode
+                    .general_category(scalar)
+                    .is_some_and(|category| category.code() == "Nd")
+        };
+        let before = self
+            .text
+            .get(..span.start)
+            .and_then(|head| head.chars().rev().find(|&c| !unicode.is_mark(c)));
+        let after = self
+            .text
+            .get(span.end..)
+            .and_then(|tail| tail.chars().find(|&c| !unicode.is_mark(c)));
+        before.is_some_and(neighbor) || after.is_some_and(neighbor)
     }
 
     /// Whether the nearest letters on each side of a non-joiner, looked for past at most four
