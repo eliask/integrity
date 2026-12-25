@@ -350,6 +350,10 @@
         "error": "Duplicate",
         "short": "any:emoji@1=reject,emoji@1=reject"
       },
+      "many-sections-with-checksum": {
+        "error": "UnexpectedChecksum",
+        "short": "a:b:c:d:e:f:2d711642b726b044"
+      },
       "off": {
         "error": "InvalidSyntax",
         "short": "prose@1:any:paste-debris@1=off"

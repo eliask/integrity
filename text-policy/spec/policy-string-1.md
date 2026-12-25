@@ -147,7 +147,7 @@ A refused pinned string is one of two things, and its error kind alone says whic
   - **Cause.** The build's catalogue defines no rule, pack or preset with this ID, such as one from a later release or one retired.
   - **What to do.** Keep the pin. Use a release whose catalogue defines the ID, or migrate the pin.
 - **`FeatureDisabled`** (Unavailable)
-  - **Cause.** The build knows the edition, rule or pack but was compiled without its Cargo feature: `edition-u18`; `emoji-data`, which `emoji@1` and `invisibles@1`, and so both presets, need; or one of `pack-latin-text`, `pack-greek-text`, `pack-cyrillic-text` and `pack-east-asian-text`.
+  - **Cause.** The build knows the edition, rule or pack but was compiled without its Cargo feature: `edition-u18`; `emoji-data`, which `emoji@1` and `invisibles@1`, and so all three presets, need; or one of `pack-latin-text`, `pack-greek-text`, `pack-cyrillic-text` and `pack-east-asian-text`.
   - **What to do.** Keep the pin. Use a build with the named feature.
 - **Every other kind** (Invalid)
   - **Cause.** The bytes are not a pinned policy string: they break the grammar, the canonical spelling or the checksum.
@@ -190,7 +190,7 @@ A policy holds no preset. `prose@1`, `label@1` and `source@1` are expansions tha
   - **`repair`.** none
   - **`reject`.** `bidi-controls@1`, `blank-substitutes@1`, `direction-marks@1`, `invisibles@1`, `nonstandard-separators@1`, `object-replacements@1`, `soft-hyphens@1`, `source-controls@1`, `tag-payloads@1`, `unassigned@1`, `word-joiners@1`
 
-Spelled out, `prose@1` with `any` is 372 bytes and `label@1` with `any` is 658.
+Spelled out, `prose@1` with `any` is 372 bytes, `label@1` with `any` is 658, and `source@1` with `any` is 325.
 
 ## Short forms
 

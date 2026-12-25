@@ -879,12 +879,13 @@ fn parse_pinned(input: &[u8]) -> Result<Policy, PolicyStringError> {
 
 fn parse_short(input: &[u8], edition: Edition) -> Result<Policy, PolicyStringError> {
     let (whole, found, count) = sections(input)?;
-    let last = count
-        .checked_sub(1)
-        .and_then(|i| found.get(i).copied().flatten());
-    if count >= 2
-        && let Some(last) = last.filter(|last| is_check(last.text))
+    if let Some((prefix, tail)) = whole.text.rsplit_once(':')
+        && is_check(tail)
     {
+        let last = Token {
+            text: tail,
+            start: prefix.len() + 1,
+        };
         return Err(last.error(PolicyStringErrorKind::UnexpectedChecksum));
     }
     // A section containing `=` is settings, never a repertoire, and a preset with no
@@ -1288,6 +1289,22 @@ mod tests {
                 kind,
                 "{short}"
             );
+        }
+    }
+
+    #[test]
+    fn short_forms_with_many_sections_still_report_unexpected_checksum() {
+        for short in [
+            "a:b:c:d:e:f:0123456789abcdef",
+            "a:b:c:d:e:f:g:0123456789abcdef",
+        ] {
+            let error = Policy::parse_or_expand(short, ED).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                PolicyStringErrorKind::UnexpectedChecksum,
+                "{short}"
+            );
+            assert_eq!(error.span(), short.len() - 16..short.len(), "{short}");
         }
     }
 }

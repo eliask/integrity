@@ -412,6 +412,7 @@ def short_invalid_examples():
     yield "unknown-preset", "prose@9:any", "UnknownId"
     yield "with-edition", f"{EDITION_ID}:prose@1:latin-text@1", "InvalidSyntax"
     yield "too-many-sections", "prose@1:any:emoji@1=reject:bom=strip", "InvalidSyntax"
+    yield "many-sections-with-checksum", f"a:b:c:d:e:f:{check('x')}", "UnexpectedChecksum"
 
 
 def policy_string_examples():

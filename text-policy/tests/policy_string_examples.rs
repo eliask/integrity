@@ -269,9 +269,9 @@ fn the_presets_spelled_out_have_the_lengths_the_page_gives() {
         .filter(|digits| !digits.is_empty())
         .map(|digits| digits.parse().unwrap())
         .collect();
-    // "Spelled out, `prose@1` with `any` is N bytes and `label@1` with `any` is M."
-    let [_, prose, _, label] = numbers[..] else {
-        panic!("expected two lengths in {sentence:?}");
+    // "Spelled out, `prose@1` with `any` is N bytes, `label@1` with `any` is M, and `source@1` with `any` is K."
+    let [_, prose, _, label, _, source] = numbers[..] else {
+        panic!("expected three lengths in {sentence:?}");
     };
     let spelled = |preset| {
         PolicyBuilder::new(Edition::U18_0_2026)
@@ -284,4 +284,5 @@ fn the_presets_spelled_out_have_the_lengths_the_page_gives() {
     };
     assert_eq!(spelled(PresetId::PROSE_V1), prose);
     assert_eq!(spelled(PresetId::LABEL_V1), label);
+    assert_eq!(spelled(PresetId::SOURCE_V1), source);
 }
