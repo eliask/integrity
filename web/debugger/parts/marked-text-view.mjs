@@ -50,6 +50,12 @@ function el(tag, props = {}, ...children) {
 const BIDI_OPENING_CONTROLS = new Set([0x202a, 0x202b, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068]);
 const BIDI_BOUNDARY_CONTROLS = new Set([0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]);
 
+// How many characters measureMarkerPosition probes, one DOM measurement each, on either side of a
+// marker that has no width of its own. Each measurement costs time in proportion to the text, so
+// an unbounded walk made the work per input the marker count (at most 64) times the text length
+// squared, and a text of 12,000 zero-width spaces never finished.
+const MAX_GLYPH_PROBE = 24;
+
 const KIND_PRIORITY = { refuse: 3, repair: 2, structure: 1 };
 
 function groupMeasuredMarkers(measuredItems) {
@@ -639,7 +645,7 @@ export function createMarkedTextView(container, callbacks = {}) {
 
     // Walk backward on current line (e.g. collapsed ZWSP or CRLF at line end)
     let k = start;
-    while (k > 0 && text[k - 1] !== "\n") {
+    while (k > 0 && text[k - 1] !== "\n" && start - k < MAX_GLYPH_PROBE) {
       const r = document.createRange();
       r.setStart(mirrorTextNode, k - 1);
       r.setEnd(mirrorTextNode, k);
@@ -660,7 +666,7 @@ export function createMarkedTextView(container, callbacks = {}) {
 
     // Line start / index 0 (e.g. zero-width mark at start of line)
     let f = end;
-    while (f < textLen && text[f] !== "\n") {
+    while (f < textLen && text[f] !== "\n" && f - end < MAX_GLYPH_PROBE) {
       const r = document.createRange();
       r.setStart(mirrorTextNode, f);
       r.setEnd(mirrorTextNode, f + 1);

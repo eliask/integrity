@@ -570,6 +570,8 @@ function formatNeighborPair(prevSlice, nextSlice, prevItem, nextItem) {
   return `${formatNeighborDisplayLabel(prevSlice, prevItem)} and ${formatNeighborDisplayLabel(nextSlice, nextItem)}`;
 }
 
+const WORD_CONTEXT_LIMIT = 40;
+
 function buildAdjacentLineParts(lineStr, relStart, relEnd) {
   const leftChunk = visibleWordSlice(lineStr.slice(Math.max(0, relStart - 24), relStart))
     .replace(/\s+/g, " ")
@@ -609,17 +611,25 @@ export function buildCompactContextLine(sourceMap, nativeStart, nativeEnd, prevI
   const relStart = targetDispStart - lineDispStart;
   const relEnd = targetDispEnd - lineDispStart;
 
+  // A word longer than WORD_CONTEXT_LIMIT on either side is no snippet to quote, and walking it
+  // for each of up to 64 markers made the work grow with the text, so such a marker is described
+  // by the characters next to it instead.
+  const leftStop = Math.max(0, relStart - WORD_CONTEXT_LIMIT);
   let leftWordRel = relStart;
-  while (leftWordRel > 0 && lineStr[leftWordRel - 1] !== " " && lineStr[leftWordRel - 1] !== "\t") {
+  while (leftWordRel > leftStop && lineStr[leftWordRel - 1] !== " " && lineStr[leftWordRel - 1] !== "\t") {
     leftWordRel -= 1;
   }
+  const rightStop = Math.min(lineStr.length, relEnd + WORD_CONTEXT_LIMIT);
   let rightWordRel = relEnd;
-  while (rightWordRel < lineStr.length && lineStr[rightWordRel] !== " " && lineStr[rightWordRel] !== "\t") {
+  while (rightWordRel < rightStop && lineStr[rightWordRel] !== " " && lineStr[rightWordRel] !== "\t") {
     rightWordRel += 1;
   }
+  const wordTooLong =
+    (leftWordRel === leftStop && leftStop > 0 && lineStr[leftStop - 1] !== " " && lineStr[leftStop - 1] !== "\t") ||
+    (rightWordRel === rightStop && rightStop < lineStr.length && lineStr[rightStop] !== " " && lineStr[rightStop] !== "\t");
 
-  const leftText = visibleWordSlice(lineStr.slice(leftWordRel, relStart));
-  const rightText = visibleWordSlice(lineStr.slice(relEnd, rightWordRel));
+  const leftText = wordTooLong ? "" : visibleWordSlice(lineStr.slice(leftWordRel, relStart));
+  const rightText = wordTooLong ? "" : visibleWordSlice(lineStr.slice(relEnd, rightWordRel));
   const wordSnap = leftText || rightText ? `${leftText}|${rightText}` : null;
   const { leftPick, rightPick } = wordSnap ? { leftPick: "", rightPick: "" } : buildAdjacentLineParts(lineStr, relStart, relEnd);
   const lineSnippet =
