@@ -4142,3 +4142,27 @@ fn a_check_record_never_carries_a_raw_safety_set_character() {
     // SAFETY: Freed once.
     unsafe { tp_policy_free(policy) };
 }
+
+#[test]
+fn the_admission_record_writes_the_safety_set_as_escapes() {
+    let policy = build(&[
+        Set::Preset("prose@1"),
+        Set::Any,
+        Set::Action("bidi-controls@1", TP_ACTION_REJECT),
+    ]);
+    let (outcome, json) = admit_text(policy, "ok\u{200D}a\u{202E}\u{1F600}", true);
+    assert_eq!(outcome, TP_OUTCOME_REFUSE);
+    // The refused text is the diagnostic, with its direction control and joiner as escapes and its
+    // emoji, which is no hidden character, as itself.
+    assert!(
+        json.contains("\"text\":\"ok\\u200da\\u202e\u{1F600}\""),
+        "{json}"
+    );
+    assert!(
+        json.chars()
+            .all(|c| c.is_ascii_graphic() || c == ' ' || c == '\u{1F600}'),
+        "{json}"
+    );
+    // SAFETY: Freed once.
+    unsafe { tp_policy_free(policy) };
+}

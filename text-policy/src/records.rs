@@ -18,10 +18,8 @@ use text_policy::{
     Refused, Repair, RepairImpact, SourceEncoding, Spans, Subject, Violation, catalogue,
 };
 
-/// How strings are written: as JCS does, with non-ASCII text raw, or with every non-ASCII
-/// character and DEL escaped as `\uXXXX`, for output read in a terminal. The admission records
-/// are the first, whose bytes the conformance vectors fix; [`text`] writes the text the other
-/// records take from the input.
+/// How text from the input is written: with `ascii`, every non-ASCII character as `\uXXXX`, for
+/// output read in a terminal; without it, only the output-safety set of `edition`. See [`text`].
 #[derive(Clone, Copy)]
 pub(crate) struct Style {
     pub(crate) edition: Edition,
@@ -53,12 +51,13 @@ pub(crate) fn string(out: &mut (impl Write + ?Sized), value: &str, ascii: bool) 
     out.write_char('"')
 }
 
-/// Text a record outside the admission contract takes from the input, so that printing the record
-/// never shows a raw control, direction or invisible character: with `ascii`, every non-ASCII
-/// character and DEL as `\uXXXX`; without it, the output-safety set of `edition` (every
-/// character with a class, as [`Edition::classes`] gives them: controls, spaces other than
-/// U+0020, format characters, joiners, every variation selector, tags, private use, noncharacters
-/// and unassigned code points) as `\uXXXX`, and the rest, letters and emoji, raw.
+/// Text a record takes from the input, so that a stored or printed record never shows a raw
+/// control, direction or invisible character: with `ascii`, every non-ASCII character and DEL as
+/// lowercase `\uXXXX`; without it, the output-safety set of `edition` (every character with a
+/// class, as [`Edition::classes`] gives them: controls, spaces other than U+0020, format
+/// characters, joiners, every variation selector, tags, private use, noncharacters and unassigned
+/// code points) as `\uXXXX`, and the rest, letters and emoji, raw. [`string`] writes the fixed
+/// ASCII words of a record, and what the inspector and debugger write themselves.
 pub(crate) fn text(out: &mut (impl Write + ?Sized), style: Style, value: &str) -> fmt::Result {
     out.write_char('"')?;
     for c in value.chars() {
@@ -256,7 +255,7 @@ pub(crate) fn match_kind(
             scalar_name(out, style.edition, scalar)?;
             write!(out, ",\"scalar\":{}", u32::from(scalar))?;
         }
-        None => string(out, &kind.label(style.edition), style.ascii)?,
+        None => text(out, style, &kind.label(style.edition))?,
     }
     if let MatchKind::StyledCompatibility { tag, .. } = kind {
         write!(out, ",\"tag\":\"{}\"", tag.name())?;
@@ -428,7 +427,7 @@ pub(crate) fn diagnostic(
     out.write_str("{\"at\":")?;
     checkpoint(out, diagnostic.at())?;
     out.write_str(",\"text\":")?;
-    string(out, diagnostic.text(), style.ascii)?;
+    text(out, style, diagnostic.text())?;
     out.write_char('}')
 }
 
@@ -498,7 +497,7 @@ pub(crate) fn findings(
         match finding.scalar() {
             Some(scalar) => scalar_name(out, style.edition, scalar)?,
             None => match finding.name() {
-                Some(name) => string(out, &name, style.ascii)?,
+                Some(name) => text(out, style, &name)?,
                 None => out.write_str("null")?,
             },
         }
@@ -540,7 +539,7 @@ pub(crate) fn repair(
     out.write_str("{\"before\":")?;
     span_pair(out, repair.before())?;
     out.write_str(",\"replacement\":")?;
-    string(out, repair.replacement(), style.ascii)?;
+    text(out, style, repair.replacement())?;
     write!(out, ",\"rule\":\"{}\",\"source\":", repair.rule().as_str())?;
     attribution(out, &repair.source())?;
     out.write_str(",\"surviving\":")?;
