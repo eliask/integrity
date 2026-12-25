@@ -3435,7 +3435,10 @@ impl ReviewState {
             let ch = char::from(b);
             let kind = if b.is_ascii_alphabetic() {
                 ZwnjSideKind::OtherLetter
-            } else if b == b' ' || b == b'\n' || b.is_ascii_punctuation() {
+            } else if b == b' '
+                || b == b'\n'
+                || self.edition.unicode().major_category(ch) == MajorCategory::Punctuation
+            {
                 ZwnjSideKind::Passed
             } else {
                 ZwnjSideKind::Blocker

@@ -571,3 +571,16 @@ fn tier1_requires_clean_ascii_grapheme_state_after_prepend() {
         );
     }
 }
+
+#[test]
+fn tier1_classifies_ascii_symbols_as_zwnj_blockers() {
+    let prefix = "a".repeat(40);
+    for sym in ['$', '+', '<', '=', '>', '^', '`', '|', '~'] {
+        let text = format!("{prefix}l {sym} \u{200C}\u{0633}\u{06A9}");
+        let label = format!("zwnj_after_{:02X}", sym as u32);
+        let rev = review_checked(&label, &text, Medium::File);
+        assert_eq!(rev.outcome(), Outcome::Clear, "{label}");
+        assert_eq!(rev.reason_count(Reason::BoundaryNonJoiner), 1, "{label}");
+        assert_eq!(rev.reason_count(Reason::Joiner), 0, "{label}");
+    }
+}
