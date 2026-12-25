@@ -1937,7 +1937,7 @@ pub(super) fn changed_lines(
             .and_then(|last| location_range(&last.location()))
             .is_none_or(|range| file.adds_from(lines.line(range.start)));
     Changed {
-        reported: groups.len(),
+        reported: groups.iter().map(|group| group.places).sum(),
         other,
         undecided,
     }
@@ -2576,7 +2576,39 @@ fn grouped_violations(
             .push_str(&repertoire_remedy(edition, first, &script));
     }
     groups.sort_by_key(|group| group.range.as_ref().map_or(usize::MAX, |range| range.start));
-    (groups, other)
+    (merge_runs(groups), other)
+}
+
+/// `groups` with each run of identical places side by side reported once, with how many it
+/// holds, as `U+200B ZERO WIDTH SPACE (2 in a row)`: the volume of a report follows the places a
+/// reader must look at, and the count of places stays whole.
+fn merge_runs(groups: Vec<Grouped>) -> Vec<Grouped> {
+    let mut merged: Vec<(Grouped, usize)> = Vec::with_capacity(groups.len());
+    for group in groups {
+        if let Some((last, run)) = merged.last_mut()
+            && last.ids == group.ids
+            && last.message == group.message
+            && last.places == 1
+            && group.places == 1
+            && let (Some(before), Some(next)) = (&mut last.range, &group.range)
+            && before.end == next.start
+        {
+            before.end = next.end;
+            *run += 1;
+            continue;
+        }
+        merged.push((group, 1));
+    }
+    merged
+        .into_iter()
+        .map(|(mut group, run)| {
+            if run > 1 {
+                group.places = run;
+                let _ = write!(group.message, " ({run} in a row)");
+            }
+            group
+        })
+        .collect()
 }
 
 /// The lines a change added to one file, to tell which findings are on them.
@@ -4657,6 +4689,12 @@ pub(super) fn batch_summary(
                 Some(why) => writeln!(out, " ({})", markdown_text(why))?,
                 None => out.write_char('\n')?,
             }
+        }
+    } else if tally.named.len() < usize::try_from(tally.inputs).unwrap_or(usize::MAX) {
+        // The inputs to act on, after the lines of those that passed, so none is buried; each
+        // one's own lines say why.
+        for (words, name, _) in &tally.named {
+            writeln!(out, "  {words}: {name}")?;
         }
     }
     Ok(())

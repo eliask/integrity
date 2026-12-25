@@ -2133,8 +2133,9 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
     let output = pipe(&["-"], "e\u{0301}".as_bytes());
     assert!(text(&output).starts_with("<stdin>: no inspection warnings\n  UTF-8, 1 grapheme, 1 line\n  Typography: Not in NFC (1, first U+0065 U+0301 at 1:1, NFC U+00E9 LATIN SMALL LETTER E WITH ACUTE)\n"));
 
-    // A refusal keeps its first 64 violations whatever --findings asks for, and says so.
-    let many = "\u{202E}".repeat(100);
+    // A refusal keeps its first 64 violations whatever --findings asks for, and says so. The
+    // overrides stand apart, since a run side by side is one place to look at.
+    let many = "\u{202E}x".repeat(100);
     let output = pipe(
         &[
             "--detail",
@@ -3415,7 +3416,9 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
          bidi.rs:1:10: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
          to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls \
          bidi.rs\n\
-         checked 3 inputs: 1 refused, 1 unreadable, 1 passed\n"
+         checked 3 inputs: 1 refused, 1 unreadable, 1 passed\n\
+         \x20 unreadable: missing.rs\n\
+         \x20 refused: bidi.rs\n"
     );
     assert_eq!(
         std::str::from_utf8(&output.stderr).unwrap(),
@@ -4429,7 +4432,7 @@ fn skip_binary_skips_and_lists_inputs_that_are_not_text() {
         "{report}"
     );
     assert!(
-        report.ends_with("checked 4 inputs: 1 refused, 2 not checked, 1 passed\n"),
+        report.contains("checked 4 inputs: 1 refused, 2 not checked, 1 passed\n"),
         "{report}"
     );
     // A file that was not checked is a warning, never a quiet notice, and the summary names it.
@@ -6251,7 +6254,10 @@ fn lists_take_crlf_and_blank_lines_and_skip_what_is_not_a_file() {
          dir: not checked: not a file (a directory)\n\
          dangling: not checked: not a file (a symbolic link to a file that does not exist)\n\
          dirlink: not checked: not a file (a symbolic link to a directory)\n\
-         checked 5 inputs: 3 not checked, 2 passed\n"
+         checked 5 inputs: 3 not checked, 2 passed\n\
+         \x20 not checked: dir\n\
+         \x20 not checked: dangling\n\
+         \x20 not checked: dirlink\n"
     );
     let unread = run(&["--policy", "source@1", "--files-from", "list"]);
     assert_eq!(unread.status.code(), Some(2));
@@ -7072,4 +7078,25 @@ fn reports_point_to_the_command_that_covers_what_they_leave_out() {
         ),
         "{c1}"
     );
+}
+
+/// A run of identical places side by side is one line to look at, with how many it holds, in
+/// every format; the headline still counts every place. A batch lists what to act on last.
+#[test]
+fn runs_are_listed_once_and_a_batch_ends_with_what_to_act_on() {
+    let input = "a\u{200B}\u{200B}b\n".as_bytes();
+    let report = text(&pipe(&["--policy", "source@1", "-"], input)).to_owned();
+    assert!(
+        report.starts_with(
+            "<stdin>: source@1: refused: 2 places\n<stdin>:1:2: error[invisibles@1]: U+200B \
+             ZERO WIDTH SPACE (2 in a row)\n"
+        ),
+        "{report}"
+    );
+    let github = text(&pipe(
+        &["--policy", "source@1", "--format", "github", "-"],
+        input,
+    ))
+    .to_owned();
+    assert_eq!(github.matches("::error ").count(), 1, "{github}");
 }

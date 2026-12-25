@@ -3603,6 +3603,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         );
         let mut out = render::Output::new(args.report_bytes);
         let mut why = None;
+        let mut repaired = false;
         let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {
             Ok(checked) => {
                 let other = u64::try_from(checked.other).unwrap_or(u64::MAX);
@@ -3612,6 +3613,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                     tally.other_paths.push(path.as_encoded_bytes().to_vec());
                 }
                 tally.repaired += u64::from(checked.repaired);
+                repaired = checked.repaired;
                 if checked.undecided {
                     why = Some(render::UNDECIDED.to_owned());
                 }
@@ -3650,12 +3652,19 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             stdout.send(b",").map_err(fatal)?;
         }
         tally.add(outcome, exit, file_finding);
-        if !matches!(outcome, "pass" | "clear") {
-            tally.named.push((
-                render::outcome_words(outcome),
-                diagnostic::display_name(source.name.as_encoded_bytes(), shown::Shown::BROWSER),
-                why,
-            ));
+        if repaired || !matches!(outcome, "pass" | "clear") {
+            // A summary page reads raw letters; a terminal reads the report's own display.
+            let name = if args.format == Format::Github {
+                diagnostic::display_name(source.name.as_encoded_bytes(), shown::Shown::BROWSER)
+            } else {
+                source.display.clone()
+            };
+            let words = if repaired {
+                "repaired"
+            } else {
+                render::outcome_words(outcome)
+            };
+            tally.named.push((words, name, why));
         }
         let deliver = match (&args.writing, args.quiet) {
             (_, true) => false,
