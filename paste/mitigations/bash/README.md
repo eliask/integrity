@@ -1,6 +1,6 @@
 # Bash paste guard
 
-Use the guard to help Bash 5.3 keep pasted text in the editor and discard queued input after an interrupt. It was measured on Bash 5.3.9 only; later Bash releases change how Readline handles signals, so it may not protect them. With the guard on, a later line ran in 6/20 trials when a 64 KiB paste containing Ctrl+C was sent in one chunk to `cat` through tmux. Wait for the prompt before typing again, since the guard can discard keystrokes. [64 KiB tmux results](../../evidence/2026-12-10-default-guard.md#large-pastes) · [Keystroke results](../../evidence/2026-12-10-default-guard.md#typeahead)
+Filter pasted controls in your terminal first ([terminal paste settings](../terminals.md)); add this guard to help Bash 5.3 on Linux keep pasted text in the editor and discard queued input after an interrupt. It was measured on Bash 5.3.9 only. Bash devel and Bash 5.3 on OpenBSD change how Readline handles signals and still run later pasted lines even with `NOFLSH` on ([Readline NOFLSH results](../../evidence/2026-12-22-readline-noflsh.md)). With the guard on, a later line ran in 6/20 trials when a 64 KiB paste containing Ctrl+C was sent in one chunk to `cat` through tmux. Wait for the prompt before typing again, since the guard can discard keystrokes. [64 KiB tmux results](../../evidence/2026-12-10-default-guard.md#large-pastes) · [Keystroke results](../../evidence/2026-12-10-default-guard.md#typeahead)
 
 ## Install
 
@@ -37,7 +37,7 @@ echo paste-check-two
 
 Both lines should stay editable. If either prints its message before you press Enter, the paste reached Bash as typing. Press Ctrl+C to clear the input.
 
-## What the guard changes and where it stops
+## What the guard changes and its limits
 
 The terminal can add start and end markers around a paste so Bash’s line editor knows to insert the text for editing. The guard keeps the terminal setting `NOFLSH` on for the session. With that setting, a terminal signal leaves input in the queue, including an unread opening paste marker. An `EXIT` trap restores the previous setting. Setting a new `EXIT` trap replaces it.
 

@@ -12,7 +12,7 @@ settings_section = "xterm"
 terminal = "gnome-terminal"
 subject = "GNOME Terminal"
 setting = "Built-in filter"
-settings_section = "terminals-with-no-setting-available"
+settings_section = "built-in-filter-no-change-needed"
 
 [[terminal_defaults.rows]]
 terminal = "xfce4-terminal"
@@ -31,7 +31,7 @@ settings_section = "konsole"
 terminal = "alacritty"
 subject = "Alacritty"
 setting = "No setting"
-settings_section = "terminals-with-no-setting-available"
+settings_section = "no-filtering-setting"
 
 [[terminal_defaults.rows]]
 terminal = "kitty"
@@ -44,13 +44,13 @@ settings_section = "kitty"
 terminal = "foot"
 subject = "foot"
 setting = "Built-in filter"
-settings_section = "terminals-with-no-setting-available"
+settings_section = "built-in-filter-no-change-needed"
 
 [[terminal_defaults.rows]]
 terminal = "stterm"
 subject = "st"
 setting = "No setting"
-settings_section = "terminals-with-no-setting-available"
+settings_section = "no-filtering-setting"
 
 [[terminal_defaults.rows]]
 terminal = "rxvt-unicode"
@@ -64,19 +64,19 @@ settings_section = "rxvt-unicode"
 terminal = "sakura"
 subject = "Sakura"
 setting = "Built-in filter"
-settings_section = "terminals-with-no-setting-available"
+settings_section = "built-in-filter-no-change-needed"
 
 [[terminal_defaults.rows]]
 terminal = "lxterminal"
 subject = "LXTerminal"
 setting = "Built-in filter"
-settings_section = "terminals-with-no-setting-available"
+settings_section = "built-in-filter-no-change-needed"
 
 [[terminal_defaults.rows]]
 terminal = "wezterm"
 subject = "WezTerm"
 setting = "No setting"
-settings_section = "terminals-with-no-setting-available"
+settings_section = "no-filtering-setting"
 
 [[terminal_defaults.rows]]
 subject = "Ghostty 1.3.0 (advisory and source, unmeasured)"
@@ -136,8 +136,17 @@ bracketed_on = "Forwards the body with all three controls and sends the markers.
 bracketed_off = "Forwards the body and drops the markers."
 
 [[multiplexers.rows]]
+subject = "tmux"
+revision = "master (`b0b0698d`)"
+configuration = "host terminal paste"
+evidence = "[nicm’s change `44854257`][tmux-nicm] · [tmux report](../reports/tmux.md) · [Conformance by stage][conformance-tmux]"
+[multiplexers.rows.results]
+bracketed_on = "Escapes all three controls (as caret notation) and sends the markers. Remapped tty settings such as `stty intr %` or `stty istrip` still pass through."
+bracketed_off = "Escapes all three controls and drops the markers. Remapped tty settings still pass through."
+
+[[multiplexers.rows]]
 subject = "Zellij"
-revision = "upstream main (`34193e275`, reports 0.47.0)"
+revision = "0.45.1 and pre-#6155 upstream main (`34193e275`)"
 configuration = "recognized host paste"
 evidence = "[Interactive dispatch][zellij-input] · [Pane write][zellij-pane]"
 [multiplexers.rows.results]
@@ -146,9 +155,18 @@ bracketed_off = "Forwards all three and drops the markers."
 
 [[multiplexers.rows]]
 subject = "Zellij"
+revision = "upstream main (`f5cd002b5`, after #6155)"
+configuration = "recognized host paste"
+evidence = "[#6155][zellij-6155] · [Pane write after #6155][zellij-adjust-paste] · [Zellij report](../reports/zellij.md) · [Before and after #6155][conformance-zellij]"
+[multiplexers.rows.results]
+bracketed_on = "Removes all three controls before framing and sends both markers. Remapped tty settings such as `stty intr %` or `stty istrip` still pass through."
+bracketed_off = "Removes all three controls and drops the markers. Remapped tty settings still pass through."
+
+[[multiplexers.rows]]
+subject = "Zellij"
 revision = "(eliask/zellij `c4b878f1f`)"
 configuration = "recognized host paste"
-evidence = "[Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt)"
+evidence = "[Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt) · [Zellij report](../reports/zellij.md) · [Before and after #6155][conformance-zellij]"
 [multiplexers.rows.results]
 bracketed_on = "Removes all three and sends both markers. Refuses the paste on Linux and macOS when the pane’s current settings put an interrupt, quit or suspend key on a byte the paste can send, including the ESC in the markers, or strip input to seven bits."
 bracketed_off = "Same filter and refusal check. No markers are sent, so their ESC is not counted."
@@ -163,8 +181,24 @@ result = { text = "A later line ran in {} valid attempts with Ctrl+C and {} with
 
 [[tests.rows]]
 subject = "Zellij"
-revision = "upstream main and eliask/zellij"
+revision = "pre-#6155 upstream main (`34193e275`) and eliask/zellij"
 configuration = "pastes into unguarded `cat` in Bash and zsh"
 evidence = "[Zellij results by case](../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line)"
 [tests.rows.results]
 result = { text = "With interrupt reassigned to `%`, a later line ran in {} marked pastes on upstream main and {} on eliask/zellij, which refused every paste in that case. A later line ran in {} unmarked pastes carrying Ctrl+C on each build. Each total includes 20 pastes per shell.", trials = [{ ran = 40, valid = 40 }, { ran = 0, valid = 40 }, { ran = 40, valid = 40 }] }
+
+[[tests.rows]]
+subject = "tmux"
+revision = "master (`b0b0698d`)"
+configuration = "host and native pastes in the December 2026 conformance run"
+evidence = "[tmux conformance by stage][conformance-tmux]"
+[tests.rows.results]
+result = { text = "With the default `^C`, `^\\` and `^Z`, a later line ran in {} trials in Bash and zsh, host and native pastes alike. With the reader's tty set to `stty intr %` or `stty istrip`, a later line ran in {} trials into `cat`.", trials = [{ ran = 0, valid = 480 }, { ran = 80, valid = 80 }] }
+
+[[tests.rows]]
+subject = "Zellij"
+revision = "upstream main (`f5cd002b5`, after #6155)"
+configuration = "host and native pastes in the December 2026 conformance run"
+evidence = "[Zellij before and after #6155][conformance-zellij]"
+[tests.rows.results]
+result = { text = "With the default `^C`, `^\\` and `^Z`, a later line ran in {} trials in Bash and zsh, host and native pastes alike. With the reader's tty set to `stty intr %` or `stty istrip`, a later line ran in {} trials into `cat`.", trials = [{ ran = 0, valid = 480 }, { ran = 80, valid = 80 }] }

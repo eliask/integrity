@@ -1,6 +1,6 @@
 # Bash and zsh protection against pasted signal characters
 
-Install the single-file guard for your shell. Bash keeps `NOFLSH`, the terminal setting that preserves queued input when the terminal sends a signal, on through command exit. zsh sets it at the prompt and restores your previous setting during commands. With that setting off during commands, fewer pastes with two signal characters ran a later line, and a paste could get through as zsh took the terminal back. A late part of a paste can get past either guard. [Default guard results][defaults]
+Install the single-file guard for your shell. Bash keeps `NOFLSH`, the terminal setting that preserves queued input when the terminal sends a signal, on through command exit. zsh sets it at the prompt and restores your previous setting during commands. With that setting off during commands, fewer pastes with two signal characters ran a later line, and a paste could get through as zsh took the terminal back. A late part of a paste can get past either guard. The Bash guard was measured on Bash 5.3 on Linux: Bash devel and Bash 5.3 on OpenBSD abandon a paste on SIGINT even with `NOFLSH` on, and run the rest as typed commands. [Default guard results][defaults] · [Readline NOFLSH results][readline-noflsh]
 
 - [Install the Bash guard](../mitigations/bash/README.md)
 - [Install the zsh guard](../mitigations/zsh/README.md)
@@ -11,7 +11,7 @@ Wait for the prompt before typing again after Ctrl+C. Either guard can discard k
 
 The tables count pastes in which a later line ran without a separate press of Enter. The shell versions were Bash 5.3.9 and zsh 5.9.
 
-The session-wide zsh variant keeps `NOFLSH` on during commands and uses the same drain as the default.
+The session-wide zsh variant, measured beside the shipped guard but not shipped, keeps `NOFLSH` on during commands and uses the same drain as the default.
 
 <!-- BEGIN TABLE: timing-trials -->
 
@@ -82,11 +82,11 @@ Bracketed paste uses start and end markers so the editor inserts newlines withou
 
 ## Prompt cancellation and reentry
 
-When `NOFLSH` was on and the editor had already read the opening marker, Bash 5.3.9 kept the paste editable after Ctrl+C. ZLE, zsh 5.9's line editor, read to the closing marker and discarded the line. In both shells the editor handled the remaining text as part of the paste. [Split prompt results][races-prompt] · [Readline signal handling][rl-signals] · [zsh paste collector][zle-collector]
+When `NOFLSH` was on and the editor had already read the opening marker, Bash 5.3.9 on Linux kept the paste editable after Ctrl+C. Bash devel and Bash 5.3 on OpenBSD abandon the paste on SIGINT and run the rest as typed commands ([Readline NOFLSH results][readline-noflsh]). ZLE, zsh 5.9's line editor, read to the closing marker and discarded the line. On Linux, both shells' editors handled the remaining text as part of the paste. [Split prompt results][races-prompt] · [Readline signal handling][rl-signals] · [zsh paste collector][zle-collector]
 
 ## Foreground job handoff
 
-Bash and zsh turn off bracketed paste before running a command. The rest of a paste can reach the shell as typing when that command gives up the terminal. After an interrupt, quit or suspend status, the Bash guard checks briefly for queued input and the zsh guard polls immediately. Either returns silently if the queue is empty. After receiving input, the guard reads until 100 ms of quiet or a 2-second limit and reports discarded bytes or a timeout. [`__paste_guard_drain()` in `paste-guard.bash`][bash-drain] · [`__paste_guard_drain()` in `paste-guard.zsh`][zsh-drain]
+Bash and zsh turn off bracketed paste before running a command. The rest of a paste can reach the shell as typing when that command gives up the terminal. After an interrupt, quit or suspend status, both guards check for and drain queued input (details in the [Bash guard][bash-guard] and [zsh guard][zsh-guard] guides). [`__paste_guard_drain()` in `paste-guard.bash`][bash-drain] · [`__paste_guard_drain()` in `paste-guard.zsh`][zsh-drain]
 
 A delayed part can arrive after the drain returns. An ordinary exit such as `head -n1` can leave unread input for the next reader, and a command that catches the signal and keeps reading still owns the terminal. [Default guard limits][defaults] · [Ordinary exits and signal handling][configs] · [Sender framing at handoff][framing]
 
@@ -106,3 +106,6 @@ A delayed part can arrive after the drain returns. An ordinary exit such as `hea
 [typeahead]: ../evidence/2026-12-10-default-guard.md#typeahead
 [configs]: ../evidence/2026-12-10-guard-configurations.md
 [guard-record]: ../evidence/2026-12-10-guards.md#baseline-prompt-guard-and-one-shot-flush
+[readline-noflsh]: ../evidence/2026-12-22-readline-noflsh.md
+[bash-guard]: ../mitigations/bash/README.md
+[zsh-guard]: ../mitigations/zsh/README.md

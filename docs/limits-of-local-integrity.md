@@ -1,6 +1,6 @@
 # The limits of local integrity guarantees
 
-To find out whether a component can enforce a rule, give it two histories that require different decisions. Make everything it can observe identical. If you succeed, you have identified a distinction the design must preserve, recover or make unnecessary.
+To find out whether a component can enforce a rule, give it two event histories that require different decisions while making everything the component can observe identical. If you succeed, the design must preserve, recover, or eliminate that missing distinction.
 
 [Design and verify a text interface](framework.md) starts from the consequence the user needs. This note takes up the case where the component asked to deliver that consequence cannot tell when to act. Throughout, the content is untrusted, the components cooperate, and the transport between them can lose information or deliver input after the intended interaction has ended. A dishonest recipient is outside its scope.
 

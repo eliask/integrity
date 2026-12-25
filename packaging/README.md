@@ -1,6 +1,6 @@
 # Run text-inspect from PyPI or npm
 
-Run `uvx text-inspect FILE` with uv, or `npx text-inspect FILE` with Node.js. Both fetch the same `text-inspect` binary as the GitHub release archive for your platform. Installing them runs no code from the package: the only program that runs is `text-inspect` itself. Nothing is published yet: this folder builds the packages, and the release workflow attaches them to a draft release.
+Run `uvx text-inspect FILE` with uv, or `npx text-inspect FILE` with Node.js, to fetch and run the same `text-inspect` binary as the GitHub release archive for your platform. Nothing is published to PyPI or npm yet: this directory builds the packages, and the release workflow attaches them to a draft release. Installing them runs no package setup code; only `text-inspect` executes.
 
 ```sh
 uvx text-inspect FILE
@@ -59,14 +59,12 @@ Both outputs are byte-reproducible with the same zlib: anyone can rebuild the pa
 
 ### The library packages
 
-The same jobs build the `text-policy` Python package, the ctypes binding with the shared library, as one wheel per platform for PyPI, through [library-packages.sh](library-packages.sh). The wheels have no dependencies, and `pip install text-policy` takes the one for its platform:
+The same jobs build the `text-policy` Python package (the ctypes binding with its shared library) as one wheel per platform for PyPI, through [library-packages.sh](library-packages.sh). The wheels have no dependencies, and `pip install text-policy` selects the one for its platform:
 
-| Wheel tag | Runs on | Built by |
-|---|---|---|
-| `manylinux2014` (glibc 2.17), x86_64 and aarch64 | RHEL 7 and 8, Amazon Linux 2, Ubuntu 18.04 and newer, Debian 10 and newer | cargo-zigbuild, which links glibc 2.17, with the tool versions and hashes in [wheel-tools.txt](wheel-tools.txt) |
-| `musllinux_1_2`, x86_64 and aarch64 | Alpine 3.13 and newer | Rust inside the pypa musllinux image, pinned by digest; auditwheel adds libgcc_s, the unwinder that build links |
-| `macosx_10_12_x86_64`, `macosx_11_0_arm64` | macOS 10.12 and newer on Intel, 11 and newer on Apple silicon | the macOS jobs |
-| `win_amd64` | Windows 10 and newer on x64 | the Windows job, with the C runtime linked in |
+- **`manylinux2014` (`x86_64`, `aarch64`; glibc 2.17):** RHEL 7 and 8, Amazon Linux 2, Ubuntu 18.04+, Debian 10+. Built with `cargo-zigbuild`, which links glibc 2.17, using the tool versions and hashes in [wheel-tools.txt](wheel-tools.txt).
+- **`musllinux_1_2` (`x86_64`, `aarch64`):** Alpine 3.13+. Built in the pypa musllinux image, pinned by digest; `auditwheel` bundles `libgcc_s`, the unwinder that build links.
+- **`macosx_10_12_x86_64`, `macosx_11_0_arm64`:** macOS 10.12+ (Intel) and 11+ (Apple silicon), built on the macOS jobs.
+- **`win_amd64`:** Windows 10+ (x64), built on the Windows job with the C runtime linked in.
 
 The job confirms each Linux tag with `auditwheel show`, checks the macOS minimum and the Windows imports, installs each wheel that the runner can load, and lists the library's editions through it. These wheels are attested and attached beside the others.
 

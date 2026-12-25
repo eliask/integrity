@@ -65,7 +65,7 @@ At least twelve months before a removal, publish a notice that names the edition
 ### Migration
 
 1. **Inventory** every stored `tp1:` string that names the retiring edition. The edition is the string's second `:`-separated section, so the inventory is exact.
-2. **Construct** each successor policy explicitly: the same repertoire, rule actions, limits and BOM mode under the successor edition. In Rust, start `PolicyBuilder::new(successor)` and set the old policy's components; any writer of [Policy string 1](policy-string-1.md) gives the same string by replacing the edition section and recomputing the checksum.
+2. **Construct** each successor policy explicitly: the same repertoire, rule actions, limits and BOM mode under the successor edition. In Rust, call `policy.with_edition(successor)` (or start `PolicyBuilder::new(successor)` and set the old policy's components); any writer of [Policy string 1](policy-string-1.md) gives the same string by replacing the edition section and recomputing the checksum.
 3. **Compare** decisions and evidence on the original inputs you retained, in a build that installs both editions: outcome, accepted text, repair ledger and violations under the old and the new pin.
 4. **Review** every difference before adopting the successor.
 5. **Store** the new pins deliberately, for new evaluations.
@@ -91,7 +91,7 @@ Version 1 has exactly the members below.
 - **`id`**: Edition ID.
 - **`unicode`, `emoji`, `cldr`**: Version strings. Each must equal the corresponding component of `id`.
 - **`algorithms`**: Object with four keys `grapheme`, `normalization`, `script_extensions` and `emoji_sequences`. Each value has exactly `standard` (an `algorithm-standard` string), `revision` (positive integer) and `tailorings` (an array of distinct `tailoring-id` strings sorted in ASCII order). An empty tailoring set is an explicit `[]`. The edition fixes the standard, revision and tailorings for each key.
-- **`files`**: Object mapping each upstream snapshot's `input-file` filename to its lowercase `sha256-hex` content digest. Use pinned snapshot filenames, case preserved, without directory prefixes. Each name is unique. Canonical filename order follows JCS object key order.
+- **`files`**: Object mapping each upstream snapshot's `input-file` filename to its lowercase `sha256-hex` content digest. Use pinned snapshot filenames, case preserved, without directory prefixes. Each name is unique. Canonical filename order follows JSON Canonicalization Scheme (JCS) object key order.
 
 ## Identifier grammars
 
@@ -128,12 +128,10 @@ Hash the manifest's canonical UTF-8 bytes after the ASCII domain `text-policy-ed
 
 The manifest uses all 24 entries of the pinned `SHA256SUMS`, including the bundled upstream test corpora and Unicode notice. It uses each listed file's raw-byte hash. The whitespace, ordering and hash of the `SHA256SUMS` container are outside the digest preimage. [Pinned input list](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
 
-| Algorithm key | Standard and revision | Profile of the standard and tailorings |
-| --- | --- | --- |
-| `grapheme` | `uax-29` revision 49 | Default extended grapheme boundaries, including Indic conjunct and emoji rules. No tailoring. [UAX #29](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries) |
-| `normalization` | `uax-15` revision 58 | Canonical decomposition, ordering and composition, including Hangul. No tailoring. `non-nfc@1` separately defines its ledger segments. [UAX #15](https://www.unicode.org/reports/tr15/tr15-58.html) · [NFC records](core-1.md#nfc-records) |
-| `script_extensions` | `uax-24` revision 41 | Use the explicit `Script_Extensions` set where listed. Else use the singleton `Script` value, including the data's `Unknown` default. No tailoring. Script filtering by a rule or pack belongs to that definition. [UAX #24](https://www.unicode.org/reports/tr24/tr24-41.html) |
-| `emoji_sequences` | `uts-51` revision 31 | Use Emoji 18.0 RGI membership, variation sequences and qualification data. Apply `cldr-annex-c@1` for valid flag tag sequence membership below. The `emoji@1` matcher decides which facts count as matches and how to bound them. [UTS #51](https://www.unicode.org/reports/tr51/tr51-31.html) |
+- **`grapheme` (`uax-29` revision 49):** Default extended grapheme boundaries, including Indic conjunct and emoji rules. No tailoring. [UAX #29](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
+- **`normalization` (`uax-15` revision 58):** Canonical decomposition, ordering and composition, including Hangul. No tailoring. `non-nfc@1` separately defines its ledger segments. [UAX #15](https://www.unicode.org/reports/tr15/tr15-58.html) · [NFC records](core-1.md#nfc-records)
+- **`script_extensions` (`uax-24` revision 41):** Use the explicit `Script_Extensions` set where listed. Else use the singleton `Script` value, including the data's `Unknown` default. No tailoring. Script filtering by a rule or pack belongs to that definition. [UAX #24](https://www.unicode.org/reports/tr24/tr24-41.html)
+- **`emoji_sequences` (`uts-51` revision 31):** Use Emoji 18.0 RGI membership, variation sequences and qualification data. Apply `cldr-annex-c@1` for valid flag tag sequence membership below. The `emoji@1` matcher decides which facts count as matches and how to bound them. [UTS #51](https://www.unicode.org/reports/tr51/tr51-31.html)
 
 `cldr-annex-c@1` selects CLDR `subdivision.xml` subdivision IDs and `region.xml` three-digit region IDs whose `idStatus` is `regular`, `deprecated` or `macroregion`. Expand compact XML range tokens by enumerating their inclusive final-character range with the preceding prefix fixed. Form each sequence from U+1F3F4, each ID ASCII character plus U+E0000, and U+E007F. These supplement the RGI data as a separate membership fact. [UTS #51 Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences)
 
