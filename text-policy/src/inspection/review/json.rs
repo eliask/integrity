@@ -120,6 +120,38 @@ fn edition_json(out: &mut (impl Write + ?Sized), edition: Edition) -> fmt::Resul
 }
 
 fn complete(out: &mut (impl Write + ?Sized), review: &Review, ascii: bool) -> fmt::Result {
+    let items: Vec<&ReviewLocation> = review.locations().items().iter().collect();
+    complete_locations(out, review, &items, ascii)
+}
+
+/// Write the JSON of a completed [`Review`] keeping only its first `kept` locations, sorted in
+/// position order, without cloning the review or its locations.
+///
+/// # Errors
+///
+/// The error `out` returns.
+pub fn write_complete_json_in_position_order(
+    out: &mut (impl Write + ?Sized),
+    review: &Review,
+    kept: usize,
+    ascii: bool,
+) -> fmt::Result {
+    let items = review.locations().items();
+    let slice = items.get(..kept).unwrap_or(items);
+    let mut ordered: Vec<&ReviewLocation> = slice.iter().collect();
+    ordered.sort_by_key(|location| {
+        let range = location.location();
+        (range.start, range.end)
+    });
+    complete_locations(out, review, &ordered, ascii)
+}
+
+fn complete_locations(
+    out: &mut (impl Write + ?Sized),
+    review: &Review,
+    items: &[&ReviewLocation],
+    ascii: bool,
+) -> fmt::Result {
     out.write_str("{\"classes\":[")?;
     for (i, class) in ReviewClass::ALL.into_iter().enumerate() {
         if i > 0 {
@@ -145,10 +177,16 @@ fn complete(out: &mut (impl Write + ?Sized), review: &Review, ascii: bool) -> fm
     edition_json(out, review.edition())?;
     write!(out, ",\"format\":\"{INSPECTION_FORMAT}\",\"ingress\":")?;
     ingress_json(out, review.ingress())?;
-    out.write_str(",\"locations\":")?;
-    detail(out, review.locations(), |out, item| {
-        location(out, review.edition(), item, ascii)
-    })?;
+    let total = review.locations().total();
+    let truncated = u64::try_from(items.len()).map_or(true, |n| n < total);
+    out.write_str(",\"locations\":{\"items\":[")?;
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        location(out, review.edition(), item, ascii)?;
+    }
+    write!(out, "],\"total\":{total},\"truncated\":{truncated}}}")?;
     write!(
         out,
         ",\"medium\":\"{}\",\"outcome\":\"{}\",\"reasons\":[",
@@ -333,11 +371,70 @@ fn reasons(out: &mut (impl Write + ?Sized), reasons: Reasons) -> fmt::Result {
     out.write_char(']')
 }
 
-/// A scalar's Unicode name, or its category label, or null.
+/// A `fmt::Write` adapter that JSON-escapes every scalar written as ASCII (`write_report_string`
+/// with `ascii = true`) without allocating.
+struct JsonAsciiBody<'a, W: ?Sized> {
+    out: &'a mut W,
+    opened: bool,
+}
+
+impl<W: Write + ?Sized> Write for JsonAsciiBody<'_, W> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        if !self.opened {
+            self.out.write_char('"')?;
+            self.opened = true;
+        }
+        let mut safe_start = 0usize;
+        for (idx, c) in s.char_indices() {
+            if c.is_ascii() && (0x20..=0x7E).contains(&(c as u8)) && c != '"' && c != '\\' {
+                continue;
+            }
+            if let Some(prefix) = s.get(safe_start..idx)
+                && !prefix.is_empty()
+            {
+                self.out.write_str(prefix)?;
+            }
+            match c {
+                '"' => self.out.write_str("\\\"")?,
+                '\\' => self.out.write_str("\\\\")?,
+                '\x08' => self.out.write_str("\\b")?,
+                '\t' => self.out.write_str("\\t")?,
+                '\n' => self.out.write_str("\\n")?,
+                '\x0C' => self.out.write_str("\\f")?,
+                '\r' => self.out.write_str("\\r")?,
+                '\0'..='\u{1F}' | '\u{7F}'..='\u{9F}' => {
+                    write!(self.out, "\\u{:04x}", u32::from(c))?
+                }
+                _ => {
+                    for unit in c.encode_utf16(&mut [0; 2]) {
+                        write!(self.out, "\\u{unit:04x}")?;
+                    }
+                }
+            }
+            safe_start = idx + c.len_utf8();
+        }
+        if let Some(tail) = s.get(safe_start..)
+            && !tail.is_empty()
+        {
+            self.out.write_str(tail)?;
+        }
+        Ok(())
+    }
+}
+
+/// A scalar's Unicode name, or its category label, or null, written without allocating.
 fn name(out: &mut (impl Write + ?Sized), edition: Edition, scalar: char) -> fmt::Result {
-    match edition.unicode().scalar_display_name(scalar) {
-        Some(name) => string(out, &name, true),
-        None => out.write_str("null"),
+    let mut writer = JsonAsciiBody { out, opened: false };
+    if edition
+        .unicode()
+        .write_scalar_display_name(scalar, &mut writer)?
+    {
+        if !writer.opened {
+            writer.out.write_char('"')?;
+        }
+        writer.out.write_char('"')
+    } else {
+        writer.out.write_str("null")
     }
 }
 
@@ -406,6 +503,34 @@ mod tests {
             let mut out = String::new();
             string(&mut out, "a\u{1B}\u{7F}\u{85}\u{9B}b", ascii).unwrap();
             assert_eq!(out, "\"a\\u001b\\u007f\\u0085\\u009bb\"");
+        }
+    }
+
+    #[cfg(feature = "edition-u18")]
+    #[test]
+    fn complete_json_in_position_order_matches_cloned_path() {
+        use super::{write_complete_json_in_position_order, write_json};
+        use crate::inspection::review::{Medium, ReviewOutcome, ReviewRequest, review};
+        use crate::{Edition, Input, Options};
+
+        let request = ReviewRequest::new(Edition::U18_0_2026, Medium::File).unwrap();
+        let input = "a\u{200B}b\u{0007}c\u{202E}d\u{00A0}e\u{FFFD}f\u{0085}g";
+        let ReviewOutcome::Complete(rev) =
+            review(Input::str(input), &request, &Options::for_max_input(1024)).unwrap()
+        else {
+            panic!("expected complete review");
+        };
+        for kept in [0usize, 1, 2, 100] {
+            for ascii in [false, true] {
+                let mut direct = String::new();
+                write_complete_json_in_position_order(&mut direct, &rev, kept, ascii).unwrap();
+                let mut cloned = String::new();
+                let outcome = Ok(ReviewOutcome::Complete(
+                    rev.truncated(kept).in_position_order(),
+                ));
+                write_json(&mut cloned, &request, &outcome, ascii).unwrap();
+                assert_eq!(direct, cloned, "kept={kept} ascii={ascii}");
+            }
         }
     }
 }

@@ -561,6 +561,12 @@ fn build<'t>(
 
 /// Check that applying `items` to `original` gives `output`, without building it.
 fn verify(original: &str, output: &str, items: &[Item]) -> Result<(), ChangesError> {
+    if items.is_empty()
+        && std::ptr::eq(original.as_ptr(), output.as_ptr())
+        && original.len() == output.len()
+    {
+        return Ok(());
+    }
     let (mut o, mut c) = (0, 0);
     for item in items {
         let kept = original.get(o..item.original.0);

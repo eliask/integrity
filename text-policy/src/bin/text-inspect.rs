@@ -2968,8 +2968,14 @@ fn run_admission(
         (None, Admission::Pass(accepted)) => {
             let signature = accepted.ingress().consumed_signature();
             let end = signature.as_ref().map_or(0, |range| range.end);
-            decoded_slot = change_list::decode(args.encoding, &input, signature);
-            (decoded_slot.as_deref(), end)
+            if accepted.repairs().is_empty() {
+                (Some(accepted.as_str()), end)
+            } else if args.quiet && args.writing == Writing::None {
+                (None, end)
+            } else {
+                decoded_slot = change_list::decode(args.encoding, &input, signature);
+                (decoded_slot.as_deref(), end)
+            }
         }
         (None, Admission::Refuse(_)) => (None, 0),
     };
@@ -2981,7 +2987,11 @@ fn run_admission(
             proposed_changes(cleaned.transformed(), &options).ok()
         }
         (None, Admission::Pass(accepted), Some(original)) => {
-            changes(original, accepted, &options).ok()
+            if accepted.repairs().is_empty() && !args.format.json() {
+                None
+            } else {
+                changes(original, accepted, &options).ok()
+            }
         }
         _ => None,
     };
@@ -3058,6 +3068,7 @@ fn run_admission(
     let file_finding = checks.as_ref().is_some_and(|(_, found)| found.is_some());
     let mut written = render::Written::Nothing;
     if status == Status::Pass
+        && args.writing != Writing::None
         && let Admission::Pass(accepted) = admission
     {
         // The bytes written, which the output cap counts.

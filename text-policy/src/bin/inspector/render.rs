@@ -11,7 +11,7 @@ use text_policy::changes::Changes;
 use text_policy::inspection::Inspection;
 use text_policy::inspection::review::{
     Reason as ReviewReason, Review, ReviewClass, ReviewLocation, ReviewOutcome, ReviewRequest,
-    write_json,
+    write_complete_json_in_position_order, write_json,
 };
 use text_policy::transform::{Manual, Recipe, Transformed};
 use text_policy::{
@@ -3851,18 +3851,18 @@ pub(super) fn review(
         }
         if args.format.json() {
             out.write_str(",\"review\":")?;
-            let record = match result {
+            match result {
                 // The review keeps its best-ranked locations; the report lists them in position
                 // order.
                 Ok(review) => {
                     let kept = cut.keep(review.locations().items().len(), usize::MAX, 0);
-                    Ok(ReviewOutcome::Complete(
-                        review.truncated(kept).in_position_order(),
-                    ))
+                    write_complete_json_in_position_order(out, review, kept, true)?;
                 }
-                Err((failure, ingress)) => Ok(ReviewOutcome::InvalidEncoding(*failure, ingress)),
-            };
-            write_json(out, request, &record, true)?;
+                Err((failure, ingress)) => {
+                    let record = Ok(ReviewOutcome::InvalidEncoding(*failure, ingress));
+                    write_json(out, request, &record, true)?;
+                }
+            }
             file_checks(out, args, edition, &source.display, &mut locator, checks)?;
             if args.full_source && cut.detail() {
                 json_source(out, "source", input)?;
