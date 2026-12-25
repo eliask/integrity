@@ -422,24 +422,61 @@ def pack_variation_selector(vs):
     raise ValueError(f"unsupported variation selector U+{vs:04X}")
 
 
+def _encode_uleb128(value, out):
+    while value >= 0x80:
+        out.append((value & 0x7F) | 0x80)
+        value >>= 7
+    out.append(value)
+
+
+def _rust_bytes_hex(out, name, data, per_line=16):
+    chunked_table(out, name, "u8", (f"0x{b:02X}" for b in data), per_line)
+
+
 def variation_tables(data, out):
-    for name, filename in (
-        ("STANDARDIZED_VARIANTS", "StandardizedVariants.txt"),
-        ("IVD_SEQUENCES", "IVD_Sequences.txt"),
-    ):
-        packed = set()
-        for field, *_ in rows(data, filename):
-            parts = [int(cp, 16) for cp in field.split()]
-            assert len(parts) == 2, (filename, field)
-            base, vs = parts
-            assert 0 <= base <= 0x10FFFF, (filename, field)
-            packed.add((base << 9) | pack_variation_selector(vs))
-        ordered = sorted(packed)
-        out.write(f"\n#[rustfmt::skip]\npub(super) static {name}: &[u32] = &[\n")
-        for idx in range(0, len(ordered), 8):
-            chunk = ", ".join(f"0x{value:08X}" for value in ordered[idx:idx + 8])
-            out.write(f"    {chunk},\n")
-        out.write("];\n")
+    # StandardizedVariants stays a flat u32 slice (~5.7 KB).
+    packed = set()
+    for field, *_ in rows(data, "StandardizedVariants.txt"):
+        parts = [int(cp, 16) for cp in field.split()]
+        assert len(parts) == 2, ("StandardizedVariants.txt", field)
+        base, vs = parts
+        assert 0 <= base <= 0x10FFFF, ("StandardizedVariants.txt", field)
+        packed.add((base << 9) | pack_variation_selector(vs))
+    ordered = sorted(packed)
+    out.write("\n#[rustfmt::skip]\npub(super) static STANDARDIZED_VARIANTS: &[u32] = &[\n")
+    for idx in range(0, len(ordered), 8):
+        chunk = ", ".join(f"0x{value:08X}" for value in ordered[idx:idx + 8])
+        out.write(f"    {chunk},\n")
+    out.write("];\n")
+
+    # IVD_Sequences (~29.6k entries) uses fixed blocks of 128 sorted packed values with
+    # unsigned LEB128 deltas inside each block.
+    ivd_packed = set()
+    for field, *_ in rows(data, "IVD_Sequences.txt"):
+        parts = [int(cp, 16) for cp in field.split()]
+        assert len(parts) == 2, ("IVD_Sequences.txt", field)
+        base, vs = parts
+        assert 0 <= base <= 0x10FFFF, ("IVD_Sequences.txt", field)
+        ivd_packed.add((base << 9) | pack_variation_selector(vs))
+    ivd_ordered = sorted(ivd_packed)
+    block_size = 128
+    ivd_first = []
+    ivd_offsets = [0]
+    ivd_stream = bytearray()
+    for start in range(0, len(ivd_ordered), block_size):
+        block = ivd_ordered[start:start + block_size]
+        ivd_first.append(block[0])
+        prev = block[0]
+        for value in block[1:]:
+            delta = value - prev
+            assert delta > 0
+            _encode_uleb128(delta, ivd_stream)
+            prev = value
+        ivd_offsets.append(len(ivd_stream))
+    assert len(ivd_stream) <= 0xFFFF, len(ivd_stream)
+    chunked_table(out, "IVD_BLOCK_FIRST", "u32", (f"0x{v:08X}" for v in ivd_first), 8)
+    chunked_table(out, "IVD_BLOCK_OFFSETS", "u16", (f"{v}" for v in ivd_offsets), 16)
+    _rust_bytes_hex(out, "IVD_STREAM", ivd_stream, 16)
 
 
 def emoji_tables(data, out):

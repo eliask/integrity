@@ -319,7 +319,9 @@ pub(crate) struct EditionBackend {
     pub compose_hangul: fn(char, char) -> Result<Option<char>, normalization::NormalizationError>,
     pub decompose_hangul: fn(char) -> Option<([u32; 3], usize)>,
     pub standardized_variants: &'static [u32],
-    pub ivd_sequences: &'static [u32],
+    pub ivd_block_first: &'static [u32],
+    pub ivd_block_offsets: &'static [u16],
+    pub ivd_stream: &'static [u8],
     pub has_emoji_data: bool,
     #[cfg(feature = "emoji")]
     pub emoji_records: &'static [(u16, u8, u8)],
@@ -397,7 +399,9 @@ macro_rules! edition_backend {
             compose_hangul: $($normalization)::+::unicode_compose_hangul,
             decompose_hangul: $($normalization)::+::unicode_decompose_hangul,
             standardized_variants: $properties::STANDARDIZED_VARIANTS,
-            ivd_sequences: $properties::IVD_SEQUENCES,
+            ivd_block_first: $properties::IVD_BLOCK_FIRST,
+            ivd_block_offsets: $properties::IVD_BLOCK_OFFSETS,
+            ivd_stream: $properties::IVD_STREAM,
             has_emoji_data: cfg!(feature = "emoji"),
             #[cfg(feature = "emoji")]
             emoji_records: $properties::EMOJI_RECORDS,
@@ -450,6 +454,52 @@ const fn pack_variation_selector(selector: char) -> Option<u32> {
     } else {
         None
     }
+}
+
+fn contains_delta_packed(firsts: &[u32], offsets: &[u16], stream: &[u8], target: u32) -> bool {
+    let next = firsts.partition_point(|&first| first <= target);
+    let Some(block_idx) = next.checked_sub(1) else {
+        return false;
+    };
+    let Some(&first) = firsts.get(block_idx) else {
+        return false;
+    };
+    if first == target {
+        return true;
+    }
+    let (Some(&start), Some(&end)) = (offsets.get(block_idx), offsets.get(block_idx + 1)) else {
+        return false;
+    };
+    let Some(mut slice) = stream.get(usize::from(start)..usize::from(end)) else {
+        return false;
+    };
+    let mut cur = first;
+    while !slice.is_empty() && cur < target {
+        let mut delta = 0u32;
+        let mut shift = 0u32;
+        loop {
+            let Some((&byte, rest)) = slice.split_first() else {
+                return false;
+            };
+            slice = rest;
+            if shift > 28 {
+                return false;
+            }
+            delta |= u32::from(byte & 0x7F) << shift;
+            if (byte & 0x80) == 0 {
+                break;
+            }
+            shift += 7;
+        }
+        let Some(next_val) = cur.checked_add(delta) else {
+            return false;
+        };
+        cur = next_val;
+        if cur == target {
+            return true;
+        }
+    }
+    false
 }
 
 pub(crate) const fn pack_variation_sequence(base: char, selector: char) -> Option<u32> {
@@ -791,7 +841,12 @@ impl Edition {
         {
             return Some(VariationSequenceKind::Standardized);
         }
-        if self.backend.ivd_sequences.binary_search(&packed).is_ok() {
+        if contains_delta_packed(
+            self.backend.ivd_block_first,
+            self.backend.ivd_block_offsets,
+            self.backend.ivd_stream,
+            packed,
+        ) {
             return Some(VariationSequenceKind::Ideographic);
         }
         if self.has_emoji_data()
@@ -1132,7 +1187,9 @@ mod tests {
         (0x44, 0x42, 0x45), // 'D' + 'B' -> 'E'
     ];
     static TEST_STANDARDIZED_VARIANTS: &[u32] = &[((0x41u32) << 9) | 5]; // ('A', '\u{FE00}')
-    static TEST_IVD_SEQUENCES: &[u32] = &[((0x42u32) << 9) | 21]; // ('B', '\u{E0100}')
+    static TEST_IVD_BLOCK_FIRST: &[u32] = &[((0x42u32) << 9) | 21]; // ('B', '\u{E0100}')
+    static TEST_IVD_BLOCK_OFFSETS: &[u16] = &[0, 0];
+    static TEST_IVD_STREAM: &[u8] = &[];
 
     #[cfg(feature = "emoji")]
     static TEST_EMOJI_RECORDS: &[(u16, u8, u8)] = &[
@@ -1189,7 +1246,9 @@ mod tests {
         compose_hangul: test_compose_hangul,
         decompose_hangul: test_decompose_hangul,
         standardized_variants: TEST_STANDARDIZED_VARIANTS,
-        ivd_sequences: TEST_IVD_SEQUENCES,
+        ivd_block_first: TEST_IVD_BLOCK_FIRST,
+        ivd_block_offsets: TEST_IVD_BLOCK_OFFSETS,
+        ivd_stream: TEST_IVD_STREAM,
         has_emoji_data: cfg!(feature = "emoji"),
         #[cfg(feature = "emoji")]
         emoji_records: TEST_EMOJI_RECORDS,
