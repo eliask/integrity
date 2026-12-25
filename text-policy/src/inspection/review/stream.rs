@@ -3050,11 +3050,13 @@ impl ReviewStream {
             let scalars = Detail::new(kept_items, loc.scalars.total());
             let all_reasons = Reasons(loc.secondary | loc.reason.bit());
             let tags = if all_reasons.contains(Reason::TagPayload) {
-                loc.extra
-                    .as_ref()
-                    .and_then(|e| e.tags)
-                    .map(TagPrefix::to_tag_text)
-                    .transpose()?
+                Some(match loc.extra.as_ref().and_then(|e| e.tags) {
+                    Some(tp) => tp.to_tag_text()?,
+                    None => super::TagText {
+                        text: String::new(),
+                        length: 0,
+                    },
+                })
             } else {
                 None
             };

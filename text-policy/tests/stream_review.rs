@@ -584,3 +584,27 @@ fn tier1_classifies_ascii_symbols_as_zwnj_blockers() {
         assert_eq!(rev.reason_count(Reason::Joiner), 0, "{label}");
     }
 }
+
+#[test]
+fn tag_payload_without_ascii_chars_still_emits_empty_tag_text() {
+    let cancel_chain = format!("a{}b", "\u{E007F}".repeat(40));
+    let lang_chain = format!("a{}b", "\u{E0001}".repeat(40));
+    for (label, text) in [
+        ("cancel_only", "a\u{E007F}b"),
+        ("lang_only", "a\u{E0001}b"),
+        ("cancel_chain", cancel_chain.as_str()),
+        ("lang_chain", lang_chain.as_str()),
+    ] {
+        let rev = review_checked(label, text, Medium::String);
+        let loc = rev
+            .locations()
+            .items()
+            .iter()
+            .find(|l| l.reason() == Reason::TagPayload)
+            .expect("tag-payload location");
+        let tags = loc.tags().expect("TagText must be present");
+        assert_eq!(tags.text(), "", "{label}");
+        assert_eq!(tags.length(), 0, "{label}");
+        assert!(!tags.is_truncated(), "{label}");
+    }
+}
