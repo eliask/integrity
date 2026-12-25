@@ -3461,7 +3461,7 @@ fn review_note(
     medium: Medium,
 ) -> Option<render::ReviewNote> {
     let request = match ReviewRequest::new(edition, medium) {
-        Ok(request) => request,
+        Ok(request) => request.shown(0),
         Err(error) => return Some(render::ReviewNote::Unfinished(error.to_string())),
     };
     let found = match review(input, &request, &args.caps) {
