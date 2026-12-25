@@ -306,19 +306,24 @@ pub(crate) struct EditionBackend {
     pub grapheme_classes: usize,
     pub grapheme_extender_mask: u32,
     pub grapheme_dfa: &'static [u8],
-    pub script_names: &'static [(&'static str, Script)],
-    pub letter_scripts: &'static [(u32, u32, Option<ScriptSet>)],
-    pub mark_scripts: &'static [(u32, u32, Option<ScriptSet>)],
-    pub flag_ids: &'static [&'static str],
-    pub canonical_combining_class: &'static [(u32, u8)],
-    pub canonical_decomposition: &'static [(u32, u32, u8)],
+    pub script_codes: &'static [u8],
+    pub script_sets: &'static [ScriptSet],
+    pub letter_scripts: &'static [(u32, u16, u16)],
+    pub mark_scripts: &'static [(u32, u16, u16)],
+    pub flag_ids_bytes: &'static [u8],
+    pub flag_ids_offsets: &'static [u16],
+    pub canonical_combining_class: &'static [u32],
+    pub canonical_decomposition_keys: &'static [u32],
+    pub canonical_decomposition_offsets: &'static [u16],
     pub canonical_decomposition_chars: &'static [u32],
-    pub composition: &'static [(u32, u32, u32)],
+    pub composition: &'static [u64],
     pub modern_hangul_lead: fn(char) -> bool,
     pub compose_hangul: fn(char, char) -> Result<Option<char>, normalization::NormalizationError>,
     pub decompose_hangul: fn(char) -> Option<([u32; 3], usize)>,
     pub standardized_variants: &'static [u32],
-    pub ivd_sequences: &'static [u32],
+    pub ivd_block_first: &'static [u32],
+    pub ivd_block_offsets: &'static [u16],
+    pub ivd_stream: &'static [u8],
     pub has_emoji_data: bool,
     #[cfg(feature = "emoji")]
     pub emoji_records: &'static [(u16, u8, u8)],
@@ -376,12 +381,22 @@ macro_rules! edition_backend {
             grapheme_classes: $properties::GRAPHEME_CLASSES,
             grapheme_extender_mask: $properties::GRAPHEME_EXTENDER_MASK,
             grapheme_dfa: $properties::GRAPHEME_DFA,
-            script_names: $properties::SCRIPT_NAMES,
+            script_codes: $properties::SCRIPT_CODES,
+            script_sets: $properties::SCRIPT_SETS,
             letter_scripts: $properties::LETTER_SCRIPTS,
             mark_scripts: $properties::MARK_SCRIPTS,
-            flag_ids: $properties::FLAG_IDS,
+            #[cfg(feature = "emoji")]
+            flag_ids_bytes: &[],
+            #[cfg(feature = "emoji")]
+            flag_ids_offsets: &[],
+            #[cfg(not(feature = "emoji"))]
+            flag_ids_bytes: $properties::FLAG_IDS_BYTES,
+            #[cfg(not(feature = "emoji"))]
+            flag_ids_offsets: $properties::FLAG_IDS_OFFSETS,
             canonical_combining_class: $($normalization)::+::CANONICAL_COMBINING_CLASS,
-            canonical_decomposition: $($normalization)::+::CANONICAL_DECOMPOSITION,
+            canonical_decomposition_keys: $($normalization)::+::CANONICAL_DECOMPOSITION_KEYS,
+            canonical_decomposition_offsets:
+                $($normalization)::+::CANONICAL_DECOMPOSITION_OFFSETS,
             canonical_decomposition_chars:
                 $($normalization)::+::CANONICAL_DECOMPOSITION_CHARS,
             composition: $($normalization)::+::COMPOSITION,
@@ -389,7 +404,9 @@ macro_rules! edition_backend {
             compose_hangul: $($normalization)::+::unicode_compose_hangul,
             decompose_hangul: $($normalization)::+::unicode_decompose_hangul,
             standardized_variants: $properties::STANDARDIZED_VARIANTS,
-            ivd_sequences: $properties::IVD_SEQUENCES,
+            ivd_block_first: $properties::IVD_BLOCK_FIRST,
+            ivd_block_offsets: $properties::IVD_BLOCK_OFFSETS,
+            ivd_stream: $properties::IVD_STREAM,
             has_emoji_data: cfg!(feature = "emoji"),
             #[cfg(feature = "emoji")]
             emoji_records: $properties::EMOJI_RECORDS,
@@ -442,6 +459,52 @@ const fn pack_variation_selector(selector: char) -> Option<u32> {
     } else {
         None
     }
+}
+
+fn contains_delta_packed(firsts: &[u32], offsets: &[u16], stream: &[u8], target: u32) -> bool {
+    let next = firsts.partition_point(|&first| first <= target);
+    let Some(block_idx) = next.checked_sub(1) else {
+        return false;
+    };
+    let Some(&first) = firsts.get(block_idx) else {
+        return false;
+    };
+    if first == target {
+        return true;
+    }
+    let (Some(&start), Some(&end)) = (offsets.get(block_idx), offsets.get(block_idx + 1)) else {
+        return false;
+    };
+    let Some(mut slice) = stream.get(usize::from(start)..usize::from(end)) else {
+        return false;
+    };
+    let mut cur = first;
+    while !slice.is_empty() && cur < target {
+        let mut delta = 0u32;
+        let mut shift = 0u32;
+        loop {
+            let Some((&byte, rest)) = slice.split_first() else {
+                return false;
+            };
+            slice = rest;
+            if shift > 28 {
+                return false;
+            }
+            delta |= u32::from(byte & 0x7F) << shift;
+            if (byte & 0x80) == 0 {
+                break;
+            }
+            shift += 7;
+        }
+        let Some(next_val) = cur.checked_add(delta) else {
+            return false;
+        };
+        cur = next_val;
+        if cur == target {
+            return true;
+        }
+    }
+    false
 }
 
 pub(crate) const fn pack_variation_sequence(base: char, selector: char) -> Option<u32> {
@@ -555,17 +618,30 @@ impl Edition {
 
     /// Look up a concrete script handle by its UCD short script name (for example `"Latn"`).
     pub const fn script_from_name(&self, name: &str) -> Option<Script> {
-        let mut entries = self.backend.script_names;
-        while !entries.is_empty() {
-            let mid = entries.len() / 2;
-            let (left, right) = entries.split_at(mid);
-            let Some((entry, rest)) = right.split_first() else {
-                break;
-            };
-            match cmp_bytes(entry.0.as_bytes(), name.as_bytes()) {
-                Ordering::Equal => return Some(entry.1),
-                Ordering::Less => entries = rest,
-                Ordering::Greater => entries = left,
+        if name.len() != 4 {
+            return None;
+        }
+        let codes = self.backend.script_codes;
+        let count = codes.len() / 4;
+        let mut lo = 0usize;
+        let mut hi = count;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let (_, right) = codes.split_at(mid * 4);
+            if right.len() < 4 {
+                return None;
+            }
+            let (entry, _) = right.split_at(4);
+            match cmp_bytes(entry, name.as_bytes()) {
+                Ordering::Equal => {
+                    if mid > u16::MAX as usize {
+                        return None;
+                    }
+                    #[allow(clippy::cast_possible_truncation)]
+                    return Some(Script::from_bit(mid as u16));
+                }
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
             }
         }
         None
@@ -588,12 +664,16 @@ impl Edition {
 
     /// Effective scripts for a letter, excluding Common and Inherited, under this edition.
     pub fn letter_scripts(&self, scalar: char) -> Option<ScriptSet> {
-        range_value(self.backend.letter_scripts, scalar)
+        script_range_value(
+            self.backend.letter_scripts,
+            self.backend.script_sets,
+            scalar,
+        )
     }
 
     /// Effective scripts for a combining mark, excluding Common and Inherited, under this edition.
     pub fn mark_scripts(&self, scalar: char) -> Option<ScriptSet> {
-        range_value(self.backend.mark_scripts, scalar)
+        script_range_value(self.backend.mark_scripts, self.backend.script_sets, scalar)
     }
 
     /// Joining type of `scalar` under this edition.
@@ -610,7 +690,47 @@ impl Edition {
 
     /// Whether `id` is a valid CLDR Annex C flag tag payload under this edition.
     pub fn is_flag_id(&self, id: &str) -> bool {
-        self.backend.flag_ids.binary_search(&id).is_ok()
+        #[cfg(feature = "emoji")]
+        if self.has_emoji_data() && self.backend.flag_ids_offsets.is_empty() {
+            let Some(mut cursor) = self.emoji_cursor().step('\u{1F3F4}') else {
+                return false;
+            };
+            for byte in id.bytes() {
+                if !(0x20..=0x7E).contains(&byte) {
+                    return false;
+                }
+                let Some(tag) = char::from_u32(0xE0000 + u32::from(byte)) else {
+                    return false;
+                };
+                let Some(next) = cursor.step(tag) else {
+                    return false;
+                };
+                cursor = next;
+            }
+            return cursor
+                .step('\u{E007F}')
+                .is_some_and(|end| end.facts().contains(emoji::SequenceFacts::VALID_FLAG_TAG));
+        }
+        let target = id.as_bytes();
+        let bytes = self.backend.flag_ids_bytes;
+        let offsets = self.backend.flag_ids_offsets;
+        let mut lo = 0usize;
+        let mut hi = offsets.len().saturating_sub(1);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let (Some(&start), Some(&end)) = (offsets.get(mid), offsets.get(mid + 1)) else {
+                return false;
+            };
+            let Some(entry) = bytes.get(usize::from(start)..usize::from(end)) else {
+                return false;
+            };
+            match entry.cmp(target) {
+                Ordering::Equal => return true,
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+            }
+        }
+        false
     }
 
     /// Create a grapheme-boundary scanner for this edition.
@@ -743,7 +863,12 @@ impl Edition {
         {
             return Some(VariationSequenceKind::Standardized);
         }
-        if self.backend.ivd_sequences.binary_search(&packed).is_ok() {
+        if contains_delta_packed(
+            self.backend.ivd_block_first,
+            self.backend.ivd_block_offsets,
+            self.backend.ivd_stream,
+            packed,
+        ) {
             return Some(VariationSequenceKind::Ideographic);
         }
         if self.has_emoji_data()
@@ -934,6 +1059,23 @@ pub enum JoiningType {
     Transparent,
 }
 
+pub(crate) fn script_range_value(
+    table: &[(u32, u16, u16)],
+    sets: &[ScriptSet],
+    scalar: char,
+) -> Option<ScriptSet> {
+    let cp = u32::from(scalar);
+    let next = table.partition_point(|&(start, _, _)| start <= cp);
+    let &(start, len_minus_1, set_idx) = next.checked_sub(1).and_then(|i| table.get(i))?;
+    let end = start.checked_add(u32::from(len_minus_1))?;
+    if cp <= end {
+        sets.get(usize::from(set_idx)).copied()
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn range_value<T: Copy + Default>(table: &[(u32, u32, T)], scalar: char) -> T {
     let cp = u32::from(scalar);
     let next = table.partition_point(|&(start, _, _)| start <= cp);
@@ -1035,18 +1177,16 @@ mod tests {
     static TEST_MAJOR_CATEGORY: &[(u32, u32, MajorCategory)] =
         &[(0x41, 0x41, MajorCategory::Symbol)];
     static TEST_MARKS: &[(u32, u32, bool)] = &[(0x5A, 0x5A, true)];
-    static TEST_SCRIPT_NAMES: &[(&str, Script)] = &[
-        ("TestA", Script::from_bit(4)),
-        ("TestB", Script::from_bit(5)),
+    static TEST_SCRIPT_CODES: &[u8] = b"TstATstB";
+    static TEST_SCRIPT_SETS: &[ScriptSet] = &[
+        ScriptSet::from_raw([1, 0, 0]),
+        ScriptSet::from_raw([2, 0, 0]),
     ];
-    static TEST_LETTER_SCRIPTS: &[(u32, u32, Option<ScriptSet>)] = &[
-        (0x31, 0x31, Some(ScriptSet::from_raw([0x20, 0, 0]))),
-        (0x41, 0x41, Some(ScriptSet::from_raw([0x10, 0, 0]))),
-    ];
-    static TEST_MARK_SCRIPTS: &[(u32, u32, Option<ScriptSet>)] =
-        &[(0x5A, 0x5A, Some(ScriptSet::from_raw([0x10, 0, 0])))];
+    static TEST_LETTER_SCRIPTS: &[(u32, u16, u16)] = &[(0x31, 0, 1), (0x41, 0, 0)];
+    static TEST_MARK_SCRIPTS: &[(u32, u16, u16)] = &[(0x5A, 0, 0)];
     static TEST_JOINING_TYPE: &[(u32, u32, JoiningType)] = &[(0x41, 0x41, JoiningType::Dual)];
-    static TEST_FLAG_IDS: &[&str] = &["zz01", "zz99"];
+    static TEST_FLAG_IDS_BYTES: &[u8] = b"zz01zz99";
+    static TEST_FLAG_IDS_OFFSETS: &[u16] = &[0, 4, 8];
 
     // Grapheme Break indices:
     // 3 = Control, 9 = Extend, 10 = ZWJ, 12 = Prepend, 13 = Regional_Indicator
@@ -1071,19 +1211,20 @@ mod tests {
         (0x43, 0x43, 1), // 'C'
         (0x4C, 0x4C, 1), // 'L'
     ];
-    static TEST_COMBINING_CLASS: &[(u32, u8)] = &[
-        (0x42, 220), // 'B'
-        (0x43, 230), // 'C'
+    static TEST_COMBINING_CLASS: &[u32] = &[
+        (0x42 << 8) | 220, // 'B'
+        (0x43 << 8) | 230, // 'C'
     ];
-    static TEST_DECOMPOSITION: &[(u32, u32, u8)] = &[
-        (0x41, 0, 3), // 'A' -> ['D', 'C', 'B']
-    ];
+    static TEST_DECOMPOSITION_KEYS: &[u32] = &[0x41]; // 'A' -> ['D', 'C', 'B']
+    static TEST_DECOMPOSITION_OFFSETS: &[u16] = &[0, 3];
     static TEST_DECOMPOSITION_CHARS: &[u32] = &[0x44, 0x43, 0x42];
-    static TEST_COMPOSITION: &[(u32, u32, u32)] = &[
-        (0x44, 0x42, 0x45), // 'D' + 'B' -> 'E'
+    static TEST_COMPOSITION: &[u64] = &[
+        (0x44 << 42) | (0x42 << 21) | 0x45, // 'D' + 'B' -> 'E'
     ];
     static TEST_STANDARDIZED_VARIANTS: &[u32] = &[((0x41u32) << 9) | 5]; // ('A', '\u{FE00}')
-    static TEST_IVD_SEQUENCES: &[u32] = &[((0x42u32) << 9) | 21]; // ('B', '\u{E0100}')
+    static TEST_IVD_BLOCK_FIRST: &[u32] = &[((0x42u32) << 9) | 21]; // ('B', '\u{E0100}')
+    static TEST_IVD_BLOCK_OFFSETS: &[u16] = &[0, 0];
+    static TEST_IVD_STREAM: &[u8] = &[];
 
     #[cfg(feature = "emoji")]
     static TEST_EMOJI_RECORDS: &[(u16, u8, u8)] = &[
@@ -1127,19 +1268,24 @@ mod tests {
         grapheme_classes: generated_properties::GRAPHEME_CLASSES,
         grapheme_extender_mask: generated_properties::GRAPHEME_EXTENDER_MASK,
         grapheme_dfa: generated_properties::GRAPHEME_DFA,
-        script_names: TEST_SCRIPT_NAMES,
+        script_codes: TEST_SCRIPT_CODES,
+        script_sets: TEST_SCRIPT_SETS,
         letter_scripts: TEST_LETTER_SCRIPTS,
         mark_scripts: TEST_MARK_SCRIPTS,
-        flag_ids: TEST_FLAG_IDS,
+        flag_ids_bytes: TEST_FLAG_IDS_BYTES,
+        flag_ids_offsets: TEST_FLAG_IDS_OFFSETS,
         canonical_combining_class: TEST_COMBINING_CLASS,
-        canonical_decomposition: TEST_DECOMPOSITION,
+        canonical_decomposition_keys: TEST_DECOMPOSITION_KEYS,
+        canonical_decomposition_offsets: TEST_DECOMPOSITION_OFFSETS,
         canonical_decomposition_chars: TEST_DECOMPOSITION_CHARS,
         composition: TEST_COMPOSITION,
         modern_hangul_lead: test_modern_hangul_lead,
         compose_hangul: test_compose_hangul,
         decompose_hangul: test_decompose_hangul,
         standardized_variants: TEST_STANDARDIZED_VARIANTS,
-        ivd_sequences: TEST_IVD_SEQUENCES,
+        ivd_block_first: TEST_IVD_BLOCK_FIRST,
+        ivd_block_offsets: TEST_IVD_BLOCK_OFFSETS,
+        ivd_stream: TEST_IVD_STREAM,
         has_emoji_data: cfg!(feature = "emoji"),
         #[cfg(feature = "emoji")]
         emoji_records: TEST_EMOJI_RECORDS,
@@ -1224,8 +1370,8 @@ mod tests {
         assert!(!Edition::U18_0_2026.is_mark('Z'));
         assert!(Edition::U18_0_2026.is_mark('\u{0301}'));
 
-        let test_a = TEST_EDITION.script_from_name("TestA").unwrap();
-        let test_b = TEST_EDITION.script_from_name("TestB").unwrap();
+        let test_a = TEST_EDITION.script_from_name("TstA").unwrap();
+        let test_b = TEST_EDITION.script_from_name("TstB").unwrap();
         assert_eq!(TEST_EDITION.script_from_name("Latn"), None);
         assert_eq!(
             TEST_EDITION.letter_scripts('A'),
@@ -1632,8 +1778,12 @@ mod tests {
         assert!(u18.letter_scripts('\u{02B9}').unwrap().is_empty()); // Common letter
         assert_eq!(u18.letter_scripts('1'), None);
 
-        for [a, b] in generated_properties::SCRIPT_NAMES.array_windows() {
-            assert!(a.0 < b.0, "SCRIPT_NAMES not strictly sorted");
+        for [a, b] in generated_properties::SCRIPT_CODES
+            .chunks_exact(4)
+            .collect::<Vec<_>>()
+            .array_windows()
+        {
+            assert!(a < b, "SCRIPT_CODES not strictly sorted");
         }
     }
 

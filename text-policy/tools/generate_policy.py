@@ -242,11 +242,37 @@ def transform_tables(out, unicode_data):
         return "".join(f"\\u{{{scalar:04X}}}" for scalar in scalars)
 
     # Each scalar whose full compatibility decomposition differs from its full canonical one,
-    # with the compatibility decomposition, which NFC then composes.
-    table(out, "COMPATIBILITY", "(char, &str)", (
-        f"('{escaped([cp])}', \"{escaped(full(cp, True))}\")"
-        for cp in sorted(mappings) if full(cp, True) != full(cp, False)
-    ))
+    # with the compatibility decomposition, which NFC then composes. Stored as pointer-free
+    # sorted keys, monotonic UTF-8 byte offsets and one concatenated string to avoid per-entry
+    # pointers and relocations.
+    compat_keys = []
+    compat_offsets = [0]
+    compat_buf = bytearray()
+    for cp in sorted(mappings):
+        target = full(cp, True)
+        if target != full(cp, False):
+            encoded = "".join(chr(scalar) for scalar in target).encode("utf-8")
+            compat_keys.append(cp)
+            compat_buf.extend(encoded)
+            compat_offsets.append(len(compat_buf))
+    assert len(compat_buf) <= 0xFFFF, len(compat_buf)
+    chunked_table(out, "COMPATIBILITY_KEYS", "u32", (f"0x{cp:X}" for cp in compat_keys), 8)
+    chunked_table(out, "COMPATIBILITY_OFFSETS", "u16", (f"{off}" for off in compat_offsets), 16)
+    compat_str = compat_buf.decode("utf-8")
+    out.write("\n#[rustfmt::skip]\npub(super) const COMPATIBILITY_STR: &str = \"")
+    for idx, ch in enumerate(compat_str):
+        if idx > 0 and idx % 16 == 0 and ch != " ":
+            out.write("\\\n    ")
+        code = ord(ch)
+        if code == 0x22:
+            out.write(r'\"')
+        elif code == 0x5C:
+            out.write(r"\\")
+        elif 0x20 <= code < 0x7F:
+            out.write(ch)
+        else:
+            out.write(f"\\u{{{code:04X}}}")
+    out.write("\";\n")
     # U+3000 IDEOGRAPHIC SPACE is <wide> too, but fold-width keeps it, as width-forms@1 does.
     width = []
     for cp in sorted(mappings):

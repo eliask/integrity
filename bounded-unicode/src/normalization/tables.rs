@@ -22,7 +22,9 @@ pub(crate) use combining_class::CANONICAL_COMBINING_CLASS;
 #[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
 pub(crate) use composition::COMPOSITION;
 #[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
-pub(crate) use decomposition::{CANONICAL_DECOMPOSITION, CANONICAL_DECOMPOSITION_CHARS};
+pub(crate) use decomposition::{
+    CANONICAL_DECOMPOSITION_CHARS, CANONICAL_DECOMPOSITION_KEYS, CANONICAL_DECOMPOSITION_OFFSETS,
+};
 
 fn checked_scalar(table: &'static str, index: usize, value: u32) -> Result<(), NormalizationError> {
     if char::from_u32(value).is_none() {
@@ -40,14 +42,10 @@ pub(crate) fn combining_class_in(backend: &EditionBackend, ch: char) -> u8 {
     let codepoint = ch as u32;
     backend
         .canonical_combining_class
-        .binary_search_by_key(&codepoint, |(key, _)| *key)
+        .binary_search_by_key(&codepoint, |&entry| entry >> 8)
         .ok()
-        .and_then(|index| {
-            backend
-                .canonical_combining_class
-                .get(index)
-                .map(|(_, value)| *value)
-        })
+        .and_then(|index| backend.canonical_combining_class.get(index))
+        .and_then(|&entry| u8::try_from(entry & 0xFF).ok())
         .unwrap_or(0)
 }
 
@@ -58,17 +56,42 @@ pub(super) fn decomposition_in(
 ) -> Result<Option<(u32, u8)>, NormalizationError> {
     let codepoint = ch as u32;
     match backend
-        .canonical_decomposition
-        .binary_search_by_key(&codepoint, |(key, _, _)| *key)
+        .canonical_decomposition_keys
+        .binary_search(&codepoint)
     {
-        Ok(index) => backend
-            .canonical_decomposition
-            .get(index)
-            .map(|(_, start, len)| Some((*start, *len)))
-            .ok_or(NormalizationError::TableInvariant {
-                table: "canonical decomposition",
-                index,
-            }),
+        Ok(index) => {
+            let start = backend
+                .canonical_decomposition_offsets
+                .get(index)
+                .copied()
+                .ok_or(NormalizationError::TableInvariant {
+                    table: "canonical decomposition",
+                    index,
+                })?;
+            let end = backend
+                .canonical_decomposition_offsets
+                .get(
+                    index
+                        .checked_add(1)
+                        .ok_or(NormalizationError::TableInvariant {
+                            table: "canonical decomposition",
+                            index,
+                        })?,
+                )
+                .copied()
+                .ok_or(NormalizationError::TableInvariant {
+                    table: "canonical decomposition",
+                    index,
+                })?;
+            let len = end
+                .checked_sub(start)
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or(NormalizationError::TableInvariant {
+                    table: "canonical decomposition",
+                    index,
+                })?;
+            Ok(Some((u32::from(start), len)))
+        }
         Err(_) => Ok(None),
     }
 }
@@ -201,20 +224,25 @@ pub(super) fn compose_in(
     if let Some(syllable) = (backend.compose_hangul)(first, second)? {
         return Ok(Some(syllable));
     }
+    let pair_key = (u64::from(first as u32) << 21) | u64::from(second as u32);
     match backend
         .composition
-        .binary_search_by(|(a, b, _)| (*a, *b).cmp(&(first as u32, second as u32)))
+        .binary_search_by_key(&pair_key, |&entry| entry >> 21)
     {
         Ok(index) => {
-            let (_, _, value) =
-                backend
-                    .composition
-                    .get(index)
-                    .ok_or(NormalizationError::TableInvariant {
-                        table: "canonical composition",
-                        index,
-                    })?;
-            Ok(Some(scalar(*value, "canonical composition", index)?))
+            let entry = backend.composition.get(index).copied().ok_or(
+                NormalizationError::TableInvariant {
+                    table: "canonical composition",
+                    index,
+                },
+            )?;
+            let value = u32::try_from(entry & 0x1F_FFFF).map_err(|_| {
+                NormalizationError::TableInvariant {
+                    table: "canonical composition",
+                    index,
+                }
+            })?;
+            Ok(Some(scalar(value, "canonical composition", index)?))
         }
         Err(_) => Ok(None),
     }
