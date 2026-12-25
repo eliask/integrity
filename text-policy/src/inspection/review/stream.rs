@@ -1490,7 +1490,7 @@ impl StreamGroup {
     fn takes(&self, f: &StreamFinding, extras: &[FindingExtra]) -> bool {
         let fs = f.dec_start_usize();
         let fe = f.dec_end_usize(extras);
-        fs < self.end
+        (fs < self.end && self.start < fe)
             || (fs == self.start && fe == self.end)
             || self.run_end == Some((f.reason, fs))
     }
@@ -1512,6 +1512,12 @@ impl StreamGroup {
         if fe > self.end {
             self.end = fe;
             self.orig_end = foe;
+        }
+        if fs < self.start {
+            self.start = fs;
+            self.orig_start = fos;
+            self.line = fl;
+            self.column = fc;
         }
         self.union_scalars.merge(&scalars);
         let class = f.reason.class();
@@ -2039,23 +2045,14 @@ struct PendingOuterWs {
 }
 
 impl PendingOuterWs {
-    fn flush_to_main(
+    fn take_wide_group_and_flush_tally(
         &mut self,
         pow_tally: &mut OptBox<StreamTally>,
         pow_has_items: &mut bool,
         main_tally: &mut OptBox<StreamTally>,
         shown: usize,
-    ) -> Result<(), Exhaustion> {
-        if let Some(done) = self.wide_group.take() {
-            let loc = done.finish()?;
-            if *pow_has_items {
-                let pt = pow_tally.get_or_insert_with(|| StreamTally::new(shown))?;
-                pt.record(loc)?;
-            } else {
-                let mt = main_tally.get_or_insert_with(|| StreamTally::new(shown))?;
-                mt.record(loc)?;
-            }
-        }
+    ) -> Result<Option<StreamGroup>, Exhaustion> {
+        let pending_group = self.wide_group.take();
         if *pow_has_items {
             if let Some(pt) = pow_tally.as_mut() {
                 let mt = main_tally.get_or_insert_with(|| StreamTally::new(shown))?;
@@ -2063,7 +2060,7 @@ impl PendingOuterWs {
             }
             *pow_has_items = false;
         }
-        Ok(())
+        Ok(pending_group)
     }
 }
 
@@ -2199,6 +2196,7 @@ struct ReviewState {
     narrow_group: Option<StreamGroup>,
     wide_queue: VecDeque<StreamFinding>,
     wide_queue_cap: usize,
+    wide_queue_unsorted: bool,
     wide_group: Option<StreamGroup>,
     pending_outer_ws: Option<PendingOuterWs>,
     pow_tally: OptBox<StreamTally>,
@@ -2393,6 +2391,7 @@ impl ReviewStream {
                 narrow_group: None,
                 wide_queue: VecDeque::new(),
                 wide_queue_cap: 0,
+                wide_queue_unsorted: false,
                 wide_group: None,
                 pending_outer_ws: None,
                 pow_tally: OptBox::none(),
@@ -4656,14 +4655,9 @@ impl ReviewState {
             if has_pending_narrow {
                 if let Some(pow) = self.pending_outer_ws.as_mut()
                     && (pow.narrow_seen || attached)
-                    && let Some(mut pow) = self.pending_outer_ws.take()
+                    && let Some(pow) = self.pending_outer_ws.take()
                 {
-                    pow.flush_to_main(
-                        &mut self.pow_tally,
-                        &mut self.pow_has_items,
-                        &mut self.main_tally,
-                        self.shown,
-                    )?;
+                    self.flush_pending_outer_ws(pow, acct)?;
                 }
                 return acct.push_tracked_deque(
                     &mut self.pending_wide_patches,
@@ -4732,6 +4726,21 @@ impl ReviewState {
         {
             ex.extra_reasons &= !wf.reason.bit();
         }
+        self.push_wide_queue(wf, acct)
+    }
+
+    fn push_wide_queue(
+        &mut self,
+        wf: StreamFinding,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        if let Some(back) = self.wide_queue.back() {
+            let f_end = wf.dec_end_u32(&self.wide_extras);
+            let b_end = back.dec_end_u32(&self.wide_extras);
+            if (wf.dec_start, f_end) < (back.dec_start, b_end) {
+                self.wide_queue_unsorted = true;
+            }
+        }
         acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)
     }
 
@@ -4779,16 +4788,60 @@ impl ReviewState {
         Ok(())
     }
 
-    fn resolve_pending_outer_ws(&mut self, _acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
-        let Some(mut pow) = self.pending_outer_ws.take() else {
-            return Ok(());
-        };
-        pow.flush_to_main(
+    fn flush_pending_outer_ws(
+        &mut self,
+        mut pow: PendingOuterWs,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        if let Some(done) = pow.take_wide_group_and_flush_tally(
             &mut self.pow_tally,
             &mut self.pow_has_items,
             &mut self.main_tally,
             self.shown,
-        )
+        )? {
+            let loc = done.finish()?;
+            let source = if loc.rules != 0 {
+                loc.rules.trailing_zeros() as u8
+            } else {
+                SCAN
+            };
+            let loc_extra = loc.extra.0.into_iter().next();
+            let mut wf = self.make_wide_finding(
+                loc.start,
+                loc.end,
+                loc.orig_start,
+                loc.orig_end,
+                loc.line,
+                loc.column,
+                source,
+                loc.reason,
+                loc.scalars,
+                loc_extra,
+                acct,
+            )?;
+            let extra_reasons = loc.secondary & !loc.reason.bit();
+            Self::or_finding_extra_bits_in(
+                &mut wf,
+                extra_reasons,
+                loc.rules,
+                &mut self.wide_extras,
+                &mut self.wide_extras_cap,
+                acct,
+            )?;
+            self.push_wide_queue(wf, acct)?;
+        }
+        Ok(())
+    }
+
+    fn flush_pow_in_place(&mut self, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
+        if let Some(pow) = self.pending_outer_ws.take() {
+            self.flush_pending_outer_ws(pow, acct)?;
+        }
+        Ok(())
+    }
+
+    fn resolve_pending_outer_ws(&mut self, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
+        self.flush_pow_in_place(acct)
     }
 
     fn resolve_pending_outer_ws_with_finding(
@@ -4807,7 +4860,7 @@ impl ReviewState {
         let Some(mut pow) = self.pending_outer_ws.take() else {
             if !attached {
                 clear_self_reason(&wf, &mut self.wide_extras);
-                acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)?;
+                self.push_wide_queue(wf, acct)?;
             }
             return Ok(());
         };
@@ -4828,17 +4881,12 @@ impl ReviewState {
                 }
                 self.pow_has_items = false;
             }
-            acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)
+            self.push_wide_queue(wf, acct)
         } else {
-            pow.flush_to_main(
-                &mut self.pow_tally,
-                &mut self.pow_has_items,
-                &mut self.main_tally,
-                self.shown,
-            )?;
+            self.flush_pending_outer_ws(pow, acct)?;
             if !attached {
                 clear_self_reason(&wf, &mut self.wide_extras);
-                acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)?;
+                self.push_wide_queue(wf, acct)?;
             }
             Ok(())
         }
@@ -4871,7 +4919,7 @@ impl ReviewState {
             None,
             acct,
         )?;
-        acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)
+        self.push_wide_queue(wf, acct)
     }
 
     fn push_dir_mark(
@@ -4980,12 +5028,7 @@ impl ReviewState {
                 pow.narrow_seen = true;
                 pow.collapsed_reasons = 0;
                 pow.collapsed_rules = 0;
-                pow.flush_to_main(
-                    &mut self.pow_tally,
-                    &mut self.pow_has_items,
-                    &mut self.main_tally,
-                    self.shown,
-                )?;
+                self.flush_pow_in_place(acct)?;
             }
             let mt = self
                 .main_tally
@@ -5266,12 +5309,7 @@ impl ReviewState {
             pow.narrow_seen = true;
             pow.collapsed_reasons = 0;
             pow.collapsed_rules = 0;
-            pow.flush_to_main(
-                &mut self.pow_tally,
-                &mut self.pow_has_items,
-                &mut self.main_tally,
-                self.shown,
-            )?;
+            self.flush_pow_in_place(acct)?;
         }
 
         // Scan up to 4 entries from the back for an RLE match so multi-rule homogeneous bursts
@@ -5651,21 +5689,27 @@ impl ReviewState {
             if let Some(tr) = self.word_b_prev_track {
                 wm = wm.min(tr.start);
             }
-            if let Some(pow) = &self.pending_outer_ws
-                && !pow.narrow_seen
-            {
+            if let Some(pow) = &self.pending_outer_ws {
                 wm = wm.min(pow.start_dec);
+            }
+            for (pw, att) in &self.pending_wide_patches {
+                if !*att {
+                    wm = wm.min(pw.dec_start_usize());
+                }
+            }
+            for (_, wf) in &self.pending_eof_wide {
+                wm = wm.min(wf.dec_start_usize());
             }
         }
         if !eof && self.wide_queue.len() < 32 {
             return Ok(());
         }
-        let safe_end = self.wide_queue.iter().all(|w| w.dec_start_usize() < wm);
-        if eof || safe_end {
+        if self.wide_queue_unsorted && !self.wide_queue.is_empty() {
             let extras = &self.wide_extras;
             self.wide_queue
                 .make_contiguous()
                 .sort_unstable_by_key(|f| (f.dec_start, f.dec_end_u32(extras)));
+            self.wide_queue_unsorted = false;
         }
         while let Some(front) = self.wide_queue.front() {
             if !eof && front.dec_start_usize() >= wm {

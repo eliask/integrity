@@ -784,3 +784,39 @@ fn wide_findings_stay_pending_until_narrow_watermark_passes() {
             .any(|r| r == RuleId::DETACHED_MARKS_V1)
     );
 }
+
+#[test]
+fn wide_queue_flush_clamps_watermark_and_sorts_before_merging() {
+    // Mid-text repeated spaces before U+037E: `PendingOuterWs` holds the repeated-spaces group
+    // when `OuterWhitespace` closes without firing, and must hand it to `wide_group` so the
+    // retroactive `non-nfc@1` finding merges with it.
+    let short = review_checked("mid_text_spaces_non_nfc", "a    \u{037E}z", Medium::File);
+    assert_eq!(short.reason_count(Reason::NotNfc), 1);
+    assert_eq!(short.reason_count(Reason::RepeatedSpaces), 0);
+    let short_nfc = short
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::NotNfc)
+        .expect("not-nfc location");
+    assert!(short_nfc.secondary().contains(Reason::RepeatedSpaces));
+
+    // 35+ repeated-spaces runs push `wide_queue.len() >= 32`, triggering mid-stream flush while
+    // `non-nfc@1` on U+037E is still open and overlapping the final repeated-spaces run.
+    let mut text = String::new();
+    for _ in 0..36 {
+        text.push_str("a  b");
+    }
+    text.push_str("    \u{037E}z");
+    let rev = review_checked("wide_queue_flush_non_nfc_spaces", &text, Medium::File);
+    assert_eq!(rev.reason_count(Reason::NotNfc), 1);
+    assert_eq!(rev.reason_count(Reason::RepeatedSpaces), 36);
+    let nfc = rev
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::NotNfc)
+        .expect("not-nfc location");
+    assert!(nfc.secondary().contains(Reason::RepeatedSpaces));
+    assert!(nfc.rules().iter().any(|r| r == RuleId::REPEATED_SPACES_V1));
+}
