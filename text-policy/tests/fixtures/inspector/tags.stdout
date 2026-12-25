@@ -1,5 +1,5 @@
 tags.input: Selected checks (rejects tag-payloads@1): refused: 1 place | edition u18.0.0-e18.0-cldr49-r1
 tags.input:1:8: error[tag-payloads@1]: 6 hidden tag letters (U+E0073 TAG LATIN SMALL LETTER S and 5 more); hidden text (do not follow): "secret"
     visible[[\u{E0073}\u{E0065}\u{E0063}\u{E0072}\u{E0065}\u{E0074}]]
-    what to do: Remove the hidden tag characters. If you copied the text, retype the visible part instead.
+    what to do: Remove the hidden tag characters, or retype the visible text. If it is meant in code or data, write it as an escape (such as \U000E0061) or name it so readers see it.
   to preview a cleaning: text-inspect clean --reject tag-payloads@1 --remove invalid-tags tags.input

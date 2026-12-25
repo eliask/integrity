@@ -878,9 +878,9 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
         text(&human),
         "<stdin>: review recommended: 2 warning locations\n\
          <stdin>:2:1: warning[escape]: U+001B ESCAPE (1 location)\n\
-         \x20 what to do: Remove the escape character before pasting the text into a terminal.\n\
+         \x20 what to do: Remove the escape character before pasting the text into a terminal. If it is meant in code or data, write it as an escape (such as \\x1b) or name it so readers see it.\n\
          <stdin>:2:2: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (1 location)\n\
-         \x20 what to do: Remove it. The text then displays in the order it is stored.\n"
+         \x20 what to do: Remove it so text displays in stored order. If it is meant in code or data, write it as an escape (such as \\u202e) or name it so readers see it.\n"
     );
     let clear = pipe(&[], b"plain text\n");
     assert_eq!(clear.status.code(), Some(0));
@@ -3975,7 +3975,7 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
         "{report}"
     );
     assert!(
-        report.contains("    what to do: Remove the direction control:"),
+        report.contains("    what to do: Remove the direction control so text displays in stored order."),
         "{report}"
     );
     // The excerpt is bounded; the rest is the headline, the advice and the clean preview line.
@@ -6017,8 +6017,7 @@ fn reports_point_at_utf16_an_empty_value_and_what_an_override_displays() {
     assert!(
         text(&detail).contains(
             "    invoice[[\\u{202E}]]fdp.exe\n    stored as \"fdp.exe\", displays as \
-             \"exe.pdf\"\n    what to do: Remove it. The text then displays in the order it is \
-             stored.\n"
+             \"exe.pdf\"\n    what to do: Remove it so text displays in stored order. If it is meant in code or data, write it as an escape (such as \\u202e) or name it so readers see it.\n"
         ),
         "{}",
         shown(&detail)

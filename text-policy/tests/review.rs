@@ -1099,3 +1099,48 @@ fn c1_controls_report_windows_1252_and_cp850_readings() {
         assert_eq!(reading.windows_1252().is_none(), gap, "U+{code:04X}");
     }
 }
+
+#[test]
+fn invisible_control_separator_and_direction_advice_has_intentional_use_branch() {
+    use Reason::*;
+    for reason in [
+        DirectionOverride,
+        DirectionEmbedding,
+        DirectionIsolate,
+        DirectionTerminator,
+        Escape,
+        LoneCarriageReturn,
+        Control,
+        C1Control,
+        TagPayload,
+        VariationSelectors,
+        Joiner,
+        ByteOrderMarkInText,
+        ZeroWidthSpace,
+        Invisible,
+        DirectionMarkInWord,
+        BlankSubstitute,
+        ObjectPlaceholder,
+        Unassigned,
+        Separator,
+        DirectionMark,
+        SpaceVariant,
+        SoftHyphen,
+        WordJoiner,
+    ] {
+        let next_step = text_policy::catalogue::review_reason(reason).next_step;
+        assert!(
+            next_step.contains("If it is meant"),
+            "{reason:?}: missing intentional-use branch in {next_step:?}"
+        );
+        assert!(
+            next_step.contains("escape") && next_step.contains("name it"),
+            "{reason:?}: missing escape/name guidance in {next_step:?}"
+        );
+        assert_eq!(
+            next_step.split(". ").count(),
+            2,
+            "{reason:?}: expected two short sentences in {next_step:?}"
+        );
+    }
+}
