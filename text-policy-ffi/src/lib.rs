@@ -4,7 +4,9 @@
 //! exports none of them, and a caller reaches them through the exact-version function table
 //! that the stable [`tp_experimental_api`] returns, or `NULL` when the library has no such tier.
 //! A WebAssembly module also exports them by name, since JavaScript calls exports, not C
-//! function pointers. Inspection results also carry the inspection format tag.
+//! function pointers. Inspection results also carry the inspection format tag. Every JSON document
+//! is record JSON, as the header defines it: RFC 8785's form, except that each character of the
+//! output-safety set that comes from the input is a lowercase `\uXXXX` escape.
 #![allow(unsafe_code)]
 #![deny(
     unsafe_op_in_unsafe_fn,
@@ -940,7 +942,7 @@ pub extern "C" fn tp_abi_version() -> u32 {
     TP_ABI_VERSION
 }
 
-/// Write a canonical JSON array of the editions this build installs, oldest first, into `out_buf`.
+/// Write the editions this build installs as a record JSON array, oldest first, into `out_buf`.
 ///
 /// # Safety
 /// - `out_len` must be non-null and writable.
@@ -994,7 +996,7 @@ pub unsafe extern "C" fn tp_policy_options_for_input(
     })
 }
 
-/// Write the shared catalogue, with the editions this build installs, as canonical JSON.
+/// Write the shared catalogue, with the editions this build installs, as record JSON.
 ///
 /// # Safety
 /// - `out_len` must be non-null and writable.
@@ -1371,7 +1373,7 @@ pub unsafe extern "C" fn tp_policy_string(
     })
 }
 
-/// Write what `policy` is made of as canonical JSON, in the form the bindings' builders take:
+/// Write what `policy` is made of as record JSON, in the form the bindings' builders take:
 /// `{"actions":{"id":"reject"|"repair",...},"bom":"text"|"strip","edition":"id",
 /// "limits":{"unit":{"max":N,"min":N},...},"repertoire":"any"|["pack",...]}`.
 ///
@@ -1954,7 +1956,7 @@ pub unsafe extern "C" fn tp_admission_accepted_utf8(
     })
 }
 
-/// Write the admission as canonical JSON: the accepted record of a pass, without its text, or
+/// Write the admission as record JSON: the accepted record of a pass, without its text, or
 /// the refusal record.
 ///
 /// # Safety
@@ -2447,7 +2449,7 @@ pub unsafe extern "C" fn tp_admission_finding_count(
     })
 }
 
-/// Experimental: write the refusal's findings as canonical JSON.
+/// Experimental: write the refusal's findings as record JSON.
 ///
 /// # Safety
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
@@ -2646,7 +2648,7 @@ pub unsafe extern "C" fn tp_inspection_outcome(
     }
 }
 
-/// Write the inspection as canonical JSON: the inspection record, or where the input stops being
+/// Write the inspection as record JSON: the inspection record, or where the input stops being
 /// well formed.
 ///
 /// # Safety
@@ -3326,7 +3328,7 @@ pub unsafe extern "C" fn tp_cleaning_admission(cleaning: *const TpCleaning) -> *
         .map_or(ptr::null(), ptr::from_ref)
 }
 
-/// Write the cleaning record as canonical JSON: the net changes and the history, or where a
+/// Write the cleaning record as record JSON: the net changes and the history, or where a
 /// malformed input stops being well formed.
 ///
 /// # Safety
