@@ -34,7 +34,7 @@ HERE = Path(__file__).resolve().parent
 CLI = ROOT / "target/debug/text-inspect"
 LIBRARY = ROOT / "target/debug/libtext_policy_ffi.so"
 BINDING_WASM = ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm"
-DEBUGGER_WASM = ROOT / "target/wasm32-unknown-unknown/release/text_policy_debugger.wasm"
+DEBUGGER_WASM = ROOT / "target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm"
 PRESETS = ("prose@1", "label@1", "source@1")
 # Each fixture: its path, the column of the code points, and the first of the three outcomes.
 FIXTURES = (

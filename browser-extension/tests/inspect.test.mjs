@@ -7,15 +7,17 @@ import test from "node:test";
 
 const PACKAGE = new URL("../../target/extension/", import.meta.url);
 const { loadTextPolicy } = await import(new URL("engine/text-policy.mjs", PACKAGE));
+const { decodeScalarNamesTable } = await import(new URL("engine/scalar-names.mjs", PACKAGE));
 const { createInspector, EDITION, INSPECTION_FORMAT, MAX_UNITS, SHOWN } = await import(new URL("src/inspect.mjs", PACKAGE));
 const { presentInspection, presentCopy, differences, segmentsText } = await import(new URL("src/present.mjs", PACKAGE));
 
 const tp = await loadTextPolicy(await readFile(new URL("engine/text_policy_ffi.wasm", PACKAGE)));
+const namesTable = decodeScalarNamesTable(await readFile(new URL(`engine/scalar-names-${EDITION}.bin`, PACKAGE)));
 const inspector = createInspector(tp);
 
 function check(text) {
   const result = inspector.inspect(text);
-  return { result, view: presentInspection(result, text) };
+  return { result, view: presentInspection(result, text, { lookupName: (cp) => namesTable.nameOf(cp) }) };
 }
 
 /** Each item's reason and exact count, in the order shown. */
@@ -34,7 +36,9 @@ async function extensionSurfaces() {
   let stored = null;
   let listener = null;
   const button = {};
+  const fetches = [];
   globalThis.fetch = async (url) => {
+    fetches.push(String(url));
     const bytes = await readFile(new URL(url));
     return { arrayBuffer: async () => bytes };
   };
@@ -107,7 +111,7 @@ async function extensionSurfaces() {
   }
 
   let popups = 0;
-  return async function copied(text) {
+  async function copied(text) {
     const done = new Promise((resolve) => (stored = resolve));
     listener(
       {
@@ -133,7 +137,9 @@ async function extensionSurfaces() {
     await import(new URL(`src/popup.mjs?popup=${popups}`, PACKAGE));
     await new Promise((resolve) => setImmediate(resolve));
     return { badge: button.badge, tooltip: button.tooltip, popup: lines(nodes.copy) };
-  };
+  }
+  copied.fetches = fetches;
+  return copied;
 }
 const copied = await extensionSurfaces();
 
@@ -443,4 +449,79 @@ test("differences count code points, never half of a surrogate pair", () => {
   // 160 UTF-16 units show 80 emoji; the 120 left out are counted as 120, not 240.
   const long = differences("x", `x${"\u{1F600}".repeat(200)}`);
   assert.equal(long.added.more, 120);
+});
+
+test("character names load lazily and only once", async () => {
+  // Re-import background.mjs with a fresh query string so engine/names caches start empty.
+  const fetches = [];
+  let listener = null;
+  let stored = null;
+  const button = {};
+  globalThis.fetch = async (url) => {
+    fetches.push(String(url));
+    const bytes = await readFile(new URL(url));
+    return { arrayBuffer: async () => bytes };
+  };
+  globalThis.browser = {
+    runtime: {
+      id: "extension",
+      getURL: (path) => new URL(path, PACKAGE).href,
+      onMessage: { addListener: (callback) => (listener = callback) },
+    },
+    action: {
+      setBadgeText: async ({ text }) => (button.badge = text),
+      setBadgeBackgroundColor: async () => {},
+      setTitle: async ({ title }) => (button.tooltip = title),
+    },
+    tabs: {
+      query: async () => [{ id: 1 }],
+      sendMessage: async (_tab, message) => {
+        if (message.type === "store") {
+          stored();
+        }
+        return undefined;
+      },
+    },
+    permissions: { contains: async () => false },
+  };
+  await import(new URL("src/background.mjs?lazy=1", PACKAGE));
+  const send = async (text) => {
+    const done = new Promise((resolve) => (stored = resolve));
+    listener(
+      {
+        type: "copy",
+        action: "copy",
+        trigger: "keyboard",
+        source: "page",
+        observed: "end-of-copy",
+        selected: { text, length: text.length },
+        supplied: null,
+      },
+      { id: "extension", tab: { id: 1 } },
+    );
+    await done;
+    return button;
+  };
+
+  const namesUrl = new URL(`engine/scalar-names-${EDITION}.bin`, PACKAGE).href;
+  const wasmUrl = new URL("engine/text_policy_ffi.wasm", PACKAGE).href;
+  // Plain English fetches only the WASM module.
+  const plain = await send("Hello world.");
+  assert.equal(plain.badge, "\u2022");
+  assert.deepEqual(fetches, [wasmUrl]);
+
+  // First check needing a character name fetches the names asset once.
+  fetches.length = 0;
+  const rlo = await send(MODERATOR.rlo);
+  assert.deepEqual(fetches, [namesUrl]);
+  assert.match(rlo.tooltip, /RIGHT-TO-LEFT OVERRIDE/);
+
+  // Subsequent checks reuse the cached table without refetching.
+  fetches.length = 0;
+  const cyr = await send(MODERATOR.cyr);
+  assert.deepEqual(fetches, []);
+  assert.equal(cyr.badge, "!");
+  const etx = await send(MODERATOR.etx);
+  assert.deepEqual(fetches, []);
+  assert.match(etx.tooltip, /END OF TEXT/);
 });

@@ -243,7 +243,12 @@ impl Policy {
     }
 }
 
-#[cfg(all(test, feature = "edition-u18", feature = "emoji-data"))]
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "emoji-data",
+    feature = "ivd-data"
+))]
 mod tests {
     #![allow(clippy::expect_used, clippy::indexing_slicing)]
 

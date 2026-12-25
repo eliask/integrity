@@ -15,7 +15,7 @@ import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/release/text_policy_debugger.wasm");
+const WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm");
 const bridge = await WasmDemoBridge.instantiate(new Uint8Array(fs.readFileSync(WASM)));
 const catalogue = bridge.getCatalogue();
 const handler = createWasmWorkerHandler({ bridge });

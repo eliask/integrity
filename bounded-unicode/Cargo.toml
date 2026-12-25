@@ -10,9 +10,10 @@ readme = "README.md"
 license = "MIT AND Unicode-3.0"
 
 [features]
-default = ["edition-u18", "emoji"]
+default = ["edition-u18", "emoji", "ivd"]
 edition-u18 = []
 emoji = []
+ivd = []
 scalar-names = []
 anatomy = []
 

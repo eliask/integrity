@@ -193,9 +193,6 @@ pub(super) fn invisibles(
     start: Start,
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
-    if !edition.unicode().has_emoji_data() {
-        return Err(Exhaustion::Internal);
-    }
     let bengali = resolve_script_set(edition, &["Beng"]);
     let arabic = resolve_script_set(edition, &["Arab"]);
     let hebrew = resolve_script_set(edition, &["Hebr"]);
@@ -398,10 +395,13 @@ pub(super) fn invisibles(
                 let word_joiner = scalar == '\u{2060}' && is_word_joining(edition, text, at);
                 // One presentation selector ending the cluster after any emoji, as emoji pickers
                 // write it, registered or not.
+                #[cfg(feature = "emoji-data")]
                 let emoji_selector = offset > 0
                     && end == base + cluster.len()
                     && matches!(scalar, '\u{FE0E}' | '\u{FE0F}')
                     && prev_scalar.is_some_and(|c| range_value(edition.tables().emoji, c));
+                #[cfg(not(feature = "emoji-data"))]
+                let emoji_selector = false;
                 previous = Some(scalar);
                 if !edition.unicode().is_mark(scalar) {
                     prev_base = Some(scalar);

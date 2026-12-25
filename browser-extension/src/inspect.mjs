@@ -19,7 +19,7 @@
 
 /**
  * The Unicode edition every check uses. The packaged engine is built with only this edition
- * (EDITION_FEATURE in scripts/build-extension.py).
+ * (EDITION_FEATURES in scripts/build-extension.py).
  */
 export const EDITION = "u18.0.0-e18.0-cldr49-r1";
 /** The inspection result format this inspector reads; it refuses a binding that reads another. */

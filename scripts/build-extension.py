@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -30,12 +31,16 @@ OUT = ROOT / "target/extension"
 ZIP = ROOT / "target/extension.zip"
 SUMS = ROOT / "target/extension.SHA256SUMS"
 CARGO_TARGET = ROOT / "target/extension-cargo"
-WASM = CARGO_TARGET / "wasm32-unknown-unknown/release/text_policy_ffi.wasm"
+WASM = CARGO_TARGET / "wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm"
 BINDING = ROOT / "text-policy-ffi/bindings/js/text-policy.mjs"
+NAMES_DECODER = ROOT / "web/shared/scalar-names.mjs"
+NAMES_GEN = ROOT / "scripts/scalar_names_asset.py"
+UCD_DIR = ROOT / "bounded-unicode/tools/ucd-18.0.0"
+EDITION_ID = "u18.0.0-e18.0-cldr49-r1"
 
-# The Cargo feature of the one Unicode edition the extension pins (EDITION in src/inspect.mjs).
-# The module compiles no other edition.
-EDITION_FEATURE = "edition-u18"
+# The Cargo features of the extension engine: one pinned Unicode edition and the experimental
+# tier, without compiled scalar names (loaded lazily from engine/scalar-names-<edition>.bin).
+EDITION_FEATURES = "edition-u18,experimental"
 
 # Files copied from browser-extension/ into the package, relative to that directory.
 PACKAGED = ("manifest.json", "icons", "src")
@@ -52,8 +57,8 @@ def build_wasm() -> None:
     subprocess.run(
         [
             "cargo", "build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown",
-            "--release", "--locked", "--offline", "--no-default-features",
-            "--features", EDITION_FEATURE,
+            "--profile", "wasm-size", "--locked", "--offline", "--no-default-features",
+            "--features", EDITION_FEATURES,
         ],
         cwd=ROOT,
         env=env,
@@ -87,6 +92,15 @@ def strip_custom_sections(data: bytes) -> bytes:
     return bytes(out)
 
 
+def generate_names_asset() -> bytes:
+    spec = importlib.util.spec_from_file_location("scalar_names_asset", NAMES_GEN)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"cannot load {NAMES_GEN}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.encode_scalar_names_asset(UCD_DIR)
+
+
 def assemble() -> dict[str, bytes]:
     files: dict[str, bytes] = {}
     for name in PACKAGED:
@@ -99,6 +113,8 @@ def assemble() -> dict[str, bytes]:
             files[name] = path.read_bytes()
     files["engine/text-policy.mjs"] = BINDING.read_bytes()
     files["engine/text_policy_ffi.wasm"] = strip_custom_sections(WASM.read_bytes())
+    files["engine/scalar-names.mjs"] = NAMES_DECODER.read_bytes()
+    files[f"engine/scalar-names-{EDITION_ID}.bin"] = generate_names_asset()
     return files
 
 

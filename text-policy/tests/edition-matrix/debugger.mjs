@@ -27,14 +27,18 @@ const { handler } = await bootstrapPackagedWasmWorker({
   metaUrl: "/site/text-policy/build-meta.json",
   wasmUrl: `/site/text-policy/${meta.wasm_path}`,
 });
+let queue = Promise.resolve();
 const client = new DebuggerWorkerClient({
   workerFactory: () => ({
     onmessage: null,
     onerror: null,
     postMessage(message) {
-      const { response, buffers } = handler.handleWithBuffers(structuredClone(message));
-      const reply = buffers.length > 0 ? { ...response, outboundBuffers: buffers } : response;
-      queueMicrotask(() => this.onmessage?.({ data: reply }));
+      const cloned = structuredClone(message);
+      queue = queue.then(async () => {
+        const { response, buffers } = await handler.handleWithBuffersAsync(cloned);
+        const reply = buffers.length > 0 ? { ...response, outboundBuffers: buffers } : response;
+        this.onmessage?.({ data: reply });
+      });
     },
     terminate() {},
   }),

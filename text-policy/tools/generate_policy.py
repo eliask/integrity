@@ -186,7 +186,7 @@ def emoji_table(out, data):
     ])
     table(out, "EMOJI", "(u32, u32, bool)", (
         f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(emoji)
-    ))
+    ), cfg='feature = "emoji-data"')
     return emoji
 
 

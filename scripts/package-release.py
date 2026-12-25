@@ -4,7 +4,7 @@ prove that each one installs and runs outside the repository.
     uv run --offline --no-project python -I scripts/package-release.py
     python3 -I scripts/package-release.py wheel TARGET LIBRARY OUT_DIR
     python3 -I scripts/package-release.py c TARGET LIBRARY OUT_DIR
-    python3 -I scripts/package-release.py js WASM OUT_DIR
+    python3 -I scripts/package-release.py js WASM ADMIT_WASM OUT_DIR
 
 The other forms are the release's, which release.yml runs with the libraries it built:
 
@@ -437,7 +437,7 @@ def package_python(shared: Path, tag: str, commit: str, python: Path) -> Path:
     return path
 
 
-def package_js(wasm: Path, commit: str) -> Path:
+def package_js(wasm: Path, admit_wasm: Path, commit: str) -> Path:
     js = RELEASE / "js"
     manifest = {
         "name": "text-policy",
@@ -447,9 +447,20 @@ def package_js(wasm: Path, commit: str) -> Path:
         "types": "./text-policy.d.ts",
         "exports": {
             ".": {"types": "./text-policy.d.ts", "default": "./text-policy.mjs"},
+            "./admit": {"types": "./text-policy-admit.d.ts", "default": "./text-policy-admit.mjs"},
             "./text_policy_ffi.wasm": "./text_policy_ffi.wasm",
+            "./text_policy_ffi_admit.wasm": "./text_policy_ffi_admit.wasm",
         },
-        "files": ["text-policy.mjs", "text-policy.d.ts", "text_policy_ffi.wasm", "README.md", *LICENSES],
+        "files": [
+            "text-policy.mjs",
+            "text-policy.d.ts",
+            "text_policy_ffi.wasm",
+            "text-policy-admit.mjs",
+            "text-policy-admit.d.ts",
+            "text_policy_ffi_admit.wasm",
+            "README.md",
+            *LICENSES,
+        ],
         "license": "MIT AND Unicode-3.0",
         "repository": {"type": "git", "url": f"git+{SOURCE_URL}.git", "directory": "text-policy-ffi"},
         "sideEffects": False,
@@ -459,6 +470,9 @@ def package_js(wasm: Path, commit: str) -> Path:
         "text-policy.mjs": (FFI / "bindings/js/text-policy.mjs").read_bytes(),
         "text-policy.d.ts": (FFI / "bindings/js/text-policy.d.ts").read_bytes(),
         "text_policy_ffi.wasm": strip_custom_sections(wasm.read_bytes()),
+        "text-policy-admit.mjs": (FFI / "bindings/js/text-policy-admit.mjs").read_bytes(),
+        "text-policy-admit.d.ts": (FFI / "bindings/js/text-policy-admit.d.ts").read_bytes(),
+        "text_policy_ffi_admit.wasm": strip_custom_sections(admit_wasm.read_bytes()),
         "README.md": released_readme(commit).encode("utf-8"),
         **{name: path.read_bytes() for name, path in LICENSES.items()},
     }
@@ -595,16 +609,47 @@ CHECK_MJS = """
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { loadTextPolicy } from "text-policy";
+import { STATUS_UNSUPPORTED, loadTextPolicy as loadAdmit } from "text-policy/admit";
 const tp = await loadTextPolicy();
 const editions = tp.editions().map((edition) => edition.id);
 if (JSON.stringify(editions) !== JSON.stringify([process.argv[2]])) throw new Error(editions);
 const resolved = fileURLToPath(import.meta.resolve("text-policy"));
 console.log("installed module:", resolved);
+const admit = await loadAdmit();
+const admitEditions = admit.editions().map((edition) => edition.id);
+if (JSON.stringify(admitEditions) !== JSON.stringify([process.argv[2]])) throw new Error(admitEditions);
+if (admit.wasm.exports.tp_experimental_api(7) !== 0) throw new Error("admit module exposes experimental tier");
+for (const call of [
+  () => admit.catalogue(),
+  () => admit.explain("bidi-controls@1"),
+  () => admit.inspect(process.argv[2], "a", admit.Options.forMaxInput(64)),
+]) {
+  let threw = false;
+  try {
+    call();
+  } catch (err) {
+    threw = err.status === STATUS_UNSUPPORTED;
+  }
+  if (!threw) throw new Error("admit module did not throw STATUS_UNSUPPORTED");
+}
 if (process.argv[3] !== undefined) {
   const pinned = await readFile(process.argv[3], "utf8");
   const policy = tp.Policy.parse(pinned);
   if (policy.policyString() !== pinned) throw new Error("the Python pin did not round-trip");
   policy.dispose();
+  const admitPolicy = admit.Policy.parse(pinned);
+  if (admitPolicy.policyString() !== pinned) throw new Error("the admit module pin did not round-trip");
+  const accepted = admitPolicy.admit("Alice", admitPolicy.optionsForText(16));
+  if (accepted.outcome !== "pass" || accepted.text !== "Alice") throw new Error("admit failed");
+  admitPolicy.dispose();
+  const arabPolicy = admit.Policy.build({
+    edition: process.argv[2],
+    preset: "prose@1",
+    repertoire: ["arabic-script@1", "u0640"],
+  });
+  const arabAccepted = arabPolicy.admit("\\u0645\\u0640\\u0631\\u062d\\u0628\\u0627", arabPolicy.optionsForText(64));
+  if (arabAccepted.outcome !== "pass") throw new Error("admit arabic-script@1 + scalar span failed");
+  arabPolicy.dispose();
   console.log("the installed module parses the pin Python made");
 }
 """
@@ -645,7 +690,13 @@ def prove_js(tgz: Path, pin: Path | None, edition: str) -> None:
         write(work / "package.json", '{"private": true, "type": "module"}\n')
         run(["npm", "install", "--offline", "--no-audit", "--no-fund", str(tgz)], cwd=work, env=clean_env())
         installed = work / "node_modules/text-policy"
-        for name in ("text-policy.d.ts", "text_policy_ffi.wasm"):
+        for name in (
+            "text-policy.d.ts",
+            "text_policy_ffi.wasm",
+            "text-policy-admit.mjs",
+            "text-policy-admit.d.ts",
+            "text_policy_ffi_admit.wasm",
+        ):
             if not (installed / name).is_file():
                 sys.exit(f"the installed JavaScript package has no {name}")
         write(work / "example.mjs", program)
@@ -782,14 +833,14 @@ def pack_c(c: Path, target: str, out: Path) -> Path:
     return archive_path
 
 
-def release_js(wasm: Path, out: Path) -> None:
-    """The JavaScript package around the release WebAssembly module `wasm`, proved on this machine,
-    its .tgz copied into `out`. Built by release.yml."""
+def release_js(wasm: Path, admit_wasm: Path, out: Path) -> None:
+    """The JavaScript package around the release WebAssembly modules `wasm` and `admit_wasm`,
+    proved on this machine, its .tgz copied into `out`. Built by release.yml."""
     require(["node", "npm", "git"])
     commit = built_commit()
     edition = guide_edition()
     fresh("js")
-    tgz = package_js(wasm, commit)
+    tgz = package_js(wasm, admit_wasm, commit)
     prove_js(tgz, None, edition)
     shutil.rmtree(WORK)
     out.mkdir(parents=True, exist_ok=True)
@@ -800,7 +851,7 @@ def release_js(wasm: Path, out: Path) -> None:
 FORMS = {
     "wheel": ("wheel TARGET LIBRARY OUT_DIR", lambda a: release_wheel(a[0], Path(a[1]), Path(a[2]))),
     "c": ("c TARGET LIBRARY OUT_DIR", lambda a: release_c(a[0], Path(a[1]), Path(a[2]))),
-    "js": ("js WASM OUT_DIR", lambda a: release_js(Path(a[0]), Path(a[1]))),
+    "js": ("js WASM ADMIT_WASM OUT_DIR", lambda a: release_js(Path(a[0]), Path(a[1]), Path(a[2]))),
 }
 
 
@@ -882,6 +933,10 @@ def main() -> None:
     release_build = zig is not None
     shared = build_shared(zig)
     cargo("build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release")
+    cargo(
+        "build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown",
+        "--profile", "wasm-size", "--no-default-features", "--features", "edition-u18",
+    )
     shutil.rmtree(RELEASE, ignore_errors=True)
     shutil.rmtree(WORK, ignore_errors=True)
     shutil.rmtree(DOC_TARGET / "doc", ignore_errors=True)
@@ -890,7 +945,11 @@ def main() -> None:
     c, local = package_c(shared, release_build, commit, target)
     wheel = package_python(shared, f"linux_{platform.machine()}", commit, RELEASE / "python")
     sha256sums(RELEASE / "python")
-    tgz = package_js(ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", commit)
+    tgz = package_js(
+        ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm",
+        ROOT / "target/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm",
+        commit,
+    )
     package_docs()
     package_spec_and_guides(commit)
     prove_c(c, target)

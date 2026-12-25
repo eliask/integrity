@@ -22,6 +22,7 @@ pub(crate) struct PolicyTables {
     pub(crate) styled_compatibility: &'static [(u32, u32, Option<DecompositionTag>)],
     pub(crate) width_forms: &'static [(u32, u32, bool)],
     /// Scalars with the Emoji property.
+    #[cfg(feature = "emoji-data")]
     pub(crate) emoji: &'static [(u32, u32, bool)],
     /// Scalars with the Emoji_Modifier property.
     pub(crate) emoji_modifiers: &'static [(u32, u32, bool)],
@@ -101,6 +102,10 @@ impl InstalledEdition {
             "emoji-data needs the edition's emoji tables"
         );
         assert!(
+            !cfg!(feature = "ivd-data") || unicode.has_ivd_data(),
+            "ivd-data needs the edition's IVD tables"
+        );
+        assert!(
             !cfg!(feature = "scalar-names") || unicode.has_scalar_names(),
             "scalar-names needs the edition's name tables"
         );
@@ -160,6 +165,7 @@ macro_rules! install {
             PolicyTables {
                 styled_compatibility: crate::$tables::STYLED_COMPATIBILITY,
                 width_forms: crate::$tables::WIDTH_FORMS,
+                #[cfg(feature = "emoji-data")]
                 emoji: crate::$tables::EMOJI,
                 emoji_modifiers: crate::$tables::EMOJI_MODIFIERS,
                 prepended_concatenation_marks: crate::$tables::PREPENDED_CONCATENATION_MARKS,

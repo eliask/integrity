@@ -1,9 +1,10 @@
 // Background event page: checks copies reported by the content script and text pasted into
 // the popup, sets the toolbar badge, and hands the latest view to the tab's top frame.
 // Text is held only while it is checked; nothing is logged or written to storage.
+import { decodeScalarNamesTable } from "../engine/scalar-names.mjs";
 import { loadTextPolicy } from "../engine/text-policy.mjs";
-import { createInspector, MAX_UNITS, tooLongResult } from "./inspect.mjs";
-import { presentCopy, presentInspection } from "./present.mjs";
+import { createInspector, EDITION, MAX_UNITS, tooLongResult } from "./inspect.mjs";
+import { needsScalarNames, presentCopy, presentInspection } from "./present.mjs";
 
 const ACTIONS = new Set(["copy", "cut"]);
 const TRIGGERS = new Set(["keyboard", "menu", "other"]);
@@ -16,6 +17,7 @@ const BADGE = {
 };
 
 let engine = null;
+let namesTable = null;
 
 function loadEngine() {
   engine ??= (async () => {
@@ -23,6 +25,16 @@ function loadEngine() {
     return createInspector(await loadTextPolicy(wasm));
   })();
   return engine;
+}
+
+function loadNames() {
+  namesTable ??= (async () => {
+    const buf = await fetch(browser.runtime.getURL(`engine/scalar-names-${EDITION}.bin`)).then((response) =>
+      response.arrayBuffer(),
+    );
+    return decodeScalarNamesTable(new Uint8Array(buf));
+  })();
+  return namesTable;
 }
 
 /** A {text, length} pair from the content script: text is null when unreadable or over the cap. */
@@ -69,7 +81,8 @@ async function inspectText({ text, length }) {
     return null;
   }
   const result = text === null ? tooLongResult(length) : inspector.inspect(text);
-  return presentInspection(result, text ?? "");
+  const lookupName = needsScalarNames(result) ? ((table) => (cp) => table.nameOf(cp))(await loadNames()) : undefined;
+  return presentInspection(result, text ?? "", { lookupName });
 }
 
 async function handleCopy(message, sender) {

@@ -170,12 +170,54 @@ export function characterLabel(sample) {
   return sample.name ? `${sample.label} ${sample.name}` : sample.label;
 }
 
+function isMissingName(name) {
+  return name === null || name === "CONTROL";
+}
+
+function resolveName(scalar, existing, lookupName) {
+  if (!isMissingName(existing) || !lookupName) {
+    return existing;
+  }
+  return lookupName(scalar) ?? existing;
+}
+
+/**
+ * True when presenting `result` needs the lazy Unicode scalar-names table because at least one
+ * displayed character in the review has a missing name (`null`) or the `"CONTROL"` fallback.
+ */
+export function needsScalarNames(result) {
+  if (result?.status !== "complete" || !result.review?.locations?.items) {
+    return false;
+  }
+  for (const location of result.review.locations.items) {
+    if (location.reason === "mixed-script-word") {
+      if (location.word?.odd?.items?.some((odd) => isMissingName(odd.name))) {
+        return true;
+      }
+      continue;
+    }
+    if (location.reason === "tag-payload") {
+      continue;
+    }
+    if (location.scalars?.total === 1 && isMissingName(location.scalars.items[0]?.name)) {
+      return true;
+    }
+    if (location.reason === "c1-control" && location.code_page_readings) {
+      const { windows_1252: w1252, cp850 } = location.code_page_readings;
+      if ((w1252 && isMissingName(w1252.name)) || (cp850 && isMissingName(cp850.name))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * The distinct characters of an item's kept places, most frequent first: drawn as themselves
  * when their look is the point, otherwise named by their code points and, for a single
  * character, the engine's Unicode name.
  */
-function samplesOf(reason, locations, text) {
+function samplesOf(reason, locations, text, lookupName) {
   const drawn = DRAWN_REASONS.has(reason);
   const counts = new Map();
   for (const location of locations) {
@@ -183,10 +225,11 @@ function samplesOf(reason, locations, text) {
     if (sample.length === 0 || sample.length > 16) {
       continue;
     }
+    const first = location.scalars.total === 1 ? location.scalars.items[0] : null;
     const entry = counts.get(sample) ?? {
       drawn: drawn ? sample : null,
       label: drawn ? sample : codePoints(sample).map(codePointLabel).join(" "),
-      name: location.scalars.total === 1 ? location.scalars.items[0].name : null,
+      name: first ? resolveName(first.scalar, first.name, lookupName) : null,
       count: 0,
     };
     entry.count += 1;
@@ -252,7 +295,7 @@ function joinedExcerpts(text, locations) {
  * warning, what to do, from the engine's catalogue (`explanations`, by reason ID), and what to
  * draw.
  */
-function describeItem(reason, locations, text, explanations) {
+function describeItem(reason, locations, text, explanations, lookupName) {
   const level = levelOf(reason.class);
   const words = explanations[reason.reason];
   const view = {
@@ -264,7 +307,7 @@ function describeItem(reason, locations, text, explanations) {
     level,
     explanation: words?.explanation ?? null,
     nextStep: level === "loud" ? (words?.nextStep ?? null) : null,
-    samples: samplesOf(reason.reason, locations, text),
+    samples: samplesOf(reason.reason, locations, text, lookupName),
     excerpts: [],
   };
   if (reason.reason === "mixed-script-word") {
@@ -281,7 +324,7 @@ function describeItem(reason, locations, text, explanations) {
         odd: location.word.odd.items.map((odd) => ({
           cp: odd.scalar,
           label: codePointLabel(odd.scalar),
-          name: odd.name,
+          name: resolveName(odd.scalar, odd.name, lookupName),
           scripts: odd.scripts.map((script) => scriptName(script.name)),
         })),
       }));
@@ -317,10 +360,16 @@ function describeItem(reason, locations, text, explanations) {
       }
       seen.add(scalar.scalar);
       const wText = readings.windows_1252
-        ? `${characterLabel({ label: codePointLabel(readings.windows_1252.scalar), name: readings.windows_1252.name })} in Windows-1252`
+        ? `${characterLabel({
+            label: codePointLabel(readings.windows_1252.scalar),
+            name: resolveName(readings.windows_1252.scalar, readings.windows_1252.name, lookupName),
+          })} in Windows-1252`
         : "unassigned in Windows-1252";
       const cText = readings.cp850
-        ? `${characterLabel({ label: codePointLabel(readings.cp850.scalar), name: readings.cp850.name })} in code page 850`
+        ? `${characterLabel({
+            label: codePointLabel(readings.cp850.scalar),
+            name: resolveName(readings.cp850.scalar, readings.cp850.name, lookupName),
+          })} in code page 850`
         : "unassigned in code page 850";
       view.codePages.push(`${codePointLabel(scalar.scalar)} is ${wText} and ${cText}.`);
     }
@@ -418,7 +467,7 @@ function scriptLine(result, text) {
  * first, each with its exact count of places, so the popup needs no count of the places it draws.
  * A check that could not finish says why and is never quiet.
  */
-export function presentInspection(result, text) {
+export function presentInspection(result, text, { lookupName } = {}) {
   if (result.status !== "complete") {
     return {
       headline: "Could not finish checking this text",
@@ -438,7 +487,7 @@ export function presentInspection(result, text) {
     byReason.get(location.reason).push(location);
   }
   const items = review.reasons.map((reason) =>
-    describeItem(reason, byReason.get(reason.reason) ?? [], text, result.explanations),
+    describeItem(reason, byReason.get(reason.reason) ?? [], text, result.explanations, lookupName),
   );
   const writing = scriptLine(result, text);
   const loudItems = items.filter((item) => item.level === "loud");
