@@ -315,7 +315,8 @@ POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow, --
 
 Inputs: each FILE in order, then each path --files-from PATH lists, one per line (LF or CRLF;
 blank lines are passed over), or ended by NUL with --null; - is standard input, also when
-there is no FILE. A list entry is a literal path. --stdin-filename NAME names standard input
+there is no FILE, read as bytes and checked as a file is, so a leading U+FEFF is its signature.
+A list entry is a literal path. --stdin-filename NAME names standard input
 in reports. --skip-binary leaves unchecked, and names as not checked, each input with a NUL
 byte or bytes that are not UTF-8, and each that is not a regular file, such as a directory or a
 named pipe (outcome skipped, exit 0). Put --
@@ -336,8 +337,10 @@ located by its byte offset too.
 \"results\"), jsonl (one document per input, per line), github (workflow annotations:
 ::error for a refusal, ::warning for a review finding or an input not checked, or every one
 at --github-level warning or error; then a Markdown summary) or sarif (one SARIF 2.1.0 log,
-for code scanning; experimental); JSON reports have schema {SCHEMA}, and every error is a JSON document,
-a github ::error command or a SARIF log too. --color auto|always|never colours severities and
+for code scanning; experimental); JSON reports have schema {SCHEMA}, and every error is a
+JSON document, a github ::error command or a SARIF log too, except an unknown --format value,
+plain text on standard error since no format is known. Option values are lower case.
+--color auto|always|never colours severities and
 verdicts in the text format; auto, the default, when standard output is a terminal and
 NO_COLOR is unset. --quiet prints nothing but errors:
 the exit status is the answer. --detail adds an excerpt of the line around each finding, marked
@@ -345,8 +348,8 @@ the exit status is the answer. --detail adds an excerpt of the line around each 
 always escape what acts on a terminal or hides, as \\u{202E}; the text format also escapes
 combining marks, emoji and right-to-left letters, whose width a terminal may get wrong, unless
 --raw-unicode is given.
---encoding utf8|utf16le|utf16be decodes the input of inspect, measure, a policy check, explain
-and anatomy. --range START..END limits anatomy, and marks and filters explain, to a half-open
+--encoding utf8|utf16le|utf16be (also written utf-8, utf-16le, utf-16be) decodes the input of
+inspect, measure, a policy check, explain and anatomy. --range START..END limits anatomy, and marks and filters explain, to a half-open
 byte range of the file.
 --final-newline=one|optional|none checks how each file ends, beside inspect or a policy:
 exactly one LF or CRLF, at most one (the default for --final-newline alone), or none. A

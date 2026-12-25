@@ -1751,11 +1751,14 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     let caps = Options::for_max_input(input_bytes);
     // The output cap bounds text the run writes; a check that writes nothing is not bounded by
     // a copy it never asked for.
+    // A cleaning makes its text before it writes any, so a preview is bounded by it too.
+    let cleaning = words.first().is_some_and(|(word, _)| word == "clean");
     let caps = match output_bytes {
-        Some(_) if !writes => {
+        Some(_) if !writes && !cleaning => {
             return Err(
-                "--output-bytes bounds the accepted text that --write, -o or --in-place writes; \
-                 give one of them, or --report-bytes to bound the report"
+                "--output-bytes bounds the accepted text that --write, -o or --in-place writes, \
+                 and the text a cleaning makes; give one of them, or --report-bytes to bound the \
+                 report"
                     .into(),
             );
         }
@@ -2300,9 +2303,12 @@ fn file_size(path: &OsStr) -> Option<u64> {
 /// one byte past the cap.
 fn with_size(error: OperationError, size: Option<u64>) -> OperationError {
     match error {
-        OperationError::InputTooLarge { limit, .. } => {
-            OperationError::InputTooLarge { limit, size }
-        }
+        // A size within the cap is not the input's: a file in /proc says 0 and is longer, so
+        // the report leaves the size out rather than state a false one.
+        OperationError::InputTooLarge { limit, .. } => OperationError::InputTooLarge {
+            limit,
+            size: size.filter(|&size| size > limit),
+        },
         other => other,
     }
 }
@@ -2700,7 +2706,12 @@ impl<'a> Source<'a> {
         }
     }
 
+    /// The JSON `path`: the name every format gives the input, `<stdin>` for standard input
+    /// that `--stdin-filename` did not name.
     fn paths(&self) -> [(&'static str, &'a OsStr); 1] {
+        if self.piped() {
+            return [("path", OsStr::new("<stdin>"))];
+        }
         [("path", self.name)]
     }
 }
@@ -2775,10 +2786,22 @@ fn run_admission(
             repaired: false,
         })
     };
+    // --input-bytes bounds the input alone: a cleaning that grows the text is bounded by the
+    // output and storage caps, so the cleaned text is checked under the output cap.
+    if recipe.is_some() && admit(input.len(), args.caps).is_err() {
+        return stopped(
+            out,
+            OperationError::InputTooLarge {
+                limit: args.caps.input_bytes(),
+                size: None,
+            },
+        );
+    }
+    let grown = options.with_input_bytes(options.input_bytes().max(options.output_bytes()));
     let cleaned_slot;
     let plain_slot;
     let (admission, cleaned) = match recipe
-        .map(|recipe| transform::clean(recipe, policy, args.encoding.to_input(&input), &options))
+        .map(|recipe| transform::clean(recipe, policy, args.encoding.to_input(&input), &grown))
     {
         Some(Ok(result)) => {
             cleaned_slot = result;
@@ -2879,12 +2902,13 @@ fn run_admission(
         && let Admission::Pass(accepted) = admission
     {
         // --line-endings crlf: the accepted text with each line ending written as CR LF, after
-        // acceptance, within the output cap. A policy check writes a UTF-8 file's encoding
-        // signature back before the text, since the policy read it as the file's encoding rather
-        // than as text, so a check that changes nothing leaves the file as it was; a cleaning
-        // removes it, which it reports as a change.
-        let kept_signature = match (recipe, args.encoding) {
-            (None, InputEncoding::Utf8) => input.get(..signature).unwrap_or_default(),
+        // acceptance, within the output cap. A policy check writes the encoding signature it
+        // read back before the text, as U+FEFF in UTF-8, since the policy read it as the file's
+        // encoding rather than as text, so a check that changes nothing leaves a UTF-8 file as it
+        // was and every encoding is written alike; a cleaning removes it, which it reports as a
+        // change.
+        let kept_signature = match recipe {
+            None if signature > 0 => "\u{FEFF}".as_bytes(),
             _ => &[],
         };
         let converted;
@@ -2945,9 +2969,10 @@ fn run_admission(
                         }
                     }
                     let line = format!(
-                        "{line} | wrote {} byte{} to standard output{}",
+                        "{line} | wrote {} byte{} to standard output{}{}",
                         bytes.len(),
                         render::s(bytes.len()),
+                        render::SIGNATURE_PUT_BACK.repeat(usize::from(!kept_signature.is_empty())),
                         if args.crlf {
                             ", with each line ending written as CR LF"
                         } else {
@@ -3576,7 +3601,10 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 out = render::Output::new(usize::MAX);
                 render::input_error(&mut out, args, check, &source, &problem);
                 if args.format == Format::Text {
-                    warn(format_args!("text-inspect: {}", problem.message));
+                    warn(format_args!(
+                        "text-inspect: {}",
+                        cut_message(&problem.message)
+                    ));
                 }
                 ("error", 2, false)
             }
@@ -3719,6 +3747,15 @@ fn whole_check(args: &Args, paths: &[&[u8]]) -> String {
     change_list::shell_line(&words)
 }
 
+/// A path as reports name it: `-`, standard input, as `<stdin>`, in every format.
+fn json_name(path: &OsStr) -> &OsStr {
+    if path == "-" {
+        OsStr::new("<stdin>")
+    } else {
+        path
+    }
+}
+
 /// A path as a word of a suggested command: with `./` before it when it starts with `-`, which
 /// would read as an option or as standard input.
 fn path_word(path: &[u8]) -> Vec<u8> {
@@ -3850,7 +3887,7 @@ fn run_compare(
 ) -> Result<Status, Failure> {
     let caps = args.caps;
     let head = Head::plain("compare", Status::Pass);
-    let paths = [("before", before), ("after", after)];
+    let paths = [("before", json_name(before)), ("after", json_name(after))];
     // The input cap bounds each input on its own.
     let a = read(before, input_cap(caps)).map_err(Failure::fatal)?;
     let b = if admit(a.len(), caps).is_ok() {
@@ -3903,10 +3940,21 @@ fn run_compare(
 
 /// Report `error` the way the requested format reports errors: a JSON document under a JSON
 /// format, a GitHub `::error` command under `github`, a line on standard error otherwise.
+/// `message` cut at [`ERROR_MESSAGE_BYTES`], at a character boundary: every format cuts an error
+/// message alike, so a long argument cannot fill a log or an annotation.
+fn cut_message(message: &str) -> &str {
+    let mut end = message.len().min(ERROR_MESSAGE_BYTES);
+    while !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    message.get(..end).unwrap_or_default()
+}
+
 fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
     if error.message.is_empty() {
         return;
     }
+    let message = cut_message(&error.message);
     if format != Format::Text
         && let Some(stdout) = stdout
     {
@@ -3917,13 +3965,13 @@ fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
             render::sarif_head(&mut doc)
                 .and_then(|()| render::sarif_end(&mut doc, error.exit, Some(&error.message)))
         } else {
-            diagnostic::github_error(&mut doc, None, &format!("text-inspect: {}", error.message))
+            diagnostic::github_error(&mut doc, None, &format!("text-inspect: {message}"))
         };
         if stdout.send(doc.as_bytes()).is_ok() {
             return;
         }
     }
-    warn(format_args!("text-inspect: {}", error.message));
+    warn(format_args!("text-inspect: {message}"));
 }
 
 fn main() -> ExitCode {

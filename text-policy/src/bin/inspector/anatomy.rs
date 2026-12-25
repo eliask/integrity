@@ -225,7 +225,7 @@ pub(super) fn run_anatomy(
             out,
             args,
             Head::plain("anatomy", Status::Pass),
-            &[("path", file)],
+            &[("path", super::json_name(file))],
             super::with_size(error, super::file_size(file)),
             input.len(),
         );
@@ -378,7 +378,7 @@ pub(super) fn run_anatomy(
                 out,
                 args,
                 Head::plain("anatomy", Status::Pass),
-                &[("path", file)],
+                &[("path", super::json_name(file))],
                 error,
                 input.len(),
             );
@@ -435,38 +435,45 @@ fn render_anatomy(
     anatomy: &AnatomyReport,
 ) -> Result<Status, (u8, String)> {
     let head = Head::plain("anatomy", anatomy.decode_status.cli_status());
-    report(out, args, head, &[("path", file)], |out, args, cut| {
-        let scalars = cut.keep(anatomy.scalars.len(), usize::MAX, 0);
-        let graphemes = cut.keep(anatomy.graphemes.len(), usize::MAX, 0);
-        let omitted_scalars = anatomy.omitted_scalars + (anatomy.scalars.len() - scalars);
-        let omitted_graphemes = anatomy.omitted_graphemes + (anatomy.graphemes.len() - graphemes);
-        if args.format.json() {
-            json_anatomy(
+    report(
+        out,
+        args,
+        head,
+        &[("path", super::json_name(file))],
+        |out, args, cut| {
+            let scalars = cut.keep(anatomy.scalars.len(), usize::MAX, 0);
+            let graphemes = cut.keep(anatomy.graphemes.len(), usize::MAX, 0);
+            let omitted_scalars = anatomy.omitted_scalars + (anatomy.scalars.len() - scalars);
+            let omitted_graphemes =
+                anatomy.omitted_graphemes + (anatomy.graphemes.len() - graphemes);
+            if args.format.json() {
+                json_anatomy(
+                    out,
+                    cut,
+                    input,
+                    anatomy,
+                    (scalars, omitted_scalars),
+                    (graphemes, omitted_graphemes),
+                )?;
+                if args.full_source && cut.detail() {
+                    json_source(out, "source", input)?;
+                }
+                return Ok(());
+            }
+            human_anatomy(
                 out,
-                cut,
+                args,
                 input,
                 anatomy,
                 (scalars, omitted_scalars),
                 (graphemes, omitted_graphemes),
             )?;
             if args.full_source && cut.detail() {
-                json_source(out, "source", input)?;
+                writeln!(out, "  Source {}  {}", super::quote(file), escape(input))?;
             }
-            return Ok(());
-        }
-        human_anatomy(
-            out,
-            args,
-            input,
-            anatomy,
-            (scalars, omitted_scalars),
-            (graphemes, omitted_graphemes),
-        )?;
-        if args.full_source && cut.detail() {
-            writeln!(out, "  Source {}  {}", super::quote(file), escape(input))?;
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 /// The JSON fields of an anatomy report, with the first `scalars.0` scalars and `graphemes.0`

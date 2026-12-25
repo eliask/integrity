@@ -395,6 +395,9 @@ pub(super) fn report(
             Err(_) => Err((2, "cannot write output (allocation failed)".to_owned())),
         }
     };
+    // A SARIF log wraps the results in its head and end, which count against the cap too.
+    let cap = out.cap;
+    out.cap = format_cap(cap, args.format);
     let attempt =
         |out: &mut Output, head: Head<'_>, cut: Option<Cut>| attempt_as(out, args, head, cut);
     let cut = |items| {
@@ -406,14 +409,14 @@ pub(super) fn report(
     // Under a cap small enough to stop a report, its mandatory part must fit in every format, so
     // that no format passes where another stops.
     let mut every_format_fits = true;
-    if out.cap < MANDATORY_BOUND {
+    if cap < MANDATORY_BOUND {
         for format in [Format::Text, Format::Json, Format::Github, Format::Sarif] {
             if format == args.format || (format.json() && args.format.json()) {
                 continue;
             }
             let mut other = args.clone();
             other.format = format;
-            let mut scratch = Output::new(out.cap);
+            let mut scratch = Output::new(format_cap(cap, format));
             if !attempt_as(&mut scratch, &other, head, cut(0))? {
                 every_format_fits = false;
                 break;
@@ -469,6 +472,22 @@ pub(super) fn report(
 /// head, input names, policy string, first violation and hint lines, which a few kilobytes bound.
 /// Below it, [`report`] checks every format.
 pub(super) const MANDATORY_BOUND: usize = 1 << 20;
+
+/// What a written file adds to the accepted text when the policy read a leading U+FEFF as the
+/// file's encoding signature: the signature, put back.
+pub(super) const SIGNATURE_PUT_BACK: &str =
+    ", with the byte-order mark the policy read as the file's signature put back";
+
+/// The room a report of `format` has under a report cap of `cap` bytes: a SARIF log of one input
+/// spends some on its head and end, around its results.
+fn format_cap(cap: usize, format: Format) -> usize {
+    if format != Format::Sarif {
+        return cap;
+    }
+    let mut frame = String::new();
+    let _ = sarif_head(&mut frame).and_then(|()| sarif_end(&mut frame, 1, None));
+    cap.saturating_sub(frame.len())
+}
 
 /// Report an operation that gave no result: its headline, and in JSON its error and input
 /// paths.
@@ -657,12 +676,27 @@ fn verdict(
                 if key != "path" {
                     write!(out, "{key} ")?;
                 }
-                if path == "-" {
+                if path == "-" || path == "<stdin>" {
                     out.write_str("standard input ")?;
                 } else {
                     write!(out, "{} ", super::quote(path))?;
                 }
                 out.write_str("is ")?;
+            }
+            // A cleaning makes the text it checks, which can grow past what the input was.
+            if let (
+                "clean",
+                Stop::Op(OperationError::Capacity {
+                    resource: Resource::Output,
+                    limit,
+                }),
+            ) = (head.operation, stop)
+            {
+                return write!(
+                    out,
+                    "the cleaned text, or a text the check makes from it, is longer than the \
+                     {limit}-byte output cap; raise --output-bytes"
+                );
             }
             return stop.words(out);
         }
@@ -1617,7 +1651,12 @@ fn json_accepted(
         }
         out.write_char('}')?;
     }
-    out.write_str("]}")
+    // The list is cut at --findings or the report cap; repair_count counts them all.
+    write!(
+        out,
+        "],\"repairs_truncated\":{}}}",
+        kept < accepted.repairs().len()
+    )
 }
 
 /// `,"places":{"items":[...],"total":N,"truncated":B}`: a refusal grouped by place, as the text
@@ -2843,9 +2882,11 @@ pub(super) fn admission(
         match written {
             Written::File(path, bytes) | Written::Replaced(path, bytes, _) => {
                 let read_only = matches!(written, Written::Replaced(_, _, true));
+                // The written bytes differ from the accepted text by the signature put back.
+                let signature = report_of.signature > 0 && recipe.is_none();
                 writeln!(
                     out,
-                    "  wrote {bytes} byte{} to {}{}{}",
+                    "  wrote {bytes} byte{} to {}{}{}{}",
                     s(bytes),
                     super::quote(path),
                     if read_only {
@@ -2853,6 +2894,7 @@ pub(super) fn admission(
                     } else {
                         ""
                     },
+                    SIGNATURE_PUT_BACK.repeat(usize::from(signature)),
                     if args.crlf {
                         ", the accepted text with each line ending written as CR LF"
                     } else {
@@ -3481,6 +3523,14 @@ pub(super) fn review(
         if let Some(line) = encoding_hint(input, args.encoding, false) {
             writeln!(out, "  {line}")?;
         }
+        // Standard input is a file's bytes, so a leading U+FEFF is a signature there; text
+        // pasted into a field keeps it as a character, which the debugger warns about.
+        if source.stdin && input.starts_with("\u{FEFF}".as_bytes()) {
+            out.write_str(
+                "  standard input is read as a file: its leading U+FEFF is the file's signature, \
+                 which a field that takes pasted text reads as an invisible character\n",
+            )?;
+        }
         let rest = warnings.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
         if args.detail && rest > 0 {
             writeln!(
@@ -4050,7 +4100,10 @@ pub(super) fn compare(
     difference: Option<usize>,
     aligned: Option<&Diff>,
 ) -> Result<Status, (u8, String)> {
-    let paths = [("before", before), ("after", after)];
+    let paths = [
+        ("before", super::json_name(before)),
+        ("after", super::json_name(after)),
+    ];
     report(out, args, head, &paths, |out, args, cut| {
         let mut before_at = Locator::new(super::InputEncoding::Utf8, a);
         let mut after_at = Locator::new(super::InputEncoding::Utf8, b);
@@ -4188,7 +4241,7 @@ pub(super) fn input_error(
     source: &Source<'_>,
     problem: &super::Problem,
 ) {
-    let message = problem.message.as_str();
+    let message = super::cut_message(&problem.message);
     let _ = match args.format {
         Format::Text => Ok(()),
         Format::Github => diagnostic::github_error(out, Some(&source.display), message),
@@ -4375,14 +4428,7 @@ pub(super) fn sarif_end(out: &mut impl Write, exit: u8, error: Option<&str>) -> 
         out.write_str(
             ",\"toolExecutionNotifications\":[{\"level\":\"error\",\"message\":{\"text\":",
         )?;
-        let mut message = message;
-        if message.len() > super::ERROR_MESSAGE_BYTES {
-            let mut end = super::ERROR_MESSAGE_BYTES;
-            while !message.is_char_boundary(end) {
-                end -= 1;
-            }
-            message = message.get(..end).unwrap_or_default();
-        }
+        let message = super::cut_message(message);
         records::string(out, &format!("text-inspect: {message}"), true)?;
         out.write_str("}}]")?;
     }
@@ -4505,15 +4551,7 @@ pub(super) fn markdown_text(text: &str) -> String {
 /// small allowance.
 pub(super) fn error_field(out: &mut impl Write, error: &CliError) -> fmt::Result {
     write!(out, "\"error\":{{\"kind\":\"{}\",\"message\":", error.kind)?;
-    let mut message = error.message.as_str();
-    if message.len() > super::ERROR_MESSAGE_BYTES {
-        let mut end = super::ERROR_MESSAGE_BYTES;
-        while !message.is_char_boundary(end) {
-            end -= 1;
-        }
-        message = message.get(..end).unwrap_or_default();
-    }
-    records::string(out, message, true)?;
+    records::string(out, super::cut_message(&error.message), true)?;
     if let Some(code) = error.os_error {
         write!(out, ",\"os_error\":{code}")?;
     }

@@ -1171,7 +1171,7 @@ fn a_report_over_the_output_cap_cuts_optional_detail_and_says_so() {
         report.field("label").text(),
         "Selected checks (rejects controls@1)"
     );
-    assert_eq!(report.field("path").text(), "-");
+    assert_eq!(report.field("path").text(), "<stdin>");
     let policy = report.field("policy");
     assert!(policy.field("policy_string").text().starts_with("tp1:"));
     assert_eq!(policy.field("edition").text(), "u18.0.0-e18.0-cldr49-r1");
@@ -6777,4 +6777,158 @@ fn an_excerpt_escapes_the_characters_of_every_finding() {
         "{}",
         text(&detail)
     );
+}
+
+/// Every command that meets UTF-16 bytes without a byte-order mark gives one hint, for LE and BE
+/// alike, and only that hint: the review of malformed input as much as a policy check.
+#[test]
+fn utf16_without_a_mark_gets_the_one_hint_from_every_command() {
+    let le: &[u8] = b"H\0i\0 \0\xAC\x20\x0B\x20 \0x\0\n\0";
+    let be: &[u8] = b"\xD8\x3D\xDE\x00\x00x\x20\x0B\x00z\x00\n";
+    for (bytes, id) in [(le, "utf16le"), (be, "utf16be")] {
+        let name = if id == "utf16le" { "LE" } else { "BE" };
+        let hint = format!(
+            "  looks like UTF-16{name} without a byte-order mark; check it with --encoding {id}\n"
+        );
+        for args in [&["-"][..], &["--policy", "prose@1", "-"]] {
+            let report = text(&pipe(args, bytes)).to_owned();
+            assert!(report.contains(&hint), "{args:?}: {report}");
+            assert!(!report.contains("iconv"), "{args:?}: {report}");
+        }
+    }
+}
+
+/// Standard input is a file's bytes: a leading U+FEFF is its signature, and the review says a
+/// field would read it as an invisible character. A policy check that reads it as a signature
+/// writes it back, as U+FEFF in UTF-8, whatever the input's encoding, and says so.
+#[test]
+fn a_signature_is_named_on_standard_input_and_written_back_in_every_encoding() {
+    let review = text(&pipe(&["-"], b"\xEF\xBB\xBFhi\n")).to_owned();
+    assert!(
+        review.contains(
+            "  standard input is read as a file: its leading U+FEFF is the file's signature, which \
+             a field that takes pasted text reads as an invisible character\n"
+        ),
+        "{review}"
+    );
+    for (args, bytes) in [
+        (
+            &["--policy", "source@1", "--write", "-"][..],
+            &b"\xEF\xBB\xBFSum\n"[..],
+        ),
+        (
+            &[
+                "--policy",
+                "source@1",
+                "--encoding",
+                "utf16le",
+                "--write",
+                "-",
+            ],
+            b"\xFF\xFES\0u\0m\0\n\0",
+        ),
+    ] {
+        let output = pipe(args, bytes);
+        assert_eq!(output.stdout, b"\xEF\xBB\xBFSum\n", "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(
+                "wrote 7 bytes to standard output, with the byte-order mark the policy read as the \
+                 file's signature put back"
+            ),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// --input-bytes bounds the input alone: a cleaning that grows the text is bounded by the output
+/// cap, which a preview can raise, and a stop names the cleaned text.
+#[test]
+fn a_cleaning_that_grows_the_text_is_bounded_by_the_output_cap() {
+    let input = b"aaaaaaaaaaaaaaaaaaaa\n";
+    let grow = |times: usize, extra: &[&str]| {
+        let with = vec!["U+0061"; times].join("+");
+        let replace = format!("U+0061={with}");
+        let mut args = vec!["clean", "--policy", "prose@1", "--replace", &replace];
+        args.extend(["--input-bytes", "30"]);
+        args.extend(extra);
+        args.push("-");
+        pipe(&args, input)
+    };
+    let fits = grow(4, &[]);
+    assert_eq!(fits.status.code(), Some(0), "{}", text(&fits));
+    let over = grow(7, &[]);
+    assert_eq!(over.status.code(), Some(3));
+    assert_eq!(
+        text(&over),
+        "<stdin>: prose@1: stopped: the cleaned text, or a text the check makes from it, is longer \
+         than the 120-byte output cap; raise --output-bytes\n"
+    );
+    let raised = grow(7, &["--output-bytes", "200"]);
+    assert_eq!(raised.status.code(), Some(0), "{}", text(&raised));
+}
+
+/// A cap stop never states a false size: a file in /proc reports 0 bytes and is longer.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_size_within_the_cap_is_left_out_of_a_stop() {
+    let output = command()
+        .args(["--input-bytes", "100", "/proc/self/status"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(
+        text(&output),
+        "/proc/self/status: not evaluated: longer than the 100-byte input cap; to check it, raise \
+         --input-bytes\n"
+    );
+}
+
+/// A cut list says it is cut in every format, and every format fits the report cap; an error
+/// message is cut alike in every format.
+#[test]
+fn cut_lists_say_so_and_every_format_fits_its_caps() {
+    let input = format!("{}\n", "a\u{A0}".repeat(100));
+    let json = Json::parse(
+        &pipe(
+            &["--policy", "label@1", "--format", "json", "-"],
+            input.as_bytes(),
+        )
+        .stdout,
+    );
+    assert_eq!(json.field("repair_count").num(), 101);
+    let accepted = json.field("accepted");
+    assert_eq!(accepted.field("repairs").list().len(), 100);
+    assert_eq!(accepted.field("repairs_truncated"), &Json::Bool(true));
+    let escapes = "a\u{1B}b\n".repeat(65);
+    for cap in ["1300", "1600", "2000"] {
+        for format in ["text", "json", "github", "sarif"] {
+            let output = pipe(
+                &[
+                    "--policy",
+                    "prose@1",
+                    "--report-bytes",
+                    cap,
+                    "--format",
+                    format,
+                    "-",
+                ],
+                escapes.as_bytes(),
+            );
+            assert!(
+                output.stdout.len() <= cap.parse().unwrap(),
+                "{format} at {cap}: {} bytes",
+                output.stdout.len()
+            );
+        }
+    }
+    let long = "z".repeat(5000);
+    for format in ["text", "github", "jsonl", "sarif"] {
+        let output = command()
+            .args(["--format", format, &long])
+            .output()
+            .unwrap();
+        let bytes = output.stdout.len() + output.stderr.len();
+        assert!(bytes < 2600, "{format}: {bytes} bytes");
+    }
 }

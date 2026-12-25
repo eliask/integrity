@@ -168,7 +168,14 @@ pub(super) fn run_explain(
     let input = super::read(file, super::input_cap(args.caps)).map_err(Failure::fatal)?;
     if let Err(error) = super::admit(input.len(), args.caps) {
         let error = super::with_size(error, super::file_size(file));
-        return super::stop(out, args, head, &[("path", file)], error, input.len());
+        return super::stop(
+            out,
+            args,
+            head,
+            &[("path", super::json_name(file))],
+            error,
+            input.len(),
+        );
     }
     if let Some(span) = &range
         && span.end > input.len()
@@ -183,7 +190,16 @@ pub(super) fn run_explain(
     let options = args.caps.with_diagnostic(args.detail || args.full_source);
     let admission = match policy.admit(encoding.to_input(&input), &options) {
         Ok(admission) => admission,
-        Err(error) => return super::stop(out, args, head, &[("path", file)], error, input.len()),
+        Err(error) => {
+            return super::stop(
+                out,
+                args,
+                head,
+                &[("path", super::json_name(file))],
+                error,
+                input.len(),
+            );
+        }
     };
     let status = match &admission {
         Admission::Pass(_) => Status::Pass,
@@ -199,13 +215,19 @@ pub(super) fn run_explain(
         range: range.as_ref(),
         encoding,
     };
-    let status = report(out, args, head, &[("path", file)], |out, args, cut| {
-        if args.format.json() {
-            explained.json(out, cut)
-        } else {
-            explained.human(out, cut, file)
-        }
-    })?;
+    let status = report(
+        out,
+        args,
+        head,
+        &[("path", super::json_name(file))],
+        |out, args, cut| {
+            if args.format.json() {
+                explained.json(out, cut)
+            } else {
+                explained.human(out, cut, file)
+            }
+        },
+    )?;
     Ok(status)
 }
 
