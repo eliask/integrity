@@ -1,4 +1,4 @@
-compare: bytes differ at byte 3 | 3 differences: 1 removal, 1 addition, 1 replacement
+compare-before.input, compare-after.input: compare: bytes differ at byte 3 | 3 differences: 1 removal, 1 addition, 1 replacement
   before 1:4, after 1:4: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT, U+000D CARRIAGE RETURN (CR) with U+00E9 LATIN SMALL LETTER E WITH ACUTE
   before 2:8, after 2:8: removed U+0020 SPACE
   before 2:15, after 2:14: added U+0021 EXCLAMATION MARK

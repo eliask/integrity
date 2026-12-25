@@ -76,6 +76,15 @@ pub(super) fn check_destination(
     input: &OsStr,
     same: &str,
 ) -> Result<(), String> {
+    // Replacing a name never writes through a link, so a link or another name of the file is
+    // refused, as --in-place refuses it, rather than left with the old text.
+    if fs::symlink_metadata(path).is_ok_and(|link| link.file_type().is_symlink()) {
+        return Err(format!(
+            "{option} {} is a symbolic link, which writing would replace rather than follow; give \
+             the path of the file it names",
+            quote(path)
+        ));
+    }
     let Ok(existing) = fs::metadata(path) else {
         return Ok(());
     };
@@ -87,6 +96,12 @@ pub(super) fn check_destination(
     if is_input {
         return Err(format!("{option} {} {same}", quote(path)));
     }
+    if existing.is_dir() {
+        return Err(format!("{option} {} is a directory", quote(path)));
+    }
+    if !existing.is_file() {
+        return Err(format!("{option} {} is not a regular file", quote(path)));
+    }
     if !overwrite {
         return Err(format!(
             "{option} {} exists; give --overwrite to replace it",
@@ -94,8 +109,17 @@ pub(super) fn check_destination(
         ));
     }
     can_replace().map_err(|why| format!("{option} {} exists, and {why}", quote(path)))?;
-    if !existing.is_file() {
-        return Err(format!("{option} {} is not a regular file", quote(path)));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if existing.nlink() > 1 {
+            return Err(format!(
+                "{option} {} has {} hard links: replacing it would leave the other names with the \
+                 old text",
+                quote(path),
+                existing.nlink()
+            ));
+        }
     }
     Ok(())
 }

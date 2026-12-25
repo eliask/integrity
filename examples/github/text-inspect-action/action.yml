@@ -13,7 +13,7 @@ name: text-inspect
 description: Fail a pull request that adds hidden characters, direction controls or terminal controls.
 inputs:
   policy:
-    description: A preset or a policy file. Empty means .text-policy when the repository has one, else source@1.
+    description: A preset or a policy file. Empty means .text-policy as the base commit has it, else source@1.
     default: ''
   base:
     description: The commit to compare with. Empty means the pull request's base.
@@ -42,18 +42,40 @@ runs:
         BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
         EXCLUDE: ${{ inputs.exclude }}
       run: |
+        # A new or changed .text-policy takes effect after merge: the base commit's is written
+        # over the checkout's copy, so the commands the check prints name .text-policy.
         policy=$POLICY
         if [ -z "$policy" ]; then
           policy=source@1
-          if [ -f .text-policy ]; then policy=.text-policy; fi
+          if git cat-file -e "$BASE:.text-policy" 2>/dev/null; then
+            git show "$BASE:.text-policy" > .text-policy
+            policy=.text-policy
+          fi
+          if ! git diff --quiet "$BASE"...HEAD -- .text-policy; then
+            changed="This pull request changes .text-policy; the check used the base commit's policy, and the new one takes effect after merge."
+            echo "::notice file=.text-policy::$changed"
+          fi
         fi
         pathspecs=(.)
+        left_out=0
         while IFS= read -r path; do
-          if [ -n "$path" ]; then pathspecs+=(":(exclude)$path"); fi
+          if [ -n "$path" ]; then
+            pathspecs+=(":(exclude)$path")
+            left_out=$((left_out + $(git diff --name-only "$BASE"...HEAD -- "$path" | wc -l)))
+          fi
         done <<< "$EXCLUDE"
         git diff -U0 --no-color "$BASE"...HEAD -- "${pathspecs[@]}" > "$RUNNER_TEMP/change.diff"
+        # The status is text-inspect's own, not a pipeline's, so the step fails in any shell.
         status=0
-        text-inspect --policy "$policy" --skip-binary --changed-lines "$RUNNER_TEMP/change.diff" \
-          --format github | tee "$RUNNER_TEMP/text-inspect.log" || status=$?
-        { echo '### text-inspect'; grep -v '^::' "$RUNNER_TEMP/text-inspect.log" || true; } >> "$GITHUB_STEP_SUMMARY"
+        text-inspect --policy "$policy" --changed-lines "$RUNNER_TEMP/change.diff" \
+          --format github > "$RUNNER_TEMP/text-inspect.log" || status=$?
+        cat "$RUNNER_TEMP/text-inspect.log"
+        {
+          echo '### text-inspect'
+          grep -v '^::' "$RUNNER_TEMP/text-inspect.log" || true
+          if [ -n "${changed:-}" ]; then echo "$changed"; fi
+          if [ "$left_out" -gt 0 ]; then
+            echo "Changed files the exclude input left out, not checked: $left_out"
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
         exit "$status"

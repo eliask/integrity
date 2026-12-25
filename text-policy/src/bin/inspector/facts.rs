@@ -255,7 +255,20 @@ const VALUE_OPTIONS: &[&str] = &[
 ];
 
 fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
-    let mut args = split_option_values(args, |name| VALUE_OPTIONS.contains(&name)).into_iter();
+    let args = split_option_values(args, |name| VALUE_OPTIONS.contains(&name));
+    // --help anywhere before -- prints the help, whatever else the line holds, as it does for
+    // every other operation.
+    let mut scan = args.iter();
+    while let Some(arg) = scan.next().filter(|arg| *arg != "--") {
+        match arg.to_str() {
+            Some("--help" | "-h") => return Ok(None),
+            Some(name) if VALUE_OPTIONS.contains(&name) => {
+                scan.next();
+            }
+            _ => {}
+        }
+    }
+    let mut args = args.into_iter();
     let mut text: Option<OsString> = None;
     let mut samples = None;
     let mut by = None;

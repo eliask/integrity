@@ -118,6 +118,15 @@ impl InputEncoding {
         }
     }
 
+    /// The value of `--encoding` that selects it.
+    const fn option(self) -> &'static str {
+        match self {
+            Self::Utf8 => "utf8",
+            Self::Utf16Le => "utf16le",
+            Self::Utf16Be => "utf16be",
+        }
+    }
+
     const fn id(self) -> &'static str {
         match self {
             Self::Utf8 => "utf-8",
@@ -250,6 +259,8 @@ impl CliError {
 pub(crate) struct Problem {
     pub(crate) message: String,
     pub(crate) os_error: Option<i32>,
+    /// The input does not exist, which a batch explains once for all such inputs.
+    pub(crate) missing: bool,
 }
 
 impl Problem {
@@ -257,6 +268,7 @@ impl Problem {
         Self {
             message: message.into(),
             os_error: None,
+            missing: false,
         }
     }
 
@@ -265,6 +277,7 @@ impl Problem {
         Self {
             message: format!("{what} ({})", io_words(error)),
             os_error: error.raw_os_error(),
+            missing: error.kind() == io::ErrorKind::NotFound,
         }
     }
 }
@@ -366,8 +379,10 @@ struct Args {
     /// Each `clean` transform as the user typed it, such as `--replace U+0003=U+005D`, in recipe
     /// order: what a change line names its maker by.
     transform_labels: Vec<String>,
-    /// The command `--format github` annotates findings with: `warning` or `error`.
-    github_level: &'static str,
+    /// `--github-level`: the one command `--format github` annotates every finding with, or by
+    /// default each finding's own severity, `error` for a refusal and `warning` for a review
+    /// finding.
+    github_level: Option<&'static str>,
     /// Skip an input that holds a NUL byte or is not UTF-8, rather than check it.
     skip_binary: bool,
     /// `--changed-lines DIFF`: the inputs are the files the diff changes, and only findings on
@@ -453,14 +468,33 @@ impl Inputs {
 }
 
 impl Args {
+    /// The GitHub command for a finding of `severity`: its own, unless `--github-level` sets one.
+    fn github_severity<'s>(&self, severity: &'s str) -> &'s str {
+        self.github_level.unwrap_or(severity)
+    }
+
+    /// The options a suggested command repeats so that it reads the input as the check did.
+    fn input_words(&self) -> Vec<Vec<u8>> {
+        match self.encoding {
+            InputEncoding::Utf8 => Vec::new(),
+            encoding => vec![
+                b"--encoding".to_vec(),
+                encoding.option().as_bytes().to_vec(),
+            ],
+        }
+    }
+
     /// Whether the report is a batch: a list of inputs, a diff's files or more than one path.
     fn is_batch(&self) -> bool {
         self.inputs.is_batch() || self.changed_lines.is_some()
     }
 }
 
+/// `s` in double quotes, escaped for a terminal, with a quote inside it escaped too, so the name
+/// ends where the closing quote stands.
 fn quote(s: &OsStr) -> String {
-    format!("\"{}\"", shown::Shown::TERMINAL.bytes(s.as_encoded_bytes()))
+    let shown = shown::Shown::TERMINAL.bytes(s.as_encoded_bytes());
+    format!("\"{}\"", shown.replace('"', "\\\""))
 }
 
 /// The arguments with each `--option=value` split in two where `takes_value` names the option,
@@ -717,11 +751,24 @@ fn unknown_option(arg: &OsStr) -> String {
     {
         let first = format!("-{}", letters.chars().next().unwrap_or('-'));
         if SHORT.iter().any(|&(short, _)| short == first) && !Path::new(arg).exists() {
+            // The value is the user's, so it is quoted and escaped like any other.
+            let rest = letters.get(1..).unwrap_or_default();
             let advice = if first == "-o" {
-                format!("give the path after a space, as -o {}", &letters[1..])
+                let path = rest.strip_prefix('=').unwrap_or(rest);
+                format!(
+                    "give the path after a space, as -o {}",
+                    change_list::shell_line(&[path.as_bytes()])
+                )
             } else {
-                let each: Vec<String> = letters.chars().map(|c| format!("-{c}")).collect();
-                format!("give each on its own, as {}", each.join(" "))
+                let each: Vec<Vec<u8>> = letters
+                    .chars()
+                    .map(|c| format!("-{c}").into_bytes())
+                    .collect();
+                let each: Vec<&[u8]> = each.iter().map(Vec::as_slice).collect();
+                format!(
+                    "give each on its own, as {}",
+                    change_list::shell_line(&each)
+                )
             };
             return format!(
                 "unknown option {}: short options do not combine; {advice}",
@@ -1014,14 +1061,24 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
                 span.end
             )
         }
-        PolicyStringErrorKind::ChecksumMismatch => format!(
-            "invalid {what}: its checksum \"{}\" (bytes {}..{}) does not match the rest of the \
-             string, so the string or its checksum changed after it was pinned; pin the policy \
-             again with --print-policy-string",
-            text_policy::escape(token),
-            span.start,
-            span.end
-        ),
+        PolicyStringErrorKind::ChecksumMismatch => {
+            // The checksum is the first 8 bytes of SHA-256 over everything before the last
+            // colon, as the policy-string specification defines it.
+            let body = text.get(..span.start.saturating_sub(1)).unwrap_or_default();
+            let expected: String = sha256::sha256(body)
+                .iter()
+                .take(8)
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            format!(
+                "invalid {what}: its checksum \"{}\" (bytes {}..{}) does not match the rest of \
+                 the string, whose checksum is \"{expected}\", so the string or its checksum \
+                 changed after it was pinned; pin the policy again with --print-policy-string",
+                text_policy::escape(token),
+                span.start,
+                span.end
+            )
+        }
         // The message names the whitespace or byte-order mark itself.
         kind @ PolicyStringErrorKind::InvalidSyntax { .. }
             if matches!(token, b"\n" | b"\r" | b" " | b"\xEF\xBB\xBF") =>
@@ -1358,7 +1415,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         stdin_name: None,
         policy_args: Vec::new(),
         transform_labels: Vec::new(),
-        github_level: "warning",
+        github_level: None,
         skip_binary: false,
         changed_lines: None,
         raw_unicode: false,
@@ -1577,7 +1634,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 once(encoding.is_some())?;
                 let parsed = value.to_str().and_then(InputEncoding::parse);
                 encoding = Some(parsed.ok_or_else(|| {
-                    invalid_value(option, &value, "expected utf8, utf16le or utf16be")
+                    invalid_value(option, &value, "expected utf8, utf16le or utf16be, also written utf-8, utf-16le and utf-16be, in lower case")
                 })?);
             }
             "--policy" | "--policy-string" => {
@@ -1695,7 +1752,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         if options.format != Format::Github {
             return Err("--github-level sets the annotation command of --format github".into());
         }
-        options.github_level = level;
+        options.github_level = Some(level);
     }
     options.writing = match (write, output, in_place) {
         (false, None, false) => Writing::None,
@@ -1711,11 +1768,14 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     let caps = Options::for_max_input(input_bytes);
     // The output cap bounds text the run writes; a check that writes nothing is not bounded by
     // a copy it never asked for.
+    // A cleaning makes its text before it writes any, so a preview is bounded by it too.
+    let cleaning = words.first().is_some_and(|(word, _)| word == "clean");
     let caps = match output_bytes {
-        Some(_) if !writes => {
+        Some(_) if !writes && !cleaning => {
             return Err(
-                "--output-bytes bounds the accepted text that --write, -o or --in-place writes; \
-                 give one of them, or --report-bytes to bound the report"
+                "--output-bytes bounds the accepted text that --write, -o or --in-place writes, \
+                 and the text a cleaning makes; give one of them, or --report-bytes to bound the \
+                 report"
                     .into(),
             );
         }
@@ -1777,8 +1837,18 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         return Err("--null applies only to --files-from".into());
     }
     if print_policy_string {
-        if !words.is_empty() {
-            return Err("--print-policy-string takes no input path or operation".into());
+        if let Some((word, _)) = words.first() {
+            // A preset after the flag reads as the usage line does; name the form that works.
+            let example = word
+                .to_str()
+                .filter(|word| looks_like_id(word))
+                .unwrap_or("prose@1");
+            return Err(format!(
+                "--print-policy-string takes no input path or operation; give the policy with \
+                 --policy or --policy-string, as text-inspect --print-policy-string --policy {}",
+                change_list::shell_line(&[example.as_bytes()])
+            )
+            .into());
         }
         let unrelated = [
             (options.format != Format::Text, "--format"),
@@ -2260,9 +2330,12 @@ fn file_size(path: &OsStr) -> Option<u64> {
 /// one byte past the cap.
 fn with_size(error: OperationError, size: Option<u64>) -> OperationError {
     match error {
-        OperationError::InputTooLarge { limit, .. } => {
-            OperationError::InputTooLarge { limit, size }
-        }
+        // A size within the cap is not the input's: a file in /proc says 0 and is longer, so
+        // the report leaves the size out rather than state a false one.
+        OperationError::InputTooLarge { limit, .. } => OperationError::InputTooLarge {
+            limit,
+            size: size.filter(|&size| size > limit),
+        },
         other => other,
     }
 }
@@ -2409,8 +2482,9 @@ fn stop(
 ) -> Result<Status, Failure> {
     // A report that names no input in its headline names the one over the cap: the first unless
     // the caller named another.
+    // A comparison names both inputs, so it says which one was over the cap.
     let head = match (head.subject, paths.first()) {
-        (None, Some(&first)) if !head.has_display() => head.with_subject(first),
+        (None, Some(&first)) if !head.has_display() || paths.len() > 1 => head.with_subject(first),
         _ => head,
     };
     let status = render::stopped(
@@ -2470,6 +2544,28 @@ fn not_a_file(path: &OsStr) -> Option<&'static str> {
     }
 }
 
+/// What `path` is when it is neither a regular file nor a directory, such as a named pipe or a
+/// device, which `--skip-binary` leaves unread: a pipe with no writer would wait for ever.
+#[cfg(unix)]
+fn not_a_regular_file(path: &OsStr) -> Option<&'static str> {
+    use std::os::unix::fs::FileTypeExt;
+    let kind = std::fs::metadata(path).ok()?.file_type();
+    if kind.is_fifo() {
+        Some("a named pipe")
+    } else if kind.is_char_device() || kind.is_block_device() {
+        Some("a device")
+    } else if kind.is_socket() {
+        Some("a socket")
+    } else {
+        None
+    }
+}
+
+#[cfg(not(unix))]
+fn not_a_regular_file(_: &OsStr) -> Option<&'static str> {
+    None
+}
+
 /// One input of a batch: the path it was given as, the name reports give it and the name a
 /// reader sees.
 pub(crate) struct Source<'a> {
@@ -2482,8 +2578,6 @@ pub(crate) struct Source<'a> {
     display: String,
     /// Whether an input that is not text is skipped: `--skip-binary`.
     skip_binary: bool,
-    /// Whether a `--files-from` list or a diff named the input.
-    listed: bool,
     /// With `--changed-lines`, the input's entry in the diff.
     changed: Option<&'a changed_lines::ChangedFile>,
 }
@@ -2521,7 +2615,6 @@ impl<'a> Source<'a> {
             name,
             display,
             skip_binary,
-            listed,
             changed,
         }
     }
@@ -2534,18 +2627,19 @@ impl<'a> Source<'a> {
         } else {
             self.path
         };
-        // A link's lines in a diff are the name it points to, not the text of a file.
-        if self.changed.is_some_and(|file| file.symlink)
-            || (self.changed.is_some()
-                && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()))
+        // What the diff names but has no lines of text to check: a link, whose lines are the
+        // name it points to, a binary file or a submodule.
+        if let Some(why) = self.changed.and_then(|file| file.left_out) {
+            return Err(Failure::Skipped(why.to_owned()));
+        }
+        if self.changed.is_some()
+            && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
         {
-            return Err(Failure::Skipped(
-                "a symbolic link, whose lines in the diff are the name it points to".to_owned(),
-            ));
+            return Err(Failure::Skipped(changed_lines::SYMLINK.to_owned()));
         }
         if let Some(what) = not_a_file(path) {
             if self.skip_binary {
-                return Err(Failure::Skipped(what.to_owned()));
+                return Err(Failure::Skipped(format!("not a file ({what})")));
             }
             let advice = if what.ends_with("directory") {
                 "text-inspect reads files and does not search directories: list the files with \
@@ -2559,36 +2653,39 @@ impl<'a> Source<'a> {
                 quote(path)
             ))));
         }
+        if let Some(what) = not_a_regular_file(path).filter(|_| self.skip_binary && !self.stdin) {
+            return Err(Failure::Skipped(format!("not a regular file ({what})")));
+        }
         let bytes = match read_input(path, limit) {
             Ok(bytes) => bytes,
             Err(error) => {
-                let mut problem = Problem::io(format_args!("cannot read {}", quote(path)), &error);
-                let message = &mut problem.message;
-                if error.kind() == io::ErrorKind::NotFound && self.changed.is_some() {
-                    message.push_str(
-                        "; git diff names each file from the top of the repository, so run \
-                         text-inspect there",
-                    );
-                } else if error.kind() == io::ErrorKind::NotFound && self.listed {
-                    message.push_str(
-                        "; the list names a file that does not exist, as git diff --name-only \
-                         names deleted files unless given --diff-filter=d",
-                    );
-                }
-                return Err(Failure::Input(problem));
+                // Why a listed input may not exist is said once, after the batch's summary.
+                return Err(Failure::Input(Problem::io(
+                    format_args!("cannot read {}", quote(path)),
+                    &error,
+                )));
             }
         };
         if self.skip_binary {
+            // Text in another encoding keeps the hint its refusal would give.
+            let hint = |malformed| {
+                render::encoding_hint(&bytes, InputEncoding::Utf8, malformed)
+                    .map_or_else(String::new, |hint| format!("; {hint}"))
+            };
             if let Some(at) = bytes.iter().position(|&b| b == 0) {
-                return Err(Failure::Skipped(format!("a NUL byte at byte {at}")));
+                return Err(Failure::Skipped(format!(
+                    "not text (a NUL byte at byte {at}){}",
+                    hint(false)
+                )));
             }
             // A sequence cut by the input cap is not a sign of binary data.
             if let Err(error) = std::str::from_utf8(&bytes)
                 && (error.error_len().is_some() || bytes.len() <= limit)
             {
                 return Err(Failure::Skipped(format!(
-                    "not UTF-8 at byte {}",
-                    error.valid_up_to()
+                    "not UTF-8 at byte {}{}",
+                    error.valid_up_to(),
+                    hint(true)
                 )));
             }
         }
@@ -2607,7 +2704,30 @@ impl<'a> Source<'a> {
         )
     }
 
+    /// Whether the input is standard input with no name, so a suggested command reads it from
+    /// standard input again.
+    fn piped(&self) -> bool {
+        self.stdin && self.name == "-"
+    }
+
+    /// The input as a word of a suggested command, so it reads what the check read: the path, or
+    /// for standard input the name `--stdin-filename` gave it, the file it came from, else `-`.
+    fn command_path(&self) -> Vec<u8> {
+        if !self.stdin {
+            path_word(self.path.as_encoded_bytes())
+        } else if self.name != "-" {
+            path_word(self.name.as_encoded_bytes())
+        } else {
+            b"-".to_vec()
+        }
+    }
+
+    /// The JSON `path`: the name every format gives the input, `<stdin>` for standard input
+    /// that `--stdin-filename` did not name.
     fn paths(&self) -> [(&'static str, &'a OsStr); 1] {
+        if self.piped() {
+            return [("path", OsStr::new("<stdin>"))];
+        }
         [("path", self.name)]
     }
 }
@@ -2618,6 +2738,11 @@ struct Checked {
     status: Status,
     file_finding: bool,
     other: usize,
+    /// With `--changed-lines`, whether places past the 64 a refusal keeps may be on changed
+    /// lines, so the check is incomplete.
+    undecided: bool,
+    /// Whether the policy accepted the input only with repairs, so the accepted text differs.
+    repaired: bool,
 }
 
 impl Checked {
@@ -2673,12 +2798,26 @@ fn run_admission(
             status,
             file_finding: false,
             other: 0,
+            undecided: false,
+            repaired: false,
         })
     };
+    // --input-bytes bounds the input alone: a cleaning that grows the text is bounded by the
+    // output and storage caps, so the cleaned text is checked under the output cap.
+    if recipe.is_some() && admit(input.len(), args.caps).is_err() {
+        return stopped(
+            out,
+            OperationError::InputTooLarge {
+                limit: args.caps.input_bytes(),
+                size: None,
+            },
+        );
+    }
+    let grown = options.with_input_bytes(options.input_bytes().max(options.output_bytes()));
     let cleaned_slot;
     let plain_slot;
     let (admission, cleaned) = match recipe
-        .map(|recipe| transform::clean(recipe, policy, args.encoding.to_input(&input), &options))
+        .map(|recipe| transform::clean(recipe, policy, args.encoding.to_input(&input), &grown))
     {
         Some(Ok(result)) => {
             cleaned_slot = result;
@@ -2756,6 +2895,14 @@ fn run_admission(
         }
         Admission::Refuse(_) => Status::Refuse,
     };
+    // A policy decides alone, but a pass says when the default review would warn, as the
+    // debugger does, so no headline reads as clean while the review warns.
+    let review_note = match admission {
+        Admission::Pass(_) if recipe.is_none() && args.format == Format::Text && !args.quiet => {
+            review_warnings(args, policy.edition(), source, &input)
+        }
+        _ => None,
+    };
     let mut checks = file_check(args, &input);
     let mut other = changed.map_or(0, |changed| changed.other);
     // On a change, a finding about how the file ends counts only on a changed line.
@@ -2771,12 +2918,13 @@ fn run_admission(
         && let Admission::Pass(accepted) = admission
     {
         // --line-endings crlf: the accepted text with each line ending written as CR LF, after
-        // acceptance, within the output cap. A policy check writes a UTF-8 file's encoding
-        // signature back before the text, since the policy read it as the file's encoding rather
-        // than as text, so a check that changes nothing leaves the file as it was; a cleaning
-        // removes it, which it reports as a change.
-        let kept_signature = match (recipe, args.encoding) {
-            (None, InputEncoding::Utf8) => input.get(..signature).unwrap_or_default(),
+        // acceptance, within the output cap. A policy check writes the encoding signature it
+        // read back before the text, as U+FEFF in UTF-8, since the policy read it as the file's
+        // encoding rather than as text, so a check that changes nothing leaves a UTF-8 file as it
+        // was and every encoding is written alike; a cleaning removes it, which it reports as a
+        // change.
+        let kept_signature = match recipe {
+            None if signature > 0 => "\u{FEFF}".as_bytes(),
             _ => &[],
         };
         let converted;
@@ -2833,12 +2981,14 @@ fn run_admission(
                         )),
                         (false, false) => {
                             let _ = render::pass_words(&mut line, label, repairs);
+                            let _ = render::review_note(&mut line, review_note.as_ref());
                         }
                     }
                     let line = format!(
-                        "{line} | wrote {} byte{} to standard output{}",
+                        "{line} | wrote {} byte{} to standard output{}{}",
                         bytes.len(),
                         render::s(bytes.len()),
+                        render::SIGNATURE_PUT_BACK.repeat(usize::from(!kept_signature.is_empty())),
                         if args.crlf {
                             ", with each line ending written as CR LF"
                         } else {
@@ -2861,6 +3011,7 @@ fn run_admission(
                         changes: net.as_ref(),
                         hint: None,
                         changed: None,
+                        review: review_note.clone(),
                     };
                     let summary = render::write_summary(args, &line, &report);
                     let _ = io::stderr().lock().write_all(summary.as_bytes());
@@ -2869,6 +3020,8 @@ fn run_admission(
                     status,
                     file_finding,
                     other: 0,
+                    undecided: false,
+                    repaired: false,
                 });
             }
             Writing::File { path, overwrite } => {
@@ -2915,13 +3068,42 @@ fn run_admission(
         changes: net.as_ref(),
         hint: hint.as_ref(),
         changed,
+        review: review_note,
     };
     let status = render::admission(out, args, head, &report)?;
     Ok(Checked {
         status,
         file_finding,
         other,
+        undecided: changed.is_some_and(|changed| changed.undecided && changed.reported == 0),
+        repaired: status == Status::Pass
+            && matches!(admission, Admission::Pass(accepted) if differs(accepted)),
     })
+}
+
+/// How many places the default review of `input` warns about, and the command that shows them,
+/// when it warns.
+fn review_warnings(
+    args: &Args,
+    edition: Edition,
+    source: &Source<'_>,
+    input: &[u8],
+) -> Option<(u64, String)> {
+    let request = ReviewRequest::new(edition, Medium::File).ok()?;
+    let Ok(ReviewOutcome::Complete(found)) =
+        review(args.encoding.to_input(input), &request, &args.caps)
+    else {
+        return None;
+    };
+    let warnings = found.warnings();
+    if warnings == 0 {
+        return None;
+    }
+    let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec()];
+    words.extend(args.input_words());
+    words.push(source.command_path());
+    let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
+    Some((warnings, change_list::shell_line(&words)))
 }
 
 /// `text` with each LF that does not follow a CR written as CR LF: a serialization after
@@ -2984,6 +3166,8 @@ fn suggest(
         if suggestion.ingress() == Some(BomMode::StripEncodedSignature) {
             words.extend([b"--bom".to_vec(), b"strip-encoded-signature".to_vec()]);
         }
+        // The input options, so the command reads the input as the check did.
+        words.extend(args.input_words());
         if prior.is_some() {
             for label in &args.transform_labels {
                 match label.split_once(' ') {
@@ -3001,13 +3185,7 @@ fn suggest(
                     .map(String::into_bytes),
             );
         }
-        // A path that starts with `-` would read as an option, or as standard input.
-        let path = source.path.as_encoded_bytes();
-        words.push(match path {
-            _ if source.stdin => b"-".to_vec(),
-            [b'-', ..] => [&b"./"[..], path].concat(),
-            _ => path.to_vec(),
-        });
+        words.push(source.command_path());
         let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
         change_list::shell_line(&words)
     });
@@ -3033,6 +3211,8 @@ fn suggest(
         .collect();
     Some(render::Hint {
         command,
+        piped: source.piped(),
+        nfkc: suggestion.added().contains(&transform::Operation::Nfkc),
         check_only,
         in_line,
         spelled: suggestion.spelled().to_vec(),
@@ -3097,6 +3277,8 @@ fn run_review(
                 )?,
                 file_finding: false,
                 other: 0,
+                undecided: false,
+                repaired: false,
             });
         }
     };
@@ -3104,6 +3286,8 @@ fn run_review(
         status,
         file_finding,
         other: 0,
+        undecided: false,
+        repaired: false,
     })
 }
 
@@ -3156,8 +3340,20 @@ fn run_target(
         Ok(()) => {
             let check = terminal::check(direction, edition, &bytes, args.findings_cap);
             let head = head.with_status(check.status);
+            let review = (direction.id() == "terminal-paste"
+                && check.status == Status::Pass
+                && args.format == Format::Text)
+                .then(|| review_warnings(args, edition, source, &bytes))
+                .flatten();
             Ok(render::terminal(
-                out, args, head, edition, source, &bytes, &check,
+                out,
+                args,
+                head,
+                edition,
+                source,
+                &bytes,
+                &check,
+                review.as_ref(),
             )?)
         }
         Err(error) => stop(
@@ -3183,6 +3379,8 @@ fn run_one(
         status,
         file_finding: false,
         other: 0,
+        undecided: false,
+        repaired: false,
     };
     shown::use_edition(match check {
         Check::Inspect(edition) | Check::Measure(edition) | Check::Target(_, edition) => *edition,
@@ -3210,10 +3408,24 @@ struct Tally {
     outcomes: Vec<(&'static str, u64)>,
     file_findings: u64,
     exit: Option<u8>,
-    /// With `--changed-lines`, the places left out because they are on other lines, and the
-    /// inputs that had any.
+    /// With `--changed-lines`, the places left out because they are on other lines, the inputs
+    /// that had any, and their paths, for the command that checks them whole.
     other_places: u64,
     other_inputs: u64,
+    other_paths: Vec<Vec<u8>>,
+    /// The inputs that passed only with repairs, so the accepted text differs from them.
+    repaired: u64,
+    /// The findings `--format github` annotated, so a reader of the summary can tell when a
+    /// viewer shows only some of them.
+    annotations: u64,
+    /// The inputs a list or a diff named that do not exist.
+    missing: u64,
+    /// The rule IDs a SARIF log's results name, and the bytes the log has written.
+    sarif_rules: Vec<String>,
+    sarif_bytes: usize,
+    /// Each input that did not pass, with its outcome in words and, for an input not checked or
+    /// a check that may be incomplete, why: what the summary of `--format github` names.
+    named: Vec<(&'static str, String, Option<String>)>,
 }
 
 impl Tally {
@@ -3364,6 +3576,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     if sarif {
         let mut head = String::new();
         let _ = render::sarif_head(&mut head);
+        tally.sarif_bytes += head.len();
         stdout.send(head.as_bytes()).map_err(fatal)?;
     }
     let mut stopped: Option<CliError> = None;
@@ -3394,11 +3607,21 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             (args.format, args.raw_unicode),
         );
         let mut out = render::Output::new(args.report_bytes);
+        let mut why = None;
+        let mut repaired = false;
         let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {
             Ok(checked) => {
                 let other = u64::try_from(checked.other).unwrap_or(u64::MAX);
                 tally.other_places = tally.other_places.saturating_add(other);
                 tally.other_inputs += u64::from(other > 0);
+                if other > 0 {
+                    tally.other_paths.push(path.as_encoded_bytes().to_vec());
+                }
+                tally.repaired += u64::from(checked.repaired);
+                repaired = checked.repaired;
+                if checked.undecided {
+                    why = Some(render::UNDECIDED.to_owned());
+                }
                 (
                     outcome_id(checked.status, checked.file_finding),
                     checked.exit(),
@@ -3408,14 +3631,21 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             Err(Failure::Skipped(reason)) => {
                 out = render::Output::new(usize::MAX);
                 render::skipped(&mut out, args, check, &source, &reason);
+                why = Some(reason);
                 ("skipped", 0, false)
             }
             Err(Failure::Input(problem)) => {
                 out = render::Output::new(usize::MAX);
                 render::input_error(&mut out, args, check, &source, &problem);
+                // Every line about an input starts with its name, so a search by file finds it.
                 if args.format == Format::Text {
-                    warn(format_args!("text-inspect: {}", problem.message));
+                    warn(format_args!(
+                        "{}: {}",
+                        source.display,
+                        cut_message(&problem.message)
+                    ));
                 }
+                tally.missing += u64::from(problem.missing && listed);
                 ("error", 2, false)
             }
             Err(Failure::Fatal(error)) => {
@@ -3427,6 +3657,20 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             stdout.send(b",").map_err(fatal)?;
         }
         tally.add(outcome, exit, file_finding);
+        if repaired || !matches!(outcome, "pass" | "clear") {
+            // A summary page reads raw letters; a terminal reads the report's own display.
+            let name = if args.format == Format::Github {
+                diagnostic::display_name(source.name.as_encoded_bytes(), shown::Shown::BROWSER)
+            } else {
+                source.display.clone()
+            };
+            let words = if repaired {
+                "repaired"
+            } else {
+                render::outcome_words(outcome)
+            };
+            tally.named.push((words, name, why));
+        }
         let deliver = match (&args.writing, args.quiet) {
             (_, true) => false,
             (Writing::Stdout, _) => {
@@ -3436,6 +3680,35 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             }
             _ => true,
         };
+        if args.format == Format::Github {
+            let annotated = out
+                .as_bytes()
+                .split(|&b| b == b'\n')
+                .filter(|line| line.starts_with(b"::error ") || line.starts_with(b"::warning "))
+                .count();
+            tally.annotations += u64::try_from(annotated).unwrap_or(u64::MAX);
+            // A name escaped for safety is not the file's real name, so GitHub may not place
+            // the annotations on the file; say so rather than let them float unexplained.
+            let bytes = source.name.as_encoded_bytes();
+            let escaped = source
+                .name
+                .to_str()
+                .is_none_or(|raw| raw != diagnostic::github_name(bytes));
+            if annotated > 0 && escaped {
+                let _ = diagnostic::github_notice(
+                    &mut out,
+                    &format!(
+                        "the name {} holds characters that act or hide, so its annotations name \
+                         it escaped and may not attach to the file",
+                        diagnostic::display_name(bytes, shown::Shown::BROWSER)
+                    ),
+                );
+            }
+        }
+        if sarif {
+            render::sarif_rule_ids(out.as_bytes(), &mut tally.sarif_rules);
+            tally.sarif_bytes += out.as_bytes().len();
+        }
         if deliver {
             let bytes = out.as_bytes();
             let bytes = if envelope {
@@ -3470,15 +3743,41 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             });
         }
     } else if sarif {
+        // The places left out on other lines, which the other formats count too.
         let mut end = String::new();
+        let mut tally_line = String::new();
+        let _ = render::changed_lines_tally(&mut tally_line, args, &tally);
+        if let Some(message) = tally_line.strip_suffix('\n') {
+            let mut note = String::new();
+            let _ = diagnostic::sarif_result(&mut note, "", "note", None, "text-inspect", message);
+            end.push_str(if results_written {
+                &note
+            } else {
+                note.strip_prefix(',').unwrap_or(&note)
+            });
+        }
         let exit = stopped
             .as_ref()
             .map_or_else(|| tally.exit(), |error| error.exit);
+        // The rules the results name, described, when they fit the cap a one-input log has.
+        render::sarif_rule_ids(end.as_bytes(), &mut tally.sarif_rules);
+        let mut ended = String::new();
         let _ = render::sarif_end(
-            &mut end,
+            &mut ended,
             exit,
             stopped.as_ref().map(|error| error.message.as_str()),
+            &tally.sarif_rules,
         );
+        let mut plain = String::new();
+        let _ = render::sarif_end(
+            &mut plain,
+            exit,
+            stopped.as_ref().map(|error| error.message.as_str()),
+            &[],
+        );
+        let fits =
+            args.is_batch() || tally.sarif_bytes + end.len() + ended.len() <= args.report_bytes;
+        end.push_str(if fits { &ended } else { &plain });
         stdout.send(end.as_bytes()).map_err(fatal)?;
         if let Some(error) = stopped {
             return Err(CliError {
@@ -3492,10 +3791,57 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     if args.is_batch() && !args.quiet && matches!(args.format, Format::Text | Format::Github) {
         let mut line = String::new();
         let _ = render::changed_lines_tally(&mut line, args, &tally);
-        let _ = render::batch_summary(&mut line, args, &tally);
+        let _ = render::batch_summary(&mut line, args, check.label(), &tally);
+        let _ = render::missing_hint(&mut line, args, &tally);
         stdout.send(line.as_bytes()).map_err(fatal)?;
     }
     Ok(tally.exit())
+}
+
+/// The command that checks `paths` whole with the policy and input options as given, to see
+/// what a check of a change did not report.
+fn whole_check(args: &Args, paths: &[&[u8]]) -> String {
+    let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec()];
+    words.extend(
+        args.policy_args
+            .iter()
+            .map(|arg| arg.as_encoded_bytes().to_vec()),
+    );
+    words.extend(args.input_words());
+    words.extend(paths.iter().map(|path| path_word(path)));
+    let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
+    change_list::shell_line(&words)
+}
+
+/// The name a human report starts its headline with: the path as a reader sees it, or `<stdin>`.
+fn display_of(path: &OsStr, args: &Args) -> String {
+    if path == "-" {
+        return "<stdin>".to_owned();
+    }
+    diagnostic::display_name(
+        path.as_encoded_bytes(),
+        shown::Shown {
+            raw: args.raw_unicode,
+        },
+    )
+}
+
+/// A path as reports name it: `-`, standard input, as `<stdin>`, in every format.
+fn json_name(path: &OsStr) -> &OsStr {
+    if path == "-" {
+        OsStr::new("<stdin>")
+    } else {
+        path
+    }
+}
+
+/// A path as a word of a suggested command: with `./` before it when it starts with `-`, which
+/// would read as an option or as standard input.
+fn path_word(path: &[u8]) -> Vec<u8> {
+    match path {
+        [b'-', ..] => [&b"./"[..], path].concat(),
+        _ => path.to_vec(),
+    }
 }
 
 /// The input that standard output writes to, if any: a shell redirection such as
@@ -3619,8 +3965,10 @@ fn run_compare(
     after: &OsStr,
 ) -> Result<Status, Failure> {
     let caps = args.caps;
-    let head = Head::plain("compare", Status::Pass);
-    let paths = [("before", before), ("after", after)];
+    // Every headline starts with what it is about, here both inputs.
+    let display = format!("{}, {}", display_of(before, args), display_of(after, args));
+    let head = Head::plain("compare", Status::Pass).with_display(&display);
+    let paths = [("before", json_name(before)), ("after", json_name(after))];
     // The input cap bounds each input on its own.
     let a = read(before, input_cap(caps)).map_err(Failure::fatal)?;
     let b = if admit(a.len(), caps).is_ok() {
@@ -3673,10 +4021,21 @@ fn run_compare(
 
 /// Report `error` the way the requested format reports errors: a JSON document under a JSON
 /// format, a GitHub `::error` command under `github`, a line on standard error otherwise.
+/// `message` cut at [`ERROR_MESSAGE_BYTES`], at a character boundary: every format cuts an error
+/// message alike, so a long argument cannot fill a log or an annotation.
+fn cut_message(message: &str) -> &str {
+    let mut end = message.len().min(ERROR_MESSAGE_BYTES);
+    while !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    message.get(..end).unwrap_or_default()
+}
+
 fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
     if error.message.is_empty() {
         return;
     }
+    let message = cut_message(&error.message);
     if format != Format::Text
         && let Some(stdout) = stdout
     {
@@ -3685,15 +4044,15 @@ fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
             render::error_document(&mut doc, error)
         } else if format == Format::Sarif {
             render::sarif_head(&mut doc)
-                .and_then(|()| render::sarif_end(&mut doc, error.exit, Some(&error.message)))
+                .and_then(|()| render::sarif_end(&mut doc, error.exit, Some(&error.message), &[]))
         } else {
-            diagnostic::github_error(&mut doc, None, &format!("text-inspect: {}", error.message))
+            diagnostic::github_error(&mut doc, None, &format!("text-inspect: {message}"))
         };
         if stdout.send(doc.as_bytes()).is_ok() {
             return;
         }
     }
-    warn(format_args!("text-inspect: {}", error.message));
+    warn(format_args!("text-inspect: {message}"));
 }
 
 fn main() -> ExitCode {
