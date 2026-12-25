@@ -414,7 +414,7 @@ pub(crate) static PACKS: [PackText; 4] = [
 ];
 
 /// The reasons that are not a rule; each index has a name below.
-pub(crate) static REASONS: [Explanation; 26] = [
+pub(crate) static REASONS: [Explanation; 25] = [
     Explanation {
         id: "repertoire:outside_repertoire",
         explanation: "A character from a writing system or symbol set this field does not accept.",
@@ -556,13 +556,6 @@ pub(crate) static REASONS: [Explanation; 26] = [
         found: "contains a repeated zero-width space",
     },
     Explanation {
-        id: "match:final_virama_non_joiner",
-        explanation: "A zero width non-joiner after a virama at the end of a word. Kannada, Malayalam, Odia, Telugu and Nepali text has it, but no standard or orthographic source says what it does there, so it is not removed automatically: removing it could change how someone wrote the word.",
-        next_step: "Check the word: if the non-joiner does nothing there, remove it; if it does, this field cannot take the spelling yet.",
-        noun: "a non-joiner after a virama at the end of a word",
-        found: "contains a non-joiner after a virama at the end of a word",
-    },
-    Explanation {
         id: "match:virama_joiner_pair",
         explanation: "A zero width joiner and a zero width non-joiner together after a virama. Kannada text has the pair, but no source says which of the two the word needs, so neither is removed automatically.",
         next_step: "Check the word and keep the one control it needs, if any.",
@@ -619,12 +612,11 @@ pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 16;
 pub(crate) const SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT: usize = 17;
 pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 18;
 pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 19;
-pub(crate) const MATCH_FINAL_VIRAMA_NON_JOINER: usize = 20;
-pub(crate) const MATCH_VIRAMA_JOINER_PAIR: usize = 21;
-pub(crate) const MATCH_CHILLU_NON_JOINER: usize = 22;
-pub(crate) const MATCH_VIRAMA_ZERO_WIDTH_SPACE: usize = 23;
-pub(crate) const MATCH_OL_CHIKI_NON_JOINER: usize = 24;
-pub(crate) const MATCH_SINHALA_VOWEL_SIGN_NON_JOINER: usize = 25;
+pub(crate) const MATCH_VIRAMA_JOINER_PAIR: usize = 20;
+pub(crate) const MATCH_CHILLU_NON_JOINER: usize = 21;
+pub(crate) const MATCH_VIRAMA_ZERO_WIDTH_SPACE: usize = 22;
+pub(crate) const MATCH_OL_CHIKI_NON_JOINER: usize = 23;
+pub(crate) const MATCH_SINHALA_VOWEL_SIGN_NON_JOINER: usize = 24;
 
 /// In `review::Reason::ALL` order.
 pub(crate) static REVIEW_REASONS: [Explanation; 41] = [
@@ -819,8 +811,8 @@ pub(crate) static REVIEW_REASONS: [Explanation; 41] = [
     },
     Explanation {
         id: "boundary-non-joiner",
-        explanation: "A zero width non-joiner at the edge of a word, as Persian writing uses it.",
-        next_step: "Nothing; it is normal in Persian text.",
+        explanation: "A zero width non-joiner at the edge of a word, as Persian writing uses it, or after a virama that ends a word, where Indic keyboards delete it and it changes nothing.",
+        next_step: "Nothing; it is normal in Persian text, and after a virama the policies that clean pasted text remove it.",
         noun: "a zero width non-joiner at the edge of a word",
         found: "contains a zero width non-joiner at the edge of a word",
     },

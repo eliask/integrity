@@ -38,11 +38,11 @@ pub(crate) enum NonJoinerContext {
     Other,
 }
 
-/// The unresolved spellings of a U+200C, each read past the earlier U+200C of its run.
+/// The unresolved spellings of a U+200C, each read past the earlier U+200C of its run. One after
+/// a virama at the end of a word is not among them: keyboards for the Indic scripts delete it
+/// before a space or punctuation, and no source gives it a job, so it is paste debris.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Unresolved {
-    /// After a virama that follows a letter of its script, at the end of a word.
-    FinalVirama,
     /// After U+200D after a virama: the second of a joiner pair.
     ViramaJoinerPair,
     /// After a Malayalam chillu, U+0D54 to U+0D56 or U+0D7A to U+0D7F.
@@ -108,7 +108,7 @@ pub(crate) struct NonJoinerScan {
     /// The latest scalar that is neither a combining mark nor U+200C.
     base: Option<char>,
     /// The latest scalar that is neither a combining mark nor U+200C before `recent[0]`, when
-    /// that is a mark: the letter a virama follows.
+    /// that is a mark: the letter a vowel sign follows.
     mark_base: Option<char>,
     /// The latest scalar the debris test does not look past.
     debris_side: Option<char>,
@@ -162,7 +162,7 @@ impl NonJoinerScan {
         {
             return Ok(NonJoinerContext::BeforeMark);
         }
-        if let Some(unresolved) = self.unresolved(edition, rest) {
+        if let Some(unresolved) = self.unresolved(edition) {
             return Ok(NonJoinerContext::Unresolved(unresolved));
         }
         if self
@@ -213,23 +213,11 @@ impl NonJoinerScan {
 }
 
 impl NonJoinerScan {
-    /// The unresolved spelling a U+200C before `rest` belongs to, if any.
-    fn unresolved(&self, edition: Edition, rest: &str) -> Option<Unresolved> {
+    /// The unresolved spelling a U+200C belongs to, if any.
+    fn unresolved(&self, edition: Edition) -> Option<Unresolved> {
         let unicode = edition.unicode();
         let [previous, before] = self.recent;
         let previous = previous?;
-        if is_virama(edition, previous) {
-            // A virama after a letter of its script, then the end of a word: past further
-            // non-joiners, a space, punctuation or the end of the text.
-            let word_end = rest
-                .chars()
-                .find(|&c| c != '\u{200C}')
-                .is_none_or(|c| opens_text(edition, c));
-            let after_letter = self
-                .mark_base
-                .is_some_and(|letter| shares_virama_script(edition, previous, letter));
-            return (word_end && after_letter).then_some(Unresolved::FinalVirama);
-        }
         if previous == '\u{200D}' && before.is_some_and(|c| is_virama(edition, c)) {
             return Some(Unresolved::ViramaJoinerPair);
         }

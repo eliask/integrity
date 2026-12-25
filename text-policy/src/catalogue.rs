@@ -249,9 +249,6 @@ pub fn match_kind(kind: crate::MatchKind) -> Option<&'static Explanation> {
         crate::MatchKind::RepeatedWordBreak { .. } => {
             Some(&text::REASONS[text::MATCH_REPEATED_WORD_BREAK])
         }
-        crate::MatchKind::FinalViramaNonJoiner { .. } => {
-            Some(&text::REASONS[text::MATCH_FINAL_VIRAMA_NON_JOINER])
-        }
         crate::MatchKind::ViramaJoinerPair => Some(&text::REASONS[text::MATCH_VIRAMA_JOINER_PAIR]),
         crate::MatchKind::ChilluNonJoiner { .. } => {
             Some(&text::REASONS[text::MATCH_CHILLU_NON_JOINER])

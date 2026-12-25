@@ -15,8 +15,9 @@ use crate::{Edition, Exhaustion, MatchKind};
 /// context that does not separate two Hangul compatibility jamo; every U+200B outside a word break or a jamo separation, and each U+200B
 /// after the first of a run there, so the run keeps one, but not one between a virama and a letter
 /// of its script; and U+200C beside a space, punctuation or an end of the text, unless a combining
-/// mark directly follows it or it is in an unresolved spelling, such as after a virama at the end
-/// of a word.
+/// mark directly follows it or it is in an unresolved spelling, such as after a Malayalam chillu.
+/// One after a virama at the end of a word is debris: keyboards for the Indic scripts delete it
+/// before a space or punctuation, and the virama shows without it.
 pub(super) fn paste_debris(
     edition: Edition,
     text: &str,

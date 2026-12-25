@@ -969,9 +969,6 @@ impl fmt::Display for MatchText {
             MatchKind::MarkAfterJoiner { .. } => {
                 out.write_str(" before a vowel mark, which belongs before the joiner")?;
             }
-            MatchKind::FinalViramaNonJoiner { .. } => {
-                out.write_str(" after a virama at the end of a word")?;
-            }
             MatchKind::ChilluNonJoiner { .. } => out.write_str(" after a Malayalam chillu")?,
             MatchKind::ViramaZeroWidthSpace { .. } => {
                 out.write_str(" between a virama and a letter, which removing it would join")?;
@@ -990,6 +987,7 @@ impl fmt::Display for MatchText {
                 ))?;
                 if scalar == '\u{200C}' {
                     out.write_str(concat!(
+                        " and no space, punctuation or end of text after it",
                         ", or letters of one cursive script on both sides or an Arabic-script",
                         " digit before a letter of that script,",
                         " and no space, punctuation or end of text beside it",

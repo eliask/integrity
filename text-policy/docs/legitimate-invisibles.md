@@ -1,6 +1,6 @@
 # Invisible characters that writing systems need
 
-text-policy keeps an invisible character where a writing system documents its job in that exact place, such as a zero-width non-joiner between Persian letters, a joiner after an Indic virama or a zero-width space between Thai words, and refuses it everywhere else, because there it changes nothing a reader sees and can hide text or split a word so that a filter misses it. `prose@1` and `label@1` remove some unexplained ones as copy-paste debris, such as a zero-width space inside a Latin word or a non-joiner before a space. A spelling given up on purpose, such as a joiner that asks for a Latin ligature, or found in real text with its purpose unresolved, such as the Kannada virama, ZWJ, ZWNJ, is refused with a reason.
+text-policy keeps an invisible character where a writing system documents its job in that exact place, such as a zero-width non-joiner between Persian letters, a joiner after an Indic virama or a zero-width space between Thai words, and refuses it everywhere else, because there it changes nothing a reader sees and can hide text or split a word so that a filter misses it. `prose@1` and `label@1` remove some unexplained ones as copy-paste debris, such as a zero-width space inside a Latin word or a non-joiner before a space, including one after an Indic virama at the end of a word. A spelling given up on purpose, such as a joiner that asks for a Latin ligature, or found in real text with its purpose unresolved, such as the Kannada virama, ZWJ, ZWNJ, is refused with a reason.
 
 If a policy refuses text you consider legitimate, find its writing system below. Each case says what each preset does, which implemented context keeps the spelling, the source that documents it and how often it occurs. A documented spelling that is still refused is listed with what is missing: its context is not implemented yet, or no decision covers it yet. The cases, with their expected outcomes and sources in one machine-readable file, are in [audit-cases.txt](../tests/fixtures/invisibles/audit-cases.txt). [Invisibles and format characters](policies.md#invisibles-and-format-characters); [What each preset leaves alone](policies.md#what-each-preset-leaves-alone)
 
@@ -26,36 +26,13 @@ Cases that read differently from their neighbours:
 - **Some cases that are not documented uses pass every preset.** A ZWNJ after a Tamil pulli outside k.ssa and shrii (X18) passes, because the context after a virama is not limited to the documented consonants; a run of tatweels (X19) passes, because tatweel is a letter, not an invisible character.
 - **A ZWJ between two joining Arabic letters passes, though two of its IDs end in n.** Between an Arabic letter that joins on both sides and one that joins on its right, a single ZWJ acts as ZWJ ZWNJ ZWJ, for backward compatibility: both letters stay joined and no ligature forms (P5n, P8n, X14). Every preset passes it, as it passes the longer spelling; the IDs are historical.
 - **A byte-order mark inside text is refused, though older text used it as a no-break space.** Until Unicode 3.2, U+FEFF inside text was the only way to keep a line from breaking at a place without a space (X3, X3b); The Unicode Standard now asks for U+2060 WORD JOINER in new text and keeps U+FEFF for the byte-order mark. A byte-order mark left where one file was joined onto another (X3l) looks exactly the same, and no rule can tell the two apart, so every preset refuses it instead of deleting it: use U+2060 where the line must not break, and remove an accidental one. Only a byte-order mark that starts the text is removed, as a signature a paste brought along, never a second one (X3d).
+- **A non-joiner after a virama at the end of a word is removed, though real text has it in many words.** Kannada, Malayalam, Oriya, Telugu, Bengali and Nepali text often ends a word with a virama and a ZWNJ (X9, I38 to I41). No standard gives it a job there: a word-final consonant already shows its virama (TUS 12.1, "Dead Consonants"), and the NLCI WinScript keyboards for nine Indic scripts and the Malar keyboards delete a ZWNJ typed before a space or punctuation. Shaped with and without it, every such word in FLORES-200 and in the repository corpus gives the same glyphs, advances and clusters in at least two fonts, and the same line-break opportunities. So `prose@1` and `label@1` remove it as debris, `source@1`, which changes nothing, refuses it, and the review notes it without a warning. Inside a word, before a consonant, the same ZWNJ is the documented explicit virama and passes. [What the written sources say](evidence/indic/written-sources.md#word-final-virama--zwnj-kannada-malayalam-odia-telugu-bengali-devanagari)
 - **Only one of two zero-width spaces between words is kept.** `prose@1` and `label@1` remove the second of a doubled ZWSP between Southeast Asian words and keep the break (S11, X2); `source@1`, which changes nothing, refuses the second.
 
 ## Evidence for the observed spellings
 
 Every preset refuses these spellings and none deletes them: each refusal names the spelling, and suggested cleaning leaves it for a person to judge. No standard, orthographic source or keyboard specification found says what the joiner does in any of them, except the Marathi A ZWJ CANDRA E, which a Government of India contribution to Unicode documents and which every preset now passes (I32). The counts are FLORES-200 dev and devtest sentences and distinct word spellings, and the same spellings in other independently made collections: localization projects, CLDR, and Wikipedia article text, HarfBuzz's 2015 test copy, which predates FLORES-200. A source counts once per lineage, so CLDR and its JSON form are one, and LibreOffice, GNOME and Firefox Kannada, which credit the same translator, may be one too. [Every match with its file and commit](evidence/indic/independent-sources.md) · [What the written sources say](evidence/indic/written-sources.md)
 
-- **ZWNJ after a virama at the end of a word, Kannada (I38)**
-  - **FLORES-200.** 155 spellings in 107 sentences
-  - **Same word elsewhere.** Wikipedia 121, CLDR 10, LibreOffice 6, Signal 4, GNOME 3
-  - **Written source.** None; Kannada keyboards and a Kannada normalization profile remove it as doing nothing
-- **The same, Malayalam (I39)**
-  - **FLORES-200.** 65 in 54
-  - **Same word elsewhere.** Wikipedia 32, Firefox 3, MediaWiki 2, the Universal Declaration of Human Rights 1
-  - **Written source.** None
-- **The same, Oriya (I40)**
-  - **FLORES-200.** 59 in 56
-  - **Same word elsewhere.** CLDR 10, Wikipedia 3
-  - **Written source.** None
-- **The same, Telugu (I41)**
-  - **FLORES-200.** 18 in 17
-  - **Same word elsewhere.** Wikipedia 14
-  - **Written source.** None
-- **The same, Bengali and Assamese**
-  - **FLORES-200.** 2 in 2
-  - **Same word elsewhere.** None
-  - **Written source.** None
-- **The same, Nepali and Sanskrit (X9)**
-  - **FLORES-200.** 27 in 39
-  - **Same word elsewhere.** None in the same language
-  - **Written source.** None; a Devanagari keyboard types virama and ZWNJ with one key
 - **ZWJ and ZWNJ together after a virama, Kannada (I33)**
   - **FLORES-200.** 100 in 90
   - **Same word elsewhere.** Wikipedia 2
@@ -77,7 +54,7 @@ Every preset refuses these spellings and none deletes them: each refusal names t
   - **Same word elsewhere.** None
   - **Written source.** None; the Sri Lankan standard SLS 1134 uses ZWNJ only for stand-alone vowel signs, yansaya and repaya
 
-What would settle each: for the word-final non-joiners, a function in shaping, segmentation or reading that a reader of the language can explain, since the Kannada, Malayalam and Oriya ones recur across independent sources; for the others, independent use as well.
+What would settle each: independent use in the same words, and a function in shaping, segmentation or reading that a source documents or a reader of the language can explain.
 
 <!-- BEGIN GENERATED: invisibles-by-writing-system -->
 ## Western and CJK
@@ -337,9 +314,9 @@ What would settle each: for the word-final non-joiners, a function in shaping, s
   - **Evidence.** Documented spelling. **Implemented context.** `virama-joiner`: a ZWJ or ZWNJ directly after a virama, or a Bengali ZWJ before the virama. **Source.** [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Rendering Devanagari, Alternative Forms of Cluster-Initial RA. **FLORES-200.** `virama-joiner`: 207 of 20,090 Devanagari sentences; this sequence: none.
 - **I6n** `\u{0930}\u{200D}\u{0915}`: ZWJ between consonants, no virama follows, near miss of I6
   - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: unjustified joiner.
-- **X9** `\u{0915}\u{094D}\u{200C} `: ZWNJ after a virama at the end of a word (FLORES-200 Nepali and Sanskrit pattern)
-  - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: spelling with an unresolved joiner; notes: outer whitespace.
-  - **Evidence.** Observed usage. **Implemented context.** None. **Source.** No primary source found; [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/), Explicit Virama, Figure 12-4 gives ZWNJ after a virama only before a consonant. **FLORES-200.** this sequence: 14 (npi_Deva 10, san_Deva 4).
+- **X9** `\u{0915}\u{094D}\u{200C} `: ZWNJ after a virama at the end of a word, removed as debris (FLORES-200 Nepali and Sanskrit pattern)
+  - **Presets.** `prose@1`: Removes U+0020 and U+200C (`line-end-whitespace@1`, `paste-debris@1`). `label@1`: Removes U+0020 and U+200C (`outer-whitespace@1`, `paste-debris@1`). `source@1`: Refuses (`invisibles@1`). Review: Notes: non-joiner at a word boundary, outer whitespace.
+  - **Evidence.** Not a documented use. **Implemented context.** None. **Source.** NLCI WinScript and Malar keyboards delete it before a space or punctuation; [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Dead Consonants. **FLORES-200.** this sequence: 14 (npi_Deva 10, san_Deva 4).
 - **I32** `\u{0905}\u{200D}\u{0945}\u{0932}`: Marathi A ZWJ candra E, the vowel of English apple (FLORES-200 pattern, also in CLDR, Organic Maps and Marathi Wikipedia)
   - **Presets.** `prose@1`: Passes. `label@1`: Passes. `source@1`: Passes. Review: Nothing.
   - **Evidence.** Documented spelling. **Implemented context.** `indic-ligature-control`: a ZWJ or ZWNJ that requests or blocks a documented Bengali, Oriya or Marathi ligature. **Source.** L2/07-255 CDAC GIST remarks on ZWJ and ZWNJ, Marathi examples; [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Table 12-1 gives U+0972 for new text. **FLORES-200.** `indic-ligature-control`: 20 of 20,090 Devanagari sentences; this sequence: 20 (mar_Deva 20).
@@ -415,9 +392,9 @@ What would settle each: for the word-final non-joiners, a function in shaping, s
   - **Evidence.** Documented spelling. **Implemented context.** `indic-ligature-control`: a ZWJ or ZWNJ that requests or blocks a documented Bengali, Oriya or Marathi ligature. **Source.** [TUS 12.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Oriya, Table 12-27. **FLORES-200.** `indic-ligature-control`: 0 of 2,009 Oriya sentences; this sequence: none.
 - **I17n** `\u{0B13}\u{200C}`: O ZWNJ at the end of the text, near miss of I17
   - **Presets.** `prose@1`: Removes U+200C (`paste-debris@1`). `label@1`: Removes U+200C (`paste-debris@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: unjustified joiner.
-- **I40** `\u{0B15}\u{0B2E}\u{0B4D}\u{200C} \u{0B15}`: ZWNJ after a virama at the end of a word (FLORES-200 pattern; the same word in CLDR)
-  - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: spelling with an unresolved joiner.
-  - **Evidence.** Observed usage. **Implemented context.** None. **Source.** No primary source found. **FLORES-200.** this sequence: 54 (ory_Orya 54).
+- **I40** `\u{0B15}\u{0B2E}\u{0B4D}\u{200C} \u{0B15}`: ZWNJ after a virama at the end of a word, removed as debris (FLORES-200 pattern; the same word in CLDR)
+  - **Presets.** `prose@1`: Removes U+200C (`paste-debris@1`). `label@1`: Removes U+200C (`paste-debris@1`). `source@1`: Refuses (`invisibles@1`). Review: Notes: non-joiner at a word boundary.
+  - **Evidence.** Not a documented use. **Implemented context.** None. **Source.** NLCI WinScript and Malar keyboards delete it before a space or punctuation; [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Dead Consonants. **FLORES-200.** this sequence: 54 (ory_Orya 54).
 
 ### Tamil
 
@@ -450,9 +427,9 @@ What would settle each: for the word-final non-joiners, a function in shaping, s
   - **Evidence.** Observed usage. **Implemented context.** None. **Source.** No primary source found; [TUS 12.7](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) gives ZWNJ, not ZWSP, for a visible virama. **FLORES-200.** this sequence: 17 (tel_Telu 17).
 - **I46** `\u{0C38}\u{0C4D}\u{200B} \u{0C32}\u{0C4B}`: ZWSP between a virama and a space, near miss of I35
   - **Presets.** `prose@1`: Removes U+200B (`paste-debris@1`). `label@1`: Removes U+200B (`paste-debris@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: hidden spacing.
-- **I41** `\u{0C07}\u{0C2E}\u{0C46}\u{0C2F}\u{0C3F}\u{0C32}\u{0C4D}\u{200C} \u{0C15}`: ZWNJ after a virama at the end of a word, before a space (FLORES-200 pattern; the same word in Wikipedia)
-  - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: spelling with an unresolved joiner.
-  - **Evidence.** Observed usage. **Implemented context.** None. **Source.** No primary source found. **FLORES-200.** this sequence: 16 (tel_Telu 16).
+- **I41** `\u{0C07}\u{0C2E}\u{0C46}\u{0C2F}\u{0C3F}\u{0C32}\u{0C4D}\u{200C} \u{0C15}`: ZWNJ after a virama at the end of a word, before a space, removed as debris (FLORES-200 pattern; the same word in Wikipedia)
+  - **Presets.** `prose@1`: Removes U+200C (`paste-debris@1`). `label@1`: Removes U+200C (`paste-debris@1`). `source@1`: Refuses (`invisibles@1`). Review: Notes: non-joiner at a word boundary.
+  - **Evidence.** Not a documented use. **Implemented context.** None. **Source.** NLCI WinScript and Malar keyboards delete it before a space or punctuation; [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Dead Consonants. **FLORES-200.** this sequence: 16 (tel_Telu 16).
 
 ### Kannada
 
@@ -464,9 +441,9 @@ What would settle each: for the word-final non-joiners, a function in shaping, s
 - **I33** `\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97}`: VIRAMA ZWJ ZWNJ before a letter (FLORES-200 pattern, also in Kannada Wikipedia)
   - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: spelling with an unresolved joiner.
   - **Evidence.** Observed usage. **Implemented context.** None. **Source.** No primary source found. **FLORES-200.** this sequence: 36 (kan_Knda 36).
-- **I38** `\u{0C86}\u{0CAB}\u{0CCD}\u{200C} \u{0C95}`: ZWNJ after a virama at the end of a word, af (FLORES-200 pattern; the same word in LibreOffice, GNOME, Signal and Wikipedia)
-  - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: spelling with an unresolved joiner.
-  - **Evidence.** Observed usage. **Implemented context.** None. **Source.** No primary source found. **FLORES-200.** this sequence: 103 (kan_Knda 103).
+- **I38** `\u{0C86}\u{0CAB}\u{0CCD}\u{200C} \u{0C95}`: ZWNJ after a virama at the end of a word, removed as debris, af (FLORES-200 pattern; the same word in LibreOffice, GNOME, Signal and Wikipedia)
+  - **Presets.** `prose@1`: Removes U+200C (`paste-debris@1`). `label@1`: Removes U+200C (`paste-debris@1`). `source@1`: Refuses (`invisibles@1`). Review: Notes: non-joiner at a word boundary.
+  - **Evidence.** Not a documented use. **Implemented context.** None. **Source.** NLCI WinScript and Malar keyboards delete it before a space or punctuation; [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Dead Consonants. **FLORES-200.** this sequence: 103 (kan_Knda 103).
 - **I45** `\u{0C95}\u{0CBE}\u{200C} \u{0C95}`: ZWNJ at the end of a word after a vowel sign, no virama, near miss of I38
   - **Presets.** `prose@1`: Removes U+200C (`paste-debris@1`). `label@1`: Removes U+200C (`paste-debris@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: unjustified joiner.
 
@@ -494,9 +471,9 @@ What would settle each: for the word-final non-joiners, a function in shaping, s
 - **I34** `\u{0D2B}\u{0D7D}\u{200C}\u{0D17}`: chillu ZWNJ letter (FLORES-200 pattern, also in Malayalam Wikipedia)
   - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: spelling with an unresolved joiner.
   - **Evidence.** Observed usage. **Implemented context.** None. **Source.** No primary source found. **FLORES-200.** this sequence: 1 (mal_Mlym 1).
-- **I39** `\u{0D0E}\u{0D28}\u{0D4D}\u{0D28}\u{0D3E}\u{0D23}\u{0D4D}\u{200C} \u{0D15}`: ZWNJ after a virama at the end of a word, ennanu (FLORES-200 pattern; the same word in Firefox, MediaWiki and Wikipedia)
-  - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: spelling with an unresolved joiner.
-  - **Evidence.** Observed usage. **Implemented context.** None. **Source.** No primary source found. **FLORES-200.** this sequence: 36 (mal_Mlym 36).
+- **I39** `\u{0D0E}\u{0D28}\u{0D4D}\u{0D28}\u{0D3E}\u{0D23}\u{0D4D}\u{200C} \u{0D15}`: ZWNJ after a virama at the end of a word, removed as debris, ennanu (FLORES-200 pattern; the same word in Firefox, MediaWiki and Wikipedia)
+  - **Presets.** `prose@1`: Removes U+200C (`paste-debris@1`). `label@1`: Removes U+200C (`paste-debris@1`). `source@1`: Refuses (`invisibles@1`). Review: Notes: non-joiner at a word boundary.
+  - **Evidence.** Not a documented use. **Implemented context.** None. **Source.** NLCI WinScript and Malar keyboards delete it before a space or punctuation; [TUS 12.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/) Devanagari, Dead Consonants. **FLORES-200.** this sequence: 36 (mal_Mlym 36).
 - **I42** `\u{0D2E}\u{0D41}\u{0D24}\u{0D7D}\u{200C} \u{0D15}`: ZWNJ after a chillu at the end of a word (FLORES-200 pattern)
   - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: spelling with an unresolved joiner.
   - **Evidence.** Observed usage. **Implemented context.** None. **Source.** No primary source found. **FLORES-200.** this sequence: 5 (mal_Mlym 5).

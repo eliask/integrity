@@ -40,8 +40,9 @@ pub enum Selector {
     /// justifies. Joiners in their scripts, emoji sequences and registered variation sequences
     /// are kept, and so is a U+FEFF anywhere but at the start of the text, which can be an old
     /// no-break space or the signature of a joined file, and a joiner or zero-width space in a
-    /// spelling whose purpose is unresolved, such as a non-joiner after a virama at the end of a
-    /// word: a person decides, and a scalar selector removes them on request.
+    /// spelling whose purpose is unresolved, such as a non-joiner after a Malayalam chillu: a
+    /// person decides, and a scalar selector removes them on request. A non-joiner after a virama
+    /// at the end of a word is removed: keyboards delete it, and the virama shows without it.
     UnexpectedInvisibles,
 }
 

@@ -57,7 +57,7 @@ pub(super) fn select(
                         Ok(())
                     }
                     // So is a joiner or zero-width space of a spelling whose purpose is
-                    // unresolved, such as a non-joiner after a virama at the end of a word.
+                    // unresolved, such as a non-joiner after a Malayalam chillu.
                     Event::Complete { kind, .. } if kind.is_unresolved_spelling() => Ok(()),
                     Event::Complete { span, .. } => edit(span.start, span.end, acct),
                     Event::Exempt { .. } => Ok(()),

@@ -149,7 +149,7 @@ impl InvisibleExemption {
 /// exemption. A U+200B after the first of a run at a word break is a `RepeatedWordBreak` match,
 /// and a joiner directly before an Arabic-script mark after an Arabic letter a `MarkAfterJoiner`
 /// match. A joiner or zero-width space in a spelling that real text uses but no source documents
-/// has the match kind that names the spelling, such as `FinalViramaNonJoiner`; a ZWJ and a ZWNJ
+/// has the match kind that names the spelling, such as `ChilluNonJoiner`; a ZWJ and a ZWNJ
 /// together after a virama are one `ViramaJoinerPair` match.
 pub(super) fn invisibles(
     edition: Edition,
@@ -232,7 +232,6 @@ pub(super) fn invisibles(
                     );
                 let unresolved = match (non_joiner, space) {
                     (Some(NonJoinerContext::Unresolved(spelling)), _) => Some(match spelling {
-                        Unresolved::FinalVirama => MatchKind::FinalViramaNonJoiner { scalar },
                         Unresolved::ViramaJoinerPair => MatchKind::ViramaJoinerPair,
                         Unresolved::Chillu => MatchKind::ChilluNonJoiner { scalar },
                         Unresolved::OlChiki => MatchKind::OlChikiNonJoiner { scalar },

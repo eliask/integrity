@@ -94,7 +94,7 @@ The `ascii-punctuation` table is `ASCII_PUNCTUATION` in the transform module: U+
 - **`direction-controls`**: Embeddings, overrides, isolates and their terminators (U+202A..U+202E, U+2066..U+2069)
 - **`direction-marks`**: U+200E, U+200F and U+061C, wherever they are, including the marks at the start or end of the text that `direction-marks@1` permits
 - **`invalid-tags`**: Each run of tag characters that is not a valid flag tag sequence, as one unit, so hidden tag text goes whole
-- **`unexpected-invisibles`**: What `invisibles@1` matches: joiners in their scripts, emoji sequences and registered variation sequences are kept, and so are a U+FEFF inside the text and a joiner or zero-width space in a spelling whose purpose is unresolved, such as a non-joiner after a virama at the end of a word, which a person must judge; a scalar selector such as `U+FEFF` removes them
+- **`unexpected-invisibles`**: What `invisibles@1` matches: joiners in their scripts, emoji sequences and registered variation sequences are kept, and so are a U+FEFF inside the text and a joiner or zero-width space in a spelling whose purpose is unresolved, such as a non-joiner after a Malayalam chillu, which a person must judge; a scalar selector such as `U+FEFF` removes them
 
 There is no operation that removes everything a policy refuses, because a refusal can name a whole word, a length or a repertoire that no deletion fixes. There is no dehyphenation of line-end hyphens, which needs a dictionary and a language; no lossy decoding; and no emoji removal.
 

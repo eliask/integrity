@@ -87,7 +87,6 @@ REASON_IDS = [
     "match:mark_after_joiner",
     "match:repeated_word_break",
     # And for the joiners and zero-width spaces of spellings whose purpose is unresolved.
-    "match:final_virama_non_joiner",
     "match:virama_joiner_pair",
     "match:chillu_non_joiner",
     "match:virama_zero_width_space",

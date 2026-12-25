@@ -1922,13 +1922,6 @@ found = "contains a repeated zero-width space"
 # Not reasons of their own either: a finding's explanation when invisibles@1 matched a joiner or
 # zero-width space in a spelling found in real text whose purpose no source documents.
 [[reasons]]
-id = "match:final_virama_non_joiner"
-explanation = "A zero width non-joiner after a virama at the end of a word. Kannada, Malayalam, Odia, Telugu and Nepali text has it, but no standard or orthographic source says what it does there, so it is not removed automatically: removing it could change how someone wrote the word."
-next_step = "Check the word: if the non-joiner does nothing there, remove it; if it does, this field cannot take the spelling yet."
-noun = "a non-joiner after a virama at the end of a word"
-found = "contains a non-joiner after a virama at the end of a word"
-
-[[reasons]]
 id = "match:virama_joiner_pair"
 explanation = "A zero width joiner and a zero width non-joiner together after a virama. Kannada text has the pair, but no source says which of the two the word needs, so neither is removed automatically."
 next_step = "Check the word and keep the one control it needs, if any."
@@ -2208,8 +2201,8 @@ found = "contains an emoji"
 
 [[review_reasons]]
 id = "boundary-non-joiner"
-explanation = "A zero width non-joiner at the edge of a word, as Persian writing uses it."
-next_step = "Nothing; it is normal in Persian text."
+explanation = "A zero width non-joiner at the edge of a word, as Persian writing uses it, or after a virama that ends a word, where Indic keyboards delete it and it changes nothing."
+next_step = "Nothing; it is normal in Persian text, and after a virama the policies that clean pasted text remove it."
 noun = "a zero width non-joiner at the edge of a word"
 found = "contains a zero width non-joiner at the edge of a word"
 

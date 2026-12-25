@@ -1895,12 +1895,11 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         ("\u{060C}\u{200C} ب", 2..5, scalar_kind('\u{200C}')),
         ("ا\u{064B}\u{200C} ب", 4..7, scalar_kind('\u{200C}')),
         ("\u{200C}ب", 0..3, scalar_kind('\u{200C}')),
-        // After a virama at the end of a word, a spelling whose purpose is unresolved, it is
-        // refused with a kind that names it, and never debris.
+        // After a virama at the end of a word too: keyboards delete it there.
         (
-            "क्\u{200C} ष",
+            "\u{0915}\u{094D}\u{200C} \u{0937}",
             6..9,
-            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
+            scalar_kind('\u{200C}'),
         ),
         ("👩\u{200C}🔬", 4..7, scalar_kind('\u{200C}')),
         (
@@ -3132,13 +3131,17 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
         .unwrap();
     assert_eq!(accept(&label, shy).as_str(), "\u{0628} \u{0628}");
 
-    // After a virama that follows a consonant, at the end of a word, its purpose is unresolved:
-    // it is no debris, and prose@1 refuses it instead of deleting it.
+    // After a virama that follows a consonant, at the end of a word, it is debris: the NLCI
+    // WinScript and Malar keyboards delete a non-joiner typed before a space or punctuation, and
+    // a word-final dead consonant shows its virama without one (The Unicode Standard, 12.1).
     let final_virama = "\u{0915}\u{094D}\u{200C} \u{0937}";
-    assert!(passes(&debris, final_virama));
     assert_eq!(
-        witnesses(&refuse(&prose, final_virama)),
-        ["invisibles@1 E[6,9)"]
+        witnesses(&refuse(&debris, final_virama)),
+        ["paste-debris@1 E[6,9)"]
+    );
+    assert_eq!(
+        accept(&prose, final_virama).as_str(),
+        "\u{0915}\u{094D} \u{0937}"
     );
 
     // Between letters, or beside anything but a space or punctuation, it is not debris.
@@ -3924,23 +3927,7 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
 #[test]
 fn unresolved_spellings_are_refused_never_deleted() {
     let debris = eval_unrestricted_reject(RuleId::PASTE_DEBRIS_V1);
-    let cases: [(&str, MatchKind, (usize, usize)); 9] = [
-        // Kannada, Malayalam and Telugu: a non-joiner after a virama at the end of a word.
-        (
-            "\u{0C86}\u{0CAB}\u{0CCD}\u{200C}",
-            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
-            (9, 12),
-        ),
-        (
-            "\u{0D28}\u{0D4D}\u{200C}.",
-            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
-            (6, 9),
-        ),
-        (
-            "\u{0C32}\u{0C4D}\u{200C} \u{0C15}",
-            MatchKind::FinalViramaNonJoiner { scalar: '\u{200C}' },
-            (6, 9),
-        ),
+    let cases: [(&str, MatchKind, (usize, usize)); 6] = [
         // Both joiners after a virama are one match, at a word end too.
         (
             "\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97}",
@@ -4021,12 +4008,73 @@ fn unresolved_spellings_are_refused_never_deleted() {
         ["invisibles@1 E[6,9)", "invisibles@1 E[9,12)"]
     );
     // Every occurrence counts, past the 64 a refusal keeps, and none is deleted.
-    let many = "\u{0C86}\u{0CAB}\u{0CCD}\u{200C} ".repeat(70);
+    let many = "\u{0D2E}\u{0D41}\u{0D24}\u{0D7D}\u{200C} ".repeat(70);
     let refused = refuse(&prose, many.as_str());
     assert_eq!(refused.total(), 70);
     assert!(refused.is_truncated());
+}
+
+/// A non-joiner after a virama at the end of a word is paste debris: the NLCI WinScript keyboards
+/// for nine Indic scripts and the Malar keyboards delete one typed before a space or punctuation,
+/// and The Unicode Standard (12.1, "Dead Consonants") shows a word-final dead consonant with its
+/// virama and no joiner. `prose@1` and `label@1` remove it, `source@1` refuses it, and inside a
+/// word, before a consonant, it is the documented explicit virama and passes everywhere.
+#[test]
+fn a_non_joiner_after_a_word_final_virama_is_removed() {
+    let [prose, label, source] =
+        [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1].map(|preset| {
+            PolicyBuilder::new(Edition::U18_0_2026)
+                .preset(preset)
+                .repertoire(Repertoire::unrestricted())
+                .build()
+                .unwrap()
+        });
+    for (text, accepted, (start, end)) in [
+        // Kannada at the end of the text, Malayalam before a full stop, Telugu before a space,
+        // a run of two in Odia, Nepali before a danda, Bengali before a comma.
+        ("\u{0C86}\u{0CAB}\u{0CCD}\u{200C}", "\u{0C86}\u{0CAB}\u{0CCD}", (9, 12)),
+        ("\u{0D28}\u{0D4D}\u{200C}.", "\u{0D28}\u{0D4D}.", (6, 9)),
+        (
+            "\u{0C32}\u{0C4D}\u{200C} \u{0C15}",
+            "\u{0C32}\u{0C4D} \u{0C15}",
+            (6, 9),
+        ),
+        (
+            "\u{0B28}\u{0B4D}\u{200C}\u{200C} \u{0B15}",
+            "\u{0B28}\u{0B4D} \u{0B15}",
+            (6, 9),
+        ),
+        ("\u{0915}\u{094D}\u{200C}\u{0964}", "\u{0915}\u{094D}\u{0964}", (6, 9)),
+        (
+            "\u{0995}\u{09CD}\u{200C}, \u{0996}",
+            "\u{0995}\u{09CD}, \u{0996}",
+            (6, 9),
+        ),
+    ] {
+        assert_eq!(accept(&prose, text).as_str(), accepted, "{text:?}");
+        assert_eq!(accept(&label, text).as_str(), accepted, "{text:?}");
+        let refused = refuse(&source, text);
+        let first = refused.violations().first().unwrap();
+        assert_eq!(
+            first.reason(),
+            &Reason::Rule {
+                id: RuleId::INVISIBLES_V1,
+                kind: scalar_kind('\u{200C}'),
+            },
+            "{text:?}"
+        );
+        assert_eq!(Place::location(first.location()), exact(start, end), "{text:?}");
+    }
     // Inside a word, before a consonant, a non-joiner after a virama still passes.
-    assert!(passes(&prose, "\u{0C95}\u{0CCD}\u{200C}\u{0C95}"));
+    for policy in [&prose, &label, &source] {
+        assert!(passes(policy, "\u{0C95}\u{0CCD}\u{200C}\u{0C95}"));
+    }
+    // Past the 64 places a refusal keeps, every one goes.
+    let many = "\u{0C86}\u{0CAB}\u{0CCD}\u{200C} ".repeat(70);
+    assert_eq!(
+        accept(&prose, many.as_str()).as_str(),
+        "\u{0C86}\u{0CAB}\u{0CCD} ".repeat(70).trim_end()
+    );
 }
 
 /// The joiners The Unicode Standard and the Marathi contribution L2/07-255 document in Indic
