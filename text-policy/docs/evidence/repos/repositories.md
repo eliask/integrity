@@ -370,13 +370,14 @@ These refusals are correct about the text and wrong about the intent; a reposito
 
 ## Misjudged ordinary text
 
-Western and CJK first, then Persian, Arabic and Hebrew, then Indic and the rest. Each is a proposal for the next rules round, with its source; none was changed in this track.
+Western and CJK first, then Persian, Arabic and Hebrew, then Indic and the rest. Each is a proposal for the next rules round, with its source; none was changed in this track. Round 5 has since decided three, as each says.
 
 ### Superscript units in labels
 
 - **Where:** unicode-org/cldr `common/main/af.xml` line 7783 (`myl` followed by U+00B2 SUPERSCRIPT TWO), `ba.xml` line 13871 (metres per second squared in Cyrillic), `kgp.xml` line 1817 (U+207F).
 - **What:** `label@1` refuses U+00B2, U+00B3 and U+207F as styled letters and digits in unit names: 5,592 distinct values across CLDR, its JSON form, SIL's locale data, LibreOffice and MediaWiki. Superscript digits are the ordinary spelling of square and cubic units, and `prose@1` accepts them.
 - **Proposal:** let `label@1` admit U+00B2, U+00B3 and U+00B9 directly after a letter, as unit exponents, the spelling CLDR's own unit names use; keep refusing the other styled forms.
+- **Since round 5:** `label@1` accepts U+00B2 and U+00B3 that end a unit symbol, the context The Unicode Standard 18.0 names in section 22.4, which newly accepts 5,112 distinct values of these members, abbreviated units such as Afrikaans `vt.` with U+00B2 included. U+00B9 and U+207F stay refused. [Styled alphanumerics](../../policies.md#styled-alphanumerics)
 - **Command:** `git -C ROOT/clones/unicode-org_cldr.git show c8f03665aafde887915b11c43f249acab9af3758:common/main/af.xml | sed -n 7783p | sed -E 's/.*>([^<]*)<.*/\1/' | tr -d '\n' | text-inspect --policy label@1 -`
 
 ### Right-to-left formatting patterns in labels
@@ -389,6 +390,7 @@ Western and CJK first, then Persian, Arabic and Hebrew, then Indic and the rest.
 
 - **Where:** unicode-org/cldr `common/annotations/kn.xml` line 1718 and `common/annotations/ml.xml` line 1122; mozilla-l10n/firefox-l10n Malayalam files.
 - **What:** Kannada, Malayalam, Bengali, Odia and Telugu text often ends a word with a virama followed by U+200C. Since RULES4C, `prose@1` and `label@1` refuse it where it was deleted before: 754 distinct values in eight repositories, 185 of them in CLDR. The Unicode Standard defines the sequence only between consonants, to show an explicit virama.
+- **Since round 5:** `prose@1` and `label@1` remove it as paste debris again, now on written sources: Indic keyboards delete it before a space or punctuation, and shaping every such word with and without it changed nothing. `source@1` refuses it. [Written sources](../indic/written-sources.md#word-final-virama--zwnj-kannada-malayalam-odia-telugu-bengali-devanagari)
 - **Proposal:** accept `<virama, ZWNJ>` before a word boundary in these scripts, as the round 4B ruling (section 6.2) suggests, after checking it against a written orthography. [Unicode 18 core specification, section 12.1, Explicit Virama](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/#G57332), [L2/05-372](https://www.unicode.org/L2/L2005/05372-pai-chillu.pdf)
 
 ### The Mongolian vowel separator
@@ -396,6 +398,7 @@ Western and CJK first, then Persian, Arabic and Hebrew, then Indic and the rest.
 - **Where:** unicode-org/cldr `common/main/mn_Mong_MN.xml` lines 21 and 68, also in the JDK's copy; virtualvinodh/aksharamukha-python Mongolian test texts.
 - **What:** U+180E MONGOLIAN VOWEL SEPARATOR before a word-final A or E is standard Traditional Mongolian spelling. Every policy refuses it as an invisible character: 385 distinct values in CLDR, SIL's locale data, Google Fonts' language data and MediaWiki.
 - **Proposal:** accept U+180E between a Mongolian letter, optionally followed by a free variation selector, and a final U+1820 or U+1821. [Unicode 18 core specification, section 13.5, Special Shaping for Separated Vowels](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/#G27934)
+- **Since round 5:** every preset accepts U+180E between a Hudum letter, optionally with a free variation selector, and a word-final U+1820 or U+1821, which newly accepts 78 of these distinct values. Before a separated suffix it stays refused, since the standard names no suffix. [Invisibles and format characters](../../policies.md#invisibles-and-format-characters)
 - **Command:** `git -C ROOT/clones/unicode-org_cldr.git show c8f03665aafde887915b11c43f249acab9af3758:common/main/mn_Mong_MN.xml | text-inspect --policy source@1 --stdin-filename mn_Mong_MN.xml -`
 
 ### Form feed that is not alone on its line
