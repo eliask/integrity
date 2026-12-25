@@ -23,6 +23,7 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
   ```text
   paste/try/demo.txt: review recommended: 1 warning location
   paste/try/demo.txt:2:1: warning[control]: U+0003 END OF TEXT (1 location)
+    what to do: Inside a line it may have stood for a character, such as ] in text copied from a PDF or a space between table cells: put that character in its place. Otherwise, remove it before pasting or storing the text.
     Layout: Outer whitespace (1, first U+000A LINE FEED (LF) at 3:5)
   ```
 
@@ -61,15 +62,13 @@ The incident began with a character nobody could see: on screen, U+0003 looked l
 
 `text-policy` is a Rust library and command with no external runtime dependencies ([why](text-policy/docs/design.md#why-the-crate-builds-its-own-unicode-tables)). It reports what the original bytes contain, including malformed UTF-8, controls, white space and invisible or direction-changing characters, without changing anything. Choose a field profile to refuse matches or apply repairs that record what changed. Set length limits in the units the destination uses. [text-policy](text-policy/README.md) · [Field profiles and rules](text-policy/docs/policies.md) · [Inspector guide](text-policy/docs/inspector.md)
 
-Find the settings and reproducers for each text integrity failure class in the [failure-class catalogue](docs/failure-classes.md). See what readers receive under each setting in Markdown posts, narrow columns and browser form fields in the [destination results](destinations/README.md).
-
-What text does in practice that you would not expect, from emoji selectors in READMEs to NFKC rewriting Thai, each with a one-line way to see it: [field notes](docs/field-notes.md).
-
-The ways text is hidden from language models and reviewers, and which of them a character check closes: [hidden-text techniques](docs/hidden-text-techniques.md).
-
-Which invisible characters writing systems need, in which contexts, on what source, and what each preset does with them: [invisible characters that writing systems need](text-policy/docs/legitimate-invisibles.md).
-
-What a text that passes a check can still hide, as spellings that look the same: [what can still look identical after a text check](text-policy/docs/residual-choices.md). How lookalike detectors fail on ordinary text: [when lookalike detectors get ordinary text wrong](text-policy/docs/lookalike-detectors.md).
+- [Failure-class catalogue](docs/failure-classes.md): settings and reproducers for each text integrity failure class.
+- [Destination results](destinations/README.md): what readers receive under each setting in Markdown posts, narrow columns and browser form fields.
+- [Field notes](docs/field-notes.md): surprising text behavior, from emoji selectors in READMEs to NFKC rewriting Thai, each with a one-line reproducer.
+- [Hidden-text techniques](docs/hidden-text-techniques.md): ways text is hidden from language models and reviewers, and which ones a character check closes.
+- [Invisible characters that writing systems need](text-policy/docs/legitimate-invisibles.md): which ones, in which contexts, on what source, and what each preset does with them.
+- [What can still look identical after a text check](text-policy/docs/residual-choices.md): the spellings a text that passes a check can still hide.
+- [When lookalike detectors get ordinary text wrong](text-policy/docs/lookalike-detectors.md): how whole-word lookalike detectors fail on ordinary text.
 
 ## License
 
