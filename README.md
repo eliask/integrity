@@ -35,7 +35,7 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
 
   `clean --policy prose@1 FILE` with no other option previews what the policy alone repairs, such as CRLF line endings and zero-width spaces.
 
-  **Is it safe to paste?** Not at a shell prompt if it has more than one line: at a prompt without bracketed paste, each line break runs the line before it, whatever else the text holds. Paste multi-line text into an editor, or into a quoted heredoc (`cat <<'EOF' > file`), instead. For one line, check what the paste would do; `nothing to flag` means it runs nothing by itself:
+  **Is it safe to paste?** Not at a shell prompt if it has more than one line: at a prompt without bracketed paste (a mode in which the terminal marks where a paste starts and ends, so the program can tell it from typing), each line break runs the line before it, whatever else the text holds. Paste multi-line text into an editor, or into a quoted heredoc (`cat <<'EOF' > file`), instead. For one line, check what the paste would do; `nothing to flag` means it runs nothing by itself:
 
   ```sh
   xclip -o -selection clipboard | target/release/text-inspect target terminal-paste -
