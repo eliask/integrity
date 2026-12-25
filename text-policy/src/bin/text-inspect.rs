@@ -4702,7 +4702,11 @@ fn run_admission_whole(
                                 render::s(repairs)
                             )),
                             (false, false) => {
-                                let _ = render::pass_words(&mut line, label, repairs);
+                                let _ = render::pass_words(
+                                    &mut line,
+                                    label,
+                                    u64::try_from(repairs).unwrap_or(u64::MAX),
+                                );
                                 let _ = render::review_note(&mut line, review_note.as_ref());
                             }
                         }
@@ -5103,6 +5107,10 @@ fn run_review(
         let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
         let checks = file_check(args, &input);
         let file_finding = checks.as_ref().is_some_and(|(_, found)| found.is_some());
+        let mut line_stats = StreamLineStats::new(args.encoding);
+        line_stats.feed(&input);
+        let (lines, has_line_break) = line_stats.finish();
+        let empty_snippets = std::collections::BTreeMap::new();
         let opts = args.review_stream_options();
         let status = match review(args.encoding.to_input(&input), &request, &opts) {
             Ok(ReviewOutcome::Complete(review)) => {
@@ -5112,20 +5120,30 @@ fn run_review(
                 };
                 let report = render::ReviewReport {
                     source,
-                    input: &input,
+                    full_input: Some(&input),
+                    head_bytes: &input,
+                    lines,
+                    has_line_break,
                     request: &request,
                     result: Ok(&review),
                     checks: checks.as_ref(),
+                    snippets: &empty_snippets,
+                    stdin_large: false,
                 };
                 render::review(out, args, head.with_status(status), &report)?
             }
             Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
                 let report = render::ReviewReport {
                     source,
-                    input: &input,
+                    full_input: Some(&input),
+                    head_bytes: &input,
+                    lines,
+                    has_line_break,
                     request: &request,
                     result: Err((&failure, ingress)),
                     checks: checks.as_ref(),
+                    snippets: &empty_snippets,
+                    stdin_large: false,
                 };
                 render::review(out, args, head.with_status(Status::Invalid), &report)?
             }
@@ -5256,8 +5274,9 @@ fn run_review(
             } else {
                 std::collections::BTreeMap::new()
             };
-            let rep = render::StreamReviewReport {
+            let rep = render::ReviewReport {
                 source,
+                full_input: None,
                 head_bytes: &head_bytes,
                 lines,
                 has_line_break,
@@ -5267,7 +5286,7 @@ fn run_review(
                 snippets: &snippets,
                 stdin_large: source.stdin,
             };
-            render::review_stream(out, args, head.with_status(status), &rep)?
+            render::review(out, args, head.with_status(status), &rep)?
         }
         Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
             let mut targets = Vec::new();
@@ -5294,8 +5313,9 @@ fn run_review(
             } else {
                 std::collections::BTreeMap::new()
             };
-            let rep = render::StreamReviewReport {
+            let rep = render::ReviewReport {
                 source,
+                full_input: None,
                 head_bytes: &head_bytes,
                 lines,
                 has_line_break,
@@ -5305,7 +5325,7 @@ fn run_review(
                 snippets: &snippets,
                 stdin_large: source.stdin,
             };
-            render::review_stream(out, args, head.with_status(Status::Invalid), &rep)?
+            render::review(out, args, head.with_status(Status::Invalid), &rep)?
         }
         Err(error) => {
             return Ok(Checked {
@@ -5357,34 +5377,33 @@ fn run_measure(
         let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
         let mut measurer = MeasureStream::new(edition, encoding, BomMode::Text);
         let result = measurer.feed(&input).and_then(|()| measurer.finish());
+        let empty_snippets = std::collections::BTreeMap::new();
         return match result {
-            Ok(counts) => match counts.to_counts() {
-                Some(counts) => Ok(render::measure(
-                    out,
-                    args,
-                    head,
+            Ok(counts) => {
+                let rep = render::MeasureReport {
                     edition,
                     source,
-                    &input,
-                    Ok(&counts),
-                )?),
-                None => stop_streaming(out, args, head, &source.paths(), OperationError::Internal),
-            },
-            Err(failure) => match failure.to_encoding_failure() {
-                Some(failure) => {
-                    let head = head.with_status(Status::Invalid);
-                    Ok(render::measure(
-                        out,
-                        args,
-                        head,
-                        edition,
-                        source,
-                        &input,
-                        Err(&failure),
-                    )?)
-                }
-                None => stop_streaming(out, args, head, &source.paths(), OperationError::Internal),
-            },
+                    input_len: u64::try_from(input.len()).unwrap_or(u64::MAX),
+                    full_input: Some(&input),
+                    head_bytes: &input,
+                    result: Ok(&counts),
+                    snippets: &empty_snippets,
+                };
+                Ok(render::measure(out, args, head, &rep)?)
+            }
+            Err(failure) => {
+                let head = head.with_status(Status::Invalid);
+                let rep = render::MeasureReport {
+                    edition,
+                    source,
+                    input_len: u64::try_from(input.len()).unwrap_or(u64::MAX),
+                    full_input: Some(&input),
+                    head_bytes: &input,
+                    result: Err((&failure, None)),
+                    snippets: &empty_snippets,
+                };
+                Ok(render::measure(out, args, head, &rep)?)
+            }
         };
     }
 
@@ -5443,16 +5462,19 @@ fn run_measure(
         None => measurer.finish(),
     };
     match result {
-        Ok(counts) => Ok(render::measure_stream(
-            out,
-            args,
-            head,
-            edition,
-            source,
-            total,
-            &head_bytes,
-            Ok(&counts),
-        )?),
+        Ok(counts) => {
+            let empty_snippets = std::collections::BTreeMap::new();
+            let rep = render::MeasureReport {
+                edition,
+                source,
+                input_len: total,
+                full_input: None,
+                head_bytes: &head_bytes,
+                result: Ok(&counts),
+                snippets: &empty_snippets,
+            };
+            Ok(render::measure(out, args, head, &rep)?)
+        }
         Err(failure) => {
             let range = failure.range();
             let snippets = if !source.stdin {
@@ -5471,19 +5493,18 @@ fn run_measure(
             } else {
                 std::collections::BTreeMap::new()
             };
-            let sn = snippets.get(&failure.start());
             let pos = stdin_tracker.map(|t| t.position());
             let head = head.with_status(Status::Invalid);
-            Ok(render::measure_stream(
-                out,
-                args,
-                head,
+            let rep = render::MeasureReport {
                 edition,
                 source,
-                total,
-                &head_bytes,
-                Err((&failure, pos, sn)),
-            )?)
+                input_len: total,
+                full_input: None,
+                head_bytes: &head_bytes,
+                result: Err((&failure, pos)),
+                snippets: &snippets,
+            };
+            Ok(render::measure(out, args, head, &rep)?)
         }
     }
 }

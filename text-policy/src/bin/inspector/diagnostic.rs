@@ -140,6 +140,7 @@ impl<'a> Locator<'a> {
     }
 
     /// How many lines the input has: its line feeds, and one more for text after the last.
+    #[cfg(test)]
     pub(super) fn lines(&self) -> usize {
         let (mut feeds, mut open) = (0, false);
         for item in self.scalars(0) {
@@ -147,12 +148,6 @@ impl<'a> Locator<'a> {
             feeds += usize::from(!open);
         }
         feeds + usize::from(open)
-    }
-
-    /// Whether the input holds a line break, LF or CR.
-    pub(super) fn has_line_break(&self) -> bool {
-        self.scalars(0)
-            .any(|item| matches!(item.scalar, Some('\n' | '\r')))
     }
 
     /// The position of byte `offset`.
