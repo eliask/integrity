@@ -51,6 +51,17 @@ fn text(output: &Output) -> &str {
     std::str::from_utf8(&output.stdout).unwrap()
 }
 
+/// Everything a run said, for an assertion's message: a failure that went to standard error
+/// would otherwise show as an empty message.
+fn shown(output: &Output) -> String {
+    format!(
+        "status: {:?}\nstdout:\n{}\nstderr:\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
 fn first_line(text: &str) -> &str {
     text.split_inclusive('\n').next().unwrap()
 }
@@ -340,7 +351,7 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
         .arg(&path)
         .output()
         .unwrap();
-    assert_eq!(preview.status.code(), Some(0), "{}", text(&preview));
+    assert_eq!(preview.status.code(), Some(0), "{}", shown(&preview));
     assert!(text(&preview).contains(": prose@1: accepted after cleaning"));
 
     // The README's incident and the RLO name each get the selector that removes them.
@@ -362,7 +373,7 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
                  --policy prose@1 {wanted}"
             )),
             "{}",
-            text(&output)
+            shown(&output)
         );
     }
     // A refusal no selector fixes suggests nothing.
@@ -373,7 +384,7 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
     assert!(
         !text(&output).contains("to preview a cleaning"),
         "{}",
-        text(&output)
+        shown(&output)
     );
 }
 
@@ -398,7 +409,7 @@ fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
         .arg(&source)
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert_eq!(output.status.code(), Some(0), "{}", shown(&output));
     let cleaned = std::fs::read_to_string(&written).unwrap();
     assert!(!cleaned.contains('\u{2028}') && !cleaned.contains('\r'));
     let output = command()
@@ -423,7 +434,7 @@ fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
     assert!(
         text(&again).contains("requirements met"),
         "{}",
-        text(&again)
+        shown(&again)
     );
 
     // Malformed input is refused at decoding, before any transform, never replaced.
@@ -435,7 +446,7 @@ fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
     assert!(
         text(&output).contains("refused at ingress"),
         "{}",
-        text(&output)
+        shown(&output)
     );
 }
 
@@ -462,7 +473,7 @@ fn clean_without_a_transform_previews_the_policys_repairs() {
         first_line(text(&output))
             .contains(": prose@1: refused by --require-unchanged: the cleaning changes 2 places\n"),
         "{}",
-        text(&output)
+        shown(&output)
     );
     let report = Json::parse(
         &pipe(
@@ -503,7 +514,7 @@ fn clean_without_a_transform_previews_the_policys_repairs() {
         assert!(
             text(&output).contains(": prose@1: requirements met; the cleaning changes nothing\n"),
             "{}",
-            text(&output)
+            shown(&output)
         );
         assert!(text(&output).ends_with("  unchanged: nothing to write\n"));
     }
@@ -578,7 +589,7 @@ fn an_input_over_the_cap_gives_its_size_when_it_is_a_file() {
                                 check it, raise --input-bytes to at least 40"
         ),
         "{}",
-        text(&output)
+        shown(&output)
     );
     let output = pipe(
         &["--policy", "prose@1", "--input-bytes", "16", "-"],
@@ -590,7 +601,7 @@ fn an_input_over_the_cap_gives_its_size_when_it_is_a_file() {
                                 raise --input-bytes\n"
         ),
         "{}",
-        text(&output)
+        shown(&output)
     );
 }
 
@@ -633,5 +644,5 @@ fn a_leading_byte_order_mark_says_to_strip_it_as_a_signature() {
         "{report}"
     );
     let output = pipe(&["--policy", "source@1"], "\u{FEFF}# readme\n".as_bytes());
-    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert_eq!(output.status.code(), Some(0), "{}", shown(&output));
 }
