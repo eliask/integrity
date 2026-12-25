@@ -34,6 +34,15 @@ const HORIZONTAL: &[char] = &[
     '\u{2005}', '\u{2006}', '\u{2007}', '\u{2008}', '\u{2009}', '\u{200A}', '\u{202F}', '\u{205F}',
     '\u{3000}',
 ];
+const LINE_END_SPACES: &[char] = &[
+    '\t', ' ', '\u{00A0}', '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}', '\u{2004}', '\u{2005}',
+    '\u{2006}', '\u{2007}', '\u{2008}', '\u{2009}', '\u{200A}', '\u{202F}', '\u{205F}', '\u{3000}',
+];
+const OUTER_WHITESPACE: &[char] = &[
+    '\t', '\n', '\r', ' ', '\u{00A0}', '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}', '\u{2004}',
+    '\u{2005}', '\u{2006}', '\u{2007}', '\u{2008}', '\u{2009}', '\u{200A}', '\u{202F}', '\u{205F}',
+    '\u{3000}',
+];
 
 const ALL_REPAIRS: [RuleId; 11] = [
     RuleId::CR_V1,
@@ -268,7 +277,7 @@ fn line_end_marks_conflict(input: &str) -> bool {
         let Some((at, scalar)) = body[last.clone()]
             .char_indices()
             .rev()
-            .find(|(_, c)| HORIZONTAL.contains(c))
+            .find(|(_, c)| LINE_END_SPACES.contains(c))
         else {
             return false;
         };
@@ -276,7 +285,7 @@ fn line_end_marks_conflict(input: &str) -> bool {
         if end == body.len() {
             return false;
         }
-        let start = body[..end].trim_end_matches(HORIZONTAL).len();
+        let start = body[..end].trim_end_matches(LINE_END_SPACES).len();
         let trimmed = [&body[..start], &body[end..]].concat();
         segmentation_changed(
             body,
@@ -293,7 +302,7 @@ fn independent_line_ends(input: &str) -> Vec<Range<usize>> {
     for line in input.split_inclusive(LINE_BREAKS) {
         let body = line.strip_suffix(LINE_BREAKS).unwrap_or(line);
         let end = body.len();
-        let start = body.trim_end_matches(HORIZONTAL).len();
+        let start = body.trim_end_matches(LINE_END_SPACES).len();
         if start < end {
             spans.push(at + start..at + end);
         }
@@ -466,7 +475,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             .collect();
     }
     if rule == RuleId::OUTER_WHITESPACE_V1 {
-        let white_space = |c| HORIZONTAL.contains(&c) || LINE_BREAKS.contains(&c);
+        let white_space = |c| OUTER_WHITESPACE.contains(&c);
         let start = input.len() - input.trim_start_matches(white_space).len();
         let end = input.trim_end_matches(white_space).len().max(start);
         return [0..start, end..input.len()]
@@ -735,7 +744,7 @@ impl ReferenceField {
         } else if rule == RuleId::LINE_END_WHITESPACE_V1 {
             independent_line_ends(input)
         } else if rule == RuleId::OUTER_WHITESPACE_V1 {
-            let white_space = |c| HORIZONTAL.contains(&c) || LINE_BREAKS.contains(&c);
+            let white_space = |c| OUTER_WHITESPACE.contains(&c);
             let start = input.len() - input.trim_start_matches(white_space).len();
             let end = input.trim_end_matches(white_space).len().max(start);
             [0..start, end..input.len()]
@@ -1549,6 +1558,39 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
         );
     }
 
+    // Horizontal Zs spaces (except U+1680) are trimmed by line-end-whitespace@1; U+1680 is not.
+    for ch in ['\u{00A0}', '\u{2009}', '\u{202F}', '\u{3000}'] {
+        let line = format!("a{ch}\n");
+        let _ = refuse(&reject, line.as_str());
+        assert_eq!(accept(&repair, line.as_str()).as_str(), "a\n", "{ch:?}");
+    }
+    let ogham_line = "a\u{1680}\n";
+    assert!(passes(&reject, ogham_line));
+    assert_eq!(accept(&repair, ogham_line).as_str(), ogham_line);
+
+    let outer_reject = unrestricted_policy([(RuleId::OUTER_WHITESPACE_V1, Action::Reject)]);
+    let outer_repair = unrestricted_policy([(RuleId::OUTER_WHITESPACE_V1, Action::Repair)]);
+    for ch in [
+        '\u{000B}', '\u{000C}', '\u{0085}', '\u{1680}', '\u{2028}', '\u{2029}',
+    ] {
+        let padded = format!("{ch}a{ch}");
+        assert!(passes(&outer_reject, padded.as_str()), "{ch:?}");
+        assert_eq!(
+            accept(&outer_repair, padded.as_str()).as_str(),
+            padded,
+            "{ch:?}"
+        );
+    }
+    for ch in ['\u{00A0}', '\u{2009}', '\u{202F}', '\u{3000}'] {
+        let padded = format!("{ch}a{ch}");
+        let _ = refuse(&outer_reject, padded.as_str());
+        assert_eq!(
+            accept(&outer_repair, padded.as_str()).as_str(),
+            "a",
+            "{ch:?}"
+        );
+    }
+
     let input = "    code\n \n\u{3000}paragraph";
     assert_eq!(
         accept(&repair, input).as_str(),
@@ -1564,6 +1606,81 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
         assert_eq!(acc.as_str(), detached_mark);
         assert!(acc.repairs().is_empty());
     }
+}
+
+#[test]
+fn edge_and_line_end_repairs_do_not_launder_exotic_controls_or_separators() {
+    let label_any = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .build()
+        .unwrap();
+    let label_latin = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    let prose_any = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .build()
+        .unwrap();
+    let prose_latin = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+
+    for input in [
+        "\u{000B}a",
+        "\u{000C}a",
+        "\u{0085}a",
+        "\u{2028}a",
+        "\u{2029}a",
+        "\u{1680}a",
+        "a\u{000B}",
+        "a\u{000C}",
+        "a\u{0085}",
+        "a\u{2028}",
+        "a\u{2029}",
+        "a\u{1680}",
+    ] {
+        let _ = refuse(&label_any, input);
+        let _ = refuse(&label_latin, input);
+    }
+    for input in [
+        "a\u{000B}\n",
+        "a\u{000C}\n",
+        "a\u{0085}\n",
+        "a\u{1680}\n",
+        "a\u{2028}\n",
+        "a\u{2029}\n",
+        "a\u{000B}",
+        "a\u{000C}",
+        "a\u{0085}",
+        "a\u{1680}",
+        "a\u{2028}",
+        "a\u{2029}",
+    ] {
+        let _ = refuse(&prose_any, input);
+        let _ = refuse(&prose_latin, input);
+    }
+    // Trailing U+3000 and trailing U+00A0 are trimmed as horizontal spaces (Zs except U+1680).
+    assert_eq!(accept(&prose_any, "a\t\n").as_str(), "a\n");
+    assert_eq!(accept(&prose_any, "a\u{00A0}\n").as_str(), "a\n");
+    assert_eq!(accept(&prose_any, "a\u{00A0}").as_str(), "a");
+    assert_eq!(accept(&prose_any, "a\u{3000}\n").as_str(), "a\n");
+    assert_eq!(accept(&prose_any, "a\u{3000}").as_str(), "a");
+    assert_eq!(accept(&prose_latin, "a\u{00A0}\n").as_str(), "a\n");
+    assert_eq!(accept(&prose_latin, "a\u{00A0}").as_str(), "a");
+    assert_eq!(accept(&prose_latin, "a\u{3000}\n").as_str(), "a\n");
+    assert_eq!(accept(&prose_latin, "a\u{3000}").as_str(), "a");
+    assert_eq!(
+        accept(&prose_any, "\u{65E5}\u{3000}\n").as_str(),
+        "\u{65E5}\n"
+    );
+    assert_eq!(accept(&label_any, "\u{00A0}a\u{00A0}").as_str(), "a");
+    assert_eq!(accept(&label_any, "\u{3000}a\u{3000}").as_str(), "a");
+    assert_eq!(accept(&label_latin, "a\u{00A0}").as_str(), "a");
+    assert_eq!(accept(&label_latin, "a\u{3000}").as_str(), "a");
 }
 
 #[test]

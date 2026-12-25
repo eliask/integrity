@@ -84,8 +84,8 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/space-variants@1` | 15 | 5 | Zs 15 |
 | `rule/hyphen-variants@1` | 2 | 1 | Pd 2 |
 | `rule/nonstandard-separators@1` | 4 | 3 | Zs 2, Zl 1, Zp 1 |
-| `rule/line-end-whitespace@1` | 18 | 8 | Zs 17, Cc 1 |
-| `rule/outer-whitespace@1` | 25 | 10 | Zs 17, Cc 6, Zl 1, Zp 1 |
+| `rule/line-end-whitespace@1` | 17 | 7 | Zs 16, Cc 1 |
+| `rule/outer-whitespace@1` | 19 | 8 | Zs 16, Cc 3 |
 | `rule/repeated-spaces@1` | 0 | 0 |  |
 | `rule/detached-marks@1` | 2,584 | 334 | Mn 2,090, Mc 477, Me 13, Lm 2 |
 | `rule/excessive-marks@1` | 0 | 0 |  |
@@ -140,8 +140,8 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/Zs@1` | 17 | rule | `nonstandard-separators@1` | conditional: [ogham-cjk-spacing](#mechanisms) | U+1680 and U+3000 pass beside Ogham or CJK letters. |
 | `prop/gc/Zs@1` | 17 | rule | `space-variants@1` | superset | U+0020 and U+1680 are not variants; U+3000 is one only with no CJK text beside it. |
 | `prop/gc/Pd@1` | 27 | rule | `hyphen-variants@1` | superset | Only U+2010 and U+2011. |
-| `prop/White_Space@1` | 25 | rule | `outer-whitespace@1` | exact |  |
-| `prop/White_Space@1` | 25 | rule | `line-end-whitespace@1` | superset | Horizontal whitespace only: White_Space without the hard-break scalars. |
+| `prop/White_Space@1` | 25 | rule | `outer-whitespace@1` | superset | TAB, LF, CR and Zs except U+1680 OGHAM SPACE MARK; U+000B, U+000C, U+0085, U+1680, U+2028 and U+2029 stay for their own rules. |
+| `prop/White_Space@1` | 25 | rule | `line-end-whitespace@1` | superset | Horizontal spaces only: TAB and Zs except U+1680 OGHAM SPACE MARK. |
 | `prop/White_Space@1` | 25 | rule | `repeated-spaces@1` | conditional: [whitespace-runs](#mechanisms) |  |
 | `prop/White_Space@1` | 25 | rule | `blank@1` | subset | With the rule's listed blank-looking scalars, such as U+2800 and U+3164. |
 | `prop/White_Space@1` | 25 | rule | `blank@1` | conditional: [whole-field-blank](#mechanisms) |  |

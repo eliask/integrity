@@ -8,7 +8,7 @@ use bounded_unicode::grapheme;
 
 use crate::accounting::{Accounting, require_output_bytes};
 use crate::location::{At, Edits, Pass};
-use crate::matchers::context::{is_horizontal_whitespace, is_line_break};
+use crate::matchers::context::{is_line_break, is_line_end_space};
 use crate::matchers::{self, Event, Matcher, Replacement, Start};
 use crate::{Exhaustion, Offset, RuleId};
 
@@ -272,7 +272,7 @@ fn check_line_end_marks(
         if boundary {
             conflict = None;
         }
-        if is_horizontal_whitespace(edition, scalar) {
+        if is_line_end_space(edition, scalar) {
             whitespace.get_or_insert((at, cluster_start, boundary, before));
         } else if let Some((start, preceding, true, mut before_run)) = whitespace.take()
             && !boundary

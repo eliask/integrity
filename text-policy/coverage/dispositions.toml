@@ -135,14 +135,15 @@ note = "Only U+2010 and U+2011."
 predicate = "prop/White_Space@1"
 kind = "rule"
 definition = "outer-whitespace@1"
-relation = "exact"
+relation = "superset"
+note = "TAB, LF, CR and Zs except U+1680 OGHAM SPACE MARK; U+000B, U+000C, U+0085, U+1680, U+2028 and U+2029 stay for their own rules."
 
 [[disposition]]
 predicate = "prop/White_Space@1"
 kind = "rule"
 definition = "line-end-whitespace@1"
 relation = "superset"
-note = "Horizontal whitespace only: White_Space without the hard-break scalars."
+note = "Horizontal spaces only: TAB and Zs except U+1680 OGHAM SPACE MARK."
 
 [[disposition]]
 predicate = "prop/White_Space@1"

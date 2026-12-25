@@ -1365,8 +1365,8 @@ summary = "Spaces or tabs at line ends, which the display hides and which can ca
 next_step = "Remove the spaces or tabs at the ends of lines."
 noun = "spaces at the end of a line"
 found = "has spaces at the end of a line"
-description = "Horizontal whitespace runs immediately before a hard line break or at field end"
-location = "Each maximal horizontal whitespace run before a hard break or the end of the text"
+description = "Horizontal space runs (U+0009 CHARACTER TABULATION and General_Category=Zs except U+1680 OGHAM SPACE MARK) immediately before a hard line break or at field end"
+location = "Each maximal run of horizontal spaces (TAB and Zs except U+1680) before a hard break or the end of the text"
 witness = 'a \t\nb'
 witness_span = [1, 3]
 repair_effect = "trims them"
@@ -1402,8 +1402,8 @@ summary = "Spaces and line breaks around a label, which the display discards and
 next_step = "Remove the spaces and line breaks at the start and end."
 noun = "spaces at the start or end"
 found = "starts or ends with spaces"
-description = "Leading and trailing White_Space runs at the edges of a field"
-location = "The leading run and the trailing run; a text of only whitespace is one run"
+description = "Leading and trailing whitespace runs (TAB, LF, CR and General_Category=Zs except U+1680 OGHAM SPACE MARK) at the edges of a field"
+location = "The leading run and the trailing run; a text made solely of those characters is one run"
 witness = '  a'
 witness_span = [0, 2]
 repair_effect = "trims them"

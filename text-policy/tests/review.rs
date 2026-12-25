@@ -683,7 +683,8 @@ fn wide_context_attaches_to_locations_of_its_class_or_higher() {
             .secondary()
             .contains(Reason::MixedScriptWord)
     );
-    // Trailing no-break spaces are space variants with line-end whitespace as context.
+    // Trailing no-break spaces are space variants with line-end whitespace and repeated spaces as
+    // context.
     let review = string("a\u{A0}\u{A0}\nb");
     assert_eq!(
         reasons(&review),
@@ -691,6 +692,24 @@ fn wide_context_attaches_to_locations_of_its_class_or_higher() {
     );
     assert!(
         review.locations().items()[0]
+            .secondary()
+            .contains(Reason::LineEndWhitespace)
+    );
+    assert!(
+        review.locations().items()[0]
+            .secondary()
+            .contains(Reason::RepeatedSpaces)
+    );
+    let single = string("a\u{A0}\nb");
+    assert!(
+        single.locations().items()[0]
+            .secondary()
+            .contains(Reason::LineEndWhitespace)
+    );
+    // U+1680 is excluded from line-end whitespace.
+    let ogham = string("a\u{1680}\nb");
+    assert!(
+        !ogham.locations().items()[0]
             .secondary()
             .contains(Reason::LineEndWhitespace)
     );

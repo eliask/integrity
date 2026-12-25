@@ -505,12 +505,12 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 - **`nonstandard-separators@1`**: U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)
   - **Location.** Each matched scalar, each U+3000 of a run on its own. For example, `"a\u{2028}b"` at `[1,4)`.
   - **Data.** Unicode 18.0.0
-- **`line-end-whitespace@1`**: Horizontal whitespace runs immediately before a hard line break or at field end
-  - **Location.** Each maximal horizontal whitespace run before a hard break or the end of the text. For example, `"a \t\nb"` at `[1,3)`.
+- **`line-end-whitespace@1`**: Horizontal space runs (U+0009 CHARACTER TABULATION and General_Category=Zs except U+1680 OGHAM SPACE MARK) immediately before a hard line break or at field end
+  - **Location.** Each maximal run of horizontal spaces (TAB and Zs except U+1680) before a hard break or the end of the text. For example, `"a \t\nb"` at `[1,3)`.
   - **Repair.** Trims them
   - **Data.** Unicode 18.0.0
-- **`outer-whitespace@1`**: Leading and trailing White_Space runs at the edges of a field
-  - **Location.** The leading run and the trailing run; a text of only whitespace is one run. For example, `"  a"` at `[0,2)`.
+- **`outer-whitespace@1`**: Leading and trailing whitespace runs (TAB, LF, CR and General_Category=Zs except U+1680 OGHAM SPACE MARK) at the edges of a field
+  - **Location.** The leading run and the trailing run; a text made solely of those characters is one run. For example, `"  a"` at `[0,2)`.
   - **Repair.** Trims them
   - **Data.** Unicode 18.0.0
 - **`repeated-spaces@1`**: Runs of two or more consecutive horizontal whitespace characters
@@ -598,9 +598,9 @@ U+00AD SOFT HYPHEN marks a possible hyphenated break inside a word. It normally 
 
 Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085, U+2028 and U+2029. It includes tabs and U+3000 IDEOGRAPHIC SPACE. [Unicode 18.0.0 `White_Space`](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt)
 
-`line-end-whitespace@1` matches each horizontal whitespace run immediately before a hard line break or at the end of the field. Repair suits renderers that show each line break as a break and discard the whitespace before it, such as plain text. It preserves leading indentation such as Japanese U+3000 paragraph indents. Normal HTML flow renders a line break as a space and keeps U+3000 and U+00A0, so there repair narrows a visible gap. In CommonMark bodies, permit `line-end-whitespace@1`. Two or more spaces before a line ending can make a hard line break. Let the parser decide whether they do. Refusing trailing spaces also refuses valid posts whose single trailing space has no effect on the rendered paragraph. [CommonMark 0.31.2 hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks) · [Markdown results](../../destinations/README.md#markdown-posts-and-plain-text)
+`line-end-whitespace@1` matches each run of horizontal spaces (U+0009 CHARACTER TABULATION and `General_Category=Zs` except U+1680 OGHAM SPACE MARK) immediately before a hard line break or at the end of the field; controls and separators (U+000B, U+000C, U+0085, U+1680, U+2028 and U+2029) stay for their own rules. Repair suits renderers that show each line break as a break and discard the whitespace before it, such as plain text. It preserves leading indentation such as Japanese U+3000 paragraph indents. Normal HTML flow renders a line break as a space and keeps U+3000 and U+00A0, so there repair narrows a visible gap. In CommonMark bodies, permit `line-end-whitespace@1`. Two or more spaces before a line ending can make a hard line break. Let the parser decide whether they do. Refusing trailing spaces also refuses valid posts whose single trailing space has no effect on the rendered paragraph. [CommonMark 0.31.2 hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks) · [Markdown results](../../destinations/README.md#markdown-posts-and-plain-text)
 
-`outer-whitespace@1` suits single-line labels. It matches leading and trailing runs of Unicode `White_Space`, including U+3000. A field made entirely of whitespace has one match.
+`outer-whitespace@1` suits single-line labels. It matches leading and trailing runs of edge whitespace (U+0009 CHARACTER TABULATION, U+000A LINE FEED, U+000D CARRIAGE RETURN and `General_Category=Zs` except U+1680 OGHAM SPACE MARK). Controls and separators at the edges (U+000B, U+000C, U+0085, U+1680, U+2028 and U+2029) are left for their own rules to refuse. A field made solely of those characters has one match.
 
 `repeated-spaces@1` rejects runs of two or more horizontal whitespace characters, including mixed runs such as `" \u{3000}"`. Enable it for single-spaced fields such as compact labels.
 
