@@ -13,6 +13,7 @@ import mmap
 import os
 import re
 import sys
+import typing
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -1619,6 +1620,159 @@ class TestCheck(unittest.TestCase):
             with self.assertRaises(TypeError):
                 policy.check("a", None)  # type: ignore[arg-type]
 
+    def test_a_quote_writes_every_hidden_character_as_a_code_point(self) -> None:
+        # A message built from the quote is shown to the person who typed the text: a message
+        # spelled in variation selectors or a joiner must not survive in it. The BMP selector and
+        # joiner of an emoji sequence are escaped too, as nothing in the quote can be told apart.
+        hidden = "".join(chr(0xE0100 + n) for n in range(28))
+        text = f"Thanks{hidden}ab\u200dc\U0001f600\ufe0f\U000e0041\u202e"
+        with tp.Policy.build(edition=EDITION_ID, preset="source@1") as policy:
+            checked = policy.check(text, policy.options_for_text(100))
+        said = checked.messages[-1]["text"]
+        self.assertIn("<U+E0100><U+E0101>", said)
+        self.assertIn("ab<U+200D>c\U0001f600<U+FE0F><U+E0041>", said)
+        for message in checked.messages:
+            self.assertEqual(
+                [c for c in message["text"] if not (c.isprintable() and c not in hidden)], [],
+                message["text"],
+            )
+
+    def test_every_failed_limit_is_a_message(self) -> None:
+        limits: dict[tp.Unit, tp.Bounds] = {"graphemes": {"min": 3, "max": 5}, "utf16": {"max": 6}}
+        with tp.Policy.build(**LABEL_ANY, limits=limits) as policy:
+            options = policy.options_for_text(100)
+            both = policy.check("abcdefgh", options).messages
+            self.assertEqual(
+                sorted(message["text"] for message in both),
+                [
+                    "is longer than this field allows (8 UTF-16 units, at most 6)",
+                    "is longer than this field allows (8 graphemes, at most 5)",
+                ],
+            )
+            self.assertEqual({message["span"] is None for message in both}, {True})
+            # The refusal lists the same two limits.
+            refused = policy.admit("abcdefgh", options)
+            assert isinstance(refused, tp.Refused)
+            self.assertEqual(refused.violations.total, 2)
+            self.assertEqual(len(policy.check("abcdef", options).messages), 1)
+
+
+REVIEW_TEXT = "p\u0430ypal \U0001f600 x\u200bx\U000e0041\U000e0042 \u202e"
+
+
+class TestReview(unittest.TestCase):
+    """`review` gives the `review@1` document the command and the debugger read."""
+
+    def test_a_review_classifies_a_text_and_locates_it_in_code_points(self) -> None:
+        options = tp.Options.for_max_input(4096)
+        result = tp.review(EDITION_ID, REVIEW_TEXT, options)
+        assert isinstance(result, tp.Review)
+        self.assertEqual((result.outcome, result.warnings, result.medium), (tp.ReviewOutcome.ATTENTION, 4, "string"))
+        self.assertEqual(result.format, tp.INSPECTION_FORMAT)
+        self.assertEqual(result.ingress["offset_unit"], "code_points")
+        reasons = {found["reason"]: found for found in result.locations["items"]}
+        self.assertEqual(
+            sorted(reasons), ["direction-override", "emoji", "mixed-script-word", "tag-payload", "zero-width-space"]
+        )
+        # Each span and the odd letter's span index the str.
+        for reason, text in (
+            ("direction-override", "\u202e"),
+            ("zero-width-space", "\u200b"),
+            ("tag-payload", "\U000e0041\U000e0042"),
+            ("mixed-script-word", "p\u0430ypal"),
+        ):
+            start, end = reasons[reason]["span"]
+            self.assertEqual(REVIEW_TEXT[start:end], text, reason)
+        word = reasons["mixed-script-word"]["word"]
+        assert word is not None
+        start, end = word["odd"]["items"][0]["span"]
+        self.assertEqual(REVIEW_TEXT[start:end], "\u0430")
+        tags = reasons["tag-payload"]["tags"]
+        assert tags is not None
+        self.assertEqual(tags["text"], "AB")
+        # The same text as UTF-8 bytes counts bytes, and gives the same classification.
+        as_bytes = tp.review(EDITION_ID, REVIEW_TEXT.encode("utf-8"), options)
+        assert isinstance(as_bytes, tp.Review)
+        self.assertEqual(as_bytes.ingress["offset_unit"], "bytes")
+        self.assertEqual(
+            [(found["reason"], found["line"], found["column"]) for found in as_bytes.locations["items"]],
+            [(found["reason"], found["line"], found["column"]) for found in result.locations["items"]],
+        )
+
+    def test_a_clear_text_is_clear_and_the_medium_decides_a_leading_signature(self) -> None:
+        options = tp.Options.for_max_input(4096)
+        clear = tp.review(EDITION_ID, "Plain text.", options)
+        assert isinstance(clear, tp.Review)
+        self.assertEqual((clear.outcome, clear.warnings), (tp.ReviewOutcome.CLEAR, 0))
+        signed = b"\xef\xbb\xbfhi"
+        as_file = tp.review(EDITION_ID, signed, options, medium="file")
+        as_string = tp.review(EDITION_ID, signed, options)
+        assert isinstance(as_file, tp.Review) and isinstance(as_string, tp.Review)
+        self.assertEqual((as_file.outcome, as_string.outcome), (tp.ReviewOutcome.CLEAR, tp.ReviewOutcome.ATTENTION))
+        # `shown` bounds the locations kept and no count.
+        few = tp.review(EDITION_ID, REVIEW_TEXT, options, shown=1)
+        assert isinstance(few, tp.Review)
+        self.assertEqual(
+            (len(few.locations["items"]), few.locations["total"], few.locations["truncated"], few.warnings),
+            (1, 5, True, 4),
+        )
+
+    def test_a_malformed_input_is_not_classified(self) -> None:
+        options = tp.Options.for_max_input(4096)
+        result = tp.review(EDITION_ID, b"ab\xffcd", options, medium="file")
+        assert isinstance(result, tp.InvalidReview)
+        self.assertEqual(
+            (result.outcome, result.error, result.location, result.medium),
+            (tp.ReviewOutcome.INVALID_ENCODING, "invalid_utf8", {"kind": "exact", "span": [2, 3]}, "file"),
+        )
+
+    def test_a_review_that_cannot_finish_raises_and_never_reads_as_clear(self) -> None:
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.review(EDITION_ID, "x" * 10, tp.Options.for_max_input(4))
+        self.assertEqual(ctx.exception.status, tp.STATUS_INPUT_TOO_LARGE)
+        tight = tp.Options(input_bytes=1 << 16, output_bytes=1, storage_bytes=1 << 16)
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.review(EDITION_ID, REVIEW_TEXT, tight)
+        self.assertIn(ctx.exception.status, (tp.STATUS_OUTPUT_CAPACITY, tp.STATUS_STORAGE_CAPACITY))
+
+    def test_a_review_refuses_what_it_cannot_run(self) -> None:
+        options = tp.Options.for_max_input(64)
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.review(EDITION_ID, "a", options, medium="page")  # type: ignore[arg-type]
+        self.assertEqual(ctx.exception.status, tp.STATUS_INVALID_ARGUMENT)
+        with self.assertRaises(TypeError):
+            tp.review(EDITION_ID, "a", options, medium=1)  # type: ignore[arg-type]
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.review("u0.0.0-nope", "a", options)
+        self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.review(EDITION_ID, "a", options, shown=-1)
+        self.assertEqual(ctx.exception.status, tp.STATUS_INVALID_ARGUMENT)
+
+    def test_the_record_has_the_declared_types(self) -> None:
+        options = tp.Options.for_max_input(4096)
+        result = tp.review(EDITION_ID, REVIEW_TEXT, options)
+        assert isinstance(result, tp.Review)
+        record = {key: value for key, value in dataclasses.asdict(result).items() if key != "outcome"}
+        shape = typing.TypedDict(
+            "Reviewed",
+            {
+                "classes": list[tp.ReviewClass],
+                "classification": str,
+                "counts": tp.Counts,
+                "edition": dict[str, str],
+                "format": str,
+                "ingress": tp.Ingress,
+                "locations": tp.KeptReviewLocations,
+                "medium": str,
+                "reasons": list[tp.ReviewReason],
+                "rules": list[tp.ReviewRule],
+                "warnings": int,
+            },
+        )
+        self.assertEqual(record_types.errors(record, shape), [])
+        self.assertNotEqual(record_types.errors({**record, "extra": 1}, shape), [])
+
 
 class TestCompatibility(unittest.TestCase):
     """The binding refuses a library it was not written for before it makes a call it cannot
@@ -1639,6 +1793,7 @@ class TestCompatibility(unittest.TestCase):
             # Every experimental call raises without a table to call through.
             for name, call in (
                 ("inspect", lambda: tp.inspect(EDITION_ID, "a", options)),
+                ("review", lambda: tp.review(EDITION_ID, "a", options)),
                 ("transform", lambda: tp.transform(REMOVE_ETX, "a", options)),
                 ("clean", lambda: policy.clean(REMOVE_ETX, b"a", options)),
                 ("check", lambda: policy.check("a", options)),
