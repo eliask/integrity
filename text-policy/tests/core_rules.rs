@@ -4468,9 +4468,6 @@ fn reject_repairs_turns_every_repair_into_reject_and_pins_explicitly() {
     assert_eq!(accept(&keep_nfc, "e\u{0301}").as_str(), "\u{00E9}");
     assert_eq!(
         witnesses(&refuse(&keep_nfc, "Jo\u{200B}hn")),
-        [
-            "invisibles@1 E[2,5)",
-            "paste-debris@1 E[2,5)"
-        ]
+        ["invisibles@1 E[2,5)", "paste-debris@1 E[2,5)"]
     );
 }

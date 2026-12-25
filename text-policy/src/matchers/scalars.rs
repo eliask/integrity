@@ -96,7 +96,9 @@ pub(super) fn scalar_rule(
                 Event::complete(span, kind)
             }
             RuleId::OBJECT_REPLACEMENTS_V1 if scalar == '\u{FFFC}' => Event::complete(span, kind),
-            RuleId::REPLACEMENT_CHARACTERS_V1 if scalar == '\u{FFFD}' => Event::complete(span, kind),
+            RuleId::REPLACEMENT_CHARACTERS_V1 if scalar == '\u{FFFD}' => {
+                Event::complete(span, kind)
+            }
             RuleId::HYPHEN_VARIANTS_V1 if matches!(scalar, '\u{2010}' | '\u{2011}') => {
                 Event::repair(span, kind, "-")
             }

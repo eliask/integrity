@@ -2245,17 +2245,22 @@ fn read_input(path: &OsStr, limit: usize) -> io::Result<Vec<u8>> {
     }
 }
 
+enum Probed {
+    Text(Vec<u8>),
+    Binary { at: usize, probe: Vec<u8> },
+}
+
 /// Read at most `BINARY_PROBE_BYTES` bytes first; if a NUL byte appears there, return it
 /// immediately without reading the rest. Otherwise continue reading up to `limit + 1` bytes total.
-fn read_input_skip_binary(path: &OsStr, limit: usize) -> io::Result<Result<Vec<u8>, (usize, Vec<u8>)>> {
-    fn probe_and_read(mut reader: impl Read, limit: usize) -> io::Result<Result<Vec<u8>, (usize, Vec<u8>)>> {
+fn read_input_skip_binary(path: &OsStr, limit: usize) -> io::Result<Probed> {
+    fn probe_and_read(mut reader: impl Read, limit: usize) -> io::Result<Probed> {
         let mut bytes = Vec::new();
         reader
             .by_ref()
             .take(BINARY_PROBE_BYTES as u64)
             .read_to_end(&mut bytes)?;
         if let Some(at) = bytes.iter().position(|&b| b == 0) {
-            return Ok(Err((at, bytes)));
+            return Ok(Probed::Binary { at, probe: bytes });
         }
         let cap = limit.saturating_add(1);
         if bytes.len() > cap {
@@ -2264,7 +2269,7 @@ fn read_input_skip_binary(path: &OsStr, limit: usize) -> io::Result<Result<Vec<u
             let remaining = u64::try_from(cap - bytes.len()).unwrap_or(u64::MAX);
             reader.take(remaining).read_to_end(&mut bytes)?;
         }
-        Ok(Ok(bytes))
+        Ok(Probed::Text(bytes))
     }
     if path == "-" {
         if io::IsTerminal::is_terminal(&io::stdin()) {
@@ -2695,8 +2700,8 @@ impl<'a> Source<'a> {
         }
         if self.skip_binary {
             return match read_input_skip_binary(path, limit) {
-                Ok(Ok(bytes)) => Ok(bytes),
-                Ok(Err((at, probe))) => {
+                Ok(Probed::Text(bytes)) => Ok(bytes),
+                Ok(Probed::Binary { at, probe }) => {
                     let hint = render::encoding_hint(&probe, InputEncoding::Utf8, false)
                         .map_or_else(String::new, |hint| format!("; {hint}"));
                     Err(Failure::Skipped(format!(

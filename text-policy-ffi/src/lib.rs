@@ -1627,7 +1627,11 @@ pub unsafe extern "C" fn tp_policy_builder_reject_repairs(
     builder: *mut TpPolicyBuilder,
 ) -> TpStatus {
     // SAFETY: Upheld by the caller.
-    unsafe { with_builder(builder, |builder| builder.set(PolicyBuilder::reject_repairs)) }
+    unsafe {
+        with_builder(builder, |builder| {
+            builder.set(PolicyBuilder::reject_repairs)
+        })
+    }
 }
 
 /// Set the action of the rule named by `rule_ptr`/`rule_len`. `TP_ACTION_PERMIT` removes the rule.

@@ -7640,7 +7640,10 @@ fn reject_repairs_refuses_what_prose_would_repair_and_allows_override() {
     assert!(strict_pin.contains("non-nfc@1=reject"), "{strict_pin}");
 
     // Refuses a zero-width space and non-NFC text that prose@1 normally repairs.
-    let zwsp = pipe(&["--policy", "prose@1", "--reject-repairs", "-"], "Jo\u{200B}hn\n".as_bytes());
+    let zwsp = pipe(
+        &["--policy", "prose@1", "--reject-repairs", "-"],
+        "Jo\u{200B}hn\n".as_bytes(),
+    );
     assert_eq!(zwsp.status.code(), Some(1), "{}", text(&zwsp));
     assert!(text(&zwsp).contains("paste-debris@1"), "{}", text(&zwsp));
 
@@ -7669,13 +7672,7 @@ fn policy_pass_carries_review_note_in_json_jsonl_and_sarif() {
         ],
     );
 
-    let run = |args: &[&str]| {
-        command()
-            .current_dir(&dir)
-            .args(args)
-            .output()
-            .unwrap()
-    };
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
 
     // Passing file with review warning carries review_note in JSON and JSONL, and note in SARIF.
     let json_warn = run(&["--policy", "source@1", "--format", "json", "warn.txt"]);
@@ -7700,10 +7697,19 @@ fn policy_pass_carries_review_note_in_json_jsonl_and_sarif() {
     let sarif_warn = run(&["--policy", "source@1", "--format", "sarif", "warn.txt"]);
     assert_eq!(sarif_warn.status.code(), Some(0), "{}", text(&sarif_warn));
     let sarif_text = text(&sarif_warn);
-    assert!(sarif_text.contains("\"ruleId\":\"review-warnings\""), "{sarif_text}");
+    assert!(
+        sarif_text.contains("\"ruleId\":\"review-warnings\""),
+        "{sarif_text}"
+    );
     assert!(sarif_text.contains("\"level\":\"note\""), "{sarif_text}");
-    assert!(sarif_text.contains("the review warns about 1 place (run text-inspect warn.txt)"), "{sarif_text}");
-    assert!(sarif_text.contains("\"id\":\"review-warnings\""), "{sarif_text}");
+    assert!(
+        sarif_text.contains("the review warns about 1 place (run text-inspect warn.txt)"),
+        "{sarif_text}"
+    );
+    assert!(
+        sarif_text.contains("\"id\":\"review-warnings\""),
+        "{sarif_text}"
+    );
 
     // Clean passing file omits review_note and SARIF result.
     let json_clean = run(&["--policy", "source@1", "--format", "json", "clean.txt"]);
@@ -7726,7 +7732,13 @@ fn policy_pass_carries_review_note_in_json_jsonl_and_sarif() {
     assert_eq!(json_unfin.status.code(), Some(0), "{}", text(&json_unfin));
     let unfin_doc = Json::parse(&json_unfin.stdout);
     assert_eq!(unfin_doc.field("outcome").text(), "pass");
-    assert!(!unfin_doc.field("review_note").field("unfinished").text().is_empty());
+    assert!(
+        !unfin_doc
+            .field("review_note")
+            .field("unfinished")
+            .text()
+            .is_empty()
+    );
 
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -7754,18 +7766,41 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
     let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
 
     // NUL at byte 7,999 (the 8,000th byte) is skipped.
-    let r7999 = run(&["--skip-binary", "--policy", "source@1", "--format", "json", "nul7999.bin"]);
+    let r7999 = run(&[
+        "--skip-binary",
+        "--policy",
+        "source@1",
+        "--format",
+        "json",
+        "nul7999.bin",
+    ]);
     assert_eq!(r7999.status.code(), Some(0), "{}", text(&r7999));
     let j7999 = Json::parse(&r7999.stdout);
     assert_eq!(j7999.field("outcome").text(), "skipped");
-    assert!(j7999.field("skipped").text().contains("a NUL byte at byte 7999"));
+    assert!(
+        j7999
+            .field("skipped")
+            .text()
+            .contains("a NUL byte at byte 7999")
+    );
 
     // NUL at byte 8,000 (the 8,001st byte) is NOT skipped; source@1 refuses U+0000.
-    let r8000 = run(&["--skip-binary", "--policy", "source@1", "--format", "json", "nul8000.txt"]);
+    let r8000 = run(&[
+        "--skip-binary",
+        "--policy",
+        "source@1",
+        "--format",
+        "json",
+        "nul8000.txt",
+    ]);
     assert_eq!(r8000.status.code(), Some(1), "{}", text(&r8000));
     let j8000 = Json::parse(&r8000.stdout);
     assert_eq!(j8000.field("outcome").text(), "refuse");
-    assert!(text(&r8000).contains("source-controls@1"), "{}", text(&r8000));
+    assert!(
+        text(&r8000).contains("source-controls@1"),
+        "{}",
+        text(&r8000)
+    );
 
     // A file larger than --input-bytes with NUL at byte 0 is skipped without reading the rest.
     let rbig = run(&[
@@ -7782,14 +7817,32 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
     assert_eq!(Json::parse(&rbig.stdout).field("outcome").text(), "skipped");
 
     // UTF-16LE with NUL in the first 8,000 bytes is skipped with its encoding hint.
-    let ru16 = run(&["--skip-binary", "--policy", "source@1", "--format", "json", "utf16le.txt"]);
+    let ru16 = run(&[
+        "--skip-binary",
+        "--policy",
+        "source@1",
+        "--format",
+        "json",
+        "utf16le.txt",
+    ]);
     assert_eq!(ru16.status.code(), Some(0), "{}", text(&ru16));
     let ju16 = Json::parse(&ru16.stdout);
     assert_eq!(ju16.field("outcome").text(), "skipped");
-    assert!(ju16.field("skipped").text().contains("UTF-16LE"), "{}", ju16.field("skipped").text());
+    assert!(
+        ju16.field("skipped").text().contains("UTF-16LE"),
+        "{}",
+        ju16.field("skipped").text()
+    );
 
     // Non-regular entry (directory) stays skipped.
-    let rdir = run(&["--skip-binary", "--policy", "source@1", "--format", "json", "sub"]);
+    let rdir = run(&[
+        "--skip-binary",
+        "--policy",
+        "source@1",
+        "--format",
+        "json",
+        "sub",
+    ]);
     assert_eq!(rdir.status.code(), Some(0), "{}", text(&rdir));
     assert_eq!(Json::parse(&rdir.stdout).field("outcome").text(), "skipped");
 
