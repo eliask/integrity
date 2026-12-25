@@ -1,6 +1,6 @@
 # Use text-policy from C, Python and JavaScript
 
-Admit each value under its field's pinned policy and store only the accepted text: an admission returns that text or a refusal saying what failed and where, and any other result means no decision, so publish nothing. Admission is the stable interface, ABI 1.0, which later releases only add to; a refusal's findings grouped by location, inspection, review, cleaning and the one-call check are experimental tier 7, which a later release can replace while admission keeps working. A shared catalogue gives every binding the same plain-English explanation and next step for each rule and reason.
+Admit each value under its field's pinned policy and store only the accepted text: an admission returns that text or a refusal saying what failed and where, and any other result means no decision, so publish nothing. Admission is the stable interface, ABI 1.0, which later minor releases only add to; a refusal's findings grouped by location, inspection, review, cleaning and the one-call check are experimental tier 7, which a later release can replace while admission keeps working. A shared catalogue gives every binding the same plain-English explanation and next step for each rule and reason.
 
 The release has one package per language: for C, `text-policy-c-VERSION-TARGET.tar.gz` for Linux on x86_64 or arm64 (the header and the shared library, the `c/` package a local build writes); a Python wheel per platform; and the JavaScript package `text-policy-VERSION.tgz` with its WebAssembly module. All run offline and need no other package; the Python wheel and the C library need only the system's C library ([Dependencies](#dependencies)).
 
@@ -593,7 +593,9 @@ The input encodings take the names a pass's `ingress.encoding` reports: `"utf-8"
 
 ## The admission record
 
-`tp_admission_json()` writes record JSON, the header's name for JSON in the order and number form of RFC 8785: sorted keys, no whitespace, integers only. Strings are UTF-8, except that every character of the output-safety set that comes from the input (controls, spaces other than U+0020, direction and format characters, joiners, variation selectors, tags, private-use, noncharacter and unassigned code points) is written as a lowercase `\uXXXX` escape, so printing a record never sends a raw control or direction character to a terminal; a parser reads the same text either way. Every other record the library writes, such as `x->check_bytes()`'s, does the same; [the specification](../text-policy/spec/core-1.md#refusals) defines it. The bindings give the same members, typed: Python as `Accepted(text, counts, ingress, repairs)` or `Refused(at, counts, ingress, violations, diagnostic)`, JavaScript as one object with `outcome`, and `text` for a pass.
+`tp_admission_json()` writes record JSON, the header's name for JSON in the order and number form of RFC 8785: sorted keys, no whitespace, integers only. Strings are UTF-8, except that every character of the output-safety set that comes from the input (controls, spaces other than U+0020, direction and format characters, joiners, variation selectors, tags, private-use, noncharacter and unassigned code points) is written as a lowercase `\uXXXX` escape, so printing a record never sends a raw control or direction character to a terminal; a parser reads the same text either way. Every other record the library writes, such as `x->check_bytes()`'s, does the same; [the specification](../text-policy/spec/core-1.md#refusals) defines it.
+
+The bindings return typed equivalents: Python returns `Accepted(text, counts, ingress, repairs)` or `Refused(at, counts, ingress, violations, diagnostic, findings, descriptions)` (with `findings` and `descriptions` set to `None` when experimental tier 7 is absent); JavaScript returns one object with `outcome`, plus `text` for a pass.
 
 - The records inside are the JSON's dicts and objects, declared once as Python TypedDicts (`tp.Violation`, `tp.Location`, `tp.Reason`, `tp.Repair` and the rest, with the `py.typed` marker), from which [record_types.py](bindings/record_types.py) writes the TypeScript declarations in `text-policy.d.ts`. A union such as `Location` or `Reason` is told apart by its `kind`.
 - A refusal's `violations` iterate over the violations and have `total` and `truncated`: a `tp.KeptList` in Python, an array in JavaScript. `JSON.stringify` writes the JavaScript array in the record's form, `{"items": [...], "total": N, "truncated": B}`, and `dataclasses.asdict` gives that form in Python. An inspection's kept lists, which are experimental, keep the record's form.
@@ -701,7 +703,12 @@ Scalar properties and scripts are always counted. Each rule and pack counted run
 Each kept list `D` is `{"items":[...], "total":N, "truncated":B}`: `total` is exact, and `truncated` is true when items were left out, so a short list is never taken for the whole.
 
 - `counts` and `ingress`: as in an admission, of the decoded text.
-- `features`: every counted feature with a nonzero count, in vocabulary order. First `prop/gc/Xx@1` for each General_Category value; then `prop/White_Space@1`, `prop/Bidi_Control@1`, `prop/Join_Control@1`, `prop/Variation_Selector@1`, `prop/Default_Ignorable_Code_Point@1`, `scalar/tag-payload@1`, `scalar/language-tag@1`, `scalar/cancel-tag@1` and `prop/Noncharacter_Code_Point@1`; then `script/sc/Xxxx@1` for each Script value, Common, Inherited and Unknown included; then `script/scx/Xxxx@1` for each script of a scalar's Script_Extensions, so these can sum to more than the scalars; then `rule/id`, counting the rule's completed matches, and `repertoire/pack@1`, counting what a repertoire of only that pack would refuse; and last `exempt/invisibles@1/X`, scalars that `invisibles@1` passes in context, where `X` is `virama-joiner`, `joining-zwnj`, `word-break-zwsp`, `registered-variation` or `emoji-sequence`. Every feature but the rules and packs counts scalars.
+- `features`: every counted feature with a nonzero count, in vocabulary order:
+  - `prop/gc/Xx@1` for each `General_Category` value.
+  - `prop/White_Space@1`, `prop/Bidi_Control@1`, `prop/Join_Control@1`, `prop/Variation_Selector@1`, `prop/Default_Ignorable_Code_Point@1`, `scalar/tag-payload@1`, `scalar/language-tag@1`, `scalar/cancel-tag@1`, and `prop/Noncharacter_Code_Point@1`.
+  - `script/sc/Xxxx@1` for each `Script` value (Common, Inherited and Unknown included), then `script/scx/Xxxx@1` for each script in `Script_Extensions` (these can sum to more than the scalar count).
+  - `rule/id` for each rule's completed matches, and `repertoire/pack@1` for what a repertoire of only that pack would refuse.
+  - `exempt/invisibles@1/X` for scalars that `invisibles@1` passes in context, where `X` is one of `virama-joiner`, `joining-zwnj`, `word-break-zwsp`, `registered-variation`, `emoji-sequence`, `joining-form-zwj`, `jamo-separator`, `reordering-cgj`, `meteg-joiner`, `arabic-ligature-control` or `indic-ligature-control`. Every feature except rules and packs counts scalars.
 - `occurrences`: items `{"feature":"id", "location":L, "match":M|null}` for rules, packs and exemptions, by feature in vocabulary order and then by location. `match` is null for an exemption, and `L` is always `exact`.
 - `characters`: items `{"classes":[...], "location":L, "name":"...", "scalar":N}` for each scalar with one of the classes a match can name, in text order.
 - `scalars`: null unless asked for. Items `{"category":"Ll", "scalar":97, "script_set":N|null, "white_space":false}`, one per distinct scalar of the text, lowest code point first, Common, Inherited and unassigned (`Cn`) scalars included. `category` is the General_Category, `white_space` the White_Space property (U+0009 is `Cc` and white space), and `script_set` the index of the scalar's entry in `scripts`, or null for a scalar that counts under no script. `total` counts the distinct scalars; a scalar missing from a truncated table is unknown, not absent from the text.
@@ -731,7 +738,7 @@ To learn what in a text deserves a reader's attention, review it: `x->review_byt
 - `locations`: items in rank order (class, then severity, then position), where `text-inspect inspect --format json` lists the same items in position order, so match a location by its `span`, not its index: `{"class":N, "column":C, "line":L, "possible_bytes":{"bytes":"68 69", "length":N, "text":"..."|null}|null, "reason":"id", "rules":[...], "scalars":D, "secondary":[...], "span":[S,E], "tags":{"length":N, "text":"...", "truncated":B}|null, "word":{"majority":{"code":"Latn", "name":"Latin"}|null, "odd":D}|null}`. `span` is in the input's units, `line` and `column` count from 1, the column in scalars. `tags` decodes a run of tag characters, `possible_bytes` reads unexplained variation selectors as bytes, a possibility rather than a claim, and `word` names each odd letter of a mixed-script word with its scripts. The kept items hold a representative of every nonempty class, then the first location of every nonempty reason, before the rest.
 - A malformed input gives `{"classification":"review@1", "edition":{...}, "error":E, "format":"...", "limit":null, "location":{"kind":"exact", "span":[S,E]}, "medium":"...", "outcome":"invalid"}`.
 
-A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LARGE`, `TP_STATUS_OUTPUT_CAPACITY` or `TP_STATUS_STORAGE_CAPACITY` with no handle, and Python and JavaScript raise or throw them. Say the text was not checked; never treat it as clear. `tp_review_outcome()` gives `TP_REVIEW_CLEAR`, `TP_REVIEW_ATTENTION` or `TP_REVIEW_INVALID_ENCODING` without parsing the JSON.
+A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LARGE`, `TP_STATUS_OUTPUT_CAPACITY` or `TP_STATUS_STORAGE_CAPACITY` with no handle, and Python and JavaScript raise or throw them. Say the text was not checked; never treat it as clear. `x->review_outcome()` gives `TP_REVIEW_CLEAR`, `TP_REVIEW_ATTENTION` or `TP_REVIEW_INVALID_ENCODING` without parsing the JSON.
 
 ## Clean text before admission
 
@@ -764,7 +771,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 {"changes":[C, ...]|null, "history":H, "ingress":I}
 ```
 
-- A change `C` is `{"operations":[N, ...], "original":[S,E], "output":[S,E], "precision":"exact"|"composed"|"coarse", "removed":"...", "replacement":"...", "rules":["id", ...]}`: the range of the input it replaced and the range of the result its replacement fills ([Where ranges point](#where-ranges-point)), the text it removed and the text that replaces it, the recipe positions and the admission repairs that contributed, and its precision. `exact` is one edit, `composed` overlapping edits of several steps that cannot be divided, and `coarse` the text from the first difference to the last, when the precise list does not fit the storage cap. Applying the changes in order to the input gives the result exactly. The list is derived, neither unique nor minimal: the history and the repair ledger stay the records.
+- A change `C` is `{"may_stand_for_character":true?, "operations":[N, ...], "original":[S,E], "output":[S,E], "precision":"exact"|"composed"|"coarse", "removed":"...", "replacement":"...", "rules":["id", ...]}`: the range of the input it replaced and the range of the result its replacement fills ([Where ranges point](#where-ranges-point)), the text it removed and the text that replaces it, the recipe positions and the admission repairs that contributed, and its precision. `may_stand_for_character` is present (and `true`) when the change removed control characters inside a line that may have stood for a visible character (such as END OF TEXT for `]`). `exact` is one edit, `composed` overlapping edits of several steps that cannot be divided, and `coarse` the text from the first difference to the last, when the precise list does not fit the storage cap. Applying the changes in order to the input gives the result exactly. The list is derived, neither unique nor minimal: the history and the repair ledger stay the records.
 - `H` is `{"recipe":"tx-experimental-1:...", "steps":[{"edits":[{"after":[S,E], "before":[S,E], "replacement":"..."}, ...], "index":N, "operation":"remove=U+0003"}, ...]}`: one step per operation in the order they ran, including those that changed nothing, with each edit's range in the text the operation was given (`before`) and in the text it made (`after`), in UTF-8 bytes.
 - `I` is the input's form, as in an admission record, which names the units of each change's `original`.
 - A malformed input gives `{"error":E, "ingress":I, "location":{"kind":"exact", "span":[S,E]}}`, with `error` as in an admission's `invalid_encoding` violation and `I` naming the unit of `location`. A cleaning decodes as its policy does, so `consumed_signature` is the byte-order mark an admission of the same input consumes; a transform reads one as text.
@@ -968,13 +975,13 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
   - **Returns.** The caps for a string of up to `maxUnits` UTF-16 code units; a longer one throws `STATUS_INPUT_TOO_LARGE` with `unit` `"utf16_units"` before it is copied
   - **Throws.** `STATUS_INVALID_ARGUMENT` outside 0 to 2<sup>64</sup> − 1
 - **`policy.admit(input, options, { encoding, diagnostic })`**
-  - **Returns.** `{ outcome: "pass", text, counts, ingress, repairs }` or `{ outcome: "refuse", at, counts, violations, diagnostic, findings, descriptions }`, as in [the admission record](#the-admission-record); `violations` is an array with `total` and `truncated`, `diagnostic` is `null` unless asked for and kept, and `findings` and `descriptions` are experimental, as in Python
+  - **Returns.** `{ outcome: "pass", text, counts, ingress, repairs }` or `{ outcome: "refuse", at, counts, ingress, violations, diagnostic, findings, descriptions }`, as in [the admission record](#the-admission-record); `violations` is an array with `total` and `truncated`, `diagnostic` is `null` unless asked for and kept, and `findings` and `descriptions` are experimental, as in Python
   - **Throws.** `STATUS_INPUT_TOO_LARGE`, before the input is copied; `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`. `TypeError` for `options` that are not `Options` or an input that is neither a string nor bytes. `STATUS_INVALID_ARGUMENT` for an unknown encoding, a string with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a disposed policy.
 - **`policy.clean(recipe, input, options, { encoding })`**
   - **Returns.** Experimental: `{ outcome: "complete", proposed, admission, changes, history, ingress }` or `{ outcome: "invalid_encoding", error, ingress, location }`, as in Python
   - **Throws.** As in Python, with `STATUS_` names; `TypeError` for a recipe that is not a string
 - **`policy.check(input, options, { encoding })`**
-  - **Returns.** Experimental: `{ accepted, text, messages, checks_not_run, changes }`, as in Python, with spans in UTF-16 code units of a string
+  - **Returns.** Experimental: `{ accepted, text, messages, checks_not_run, changes, ingress }`, as in Python, with spans in UTF-16 code units of a string
   - **Throws.** As `admit`, with `STATUS_` names; `TypeError` for another member
 - **`policy.dispose()`**
   - **Returns.** Frees the policy; a second call does nothing. A policy has no finalizer, so call it.
@@ -990,26 +997,15 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 - **`tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)`**
   - **Returns.** The module's memory, its raw exports and its allocator, for measurement and tests, outside the compatibility promise
 
-The parameters, by name, with their types and defaults:
+Parameters match the [Python reference](#python-reference) except for these JavaScript differences:
 
-- **`source`** (Bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL; optional): Where to load the module from
-- **`edition`, `repertoire`, `preset`, `bom`** (As in Python; `bom` is the preset's unless given): As in Python
-- **`actions`** (Object of rule ID to `"reject"`, `"repair"` or `"permit"`): As in Python
-- **`limits`** (Object of unit to `{ min, max }`): As in Python; a bound left out or `null` is open
-- **`pinned`** (String, or the stored bytes as a `Uint8Array` or `ArrayBuffer`): As in Python
-- **`other`** (A policy): The policy to compare with
-- **`id`** (String): A catalogue ID, as Python's `reason_id`
-- **`text`** (String): As in Python
-- **`maxUnits`** (A non-negative safe integer or a BigInt, UTF-16 code units): The longest string the field takes, as `length` and `maxlength` count it
-- **`input`** (String, or bytes as a `Uint8Array` or `ArrayBuffer`): The value. A string passes as its UTF-16 code units, two input-cap bytes each, and its ranges count code units ([Where ranges point](#where-ranges-point))
-- **`options`** (`Options`): The call's caps
-- **`encoding`** (`"utf-8"`, `"utf-16le"`, `"utf-16be"`, `"utf-16"` or an `ENCODING_` constant; optional): As in Python; left out, UTF-8 for bytes and native UTF-16 for a string
-- **`diagnostic`** (Boolean; `false`): As in Python
-- **`maxInputBytes`, `inputBytes`, `outputBytes`, `storageBytes`** (A non-negative safe integer or a BigInt, bytes): As in Python's `max_input_bytes` and caps
-- **`rules`, `packs`, `occurrences`, `occurrencesPerFeature`, `characters`, `skipPlainWhitespace`, `scalars`** (`rules` is `null` unless given, `packs` `true`, the others 0 or `false`): What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep)
-- **`recipe`** (String): As in Python
-- **`medium`, `shown`** (`"string"` unless given, and 64): Where a reviewed text came from, and how many locations to keep: [The review document](#the-review-document)
-- **`size`, `ptr`** (Numbers, bytes and a memory address): As `tp_wasm_alloc` and `tp_wasm_dealloc` take them
+- **`source`** (optional): bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL to load the module from.
+- **`input`**: a `string` (passed as UTF-16 code units, two input-cap bytes each, with ranges in code units) or bytes (`Uint8Array` or `ArrayBuffer`).
+- **`maxUnits`**: non-negative safe integer or `BigInt` counting UTF-16 code units (as `length` and `maxlength` count them).
+- **Camel-case option names**: `maxInputBytes`, `inputBytes`, `outputBytes`, `storageBytes`, `occurrencesPerFeature`, `skipPlainWhitespace`.
+- **`other`**: the `Policy` to compare with `policy.equals(other)`.
+- **`id`**: catalogue ID (Python's `reason_id`).
+- **`size`, `ptr`**: numbers (bytes and a memory address) for `tp.wasm.alloc` and `tp.wasm.dealloc`.
 
 A lone surrogate in a string passes as it is and is refused at `ingress`, located at its code unit. No integer in a record exceeds 2<sup>53</sup> − 1, so `JSON.parse` reads every one exactly; a limit's `bound` can reach that value.
 
@@ -1041,14 +1037,14 @@ match policy.admit(value, &options) {
 
 | In the bindings | In Rust |
 | --- | --- |
-| A policy, its pin and its settings | `Policy`: `parse`, `as_str`, `edition`, `rules`, `repertoire`, `limit`, `bom`, `into_builder`, `options_for_input` |
+| A policy, its pin and its settings | `Policy`: `parse`, `as_str`, `edition`, `rules`, `repertoire`, `limit`, `bom`, `with_edition`, `into_builder`, `options_for_input` |
 | A builder | `PolicyBuilder` |
 | A refused pin | `PolicyStringError`, whose `kind()` is a `PolicyStringErrorKind` with `is_unavailable()` |
 | The installed editions | `Edition`: `installed`, `from_id` |
 | The caps | `Options` |
 | An admission | `Admission`: `Accepted` or `Refused` |
 | A violation | `Violation`, with its `Location` and `Reason` |
-| The findings, experimental | `Refused::findings` gives `Findings` of `Finding`, whose `describe` gives the words; `Refused::checks_not_run` gives `Checks` of `Check` |
+| The findings, experimental | `Refused::findings` gives `Findings` of `Finding`, whose `describe_retained(edition)` gives the words from the refusal alone and `describe(edition, input)` adds the text before the finding; `Refused::checks_not_run` gives `Checks` of `Check` |
 | The catalogue | `text_policy::catalogue`: `rule`, `reason`, `explain`, `check`, `unit`, `write_json` |
 | A repair | `Repair`, in a `RepairLedger` |
 | A cleaning, experimental | `text_policy::transform`: `Recipe`, `transform`, `clean`; `text_policy::changes`: `proposed_changes`, `cleaned_changes` |
