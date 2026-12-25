@@ -216,13 +216,14 @@ cargo build -p text-policy-ffi --target wasm32-unknown-unknown --profile wasm-si
 node --test text-policy-ffi/bindings/js/test.mjs
 
 echo "== Browser extension package and engine tests =="
+"${run_python[@]}" scripts/scalar_names_asset.py --self-test
 "${run_python[@]}" scripts/build-extension.py --self-test
 "${run_python[@]}" scripts/build-extension.py
 node --test browser-extension/tests/*.test.mjs
 
-# The release build the Pages workflow deploys; the tests assemble the site from it.
+# The wasm-size build the Pages workflow deploys (without compiled scalar names); the tests assemble the site from it.
 echo "== Debugger WebAssembly build and web tests =="
-cargo build -p text-policy-debugger --target wasm32-unknown-unknown --release --locked --offline
+cargo build -p text-policy-debugger --target wasm32-unknown-unknown --profile wasm-size --no-default-features --features edition-u18 --locked --offline
 for module in web/shared/*.mjs web/debugger/*.mjs web/debugger/parts/*.mjs web/tests/*.mjs; do
     node --check "$module"
 done

@@ -3,17 +3,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
+import { decodeScalarNamesTable } from "../shared/scalar-names.mjs";
 import { createDebuggerSession } from "../debugger/parts/engine-session.mjs";
 import { compilePolicyDraft } from "../debugger/policy.mjs";
 import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/release/text_policy_debugger.wasm");
+const WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm");
+const NAMES_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tp-policy-names-"));
+const NAMES_BIN = path.join(NAMES_DIR, "u18.0.0-e18.0-cldr49-r1.bin");
+execFileSync(
+  "uv",
+  [
+    "run", "--offline", "--no-project", "python", "-I",
+    path.join(REPO_ROOT, "scripts/scalar_names_asset.py"),
+    "--ucd-dir", path.join(REPO_ROOT, "bounded-unicode/tools/ucd-18.0.0"),
+    "--out", NAMES_BIN,
+  ],
+  { cwd: REPO_ROOT },
+);
+const NAMES_TABLE = decodeScalarNamesTable(fs.readFileSync(NAMES_BIN));
+fs.rmSync(NAMES_DIR, { recursive: true, force: true });
 const VECTORS = JSON.parse(
   fs.readFileSync(path.join(REPO_ROOT, "text-policy/spec/vectors/vectors.json"), "utf8"),
 ).policy_strings;
@@ -21,15 +38,18 @@ const PROSE_ANY = VECTORS.short["prose@1:any"].pinned;
 
 async function startClient() {
   const bridge = await WasmDemoBridge.instantiate(new Uint8Array(fs.readFileSync(WASM)));
-  const handler = createWasmWorkerHandler({ bridge });
+  const handler = createWasmWorkerHandler({ bridge, loadNames: async () => NAMES_TABLE });
+  let queue = Promise.resolve();
   return new DebuggerWorkerClient({
     workerFactory: () => ({
       onmessage: null,
       onerror: null,
       postMessage(msg) {
-        const { response, buffers } = handler.handleWithBuffers(msg);
-        const reply = buffers.length > 0 ? { ...response, outboundBuffers: buffers } : response;
-        queueMicrotask(() => this.onmessage?.({ data: reply }));
+        queue = queue.then(async () => {
+          const { response, buffers } = await handler.handleWithBuffersAsync(msg);
+          const reply = buffers.length > 0 ? { ...response, outboundBuffers: buffers } : response;
+          this.onmessage?.({ data: reply });
+        });
       },
       terminate() {},
     }),

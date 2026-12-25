@@ -29,8 +29,8 @@ jobs:
           pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
       - name: Check Node.js availability
         run: node --version
-      - name: Build text-policy-debugger release WASM
-        run: cargo +1.95.0 build --release --locked --target wasm32-unknown-unknown -p text-policy-debugger
+      - name: Build text-policy-debugger wasm-size WASM (lazy scalar names)
+        run: cargo +1.95.0 build --profile wasm-size --locked --target wasm32-unknown-unknown -p text-policy-debugger --no-default-features --features edition-u18
       - name: Run debugger tests
         run: |
           for f in web/shared/*.mjs web/debugger/*.mjs web/debugger/parts/*.mjs web/tests/*.mjs; do

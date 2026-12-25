@@ -6,6 +6,11 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+// Node 18 exposes WebCrypto via node:crypto.webcrypto rather than globalThis.crypto.subtle.
+if (!globalThis.crypto?.subtle) {
+  Object.defineProperty(globalThis, "crypto", { value: crypto.webcrypto, configurable: true });
+}
+
 import {
   createSpecimen,
   parseRawHex,
@@ -29,7 +34,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const WASM_PATH = path.join(
   REPO_ROOT,
-  "target/wasm32-unknown-unknown/release/text_policy_debugger.wasm",
+  "target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm",
 );
 const SPECIMENS_PATH = path.join(__dirname, "specimens.json");
 const specimensDoc = JSON.parse(fs.readFileSync(SPECIMENS_PATH, "utf8"));
@@ -248,7 +253,9 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
     const frame34 = anatF34.response.operation.frame;
     const items34 = frame34.anatomy.value.items;
     assert.ok(items34.length > 0);
-    assert.equal(items34[0].properties.find((p) => p.id === "name")?.value?.status, "available");
+    // Raw WASM bridge has scalar-names omitted, so formal names report unsupported until lazy hydration.
+    assert.equal(items34[0].properties.find((p) => p.id === "name")?.value?.status, "unsupported");
+    assert.equal(items34[0].properties.find((p) => p.id === "display_name")?.value?.status, "unsupported");
     assert.ok(items34[0].properties.some((p) => p.id === "general_category"));
     assert.ok(items34[0].properties.some((p) => p.id === "script_extensions"));
     assert.ok(frame34.relations.some((r) => r.semantics === "grapheme-cluster"));
@@ -461,8 +468,11 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
     const manifest = JSON.parse(manifestA.toString("utf8"));
     assert.equal(manifest.protocol_version, "0.5");
     assert.ok(manifest.assets["text-policy/wasm/text_policy_debugger.wasm"]);
+    assert.ok(manifest.assets[`text-policy/names/${EDITION_ID}.bin`]);
+    assert.ok(manifest.scalar_names?.[EDITION_ID]);
     assert.ok(manifest.assets["text-policy/index.html"]);
     assert.ok(manifest.assets["shared/protocol.mjs"]);
+    assert.ok(manifest.assets["shared/scalar-names.mjs"]);
 
     for (const [relPath, entry] of Object.entries(manifest.assets)) {
       const diskPath = path.join(siteA, relPath);
@@ -533,6 +543,8 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
     assert.ok(zipEntries.includes("index.html"));
     assert.ok(zipEntries.includes("text-policy/index.html"));
     assert.ok(zipEntries.includes("text-policy/wasm/text_policy_debugger.wasm"));
+    assert.ok(zipEntries.includes(`text-policy/names/${EDITION_ID}.bin`));
+    assert.ok(zipEntries.includes("shared/scalar-names.mjs"));
 
     // Verify --serve loopback HTTP server with MIME types (skip cleanly if sandbox blocks bind)
     const servedUrl = await new Promise((resolve) => {
@@ -629,6 +641,7 @@ test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/inva
       },
     });
     assert.equal(validBoot.meta.build_id, metaObj.build_id);
+    assert.ok(validBoot.meta.scalar_names?.[EDITION_ID]);
     validBoot.handler.dispose();
 
     // A worker started for the page's build starts only if it is that build.
@@ -672,6 +685,176 @@ test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/inva
         }),
       /mismatch/,
     );
+  } finally {
+    fs.rmSync(tmpSite, { recursive: true, force: true });
+  }
+});
+
+test("Lazy scalar names: bootstrap skips names, hydrates once on demand, caches, and rejects tampered bytes", async () => {
+  const tmpSite = path.join(REPO_ROOT, "target/test-lazy-names-site");
+  try {
+    execFileSync(
+      "uv",
+      ["run", "--offline", "--no-project", "python", "-I", "scripts/build-debugger.py", "--out", tmpSite],
+      { cwd: REPO_ROOT, stdio: "pipe" },
+    );
+    const metaBytes = fs.readFileSync(path.join(tmpSite, "text-policy/build-meta.json"));
+    const metaObj = JSON.parse(metaBytes.toString("utf8"));
+    const namesRel = metaObj.scalar_names[EDITION_ID].path.slice(2); // "names/<edition>.bin"
+    const namesBytes = fs.readFileSync(path.join(tmpSite, "text-policy", namesRel));
+    const fetched = [];
+    let tamperNames = false;
+
+    const boot = await bootstrapPackagedWasmWorker({
+      metaUrl: "/text-policy/build-meta.json",
+      wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
+      fetchFn: async (url) => {
+        const u = String(url);
+        fetched.push(u);
+        if (u.endsWith("build-meta.json")) return new Response(metaBytes, { status: 200 });
+        if (u.endsWith("text_policy_debugger.wasm")) return new Response(WASM_BYTES, { status: 200 });
+        if (u.endsWith(namesRel)) {
+          const body = tamperNames ? Buffer.from(namesBytes.map((b, i) => (i === namesBytes.length - 1 ? b ^ 1 : b))) : namesBytes;
+          return new Response(body, { status: 200 });
+        }
+        return new Response("missing", { status: 404 });
+      },
+    });
+    // Bootstrap must NOT fetch scalar names.
+    assert.equal(fetched.some((u) => u.includes("/names/")), false, `bootstrap fetched names: ${fetched}`);
+
+    const makeClient = (handler) => {
+      let queue = Promise.resolve();
+      return new DebuggerWorkerClient({
+        workerFactory: () => ({
+          onmessage: null,
+          onerror: null,
+          postMessage(msg) {
+            const cloned = structuredClone(msg);
+            queue = queue.then(async () => {
+              const { response, buffers } = await handler.handleWithBuffersAsync(cloned);
+              const reply = buffers.length > 0 ? { ...response, outboundBuffers: buffers } : response;
+              this.onmessage?.({ data: reply });
+            });
+          },
+          terminate() {},
+        }),
+      });
+    };
+
+    const client = makeClient(boot.handler);
+    // Empty text anatomy has no scalar tokens -> still must NOT fetch scalar names.
+    const emptySpec = createSpecimen({ id: "empty", revision: "1", kind: "utf16-units", data: [] });
+    await client.registerSpecimen(emptySpec);
+    const emptyAnat = await client.run({
+      op: "inspect-range",
+      key: {
+        run: "anat-empty",
+        specimen: { id: emptySpec.id, revision: emptySpec.revision },
+        interpretation: emptySpec.defaultInterpretation,
+        analysis_options: {},
+      },
+      edition: EDITION_ID,
+      range: { value: "val-empty-r1-orig", space: "space-empty-r1-orig", start: 0, end: 0 },
+      budget: { retained_bytes: "1048576", serialized_bytes: "262144", page_items: 32 },
+    });
+    assert.equal(emptyAnat.response.status, "ok");
+    assert.equal(fetched.filter((u) => u.includes("/names/")).length, 0);
+
+    // First name-needing query fetches names ONCE and hydrates formal + control alias + display_name.
+    const namedSpec = createSpecimen({
+      id: "named",
+      revision: "1",
+      kind: "utf16-units",
+      data: [0x0041, 0x0003, 0x202e],
+    });
+    await client.registerSpecimen(namedSpec);
+    const anat = await client.run({
+      op: "inspect-range",
+      key: {
+        run: "anat-named",
+        specimen: { id: namedSpec.id, revision: namedSpec.revision },
+        interpretation: namedSpec.defaultInterpretation,
+        analysis_options: {},
+      },
+      edition: EDITION_ID,
+      range: { value: "val-named-r1-orig", space: "space-named-r1-orig", start: 0, end: 3 },
+      budget: { retained_bytes: "1048576", serialized_bytes: "262144", page_items: 32 },
+    });
+    assert.equal(anat.response.status, "ok", JSON.stringify(anat.response.error));
+    assert.equal(fetched.filter((u) => u.includes("/names/")).length, 1);
+    const items = anat.response.operation.frame.anatomy.value.items;
+    const prop = (item, id) => item.properties.find((p) => p.id === id)?.value;
+    assert.deepEqual(prop(items[0], "name"), {
+      status: "available",
+      value: { kind: "formal", name: "LATIN CAPITAL LETTER A" },
+    });
+    assert.deepEqual(prop(items[0], "display_name"), { status: "available", value: "LATIN CAPITAL LETTER A" });
+    assert.deepEqual(prop(items[1], "name"), {
+      status: "available",
+      value: { kind: "control", alias: "END OF TEXT", name: "END OF TEXT" },
+    });
+    assert.deepEqual(prop(items[1], "display_name"), { status: "available", value: "END OF TEXT" });
+    assert.deepEqual(prop(items[2], "name"), {
+      status: "available",
+      value: { kind: "formal", name: "RIGHT-TO-LEFT OVERRIDE" },
+    });
+
+    // Second query reuses the cached table (still 1 fetch total).
+    const anat2 = await client.run({
+      op: "inspect-range",
+      key: {
+        run: "anat-named-2",
+        specimen: { id: namedSpec.id, revision: namedSpec.revision },
+        interpretation: namedSpec.defaultInterpretation,
+        analysis_options: {},
+      },
+      edition: EDITION_ID,
+      range: { value: "val-named-r1-orig", space: "space-named-r1-orig", start: 0, end: 3 },
+      budget: { retained_bytes: "1048576", serialized_bytes: "262144", page_items: 32 },
+    });
+    assert.equal(anat2.response.status, "ok");
+    assert.equal(fetched.filter((u) => u.includes("/names/")).length, 1);
+    client.dispose();
+    boot.handler.dispose();
+
+    // Tampered scalar-names .bin fails closed on SHA-256 verification.
+    tamperNames = true;
+    const tamperedBoot = await bootstrapPackagedWasmWorker({
+      metaUrl: "/text-policy/build-meta.json",
+      wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
+      fetchFn: async (url) => {
+        const u = String(url);
+        if (u.endsWith("build-meta.json")) return new Response(metaBytes, { status: 200 });
+        if (u.endsWith("text_policy_debugger.wasm")) return new Response(WASM_BYTES, { status: 200 });
+        if (u.endsWith(namesRel)) {
+          return new Response(
+            Buffer.from(namesBytes.map((b, i) => (i === namesBytes.length - 1 ? b ^ 1 : b))),
+            { status: 200 },
+          );
+        }
+        return new Response("missing", { status: 404 });
+      },
+    });
+    const tamperedClient = makeClient(tamperedBoot.handler);
+    const tamperSpec = createSpecimen({ id: "tamper", revision: "1", kind: "utf16-units", data: [0x0041] });
+    await tamperedClient.registerSpecimen(tamperSpec);
+    const tamperRes = await tamperedClient.run({
+      op: "inspect-range",
+      key: {
+        run: "anat-tamper",
+        specimen: { id: tamperSpec.id, revision: tamperSpec.revision },
+        interpretation: tamperSpec.defaultInterpretation,
+        analysis_options: {},
+      },
+      edition: EDITION_ID,
+      range: { value: "val-tamper-r1-orig", space: "space-tamper-r1-orig", start: 0, end: 1 },
+      budget: { retained_bytes: "1048576", serialized_bytes: "262144", page_items: 32 },
+    });
+    assert.equal(tamperRes.response.status, "error");
+    assert.match(tamperRes.response.error.message, /SHA-256 mismatch/);
+    tamperedClient.dispose();
+    tamperedBoot.handler.dispose();
   } finally {
     fs.rmSync(tmpSite, { recursive: true, force: true });
   }

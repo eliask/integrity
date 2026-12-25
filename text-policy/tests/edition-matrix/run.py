@@ -163,7 +163,7 @@ def cargo_env(target: Path, cfg: str | None, fixture: Path = FIXTURE) -> dict[st
 def build(name: str) -> dict[str, Path]:
     target, cfg, defaults = BUILDS[name]
     env = cargo_env(target, cfg)
-    features = [] if defaults else ["--no-default-features"]
+    debugger_features = [] if defaults else ["--no-default-features", "--features", "scalar-names"]
     ffi_features = [] if defaults else ["--no-default-features", "--features", "experimental,describe,scalar-names"]
     policy_features = [] if defaults else ["--no-default-features", "--features", POLICY_FEATURES]
     cargo = ["cargo", "build", "--locked", "--offline"]
@@ -171,7 +171,7 @@ def build(name: str) -> dict[str, Path]:
     run([*cargo, "-p", "text-policy-ffi", *ffi_features], env)
     run([*cargo, "-p", "text-policy", "--bin", "text-inspect", "--example", "edition_matrix_agent", *policy_features], env)
     run([*cargo, "-p", "text-policy-ffi", *wasm, *ffi_features], env)
-    run([*cargo, "-p", "text-policy-debugger", *wasm, *features], env)
+    run([*cargo, "-p", "text-policy-debugger", *wasm, *debugger_features], env)
     out = WORK / name
     out.mkdir(parents=True, exist_ok=True)
     library = target / "debug/libtext_policy_ffi.so"

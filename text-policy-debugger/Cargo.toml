@@ -15,14 +15,16 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["edition-u18"]
+default = ["edition-u18", "scalar-names"]
 # One feature per Unicode edition the debugger can install, forwarded to text-policy and
 # bounded-unicode. A page without a policy link starts on the newest installed edition.
 edition-u18 = ["text-policy/edition-u18", "bounded-unicode/edition-u18"]
+# Compiled-in Unicode character names; web builds omit this and load TPNM assets lazily.
+scalar-names = ["text-policy/scalar-names", "bounded-unicode/scalar-names"]
 
 [dependencies]
-bounded-unicode = { path = "../bounded-unicode", version = "0.1.0", default-features = false, features = ["anatomy", "scalar-names", "emoji"] }
-text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["anatomy", "scalar-names", "emoji-data", "pack-arabic-script", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text", "unstable-retained-heap"] }
+bounded-unicode = { path = "../bounded-unicode", version = "0.1.0", default-features = false, features = ["anatomy", "emoji"] }
+text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["anatomy", "emoji-data", "pack-arabic-script", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text", "unstable-retained-heap"] }
 
 # The tests evaluate under the installed edition, so a build without one skips them.
 [[test]]

@@ -3,7 +3,8 @@
 Usage:
   uv run --offline --no-project python -I scripts/build-debugger.py \\
     [--out target/debugger-site] \\
-    [--wasm target/wasm32-unknown-unknown/release/text_policy_debugger.wasm] \\
+    [--wasm target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm] \\
+    [--ucd-dir bounded-unicode/tools/ucd-18.0.0 ...] \\
     [--zip target/text-policy-debugger-offline.zip] \\
     [--serve [--port 0]]
 """
@@ -14,6 +15,7 @@ import argparse
 import functools
 import hashlib
 import http.server
+import importlib.util
 import json
 import os
 import shutil
@@ -34,6 +36,7 @@ MIME_MAP = {
     ".js": "text/javascript; charset=utf-8",
     ".json": "application/json; charset=utf-8",
     ".wasm": "application/wasm",
+    ".bin": "application/octet-stream",
     ".txt": "text/plain; charset=utf-8",
     ".md": "text/markdown; charset=utf-8",
 }
@@ -54,6 +57,7 @@ MIME_MAP = {
     ".js": "text/javascript; charset=utf-8",
     ".json": "application/json; charset=utf-8",
     ".wasm": "application/wasm",
+    ".bin": "application/octet-stream",
     ".txt": "text/plain; charset=utf-8",
     ".md": "text/markdown; charset=utf-8",
 }
@@ -170,9 +174,46 @@ def copy_notices(repo_root: Path, notices_dir: Path) -> None:
         shutil.copyfile(src, notices_dir / dst_name)
 
 
-def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, object]:
+def generate_scalar_names(
+    repo_root: Path, ucd_dirs: list[Path], names_dir: Path
+) -> dict[str, dict[str, object]]:
+    gen_path = repo_root / "scripts" / "scalar_names_asset.py"
+    spec = importlib.util.spec_from_file_location("scalar_names_asset", gen_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Cannot load {gen_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    names_dir.mkdir(parents=True, exist_ok=True)
+    entries: dict[str, dict[str, object]] = {}
+    for ucd_dir in sorted(ucd_dirs):
+        edition_file = ucd_dir / "edition.json"
+        if not edition_file.is_file():
+            raise FileNotFoundError(f"Edition metadata missing: {edition_file}")
+        edition_meta = json.loads(edition_file.read_text(encoding="utf-8"))
+        edition_id = edition_meta["id"]
+        asset_bytes = module.encode_scalar_names_asset(ucd_dir)
+        out_name = f"{edition_id}.bin"
+        out_path = names_dir / out_name
+        out_path.write_bytes(asset_bytes)
+        entries[edition_id] = {
+            "bytes": len(asset_bytes),
+            "path": f"./names/{out_name}",
+            "sha256": sha256_bytes(asset_bytes),
+        }
+    return entries
+
+
+def assemble_site(
+    repo_root: Path,
+    out_dir: Path,
+    wasm_path: Path,
+    ucd_dirs: list[Path] | None = None,
+) -> dict[str, object]:
     if not wasm_path.is_file():
         raise FileNotFoundError(f"WASM binary not found: {wasm_path}")
+    if ucd_dirs is None:
+        ucd_dirs = sorted((repo_root / "bounded-unicode" / "tools").glob("ucd-*"))
 
     web_dir = repo_root / "web"
     shared_src = web_dir / "shared"
@@ -218,6 +259,9 @@ def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, 
         wasm_dst = wasm_dst_dir / "text_policy_debugger.wasm"
         shutil.copyfile(wasm_path, wasm_dst)
 
+        # 4b. Lazy Unicode scalar-names binary assets (one per UCD edition directory)
+        scalar_names_meta = generate_scalar_names(repo_root, ucd_dirs, tp_dst / "names")
+
         # 5. License notices
         copy_notices(repo_root, tp_dst / "notices")
 
@@ -232,6 +276,7 @@ def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, 
             "git_dirty": git_dirty,
             "git_revision": git_revision,
             "protocol_version": PROTOCOL_VERSION,
+            "scalar_names": scalar_names_meta,
             "wasm_sha256": wasm_sha256,
         }
         build_id = sha256_bytes(b"text-policy-debugger:build:v1\0" + canonical_json_bytes(build_id_payload))
@@ -242,6 +287,7 @@ def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, 
             "git_dirty": git_dirty,
             "git_revision": git_revision,
             "protocol_version": PROTOCOL_VERSION,
+            "scalar_names": scalar_names_meta,
             "wasm_bytes": wasm_bytes,
             "wasm_path": "./wasm/text_policy_debugger.wasm",
             "wasm_sha256": wasm_sha256,
@@ -256,6 +302,7 @@ def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, 
             "git_dirty": git_dirty,
             "git_revision": git_revision,
             "protocol_version": PROTOCOL_VERSION,
+            "scalar_names": scalar_names_meta,
             "wasm": {
                 "bytes": wasm_bytes,
                 "path": "text-policy/wasm/text_policy_debugger.wasm",
@@ -363,6 +410,10 @@ def self_test(repo_root: Path) -> None:
         for rel in ("manifest.json", "text-policy/build-meta.json"):
             if (tmp / "site-a" / rel).read_bytes() != (tmp / "site-b" / rel).read_bytes():
                 raise SystemExit(f"self-test: {rel} was not deterministic across two builds")
+        meta = json.loads((tmp / "site-a" / "text-policy/build-meta.json").read_text(encoding="utf-8"))
+        expected_asset = tmp / "site-a" / "text-policy/names/u18.0.0-e18.0-cldr49-r1.bin"
+        if not expected_asset.is_file() or "u18.0.0-e18.0-cldr49-r1" not in meta.get("scalar_names", {}):
+            raise SystemExit("self-test: missing lazy scalar-names asset or build-meta entry")
         if (tmp / "out-a.zip").read_bytes() != (tmp / "out-b.zip").read_bytes():
             raise SystemExit("self-test: offline ZIP was not deterministic across two builds")
     print("build-debugger.py self-test passed.")
@@ -385,8 +436,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--wasm",
         type=Path,
-        default=repo_root / "target" / "wasm32-unknown-unknown" / "release" / "text_policy_debugger.wasm",
+        default=repo_root / "target" / "wasm32-unknown-unknown" / "wasm-size" / "text_policy_debugger.wasm",
         help="Path to compiled text_policy_debugger.wasm",
+    )
+    parser.add_argument(
+        "--ucd-dir",
+        type=Path,
+        action="append",
+        default=None,
+        help="UCD directory to generate a lazy scalar-names asset from (repeatable; defaults to bounded-unicode/tools/ucd-*)",
     )
     parser.add_argument(
         "--zip",
@@ -412,8 +470,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     out_dir = args.out if args.out.is_absolute() else (repo_root / args.out)
     wasm_path = args.wasm if args.wasm.is_absolute() else (repo_root / args.wasm)
+    ucd_dirs = (
+        [p if p.is_absolute() else (repo_root / p) for p in args.ucd_dir]
+        if args.ucd_dir
+        else None
+    )
 
-    manifest = assemble_site(repo_root, out_dir, wasm_path)
+    manifest = assemble_site(repo_root, out_dir, wasm_path, ucd_dirs)
     print(
         f"Assembled {len(manifest['assets'])} assets -> {out_dir} "
         f"(build_id={manifest['build_id'][:12]}, wasm={manifest['wasm']['bytes']} bytes)",
