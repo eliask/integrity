@@ -1,0 +1,518 @@
+//! Chunk-invariance differential tests for `ReviewStream` (`review@1`).
+//!
+//! Feeds inputs across six chunking strategies:
+//! 1. whole slice
+//! 2. 1-byte chunks
+//! 3. 7-byte chunks
+//! 4. line-feed boundaries (split immediately after `0x0A`)
+//! 5. grapheme-cluster boundaries
+//! 6. 64 KiB chunks
+//!
+//! Asserts identical `Review` and byte-identical `write_json(..., ascii = false)` across all six
+//! strategies and against `inspection::review::review()` (for both `Medium::File` and
+//! `Medium::String`, plus UTF-16LE/BE on representative inputs).
+#![cfg(all(
+    feature = "edition-u18",
+    feature = "anatomy",
+    feature = "scalar-names",
+    feature = "emoji-data"
+))]
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+
+#[allow(dead_code)]
+#[path = "../src/json.rs"]
+mod json;
+
+use std::ops::Range;
+use std::path::Path;
+
+use json::{JcsValue, ParseLimits};
+use text_policy::inspection::review::{
+    Medium, Review, ReviewOutcome, ReviewRequest, ReviewStream, review, write_json,
+};
+use text_policy::stream::StreamEncoding;
+use text_policy::{Edition, Input, Options};
+
+const EDITION: Edition = Edition::U18_0_2026;
+const MAX_CASE_BYTES: usize = 4 * 1024;
+const MAX_VECTOR_STRINGS: usize = 192;
+const MAX_VECTOR_BYTES: usize = 24 * 1024;
+const MAX_ATTENTION_LINES: usize = 128;
+
+fn splits_fixed(len: usize, step: usize) -> Vec<Range<usize>> {
+    if len == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(len.div_ceil(step));
+    let mut at = 0;
+    while at < len {
+        let end = at.saturating_add(step).min(len);
+        out.push(at..end);
+        at = end;
+    }
+    out
+}
+
+fn splits_after_lf(bytes: &[u8]) -> Vec<Range<usize>> {
+    if bytes.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b == b'\n' {
+            out.push(start..idx + 1);
+            start = idx + 1;
+        }
+    }
+    if start < bytes.len() {
+        out.push(start..bytes.len());
+    }
+    out
+}
+
+fn splits_grapheme(text: &str) -> Vec<Range<usize>> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut boundaries = EDITION.unicode().grapheme_boundaries();
+    let mut out = Vec::new();
+    let mut cluster_start = 0;
+    let mut first = true;
+    for (at, ch) in text.char_indices() {
+        if boundaries.starts_cluster(ch) {
+            if !first {
+                out.push(cluster_start..at);
+            }
+            cluster_start = at;
+            first = false;
+        }
+    }
+    out.push(cluster_start..text.len());
+    out
+}
+
+fn run_stream_utf8(
+    request: ReviewRequest,
+    options: Options,
+    bytes: &[u8],
+    splits: &[Range<usize>],
+) -> (Review, String) {
+    let mut stream = ReviewStream::utf8(request, options);
+    for range in splits {
+        stream
+            .feed(&bytes[range.clone()])
+            .expect("ReviewStream::feed failed");
+    }
+    let outcome = stream.finish().expect("ReviewStream::finish failed");
+    let mut json_out = String::new();
+    write_json(&mut json_out, &request, &Ok(outcome.clone()), false).expect("write_json failed");
+    let ReviewOutcome::Complete(rev) = outcome else {
+        panic!("unexpected invalid encoding: {outcome:?}");
+    };
+    (rev, json_out)
+}
+
+fn assert_utf8_chunk_invariant(label: &str, text: &str, medium: Medium, shown: usize) {
+    let bytes = text.as_bytes();
+    let options = Options::for_max_input((bytes.len() as u64).max(1 << 16));
+    let request = ReviewRequest::new(EDITION, medium)
+        .expect("request")
+        .shown(shown);
+
+    let baseline_outcome =
+        review(Input::utf8_bytes(bytes), &request, &options).expect("whole-text review failed");
+    let mut baseline_json = String::new();
+    write_json(
+        &mut baseline_json,
+        &request,
+        &Ok(baseline_outcome.clone()),
+        false,
+    )
+    .expect("baseline write_json failed");
+    let ReviewOutcome::Complete(baseline) = baseline_outcome else {
+        panic!("{label}: unexpected invalid encoding");
+    };
+
+    let whole_range = 0..bytes.len();
+    let whole_splits = if bytes.is_empty() {
+        &[][..]
+    } else {
+        std::slice::from_ref(&whole_range)
+    };
+    let s1 = splits_fixed(bytes.len(), 1);
+    let s7 = splits_fixed(bytes.len(), 7);
+    let slf = splits_after_lf(bytes);
+    let sgraph = splits_grapheme(text);
+    let s64k = splits_fixed(bytes.len(), 65_536);
+
+    for (strategy, splits) in [
+        ("whole", whole_splits),
+        ("1-byte", s1.as_slice()),
+        ("7-byte", s7.as_slice()),
+        ("line-feed", slf.as_slice()),
+        ("grapheme", sgraph.as_slice()),
+        ("64KiB", s64k.as_slice()),
+    ] {
+        let (rev, json_out) = run_stream_utf8(request, options, bytes, splits);
+        assert_eq!(
+            rev,
+            baseline,
+            "Review mismatch for {label} ({strategy}, medium={medium:?}, len={})",
+            bytes.len()
+        );
+        assert_eq!(
+            json_out,
+            baseline_json,
+            "JSON mismatch for {label} ({strategy}, medium={medium:?}, len={})",
+            bytes.len()
+        );
+    }
+}
+
+fn trim_utf8_prefix(bytes: &[u8], max_bytes: usize) -> &str {
+    let mut end = bytes.len().min(max_bytes);
+    while end > 0 && std::str::from_utf8(&bytes[..end]).is_err() {
+        end -= 1;
+    }
+    std::str::from_utf8(&bytes[..end]).unwrap_or("")
+}
+
+fn pathological_cases() -> Vec<(&'static str, String)> {
+    let mut cases = vec![
+        ("empty", String::new()),
+        ("single_lf", "\n".to_owned()),
+        ("single_crlf", "\r\n".to_owned()),
+        ("hello_lf", "hello\n".to_owned()),
+        ("hello_crlf", "hello\r\n".to_owned()),
+        ("three_spaces", "   ".to_owned()),
+        ("spaces_and_lf", "  \n  ".to_owned()),
+        ("bom_only", "\u{FEFF}".to_owned()),
+        ("bom_hash", "\u{FEFF}#".to_owned()),
+        ("bom_shebang", "\u{FEFF}#!/bin/sh\necho hi\n".to_owned()),
+        ("bom_space_shebang", "\u{FEFF} #!/bin/sh\n".to_owned()),
+        ("bom_mid_text", "abc\u{FEFF}def".to_owned()),
+        (
+            "dir_marks_edges_and_word",
+            "\u{200E}a\u{200F}\u{061C}b\u{200E} \u{200F}c\u{061C}".to_owned(),
+        ),
+        (
+            "dir_marks_after_accent",
+            "e\u{0301}\u{200F}\u{200E}x\u{061C}1".to_owned(),
+        ),
+        (
+            "braille_mixed",
+            "\u{2800} \u{2813}\u{2800}\u{2800}\u{283A} \u{2800}".to_owned(),
+        ),
+        (
+            "ideographic_space_mixed",
+            "a\u{3000}b \u{6761}\u{3000}\u{6587}".to_owned(),
+        ),
+        (
+            "zwsp_runs",
+            format!("a{}b \u{0E2A}\u{0E21}\u{200B}\u{0E43}\u{0E08}", "\u{200B}".repeat(12)),
+        ),
+        (
+            "zwnj_persian_reach",
+            format!(
+                "\u{0628}{}\u{0628} \u{0628}{} ",
+                "\u{200C}".repeat(10),
+                "\u{200C}".repeat(6)
+            ),
+        ),
+        (
+            "zwnj_virama_multi",
+            "\u{0915}\u{094D}\u{200C}\u{200C} \u{0915}\u{094D}\u{200C}.".to_owned(),
+        ),
+        (
+            "styled_and_cjk_markers",
+            "\u{2460}\u{C0C8} \u{2460}\u{0301}\u{C0C8} \u{2460}a 1\u{2460} m\u{00B2} 5\u{00B3} \u{1D41A}pple \u{211D}".to_owned(),
+        ),
+        (
+            "mixed_script_transparent",
+            "p\u{00AD}\u{0430}\u{00AD}ypal p\u{2060}\u{0430}\u{2060}ypal p\u{200E}\u{0430}\u{200F}ypal p\u{061C}\u{0430}\u{061C}ypal".to_owned(),
+        ),
+        (
+            "mixed_script_unspaced_fork",
+            "ab\u{4E00}\u{4E01}cd ab\u{4E00}\u{4E01} \u{0430}\u{4E00}b".to_owned(),
+        ),
+        (
+            "cross_boundary_wide_1",
+            " \u{0301}\u{0316}".to_owned(),
+        ),
+        (
+            "cross_boundary_wide_2",
+            "\u{1681}\u{1680} ".to_owned(),
+        ),
+        (
+            "cross_boundary_wide_3",
+            " \n \u{1680}\u{1681}".to_owned(),
+        ),
+        (
+            "cross_boundary_wide_4",
+            "a  \u{0301}\u{0316}".to_owned(),
+        ),
+        (
+            "cross_boundary_wide_5",
+            "\t\n   ".to_owned(),
+        ),
+        (
+            "cross_boundary_wide_6",
+            "\u{200B}   ".to_owned(),
+        ),
+        (
+            "tag_runs_and_flags",
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}\u{E0069}\u{E0067} \u{1F3F4}\u{E0067}\u{E0061}\u{E0031}\u{E007F} ".to_owned(),
+        ),
+        (
+            "tag_run_over_256",
+            "\u{E0061}".repeat(300),
+        ),
+        (
+            "vs_bytes_and_mongolian",
+            format!(
+                "x\u{FE00}\u{FE01}\u{E0158}\u{E0159} \u{1820}\u{180B}\u{180B} y{}",
+                "\u{FE02}".repeat(80)
+            ),
+        ),
+        (
+            "c1_and_fffd_and_cr",
+            "Syst\u{008A}me \u{008D} \u{FFFD} a\rb\r\nc\r".to_owned(),
+        ),
+        (
+            "emoji_zwj_and_swatch",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \"\u{1F3FB}\" \u{203C}\u{FE0F}".to_owned(),
+        ),
+        (
+            "combining_over_64_ooo",
+            format!("a{}{}\u{0301}", "\u{0302}".repeat(70), "\u{0316}".repeat(5)),
+        ),
+        (
+            "ascii_word_into_cyrillic",
+            "prefix word123\u{0430} suffix tsconfig.js\u{0441} end.".to_owned(),
+        ),
+        (
+            "boundary_non_joiner_strips_warnings",
+            "\u{0628} \u{200C}\u{0628}".to_owned(),
+        ),
+        (
+            "virama_zwnj_trailing_space_eof",
+            "\u{0915}\u{094D}\u{200C} ".to_owned(),
+        ),
+        ("mid_text_repeated_line_end", "abc  \ndef".to_owned()),
+        (
+            "outer_and_mid_repeated_line_end",
+            "  keep  \nend  ".to_owned(),
+        ),
+        ("outer_ws_lf_nbsp_letter", "  \n  \u{00A0}a".to_owned()),
+    ];
+
+    // Word > 256 bytes (triggers too_long WordCapture path).
+    let mut long_word = "a".repeat(270);
+    long_word.push('\u{0430}');
+    cases.push(("long_mixed_word", long_word));
+
+    // Clean ASCII + non-ASCII crossing a 64 KiB boundary.
+    let mut cross_64k = "hello world, clean ASCII line 12345.\n".repeat(1800);
+    assert!(cross_64k.len() > 65_536);
+    cross_64k.push_str("tsconfig.js\u{0441} \u{202E}end\u{200B}!\n");
+    cases.push(("cross_64k_boundary", cross_64k));
+
+    cases
+}
+
+#[test]
+fn chunk_invariance_pathological_and_utf16() {
+    for (name, text) in pathological_cases() {
+        for medium in [Medium::File, Medium::String] {
+            assert_utf8_chunk_invariant(name, &text, medium, 64);
+        }
+    }
+    // Also test shown=0 and shown=2 on a rich mixed input.
+    let rich =
+        "a\tb\u{200B}\u{200C} p\u{430}ypal \u{202E}x \u{008A} \u{FFFD} \u{1F3F4}\u{E0078}\u{E007F}";
+    for shown in [0, 2, 64] {
+        assert_utf8_chunk_invariant("rich_shown", rich, Medium::String, shown);
+    }
+
+    // UTF-16LE and UTF-16BE chunk invariance (including odd 1-byte and 7-byte splits).
+    let utf16_text =
+        "\u{1F600}a\u{202E} p\u{00AD}\u{0430}\u{00AD}ypal \u{E0068}\u{E0069} \u{008A}\r\n";
+    let le: Vec<u8> = utf16_text
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let be: Vec<u8> = utf16_text
+        .encode_utf16()
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let options = Options::for_max_input(1 << 16);
+    let request = ReviewRequest::new(EDITION, Medium::String).expect("request");
+    for (label, enc, bytes, input) in [
+        (
+            "utf16le",
+            StreamEncoding::Utf16Le,
+            le.as_slice(),
+            Input::utf16_le_bytes(&le),
+        ),
+        (
+            "utf16be",
+            StreamEncoding::Utf16Be,
+            be.as_slice(),
+            Input::utf16_be_bytes(&be),
+        ),
+    ] {
+        let base_out = review(input, &request, &options).expect("whole utf16 review");
+        let mut base_json = String::new();
+        write_json(&mut base_json, &request, &Ok(base_out.clone()), false).expect("json");
+        let ReviewOutcome::Complete(base_rev) = base_out else {
+            panic!("{label}: unexpected invalid encoding");
+        };
+        for step in [1usize, 3, 7, bytes.len()] {
+            let mut stream = ReviewStream::new(request, enc, options);
+            for chunk in bytes.chunks(step) {
+                stream.feed(chunk).expect("utf16 feed");
+            }
+            let out = stream.finish().expect("utf16 finish");
+            let mut got_json = String::new();
+            write_json(&mut got_json, &request, &Ok(out.clone()), false).expect("json");
+            let ReviewOutcome::Complete(got_rev) = out else {
+                panic!("{label}: unexpected invalid encoding at step={step}");
+            };
+            assert_eq!(got_rev, base_rev, "{label} step={step}");
+            assert_eq!(got_json, base_json, "{label} json step={step}");
+        }
+    }
+}
+
+#[test]
+fn chunk_invariance_vectors_fixtures_and_corpora() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    // 1. Conformance vectors (semantic-core-1.json), bounded.
+    let vec_path = manifest_dir.join("spec/vectors/semantic-core-1.json");
+    let vec_raw = std::fs::read_to_string(&vec_path).expect("read semantic-core-1.json");
+    let vec_val = JcsValue::parse_with_limits(
+        vec_raw.as_bytes(),
+        ParseLimits::new(1 << 22, 64, 1 << 16, 1 << 16),
+    )
+    .expect("parse semantic-core-1.json");
+    let mut vec_count = 0usize;
+    let mut vec_bytes = 0usize;
+    fn collect_strings(
+        val: &JcsValue,
+        out: &mut Vec<String>,
+        count: &mut usize,
+        bytes: &mut usize,
+    ) {
+        if *count >= MAX_VECTOR_STRINGS || *bytes >= MAX_VECTOR_BYTES {
+            return;
+        }
+        match val {
+            JcsValue::String(s) => {
+                if !s.is_empty() && s.len() <= 512 {
+                    *count += 1;
+                    *bytes += s.len();
+                    out.push(s.clone());
+                }
+            }
+            JcsValue::Array(arr) => {
+                for item in arr {
+                    collect_strings(item, out, count, bytes);
+                }
+            }
+            JcsValue::Object(obj) => {
+                for (_, v) in obj.iter() {
+                    collect_strings(v, out, count, bytes);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut vec_strings = Vec::new();
+    collect_strings(&vec_val, &mut vec_strings, &mut vec_count, &mut vec_bytes);
+    for (idx, s) in vec_strings.iter().enumerate() {
+        assert_utf8_chunk_invariant(&format!("vector[{idx}]"), s, Medium::String, 64);
+    }
+
+    // 2. attention-1.jsonl (first 128 lines).
+    let attn_path = manifest_dir.join("tools/corpus/fixtures/attention-1.jsonl");
+    if attn_path.exists() {
+        let content = std::fs::read_to_string(&attn_path).expect("read attention-1.jsonl");
+        for (idx, line) in content.lines().take(MAX_ATTENTION_LINES).enumerate() {
+            if let Ok(JcsValue::Object(obj)) = JcsValue::parse_with_limits(
+                line.as_bytes(),
+                ParseLimits::new(1 << 20, 64, 1 << 12, 1 << 12),
+            ) && let Some(JcsValue::String(text)) = obj.get("text")
+            {
+                assert_utf8_chunk_invariant(&format!("attention[{idx}]"), text, Medium::String, 64);
+            }
+        }
+    }
+
+    // 3. Review fixtures (.txt prefixes <= 4 KiB).
+    let fix_dir = manifest_dir.join("tests/fixtures");
+    if fix_dir.exists() {
+        let mut stack = vec![fix_dir];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut paths: Vec<_> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+            paths.sort();
+            for p in paths {
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().and_then(|e| e.to_str()) == Some("txt") {
+                    let raw = std::fs::read(&p).expect("read fixture");
+                    let text = trim_utf8_prefix(&raw, MAX_CASE_BYTES);
+                    let label = p.file_name().and_then(|n| n.to_str()).unwrap_or("fixture");
+                    assert_utf8_chunk_invariant(label, text, Medium::File, 64);
+                }
+            }
+        }
+    }
+
+    // 4. Mounted FLORES-200 samples (skipped gracefully if absent).
+    let flores_dir = Path::new("/corpora/flores-200/flores200_dataset/dev");
+    if flores_dir.exists() {
+        for lang in [
+            "eng_Latn.dev",
+            "ell_Grek.dev",
+            "rus_Cyrl.dev",
+            "arb_Arab.dev",
+            "hin_Deva.dev",
+            "ben_Beng.dev",
+            "tha_Thai.dev",
+            "jpn_Jpan.dev",
+            "kor_Hang.dev",
+            "khm_Khmr.dev",
+        ] {
+            let p = flores_dir.join(lang);
+            if p.exists() {
+                let raw = std::fs::read(&p).expect("read flores");
+                let text = trim_utf8_prefix(&raw, MAX_CASE_BYTES);
+                assert_utf8_chunk_invariant(lang, text, Medium::File, 64);
+            }
+        }
+    }
+
+    // 5. Mounted repo-corpus samples (skipped gracefully if absent).
+    let values_dir = Path::new("/corpora/repo-corpus/values");
+    if values_dir.exists() {
+        if let Ok(entries) = std::fs::read_dir(values_dir) {
+            let mut paths: Vec<_> = entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+                .collect();
+            paths.sort();
+            for p in paths.into_iter().take(4) {
+                let raw = std::fs::read(&p).expect("read repo value");
+                let text = trim_utf8_prefix(&raw, MAX_CASE_BYTES);
+                let label = p.file_name().and_then(|n| n.to_str()).unwrap_or("repo");
+                assert_utf8_chunk_invariant(label, text, Medium::File, 64);
+            }
+        }
+    }
+}
