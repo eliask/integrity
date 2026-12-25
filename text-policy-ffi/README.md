@@ -888,6 +888,8 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
   - **Returns.** Experimental: `tp.Inspection`, or `tp.InvalidEncoding` for a malformed input, holding [the inspection record](#the-inspection-record)
   - **Raises.** `UNSUPPORTED` when the library's inspection ABI or format is not the one the binding reads, for an edition it does not install or a rule ID it does not know. `INVALID_ARGUMENT` for a kept amount outside 0 to 2<sup>32</sup> − 1. The encoding and the caps as in `admit`.
 
+The parameters, by name, with their types and defaults:
+
 - **`edition`** (`str`): An edition ID that `tp.editions()` lists, such as `"u18.0.0-e18.0-cldr49-r1"`; name it in your code, not as `editions()[-1]`
 - **`repertoire`** (`"any"`, the default, or a list of pack IDs): Every character, or the union of the packs, such as `["latin-text@1"]`
 - **`preset`** (`str` or `None`): The preset whose rules the policy starts from, `"prose@1"` or `"label@1"`; `None` starts with every rule permitting
@@ -980,6 +982,8 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
   - **Throws.** As for `policy.clean`, less the check of the policy's edition
 - **`tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)`**
   - **Returns.** The module's memory, its raw exports and its allocator, for measurement and tests, outside the compatibility promise
+
+The parameters, by name, with their types and defaults:
 
 - **`source`** (Bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL; optional): Where to load the module from
 - **`edition`, `repertoire`, `preset`, `bom`** (As in Python; `bom` is the preset's unless given): As in Python

@@ -1059,24 +1059,24 @@ README = REPO_ROOT / "text-policy-ffi/README.md"
 
 
 def reference_tables(heading: str) -> list[list[list[str]]]:
-    """The tables of the README section under `heading`: each a list of rows of cells, header and
-    separator left out."""
+    """The entry lists of the README section under `heading`: each a list of entries, each entry
+    a one-item list holding its bold key (call or parameter names), nested bullets left out. A
+    paragraph ends a list."""
     text = README.read_text(encoding="utf-8")
     start = text.index(f"\n{heading}\n")
     end = text.find("\n## ", start + 1)
     tables: list[list[list[str]]] = []
     current: list[list[str]] | None = None
     for line in text[start:end].splitlines():
-        if not line.startswith("|"):
+        if line.startswith("- **"):
+            if current is None:
+                current = []
+                tables.append(current)
+            key = re.match(r"- \*\*(.*?)\*\*(?: |$)", line)
+            assert key, line
+            current.append([key[1]])
+        elif line and not line.startswith("  "):
             current = None
-            continue
-        if current is None:
-            current = []
-            tables.append(current)
-            continue  # the header
-        if set(line) <= set("|- "):
-            continue
-        current.append([cell.strip() for cell in line.strip("|").split(" | ")])
     return tables
 
 
@@ -1215,13 +1215,13 @@ class TestReference(unittest.TestCase):
                     self.assertIn(span, [v["location"].get("span") for v in refused.violations])
 
     def test_the_match_members_follow_the_specification(self) -> None:
-        # The README's copy of core-1.md's match table went stale once; hold its kinds, the kinds
+        # The README's copy of core-1.md's match kinds went stale once; hold its kinds, the kinds
         # that carry `scalar` and the order of `classes` to the specification.
         spec = (REPO_ROOT / "text-policy/spec/core-1.md").read_text(encoding="utf-8")
         table = spec[spec.index("\n### Match kinds\n") : spec.index("\n### Active matchers\n")]
-        rows = [line.strip("|").split(" | ") for line in table.splitlines() if line.startswith("| `")][1:]  # not the header
-        kinds = [code_spans(row[0])[0] for row in rows]
-        with_scalar = {code_spans(row[0])[0] for row in rows if "scalar" in code_spans(row[1])}
+        entries = re.findall(r"^- \*\*`(\w+)`\*\*\n  - \*\*Members besides `kind` and `name`\.\*\* (.*)$", table, re.M)
+        kinds = [kind for kind, _ in entries]
+        with_scalar = {kind for kind, members in entries if "scalar" in code_spans(members)}
         (spec_order,) = re.findall(r"It lists the scalar's classes in this order: (.*?)\.", table)
 
         text = README.read_text(encoding="utf-8")
