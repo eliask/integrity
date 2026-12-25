@@ -5,9 +5,7 @@ use bounded_unicode::emoji::{EmojiCursor, SequenceFacts};
 use super::{Emit, Event};
 use crate::{Edition, Exhaustion, MatchKind};
 
-const SINGLE: SequenceFacts = SequenceFacts::RGI
-    .union(SequenceFacts::VALID_FLAG_TAG)
-    .union(SequenceFacts::EMOJI_VARIATION);
+const SINGLE: SequenceFacts = SequenceFacts::RGI.union(SequenceFacts::EMOJI_VARIATION);
 const MULTI: SequenceFacts = SINGLE
     .union(SequenceFacts::MINIMALLY_QUALIFIED)
     .union(SequenceFacts::UNQUALIFIED);

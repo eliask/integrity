@@ -1,4 +1,4 @@
-//! `tag-payloads@1`: runs of tag letters outside a valid flag tag sequence.
+//! `tag-payloads@1`: runs of tag letters outside an RGI flag tag sequence.
 
 use super::{Emit, Event};
 use crate::{Edition, Exhaustion, MatchKind};
@@ -10,8 +10,8 @@ fn payload(c: char) -> Option<u8> {
         .filter(|b| (0x20..=0x7E).contains(b))
 }
 
-/// Each run of tag payload scalars, unless a black flag starts it as a valid flag ID ended by
-/// U+E007F CANCEL TAG.
+/// Each run of tag payload scalars, unless a black flag starts it as an RGI flag tag sequence
+/// ended by U+E007F CANCEL TAG.
 pub(super) fn tags(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), Exhaustion> {
     let mut previous = None;
     let mut chars = text.char_indices();
@@ -47,7 +47,7 @@ pub(super) fn tags(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<
             && ascii
                 .get(..len)
                 .and_then(|id| std::str::from_utf8(id).ok())
-                .is_some_and(|id| edition.unicode().is_flag_id(id));
+                .is_some_and(|id| edition.unicode().is_rgi_flag_id(id));
         if !flag {
             emit(Event::complete(at..end, MatchKind::TagPayload))?;
         }

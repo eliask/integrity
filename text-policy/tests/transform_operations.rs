@@ -88,15 +88,17 @@ fn an_invalid_tag_construct_is_one_unit_and_a_valid_flag_stays() {
     let edits: Vec<_> = step.edits().map(|edit| edit.before()).collect();
     assert_eq!(edits, vec![23..text.len()]);
 
-    // The Wales flag is a valid tag sequence; a language tag and a stray cancel tag are not.
+    // The Wales flag is an RGI tag sequence; a non-RGI CLDR flag, a language tag and a stray
+    // cancel tag are not.
     let wales = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}";
-    let text = format!("{wales}\u{E0041}x\u{E0001}\u{E0065}\u{E006E}y\u{E007F}");
+    let usca = "\u{1F3F4}\u{E0075}\u{E0073}\u{E0063}\u{E0061}\u{E007F}";
+    let text = format!("{wales}{usca}\u{E0041}x\u{E0001}\u{E0065}\u{E006E}y\u{E007F}");
     assert_eq!(
         run(
             vec![Operation::Replace(Selector::InvalidTags, "#".into())],
             &text
         ),
-        format!("{wales}#x#y#")
+        format!("{wales}\u{1F3F4}#x#y#")
     );
 }
 

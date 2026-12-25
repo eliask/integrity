@@ -312,6 +312,8 @@ pub(crate) struct EditionBackend {
     pub mark_scripts: &'static [(u32, u16, u16)],
     pub flag_ids_bytes: &'static [u8],
     pub flag_ids_offsets: &'static [u16],
+    pub rgi_flag_ids_bytes: &'static [u8],
+    pub rgi_flag_ids_offsets: &'static [u16],
     pub canonical_combining_class: &'static [u32],
     pub canonical_decomposition_keys: &'static [u32],
     pub canonical_decomposition_offsets: &'static [u16],
@@ -393,10 +395,18 @@ macro_rules! edition_backend {
             flag_ids_bytes: &[],
             #[cfg(feature = "emoji")]
             flag_ids_offsets: &[],
+            #[cfg(feature = "emoji")]
+            rgi_flag_ids_bytes: &[],
+            #[cfg(feature = "emoji")]
+            rgi_flag_ids_offsets: &[],
             #[cfg(not(feature = "emoji"))]
             flag_ids_bytes: $properties::FLAG_IDS_BYTES,
             #[cfg(not(feature = "emoji"))]
             flag_ids_offsets: $properties::FLAG_IDS_OFFSETS,
+            #[cfg(not(feature = "emoji"))]
+            rgi_flag_ids_bytes: $properties::RGI_FLAG_IDS_BYTES,
+            #[cfg(not(feature = "emoji"))]
+            rgi_flag_ids_offsets: $properties::RGI_FLAG_IDS_OFFSETS,
             canonical_combining_class: $($normalization)::+::CANONICAL_COMBINING_CLASS,
             canonical_decomposition_keys: $($normalization)::+::CANONICAL_DECOMPOSITION_KEYS,
             canonical_decomposition_offsets:
@@ -697,32 +707,56 @@ impl Edition {
         }
     }
 
+    /// Whether `id` is an RGI emoji flag tag payload (`RGI_Emoji_Tag_Sequence`) under this edition.
+    pub fn is_rgi_flag_id(&self, id: &str) -> bool {
+        #[cfg(feature = "emoji")]
+        if self.has_emoji_data() && self.backend.rgi_flag_ids_offsets.is_empty() {
+            return self.flag_id_has_fact(id, emoji::SequenceFacts::RGI);
+        }
+        Self::lookup_flag_id(
+            self.backend.rgi_flag_ids_bytes,
+            self.backend.rgi_flag_ids_offsets,
+            id,
+        )
+    }
+
     /// Whether `id` is a valid CLDR Annex C flag tag payload under this edition.
     pub fn is_flag_id(&self, id: &str) -> bool {
         #[cfg(feature = "emoji")]
         if self.has_emoji_data() && self.backend.flag_ids_offsets.is_empty() {
-            let Some(mut cursor) = self.emoji_cursor().step('\u{1F3F4}') else {
+            return self.flag_id_has_fact(id, emoji::SequenceFacts::VALID_FLAG_TAG);
+        }
+        Self::lookup_flag_id(
+            self.backend.flag_ids_bytes,
+            self.backend.flag_ids_offsets,
+            id,
+        )
+    }
+
+    #[cfg(feature = "emoji")]
+    fn flag_id_has_fact(&self, id: &str, fact: emoji::SequenceFacts) -> bool {
+        let Some(mut cursor) = self.emoji_cursor().step('\u{1F3F4}') else {
+            return false;
+        };
+        for byte in id.bytes() {
+            if !(0x20..=0x7E).contains(&byte) {
+                return false;
+            }
+            let Some(tag) = char::from_u32(0xE0000 + u32::from(byte)) else {
                 return false;
             };
-            for byte in id.bytes() {
-                if !(0x20..=0x7E).contains(&byte) {
-                    return false;
-                }
-                let Some(tag) = char::from_u32(0xE0000 + u32::from(byte)) else {
-                    return false;
-                };
-                let Some(next) = cursor.step(tag) else {
-                    return false;
-                };
-                cursor = next;
-            }
-            return cursor
-                .step('\u{E007F}')
-                .is_some_and(|end| end.facts().contains(emoji::SequenceFacts::VALID_FLAG_TAG));
+            let Some(next) = cursor.step(tag) else {
+                return false;
+            };
+            cursor = next;
         }
+        cursor
+            .step('\u{E007F}')
+            .is_some_and(|end| end.facts().contains(fact))
+    }
+
+    fn lookup_flag_id(bytes: &[u8], offsets: &[u16], id: &str) -> bool {
         let target = id.as_bytes();
-        let bytes = self.backend.flag_ids_bytes;
-        let offsets = self.backend.flag_ids_offsets;
         let mut lo = 0usize;
         let mut hi = offsets.len().saturating_sub(1);
         while lo < hi {
@@ -1209,6 +1243,8 @@ mod tests {
     static TEST_JOINING_TYPE: &[(u32, u32, JoiningType)] = &[(0x41, 0x41, JoiningType::Dual)];
     static TEST_FLAG_IDS_BYTES: &[u8] = b"zz01zz99";
     static TEST_FLAG_IDS_OFFSETS: &[u16] = &[0, 4, 8];
+    static TEST_RGI_FLAG_IDS_BYTES: &[u8] = b"zz01";
+    static TEST_RGI_FLAG_IDS_OFFSETS: &[u16] = &[0, 4];
 
     // Grapheme Break indices:
     // 3 = Control, 9 = Extend, 10 = ZWJ, 12 = Prepend, 13 = Regional_Indicator
@@ -1299,6 +1335,8 @@ mod tests {
         mark_scripts: TEST_MARK_SCRIPTS,
         flag_ids_bytes: TEST_FLAG_IDS_BYTES,
         flag_ids_offsets: TEST_FLAG_IDS_OFFSETS,
+        rgi_flag_ids_bytes: TEST_RGI_FLAG_IDS_BYTES,
+        rgi_flag_ids_offsets: TEST_RGI_FLAG_IDS_OFFSETS,
         canonical_combining_class: TEST_COMBINING_CLASS,
         canonical_decomposition_keys: TEST_DECOMPOSITION_KEYS,
         canonical_decomposition_offsets: TEST_DECOMPOSITION_OFFSETS,
@@ -1472,8 +1510,16 @@ mod tests {
 
         assert!(TEST_EDITION.is_flag_id("zz01"));
         assert!(!TEST_EDITION.is_flag_id("usca"));
+        assert!(TEST_EDITION.is_rgi_flag_id("zz01"));
+        assert!(!TEST_EDITION.is_rgi_flag_id("zz99"));
         assert!(!Edition::U18_0_2026.is_flag_id("zz01"));
         assert!(Edition::U18_0_2026.is_flag_id("usca"));
+        assert!(Edition::U18_0_2026.is_rgi_flag_id("gbeng"));
+        assert!(Edition::U18_0_2026.is_rgi_flag_id("gbsct"));
+        assert!(Edition::U18_0_2026.is_rgi_flag_id("gbwls"));
+        assert!(!Edition::U18_0_2026.is_rgi_flag_id("usca"));
+        assert!(!Edition::U18_0_2026.is_rgi_flag_id("usny"));
+        assert!(!Edition::U18_0_2026.is_rgi_flag_id("001"));
     }
 
     #[cfg(feature = "edition-u18")]

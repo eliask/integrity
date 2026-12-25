@@ -9,7 +9,7 @@ pub(crate) static RULES: [RuleText; 33] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
-        summary: "Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass.",
+        summary: "Hidden text written in invisible tag characters, which software reads but people cannot see. The three RGI subdivision flags (England, Scotland and Wales), built from these characters, still pass.",
         description: "Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences",
         content_label: Some("Hidden tag text"),
         repair_effect: None,

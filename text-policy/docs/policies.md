@@ -263,7 +263,7 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 - **`invisibles@1`** (Refuses): Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.
 - **`controls-except-lf@1`** (Refuses, prose and labels only): Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass.
 - **`source-controls@1`** (Refuses, source text only): Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs, line breaks and a page break alone on its line pass.
-- **`tag-payloads@1`** (Refuses): Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass.
+- **`tag-payloads@1`** (Refuses): Hidden text written in invisible tag characters, which software reads but people cannot see. The three RGI subdivision flags (England, Scotland and Wales), built from these characters, still pass.
 - **`private-use@1`** (Refuses, prose and labels only): Characters whose look depends on a particular font or app, so readers elsewhere see something else.
 - **`unassigned@1`** (Refuses): Character codes Unicode has not assigned or has reserved, which have no defined meaning as text.
 - **`object-replacements@1`** (Refuses): Placeholders for an embedded object, such as an image, that copying left behind without the object.
@@ -434,7 +434,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 <!-- BEGIN TABLE: first-principles-rules -->
 - **`tag-payloads@1`**: Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences
   - **Location.** Each run of tag payload scalars, whole. For example, `"a\u{E0061}\u{E0062}"` at `[1,9)`.
-  - **Data.** Unicode 18.0.0, Emoji 18.0, CLDR 49
+  - **Data.** Unicode 18.0.0, Emoji 18.0
 - **`emoji@1`**: Emoji sequences and emoji presentation scalars outside registered text-presentation pairs
   - **Location.** A whole grapheme cluster that joins listed elements with U+200D; otherwise each longest listed spelling. For example, `"a\u{1F469}\u{200D}\u{1F4BB}"` at `[1,12)`.
   - **Data.** Unicode 18.0.0, Emoji 18.0, CLDR 49
@@ -567,14 +567,14 @@ A rule or pack ID names a definition: an algorithm with its parameters and fixed
 
 Unicode tag characters encode ASCII and usually stay invisible. A payload is a maximal run of U+E0020–U+E007E. `tag-payloads@1` refuses the run at its original byte range except in one context.
 
-- A black flag U+1F3F4 immediately followed by the payload and U+E007F CANCEL TAG. Subtract U+E0000 from each payload scalar to get ASCII. The result must be a lowercase subdivision ID such as `usca` or a three-digit region code with CLDR status `regular`, `deprecated` or `macroregion`. The sequence has at most 32 scalars including its base and terminator. [Emoji Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences)
+- A black flag U+1F3F4 immediately followed by an RGI flag tag payload and U+E007F CANCEL TAG (`RGI_Emoji_Tag_Sequence` in Emoji 18.0: `gbeng` for England, `gbsct` for Scotland and `gbwls` for Wales). Non-RGI CLDR subdivision and region tag sequences such as `usca` or `001` are refused because renderers display them as a black flag plus invisible tag characters. [Emoji sequences](../../bounded-unicode/tools/ucd-18.0.0/emoji-sequences.txt) · [Emoji Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences)
 A payload after U+E0001 LANGUAGE TAG is refused like any other: Unicode deprecates language tags, and a well-formed tag such as `ja-JP` can spell hidden text as well as any other. [Unicode 18 §23.9](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
 
 The language and cancellation markers themselves pass. So do controls that affect text direction or join letters, variation selectors that choose a glyph form, and other format characters such as zero-width break hints and byte-order marks. Use inspection when the supplied text is a fragment or deliberately quotes a bare payload. [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters) · [Special characters](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
 
 ## Emoji matching
 
-`emoji@1` matches the Unicode repertoire recommended for general interchange (RGI), valid flag tag sequences, registered emoji-presentation pairs, and multi-scalar minimally qualified or unqualified entries in the Emoji 18 test data. Both keycap spellings and standalone skin-tone or hair components from `Basic_Emoji` count. Plain digits, bare © and a lone regional indicator pass. [Emoji definitions](https://www.unicode.org/reports/tr51/tr51-31.html#Definitions) · [Emoji 18 spellings](../../bounded-unicode/tools/ucd-18.0.0/emoji-test.txt)
+`emoji@1` matches the Unicode repertoire recommended for general interchange (RGI, including the three RGI subdivision flag tag sequences for England, Scotland and Wales), registered emoji-presentation pairs, and multi-scalar minimally qualified or unqualified entries in the Emoji 18 test data. Both keycap spellings and standalone skin-tone or hair components from `Basic_Emoji` count. Plain digits, bare © and a lone regional indicator pass. [Emoji definitions](https://www.unicode.org/reports/tr51/tr51-31.html#Definitions) · [Emoji 18 spellings](../../bounded-unicode/tools/ucd-18.0.0/emoji-test.txt)
 
 Matching is bounded by the grapheme cluster, the group of characters Unicode treats as one text unit. A cluster of recognized elements separated by U+200D ZERO WIDTH JOINER can match in full. Otherwise, the check takes the longest match starting at each position and skips both scalars of every registered text-presentation pair ending in U+FE0E. [Presentation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 

@@ -118,13 +118,13 @@ fn invalid_tags(
     Ok(())
 }
 
-/// The length of the valid flag tag sequence that starts `run`, or 0.
+/// The length of the RGI flag tag sequence that starts `run`, or 0.
 fn valid_flag_len(edition: Edition, run: &str) -> usize {
     let mut id = [0u8; 30];
     for (len, (at, c)) in run.char_indices().enumerate() {
         if c == CANCEL_TAG {
             let valid = std::str::from_utf8(id.get(..len).unwrap_or_default())
-                .is_ok_and(|id| !id.is_empty() && edition.unicode().is_flag_id(id));
+                .is_ok_and(|id| !id.is_empty() && edition.unicode().is_rgi_flag_id(id));
             return if valid { at + c.len_utf8() } else { 0 };
         }
         let Some(byte) = u32::from(c)

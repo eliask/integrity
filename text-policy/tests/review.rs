@@ -726,6 +726,19 @@ fn tag_runs_are_marked_without_their_visible_base() {
         Outcome::Clear,
         &[Reason::Emoji],
     );
+    // Non-RGI CLDR subdivision and region flag tag sequences warn as hidden tag payloads.
+    for text in [
+        "\u{1F3F4}\u{E0075}\u{E0073}\u{E0063}\u{E0061}\u{E007F}",
+        "\u{1F3F4}\u{E0030}\u{E0030}\u{E0031}\u{E007F}",
+    ] {
+        let found = string(text);
+        assert_eq!(found.outcome(), Outcome::Attention, "{text:?}");
+        assert_eq!(
+            reasons(&found),
+            [Reason::TagPayload, Reason::Emoji],
+            "{text:?}"
+        );
+    }
 }
 
 #[test]

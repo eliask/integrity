@@ -390,7 +390,7 @@ note = "Excludes U+20BB7 outside the three Han source lists."
 id = "tag-payloads@1"
 title = "Tag payload sequences"
 content_label = "Hidden tag text"
-summary = "Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass."
+summary = "Hidden text written in invisible tag characters, which software reads but people cannot see. The three RGI subdivision flags (England, Scotland and Wales), built from these characters, still pass."
 next_step = "Remove the hidden tag characters. If you copied the text, retype the visible part instead. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
 noun = "hidden text in invisible tag characters"
 found = "contains hidden text in invisible tag characters"
@@ -398,7 +398,7 @@ description = "Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI
 location = "Each run of tag payload scalars, whole"
 witness = 'a\u{E0061}\u{E0062}'
 witness_span = [1, 9]
-docs_data = "Unicode 18.0.0, Emoji 18.0, CLDR 49"
+docs_data = "Unicode 18.0.0, Emoji 18.0"
 doc_target = "text-policy/docs/policies.md#hidden-tag-payloads"
 
 [[rules.examples]]
@@ -408,7 +408,18 @@ kind = "positive"
 text = "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F"
 expect_verdict = "pass"
 expect_accepted = "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F"
-note = "Admits valid subdivision flag sequences."
+note = "Admits RGI subdivision flag sequences (England, Scotland and Wales)."
+
+[[rules.examples]]
+id = "tag-non-rgi-flag-refuse"
+label = "Negative: non-RGI CLDR subdivision flag tag sequence"
+kind = "negative"
+text = "\U0001F3F4\U000E0075\U000E0073\U000E0063\U000E0061\U000E007F"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "tag-payloads@1"
+expect_span = [4, 20]
+note = "Refuses non-RGI CLDR subdivision and region tag sequences such as usca, which render as a black flag plus invisible tags."
 
 [[rules.examples]]
 id = "tag-bare-payload-refuse"

@@ -8581,3 +8581,13 @@ pub(super) static FLAG_IDS_OFFSETS: &[u16] = &[
     24080, 24084, 24088, 24092, 24096, 24100, 24104, 24108, 24112, 24116, 24120, 24124, 24128, 24132, 24136, 24140,
     24144, 24148, 24152, 24156, 24160,
 ];
+
+#[cfg(not(feature = "emoji"))]
+#[rustfmt::skip]
+pub(super) static RGI_FLAG_IDS_BYTES: &[u8] = b"gbenggbsctgbwls";
+
+#[cfg(not(feature = "emoji"))]
+#[rustfmt::skip]
+pub(super) static RGI_FLAG_IDS_OFFSETS: &[u16] = &[
+    0, 5, 10, 15,
+];

@@ -721,23 +721,45 @@ fn flag_ids() -> BTreeSet<String> {
 
 #[test]
 fn complete_flag_contexts_and_every_other_tag_payload() {
+    let rgi: BTreeSet<String> = ["gbeng", "gbsct", "gbwls"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let codes = flag_ids();
     assert_eq!(codes.len(), 5684);
     for id in codes {
         let flag = format!("🏴{}\u{E007F}", tag(&id));
-        assert!(hidden_passes(&flag), "{id}");
-        assert_eq!(emoji(&flag), [0..flag.len()], "{id}");
-        assert!(refusals(&flag, RuleId::INVISIBLES_V1).is_empty(), "{id}");
-        let extended = format!("{flag}\u{0301}");
-        let (payload_source, payload_kind) = refusals(&extended, RuleId::INVISIBLES_V1)
-            .into_iter()
-            .next()
-            .unwrap();
-        assert_eq!(
-            (payload_source, payload_kind),
-            (4..flag.len() - 4, MatchKind::TagPayload),
-            "{id}"
-        );
+        if rgi.contains(&id) {
+            assert!(hidden_passes(&flag), "{id}");
+            assert_eq!(emoji(&flag), [0..flag.len()], "{id}");
+            assert!(refusals(&flag, RuleId::INVISIBLES_V1).is_empty(), "{id}");
+            let extended = format!("{flag}\u{0301}");
+            let (payload_source, payload_kind) = refusals(&extended, RuleId::INVISIBLES_V1)
+                .into_iter()
+                .next()
+                .unwrap();
+            assert_eq!(
+                (payload_source, payload_kind),
+                (4..flag.len() - 4, MatchKind::TagPayload),
+                "{id}"
+            );
+        } else {
+            // Non-RGI CLDR subdivision/region tag sequences are refused.
+            assert!(!hidden_passes(&flag), "{id}");
+            assert_eq!(emoji(&flag), [0..4], "{id}");
+            assert_eq!(
+                refusals(&flag, RuleId::TAG_PAYLOADS_V1),
+                [(4..flag.len() - 4, MatchKind::TagPayload)],
+                "{id}"
+            );
+            let inv = refusals(&flag, RuleId::INVISIBLES_V1);
+            assert!(
+                inv.iter()
+                    .any(|(span, kind)| *span == (4..flag.len() - 4)
+                        && *kind == MatchKind::TagPayload),
+                "{id}: {inv:?}"
+            );
+        }
     }
     // Markers without a payload pass: the rule matches payload runs.
     for s in ["\u{E007F}", "\u{E0001}", "\u{E002}", "\u{E0002}"] {
@@ -750,6 +772,9 @@ fn complete_flag_contexts_and_every_other_tag_payload() {
         ("🏴", "gbeng", "\u{E007E}"),
         ("🏴", "gbzzz", "\u{E007F}"),
         ("🏴", "USCA", "\u{E007F}"),
+        ("🏴", "usca", "\u{E007F}"),
+        ("🏴", "usny", "\u{E007F}"),
+        ("🏴", "001", "\u{E007F}"),
         // A language tag no longer exempts its payload, however well formed.
         ("\u{E0001}", "ja-JP", "日本語"),
         ("\u{E0001}", "ja", ""),
