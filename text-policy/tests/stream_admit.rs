@@ -595,54 +595,55 @@ fn streaming_seg_check_matches_check_segmentation_edge_cases() {
 
     // Helper: verify whole-text Policy::admit refuses at paste-debris@1 with exact locations and
     // edited scalars, and that AdmitStream agrees at 1-byte, 3-byte, and LF chunk splits.
-    let check_case = |label: &str, input: &str, expected: &[(Vec<std::ops::Range<usize>>, char)]| {
-        let adm = prose.admit(Input::str(input), &opts).expect("whole admit");
-        let Admission::Refuse(refused) = &adm else {
-            panic!("{label}: expected refusal, got pass");
-        };
-        assert_eq!(
-            refused.at(),
-            CheckPoint::Repair(RuleId::PASTE_DEBRIS_V1),
-            "{label}: wrong checkpoint"
-        );
-        let got: Vec<(Vec<std::ops::Range<usize>>, char)> = refused
-            .findings(ed)
-            .iter()
-            .map(|f| {
-                assert_eq!(
-                    f.primary(),
-                    Some(&Reason::RepairConflict {
-                        id: RuleId::PASTE_DEBRIS_V1,
-                        cause: ConflictCause::ChangesGraphemeSegmentation,
-                    }),
-                    "{label}: wrong reason"
-                );
-                let spans = match f.location() {
-                    Location::Exact(r) => vec![r],
-                    Location::Disjoint(sp) => sp.iter().collect(),
-                    other => panic!("{label}: unexpected location {other:?}"),
-                };
-                let (ch, _) = f.edited().expect("edited metadata");
-                (spans, ch)
-            })
-            .collect();
-        assert_eq!(got.as_slice(), expected, "{label}: violations differ");
-
-        let whole_summary = summarize_whole(adm);
-        for (split_name, chunks) in [
-            ("1b", split_fixed(input.as_bytes(), 1)),
-            ("3b", split_fixed(input.as_bytes(), 3)),
-            ("lf", split_lf(input.as_bytes())),
-        ] {
-            let (sadm, sout) = run_stream(&prose, StreamEncoding::Utf8, sopts, &chunks)
-                .expect("stream admit");
-            assert_same_decision(
-                &format!("{label}/{split_name}"),
-                &whole_summary,
-                &summarize_stream(sadm, sout),
+    let check_case =
+        |label: &str, input: &str, expected: &[(Vec<std::ops::Range<usize>>, char)]| {
+            let adm = prose.admit(Input::str(input), &opts).expect("whole admit");
+            let Admission::Refuse(refused) = &adm else {
+                panic!("{label}: expected refusal, got pass");
+            };
+            assert_eq!(
+                refused.at(),
+                CheckPoint::Repair(RuleId::PASTE_DEBRIS_V1),
+                "{label}: wrong checkpoint"
             );
-        }
-    };
+            let got: Vec<(Vec<std::ops::Range<usize>>, char)> = refused
+                .findings(ed)
+                .iter()
+                .map(|f| {
+                    assert_eq!(
+                        f.primary(),
+                        Some(&Reason::RepairConflict {
+                            id: RuleId::PASTE_DEBRIS_V1,
+                            cause: ConflictCause::ChangesGraphemeSegmentation,
+                        }),
+                        "{label}: wrong reason"
+                    );
+                    let spans = match f.location() {
+                        Location::Exact(r) => vec![r],
+                        Location::Disjoint(sp) => sp.iter().collect(),
+                        other => panic!("{label}: unexpected location {other:?}"),
+                    };
+                    let (ch, _) = f.edited().expect("edited metadata");
+                    (spans, ch)
+                })
+                .collect();
+            assert_eq!(got.as_slice(), expected, "{label}: violations differ");
+
+            let whole_summary = summarize_whole(adm);
+            for (split_name, chunks) in [
+                ("1b", split_fixed(input.as_bytes(), 1)),
+                ("3b", split_fixed(input.as_bytes(), 3)),
+                ("lf", split_lf(input.as_bytes())),
+            ] {
+                let (sadm, sout) =
+                    run_stream(&prose, StreamEncoding::Utf8, sopts, &chunks).expect("stream admit");
+                assert_same_decision(
+                    &format!("{label}/{split_name}"),
+                    &whole_summary,
+                    &summarize_stream(sadm, sout),
+                );
+            }
+        };
 
     // 1. Adjacent deletion U+200B U+200C before U+200D (si_Sinh.textproto / fill/distinct-common
     //    pattern): right edge of space must keep old_at_edge=true from U+200B, not overwrite with

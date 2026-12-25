@@ -2387,13 +2387,11 @@ impl StreamingSegCheck {
             if let Some((te, tc)) = edge.trigger_edit {
                 Self::record_edit_in_conflict(&mut edited, &te, tc);
             }
-            let closed_end = edge
-                .before_cluster_end
-                .or(match resolve_at {
-                    Some((at, true)) => Some(at),
-                    None => Some(self.in_cursor),
-                    Some((_, false)) => None,
-                });
+            let closed_end = edge.before_cluster_end.or(match resolve_at {
+                Some((at, true)) => Some(at),
+                None => Some(self.in_cursor),
+                Some((_, false)) => None,
+            });
             if let Some(cluster_end) = closed_end {
                 self.emit_before_conflict(
                     edge.before_cluster_start,
@@ -2428,7 +2426,11 @@ impl StreamingSegCheck {
                 self.flush_pending_before(at, acct, on_conflict)?;
             }
             self.before_cluster_start = at;
-            self.before_cluster_edited = self.last_edit.as_ref().filter(|(r, _)| r.end == at).cloned();
+            self.before_cluster_edited = self
+                .last_edit
+                .as_ref()
+                .filter(|(r, _)| r.end == at)
+                .cloned();
         }
         Ok(boundary)
     }
@@ -2449,7 +2451,11 @@ impl StreamingSegCheck {
                 self.flush_pending_after(acct, on_conflict)?;
             }
             self.after_cluster_spans.clear();
-            self.after_cluster_edited = self.last_edit.as_ref().filter(|(r, _)| r.end == at).cloned();
+            self.after_cluster_edited = self
+                .last_edit
+                .as_ref()
+                .filter(|(r, _)| r.end == at)
+                .cloned();
         }
         if let Some(sp) = src_span {
             self.after_cluster_spans.push(sp.clone());
@@ -2502,8 +2508,11 @@ impl StreamingSegCheck {
                 }
                 if n {
                     self.after_cluster_spans.clear();
-                    self.after_cluster_edited =
-                        self.last_edit.as_ref().filter(|(r, _)| r.end == at).cloned();
+                    self.after_cluster_edited = self
+                        .last_edit
+                        .as_ref()
+                        .filter(|(r, _)| r.end == at)
+                        .cloned();
                 }
                 self.after_cluster_spans.push(at..end);
                 if let Some(pa) = &mut self.pending_after {

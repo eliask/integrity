@@ -3873,9 +3873,17 @@ impl ReviewState {
         };
         set_slot(0, post.line_end_ws, Reason::LineEndWhitespace);
         set_slot(1, post.outer_ws, Reason::OuterWhitespace);
-        set_slot(2, post.repeated_spaces.map(|(s, _)| s), Reason::RepeatedSpaces);
+        set_slot(
+            2,
+            post.repeated_spaces.map(|(s, _)| s),
+            Reason::RepeatedSpaces,
+        );
         set_slot(3, post.detached_marks, Reason::DetachedMark);
-        set_slot(4, post.excessive_marks.map(|(s, _)| s), Reason::ExcessiveMarks);
+        set_slot(
+            4,
+            post.excessive_marks.map(|(s, _)| s),
+            Reason::ExcessiveMarks,
+        );
         set_slot(5, post.non_nfc, Reason::NotNfc);
         let word_a_start = post
             .mixed_script_word
