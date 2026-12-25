@@ -17,6 +17,36 @@ const BENGALI_VIRAMA: char = '\u{09CD}';
 const CGJ: char = '\u{034F}';
 /// U+05BD HEBREW POINT METEG.
 const METEG: char = '\u{05BD}';
+/// U+180E MONGOLIAN VOWEL SEPARATOR.
+const MVS: char = '\u{180E}';
+
+/// Whether `letter` is a letter of Hudum, the Mongolian script of Mongolian, or of Hudum Ali Gali:
+/// U+1820 to U+1842, and the Ali Gali letters other than the Todo and Manchu ones. The Unicode
+/// Standard limits the separated final vowel to these (section 13.5, "Special Shaping for
+/// Separated Vowels").
+const fn is_hudum_letter(letter: char) -> bool {
+    matches!(
+        letter,
+        '\u{1820}'..='\u{1842}' | '\u{1880}'..='\u{1884}' | '\u{1887}'..='\u{1897}' | '\u{18A6}' | '\u{18A7}'
+    )
+}
+
+/// Whether the U+180E at the end of `before` and before `rest` separates a word-final vowel: a
+/// Hudum letter, optionally followed by one free variation selector, then U+180E, then U+1820 A
+/// or U+1821 E, then the end of the word. The Unicode Standard documents this break as lexical:
+/// qana with a separated final a, `182C 1820 1828 180E 1820`, is a different word from qana
+/// without it (section 13.5, Figure 13-10).
+fn separated_final_vowel(before: &str, rest: &str, opens: impl Fn(char) -> bool) -> bool {
+    let mut back = before.chars().rev();
+    let letter = match back.next() {
+        Some('\u{180B}'..='\u{180D}' | '\u{180F}') => back.next(),
+        other => other,
+    };
+    let mut ahead = rest.chars();
+    letter.is_some_and(is_hudum_letter)
+        && matches!(ahead.next(), Some('\u{1820}' | '\u{1821}'))
+        && ahead.next().is_none_or(opens)
+}
 
 /// Whether the joiner `joiner` between the consonant `letter` and `virama` asks for a form The
 /// Unicode Standard documents for that script, when a consonant of the script follows the
@@ -107,11 +137,15 @@ pub enum InvisibleExemption {
     /// and vowel sign, the Oriya om, the linear form of a Bengali jihvamuliya or upadhmaniya
     /// before a consonant, or the Marathi A ZWJ CANDRA E.
     IndicLigatureControl,
+    /// U+180E MONGOLIAN VOWEL SEPARATOR between a Hudum letter, optionally followed by a free
+    /// variation selector, and a final U+1820 A or U+1821 E at the end of a word: the separated
+    /// final vowel, which tells two words apart.
+    VowelSeparator,
 }
 
 impl InvisibleExemption {
     /// Every exemption, in identifier order of the inspection vocabulary.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::ViramaJoiner,
         Self::JoiningZwnj,
         Self::WordBreakZwsp,
@@ -123,6 +157,7 @@ impl InvisibleExemption {
         Self::MetegJoiner,
         Self::ArabicLigatureControl,
         Self::IndicLigatureControl,
+        Self::VowelSeparator,
     ];
 
     /// Short identifier, as in `exempt/invisibles@1/word-break-zwsp`.
@@ -139,6 +174,7 @@ impl InvisibleExemption {
             Self::MetegJoiner => "meteg-joiner",
             Self::ArabicLigatureControl => "arabic-ligature-control",
             Self::IndicLigatureControl => "indic-ligature-control",
+            Self::VowelSeparator => "vowel-separator",
         }
     }
 }
@@ -346,6 +382,14 @@ pub(super) fn invisibles(
                         );
                         after > 0 && before > after
                     });
+                // A Mongolian vowel separator before a word-final A or E separates that vowel
+                // (section 13.5, "Special Shaping for Separated Vowels").
+                let vowel_separator = scalar == MVS
+                    && separated_final_vowel(
+                        text.get(..at).ok_or(Exhaustion::Internal)?,
+                        rest,
+                        opens,
+                    );
                 // A vowel mark after a joiner belongs before it (section 9.2, "Joiners").
                 let mark_after_joiner = matches!(scalar, '\u{200C}' | '\u{200D}')
                     && is_mark_after_joiner(edition, prev_base, next);
@@ -408,6 +452,8 @@ pub(super) fn invisibles(
                     Some(InvisibleExemption::MetegJoiner)
                 } else if reordering {
                     Some(InvisibleExemption::ReorderingCgj)
+                } else if vowel_separator {
+                    Some(InvisibleExemption::VowelSeparator)
                 } else if space == Some(ZeroWidthSpaceContext::JamoSeparation)
                     || (scalar == '\u{2060}' && is_jamo_separation(prev_scalar, next))
                 {

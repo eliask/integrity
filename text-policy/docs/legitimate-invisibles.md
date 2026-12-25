@@ -575,14 +575,25 @@ What would settle each: independent use in the same words, and a function in sha
 ### Mongolian
 
 - **M1** `\u{182C}\u{1820}\u{1828}\u{180E}\u{1820}`: MVS before final a: qana tent wall
+  - **Presets.** `prose@1`: Passes. `label@1`: Passes. `source@1`: Passes. Review: Nothing.
+  - **Evidence.** Documented spelling. **Implemented context.** `vowel-separator`: an MVS between a Hudum letter, optionally with a free variation selector, and a word-final a or e. **Source.** [TUS 13.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/) Mongolian, Figure 13-10. **FLORES-200.** No Mongolian-script text.
+- **M1n** `\u{182C}\u{1820}\u{1828}\u{180E}\u{1820}\u{1828}`: MVS before an a that does not end the word, near miss of M1
   - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: invisible character.
-  - **Evidence.** Documented spelling; its context is not implemented yet. **Implemented context.** None. **Source.** [TUS 13.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/) Mongolian, Figure 13-10. **FLORES-200.** No Mongolian-script text.
-- **X15** `a\u{180E}b`: MVS between two Latin letters
+- **M1d** `\u{182C}\u{1820}\u{1828}\u{180E}\u{180E}\u{1820}`: two MVS before a final a, near miss of M1
   - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: invisible character.
-  - **Evidence.** Not a documented use. **Implemented context.** None. **Source.** [TUS 13.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/) Mongolian, Special Shaping for Separated Suffixes. **FLORES-200.** No Mongolian-script text.
+- **M1t** `\u{1844}\u{1848}\u{180E}\u{1820}`: MVS after a Todo letter before a final a: TUS 13.5 limits the separated vowel to Hudum and Hudum Ali Gali, near miss of M1
+  - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: invisible character.
+- **M1l** `a\u{180E}\u{1820}`: MVS after a Latin letter before a final a, near miss of M1
+  - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: invisible character.
+- **M1v** `\u{182C}\u{1820}\u{1828}\u{180B}\u{180E}\u{1820} \u{1828}`: MVS after a letter with a free variation selector, before a final a and a space
+  - **Presets.** `prose@1`: Passes. `label@1`: Passes. `source@1`: Passes. Review: Nothing.
+  - **Evidence.** Documented spelling. **Implemented context.** `registered-variation`: a variation selector directly after its registered base; `vowel-separator`: an MVS between a Hudum letter, optionally with a free variation selector, and a word-final a or e. **Source.** [TUS 13.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/) Mongolian, Figure 13-10 and Free Variation Selectors; [StandardizedVariants.txt](../../bounded-unicode/tools/ucd-18.0.0/StandardizedVariants.txt) 1828 180B. **FLORES-200.** No Mongolian-script text.
 - **M2** `\u{182E}\u{1823}\u{1829}\u{182D}\u{1823}\u{182F}\u{180E}\u{1824}\u{1828}`: MVS before separated suffix
   - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: invisible character.
   - **Evidence.** Documented spelling; its context is not implemented yet. **Implemented context.** None. **Source.** [TUS 13.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/) Mongolian, Special Shaping for Separated Suffixes. **FLORES-200.** No Mongolian-script text.
+- **X15** `a\u{180E}b`: MVS between two Latin letters
+  - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`). Review: Warns: invisible character.
+  - **Evidence.** Not a documented use. **Implemented context.** None. **Source.** [TUS 13.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/) Mongolian, Special Shaping for Separated Suffixes. **FLORES-200.** No Mongolian-script text.
 - **M3** `\u{182D}\u{180B}\u{1820}\u{182F}`: FVS1 undotted ga in gal
   - **Presets.** `prose@1`: Passes. `label@1`: Passes. `source@1`: Passes. Review: Nothing.
   - **Evidence.** Documented spelling. **Implemented context.** `registered-variation`: a variation selector directly after its registered base. **Source.** [TUS 13.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/) Mongolian, Figure 13-8; [StandardizedVariants.txt](../../bounded-unicode/tools/ucd-18.0.0/StandardizedVariants.txt). **FLORES-200.** No Mongolian-script text.

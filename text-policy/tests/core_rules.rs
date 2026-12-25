@@ -4089,6 +4089,55 @@ fn a_non_joiner_after_a_word_final_virama_is_removed() {
     );
 }
 
+/// U+180E MONGOLIAN VOWEL SEPARATOR before a word-final A or E passes every preset: The Unicode
+/// Standard documents it as the break that tells qana, the wall of a tent, from qana without it
+/// (section 13.5, Figure 13-10), after a Hudum letter that may carry a free variation selector.
+/// Before a letter, doubled, after a Todo or Latin letter, or before a separated suffix, it stays
+/// refused.
+#[test]
+fn a_mongolian_vowel_separator_before_a_final_vowel_passes() {
+    let presets = [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1].map(|preset| {
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap()
+    });
+    let inspect_rule = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
+    for text in [
+        "\u{182C}\u{1820}\u{1828}\u{180E}\u{1820}",
+        "\u{1832}\u{1823}\u{182D}\u{180E}\u{1820} \u{1820}\u{182A}",
+        "\u{182C}\u{1820}\u{1828}\u{180B}\u{180E}\u{1820}\u{1803}",
+        "\u{182D}\u{1821}\u{1837}\u{180E}\u{1821}",
+        "\u{1887}\u{180E}\u{1820}",
+    ] {
+        for policy in &presets {
+            assert!(passes(policy, text), "{text:?}");
+        }
+        assert!(passes(&inspect_rule, text), "{text:?}");
+    }
+    for text in [
+        // An A that does not end the word, two separators, a Todo or a Latin letter before it,
+        // a final vowel with a selector after it, and a separated suffix.
+        "\u{182C}\u{1820}\u{1828}\u{180E}\u{1820}\u{1828}",
+        "\u{182C}\u{1820}\u{1828}\u{180E}\u{180E}\u{1820}",
+        "\u{1844}\u{1848}\u{180E}\u{1820}",
+        "a\u{180E}\u{1820}",
+        "\u{182C}\u{1820}\u{1828}\u{180E}\u{1820}\u{180B}",
+        "\u{182E}\u{1823}\u{1829}\u{182D}\u{1823}\u{182F}\u{180E}\u{1824}\u{1828}",
+        "\u{180E}\u{1820}",
+    ] {
+        for policy in &presets {
+            assert!(
+                witnesses(&refuse(policy, text))
+                    .iter()
+                    .any(|w| w.starts_with("invisibles@1")),
+                "{text:?}"
+            );
+        }
+    }
+}
+
 /// The joiners The Unicode Standard and the Marathi contribution L2/07-255 document in Indic
 /// scripts pass every preset unchanged, and the same joiners beside other letters are refused.
 #[test]

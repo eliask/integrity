@@ -127,6 +127,9 @@ fn exemption_context(exemption: InvisibleExemption) -> &'static str {
         InvisibleExemption::IndicLigatureControl => {
             "a ZWJ or ZWNJ that requests or blocks a documented Bengali, Oriya or Marathi ligature"
         }
+        InvisibleExemption::VowelSeparator => {
+            "an MVS between a Hudum letter, optionally with a free variation selector, and a word-final a or e"
+        }
         InvisibleExemption::ArabicLigatureControl => {
             "a ZWJ between an Arabic letter that joins on both sides and one that joins on its right, or ZWJ ZWNJ (ZWJ) between two Arabic letters"
         }

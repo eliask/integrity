@@ -166,7 +166,12 @@ S11n|not||Khmer|doubled ZWSP before a space|near miss of S11|1797 17B6 179F 17B6
 S11t|not||Khmer|three ZWSP between words: one break kept|near miss of S11|1797 17B6 200B 200B 200B 1781|repair:paste-debris@1=1797 17B6 200B 1781|repair:paste-debris@1=1797 17B6 200B 1781|refuse:invisibles@1|
 S11f|not||Khmer|ZWSP, BOM, ZWSP between words: the BOM inside the text stays to be judged|near miss of S11|1797 17B6 200B FEFF 200B 1781|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 S11w|not||Khmer|a WJ between letters joined by a ZWSP run: the word joiner goes, one break kept|near miss of S11|1797 17B6 2060 200B 200B 1781|repair:paste-debris@1=1797 17B6 200B 1781|repair:paste-debris@1=1797 17B6 200B 1781|refuse:invisibles@1|
-M1|documented|X15|Mongolian|MVS before final a: qana tent wall|TUS 13.5 Mongolian, Figure 13-10|182C 1820 1828 180E 1820|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
+M1|documented|M1n|Mongolian|MVS before final a: qana tent wall|TUS 13.5 Mongolian, Figure 13-10|182C 1820 1828 180E 1820|pass|pass|pass|
+M1v|documented|M1n|Mongolian|MVS after a letter with a free variation selector, before a final a and a space|TUS 13.5 Mongolian, Figure 13-10 and Free Variation Selectors; StandardizedVariants.txt 1828 180B|182C 1820 1828 180B 180E 1820 0020 1828|pass|pass|pass|
+M1n|not||Mongolian|MVS before an a that does not end the word|near miss of M1|182C 1820 1828 180E 1820 1828|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+M1d|not||Mongolian|two MVS before a final a|near miss of M1|182C 1820 1828 180E 180E 1820|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+M1t|not||Mongolian|MVS after a Todo letter before a final a: TUS 13.5 limits the separated vowel to Hudum and Hudum Ali Gali|near miss of M1|1844 1848 180E 1820|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
+M1l|not||Mongolian|MVS after a Latin letter before a final a|near miss of M1|0061 180E 1820|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 M2|documented|X15|Mongolian|MVS before separated suffix|TUS 13.5 Mongolian, Special Shaping for Separated Suffixes|182E 1823 1829 182D 1823 182F 180E 1824 1828|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|keep
 M3|documented|X4|Mongolian|FVS1 undotted ga in gal|TUS 13.5 Mongolian, Figure 13-8; StandardizedVariants.txt|182D 180B 1820 182F|pass|pass|pass|
 M4|documented|X4|Mongolian|FVS4 fifth form of qa|StandardizedVariants.txt 182C 180F|182C 180F 1820|pass|pass|pass|

@@ -490,6 +490,7 @@ facts = [
     "exempt/invisibles@1/meteg-joiner",
     "exempt/invisibles@1/arabic-ligature-control",
     "exempt/invisibles@1/indic-ligature-control",
+    "exempt/invisibles@1/vowel-separator",
 ]
 tests = [
     "every_case_has_its_reviewed_outcome",
@@ -500,6 +501,7 @@ tests = [
     "joiner_contexts_match_unicode_data",
     "a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris",
     "documented_indic_joiners_pass_and_their_near_misses_are_refused",
+    "a_mongolian_vowel_separator_before_a_final_vowel_passes",
     "paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbors",
 ]
 
