@@ -5568,12 +5568,19 @@ fn hint_faults(dir: &std::path::Path, args: &[&str], input: &[u8]) -> Vec<String
     };
     let first = run(args);
     let report = String::from_utf8_lossy(&first.stdout).into_owned();
+    // A hint for standard input says to give it the same text again, as this does.
     let Some(command) = report.lines().find_map(|line| {
-        line.strip_prefix("  to preview a cleaning: ").or_else(|| {
-            line.strip_prefix(
-                "  to check it with the byte-order mark read as the file's signature: ",
-            )
-        })
+        line.strip_prefix("  to preview a cleaning")
+            .or_else(|| {
+                line.strip_prefix(
+                    "  to check it with the byte-order mark read as the file's signature",
+                )
+            })
+            .map(|rest| {
+                rest.strip_prefix(", give the same text on standard input to")
+                    .unwrap_or(rest)
+            })
+            .and_then(|rest| rest.strip_prefix(": "))
     }) else {
         return Vec::new();
     };
@@ -5730,8 +5737,9 @@ fn the_hint_covers_every_occurrence_past_the_violations_a_refusal_keeps() {
         hint,
         [
             "  10 further rule matches not listed (a refusal keeps its first 64)",
-            "  to preview a cleaning: text-inspect clean --policy prose@1 --remove direction-controls \
-             --replace U+0003=SPACE --replace U+000C=SPACE -",
+            "  to preview a cleaning, give the same text on standard input to: text-inspect clean \
+             --policy prose@1 --remove direction-controls --replace U+0003=SPACE --replace \
+             U+000C=SPACE -",
             "  U+0003 END OF TEXT at 71:7 is inside a line, where it may have stood for a character, \
              such as ] in text from a PDF: the command writes a space there; for ], write --replace \
              U+0003=U+005D",
@@ -5761,8 +5769,8 @@ fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
         text(&output),
         "<stdin>: source@1, modified (reads a byte-order mark as text): refused: 1 place\n\
          <stdin>:1:1: error[invisibles@1]: U+FEFF ZERO WIDTH NO-BREAK SPACE\n  \
-         to check it with the byte-order mark read as the file's signature: text-inspect \
-         --policy source@1 --bom strip-encoded-signature -\n"
+         to check it with the byte-order mark read as the file's signature, give the same text \
+         on standard input to: text-inspect --policy source@1 --bom strip-encoded-signature -\n"
     );
     let detail = text(&pipe(
         &["--policy", "source@1", "--bom", "text", "--detail", "-"],
@@ -5780,8 +5788,8 @@ fn a_refused_byte_order_mark_gets_the_signature_hint_and_the_same_advice() {
     );
     assert!(
         text(&both).contains(
-            "  to preview a cleaning: text-inspect clean --policy source@1 --bom \
-             strip-encoded-signature --remove unexpected-invisibles -\n"
+            "  to preview a cleaning, give the same text on standard input to: text-inspect clean \
+             --policy source@1 --bom strip-encoded-signature --remove unexpected-invisibles -\n"
         ),
         "{}",
         text(&both)
@@ -5799,15 +5807,15 @@ fn a_refused_direction_mark_gets_no_removal_command() {
     assert!(
         label.ends_with(
             "  a direction mark controls reading order: check how the text reads without it, and \
-             if removing it is right, choose the repair on purpose: text-inspect --policy label@1 \
-             --repair direction-marks@1 -\n"
+             if removing it is right, choose the repair on purpose, giving it the same text on \
+             standard input: text-inspect --policy label@1 --repair direction-marks@1 -\n"
         ),
         "{label}"
     );
     let source = text(&pipe(&["--policy", "source@1", "-"], input)).to_owned();
     assert!(!source.contains("--remove direction-marks"), "{source}");
     assert!(
-        source.contains("check it with the marks permitted: text-inspect --policy source@1 --permit direction-marks@1 -"),
+        source.contains("check it with the marks permitted, giving it the same text on standard input: text-inspect --policy source@1 --permit direction-marks@1 -"),
         "{source}"
     );
     // With another refusal, the cleaning covers the rest and leaves the mark to the reader.

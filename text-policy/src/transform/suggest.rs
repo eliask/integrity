@@ -14,7 +14,7 @@ use std::ops::Range;
 use super::{Operation, Recipe, Selector, TransformError, clean, run};
 use crate::{
     Action, Admission, BomMode, Input, Location, MatchKind, OperationError, Options, Policy,
-    Reason, Refused, RuleId,
+    Reason, Refused, RuleId, Subject,
 };
 
 /// The most trials one suggestion makes. A refusal keeps only its first violations, so each
@@ -58,6 +58,11 @@ pub enum Manual {
     /// someone who writes the language. The recipe leaves it; a scalar selector removes it on
     /// request.
     UnresolvedSpelling,
+    /// The policy refuses `scalar` at the places the refusal names but accepts it elsewhere in
+    /// the text, as `source-controls@1` accepts a form feed alone on its line, a page break. A
+    /// selector takes every occurrence, so the recipe leaves it: change it by hand at the refused
+    /// places. A suggestion never changes a character the policy accepts.
+    AcceptedElsewhere { scalar: char },
 }
 
 /// A control character that stands inside a line, touching a character other than a space,
@@ -192,6 +197,10 @@ struct Wanted {
     marks: bool,
     inner_signature: bool,
     unresolved: bool,
+    /// Scalars the policy accepts somewhere in the text, which no selector may take, and the
+    /// scalars checked for that so far.
+    by_hand: Vec<char>,
+    checked: Vec<char>,
 }
 
 impl Wanted {
@@ -288,11 +297,13 @@ impl Wanted {
     /// of their occurrences in `text`, the whole text they run over, stands inside a line.
     fn operations(&self, text: &str) -> Option<(Vec<Operation>, Vec<char>)> {
         let mut separators = self.separators.clone();
+        separators.retain(|(c, _)| !self.by_hand.contains(c));
         let mut removed = self.removed.clone();
+        removed.retain(|c| !self.by_hand.contains(c));
         let mut in_line = Vec::new();
         // A selector takes every occurrence of its scalars, so a control that stands inside a
         // line anywhere is replaced with a space everywhere, never deleted.
-        for &c in &self.controls {
+        for &c in self.controls.iter().filter(|c| !self.by_hand.contains(c)) {
             if occurrences_inside_a_line(text, &[c]).next().is_some() {
                 push(&mut separators, (c, " "));
                 in_line.push(c);
@@ -350,6 +361,91 @@ impl Wanted {
         }
         Some((operations, in_line))
     }
+}
+
+/// The scalars a scalar selector would take, in the order they were asked for.
+impl Wanted {
+    fn scalars(&self) -> Vec<char> {
+        let mut scalars = self.controls.clone();
+        scalars.extend(self.removed.iter().copied());
+        scalars.extend(self.separators.iter().map(|&(c, _)| c));
+        scalars
+    }
+
+    /// Set aside each scalar not checked yet that the policy accepts somewhere in `text`, which
+    /// `refused` refused under `policy`: a selector takes every occurrence, and a suggestion
+    /// never changes a character the policy accepts.
+    fn check_scalars(
+        &mut self,
+        policy: &Policy,
+        text: &str,
+        refused: &Refused,
+        options: &Options,
+    ) -> Result<(), OperationError> {
+        for c in self.scalars() {
+            if self.checked.contains(&c) {
+                continue;
+            }
+            self.checked.push(c);
+            if accepted_somewhere(policy, text, refused, c, options)? {
+                push(&mut self.by_hand, c);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether `policy`, which refused `text` as `refused`, accepts some occurrence of `c` in it.
+/// A rule that refuses every occurrence of `c` loses one match per occurrence when every `c` is
+/// deleted; a rule that refuses `c` only in some places, as `source-controls@1` refuses a form
+/// feed that is not alone on its line, loses fewer. `c` is refused everywhere when one of the
+/// rules that matched it loses as many matches as `c` has occurrences. The counts are exact,
+/// whatever number of violations the refusal kept.
+fn accepted_somewhere(
+    policy: &Policy,
+    text: &str,
+    refused: &Refused,
+    c: char,
+    options: &Options,
+) -> Result<bool, OperationError> {
+    let occurrences =
+        u64::try_from(text.chars().filter(|&found| found == c).count()).unwrap_or(u64::MAX);
+    let mut rules: Vec<RuleId> = Vec::new();
+    for violation in refused.violations() {
+        if let Reason::Rule { id, kind } = violation.reason()
+            && kind.scalar() == Some(c)
+        {
+            push(&mut rules, *id);
+        }
+    }
+    if rules.is_empty() || occurrences == 0 {
+        return Ok(false);
+    }
+    let count = |refused: Option<&Refused>, rule: RuleId| {
+        refused.map_or(0, |refused| {
+            refused
+                .counts()
+                .find(|(subject, _)| *subject == Subject::Rule(rule))
+                .map_or(0, |(_, count)| count)
+        })
+    };
+    let Some(selector) = Selector::scalars([c]) else {
+        return Ok(false);
+    };
+    let recipe = Recipe::new(policy.edition(), vec![Operation::Remove(selector)])
+        .map_err(|_| OperationError::AllocationFailed)?;
+    let without = match clean(&recipe, policy, Input::str(text), options) {
+        Ok(without) => without,
+        Err(TransformError::Operation(error)) => return Err(error),
+        Err(_) => return Ok(false),
+    };
+    let after = match without.admission() {
+        Admission::Pass(_) => None,
+        Admission::Refuse(still) => Some(still),
+    };
+    Ok(rules
+        .iter()
+        .all(|&rule| count(Some(refused), rule).saturating_sub(count(after, rule)) < occurrences))
 }
 
 fn push<T: PartialEq>(list: &mut Vec<T>, item: T) {
@@ -462,6 +558,10 @@ pub fn suggest_cleaning<'a>(
     } else {
         policy.clone()
     };
+    if let Err(error) = wanted.check_scalars(policy, text, refused, options) {
+        suggestion.trial = Trial::Unchecked(error);
+        return Ok(suggestion);
+    }
     let mut proposed: Option<(Vec<Operation>, Vec<char>)> = None;
     for _ in 0..MAX_TRIALS {
         let Some((added, in_line)) = wanted.operations(text) else {
@@ -504,6 +604,9 @@ pub fn suggest_cleaning<'a>(
     }
     if wanted.unresolved {
         suggestion.manual.push(Manual::UnresolvedSpelling);
+    }
+    for &scalar in &wanted.by_hand {
+        suggestion.manual.push(Manual::AcceptedElsewhere { scalar });
     }
     if let Some((added, in_line)) = &proposed {
         for (scalar, at) in occurrences_inside_a_line(text, in_line) {

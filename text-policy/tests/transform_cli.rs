@@ -241,7 +241,7 @@ fn a_cleaning_the_policy_still_refuses_is_located_in_the_original_and_writes_not
          character, in \"... system was tuned [1[[\\u{0003}]] and the e\u{FB00}ect of ...\"; \
          consider --replace\n\
          pdf.txt:4:1: error[controls-except-lf@1]: U+000C FORM FEED (FF)\n  \
-         to preview a cleaning: text-inspect clean --policy prose@1 --remove U+0003 --remove U+000C -\n  \
+         to preview a cleaning: text-inspect clean --policy prose@1 --remove U+0003 --remove U+000C pdf.txt\n  \
          nothing written: the policy refuses the cleaned text\n"
     );
     let json = pipe(
@@ -274,6 +274,7 @@ fn every_policy_check_lists_its_changes_in_plain_words() {
             "<stdin>:1:1: change[paste-debris@1]: removed U+FEFF ZERO WIDTH NO-BREAK SPACE",
             "<stdin>:1:2: change[cr@1, outer-whitespace@1]: removed U+000D CARRIAGE RETURN (CR)",
             "<stdin>:1:3: change[paste-debris@1]: removed U+200C ZERO WIDTH NON-JOINER",
+            "  the accepted text differs from the input: write it with -o PATH or --write",
         ]
     );
     assert!(!text(&output).contains("(spelling)"));
@@ -338,7 +339,8 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
         let output = pipe(&["--policy", "prose@1", "-"], input.as_bytes());
         assert!(
             text(&output).contains(&format!(
-                "to preview a cleaning: text-inspect clean --policy prose@1 {wanted}"
+                "to preview a cleaning, give the same text on standard input to: text-inspect clean \
+                 --policy prose@1 {wanted}"
             )),
             "{}",
             text(&output)

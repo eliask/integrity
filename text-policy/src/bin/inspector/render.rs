@@ -1844,6 +1844,8 @@ pub(super) fn changed_lines(
 pub(super) struct Hint {
     /// The command, quoted for a shell; `None` when the suggestion has none.
     pub(super) command: Option<String>,
+    /// Whether the command reads standard input, which must be given the same text again.
+    pub(super) piped: bool,
     /// Whether it checks the text again, rather than previewing a cleaning.
     pub(super) check_only: bool,
     /// Each control the command replaces with a space, instead of deleting it, because it stands
@@ -2800,6 +2802,34 @@ pub(super) fn admission(
                                  use U+2060 WORD JOINER where the line must not break, or, if it \
                                  is a signature, add --remove U+FEFF to the cleaning"
                             )?,
+                            Manual::AcceptedElsewhere { scalar } => {
+                                let places: Vec<String> = refused
+                                    .violations()
+                                    .iter()
+                                    .filter(|violation| {
+                                        violation.reason().kind().and_then(MatchKind::scalar)
+                                            == Some(*scalar)
+                                    })
+                                    .filter_map(|violation| location_range(&violation.location()))
+                                    .map(|range| {
+                                        let Position { line, column } = locator.at(range.start);
+                                        format!("{line}:{column}")
+                                    })
+                                    .fold(Vec::new(), |mut places, place| {
+                                        if !places.contains(&place) {
+                                            places.push(place);
+                                        }
+                                        places
+                                    });
+                                writeln!(
+                                    out,
+                                    "  {} is refused at {}, but the policy accepts it elsewhere \
+                                     in the file, so no cleaning removes it: change it by hand \
+                                     there",
+                                    scalar_label(edition, *scalar),
+                                    places.join(", ")
+                                )?;
+                            }
                             _ => {}
                         }
                     }
@@ -2996,23 +3026,26 @@ fn direction_mark_hint(args: &Args, action: text_policy::Action, source: &Source
         },
         b"direction-marks@1",
     ]);
-    let path = source.path.as_encoded_bytes();
-    let dotted = [&b"./"[..], path].concat();
-    words.push(match path {
-        _ if source.stdin => b"-",
-        [b'-', ..] => &dotted,
-        _ => path,
-    });
+    let input = args.input_words();
+    words.extend(input.iter().map(Vec::as_slice));
+    let path = source.command_path();
+    words.push(&path);
     let command = super::change_list::shell_line(&words);
+    let piped = if source.piped() {
+        ", giving it the same text on standard input"
+    } else {
+        ""
+    };
     if repairs {
         format!(
             "a direction mark controls reading order: check how the text reads without it, and if \
-             removing it is right, choose the repair on purpose: {command}"
+             removing it is right, choose the repair on purpose{piped}: {command}"
         )
     } else {
         format!(
             "a direction mark controls reading order: check how the text reads without it; if \
-             the file is reviewed localization data, check it with the marks permitted: {command}"
+             the file is reviewed localization data, check it with the marks permitted{piped}: \
+             {command}"
         )
     }
 }
@@ -3053,7 +3086,12 @@ fn hint_lines(
     } else {
         "to preview a cleaning"
     };
-    writeln!(out, "  {what}: {command}")?;
+    let piped = if hint.piped {
+        ", give the same text on standard input to"
+    } else {
+        ""
+    };
+    writeln!(out, "  {what}{piped}: {command}")?;
     for &(c, at, count, example) in &hint.in_line {
         let place = match at {
             Some(at) => {

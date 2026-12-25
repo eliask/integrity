@@ -118,6 +118,15 @@ impl InputEncoding {
         }
     }
 
+    /// The value of `--encoding` that selects it.
+    const fn option(self) -> &'static str {
+        match self {
+            Self::Utf8 => "utf8",
+            Self::Utf16Le => "utf16le",
+            Self::Utf16Be => "utf16be",
+        }
+    }
+
     const fn id(self) -> &'static str {
         match self {
             Self::Utf8 => "utf-8",
@@ -464,7 +473,10 @@ impl Args {
     fn input_words(&self) -> Vec<Vec<u8>> {
         match self.encoding {
             InputEncoding::Utf8 => Vec::new(),
-            encoding => vec![b"--encoding".to_vec(), encoding.id().as_bytes().to_vec()],
+            encoding => vec![
+                b"--encoding".to_vec(),
+                encoding.option().as_bytes().to_vec(),
+            ],
         }
     }
 
@@ -1605,7 +1617,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 once(encoding.is_some())?;
                 let parsed = value.to_str().and_then(InputEncoding::parse);
                 encoding = Some(parsed.ok_or_else(|| {
-                    invalid_value(option, &value, "expected utf8, utf16le or utf16be")
+                    invalid_value(option, &value, "expected utf8, utf16le or utf16be, also written utf-8, utf-16le and utf-16be, in lower case")
                 })?);
             }
             "--policy" | "--policy-string" => {
@@ -2670,6 +2682,12 @@ impl<'a> Source<'a> {
         )
     }
 
+    /// Whether the input is standard input with no name, so a suggested command reads it from
+    /// standard input again.
+    fn piped(&self) -> bool {
+        self.stdin && self.name == "-"
+    }
+
     /// The input as a word of a suggested command, so it reads what the check read: the path, or
     /// for standard input the name `--stdin-filename` gave it, the file it came from, else `-`.
     fn command_path(&self) -> Vec<u8> {
@@ -3107,6 +3125,8 @@ fn suggest(
         if suggestion.ingress() == Some(BomMode::StripEncodedSignature) {
             words.extend([b"--bom".to_vec(), b"strip-encoded-signature".to_vec()]);
         }
+        // The input options, so the command reads the input as the check did.
+        words.extend(args.input_words());
         if prior.is_some() {
             for label in &args.transform_labels {
                 match label.split_once(' ') {
@@ -3124,13 +3144,7 @@ fn suggest(
                     .map(String::into_bytes),
             );
         }
-        // A path that starts with `-` would read as an option, or as standard input.
-        let path = source.path.as_encoded_bytes();
-        words.push(match path {
-            _ if source.stdin => b"-".to_vec(),
-            [b'-', ..] => [&b"./"[..], path].concat(),
-            _ => path.to_vec(),
-        });
+        words.push(source.command_path());
         let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
         change_list::shell_line(&words)
     });
@@ -3156,6 +3170,7 @@ fn suggest(
         .collect();
     Some(render::Hint {
         command,
+        piped: source.piped(),
         check_only,
         in_line,
         spelled: suggestion.spelled().to_vec(),

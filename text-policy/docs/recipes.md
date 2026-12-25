@@ -22,6 +22,7 @@ A refused commit shows the file, line and column:
 ```text
 trojan.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)
 trojan.rs:1:11: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE
+  to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls trojan.rs
 ```
 
 `source@1` reads the literal bytes: an escape spelling such as `\u202E` in a string passes, and it cannot tell an identifier from a string or a comment.
