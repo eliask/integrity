@@ -2,6 +2,7 @@
 // DO NOT EDIT BY HAND.
 
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
+use crate::PresetId;
 
 /// In `RuleId::ALL` order.
 pub(crate) static RULES: [RuleText; 32] = [
@@ -366,18 +367,24 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         title: "Single-line label",
         summary: "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one.",
         description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, object placeholders and direction marks, which control reading order, and removes word joiners. An empty result passes unless a minimum length is set.",
+        bom: PresetId::LABEL_V1.bom(),
+        rules: PresetId::LABEL_V1.expansion(),
     },
     PresetText {
         id: "prose@1",
         title: "Multiline prose",
         summary: "For plain multiline text. Keeps spacing within lines and the author's choices about where words and numbers may break.",
         description: "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants, soft hyphens and word joiners between visible characters. For CommonMark bodies, permit line-end whitespace.",
+        bom: PresetId::PROSE_V1.bom(),
+        rules: PresetId::PROSE_V1.expansion(),
     },
     PresetText {
         id: "source@1",
         title: "Literal source text",
         summary: "For source code, configuration and other files checked as they are stored. Refuses direction controls and marks, terminal controls and the hidden characters no writing system explains; changes nothing.",
         description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Reads one encoding signature at the start of a file's bytes as its encoding, except directly before #!. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed, a carriage return before a line feed and a form feed alone on its line. No repairs, normalization, trimming, repertoire or length limit.",
+        bom: PresetId::SOURCE_V1.bom(),
+        rules: PresetId::SOURCE_V1.expansion(),
     },
 ];
 

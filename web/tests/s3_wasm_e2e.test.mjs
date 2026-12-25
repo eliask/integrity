@@ -139,6 +139,9 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", as
 
   const catalogue = bridge.getCatalogue();
   assert.ok(Array.isArray(catalogue.presets) && catalogue.presets.length >= 2);
+  for (const preset of catalogue.presets) {
+    assert.equal(preset.bom, preset.id === "source@1" ? "strip" : "text", preset.id);
+  }
   assert.ok(Array.isArray(catalogue.packs) && catalogue.packs.length >= 4);
   assert.ok(Array.isArray(catalogue.rules) && catalogue.rules.length >= 20);
 

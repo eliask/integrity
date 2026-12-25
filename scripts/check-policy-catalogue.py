@@ -514,6 +514,7 @@ def render_library_catalogue(
         "// DO NOT EDIT BY HAND.",
         "",
         "use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};",
+        "use crate::PresetId;",
         "",
         "/// In `RuleId::ALL` order.",
         f"pub(crate) static RULES: [RuleText; {len(rule_order)}] = [",
@@ -536,12 +537,16 @@ def render_library_catalogue(
     lines.extend(["];", "", "/// In `PresetId::ALL` order.", f"pub(crate) static PRESETS: [PresetText; {len(preset_order)}] = ["])
     for fid in preset_order:
         f = fields[fid]
+        base, ver = fid.split("@")
+        const = f"{base.replace('-', '_').upper()}_V{ver}"
         lines.extend([
             "    PresetText {",
             f"        id: {rust_str(fid)},",
             f"        title: {rust_str(f['title'])},",
             f"        summary: {rust_str(f['summary'])},",
             f"        description: {rust_str(f['description'])},",
+            f"        bom: PresetId::{const}.bom(),",
+            f"        rules: PresetId::{const}.expansion(),",
             "    },",
         ])
     lines.extend(["];", "", "/// In `PackId::ALL` order.", f"pub(crate) static PACKS: [PackText; {len(pack_order)}] = ["])

@@ -1827,6 +1827,13 @@ test("a refusal groups its findings in UTF-16 units and says what it did not che
     ["repairs", "rules", "normalization", "limits"],
   );
   assert.ok(catalogue.rules.every((rule) => rule.next_step.length > 0));
+  for (const preset of catalogue.presets) {
+    withPolicy({ edition: EDITION_ID, preset: preset.id }, (built) => {
+      const settings = built.settings();
+      assert.equal(preset.bom, settings.bom, preset.id);
+      assert.deepEqual(preset.rules, settings.actions, preset.id);
+    });
+  }
 });
 
 test("too large to check names the resource, its maximum and the size", () => {

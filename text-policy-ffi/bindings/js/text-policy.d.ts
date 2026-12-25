@@ -408,8 +408,9 @@ export interface CataloguePack {
   summary: string;
   title: string;
 }
-/** A preset and the action it sets for each rule. */
+/** A preset, its byte-order-mark handling and the action it sets for each rule. */
 export interface CataloguePreset {
+  bom: "text" | "strip";
   description: string;
   id: string;
   rules: Record<string, "reject" | "repair">;

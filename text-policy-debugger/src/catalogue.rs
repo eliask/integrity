@@ -3,7 +3,7 @@
 use std::fmt::{self, Write as _};
 
 use text_policy::inspection::review;
-use text_policy::{Check, Edition, PackId, PresetId, RuleId, catalogue};
+use text_policy::{BomMode, Check, Edition, PackId, PresetId, RuleId, catalogue};
 
 use crate::codec::{CORE_OPTIONS, FallibleString, write_str};
 use crate::generated_catalogue::{ExampleDoc, entry_doc};
@@ -136,7 +136,14 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
             return Err(fmt::Error);
         };
         let text = catalogue::preset(preset);
-        out.write_str("{\"description\":")?;
+        let bom = match preset.bom() {
+            BomMode::Text => "text",
+            BomMode::StripEncodedSignature => "strip",
+            _ => return Err(fmt::Error),
+        };
+        out.write_str("{\"bom\":")?;
+        write_str(out, bom)?;
+        out.write_str(",\"description\":")?;
         write_str(out, text.description)?;
         out.write_str(",\"doc_target\":")?;
         write_str(out, doc.doc_target)?;

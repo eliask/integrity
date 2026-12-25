@@ -358,6 +358,11 @@ class TestTextPolicyBindings(unittest.TestCase):
         catalogue = tp.catalogue()
         self.assertEqual([check["id"] for check in catalogue["checks"]], ["repairs", "rules", "normalization", "limits"])
         self.assertTrue(all(rule["next_step"] for rule in catalogue["rules"]))
+        for preset in catalogue["presets"]:
+            with tp.Policy.build(edition=EDITION_ID, preset=preset["id"]) as built:
+                settings = built.settings
+                self.assertEqual(preset["bom"], settings["bom"], preset["id"])
+                self.assertEqual(preset["rules"], settings["actions"], preset["id"])
 
     def test_a_refusal_names_its_input_form_and_units_as_a_pass_does(self) -> None:
         options = tp.Options.for_max_input(1024)

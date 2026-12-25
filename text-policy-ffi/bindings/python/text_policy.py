@@ -778,8 +778,9 @@ class CataloguePack(TypedDict):
 
 
 class CataloguePreset(TypedDict):
-    """A preset and the action it sets for each rule."""
+    """A preset, its byte-order-mark handling and the action it sets for each rule."""
 
+    bom: Literal["text", "strip"]
     description: str
     id: str
     rules: dict[str, Literal["reject", "repair"]]

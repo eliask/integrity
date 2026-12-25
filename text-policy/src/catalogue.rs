@@ -15,8 +15,8 @@ use std::fmt;
 use crate::generated_catalogue as text;
 use crate::inspection::review;
 use crate::{
-    Check, ConflictCause, Direction, Edition, EncodingErrorKind, MatchKind, PackId, PresetId,
-    Reason, Resource, RuleId, Unit,
+    Action, BomMode, Check, ConflictCause, Direction, Edition, EncodingErrorKind, MatchKind,
+    PackId, PresetId, Reason, Resource, RuleId, Unit,
 };
 
 /// A rule's name and explanation.
@@ -57,7 +57,7 @@ impl RuleText {
     }
 }
 
-/// A preset's name and explanation.
+/// A preset's name, settings and explanation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PresetText {
@@ -65,6 +65,10 @@ pub struct PresetText {
     pub title: &'static str,
     pub summary: &'static str,
     pub description: &'static str,
+    /// The byte-order-mark handling this preset sets (`StripEncodedSignature` for `source@1`).
+    pub bom: BomMode,
+    /// The rules this preset sets, in ASCII ID order. Every other rule permits.
+    pub rules: &'static [(RuleId, Action)],
 }
 
 /// A pack's name and explanation.
@@ -306,7 +310,7 @@ pub fn explain(id: &str) -> Option<Explanation> {
 ///
 /// `{"checks":[{"explanation","id","title"}],"editions":[{"digest","id"}],
 /// "packs":[{"description","id","short_label","summary","title"}],
-/// "presets":[{"description","id","rules":{"cr@1":"repair",...},"summary","title"}],
+/// "presets":[{"bom","description","id","rules":{"cr@1":"repair",...},"summary","title"}],
 /// "reasons":[{"explanation","found","id","next_step","noun"}],"review_reasons":[{"class",
 /// "explanation","found","id","label","next_step","noun"}],"rules":[{"can_repair",
 /// "content_label"?,"description","found","id","next_step","noun","repair_effect"?,"summary",
@@ -343,7 +347,12 @@ pub fn write_json(out: &mut dyn fmt::Write) -> fmt::Result {
     for (i, &preset_id) in PresetId::ALL.iter().enumerate() {
         comma(out, i)?;
         let entry = preset(preset_id);
-        field(out, "{\"description\":", entry.description)?;
+        let bom = match entry.bom {
+            BomMode::Text => "text",
+            BomMode::StripEncodedSignature => "strip",
+        };
+        field(out, "{\"bom\":", bom)?;
+        field(out, ",\"description\":", entry.description)?;
         field(out, ",\"id\":", entry.id)?;
         out.write_str(",\"rules\":{")?;
         // JCS orders keys by UTF-16 code units, which for ASCII IDs is byte order.
@@ -465,7 +474,15 @@ mod tests {
         }
         for &id in PresetId::ALL {
             assert_eq!(preset(id).id, id.as_str());
+            assert_eq!(preset(id).bom, id.bom());
+            assert_eq!(preset(id).rules, id.expansion());
         }
+        assert_eq!(
+            preset(PresetId::SOURCE_V1).bom,
+            BomMode::StripEncodedSignature
+        );
+        assert_eq!(preset(PresetId::PROSE_V1).bom, BomMode::Text);
+        assert_eq!(preset(PresetId::LABEL_V1).bom, BomMode::Text);
         for &id in PackId::ALL {
             assert_eq!(pack(id).id, id.as_str());
         }
@@ -503,6 +520,8 @@ mod tests {
         let mut json = String::new();
         write_json(&mut json).unwrap();
         assert!(json.contains("\"noun\":\"a character this field does not accept\""));
+        assert!(json.contains("{\"bom\":\"strip\",\"description\":"));
+        assert!(json.contains("{\"bom\":\"text\",\"description\":"));
         let limit = Reason::Limit {
             unit: Unit::Graphemes,
             direction: Direction::Min,

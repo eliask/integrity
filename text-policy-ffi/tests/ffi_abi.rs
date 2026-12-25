@@ -3263,6 +3263,8 @@ fn findings_checks_and_explanations_need_no_json() {
         let catalogue = read_sized_json(|b, c, l| tp_catalogue_json(b, c, l)).unwrap_or_else(|e| e);
         assert!(parse_json(&catalogue).is_ok());
         assert!(catalogue.contains("\"id\":\"repertoire:unsupported_spelling\""));
+        assert!(catalogue.contains("{\"bom\":\"strip\",\"description\":"));
+        assert!(catalogue.contains("{\"bom\":\"text\",\"description\":"));
 
         let mut sized = tp_options_t::default();
         assert_eq!(
