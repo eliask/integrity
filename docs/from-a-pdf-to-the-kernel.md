@@ -2,7 +2,7 @@
 
 How copying a mathematical formula led to an investigation across the computing stack, including a NetBSD kernel defect that source history traces to 2011.
 
-A printed `]` copied from an arXiv PDF in Firefox arrived on the clipboard as U+0003, the character a terminal reads as Ctrl+C. Pasted into `cat >> file`, it interrupted `cat`, and the shell ran the lines after it as commands. Finding out why took us through PDF text extractors, terminals, terminal multiplexers, shells and their line editors, the kernel's terminal device on Linux, and finally the BSD kernels, whose terminal devices offer a better primitive on paper. Each layer held part of the answer, and each answer raised the next question. Every finding is listed below with its evidence and where it stands upstream. [The incident](../paste/cases/pdf-to-terminal.md) · [What a paste must guarantee](../paste/docs/model.md)
+A printed `]` copied from an arXiv PDF in Firefox arrived on the clipboard as U+0003, the character a terminal reads as Ctrl+C. Pasted into `cat >> file`, it interrupted `cat`, and the shell ran the lines after it as commands. This page records every finding across PDF extractors, terminals, multiplexers, shells, Linux and BSD kernels, with its evidence and upstream status. To protect your terminal today, start with [terminal paste settings](../paste/mitigations/terminals.md). [The incident](../paste/cases/pdf-to-terminal.md) · [What a paste must guarantee](../paste/docs/model.md)
 
 <!-- BEGIN TABLE: findings-summary -->
 
@@ -26,7 +26,7 @@ Four terms recur. The **tty** is the kernel's terminal device: it turns Ctrl+C i
 
 ## Everything found, in order
 
-Each row is one observable discrepancy. **Found** is the date it was first recorded in this repository or reported. The second table gives, for the same rows, the earliest occurrence we established and on what basis, the upstream trackers, whether the behaviour was measured again after an upstream change, and the finding that led to it. A dash means no upstream report is linked from this repository.
+Each entry is one observable discrepancy. **Found** is the date it was first recorded in this repository or reported. The second list gives, for the same entries, the earliest occurrence established and on what basis, the upstream trackers, whether the behaviour was measured again after an upstream change, and the finding that led to it. A dash means no upstream report is linked from this repository.
 
 - **Class.** A *defect* is behaviour that does not do what its own documentation or evident purpose says. A *limitation* is a boundary of what a layer can do alone. A *trade-off* is a change that fixes one problem and costs another. A *specification gap* is something the specification leaves undefined, so correct implementations disagree.
 - **Property.** *Interpretation*: data is acted on as control. *Framing*: the start or end of a paste is lost or forged. *Recipient continuity*: a paste reaches a program other than the intended one. *Fidelity*: the text arrives changed. *Implementation*: the component does not do what it documents. *Delivery*: data is lost while success is reported. *Observability*: the receiver cannot tell. *State lifetime*: a setting or mode outlives the operation it belongs to. *Interoperability*: layers disagree about the same thing.
@@ -914,13 +914,13 @@ A guard that keeps NOFLSH on and drains queued input after an interrupt brought 
 
 ### The kernel tty
 
-The tty is where a pasted U+0003 turns into an interrupt, so it is also where a better primitive would have to live. We read the code of five systems and ran the two that have records. None of the BSD defects below has been reported to its project yet. The Linux entries come from reading the 6.18 source; the measurements on Linux are still running.
+The tty is where a pasted U+0003 turns into an interrupt, so it is also where a better primitive would have to live. We read the code of five systems and ran the two that have records. None of the BSD defects below has been reported to its project yet. The Linux entries come from reading the 6.18 source; [check.py](../paste/evidence/linux-man-pages/check.py) confirms F-048 to F-050 on a 7.4-rc7 kernel, and [What the kernel could do](what-the-kernel-could-do.md) gives the Linux measurements of paste delivery.
 
 <details>
 <summary>Linux 6.18: what the source says</summary>
 
 - An interrupt flush discards only what the line discipline already holds, and the rest of the same write keeps arriving afterwards. That is how a later line can run after U+0003.
-- termios(3) says `VLNEXT` is recognized when `IEXTEN` is set. Linux also requires canonical mode, while OpenBSD, FreeBSD and XNU need only `IEXTEN`. A first check on 6.18 agrees. F-048
+- termios(3) says `VLNEXT` is recognized when `IEXTEN` is set. Linux also requires canonical mode, while OpenBSD, FreeBSD and XNU need only `IEXTEN`. A check on 7.4-rc7 agrees. F-048
 - Packet mode reports flushes, output stop and start, and whether flow control is in effect. With `EXTPROC` set it also reports that the slave's settings were written, without the settings, and TIOCPKT(2const) documents neither. It reports nothing about window size, the foreground group or other settings changes. F-049
 - termios(3) says noncanonical mode does no input processing, but the code still applies `ISIG`, `IXON`, carriage-return and newline mapping, and `ISTRIP`. F-050
 - A canonical line longer than 4,095 bytes arrives cut, with no error to the writer. F-051
