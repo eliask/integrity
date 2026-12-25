@@ -2293,14 +2293,46 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
 
 /// Git's binary-buffer probe size: a NUL byte in the first 8,000 bytes marks a file as binary.
 const BINARY_PROBE_BYTES: usize = 8_000;
+/// First read target: large enough for git's 8,000-byte binary probe and most repository files.
+const FIRST_READ_BYTES: usize = 65_536;
+/// Upper bound on pre-allocation from `stat.len()`, avoiding huge allocations on sparse files.
+const MAX_SIZE_HINT_BYTES: usize = 16 * 1024 * 1024;
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const OPEN_NONBLOCK_FLAG: Option<i32> = Some(0x800);
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly",
+))]
+const OPEN_NONBLOCK_FLAG: Option<i32> = Some(0x4);
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly",
+)))]
+const OPEN_NONBLOCK_FLAG: Option<i32> = None;
+
+fn read_bounded(reader: impl Read, limit: usize, size_hint: Option<usize>) -> io::Result<Vec<u8>> {
+    let cap = limit.saturating_add(1);
+    let cap_u64 = u64::try_from(cap).unwrap_or(u64::MAX);
+    let prealloc = size_hint.map_or(0, |h| h.min(cap).min(MAX_SIZE_HINT_BYTES));
+    let mut bytes = Vec::with_capacity(prealloc);
+    reader.take(cap_u64).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
 
 fn read_input(path: &OsStr, limit: usize) -> io::Result<Vec<u8>> {
-    fn read_bounded(reader: impl Read, limit: usize) -> io::Result<Vec<u8>> {
-        let cap = u64::try_from(limit.saturating_add(1)).unwrap_or(u64::MAX);
-        let mut bytes = Vec::new();
-        reader.take(cap).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    }
     if path == "-" {
         // With no file named, a run waiting on the terminal looks frozen.
         if io::IsTerminal::is_terminal(&io::stdin()) {
@@ -2309,9 +2341,16 @@ fn read_input(path: &OsStr, limit: usize) -> io::Result<Vec<u8>> {
                  Ctrl+D at the start of a line; to check a file, give its name",
             );
         }
-        read_bounded(io::stdin().lock(), limit)
+        read_bounded(io::stdin().lock(), limit, None)
     } else {
-        read_bounded(File::open(Path::new(path))?, limit)
+        let file = File::open(Path::new(path))?;
+        let size_hint = file
+            .metadata()
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .and_then(|meta| usize::try_from(meta.len()).ok())
+            .filter(|&len| len > 0);
+        read_bounded(file, limit, size_hint)
     }
 }
 
@@ -2320,38 +2359,83 @@ enum Probed {
     Binary { at: usize, probe: Vec<u8> },
 }
 
-/// Read at most `BINARY_PROBE_BYTES` bytes first; if a NUL byte appears there, return it
-/// immediately without reading the rest. Otherwise continue reading up to `limit + 1` bytes total.
-fn read_input_skip_binary(path: &OsStr, limit: usize) -> io::Result<Probed> {
-    fn probe_and_read(mut reader: impl Read, limit: usize) -> io::Result<Probed> {
-        let mut bytes = Vec::new();
-        reader
-            .by_ref()
-            .take(BINARY_PROBE_BYTES as u64)
-            .read_to_end(&mut bytes)?;
-        if let Some(at) = bytes.iter().position(|&b| b == 0) {
-            return Ok(Probed::Binary { at, probe: bytes });
+/// Read the first chunk (at least `BINARY_PROBE_BYTES`, up to `FIRST_READ_BYTES`) in one buffer;
+/// if a NUL byte appears in the first `BINARY_PROBE_BYTES` bytes, return immediately without
+/// reading the rest. Otherwise continue reading up to `limit + 1` bytes total.
+fn probe_and_read(
+    mut reader: impl Read,
+    limit: usize,
+    size_hint: Option<usize>,
+) -> io::Result<Probed> {
+    let cap = limit.saturating_add(1);
+    let first_cap = cap.clamp(BINARY_PROBE_BYTES, FIRST_READ_BYTES);
+    let mut filled = 0usize;
+    let mut checked = 0usize;
+    let mut hit_eof = false;
+    let mut bytes = Vec::new();
+    let target_init = size_hint.map_or(first_cap, |h| h.saturating_add(1).clamp(1, first_cap));
+    bytes.resize(target_init, 0);
+
+    while filled < first_cap {
+        if filled == bytes.len() {
+            let grow = (first_cap - filled).min(FIRST_READ_BYTES);
+            bytes.resize(filled + grow, 0);
         }
-        let cap = limit.saturating_add(1);
-        if bytes.len() > cap {
-            bytes.truncate(cap);
-        } else if bytes.len() == BINARY_PROBE_BYTES && bytes.len() < cap {
-            let remaining = u64::try_from(cap - bytes.len()).unwrap_or(u64::MAX);
-            reader.take(remaining).read_to_end(&mut bytes)?;
+        let Some(dst) = bytes.get_mut(filled..) else {
+            break;
+        };
+        match reader.read(dst) {
+            Ok(0) => {
+                hit_eof = true;
+                break;
+            }
+            Ok(n) => {
+                filled += n;
+                let probe_end = filled.min(BINARY_PROBE_BYTES);
+                if checked < probe_end {
+                    if let Some(rel) = bytes
+                        .get(checked..probe_end)
+                        .and_then(|slice| slice.iter().position(|&b| b == 0))
+                    {
+                        let at = checked + rel;
+                        bytes.truncate(probe_end);
+                        return Ok(Probed::Binary { at, probe: bytes });
+                    }
+                    checked = probe_end;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
         }
-        Ok(Probed::Text(bytes))
     }
-    if path == "-" {
-        if io::IsTerminal::is_terminal(&io::stdin()) {
-            warn(
-                "text-inspect: reading the text from the terminal: type or paste it, then press \
-                 Ctrl+D at the start of a line; to check a file, give its name",
-            );
+    bytes.truncate(filled);
+
+    if bytes.len() > cap {
+        bytes.truncate(cap);
+    } else if !hit_eof && bytes.len() < cap {
+        if let Some(h) = size_hint {
+            let want = h.min(cap).min(MAX_SIZE_HINT_BYTES);
+            if want > bytes.len() {
+                bytes.reserve(want - bytes.len());
+            }
         }
-        probe_and_read(io::stdin().lock(), limit)
-    } else {
-        probe_and_read(File::open(Path::new(path))?, limit)
+        let remaining = u64::try_from(cap - bytes.len()).unwrap_or(u64::MAX);
+        reader.take(remaining).read_to_end(&mut bytes)?;
     }
+    Ok(Probed::Text(bytes))
+}
+
+fn open_for_read(path: &OsStr, nonblock: bool) -> io::Result<File> {
+    #[cfg(unix)]
+    if nonblock && let Some(flags) = OPEN_NONBLOCK_FLAG {
+        use std::os::unix::fs::OpenOptionsExt;
+        return std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(flags)
+            .open(Path::new(path));
+    }
+    let _ = nonblock;
+    File::open(Path::new(path))
 }
 
 /// What a report concludes. Each conclusion has its own JSON outcome and human verdict.
@@ -2655,12 +2739,11 @@ fn not_a_file(path: &OsStr) -> Option<&'static str> {
     }
 }
 
-/// What `path` is when it is neither a regular file nor a directory, such as a named pipe or a
+/// What `kind` is when it is neither a regular file nor a directory, such as a named pipe or a
 /// device, which `--skip-binary` leaves unread: a pipe with no writer would wait for ever.
 #[cfg(unix)]
-fn not_a_regular_file(path: &OsStr) -> Option<&'static str> {
+fn file_type_non_regular(kind: std::fs::FileType) -> Option<&'static str> {
     use std::os::unix::fs::FileTypeExt;
-    let kind = std::fs::metadata(path).ok()?.file_type();
     if kind.is_fifo() {
         Some("a named pipe")
     } else if kind.is_char_device() || kind.is_block_device() {
@@ -2673,8 +2756,38 @@ fn not_a_regular_file(path: &OsStr) -> Option<&'static str> {
 }
 
 #[cfg(not(unix))]
+fn file_type_non_regular(_: std::fs::FileType) -> Option<&'static str> {
+    None
+}
+
+/// What `path` is when it is neither a regular file nor a directory, by `stat`.
+#[cfg(unix)]
+fn not_a_regular_file(path: &OsStr) -> Option<&'static str> {
+    file_type_non_regular(std::fs::metadata(path).ok()?.file_type())
+}
+
+#[cfg(not(unix))]
 fn not_a_regular_file(_: &OsStr) -> Option<&'static str> {
     None
+}
+
+fn dir_failure(path: &OsStr, skip_binary: bool) -> Failure {
+    let link = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+    let what = if link {
+        "a symbolic link to a directory"
+    } else {
+        "a directory"
+    };
+    if skip_binary {
+        Failure::Skipped(format!("not a file ({what})"))
+    } else {
+        Failure::Input(Problem::plain(format!(
+            "cannot read {} ({what}); text-inspect reads files and does not search directories: \
+             list the files with git ls-files -z or find -type f -print0 and give the list to \
+             --files-from - --null, or add --skip-binary to skip what is not a file",
+            quote(path)
+        )))
+    }
 }
 
 /// One input of a batch: the path it was given as, the name reports give it and the name a
@@ -2749,27 +2862,96 @@ impl<'a> Source<'a> {
         {
             return Err(Failure::Skipped(changed_lines::SYMLINK.to_owned()));
         }
-        if let Some(what) = not_a_file(path) {
-            if self.skip_binary {
-                return Err(Failure::Skipped(format!("not a file ({what})")));
+        if self.stdin {
+            if io::IsTerminal::is_terminal(&io::stdin()) {
+                warn(
+                    "text-inspect: reading the text from the terminal: type or paste it, then \
+                     press Ctrl+D at the start of a line; to check a file, give its name",
+                );
             }
-            let advice = if what.ends_with("directory") {
-                "text-inspect reads files and does not search directories: list the files with \
-                 git ls-files -z or find -type f -print0 and give the list to --files-from - \
-                 --null, or add --skip-binary to skip what is not a file"
+            return if self.skip_binary {
+                match probe_and_read(io::stdin().lock(), limit, None) {
+                    Ok(Probed::Text(bytes)) => Ok(bytes),
+                    Ok(Probed::Binary { at, probe }) => {
+                        let hint = render::encoding_hint(&probe, InputEncoding::Utf8, false)
+                            .map_or_else(String::new, |hint| format!("; {hint}"));
+                        Err(Failure::Skipped(format!(
+                            "not text (a NUL byte at byte {at}){hint}"
+                        )))
+                    }
+                    Err(error) => Err(Failure::Input(Problem::io(
+                        format_args!("cannot read {}", quote(path)),
+                        &error,
+                    ))),
+                }
             } else {
-                "add --skip-binary to skip what is not a file"
+                read_bounded(io::stdin().lock(), limit, None).map_err(|error| {
+                    Failure::Input(Problem::io(
+                        format_args!("cannot read {}", quote(path)),
+                        &error,
+                    ))
+                })
             };
-            return Err(Failure::Input(Problem::plain(format!(
-                "cannot read {} ({what}); {advice}",
-                quote(path)
-            ))));
         }
-        if let Some(what) = not_a_regular_file(path).filter(|_| self.skip_binary && !self.stdin) {
+        // On platforms without a static O_NONBLOCK flag, probe non-regular files before open.
+        if OPEN_NONBLOCK_FLAG.is_none()
+            && self.skip_binary
+            && let Some(what) = not_a_regular_file(path)
+        {
             return Err(Failure::Skipped(format!("not a regular file ({what})")));
         }
+        let file = match open_for_read(path, self.skip_binary) {
+            Ok(file) => file,
+            Err(error) => {
+                if let Some(what) = not_a_file(path) {
+                    if self.skip_binary {
+                        return Err(Failure::Skipped(format!("not a file ({what})")));
+                    }
+                    let advice = if what.ends_with("directory") {
+                        "text-inspect reads files and does not search directories: list the files \
+                         with git ls-files -z or find -type f -print0 and give the list to \
+                         --files-from - --null, or add --skip-binary to skip what is not a file"
+                    } else {
+                        "add --skip-binary to skip what is not a file"
+                    };
+                    return Err(Failure::Input(Problem::plain(format!(
+                        "cannot read {} ({what}); {advice}",
+                        quote(path)
+                    ))));
+                }
+                if self.skip_binary
+                    && let Some(what) = not_a_regular_file(path)
+                {
+                    return Err(Failure::Skipped(format!("not a regular file ({what})")));
+                }
+                // Why a listed input may not exist is said once, after the batch's summary.
+                return Err(Failure::Input(Problem::io(
+                    format_args!("cannot read {}", quote(path)),
+                    &error,
+                )));
+            }
+        };
+        let meta = file.metadata().map_err(|error| {
+            Failure::Input(Problem::io(
+                format_args!("cannot read {}", quote(path)),
+                &error,
+            ))
+        })?;
+        if meta.is_dir() {
+            return Err(dir_failure(path, self.skip_binary));
+        }
+        if self.skip_binary
+            && let Some(what) = file_type_non_regular(meta.file_type())
+        {
+            return Err(Failure::Skipped(format!("not a regular file ({what})")));
+        }
+        let size_hint = meta
+            .is_file()
+            .then(|| usize::try_from(meta.len()).ok())
+            .flatten()
+            .filter(|&len| len > 0);
         if self.skip_binary {
-            return match read_input_skip_binary(path, limit) {
+            return match probe_and_read(file, limit, size_hint) {
                 Ok(Probed::Text(bytes)) => Ok(bytes),
                 Ok(Probed::Binary { at, probe }) => {
                     let hint = render::encoding_hint(&probe, InputEncoding::Utf8, false)
@@ -2784,16 +2966,12 @@ impl<'a> Source<'a> {
                 ))),
             };
         }
-        match read_input(path, limit) {
-            Ok(bytes) => Ok(bytes),
-            Err(error) => {
-                // Why a listed input may not exist is said once, after the batch's summary.
-                Err(Failure::Input(Problem::io(
-                    format_args!("cannot read {}", quote(path)),
-                    &error,
-                )))
-            }
-        }
+        read_bounded(file, limit, size_hint).map_err(|error| {
+            Failure::Input(Problem::io(
+                format_args!("cannot read {}", quote(path)),
+                &error,
+            ))
+        })
     }
 
     /// `error` with this input's real length, when it is a regular file.
