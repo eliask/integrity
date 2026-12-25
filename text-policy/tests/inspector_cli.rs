@@ -7660,3 +7660,75 @@ fn reject_repairs_refuses_what_prose_would_repair_and_allows_override() {
     );
     assert_eq!(nfc_ok.status.code(), Some(0), "{}", text(&nfc_ok));
 }
+
+#[test]
+fn policy_pass_carries_review_note_in_json_jsonl_and_sarif() {
+    let dir = scratch(
+        "review-note-formats",
+        &[
+            ("warn.txt", "p\u{0430}ypal\n".as_bytes()),
+            ("clean.txt", b"plain text\n"),
+        ],
+    );
+
+    let run = |args: &[&str]| {
+        command()
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    // Passing file with review warning carries review_note in JSON and JSONL, and note in SARIF.
+    let json_warn = run(&["--policy", "source@1", "--format", "json", "warn.txt"]);
+    assert_eq!(json_warn.status.code(), Some(0), "{}", text(&json_warn));
+    let doc = Json::parse(&json_warn.stdout);
+    assert_eq!(doc.field("outcome").text(), "pass");
+    assert_eq!(doc.field("review_note").field("warnings").num(), 1);
+    assert!(
+        doc.field("review_note")
+            .field("command")
+            .text()
+            .contains("warn.txt")
+    );
+    assert!(!text(&json_warn).contains("\"review\":"));
+
+    let jsonl_warn = run(&["--policy", "source@1", "--format", "jsonl", "warn.txt"]);
+    assert_eq!(jsonl_warn.status.code(), Some(0), "{}", text(&jsonl_warn));
+    let line = Json::parse(jsonl_warn.stdout.trim_ascii());
+    assert_eq!(line.field("outcome").text(), "pass");
+    assert_eq!(line.field("review_note").field("warnings").num(), 1);
+
+    let sarif_warn = run(&["--policy", "source@1", "--format", "sarif", "warn.txt"]);
+    assert_eq!(sarif_warn.status.code(), Some(0), "{}", text(&sarif_warn));
+    let sarif_text = text(&sarif_warn);
+    assert!(sarif_text.contains("\"ruleId\":\"review-warnings\""), "{sarif_text}");
+    assert!(sarif_text.contains("\"level\":\"note\""), "{sarif_text}");
+    assert!(sarif_text.contains("the review warns about 1 place (run text-inspect warn.txt)"), "{sarif_text}");
+    assert!(sarif_text.contains("\"id\":\"review-warnings\""), "{sarif_text}");
+
+    // Clean passing file omits review_note and SARIF result.
+    let json_clean = run(&["--policy", "source@1", "--format", "json", "clean.txt"]);
+    assert_eq!(json_clean.status.code(), Some(0), "{}", text(&json_clean));
+    assert!(!text(&json_clean).contains("review_note"));
+    let sarif_clean = run(&["--policy", "source@1", "--format", "sarif", "clean.txt"]);
+    assert_eq!(sarif_clean.status.code(), Some(0), "{}", text(&sarif_clean));
+    assert!(!text(&sarif_clean).contains("review-warnings"));
+
+    // Unfinished review (--storage-bytes 0) reports review_note.unfinished.
+    let json_unfin = run(&[
+        "--policy",
+        "source@1",
+        "--storage-bytes",
+        "0",
+        "--format",
+        "json",
+        "warn.txt",
+    ]);
+    assert_eq!(json_unfin.status.code(), Some(0), "{}", text(&json_unfin));
+    let unfin_doc = Json::parse(&json_unfin.stdout);
+    assert_eq!(unfin_doc.field("outcome").text(), "pass");
+    assert!(!unfin_doc.field("review_note").field("unfinished").text().is_empty());
+
+    let _ = std::fs::remove_dir_all(dir);
+}

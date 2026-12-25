@@ -2903,7 +2903,12 @@ fn run_admission(
     // U+FEFF left at its start is text.
     let review_note = match admission {
         Admission::Pass(accepted)
-            if recipe.is_none() && args.format == Format::Text && !args.quiet =>
+            if recipe.is_none()
+                && matches!(
+                    args.format,
+                    Format::Text | Format::Json | Format::Jsonl | Format::Sarif
+                )
+                && !args.quiet =>
         {
             review_note(
                 args,

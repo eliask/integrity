@@ -2856,6 +2856,19 @@ pub(super) fn admission(
                 )?;
             }
             json_cleaning(out, args, cut, edition, report_of)?;
+            match report_of.review.as_ref() {
+                Some(ReviewNote::Warns(warnings, command)) => {
+                    out.write_str(",\"review_note\":{\"command\":")?;
+                    records::string(out, command, true)?;
+                    write!(out, ",\"warnings\":{warnings}}}")?;
+                }
+                Some(ReviewNote::Unfinished(reason)) => {
+                    out.write_str(",\"review_note\":{\"unfinished\":")?;
+                    records::string(out, reason, true)?;
+                    out.write_char('}')?;
+                }
+                None => {}
+            }
             file_checks(out, args, edition, &source.display, &mut locator, checks)?;
             if writes {
                 out.write_str(",\"written\":")?;
@@ -2892,6 +2905,28 @@ pub(super) fn admission(
                     cleaned,
                     report_of.review.as_ref(),
                 )?;
+                if args.format == Format::Sarif
+                    && let Some(review) = report_of.review.as_ref()
+                {
+                    let message = match review {
+                        ReviewNote::Warns(warnings, command) => format!(
+                            "the review warns about {warnings} place{} (run {command})",
+                            s(*warnings)
+                        ),
+                        ReviewNote::Unfinished(reason) => {
+                            format!("the review did not finish: {reason}")
+                        }
+                    };
+                    diagnostic::line(
+                        out,
+                        diagnostic::Style::Sarif,
+                        &source.display,
+                        "note",
+                        None,
+                        "review-warnings",
+                        &message,
+                    )?;
+                }
                 if let Some(conflict) = bom_conflict(input, args.encoding).filter(|_| text(args)) {
                     writeln!(out, "  {conflict}")?;
                 }
@@ -4795,6 +4830,10 @@ fn rule_descriptor(out: &mut impl Write, id: &str) -> fmt::Result {
             "text-inspect" => (
                 "A note about the run, such as a list a cap cut short.",
                 "Read the note; it names the option that lists more.",
+            ),
+            "review-warnings" => (
+                "The policy passed, but the default review@1 check warns or did not finish.",
+                "Run text-inspect on the file without --policy to inspect the review warnings.",
             ),
             _ => ("A finding of text-inspect.", "See the inspector guide."),
         },
