@@ -6,7 +6,9 @@
 import argparse
 import ast
 import json
+import os
 import re
+import subprocess
 import sys
 import tomllib
 import unicodedata
@@ -34,7 +36,10 @@ RUST_SUITE = re.compile(r"\s*Running (?:unittests )?\S+ \((.+)\)")
 RUST_PASSED = re.compile(r"test (\w+(?:::\w+)*) \.\.\. ok")
 PYTHON_SUITE = re.compile(r"== (scripts/test-[\w-]+\.py) ==")
 PYTHON_PASSED = re.compile(r"(test_\w+) \(__main__\.(\w+)\.\1\) \.\.\. ok")
-POLICY_ID = re.compile(r"\b[a-z][a-z0-9-]*@\d+(?:-\d{2})?\b")
+CODE_SPAN_OR_POLICY_ID = re.compile(r"`[^`]+`|\b[a-z][a-z0-9-]*@\d+(?:-\d{2})?\b")
+CLI_CHECK_KEYS = {"args", "input", "outcome", "rule", "repaired_by", "accepted"}
+CLI_CHECK_OUTCOMES = {"pass", "refuse", "clear", "attention", "invalid"}
+CLI_ESCAPE = re.compile(r"\\(?:u\{([0-9a-fA-F]{1,6})\}|x([0-9a-fA-F]{2})|([nrt\\]))")
 RUST_TEST = re.compile(
     r"^[ \t]*#\[test\]\s*(?:#\[[^\n]*\]\s*)*fn (\w+)\(\)\s*(?:->\s*[^{};]+?)?\s*\{",
     re.M,
@@ -301,15 +306,130 @@ def incident_link(incident, allowed):
     return citation
 
 
+def decode_cli_bytes(value, field):
+    if not isinstance(value, str) or any(
+        char in "\u2028\u2029" or unicodedata.category(char) in {"Cc", "Cf", "Cs"}
+        for char in value
+    ):
+        raise ValueError(f"CLI check {field} must be a string without raw controls: {value!r}")
+    out = bytearray()
+    at = 0
+    while at < len(value):
+        if value[at] != "\\":
+            out.extend(value[at].encode("utf-8"))
+            at += 1
+            continue
+        match = CLI_ESCAPE.match(value, at)
+        if match is None:
+            raise ValueError(f"unsupported escape in CLI check {field}: {value[at:]!r}")
+        if match[1] is not None:
+            code = int(match[1], 16)
+            if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+                raise ValueError(f"invalid Unicode scalar in CLI check {field}: {match[0]}")
+            out.extend(chr(code).encode("utf-8"))
+        elif match[2] is not None:
+            out.append(int(match[2], 16))
+        else:
+            out.extend({"n": b"\n", "r": b"\r", "t": b"\t", "\\": b"\\"}[match[3]])
+        at = match.end()
+    return bytes(out)
+
+
+def validate_cli_check(check):
+    if not isinstance(check, dict) or not {"args", "input", "outcome"} <= check.keys():
+        raise ValueError("CLI check requires args, input and outcome")
+    if extra := check.keys() - CLI_CHECK_KEYS:
+        raise ValueError(f"unknown CLI check field(s): {sorted(extra)}")
+    args = check["args"]
+    if not isinstance(args, list) or not all(isinstance(arg, str) and arg for arg in args):
+        raise ValueError("CLI check args must be a list of nonempty strings")
+    for arg in args:
+        text(arg)
+    outcome = text(check["outcome"])
+    if outcome not in CLI_CHECK_OUTCOMES:
+        raise ValueError(f"unknown CLI check outcome: {outcome!r}")
+    payload = decode_cli_bytes(check["input"], "input")
+    accepted = decode_cli_bytes(check["accepted"], "accepted") if "accepted" in check else None
+    if accepted is not None and outcome != "pass":
+        raise ValueError("CLI check accepted requires outcome = 'pass'")
+    rule = text(check["rule"]) if "rule" in check else None
+    if rule is not None and outcome != "refuse":
+        raise ValueError("CLI check rule requires outcome = 'refuse'")
+    repaired_by = text(check["repaired_by"]) if "repaired_by" in check else None
+    if repaired_by is not None and outcome != "pass":
+        raise ValueError("CLI check repaired_by requires outcome = 'pass'")
+    return args, payload, outcome, rule, repaired_by, accepted
+
+
+def default_text_inspect():
+    """The debug build the gate makes before it runs this script, if it exists."""
+    candidate = ROOT / "target/debug/text-inspect"
+    return candidate if candidate.is_file() and os.access(candidate, os.X_OK) else None
+
+
+def verify_cli_checks(catalogue, binary):
+    for row in catalogue["classes"]:
+        checks = row.get("checks", [])
+        if not checks:
+            continue
+        family, name = text(row["family"]), text(row["class"])
+        for index, check in enumerate(checks, 1):
+            args, payload, outcome, rule, repaired_by, accepted = validate_cli_check(check)
+            where = f"{family} / {name} CLI check #{index} ({' '.join(args)})"
+            proc = subprocess.run(
+                [str(binary), "--format", "json", *args, "-"],
+                input=payload,
+                capture_output=True,
+                check=False,
+            )
+            try:
+                report = json.loads(proc.stdout.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ValueError(f"{where}: invalid JSON output (exit {proc.returncode}): {error}") from error
+            if report.get("outcome") != outcome or report.get("exit") != proc.returncode:
+                raise ValueError(
+                    f"{where}: expected outcome={outcome!r}, got outcome={report.get('outcome')!r} "
+                    f"(exit {proc.returncode}, report exit {report.get('exit')!r})"
+                )
+            if rule is not None:
+                subjects = [entry.get("subject", {}) for entry in report.get("refusal", {}).get("counts", [])]
+                matched = any(
+                    (subject.get("kind") == "repertoire" if rule == "repertoire@1"
+                     else subject.get("kind") == "rule" and subject.get("rule") == rule)
+                    for subject in subjects
+                )
+                if not matched:
+                    raise ValueError(f"{where}: refusal counts missing {rule!r}: {subjects!r}")
+            if repaired_by is not None:
+                repairs = [entry.get("rule") for entry in report.get("accepted", {}).get("repairs", [])]
+                if repaired_by not in repairs:
+                    raise ValueError(f"{where}: accepted repairs missing {repaired_by!r}: {repairs!r}")
+            if accepted is not None:
+                write_proc = subprocess.run(
+                    [str(binary), "--write", "--quiet", *args, "-"],
+                    input=payload,
+                    capture_output=True,
+                    check=False,
+                )
+                if write_proc.returncode != 0 or write_proc.stdout != accepted:
+                    raise ValueError(
+                        f"{where}: expected accepted={accepted!r}, got exit {write_proc.returncode} "
+                        f"stdout={write_proc.stdout!r}"
+                    )
+
+
 def render_row(row, allowed, passed):
-    if not FIELDS <= row.keys() or row.keys() - FIELDS - {"reproducer", "tests"}:
+    if not FIELDS <= row.keys() or row.keys() - FIELDS - {"reproducer", "tests", "checks"}:
         raise ValueError("unexpected class fields")
     status = text(row["status"])
     if status not in STATUSES:
         raise ValueError(f"unknown handling status: {status}")
     references = row.get("tests", [])
-    if not isinstance(references, list) or not isinstance(row["incidents"], list):
-        raise ValueError("tests and incidents must be arrays")
+    checks = row.get("checks", [])
+    if not isinstance(references, list) or not isinstance(row["incidents"], list) or not isinstance(checks, list):
+        raise ValueError("tests, incidents and checks must be arrays")
+    for check in checks:
+        validate_cli_check(check)
     if (status == "gate-tested") != bool(references):
         raise ValueError("gate-tested rows require tests; other rows cite evidence in reproducer")
     reproducer = text(row["reproducer"]) if "reproducer" in row else ""
@@ -325,8 +445,11 @@ def render_row(row, allowed, passed):
     consequence = text(row["consequence"])
     for incident in row["incidents"]:
         consequence += " " + incident_link(incident, allowed)
-    handling = POLICY_ID.sub(lambda match: f"{TICK}{match[0]}{TICK}", text(row["handling"]))
-    links = [test_link(ref, passed) for ref in references]
+    handling = CODE_SPAN_OR_POLICY_ID.sub(
+        lambda match: match[0] if match[0].startswith(TICK) else f"{TICK}{match[0]}{TICK}",
+        text(row["handling"]),
+    )
+    links = list(dict.fromkeys(test_link(ref, passed) for ref in references))
     if reproducer:
         links.append(reproducer)
     # A table would give each of these prose cells a narrow strip, so each class is a heading and a list.
@@ -369,7 +492,8 @@ def render(catalogue, allowed, passed):
         "Choose a configuration for your field and renderer, then use the failure classes to find "
         "the failure you need to prevent or reproduce. [Paste model](../paste/docs/model.md)",
         "## Choose a configuration",
-        "1. Use `prose@1` for multiline body text and `label@1` for compact single-line labels and display names.\n"
+        "1. Use `prose@1` for multiline body text, `label@1` for compact single-line labels and display names, "
+        "and `source@1` for literal source code and configuration files.\n"
         "2. Choose a repertoire. A policy allows any writing system unless it selects writing-system packs "
         "(`PackSet`, such as `latin-text@1`, which includes the Hawaiian ʻokina). "
         "Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records "
@@ -408,13 +532,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=f"Regenerate with {COMMAND} --write.")
     parser.add_argument("--write", action="store_true", help="regenerate the Markdown")
     parser.add_argument("--test-results", type=Path, help="verify passing Rust and Python tests from the gate")
+    parser.add_argument("--text-inspect", type=Path, help="run CLI claim checks with this text-inspect binary")
     args = parser.parse_args()
     try:
         passed = None
         if args.test_results:
             passed = passing_tests(args.test_results.read_text(encoding="utf-8"))
+        if args.text_inspect is not None:
+            binary = args.text_inspect
+            if not binary.is_file() or not os.access(binary, os.X_OK):
+                raise ValueError(f"--text-inspect is not an executable file: {binary}")
+        else:
+            binary = default_text_inspect()
+            if args.test_results and binary is None:
+                raise ValueError("no text-inspect binary found in target/debug")
         with CATALOGUE.open("rb") as file:
-            rendered = render(tomllib.load(file), approvals(), passed).encode()
+            catalogue = tomllib.load(file)
+        if binary is not None:
+            verify_cli_checks(catalogue, binary)
+        rendered = render(catalogue, approvals(), passed).encode()
         if args.write:
             PAGE.write_bytes(rendered)
             return
