@@ -306,6 +306,25 @@ function describeItem(reason, locations, text, explanations) {
   if (reason.reason === "direction-override") {
     view.displaysAs = displaysAs(text, locations[0]);
   }
+  if (reason.reason === "c1-control") {
+    const seen = new Set();
+    view.codePages = [];
+    for (const location of locations) {
+      const readings = location.code_page_readings;
+      const scalar = location.scalars?.items?.[0];
+      if (!readings || !scalar || seen.has(scalar.scalar)) {
+        continue;
+      }
+      seen.add(scalar.scalar);
+      const wText = readings.windows_1252
+        ? `${characterLabel({ label: codePointLabel(readings.windows_1252.scalar), name: readings.windows_1252.name })} in Windows-1252`
+        : "unassigned in Windows-1252";
+      const cText = readings.cp850
+        ? `${characterLabel({ label: codePointLabel(readings.cp850.scalar), name: readings.cp850.name })} in code page 850`
+        : "unassigned in code page 850";
+      view.codePages.push(`${codePointLabel(scalar.scalar)} is ${wText} and ${cText}.`);
+    }
+  }
   if (view.level === "loud") {
     // The kept places in text order, as the excerpts read.
     const ordered = [...locations].sort((a, b) => a.span[0] - b.span[0]);

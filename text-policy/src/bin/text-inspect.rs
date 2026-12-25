@@ -2729,6 +2729,8 @@ struct Checked {
     undecided: Option<render::Undecided>,
     /// Whether the policy accepted the input only with repairs, so the accepted text differs.
     repaired: bool,
+    /// Whether the headline includes a review warning or unfinished-review note.
+    has_review_note: bool,
 }
 
 impl Checked {
@@ -2786,6 +2788,7 @@ fn run_admission(
             other: 0,
             undecided: None,
             repaired: false,
+            has_review_note: false,
         })
     };
     // --input-bytes bounds the input alone: a cleaning that grows the text is bounded by the
@@ -3008,6 +3011,7 @@ fn run_admission(
                     other: 0,
                     undecided: None,
                     repaired: false,
+                    has_review_note: review_note.is_some(),
                 });
             }
             Writing::File { path, overwrite } => {
@@ -3040,6 +3044,7 @@ fn run_admission(
         }
         _ => None,
     };
+    let has_review_note = review_note.is_some();
     let report = render::AdmissionReport {
         source,
         input: &input,
@@ -3066,6 +3071,7 @@ fn run_admission(
             .and_then(|changed| changed.undecided),
         repaired: status == Status::Pass
             && matches!(admission, Admission::Pass(accepted) if differs(accepted)),
+        has_review_note,
     })
 }
 
@@ -3234,6 +3240,57 @@ fn suggest(
             (found.scalar(), at, found.count(), found.example())
         })
         .collect();
+    let code_page_choices = suggestion
+        .code_page_choices()
+        .iter()
+        .map(|choice| {
+            let command = (!choice.mappings().is_empty()).then(|| {
+                let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec(), b"clean".to_vec()];
+                let mut given = args.policy_args.iter();
+                while let Some(arg) = given.next() {
+                    if suggestion.ingress().is_some() && arg == "--bom" {
+                        given.next();
+                        continue;
+                    }
+                    words.push(arg.as_encoded_bytes().to_vec());
+                }
+                if suggestion.ingress() == Some(BomMode::StripEncodedSignature) {
+                    words.extend([b"--bom".to_vec(), b"strip-encoded-signature".to_vec()]);
+                }
+                words.extend(args.input_words());
+                if prior.is_some() {
+                    for label in &args.transform_labels {
+                        match label.split_once(' ') {
+                            Some((option, value)) => {
+                                words.extend([
+                                    option.as_bytes().to_vec(),
+                                    value.as_bytes().to_vec(),
+                                ]);
+                            }
+                            None => words.push(label.as_bytes().to_vec()),
+                        }
+                    }
+                }
+                for operation in suggestion.added() {
+                    words.extend(
+                        change_list::options(operation)
+                            .into_iter()
+                            .map(String::into_bytes),
+                    );
+                }
+                for &(from, to) in choice.mappings() {
+                    words.push(b"--replace".to_vec());
+                    words.push(
+                        format!("U+{:04X}=U+{:04X}", u32::from(from), u32::from(to)).into_bytes(),
+                    );
+                }
+                words.push(source.command_path());
+                let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
+                change_list::shell_line(&words)
+            });
+            (choice.clone(), command)
+        })
+        .collect();
     Some(render::Hint {
         command,
         piped: source.piped(),
@@ -3242,6 +3299,7 @@ fn suggest(
         in_line,
         spelled: suggestion.spelled().to_vec(),
         manual: suggestion.manual().to_vec(),
+        code_page_choices,
         remains: match suggestion.trial() {
             Trial::Nothing | Trial::Accepted => Some(Vec::new()),
             Trial::Refused(still) => Some(render::still_refused(edition, still)),
@@ -3304,6 +3362,7 @@ fn run_review(
                 other: 0,
                 undecided: None,
                 repaired: false,
+                has_review_note: false,
             });
         }
     };
@@ -3313,6 +3372,7 @@ fn run_review(
         other: 0,
         undecided: None,
         repaired: false,
+        has_review_note: false,
     })
 }
 
@@ -3358,7 +3418,7 @@ fn run_target(
     source: &Source<'_>,
     direction: terminal::Direction,
     edition: Edition,
-) -> Result<Status, Failure> {
+) -> Result<Checked, Failure> {
     let head = Head::labelled("target", direction.id(), Status::Pass).with_display(&source.display);
     let bytes = source.read(input_cap(args.caps))?;
     match admit(bytes.len(), args.caps) {
@@ -3379,7 +3439,8 @@ fn run_target(
                     )
                 })
                 .flatten();
-            Ok(render::terminal(
+            let has_review_note = review.is_some();
+            let status = render::terminal(
                 out,
                 args,
                 head,
@@ -3388,16 +3449,34 @@ fn run_target(
                 &bytes,
                 &check,
                 review.as_ref(),
-            )?)
+            )?;
+            Ok(Checked {
+                status,
+                file_finding: false,
+                other: 0,
+                undecided: None,
+                repaired: false,
+                has_review_note,
+            })
         }
-        Err(error) => stop(
-            out,
-            args,
-            head,
-            &source.paths(),
-            source.measured(error),
-            bytes.len(),
-        ),
+        Err(error) => {
+            let status = stop(
+                out,
+                args,
+                head,
+                &source.paths(),
+                source.measured(error),
+                bytes.len(),
+            )?;
+            Ok(Checked {
+                status,
+                file_finding: false,
+                other: 0,
+                undecided: None,
+                repaired: false,
+                has_review_note: false,
+            })
+        }
     }
 }
 
@@ -3415,6 +3494,7 @@ fn run_one(
         other: 0,
         undecided: None,
         repaired: false,
+        has_review_note: false,
     };
     shown::use_edition(match check {
         Check::Inspect(edition) | Check::Measure(edition) | Check::Target(_, edition) => *edition,
@@ -3428,9 +3508,7 @@ fn run_one(
             label,
             recipe,
         } => run_admission(out, args, label, policy, recipe.as_deref(), source, stdout),
-        Check::Target(direction, edition) => {
-            run_target(out, args, source, *direction, *edition).map(plain)
-        }
+        Check::Target(direction, edition) => run_target(out, args, source, *direction, *edition),
     }
 }
 
@@ -3643,6 +3721,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let mut out = render::Output::new(args.report_bytes);
         let mut why = None;
         let mut repaired = false;
+        let mut has_review_note = false;
         let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {
             Ok(checked) => {
                 let other = u64::try_from(checked.other).unwrap_or(u64::MAX);
@@ -3653,6 +3732,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 }
                 tally.repaired += u64::from(checked.repaired);
                 repaired = checked.repaired;
+                has_review_note = checked.has_review_note;
                 if let Some(undecided) = checked.undecided {
                     why = Some(undecided.why().to_owned());
                 }
@@ -3705,7 +3785,13 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             };
             tally.named.push((words, name, why));
         }
-        let deliver = match (&args.writing, args.quiet) {
+        let suppress_clean = args.format == Format::Text
+            && args.is_batch()
+            && !matches!(check, Check::Measure(_))
+            && matches!(outcome, "pass" | "clear")
+            && !repaired
+            && !has_review_note;
+        let deliver = match (&args.writing, args.quiet || suppress_clean) {
             (_, true) => false,
             (Writing::Stdout, _) => {
                 // The report of a check that wrote nothing goes beside the bytes, not among them.

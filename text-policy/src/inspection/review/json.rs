@@ -176,9 +176,9 @@ fn complete(out: &mut (impl Write + ?Sized), review: &Review, ascii: bool) -> fm
     write!(out, "],\"warnings\":{}}}", review.warnings())
 }
 
-/// One location: `{"class":N,"column":C,"line":L,"possible_bytes":{...}|null,"reason":"...",
-/// "rules":[...],"scalars":{...},"secondary":[...],"span":[S,E],"tags":{...}|null,
-/// "word":{...}|null}`.
+/// One location: `{"class":N,"code_page_readings":{...}|null,"column":C,"line":L,
+/// "possible_bytes":{...}|null,"reason":"...","rules":[...],"scalars":{...},"secondary":[...],
+/// "span":[S,E],"tags":{...}|null,"word":{...}|null}`.
 fn location(
     out: &mut (impl Write + ?Sized),
     edition: Edition,
@@ -187,8 +187,22 @@ fn location(
 ) -> fmt::Result {
     write!(
         out,
-        "{{\"class\":{},\"column\":{},\"line\":{},\"possible_bytes\":",
-        location.class().number(),
+        "{{\"class\":{},\"code_page_readings\":",
+        location.class().number()
+    )?;
+    match location.code_page_readings() {
+        Some(readings) => {
+            out.write_str("{\"cp850\":")?;
+            scalar_option(out, edition, readings.cp850())?;
+            out.write_str(",\"windows_1252\":")?;
+            scalar_option(out, edition, readings.windows_1252())?;
+            out.write_char('}')?;
+        }
+        None => out.write_str("null")?,
+    }
+    write!(
+        out,
+        ",\"column\":{},\"line\":{},\"possible_bytes\":",
         location.column(),
         location.line()
     )?;
@@ -317,6 +331,21 @@ fn reasons(out: &mut (impl Write + ?Sized), reasons: Reasons) -> fmt::Result {
 fn name(out: &mut (impl Write + ?Sized), edition: Edition, scalar: char) -> fmt::Result {
     match edition.unicode().scalar_display_name(scalar) {
         Some(name) => string(out, &name, true),
+        None => out.write_str("null"),
+    }
+}
+
+fn scalar_option(
+    out: &mut (impl Write + ?Sized),
+    edition: Edition,
+    scalar: Option<char>,
+) -> fmt::Result {
+    match scalar {
+        Some(scalar) => {
+            out.write_str("{\"name\":")?;
+            name(out, edition, scalar)?;
+            write!(out, ",\"scalar\":{}}}", u32::from(scalar))
+        }
         None => out.write_str("null"),
     }
 }

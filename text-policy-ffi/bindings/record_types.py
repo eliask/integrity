@@ -75,6 +75,7 @@ RECORDS = [
     "ReviewLetter",
     "KeptReviewLetters",
     "ReviewWord",
+    "ReviewCodePageReadings",
     "ReviewPossibleBytes",
     "ReviewTags",
     "ReviewLocation",

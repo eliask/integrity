@@ -616,7 +616,8 @@ int main(void) {
                               "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\","
                               "\"offset_unit\":\"bytes\"},\"messages\":[{\"id\":\"bidi-controls@1\",\"next_step\":\"Remove the direction "
                               "control: in code it can make the code read differently from how it runs, "
-                              "and right-to-left text displays correctly without it.\",\"span\":[1,4],"
+                              "and right-to-left text displays correctly without it. If it is meant in code or data, write it "
+                              "as an escape of its code point, or name it, so readers see it.\",\"span\":[1,4],"
                               "\"text\":\"contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'a'\"}],"
                               "\"text\":null}";
         check(check_len == strlen(refused) && memcmp(check_buf, refused, check_len) == 0, "check refusal JSON");

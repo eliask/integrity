@@ -92,6 +92,14 @@ function locationDetail(location, sourceMap) {
       `Possible byte encoding: read as bytes, the ${plural(length, "selector")} give ${bytes}${length * 3 - 1 > bytes.length ? " …" : ""}${text !== null ? `, which reads "${quoted(text)}"` : ""}. This is one possible reading, not a certainty.`,
     );
   }
+  if (location.code_page_readings) {
+    const scalar = location.scalars?.items?.[0];
+    const fromHex = scalar ? formatCodePointHex(scalar.scalar) : "This control";
+    const { windows_1252: w1252, cp850 } = location.code_page_readings;
+    const wText = w1252 ? `${scalarLabel(w1252)} in Windows-1252` : "unassigned in Windows-1252";
+    const cText = cp850 ? `${scalarLabel(cp850)} in code page 850` : "unassigned in code page 850";
+    lines.push(`${fromHex} is ${wText} and ${cText}.`);
+  }
   return { word, lines: Object.freeze(lines) };
 }
 

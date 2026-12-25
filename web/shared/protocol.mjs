@@ -830,6 +830,7 @@ const VALID_MANUAL_KINDS = Object.freeze([
   "byte-order-mark-in-text",
   "unresolved-spelling",
   "accepted-elsewhere",
+  "c1-code-page",
 ]);
 const VALID_SUGGESTED_OPERATIONS = Object.freeze(["remove", "replace", "collapse-spaces", "fold-width", "nfkc", "ascii-punctuation"]);
 
@@ -868,6 +869,31 @@ function validateSuggestion(suggestion, label) {
     assertPlainObject(entry, `${label}.names[${i}]`);
     assertUnicodeScalar(entry.scalar, `${label}.names[${i}].scalar`);
     assertString(entry.name, `${label}.names[${i}].name`);
+  }
+  if (suggestion.code_page_choices !== undefined) {
+    if (!Array.isArray(suggestion.code_page_choices)) {
+      throw new ProtocolError("invalid-shape", `${label}.code_page_choices must be an array`);
+    }
+    for (const [i, choice] of suggestion.code_page_choices.entries()) {
+      assertPlainObject(choice, `${label}.code_page_choices[${i}]`);
+      assertNonEmptyString(choice.code_page, `${label}.code_page_choices[${i}].code_page`);
+      assertNonEmptyString(choice.label, `${label}.code_page_choices[${i}].label`);
+      if (!Array.isArray(choice.mappings) || !Array.isArray(choice.unmapped)) {
+        throw new ProtocolError("invalid-shape", `${label}.code_page_choices[${i}] mappings and unmapped must be arrays`);
+      }
+      for (const [j, m] of choice.mappings.entries()) {
+        assertPlainObject(m, `${label}.code_page_choices[${i}].mappings[${j}]`);
+        assertUnicodeScalar(m.from, `${label}.code_page_choices[${i}].mappings[${j}].from`);
+        assertString(m.from_name, `${label}.code_page_choices[${i}].mappings[${j}].from_name`);
+        assertUnicodeScalar(m.to, `${label}.code_page_choices[${i}].mappings[${j}].to`);
+        assertString(m.to_name, `${label}.code_page_choices[${i}].mappings[${j}].to_name`);
+      }
+      for (const [j, u] of choice.unmapped.entries()) {
+        assertPlainObject(u, `${label}.code_page_choices[${i}].unmapped[${j}]`);
+        assertUnicodeScalar(u.scalar, `${label}.code_page_choices[${i}].unmapped[${j}].scalar`);
+        assertString(u.name, `${label}.code_page_choices[${i}].unmapped[${j}].name`);
+      }
+    }
   }
   return suggestion;
 }

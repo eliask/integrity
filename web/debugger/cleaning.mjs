@@ -408,6 +408,22 @@ function suggestionAdvice(suggestion, sourceMap, catalogueRules) {
       advice.push("A joiner or zero width space in a spelling that real text uses but no source documents is not removed automatically: check the word with someone who writes the language, and remove it only if it does nothing there.");
     } else if (manual.kind === "byte-order-mark-in-text") {
       advice.push("A byte-order mark inside the text can keep a line from breaking or be the signature of a file joined onto another: use U+2060 WORD JOINER where the line must not break, or delete it from the text if it is a signature.");
+    } else if (manual.kind === "c1-code-page") {
+      for (const choice of suggestion.code_page_choices ?? []) {
+        const pairs = choice.mappings.map((m) => `${formatCodePointHex(m.from)} -> ${formatCodePointHex(m.to)} ${m.to_name}`);
+        const unmapped = choice.unmapped.map((u) => formatCodePointHex(u.scalar));
+        const parts = [];
+        if (pairs.length > 0) parts.push(pairs.join(", "));
+        if (unmapped.length > 0) parts.push(`unassigned: ${unmapped.join(", ")}`);
+        const replaceFlags = choice.mappings
+          .map((m) => `--replace ${formatCodePointHex(m.from)}=${formatCodePointHex(m.to)}`)
+          .join(" ");
+        advice.push(
+          replaceFlags
+            ? `If the source was ${choice.label} (${parts.join("; ")}), use ${replaceFlags}.`
+            : `If the source was ${choice.label} (${parts.join("; ")}), no automatic replacement exists.`,
+        );
+      }
     } else if (manual.kind === "accepted-elsewhere") {
       advice.push(
         `${formatCodePointHex(manual.scalar)} ${manual.name} is refused in some places, but the field accepts it elsewhere in the text, so no cleaning removes it: change it by hand at the places marked as refused.`,

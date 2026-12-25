@@ -261,6 +261,11 @@ export interface ReviewWord {
   majority: Script | null;
   odd: KeptReviewLetters;
 }
+/** Windows-1252 and code page 850 readings for a C1 control character (U+0080..=U+009F). */
+export interface ReviewCodePageReadings {
+  cp850: ReviewScalar | null;
+  windows_1252: ReviewScalar | null;
+}
 /** Unexplained variation selectors read as bytes: a possibility, not a claim. */
 export interface ReviewPossibleBytes {
   bytes: string;
@@ -275,6 +280,7 @@ export interface ReviewTags {
 }
 export interface ReviewLocation {
   class: number;
+  code_page_readings: ReviewCodePageReadings | null;
   column: number;
   line: number;
   possible_bytes: ReviewPossibleBytes | null;

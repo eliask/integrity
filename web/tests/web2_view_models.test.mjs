@@ -56,6 +56,7 @@ const WARNING_TEXTS = {
   "direction-terminator": "ab‬",
   escape: "a\u001Bb",
   control: "a\u0003b",
+  "c1-control": "a\u0082b",
   "tag-payload": "hi\u{E0061}\u{E0062}",
   "variation-selectors": "a︁︂︃︄︅b",
   joiner: "a‍b",
@@ -69,6 +70,7 @@ const WARNING_TEXTS = {
   "detached-mark": "́a",
   "excessive-marks": `a${"́̂̃̄̅̆̇̈̉̊̋̌̍̎̏̐"}`,
   unassigned: "a͸b",
+  "replacement-character": "caf\uFFFD",
   separator: "a b",
 };
 

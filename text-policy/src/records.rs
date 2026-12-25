@@ -809,12 +809,13 @@ pub(crate) fn transform_history(
     out.write_str("]}")
 }
 
-/// `{"bom":null,"in_line":[...],"manual":[...],"names":[...],"operations":[...],"recipe":"...",
-/// "spelled":[...],"trial":"accepted"}`: what a refusal suggests. `operations` are the ones it
-/// adds, each with its recipe `step`; `in_line` gives each control replaced with a space because
-/// it stands inside a line, with its `first` place in UTF-8 bytes of the text the operations run
-/// over and the character it often stands for as `example`; `names` names every scalar the
-/// operations select. `trial` is `nothing`, `accepted`, `refused`, `not-tried` or `unchecked`.
+/// `{"bom":null,"code_page_choices":[...],"in_line":[...],"manual":[...],"names":[...],
+/// "operations":[...],"recipe":"...","spelled":[...],"trial":"accepted"}`: what a refusal
+/// suggests. `operations` are the ones it adds, each with its recipe `step`; `in_line` gives each
+/// control replaced with a space because it stands inside a line, with its `first` place in UTF-8
+/// bytes of the text the operations run over and the character it often stands for as `example`;
+/// `names` names every scalar the operations select. `trial` is `nothing`, `accepted`, `refused`,
+/// `not-tried` or `unchecked`.
 pub(crate) fn suggestion(
     out: &mut (impl Write + ?Sized),
     style: Style,
@@ -826,7 +827,38 @@ pub(crate) fn suggestion(
         Some(bom) => write!(out, "\"{}\"", bom.as_str())?,
         None => out.write_str("null")?,
     }
-    out.write_str(",\"in_line\":[")?;
+    out.write_str(",\"code_page_choices\":[")?;
+    for (i, choice) in suggestion.code_page_choices().iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        out.write_str("{\"code_page\":")?;
+        text(out, style, choice.code_page())?;
+        out.write_str(",\"label\":")?;
+        text(out, style, choice.label())?;
+        out.write_str(",\"mappings\":[")?;
+        for (j, &(from, to)) in choice.mappings().iter().enumerate() {
+            if j > 0 {
+                out.write_char(',')?;
+            }
+            write!(out, "{{\"from\":{},\"from_name\":", u32::from(from))?;
+            scalar_name(out, style.edition, from)?;
+            write!(out, ",\"to\":{},\"to_name\":", u32::from(to))?;
+            scalar_name(out, style.edition, to)?;
+            out.write_char('}')?;
+        }
+        out.write_str("],\"unmapped\":[")?;
+        for (j, &scalar) in choice.unmapped().iter().enumerate() {
+            if j > 0 {
+                out.write_char(',')?;
+            }
+            out.write_str("{\"name\":")?;
+            scalar_name(out, style.edition, scalar)?;
+            write!(out, ",\"scalar\":{}}}", u32::from(scalar))?;
+        }
+        out.write_str("]}")?;
+    }
+    out.write_str("],\"in_line\":[")?;
     for (i, found) in suggestion.in_line().iter().enumerate() {
         if i > 0 {
             out.write_char(',')?;

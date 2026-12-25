@@ -29,6 +29,7 @@ pub struct Suggestion {
     added: usize,
     ingress: Option<BomMode>,
     manual: Vec<Manual>,
+    code_page_choices: Vec<CodePageChoice>,
     in_line: Vec<InLine>,
     spelled: Vec<char>,
     trial: Trial,
@@ -63,6 +64,42 @@ pub enum Manual {
     /// selector takes every occurrence, so the recipe leaves it: change it by hand at the refused
     /// places. A suggestion never changes a character the policy accepts.
     AcceptedElsewhere { scalar: char },
+    /// One or more C1 control characters (`U+0080..=U+009F`) are usually characters from another
+    /// code page, such as Windows-1252 or code page 850, read as Latin-1. Which code page applies
+    /// is a fact about the source, so the suggestion never repairs them automatically and offers
+    /// per-code-page replacement mappings in [`Suggestion::code_page_choices`] instead.
+    C1CodePage,
+}
+
+/// A manual set of `--replace` mappings for C1 control characters under one source code page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodePageChoice {
+    code_page: &'static str,
+    label: &'static str,
+    mappings: Vec<(char, char)>,
+    unmapped: Vec<char>,
+}
+
+impl CodePageChoice {
+    /// Machine identifier, such as `windows-1252` or `cp850`.
+    pub const fn code_page(&self) -> &'static str {
+        self.code_page
+    }
+
+    /// Human-readable name, such as `Windows-1252` or `code page 850`.
+    pub const fn label(&self) -> &'static str {
+        self.label
+    }
+
+    /// `(from, to)` pairs for C1 scalars that this code page maps to a character, in scalar order.
+    pub fn mappings(&self) -> &[(char, char)] {
+        &self.mappings
+    }
+
+    /// C1 scalars that are unassigned in this code page, in scalar order.
+    pub fn unmapped(&self) -> &[char] {
+        &self.unmapped
+    }
 }
 
 /// A control character that stands inside a line, touching a character other than a space,
@@ -142,6 +179,7 @@ impl Manual {
             Self::ByteOrderMarkInText => "byte-order-mark-in-text",
             Self::UnresolvedSpelling => "unresolved-spelling",
             Self::AcceptedElsewhere { .. } => "accepted-elsewhere",
+            Self::C1CodePage => "c1-code-page",
         }
     }
 }
@@ -170,6 +208,11 @@ impl Suggestion {
     /// The cases a person must judge.
     pub fn manual(&self) -> &[Manual] {
         &self.manual
+    }
+
+    /// Manual replacement choices per source code page for refused C1 control characters.
+    pub fn code_page_choices(&self) -> &[CodePageChoice] {
+        &self.code_page_choices
     }
 
     /// Each control the recipe replaces with a space because it stands inside a line, in the
@@ -211,6 +254,7 @@ const LIGATURES: [(char, &str); 7] = [
 struct Wanted {
     /// Scalars to delete or replace; [`Self::operations`] decides which, from the whole text.
     controls: Vec<char>,
+    c1_controls: Vec<char>,
     removed: Vec<char>,
     separators: Vec<(char, &'static str)>,
     named: Vec<&'static str>,
@@ -275,10 +319,13 @@ impl Wanted {
                 | RuleId::CONTROLS_EXCEPT_LF_V1
                 | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
                 | RuleId::SOURCE_CONTROLS_V1 => match scalar {
+                    // C1 controls are usually mojibake from another code page read as Latin-1:
+                    // never delete them or map U+0085 to LF automatically.
+                    Some(c) if crate::c1::is_c1(c) => push(&mut self.c1_controls, c),
                     // TAB and BEL separate columns and table cells: deleting them joins words.
                     Some(c @ ('\t' | '\u{0007}')) => push(&mut self.separators, (c, " ")),
-                    // Word writes a manual line break as VT; NEL is a line break too.
-                    Some(c @ ('\u{000B}' | '\u{0085}')) => push(&mut self.separators, (c, "\n")),
+                    // Word writes a manual line break as VT.
+                    Some(c @ '\u{000B}') => push(&mut self.separators, (c, "\n")),
                     Some('\r' | '\n') | None => {}
                     Some(c) => push(&mut self.controls, c),
                 },
@@ -541,6 +588,7 @@ pub fn suggest_cleaning<'a>(
         added: 0,
         ingress: None,
         manual: Vec::new(),
+        code_page_choices: Vec::new(),
         in_line: Vec::new(),
         spelled: Vec::new(),
         trial: Trial::Nothing,
@@ -631,6 +679,43 @@ pub fn suggest_cleaning<'a>(
     }
     if wanted.unresolved {
         suggestion.manual.push(Manual::UnresolvedSpelling);
+    }
+    if !wanted.c1_controls.is_empty() {
+        let mut scalars: Vec<char> = text
+            .chars()
+            .filter(|&c| crate::c1::is_c1(c) && !wanted.by_hand.contains(&c))
+            .collect();
+        scalars.sort_unstable();
+        scalars.dedup();
+        if !scalars.is_empty() {
+            suggestion.manual.push(Manual::C1CodePage);
+            for (code_page, label, is_w1252) in [
+                ("windows-1252", "Windows-1252", true),
+                ("cp850", "code page 850", false),
+            ] {
+                let mut mappings = Vec::new();
+                let mut unmapped = Vec::new();
+                for &c in &scalars {
+                    if let Some(reading) = crate::c1::readings(c) {
+                        let mapped = if is_w1252 {
+                            reading.windows_1252()
+                        } else {
+                            reading.cp850()
+                        };
+                        match mapped {
+                            Some(to) => mappings.push((c, to)),
+                            None => unmapped.push(c),
+                        }
+                    }
+                }
+                suggestion.code_page_choices.push(CodePageChoice {
+                    code_page,
+                    label,
+                    mappings,
+                    unmapped,
+                });
+            }
+        }
     }
     for &scalar in &wanted.by_hand {
         suggestion.manual.push(Manual::AcceptedElsewhere { scalar });

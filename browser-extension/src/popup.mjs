@@ -127,6 +127,9 @@ function itemNode(item) {
       ),
     );
   }
+  for (const reading of item.codePages ?? []) {
+    node.append(el("div", { class: "muted" }, reading));
+  }
   if (item.explanation) {
     node.append(el("div", { class: "explanation" }, item.explanation));
   }

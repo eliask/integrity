@@ -878,9 +878,9 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
         text(&human),
         "<stdin>: review recommended: 2 warning locations\n\
          <stdin>:2:1: warning[escape]: U+001B ESCAPE (1 location)\n\
-         \x20 what to do: Remove the escape character before pasting the text into a terminal.\n\
+         \x20 what to do: Remove the escape character before pasting the text into a terminal. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.\n\
          <stdin>:2:2: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (1 location)\n\
-         \x20 what to do: Remove it. The text then displays in the order it is stored.\n"
+         \x20 what to do: Remove it. The text then displays in the order it is stored. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.\n"
     );
     let clear = pipe(&[], b"plain text\n");
     assert_eq!(clear.status.code(), Some(0));
@@ -3460,14 +3460,11 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output),
-        "ok.rs: source@1: requirements met\n\
-         bidi.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n\
+        "bidi.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n\
          bidi.rs:1:10: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
          to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls \
          bidi.rs\n\
-         checked 3 inputs: 1 refused, 1 unreadable, 1 passed\n\
-         \x20 unreadable: missing.rs\n\
-         \x20 refused: bidi.rs\n"
+         checked 3 inputs: 1 refused, 1 unreadable, 1 passed\n"
     );
     assert_eq!(
         std::str::from_utf8(&output.stderr).unwrap(),
@@ -4000,7 +3997,9 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
         "{report}"
     );
     assert!(
-        report.contains("    what to do: Remove the direction control:"),
+        report.contains(
+            "    what to do: Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it."
+        ),
         "{report}"
     );
     // The excerpt is bounded; the rest is the headline, the advice and the clean preview line.
@@ -6042,8 +6041,7 @@ fn reports_point_at_utf16_an_empty_value_and_what_an_override_displays() {
     assert!(
         text(&detail).contains(
             "    invoice[[\\u{202E}]]fdp.exe\n    stored as \"fdp.exe\", displays as \
-             \"exe.pdf\"\n    what to do: Remove it. The text then displays in the order it is \
-             stored.\n"
+             \"exe.pdf\"\n    what to do: Remove it. The text then displays in the order it is stored. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.\n"
         ),
         "{}",
         shown(&detail)
@@ -6383,15 +6381,10 @@ fn lists_take_crlf_and_blank_lines_and_skip_what_is_not_a_file() {
     assert_eq!(skipped.status.code(), Some(0));
     assert_eq!(
         text(&skipped),
-        "ok.txt: source@1: requirements met\n\
-         ok.txt: source@1: requirements met\n\
-         dir: not checked: not a file (a directory)\n\
+        "dir: not checked: not a file (a directory)\n\
          dangling: not checked: not a file (a symbolic link to a file that does not exist)\n\
          dirlink: not checked: not a file (a symbolic link to a directory)\n\
-         checked 5 inputs: 3 not checked, 2 passed\n\
-         \x20 not checked: dir\n\
-         \x20 not checked: dangling\n\
-         \x20 not checked: dirlink\n"
+         checked 5 inputs: 3 not checked, 2 passed\n"
     );
     let unread = run(&["--policy", "source@1", "--files-from", "list"]);
     assert_eq!(unread.status.code(), Some(2));
@@ -7490,4 +7483,142 @@ fn a_suggested_command_repeats_the_input_options() {
     );
     let json = Json::parse(&pipe(&["--format", "json", "-"], b"hi\n").stdout);
     assert_eq!(json.field("path").text(), "<stdin>");
+}
+
+#[test]
+fn c1_controls_name_code_page_readings_and_manual_commands() {
+    let input = "Syst\u{008A}me International d'Unit\u{0082}s\n";
+    let review = text(&pipe(&["-"], input.as_bytes())).to_owned();
+    assert!(review.contains("warning[c1-control]:"), "{review}");
+    assert!(
+        review.contains("U+0082 is U+201A SINGLE LOW-9 QUOTATION MARK in Windows-1252 and U+00E9 LATIN SMALL LETTER E WITH ACUTE in code page 850"),
+        "{review}"
+    );
+    assert!(
+        review.contains("U+008A is U+0160 LATIN CAPITAL LETTER S WITH CARON in Windows-1252 and U+00E8 LATIN SMALL LETTER E WITH GRAVE in code page 850"),
+        "{review}"
+    );
+    let policy = text(&pipe(&["--policy", "prose@1", "-"], input.as_bytes())).to_owned();
+    assert!(
+        policy.contains(
+            "text-inspect clean --policy prose@1 --replace U+0082=U+201A --replace U+008A=U+0160 -"
+        ),
+        "{policy}"
+    );
+    assert!(
+        policy.contains(
+            "text-inspect clean --policy prose@1 --replace U+0082=U+00E9 --replace U+008A=U+00E8 -"
+        ),
+        "{policy}"
+    );
+    let detail = text(&pipe(&["--detail", "-"], "a\u{008D}b\n".as_bytes())).to_owned();
+    assert!(
+        detail.contains("U+008D is unassigned in Windows-1252 and U+00EC LATIN SMALL LETTER I WITH GRAVE in code page 850"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn quiet_batch_text_omits_only_clean_inputs() {
+    let dir = temp_file("quiet-batch");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("clean1.txt"), b"hello world\n").unwrap();
+    std::fs::write(dir.join("clean2.txt"), b"plain text\n").unwrap();
+    std::fs::write(dir.join("warn.txt"), "p\u{0430}ypal\n".as_bytes()).unwrap();
+    std::fs::write(dir.join("ctrl.txt"), b"a\x03b\n").unwrap();
+    std::fs::write(dir.join("bin.dat"), b"a\0b").unwrap();
+    std::fs::write(dir.join("big.txt"), b"0123456789abcdef").unwrap();
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+
+    // Single clear input still says it is clear.
+    let single = text(&run(&["clean1.txt"])).to_owned();
+    assert!(
+        single.starts_with("clean1.txt: no inspection warnings\n"),
+        "{single}"
+    );
+
+    // Multi-file all-clean batch prints only the summary line.
+    let all_clean = run(&["clean1.txt", "clean2.txt"]);
+    assert_eq!(all_clean.status.code(), Some(0));
+    assert_eq!(text(&all_clean), "checked 2 inputs: 2 clear\n");
+
+    // Mixed batch omits clean files, names attention, refused, skipped, not evaluated, and unreadable.
+    let mixed = run(&[
+        "--skip-binary",
+        "--input-bytes",
+        "12",
+        "clean1.txt",
+        "warn.txt",
+        "ctrl.txt",
+        "bin.dat",
+        "big.txt",
+        "missing.txt",
+    ]);
+    assert_eq!(mixed.status.code(), Some(2));
+    let out = text(&mixed);
+    assert!(!out.contains("clean1.txt"), "{out}");
+    assert!(out.contains("warn.txt: review recommended:"), "{out}");
+    assert!(out.contains("ctrl.txt: review recommended:"), "{out}");
+    assert!(out.contains("bin.dat: not checked:"), "{out}");
+    assert!(out.contains("big.txt: not evaluated:"), "{out}");
+    let err = std::str::from_utf8(&mixed.stderr).unwrap();
+    assert!(err.contains("missing.txt: cannot read"), "{err}");
+    assert!(
+        out.ends_with(
+            "checked 6 inputs: 2 flagged, 1 unreadable, 1 not evaluated, 1 not checked, 1 clear\n"
+        ),
+        "{out}"
+    );
+
+    // Passing policy input that triggers a review note is still named.
+    let policy_note = text(&run(&["--policy", "prose@1", "clean1.txt", "warn.txt"])).to_owned();
+    assert!(!policy_note.contains("clean1.txt"), "{policy_note}");
+    assert!(
+        policy_note.contains("warn.txt: prose@1: requirements met; the review warns about 1 place"),
+        "{policy_note}"
+    );
+
+    // measure still prints every input.
+    let measured = text(&run(&["measure", "clean1.txt", "clean2.txt"])).to_owned();
+    assert!(
+        measured.contains("clean1.txt: measure: valid UTF-8"),
+        "{measured}"
+    );
+    assert!(
+        measured.contains("clean2.txt: measure: valid UTF-8"),
+        "{measured}"
+    );
+
+    // JSON, JSONL, GitHub and SARIF remain unchanged (clean inputs still present).
+    let json = text(&run(&["--format", "json", "clean1.txt", "clean2.txt"])).to_owned();
+    assert!(
+        json.contains("\"path\":\"clean1.txt\"") && json.contains("\"path\":\"clean2.txt\""),
+        "{json}"
+    );
+    let jsonl = text(&run(&["--format", "jsonl", "clean1.txt", "clean2.txt"])).to_owned();
+    assert!(
+        jsonl.contains("\"path\":\"clean1.txt\"") && jsonl.contains("\"path\":\"clean2.txt\""),
+        "{jsonl}"
+    );
+    let github = text(&run(&["--format", "github", "clean1.txt", "warn.txt"])).to_owned();
+    assert!(
+        github
+            .contains("checked 2 inputs (1 annotation): 1 flagged, 1 clear\n- flagged: `warn.txt`"),
+        "{github}"
+    );
+    let sarif = text(&run(&["--format", "sarif", "clean1.txt", "warn.txt"])).to_owned();
+    assert!(sarif.contains("\"uri\":\"warn.txt\""), "{sarif}");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn replacement_character_warns_with_recovery_advice() {
+    let report = text(&pipe(&["-"], "caf\u{FFFD}\n".as_bytes())).to_owned();
+    assert!(
+        report.contains("warning[replacement-character]: U+FFFD REPLACEMENT CHARACTER"),
+        "{report}"
+    );
+    assert!(report.contains("original character is lost"), "{report}");
 }
