@@ -290,13 +290,19 @@ SHAPES: dict[str, type] = {
     ),
     "invalid_encoding": typing.TypedDict(
         "Malformed",
-        {"error": tp.InvalidEncodingReason.__annotations__["error"], "format": str, "location": tp.ExactLocation},
+        {
+            "error": tp.InvalidEncodingReason.__annotations__["error"],
+            "format": str,
+            "ingress": tp.Ingress,
+            "location": tp.ExactLocation,
+        },
     ),
     "cleaning": typing.TypedDict(
         "Cleaning", {"changes": list[tp.Change] | None, "history": tp.TransformHistory, "ingress": tp.Ingress}
     ),
     "malformed_input": typing.TypedDict(
-        "MalformedInput", {"error": tp.InvalidEncodingReason.__annotations__["error"], "location": tp.ExactLocation}
+        "MalformedInput",
+        {"error": tp.InvalidEncodingReason.__annotations__["error"], "ingress": tp.Ingress, "location": tp.ExactLocation},
     ),
     "settings": tp.PolicySettings,
     "findings": tp.Findings,

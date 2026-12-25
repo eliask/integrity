@@ -50,5 +50,23 @@ class TableTests(unittest.TestCase):
         self.assertEqual(flagged("```\n" + PROSE + "```\n"), [])
 
 
+class CodeSpanTests(unittest.TestCase):
+    # The FFI guide's line as a table-to-list conversion left it: cut at a `|` inside code.
+    CUT = '- **`x->check_bytes`**: Experimental: write `{"accepted":B,"text":"...\n'
+
+    def test_a_code_span_cut_mid_line_fails(self):
+        self.assertEqual(flagged("intro\n\n" + self.CUT), [3])
+
+    def test_closed_spans_escapes_and_double_backticks_pass(self):
+        self.assertEqual(flagged('write `{"text":"..."|null}` and `` a`b `` or \\` alone\n'), [])
+
+    def test_a_pipe_inside_code_in_a_table_cell_fails(self):
+        self.assertEqual(flagged('| Call | Writes |\n| --- | --- |\n| `check` | `"..."|null` |\n'), [3])
+        self.assertEqual(flagged('| Call | Writes |\n| --- | --- |\n| `check` | `"..."\\|null` |\n'), [])
+
+    def test_code_blocks_are_not_checked(self):
+        self.assertEqual(flagged("```sh\necho `date\n```\n"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

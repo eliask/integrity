@@ -14,7 +14,8 @@ use text_policy::inspection::{
 };
 use text_policy::{
     Accepted, Attribution, Check, CheckPoint, Classes, Counts, Diagnostic, Edition, IngressInfo,
-    Location, MatchKind, Reason, Refused, Repair, Spans, Subject, Violation, catalogue,
+    Location, MatchKind, OffsetUnit, Reason, Refused, Repair, SourceEncoding, Spans, Subject,
+    Violation, catalogue,
 };
 
 /// How text from the input is written: with `ascii`, every non-ASCII character as `\uXXXX`, for
@@ -112,16 +113,32 @@ pub(crate) fn counts(out: &mut (impl Write + ?Sized), counts: &Counts) -> fmt::R
 /// `{"consumed_signature":[S,E]|null,"encoding":"utf-8","offset_unit":"bytes"}`: the input's
 /// form, in whose units every original location counts.
 pub(crate) fn ingress(out: &mut (impl Write + ?Sized), ingress: &IngressInfo) -> fmt::Result {
+    ingress_of(
+        out,
+        ingress.consumed_signature(),
+        ingress.encoding(),
+        ingress.offset_unit(),
+    )
+}
+
+/// The `ingress` of a record whose result holds no [`IngressInfo`], such as a malformed input's:
+/// the byte-order mark decoding consumed, the encoding and the unit of the input's locations.
+pub(crate) fn ingress_of(
+    out: &mut (impl Write + ?Sized),
+    consumed_signature: Option<Range<usize>>,
+    encoding: SourceEncoding,
+    offset_unit: OffsetUnit,
+) -> fmt::Result {
     out.write_str("{\"consumed_signature\":")?;
-    match ingress.consumed_signature() {
+    match consumed_signature {
         Some(span) => span_pair(out, span)?,
         None => out.write_str("null")?,
     }
     write!(
         out,
         ",\"encoding\":\"{}\",\"offset_unit\":\"{}\"}}",
-        ingress.encoding().id(),
-        ingress.offset_unit().id()
+        encoding.id(),
+        offset_unit.id()
     )
 }
 

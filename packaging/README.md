@@ -28,7 +28,7 @@ gh attestation verify FILE --repo eliask/integrity
 
 That works on any of these files, from the release page or from a registry, because the registries get the attested files unchanged:
 
-- **GitHub release:** `text-inspect-vVERSION-TARGET.tar.gz`, the wheels and the npm tarballs. The `.sha256` beside each archive checks the download, not its origin.
+- **GitHub release:** `text-inspect-vVERSION-TARGET.tar.gz`, the C library archives `text-policy-c-VERSION-TARGET.tar.gz`, the wheels and the npm tarballs. The `.sha256` beside each archive checks the download, not its origin.
 - **PyPI:** PyPI also keeps its own attestation for each file uploaded through Trusted Publishing and shows it on the file's page. uv and pipx don't check either kind at install. To check a wheel before you run it:
 
   ```sh
@@ -57,9 +57,9 @@ That gives `text_inspect-VERSION-py3-none-TAGS.whl` and the platform's npm tarba
 
 Both outputs are byte-reproducible with the same zlib: anyone can rebuild the packages from a release archive and compare.
 
-### The Python library wheels
+### The library packages
 
-The same jobs build the `text-policy` Python package, the ctypes binding with the shared library, as one wheel per platform for PyPI, through [library-wheels.sh](library-wheels.sh). The wheels have no dependencies, and `pip install text-policy` takes the one for its platform:
+The same jobs build the `text-policy` Python package, the ctypes binding with the shared library, as one wheel per platform for PyPI, through [library-packages.sh](library-packages.sh). The wheels have no dependencies, and `pip install text-policy` takes the one for its platform:
 
 | Wheel tag | Runs on | Built by |
 |---|---|---|
@@ -70,6 +70,11 @@ The same jobs build the `text-policy` Python package, the ctypes binding with th
 
 The job confirms each Linux tag with `auditwheel show`, checks the macOS minimum and the Windows imports, installs each wheel that the runner can load, and lists the library's editions through it. These wheels are attested and attached beside the others.
 
+Two more packages hold what the [FFI guide](../text-policy-ffi/README.md) promises to C and JavaScript callers. [package-release.py](../scripts/package-release.py) assembles both, as it does for a local build, and passes only if each installs in a fresh directory and runs the guide's example with the output shown:
+
+- **C, one per Linux CPU:** `text-policy-c-VERSION-TARGET.tar.gz` for `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, with a `.sha256` beside it. It holds the header, the manylinux wheel's glibc 2.17 library under its SONAME `libtext_policy_ffi.so.1` with the link the linker takes, `example.c`, the guide and the licenses, and no static library. Each Linux job builds it with `python3 -I scripts/package-release.py c TARGET LIBRARY dist`, which also checks that the library needs only glibc 2.17 and runs the C contract checks against it under the sanitizers.
+- **JavaScript, once:** `text-policy-VERSION.tgz`, the module with its type declarations and its WebAssembly module. The `js` job builds it with `python3 -I scripts/package-release.py js WASM dist`.
+
 Each job, and the Windows job in CI, also runs [check-layout.py](check-layout.py) on its own target: `text_policy.h` must compile as C11 and C++17 with warnings as errors, and its structs must have the offsets and sizes [layout.txt](../text-policy-ffi/abi/layout.txt) records, so a C caller sees the same layout on every platform. The Intel macOS probe runs under Rosetta 2.
 
 ### Publishing to PyPI and npm (written, not enabled)
@@ -77,7 +82,7 @@ Each job, and the Windows job in CI, also runs [check-layout.py](check-layout.py
 Both registries accept uploads from this workflow through Trusted Publishing: the registry trusts a short-lived OpenID Connect token that GitHub issues to the named workflow, so no long-lived token is stored anywhere. To enable it, set up the trusted publishers below, then add these jobs to `release.yml`. They take the files from the published release and check each file's attestation before uploading it, so a file swapped on the release page is never published.
 
 - **PyPI:** add a pending trusted publisher for each of the projects `text-inspect` and `text-policy` (owner `eliask`, repository `integrity`, workflow `release.yml`, environment `pypi`). PyPI creates each project on its first upload. The upload action also makes PyPI's own attestations.
-- **npm:** add a trusted publisher (repository `eliask/integrity`, workflow `release.yml`, environment `npm`) to each of the four packages. npm's documentation doesn't say whether a new package can get a trusted publisher before its first publish; check that when setting up. npm records provenance only for public source repositories. Trusted Publishing needs npm 11.5.1 or newer.
+- **npm:** add a trusted publisher (repository `eliask/integrity`, workflow `release.yml`, environment `npm`) to each of the seven packages: `text-inspect`, its five platform packages and `text-policy`. npm's documentation doesn't say whether a new package can get a trusted publisher before its first publish; check that when setting up. npm records provenance only for public source repositories. Trusted Publishing needs npm 11.5.1 or newer.
 
 ```yaml
   pypi:
@@ -122,7 +127,7 @@ Both registries accept uploads from this workflow through Trusted Publishing: th
           npm publish "$launcher" --access public --provenance
 ```
 
-The platform packages go first, so the launcher never names a version that is not there yet.
+The platform packages and `text-policy` go first, so the launcher never names a version that is not there yet.
 
 ## Build and test locally
 
@@ -135,4 +140,4 @@ uv run --offline --no-project python -I packaging/test.py target/debug/text-insp
 ## Still to decide
 
 - The npm scope of the platform packages: `NPM_SCOPE` in [build.py](build.py) is the placeholder `@placeholder`.
-- The registry names `text-inspect` on PyPI and npm and `text-policy` on PyPI, and the accounts that own them.
+- The registry names `text-inspect` on PyPI and npm and `text-policy` on PyPI and npm, and the accounts that own them.

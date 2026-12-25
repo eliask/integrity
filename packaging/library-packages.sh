@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Build the text-policy Python wheels for one release job into OUT_DIR, check each platform tag,
-# and install each wheel this machine can load and call the library. release.yml runs it per job:
+# Build the text-policy library packages for one release job into OUT_DIR: the Python wheels, each
+# platform tag checked and each wheel this machine can load installed and called, and on Linux the
+# C package. release.yml runs it per job:
 #
-#   packaging/library-wheels.sh TARGET OUT_DIR
+#   packaging/library-packages.sh TARGET OUT_DIR
 #
 # - Linux jobs (TARGET *-unknown-linux-musl, the CLI's target) make two wheels for their CPU:
 #   manylinux2014, linking glibc 2.17 through cargo-zigbuild, and musllinux_1_2, built natively
 #   in the pinned pypa musllinux image, where auditwheel bundles libgcc_s, the unwinder the musl
-#   build links. auditwheel confirms both tags.
+#   build links. auditwheel confirms both tags. The glibc 2.17 library carries the SONAME
+#   libtext_policy_ffi.so.MAJOR, and scripts/package-release.py packs the same library as the C
+#   package text-policy-c-VERSION-TARGET.tar.gz, after proving it on this CPU.
 # - macOS and Windows jobs make one wheel with their own toolchain. The macOS library must need no
 #   newer macOS than its tag; the Windows DLL must import no C runtime DLL (RUSTFLAGS links it in).
 #
@@ -49,11 +52,15 @@ case "$target" in
         "$PYTHON" -m venv "$tools"
         "$tools/bin/pip" install --quiet --require-hashes -r packaging/wheel-tools.txt
         rustup target add "$gnu" --toolchain "$RUST_VERSION"
-        PATH="$tools/bin:$PATH" cargo-zigbuild zigbuild --release --locked -p text-policy-ffi --lib \
-            --target "$gnu.2.17"
-        manylinux=$(wheel "$gnu" "target/$gnu/release/libtext_policy_ffi.so" "$out")
+        # The header's ABI major version; package-release.py checks the library carries it.
+        major=$(sed -n 's/^#define TP_ABI_VERSION_MAJOR UINT32_C(\([0-9]*\))$/\1/p' text-policy-ffi/include/text_policy.h)
+        PATH="$tools/bin:$PATH" cargo-zigbuild rustc --release --locked -p text-policy-ffi --lib \
+            --crate-type cdylib --target "$gnu.2.17" -- -C "link-arg=-Wl,-soname,libtext_policy_ffi.so.$major"
+        library="target/$gnu/release/libtext_policy_ffi.so"
+        manylinux=$(wheel "$gnu" "$library" "$out")
         expect_tag "$("$tools/bin/auditwheel" show "$manylinux")" "manylinux_2_17_$arch"
         smoke "$manylinux"
+        "$PYTHON" -I scripts/package-release.py c "$gnu" "$library" "$out"
 
         musl=$(mktemp -d)
         # The pypa image runs as this user so the runner can move what it writes.
