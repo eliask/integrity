@@ -101,7 +101,7 @@ pub(crate) struct OpenWideStarts {
     pub(crate) mixed_script_has_fork: bool,
     pub(crate) tag_payload_start: Option<usize>,
     pub(crate) emoji_cluster_start: Option<usize>,
-    pub(crate) needs_delayed_snaps: bool,
+    pub(crate) delayed_snap_start: Option<usize>,
 }
 
 /// Mask of every rule handled by the fused dispatcher.
@@ -1089,9 +1089,20 @@ impl<'r> FusedDispatcher<'r> {
     pub(crate) fn open_wide_starts(&self) -> OpenWideStarts {
         let mixed_script_word = self.mixed_script.active_word_span();
         let mixed_script_fork = self.mixed_script.active_fork_spans();
-        let needs_delayed_snaps = self.paste_debris.has_delayed_items()
-            || self.invisibles.has_delayed_items()
-            || self.emoji.cluster_is_long();
+        let mut delayed_snap_start: Option<usize> = None;
+        let mut note_delay = |opt: Option<usize>| {
+            if let Some(s) = opt {
+                delayed_snap_start = Some(delayed_snap_start.map_or(s, |cur| cur.min(s)));
+            }
+        };
+        note_delay(self.emoji.delayed_snap_start());
+        note_delay(self.invisibles.pending_start());
+        note_delay(self.paste_debris.pending_start());
+        note_delay(self.blank_subs.pending_start());
+        note_delay(self.nonstandard_seps.pending_start());
+        note_delay(self.space_variants.pending_start());
+        note_delay(self.tags.run_start());
+        note_delay(self.mixed_script.fork_b_start());
         OpenWideStarts {
             outer_ws: self.outer_ws.run_start(),
             line_end_ws: self.line_end_ws.run_start(),
@@ -1104,7 +1115,7 @@ impl<'r> FusedDispatcher<'r> {
             mixed_script_has_fork: self.mixed_script.has_fork(),
             tag_payload_start: self.tags.run_start(),
             emoji_cluster_start: self.emoji.cluster_start(),
-            needs_delayed_snaps,
+            delayed_snap_start,
         }
     }
 

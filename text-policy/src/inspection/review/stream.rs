@@ -60,6 +60,12 @@ const RULE_SOURCE: [u8; RuleId::ALL.len()] = {
 const NON_JOINER_REACH: usize = super::NON_JOINER_REACH;
 /// Size of the stack ring buffer of recent decoded scalar snapshots.
 const RECENT_SNAPS: usize = 32;
+/// Minimum buffered scalars in `recent` before backfilling `DelayedWindow`.
+const DELAYED_BACKFILL_MIN: usize = 16;
+/// Maximum scalars packed into one `DelayedSeg::Block`.
+const BLOCK_MAX_SCALARS: u16 = 64;
+/// Sentinel `extra_idx` for a [`StreamFinding`] with no [`FindingExtra`].
+const NO_EXTRA: u32 = u32::MAX;
 /// Minimum remaining bytes to re-enter the Tier-1 clean-ASCII fast path from Tier-2.
 const TIER1_REENTER_MIN: usize = 32;
 /// O(1) prefix cache limit for `first_scalars`.
@@ -130,24 +136,6 @@ const fn vs_byte(c: char) -> Option<u8> {
     }
 }
 
-#[inline]
-const fn is_rle_char(c: char) -> Option<usize> {
-    match c {
-        '\u{200B}' => Some(0),
-        '\u{200C}' => Some(1),
-        '\u{3000}' => Some(2),
-        '\u{2800}' => Some(3),
-        '\u{13441}' => Some(4),
-        '\u{13442}' => Some(5),
-        _ => None,
-    }
-}
-
-#[inline]
-const fn is_rle_by_char(c: char) -> bool {
-    is_rle_char(c).is_some()
-}
-
 /// Snapshot of one decoded scalar's coordinates.
 #[derive(Clone, Copy, Debug)]
 struct ScalarSnap {
@@ -178,18 +166,481 @@ impl ScalarSnap {
     };
 }
 
-/// O(1) run header for homogeneous RLE bursts (U+200B, U+200C, U+3000, U+2800, U+13441, U+13442).
+/// One segment of [`DelayedWindow`]: either an O(1) run of identical non-LF scalars or a packed
+/// UTF-8 block of up to [`BLOCK_MAX_SCALARS`] scalars.
 #[derive(Clone, Copy)]
-struct HomogRun {
-    dec_start: usize,
-    dec_end: usize,
-    orig_start: u64,
-    scalar_idx: u64,
-    line: u64,
-    column: u64,
-    scalar: char,
-    len_utf8: usize,
-    len_orig: u64,
+enum DelayedSeg {
+    Repeat {
+        start: ScalarSnap,
+        count: u32,
+        len_utf8: u8,
+        len_orig: u8,
+        tag_step: u8,
+        vs_step: u8,
+    },
+    Block {
+        start: ScalarSnap,
+        dec_end: usize,
+        byte_start: usize,
+        byte_end: usize,
+        scalar_count: u16,
+    },
+}
+
+impl DelayedSeg {
+    #[inline]
+    const fn dec_start(&self) -> usize {
+        match *self {
+            Self::Repeat { start, .. } | Self::Block { start, .. } => start.dec_start,
+        }
+    }
+
+    #[inline]
+    const fn dec_end(&self) -> usize {
+        match *self {
+            Self::Repeat {
+                start,
+                count,
+                len_utf8,
+                ..
+            } => start
+                .dec_start
+                .saturating_add((count as usize).saturating_mul(len_utf8 as usize)),
+            Self::Block { dec_end, .. } => dec_end,
+        }
+    }
+}
+
+/// Compact, exact, metered snapshot window covering all active delayed matcher spans.
+struct DelayedWindow {
+    segs: VecDeque<DelayedSeg>,
+    segs_cap: usize,
+    text: String,
+    text_cap: usize,
+    text_base: usize,
+}
+
+impl DelayedWindow {
+    const fn new() -> Self {
+        Self {
+            segs: VecDeque::new(),
+            segs_cap: 0,
+            text: String::new(),
+            text_cap: 0,
+            text_base: 0,
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.segs.is_empty()
+    }
+
+    #[inline]
+    fn end_dec(&self) -> Option<usize> {
+        self.segs.back().map(DelayedSeg::dec_end)
+    }
+
+    fn clear_or_release(&mut self, acct: &mut Accounting<'_>) {
+        self.segs.clear();
+        self.text.clear();
+        self.text_base = 0;
+        if self.segs_cap > 16 {
+            acct.release_tracked_deque(&mut self.segs, &mut self.segs_cap);
+        }
+        if self.text_cap > 4096 {
+            acct.release_tracked_string(&mut self.text, &mut self.text_cap);
+        }
+    }
+
+    fn release_all(&mut self, acct: &mut Accounting<'_>) {
+        acct.release_tracked_deque(&mut self.segs, &mut self.segs_cap);
+        acct.release_tracked_string(&mut self.text, &mut self.text_cap);
+        self.text_base = 0;
+    }
+
+    fn push(&mut self, snap: ScalarSnap, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
+        let len_utf8 = snap.scalar.len_utf8();
+        let len_orig = snap.orig_end.saturating_sub(snap.orig_start);
+        let tag_step = u8::from(tag_payload_ascii(snap.scalar).is_some());
+        let vs_step = u8::from(vs_byte(snap.scalar).is_some());
+
+        if let Some(back) = self.segs.back_mut() {
+            let back_dec_end = back.dec_end();
+            match back {
+                DelayedSeg::Repeat {
+                    start,
+                    count,
+                    len_utf8: r_utf8,
+                    len_orig: r_orig,
+                    ..
+                } if start.scalar == snap.scalar
+                    && snap.scalar != '\n'
+                    && back_dec_end == snap.dec_start
+                    && *count < u32::MAX
+                    && usize::from(*r_utf8) == len_utf8
+                    && u64::from(*r_orig) == len_orig =>
+                {
+                    *count += 1;
+                    return Ok(());
+                }
+                DelayedSeg::Repeat {
+                    start, count: 1, ..
+                } if back_dec_end == snap.dec_start => {
+                    let prev = *start;
+                    let mut buf0 = [0u8; 4];
+                    let mut buf1 = [0u8; 4];
+                    let s0 = prev.scalar.encode_utf8(&mut buf0);
+                    let s1 = snap.scalar.encode_utf8(&mut buf1);
+                    let byte_start = self.text_base + self.text.len();
+                    acct.reserve_str_tracked(
+                        &mut self.text,
+                        &mut self.text_cap,
+                        s0.len() + s1.len(),
+                    )?;
+                    self.text.push_str(s0);
+                    self.text.push_str(s1);
+                    let byte_end = self.text_base + self.text.len();
+                    *back = DelayedSeg::Block {
+                        start: prev,
+                        dec_end: snap.dec_end,
+                        byte_start,
+                        byte_end,
+                        scalar_count: 2,
+                    };
+                    return Ok(());
+                }
+                DelayedSeg::Block {
+                    dec_end,
+                    byte_end,
+                    scalar_count,
+                    ..
+                } if *dec_end == snap.dec_start && *scalar_count < BLOCK_MAX_SCALARS => {
+                    let mut buf = [0u8; 4];
+                    let s = snap.scalar.encode_utf8(&mut buf);
+                    acct.push_str_tracked(&mut self.text, &mut self.text_cap, s)?;
+                    *dec_end = snap.dec_end;
+                    *byte_end = self.text_base + self.text.len();
+                    *scalar_count += 1;
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+
+        if len_utf8 <= u8::MAX as usize && len_orig <= u8::MAX as u64 {
+            acct.push_tracked_deque(
+                &mut self.segs,
+                &mut self.segs_cap,
+                DelayedSeg::Repeat {
+                    start: snap,
+                    count: 1,
+                    len_utf8: len_utf8 as u8,
+                    len_orig: len_orig as u8,
+                    tag_step,
+                    vs_step,
+                },
+            )
+        } else {
+            let mut buf = [0u8; 4];
+            let s = snap.scalar.encode_utf8(&mut buf);
+            let byte_start = self.text_base + self.text.len();
+            acct.push_str_tracked(&mut self.text, &mut self.text_cap, s)?;
+            let byte_end = self.text_base + self.text.len();
+            acct.push_tracked_deque(
+                &mut self.segs,
+                &mut self.segs_cap,
+                DelayedSeg::Block {
+                    start: snap,
+                    dec_end: snap.dec_end,
+                    byte_start,
+                    byte_end,
+                    scalar_count: 1,
+                },
+            )
+        }
+    }
+
+    fn sync_after_scalar(
+        &mut self,
+        need_start: Option<usize>,
+        recent: &[ScalarSnap; RECENT_SNAPS],
+        recent_head: usize,
+        recent_len: usize,
+        snap: ScalarSnap,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let Some(need) = need_start else {
+            if !self.segs.is_empty() || self.segs_cap > 16 || self.text_cap > 4096 {
+                self.clear_or_release(acct);
+            }
+            return Ok(());
+        };
+        if self.segs.is_empty() {
+            let mut count = 0usize;
+            for off in 0..recent_len {
+                let s = recent[(recent_head + off) % RECENT_SNAPS];
+                if s.dec_start >= need {
+                    count += 1;
+                }
+            }
+            let oldest_past_need = recent_len > 0 && recent[recent_head].dec_start > need;
+            if count >= DELAYED_BACKFILL_MIN || oldest_past_need {
+                for off in 0..recent_len {
+                    let s = recent[(recent_head + off) % RECENT_SNAPS];
+                    if s.dec_start >= need {
+                        self.push(s, acct)?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        if self.end_dec().is_none_or(|e| snap.dec_start >= e) {
+            self.push(snap, acct)?;
+        }
+        let mut popped_block = false;
+        while let Some(front) = self.segs.front() {
+            if front.dec_end() <= need {
+                if let Some(DelayedSeg::Block { .. }) = self.segs.pop_front() {
+                    popped_block = true;
+                }
+            } else {
+                break;
+            }
+        }
+        if self.segs.is_empty() {
+            self.text.clear();
+            self.text_base = 0;
+        } else if popped_block {
+            if let Some(first_block_start) = self.segs.iter().find_map(|seg| match *seg {
+                DelayedSeg::Block { byte_start, .. } => Some(byte_start),
+                DelayedSeg::Repeat { .. } => None,
+            }) {
+                let dead = first_block_start.saturating_sub(self.text_base);
+                if dead >= 4096 && dead >= self.text.len() / 2 {
+                    self.text.drain(..dead);
+                    self.text_base = first_block_start;
+                }
+            } else {
+                self.text.clear();
+                self.text_base = 0;
+            }
+        }
+        Ok(())
+    }
+
+    fn find_start(
+        &self,
+        dec_start: usize,
+        is_utf8: bool,
+        orig_unit_scale: u64,
+    ) -> Option<ScalarSnap> {
+        if self.segs.is_empty() {
+            return None;
+        }
+        let idx = self.segs.partition_point(|seg| seg.dec_end() <= dec_start);
+        let seg = self.segs.get(idx)?;
+        if dec_start < seg.dec_start() || dec_start >= seg.dec_end() {
+            return None;
+        }
+        match *seg {
+            DelayedSeg::Repeat {
+                start,
+                len_utf8,
+                len_orig,
+                tag_step,
+                vs_step,
+                ..
+            } => {
+                let step = usize::from(len_utf8);
+                if step == 0 || !(dec_start - start.dec_start).is_multiple_of(step) {
+                    return None;
+                }
+                let k = ((dec_start - start.dec_start) / step) as u64;
+                let lo = u64::from(len_orig);
+                Some(ScalarSnap {
+                    scalar: start.scalar,
+                    dec_start,
+                    dec_end: dec_start + step,
+                    orig_start: start.orig_start.saturating_add(k.saturating_mul(lo)),
+                    orig_end: start.orig_start.saturating_add((k + 1).saturating_mul(lo)),
+                    scalar_idx: start.scalar_idx.saturating_add(k),
+                    line: start.line,
+                    column: start.column.saturating_add(k),
+                    tag_idx: start
+                        .tag_idx
+                        .saturating_add(k.saturating_mul(u64::from(tag_step))),
+                    vs_idx: start
+                        .vs_idx
+                        .saturating_add(k.saturating_mul(u64::from(vs_step))),
+                })
+            }
+            DelayedSeg::Block {
+                start,
+                byte_start,
+                byte_end,
+                ..
+            } => {
+                let lo = byte_start.checked_sub(self.text_base)?;
+                let hi = byte_end.checked_sub(self.text_base)?;
+                let slice = self.text.get(lo..hi)?;
+                let mut dec = start.dec_start;
+                let mut orig = start.orig_start;
+                let mut scalar_idx = start.scalar_idx;
+                let mut line = start.line;
+                let mut column = start.column;
+                let mut tag_idx = start.tag_idx;
+                let mut vs_idx = start.vs_idx;
+                for ch in slice.chars() {
+                    let len_utf8 = ch.len_utf8();
+                    let dec_e = dec + len_utf8;
+                    let len_orig = if is_utf8 {
+                        len_utf8 as u64
+                    } else {
+                        (ch.len_utf16() as u64).saturating_mul(orig_unit_scale)
+                    };
+                    let orig_e = orig.saturating_add(len_orig);
+                    if dec == dec_start {
+                        return Some(ScalarSnap {
+                            scalar: ch,
+                            dec_start: dec,
+                            dec_end: dec_e,
+                            orig_start: orig,
+                            orig_end: orig_e,
+                            scalar_idx,
+                            line,
+                            column,
+                            tag_idx,
+                            vs_idx,
+                        });
+                    }
+                    if dec > dec_start {
+                        break;
+                    }
+                    dec = dec_e;
+                    orig = orig_e;
+                    scalar_idx = scalar_idx.saturating_add(1);
+                    if ch == '\n' {
+                        line = line.saturating_add(1);
+                        column = 1;
+                    } else {
+                        column = column.saturating_add(1);
+                    }
+                    if tag_payload_ascii(ch).is_some() {
+                        tag_idx = tag_idx.saturating_add(1);
+                    }
+                    if vs_byte(ch).is_some() {
+                        vs_idx = vs_idx.saturating_add(1);
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    fn find_end(&self, dec_end: usize, is_utf8: bool, orig_unit_scale: u64) -> Option<ScalarSnap> {
+        if self.segs.is_empty() {
+            return None;
+        }
+        let idx = self.segs.partition_point(|seg| seg.dec_end() < dec_end);
+        let seg = self.segs.get(idx)?;
+        if dec_end <= seg.dec_start() || dec_end > seg.dec_end() {
+            return None;
+        }
+        match *seg {
+            DelayedSeg::Repeat {
+                start,
+                len_utf8,
+                len_orig,
+                tag_step,
+                vs_step,
+                ..
+            } => {
+                let step = usize::from(len_utf8);
+                if step == 0 || !(dec_end - start.dec_start).is_multiple_of(step) {
+                    return None;
+                }
+                let k = ((dec_end - start.dec_start) / step) as u64;
+                let lo = u64::from(len_orig);
+                Some(ScalarSnap {
+                    scalar: start.scalar,
+                    dec_start: dec_end - step,
+                    dec_end,
+                    orig_start: start.orig_start.saturating_add((k - 1).saturating_mul(lo)),
+                    orig_end: start.orig_start.saturating_add(k.saturating_mul(lo)),
+                    scalar_idx: start.scalar_idx.saturating_add(k - 1),
+                    line: start.line,
+                    column: start.column.saturating_add(k - 1),
+                    tag_idx: start
+                        .tag_idx
+                        .saturating_add((k - 1).saturating_mul(u64::from(tag_step))),
+                    vs_idx: start
+                        .vs_idx
+                        .saturating_add((k - 1).saturating_mul(u64::from(vs_step))),
+                })
+            }
+            DelayedSeg::Block {
+                start,
+                byte_start,
+                byte_end,
+                ..
+            } => {
+                let lo = byte_start.checked_sub(self.text_base)?;
+                let hi = byte_end.checked_sub(self.text_base)?;
+                let slice = self.text.get(lo..hi)?;
+                let mut dec = start.dec_start;
+                let mut orig = start.orig_start;
+                let mut scalar_idx = start.scalar_idx;
+                let mut line = start.line;
+                let mut column = start.column;
+                let mut tag_idx = start.tag_idx;
+                let mut vs_idx = start.vs_idx;
+                for ch in slice.chars() {
+                    let len_utf8 = ch.len_utf8();
+                    let dec_e = dec + len_utf8;
+                    let len_orig = if is_utf8 {
+                        len_utf8 as u64
+                    } else {
+                        (ch.len_utf16() as u64).saturating_mul(orig_unit_scale)
+                    };
+                    let orig_e = orig.saturating_add(len_orig);
+                    if dec_e == dec_end {
+                        return Some(ScalarSnap {
+                            scalar: ch,
+                            dec_start: dec,
+                            dec_end: dec_e,
+                            orig_start: orig,
+                            orig_end: orig_e,
+                            scalar_idx,
+                            line,
+                            column,
+                            tag_idx,
+                            vs_idx,
+                        });
+                    }
+                    if dec_e > dec_end {
+                        break;
+                    }
+                    dec = dec_e;
+                    orig = orig_e;
+                    scalar_idx = scalar_idx.saturating_add(1);
+                    if ch == '\n' {
+                        line = line.saturating_add(1);
+                        column = 1;
+                    } else {
+                        column = column.saturating_add(1);
+                    }
+                    if tag_payload_ascii(ch).is_some() {
+                        tag_idx = tag_idx.saturating_add(1);
+                    }
+                    if vs_byte(ch).is_some() {
+                        vs_idx = vs_idx.saturating_add(1);
+                    }
+                }
+                None
+            }
+        }
+    }
 }
 
 /// Captured start metadata for a wide rule or long multi-scalar run.
@@ -252,11 +703,14 @@ struct ScalarPrefix {
 
 impl ScalarPrefix {
     fn from_start_info(info: &StartInfo, end_idx: u64) -> Self {
+        let span_scalars = end_idx
+            .saturating_sub(info.scalar_idx)
+            .min(SCALARS_CAP as u64) as u8;
         Self {
             start_idx: info.scalar_idx,
             end_idx,
             items: info.first_scalars,
-            len: info.first_scalars_len,
+            len: info.first_scalars_len.min(span_scalars),
         }
     }
 
@@ -574,10 +1028,6 @@ impl<T> OptBox<T> {
         Self(Vec::new())
     }
 
-    fn is_some(&self) -> bool {
-        !self.0.is_empty()
-    }
-
     fn as_ref(&self) -> Option<&T> {
         self.0.first()
     }
@@ -643,140 +1093,314 @@ impl LocExtra {
     }
 }
 
-/// One queued narrow or wide finding (possibly RLE-compressed for homogeneous bursts).
+/// Optional overflow metadata for a [`StreamFinding`] carrying extra reasons/rules,
+/// multi-scalar tail items, RLE state, large extents, or [`LocExtra`].
 #[derive(Clone)]
-struct StreamFinding {
-    dec_start: usize,
-    dec_end: usize,
-    orig_start: u64,
-    orig_end: u64,
-    line: u64,
-    column: u64,
-    source: u8,
-    reason: Reason,
-    extra_reasons: u64,
-    extra_rules: u32,
-    scalars: ScalarPrefix,
-    extra: OptBox<LocExtra>,
-    repeat_count: u64,
+struct FindingExtra {
+    dec_end: u32,
+    orig_end: u32,
+    scalar_count: u32,
+    repeat_count: u32,
     rle_dec_step: u8,
     rle_orig_step: u8,
+    tail_len: u8,
+    extra_reasons: u64,
+    extra_rules: u32,
+    tail_scalars: [char; SCALARS_CAP - 1],
+    loc: OptBox<LocExtra>,
 }
+
+/// One queued narrow or wide finding (possibly RLE-compressed for homogeneous bursts).
+/// Kept at 32 bytes so large deferred queues stay well within WASM and storage caps.
+#[derive(Clone, Copy)]
+struct StreamFinding {
+    dec_start: u32,
+    orig_start: u32,
+    line: u32,
+    column: u32,
+    scalar_idx: u32,
+    first_scalar: char,
+    extra_idx: u32,
+    source: u8,
+    reason: Reason,
+    dec_len: u8,
+    orig_len: u8,
+}
+
+const _: () = assert!(std::mem::size_of::<StreamFinding>() <= 32);
 
 impl StreamFinding {
     #[inline]
-    const fn rle_dec_end(&self) -> usize {
-        if self.repeat_count <= 1 {
-            self.dec_end
+    fn from_single(
+        dec_start: usize,
+        dec_end: usize,
+        orig_start: u64,
+        orig_end: u64,
+        line: u64,
+        column: u64,
+        source: u8,
+        reason: Reason,
+        scalar_idx: u64,
+        scalar: char,
+    ) -> Result<Self, Exhaustion> {
+        let dec_len =
+            u8::try_from(dec_end.saturating_sub(dec_start)).map_err(|_| Exhaustion::Internal)?;
+        let orig_len =
+            u8::try_from(orig_end.saturating_sub(orig_start)).map_err(|_| Exhaustion::Internal)?;
+        Ok(Self {
+            dec_start: u32::try_from(dec_start).map_err(|_| Exhaustion::Internal)?,
+            orig_start: u32::try_from(orig_start).map_err(|_| Exhaustion::Internal)?,
+            line: u32::try_from(line).map_err(|_| Exhaustion::Internal)?,
+            column: u32::try_from(column).map_err(|_| Exhaustion::Internal)?,
+            scalar_idx: u32::try_from(scalar_idx).map_err(|_| Exhaustion::Internal)?,
+            first_scalar: scalar,
+            extra_idx: NO_EXTRA,
+            source,
+            reason,
+            dec_len,
+            orig_len,
+        })
+    }
+
+    #[inline]
+    fn dec_start_usize(&self) -> usize {
+        self.dec_start as usize
+    }
+
+    #[inline]
+    fn dec_end_u32(&self, extras: &[FindingExtra]) -> u32 {
+        if self.extra_idx != NO_EXTRA
+            && let Some(ex) = extras.get(self.extra_idx as usize)
+        {
+            ex.dec_end
         } else {
-            self.dec_start.saturating_add(
-                (self.repeat_count as usize).saturating_mul(self.rle_dec_step as usize),
-            )
+            self.dec_start.saturating_add(u32::from(self.dec_len))
         }
     }
 
     #[inline]
-    fn step_dec(&self) -> usize {
-        if self.repeat_count > 1 {
-            usize::from(self.rle_dec_step)
+    fn dec_end_usize(&self, extras: &[FindingExtra]) -> usize {
+        self.dec_end_u32(extras) as usize
+    }
+
+    #[inline]
+    fn orig_end_u32(&self, extras: &[FindingExtra]) -> u32 {
+        if self.extra_idx != NO_EXTRA
+            && let Some(ex) = extras.get(self.extra_idx as usize)
+        {
+            ex.orig_end
         } else {
-            self.dec_end.saturating_sub(self.dec_start)
+            self.orig_start.saturating_add(u32::from(self.orig_len))
         }
     }
 
-    fn take_first(&mut self) -> StreamFinding {
-        if self.repeat_count <= 1 {
-            return self.clone();
+    #[inline]
+    fn scalar_count(&self, extras: &[FindingExtra]) -> u32 {
+        if self.extra_idx != NO_EXTRA
+            && let Some(ex) = extras.get(self.extra_idx as usize)
+        {
+            ex.scalar_count
+        } else {
+            1
         }
-        let mut first = self.clone();
-        first.repeat_count = 1;
-        first.dec_end = first.dec_start + usize::from(first.rle_dec_step);
-        first.orig_end = first.orig_start + u64::from(first.rle_orig_step);
-        first.scalars.end_idx = first.scalars.start_idx + 1;
-        first.scalars.len = 1;
+    }
 
-        self.dec_start += usize::from(self.rle_dec_step);
-        self.orig_start += u64::from(self.rle_orig_step);
+    #[inline]
+    fn repeat_count(&self, extras: &[FindingExtra]) -> u32 {
+        if self.extra_idx != NO_EXTRA
+            && let Some(ex) = extras.get(self.extra_idx as usize)
+        {
+            ex.repeat_count
+        } else {
+            1
+        }
+    }
+
+    #[inline]
+    fn rle_dec_step(&self, extras: &[FindingExtra]) -> usize {
+        if self.extra_idx != NO_EXTRA
+            && let Some(ex) = extras.get(self.extra_idx as usize)
+            && ex.repeat_count > 1
+        {
+            usize::from(ex.rle_dec_step)
+        } else {
+            usize::from(self.dec_len)
+        }
+    }
+
+    #[inline]
+    fn rle_dec_end(&self, extras: &[FindingExtra]) -> usize {
+        if self.extra_idx != NO_EXTRA
+            && let Some(ex) = extras.get(self.extra_idx as usize)
+        {
+            if ex.repeat_count <= 1 {
+                ex.dec_end as usize
+            } else {
+                (self.dec_start as usize).saturating_add(
+                    (ex.repeat_count as usize).saturating_mul(ex.rle_dec_step as usize),
+                )
+            }
+        } else {
+            (self.dec_start as usize).saturating_add(usize::from(self.dec_len))
+        }
+    }
+
+    #[inline]
+    fn step_dec(&self, extras: &[FindingExtra]) -> usize {
+        if self.extra_idx != NO_EXTRA
+            && let Some(ex) = extras.get(self.extra_idx as usize)
+        {
+            if ex.repeat_count > 1 {
+                usize::from(ex.rle_dec_step)
+            } else {
+                ex.dec_end.saturating_sub(self.dec_start) as usize
+            }
+        } else {
+            usize::from(self.dec_len)
+        }
+    }
+
+    #[inline]
+    fn is_pure_rle(&self, extras: &[FindingExtra]) -> bool {
+        if self.extra_idx == NO_EXTRA {
+            return true;
+        }
+        extras.get(self.extra_idx as usize).is_some_and(|ex| {
+            ex.extra_reasons == 0
+                && ex.extra_rules == 0
+                && ex.tail_len == 0
+                && ex.loc.0.is_empty()
+                && ex.scalar_count == 1
+        })
+    }
+
+    fn unpack_scalars(&self, extras: &[FindingExtra]) -> ScalarPrefix {
+        let count = self.scalar_count(extras);
+        let mut items = ['\0'; SCALARS_CAP];
+        let mut len = if count > 0 { 1u8 } else { 0u8 };
+        if len > 0 {
+            items[0] = self.first_scalar;
+        }
+        if self.extra_idx != NO_EXTRA
+            && let Some(ex) = extras.get(self.extra_idx as usize)
+        {
+            let tail = usize::from(ex.tail_len).min(SCALARS_CAP - 1);
+            for (i, &ch) in ex.tail_scalars.iter().take(tail).enumerate() {
+                items[1 + i] = ch;
+            }
+            if tail > 0 {
+                len = (1 + tail) as u8;
+            }
+        }
+        let start_idx = u64::from(self.scalar_idx);
+        ScalarPrefix {
+            start_idx,
+            end_idx: start_idx.saturating_add(u64::from(count)),
+            items,
+            len,
+        }
+    }
+
+    fn take_first(&mut self, extras: &mut [FindingExtra]) -> StreamFinding {
+        if self.extra_idx == NO_EXTRA {
+            return *self;
+        }
+        let Some(ex) = extras.get_mut(self.extra_idx as usize) else {
+            return *self;
+        };
+        if ex.repeat_count <= 1 {
+            return *self;
+        }
+        let ds = ex.rle_dec_step;
+        let os = ex.rle_orig_step;
+        let mut first = *self;
+        first.extra_idx = NO_EXTRA;
+        first.dec_len = ds;
+        first.orig_len = os;
+
+        self.dec_start = self.dec_start.saturating_add(u32::from(ds));
+        self.orig_start = self.orig_start.saturating_add(u32::from(os));
         self.column = self.column.saturating_add(1);
-        self.scalars.start_idx += 1;
-        self.repeat_count -= 1;
-        if self.repeat_count == 1 {
-            self.dec_end = self.dec_start + usize::from(self.rle_dec_step);
-            self.orig_end = self.orig_start + u64::from(self.rle_orig_step);
-            self.scalars.end_idx = self.scalars.start_idx + 1;
+        self.scalar_idx = self.scalar_idx.saturating_add(1);
+        ex.repeat_count -= 1;
+        if ex.repeat_count == 1 {
+            ex.dec_end = self.dec_start.saturating_add(u32::from(ds));
+            ex.orig_end = self.orig_start.saturating_add(u32::from(os));
+            ex.scalar_count = 1;
+            self.extra_idx = NO_EXTRA;
+            self.dec_len = ds;
+            self.orig_len = os;
         }
         first
     }
 
-    fn advance_by(&mut self, k: u64) {
-        if k == 0 {
+    fn advance_by(&mut self, k: u32, extras: &mut [FindingExtra]) {
+        if k == 0 || self.extra_idx == NO_EXTRA {
             return;
         }
-        let ds = usize::from(self.rle_dec_step);
-        let os = u64::from(self.rle_orig_step);
-        self.dec_start = self
-            .dec_start
-            .saturating_add((k as usize).saturating_mul(ds));
+        let Some(ex) = extras.get_mut(self.extra_idx as usize) else {
+            return;
+        };
+        let ds = u32::from(ex.rle_dec_step);
+        let os = u32::from(ex.rle_orig_step);
+        self.dec_start = self.dec_start.saturating_add(k.saturating_mul(ds));
         self.orig_start = self.orig_start.saturating_add(k.saturating_mul(os));
         self.column = self.column.saturating_add(k);
-        self.scalars.start_idx = self.scalars.start_idx.saturating_add(k);
-        self.repeat_count = self.repeat_count.saturating_sub(k);
-        if self.repeat_count == 1 {
-            self.dec_end = self.dec_start + ds;
-            self.orig_end = self.orig_start + os;
-            self.scalars.end_idx = self.scalars.start_idx + 1;
+        self.scalar_idx = self.scalar_idx.saturating_add(k);
+        ex.repeat_count = ex.repeat_count.saturating_sub(k);
+        if ex.repeat_count == 1 {
+            ex.dec_end = self.dec_start.saturating_add(ds);
+            ex.orig_end = self.orig_start.saturating_add(os);
+            ex.scalar_count = 1;
+            self.dec_len = ex.rle_dec_step;
+            self.orig_len = ex.rle_orig_step;
+            self.extra_idx = NO_EXTRA;
         }
     }
 
-    fn can_rle_with(&self, next: &StreamFinding) -> bool {
+    fn can_rle_with(&self, next: &StreamFinding, extras: &[FindingExtra]) -> bool {
         if self.source != next.source
             || self.reason != next.reason
-            || self.extra_reasons != 0
-            || self.extra_rules != 0
-            || next.extra_reasons != 0
-            || next.extra_rules != 0
+            || !self.is_pure_rle(extras)
+            || next.extra_idx != NO_EXTRA
             || self.reason.joins_adjacent()
-            || self.extra.is_some()
-            || next.extra.is_some()
-            || next.repeat_count != 1
-            || self.scalars.len != 1
-            || next.scalars.len != 1
-            || self.scalars.items[0] != next.scalars.items[0]
-            || self.scalars.items[0] == '\n'
+            || self.first_scalar != next.first_scalar
+            || self.first_scalar == '\n'
         {
             return false;
         }
-        let step = next.dec_end.saturating_sub(next.dec_start);
-        let ostep = next.orig_end.saturating_sub(next.orig_start);
-        if step == 0 || step > u8::MAX as usize || ostep > u8::MAX as u64 {
+        let step = next.dec_len;
+        let ostep = next.orig_len;
+        if step == 0 {
             return false;
         }
-        if self.repeat_count == 1
-            && (self.dec_end - self.dec_start != step || self.orig_end - self.orig_start != ostep)
-        {
-            return false;
+        if self.extra_idx == NO_EXTRA {
+            if self.dec_len != step || self.orig_len != ostep {
+                return false;
+            }
+        } else {
+            let Some(ex) = extras.get(self.extra_idx as usize) else {
+                return false;
+            };
+            if ex.repeat_count == u32::MAX || ex.rle_dec_step != step || ex.rle_orig_step != ostep {
+                return false;
+            }
         }
-        if self.repeat_count > 1
-            && (usize::from(self.rle_dec_step) != step || u64::from(self.rle_orig_step) != ostep)
-        {
-            return false;
-        }
-        self.rle_dec_end() == next.dec_start
+        self.rle_dec_end(extras) == next.dec_start_usize()
     }
 
-    fn is_aligned_single(&self, dec_start: usize, step: usize, scalar: char) -> bool {
-        self.dec_start == dec_start
-            && self.step_dec() == step
-            && self.extra.is_none_like()
-            && self.scalars.len == 1
-            && self.scalars.items[0] == scalar
+    fn is_aligned_single(
+        &self,
+        dec_start: usize,
+        step: usize,
+        scalar: char,
+        extras: &[FindingExtra],
+    ) -> bool {
+        self.dec_start_usize() == dec_start
+            && self.step_dec(extras) == step
+            && self.is_pure_rle(extras)
+            && self.first_scalar == scalar
             && !self.reason.joins_adjacent()
-    }
-}
-
-impl<T> OptBox<T> {
-    fn is_none_like(&self) -> bool {
-        self.0.is_empty()
     }
 }
 
@@ -805,72 +1429,100 @@ struct StreamGroup {
 }
 
 impl StreamGroup {
-    fn new(f: &StreamFinding) -> Self {
+    fn new(f: &StreamFinding, extras: &[FindingExtra]) -> Self {
+        let ex = (f.extra_idx != NO_EXTRA)
+            .then(|| extras.get(f.extra_idx as usize))
+            .flatten();
+        let scalars = f.unpack_scalars(extras);
+        let extra_reasons = ex.map_or(0, |e| e.extra_reasons);
+        let extra_rules = ex.map_or(0, |e| e.extra_rules);
+        let extra = ex.map_or_else(OptBox::none, |e| e.loc.clone());
+        let start = f.dec_start_usize();
+        let end = f.dec_end_usize(extras);
+        let orig_start = u64::from(f.orig_start);
+        let orig_end = u64::from(f.orig_end_u32(extras));
+        let line = u64::from(f.line);
+        let column = u64::from(f.column);
         Self {
-            start: f.dec_start,
-            end: f.dec_end,
-            orig_start: f.orig_start,
-            orig_end: f.orig_end,
-            line: f.line,
-            column: f.column,
+            start,
+            end,
+            orig_start,
+            orig_end,
+            line,
+            column,
             best_class: f.reason.class(),
-            best_start: f.dec_start,
-            best_end: f.dec_end,
-            best_orig_start: f.orig_start,
-            best_orig_end: f.orig_end,
-            best_line: f.line,
-            best_column: f.column,
-            best_scalars: f.scalars,
-            union_scalars: f.scalars,
-            reasons: f.reason.bit() | f.extra_reasons,
-            rules: source_bit(f.source) | f.extra_rules,
-            run_end: f.reason.joins_adjacent().then_some((f.reason, f.dec_end)),
-            extra: f.extra.clone(),
+            best_start: start,
+            best_end: end,
+            best_orig_start: orig_start,
+            best_orig_end: orig_end,
+            best_line: line,
+            best_column: column,
+            best_scalars: scalars,
+            union_scalars: scalars,
+            reasons: f.reason.bit() | extra_reasons,
+            rules: source_bit(f.source) | extra_rules,
+            run_end: f.reason.joins_adjacent().then_some((f.reason, end)),
+            extra,
         }
     }
 
     #[inline]
-    fn takes(&self, f: &StreamFinding) -> bool {
-        f.dec_start < self.end
-            || (f.dec_start == self.start && f.dec_end == self.end)
-            || self.run_end == Some((f.reason, f.dec_start))
+    fn takes(&self, f: &StreamFinding, extras: &[FindingExtra]) -> bool {
+        let fs = f.dec_start_usize();
+        let fe = f.dec_end_usize(extras);
+        fs < self.end
+            || (fs == self.start && fe == self.end)
+            || self.run_end == Some((f.reason, fs))
     }
 
-    fn add(&mut self, f: &StreamFinding) -> Result<(), Exhaustion> {
-        if f.dec_end > self.end {
-            self.end = f.dec_end;
-            self.orig_end = f.orig_end;
+    fn add(&mut self, f: &StreamFinding, extras: &[FindingExtra]) -> Result<(), Exhaustion> {
+        let ex = (f.extra_idx != NO_EXTRA)
+            .then(|| extras.get(f.extra_idx as usize))
+            .flatten();
+        let scalars = f.unpack_scalars(extras);
+        let extra_reasons = ex.map_or(0, |e| e.extra_reasons);
+        let extra_rules = ex.map_or(0, |e| e.extra_rules);
+        let fs = f.dec_start_usize();
+        let fe = f.dec_end_usize(extras);
+        let fos = u64::from(f.orig_start);
+        let foe = u64::from(f.orig_end_u32(extras));
+        let fl = u64::from(f.line);
+        let fc = u64::from(f.column);
+
+        if fe > self.end {
+            self.end = fe;
+            self.orig_end = foe;
         }
-        self.union_scalars.merge(&f.scalars);
+        self.union_scalars.merge(&scalars);
         let class = f.reason.class();
         if class < self.best_class {
             self.best_class = class;
-            self.best_start = f.dec_start;
-            self.best_end = f.dec_end;
-            self.best_orig_start = f.orig_start;
-            self.best_orig_end = f.orig_end;
-            self.best_line = f.line;
-            self.best_column = f.column;
-            self.best_scalars = f.scalars;
+            self.best_start = fs;
+            self.best_end = fe;
+            self.best_orig_start = fos;
+            self.best_orig_end = foe;
+            self.best_line = fl;
+            self.best_column = fc;
+            self.best_scalars = scalars;
         } else if class == self.best_class {
-            if f.dec_start < self.best_start {
-                self.best_start = f.dec_start;
-                self.best_orig_start = f.orig_start;
-                self.best_line = f.line;
-                self.best_column = f.column;
+            if fs < self.best_start {
+                self.best_start = fs;
+                self.best_orig_start = fos;
+                self.best_line = fl;
+                self.best_column = fc;
             }
-            if f.dec_end > self.best_end {
-                self.best_end = f.dec_end;
-                self.best_orig_end = f.orig_end;
+            if fe > self.best_end {
+                self.best_end = fe;
+                self.best_orig_end = foe;
             }
-            self.best_scalars.merge(&f.scalars);
+            self.best_scalars.merge(&scalars);
         }
-        self.reasons |= f.reason.bit() | f.extra_reasons;
-        self.rules |= source_bit(f.source) | f.extra_rules;
+        self.reasons |= f.reason.bit() | extra_reasons;
+        self.rules |= source_bit(f.source) | extra_rules;
         if f.reason.joins_adjacent() {
-            self.run_end = Some((f.reason, f.dec_end));
+            self.run_end = Some((f.reason, fe));
         }
-        if let Some(oe) = f.extra.as_ref() {
+        if let Some(oe) = ex.and_then(|e| e.loc.as_ref()) {
             self.extra.get_or_insert_with(LocExtra::empty)?.merge(oe);
         }
         Ok(())
@@ -1408,13 +2060,11 @@ struct ReviewState {
     pending_zwnj_debris: VecDeque<StreamFinding>,
     pending_zwnj_debris_cap: usize,
 
-    // Recent scalar snapshots + homogeneous RLE run caches + delayed snapshots.
+    // Recent scalar snapshots + compact delayed window.
     recent: [ScalarSnap; RECENT_SNAPS],
     recent_head: usize,
     recent_len: usize,
-    homog_runs: [Option<HomogRun>; 6],
-    delayed_snaps: VecDeque<ScalarSnap>,
-    delayed_snaps_cap: usize,
+    delayed: DelayedWindow,
 
     // Wide rule start metadata.
     outer_ws_start: Option<StartInfo>,
@@ -1428,6 +2078,7 @@ struct ReviewState {
     inv_tag_cache: Option<(StartInfo, TagPrefix, usize)>,
     word_a_info: Option<(StartInfo, ScalarSnap, [u8; WORD_PROBE_BYTES], usize, bool)>,
     word_b_info: Option<(StartInfo, ScalarSnap, [u8; WORD_PROBE_BYTES], usize, bool)>,
+    word_b_prev_info: Option<(StartInfo, ScalarSnap, [u8; WORD_PROBE_BYTES], usize, bool)>,
 
     // Outer-whitespace line-ending detection (for final_line_ending suppression).
     outer_ws_only_lf: bool,
@@ -1438,14 +2089,22 @@ struct ReviewState {
     // Open-wide attachment tracking for in-flight narrow flushes.
     open_wide_tracks: [Option<OpenWideTrack>; 7],
     open_wide_any: bool,
+    last_narrow_loc: Option<(usize, usize, ReviewClass, Reason)>,
+    last_narrow_push_end: usize,
     pending_wide_patches: VecDeque<(StreamFinding, bool)>,
     pending_wide_patches_cap: usize,
     pending_eof_wide: VecDeque<(RuleId, StreamFinding)>,
     pending_eof_wide_cap: usize,
 
-    // Sweep-line queues and tallies.
+    // Sweep-line queues, split overflow finding extras, and tallies.
+    narrow_extras: Vec<FindingExtra>,
+    narrow_extras_cap: usize,
+    wide_extras: Vec<FindingExtra>,
+    wide_extras_cap: usize,
     narrow_queue: VecDeque<StreamFinding>,
     narrow_queue_cap: usize,
+    narrow_queue_unsorted: bool,
+    narrow_queue_min_start: usize,
     narrow_group: Option<StreamGroup>,
     wide_queue: VecDeque<StreamFinding>,
     wide_queue_cap: usize,
@@ -1600,9 +2259,7 @@ impl ReviewStream {
                 recent: [ScalarSnap::EMPTY; RECENT_SNAPS],
                 recent_head: 0,
                 recent_len: 0,
-                homog_runs: [None; 6],
-                delayed_snaps: VecDeque::new(),
-                delayed_snaps_cap: 0,
+                delayed: DelayedWindow::new(),
                 outer_ws_start: None,
                 line_end_ws_start: None,
                 repeated_spaces_start: None,
@@ -1614,18 +2271,27 @@ impl ReviewStream {
                 inv_tag_cache: None,
                 word_a_info: None,
                 word_b_info: None,
+                word_b_prev_info: None,
                 outer_ws_only_lf: false,
                 outer_ws_only_crlf: false,
                 outer_ws_len: 0,
                 pending_blank: None,
                 open_wide_tracks: [None; 7],
                 open_wide_any: false,
+                last_narrow_loc: None,
+                last_narrow_push_end: 0,
                 pending_wide_patches: VecDeque::new(),
                 pending_wide_patches_cap: 0,
                 pending_eof_wide: VecDeque::new(),
                 pending_eof_wide_cap: 0,
+                narrow_extras: Vec::new(),
+                narrow_extras_cap: 0,
+                wide_extras: Vec::new(),
+                wide_extras_cap: 0,
                 narrow_queue: VecDeque::new(),
                 narrow_queue_cap: 0,
+                narrow_queue_unsorted: false,
+                narrow_queue_min_start: usize::MAX,
                 narrow_group: None,
                 wide_queue: VecDeque::new(),
                 wide_queue_cap: 0,
@@ -1922,47 +2588,22 @@ impl ReviewStream {
             state.file_start_info.push_scalar(scalar);
         }
         state.push_recent(snap);
-        if let Some(slot_idx) = is_rle_char(scalar) {
-            match &mut state.homog_runs[slot_idx] {
-                Some(run) if run.dec_end == at => {
-                    run.dec_end = end;
-                }
-                slot => {
-                    *slot = Some(HomogRun {
-                        dec_start: at,
-                        dec_end: end,
-                        orig_start,
-                        scalar_idx,
-                        line,
-                        column,
-                        scalar,
-                        len_utf8,
-                        len_orig,
-                    });
-                }
-            }
-        }
 
         // Update cumulative tag payload and VS byte counts, plus inv_tag_cache, before dispatch.
+        // Only TagPayload scalars (U+E0020..=U+E007E) belong in inv_tag_cache; U+E0001 and
+        // U+E007F are separate scalars and must not extend a TagPayload span.
         let tag_ascii = tag_payload_ascii(scalar);
-        if tag_ascii.is_some() {
+        if let Some(a) = tag_ascii {
             state.cum_tag_payloads = state.cum_tag_payloads.saturating_add(1);
-        }
-        let is_tag_scalar = matches!(scalar, '\u{E0001}' | '\u{E0020}'..='\u{E007F}');
-        if is_tag_scalar {
             match &mut state.inv_tag_cache {
                 Some((info, tp, last_end)) if *last_end == snap.dec_start => {
                     info.push_scalar(scalar);
-                    if let Some(a) = tag_ascii {
-                        tp.push(a);
-                    }
+                    tp.push(a);
                     *last_end = snap.dec_end;
                 }
                 slot => {
                     let mut tp = TagPrefix::new(snap.tag_idx);
-                    if let Some(a) = tag_ascii {
-                        tp.push(a);
-                    }
+                    tp.push(a);
                     *slot = Some((StartInfo::from_snap(snap), tp, snap.dec_end));
                 }
             }
@@ -2020,26 +2661,43 @@ impl ReviewStream {
                 let is_shebang = bom.seen_len == 2 && bom.seen[0] == '#' && bom.seen[1] == '!';
                 state.leading_bom_is_shebang = is_shebang;
                 let reason = state.leading_bom_reason(is_shebang);
-                let f = StreamFinding {
-                    dec_start: 0,
-                    dec_end: 3,
-                    orig_start: 0,
-                    orig_end: bom.orig_end,
-                    line: 1,
-                    column: 1,
-                    source: SCAN,
+                let f = StreamFinding::from_single(
+                    0,
+                    3,
+                    0,
+                    bom.orig_end,
+                    1,
+                    1,
+                    SCAN,
                     reason,
-                    extra_reasons: 0,
-                    extra_rules: 0,
-                    scalars: ScalarPrefix::single(0, '\u{FEFF}'),
-                    extra: OptBox::none(),
-                    repeat_count: 1,
-                    rle_dec_step: 0,
-                    rle_orig_step: 0,
-                };
+                    0,
+                    '\u{FEFF}',
+                )?;
                 state.push_narrow_finding_with_rules(f, bom.rules, &mut acct)?;
             } else {
                 state.pending_bom = Some(bom);
+            }
+        }
+
+        // Resolve PendingStyled against the first non-mark scalar after it BEFORE dispatch so a
+        // second consecutive styled scalar cannot overwrite an unresolved prior one.
+        if let Some(ps) = state.pending_styled.take() {
+            let cur_facts = ScalarFacts::of(state.edition, scalar);
+            if !cur_facts.is_mark() {
+                let bad_after = if ps.non_cjk_or_digit {
+                    state.is_non_cjk_letter_or_decimal_digit(scalar, cur_facts)
+                } else {
+                    cur_facts.major_category() == MajorCategory::Letter
+                };
+                let mut f = ps.finding;
+                f.reason = if bad_after {
+                    Reason::StyledLetter
+                } else {
+                    Reason::Typography
+                };
+                state.push_narrow_finding(f, &mut acct)?;
+            } else {
+                state.pending_styled = Some(ps);
             }
         }
 
@@ -2107,40 +2765,19 @@ impl ReviewStream {
             state.last3_ascii = [None; 3];
         }
 
-        // Push to delayed_snaps only when an active narrow machine might delay non-RLE emissions.
-        // Tag scalars are tracked in O(1) by `tag_payload_start` and `inv_tag_cache`.
-        if (prev_open.needs_delayed_snaps || post_open.needs_delayed_snaps)
-            && !is_rle_by_char(scalar)
-            && !is_tag_scalar
-        {
-            acct.push_tracked_deque(&mut state.delayed_snaps, &mut state.delayed_snaps_cap, snap)?;
-        }
+        // Update DelayedWindow after dispatch so every deferred matcher's window is covered
+        // without missing its opening scalar or dropping intermediate runs.
+        state.delayed.sync_after_scalar(
+            post_open.delayed_snap_start,
+            &state.recent,
+            state.recent_head,
+            state.recent_len,
+            snap,
+            &mut acct,
+        )?;
 
         // Update active wide start infos and word buffers.
         state.update_wide_starts_after_scalar(scalar, facts, snap, tag_ascii, prev_open, post_open);
-
-        // Resolve PendingStyled against the first non-mark scalar after it.
-        // Note: if `scalar` itself was a styled char, handle_rule_event pushed it into
-        // `pending_styled` ONLY after checking `prev_non_mark`, so we only resolve a styled char
-        // whose `dec_start < at`!
-        if let Some(ps) = state.pending_styled.take() {
-            if ps.finding.dec_start < at && !facts.is_mark() {
-                let bad_after = if ps.non_cjk_or_digit {
-                    state.is_non_cjk_letter_or_decimal_digit(scalar, facts)
-                } else {
-                    facts.major_category() == MajorCategory::Letter
-                };
-                let mut f = ps.finding;
-                f.reason = if bad_after {
-                    Reason::StyledLetter
-                } else {
-                    Reason::Typography
-                };
-                state.push_narrow_finding(f, &mut acct)?;
-            } else {
-                state.pending_styled = Some(ps);
-            }
-        }
 
         // Update ZWNJ boundary tracker.
         let side_kind = state.zwnj_side_kind(scalar, facts);
@@ -2223,7 +2860,7 @@ impl ReviewStream {
         if !prev_outer_ws_open && let Some(ws_start) = post_open.outer_ws {
             state.pending_outer_ws = Some(PendingOuterWs {
                 start_dec: ws_start,
-                narrow_seen: false,
+                narrow_seen: state.last_narrow_push_end > ws_start,
                 tally: OptBox::none(),
                 wide_group: None,
                 collapsed_reasons: 0,
@@ -2239,7 +2876,7 @@ impl ReviewStream {
         state.flush_safe_narrow_wm(false, wm, &mut acct)?;
         state.drain_pending_wide_patches(false, wm, &mut acct)?;
         state.flush_safe_wide(false, &mut acct)?;
-        state.prune_delayed_and_zwnj(post_open, &mut acct);
+        state.prune_zwnj_and_extras(&mut acct);
         Ok(())
     }
 
@@ -2251,23 +2888,18 @@ impl ReviewStream {
         if let Some(bom) = state.pending_bom.take() {
             let is_shebang = bom.seen_len == 2 && bom.seen[0] == '#' && bom.seen[1] == '!';
             state.leading_bom_is_shebang = is_shebang;
-            let f = StreamFinding {
-                dec_start: 0,
-                dec_end: 3,
-                orig_start: 0,
-                orig_end: bom.orig_end,
-                line: 1,
-                column: 1,
-                source: SCAN,
-                reason: state.leading_bom_reason(is_shebang),
-                extra_reasons: 0,
-                extra_rules: 0,
-                scalars: ScalarPrefix::single(0, '\u{FEFF}'),
-                extra: OptBox::none(),
-                repeat_count: 1,
-                rle_dec_step: 0,
-                rle_orig_step: 0,
-            };
+            let f = StreamFinding::from_single(
+                0,
+                3,
+                0,
+                bom.orig_end,
+                1,
+                1,
+                SCAN,
+                state.leading_bom_reason(is_shebang),
+                0,
+                '\u{FEFF}',
+            )?;
             state.push_narrow_finding_with_rules(f, bom.rules, &mut acct)?;
         }
 
@@ -2418,7 +3050,9 @@ impl ReviewStream {
         }
 
         // Release any remaining tracked buffers cleanly.
-        acct.release_tracked_deque(&mut state.delayed_snaps, &mut state.delayed_snaps_cap);
+        state.delayed.release_all(&mut acct);
+        acct.release_tracked_vec(&mut state.narrow_extras, &mut state.narrow_extras_cap);
+        acct.release_tracked_vec(&mut state.wide_extras, &mut state.wide_extras_cap);
         acct.release_tracked_deque(&mut state.zwnj_runs, &mut state.zwnj_runs_cap);
         acct.release_tracked_deque(
             &mut state.pending_zwnj_debris,
@@ -2459,6 +3093,7 @@ impl ReviewState {
             && self.pending_wide_patches.is_empty()
             && !self.open_wide_any
             && self.zwnj_runs.is_empty()
+            && self.delayed.is_empty()
     }
 
     /// Tier-1 32-byte clean-ASCII skim (printable ASCII `0x20..=0x7E` and `U+000A`, stopping
@@ -2842,39 +3477,8 @@ impl ReviewState {
                 break;
             }
         }
-        if let Some(s) = self
-            .delayed_snaps
-            .iter()
-            .rev()
-            .find(|s| s.dec_start == dec_start)
-        {
-            return Some(*s);
-        }
-        for run in self.homog_runs.iter().flatten() {
-            if dec_start >= run.dec_start
-                && dec_start < run.dec_end
-                && (dec_start - run.dec_start).is_multiple_of(run.len_utf8)
-            {
-                let k = ((dec_start - run.dec_start) / run.len_utf8) as u64;
-                return Some(ScalarSnap {
-                    scalar: run.scalar,
-                    dec_start,
-                    dec_end: dec_start + run.len_utf8,
-                    orig_start: run
-                        .orig_start
-                        .saturating_add(k.saturating_mul(run.len_orig)),
-                    orig_end: run
-                        .orig_start
-                        .saturating_add((k + 1).saturating_mul(run.len_orig)),
-                    scalar_idx: run.scalar_idx.saturating_add(k),
-                    line: run.line,
-                    column: run.column.saturating_add(k),
-                    tag_idx: 0,
-                    vs_idx: 0,
-                });
-            }
-        }
-        None
+        self.delayed
+            .find_start(dec_start, self.is_utf8, self.orig_unit_scale)
     }
 
     fn find_snap_end(&self, dec_end: usize) -> Option<ScalarSnap> {
@@ -2888,39 +3492,8 @@ impl ReviewState {
                 break;
             }
         }
-        if let Some(s) = self
-            .delayed_snaps
-            .iter()
-            .rev()
-            .find(|s| s.dec_end == dec_end)
-        {
-            return Some(*s);
-        }
-        for run in self.homog_runs.iter().flatten() {
-            if dec_end > run.dec_start
-                && dec_end <= run.dec_end
-                && (dec_end - run.dec_start).is_multiple_of(run.len_utf8)
-            {
-                let k = ((dec_end - run.dec_start) / run.len_utf8) as u64;
-                return Some(ScalarSnap {
-                    scalar: run.scalar,
-                    dec_start: dec_end - run.len_utf8,
-                    dec_end,
-                    orig_start: run
-                        .orig_start
-                        .saturating_add((k - 1).saturating_mul(run.len_orig)),
-                    orig_end: run
-                        .orig_start
-                        .saturating_add(k.saturating_mul(run.len_orig)),
-                    scalar_idx: run.scalar_idx.saturating_add(k - 1),
-                    line: run.line,
-                    column: run.column.saturating_add(k - 1),
-                    tag_idx: 0,
-                    vs_idx: 0,
-                });
-            }
-        }
-        None
+        self.delayed
+            .find_end(dec_end, self.is_utf8, self.orig_unit_scale)
     }
 
     fn zwnj_side_kind(&self, scalar: char, facts: ScalarFacts) -> ZwnjSideKind {
@@ -3056,6 +3629,7 @@ impl ReviewState {
         };
 
         if !prev.mixed_script_has_fork && post.mixed_script_has_fork {
+            self.word_b_prev_info = self.word_a_info;
             if let Some(wa) = &mut self.word_a_info {
                 let is_end = post
                     .mixed_script_fork
@@ -3079,6 +3653,7 @@ impl ReviewState {
                 }
             }
         } else if prev.mixed_script_has_fork && !post.mixed_script_has_fork {
+            self.word_b_prev_info = None;
             if let Some((ws, we)) = post.mixed_script_word {
                 let match_a = self
                     .word_a_info
@@ -3100,6 +3675,7 @@ impl ReviewState {
                 self.word_b_info = None;
             }
         } else if let Some((ws, we)) = post.mixed_script_word {
+            self.word_b_prev_info = None;
             if prev.mixed_script_word.map(|w| w.0) != Some(ws) {
                 self.word_a_info = Some(new_word_info());
             } else if let Some(wa) = &mut self.word_a_info {
@@ -3112,6 +3688,7 @@ impl ReviewState {
         } else {
             self.word_a_info = None;
             self.word_b_info = None;
+            self.word_b_prev_info = None;
         }
     }
 
@@ -3122,12 +3699,21 @@ impl ReviewState {
                     tr.last_end = cur_end;
                     Some(tr)
                 }
-                (_, Some(s)) => Some(OpenWideTrack {
-                    start: s,
-                    last_end: cur_end,
-                    reason,
-                    attached: false,
-                }),
+                (_, Some(s)) => {
+                    let attached = self
+                        .last_narrow_loc
+                        .is_some_and(|(ns, ne, nclass, nreason)| {
+                            let quiet_non_joiner =
+                                nreason == Reason::BoundaryNonJoiner && ns == s && ne == cur_end;
+                            ns < cur_end && s < ne && (reason.class() >= nclass || quiet_non_joiner)
+                        });
+                    Some(OpenWideTrack {
+                        start: s,
+                        last_end: cur_end,
+                        reason,
+                        attached,
+                    })
+                }
                 _ => None,
             };
         };
@@ -3236,33 +3822,29 @@ impl ReviewState {
         } else {
             return Ok(());
         };
-        let mut extra = OptBox::none();
+        let mut loc_extra: Option<LocExtra> = None;
         if let Some(b) = vs_b {
             let mut vp = VsBytesPrefix::new(snap.vs_idx);
             vp.push(b);
-            extra.set(LocExtra {
+            loc_extra = Some(LocExtra {
                 tags: None,
                 vs_bytes: Some(vp),
                 word: None,
-            })?;
+            });
         }
-        let f = StreamFinding {
-            dec_start: snap.dec_start,
-            dec_end: snap.dec_end,
-            orig_start: snap.orig_start,
-            orig_end: snap.orig_end,
-            line: snap.line,
-            column: snap.column,
-            source: SCAN,
+        let f = self.make_narrow_finding(
+            snap.dec_start,
+            snap.dec_end,
+            snap.orig_start,
+            snap.orig_end,
+            snap.line,
+            snap.column,
+            SCAN,
             reason,
-            extra_reasons: 0,
-            extra_rules: 0,
-            scalars: ScalarPrefix::single(snap.scalar_idx, scalar),
-            extra,
-            repeat_count: 1,
-            rle_dec_step: 0,
-            rle_orig_step: 0,
-        };
+            ScalarPrefix::single(snap.scalar_idx, scalar),
+            loc_extra,
+            acct,
+        )?;
         self.push_narrow_finding(f, acct)
     }
 
@@ -3330,23 +3912,18 @@ impl ReviewState {
             let Some(s_snap) = self.find_snap_start(dec_start) else {
                 return Err(Exhaustion::Internal);
             };
-            let f = StreamFinding {
+            let f = StreamFinding::from_single(
                 dec_start,
                 dec_end,
-                orig_start: s_snap.orig_start,
-                orig_end: s_snap.orig_end,
-                line: s_snap.line,
-                column: s_snap.column,
+                s_snap.orig_start,
+                s_snap.orig_end,
+                s_snap.line,
+                s_snap.column,
                 source,
                 reason,
-                extra_reasons: 0,
-                extra_rules: 0,
-                scalars: ScalarPrefix::single(s_snap.scalar_idx, s_snap.scalar),
-                extra: OptBox::none(),
-                repeat_count: 1,
-                rle_dec_step: 0,
-                rle_orig_step: 0,
-            };
+                s_snap.scalar_idx,
+                s_snap.scalar,
+            )?;
             return self.push_narrow_finding(f, acct);
         }
 
@@ -3368,26 +3945,21 @@ impl ReviewState {
             } else {
                 None
             };
-            let f = StreamFinding {
+            let f = StreamFinding::from_single(
                 dec_start,
                 dec_end,
-                orig_start: s_snap.orig_start,
-                orig_end: s_snap.orig_end,
-                line: s_snap.line,
-                column: s_snap.column,
+                s_snap.orig_start,
+                s_snap.orig_end,
+                s_snap.line,
+                s_snap.column,
                 source,
-                reason: match resolved {
+                match resolved {
                     Some(true) => Reason::BoundaryNonJoiner,
                     _ => Reason::Joiner,
                 },
-                extra_reasons: 0,
-                extra_rules: 0,
-                scalars: ScalarPrefix::single(s_snap.scalar_idx, '\u{200C}'),
-                extra: OptBox::none(),
-                repeat_count: 1,
-                rle_dec_step: 0,
-                rle_orig_step: 0,
-            };
+                s_snap.scalar_idx,
+                '\u{200C}',
+            )?;
             if resolved.is_some() {
                 return self.push_narrow_finding(f, acct);
             }
@@ -3407,23 +3979,18 @@ impl ReviewState {
                 return Err(Exhaustion::Internal);
             };
             let unicode = self.edition.unicode();
-            let base_f = StreamFinding {
+            let base_f = StreamFinding::from_single(
                 dec_start,
                 dec_end,
-                orig_start: s_snap.orig_start,
-                orig_end: s_snap.orig_end,
-                line: s_snap.line,
-                column: s_snap.column,
+                s_snap.orig_start,
+                s_snap.orig_end,
+                s_snap.line,
+                s_snap.column,
                 source,
-                reason: Reason::StyledLetter,
-                extra_reasons: 0,
-                extra_rules: 0,
-                scalars: ScalarPrefix::single(s_snap.scalar_idx, scalar),
-                extra: OptBox::none(),
-                repeat_count: 1,
-                rle_dec_step: 0,
-                rle_orig_step: 0,
-            };
+                Reason::StyledLetter,
+                s_snap.scalar_idx,
+                scalar,
+            )?;
             match unicode.major_category(scalar) {
                 MajorCategory::Number => match tag {
                     DecompositionTag::Super | DecompositionTag::Sub => {
@@ -3537,7 +4104,7 @@ impl ReviewState {
             }
         };
 
-        let f = self.build_narrow_finding(rule, source, reason, dec_start, dec_end, kind)?;
+        let f = self.build_narrow_finding(rule, source, reason, dec_start, dec_end, kind, acct)?;
         self.push_narrow_finding(f, acct)
     }
 
@@ -3549,8 +4116,8 @@ impl ReviewState {
         dec_start: usize,
         dec_end: usize,
         kind: MatchKind,
+        acct: &mut Accounting<'_>,
     ) -> Result<StreamFinding, Exhaustion> {
-        let mut extra = OptBox::none();
         if rule == RuleId::TAG_PAYLOADS_V1
             && let Some((info, tp)) = self.tag_payload_start.take()
             && info.dec_start == dec_start
@@ -3558,28 +4125,23 @@ impl ReviewState {
             let e_snap = self.find_snap_end(dec_end);
             let orig_end = e_snap.map_or(info.orig_start, |s| s.orig_end);
             let end_idx = e_snap.map_or(info.scalar_idx + 1, |s| s.scalar_idx + 1);
-            extra.set(LocExtra {
-                tags: Some(tp),
-                vs_bytes: None,
-                word: None,
-            })?;
-            return Ok(StreamFinding {
+            return self.make_narrow_finding(
                 dec_start,
                 dec_end,
-                orig_start: info.orig_start,
+                info.orig_start,
                 orig_end,
-                line: info.line,
-                column: info.column,
+                info.line,
+                info.column,
                 source,
                 reason,
-                extra_reasons: 0,
-                extra_rules: 0,
-                scalars: ScalarPrefix::from_start_info(&info, end_idx),
-                extra,
-                repeat_count: 1,
-                rle_dec_step: 0,
-                rle_orig_step: 0,
-            });
+                ScalarPrefix::from_start_info(&info, end_idx),
+                Some(LocExtra {
+                    tags: Some(tp),
+                    vs_bytes: None,
+                    word: None,
+                }),
+                acct,
+            );
         }
         if rule == RuleId::INVISIBLES_V1
             && reason == Reason::TagPayload
@@ -3588,56 +4150,49 @@ impl ReviewState {
             && info.dec_start == dec_start
             && *last_end == dec_end
         {
+            let info = *info;
+            let tp = *tp;
             let e_snap = self.find_snap_end(dec_end);
             let orig_end = e_snap.map_or(info.orig_start, |s| s.orig_end);
             let end_idx = e_snap.map_or(info.scalar_idx + 1, |s| s.scalar_idx + 1);
-            extra.set(LocExtra {
-                tags: Some(*tp),
-                vs_bytes: None,
-                word: None,
-            })?;
-            let f = StreamFinding {
+            self.inv_tag_cache = None;
+            return self.make_narrow_finding(
                 dec_start,
                 dec_end,
-                orig_start: info.orig_start,
+                info.orig_start,
                 orig_end,
-                line: info.line,
-                column: info.column,
+                info.line,
+                info.column,
                 source,
                 reason,
-                extra_reasons: 0,
-                extra_rules: 0,
-                scalars: ScalarPrefix::from_start_info(info, end_idx),
-                extra,
-                repeat_count: 1,
-                rle_dec_step: 0,
-                rle_orig_step: 0,
-            };
-            self.inv_tag_cache = None;
-            return Ok(f);
+                ScalarPrefix::from_start_info(&info, end_idx),
+                Some(LocExtra {
+                    tags: Some(tp),
+                    vs_bytes: None,
+                    word: None,
+                }),
+                acct,
+            );
         }
         if rule == RuleId::EMOJI_V1
             && let Some(info) = &self.emoji_cluster_start
             && info.dec_start == dec_start
             && let Some(e_snap) = self.find_snap_end(dec_end)
         {
-            return Ok(StreamFinding {
+            let info = *info;
+            return self.make_narrow_finding(
                 dec_start,
                 dec_end,
-                orig_start: info.orig_start,
-                orig_end: e_snap.orig_end,
-                line: info.line,
-                column: info.column,
+                info.orig_start,
+                e_snap.orig_end,
+                info.line,
+                info.column,
                 source,
                 reason,
-                extra_reasons: 0,
-                extra_rules: 0,
-                scalars: ScalarPrefix::from_start_info(info, e_snap.scalar_idx + 1),
-                extra,
-                repeat_count: 1,
-                rle_dec_step: 0,
-                rle_orig_step: 0,
-            });
+                ScalarPrefix::from_start_info(&info, e_snap.scalar_idx + 1),
+                None,
+                acct,
+            );
         }
 
         let Some(s_snap) = self.find_snap_start(dec_start) else {
@@ -3664,6 +4219,7 @@ impl ReviewState {
                 cur = sn.dec_end;
             }
         }
+        let mut loc_extra: Option<LocExtra> = None;
         if reason == Reason::VariationSelectors {
             let mut vp_opt: Option<VsBytesPrefix> = None;
             let mut cur = dec_start;
@@ -3679,11 +4235,11 @@ impl ReviewState {
                 cur = sn.dec_end;
             }
             if let Some(vp) = vp_opt {
-                extra.set(LocExtra {
+                loc_extra = Some(LocExtra {
                     tags: None,
                     vs_bytes: Some(vp),
                     word: None,
-                })?;
+                });
             }
         } else if reason == Reason::TagPayload {
             let mut tp_opt: Option<TagPrefix> = None;
@@ -3700,30 +4256,26 @@ impl ReviewState {
                 cur = sn.dec_end;
             }
             if let Some(tp) = tp_opt {
-                extra.set(LocExtra {
+                loc_extra = Some(LocExtra {
                     tags: Some(tp),
                     vs_bytes: None,
                     word: None,
-                })?;
+                });
             }
         }
-        Ok(StreamFinding {
+        self.make_narrow_finding(
             dec_start,
             dec_end,
-            orig_start: s_snap.orig_start,
-            orig_end: e_snap.orig_end,
-            line: s_snap.line,
-            column: s_snap.column,
+            s_snap.orig_start,
+            e_snap.orig_end,
+            s_snap.line,
+            s_snap.column,
             source,
             reason,
-            extra_reasons: 0,
-            extra_rules: 0,
             scalars,
-            extra,
-            repeat_count: 1,
-            rle_dec_step: 0,
-            rle_orig_step: 0,
-        })
+            loc_extra,
+            acct,
+        )
     }
 
     fn handle_wide_event(
@@ -3774,6 +4326,12 @@ impl ReviewState {
             ),
             RuleId::MIXED_SCRIPT_WORDS_V1 => {
                 let info_opt = if self
+                    .word_b_prev_info
+                    .as_ref()
+                    .is_some_and(|w| w.0.dec_start == dec_start && w.1.dec_end == dec_end)
+                {
+                    self.word_b_prev_info.take()
+                } else if self
                     .word_a_info
                     .as_ref()
                     .is_some_and(|w| w.0.dec_start == dec_start)
@@ -3788,20 +4346,53 @@ impl ReviewState {
                 } else {
                     None
                 };
-                if let Some((si, end_snap, buf, len, too_long)) = info_opt {
-                    let cap = if dec_end - dec_start <= WORD_PROBE_BYTES && !too_long {
-                        let used = (dec_end - dec_start).min(len);
-                        WordCapture::from_buf(&buf[..used], si.orig_start, false)?
+                if let Some((si, end_snap, buf, len, _too_long)) = info_opt {
+                    let span_len = dec_end - dec_start;
+                    let cap = if span_len <= WORD_PROBE_BYTES && len >= span_len {
+                        WordCapture::from_buf(&buf[..span_len], si.orig_start, false)?
                     } else {
                         WordCapture::from_buf(&[], si.orig_start, true)?
                     };
                     let e_snap = self.find_snap_end(dec_end).or(Some(end_snap));
                     (Reason::MixedScriptWord, Some(si), Some(cap), e_snap)
+                } else if let Some(first) = self.find_snap_start(dec_start) {
+                    let mut si = StartInfo::from_snap(first);
+                    let mut last = first;
+                    let span_len = dec_end - dec_start;
+                    let mut word_buf = [0u8; WORD_PROBE_BYTES];
+                    let mut word_len = 0usize;
+                    let too_long = span_len > WORD_PROBE_BYTES;
+                    let mut cur = dec_start;
+                    let mut first_iter = true;
+                    while cur < dec_end {
+                        let Some(sn) = self.find_snap_start(cur) else {
+                            break;
+                        };
+                        if !first_iter {
+                            si.push_scalar(sn.scalar);
+                        }
+                        first_iter = false;
+                        last = sn;
+                        if !too_long {
+                            let mut tmp = [0u8; 4];
+                            let enc = sn.scalar.encode_utf8(&mut tmp).as_bytes();
+                            if word_len + enc.len() <= WORD_PROBE_BYTES {
+                                word_buf[word_len..word_len + enc.len()].copy_from_slice(enc);
+                                word_len += enc.len();
+                            }
+                        }
+                        cur = sn.dec_end;
+                    }
+                    let cap = if !too_long && word_len == span_len {
+                        WordCapture::from_buf(&word_buf[..word_len], si.orig_start, false)?
+                    } else {
+                        WordCapture::from_buf(&[], si.orig_start, true)?
+                    };
+                    (Reason::MixedScriptWord, Some(si), Some(cap), Some(last))
                 } else {
-                    let si = self.find_snap_start(dec_start).map(StartInfo::from_snap);
                     (
                         Reason::MixedScriptWord,
-                        si,
+                        None,
                         None,
                         self.find_snap_end(dec_end),
                     )
@@ -3821,31 +4412,24 @@ impl ReviewState {
             scalar_idx: self.scalars.saturating_sub(1),
             ..ScalarSnap::EMPTY
         });
-        let mut extra = OptBox::none();
-        if let Some(wc) = word_capture {
-            extra.set(LocExtra {
-                tags: None,
-                vs_bytes: None,
-                word: Some(wc),
-            })?;
-        }
-        let wf = StreamFinding {
+        let loc_extra = word_capture.map(|wc| LocExtra {
+            tags: None,
+            vs_bytes: None,
+            word: Some(wc),
+        });
+        let wf = self.make_wide_finding(
             dec_start,
             dec_end,
-            orig_start: si.orig_start,
-            orig_end: e_snap.orig_end,
-            line: si.line,
-            column: si.column,
+            si.orig_start,
+            e_snap.orig_end,
+            si.line,
+            si.column,
             source,
             reason,
-            extra_reasons: 0,
-            extra_rules: 0,
-            scalars: ScalarPrefix::from_start_info(&si, e_snap.scalar_idx.saturating_add(1)),
-            extra,
-            repeat_count: 1,
-            rle_dec_step: 0,
-            rle_orig_step: 0,
-        };
+            ScalarPrefix::from_start_info(&si, e_snap.scalar_idx.saturating_add(1)),
+            loc_extra,
+            acct,
+        )?;
 
         acct.push_tracked_deque(
             &mut self.pending_eof_wide,
@@ -3857,13 +4441,13 @@ impl ReviewState {
     fn finish_wide_finding(
         &mut self,
         rule: RuleId,
-        mut wf: StreamFinding,
+        wf: StreamFinding,
         eof: bool,
         wm: usize,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        let dec_start = wf.dec_start;
-        let dec_end = wf.dec_end;
+        let dec_start = wf.dec_start_usize();
+        let dec_end = wf.dec_end_usize(&self.wide_extras);
         let reason = wf.reason;
         let source = wf.source;
         let mut attached = false;
@@ -3902,13 +4486,23 @@ impl ReviewState {
                 && !pow.narrow_seen
                 && dec_start >= pow.start_dec
             {
-                pow.collapsed_reasons |= wf.reason.bit() | wf.extra_reasons;
-                pow.collapsed_rules |= source_bit(wf.source) | wf.extra_rules;
-                if let Some(current) = pow.wide_group.as_mut()
-                    && current.takes(&wf)
+                let (er, eru) = if wf.extra_idx != NO_EXTRA
+                    && let Some(ex) = self.wide_extras.get(wf.extra_idx as usize)
                 {
-                    current.add(&wf)?;
-                } else if let Some(done) = pow.wide_group.replace(StreamGroup::new(&wf)) {
+                    (ex.extra_reasons, ex.extra_rules)
+                } else {
+                    (0, 0)
+                };
+                pow.collapsed_reasons |= wf.reason.bit() | er;
+                pow.collapsed_rules |= source_bit(wf.source) | eru;
+                if let Some(current) = pow.wide_group.as_mut()
+                    && current.takes(&wf, &self.wide_extras)
+                {
+                    current.add(&wf, &self.wide_extras)?;
+                } else if let Some(done) = pow
+                    .wide_group
+                    .replace(StreamGroup::new(&wf, &self.wide_extras))
+                {
                     let loc = done.finish()?;
                     let t = pow
                         .tally
@@ -3922,7 +4516,7 @@ impl ReviewState {
                     || self
                         .narrow_queue
                         .front()
-                        .is_some_and(|f| f.dec_start < dec_end)
+                        .is_some_and(|f| f.dec_start_usize() < dec_end)
                     || self
                         .narrow_group
                         .as_ref()
@@ -3934,7 +4528,11 @@ impl ReviewState {
                     (wf, false),
                 );
             }
-            wf.extra_reasons &= !wf.reason.bit();
+            if wf.extra_idx != NO_EXTRA
+                && let Some(ex) = self.wide_extras.get_mut(wf.extra_idx as usize)
+            {
+                ex.extra_reasons &= !wf.reason.bit();
+            }
             acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)?;
         }
         Ok(())
@@ -3950,15 +4548,18 @@ impl ReviewState {
         while idx < self.pending_wide_patches.len() {
             let can_drain = {
                 let (wf, _) = &self.pending_wide_patches[idx];
-                eof || (wm >= wf.dec_end
+                let ws = wf.dec_start_usize();
+                let we = wf.dec_end_usize(&self.wide_extras);
+                eof || (wm >= we
+                    && (!self.narrow_queue_unsorted || self.narrow_queue_min_start >= we)
                     && self
                         .narrow_queue
                         .front()
-                        .is_none_or(|f| f.dec_start >= wf.dec_end)
+                        .is_none_or(|f| f.dec_start_usize() >= we)
                     && self
                         .narrow_group
                         .as_ref()
-                        .is_none_or(|g| g.end <= wf.dec_start || g.start >= wf.dec_end))
+                        .is_none_or(|g| g.end <= ws || g.start >= we))
             };
             if can_drain {
                 if let Some((wf, attached)) = self.pending_wide_patches.remove(idx)
@@ -3998,9 +4599,15 @@ impl ReviewState {
             }
             return Ok(());
         };
-        if !pow.narrow_seen {
-            wf.extra_reasons |= pow.collapsed_reasons;
-            wf.extra_rules |= pow.collapsed_rules;
+        if !pow.narrow_seen && !attached {
+            Self::or_finding_extra_bits_in(
+                &mut wf,
+                pow.collapsed_reasons,
+                pow.collapsed_rules,
+                &mut self.wide_extras,
+                &mut self.wide_extras_cap,
+                acct,
+            )?;
             pow.wide_group = None;
             pow.tally.clear();
             acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)
@@ -4027,23 +4634,19 @@ impl ReviewState {
             }
             return Ok(());
         }
-        let wf = StreamFinding {
+        let wf = self.make_wide_finding(
             dec_start,
             dec_end,
-            orig_start: 0,
-            orig_end: self.orig_offset,
-            line: 1,
-            column: 1,
+            0,
+            self.orig_offset,
+            1,
+            1,
             source,
             reason,
-            extra_reasons: 0,
-            extra_rules: 0,
-            scalars: ScalarPrefix::from_start_info(&self.file_start_info, self.scalars),
-            extra: OptBox::none(),
-            repeat_count: 1,
-            rle_dec_step: 0,
-            rle_orig_step: 0,
-        };
+            ScalarPrefix::from_start_info(&self.file_start_info, self.scalars),
+            None,
+            acct,
+        )?;
         acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)
     }
 
@@ -4119,28 +4722,26 @@ impl ReviewState {
         };
         self.last_dir_run = Some((run.run_start_dec, run.run_end_dec, reason));
         for entry in run.head.drain(..) {
-            let f = StreamFinding {
-                dec_start: entry.dec_start,
-                dec_end: entry.dec_end,
-                orig_start: entry.orig_start,
-                orig_end: entry.orig_end,
-                line: entry.line,
-                column: entry.column,
-                source: SCAN,
+            let f = StreamFinding::from_single(
+                entry.dec_start,
+                entry.dec_end,
+                entry.orig_start,
+                entry.orig_end,
+                entry.line,
+                entry.column,
+                SCAN,
                 reason,
-                extra_reasons: 0,
-                extra_rules: 0,
-                scalars: ScalarPrefix::single(entry.scalar_idx, entry.scalar),
-                extra: OptBox::none(),
-                repeat_count: 1,
-                rle_dec_step: 0,
-                rle_orig_step: 0,
-            };
+                entry.scalar_idx,
+                entry.scalar,
+            )?;
             self.push_narrow_finding_with_rules(f, entry.extra_rules, acct)?;
         }
         acct.release_tracked_vec(&mut run.head, &mut run.head_cap);
         if run.tail_count > 0 {
             self.has_any_narrow = true;
+            self.last_narrow_push_end = self.last_narrow_push_end.max(run.run_end_dec);
+            self.last_narrow_loc =
+                Some((run.tail_first_dec, run.run_end_dec, reason.class(), reason));
             if let Some(pow) = &mut self.pending_outer_ws
                 && !pow.narrow_seen
                 && run.tail_first_dec >= pow.start_dec
@@ -4184,7 +4785,8 @@ impl ReviewState {
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
         while let Some(front) = self.pending_zwnj_debris.front() {
-            let Some(is_boundary) = self.resolve_zwnj_debris_at(front.dec_start, eof) else {
+            let Some(is_boundary) = self.resolve_zwnj_debris_at(front.dec_start_usize(), eof)
+            else {
                 break;
             };
             let Some(mut item) = self.pending_zwnj_debris.pop_front() else {
@@ -4206,29 +4808,224 @@ impl ReviewState {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn make_narrow_finding(
+        &mut self,
+        dec_start: usize,
+        dec_end: usize,
+        orig_start: u64,
+        orig_end: u64,
+        line: u64,
+        column: u64,
+        source: u8,
+        reason: Reason,
+        scalars: ScalarPrefix,
+        loc_extra: Option<LocExtra>,
+        acct: &mut Accounting<'_>,
+    ) -> Result<StreamFinding, Exhaustion> {
+        Self::make_finding_in(
+            dec_start,
+            dec_end,
+            orig_start,
+            orig_end,
+            line,
+            column,
+            source,
+            reason,
+            scalars,
+            loc_extra,
+            &mut self.narrow_extras,
+            &mut self.narrow_extras_cap,
+            acct,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_wide_finding(
+        &mut self,
+        dec_start: usize,
+        dec_end: usize,
+        orig_start: u64,
+        orig_end: u64,
+        line: u64,
+        column: u64,
+        source: u8,
+        reason: Reason,
+        scalars: ScalarPrefix,
+        loc_extra: Option<LocExtra>,
+        acct: &mut Accounting<'_>,
+    ) -> Result<StreamFinding, Exhaustion> {
+        Self::make_finding_in(
+            dec_start,
+            dec_end,
+            orig_start,
+            orig_end,
+            line,
+            column,
+            source,
+            reason,
+            scalars,
+            loc_extra,
+            &mut self.wide_extras,
+            &mut self.wide_extras_cap,
+            acct,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_finding_in(
+        dec_start: usize,
+        dec_end: usize,
+        orig_start: u64,
+        orig_end: u64,
+        line: u64,
+        column: u64,
+        source: u8,
+        reason: Reason,
+        scalars: ScalarPrefix,
+        loc_extra: Option<LocExtra>,
+        extras: &mut Vec<FindingExtra>,
+        extras_cap: &mut usize,
+        acct: &mut Accounting<'_>,
+    ) -> Result<StreamFinding, Exhaustion> {
+        let dec_len_full = dec_end.saturating_sub(dec_start);
+        let orig_len_full = orig_end.saturating_sub(orig_start);
+        let scalar_count = scalars.total();
+        let first_scalar = if scalars.len > 0 {
+            scalars.items[0]
+        } else {
+            '\0'
+        };
+        let needs_extra = scalar_count > 1
+            || scalars.len > 1
+            || loc_extra.is_some()
+            || dec_len_full > u8::MAX as usize
+            || orig_len_full > u8::MAX as u64;
+        let (extra_idx, dec_len, orig_len) = if !needs_extra {
+            (NO_EXTRA, dec_len_full as u8, orig_len_full as u8)
+        } else {
+            let mut tail_scalars = ['\0'; SCALARS_CAP - 1];
+            let slen = usize::from(scalars.len).min(SCALARS_CAP);
+            let tail_len = slen.saturating_sub(1);
+            for (i, &ch) in scalars.items.iter().skip(1).take(tail_len).enumerate() {
+                tail_scalars[i] = ch;
+            }
+            let mut loc = OptBox::none();
+            if let Some(le) = loc_extra {
+                loc.set(le)?;
+            }
+            let idx = u32::try_from(extras.len()).map_err(|_| Exhaustion::Internal)?;
+            if idx == NO_EXTRA {
+                return Err(Exhaustion::Internal);
+            }
+            acct.push_tracked(
+                extras,
+                extras_cap,
+                FindingExtra {
+                    dec_end: u32::try_from(dec_end).map_err(|_| Exhaustion::Internal)?,
+                    orig_end: u32::try_from(orig_end).map_err(|_| Exhaustion::Internal)?,
+                    scalar_count: u32::try_from(scalar_count).map_err(|_| Exhaustion::Internal)?,
+                    repeat_count: 1,
+                    rle_dec_step: 0,
+                    rle_orig_step: 0,
+                    tail_len: tail_len as u8,
+                    extra_reasons: 0,
+                    extra_rules: 0,
+                    tail_scalars,
+                    loc,
+                },
+            )?;
+            (idx, 0, 0)
+        };
+        Ok(StreamFinding {
+            dec_start: u32::try_from(dec_start).map_err(|_| Exhaustion::Internal)?,
+            orig_start: u32::try_from(orig_start).map_err(|_| Exhaustion::Internal)?,
+            line: u32::try_from(line).map_err(|_| Exhaustion::Internal)?,
+            column: u32::try_from(column).map_err(|_| Exhaustion::Internal)?,
+            scalar_idx: u32::try_from(scalars.start_idx).map_err(|_| Exhaustion::Internal)?,
+            first_scalar,
+            extra_idx,
+            source,
+            reason,
+            dec_len,
+            orig_len,
+        })
+    }
+
+    fn or_finding_extra_bits_in(
+        f: &mut StreamFinding,
+        extra_reasons: u64,
+        extra_rules: u32,
+        extras: &mut Vec<FindingExtra>,
+        extras_cap: &mut usize,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        if extra_reasons == 0 && extra_rules == 0 {
+            return Ok(());
+        }
+        if f.extra_idx != NO_EXTRA
+            && let Some(ex) = extras.get_mut(f.extra_idx as usize)
+        {
+            ex.extra_reasons |= extra_reasons;
+            ex.extra_rules |= extra_rules;
+            return Ok(());
+        }
+        let idx = u32::try_from(extras.len()).map_err(|_| Exhaustion::Internal)?;
+        if idx == NO_EXTRA {
+            return Err(Exhaustion::Internal);
+        }
+        acct.push_tracked(
+            extras,
+            extras_cap,
+            FindingExtra {
+                dec_end: f.dec_start.saturating_add(u32::from(f.dec_len)),
+                orig_end: f.orig_start.saturating_add(u32::from(f.orig_len)),
+                scalar_count: 1,
+                repeat_count: 1,
+                rle_dec_step: 0,
+                rle_orig_step: 0,
+                tail_len: 0,
+                extra_reasons,
+                extra_rules,
+                tail_scalars: ['\0'; SCALARS_CAP - 1],
+                loc: OptBox::none(),
+            },
+        )?;
+        f.extra_idx = idx;
+        Ok(())
+    }
+
     fn push_narrow_finding_with_rules(
         &mut self,
-        f: StreamFinding,
+        mut f: StreamFinding,
         extra_rules: u32,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        if extra_rules == 0 {
-            return self.push_narrow_finding(f, acct);
+        if extra_rules != 0 {
+            Self::or_finding_extra_bits_in(
+                &mut f,
+                0,
+                extra_rules,
+                &mut self.narrow_extras,
+                &mut self.narrow_extras_cap,
+                acct,
+            )?;
         }
-        let mut merged = f;
-        merged.extra_rules |= extra_rules;
-        self.push_narrow_finding(merged, acct)
+        self.push_narrow_finding(f, acct)
     }
 
     fn push_narrow_finding(
         &mut self,
-        mut f: StreamFinding,
+        f: StreamFinding,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
         self.has_any_narrow = true;
+        let f_start = f.dec_start_usize();
+        let f_end = f.dec_end_usize(&self.narrow_extras);
+        self.last_narrow_push_end = self.last_narrow_push_end.max(f_end);
         if let Some(pow) = &mut self.pending_outer_ws
             && !pow.narrow_seen
-            && f.dec_start >= pow.start_dec
+            && f_start >= pow.start_dec
         {
             pow.narrow_seen = true;
             pow.collapsed_reasons = 0;
@@ -4239,50 +5036,61 @@ impl ReviewState {
         // Scan up to 4 entries from the back for an RLE match so multi-rule homogeneous bursts
         // (e.g., PASTE_DEBRIS_V1 + INVISIBLES_V1 on U+200B / U+200C) stay O(1) as 2 entries!
         let back_scan = self.narrow_queue.len().min(4);
+        let mut matched_idx = None;
         for offset in 1..=back_scan {
             let idx = self.narrow_queue.len() - offset;
-            if let Some(entry) = self.narrow_queue.get_mut(idx)
-                && entry.can_rle_with(&f)
+            if let Some(entry) = self.narrow_queue.get(idx)
+                && entry.can_rle_with(&f, &self.narrow_extras)
             {
-                if entry.repeat_count == 1 {
-                    entry.rle_dec_step = (f.dec_end - f.dec_start) as u8;
-                    entry.rle_orig_step = (f.orig_end - f.orig_start) as u8;
-                }
-                entry.repeat_count = entry.repeat_count.saturating_add(1);
-                return Ok(());
+                matched_idx = Some(idx);
+                break;
             }
+        }
+        if let Some(idx) = matched_idx {
+            let entry_extra = self.narrow_queue[idx].extra_idx;
+            if entry_extra == NO_EXTRA {
+                let new_idx =
+                    u32::try_from(self.narrow_extras.len()).map_err(|_| Exhaustion::Internal)?;
+                if new_idx == NO_EXTRA {
+                    return Err(Exhaustion::Internal);
+                }
+                let entry = &self.narrow_queue[idx];
+                let step = f.dec_len;
+                let ostep = f.orig_len;
+                acct.push_tracked(
+                    &mut self.narrow_extras,
+                    &mut self.narrow_extras_cap,
+                    FindingExtra {
+                        dec_end: entry.dec_start.saturating_add(u32::from(step)),
+                        orig_end: entry.orig_start.saturating_add(u32::from(ostep)),
+                        scalar_count: 1,
+                        repeat_count: 2,
+                        rle_dec_step: step,
+                        rle_orig_step: ostep,
+                        tail_len: 0,
+                        extra_reasons: 0,
+                        extra_rules: 0,
+                        tail_scalars: ['\0'; SCALARS_CAP - 1],
+                        loc: OptBox::none(),
+                    },
+                )?;
+                self.narrow_queue[idx].extra_idx = new_idx;
+            } else if let Some(ex) = self.narrow_extras.get_mut(entry_extra as usize) {
+                ex.repeat_count = ex.repeat_count.saturating_add(1);
+            }
+            return Ok(());
         }
 
-        // Insert keeping narrow_queue ordered by (dec_start, dec_end) WITHOUT splitting RLE runs.
-        if self
-            .narrow_queue
-            .back()
-            .is_none_or(|b| (b.dec_start, b.dec_end) <= (f.dec_start, f.dec_end))
-        {
-            acct.push_tracked_deque(&mut self.narrow_queue, &mut self.narrow_queue_cap, f)
-        } else {
-            f.repeat_count = 1;
-            let mut pos = self.narrow_queue.len();
-            while pos > 0 {
-                let prev = &self.narrow_queue[pos - 1];
-                if (prev.dec_start, prev.dec_end) <= (f.dec_start, f.dec_end) {
-                    break;
-                }
-                pos -= 1;
+        // Append in O(1) without VecDeque::insert shifts; mark unsorted if out-of-order so
+        // flush_safe_narrow_wm sorts in O(N log N).
+        if let Some(back) = self.narrow_queue.back() {
+            let b_end = back.dec_end_u32(&self.narrow_extras);
+            if (f.dec_start, f_end as u32) < (back.dec_start, b_end) {
+                self.narrow_queue_unsorted = true;
+                self.narrow_queue_min_start = self.narrow_queue_min_start.min(f_start);
             }
-            let needed = self.narrow_queue.len() + 1;
-            if needed > self.narrow_queue_cap {
-                crate::execution::grow_tracked_deque(
-                    &mut self.narrow_queue,
-                    &mut self.narrow_queue_cap,
-                    needed,
-                    acct.storage.as_deref_mut(),
-                )
-                .map_err(Accounting::map_storage_fail)?;
-            }
-            self.narrow_queue.insert(pos, f);
-            Ok(())
         }
+        acct.push_tracked_deque(&mut self.narrow_queue, &mut self.narrow_queue_cap, f)
     }
 
     fn narrow_watermark(&self, dispatcher: &FusedDispatcher<'static>) -> usize {
@@ -4294,30 +5102,32 @@ impl ReviewState {
             wm = 0;
         }
         if let Some(ps) = &self.pending_styled {
-            wm = wm.min(ps.finding.dec_start);
+            wm = wm.min(ps.finding.dec_start_usize());
         }
         if let Some(dm) = &self.dir_mark_run {
             wm = wm.min(dm.run_start_dec);
         }
         if let Some(pz) = self.pending_zwnj_debris.front() {
-            wm = wm.min(pz.dec_start);
+            wm = wm.min(pz.dec_start_usize());
         }
         wm
     }
 
     fn close_narrow_group(&mut self, group: StreamGroup) -> Result<(), Exhaustion> {
         let mut loc = group.finish()?;
+        self.last_narrow_loc = Some((loc.start, loc.end, loc.reason.class(), loc.reason));
         if self.open_wide_any {
             for tr in self.open_wide_tracks.iter_mut().flatten() {
                 tr.note_narrow(&loc);
             }
         }
         for (pw, p_att) in &mut self.pending_wide_patches {
-            let quiet_non_joiner = loc.reason == Reason::BoundaryNonJoiner
-                && loc.start == pw.dec_start
-                && loc.end == pw.dec_end;
-            if loc.start < pw.dec_end
-                && pw.dec_start < loc.end
+            let pws = pw.dec_start_usize();
+            let pwe = pw.dec_end_usize(&self.wide_extras);
+            let quiet_non_joiner =
+                loc.reason == Reason::BoundaryNonJoiner && loc.start == pws && loc.end == pwe;
+            if loc.start < pwe
+                && pws < loc.end
                 && (pw.reason.class() >= loc.reason.class() || quiet_non_joiner)
             {
                 *p_att = true;
@@ -4349,42 +5159,55 @@ impl ReviewState {
         wm: usize,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
+        if self.narrow_queue_unsorted {
+            if !eof && self.narrow_queue_min_start >= wm {
+                return Ok(());
+            }
+            let extras = &self.narrow_extras;
+            self.narrow_queue
+                .make_contiguous()
+                .sort_unstable_by_key(|f| (f.dec_start, f.dec_end_u32(extras)));
+            self.narrow_queue_unsorted = false;
+            self.narrow_queue_min_start = usize::MAX;
+        }
         while let Some(front) = self.narrow_queue.front() {
-            let f_start = front.dec_start;
+            let f_start = front.dec_start_usize();
             if !eof && f_start >= wm {
                 break;
             }
+            let front_repeat = front.repeat_count(&self.narrow_extras);
             // Fast-flush aligned RLE burst(s) together in O(1) memory and O(shown) time!
-            if front.repeat_count > 1 {
-                let step = usize::from(front.rle_dec_step);
-                let scalar = front.scalars.items[0];
+            if front_repeat > 1 {
+                let step = front.rle_dec_step(&self.narrow_extras);
+                let scalar = front.first_scalar;
                 let mut aligned_count = 0usize;
-                let mut shared_k = front.repeat_count;
+                let mut shared_k = front_repeat;
                 let mut clamp_end = usize::MAX;
                 for item in &self.narrow_queue {
-                    if item.is_aligned_single(f_start, step, scalar) {
+                    let is_start = item.dec_start_usize();
+                    if item.is_aligned_single(f_start, step, scalar, &self.narrow_extras) {
                         aligned_count += 1;
-                        shared_k = shared_k.min(item.repeat_count);
-                    } else if item.dec_start > f_start {
-                        clamp_end = clamp_end.min(item.dec_start);
-                        if item.dec_start > f_start.saturating_add(step) {
+                        shared_k = shared_k.min(item.repeat_count(&self.narrow_extras));
+                    } else if is_start > f_start {
+                        clamp_end = clamp_end.min(is_start);
+                        if is_start > f_start.saturating_add(step) {
                             break;
                         }
-                    } else if item.dec_start == f_start {
+                    } else if is_start == f_start {
                         // Non-aligned item at the exact same start offset: fall back to single.
                         shared_k = 0;
                         break;
                     }
                 }
                 if !eof {
-                    let wm_k = (wm.saturating_sub(f_start) / step) as u64;
+                    let wm_k = (wm.saturating_sub(f_start) / step) as u32;
                     if wm_k == 0 {
                         break;
                     }
                     shared_k = shared_k.min(wm_k);
                 }
                 if clamp_end != usize::MAX {
-                    let clamp_k = ((clamp_end - f_start) / step) as u64;
+                    let clamp_k = ((clamp_end - f_start) / step) as u32;
                     shared_k = shared_k.min(clamp_k);
                 }
 
@@ -4403,73 +5226,92 @@ impl ReviewState {
                     let mut remaining = aligned_count;
                     let mut idx = 0usize;
                     while remaining > 0 && idx < self.narrow_queue.len() {
-                        if self.narrow_queue[idx].is_aligned_single(f_start, step, scalar) {
+                        if self.narrow_queue[idx].is_aligned_single(
+                            f_start,
+                            step,
+                            scalar,
+                            &self.narrow_extras,
+                        ) {
                             remaining -= 1;
+                            let consumed_all = self.narrow_queue[idx]
+                                .repeat_count(&self.narrow_extras)
+                                == shared_k;
                             if first_opt.is_none() {
-                                let first = self.narrow_queue[idx].take_first();
-                                self.narrow_queue[idx].advance_by(shared_k - 1);
+                                let first =
+                                    self.narrow_queue[idx].take_first(&mut self.narrow_extras);
                                 first_opt = Some(first);
                             } else {
-                                let other = self.narrow_queue[idx].take_first();
-                                extra_reasons |= other.reason.bit() | other.extra_reasons;
-                                extra_rules |= source_bit(other.source) | other.extra_rules;
-                                self.narrow_queue[idx].advance_by(shared_k - 1);
+                                let other =
+                                    self.narrow_queue[idx].take_first(&mut self.narrow_extras);
+                                extra_reasons |= other.reason.bit();
+                                extra_rules |= source_bit(other.source);
                             }
-                            if self.narrow_queue[idx].repeat_count == 0 {
+                            if consumed_all {
                                 self.narrow_queue.remove(idx);
                                 continue;
                             }
+                            self.narrow_queue[idx]
+                                .advance_by(shared_k - 1, &mut self.narrow_extras);
                         }
                         idx += 1;
                     }
-                    if let Some(mut first) = first_opt {
-                        first.extra_reasons |= extra_reasons;
-                        first.extra_rules |= extra_rules;
+                    if let Some(first) = first_opt {
+                        let ostep = u32::from(first.orig_len);
+                        let mut first_group = StreamGroup::new(&first, &self.narrow_extras);
+                        first_group.reasons |= extra_reasons;
+                        first_group.rules |= extra_rules;
                         // Check overlap with existing narrow_group for the first element.
-                        let ostep = u64::from(first.rle_orig_step);
                         if let Some(current) = self.narrow_group.as_mut()
-                            && current.takes(&first)
+                            && current.takes(&first, &self.narrow_extras)
                         {
-                            current.add(&first)?;
-                        } else if let Some(done) =
-                            self.narrow_group.replace(StreamGroup::new(&first))
-                        {
+                            current.add(&first, &self.narrow_extras)?;
+                            current.reasons |= extra_reasons;
+                            current.rules |= extra_rules;
+                        } else if let Some(done) = self.narrow_group.replace(first_group) {
                             self.close_narrow_group(done)?;
                         }
                         if let Some(done) = self.narrow_group.take() {
                             self.close_narrow_group(done)?;
                         }
                         let rest_k = shared_k - 1;
-                        let emit_n = rest_k.min(self.shown.max(1) as u64);
+                        let emit_n = rest_k.min(self.shown.max(1) as u32);
                         for i in 1..=emit_n {
-                            let mut single = first.clone();
-                            single.dec_start = f_start + (i as usize) * step;
-                            single.dec_end = single.dec_start + step;
+                            let mut single = first;
+                            single.dec_start = (f_start + (i as usize) * step) as u32;
                             single.orig_start = first.orig_start + i * ostep;
-                            single.orig_end = single.orig_start + ostep;
                             single.column = first.column.saturating_add(i);
-                            single.scalars.start_idx = first.scalars.start_idx + i;
-                            single.scalars.end_idx = single.scalars.start_idx + 1;
-                            let g = StreamGroup::new(&single);
+                            single.scalar_idx = first.scalar_idx + i;
+                            let mut g = StreamGroup::new(&single, &self.narrow_extras);
+                            g.reasons |= extra_reasons;
+                            g.rules |= extra_rules;
                             self.close_narrow_group(g)?;
                         }
-                        let bulk = rest_k - emit_n;
+                        let bulk = u64::from(rest_k - emit_n);
                         if bulk > 0 {
-                            let template_loc = StreamGroup::new(&first).finish()?;
+                            let mut template_g = StreamGroup::new(&first, &self.narrow_extras);
+                            template_g.reasons |= extra_reasons;
+                            template_g.rules |= extra_rules;
+                            let template_loc = template_g.finish()?;
+                            let bulk_start = f_start + ((1 + emit_n) as usize) * step;
+                            let bulk_end = f_start + (shared_k as usize) * step;
+                            self.last_narrow_loc = Some((
+                                bulk_start,
+                                bulk_end,
+                                template_loc.reason.class(),
+                                template_loc.reason,
+                            ));
                             if self.open_wide_any {
-                                let bulk_start = f_start + ((1 + emit_n) as usize) * step;
-                                let bulk_end = f_start + (shared_k as usize) * step;
                                 let dummy = StreamLoc {
                                     start: bulk_start,
                                     end: bulk_end,
-                                    orig_start: first.orig_start + (1 + emit_n) * ostep,
-                                    orig_end: first.orig_start + shared_k * ostep,
-                                    line: first.line,
-                                    column: first.column.saturating_add(1 + emit_n),
+                                    orig_start: u64::from(first.orig_start + (1 + emit_n) * ostep),
+                                    orig_end: u64::from(first.orig_start + shared_k * ostep),
+                                    line: u64::from(first.line),
+                                    column: u64::from(first.column.saturating_add(1 + emit_n)),
                                     reason: template_loc.reason,
                                     secondary: template_loc.secondary,
                                     rules: template_loc.rules,
-                                    scalars: first.scalars,
+                                    scalars: first.unpack_scalars(&self.narrow_extras),
                                     extra: OptBox::none(),
                                     is_narrow: true,
                                 };
@@ -4487,19 +5329,16 @@ impl ReviewState {
                 }
             }
 
-            let item = if front.repeat_count > 1 {
-                let mut f = self.narrow_queue[0].take_first();
-                f.repeat_count = 1;
-                // Re-sort the remainder if needed? Its dec_start increased by step, so bubble forward
-                // past any entries with smaller (dec_start, dec_end).
+            let item = if front_repeat > 1 {
+                let f = self.narrow_queue[0].take_first(&mut self.narrow_extras);
                 let mut pos = 0usize;
                 while pos + 1 < self.narrow_queue.len()
                     && (
                         self.narrow_queue[pos].dec_start,
-                        self.narrow_queue[pos].dec_end,
+                        self.narrow_queue[pos].dec_end_u32(&self.narrow_extras),
                     ) > (
                         self.narrow_queue[pos + 1].dec_start,
-                        self.narrow_queue[pos + 1].dec_end,
+                        self.narrow_queue[pos + 1].dec_end_u32(&self.narrow_extras),
                     )
                 {
                     self.narrow_queue.swap(pos, pos + 1);
@@ -4511,10 +5350,13 @@ impl ReviewState {
             };
 
             if let Some(current) = self.narrow_group.as_mut()
-                && current.takes(&item)
+                && current.takes(&item, &self.narrow_extras)
             {
-                current.add(&item)?;
-            } else if let Some(done) = self.narrow_group.replace(StreamGroup::new(&item)) {
+                current.add(&item, &self.narrow_extras)?;
+            } else if let Some(done) = self
+                .narrow_group
+                .replace(StreamGroup::new(&item, &self.narrow_extras))
+            {
                 self.close_narrow_group(done)?;
             }
         }
@@ -4542,31 +5384,39 @@ impl ReviewState {
         let mut wm = if eof { usize::MAX } else { self.dec_offset };
         if !eof {
             for tr in self.open_wide_tracks.iter().flatten() {
-                wm = wm.min(tr.start);
+                if !tr.attached {
+                    wm = wm.min(tr.start);
+                }
             }
-            if let Some(pow) = &self.pending_outer_ws {
+            if let Some(pow) = &self.pending_outer_ws
+                && !pow.narrow_seen
+            {
                 wm = wm.min(pow.start_dec);
             }
         }
         if !eof && self.wide_queue.len() < 32 {
             return Ok(());
         }
-        let safe_end = self.wide_queue.iter().all(|w| w.dec_start < wm);
+        let safe_end = self.wide_queue.iter().all(|w| w.dec_start_usize() < wm);
         if eof || safe_end {
+            let extras = &self.wide_extras;
             self.wide_queue
                 .make_contiguous()
-                .sort_unstable_by_key(|f| (f.dec_start, f.dec_end));
+                .sort_unstable_by_key(|f| (f.dec_start, f.dec_end_u32(extras)));
         }
         while let Some(front) = self.wide_queue.front() {
-            if !eof && front.dec_start >= wm {
+            if !eof && front.dec_start_usize() >= wm {
                 break;
             }
             let item = self.wide_queue.pop_front().ok_or(Exhaustion::Internal)?;
             if let Some(current) = self.wide_group.as_mut()
-                && current.takes(&item)
+                && current.takes(&item, &self.wide_extras)
             {
-                current.add(&item)?;
-            } else if let Some(done) = self.wide_group.replace(StreamGroup::new(&item)) {
+                current.add(&item, &self.wide_extras)?;
+            } else if let Some(done) = self
+                .wide_group
+                .replace(StreamGroup::new(&item, &self.wide_extras))
+            {
                 let loc = done.finish()?;
                 let mt = self
                     .main_tally
@@ -4590,18 +5440,11 @@ impl ReviewState {
         Ok(())
     }
 
-    fn prune_delayed_and_zwnj(&mut self, post: OpenWideStarts, acct: &mut Accounting<'_>) {
-        if !post.needs_delayed_snaps {
-            if self.delayed_snaps_cap > 16 {
-                acct.release_tracked_deque(&mut self.delayed_snaps, &mut self.delayed_snaps_cap);
-            } else {
-                self.delayed_snaps.clear();
-            }
-        }
+    fn prune_zwnj_and_extras(&mut self, acct: &mut Accounting<'_>) {
         let zwnj_wm = self
             .pending_zwnj_debris
             .front()
-            .map_or(self.dec_offset, |p| p.dec_start);
+            .map_or(self.dec_offset, StreamFinding::dec_start_usize);
         while let Some(front) = self.zwnj_runs.front() {
             if front.right_arabic.is_some() && front.dec_end <= zwnj_wm {
                 self.zwnj_runs.pop_front();
@@ -4611,6 +5454,26 @@ impl ReviewState {
         }
         if self.zwnj_runs.is_empty() && self.zwnj_runs_cap > 16 {
             acct.release_tracked_deque(&mut self.zwnj_runs, &mut self.zwnj_runs_cap);
+        }
+        if !self.narrow_extras.is_empty()
+            && self.narrow_queue.is_empty()
+            && self.pending_zwnj_debris.is_empty()
+            && self.pending_styled.is_none()
+        {
+            self.narrow_extras.clear();
+            if self.narrow_extras_cap > 16 {
+                acct.release_tracked_vec(&mut self.narrow_extras, &mut self.narrow_extras_cap);
+            }
+        }
+        if !self.wide_extras.is_empty()
+            && self.wide_queue.is_empty()
+            && self.pending_wide_patches.is_empty()
+            && self.pending_eof_wide.is_empty()
+        {
+            self.wide_extras.clear();
+            if self.wide_extras_cap > 16 {
+                acct.release_tracked_vec(&mut self.wide_extras, &mut self.wide_extras_cap);
+            }
         }
     }
 }

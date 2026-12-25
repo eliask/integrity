@@ -338,11 +338,6 @@ impl InvisiblesMachine {
         }
     }
 
-    #[inline]
-    pub(crate) fn has_delayed_items(&self) -> bool {
-        !self.pending_is_empty()
-    }
-
     fn push_pending(
         &mut self,
         item: PendingInv,

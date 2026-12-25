@@ -154,10 +154,14 @@ impl EmojiMachine {
     }
 
     #[inline]
-    pub(crate) fn cluster_is_long(&self) -> bool {
-        self.in_cluster
-            && self.joined_ok
-            && (self.out_inline_len > 0 || !self.out_overflow.is_empty() || self.fb_len() > 8)
+    pub(crate) fn delayed_snap_start(&self) -> Option<usize> {
+        if self.in_cluster && self.joined_ok {
+            Some(self.cluster_start)
+        } else if self.fb_len() > 8 {
+            self.fb_get(0).map(|(_, s, _)| s)
+        } else {
+            None
+        }
     }
 
     fn reset_cluster(&mut self, start: usize, acct: &mut Accounting<'_>) {

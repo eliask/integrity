@@ -156,6 +156,7 @@ impl WordState {
 /// Active 2-branch fork while scanning a run of unspaced-script letters after a spaced-script
 /// letter, resolving chunk-invariantly with zero unbounded lookahead.
 struct UnspacedFork {
+    fork_start: usize,
     before_scripts: ScriptSet,
     /// Branch A: the unspaced run is enclosed by a letter matching `before_scripts`.
     branch_a: WordState,
@@ -319,6 +320,11 @@ impl MixedScriptWordsMachine {
     pub(crate) fn has_fork(&self) -> bool {
         self.fork.is_some()
     }
+
+    #[inline]
+    pub(crate) fn fork_b_start(&self) -> Option<usize> {
+        self.fork.as_ref().map(|f| f.fork_start)
+    }
 }
 
 impl RuleMachine for MixedScriptWordsMachine {
@@ -450,6 +456,7 @@ impl RuleMachine for MixedScriptWordsMachine {
                 branch_b_curr.feed_scripts(scripts, end, self.word_script_groups, false);
                 self.word = None;
                 self.fork = Some(UnspacedFork {
+                    fork_start: start,
                     before_scripts: previous,
                     branch_a,
                     branch_b_prev,

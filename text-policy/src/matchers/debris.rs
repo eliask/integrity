@@ -296,11 +296,6 @@ impl PasteDebrisMachine {
         }
     }
 
-    #[inline]
-    pub(crate) fn has_delayed_items(&self) -> bool {
-        !self.pending_is_empty()
-    }
-
     fn emit_debris(
         edition: Edition,
         start: usize,
