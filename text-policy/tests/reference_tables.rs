@@ -1045,6 +1045,14 @@ fn with_blocks(path: &str, page: &str, blocks: &[(&str, String)]) -> String {
 }
 
 #[test]
+fn with_blocks_detects_edited_generated_table() {
+    let edited = "<!-- BEGIN GENERATED: sample -->\nstale\n<!-- END GENERATED: sample -->\n";
+    let expected = with_blocks("sample.md", edited, &[("sample", "fresh".to_owned())]);
+    assert_ne!(expected, edited);
+    assert!(expected.contains("\nfresh\n"));
+}
+
+#[test]
 fn the_pages_show_the_executed_tables() {
     let results = results();
     let failures: Vec<&String> = results

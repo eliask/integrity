@@ -232,6 +232,14 @@ fn with_block(page: &str, name: &str, body: &str) -> String {
 }
 
 #[test]
+fn with_block_detects_edited_generated_block() {
+    let edited = "<!-- BEGIN GENERATED: sample -->\nstale\n<!-- END GENERATED: sample -->\n";
+    let expected = with_block(edited, "sample", "fresh");
+    assert_ne!(expected, edited);
+    assert!(expected.contains("\nfresh\n"));
+}
+
+#[test]
 fn the_page_shows_what_each_preset_does_with_each_choice() {
     let pairs = pairs();
     let policies = policies();

@@ -139,6 +139,94 @@ fn rows() -> Vec<Row> {
     rows
 }
 
+fn verify_row(row: &Row) -> Result<(), String> {
+    let at = |what: &str| format!("line {} ({what})", row.line);
+    let caps = Options::for_max_input(1024);
+    let builder = PolicyBuilder::new(Edition::U18_0_2026);
+    let rejected = match row.rule {
+        Some(rule) => builder
+            .repertoire(Repertoire::unrestricted())
+            .action(rule, Action::Reject),
+        None => builder.repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into())),
+    }
+    .build()
+    .map_err(|error| format!("{}: {error}", at("rejected")))?;
+    let Admission::Refuse(refused) = rejected
+        .admit(row.input.as_str(), &caps)
+        .map_err(|error| format!("{}: {error}", at("rejected")))?
+    else {
+        return Err(format!("{}: {:?} passed", at("rejected"), row.input));
+    };
+    let violations = refused.violations();
+    if violations.len() != 1 {
+        return Err(format!("{}: {violations:?}", at("rejected")));
+    }
+    let violation = &violations[0];
+    match (row.rule, violation.reason()) {
+        (Some(rule), Reason::Rule { id, .. }) if *id == rule => {}
+        (None, Reason::OutsideRepertoire { .. }) => {}
+        (_, reason) => return Err(format!("{}: {reason:?}", at("rejected"))),
+    }
+    let expected_location = Location::Exact(row.range.clone());
+    if violation.location() != expected_location {
+        return Err(format!(
+            "{}: location {:?}, expected {expected_location:?}",
+            at("rejected"),
+            violation.location()
+        ));
+    }
+    let can_repair = row.rule.is_some_and(|rule| rule.repair_impact().is_some());
+    if row.repairs != can_repair {
+        return Err(format!(
+            "{}: the Repair bullet is {}, expected {can_repair}",
+            at("repaired"),
+            row.repairs
+        ));
+    }
+    let Some(rule) = row.rule.filter(|_| row.repairs) else {
+        return Ok(());
+    };
+    let repaired = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(rule, Action::Repair)
+        .build()
+        .map_err(|error| format!("{}: {error}", at("repaired")))?;
+    let Admission::Pass(accepted) = repaired
+        .admit(row.input.as_str(), &caps)
+        .map_err(|error| format!("{}: {error}", at("repaired")))?
+    else {
+        return Err(format!("{}: {:?} was refused", at("repaired"), row.input));
+    };
+    let records: Vec<_> = accepted.repairs().iter().collect();
+    if records.len() != 1 {
+        return Err(format!("{}: {records:?}", at("repaired")));
+    }
+    if records[0].rule() != rule {
+        return Err(format!(
+            "{}: repaired by {:?}, expected {rule:?}",
+            at("repaired"),
+            records[0].rule()
+        ));
+    }
+    if records[0].before() != row.range {
+        return Err(format!(
+            "{}: before {:?}, expected {:?}",
+            at("repaired"),
+            records[0].before(),
+            row.range
+        ));
+    }
+    let expected_source = Attribution::Exact(row.range.clone());
+    if records[0].source() != expected_source {
+        return Err(format!(
+            "{}: source {:?}, expected {expected_source:?}",
+            at("repaired"),
+            records[0].source()
+        ));
+    }
+    Ok(())
+}
+
 #[test]
 fn every_rule_has_a_location_whose_example_the_engine_reproduces() {
     let rows = rows();
@@ -150,63 +238,25 @@ fn every_rule_has_a_location_whose_example_the_engine_reproduces() {
     assert!(named.contains(&None), "no row for the repertoire");
 
     for row in &rows {
-        let at = |what: &str| format!("line {} ({what})", row.line);
-        let caps = Options::for_max_input(1024);
-        let builder = PolicyBuilder::new(Edition::U18_0_2026);
-        let rejected = match row.rule {
-            Some(rule) => builder
-                .repertoire(Repertoire::unrestricted())
-                .action(rule, Action::Reject),
-            None => builder.repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into())),
+        if let Err(error) = verify_row(row) {
+            panic!("{error}");
         }
-        .build()
-        .unwrap();
-        let Admission::Refuse(refused) = rejected.admit(row.input.as_str(), &caps).unwrap() else {
-            panic!("{}: {:?} passed", at("rejected"), row.input);
-        };
-        let violations = refused.violations();
-        assert_eq!(violations.len(), 1, "{}: {violations:?}", at("rejected"));
-        let violation = &violations[0];
-        match (row.rule, violation.reason()) {
-            (Some(rule), Reason::Rule { id, .. }) => assert_eq!(*id, rule, "{}", at("rejected")),
-            (None, Reason::OutsideRepertoire { .. }) => {}
-            (_, reason) => panic!("{}: {reason:?}", at("rejected")),
-        }
-        assert_eq!(
-            violation.location(),
-            Location::Exact(row.range.clone()),
-            "{}",
-            at("rejected")
-        );
-
-        assert_eq!(
-            row.repairs,
-            row.rule.is_some_and(|rule| rule.repair_impact().is_some()),
-            "{}: the Repair bullet",
-            at("repaired")
-        );
-        let Some(rule) = row.rule.filter(|_| row.repairs) else {
-            continue;
-        };
-        let repaired = PolicyBuilder::new(Edition::U18_0_2026)
-            .repertoire(Repertoire::unrestricted())
-            .action(rule, Action::Repair)
-            .build()
-            .unwrap();
-        let Admission::Pass(accepted) = repaired.admit(row.input.as_str(), &caps).unwrap() else {
-            panic!("{}: {:?} was refused", at("repaired"), row.input);
-        };
-        let records: Vec<_> = accepted.repairs().iter().collect();
-        assert_eq!(records.len(), 1, "{}: {records:?}", at("repaired"));
-        assert_eq!(records[0].rule(), rule, "{}", at("repaired"));
-        assert_eq!(records[0].before(), row.range, "{}", at("repaired"));
-        assert_eq!(
-            records[0].source(),
-            Attribution::Exact(row.range.clone()),
-            "{}",
-            at("repaired")
-        );
     }
+}
+
+#[test]
+fn verify_row_rejects_wrong_span() {
+    let rows = rows();
+    let first = &rows[0];
+    let bad = Row {
+        line: first.line,
+        rule: first.rule,
+        input: first.input.clone(),
+        range: (first.range.start + 1)..(first.range.end + 1),
+        repairs: first.repairs,
+    };
+    let err = verify_row(&bad).unwrap_err();
+    assert!(err.contains("location"), "unexpected error: {err}");
 }
 
 /// The two edges of `excessive-marks@1` the Location column names: the run starts at the scalar
