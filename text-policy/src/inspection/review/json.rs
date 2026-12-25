@@ -493,7 +493,7 @@ fn string(out: &mut (impl Write + ?Sized), value: &str, ascii: bool) -> fmt::Res
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::panic, clippy::unwrap_used)]
 
     use super::string;
 

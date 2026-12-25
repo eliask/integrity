@@ -577,7 +577,8 @@ fn utf8_invalid_spans_match_maximal_subpart_after_single_pass_validation() {
     let keep = BomMode::Text;
     let err = |start, end| -> Failure { (start..end, EncodingErrorKind::InvalidUtf8) };
 
-    let cases: &[(&[u8], BomMode, Failure, Option<Range<usize>>)] = &[
+    type Utf8Case<'a> = (&'a [u8], BomMode, Failure, Option<Range<usize>>);
+    let cases: &[Utf8Case<'_>] = &[
         // Lone continuation and invalid starter bytes
         (b"\x80", keep, err(0, 1), None),
         (b"a\xFFb", keep, err(1, 2), None),
