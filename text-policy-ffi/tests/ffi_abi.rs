@@ -1113,7 +1113,7 @@ fn a_refusal_lists_its_violations_in_order_and_names_their_characters() {
         Set::Any,
         Set::Action("styled-alphanumerics@1", TP_ACTION_REJECT),
     ]);
-    let (_, squared) = admit_text(styled, "m\u{B2}", false);
+    let (_, squared) = admit_text(styled, "2\u{B2}", false);
     assert!(
         squared.contains(
             "\"location\":{\"kind\":\"exact\",\"span\":[1,3]},\"reason\":{\"kind\":\"rule\",\"match\":\
