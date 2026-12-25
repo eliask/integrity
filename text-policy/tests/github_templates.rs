@@ -370,3 +370,71 @@ fn the_recipes_leave_out_what_the_pull_request_check_leaves_out() {
         );
     }
 }
+
+/// Every Markdown file of the repository, except build output and dependencies.
+fn markdown_files(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy();
+        if path.is_dir() {
+            if !matches!(&*name, "target" | "node_modules" | "notes_internal")
+                && !name.starts_with('.')
+            {
+                markdown_files(&path, found);
+            }
+        } else if name.ends_with(".md") {
+            found.push(path);
+        }
+    }
+}
+
+/// The commands a Markdown page shows: each code span and each line of a fenced block.
+fn commands(page: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut fenced = false;
+    for line in page.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        } else if fenced {
+            found.push(line);
+        } else {
+            found.extend(line.split('`').skip(1).step_by(2));
+        }
+    }
+    found
+}
+
+/// A pull-request check must refuse a file that is not UTF-8, which `--skip-binary` would leave
+/// unchecked, so no page, help text or template shows it with `--changed-lines`.
+#[test]
+fn no_command_checks_a_change_with_skip_binary() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let both = |text: &str| text.contains("--skip-binary") && text.contains("--changed-lines");
+    let mut pages = Vec::new();
+    markdown_files(root, &mut pages);
+    assert!(pages.len() > 10, "{pages:?}");
+    let mut found = Vec::new();
+    for page in &pages {
+        let text = std::fs::read_to_string(page).unwrap();
+        found.extend(
+            commands(&text)
+                .into_iter()
+                .filter(|command| both(command))
+                .map(|command| format!("{}: {command}", page.display())),
+        );
+    }
+    for file in [
+        "text-policy/src/bin/inspector/help.rs",
+        "examples/github/text-inspect.yml",
+        "examples/github/text-inspect-action/action.yml",
+        "examples/github/agent-input-gate.yml",
+    ] {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        found.extend(
+            text.lines()
+                .filter(|line| both(line))
+                .map(|line| format!("{file}: {line}")),
+        );
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
