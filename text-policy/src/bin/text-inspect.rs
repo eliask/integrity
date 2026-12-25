@@ -90,6 +90,8 @@ const DEFAULT_STREAM_STORAGE_BYTES: u64 = 4 * 1024 * 1024;
 const DEFAULT_STREAM_REPORT_BYTES: u64 = 128 * 1024 * 1024;
 /// Reused per-worker streaming read chunk size (64 KiB).
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+/// Standard output buffer size for batch report emission.
+const STDOUT_BUF_BYTES: usize = 64 * 1024;
 /// Bounded prefix kept from chunk 0 on streamed inputs for encoding/BOM hints.
 const HEAD_PREFIX_BYTES: usize = 8_000;
 
@@ -417,6 +419,8 @@ struct Args {
     color: bool,
     /// `--line-endings crlf`: the written text ends each line in CR LF.
     crlf: bool,
+    /// `--jobs N`: parallel worker threads for multi-file batches (1 = sequential).
+    jobs: usize,
 }
 
 impl Args {
@@ -722,6 +726,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--output-bytes", true),
     ("--report-bytes", true),
     ("--findings", true),
+    ("--jobs", true),
     ("--remove", true),
     ("--replace", true),
     ("--collapse-spaces", false),
@@ -1589,6 +1594,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         raw_unicode: false,
         color: false,
         crlf: false,
+        jobs: 1,
     };
     if let Some(page) = requested_page(&args)? {
         options.operation = page;
@@ -1603,6 +1609,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     let mut storage_bytes: Option<u64> = None;
     let mut report_bytes: Option<u64> = None;
     let mut findings: Option<u64> = None;
+    let mut jobs: Option<u64> = None;
     let mut format: Option<Format> = None;
     let mut github_level: Option<&'static str> = None;
     let mut color: Option<&'static str> = None;
@@ -1909,6 +1916,19 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 once(report_bytes.is_some())?;
                 report_bytes = Some(parse_count(option, &value)?);
             }
+            "--jobs" => {
+                once(jobs.is_some())?;
+                let count = parse_count(option, &value)?;
+                if count == 0 {
+                    return Err(invalid_value(
+                        option,
+                        &value,
+                        "expected a positive integer, 1 or more",
+                    )
+                    .into());
+                }
+                jobs = Some(count);
+            }
             _ => {
                 once(findings.is_some())?;
                 findings = Some(parse_count(option, &value)?);
@@ -1922,6 +1942,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     let input_bytes = input_bytes.unwrap_or(DEFAULT_INPUT_BYTES);
     if let Some(count) = findings {
         options.findings_cap = usize::try_from(count).unwrap_or(usize::MAX);
+    }
+    if let Some(count) = jobs {
+        options.jobs = usize::try_from(count).unwrap_or(usize::MAX).max(1);
     }
     if let Some(level) = github_level {
         if options.format != Format::Github {
@@ -2033,6 +2056,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             (range.is_some(), "--range"),
             (encoding.is_some(), "--encoding"),
             (files_from.is_some(), "--files-from"),
+            (jobs.is_some(), "--jobs"),
         ];
         if let Some((_, given)) = unrelated.into_iter().find(|&(given, _)| given) {
             return Err(format!("--print-policy-string cannot be combined with {given}").into());
@@ -2074,11 +2098,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     let has_policy = policy_option.is_some();
     let policy_stdin = matches!(&selectors.base, Some(Base::File(path)) if path == "-");
     let batch = matches!(operation, "" | "inspect" | "measure" | "target" | "clean");
-    if !batch && (files_from.is_some() || options.stdin_name.is_some()) {
+    if !batch && (files_from.is_some() || options.stdin_name.is_some() || jobs.is_some()) {
         let given = if files_from.is_some() {
             "--files-from"
-        } else {
+        } else if options.stdin_name.is_some() {
             "--stdin-filename"
+        } else {
+            "--jobs"
         };
         return Err(format!(
             "{given} applies to inspect, measure, target and policy checks, which take many \
@@ -2668,6 +2694,7 @@ pub(crate) struct Stdout {
     file: File,
     #[cfg(not(unix))]
     file: io::Stdout,
+    buf: Vec<u8>,
     reader_left: bool,
     /// Standard output was closed when the program started, so nothing written reaches anyone.
     closed: bool,
@@ -2709,6 +2736,7 @@ impl Stdout {
         let file = io::stdout();
         Ok(Self {
             file,
+            buf: Vec::new(),
             reader_left: false,
             closed: closed_at_start(),
         })
@@ -2738,8 +2766,43 @@ impl Stdout {
         }
     }
 
-    /// Write `bytes` and flush them.
+    /// Buffer `bytes` for batch output, flushing automatically at [`STDOUT_BUF_BYTES`].
+    fn write_buffered(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        if bytes.is_empty() || self.reader_left {
+            return Ok(());
+        }
+        if self.closed {
+            return Err(output_error(io::Error::other("standard output is closed")));
+        }
+        if bytes.len() >= STDOUT_BUF_BYTES {
+            self.flush_all()?;
+            return self.write_all(bytes).map_err(output_error);
+        }
+        if self.buf.len().saturating_add(bytes.len()) > STDOUT_BUF_BYTES {
+            self.flush_all()?;
+        }
+        if self.buf.capacity() == 0 {
+            self.buf.reserve(STDOUT_BUF_BYTES);
+        }
+        self.buf.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    /// Flush buffered batch bytes to the underlying output descriptor.
+    fn flush_all(&mut self) -> Result<(), Failure> {
+        if !self.buf.is_empty() {
+            let pending = std::mem::take(&mut self.buf);
+            let res = self.write_all(&pending).map_err(output_error);
+            self.buf = pending;
+            self.buf.clear();
+            res?;
+        }
+        self.flush().map_err(output_error)
+    }
+
+    /// Write `bytes` and flush them immediately.
     fn send(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        self.flush_all()?;
         self.write_all(bytes)
             .and_then(|()| self.flush())
             .map_err(output_error)
@@ -3610,7 +3673,7 @@ fn run_admission(
     policy: &Policy,
     recipe: Option<&Recipe>,
     source: &Source<'_>,
-    stdout: &mut Stdout,
+    stdout: Option<&mut Stdout>,
     read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
     if recipe.is_none() {
@@ -3630,7 +3693,7 @@ fn run_admission_maybe_stream(
     label: &str,
     policy: &Policy,
     source: &Source<'_>,
-    stdout: &mut Stdout,
+    stdout: Option<&mut Stdout>,
     read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
     let head = Head::labelled("admit", label, Status::Pass).with_display(&source.display);
@@ -3685,7 +3748,7 @@ fn run_admission_stream(
     label: &str,
     policy: &Policy,
     source: &Source<'_>,
-    stdout: &mut Stdout,
+    stdout: Option<&mut Stdout>,
     mut opened: OpenedStream,
     read_buf: &mut [u8],
 ) -> Result<Checked, Failure> {
@@ -4217,6 +4280,11 @@ fn run_admission_stream(
         match &args.writing {
             Writing::None => {}
             Writing::Stdout => {
+                let Some(stdout) = stdout else {
+                    return Err(Failure::Fatal(CliError::io(
+                        "internal error: missing standard output handle",
+                    )));
+                };
                 let left = writer
                     .finish_stdout(stdout, read_buf)
                     .map_err(|problem| Failure::Fatal(problem.into()))?;
@@ -4339,7 +4407,7 @@ fn run_admission_whole(
     policy: &Policy,
     recipe: Option<&Recipe>,
     source: &Source<'_>,
-    stdout: &mut Stdout,
+    stdout: Option<&mut Stdout>,
     preloaded: Option<(Vec<u8>, Option<write::Identity>)>,
 ) -> Result<Checked, Failure> {
     let operation = if recipe.is_some() { "clean" } else { "admit" };
@@ -4590,6 +4658,11 @@ fn run_admission_whole(
             match &args.writing {
                 Writing::None => {}
                 Writing::Stdout => {
+                    let Some(stdout) = stdout else {
+                        return Err(Failure::Fatal(CliError::io(
+                            "internal error: missing standard output handle",
+                        )));
+                    };
                     stdout.send(bytes)?;
                     if stdout.reader_left() {
                         // The accepted bytes were not delivered: an error, but the reader left, so
@@ -5491,7 +5564,7 @@ fn run_one(
     args: &Args,
     check: &Check,
     source: &Source<'_>,
-    stdout: &mut Stdout,
+    stdout: Option<&mut Stdout>,
     read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
     let plain = |status| Checked {
@@ -5587,7 +5660,7 @@ impl Tally {
 /// they are needed so a long list is never held whole.
 struct Paths<'a> {
     given: std::slice::Iter<'a, OsString>,
-    list: Option<(Box<dyn BufRead>, u8, OsString)>,
+    list: Option<(Box<dyn BufRead + Send>, u8, OsString)>,
 }
 
 impl<'a> Paths<'a> {
@@ -5595,7 +5668,7 @@ impl<'a> Paths<'a> {
         let list = match &inputs.list {
             None => None,
             Some((path, null)) => {
-                let reader: Box<dyn BufRead> = if path == "-" {
+                let reader: Box<dyn BufRead + Send> = if path == "-" {
                     Box::new(BufReader::new(io::stdin()))
                 } else {
                     Box::new(BufReader::new(File::open(path).map_err(|error| {
@@ -5676,8 +5749,256 @@ fn entry_path(entry: Vec<u8>) -> Result<OsString, Vec<u8>> {
         .map_err(std::string::FromUtf8Error::into_bytes)
 }
 
+/// Outcome of checking one input in a batch (used identically by sequential and `--jobs N`).
+struct SlotResult {
+    path: OsString,
+    listed: bool,
+    source_name: OsString,
+    source_display: String,
+    out: render::Output,
+    outcome: &'static str,
+    exit: u8,
+    file_finding: bool,
+    other: usize,
+    why: Option<String>,
+    repaired: bool,
+    has_review_note: bool,
+    missing_listed: bool,
+    stderr_line: Option<String>,
+    fatal: Option<CliError>,
+}
+
+fn finalize_slot(
+    args: &Args,
+    check: &Check,
+    path: OsString,
+    listed: bool,
+    file: Option<&changed_lines::ChangedFile>,
+    mut out: render::Output,
+    res: Result<Checked, Failure>,
+) -> SlotResult {
+    let source = Source::new(
+        &path,
+        listed,
+        args.stdin_name.as_deref(),
+        args.skip_binary,
+        file,
+        (args.format, args.raw_unicode),
+    );
+    let source_name = source.name.to_os_string();
+    let source_display = source.display.clone();
+    match res {
+        Ok(checked) => {
+            let why = checked.undecided.map(|u| u.why().to_owned());
+            let outcome = outcome_id(checked.status, checked.file_finding);
+            let exit = checked.exit();
+            let file_finding = checked.file_finding;
+            let other = checked.other;
+            let repaired = checked.repaired;
+            let has_review_note = checked.has_review_note;
+            drop(source);
+            SlotResult {
+                path,
+                listed,
+                source_name,
+                source_display,
+                out,
+                outcome,
+                exit,
+                file_finding,
+                other,
+                why,
+                repaired,
+                has_review_note,
+                missing_listed: false,
+                stderr_line: None,
+                fatal: None,
+            }
+        }
+        Err(Failure::Skipped(reason)) => {
+            out = render::Output::new(usize::MAX);
+            render::skipped(&mut out, args, check, &source, &reason);
+            drop(source);
+            SlotResult {
+                path,
+                listed,
+                source_name,
+                source_display,
+                out,
+                outcome: "skipped",
+                exit: 0,
+                file_finding: false,
+                other: 0,
+                why: Some(reason),
+                repaired: false,
+                has_review_note: false,
+                missing_listed: false,
+                stderr_line: None,
+                fatal: None,
+            }
+        }
+        Err(Failure::Input(problem)) => {
+            out = render::Output::new(usize::MAX);
+            render::input_error(&mut out, args, check, &source, &problem);
+            let stderr_line = (args.format == Format::Text)
+                .then(|| format!("{}: {}", source.display, cut_message(&problem.message)));
+            let missing_listed = problem.missing && listed;
+            drop(source);
+            SlotResult {
+                path,
+                listed,
+                source_name,
+                source_display,
+                out,
+                outcome: "error",
+                exit: 2,
+                file_finding: false,
+                other: 0,
+                why: None,
+                repaired: false,
+                has_review_note: false,
+                missing_listed,
+                stderr_line,
+                fatal: None,
+            }
+        }
+        Err(Failure::Fatal(error)) => {
+            drop(source);
+            SlotResult {
+                path,
+                listed,
+                source_name,
+                source_display,
+                out,
+                outcome: "error",
+                exit: error.exit,
+                file_finding: false,
+                other: 0,
+                why: None,
+                repaired: false,
+                has_review_note: false,
+                missing_listed: false,
+                stderr_line: None,
+                fatal: Some(error),
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_batch_slot(
+    args: &Args,
+    check: &Check,
+    stdout: &mut Stdout,
+    tally: &mut Tally,
+    envelope: bool,
+    sarif: bool,
+    results_written: &mut bool,
+    mut slot: SlotResult,
+) -> Result<bool, CliError> {
+    let fatal = |error: Failure| match error {
+        Failure::Fatal(error) => error,
+        Failure::Input(problem) => problem.into(),
+        Failure::Skipped(message) => CliError::io(message),
+    };
+    if let Some(err) = slot.fatal.take() {
+        return Err(err);
+    }
+    if let Some(line) = slot.stderr_line.take() {
+        warn(line);
+    }
+    let other = u64::try_from(slot.other).unwrap_or(u64::MAX);
+    tally.other_places = tally.other_places.saturating_add(other);
+    tally.other_inputs += u64::from(other > 0);
+    if other > 0 {
+        tally
+            .other_paths
+            .push(slot.path.as_encoded_bytes().to_vec());
+    }
+    tally.repaired += u64::from(slot.repaired);
+    tally.missing += u64::from(slot.missing_listed);
+    let _ = slot.listed;
+    if envelope && tally.inputs > 0 {
+        stdout.write_buffered(b",").map_err(fatal)?;
+    }
+    tally.add(slot.outcome, slot.exit, slot.file_finding);
+    if slot.repaired || !matches!(slot.outcome, "pass" | "clear") {
+        let name = if args.format == Format::Github {
+            diagnostic::display_name(slot.source_name.as_encoded_bytes(), shown::Shown::BROWSER)
+        } else {
+            slot.source_display.clone()
+        };
+        let words = if slot.repaired {
+            "repaired"
+        } else {
+            render::outcome_words(slot.outcome)
+        };
+        tally.named.push((words, name, slot.why));
+    }
+    let suppress_clean = args.format == Format::Text
+        && args.is_batch()
+        && !matches!(check, Check::Measure(_))
+        && matches!(slot.outcome, "pass" | "clear")
+        && !slot.repaired
+        && !slot.has_review_note;
+    let deliver = match (&args.writing, args.quiet || suppress_clean) {
+        (_, true) => false,
+        (Writing::Stdout, _) => {
+            let _ = io::stderr().lock().write_all(slot.out.as_bytes());
+            false
+        }
+        _ => true,
+    };
+    if args.format == Format::Github {
+        let annotated = slot
+            .out
+            .as_bytes()
+            .split(|&b| b == b'\n')
+            .filter(|line| line.starts_with(b"::error ") || line.starts_with(b"::warning "))
+            .count();
+        tally.annotations += u64::try_from(annotated).unwrap_or(u64::MAX);
+        let bytes = slot.source_name.as_encoded_bytes();
+        let escaped = slot
+            .source_name
+            .to_str()
+            .is_none_or(|raw| raw != diagnostic::github_name(bytes));
+        if annotated > 0 && escaped {
+            let _ = diagnostic::github_notice(
+                &mut slot.out,
+                &format!(
+                    "the name {} holds characters that act or hide, so its annotations name \
+                     it escaped and may not attach to the file",
+                    diagnostic::display_name(bytes, shown::Shown::BROWSER)
+                ),
+            );
+        }
+    }
+    if sarif {
+        render::sarif_rule_ids(slot.out.as_bytes(), &mut tally.sarif_rules);
+        tally.sarif_bytes += slot.out.as_bytes().len();
+    }
+    if deliver {
+        let bytes = slot.out.as_bytes();
+        let bytes = if envelope {
+            bytes.strip_suffix(b"\n").unwrap_or(bytes)
+        } else if sarif && !*results_written && !bytes.is_empty() {
+            *results_written = true;
+            bytes.strip_prefix(b",").unwrap_or(bytes)
+        } else {
+            bytes
+        };
+        stdout.write_buffered(bytes).map_err(fatal)?;
+        if stdout.reader_left() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Check every input with `check`, write each report as it is made, and return the batch's
-/// exit status.
+/// exit status. With `--jobs N` (> 1) on multi-file batches, checks run in parallel with one
+/// reused 64 KiB buffer per worker and emit results strictly in input order.
+#[allow(clippy::too_many_lines)]
 fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliError> {
     let envelope = args.format == Format::Json && args.is_batch();
     // A SARIF log is one document whatever the number of inputs; its results start empty.
@@ -5687,8 +6008,11 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         Some(diff) => Some(changed_lines::read(diff)?),
         None => None,
     };
-    let mut changed_files = changed.iter().flatten();
-    let mut paths = Paths::open(&args.inputs)?;
+    let paths = if changed.is_none() {
+        Some(Paths::open(&args.inputs)?)
+    } else {
+        None
+    };
     let mut tally = Tally::default();
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
@@ -5697,170 +6021,249 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     };
     if envelope {
         stdout
-            .send(format!("{{\"schema\":{SCHEMA},\"results\":[").as_bytes())
+            .write_buffered(format!("{{\"schema\":{SCHEMA},\"results\":[").as_bytes())
             .map_err(fatal)?;
     }
     if sarif {
         let mut head = String::new();
         let _ = render::sarif_head(&mut head);
         tally.sarif_bytes += head.len();
-        stdout.send(head.as_bytes()).map_err(fatal)?;
+        stdout.write_buffered(head.as_bytes()).map_err(fatal)?;
     }
-    let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
+
+    let can_parallel = args.jobs > 1
+        && args.writing != Writing::Stdout
+        && !args.inputs.paths.iter().any(|p| p == "-")
+        && (changed.as_ref().is_some_and(|c| c.len() > 1)
+            || (changed.is_none()
+                && (args.inputs.list.is_some() || args.inputs.paths.len() > 1)));
+
     let mut stopped: Option<CliError> = None;
-    loop {
-        let (entry, file) = match &changed {
-            Some(_) => match changed_files.next() {
-                Some(file) => (Ok((file.path.clone(), true)), Some(file)),
-                None => break,
-            },
-            None => match paths.next() {
-                Some(entry) => (entry, None),
-                None => break,
-            },
-        };
-        let (path, listed) = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                stopped = Some(error);
-                break;
+
+    if can_parallel {
+        use std::collections::BTreeMap;
+        use std::sync::{Condvar, Mutex};
+
+        struct Shared<'a> {
+            paths: Option<Paths<'a>>,
+            changed: Option<&'a [changed_lines::ChangedFile]>,
+            changed_idx: usize,
+            next_seq: u64,
+            emit_seq: u64,
+            eof: bool,
+            stop: bool,
+            path_err: Option<CliError>,
+            pending: BTreeMap<u64, SlotResult>,
+        }
+
+        let max_inflight = u64::try_from(args.jobs.saturating_mul(4).max(8)).unwrap_or(64);
+        let shared = Mutex::new(Shared {
+            paths,
+            changed: changed.as_deref(),
+            changed_idx: 0,
+            next_seq: 0,
+            emit_seq: 0,
+            eof: false,
+            stop: false,
+            path_err: None,
+            pending: BTreeMap::new(),
+        });
+        let space_ready = Condvar::new();
+        let result_ready = Condvar::new();
+
+        std::thread::scope(|scope| {
+            for _ in 0..args.jobs {
+                scope.spawn(|| {
+                    let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
+                    loop {
+                        let work = {
+                            let Ok(mut state) = shared.lock() else {
+                                break;
+                            };
+                            loop {
+                                if state.stop || state.eof {
+                                    break None;
+                                }
+                                if state.next_seq.saturating_sub(state.emit_seq) >= max_inflight {
+                                    state = match space_ready.wait(state) {
+                                        Ok(s) => s,
+                                        Err(_) => return,
+                                    };
+                                    continue;
+                                }
+                                if let Some(files) = state.changed {
+                                    if let Some(file) = files.get(state.changed_idx) {
+                                        let seq = state.next_seq;
+                                        state.next_seq += 1;
+                                        state.changed_idx += 1;
+                                        break Some((seq, file.path.clone(), true, Some(file)));
+                                    }
+                                    state.eof = true;
+                                    result_ready.notify_all();
+                                    break None;
+                                }
+                                let next = state.paths.as_mut().and_then(Paths::next);
+                                match next {
+                                    Some(Ok((path, listed))) => {
+                                        let seq = state.next_seq;
+                                        state.next_seq += 1;
+                                        break Some((seq, path, listed, None));
+                                    }
+                                    Some(Err(err)) => {
+                                        state.path_err = Some(err);
+                                        state.eof = true;
+                                        result_ready.notify_all();
+                                        break None;
+                                    }
+                                    None => {
+                                        state.eof = true;
+                                        result_ready.notify_all();
+                                        break None;
+                                    }
+                                }
+                            }
+                        };
+                        let Some((seq, path, listed, file)) = work else {
+                            break;
+                        };
+                        let source = Source::new(
+                            &path,
+                            listed,
+                            args.stdin_name.as_deref(),
+                            args.skip_binary,
+                            file,
+                            (args.format, args.raw_unicode),
+                        );
+                        let mut out = render::Output::new(args.report_bytes);
+                        let res = run_one(&mut out, args, check, &source, None, &mut read_buf);
+                        drop(source);
+                        let slot = finalize_slot(args, check, path, listed, file, out, res);
+                        if let Ok(mut state) = shared.lock() {
+                            state.pending.insert(seq, slot);
+                            result_ready.notify_all();
+                        }
+                    }
+                });
             }
-        };
-        let source = Source::new(
-            &path,
-            listed,
-            args.stdin_name.as_deref(),
-            args.skip_binary,
-            file,
-            (args.format, args.raw_unicode),
-        );
-        let mut out = render::Output::new(args.report_bytes);
-        let mut why = None;
-        let mut repaired = false;
-        let mut has_review_note = false;
-        let (outcome, exit, file_finding) =
-            match run_one(&mut out, args, check, &source, stdout, &mut read_buf) {
-            Ok(checked) => {
-                let other = u64::try_from(checked.other).unwrap_or(u64::MAX);
-                tally.other_places = tally.other_places.saturating_add(other);
-                tally.other_inputs += u64::from(other > 0);
-                if other > 0 {
-                    tally.other_paths.push(path.as_encoded_bytes().to_vec());
+
+            loop {
+                let next_slot = {
+                    let Ok(mut state) = shared.lock() else {
+                        break;
+                    };
+                    loop {
+                        let emit = state.emit_seq;
+                        if let Some(slot) = state.pending.remove(&emit) {
+                            state.emit_seq += 1;
+                            space_ready.notify_all();
+                            break Some(slot);
+                        }
+                        if state.eof && state.emit_seq >= state.next_seq {
+                            if let Some(err) = state.path_err.take() {
+                                stopped = Some(err);
+                            }
+                            break None;
+                        }
+                        if state.stop {
+                            break None;
+                        }
+                        state = match result_ready.wait(state) {
+                            Ok(s) => s,
+                            Err(_) => break None,
+                        };
+                    }
+                };
+                let Some(slot) = next_slot else {
+                    break;
+                };
+                match emit_batch_slot(
+                    args,
+                    check,
+                    stdout,
+                    &mut tally,
+                    envelope,
+                    sarif,
+                    &mut results_written,
+                    slot,
+                ) {
+                    Ok(true) => {
+                        if let Ok(mut state) = shared.lock() {
+                            state.stop = true;
+                            space_ready.notify_all();
+                            result_ready.notify_all();
+                        }
+                        break;
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        stopped = Some(err);
+                        if let Ok(mut state) = shared.lock() {
+                            state.stop = true;
+                            space_ready.notify_all();
+                            result_ready.notify_all();
+                        }
+                        break;
+                    }
                 }
-                tally.repaired += u64::from(checked.repaired);
-                repaired = checked.repaired;
-                has_review_note = checked.has_review_note;
-                if let Some(undecided) = checked.undecided {
-                    why = Some(undecided.why().to_owned());
+            }
+        });
+    } else {
+        let mut changed_files = changed.iter().flatten();
+        let mut paths = paths;
+        let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
+        loop {
+            let (entry, file) = match &changed {
+                Some(_) => match changed_files.next() {
+                    Some(file) => (Ok((file.path.clone(), true)), Some(file)),
+                    None => break,
+                },
+                None => match paths.as_mut().and_then(Paths::next) {
+                    Some(entry) => (entry, None),
+                    None => break,
+                },
+            };
+            let (path, listed) = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    stopped = Some(error);
+                    break;
                 }
-                (
-                    outcome_id(checked.status, checked.file_finding),
-                    checked.exit(),
-                    checked.file_finding,
-                )
-            }
-            Err(Failure::Skipped(reason)) => {
-                out = render::Output::new(usize::MAX);
-                render::skipped(&mut out, args, check, &source, &reason);
-                why = Some(reason);
-                ("skipped", 0, false)
-            }
-            Err(Failure::Input(problem)) => {
-                out = render::Output::new(usize::MAX);
-                render::input_error(&mut out, args, check, &source, &problem);
-                // Every line about an input starts with its name, so a search by file finds it.
-                if args.format == Format::Text {
-                    warn(format_args!(
-                        "{}: {}",
-                        source.display,
-                        cut_message(&problem.message)
-                    ));
+            };
+            let source = Source::new(
+                &path,
+                listed,
+                args.stdin_name.as_deref(),
+                args.skip_binary,
+                file,
+                (args.format, args.raw_unicode),
+            );
+            let mut out = render::Output::new(args.report_bytes);
+            let res = run_one(
+                &mut out,
+                args,
+                check,
+                &source,
+                Some(stdout),
+                &mut read_buf,
+            );
+            drop(source);
+            let slot = finalize_slot(args, check, path, listed, file, out, res);
+            match emit_batch_slot(
+                args,
+                check,
+                stdout,
+                &mut tally,
+                envelope,
+                sarif,
+                &mut results_written,
+                slot,
+            ) {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(err) => {
+                    stopped = Some(err);
+                    break;
                 }
-                tally.missing += u64::from(problem.missing && listed);
-                ("error", 2, false)
-            }
-            Err(Failure::Fatal(error)) => {
-                stopped = Some(error);
-                break;
-            }
-        };
-        if envelope && tally.inputs > 0 {
-            stdout.send(b",").map_err(fatal)?;
-        }
-        tally.add(outcome, exit, file_finding);
-        if repaired || !matches!(outcome, "pass" | "clear") {
-            // A summary page reads raw letters; a terminal reads the report's own display.
-            let name = if args.format == Format::Github {
-                diagnostic::display_name(source.name.as_encoded_bytes(), shown::Shown::BROWSER)
-            } else {
-                source.display.clone()
-            };
-            let words = if repaired {
-                "repaired"
-            } else {
-                render::outcome_words(outcome)
-            };
-            tally.named.push((words, name, why));
-        }
-        let suppress_clean = args.format == Format::Text
-            && args.is_batch()
-            && !matches!(check, Check::Measure(_))
-            && matches!(outcome, "pass" | "clear")
-            && !repaired
-            && !has_review_note;
-        let deliver = match (&args.writing, args.quiet || suppress_clean) {
-            (_, true) => false,
-            (Writing::Stdout, _) => {
-                // The report of a check that wrote nothing goes beside the bytes, not among them.
-                let _ = io::stderr().lock().write_all(out.as_bytes());
-                false
-            }
-            _ => true,
-        };
-        if args.format == Format::Github {
-            let annotated = out
-                .as_bytes()
-                .split(|&b| b == b'\n')
-                .filter(|line| line.starts_with(b"::error ") || line.starts_with(b"::warning "))
-                .count();
-            tally.annotations += u64::try_from(annotated).unwrap_or(u64::MAX);
-            // A name escaped for safety is not the file's real name, so GitHub may not place
-            // the annotations on the file; say so rather than let them float unexplained.
-            let bytes = source.name.as_encoded_bytes();
-            let escaped = source
-                .name
-                .to_str()
-                .is_none_or(|raw| raw != diagnostic::github_name(bytes));
-            if annotated > 0 && escaped {
-                let _ = diagnostic::github_notice(
-                    &mut out,
-                    &format!(
-                        "the name {} holds characters that act or hide, so its annotations name \
-                         it escaped and may not attach to the file",
-                        diagnostic::display_name(bytes, shown::Shown::BROWSER)
-                    ),
-                );
-            }
-        }
-        if sarif {
-            render::sarif_rule_ids(out.as_bytes(), &mut tally.sarif_rules);
-            tally.sarif_bytes += out.as_bytes().len();
-        }
-        if deliver {
-            let bytes = out.as_bytes();
-            let bytes = if envelope {
-                bytes.strip_suffix(b"\n").unwrap_or(bytes)
-            } else if sarif && !results_written && !bytes.is_empty() {
-                // Each result starts with a comma but the first.
-                results_written = true;
-                bytes.strip_prefix(b",").unwrap_or(bytes)
-            } else {
-                bytes
-            };
-            stdout.send(bytes).map_err(fatal)?;
-            if stdout.reader_left() {
-                // The reader stopped reading, as `head` does: the rest would go nowhere.
-                break;
             }
         }
     }
@@ -5930,8 +6333,9 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let _ = render::changed_lines_tally(&mut line, args, &tally);
         let _ = render::batch_summary(&mut line, args, check.label(), &tally);
         let _ = render::missing_hint(&mut line, args, &tally);
-        stdout.send(line.as_bytes()).map_err(fatal)?;
+        stdout.write_buffered(line.as_bytes()).map_err(fatal)?;
     }
+    stdout.flush_all().map_err(fatal)?;
     Ok(tally.exit())
 }
 
