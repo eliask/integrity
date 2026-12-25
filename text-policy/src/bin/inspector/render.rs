@@ -1211,13 +1211,39 @@ pub(super) fn human_refusal_counts(out: &mut impl Write, refused: &Refused) -> f
     refusal_counts(out, refused)
 }
 
-/// `: 2 violations (controls@1 1; bidi-controls@1 1)`, the counts of [`human_refusal_counts`].
+/// `: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)`, the counts of
+/// [`human_refusal_counts`]: one character is one place, however many rules it breaks, and the
+/// rule matches are labelled as such. A refusal that kept only its first matches, of several
+/// rules, counts at least the places it knows of.
 fn refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
+    let mut places: Vec<Location<'_>> = Vec::new();
+    for violation in refused.violations() {
+        let location = violation.location();
+        if !places.contains(&location) {
+            places.push(location);
+        }
+    }
+    let rules = refused
+        .counts()
+        .filter(|(subject, _)| !matches!(subject, Subject::Limit { .. }))
+        .count();
+    let at_least = if refused.is_truncated() && rules > 1 {
+        "at least "
+    } else {
+        ""
+    };
+    let places = if refused.is_truncated() && rules == 1 {
+        refused
+            .counts()
+            .find(|(subject, _)| !matches!(subject, Subject::Limit { .. }))
+            .map_or(0, |(_, count)| usize::try_from(count).unwrap_or(usize::MAX))
+    } else {
+        places.len()
+    };
     write!(
         out,
-        ": {} violation{} (",
-        refused.total(),
-        s(refused.total())
+        ": {at_least}{places} place{} (rule matches: ",
+        s(places)
     )?;
     for (i, (subject, count)) in refused.counts().enumerate() {
         if i > 0 {

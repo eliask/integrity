@@ -2851,7 +2851,8 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
          \x20 counts   output 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme\n\
          \x20 accepted [0..2)  \"\\u{00E9}\"\n\
          \x20 repair   non-nfc@1 | orig [0..3) -> pass [0..3) -> output [0..2)\n\
-         \x20          original hex: 65 CC 81 -> accepted hex: C3 A9 | replacement: \"\\u{00E9}\"\n"
+         \x20          original hex: 65 CC 81 (U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE \
+         ACCENT) -> accepted hex: C3 A9 | replacement: \"\\u{00E9}\"\n"
     );
 
     let json = pipe(&["explain", "--repair", "non-nfc@1", "--format=json"], nfd);
@@ -2917,13 +2918,13 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
         text(&ref_out),
         "<stdin>: explain: refused (controls@1 matched U+0007 BELL at bytes 1..2) | Selected checks (rejects bidi-controls@1, rejects \
          controls@1)\n\
-         \x20 refused: 2 violations (bidi-controls@1 1; controls@1 1)\n\
+         \x20 refused: 2 places (rule matches: bidi-controls@1 1; controls@1 1)\n\
          \x20 range    [2..5)  hex: E2 80 AE  \"\\u{202E}\"\n\
-         \x20 violation [2..5)  bidi-controls@1 matched U+202E RIGHT-TO-LEFT OVERRIDE [in range]\n\
+         \x20 place    [2..5)  bidi-controls@1 matched U+202E RIGHT-TO-LEFT OVERRIDE [in range]\n\
          \x20          original hex: E2 80 AE\n\
-         \x20 1 violation outside --range\n\
+         \x20 1 place outside --range\n\
          \x20 Refused value at the candidate check  a\\u{0007}\\u{202E}b\n\
-         \x20 Source \"-\"  a\\u{0007}\\u{202E}b\n"
+         \x20 Source \"<stdin>\"  a\\u{0007}\\u{202E}b\n"
     );
 
     let ref_json = pipe(
@@ -3059,7 +3060,10 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(u16_rep.field("source").field("span").span(), 0..4);
     let u16_human = pipe(&u16_args, &u16le_nfd);
     assert!(
-        text(&u16_human).contains("original hex: 65 00 01 03 -> accepted hex: C3 A9"),
+        text(&u16_human).contains(
+            "original hex: 65 00 01 03 (U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE \
+             ACCENT) -> accepted hex: C3 A9"
+        ),
         "{}",
         text(&u16_human)
     );

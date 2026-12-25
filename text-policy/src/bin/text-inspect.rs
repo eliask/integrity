@@ -1061,14 +1061,24 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
                 span.end
             )
         }
-        PolicyStringErrorKind::ChecksumMismatch => format!(
-            "invalid {what}: its checksum \"{}\" (bytes {}..{}) does not match the rest of the \
-             string, so the string or its checksum changed after it was pinned; pin the policy \
-             again with --print-policy-string",
-            text_policy::escape(token),
-            span.start,
-            span.end
-        ),
+        PolicyStringErrorKind::ChecksumMismatch => {
+            // The checksum is the first 8 bytes of SHA-256 over everything before the last
+            // colon, as the policy-string specification defines it.
+            let body = text.get(..span.start.saturating_sub(1)).unwrap_or_default();
+            let expected: String = sha256::sha256(body)
+                .iter()
+                .take(8)
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            format!(
+                "invalid {what}: its checksum \"{}\" (bytes {}..{}) does not match the rest of \
+                 the string, whose checksum is \"{expected}\", so the string or its checksum \
+                 changed after it was pinned; pin the policy again with --print-policy-string",
+                text_policy::escape(token),
+                span.start,
+                span.end
+            )
+        }
         // The message names the whitespace or byte-order mark itself.
         kind @ PolicyStringErrorKind::InvalidSyntax { .. }
             if matches!(token, b"\n" | b"\r" | b" " | b"\xEF\xBB\xBF") =>

@@ -95,7 +95,7 @@ A pass says `requirements met` when the policy changed nothing, `valid UTF-8` fo
   the accepted text differs from the input: write it with -o PATH or --write
 ```
 
-Every operation's headline starts with what it is about: the path, as in `notes.txt: explain: pass | prose@1`, or for `compare` both paths. `explain` shows one admission with the original bytes in hex behind each violation and repair, each repair's ranges in the original input, in its pass and in the output, and takes `--range START..END` to mark and filter them. A range that starts or ends inside a scalar is marked so, in `explain` and in `anatomy`, which lists the scalars it overlaps whole.
+Every operation's headline starts with what it is about: the path, as in `notes.txt: explain: pass | prose@1`, or for `compare` both paths. `explain` shows one admission with the original bytes in hex, and the characters by name, behind each place a policy refuses and each repair, one block per place with every rule that matched there, counted as the policy check counts places, each repair's ranges in the original input, in its pass and in the output, and takes `--range START..END` to mark and filter them. A range that starts or ends inside a scalar is marked so, in `explain` and in `anatomy`, which lists the scalars it overlaps whole.
 
 ## Build a policy
 
@@ -207,7 +207,7 @@ text-inspect --policy prose-latin.policy copied.txt
 
 A policy file holds the string on a line of its own, which may end in LF, CRLF or nothing, with any blank lines and lines whose first character other than spaces and tabs is `#`. Anything else, such as white space around the string, a comment after it or a second policy line, is refused with the line number and the cause. The string itself is parsed as strictly as `--policy-string` parses a `tp1:` string, and the library's `Policy::parse` takes the string alone, without a line ending.
 
-A short form leaves out `tp1:`, the edition and the checksum and can start from a preset, such as `prose@1:latin-text@1:emoji@1=reject`, or `any:invisibles@1=reject` for one rule alone. Its sections come in that order, preset, repertoire, then settings, each optional; packs are joined by `+` and settings by commas, each in any order and once, and `RULE=permit` removes one of the preset's rules. A string starting with `tp1:` must be exact. An invalid string exits 2 and names the defect and the bytes that show it, such as `its checksum "0000000000000000" (bytes 331..347) does not match the rest of the string`, and a string cut short says that it ends without its checksum. [Policy string specification](../spec/policy-string-1.md)
+A short form leaves out `tp1:`, the edition and the checksum and can start from a preset, such as `prose@1:latin-text@1:emoji@1=reject`, or `any:invisibles@1=reject` for one rule alone. Its sections come in that order, preset, repertoire, then settings, each optional; packs are joined by `+` and settings by commas, each in any order and once, and `RULE=permit` removes one of the preset's rules. A string starting with `tp1:` must be exact. An invalid string exits 2 and names the defect and the bytes that show it, such as `its checksum "0000000000000000" (bytes 331..347) does not match the rest of the string, whose checksum is "cfecf12e469cda6d"`, and a string cut short says that it ends without its checksum. [Policy string specification](../spec/policy-string-1.md)
 
 ## Count what texts contain
 

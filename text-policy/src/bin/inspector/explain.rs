@@ -7,7 +7,9 @@ use std::fmt::{self, Write};
 
 use std::ops::Range;
 
-use text_policy::{Admission, Attribution, CheckPoint, Location, Policy, Repair, escape};
+use text_policy::{
+    Admission, Attribution, CheckPoint, Location, Policy, Repair, Violation, escape,
+};
 
 use super::anatomy::{format_hex, write_hex};
 use super::render::{
@@ -109,9 +111,10 @@ fn write_hex_or_empty(out: &mut impl Write, hex: Option<String>) -> fmt::Result 
 fn write_repair(
     out: &mut impl Write,
     record: Repair<'_>,
-    input: &[u8],
+    (input, encoding): (&[u8], InputEncoding),
     accepted: &[u8],
     range: Option<&ByteSpan>,
+    edition: text_policy::Edition,
 ) -> fmt::Result {
     let pass = record.before();
     let source = record.source();
@@ -130,6 +133,16 @@ fn write_repair(
     }
     out.write_str("\n           original hex: ")?;
     write_hex_or_empty(out, spans_hex(&attribution_ranges(&source), input))?;
+    // The characters by name, as every other surface names them; hex alone is not a name.
+    let original: String = attribution_ranges(&source)
+        .iter()
+        .filter_map(|span| input.get(span.clone()))
+        .filter_map(|slice| super::change_list::decode(encoding, slice, None))
+        .collect();
+    if !original.is_empty() {
+        let named = super::change_list::describe(edition, &original, "");
+        write!(out, " ({})", named.trim_start_matches("removed "))?;
+    }
     out.write_str(" -> ")?;
     let surviving = record.surviving().and_then(|span| accepted.get(span));
     if let Some(slice) = surviving {
@@ -350,7 +363,14 @@ impl Explained<'_> {
                         skipped += 1;
                         continue;
                     }
-                    write_repair(out, record, self.input, text, range)?;
+                    write_repair(
+                        out,
+                        record,
+                        (self.input, self.encoding),
+                        text,
+                        range,
+                        edition,
+                    )?;
                 }
                 if skipped > 0 {
                     writeln!(out, "  {skipped} repair{} outside --range", s(skipped))?;
@@ -361,22 +381,48 @@ impl Explained<'_> {
             Admission::Refuse(refused) => {
                 let violations = refused.violations();
                 let kept = cut.keep(violations.len(), self.args.findings_cap, 0);
-                let mut skipped = 0usize;
+                // One block per place, naming every rule that matched there, as the policy
+                // check counts places.
+                let mut places: Vec<(Location<'_>, Vec<&Violation>)> = Vec::new();
                 for violation in violations.iter().take(kept) {
                     let location = violation.location();
+                    match places.iter_mut().find(|(known, _)| *known == location) {
+                        Some((_, members)) => members.push(violation),
+                        None => places.push((location, vec![violation])),
+                    }
+                }
+                let mut skipped = 0usize;
+                for (location, members) in &places {
                     let in_range =
-                        range.and_then(|r| ranges_in_range(location_ranges(&location), r));
+                        range.and_then(|r| ranges_in_range(location_ranges(location), r));
                     if outside(in_range) {
                         skipped += 1;
                         continue;
                     }
-                    out.write_str("  violation ")?;
-                    write_location(out, &location)?;
-                    write!(out, "  {}", ReasonText(violation.reason(), edition))?;
+                    out.write_str("  place    ")?;
+                    write_location(out, location)?;
+                    let first = members.first().map(|violation| violation.reason());
+                    if let Some(first) = first {
+                        write!(out, "  {}", ReasonText(first, edition))?;
+                    }
+                    let also: Vec<String> = members
+                        .iter()
+                        .skip(1)
+                        .map(|violation| ReasonText(violation.reason(), edition).to_string())
+                        .map(|text| {
+                            text.split(" matched ")
+                                .next()
+                                .unwrap_or_default()
+                                .to_owned()
+                        })
+                        .collect();
+                    if !also.is_empty() {
+                        write!(out, "; also {}", also.join(", "))?;
+                    }
                     range_mark(out, in_range)?;
                     out.write_char('\n')?;
                     if let Some(hex) =
-                        location_ranges(&location).and_then(|ranges| spans_hex(&ranges, self.input))
+                        location_ranges(location).and_then(|ranges| spans_hex(&ranges, self.input))
                     {
                         out.write_str("           original hex: ")?;
                         write_hex_or_empty(out, Some(hex))?;
@@ -384,7 +430,7 @@ impl Explained<'_> {
                     }
                 }
                 if skipped > 0 {
-                    writeln!(out, "  {skipped} violation{} outside --range", s(skipped))?;
+                    writeln!(out, "  {skipped} place{} outside --range", s(skipped))?;
                 }
                 further_violations(out, kept, refused, self.args.findings_cap)?;
                 if self.args.full_source && cut.detail() {
@@ -396,7 +442,7 @@ impl Explained<'_> {
             writeln!(
                 out,
                 "  Source {}  {}",
-                super::quote(file),
+                super::quote(super::json_name(file)),
                 escape(self.input)
             )?;
         }
