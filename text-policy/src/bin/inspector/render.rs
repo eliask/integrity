@@ -1411,7 +1411,7 @@ fn refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
 /// place.
 fn refusal_places(
     out: &mut impl Write,
-    refused: &Refused,
+    refused: RefusalData<'_>,
     groups: &[Grouped],
     changed: Option<&Changed>,
 ) -> fmt::Result {
@@ -1462,19 +1462,20 @@ fn refusal_places(
     }
     // A cut refusal knows every match of each rule, so with one rule the places are its matches;
     // with several, one place can hold matches of each, so the count is a lower bound.
-    let mut subjects = refused
-        .counts()
+    let counts = refused.counts_vec();
+    let mut subjects = counts
+        .iter()
         .filter(|(subject, _)| !matches!(subject, Subject::Limit { .. }));
     let at_least = match (refused.is_truncated(), subjects.next(), subjects.next()) {
-        (true, Some((_, count)), None) => {
+        (true, Some(&(_, count)), None) => {
             places = places.max(usize::try_from(count).unwrap_or(usize::MAX));
             ""
         }
         (true, Some(_), Some(_)) => {
-            let most = refused
-                .counts()
+            let most = counts
+                .iter()
                 .filter(|(subject, _)| !matches!(subject, Subject::Limit { .. }))
-                .map(|(_, count)| usize::try_from(count).unwrap_or(usize::MAX))
+                .map(|&(_, count)| usize::try_from(count).unwrap_or(usize::MAX))
                 .max()
                 .unwrap_or(0);
             places = places.max(most);
@@ -1485,7 +1486,7 @@ fn refusal_places(
     write!(out, ": {at_least}{places} place{}", s(places))?;
     let mut matched: Vec<String> = Vec::new();
     let mut limits: Vec<String> = Vec::new();
-    for (subject, count) in refused.counts() {
+    for &(subject, count) in &counts {
         let Subject::Limit { unit, direction } = subject else {
             let mut words = String::new();
             subject_words(&mut words, subject)?;
@@ -1496,26 +1497,14 @@ fn refusal_places(
             Direction::Min => "minimum",
             _ => "maximum",
         };
-        let measured =
-            refused
-                .violations()
-                .iter()
-                .find_map(|violation| match *violation.reason() {
-                    Reason::Limit {
-                        unit: found,
-                        direction: way,
-                        bound,
-                        actual,
-                    } if found == unit && way == direction => Some((actual, bound)),
-                    _ => None,
-                });
+        let measured = refused.find_limit(unit, direction);
         limits.push(match measured {
             Some((actual, limit)) => limit_words(unit, direction, actual, limit),
             None => format!("{}: outside the {bound}", unit_name(unit)),
         });
     }
     let only_repeats = matched.len() == 1
-        && refused.counts().next().is_some_and(|(subject, count)| {
+        && counts.first().is_some_and(|&(subject, count)| {
             !matches!(subject, Subject::Limit { .. })
                 && u64::try_from(places).is_ok_and(|places| places == count)
         });
@@ -1533,7 +1522,7 @@ fn refusal_places(
 /// What a refusal's place lines left out, each as a line: places beyond `--findings` or the
 /// report cap, and the rule matches a refusal did not keep, since it keeps its first 64.
 fn places_left_out(
-    refused: &Refused,
+    refused: RefusalData<'_>,
     groups: &[Grouped],
     kept: usize,
     findings: usize,
@@ -1547,7 +1536,7 @@ fn places_left_out(
             list_more(kept, groups.len().min(findings.max(1)))
         ));
     }
-    let kept_matches = u64::try_from(refused.violations().len()).unwrap_or(u64::MAX);
+    let kept_matches = u64::try_from(refused.violations_len()).unwrap_or(u64::MAX);
     let unkept = refused.total().saturating_sub(kept_matches);
     if unkept > 0 {
         lines.push(format!(
@@ -1772,22 +1761,312 @@ fn json_position(
     write!(out, ",\"line\":{line},\"column\":{column}")
 }
 
-/// A refusal record, as [`records::refusal_kept`] writes it, with each violation's line and
-/// column beside its location.
+/// Unified admission view over whole-buffer (`<= 64 KiB` / `clean`) and streaming results.
+#[derive(Clone, Copy)]
+pub(super) enum AdmissionData<'a> {
+    Whole(&'a Admission<'a>),
+    Stream(&'a StreamAdmission),
+}
+
+#[derive(Clone, Copy)]
+enum PassData<'a> {
+    Whole(&'a Accepted<'a>),
+    Stream(&'a StreamAccepted),
+}
+
+#[derive(Clone, Copy)]
+enum RefusalData<'a> {
+    Whole(&'a Refused),
+    Stream(&'a StreamRefused),
+}
+
+struct RepairItem<'a> {
+    before: Range<u64>,
+    source: StreamLocation,
+    source_start: u64,
+    replacement: &'a str,
+    rule: RuleId,
+    surviving: Option<Range<u64>>,
+}
+
+fn location_to_stream(location: &Location<'_>) -> StreamLocation {
+    match location {
+        Location::Exact(span) => StreamLocation::Exact(span.start as u64..span.end as u64),
+        Location::Covering(span) => StreamLocation::Covering(span.start as u64..span.end as u64),
+        Location::Disjoint(spans) => StreamLocation::Disjoint(
+            spans
+                .iter()
+                .map(|span| span.start as u64..span.end as u64)
+                .collect(),
+        ),
+        Location::WholeField => StreamLocation::WholeField,
+    }
+}
+
+fn attribution_to_stream(source: &Attribution<'_>) -> (StreamLocation, u64) {
+    match source {
+        Attribution::Exact(span) => (
+            StreamLocation::Exact(span.start as u64..span.end as u64),
+            span.start as u64,
+        ),
+        Attribution::Covering(span) => (
+            StreamLocation::Covering(span.start as u64..span.end as u64),
+            span.start as u64,
+        ),
+        Attribution::Disjoint(spans) => {
+            let start = spans.covering().start as u64;
+            let loc = StreamLocation::Disjoint(
+                spans
+                    .iter()
+                    .map(|span| span.start as u64..span.end as u64)
+                    .collect(),
+            );
+            (loc, start)
+        }
+    }
+}
+
+fn stream_location_first_range(loc: &StreamLocation) -> Option<Range<u64>> {
+    match loc {
+        StreamLocation::Exact(r) | StreamLocation::Covering(r) => Some(r.clone()),
+        StreamLocation::Disjoint(rs) => rs.first().cloned(),
+        StreamLocation::WholeField | _ => None,
+    }
+}
+
+fn stream_total_repairs(accepted: &StreamAccepted) -> u64 {
+    accepted
+        .repairs()
+        .iter()
+        .fold(0u64, |acc, p| acc.saturating_add(p.total))
+}
+
+impl<'a> PassData<'a> {
+    fn counts(self) -> CountSummary {
+        match self {
+            Self::Whole(accepted) => accepted.counts().into(),
+            Self::Stream(accepted) => accepted.counts().into(),
+        }
+    }
+
+    const fn ingress(self) -> &'a IngressInfo {
+        match self {
+            Self::Whole(accepted) => accepted.ingress(),
+            Self::Stream(accepted) => accepted.ingress(),
+        }
+    }
+
+    fn repair_total(self) -> u64 {
+        match self {
+            Self::Whole(accepted) => u64::try_from(accepted.repairs().len()).unwrap_or(u64::MAX),
+            Self::Stream(accepted) => stream_total_repairs(accepted),
+        }
+    }
+
+    fn output_text(self) -> Option<&'a str> {
+        match self {
+            Self::Whole(accepted) => Some(accepted.as_str()),
+            Self::Stream(_) => None,
+        }
+    }
+
+    fn collect_repairs(self) -> (Vec<RepairItem<'a>>, u64, bool) {
+        match self {
+            Self::Whole(accepted) => {
+                let items = accepted
+                    .repairs()
+                    .iter()
+                    .map(|repair| {
+                        let before = repair.before();
+                        let (source, source_start) = attribution_to_stream(&repair.source());
+                        let surviving = repair.surviving().map(|r| r.start as u64..r.end as u64);
+                        RepairItem {
+                            before: before.start as u64..before.end as u64,
+                            source,
+                            source_start,
+                            replacement: repair.replacement(),
+                            rule: repair.rule(),
+                            surviving,
+                        }
+                    })
+                    .collect();
+                let total = u64::try_from(accepted.repairs().len()).unwrap_or(u64::MAX);
+                (items, total, false)
+            }
+            Self::Stream(accepted) => {
+                let total = stream_total_repairs(accepted);
+                let mut items = Vec::new();
+                let mut any_truncated = false;
+                for pass in accepted.repairs() {
+                    if pass.truncated {
+                        any_truncated = true;
+                    }
+                    for r in &pass.kept {
+                        let source_start = stream_location_first_range(&r.source)
+                            .map_or(0, |range| range.start);
+                        items.push(RepairItem {
+                            before: r.before.clone(),
+                            source: r.source.clone(),
+                            source_start,
+                            replacement: &r.replacement,
+                            rule: pass.rule,
+                            surviving: None,
+                        });
+                    }
+                }
+                (items, total, any_truncated)
+            }
+        }
+    }
+}
+
+impl<'a> RefusalData<'a> {
+    const fn at(self) -> CheckPoint {
+        match self {
+            Self::Whole(refused) => refused.at(),
+            Self::Stream(refused) => refused.at(),
+        }
+    }
+
+    const fn ingress(self) -> &'a IngressInfo {
+        match self {
+            Self::Whole(refused) => refused.ingress(),
+            Self::Stream(refused) => refused.ingress(),
+        }
+    }
+
+    const fn total(self) -> u64 {
+        match self {
+            Self::Whole(refused) => refused.total(),
+            Self::Stream(refused) => refused.total(),
+        }
+    }
+
+    fn is_truncated(self) -> bool {
+        match self {
+            Self::Whole(refused) => refused.is_truncated(),
+            Self::Stream(refused) => refused.is_truncated(),
+        }
+    }
+
+    fn violations_len(self) -> usize {
+        match self {
+            Self::Whole(refused) => refused.violations().len(),
+            Self::Stream(refused) => refused.violations().len(),
+        }
+    }
+
+    const fn diagnostic(self) -> Option<&'a text_policy::Diagnostic> {
+        match self {
+            Self::Whole(refused) => refused.diagnostic(),
+            Self::Stream(_) => None,
+        }
+    }
+
+    fn counts_vec(self) -> Vec<(Subject, u64)> {
+        match self {
+            Self::Whole(refused) => refused.counts().collect(),
+            Self::Stream(refused) => refused.counts().collect(),
+        }
+    }
+
+    fn violations_vec(self) -> Vec<(CheckPoint, &'a Reason, StreamLocation)> {
+        match self {
+            Self::Whole(refused) => refused
+                .violations()
+                .iter()
+                .map(|v| (v.at(), v.reason(), location_to_stream(&v.location())))
+                .collect(),
+            Self::Stream(refused) => refused
+                .violations()
+                .iter()
+                .map(|v| (v.at, &v.reason, v.location.clone()))
+                .collect(),
+        }
+    }
+
+    fn find_limit(self, unit: Unit, direction: Direction) -> Option<(u64, u64)> {
+        match self {
+            Self::Whole(refused) => {
+                refused
+                    .violations()
+                    .iter()
+                    .find_map(|violation| match *violation.reason() {
+                        Reason::Limit {
+                            unit: found,
+                            direction: way,
+                            bound,
+                            actual,
+                        } if found == unit && way == direction => Some((actual, bound)),
+                        _ => None,
+                    })
+            }
+            Self::Stream(refused) => {
+                refused
+                    .violations()
+                    .iter()
+                    .find_map(|violation| match violation.reason {
+                        Reason::Limit {
+                            unit: found,
+                            direction: way,
+                            bound,
+                            actual,
+                        } if found == unit && way == direction => Some((actual, bound)),
+                        _ => None,
+                    })
+            }
+        }
+    }
+
+    fn limits_only(self) -> bool {
+        match self {
+            Self::Whole(refused) => refused
+                .violations()
+                .iter()
+                .all(|v| matches!(v.reason(), Reason::Limit { .. })),
+            Self::Stream(refused) => refused
+                .violations()
+                .iter()
+                .all(|v| matches!(v.reason, Reason::Limit { .. })),
+        }
+    }
+
+    fn checks_not_run_limits(self, policy: &Policy) -> bool {
+        match self {
+            Self::Whole(refused) => refused
+                .checks_not_run(policy)
+                .contains(text_policy::Check::Limits),
+            Self::Stream(refused) => {
+                refused.at() != CheckPoint::Output
+                    && [
+                        Unit::Bytes,
+                        Unit::Scalars,
+                        Unit::Utf16Units,
+                        Unit::Graphemes,
+                    ]
+                    .into_iter()
+                    .any(|unit| !policy.limit(unit).is_empty())
+            }
+        }
+    }
+}
+
+/// A refusal record, unified over whole-buffer and streaming refusals, with each violation's line
+/// and column beside its location.
 fn json_refusal(
     out: &mut impl Write,
     style: Style,
-    refused: &Refused,
+    refused: RefusalData<'_>,
     kept: usize,
     diagnostic: bool,
-    locator: &mut Locator<'_>,
+    ctx: &mut Context<'_>,
 ) -> fmt::Result {
-    let violations = refused.violations();
-    let violations = violations.get(..kept).unwrap_or(violations);
+    let all = refused.violations_vec();
+    let violations = all.get(..kept).unwrap_or(&all);
     out.write_str("{\"at\":")?;
     records::checkpoint(out, refused.at())?;
     out.write_str(",\"counts\":[")?;
-    for (i, (which, count)) in refused.counts().enumerate() {
+    for (i, (which, count)) in refused.counts_vec().into_iter().enumerate() {
         comma(out, i)?;
         write!(out, "{{\"count\":{count},\"subject\":")?;
         records::subject(out, which)?;
@@ -1802,149 +2081,318 @@ fn json_refusal(
     records::ingress(out, refused.ingress())?;
     out.write_str(",\"violations\":")?;
     let truncated = u64::try_from(violations.len()).map_or(true, |len| len < refused.total());
-    records::detail(out, violations, refused.total(), truncated, |out, item| {
-        out.write_str("{\"at\":")?;
-        records::checkpoint(out, item.at())?;
-        if let Some(range) = location_range(&item.location()) {
-            let Position { line, column } = locator.at(range.start);
-            write!(out, ",\"column\":{column},\"line\":{line}")?;
-        }
-        out.write_str(",\"location\":")?;
-        records::location(out, &item.location())?;
-        out.write_str(",\"reason\":")?;
-        records::reason(out, style, item.reason())?;
-        out.write_char('}')
-    })?;
+    records::detail(
+        out,
+        violations,
+        refused.total(),
+        truncated,
+        |out, (at, reason, loc)| {
+            out.write_str("{\"at\":")?;
+            records::checkpoint(out, *at)?;
+            if let Some(range) = stream_location_first_range(loc)
+                && let Some(Position { line, column }) = ctx.position(range.start)
+            {
+                write!(out, ",\"column\":{column},\"line\":{line}")?;
+            }
+            out.write_str(",\"location\":")?;
+            json_stream_location(out, loc)?;
+            out.write_str(",\"reason\":")?;
+            records::reason(out, style, reason)?;
+            out.write_char('}')
+        },
+    )?;
     out.write_char('}')
 }
 
-/// An accepted record, as [`records::accepted_kept`] writes it, with each repair's line and
-/// column beside its source.
+/// An accepted record, unified over whole-buffer and streaming admissions, with each repair's
+/// line and column beside its source.
 fn json_accepted(
     out: &mut impl Write,
     style: Style,
-    accepted: &Accepted<'_>,
-    kept: usize,
-    locator: &mut Locator<'_>,
+    args: &Args,
+    cut: Cut,
+    accepted: PassData<'_>,
+    ctx: &mut Context<'_>,
 ) -> fmt::Result {
-    let pair =
-        |out: &mut dyn Write, range: Range<usize>| write!(out, "[{},{}]", range.start, range.end);
+    let pair = |out: &mut dyn Write, range: &Range<u64>| write!(out, "[{},{}]", range.start, range.end);
+    let (items, total, any_truncated) = accepted.collect_repairs();
+    let kept = cut.keep(items.len(), args.findings_cap, 0);
+    let truncated = match accepted {
+        PassData::Whole(_) => kept < items.len(),
+        PassData::Stream(_) => any_truncated || u64::try_from(kept).map_or(true, |k| k < total),
+    };
     out.write_str("{\"counts\":")?;
-    records::counts(out, accepted.counts())?;
+    json_counts_u64(out, accepted.counts())?;
     out.write_str(",\"ingress\":")?;
     records::ingress(out, accepted.ingress())?;
     out.write_str(",\"repairs\":[")?;
-    for (i, repair) in accepted.repairs().iter().take(kept).enumerate() {
+    for (i, repair) in items.iter().take(kept).enumerate() {
         comma(out, i)?;
         out.write_str("{\"before\":")?;
-        pair(out, repair.before())?;
-        let start = match repair.source() {
-            Attribution::Exact(span) | Attribution::Covering(span) => span.start,
-            Attribution::Disjoint(spans) => spans.covering().start,
-        };
-        let Position { line, column } = locator.at(start);
-        write!(out, ",\"column\":{column},\"line\":{line},\"replacement\":")?;
-        records::string(out, repair.replacement(), style.ascii)?;
-        write!(out, ",\"rule\":\"{}\",\"source\":", repair.rule().as_str())?;
-        records::attribution(out, &repair.source())?;
+        pair(out, &repair.before)?;
+        if let Some(Position { line, column }) = ctx.position(repair.source_start) {
+            write!(out, ",\"column\":{column},\"line\":{line}")?;
+        }
+        out.write_str(",\"replacement\":")?;
+        records::string(out, repair.replacement, style.ascii)?;
+        write!(out, ",\"rule\":\"{}\",\"source\":", repair.rule.as_str())?;
+        json_stream_location(out, &repair.source)?;
         out.write_str(",\"surviving\":")?;
-        match repair.surviving() {
+        match &repair.surviving {
             Some(range) => pair(out, range)?,
             None => out.write_str("null")?,
         }
         out.write_char('}')?;
     }
     // The list is cut at --findings or the report cap; repair_count counts them all.
-    write!(
-        out,
-        "],\"repairs_truncated\":{}}}",
-        kept < accepted.repairs().len()
-    )
+    write!(out, "],\"repairs_truncated\":{truncated}}}")
+}
+
+fn stream_first_scalar(
+    encoding: super::InputEncoding,
+    snippet: Option<&BoundedSnippet>,
+    reason: &Reason,
+) -> Option<(char, usize)> {
+    if let Some(sn) = snippet
+        && !sn.span_bytes.is_empty()
+    {
+        match encoding {
+            super::InputEncoding::Utf8 => {
+                if let Ok(text) = std::str::from_utf8(&sn.span_bytes)
+                    && let Some(ch) = text.chars().next()
+                {
+                    return Some((ch, text.chars().count()));
+                }
+            }
+            super::InputEncoding::Utf16Le | super::InputEncoding::Utf16Be => {
+                if sn.span_bytes.len() >= 2 {
+                    let units = sn.span_bytes.chunks_exact(2).map(|p| match *p {
+                        [a, b] if encoding == super::InputEncoding::Utf16Le => {
+                            u16::from_le_bytes([a, b])
+                        }
+                        [a, b] => u16::from_be_bytes([a, b]),
+                        _ => 0,
+                    });
+                    if let Some(Ok(ch)) = char::decode_utf16(units).next() {
+                        return Some((ch, 1));
+                    }
+                }
+            }
+        }
+    }
+    reason.kind().and_then(MatchKind::scalar).map(|ch| (ch, 1))
+}
+
+fn stream_place_message(
+    edition: Edition,
+    encoding: super::InputEncoding,
+    item: &StreamViolation,
+    snippet: Option<&BoundedSnippet>,
+    detail: bool,
+) -> (String, Option<&'static str>) {
+    let (id, mut message) = match &item.reason {
+        Reason::Rule { id: rule, .. } => (rule.as_str(), String::new()),
+        Reason::Limit {
+            unit,
+            direction,
+            bound,
+            actual,
+        } => ("limit", limit_words(*unit, *direction, *actual, *bound)),
+        Reason::OutsideRepertoire { .. } => ("repertoire@1", String::new()),
+        Reason::InvalidEncoding(kind) => ("encoding", format!("{kind}")),
+        Reason::RepairConflict { id: rule, .. } => (rule.as_str(), "repair conflict".to_owned()),
+        _ => ("policy", "policy violation".to_owned()),
+    };
+    let mut script = None;
+    if let Some((ch, count)) = stream_first_scalar(encoding, snippet, &item.reason) {
+        if message.is_empty() {
+            message = scalar_label(edition, ch).to_string();
+            if matches!(item.reason, Reason::OutsideRepertoire { .. }) {
+                message.push_str(" outside the selected repertoire");
+            }
+            if detail && count > 1 {
+                let more = count - 1;
+                let _ = write!(message, " (+{more} scalar{})", s(more));
+            }
+        }
+        script = edition.unicode().raw_script(ch).map(|sc| sc.name());
+    } else if message.is_empty()
+        && let Some(sn) = snippet
+        && !sn.span_bytes.is_empty()
+        && encoding == super::InputEncoding::Utf8
+        && std::str::from_utf8(&sn.span_bytes).is_err()
+    {
+        message = format!(
+            "invalid UTF-8 bytes ({})",
+            sn.span_bytes
+                .iter()
+                .take(4)
+                .map(|b| format!("0x{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+    }
+    if message.is_empty() {
+        message = id.to_owned();
+    }
+    (message, script)
+}
+
+/// Group streaming violations by identical `StreamLocation` in first-appearance order.
+fn group_stream_violations(violations: &[StreamViolation]) -> Vec<Vec<&StreamViolation>> {
+    let mut groups: Vec<(&StreamLocation, Vec<&StreamViolation>)> = Vec::new();
+    for v in violations {
+        match groups.iter_mut().find(|(loc, _)| **loc == v.location) {
+            Some((_, members)) => members.push(v),
+            None => groups.push((&v.location, vec![v])),
+        }
+    }
+    groups.into_iter().map(|(_, members)| members).collect()
 }
 
 /// `,"places":{"items":[...],"total":N,"truncated":B}`: a refusal grouped by place, as the text
-/// report lists it, so a program counts places here rather than rule matches in the record. Each
-/// place gives its `line` and `column`, its `location`, the `rules` that matched there, the
-/// `message` that names its characters, the `script` of its first character and, with
-/// `--changed-lines`, whether it is on a `changed` line. `total` counts the places among the
-/// matches the refusal kept, and `truncated` says the list or the refusal left some out.
+/// report lists it, so a program counts places here rather than rule matches in the record.
+#[allow(clippy::too_many_arguments)]
 fn json_places(
     out: &mut impl Write,
     args: &Args,
     cut: Cut,
     edition: Edition,
-    refused: &Refused,
-    input: &[u8],
+    refused: RefusalData<'_>,
+    whole_input: Option<&[u8]>,
+    snippets: &BTreeMap<u64, BoundedSnippet>,
     changed: Option<&ChangedFile>,
+    ctx: &mut Context<'_>,
 ) -> fmt::Result {
-    let naming = Naming {
-        edition,
-        text: args.encoding.to_input(input),
-        detail: false,
-        annotation: true,
-    };
-    let lines = changed.map(|file| LineFilter::new(file, args.encoding, input));
-    let mut locator = Locator::new(args.encoding, input);
-    let findings = refused.findings(edition);
-    let places: Vec<_> = findings
-        .iter()
-        .filter_map(|found| {
-            let primary = found.violations().next()?;
-            Some((found, primary))
-        })
-        .collect();
-    let kept = cut.keep(places.len(), args.findings_cap, 1);
-    out.write_str(",\"places\":{\"items\":[")?;
-    for (i, (found, primary)) in places.iter().take(kept).enumerate() {
-        comma(out, i)?;
-        let range = location_range(&found.location());
-        out.write_char('{')?;
-        if let Some(range) = &range {
-            let Position { line, column } = locator.at(range.start);
-            write!(out, "\"column\":{column},\"line\":{line},")?;
-        }
-        if let Some(lines) = &lines {
-            write!(out, "\"changed\":{},", lines.touches(range.as_ref()))?;
-        }
-        out.write_str("\"location\":")?;
-        records::location(out, &found.location())?;
-        let mut message = naming.words(found, primary.reason(), range.clone());
-        if let Some((scalar, _)) = found.edited() {
-            let words = found
-                .explanation()
-                .unwrap_or_else(|| catalogue::reason(primary.reason()));
-            message = format!("{}: {}", scalar_label(edition, scalar), words.explanation);
-        }
-        out.write_str(",\"message\":")?;
-        records::string(out, &message, true)?;
-        out.write_str(",\"rules\":[")?;
-        let mut ids: Vec<&str> = Vec::new();
-        for member in found.violations() {
-            let id = machine_id(member.reason());
-            if !ids.contains(&id) {
-                ids.push(id);
+    match (refused, whole_input) {
+        (RefusalData::Whole(refused), Some(input)) => {
+            let naming = Naming {
+                edition,
+                text: args.encoding.to_input(input),
+                detail: false,
+                annotation: true,
+            };
+            let lines = changed.map(|file| LineFilter::new(file, args.encoding, input));
+            let findings = refused.findings(edition);
+            let places: Vec<_> = findings
+                .iter()
+                .filter_map(|found| {
+                    let primary = found.violations().next()?;
+                    Some((found, primary))
+                })
+                .collect();
+            let kept = cut.keep(places.len(), args.findings_cap, 1);
+            out.write_str(",\"places\":{\"items\":[")?;
+            for (i, (found, primary)) in places.iter().take(kept).enumerate() {
+                comma(out, i)?;
+                let range = location_range(&found.location());
+                out.write_char('{')?;
+                if let Some(range) = &range
+                    && let Some(Position { line, column }) = ctx.position(range.start as u64)
+                {
+                    write!(out, "\"column\":{column},\"line\":{line},")?;
+                }
+                if let Some(lines) = &lines {
+                    write!(out, "\"changed\":{},", lines.touches(range.as_ref()))?;
+                }
+                out.write_str("\"location\":")?;
+                records::location(out, &found.location())?;
+                let mut message = naming.words(found, primary.reason(), range.clone());
+                if let Some((scalar, _)) = found.edited() {
+                    let words = found
+                        .explanation()
+                        .unwrap_or_else(|| catalogue::reason(primary.reason()));
+                    message = format!("{}: {}", scalar_label(edition, scalar), words.explanation);
+                }
+                out.write_str(",\"message\":")?;
+                records::string(out, &message, true)?;
+                out.write_str(",\"rules\":[")?;
+                let mut ids: Vec<&str> = Vec::new();
+                for member in found.violations() {
+                    let id = machine_id(member.reason());
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+                for (j, id) in ids.iter().enumerate() {
+                    comma(out, j)?;
+                    records::string(out, id, true)?;
+                }
+                out.write_str("],\"script\":")?;
+                let script = range
+                    .and_then(|range| naming.chars(range).first().copied())
+                    .and_then(|c| edition.unicode().raw_script(c));
+                match script {
+                    Some(script) => records::string(out, script.name(), true)?,
+                    None => out.write_str("null")?,
+                }
+                out.write_char('}')?;
             }
+            write!(
+                out,
+                "],\"total\":{},\"truncated\":{}}}",
+                places.len(),
+                kept < places.len() || refused.is_truncated()
+            )
         }
-        for (j, id) in ids.iter().enumerate() {
-            comma(out, j)?;
-            records::string(out, id, true)?;
+        (RefusalData::Stream(refused), _) => {
+            let grouped = group_stream_violations(refused.violations());
+            let kept = cut.keep(grouped.len(), args.findings_cap, 1);
+            out.write_str(",\"places\":{\"items\":[")?;
+            for (i, members) in grouped.iter().take(kept).enumerate() {
+                let Some(primary) = members.first() else {
+                    continue;
+                };
+                comma(out, i)?;
+                let range = stream_location_first_range(&primary.location);
+                let sn = range.as_ref().and_then(|r| snippets.get(&r.start));
+                let (message, script) =
+                    stream_place_message(edition, args.encoding, primary, sn, false);
+                out.write_char('{')?;
+                if let Some(sn) = sn {
+                    write!(
+                        out,
+                        "\"column\":{},\"line\":{},",
+                        sn.start_pos.column, sn.start_pos.line
+                    )?;
+                }
+                if let Some(file) = changed {
+                    let touches =
+                        sn.is_none_or(|s| file.touches(s.start_pos.line, s.end_line));
+                    write!(out, "\"changed\":{touches},")?;
+                }
+                out.write_str("\"location\":")?;
+                json_stream_location(out, &primary.location)?;
+                out.write_str(",\"message\":")?;
+                records::string(out, &message, true)?;
+                out.write_str(",\"rules\":[")?;
+                let mut ids: Vec<&str> = Vec::new();
+                for member in members {
+                    let id = machine_id(&member.reason);
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+                for (j, id) in ids.iter().enumerate() {
+                    comma(out, j)?;
+                    records::string(out, id, true)?;
+                }
+                out.write_str("],\"script\":")?;
+                match script {
+                    Some(sc) => records::string(out, sc, true)?,
+                    None => out.write_str("null")?,
+                }
+                out.write_char('}')?;
+            }
+            write!(
+                out,
+                "],\"total\":{},\"truncated\":{}}}",
+                grouped.len(),
+                kept < grouped.len() || refused.is_truncated()
+            )
         }
-        out.write_str("],\"script\":")?;
-        let script = range
-            .and_then(|range| naming.chars(range).first().copied())
-            .and_then(|c| edition.unicode().raw_script(c));
-        match script {
-            Some(script) => records::string(out, script.name(), true)?,
-            None => out.write_str("null")?,
-        }
-        out.write_char('}')?;
+        (RefusalData::Whole(_), None) => Ok(()),
     }
-    write!(
-        out,
-        "],\"total\":{},\"truncated\":{}}}",
-        places.len(),
-        kept < places.len() || refused.is_truncated()
-    )
 }
 
 /// The JSON fields of an admission: the policy, then the number of repairs and the accepted
@@ -1957,10 +2405,12 @@ pub(super) fn json_admission(
     args: &Args,
     cut: Cut,
     policy: &Policy,
-    admission: &Admission<'_>,
-    input: &[u8],
+    admission: AdmissionData<'_>,
+    whole_input: Option<&[u8]>,
+    snippets: &BTreeMap<u64, BoundedSnippet>,
     output: bool,
     places: Option<Option<&ChangedFile>>,
+    ctx: &mut Context<'_>,
 ) -> fmt::Result {
     let style = Style {
         edition: policy.edition(),
@@ -1968,33 +2418,62 @@ pub(super) fn json_admission(
     };
     json_policy(out, policy, cut)?;
     match admission {
-        Admission::Pass(accepted) => {
-            let repairs = accepted.repairs().len();
+        AdmissionData::Whole(Admission::Pass(accepted)) => {
+            let pass = PassData::Whole(accepted);
+            let repairs = pass.repair_total();
             write!(out, ",\"repair_count\":{repairs},\"accepted\":")?;
-            let kept = cut.keep(repairs, args.findings_cap, 0);
-            let mut locator = Locator::new(args.encoding, input);
-            json_accepted(out, style, accepted, kept, &mut locator)?;
-            if output && cut.detail() {
+            json_accepted(out, style, args, cut, pass, ctx)?;
+            if output && cut.detail() && let Some(text) = pass.output_text() {
                 out.write_str(",\"output\":")?;
-                records::string(out, accepted.as_str(), true)?;
+                records::string(out, text, true)?;
             }
         }
-        Admission::Refuse(refused) => {
+        AdmissionData::Stream(StreamAdmission::Pass(accepted)) => {
+            let pass = PassData::Stream(accepted);
+            let repairs = pass.repair_total();
+            write!(out, ",\"repair_count\":{repairs},\"accepted\":")?;
+            json_accepted(out, style, args, cut, pass, ctx)?;
+        }
+        AdmissionData::Whole(Admission::Refuse(refused)) => {
+            let ref_data = RefusalData::Whole(refused);
             out.write_str(",\"ingress\":")?;
-            records::ingress(out, refused.ingress())?;
+            records::ingress(out, ref_data.ingress())?;
             out.write_str(",\"refusal\":")?;
-            let kept = cut.keep(refused.violations().len(), args.findings_cap, 1);
-            let mut locator = Locator::new(args.encoding, input);
-            json_refusal(
-                out,
-                style,
-                refused,
-                kept,
-                output && cut.detail(),
-                &mut locator,
-            )?;
+            let kept = cut.keep(ref_data.violations_len(), args.findings_cap, 1);
+            json_refusal(out, style, ref_data, kept, output && cut.detail(), ctx)?;
             if let Some(changed) = places {
-                json_places(out, args, cut, policy.edition(), refused, input, changed)?;
+                json_places(
+                    out,
+                    args,
+                    cut,
+                    policy.edition(),
+                    ref_data,
+                    whole_input,
+                    snippets,
+                    changed,
+                    ctx,
+                )?;
+            }
+        }
+        AdmissionData::Stream(StreamAdmission::Refuse(refused)) => {
+            let ref_data = RefusalData::Stream(refused);
+            out.write_str(",\"ingress\":")?;
+            records::ingress(out, ref_data.ingress())?;
+            out.write_str(",\"refusal\":")?;
+            let kept = cut.keep(ref_data.violations_len(), args.findings_cap, 1);
+            json_refusal(out, style, ref_data, kept, false, ctx)?;
+            if let Some(changed) = places {
+                json_places(
+                    out,
+                    args,
+                    cut,
+                    policy.edition(),
+                    ref_data,
+                    whole_input,
+                    snippets,
+                    changed,
+                    ctx,
+                )?;
             }
         }
     }
@@ -2009,19 +2488,14 @@ pub(super) enum Written<'a> {
     /// `--in-place` found nothing to change.
     Unchanged,
     /// The file named and the bytes written.
-    File(&'a OsStr, usize),
+    File(&'a OsStr, u64),
     /// `--in-place` replaced the input, and whether it was read-only.
-    Replaced(&'a OsStr, usize, bool),
+    Replaced(&'a OsStr, u64, bool),
 }
 
-/// Everything a policy check's report shows.
-pub(super) struct AdmissionReport<'a> {
-    pub(super) source: &'a Source<'a>,
+/// Whole-input fields available when the input fits the 64 KiB window (or for `clean`).
+pub(super) struct WholeContext<'a> {
     pub(super) input: &'a [u8],
-    pub(super) policy: &'a Policy,
-    pub(super) admission: &'a Admission<'a>,
-    pub(super) checks: Option<&'a (EndMode, Option<EndFinding>)>,
-    pub(super) written: Written<'a>,
     /// A cleaning's recipe, which ran before the policy.
     pub(super) recipe: Option<&'a Recipe>,
     /// A cleaning's proposed text and history.
@@ -2035,11 +2509,59 @@ pub(super) struct AdmissionReport<'a> {
     pub(super) changes: Option<&'a Changes<'a>>,
     /// A refusal's next step.
     pub(super) hint: Option<&'a Hint>,
+}
+
+/// Everything a policy check's report shows, for both windowed (`<= 64 KiB` / `clean`) and
+/// streamed inputs.
+pub(super) struct AdmissionReport<'a> {
+    pub(super) source: &'a Source<'a>,
+    pub(super) head_bytes: &'a [u8],
+    pub(super) policy: &'a Policy,
+    pub(super) admission: AdmissionData<'a>,
+    pub(super) checks: Option<&'a (EndMode, Option<EndFinding>)>,
+    pub(super) written: Written<'a>,
+    pub(super) snippets: &'a BTreeMap<u64, BoundedSnippet>,
+    pub(super) stdin_large: bool,
     /// With `--changed-lines`, what the report leaves out.
     pub(super) changed: Option<Changed>,
-    /// For a policy check that passed, how many places the default review warns about and the
-    /// command that shows them, when it warns.
+    /// For a policy check that passed (or refused outside ingress), how many places the default
+    /// review warns about and the command that shows them, when it warns.
     pub(super) review: Option<ReviewNote>,
+    /// Whole-window fields when available (`<= 64 KiB` or `clean`).
+    pub(super) whole: Option<WholeContext<'a>>,
+}
+
+fn undecided_for_refusal(
+    policy: &Policy,
+    at: CheckPoint,
+    truncated: bool,
+    cut_applies: bool,
+) -> Option<Undecided> {
+    match at {
+        CheckPoint::Ingress | CheckPoint::Repair(_) => Some(Undecided::Early),
+        CheckPoint::Candidate => {
+            let output_checks = policy
+                .rules()
+                .any(|(rule, action)| action == Action::Repair && rule != RuleId::CR_V1);
+            let limits = [
+                Unit::Bytes,
+                Unit::Scalars,
+                Unit::Utf16Units,
+                Unit::Graphemes,
+            ]
+            .into_iter()
+            .any(|unit| !policy.limit(unit).is_empty());
+            if output_checks || limits {
+                Some(Undecided::Output {
+                    output_checks,
+                    limits,
+                })
+            } else {
+                (truncated && cut_applies).then_some(Undecided::Cut)
+            }
+        }
+        _ => (truncated && cut_applies).then_some(Undecided::Cut),
+    }
 }
 
 /// With `--changed-lines`, how a refusal's places fall on `file`'s changed lines: the places on
@@ -2068,34 +2590,12 @@ pub(super) fn changed_lines(
     let lines = LineFilter::new(file, args.encoding, input);
     let (groups, other) =
         grouped_violations(naming, refused, refused.violations().len(), Some(&lines));
-    // A refusal at decoding or at a repair comes before the rules, which then ran on no line.
-    // A refusal at the candidate check skips output-stage checks (for repairs other than cr@1,
-    // including authorized NFC and repair postconditions) and length limits.
-    let undecided = match refused.at() {
-        CheckPoint::Ingress | CheckPoint::Repair(_) => Some(Undecided::Early),
-        CheckPoint::Candidate => {
-            let output_checks = policy
-                .rules()
-                .any(|(rule, action)| action == Action::Repair && rule != RuleId::CR_V1);
-            let limits = [
-                Unit::Bytes,
-                Unit::Scalars,
-                Unit::Utf16Units,
-                Unit::Graphemes,
-            ]
-            .into_iter()
-            .any(|unit| !policy.limit(unit).is_empty());
-            if output_checks || limits {
-                Some(Undecided::Output {
-                    output_checks,
-                    limits,
-                })
-            } else {
-                cut_undecided(refused, file, &lines)
-            }
-        }
-        _ => cut_undecided(refused, file, &lines),
-    };
+    let cut_applies = refused
+        .violations()
+        .last()
+        .and_then(|last| location_range(&last.location()))
+        .is_none_or(|range| file.adds_from(lines.line(range.start)));
+    let undecided = undecided_for_refusal(policy, refused.at(), refused.is_truncated(), cut_applies);
     Changed {
         reported: groups.iter().map(|group| group.places).sum(),
         other,
@@ -2103,18 +2603,41 @@ pub(super) fn changed_lines(
     }
 }
 
-fn cut_undecided(
-    refused: &Refused,
+/// With `--changed-lines`, how a streamed refusal's places fall on `file`'s changed lines.
+pub(super) fn changed_lines_stream(
+    args: &Args,
+    policy: &Policy,
+    admission: &StreamAdmission,
+    snippets: &BTreeMap<u64, BoundedSnippet>,
     file: &ChangedFile,
-    lines: &LineFilter<'_>,
-) -> Option<Undecided> {
-    (refused.is_truncated()
-        && refused
-            .violations()
-            .last()
-            .and_then(|last| location_range(&last.location()))
-            .is_none_or(|range| file.adds_from(lines.line(range.start))))
-    .then_some(Undecided::Cut)
+) -> Changed {
+    let StreamAdmission::Refuse(refused) = admission else {
+        return Changed {
+            reported: 0,
+            other: 0,
+            undecided: None,
+        };
+    };
+    let (groups, other) = grouped_violations_stream(
+        policy.edition(),
+        args.encoding,
+        false,
+        refused,
+        snippets,
+        Some(file),
+    );
+    let cut_applies = refused
+        .violations()
+        .last()
+        .and_then(|last| stream_location_first_range(&last.location))
+        .and_then(|range| snippets.get(&range.start))
+        .is_none_or(|sn| file.adds_from(sn.start_pos.line));
+    let undecided = undecided_for_refusal(policy, refused.at(), refused.is_truncated(), cut_applies);
+    Changed {
+        reported: groups.iter().map(|group| group.places).sum(),
+        other,
+        undecided,
+    }
 }
 
 /// A refusal's next step, from the library's suggestion: a command to run as it stands, what a
@@ -2172,33 +2695,51 @@ pub(super) fn still_refused(edition: Edition, refused: &Refused) -> Vec<String> 
 }
 
 impl AdmissionReport<'_> {
+    /// Build a `Context` for this report, marking finding ranges when windowed and requested.
+    fn make_context(&self, args: &Args, mark: bool) -> Context<'_> {
+        match &self.whole {
+            Some(whole) => {
+                let mut locator = Locator::new(args.encoding, whole.input);
+                if mark {
+                    locator.mark(self.finding_ranges(args, whole));
+                }
+                Context::Window(locator)
+            }
+            None => Context::Stream {
+                snippets: self.snippets,
+                stdin_large: self.stdin_large,
+            },
+        }
+    }
+
     /// The range in the input of each finding the report lists: each refused place, each change
     /// and the final-newline finding, whose characters every excerpt escapes.
-    fn finding_ranges(&self, args: &Args) -> Vec<Range<usize>> {
+    fn finding_ranges(&self, args: &Args, whole: &WholeContext<'_>) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
-        if let Admission::Refuse(refused) = self.admission {
+        if let AdmissionData::Whole(Admission::Refuse(refused)) = self.admission {
             let naming = Naming {
                 edition: self.policy.edition(),
-                text: match self.proposed {
+                text: match whole.proposed {
                     Some(proposed) => Input::str(proposed.as_str()),
-                    None => args.encoding.to_input(self.input),
+                    None => args.encoding.to_input(whole.input),
                 },
                 detail: false,
                 annotation: false,
             };
             let (groups, _) = grouped_violations(naming, refused, refused.violations().len(), None);
-            ranges.extend(
-                groups
-                    .into_iter()
-                    .filter_map(|group| group.range)
-                    .map(|range| self.proposed_to_input(args, range)),
-            );
+            ranges.extend(groups.into_iter().filter_map(|group| group.range).map(|r| {
+                whole.proposed_to_input(
+                    args,
+                    usize::try_from(r.start).unwrap_or(usize::MAX)
+                        ..usize::try_from(r.end).unwrap_or(usize::MAX),
+                )
+            }));
         }
-        if let Some(changes) = self.changes {
+        if let Some(changes) = whole.changes {
             ranges.extend(
                 changes
                     .iter()
-                    .map(|change| self.input_range(args, change.original_range())),
+                    .map(|change| whole.input_range(args, change.original_range())),
             );
         }
         if let Some((_, Some(found))) = self.checks {
@@ -2206,7 +2747,9 @@ impl AdmissionReport<'_> {
         }
         ranges
     }
+}
 
+impl WholeContext<'_> {
     /// Where byte `offset` of the original is in the input, which locations count.
     fn input_offset(&self, args: &Args, offset: usize) -> usize {
         match self.original {
@@ -2228,12 +2771,14 @@ impl AdmissionReport<'_> {
         out: &mut impl Write,
         args: &Args,
         cut: Cut,
-        locator: &mut Locator<'_>,
+        policy: &Policy,
+        source: &Source<'_>,
+        ctx: &mut Context<'_>,
     ) -> fmt::Result {
         let Some(changes) = self.changes else {
             return writeln!(out, "  the change list could not be made within the caps");
         };
-        let edition = self.policy.edition();
+        let edition = policy.edition();
         if changes.len() > TALLY_AFTER {
             tally_changes(out, edition, changes, &args.transform_labels)?;
         }
@@ -2248,7 +2793,7 @@ impl AdmissionReport<'_> {
             }
             if range.start == 0
                 && change.removed() == "\u{FEFF}"
-                && self.policy.bom() == BomMode::Text
+                && policy.bom() == BomMode::Text
             {
                 words.push_str(
                     ", at the start, where a file's encoding signature stands, which this policy \
@@ -2258,7 +2803,9 @@ impl AdmissionReport<'_> {
             if change.may_stand_for_character() {
                 // The text around it, which tells what it stood for.
                 let mut around = String::new();
-                locator.excerpt_within(&mut around, "", &range, reader_shown(args), 20)?;
+                if let Context::Window(locator) = ctx {
+                    locator.excerpt_within(&mut around, "", &range, reader_shown(args), 20)?;
+                }
                 let mut removed = change.removed().chars();
                 if let (Some(c), None) = (removed.next(), removed.next())
                     && let Some(readings) = text_policy::c1::format_reading(edition, c)
@@ -2276,21 +2823,16 @@ impl AdmissionReport<'_> {
                 }
             }
             let range_u64 = range.start as u64..range.end as u64;
-            let mut ctx =
-                Context::Window(std::mem::replace(locator, Locator::new(args.encoding, &[])));
             let _ = ctx.write_finding(
                 out,
                 args,
-                &self.source.display,
+                &source.display,
                 "change",
                 Some(&range_u64),
                 None,
                 &change_list::makers(&change, &args.transform_labels),
                 &words,
             )?;
-            if let Context::Window(loc) = ctx {
-                *locator = loc;
-            }
         }
         further(
             out,
@@ -2319,17 +2861,31 @@ impl AdmissionReport<'_> {
 pub(super) fn write_summary(args: &Args, head: &str, report_of: &AdmissionReport<'_>) -> String {
     let mut out = Output::new(args.report_bytes);
     let _ = writeln!(out, "{head}");
-    let repaired =
-        matches!(report_of.admission, Admission::Pass(accepted) if !accepted.repairs().is_empty());
-    let mut locator = Locator::new(args.encoding, report_of.input);
-    if text(args) && (repaired || report_of.proposed.is_some()) {
-        let _ = report_of.change_lines(&mut out, args, Cut::FULL, &mut locator);
-    }
     if text(args) {
-        let edition = report_of.policy.edition();
-        let name = &report_of.source.display;
-        let mut ctx = Context::Window(locator);
-        let _ = ctx.write_file_checks(&mut out, args, edition, name, report_of.checks);
+        let mut ctx = report_of.make_context(args, false);
+        if let Some(whole) = &report_of.whole {
+            let repaired = matches!(
+                report_of.admission,
+                AdmissionData::Whole(Admission::Pass(accepted)) if !accepted.repairs().is_empty()
+            );
+            if repaired || whole.proposed.is_some() {
+                let _ = whole.change_lines(
+                    &mut out,
+                    args,
+                    Cut::FULL,
+                    report_of.policy,
+                    report_of.source,
+                    &mut ctx,
+                );
+            }
+        }
+        let _ = ctx.write_file_checks(
+            &mut out,
+            args,
+            report_of.policy.edition(),
+            &report_of.source.display,
+            report_of.checks,
+        );
     }
     out.text
 }
@@ -2376,7 +2932,7 @@ fn tally_changes(
 /// A violation line, one per location: the rules that matched there, by first appearance, and
 /// what to do about it, in the shared catalogue's words.
 struct Grouped {
-    range: Option<Range<usize>>,
+    range: Option<Range<u64>>,
     /// The places it stands for: one, or each character of a script outside the repertoire.
     places: usize,
     /// The reasons as a person reads them, such as `encoding`, and as programs store them, the
@@ -2745,7 +3301,7 @@ fn grouped_violations(
             }
         }
         groups.push(Grouped {
-            range,
+            range: range.map(|r| r.start as u64..r.end as u64),
             places: 1,
             ids,
             reasons,
@@ -2776,7 +3332,112 @@ fn grouped_violations(
             .message
             .push_str(&repertoire_remedy(edition, first, &script));
     }
-    groups.sort_by_key(|group| group.range.as_ref().map_or(usize::MAX, |range| range.start));
+    groups.sort_by_key(|group| group.range.as_ref().map_or(u64::MAX, |range| range.start));
+    (merge_runs(groups), other)
+}
+
+/// Group streaming refusal violations by location, filter by `--changed-lines`, merge runs, and
+/// count places on other lines.
+fn grouped_violations_stream(
+    edition: Edition,
+    encoding: super::InputEncoding,
+    detail: bool,
+    refused: &StreamRefused,
+    snippets: &BTreeMap<u64, BoundedSnippet>,
+    changed: Option<&ChangedFile>,
+) -> (Vec<Grouped>, usize) {
+    let grouped = group_stream_violations(refused.violations());
+    let mut groups: Vec<Grouped> = Vec::new();
+    let mut other = 0usize;
+    let mut scripts: Vec<(String, usize, usize, char)> = Vec::new();
+    for members in grouped {
+        let Some(primary) = members.first() else {
+            continue;
+        };
+        let range = stream_location_first_range(&primary.location);
+        let sn = range.as_ref().and_then(|r| snippets.get(&r.start));
+        if let Some(file) = changed {
+            let touches = sn.is_none_or(|s| file.touches(s.start_pos.line, s.end_line));
+            if !touches {
+                other += 1;
+                continue;
+            }
+        }
+        if matches!(primary.reason, Reason::Limit { .. }) {
+            for member in &members {
+                let (id, message) = violation_words(edition, &member.reason, detail);
+                groups.push(Grouped {
+                    range: None,
+                    places: 1,
+                    ids: vec![id],
+                    reasons: vec![machine_id(&member.reason)],
+                    message,
+                    next_step: catalogue::reason(&member.reason).next_step,
+                });
+            }
+            continue;
+        }
+        let outside = match (members.as_slice(), &primary.reason) {
+            ([_], Reason::OutsideRepertoire { kind }) => kind.scalar(),
+            _ => None,
+        };
+        if let Some(scalar) = outside {
+            let script = edition
+                .unicode()
+                .raw_script(scalar)
+                .map_or_else(|| "Unknown".to_owned(), |script| script.name().to_owned());
+            if let Some(entry) = scripts.iter_mut().find(|(name, ..)| *name == script) {
+                entry.2 += 1;
+                continue;
+            }
+            scripts.push((script, groups.len(), 1, scalar));
+        }
+        let (message, _) = stream_place_message(edition, encoding, primary, sn, detail);
+        let mut ids: Vec<String> = Vec::new();
+        let mut reasons: Vec<&'static str> = Vec::new();
+        for member in &members {
+            let (id, _) = violation_words(edition, &member.reason, false);
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+            let reason = machine_id(&member.reason);
+            if !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+        groups.push(Grouped {
+            range,
+            places: 1,
+            ids,
+            reasons,
+            message,
+            next_step: catalogue::reason(&primary.reason).next_step,
+        });
+    }
+    let kept_all = !refused.is_truncated();
+    for (script, index, count, first) in scripts {
+        let Some(group) = groups.get_mut(index) else {
+            continue;
+        };
+        group.places = count;
+        if count > 1 {
+            let among = if kept_all {
+                String::new()
+            } else {
+                format!(" among the first {} rule matches", text_policy::WITNESSES)
+            };
+            group.message = format!(
+                "{count} {script} characters outside the selected repertoire{among}, the first {}",
+                group
+                    .message
+                    .trim_end_matches(" outside the selected repertoire")
+            );
+        }
+        group
+            .message
+            .push_str(&repertoire_remedy(edition, first, &script));
+    }
+    groups.sort_by_key(|group| group.range.as_ref().map_or(u64::MAX, |range| range.start));
     (merge_runs(groups), other)
 }
 
@@ -3050,7 +3711,8 @@ impl Context<'_> {
     }
 }
 
-/// The report of a policy check.
+/// The unified report of a policy check, for both windowed (`<= 64 KiB` / `clean`) and streamed
+/// inputs across all 5 output formats.
 pub(super) fn admission(
     out: &mut Output,
     args: &Args,
@@ -3059,33 +3721,38 @@ pub(super) fn admission(
 ) -> Result<Status, (u8, String)> {
     let AdmissionReport {
         source,
-        input,
+        head_bytes,
         policy,
         admission,
         checks,
         written,
-        recipe,
-        proposed,
+        snippets,
+        stdin_large,
         ..
-    } = *report_of;
+    } = report_of;
     let file_finding = checks.is_some_and(|(_, found)| found.is_some());
     let head = head.with_file_finding(file_finding);
     let edition = policy.edition();
     let writes = matches!(args.writing, Writing::File { .. } | Writing::InPlace);
+    let whole = report_of.whole.as_ref();
+    let recipe = whole.and_then(|w| w.recipe);
+    let proposed = whole.and_then(|w| w.proposed);
+    let probe = whole.map_or(*head_bytes, |w| w.input);
     report(out, args, head, &source.paths(), |out, args, cut| {
-        let mut locator = Locator::new(args.encoding, input);
-        locator.mark(report_of.finding_ranges(args));
+        let mut ctx = report_of.make_context(args, true);
         if args.format.json() {
             json_admission(
                 out,
                 args,
                 cut,
                 policy,
-                admission,
-                input,
+                *admission,
+                whole.map(|w| w.input),
+                snippets,
                 args.detail,
                 // A refused cleaning's places are in its proposed text.
                 recipe.is_none().then_some(source.changed),
+                &mut ctx,
             )?;
             if let Some(changed) = report_of.changed {
                 write!(
@@ -3096,16 +3763,18 @@ pub(super) fn admission(
                     changed.undecided.is_some()
                 )?;
             }
-            json_cleaning(out, args, cut, edition, report_of)?;
+            if let Some(w) = whole {
+                let is_pass = matches!(admission, AdmissionData::Whole(Admission::Pass(_)));
+                json_cleaning(out, args, cut, edition, w, is_pass)?;
+            }
             if let Some(review) = report_of.review.as_ref() {
                 out.write_str(",\"review_note\":")?;
                 review.write_json(out)?;
             }
-            let mut ctx = Context::Window(locator);
-            ctx.write_file_checks(out, args, edition, &source.display, checks)?;
+            ctx.write_file_checks(out, args, edition, &source.display, *checks)?;
             if writes {
                 out.write_str(",\"written\":")?;
-                match written {
+                match *written {
                     Written::File(path, bytes) | Written::Replaced(path, bytes, _) => {
                         write!(
                             out,
@@ -3113,7 +3782,7 @@ pub(super) fn admission(
                             if args.crlf { "crlf" } else { "lf" }
                         )?;
                         records::string(out, &path.to_string_lossy(), true)?;
-                        if let Written::Replaced(_, _, read_only) = written {
+                        if let Written::Replaced(_, _, read_only) = *written {
                             write!(out, ",\"read_only\":{read_only}")?;
                         }
                         out.write_char('}')?;
@@ -3121,34 +3790,95 @@ pub(super) fn admission(
                     _ => out.write_str("null")?,
                 }
             }
-            if args.full_source && cut.detail() {
-                json_source(out, "source", input)?;
+            if let Some(w) = whole
+                && args.full_source
+                && cut.detail()
+            {
+                json_source(out, "source", w.input)?;
             }
             return Ok(());
         }
-        match admission {
-            Admission::Pass(accepted) => {
-                let cleaned = proposed.map(|_| report_of.changes.map(Changes::len));
+        let split = match *admission {
+            AdmissionData::Whole(Admission::Pass(a)) => Ok(PassData::Whole(a)),
+            AdmissionData::Stream(StreamAdmission::Pass(a)) => Ok(PassData::Stream(a)),
+            AdmissionData::Whole(Admission::Refuse(r)) => Err(RefusalData::Whole(r)),
+            AdmissionData::Stream(StreamAdmission::Refuse(r)) => Err(RefusalData::Stream(r)),
+        };
+        match split {
+            Ok(pass) => {
+                let cleaned = proposed.and_then(|_| whole.map(|w| w.changes.map(Changes::len)));
+                let repair_total = pass.repair_total();
                 human_pass(
                     out,
                     args,
                     policy,
                     head,
-                    accepted,
+                    pass,
                     cleaned,
                     report_of.review.as_ref(),
                 )?;
-                if let Some(conflict) = bom_conflict(input, args.encoding).filter(|_| text(args)) {
+                if let Some(conflict) = bom_conflict(probe, args.encoding).filter(|_| text(args)) {
                     writeln!(out, "  {conflict}")?;
                 }
-                if text(args) && (!accepted.repairs().is_empty() || proposed.is_some()) {
-                    report_of.change_lines(out, args, cut, &mut locator)?;
+                if text(args) {
+                    if let Some(w) = whole {
+                        if repair_total > 0 || proposed.is_some() {
+                            w.change_lines(out, args, cut, policy, source, &mut ctx)?;
+                        }
+                    } else if repair_total > 0
+                        && let PassData::Stream(accepted) = pass
+                    {
+                        let mut items = Vec::new();
+                        let mut any_trunc = false;
+                        for p in accepted.repairs() {
+                            if p.truncated {
+                                any_trunc = true;
+                            }
+                            for r in &p.kept {
+                                items.push((p.rule, r));
+                            }
+                        }
+                        let keep = cut.keep(items.len(), args.findings_cap, 0);
+                        for (rule, item) in items.iter().take(keep) {
+                            let range = stream_location_first_range(&item.source);
+                            let pos = range
+                                .as_ref()
+                                .and_then(|r| snippets.get(&r.start).map(|s| s.start_pos));
+                            let what = if item.replacement.is_empty() {
+                                "removed text".to_owned()
+                            } else {
+                                format!(
+                                    "replaced with {}",
+                                    reader_shown(args).bytes(item.replacement.as_bytes())
+                                )
+                            };
+                            let _ = ctx.write_finding(
+                                out,
+                                args,
+                                &source.display,
+                                "change",
+                                range.as_ref(),
+                                pos,
+                                rule.as_str(),
+                                &what,
+                            )?;
+                        }
+                        let omitted =
+                            repair_total.saturating_sub(u64::try_from(keep).unwrap_or(u64::MAX));
+                        if any_trunc || omitted > 0 {
+                            writeln!(
+                                out,
+                                "  {omitted} further repair{} not listed (streaming keeps bounded per-pass summaries)",
+                                s(omitted)
+                            )?;
+                        }
+                    }
                 }
                 // An empty value is accepted when the policy sets no minimum, which a reader may
                 // not expect of a field that needs a value.
                 let no_minimum =
                     policy_limits(policy).all(|(_, bounds)| bounds.min.is_none_or(|min| min == 0));
-                if text(args) && accepted.as_str().is_empty() && no_minimum {
+                if text(args) && pass.counts().bytes == 0 && no_minimum {
                     out.write_str(
                         "  the accepted text is empty; add --limit graphemes=1.. to require a \
                          value\n",
@@ -3156,29 +3886,45 @@ pub(super) fn admission(
                 }
             }
             // Refused only on lines the change did not add.
-            Admission::Refuse(_) if head.status == Status::ChangedLinesPass => {
+            Err(_) if head.status == Status::ChangedLinesPass => {
                 let other = report_of.changed.map_or(0, |changed| changed.other);
                 if text(args) {
                     writeln!(out, "; {other} place{} refused on other lines", s(other))?;
                 }
             }
-            Admission::Refuse(refused) => {
-                let violations = refused.violations();
-                let located = match proposed {
-                    Some(proposed) => Input::str(proposed.as_str()),
-                    None => args.encoding.to_input(input),
+            Err(refusal) => {
+                let (groups, _) = match (refusal, whole) {
+                    (RefusalData::Whole(refused), Some(w)) => {
+                        let located = match w.proposed {
+                            Some(proposed) => Input::str(proposed.as_str()),
+                            None => args.encoding.to_input(w.input),
+                        };
+                        let naming = Naming {
+                            edition,
+                            text: located,
+                            detail: args.detail,
+                            annotation: args.format.annotates(),
+                        };
+                        let lines = source
+                            .changed
+                            .map(|file| LineFilter::new(file, args.encoding, w.input));
+                        grouped_violations(
+                            naming,
+                            refused,
+                            refused.violations().len(),
+                            lines.as_ref(),
+                        )
+                    }
+                    (RefusalData::Stream(refused), _) => grouped_violations_stream(
+                        edition,
+                        args.encoding,
+                        args.detail,
+                        refused,
+                        snippets,
+                        source.changed,
+                    ),
+                    (RefusalData::Whole(_), None) => (Vec::new(), 0),
                 };
-                let naming = Naming {
-                    edition,
-                    text: located,
-                    detail: args.detail,
-                    annotation: args.format.annotates(),
-                };
-                let lines = source
-                    .changed
-                    .map(|file| LineFilter::new(file, args.encoding, input));
-                let (groups, _) =
-                    grouped_violations(naming, refused, violations.len(), lines.as_ref());
                 if text(args) {
                     if proposed.is_some() {
                         out.write_str(" after cleaning")?;
@@ -3186,41 +3932,49 @@ pub(super) fn admission(
                     // Rules are checked at the candidate check, so the headline names a stage
                     // only when another one refused; a length limit, which only the output can
                     // meet, says what it measured.
-                    let limits_only = violations
-                        .iter()
-                        .all(|violation| matches!(violation.reason(), Reason::Limit { .. }));
-                    if refused.at() != CheckPoint::Candidate && !limits_only {
+                    if refusal.at() != CheckPoint::Candidate && !refusal.limits_only() {
                         out.write_str(" at ")?;
-                        stage_words(out, refused.at())?;
+                        stage_words(out, refusal.at())?;
                     }
-                    refusal_places(out, refused, &groups, report_of.changed.as_ref())?;
+                    refusal_places(out, refusal, &groups, report_of.changed.as_ref())?;
                     // The checks the refusal never reached, so the reader does not take the text
                     // to meet them.
-                    let not_run = refused.checks_not_run(policy);
-                    if not_run.contains(text_policy::Check::Limits) {
+                    if refusal.checks_not_run_limits(policy) {
                         out.write_str("; length limits not checked")?;
                     }
                     human_edition(out, args, edition)?;
                     out.write_char('\n')?;
                 }
-                if proposed.is_some() && text(args) {
-                    report_of.change_lines(out, args, cut, &mut locator)?;
+                if let Some(w) = whole
+                    && proposed.is_some()
+                    && text(args)
+                {
+                    w.change_lines(out, args, cut, policy, source, &mut ctx)?;
                 }
                 let kept = cut.keep(groups.len(), args.findings_cap, 1);
+                let mut excerpt_omitted = false;
                 for group in groups.iter().take(kept) {
-                    let range = group
-                        .range
-                        .clone()
-                        .map(|range| report_of.proposed_to_input(args, range));
-                    let range_u64 = range.as_ref().map(|r| r.start as u64..r.end as u64);
-                    let mut ctx = Context::Window(locator);
-                    let _ = ctx.write_finding(
+                    let range = group.range.clone().map(|r| match whole {
+                        Some(w) => {
+                            let mapped = w.proposed_to_input(
+                                args,
+                                usize::try_from(r.start).unwrap_or(usize::MAX)
+                                    ..usize::try_from(r.end).unwrap_or(usize::MAX),
+                            );
+                            mapped.start as u64..mapped.end as u64
+                        }
+                        None => r,
+                    });
+                    let pos = range
+                        .as_ref()
+                        .and_then(|r| snippets.get(&r.start).map(|s| s.start_pos));
+                    let omitted = ctx.write_finding(
                         out,
                         args,
                         &source.display,
                         "error",
-                        range_u64.as_ref(),
-                        None,
+                        range.as_ref(),
+                        pos,
                         // A GitHub title would percent-encode a comma; a SARIF result has one
                         // rule, and the message names the others.
                         &match args.format {
@@ -3240,15 +3994,14 @@ pub(super) fn admission(
                             _ => group.message.clone(),
                         },
                     )?;
-                    locator = match ctx {
-                        Context::Window(loc) => loc,
-                        Context::Stream { .. } => unreachable!(),
-                    };
+                    if omitted && args.detail && text(args) && *stdin_large {
+                        excerpt_omitted = true;
+                    }
                     if args.detail && text(args) {
                         writeln!(out, "    what to do: {}", group.next_step)?;
                     }
                 }
-                let mut left_out = places_left_out(refused, &groups, kept, args.findings_cap);
+                let mut left_out = places_left_out(refusal, &groups, kept, args.findings_cap);
                 let undecided = report_of
                     .changed
                     .and_then(|changed| changed.undecided)
@@ -3284,112 +4037,137 @@ pub(super) fn admission(
                         annotation(out, args, &source.display, &message)?;
                     }
                 }
+                if excerpt_omitted {
+                    out.write_str(
+                        "  note: excerpts unavailable for streamed standard input (> 64 KiB)\n",
+                    )?;
+                }
                 if text(args) {
                     // Text that looks like UTF-16 read as UTF-8 needs its encoding, not a
                     // cleaning: that is the one next step.
-                    let malformed = refused.at() == CheckPoint::Ingress;
-                    if let Some(line) = encoding_hint(input, args.encoding, malformed) {
+                    let malformed = refusal.at() == CheckPoint::Ingress;
+                    if let Some(line) = encoding_hint(probe, args.encoding, malformed) {
                         writeln!(out, "  {line}")?;
-                    } else if let Some(hint) = report_of.hint {
-                        hint_lines(out, args, &mut locator, edition, hint)?;
-                    }
-                    for manual in report_of.hint.map_or(&[][..], |hint| &hint.manual) {
-                        match manual {
-                            Manual::SignatureBeforeShebang => writeln!(
-                                out,
-                                "  the byte-order mark stands before #!, where it stops the \
-                                 script from running: save the file without it, as UTF-8 without \
-                                 a signature"
-                            )?,
-                            Manual::DirectionMarks { action } => {
-                                writeln!(out, "  {}", direction_mark_hint(args, *action, source))?;
-                            }
-                            Manual::UnresolvedSpelling => writeln!(
-                                out,
-                                "  a joiner or zero width space in a spelling that real text uses \
-                                 but no source documents is not removed automatically: check the \
-                                 word with someone who writes the language, and remove it only if \
-                                 it does nothing there"
-                            )?,
-                            Manual::ByteOrderMarkInText => writeln!(
-                                out,
-                                "  a byte-order mark inside the text can keep a line from \
-                                 breaking or be the signature of a file joined onto another: \
-                                 use U+2060 WORD JOINER where the line must not break, or, if it \
-                                 is a signature, add --remove U+FEFF to the cleaning"
-                            )?,
-                            Manual::C1CodePage => {
-                                if let Some(hint) = report_of.hint {
-                                    for (choice, command) in &hint.code_page_choices {
-                                        let pairs: Vec<String> = choice
-                                            .mappings()
-                                            .iter()
-                                            .map(|&(from, to)| {
-                                                format!(
-                                                    "U+{:04X} -> {}",
-                                                    u32::from(from),
-                                                    scalar_label(edition, to)
-                                                )
-                                            })
-                                            .collect();
-                                        let unmapped: Vec<String> = choice
-                                            .unmapped()
-                                            .iter()
-                                            .map(|&scalar| format!("U+{:04X}", u32::from(scalar)))
-                                            .collect();
-                                        let mut detail = pairs.join(", ");
-                                        if !unmapped.is_empty() {
-                                            if !detail.is_empty() {
-                                                detail.push_str("; ");
+                    } else if let Some(w) = whole {
+                        if let (Some(hint), Context::Window(locator)) = (w.hint, &mut ctx) {
+                            hint_lines(out, args, locator, edition, hint)?;
+                        }
+                        for manual in w.hint.map_or(&[][..], |hint| &hint.manual) {
+                            match manual {
+                                Manual::SignatureBeforeShebang => writeln!(
+                                    out,
+                                    "  the byte-order mark stands before #!, where it stops the \
+                                     script from running: save the file without it, as UTF-8 \
+                                     without a signature"
+                                )?,
+                                Manual::DirectionMarks { action } => {
+                                    writeln!(
+                                        out,
+                                        "  {}",
+                                        direction_mark_hint(args, *action, source)
+                                    )?;
+                                }
+                                Manual::UnresolvedSpelling => writeln!(
+                                    out,
+                                    "  a joiner or zero width space in a spelling that real text \
+                                     uses but no source documents is not removed automatically: \
+                                     check the word with someone who writes the language, and \
+                                     remove it only if it does nothing there"
+                                )?,
+                                Manual::ByteOrderMarkInText => writeln!(
+                                    out,
+                                    "  a byte-order mark inside the text can keep a line from \
+                                     breaking or be the signature of a file joined onto another: \
+                                     use U+2060 WORD JOINER where the line must not break, or, if \
+                                     it is a signature, add --remove U+FEFF to the cleaning"
+                                )?,
+                                Manual::C1CodePage => {
+                                    if let Some(hint) = w.hint {
+                                        for (choice, command) in &hint.code_page_choices {
+                                            let pairs: Vec<String> = choice
+                                                .mappings()
+                                                .iter()
+                                                .map(|&(from, to)| {
+                                                    format!(
+                                                        "U+{:04X} -> {}",
+                                                        u32::from(from),
+                                                        scalar_label(edition, to)
+                                                    )
+                                                })
+                                                .collect();
+                                            let unmapped: Vec<String> = choice
+                                                .unmapped()
+                                                .iter()
+                                                .map(|&scalar| {
+                                                    format!("U+{:04X}", u32::from(scalar))
+                                                })
+                                                .collect();
+                                            let mut detail = pairs.join(", ");
+                                            if !unmapped.is_empty() {
+                                                if !detail.is_empty() {
+                                                    detail.push_str("; ");
+                                                }
+                                                let _ = write!(
+                                                    detail,
+                                                    "unassigned: {}",
+                                                    unmapped.join(", ")
+                                                );
                                             }
-                                            let _ = write!(
-                                                detail,
-                                                "unassigned: {}",
-                                                unmapped.join(", ")
-                                            );
-                                        }
-                                        writeln!(
-                                            out,
-                                            "  if the source was {} ({}):",
-                                            choice.label(),
-                                            detail
-                                        )?;
-                                        if let Some(command) = command {
-                                            writeln!(out, "    {command}")?;
+                                            writeln!(
+                                                out,
+                                                "  if the source was {} ({}):",
+                                                choice.label(),
+                                                detail
+                                            )?;
+                                            if let Some(command) = command {
+                                                writeln!(out, "    {command}")?;
+                                            }
                                         }
                                     }
                                 }
+                                Manual::AcceptedElsewhere { scalar } => {
+                                    let places: Vec<String> = match refusal {
+                                        RefusalData::Whole(refused) => refused
+                                            .violations()
+                                            .iter()
+                                            .filter(|violation| {
+                                                violation
+                                                    .reason()
+                                                    .kind()
+                                                    .and_then(MatchKind::scalar)
+                                                    == Some(*scalar)
+                                            })
+                                            .filter_map(|violation| {
+                                                location_range(&violation.location())
+                                            })
+                                            .filter_map(|range| ctx.position(range.start as u64))
+                                            .map(|Position { line, column }| {
+                                                format!("{line}:{column}")
+                                            })
+                                            .fold(Vec::new(), |mut places, place| {
+                                                if !places.contains(&place) {
+                                                    places.push(place);
+                                                }
+                                                places
+                                            }),
+                                        RefusalData::Stream(_) => Vec::new(),
+                                    };
+                                    writeln!(
+                                        out,
+                                        "  {} is refused at {}, but the policy accepts it \
+                                         elsewhere in the file, so no cleaning removes it: change \
+                                         it by hand there",
+                                        scalar_label(edition, *scalar),
+                                        places.join(", ")
+                                    )?;
+                                }
+                                _ => {}
                             }
-                            Manual::AcceptedElsewhere { scalar } => {
-                                let places: Vec<String> = refused
-                                    .violations()
-                                    .iter()
-                                    .filter(|violation| {
-                                        violation.reason().kind().and_then(MatchKind::scalar)
-                                            == Some(*scalar)
-                                    })
-                                    .filter_map(|violation| location_range(&violation.location()))
-                                    .map(|range| {
-                                        let Position { line, column } = locator.at(range.start);
-                                        format!("{line}:{column}")
-                                    })
-                                    .fold(Vec::new(), |mut places, place| {
-                                        if !places.contains(&place) {
-                                            places.push(place);
-                                        }
-                                        places
-                                    });
-                                writeln!(
-                                    out,
-                                    "  {} is refused at {}, but the policy accepts it elsewhere \
-                                     in the file, so no cleaning removes it: change it by hand \
-                                     there",
-                                    scalar_label(edition, *scalar),
-                                    places.join(", ")
-                                )?;
-                            }
-                            _ => {}
                         }
+                    } else {
+                        out.write_str(
+                            "  note: automatic cleaning suggestion omitted for streamed input (> 64 KiB)\n",
+                        )?;
                     }
                 }
             }
@@ -3429,14 +4207,13 @@ pub(super) fn admission(
                 Some(&properties),
             )?;
         }
-        let mut ctx = Context::Window(locator);
-        ctx.write_file_checks(out, args, edition, &source.display, checks)?;
+        ctx.write_file_checks(out, args, edition, &source.display, *checks)?;
         if !text(args) {
             return Ok(());
         }
-        match written {
+        match *written {
             Written::File(path, bytes) | Written::Replaced(path, bytes, _) => {
-                let read_only = matches!(written, Written::Replaced(_, _, true));
+                let read_only = matches!(*written, Written::Replaced(_, _, true));
                 writeln!(
                     out,
                     "  wrote {bytes} byte{} to {}{}{}",
@@ -3457,13 +4234,13 @@ pub(super) fn admission(
             Written::Unchanged => out.write_str("  unchanged: nothing to write\n")?,
             Written::Nothing if writes => out.write_str("  nothing written\n")?,
             Written::Nothing if recipe.is_some() && args.writing == Writing::None => {
-                let unchanged = matches!(admission, Admission::Pass(_))
-                    && report_of.changes.is_some_and(Changes::is_empty);
+                let unchanged = split.is_ok()
+                    && whole.and_then(|w| w.changes).is_some_and(Changes::is_empty);
                 if head.status == Status::Changed {
                     out.write_str("  nothing written\n")?;
                 } else if unchanged {
                     out.write_str("  unchanged: nothing to write\n")?;
-                } else if let Admission::Pass(_) = admission {
+                } else if split.is_ok() {
                     out.write_str(
                         "  preview only: nothing written; add -o PATH or --in-place to write the \
                          accepted text\n",
@@ -3476,7 +4253,7 @@ pub(super) fn admission(
             Written::Nothing
                 if recipe.is_none()
                     && head.status == Status::Pass
-                    && matches!(admission, Admission::Pass(accepted) if !accepted.repairs().is_empty()) =>
+                    && matches!(split, Ok(pass) if pass.repair_total() > 0) =>
             {
                 writeln!(
                     out,
@@ -3491,22 +4268,41 @@ pub(super) fn admission(
             }
             Written::Nothing => {}
         }
-        if args.full_source && cut.detail() {
-            if let Admission::Refuse(refused) = admission {
-                human_diagnostic(out, args, refused)?;
+        if args.detail && cut.detail() && whole.is_none() {
+            match split {
+                Ok(_) => out.write_str(
+                    "  note: full accepted output omitted for streamed input (> 64 KiB)\n",
+                )?,
+                Err(_) => out.write_str(
+                    "  note: full refused diagnostic omitted for streamed input (> 64 KiB)\n",
+                )?,
             }
-            writeln!(
-                out,
-                "  Source {}  {}",
-                super::quote(source.name),
-                reader_shown(args).bytes(input)
-            )?;
-            if let Admission::Pass(accepted) = admission {
-                writeln!(
-                    out,
-                    "  Output  {}",
-                    reader_shown(args).bytes(accepted.as_str().as_bytes())
-                )?;
+        }
+        if args.full_source && cut.detail() {
+            match whole {
+                Some(w) => {
+                    if let Err(RefusalData::Whole(refused)) = split {
+                        human_diagnostic(out, args, refused)?;
+                    }
+                    writeln!(
+                        out,
+                        "  Source {}  {}",
+                        super::quote(source.name),
+                        reader_shown(args).bytes(w.input)
+                    )?;
+                    if let Ok(pass) = split
+                        && let Some(text) = pass.output_text()
+                    {
+                        writeln!(
+                            out,
+                            "  Output  {}",
+                            reader_shown(args).bytes(text.as_bytes())
+                        )?;
+                    }
+                }
+                None => {
+                    out.write_str("  note: full source omitted for streamed input (> 64 KiB)\n")?;
+                }
             }
         }
         Ok(())
@@ -3518,14 +4314,14 @@ fn human_pass(
     args: &Args,
     policy: &Policy,
     head: Head<'_>,
-    accepted: &Accepted<'_>,
+    accepted: PassData<'_>,
     cleaned: Option<Option<usize>>,
     review: Option<&ReviewNote>,
 ) -> fmt::Result {
     if !text(args) {
         return Ok(());
     }
-    let repairs = accepted.repairs();
+    let repairs = accepted.repair_total();
     if let Some(changes) = cleaned {
         match (head.status, changes) {
             (Status::Changed, Some(n)) => write!(out, ": the cleaning changes {n} place{}", s(n))?,
@@ -3543,7 +4339,7 @@ fn human_pass(
         }
     } else if head.file_finding {
         // The file check failed, so nothing here may read as a pass.
-        match repairs.len() {
+        match repairs {
             0 => out.write_str("nothing else to fix")?,
             n => write!(
                 out,
@@ -3552,25 +4348,17 @@ fn human_pass(
             )?,
         }
     } else if head.status == Status::Changed {
-        write!(
-            out,
-            ": the policy repairs {} place{}",
-            repairs.len(),
-            s(repairs.len())
-        )?;
+        write!(out, ": the policy repairs {repairs} place{}", s(repairs))?;
     } else {
-        pass_words(
-            out,
-            head.label.unwrap_or_default(),
-            u64::try_from(repairs.len()).unwrap_or(u64::MAX),
-        )?;
+        pass_words(out, head.label.unwrap_or_default(), repairs)?;
     }
     review_note(out, review)?;
+    let counts = accepted.counts();
     if args.detail {
         out.write_str(" | output ")?;
-        human_counts(out, accepted.counts())?;
+        human_counts(out, counts)?;
     } else {
-        limited_counts(out, policy, accepted.counts())?;
+        limited_counts(out, policy, counts)?;
     }
     human_edition(out, args, policy.edition())?;
     out.write_char('\n')
@@ -3763,19 +4551,20 @@ fn json_cleaning(
     args: &Args,
     cut: Cut,
     edition: Edition,
-    report: &AdmissionReport<'_>,
+    whole: &WholeContext<'_>,
+    is_pass: bool,
 ) -> fmt::Result {
     let style = Style {
         edition,
         ascii: true,
     };
-    if let Some(recipe) = report.recipe {
+    if let Some(recipe) = whole.recipe {
         out.write_str(",\"recipe\":")?;
         records::string(out, &recipe.to_string(), true)?;
     }
-    if report.recipe.is_some() || matches!(report.admission, Admission::Pass(_)) {
+    if whole.recipe.is_some() || is_pass {
         out.write_str(",\"changes\":")?;
-        match report.changes {
+        match whole.changes {
             Some(changes) => {
                 let kept = cut.keep(changes.len(), args.findings_cap, 0);
                 records::changes_kept(out, style, changes, kept)?;
@@ -3783,7 +4572,7 @@ fn json_cleaning(
             None => out.write_str("null")?,
         }
     }
-    if let Some(proposed) = report.proposed
+    if let Some(proposed) = whole.proposed
         && args.detail
         && cut.detail()
     {
@@ -4598,9 +5387,9 @@ pub(super) fn terminal(
         } else {
             worst.into_iter().collect()
         };
+        let mut ctx = Context::Window(locator);
         for found in listed {
             let range_u64 = found.source.start as u64..found.source.end as u64;
-            let mut ctx = Context::Window(locator);
             let _ = ctx.write_finding(
                 out,
                 args,
@@ -4611,10 +5400,6 @@ pub(super) fn terminal(
                 found.kind,
                 found.message,
             )?;
-            locator = match ctx {
-                Context::Window(loc) => loc,
-                Context::Stream { .. } => unreachable!(),
-            };
             if text(args) && args.detail {
                 writeln!(out, "      {}", found.detail)?;
             }
@@ -5458,18 +6243,6 @@ pub(super) fn json_counts_u64(
     )
 }
 
-fn stream_location_range(loc: &StreamLocation) -> Option<Range<u64>> {
-    match loc {
-        StreamLocation::Exact(r) | StreamLocation::Covering(r) => Some(r.clone()),
-        StreamLocation::Disjoint(rs) => {
-            let first = rs.first()?;
-            let last = rs.last()?;
-            Some(first.start..last.end)
-        }
-        StreamLocation::WholeField | _ => None,
-    }
-}
-
 fn json_stream_location(out: &mut (impl Write + ?Sized), loc: &StreamLocation) -> fmt::Result {
     match loc {
         StreamLocation::Exact(r) => {
@@ -5496,668 +6269,4 @@ fn json_stream_location(out: &mut (impl Write + ?Sized), loc: &StreamLocation) -
         }
         StreamLocation::WholeField | _ => out.write_str("{\"kind\":\"whole_field\"}"),
     }
-}
-
-/// Written outcome for streaming policy checks (uses `u64` byte counts).
-#[derive(Clone, Copy)]
-pub(super) enum StreamWritten<'a> {
-    Nothing,
-    Unchanged,
-    File(&'a OsStr, u64),
-    Replaced(&'a OsStr, u64, bool),
-}
-
-/// Everything a streamed policy check's (> 64 KiB) report shows.
-pub(super) struct StreamAdmissionReport<'a> {
-    pub(super) source: &'a Source<'a>,
-    pub(super) head_bytes: &'a [u8],
-    pub(super) policy: &'a Policy,
-    pub(super) admission: &'a StreamAdmission,
-    pub(super) checks: Option<&'a (EndMode, Option<EndFinding>)>,
-    pub(super) written: StreamWritten<'a>,
-    pub(super) snippets: &'a BTreeMap<u64, BoundedSnippet>,
-    pub(super) stdin_large: bool,
-    pub(super) changed: Option<Changed>,
-    pub(super) review: Option<ReviewNote>,
-}
-
-fn stream_total_repairs(accepted: &StreamAccepted) -> u64 {
-    accepted
-        .repairs()
-        .iter()
-        .fold(0u64, |acc, p| acc.saturating_add(p.total))
-}
-
-fn json_stream_refusal(
-    out: &mut impl Write,
-    style: Style,
-    refused: &StreamRefused,
-    kept: usize,
-    snippets: &BTreeMap<u64, BoundedSnippet>,
-) -> fmt::Result {
-    let violations = refused.violations();
-    let violations = violations.get(..kept).unwrap_or(violations);
-    out.write_str("{\"at\":")?;
-    records::checkpoint(out, refused.at())?;
-    out.write_str(",\"counts\":[")?;
-    for (i, (which, count)) in refused.counts().enumerate() {
-        comma(out, i)?;
-        write!(out, "{{\"count\":{count},\"subject\":")?;
-        records::subject(out, which)?;
-        out.write_char('}')?;
-    }
-    out.write_char(']')?;
-    out.write_str(",\"ingress\":")?;
-    records::ingress(out, refused.ingress())?;
-    out.write_str(",\"violations\":")?;
-    let truncated = u64::try_from(violations.len()).map_or(true, |len| len < refused.total());
-    records::detail(out, violations, refused.total(), truncated, |out, item| {
-        out.write_str("{\"at\":")?;
-        records::checkpoint(out, item.at)?;
-        if let Some(range) = stream_location_range(&item.location)
-            && let Some(sn) = snippets.get(&range.start)
-        {
-            write!(
-                out,
-                ",\"column\":{},\"line\":{}",
-                sn.start_pos.column, sn.start_pos.line
-            )?;
-        }
-        out.write_str(",\"location\":")?;
-        json_stream_location(out, &item.location)?;
-        out.write_str(",\"reason\":")?;
-        records::reason(out, style, &item.reason)?;
-        out.write_char('}')
-    })?;
-    out.write_char('}')
-}
-
-fn describe_stream_violation(
-    edition: Edition,
-    encoding: super::InputEncoding,
-    item: &StreamViolation,
-    snippet: Option<&BoundedSnippet>,
-    detail: bool,
-) -> (String, Option<&'static str>) {
-    let (id, mut message) = match &item.reason {
-        Reason::Rule { id: rule, .. } => (rule.as_str(), String::new()),
-        Reason::Limit {
-            unit,
-            direction,
-            bound,
-            actual,
-        } => {
-            let dir = match direction {
-                Direction::Min => "min",
-                Direction::Max => "max",
-                _ => "bound",
-            };
-            (
-                unit.id(),
-                format!("{} {actual} violates {dir} {bound}", unit.id()),
-            )
-        }
-        Reason::OutsideRepertoire { .. } => ("repertoire@1", String::new()),
-        Reason::InvalidEncoding(kind) => ("encoding", format!("{kind}")),
-        Reason::RepairConflict { id: rule, .. } => (rule.as_str(), "repair conflict".to_owned()),
-        _ => ("policy", "policy violation".to_owned()),
-    };
-    let mut script = None;
-    if let Some(sn) = snippet
-        && !sn.span_bytes.is_empty()
-    {
-        match encoding {
-            super::InputEncoding::Utf8 => {
-                if let Ok(text) = std::str::from_utf8(&sn.span_bytes)
-                    && let Some(ch) = text.chars().next()
-                {
-                    if message.is_empty() {
-                        message = scalar_label(edition, ch).to_string();
-                        if detail && text.chars().count() > 1 {
-                            let more = text.chars().count() - 1;
-                            let _ = write!(message, " (+{more} scalar{})", s(more));
-                        }
-                    }
-                    script = edition.unicode().raw_script(ch).map(|sc| sc.name());
-                } else if message.is_empty() {
-                    message = format!(
-                        "invalid UTF-8 bytes ({})",
-                        sn.span_bytes
-                            .iter()
-                            .take(4)
-                            .map(|b| format!("0x{b:02X}"))
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    );
-                }
-            }
-            super::InputEncoding::Utf16Le | super::InputEncoding::Utf16Be => {
-                if sn.span_bytes.len() >= 2 {
-                    let units = sn.span_bytes.chunks_exact(2).map(|p| match *p {
-                        [a, b] if encoding == super::InputEncoding::Utf16Le => {
-                            u16::from_le_bytes([a, b])
-                        }
-                        [a, b] => u16::from_be_bytes([a, b]),
-                        _ => 0,
-                    });
-                    if let Some(Ok(ch)) = char::decode_utf16(units).next() {
-                        if message.is_empty() {
-                            message = scalar_label(edition, ch).to_string();
-                        }
-                        script = edition.unicode().raw_script(ch).map(|sc| sc.name());
-                    }
-                }
-            }
-        }
-    }
-    if message.is_empty() {
-        message = id.to_owned();
-    }
-    (message, script)
-}
-
-fn stream_violation_rule_id(reason: &Reason) -> String {
-    machine_id(reason).to_owned()
-}
-
-fn stream_violation_display_id(reason: &Reason) -> &'static str {
-    match reason {
-        Reason::Rule { id: rule, .. } => rule.as_str(),
-        Reason::InvalidEncoding(_) => "encoding",
-        Reason::Limit { .. } => "limit",
-        Reason::OutsideRepertoire { .. } => "repertoire@1",
-        Reason::RepairConflict { id: rule, .. } => rule.as_str(),
-        _ => "policy",
-    }
-}
-
-/// Summary printed to stderr when `--write` runs on a streamed policy check (> 64 KiB).
-pub(super) fn write_summary_stream(
-    args: &Args,
-    head: &str,
-    report_of: &StreamAdmissionReport<'_>,
-) -> String {
-    let mut out = Output::new(args.report_bytes);
-    let _ = writeln!(out, "{head}");
-    if text(args) {
-        let edition = report_of.policy.edition();
-        let name = &report_of.source.display;
-        let mut ctx = Context::Stream {
-            snippets: report_of.snippets,
-            stdin_large: report_of.stdin_large,
-        };
-        let _ = ctx.write_file_checks(&mut out, args, edition, name, report_of.checks);
-    }
-    out.text
-}
-
-/// Report of a streamed policy check (> 64 KiB) across all 5 output formats.
-pub(super) fn admission_stream(
-    out: &mut Output,
-    args: &Args,
-    head: Head<'_>,
-    report_of: &StreamAdmissionReport<'_>,
-) -> Result<Status, (u8, String)> {
-    let StreamAdmissionReport {
-        source,
-        head_bytes,
-        policy,
-        admission,
-        checks,
-        written,
-        snippets,
-        stdin_large,
-        changed,
-        review,
-    } = report_of;
-    let file_finding = checks.is_some_and(|(_, found)| found.is_some());
-    let head = head.with_file_finding(file_finding);
-    let edition = policy.edition();
-    let writes = matches!(args.writing, Writing::File { .. } | Writing::InPlace);
-    let style = Style {
-        edition,
-        ascii: true,
-    };
-    report(out, args, head, &source.paths(), |out, args, cut| {
-        if args.format.json() {
-            json_policy(out, policy, cut)?;
-            match admission {
-                StreamAdmission::Pass(accepted) => {
-                    let repair_total = stream_total_repairs(accepted);
-                    write!(out, ",\"repair_count\":{repair_total},\"accepted\":")?;
-                    out.write_str("{\"counts\":")?;
-                    json_counts_u64(out, accepted.counts())?;
-                    out.write_str(",\"ingress\":")?;
-                    records::ingress(out, accepted.ingress())?;
-                    let mut all_kept = 0usize;
-                    let mut any_truncated = false;
-                    let mut repair_items = Vec::new();
-                    for pass in accepted.repairs() {
-                        if pass.truncated {
-                            any_truncated = true;
-                        }
-                        for r in &pass.kept {
-                            repair_items.push((pass.rule, r));
-                        }
-                        all_kept = all_kept.saturating_add(pass.kept.len());
-                    }
-                    let keep = cut.keep(repair_items.len(), args.findings_cap, 0);
-                    let truncated =
-                        any_truncated || u64::try_from(keep).map_or(true, |k| k < repair_total);
-                    out.write_str(",\"repairs\":[")?;
-                    for (i, (rule, item)) in repair_items.iter().take(keep).enumerate() {
-                        comma(out, i)?;
-                        out.write_str("{\"before\":[")?;
-                        write!(out, "{},{}],", item.before.start, item.before.end)?;
-                        if let Some(range) = stream_location_range(&item.source)
-                            && let Some(sn) = snippets.get(&range.start)
-                        {
-                            write!(
-                                out,
-                                "\"column\":{},\"line\":{},",
-                                sn.start_pos.column, sn.start_pos.line
-                            )?;
-                        }
-                        out.write_str("\"replacement\":")?;
-                        records::string(out, &item.replacement, true)?;
-                        write!(out, ",\"rule\":\"{}\",\"source\":", rule.as_str())?;
-                        json_stream_location(out, &item.source)?;
-                        out.write_str(",\"surviving\":null}")?;
-                    }
-                    write!(out, "],\"repairs_truncated\":{truncated}}}")?;
-                }
-                StreamAdmission::Refuse(refused) => {
-                    out.write_str(",\"ingress\":")?;
-                    records::ingress(out, refused.ingress())?;
-                    out.write_str(",\"refusal\":")?;
-                    let kept = cut.keep(refused.violations().len(), args.findings_cap, 1);
-                    json_stream_refusal(out, style, refused, kept, snippets)?;
-                    // Places list for streamed refusals.
-                    let viols = refused.violations();
-                    let p_kept = cut.keep(viols.len(), args.findings_cap, 0);
-                    let p_trunc = u64::try_from(p_kept).map_or(true, |k| k < refused.total());
-                    out.write_str(",\"places\":{\"items\":[")?;
-                    for (i, item) in viols.iter().take(p_kept).enumerate() {
-                        comma(out, i)?;
-                        let range = stream_location_range(&item.location);
-                        let sn = range.as_ref().and_then(|r| snippets.get(&r.start));
-                        let (msg, script) = describe_stream_violation(
-                            edition,
-                            args.encoding,
-                            item,
-                            sn,
-                            args.detail,
-                        );
-                        out.write_char('{')?;
-                        if let Some(sn) = sn {
-                            write!(
-                                out,
-                                "\"column\":{},\"line\":{},",
-                                sn.start_pos.column, sn.start_pos.line
-                            )?;
-                        }
-                        if let Some(file) = source.changed {
-                            let touches =
-                                sn.is_none_or(|s| file.touches(s.start_pos.line, s.end_line));
-                            write!(out, "\"changed\":{touches},")?;
-                        }
-                        out.write_str("\"location\":")?;
-                        json_stream_location(out, &item.location)?;
-                        out.write_str(",\"message\":")?;
-                        records::string(out, &msg, true)?;
-                        out.write_str(",\"rules\":[")?;
-                        records::string(out, &stream_violation_rule_id(&item.reason), true)?;
-                        out.write_str("],\"script\":")?;
-                        match script {
-                            Some(sc) => records::string(out, sc, true)?,
-                            None => out.write_str("null")?,
-                        }
-                        out.write_char('}')?;
-                    }
-                    write!(out, "],\"total\":{},\"truncated\":{p_trunc}}}", viols.len())?;
-                }
-            }
-            if let Some(ch) = changed {
-                write!(
-                    out,
-                    ",\"changed_lines\":{{\"reported\":{},\"other\":{},\"undecided\":{}}}",
-                    ch.reported,
-                    ch.other,
-                    ch.undecided.is_some()
-                )?;
-            }
-            if let Some(rev) = review.as_ref() {
-                out.write_str(",\"review_note\":")?;
-                rev.write_json(out)?;
-            }
-            let mut ctx = Context::Stream {
-                snippets,
-                stdin_large: *stdin_large,
-            };
-            ctx.write_file_checks(out, args, edition, &source.display, *checks)?;
-            if writes {
-                out.write_str(",\"written\":")?;
-                match *written {
-                    StreamWritten::File(path, bytes) | StreamWritten::Replaced(path, bytes, _) => {
-                        write!(
-                            out,
-                            "{{\"bytes\":{bytes},\"line_endings\":\"{}\",\"path\":",
-                            if args.crlf { "crlf" } else { "lf" }
-                        )?;
-                        records::string(out, &path.to_string_lossy(), true)?;
-                        if let StreamWritten::Replaced(_, _, read_only) = *written {
-                            write!(out, ",\"read_only\":{read_only}")?;
-                        }
-                        out.write_char('}')?;
-                    }
-                    _ => out.write_str("null")?,
-                }
-            }
-            return Ok(());
-        }
-
-        match admission {
-            StreamAdmission::Pass(accepted) => {
-                let repair_total = stream_total_repairs(accepted);
-                if text(args) {
-                    if head.file_finding {
-                        match repair_total {
-                            0 => out.write_str("nothing else to fix")?,
-                            n => write!(
-                                out,
-                                "the policy repairs {n} place{} (the output differs)",
-                                s(n)
-                            )?,
-                        }
-                    } else if head.status == Status::Changed {
-                        write!(
-                            out,
-                            ": the policy repairs {repair_total} place{}",
-                            s(repair_total)
-                        )?;
-                    } else {
-                        match repair_total {
-                            0 if head.label.unwrap_or_default() == "No field restrictions" => {
-                                out.write_str("valid UTF-8")?
-                            }
-                            0 => out.write_str("requirements met")?,
-                            n => write!(
-                                out,
-                                "accepted with {n} repair{} (the output differs)",
-                                s(n)
-                            )?,
-                        }
-                    }
-                    review_note(out, review.as_ref())?;
-                    if args.detail {
-                        out.write_str(" | output ")?;
-                        human_counts(out, accepted.counts())?;
-                    } else {
-                        limited_counts(out, policy, accepted.counts())?;
-                    }
-                    human_edition(out, args, edition)?;
-                    out.write_char('\n')?;
-                    if let Some(conflict) = bom_conflict(head_bytes, args.encoding) {
-                        writeln!(out, "  {conflict}")?;
-                    }
-                    if repair_total > 0 {
-                        let mut items = Vec::new();
-                        let mut any_trunc = false;
-                        for pass in accepted.repairs() {
-                            if pass.truncated {
-                                any_trunc = true;
-                            }
-                            for r in &pass.kept {
-                                items.push((pass.rule, r));
-                            }
-                        }
-                        let keep = cut.keep(items.len(), args.findings_cap, 0);
-                        for (rule, item) in items.iter().take(keep) {
-                            let range = stream_location_range(&item.source);
-                            let sn = range.as_ref().and_then(|r| snippets.get(&r.start));
-                            let pos = sn.map(|s| s.start_pos);
-                            let what = if item.replacement.is_empty() {
-                                "removed text".to_owned()
-                            } else {
-                                format!(
-                                    "replaced with {}",
-                                    reader_shown(args).bytes(item.replacement.as_bytes())
-                                )
-                            };
-                            let mut ctx = Context::Stream {
-                                snippets,
-                                stdin_large: *stdin_large,
-                            };
-                            let _ = ctx.write_finding(
-                                out,
-                                args,
-                                &source.display,
-                                "change",
-                                range.as_ref(),
-                                pos,
-                                rule.as_str(),
-                                &what,
-                            )?;
-                        }
-                        let shown = keep;
-                        let omitted =
-                            repair_total.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
-                        if any_trunc || omitted > 0 {
-                            writeln!(
-                                out,
-                                "  {omitted} further repair{} not listed (streaming keeps bounded per-pass summaries)",
-                                s(omitted)
-                            )?;
-                        }
-                    }
-                    let no_minimum = policy_limits(policy)
-                        .all(|(_, bounds)| bounds.min.is_none_or(|min| min == 0));
-                    if accepted.counts().bytes == 0 && no_minimum {
-                        out.write_str(
-                            "  the accepted text is empty; add --limit graphemes=1.. to require a \
-                             value\n",
-                        )?;
-                    }
-                }
-            }
-            StreamAdmission::Refuse(_) if head.status == Status::ChangedLinesPass => {
-                let other = changed.map_or(0, |c| c.other);
-                if text(args) {
-                    writeln!(out, "; {other} place{} refused on other lines", s(other))?;
-                }
-            }
-            StreamAdmission::Refuse(refused) => {
-                let viols = refused.violations();
-                if text(args) {
-                    if refused.at() != CheckPoint::Candidate {
-                        out.write_str(" at ")?;
-                        stage_words(out, refused.at())?;
-                    }
-                    let count_str: Vec<String> = refused
-                        .counts()
-                        .map(|(subject, count)| {
-                            let mut name = String::new();
-                            let _ = subject_words(&mut name, subject);
-                            format!("{name} {count}")
-                        })
-                        .collect();
-                    if !count_str.is_empty() {
-                        write!(out, " ({})", count_str.join(", "))?;
-                    }
-                    human_edition(out, args, edition)?;
-                    out.write_char('\n')?;
-                }
-                let keep = cut.keep(viols.len(), args.findings_cap, 1);
-                let mut excerpt_omitted = false;
-                let mut listed = 0usize;
-                for item in viols {
-                    let range = stream_location_range(&item.location);
-                    let sn = range.as_ref().and_then(|r| snippets.get(&r.start));
-                    if let Some(file) = source.changed
-                        && let Some(s) = sn
-                        && !file.touches(s.start_pos.line, s.end_line)
-                    {
-                        continue;
-                    }
-                    if listed >= keep {
-                        break;
-                    }
-                    listed += 1;
-                    let pos = sn.map(|s| s.start_pos);
-                    let excerpt = sn.and_then(|s| s.excerpt.as_deref());
-                    let (msg, _) =
-                        describe_stream_violation(edition, args.encoding, item, sn, args.detail);
-                    let id = match args.format {
-                        Format::Sarif => stream_violation_rule_id(&item.reason),
-                        _ => stream_violation_display_id(&item.reason).to_owned(),
-                    };
-                    let mut ctx = Context::Stream {
-                        snippets,
-                        stdin_large: *stdin_large,
-                    };
-                    let omitted = ctx.write_finding(
-                        out,
-                        args,
-                        &source.display,
-                        "error",
-                        range.as_ref(),
-                        pos,
-                        &id,
-                        &msg,
-                    )?;
-                    if omitted && args.detail && text(args) {
-                        excerpt_omitted = true;
-                    }
-                }
-                let shown_total = if source.changed.is_some() {
-                    changed.map_or(listed, |c| c.reported) as u64
-                } else {
-                    refused.total()
-                };
-                if shown_total > u64::try_from(listed).unwrap_or(u64::MAX) {
-                    let rest =
-                        shown_total.saturating_sub(u64::try_from(listed).unwrap_or(u64::MAX));
-                    if text(args) {
-                        writeln!(out, "  {rest} further violation{} not listed", s(rest))?;
-                    } else if args.format == Format::Github {
-                        let _ = diagnostic::github_error(
-                            out,
-                            Some(&source.display),
-                            &format!("{rest} further violation{} not listed", s(rest)),
-                        );
-                    }
-                }
-                if excerpt_omitted {
-                    out.write_str(
-                        "  note: excerpts unavailable for streamed standard input (> 64 KiB)\n",
-                    )?;
-                }
-                if text(args) {
-                    out.write_str(
-                        "  note: automatic cleaning suggestion omitted for streamed input (> 64 KiB)\n",
-                    )?;
-                }
-            }
-        }
-        if args.format == Format::Sarif
-            && let Some(rev) = review.as_ref()
-        {
-            let message = match rev {
-                ReviewNote::Warns {
-                    warnings,
-                    reasons,
-                    command,
-                } => {
-                    let breakdown = reasons
-                        .iter()
-                        .map(|(id, count)| format!("{id}: {count}"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    format!(
-                        "the review warns about {warnings} place{} ({breakdown}; run {command})",
-                        s(*warnings)
-                    )
-                }
-                ReviewNote::Unfinished(reason) => {
-                    format!("the review did not finish: {reason}")
-                }
-            };
-            let mut properties = String::new();
-            rev.write_json(&mut properties)?;
-            diagnostic::sarif_result_with_properties(
-                out,
-                &source.display,
-                "note",
-                None,
-                "review-warnings",
-                &message,
-                Some(&properties),
-            )?;
-        }
-        let mut ctx = Context::Stream {
-            snippets,
-            stdin_large: *stdin_large,
-        };
-        ctx.write_file_checks(out, args, edition, &source.display, *checks)?;
-        if !text(args) {
-            return Ok(());
-        }
-        match *written {
-            StreamWritten::File(path, bytes) | StreamWritten::Replaced(path, bytes, _) => {
-                let read_only = matches!(*written, StreamWritten::Replaced(_, _, true));
-                writeln!(
-                    out,
-                    "  wrote {bytes} byte{} to {}{}{}",
-                    s(bytes),
-                    super::quote(path),
-                    if read_only {
-                        ", which is read-only: it was replaced and stays read-only"
-                    } else {
-                        ""
-                    },
-                    if args.crlf {
-                        ", the accepted text with each line ending written as CR LF"
-                    } else {
-                        ""
-                    }
-                )?;
-            }
-            StreamWritten::Unchanged => out.write_str("  unchanged: nothing to write\n")?,
-            StreamWritten::Nothing if writes => out.write_str("  nothing written\n")?,
-            StreamWritten::Nothing
-                if head.status == Status::Pass
-                    && matches!(admission, StreamAdmission::Pass(accepted) if stream_total_repairs(accepted) > 0) =>
-            {
-                writeln!(
-                    out,
-                    "  the accepted text differs from the {}: write it with -o PATH or {}",
-                    if source.stdin { "input" } else { "file" },
-                    if source.stdin {
-                        "--write"
-                    } else {
-                        "--in-place"
-                    }
-                )?;
-            }
-            StreamWritten::Nothing => {}
-        }
-        if args.detail && text(args) && cut.detail() {
-            match admission {
-                StreamAdmission::Pass(_) => {
-                    out.write_str(
-                        "  note: full accepted output omitted for streamed input (> 64 KiB)\n",
-                    )?;
-                }
-                StreamAdmission::Refuse(_) => {
-                    out.write_str(
-                        "  note: full refused diagnostic omitted for streamed input (> 64 KiB)\n",
-                    )?;
-                }
-            }
-        }
-        if args.full_source && cut.detail() {
-            out.write_str("  note: full source omitted for streamed input (> 64 KiB)\n")?;
-        }
-        Ok(())
-    })
 }

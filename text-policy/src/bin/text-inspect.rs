@@ -4079,70 +4079,9 @@ fn run_admission_stream(
     };
 
     // Apply --changed-lines filtering on streamed refusals and final-newline findings.
-    let changed = match (&admission, source.changed) {
-        (StreamAdmission::Refuse(refused), Some(file)) => {
-            let mut reported = 0usize;
-            let mut other = 0usize;
-            for item in refused.violations() {
-                let touches = match &item.location {
-                    StreamLocation::Exact(r) | StreamLocation::Covering(r) => {
-                        if let Some(sn) = snippets.get(&r.start) {
-                            file.touches(sn.start_pos.line, sn.end_line)
-                        } else {
-                            true
-                        }
-                    }
-                    StreamLocation::Disjoint(rs) => rs
-                        .first()
-                        .zip(rs.last())
-                        .and_then(|(a, b)| snippets.get(&a.start).map(|sn| (sn, b.end)))
-                        .is_none_or(|(sn, _)| file.touches(sn.start_pos.line, sn.end_line)),
-                    _ => true,
-                };
-                if touches {
-                    reported += 1;
-                } else {
-                    other += 1;
-                }
-            }
-            let undecided = match refused.at() {
-                text_policy::CheckPoint::Ingress | text_policy::CheckPoint::Repair(_) => {
-                    Some(render::Undecided::Early)
-                }
-                text_policy::CheckPoint::Candidate => {
-                    let output_checks = policy
-                        .rules()
-                        .any(|(rule, action)| action == Action::Repair && rule != RuleId::CR_V1);
-                    let limits = [
-                        Unit::Bytes,
-                        Unit::Scalars,
-                        Unit::Utf16Units,
-                        Unit::Graphemes,
-                    ]
-                    .into_iter()
-                    .any(|unit| !policy.limit(unit).is_empty());
-                    if output_checks || limits {
-                        Some(render::Undecided::Output {
-                            output_checks,
-                            limits,
-                        })
-                    } else if refused.is_truncated() {
-                        Some(render::Undecided::Cut)
-                    } else {
-                        None
-                    }
-                }
-                _ if refused.is_truncated() => Some(render::Undecided::Cut),
-                _ => None,
-            };
-            Some(render::Changed {
-                reported,
-                other,
-                undecided,
-            })
-        }
-        _ => None,
-    };
+    let changed = source
+        .changed
+        .map(|file| render::changed_lines_stream(args, policy, &admission, &snippets, file));
     let mut other_count = changed.map_or(0, |c| c.other);
     if let (Some(file), Some((mode, Some(found)))) = (source.changed, &checks) {
         let touches = snippets
@@ -4260,7 +4199,7 @@ fn run_admission_stream(
         });
     }
 
-    let mut written = render::StreamWritten::Nothing;
+    let mut written = render::Written::Nothing;
     if status == Status::Pass
         && args.writing != Writing::None
         && let Some(ser) = serializer.take()
@@ -4321,19 +4260,20 @@ fn run_admission_stream(
                             ""
                         }
                     );
-                    let rep = render::StreamAdmissionReport {
+                    let rep = render::AdmissionReport {
                         source,
                         head_bytes: &head_bytes,
                         policy,
-                        admission: &admission,
+                        admission: render::AdmissionData::Stream(&admission),
                         checks: checks.as_ref(),
-                        written: render::StreamWritten::Nothing,
+                        written: render::Written::Nothing,
                         snippets: &snippets,
                         stdin_large: source.stdin,
                         changed,
                         review: review_note.clone(),
+                        whole: None,
                     };
-                    let summary = render::write_summary_stream(args, &line, &rep);
+                    let summary = render::write_summary(args, &line, &rep);
                     let _ = io::stderr().lock().write_all(summary.as_bytes());
                 }
                 return Ok(Checked {
@@ -4349,7 +4289,7 @@ fn run_admission_stream(
                 let bytes = writer
                     .finish_file()
                     .map_err(|problem| Failure::Fatal(problem.into()))?;
-                written = render::StreamWritten::File(path, bytes);
+                written = render::Written::File(path, bytes);
             }
             Writing::InPlace => {
                 let in_sha = input_hasher
@@ -4359,9 +4299,9 @@ fn run_admission_stream(
                     .finish_in_place(total_bytes, &in_sha, read_buf)
                     .map_err(Failure::Input)?;
                 written = if replaced {
-                    render::StreamWritten::Replaced(source.name, emitted, in_place_read_only)
+                    render::Written::Replaced(source.name, emitted, in_place_read_only)
                 } else {
-                    render::StreamWritten::Unchanged
+                    render::Written::Unchanged
                 };
             }
         }
@@ -4372,19 +4312,20 @@ fn run_admission_stream(
 
     let has_review_note = review_note.is_some();
     let head = head.with_status(status);
-    let rep = render::StreamAdmissionReport {
+    let rep = render::AdmissionReport {
         source,
         head_bytes: &head_bytes,
         policy,
-        admission: &admission,
+        admission: render::AdmissionData::Stream(&admission),
         checks: checks.as_ref(),
         written,
         snippets: &snippets,
         stdin_large: source.stdin,
         changed,
         review: review_note,
+        whole: None,
     };
-    let status = render::admission_stream(out, args, head, &rep)?;
+    let status = render::admission(out, args, head, &rep)?;
     Ok(Checked {
         status,
         file_finding,
@@ -4722,21 +4663,27 @@ fn run_admission_whole(
                         );
                         // Standard output carries the accepted bytes, so the change lines that -o
                         // prints go to standard error with the headline.
+                        let empty_snippets = std::collections::BTreeMap::new();
                         let report = render::AdmissionReport {
                             source,
-                            input: &input,
+                            head_bytes: &input,
                             policy,
-                            admission,
+                            admission: render::AdmissionData::Whole(admission),
                             checks: checks.as_ref(),
                             written: render::Written::Nothing,
-                            recipe,
-                            proposed: cleaned.map(|cleaned| cleaned.transformed()),
-                            original,
-                            signature,
-                            changes: net.as_ref(),
-                            hint: None,
+                            snippets: &empty_snippets,
+                            stdin_large: false,
                             changed: None,
                             review: review_note.clone(),
+                            whole: Some(render::WholeContext {
+                                input: &input,
+                                recipe,
+                                proposed: cleaned.map(|cleaned| cleaned.transformed()),
+                                original,
+                                signature,
+                                changes: net.as_ref(),
+                                hint: None,
+                            }),
                         };
                         let summary = render::write_summary(args, &line, &report);
                         let _ = io::stderr().lock().write_all(summary.as_bytes());
@@ -4753,7 +4700,10 @@ fn run_admission_whole(
                 Writing::File { path, overwrite } => {
                     write::to_file(path, bytes, *overwrite)
                         .map_err(|problem| Failure::Fatal(problem.into()))?;
-                    written = render::Written::File(path, bytes.len());
+                    written = render::Written::File(
+                        path,
+                        u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                    );
                 }
                 Writing::InPlace if bytes == input.as_slice() => {
                     written = render::Written::Unchanged;
@@ -4767,7 +4717,11 @@ fn run_admission_whole(
                     // Each input is replaced on its own: one that cannot be leaves the others.
                     write::in_place(source.path, &input, identity, bytes)
                         .map_err(Failure::Input)?;
-                    written = render::Written::Replaced(source.name, bytes.len(), read_only);
+                    written = render::Written::Replaced(
+                        source.name,
+                        u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                        read_only,
+                    );
                 }
             }
         }
@@ -4784,21 +4738,27 @@ fn run_admission_whole(
         _ => None,
     };
     let has_review_note = review_note.is_some();
+    let empty_snippets = std::collections::BTreeMap::new();
     let report = render::AdmissionReport {
         source,
-        input: &input,
+        head_bytes: &input,
         policy,
-        admission,
+        admission: render::AdmissionData::Whole(admission),
         checks: checks.as_ref(),
         written,
-        recipe,
-        proposed: cleaned.map(|cleaned| cleaned.transformed()),
-        original,
-        signature,
-        changes: net.as_ref(),
-        hint: hint.as_ref(),
+        snippets: &empty_snippets,
+        stdin_large: false,
         changed,
         review: review_note,
+        whole: Some(render::WholeContext {
+            input: &input,
+            recipe,
+            proposed: cleaned.map(|cleaned| cleaned.transformed()),
+            original,
+            signature,
+            changes: net.as_ref(),
+            hint: hint.as_ref(),
+        }),
     };
     let status = render::admission(out, args, head, &report)?;
     Ok(Checked {
