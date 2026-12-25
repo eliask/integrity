@@ -64,9 +64,15 @@ def main(target: str) -> None:
             fields = line.split()
             observed[f"{fields[0]} sizeof" if fields[1] == "sizeof" else fields[0]] = (int(fields[-2]), int(fields[-1]))
     tables = check_abi.load_tables()
-    version = check_abi.header_version((INCLUDE / "text_policy.h").read_text(encoding="utf-8"))
-    # Only the layout is checked here: the exported symbols count as the recorded ones.
-    errors = check_abi.compare(tables, set(tables.symbols), observed, version)
+    header = (INCLUDE / "text_policy.h").read_text(encoding="utf-8")
+    version = check_abi.header_version(header)
+    # Only the layout is measured here: the exported symbols count as the recorded ones, and the
+    # declarations are the header's, as check_abi.py's self-test builds them.
+    declared, functions, members = check_abi.declarations(header)
+    exported = {name for name, since in tables.symbols.items() if not check_abi.is_tier(since)}
+    errors = check_abi.compare(
+        tables, check_abi.Observed(exported, declared, functions, members, observed), version
+    )
     for error in errors:
         print(f"ABI on {target}: {error}", file=sys.stderr)
     if errors:
