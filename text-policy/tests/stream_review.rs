@@ -28,10 +28,10 @@ use std::path::Path;
 
 use json::{JcsValue, ParseLimits};
 use text_policy::inspection::review::{
-    Medium, Review, ReviewOutcome, ReviewRequest, ReviewStream, review, write_json,
+    Medium, Outcome, Reason, Review, ReviewOutcome, ReviewRequest, ReviewStream, review, write_json,
 };
 use text_policy::stream::StreamEncoding;
-use text_policy::{Edition, Input, Options};
+use text_policy::{Edition, Input, Options, RuleId};
 
 const EDITION: Edition = Edition::U18_0_2026;
 const MAX_CASE_BYTES: usize = 4 * 1024;
@@ -513,4 +513,310 @@ fn chunk_invariance_vectors_fixtures_and_corpora() {
             assert_utf8_chunk_invariant(label, text, Medium::File, 64);
         }
     }
+}
+
+fn review_checked(label: &str, text: &str, medium: Medium) -> Review {
+    assert_utf8_chunk_invariant(label, text, medium, 64);
+    let request = ReviewRequest::new(EDITION, medium)
+        .expect("request")
+        .shown(64);
+    let options = Options::for_max_input((text.len() as u64).max(1 << 16));
+    match review(Input::Str(text), &request, &options).expect("review") {
+        ReviewOutcome::Complete(rev) => rev,
+        other @ ReviewOutcome::InvalidEncoding(..) => panic!("{label}: {other:?}"),
+    }
+}
+
+#[test]
+fn tier1_ascii_skim_backs_up_over_emoji_keycap_bases() {
+    let prefix = "a".repeat(40);
+    for (label, text) in [
+        ("room_keycap_1", "Room 1\u{FE0F}\u{20E3}".to_owned()),
+        ("keycap_1", "1\u{FE0F}\u{20E3}".to_owned()),
+        ("keycap_0_unq", "0\u{20E3}".to_owned()),
+        ("hash_fe0f", "#\u{FE0F}".to_owned()),
+        ("star_keycap", "*\u{FE0F}\u{20E3}".to_owned()),
+        ("prefixed_keycap_1", format!("{prefix}1\u{FE0F}\u{20E3}")),
+        ("prefixed_keycap_0_unq", format!("{prefix}0\u{20E3}")),
+        ("prefixed_hash_fe0f", format!("{prefix}#\u{FE0F}")),
+    ] {
+        let rev = review_checked(label, &text, Medium::String);
+        assert_eq!(rev.outcome(), Outcome::Clear, "{label}");
+        assert_eq!(rev.reason_count(Reason::Emoji), 1, "{label}");
+        assert_eq!(rev.reason_count(Reason::VariationSelectors), 0, "{label}");
+        let loc = rev
+            .locations()
+            .items()
+            .iter()
+            .find(|l| l.reason() == Reason::Emoji)
+            .expect("emoji location");
+        assert!(loc.possible_bytes().is_none(), "{label}");
+    }
+}
+
+#[test]
+fn tier1_requires_clean_ascii_grapheme_state_after_prepend() {
+    let suffix = "a".repeat(40);
+    for (label, text) in [
+        ("u0600_dash", format!("\u{0600}-{suffix}")),
+        ("u0602_space", format!("\u{0602} 245\n{suffix}")),
+        ("u110bd_dash", format!("\u{110BD}-{suffix}")),
+    ] {
+        let rev = review_checked(label, &text, Medium::File);
+        // UAX #29 GB9b: Prepend x Any merges the Prepend scalar with the following character.
+        assert_eq!(
+            rev.counts().graphemes,
+            text.chars().count() - 1,
+            "{label}: grapheme count"
+        );
+    }
+}
+
+#[test]
+fn tier1_classifies_ascii_symbols_as_zwnj_blockers() {
+    let prefix = "a".repeat(40);
+    for sym in ['$', '+', '<', '=', '>', '^', '`', '|', '~'] {
+        let text = format!("{prefix}l {sym} \u{200C}\u{0633}\u{06A9}");
+        let label = format!("zwnj_after_{:02X}", sym as u32);
+        let rev = review_checked(&label, &text, Medium::File);
+        assert_eq!(rev.outcome(), Outcome::Clear, "{label}");
+        assert_eq!(rev.reason_count(Reason::BoundaryNonJoiner), 1, "{label}");
+        assert_eq!(rev.reason_count(Reason::Joiner), 0, "{label}");
+    }
+}
+
+#[test]
+fn tag_payload_without_ascii_chars_still_emits_empty_tag_text() {
+    let cancel_chain = format!("a{}b", "\u{E007F}".repeat(40));
+    let lang_chain = format!("a{}b", "\u{E0001}".repeat(40));
+    for (label, text) in [
+        ("cancel_only", "a\u{E007F}b"),
+        ("lang_only", "a\u{E0001}b"),
+        ("cancel_chain", cancel_chain.as_str()),
+        ("lang_chain", lang_chain.as_str()),
+    ] {
+        let rev = review_checked(label, text, Medium::String);
+        let loc = rev
+            .locations()
+            .items()
+            .iter()
+            .find(|l| l.reason() == Reason::TagPayload)
+            .expect("tag-payload location");
+        let tags = loc.tags().expect("TagText must be present");
+        assert_eq!(tags.text(), "", "{label}");
+        assert_eq!(tags.length(), 0, "{label}");
+        assert!(!tags.is_truncated(), "{label}");
+    }
+}
+
+#[test]
+fn bridged_groups_preserve_intermediate_scalars() {
+    let handshake = review_checked(
+        "joiner_handshake",
+        "\u{1F9D1}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}",
+        Medium::File,
+    );
+    let joiner = handshake
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::Joiner)
+        .expect("joiner location");
+    assert_eq!(joiner.scalars().total(), 3);
+    assert_eq!(
+        joiner.scalars().items(),
+        &['\u{200D}', '\u{1F91D}', '\u{200D}']
+    );
+    assert!(!joiner.scalars().is_truncated());
+
+    let detached = review_checked(
+        "detached_bridged_by_non_nfc",
+        "\u{036F}\u{0374}\u{0387}\u{0483}",
+        Medium::File,
+    );
+    let dm = detached
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::DetachedMark)
+        .expect("detached-mark location");
+    assert_eq!(dm.scalars().total(), 4);
+    assert_eq!(
+        dm.scalars().items(),
+        &['\u{036F}', '\u{0374}', '\u{0387}', '\u{0483}']
+    );
+    assert!(!dm.scalars().is_truncated());
+}
+
+#[test]
+fn open_wide_track_matches_interior_narrow_without_false_trailing_attach() {
+    for (label, text) in [
+        ("idna_1851", "\u{1851}\u{1F100}\u{0684}"),
+        ("idna_0845", "\u{0845}\u{1F107}\u{10F17}"),
+    ] {
+        let rev = review_checked(label, text, Medium::File);
+        assert_eq!(rev.reason_count(Reason::MixedScriptWord), 0, "{label}");
+        let styled = rev
+            .locations()
+            .items()
+            .iter()
+            .find(|l| l.reason() == Reason::StyledLetter)
+            .expect("styled-letter location");
+        assert!(
+            styled.secondary().contains(Reason::MixedScriptWord),
+            "{label}: mixed-script-word must attach to styled-letter"
+        );
+    }
+
+    let idna_1bf3 = review_checked(
+        "idna_1bf3",
+        "\u{1BF3}\u{0627}\u{0674}\u{1F106}\u{A841}",
+        Medium::File,
+    );
+    assert_eq!(idna_1bf3.reason_count(Reason::MixedScriptWord), 0);
+    assert_eq!(idna_1bf3.reason_count(Reason::DetachedMark), 1);
+    let dm = idna_1bf3
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::DetachedMark)
+        .expect("detached-mark location");
+    assert_eq!(dm.location(), 0..3);
+    let styled = idna_1bf3
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::StyledLetter)
+        .expect("styled-letter location");
+    assert!(styled.secondary().contains(Reason::MixedScriptWord));
+
+    // A trailing styled digit AFTER a mixed-script word must NOT suppress mixed-script-word.
+    let trailing = review_checked("trailing_styled_digit", "a\u{0430}\u{1F100} ", Medium::File);
+    assert_eq!(trailing.reason_count(Reason::MixedScriptWord), 1);
+    assert_eq!(trailing.reason_count(Reason::StyledLetter), 1);
+    let msw = trailing
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::MixedScriptWord)
+        .expect("mixed-script-word location");
+    assert_eq!(msw.location(), 0..3);
+    let sl = trailing
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::StyledLetter)
+        .expect("styled-letter location");
+    assert_eq!(sl.location(), 3..7);
+}
+
+#[test]
+fn wide_findings_stay_pending_until_narrow_watermark_passes() {
+    let ledger4 = review_checked("ledger4_outer_ws", "\r\u{200B} \ta\u{00A0}", Medium::File);
+    assert_eq!(ledger4.reason_count(Reason::OuterWhitespace), 0);
+    let cr = ledger4
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::LoneCarriageReturn)
+        .expect("lone CR location");
+    assert!(cr.secondary().contains(Reason::OuterWhitespace));
+    assert!(cr.rules().iter().any(|r| r == RuleId::OUTER_WHITESPACE_V1));
+
+    let cat_vs = review_checked(
+        "cat_vs_detached_mark",
+        "[\u{034F}\u{17B4}\u{17B5}\u{180B}-]",
+        Medium::File,
+    );
+    let vs = cat_vs
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::VariationSelectors)
+        .expect("variation-selectors location");
+    assert!(vs.secondary().contains(Reason::DetachedMark));
+    assert!(vs.rules().iter().any(|r| r == RuleId::DETACHED_MARKS_V1));
+
+    for (label, text, sep_cp) in [
+        (
+            "cat_sep_u3000",
+            "[\u{202F}\u{205F}\u{3000}\u{FEEF}]",
+            '\u{3000}',
+        ),
+        (
+            "picker_sep_u1680",
+            "[ \u{00A0}\u{1680}\u{180E}]",
+            '\u{1680}',
+        ),
+    ] {
+        let rev = review_checked(label, text, Medium::File);
+        let sep = rev
+            .locations()
+            .items()
+            .iter()
+            .find(|l| {
+                l.reason() == Reason::Separator && l.scalars().items().first() == Some(&sep_cp)
+            })
+            .expect("separator location");
+        assert!(sep.secondary().contains(Reason::RepeatedSpaces), "{label}");
+        assert!(
+            sep.rules().iter().any(|r| r == RuleId::REPEATED_SPACES_V1),
+            "{label}"
+        );
+    }
+
+    let idna_joiner = review_checked(
+        "idna_joiner_detached_mark",
+        "\u{E012B}\u{1DA64}\u{200D}\u{063E}",
+        Medium::File,
+    );
+    let joiner = idna_joiner
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::Joiner)
+        .expect("joiner location");
+    assert!(joiner.secondary().contains(Reason::DetachedMark));
+    assert!(
+        joiner
+            .rules()
+            .iter()
+            .any(|r| r == RuleId::DETACHED_MARKS_V1)
+    );
+}
+
+#[test]
+fn wide_queue_flush_clamps_watermark_and_sorts_before_merging() {
+    // Mid-text repeated spaces before U+037E: `PendingOuterWs` holds the repeated-spaces group
+    // when `OuterWhitespace` closes without firing, and must hand it to `wide_group` so the
+    // retroactive `non-nfc@1` finding merges with it.
+    let short = review_checked("mid_text_spaces_non_nfc", "a    \u{037E}z", Medium::File);
+    assert_eq!(short.reason_count(Reason::NotNfc), 1);
+    assert_eq!(short.reason_count(Reason::RepeatedSpaces), 0);
+    let short_nfc = short
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::NotNfc)
+        .expect("not-nfc location");
+    assert!(short_nfc.secondary().contains(Reason::RepeatedSpaces));
+
+    // 35+ repeated-spaces runs push `wide_queue.len() >= 32`, triggering mid-stream flush while
+    // `non-nfc@1` on U+037E is still open and overlapping the final repeated-spaces run.
+    let mut text = String::new();
+    for _ in 0..36 {
+        text.push_str("a  b");
+    }
+    text.push_str("    \u{037E}z");
+    let rev = review_checked("wide_queue_flush_non_nfc_spaces", &text, Medium::File);
+    assert_eq!(rev.reason_count(Reason::NotNfc), 1);
+    assert_eq!(rev.reason_count(Reason::RepeatedSpaces), 36);
+    let nfc = rev
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::NotNfc)
+        .expect("not-nfc location");
+    assert!(nfc.secondary().contains(Reason::RepeatedSpaces));
+    assert!(nfc.rules().iter().any(|r| r == RuleId::REPEATED_SPACES_V1));
 }
