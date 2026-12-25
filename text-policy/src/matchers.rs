@@ -12,6 +12,8 @@ use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind, PolicyMatcher, Repertoire, RuleId};
 
 mod blanks;
+#[cfg(all(test, feature = "edition-u18"))]
+mod chunk_invariance;
 pub(crate) mod context;
 pub(crate) mod core;
 mod debris;
