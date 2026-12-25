@@ -580,3 +580,104 @@ fn four_non_constant_repairs_fail_closed_under_storage_cap() {
         }
     );
 }
+
+#[test]
+fn streaming_seg_check_matches_check_segmentation_edge_cases() {
+    use text_policy::{ConflictCause, Location, Reason};
+
+    let ed = Edition::U18_0_2026;
+    let prose = PolicyBuilder::new(ed)
+        .preset(PresetId::PROSE_V1)
+        .build()
+        .expect("build");
+    let opts = Options::for_max_input(1024);
+    let sopts = StreamOptions::new();
+
+    // Helper: verify whole-text Policy::admit refuses at paste-debris@1 with exact locations and
+    // edited scalars, and that AdmitStream agrees at 1-byte, 3-byte, and LF chunk splits.
+    let check_case = |label: &str, input: &str, expected: &[(Vec<std::ops::Range<usize>>, char)]| {
+        let adm = prose.admit(Input::str(input), &opts).expect("whole admit");
+        let Admission::Refuse(refused) = &adm else {
+            panic!("{label}: expected refusal, got pass");
+        };
+        assert_eq!(
+            refused.at(),
+            CheckPoint::Repair(RuleId::PASTE_DEBRIS_V1),
+            "{label}: wrong checkpoint"
+        );
+        let got: Vec<(Vec<std::ops::Range<usize>>, char)> = refused
+            .findings(ed)
+            .iter()
+            .map(|f| {
+                assert_eq!(
+                    f.primary(),
+                    Some(&Reason::RepairConflict {
+                        id: RuleId::PASTE_DEBRIS_V1,
+                        cause: ConflictCause::ChangesGraphemeSegmentation,
+                    }),
+                    "{label}: wrong reason"
+                );
+                let spans = match f.location() {
+                    Location::Exact(r) => vec![r],
+                    Location::Disjoint(sp) => sp.iter().collect(),
+                    other => panic!("{label}: unexpected location {other:?}"),
+                };
+                let (ch, _) = f.edited().expect("edited metadata");
+                (spans, ch)
+            })
+            .collect();
+        assert_eq!(got.as_slice(), expected, "{label}: violations differ");
+
+        let whole_summary = summarize_whole(adm);
+        for (split_name, chunks) in [
+            ("1b", split_fixed(input.as_bytes(), 1)),
+            ("3b", split_fixed(input.as_bytes(), 3)),
+            ("lf", split_lf(input.as_bytes())),
+        ] {
+            let (sadm, sout) = run_stream(&prose, StreamEncoding::Utf8, sopts, &chunks)
+                .expect("stream admit");
+            assert_same_decision(
+                &format!("{label}/{split_name}"),
+                &whole_summary,
+                &summarize_stream(sadm, sout),
+            );
+        }
+    };
+
+    // 1. Adjacent deletion U+200B U+200C before U+200D (si_Sinh.textproto / fill/distinct-common
+    //    pattern): right edge of space must keep old_at_edge=true from U+200B, not overwrite with
+    //    U+200C x U+200D = false.
+    check_case(
+        "adj_del_zwsp_zwnj_before_zwj",
+        " \u{200B}\u{200C}\u{200D} ",
+        &[(vec![0..1, 7..10], '\u{200B}')],
+    );
+
+    // 2. Deleted extender U+200C after tab before U+200D (IdnaTest.txt pattern): left-edge
+    //    split conflict at U+200D must NOT be suppressed by shortens_cluster.
+    check_case(
+        "tab_zwnj_zwj_left_edge",
+        "\t\u{200C}\u{200D}.",
+        &[(vec![1..7], '\u{200C}')],
+    );
+
+    // 3. Adjacent deletion U+200B U+200C after LF before U+200D U+200C U+0BC7
+    //    (test_IAST_TamilGrantha_heart.txt pattern): before cluster starts at U+200C, not LF.
+    check_case(
+        "lf_zwsp_zwnj_zwj_vowel",
+        "\n\u{200B}\u{200C}\u{200D}\u{200C}\u{0BC7}",
+        &[(vec![4..16], '\u{200B}')],
+    );
+
+    // 4. Left-touching edit before an after-cluster conflict (het/joiners_3way pattern):
+    //    edited scalar of the second conflict must be U+200C, not U+2060.
+    let joiners = "\u{200C}\u{200D}\u{2060}".repeat(3);
+    check_case(
+        "joiners_3way_edited_scalar",
+        &joiners,
+        &[
+            (vec![0..6], '\u{200C}'),
+            (vec![3..6, 9..15, 18..24], '\u{200C}'),
+        ],
+    );
+}

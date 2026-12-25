@@ -2139,11 +2139,11 @@ impl PrelimRepair {
 #[derive(Clone)]
 struct PendingRightEdge {
     in_offset: u64,
-    old_resolved: Option<bool>,
-    old_at_first_del: Option<bool>,
-    new_resolved: Option<bool>,
+    old_at_edge: Option<bool>,
     shortens_cluster: bool,
     before_cluster_start: u64,
+    before_cluster_end: Option<u64>,
+    before_cluster_edited: Option<(Range<u64>, Option<char>)>,
     after_cluster_spans: ConflictBuilder,
     after_cluster_edited: Option<(Range<u64>, Option<char>)>,
     trigger_edit: Option<(Range<u64>, Option<char>)>,
@@ -2172,13 +2172,16 @@ pub(crate) struct StreamingSegCheck {
     edition: Edition,
     active: bool,
     stopped: bool,
+    in_unchanged_run: bool,
     before_b: grapheme::Boundaries,
     after_b: grapheme::Boundaries,
     before_cluster_start: u64,
+    before_cluster_edited: Option<(Range<u64>, Option<char>)>,
     /// Source ranges of the currently open `after` cluster.
     after_cluster_spans: ConflictBuilder,
     after_cluster_edited: Option<(Range<u64>, Option<char>)>,
-    /// Most recent edit in input coords (for `touching_edits` when adjacent to a conflict).
+    /// Most recent merged edit block in input coords (for `touching_edits` when adjacent to a
+    /// conflict).
     last_edit: Option<(Range<u64>, Option<char>)>,
     reported_until: u64,
     in_cursor: u64,
@@ -2193,9 +2196,11 @@ impl StreamingSegCheck {
             edition,
             active: false,
             stopped: false,
+            in_unchanged_run: false,
             before_b: edition.unicode().grapheme_boundaries(),
             after_b: edition.unicode().grapheme_boundaries(),
             before_cluster_start: 0,
+            before_cluster_edited: None,
             after_cluster_spans: ConflictBuilder::new(),
             after_cluster_edited: None,
             last_edit: None,
@@ -2224,9 +2229,11 @@ impl StreamingSegCheck {
             return;
         }
         self.active = true;
+        self.in_unchanged_run = in_offset > 0;
         self.before_b = boundaries;
         self.after_b = boundaries;
         self.before_cluster_start = cluster_start;
+        self.before_cluster_edited = None;
         self.in_cursor = in_offset;
         self.after_cluster_spans.clear();
         if let Some(span) = prev_span {
@@ -2251,28 +2258,28 @@ impl StreamingSegCheck {
         }
     }
 
-    fn flush_pending_before(
+    fn emit_before_conflict(
         &mut self,
+        cluster_start: u64,
         cluster_end: u64,
+        mut edited: Option<(Range<u64>, Option<char>)>,
+        trigger_offset: u64,
         acct: &mut Accounting<'_>,
         on_conflict: &mut ConflictCallback<'_>,
     ) -> Result<(), Exhaustion> {
-        let Some(mut pb) = self.pending_before.take() else {
-            return Ok(());
-        };
         if let Some((last, last_ch)) = &self.last_edit
-            && last.end >= pb.cluster_start
+            && last.end >= cluster_start
             && last.start <= cluster_end
         {
-            Self::record_edit_in_conflict(&mut pb.edited, last, *last_ch);
+            Self::record_edit_in_conflict(&mut edited, last, *last_ch);
         }
         let mut sources = ConflictBuilder::new();
-        sources.push(pb.cluster_start..cluster_end);
+        sources.push(cluster_start..cluster_end);
         self.reported_until = self
             .reported_until
             .max(cluster_end)
-            .max(pb.trigger_offset.saturating_add(1));
-        let (edited, edited_char) = match pb.edited {
+            .max(trigger_offset.saturating_add(1));
+        let (edited, edited_char) = match edited {
             Some((r, c)) => (Some(r), c),
             None => (None, None),
         };
@@ -2287,6 +2294,25 @@ impl StreamingSegCheck {
             self.stopped = true;
         }
         Ok(())
+    }
+
+    fn flush_pending_before(
+        &mut self,
+        cluster_end: u64,
+        acct: &mut Accounting<'_>,
+        on_conflict: &mut ConflictCallback<'_>,
+    ) -> Result<(), Exhaustion> {
+        let Some(pb) = self.pending_before.take() else {
+            return Ok(());
+        };
+        self.emit_before_conflict(
+            pb.cluster_start,
+            cluster_end,
+            pb.edited,
+            pb.trigger_offset,
+            acct,
+            on_conflict,
+        )
     }
 
     fn flush_pending_after(
@@ -2328,19 +2354,22 @@ impl StreamingSegCheck {
         Ok(())
     }
 
-    fn check_resolved_edge(
+    fn resolve_right_edge(
         &mut self,
         edge: PendingRightEdge,
+        new_right: bool,
+        resolve_at: Option<(u64, bool)>,
         acct: &mut Accounting<'_>,
         on_conflict: &mut ConflictCallback<'_>,
     ) -> Result<(), Exhaustion> {
-        let (Some(old), Some(new)) = (edge.old_resolved, edge.new_resolved) else {
-            return Ok(());
-        };
-        if old == new || (new && edge.shortens_cluster) || edge.in_offset < self.reported_until {
+        let old_right = edge.old_at_edge.unwrap_or(true);
+        if old_right == new_right
+            || (new_right && edge.shortens_cluster)
+            || edge.in_offset < self.reported_until
+        {
             return Ok(());
         }
-        if old {
+        if old_right {
             // Merged in after: wait until current `after` cluster ends.
             let mut pa = PendingAfterConflict {
                 spans: edge.after_cluster_spans,
@@ -2352,21 +2381,36 @@ impl StreamingSegCheck {
             }
             self.pending_after = Some(pa);
         } else {
-            // Split in before: wait until current `before` cluster ends.
-            let mut pb = PendingBeforeConflict {
-                cluster_start: edge.before_cluster_start,
-                edited: edge.trigger_edit,
-                trigger_offset: edge.in_offset,
-            };
-            if let Some((last, last_ch)) = &self.last_edit
-                && last.end >= edge.before_cluster_start
-                && last.start <= edge.in_offset
-            {
-                Self::record_edit_in_conflict(&mut pb.edited, last, *last_ch);
+            // Split in before: close immediately if the `before` cluster already ended, otherwise
+            // keep open until the next `before` boundary.
+            let mut edited = edge.before_cluster_edited;
+            if let Some((te, tc)) = edge.trigger_edit {
+                Self::record_edit_in_conflict(&mut edited, &te, tc);
             }
-            self.pending_before = Some(pb);
+            let closed_end = edge
+                .before_cluster_end
+                .or(match resolve_at {
+                    Some((at, true)) => Some(at),
+                    None => Some(self.in_cursor),
+                    Some((_, false)) => None,
+                });
+            if let Some(cluster_end) = closed_end {
+                self.emit_before_conflict(
+                    edge.before_cluster_start,
+                    cluster_end,
+                    edited,
+                    edge.in_offset,
+                    acct,
+                    on_conflict,
+                )?;
+            } else {
+                self.pending_before = Some(PendingBeforeConflict {
+                    cluster_start: edge.before_cluster_start,
+                    edited,
+                    trigger_offset: edge.in_offset,
+                });
+            }
         }
-        let _ = (acct, on_conflict);
         Ok(())
     }
 
@@ -2384,6 +2428,7 @@ impl StreamingSegCheck {
                 self.flush_pending_before(at, acct, on_conflict)?;
             }
             self.before_cluster_start = at;
+            self.before_cluster_edited = self.last_edit.as_ref().filter(|(r, _)| r.end == at).cloned();
         }
         Ok(boundary)
     }
@@ -2392,6 +2437,7 @@ impl StreamingSegCheck {
     fn step_after_scalar(
         &mut self,
         ch: char,
+        at: u64,
         src_span: Option<Range<u64>>,
         edit_span: Option<(&Range<u64>, Option<char>)>,
         acct: &mut Accounting<'_>,
@@ -2403,7 +2449,7 @@ impl StreamingSegCheck {
                 self.flush_pending_after(acct, on_conflict)?;
             }
             self.after_cluster_spans.clear();
-            self.after_cluster_edited = None;
+            self.after_cluster_edited = self.last_edit.as_ref().filter(|(r, _)| r.end == at).cloned();
         }
         if let Some(sp) = src_span {
             self.after_cluster_spans.push(sp.clone());
@@ -2436,27 +2482,28 @@ impl StreamingSegCheck {
                 return Ok(());
             }
             let end = at.saturating_add(ch.len_utf8() as u64);
-            let old = self.step_before_scalar(ch, at, acct, on_conflict)?;
+            let old = self.step_before_scalar(ch, at, acct, &mut *on_conflict)?;
             if self.stopped {
                 return Ok(());
             }
-            // If a pending right edge existed before an edit, resolve it on this first post-edit
+            // If a pending right edge existed before an edit, resolve it on this first kept
             // scalar before advancing `after_cluster_spans`.
-            let had_pending_edge = self.pending_edge.is_some();
-            let new = if let Some(mut edge) = self.pending_edge.take() {
-                if edge.old_resolved.is_none() {
-                    edge.old_resolved = Some(old);
-                }
+            let new = if let Some(edge) = self.pending_edge.take() {
                 let n = self.after_b.starts_cluster(ch);
-                edge.new_resolved = Some(n);
-                let prev_pa_open = n && self.pending_after.is_some();
-                if prev_pa_open {
-                    self.flush_pending_after(acct, on_conflict)?;
+                if n && self.pending_after.is_some() {
+                    self.flush_pending_after(acct, &mut *on_conflict)?;
+                    if self.stopped {
+                        return Ok(());
+                    }
                 }
-                self.check_resolved_edge(edge, acct, on_conflict)?;
+                self.resolve_right_edge(edge, n, Some((at, old)), acct, &mut *on_conflict)?;
+                if self.stopped {
+                    return Ok(());
+                }
                 if n {
                     self.after_cluster_spans.clear();
-                    self.after_cluster_edited = None;
+                    self.after_cluster_edited =
+                        self.last_edit.as_ref().filter(|(r, _)| r.end == at).cloned();
                 }
                 self.after_cluster_spans.push(at..end);
                 if let Some(pa) = &mut self.pending_after {
@@ -2464,27 +2511,35 @@ impl StreamingSegCheck {
                 }
                 n
             } else {
-                self.step_after_scalar(ch, Some(at..end), None, acct, on_conflict)?
+                self.step_after_scalar(ch, at, Some(at..end), None, acct, &mut *on_conflict)?
             };
             if self.stopped {
                 return Ok(());
             }
-            if !had_pending_edge && old != new && at >= self.reported_until {
+            // Left-edge and interior check: never suppressed by `shortens_cluster`, and always
+            // uses the current `before` / `after` cluster metadata.
+            if old != new
+                && at >= self.reported_until
+                && self.pending_before.is_none()
+                && self.pending_after.is_none()
+            {
                 if old {
                     let mut spans = self.after_cluster_spans.clone();
-                    spans.push(at..end);
+                    if !spans.as_slice().last().is_some_and(|r| r.end == end) {
+                        spans.push(at..end);
+                    }
                     self.pending_after = Some(PendingAfterConflict {
                         spans,
                         edited: self.after_cluster_edited.clone(),
                         trigger_offset: at,
                     });
                 } else {
-                    let mut edited = None;
+                    let mut edited = self.before_cluster_edited.clone();
                     if let Some((last, last_ch)) = &self.last_edit
                         && last.end >= self.before_cluster_start
                         && last.start <= at
                     {
-                        edited = Some((last.clone(), *last_ch));
+                        Self::record_edit_in_conflict(&mut edited, last, *last_ch);
                     }
                     self.pending_before = Some(PendingBeforeConflict {
                         cluster_start: self.before_cluster_start,
@@ -2493,9 +2548,10 @@ impl StreamingSegCheck {
                     });
                 }
             }
+            self.in_unchanged_run = true;
             at = end;
+            self.in_cursor = at;
         }
-        self.in_cursor = at;
         Ok(())
     }
 
@@ -2514,8 +2570,8 @@ impl StreamingSegCheck {
         let s = scalar.encode_utf8(&mut buf);
         let step = s.len() as u64;
         // For identical scalars, UAX #29 converges within 2 copies except RI pairs.
-        // Only compress when count > 3 and scalar is not a Regional Indicator.
-        if count <= 3 || ('\u{1F1E6}'..='\u{1F1FF}').contains(&scalar) {
+        // Only compress when count > 5 and scalar is not a Regional Indicator.
+        if count <= 5 || ('\u{1F1E6}'..='\u{1F1FF}').contains(&scalar) {
             for i in 0..count {
                 self.push_keep(
                     in_start.saturating_add(i.saturating_mul(step)),
@@ -2529,18 +2585,52 @@ impl StreamingSegCheck {
             }
             return Ok(());
         }
-        self.push_keep(in_start, s, acct, on_conflict)?;
-        if self.stopped {
+        // Peel up to 3 leading scalars so any pending edge/conflict settles and both
+        // `before_b` / `after_b` converge before compressing the middle.
+        let mut i = 0u64;
+        while i < count.saturating_sub(1) && i < 3 {
+            self.push_keep(
+                in_start.saturating_add(i.saturating_mul(step)),
+                s,
+                acct,
+                on_conflict,
+            )?;
+            if self.stopped {
+                return Ok(());
+            }
+            i += 1;
+        }
+        if self.pending_before.is_some() || self.pending_after.is_some() || i + 1 >= count {
+            for j in i..count {
+                self.push_keep(
+                    in_start.saturating_add(j.saturating_mul(step)),
+                    s,
+                    acct,
+                    on_conflict,
+                )?;
+                if self.stopped {
+                    return Ok(());
+                }
+            }
             return Ok(());
         }
-        let mid_start = in_start.saturating_add(step);
+        let mid_start = in_start.saturating_add(i.saturating_mul(step));
         let mid_end = in_start.saturating_add((count - 1).saturating_mul(step));
-        let _ = self.before_b.starts_cluster(scalar);
-        let _ = self.after_b.starts_cluster(scalar);
-        self.before_cluster_start = mid_end.saturating_sub(step);
-        self.after_cluster_spans.clear();
-        self.after_cluster_spans.push(mid_start..mid_end);
-        self.after_cluster_edited = None;
+        let b_starts = self.before_b.starts_cluster(scalar);
+        let a_starts = self.after_b.starts_cluster(scalar);
+        if b_starts {
+            self.before_cluster_start = mid_end.saturating_sub(step);
+            self.before_cluster_edited = None;
+        }
+        if a_starts {
+            self.after_cluster_spans.clear();
+            self.after_cluster_spans.push(mid_start..mid_end);
+            self.after_cluster_edited = None;
+        } else {
+            self.after_cluster_spans.push(mid_start..mid_end);
+        }
+        self.in_unchanged_run = true;
+        self.in_cursor = mid_end;
         self.push_keep(mid_end, s, acct, on_conflict)
     }
 
@@ -2561,59 +2651,96 @@ impl StreamingSegCheck {
         let shortens_cluster = replacement.is_empty()
             && first_del.is_some_and(|ch| self.edition.unicode().is_grapheme_extender(ch));
 
-        // Open a pending right edge if none is open yet (at the end of the preceding unchanged run).
-        if self.pending_edge.is_none() && in_start > 0 {
+        // Open a pending right edge ONLY at the right edge of a non-empty unchanged run.
+        if self.pending_edge.is_none() && self.in_unchanged_run {
             self.pending_edge = Some(PendingRightEdge {
                 in_offset: in_start,
-                old_resolved: None,
-                old_at_first_del: None,
-                new_resolved: None,
+                old_at_edge: None,
                 shortens_cluster,
                 before_cluster_start: self.before_cluster_start,
+                before_cluster_end: None,
+                before_cluster_edited: self.before_cluster_edited.clone(),
                 after_cluster_spans: self.after_cluster_spans.clone(),
                 after_cluster_edited: self.after_cluster_edited.clone(),
                 trigger_edit: Some((edit_range.clone(), first_del)),
             });
         } else if let Some(edge) = &mut self.pending_edge {
+            if !replacement.is_empty() {
+                edge.shortens_cluster = false;
+            }
             Self::record_edit_in_conflict(&mut edge.trigger_edit, &edit_range, first_del);
+            if edge.before_cluster_end.is_none() {
+                Self::record_edit_in_conflict(
+                    &mut edge.before_cluster_edited,
+                    &edit_range,
+                    first_del,
+                );
+            }
         }
 
-        if let Some(pb) = &mut self.pending_before
-            && edit_range.start <= pb.trigger_offset.saturating_add(1)
-        {
+        // Update currently open clusters/conflicts with this touching/interior edit before
+        // advancing `before_b`.
+        if in_start >= self.before_cluster_start {
+            Self::record_edit_in_conflict(&mut self.before_cluster_edited, &edit_range, first_del);
+        }
+        if let Some(pb) = &mut self.pending_before {
             Self::record_edit_in_conflict(&mut pb.edited, &edit_range, first_del);
+        }
+        if self
+            .after_cluster_spans
+            .bounds()
+            .is_some_and(|b| edit_range.start <= b.end)
+        {
+            Self::record_edit_in_conflict(&mut self.after_cluster_edited, &edit_range, first_del);
+        }
+        if let Some(pa) = &mut self.pending_after
+            && pa.spans.bounds().is_some_and(|b| edit_range.start <= b.end)
+        {
+            Self::record_edit_in_conflict(&mut pa.edited, &edit_range, first_del);
         }
 
         // Advance `before_b` across the deleted/replaced input text.
         let mut at = in_start;
-        for (i, ch) in before_text.char_indices() {
-            let old = self.step_before_scalar(ch, at, acct, on_conflict)?;
+        for ch in before_text.chars() {
+            let old = self.step_before_scalar(ch, at, acct, &mut *on_conflict)?;
             if self.stopped {
                 return Ok(());
             }
-            if i == 0
-                && let Some(edge) = &mut self.pending_edge
-            {
-                if edge.old_at_first_del.is_none() {
-                    edge.old_at_first_del = Some(old);
-                }
-                if !replacement.is_empty() && edge.old_resolved.is_none() {
-                    edge.old_resolved = Some(old);
+            if let Some(edge) = &mut self.pending_edge {
+                if edge.old_at_edge.is_none() {
+                    edge.old_at_edge = Some(old);
+                } else if edge.old_at_edge == Some(false)
+                    && old
+                    && edge.before_cluster_end.is_none()
+                {
+                    edge.before_cluster_end = Some(at);
                 }
             }
             at = at.saturating_add(ch.len_utf8() as u64);
         }
 
+        // Advance `last_edit`, merging adjacent edit blocks so `touching_edits` matches the
+        // merged `Pass` block representation.
+        match &mut self.last_edit {
+            Some((r, _)) if r.end == edit_range.start => r.end = edit_range.end,
+            _ => self.last_edit = Some((edit_range.clone(), first_del)),
+        }
+
         // Advance `after_b` across the replacement text (if non-empty).
         for (i, ch) in replacement.char_indices() {
             let is_first = i == 0;
-            if is_first && let Some(mut edge) = self.pending_edge.take() {
+            if is_first && let Some(edge) = self.pending_edge.take() {
                 let n = self.after_b.starts_cluster(ch);
-                edge.new_resolved = Some(n);
                 if n && self.pending_after.is_some() {
-                    self.flush_pending_after(acct, on_conflict)?;
+                    self.flush_pending_after(acct, &mut *on_conflict)?;
+                    if self.stopped {
+                        return Ok(());
+                    }
                 }
-                self.check_resolved_edge(edge, acct, on_conflict)?;
+                self.resolve_right_edge(edge, n, None, acct, &mut *on_conflict)?;
+                if self.stopped {
+                    return Ok(());
+                }
                 if n {
                     self.after_cluster_spans.clear();
                     self.after_cluster_edited = None;
@@ -2631,10 +2758,11 @@ impl StreamingSegCheck {
             } else {
                 self.step_after_scalar(
                     ch,
+                    in_start,
                     Some(edit_range.clone()),
                     Some((&edit_range, first_del)),
                     acct,
-                    on_conflict,
+                    &mut *on_conflict,
                 )?;
             }
             if self.stopped {
@@ -2642,7 +2770,7 @@ impl StreamingSegCheck {
             }
         }
 
-        self.last_edit = Some((edit_range, first_del));
+        self.in_unchanged_run = false;
         self.in_cursor = in_end;
         Ok(())
     }
@@ -2671,38 +2799,49 @@ impl StreamingSegCheck {
             }
             return Ok(());
         }
-        let in_end = in_start.saturating_add(count.saturating_mul(step));
-        let edit_range = in_start..in_end;
-        let shortens_cluster = self.edition.unicode().is_grapheme_extender(scalar);
-        if self.pending_edge.is_none() && in_start > 0 {
-            self.pending_edge = Some(PendingRightEdge {
-                in_offset: in_start,
-                old_resolved: None,
-                old_at_first_del: None,
-                new_resolved: None,
-                shortens_cluster,
-                before_cluster_start: self.before_cluster_start,
-                after_cluster_spans: self.after_cluster_spans.clone(),
-                after_cluster_edited: self.after_cluster_edited.clone(),
-                trigger_edit: Some((edit_range.clone(), Some(scalar))),
-            });
-        } else if let Some(edge) = &mut self.pending_edge {
-            Self::record_edit_in_conflict(&mut edge.trigger_edit, &edit_range, Some(scalar));
+        // Step first copy, advance `before_b` across middle identical copies, then step last copy.
+        let first_end = in_start.saturating_add(step);
+        self.push_edit(in_start, first_end, s, "", acct, &mut *on_conflict)?;
+        if self.stopped {
+            return Ok(());
         }
-        let old = self.step_before_scalar(scalar, in_start, acct, on_conflict)?;
+        let mid_start = first_end;
+        let last_start = in_start.saturating_add((count - 1).saturating_mul(step));
+        let last_end = in_start.saturating_add(count.saturating_mul(step));
+        if self.pending_before.is_some() {
+            // Let `step_before_scalar` flush `pending_before` at the exact cluster boundary.
+            for off in (mid_start..last_start).step_by(step as usize) {
+                let old = self.step_before_scalar(scalar, off, acct, &mut *on_conflict)?;
+                if self.stopped {
+                    return Ok(());
+                }
+                if let Some(edge) = &mut self.pending_edge
+                    && edge.old_at_edge == Some(false)
+                    && old
+                    && edge.before_cluster_end.is_none()
+                {
+                    edge.before_cluster_end = Some(off);
+                }
+                if self.pending_before.is_none() {
+                    break;
+                }
+            }
+        }
+        let b_starts = self.before_b.starts_cluster(scalar);
         if let Some(edge) = &mut self.pending_edge
-            && edge.old_at_first_del.is_none()
+            && edge.old_at_edge == Some(false)
+            && b_starts
+            && edge.before_cluster_end.is_none()
         {
-            edge.old_at_first_del = Some(old);
+            edge.before_cluster_end = Some(mid_start);
         }
-        if !self.stopped {
-            let _ = self.before_b.starts_cluster(scalar);
-            let _ =
-                self.step_before_scalar(scalar, in_end.saturating_sub(step), acct, on_conflict)?;
+        if b_starts {
+            self.before_cluster_start = last_start.saturating_sub(step);
         }
-        self.last_edit = Some((edit_range, Some(scalar)));
-        self.in_cursor = in_end;
-        Ok(())
+        if let Some((r, _)) = &mut self.last_edit {
+            r.end = last_start;
+        }
+        self.push_edit(last_start, last_end, s, "", acct, on_conflict)
     }
 
     pub(crate) fn finish(
@@ -2713,19 +2852,11 @@ impl StreamingSegCheck {
         if !self.active || self.stopped {
             return Ok(());
         }
-        if let Some(mut edge) = self.pending_edge.take() {
-            if edge.old_resolved.is_none() {
-                edge.old_resolved = Some(if edge.shortens_cluster {
-                    true
-                } else {
-                    edge.old_at_first_del.unwrap_or(true)
-                });
-            }
-            edge.new_resolved = Some(true);
-            self.check_resolved_edge(edge, acct, on_conflict)?;
+        if let Some(edge) = self.pending_edge.take() {
+            self.resolve_right_edge(edge, true, None, acct, &mut *on_conflict)?;
         }
         if !self.stopped && self.pending_before.is_some() {
-            self.flush_pending_before(self.in_cursor, acct, on_conflict)?;
+            self.flush_pending_before(self.in_cursor, acct, &mut *on_conflict)?;
         }
         if !self.stopped && self.pending_after.is_some() {
             self.flush_pending_after(acct, on_conflict)?;
