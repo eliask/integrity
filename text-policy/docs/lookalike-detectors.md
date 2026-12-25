@@ -2,7 +2,7 @@
 
 Many ordinary Cyrillic and Greek words are spelled only with letters that look Latin, so no detector tested here can tell a spoof from a real word by the word and the text around it. A rule that flags such words in mostly Latin text flagged 932 of the 7,828 Cyrillic and Greek words quoted in Simple English Wikipedia; limited to longer words it still flagged 70, and none of them was an attack. Warn about a whole-word lookalike only where the destination says which script to expect. In a parsed host name, use rule D1 below: warn when the host has an ASCII top-level domain that is not a country domain of the label's script, show the decoded name, and do not block. In other fields, limit the repertoire to the scripts the field expects.
 
-Measured on 2026-12-24 on pinned inputs. Browsers change their rules; these results describe the mechanisms tested, not any browser's current policy. [Reproduce](#reproduce)
+Browsers change their rules; these results describe the mechanisms tested, not any browser's current policy. [Reproduce](#reproduce)
 
 ## Terms and detectors
 
@@ -104,7 +104,7 @@ uv run --offline --no-project --python 3.14 --with pyarrow==27.0.0 \
     python -I text-policy/tools/lookalike/measure.py
 ```
 
-`measure.py` writes [summary.json](evidence/lookalike/summary.json), which every count on this page comes from. It also writes [wikipedia-hits.tsv](evidence/lookalike/wikipedia-hits.tsv), which lists each Wikipedia word that D1 flags with two letters or more and each word that D2 flags, with an excerpt. The one-letter words are counted by letter in `summary.json`. The full hit records go to `target/lookalike/work/`. Python 3.14 is pinned because Python's `unicodedata`, which provides normalization and letter categories, is at Unicode 16.0.0 in that version. Scripts and identifier status come from the repository's Unicode 18.0.0 data. [measure.py](../tools/lookalike/measure.py) · [detectors.py](../tools/lookalike/detectors.py) · [lib.py](../tools/lookalike/lib.py) · [Pinned sources](../tools/lookalike/sources.toml)
+`measure.py` writes [summary.json](evidence/lookalike/summary.json), which every count on this page comes from, measured on 2026-12-24 on pinned inputs. It also writes [wikipedia-hits.tsv](evidence/lookalike/wikipedia-hits.tsv), which lists each Wikipedia word that D1 flags with two letters or more and each word that D2 flags, with an excerpt. The one-letter words are counted by letter in `summary.json`. The full hit records go to `target/lookalike/work/`. Python 3.14 is pinned because Python's `unicodedata`, which provides normalization and letter categories, is at Unicode 16.0.0 in that version. Scripts and identifier status come from the repository's Unicode 18.0.0 data. [measure.py](../tools/lookalike/measure.py) · [detectors.py](../tools/lookalike/detectors.py) · [lib.py](../tools/lookalike/lib.py) · [Pinned sources](../tools/lookalike/sources.toml)
 
 - [FLORES-200](https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/flores200/README.md) dev and devtest archive. Pinned at: [corpus sources](../tools/corpus/sources.toml). SHA-256: `b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6`.
 - [UTS #39 data 18.0.0](https://www.unicode.org/Public/security/latest/uts39-data-18.0.0.zip): `confusables.txt`. Pinned at: release 18.0.0, served from `latest/`. SHA-256: `57a61dc4cf2fcd01d88b23cbcfec9a610dffbeb0b8a750b58b68ce26a6618d48`.
