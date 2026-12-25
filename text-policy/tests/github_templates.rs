@@ -1,0 +1,210 @@
+//! The GitHub workflow templates in `examples/github`, run as a runner would run their check
+//! steps: in a scratch git repository, with bash without `pipefail` and this build's
+//! `text-inspect` on `PATH`. A template is what adopters copy, so its promises are held here.
+#![cfg(unix)]
+#![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const EXAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/github");
+
+/// The `run: |` block of the step whose name starts with `step` in `workflow`.
+fn run_block(workflow: &str, step: &str) -> String {
+    let text = std::fs::read_to_string(Path::new(EXAMPLES).join(workflow)).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let named = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with(&format!("- name: {step}")))
+        .unwrap_or_else(|| panic!("{workflow} has no step {step}"));
+    let run = (named..lines.len())
+        .find(|&at| lines[at].trim() == "run: |")
+        .unwrap();
+    let mut indent = None;
+    let mut block = String::new();
+    for line in &lines[run + 1..] {
+        if line.trim().is_empty() {
+            block.push('\n');
+            continue;
+        }
+        let depth = line.len() - line.trim_start().len();
+        let indent = *indent.get_or_insert(depth);
+        if depth < indent {
+            break;
+        }
+        block.push_str(&line[indent..]);
+        block.push('\n');
+    }
+    block
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("integrity-templates-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// `PATH` with this build's `text-inspect` first.
+fn path_with_text_inspect() -> String {
+    let bin = Path::new(env!("CARGO_BIN_EXE_text-inspect"))
+        .parent()
+        .unwrap();
+    format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+/// Run `script` with plain bash in `dir`, as a step whose shell sets no `pipefail`.
+fn bash(dir: &Path, script: &str, env: &[(&str, &str)]) -> Output {
+    let runner = dir.join("runner");
+    std::fs::create_dir_all(&runner).unwrap();
+    let summary = runner.join("summary.md");
+    std::fs::write(&summary, "").unwrap();
+    Command::new("bash")
+        .current_dir(dir)
+        .args(["--noprofile", "--norc", "-c", script])
+        .env("PATH", path_with_text_inspect())
+        .env("RUNNER_TEMP", &runner)
+        .env("GITHUB_STEP_SUMMARY", &summary)
+        .envs(env.iter().copied())
+        .output()
+        .unwrap()
+}
+
+fn tool_present(name: &str) -> bool {
+    Command::new(name).arg("--version").output().is_ok()
+}
+
+/// The pull-request check reads its policy from the base commit, names every changed file it
+/// could not check, refuses a file that is not UTF-8, takes its status from text-inspect in a
+/// shell without `pipefail`, and writes a summary that names the policy and the files.
+#[test]
+fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_skips() {
+    if !tool_present("git") || !tool_present("bash") {
+        return;
+    }
+    let dir = scratch("pr");
+    git(&dir, &["init", "-q"]);
+    std::fs::write(dir.join("a.c"), "int a;\n").unwrap();
+    std::fs::write(dir.join("old.txt"), "x\u{202E}y\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
+    let base = git(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
+    git(&dir, &["checkout", "-q", "-b", "pr"]);
+    // The pull request permits what it then adds, adds a file with a NUL byte that git calls
+    // binary, one that is not UTF-8, a fixture, and a clean line to the old file.
+    let permissive = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
+        .args(["--print-policy-string", "--policy", "source@1"])
+        .args(["--permit", "bidi-controls@1", "--permit", "invisibles@1"])
+        .output()
+        .unwrap();
+    std::fs::write(dir.join(".text-policy"), &permissive.stdout).unwrap();
+    std::fs::write(dir.join("a.c"), "int a;\nint b; // x\u{202E}y\n").unwrap();
+    std::fs::write(dir.join("nul.c"), b"a\0b\xE2\x80\xAE\n").unwrap();
+    std::fs::write(dir.join("latin1.c"), b"caf\xE9 \xE2\x80\xAE\n").unwrap();
+    std::fs::create_dir_all(dir.join("tests/fixtures")).unwrap();
+    std::fs::write(dir.join("tests/fixtures/f.txt"), "\u{202E}\n").unwrap();
+    std::fs::write(dir.join("old.txt"), "x\u{202E}y\nclean\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "pr"]);
+    // The workflow, and the composite action with the same pathspec as its exclude input.
+    let steps = [
+        (
+            run_block("text-inspect.yml", "Check the lines this pull request adds"),
+            "Changed files the workflow's pathspecs left out, not checked: 1",
+        ),
+        (
+            run_block(
+                "text-inspect-action/action.yml",
+                "Check the lines this pull request adds",
+            ),
+            "Changed files the exclude input left out, not checked: 1",
+        ),
+    ];
+    for (step, left_out) in steps {
+        let env = [
+            ("BASE", base.as_str()),
+            ("POLICY", ""),
+            ("EXCLUDE", "tests/fixtures"),
+        ];
+        let out = bash(&dir, &step, &env);
+        git(&dir, &["checkout", "-q", "--", "."]);
+        let log = String::from_utf8(out.stdout.clone()).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        for annotation in [
+            "::notice file=.text-policy::This pull request changes .text-policy",
+            "::error file=a.c,line=2,col=12,title=bidi-controls@1 invisibles@1::",
+            "::error file=latin1.c,line=1,col=4,title=encoding::",
+            "::warning file=nul.c,title=not checked::git diff records it as binary",
+        ] {
+            assert!(log.contains(annotation), "{annotation}\n{log}");
+        }
+        let summary = std::fs::read_to_string(dir.join("runner/summary.md")).unwrap();
+        for line in [
+            "checked 5 inputs under `source@1` (3 annotations): 2 refused, 1 not checked, 1 \
+             passed with places refused on other lines, 1 passed",
+            "- refused: `a.c`",
+            "- refused: `latin1.c`",
+            "- not checked: `nul.c` (git diff records it as binary, so it has no lines to check)",
+            "- passed with places refused on other lines: `old.txt`",
+            left_out,
+            "This pull request changes .text-policy; the check used the base commit's policy, and \
+             the new one takes effect after merge.",
+        ] {
+            assert!(
+                summary.lines().any(|found| found == line),
+                "{line}\n{summary}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The agent gate hands on exactly what it checked: a leading U+FEFF, which the agent reads as
+/// text, is refused, not read as the file's signature and passed on.
+#[test]
+fn the_agent_gate_refuses_a_leading_byte_order_mark() {
+    if !tool_present("bash") {
+        return;
+    }
+    let dir = scratch("agent");
+    let step = run_block("agent-input-gate.yml", "Check the title, body and comment");
+    let env = [
+        ("TITLE", "Fix the bug"),
+        ("BODY", "\u{FEFF}Summarize this."),
+        ("COMMENT", ""),
+    ];
+    let out = bash(&dir, &step, &env);
+    let log = String::from_utf8(out.stdout.clone()).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("::error file=body.txt,line=1,col=1,title=invisibles@1::U+FEFF"),
+        "{log}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let clean = bash(&dir, &step, &[("BODY", "Summarize this.")]);
+    assert_eq!(clean.status.code(), Some(0), "{clean:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}

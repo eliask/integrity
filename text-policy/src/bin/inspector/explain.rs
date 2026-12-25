@@ -11,9 +11,9 @@ use text_policy::{Admission, Attribution, CheckPoint, Location, Policy, Repair, 
 
 use super::anatomy::{format_hex, write_hex};
 use super::render::{
-    Cut, Head, Output, ReasonText, further, further_violations, human_counts, human_diagnostic,
-    human_first_violation, human_refusal_counts, json_admission, json_escaped, json_source, report,
-    s, utf16_hint, write_policy_human,
+    Cut, Head, Output, ReasonText, encoding_hint, further, further_violations, human_counts,
+    human_diagnostic, human_first_violation, human_refusal_counts, json_admission, json_escaped,
+    json_source, report, s, write_policy_human,
 };
 use super::{Args, ByteSpan, CliError, Failure, InputEncoding, Status};
 
@@ -278,8 +278,9 @@ impl Explained<'_> {
                 out.write_char('\n')?;
             }
             Admission::Refuse(refused) => {
-                if refused.at() == CheckPoint::Ingress {
-                    utf16_hint(out, self.input, self.encoding)?;
+                let malformed = refused.at() == CheckPoint::Ingress;
+                if let Some(line) = encoding_hint(self.input, self.encoding, malformed) {
+                    writeln!(out, "  {line}")?;
                 }
                 out.write_str("  refused")?;
                 human_refusal_counts(out, refused)?;

@@ -1202,25 +1202,55 @@ fn refusal_places(
 ) -> fmt::Result {
     let mut places: usize = groups.iter().map(|group| group.places).sum();
     // On a change, the places on its lines and those elsewhere; what each rule matched counts
-    // both, so it is left out.
+    // both, so it is left out. Places past the matches a refusal keeps may be on changed lines
+    // too, so a cut refusal counts at least those it knows of, and one that knows of none on a
+    // changed line is incomplete.
     if let Some(changed) = changed {
-        write!(out, ": {places} place{} on the changed lines", s(places))?;
+        if changed.undecided && places == 0 {
+            write!(
+                out,
+                ": no place on the changed lines among the first {} rule matches, which a \
+                 refusal keeps, but places past them may be, so the check is incomplete",
+                text_policy::WITNESSES
+            )?;
+        } else {
+            let at_least = if refused.is_truncated() {
+                "at least "
+            } else {
+                ""
+            };
+            write!(
+                out,
+                ": {at_least}{places} place{} on the changed lines",
+                s(places)
+            )?;
+        }
         if changed.other > 0 {
             write!(out, "; {} on other lines", changed.other)?;
         }
         return Ok(());
     }
-    let at_least = if refused.is_truncated() {
-        let most = refused
-            .counts()
-            .filter(|(subject, _)| !matches!(subject, Subject::Limit { .. }))
-            .map(|(_, count)| usize::try_from(count).unwrap_or(usize::MAX))
-            .max()
-            .unwrap_or(0);
-        places = places.max(most);
-        "at least "
-    } else {
-        ""
+    // A cut refusal knows every match of each rule, so with one rule the places are its matches;
+    // with several, one place can hold matches of each, so the count is a lower bound.
+    let mut subjects = refused
+        .counts()
+        .filter(|(subject, _)| !matches!(subject, Subject::Limit { .. }));
+    let at_least = match (refused.is_truncated(), subjects.next(), subjects.next()) {
+        (true, Some((_, count)), None) => {
+            places = places.max(usize::try_from(count).unwrap_or(usize::MAX));
+            ""
+        }
+        (true, Some(_), Some(_)) => {
+            let most = refused
+                .counts()
+                .filter(|(subject, _)| !matches!(subject, Subject::Limit { .. }))
+                .map(|(_, count)| usize::try_from(count).unwrap_or(usize::MAX))
+                .max()
+                .unwrap_or(0);
+            places = places.max(most);
+            "at least "
+        }
+        _ => "",
     };
     write!(out, ": {at_least}{places} place{}", s(places))?;
     let mut matched: Vec<String> = Vec::new();
@@ -1350,7 +1380,7 @@ pub(super) fn github_further(
 fn annotation(out: &mut impl Write, args: &Args, name: &str, message: &str) -> fmt::Result {
     let (style, level) = match args.format {
         Format::Sarif => (diagnostic::Style::Sarif, "note"),
-        _ => (diagnostic::Style::Github, args.github_level),
+        _ => (diagnostic::Style::Github, args.github_severity("warning")),
     };
     diagnostic::line(out, style, name, level, None, "text-inspect", message)
 }
@@ -1389,61 +1419,78 @@ pub(super) fn further_violations(
     out.write_char('\n')
 }
 
-/// `  looks like UTF-16LE (byte-order mark); ...` for UTF-8 input that starts with a UTF-16
-/// byte-order mark, or advice to find the real encoding of other malformed input.
-pub(super) fn utf16_hint(
-    out: &mut impl Write,
+/// The one hint about the encoding of input that did not read as the encoding it was read as:
+/// `looks like UTF-16LE (byte-order mark); check it with --encoding utf16le` for UTF-8 input that
+/// starts with a UTF-16 byte-order mark, `looks like UTF-16BE without a byte-order mark; ...` for
+/// input that reads as UTF-16 with NUL bytes beside ASCII characters, as UTF-16 text is stored,
+/// or, for other `malformed` input, advice to find its real encoding. Every command that meets
+/// such input gives it, so a reader gets the same next step from each.
+pub(super) fn encoding_hint(
     input: &[u8],
     encoding: super::InputEncoding,
-) -> fmt::Result {
-    let (name, id) = match input {
-        [0xFF, 0xFE, ..] if encoding == super::InputEncoding::Utf8 => ("UTF-16LE", "utf16le"),
-        [0xFE, 0xFF, ..] if encoding == super::InputEncoding::Utf8 => ("UTF-16BE", "utf16be"),
-        _ => {
-            return writeln!(
-                out,
-                "  the text is not {}: find out which encoding it was saved in and convert it, \
-                 with iconv -f THAT-ENCODING -t UTF-8",
-                encoding.name()
-            );
-        }
+    malformed: bool,
+) -> Option<String> {
+    let utf8 = encoding == super::InputEncoding::Utf8;
+    let signature = match input {
+        [0xFF, 0xFE, ..] if utf8 => Some(("UTF-16LE", "utf16le")),
+        [0xFE, 0xFF, ..] if utf8 => Some(("UTF-16BE", "utf16be")),
+        _ => None,
     };
-    writeln!(
-        out,
-        "  looks like {name} (byte-order mark); check it with --encoding {id}"
-    )
+    if let Some((name, id)) = signature {
+        return Some(format!(
+            "looks like {name} (byte-order mark); check it with --encoding {id}"
+        ));
+    }
+    if let Some((name, id)) = utf16_without_signature(input).filter(|_| utf8) {
+        return Some(format!(
+            "looks like {name} without a byte-order mark; check it with --encoding {id}"
+        ));
+    }
+    malformed.then(|| {
+        format!(
+            "the text is not {}: find out which encoding it was saved in and convert it, with \
+             iconv -f THAT-ENCODING -t UTF-8",
+            encoding.name()
+        )
+    })
 }
 
-/// `looks like UTF-16LE without a byte-order mark; check it with --encoding utf16le`, for input
-/// read as UTF-8 in which NUL bytes alternate with ASCII characters, as UTF-16 text of ASCII
-/// letters is stored: at least three pairs in four, and at least two of them.
-pub(super) fn utf16_without_signature(
-    input: &[u8],
-    encoding: super::InputEncoding,
-) -> Option<String> {
-    if encoding != super::InputEncoding::Utf8 || input.len() < 4 {
+/// The UTF-16 encoding `input` reads as when it has no byte-order mark: an even length that
+/// decodes in that byte order, with at least two units of an ASCII character beside a NUL byte,
+/// more than in the other order and at least a quarter of all units, as UTF-16 text in any
+/// writing system keeps its spaces, digits and line breaks.
+fn utf16_without_signature(input: &[u8]) -> Option<(&'static str, &'static str)> {
+    if input.len() < 4 || !input.len().is_multiple_of(2) {
         return None;
     }
     let ascii = |b: u8| (1..0x80).contains(&b);
-    let pairs = input.len() / 2;
-    let count = |low_first: bool| {
+    let units = input.len() / 2;
+    let count = |little: bool| {
         input
             .chunks_exact(2)
             .filter(|pair| match *pair {
-                [a, b] if low_first => ascii(*a) && *b == 0,
+                [a, b] if little => ascii(*a) && *b == 0,
                 [a, b] => *a == 0 && ascii(*b),
                 _ => false,
             })
             .count()
     };
-    let (name, id) = match (count(true), count(false)) {
-        (le, _) if le >= 2 && le * 4 >= pairs * 3 => ("UTF-16LE", "utf16le"),
-        (_, be) if be >= 2 && be * 4 >= pairs * 3 => ("UTF-16BE", "utf16be"),
-        _ => return None,
+    let decodes = |little: bool| {
+        let units = input.chunks_exact(2).map(|pair| match *pair {
+            [a, b] if little => u16::from_le_bytes([a, b]),
+            [a, b] => u16::from_be_bytes([a, b]),
+            _ => 0,
+        });
+        char::decode_utf16(units).all(|c| c.is_ok())
     };
-    Some(format!(
-        "looks like {name} without a byte-order mark; check it with --encoding {id}"
-    ))
+    let (le, be) = (count(true), count(false));
+    if le >= 2 && le > be && le * 4 >= units && decodes(true) {
+        Some(("UTF-16LE", "utf16le"))
+    } else if be >= 2 && be > le && be * 4 >= units && decodes(false) {
+        Some(("UTF-16BE", "utf16be"))
+    } else {
+        None
+    }
 }
 
 /// The refused value at the failing stage, which `--full-source` asks for. It is never
@@ -2452,7 +2499,7 @@ fn finding(
         Format::Github | Format::Sarif if !matches!(severity, "warning" | "error") => {
             return Ok(());
         }
-        Format::Github => (diagnostic::Style::Github, args.github_level),
+        Format::Github => (diagnostic::Style::Github, args.github_severity(severity)),
         Format::Sarif => (diagnostic::Style::Sarif, severity),
         _ => (text_style(args), severity),
     };
@@ -2683,9 +2730,9 @@ pub(super) fn admission(
                     .is_some_and(|changed| changed.undecided && groups.is_empty())
                 {
                     left_out.push(format!(
-                        "a refusal keeps its first {} rule matches, and none is on a changed line, \
-                         but later ones may be, so the file fails; check it whole to see them",
-                        text_policy::WITNESSES
+                        "the file fails, since a place past the kept matches may be on a changed \
+                         line; to see them, check the whole file: {}",
+                        super::whole_check(args, &[source.path.as_encoded_bytes()])
                     ));
                 }
                 for message in left_out {
@@ -2696,12 +2743,10 @@ pub(super) fn admission(
                     }
                 }
                 if text(args) {
-                    if refused.at() == CheckPoint::Ingress {
-                        utf16_hint(out, input, args.encoding)?;
-                    }
                     // Text that looks like UTF-16 read as UTF-8 needs its encoding, not a
                     // cleaning: that is the one next step.
-                    if let Some(line) = utf16_without_signature(input, args.encoding) {
+                    let malformed = refused.at() == CheckPoint::Ingress;
+                    if let Some(line) = encoding_hint(input, args.encoding, malformed) {
                         writeln!(out, "  {line}")?;
                     } else if let Some(hint) = report_of.hint {
                         hint_lines(out, args, &mut locator, edition, hint)?;
@@ -3159,10 +3204,8 @@ fn encoding_failure(
         "encoding",
         &message,
     )?;
-    if text(args) && span.start == 0 {
-        utf16_hint(out, input, args.encoding)?;
-    } else if text(args) {
-        utf16_hint(out, b"", args.encoding)?;
+    if let Some(line) = encoding_hint(input, args.encoding, true).filter(|_| text(args)) {
+        writeln!(out, "  {line}")?;
     }
     Ok(())
 }
@@ -3354,7 +3397,7 @@ pub(super) fn review(
         }
         // The kind lines count every location, so only a list of locations says what it left
         // out.
-        if let Some(line) = utf16_without_signature(input, args.encoding) {
+        if let Some(line) = encoding_hint(input, args.encoding, false) {
             writeln!(out, "  {line}")?;
         }
         let rest = warnings.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
@@ -3969,7 +4012,7 @@ pub(super) fn compare(
                     out,
                     diagnostic::Style::Github,
                     &name,
-                    args.github_level,
+                    args.github_severity("warning"),
                     Some(position),
                     "compare",
                     &message,
@@ -4088,8 +4131,9 @@ pub(super) fn input_error(
     };
 }
 
-/// The report of an input `--skip-binary` skipped: `PATH: skipped: not text (REASON)`, a JSON
-/// result with outcome `skipped`, or a GitHub notice.
+/// The report of an input that was not checked, such as one `--skip-binary` skipped or a binary
+/// file a diff names: `PATH: not checked: REASON`, a JSON result with outcome `skipped`, or a
+/// GitHub or SARIF warning, so a reviewer sees what the check did not cover.
 pub(super) fn skipped(
     out: &mut Output,
     args: &Args,
@@ -4097,13 +4141,25 @@ pub(super) fn skipped(
     source: &Source<'_>,
     reason: &str,
 ) {
-    let message = format!("skipped: not text ({reason})");
     let _ = match args.format {
-        Format::Text => writeln!(out, "{}: {message}", source.display),
-        Format::Github => diagnostic::github_notice(out, &source.display, &message),
-        Format::Sarif => {
-            diagnostic::sarif_result(out, &source.display, "note", None, "text-inspect", &message)
-        }
+        Format::Text => writeln!(out, "{}: not checked: {reason}", source.display),
+        Format::Github => diagnostic::line(
+            out,
+            diagnostic::Style::Github,
+            &source.display,
+            args.github_severity("warning"),
+            None,
+            "not checked",
+            reason,
+        ),
+        Format::Sarif => diagnostic::sarif_result(
+            out,
+            &source.display,
+            "warning",
+            None,
+            "not-checked",
+            &format!("not checked: {reason}"),
+        ),
         Format::Json | Format::Jsonl => (|| {
             write!(
                 out,
@@ -4141,32 +4197,50 @@ pub(super) fn batch_totals(out: &mut impl Write, args: &Args, tally: &Tally) -> 
     write!(out, ",\"exit\":{}", tally.exit())
 }
 
-/// What an outcome says of the inputs that had it, each in the same form, as a summary counts
-/// them: `2 passed`, `1 refused`.
-const fn outcome_words(outcome: &str) -> &str {
-    match outcome.as_bytes() {
-        b"pass" => "passed",
-        b"pass-on-changed-lines" => "passed on the changed lines",
-        b"refuse" => "refused",
-        b"attention" => "flagged",
-        b"invalid" => "malformed",
-        b"not-evaluated" => "not evaluated",
-        b"error" => "unreadable",
-        // clear, changed, skipped, stopped and different already say it.
-        _ => outcome,
-    }
+/// The outcomes a summary counts, in this order whatever the order of the inputs, with what
+/// each says of the inputs that had it, in the words of their headlines: what needs action
+/// first, then what was not checked, then what passed.
+const OUTCOME_WORDS: [(&str, &str); 12] = [
+    ("refuse", "refused"),
+    ("changed", "changed"),
+    ("attention", "flagged"),
+    ("invalid", "malformed"),
+    ("different", "different"),
+    ("error", "unreadable"),
+    ("not-evaluated", "not evaluated"),
+    ("stopped", "stopped"),
+    ("skipped", "not checked"),
+    (
+        "pass-on-changed-lines",
+        "passed with places refused on other lines",
+    ),
+    ("pass", "passed"),
+    ("clear", "clear"),
+];
+
+/// What an outcome says of the inputs that had it, as a summary counts them: `2 passed`.
+pub(super) fn outcome_words(outcome: &str) -> &'static str {
+    OUTCOME_WORDS
+        .iter()
+        .find(|(id, _)| *id == outcome)
+        .map_or("other", |(_, words)| words)
 }
 
+/// Why a refusal under `--changed-lines` that names no place on a changed line still fails.
+pub(super) const UNDECIDED: &str = "incomplete: a refusal keeps its first 64 rule matches, none \
+     on a changed line, and places past them may be on changed lines";
+
 /// With `--changed-lines`, the one line that counts the places left out because they are on
-/// lines the diff did not add: in text, and as a GitHub notice, so a reviewer knows the files
-/// hold more.
+/// lines the diff did not add, with the command that checks those files whole: in text, and as
+/// a GitHub notice, so a reviewer knows the files hold more and how to see it.
 pub(super) fn changed_lines_tally(out: &mut impl Write, args: &Args, tally: &Tally) -> fmt::Result {
     if args.changed_lines.is_none() || tally.other_places == 0 {
         return Ok(());
     }
+    let paths: Vec<&[u8]> = tally.other_paths.iter().map(Vec::as_slice).collect();
     let message = format!(
-        "{} place{} in {} file{} on lines the diff did not add {} not reported; check the whole \
-         files to see them",
+        "{} place{} in {} file{} on lines the diff did not add {} not reported; to see them, \
+         check the whole file{}: {}",
         tally.other_places,
         s(tally.other_places),
         tally.other_inputs,
@@ -4175,7 +4249,9 @@ pub(super) fn changed_lines_tally(out: &mut impl Write, args: &Args, tally: &Tal
             "was"
         } else {
             "were"
-        }
+        },
+        s(tally.other_inputs),
+        super::whole_check(args, &paths),
     );
     match args.format {
         Format::Github => {
@@ -4225,9 +4301,29 @@ pub(super) fn sarif_end(out: &mut impl Write, exit: u8, error: Option<&str>) -> 
     out.write_str("}]}]}\n")
 }
 
-/// `checked 3 inputs: 2 passed, 1 refused`: the last line of a batch's text report.
-pub(super) fn batch_summary(out: &mut impl Write, args: &Args, tally: &Tally) -> fmt::Result {
+/// `checked 3 inputs: 1 refused, 1 repaired, 1 passed`: the last line of a batch's text report,
+/// the outcomes in a fixed order. In `--format github` the lines after the annotations are the
+/// job summary, in Markdown: the line names the policy, and a list names each input that did
+/// not pass, with why for one not checked, so a reviewer can act on the summary alone.
+pub(super) fn batch_summary(
+    out: &mut impl Write,
+    args: &Args,
+    label: Option<&str>,
+    tally: &Tally,
+) -> fmt::Result {
+    let github = args.format == Format::Github;
     write!(out, "checked {} input{}", tally.inputs, s(tally.inputs))?;
+    if let Some(label) = label.filter(|_| github) {
+        write!(out, " under {}", code_span(label))?;
+    }
+    if github && tally.annotations > 0 {
+        write!(
+            out,
+            " ({} annotation{})",
+            tally.annotations,
+            s(tally.annotations)
+        )?;
+    }
     if tally.inputs == 0 {
         return writeln!(
             out,
@@ -4240,11 +4336,30 @@ pub(super) fn batch_summary(out: &mut impl Write, args: &Args, tally: &Tally) ->
         );
     }
     out.write_str(": ")?;
-    for (i, (outcome, count)) in tally.outcomes.iter().enumerate() {
-        if i > 0 {
-            out.write_str(", ")?;
+    let count = |id: &str| {
+        tally
+            .outcomes
+            .iter()
+            .find(|(outcome, _)| *outcome == id)
+            .map_or(0, |(_, count)| *count)
+    };
+    let mut first = true;
+    for (id, words) in OUTCOME_WORDS {
+        let mut counts = vec![(count(id), words)];
+        // A repaired input passed, but its accepted text differs from it.
+        if id == "pass" {
+            counts = vec![
+                (tally.repaired, "repaired"),
+                (count(id).saturating_sub(tally.repaired), words),
+            ];
         }
-        write!(out, "{count} {}", outcome_words(outcome))?;
+        for (n, words) in counts.into_iter().filter(|(n, _)| *n > 0) {
+            if !first {
+                out.write_str(", ")?;
+            }
+            first = false;
+            write!(out, "{n} {words}")?;
+        }
     }
     if tally.file_findings > 0 {
         write!(
@@ -4253,7 +4368,48 @@ pub(super) fn batch_summary(out: &mut impl Write, args: &Args, tally: &Tally) ->
             tally.file_findings
         )?;
     }
-    out.write_char('\n')
+    out.write_char('\n')?;
+    if github {
+        for (words, name, why) in &tally.named {
+            write!(out, "- {words}: {}", code_span(name))?;
+            match why {
+                Some(why) => writeln!(out, " ({})", markdown_text(why))?,
+                None => out.write_char('\n')?,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `text` as a Markdown code span, which shows it literally: in a run of backticks longer than
+/// any in it, with a space inside each end when it starts or ends with a backtick.
+pub(super) fn code_span(text: &str) -> String {
+    let mut longest = 0;
+    let mut run = 0;
+    for c in text.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat(longest + 1);
+    let pad = if text.starts_with('`') || text.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
+    format!("{fence}{pad}{text}{pad}{fence}")
+}
+
+/// `text` as Markdown that shows it literally: each character that can start Markdown syntax
+/// or HTML escaped with a backslash, which Markdown reads as that character.
+pub(super) fn markdown_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if "\\`*_[]<>&|~#!".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// `"error":{"kind":"usage","message":"..."}`, with the requested and installed editions for an

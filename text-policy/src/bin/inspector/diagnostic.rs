@@ -383,7 +383,8 @@ pub(super) fn paint(out: &mut impl Write, on: bool, code: &str, text: &str) -> f
 
 /// `,{"level":...,"locations":[...],"message":{"text":...},"ruleId":...}`: one SARIF result,
 /// with `severity` `error`, `warning` or `note` as its level, and the place as a region whose
-/// columns count Unicode scalars, as the run's `columnKind` says.
+/// columns count Unicode scalars, as the run's `columnKind` says. An empty `uri` gives a result
+/// about the whole run, with no location.
 pub(super) fn sarif_result(
     out: &mut impl Write,
     uri: &str,
@@ -392,19 +393,20 @@ pub(super) fn sarif_result(
     id: &str,
     message: &str,
 ) -> fmt::Result {
-    write!(
-        out,
-        ",{{\"level\":\"{severity}\",\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":"
-    )?;
-    super::records::string(out, uri, true)?;
-    out.write_char('}')?;
-    if let Some(Position { line, column }) = position {
-        write!(
-            out,
-            ",\"region\":{{\"startColumn\":{column},\"startLine\":{line}}}"
-        )?;
+    write!(out, ",{{\"level\":\"{severity}\",")?;
+    if !uri.is_empty() {
+        out.write_str("\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":")?;
+        super::records::string(out, uri, true)?;
+        out.write_char('}')?;
+        if let Some(Position { line, column }) = position {
+            write!(
+                out,
+                ",\"region\":{{\"startColumn\":{column},\"startLine\":{line}}}"
+            )?;
+        }
+        out.write_str("}}],")?;
     }
-    out.write_str("}}],\"message\":{\"text\":")?;
+    out.write_str("\"message\":{\"text\":")?;
     super::records::string(out, message, true)?;
     out.write_str("},\"ruleId\":")?;
     super::records::string(out, id, true)?;
@@ -433,15 +435,6 @@ pub(super) fn github_error(out: &mut impl Write, name: Option<&str>, message: &s
         out.write_str(" file=")?;
         github_property(out, name)?;
     }
-    out.write_str("::")?;
-    github_data(out, message)?;
-    out.write_char('\n')
-}
-
-/// A GitHub `::notice` line about an input, such as one `--skip-binary` skipped.
-pub(super) fn github_notice(out: &mut impl Write, name: &str, message: &str) -> fmt::Result {
-    out.write_str("::notice file=")?;
-    github_property(out, name)?;
     out.write_str("::")?;
     github_data(out, message)?;
     out.write_char('\n')

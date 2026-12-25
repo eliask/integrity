@@ -179,8 +179,10 @@ empties f before text-inspect reads it, and text-inspect refuses the run (exit 2
 --print-policy-string with a POLICY prints its pinned tp1: string instead of checking input.
 --changed-lines DIFF takes the inputs from a unified diff (git diff -U0 BASE...HEAD, or - for
 standard input), checks each changed file whole and lists and fails only the places on lines
-the diff adds; places on other lines are counted in one line, and a file refused only there
-passes (outcome pass-on-changed-lines, exit 0). Run it at the top of the repository.
+the diff adds; places on other lines are counted in one line, with the command that checks
+those files whole, and a file refused only there passes (outcome pass-on-changed-lines, exit
+0). A file the diff records as binary and a submodule are named as not checked. Run it at the
+top of the repository.
 
 Examples:
   text-inspect --policy prose@1 notes.txt
@@ -314,8 +316,9 @@ POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow, --
 Inputs: each FILE in order, then each path --files-from PATH lists, one per line (LF or CRLF;
 blank lines are passed over), or ended by NUL with --null; - is standard input, also when
 there is no FILE. A list entry is a literal path. --stdin-filename NAME names standard input
-in reports. --skip-binary skips and lists each input with a NUL byte or bytes that are not
-UTF-8, and each that is not a file, such as a directory (outcome skipped, exit 0). Put --
+in reports. --skip-binary leaves unchecked, and names as not checked, each input with a NUL
+byte or bytes that are not UTF-8, and each that is not a regular file, such as a directory or a
+named pipe (outcome skipped, exit 0). Put --
 before a FILE that starts with -. --changed-lines DIFF checks the files a diff changes and
 reports only what is on the lines it adds (text-inspect help policy). Each input is checked on its own, with its own caps; one that cannot be read is
 reported and the others are still checked.
@@ -330,9 +333,10 @@ Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF
 break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
 located by its byte offset too.
 --format text (the default), json (one document; for several inputs an envelope with
-\"results\"), jsonl (one document per input, per line), github (workflow annotations,
-::warning, or ::error with --github-level error) or sarif (one SARIF 2.1.0 log, for code
-scanning; experimental); JSON reports have schema {SCHEMA}, and every error is a JSON document,
+\"results\"), jsonl (one document per input, per line), github (workflow annotations:
+::error for a refusal, ::warning for a review finding or an input not checked, or every one
+at --github-level warning or error; then a Markdown summary) or sarif (one SARIF 2.1.0 log,
+for code scanning; experimental); JSON reports have schema {SCHEMA}, and every error is a JSON document,
 a github ::error command or a SARIF log too. --color auto|always|never colours severities and
 verdicts in the text format; auto, the default, when standard output is a terminal and
 NO_COLOR is unset. --quiet prints nothing but errors:
@@ -380,7 +384,8 @@ Outcomes (JSON \"outcome\" and exit status):
   pass           0  accepted text, valid input, identical bytes or nothing to flag
   pass-on-changed-lines
                  0  --changed-lines: the policy refuses only lines the diff does not add
-  skipped        0  --skip-binary: the input holds a NUL byte, is not UTF-8 or is not a file
+  skipped        0  not checked: --skip-binary and a NUL byte, bytes that are not UTF-8 or
+                    no regular file, or --changed-lines and a link, binary file or submodule
   attention      1  inspect found a warning, or a terminal target found something
   refuse         1  the policy refuses the input, including malformed input at ingress
   changed        1  --require-unchanged and the policy would repair or a cleaning change it

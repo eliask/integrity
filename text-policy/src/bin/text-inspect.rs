@@ -366,8 +366,10 @@ struct Args {
     /// Each `clean` transform as the user typed it, such as `--replace U+0003=U+005D`, in recipe
     /// order: what a change line names its maker by.
     transform_labels: Vec<String>,
-    /// The command `--format github` annotates findings with: `warning` or `error`.
-    github_level: &'static str,
+    /// `--github-level`: the one command `--format github` annotates every finding with, or by
+    /// default each finding's own severity, `error` for a refusal and `warning` for a review
+    /// finding.
+    github_level: Option<&'static str>,
     /// Skip an input that holds a NUL byte or is not UTF-8, rather than check it.
     skip_binary: bool,
     /// `--changed-lines DIFF`: the inputs are the files the diff changes, and only findings on
@@ -453,6 +455,19 @@ impl Inputs {
 }
 
 impl Args {
+    /// The GitHub command for a finding of `severity`: its own, unless `--github-level` sets one.
+    fn github_severity<'s>(&self, severity: &'s str) -> &'s str {
+        self.github_level.unwrap_or(severity)
+    }
+
+    /// The options a suggested command repeats so that it reads the input as the check did.
+    fn input_words(&self) -> Vec<Vec<u8>> {
+        match self.encoding {
+            InputEncoding::Utf8 => Vec::new(),
+            encoding => vec![b"--encoding".to_vec(), encoding.id().as_bytes().to_vec()],
+        }
+    }
+
     /// Whether the report is a batch: a list of inputs, a diff's files or more than one path.
     fn is_batch(&self) -> bool {
         self.inputs.is_batch() || self.changed_lines.is_some()
@@ -1358,7 +1373,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         stdin_name: None,
         policy_args: Vec::new(),
         transform_labels: Vec::new(),
-        github_level: "warning",
+        github_level: None,
         skip_binary: false,
         changed_lines: None,
         raw_unicode: false,
@@ -1695,7 +1710,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         if options.format != Format::Github {
             return Err("--github-level sets the annotation command of --format github".into());
         }
-        options.github_level = level;
+        options.github_level = Some(level);
     }
     options.writing = match (write, output, in_place) {
         (false, None, false) => Writing::None,
@@ -2470,6 +2485,28 @@ fn not_a_file(path: &OsStr) -> Option<&'static str> {
     }
 }
 
+/// What `path` is when it is neither a regular file nor a directory, such as a named pipe or a
+/// device, which `--skip-binary` leaves unread: a pipe with no writer would wait for ever.
+#[cfg(unix)]
+fn not_a_regular_file(path: &OsStr) -> Option<&'static str> {
+    use std::os::unix::fs::FileTypeExt;
+    let kind = std::fs::metadata(path).ok()?.file_type();
+    if kind.is_fifo() {
+        Some("a named pipe")
+    } else if kind.is_char_device() || kind.is_block_device() {
+        Some("a device")
+    } else if kind.is_socket() {
+        Some("a socket")
+    } else {
+        None
+    }
+}
+
+#[cfg(not(unix))]
+fn not_a_regular_file(_: &OsStr) -> Option<&'static str> {
+    None
+}
+
 /// One input of a batch: the path it was given as, the name reports give it and the name a
 /// reader sees.
 pub(crate) struct Source<'a> {
@@ -2534,18 +2571,19 @@ impl<'a> Source<'a> {
         } else {
             self.path
         };
-        // A link's lines in a diff are the name it points to, not the text of a file.
-        if self.changed.is_some_and(|file| file.symlink)
-            || (self.changed.is_some()
-                && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()))
+        // What the diff names but has no lines of text to check: a link, whose lines are the
+        // name it points to, a binary file or a submodule.
+        if let Some(why) = self.changed.and_then(|file| file.left_out) {
+            return Err(Failure::Skipped(why.to_owned()));
+        }
+        if self.changed.is_some()
+            && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
         {
-            return Err(Failure::Skipped(
-                "a symbolic link, whose lines in the diff are the name it points to".to_owned(),
-            ));
+            return Err(Failure::Skipped(changed_lines::SYMLINK.to_owned()));
         }
         if let Some(what) = not_a_file(path) {
             if self.skip_binary {
-                return Err(Failure::Skipped(what.to_owned()));
+                return Err(Failure::Skipped(format!("not a file ({what})")));
             }
             let advice = if what.ends_with("directory") {
                 "text-inspect reads files and does not search directories: list the files with \
@@ -2558,6 +2596,9 @@ impl<'a> Source<'a> {
                 "cannot read {} ({what}); {advice}",
                 quote(path)
             ))));
+        }
+        if let Some(what) = not_a_regular_file(path).filter(|_| self.skip_binary && !self.stdin) {
+            return Err(Failure::Skipped(format!("not a regular file ({what})")));
         }
         let bytes = match read_input(path, limit) {
             Ok(bytes) => bytes,
@@ -2579,16 +2620,25 @@ impl<'a> Source<'a> {
             }
         };
         if self.skip_binary {
+            // Text in another encoding keeps the hint its refusal would give.
+            let hint = |malformed| {
+                render::encoding_hint(&bytes, InputEncoding::Utf8, malformed)
+                    .map_or_else(String::new, |hint| format!("; {hint}"))
+            };
             if let Some(at) = bytes.iter().position(|&b| b == 0) {
-                return Err(Failure::Skipped(format!("a NUL byte at byte {at}")));
+                return Err(Failure::Skipped(format!(
+                    "not text (a NUL byte at byte {at}){}",
+                    hint(false)
+                )));
             }
             // A sequence cut by the input cap is not a sign of binary data.
             if let Err(error) = std::str::from_utf8(&bytes)
                 && (error.error_len().is_some() || bytes.len() <= limit)
             {
                 return Err(Failure::Skipped(format!(
-                    "not UTF-8 at byte {}",
-                    error.valid_up_to()
+                    "not UTF-8 at byte {}{}",
+                    error.valid_up_to(),
+                    hint(true)
                 )));
             }
         }
@@ -2618,6 +2668,11 @@ struct Checked {
     status: Status,
     file_finding: bool,
     other: usize,
+    /// With `--changed-lines`, whether places past the 64 a refusal keeps may be on changed
+    /// lines, so the check is incomplete.
+    undecided: bool,
+    /// Whether the policy accepted the input only with repairs, so the accepted text differs.
+    repaired: bool,
 }
 
 impl Checked {
@@ -2673,6 +2728,8 @@ fn run_admission(
             status,
             file_finding: false,
             other: 0,
+            undecided: false,
+            repaired: false,
         })
     };
     let cleaned_slot;
@@ -2869,6 +2926,8 @@ fn run_admission(
                     status,
                     file_finding,
                     other: 0,
+                    undecided: false,
+                    repaired: false,
                 });
             }
             Writing::File { path, overwrite } => {
@@ -2921,6 +2980,9 @@ fn run_admission(
         status,
         file_finding,
         other,
+        undecided: changed.is_some_and(|changed| changed.undecided && changed.reported == 0),
+        repaired: status == Status::Pass
+            && matches!(admission, Admission::Pass(accepted) if differs(accepted)),
     })
 }
 
@@ -3097,6 +3159,8 @@ fn run_review(
                 )?,
                 file_finding: false,
                 other: 0,
+                undecided: false,
+                repaired: false,
             });
         }
     };
@@ -3104,6 +3168,8 @@ fn run_review(
         status,
         file_finding,
         other: 0,
+        undecided: false,
+        repaired: false,
     })
 }
 
@@ -3183,6 +3249,8 @@ fn run_one(
         status,
         file_finding: false,
         other: 0,
+        undecided: false,
+        repaired: false,
     };
     shown::use_edition(match check {
         Check::Inspect(edition) | Check::Measure(edition) | Check::Target(_, edition) => *edition,
@@ -3210,10 +3278,19 @@ struct Tally {
     outcomes: Vec<(&'static str, u64)>,
     file_findings: u64,
     exit: Option<u8>,
-    /// With `--changed-lines`, the places left out because they are on other lines, and the
-    /// inputs that had any.
+    /// With `--changed-lines`, the places left out because they are on other lines, the inputs
+    /// that had any, and their paths, for the command that checks them whole.
     other_places: u64,
     other_inputs: u64,
+    other_paths: Vec<Vec<u8>>,
+    /// The inputs that passed only with repairs, so the accepted text differs from them.
+    repaired: u64,
+    /// The findings `--format github` annotated, so a reader of the summary can tell when a
+    /// viewer shows only some of them.
+    annotations: u64,
+    /// Each input that did not pass, with its outcome in words and, for an input not checked or
+    /// a check that may be incomplete, why: what the summary of `--format github` names.
+    named: Vec<(&'static str, String, Option<String>)>,
 }
 
 impl Tally {
@@ -3394,11 +3471,19 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             (args.format, args.raw_unicode),
         );
         let mut out = render::Output::new(args.report_bytes);
+        let mut why = None;
         let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {
             Ok(checked) => {
                 let other = u64::try_from(checked.other).unwrap_or(u64::MAX);
                 tally.other_places = tally.other_places.saturating_add(other);
                 tally.other_inputs += u64::from(other > 0);
+                if other > 0 {
+                    tally.other_paths.push(path.as_encoded_bytes().to_vec());
+                }
+                tally.repaired += u64::from(checked.repaired);
+                if checked.undecided {
+                    why = Some(render::UNDECIDED.to_owned());
+                }
                 (
                     outcome_id(checked.status, checked.file_finding),
                     checked.exit(),
@@ -3408,6 +3493,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             Err(Failure::Skipped(reason)) => {
                 out = render::Output::new(usize::MAX);
                 render::skipped(&mut out, args, check, &source, &reason);
+                why = Some(reason);
                 ("skipped", 0, false)
             }
             Err(Failure::Input(problem)) => {
@@ -3427,6 +3513,13 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             stdout.send(b",").map_err(fatal)?;
         }
         tally.add(outcome, exit, file_finding);
+        if !matches!(outcome, "pass" | "clear") {
+            tally.named.push((
+                render::outcome_words(outcome),
+                diagnostic::display_name(source.name.as_encoded_bytes(), shown::Shown::BROWSER),
+                why,
+            ));
+        }
         let deliver = match (&args.writing, args.quiet) {
             (_, true) => false,
             (Writing::Stdout, _) => {
@@ -3436,6 +3529,13 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             }
             _ => true,
         };
+        if args.format == Format::Github {
+            let annotated = out
+                .as_bytes()
+                .split(|&b| b == b'\n')
+                .filter(|line| line.starts_with(b"::error ") || line.starts_with(b"::warning "));
+            tally.annotations += u64::try_from(annotated.count()).unwrap_or(u64::MAX);
+        }
         if deliver {
             let bytes = out.as_bytes();
             let bytes = if envelope {
@@ -3470,7 +3570,19 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             });
         }
     } else if sarif {
+        // The places left out on other lines, which the other formats count too.
         let mut end = String::new();
+        let mut tally_line = String::new();
+        let _ = render::changed_lines_tally(&mut tally_line, args, &tally);
+        if let Some(message) = tally_line.strip_suffix('\n') {
+            let mut note = String::new();
+            let _ = diagnostic::sarif_result(&mut note, "", "note", None, "text-inspect", message);
+            end.push_str(if results_written {
+                &note
+            } else {
+                note.strip_prefix(',').unwrap_or(&note)
+            });
+        }
         let exit = stopped
             .as_ref()
             .map_or_else(|| tally.exit(), |error| error.exit);
@@ -3492,10 +3604,34 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     if args.is_batch() && !args.quiet && matches!(args.format, Format::Text | Format::Github) {
         let mut line = String::new();
         let _ = render::changed_lines_tally(&mut line, args, &tally);
-        let _ = render::batch_summary(&mut line, args, &tally);
+        let _ = render::batch_summary(&mut line, args, check.label(), &tally);
         stdout.send(line.as_bytes()).map_err(fatal)?;
     }
     Ok(tally.exit())
+}
+
+/// The command that checks `paths` whole with the policy and input options as given, to see
+/// what a check of a change did not report.
+fn whole_check(args: &Args, paths: &[&[u8]]) -> String {
+    let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec()];
+    words.extend(
+        args.policy_args
+            .iter()
+            .map(|arg| arg.as_encoded_bytes().to_vec()),
+    );
+    words.extend(args.input_words());
+    words.extend(paths.iter().map(|path| path_word(path)));
+    let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
+    change_list::shell_line(&words)
+}
+
+/// A path as a word of a suggested command: with `./` before it when it starts with `-`, which
+/// would read as an option or as standard input.
+fn path_word(path: &[u8]) -> Vec<u8> {
+    match path {
+        [b'-', ..] => [&b"./"[..], path].concat(),
+        _ => path.to_vec(),
+    }
 }
 
 /// The input that standard output writes to, if any: a shell redirection such as

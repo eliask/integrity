@@ -3378,7 +3378,7 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
          bidi.rs:1:10: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
          to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls \
          bidi.rs\n\
-         checked 3 inputs: 1 passed, 1 unreadable, 1 refused\n"
+         checked 3 inputs: 1 refused, 1 unreadable, 1 passed\n"
     );
     assert_eq!(
         std::str::from_utf8(&output.stderr).unwrap(),
@@ -3528,10 +3528,12 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output),
-        "::warning file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1 invisibles@1::U+202E \
+        "::error file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1 invisibles@1::U+202E \
          RIGHT-TO-LEFT OVERRIDE\n\
          ::error file=missing.rs::cannot read \"missing.rs\" (No such file or directory)\n\
-         checked 3 inputs: 1 refused, 1 passed, 1 unreadable\n"
+         checked 3 inputs under `source@1` (2 annotations): 1 refused, 1 unreadable, 1 passed\n\
+         - refused: `a,b:c%.rs`\n\
+         - unreadable: `missing.rs`\n"
     );
     // A name with a control character is escaped, so it cannot act on a terminal or a log.
     let output = pipe(
@@ -3548,7 +3550,7 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
     );
     assert_eq!(
         text(&output),
-        "::warning file=evil\\u{001B}[31m%0A%3A%3Aerror%3A%3Ax,line=1,col=1,title=controls@1::U+0001 \
+        "::error file=evil\\u{001B}[31m%0A%3A%3Aerror%3A%3Ax,line=1,col=1,title=controls@1::U+0001 \
          START OF HEADING\n"
     );
     let _ = std::fs::remove_dir_all(dir);
@@ -4298,28 +4300,46 @@ fn skip_binary_skips_and_lists_inputs_that_are_not_text() {
     assert_eq!(text_run.status.code(), Some(1));
     let report = text(&text_run);
     assert!(
-        report.contains("nul.bin: skipped: not text (a NUL byte at byte 1)\n"),
+        report.contains("nul.bin: not checked: not text (a NUL byte at byte 1)\n"),
+        "{report}"
+    );
+    // A file in another encoding keeps the hint its refusal would give.
+    assert!(
+        report.contains(
+            "latin1.txt: not checked: not UTF-8 at byte 3; the text is not UTF-8: find out which \
+             encoding it was saved in and convert it, with iconv -f THAT-ENCODING -t UTF-8\n"
+        ),
         "{report}"
     );
     assert!(
-        report.contains("latin1.txt: skipped: not text (not UTF-8 at byte 3)\n"),
+        report.ends_with("checked 4 inputs: 1 refused, 2 not checked, 1 passed\n"),
         "{report}"
     );
-    assert!(
-        report.ends_with("checked 4 inputs: 1 passed, 2 skipped, 1 refused\n"),
-        "{report}"
-    );
+    // A file that was not checked is a warning, never a quiet notice, and the summary names it.
     let github = run(&[&["--skip-binary", "--format", "github"][..], &files[..3]].concat());
     assert_eq!(github.status.code(), Some(0));
     assert_eq!(
         text(&github),
-        "::notice file=nul.bin::skipped: not text (a NUL byte at byte 1)\n\
-         ::notice file=latin1.txt::skipped: not text (not UTF-8 at byte 3)\n\
-         checked 3 inputs: 1 clear, 2 skipped\n"
+        "::warning file=nul.bin,title=not checked::not text (a NUL byte at byte 1)\n\
+         ::warning file=latin1.txt,title=not checked::not UTF-8 at byte 3; the text is not \
+         UTF-8: find out which encoding it was saved in and convert it, with iconv -f \
+         THAT-ENCODING -t UTF-8\n\
+         checked 3 inputs (2 annotations): 2 not checked, 1 clear\n\
+         - not checked: `nul.bin` (not text (a NUL byte at byte 1))\n\
+         - not checked: `latin1.txt` (not UTF-8 at byte 3; the text is not UTF-8: find out which \
+         encoding it was saved in and convert it, with iconv -f THAT-ENCODING -t UTF-8)\n"
+    );
+    let sarif = text(&run(&["--skip-binary", "--format", "sarif", "nul.bin"])).to_owned();
+    assert!(
+        sarif.contains("{\"level\":\"warning\",") && sarif.contains("\"ruleId\":\"not-checked\""),
+        "{sarif}"
     );
     let json = Json::parse(&run(&["--skip-binary", "--format", "json", "nul.bin"]).stdout);
     assert_eq!(json.field("outcome").text(), "skipped");
-    assert_eq!(json.field("skipped").text(), "a NUL byte at byte 1");
+    assert_eq!(
+        json.field("skipped").text(),
+        "not text (a NUL byte at byte 1)"
+    );
     // Without it, a binary file is checked, and malformed text refused.
     assert_eq!(
         run(&["--policy", "source@1", "latin1.txt"]).status.code(),
@@ -5870,8 +5890,8 @@ diff --git a/gone.rs b/gone.rs\ndeleted file mode 100644\n--- a/gone.rs\n+++ /de
 
 /// A pull request that bumps a submodule changes one line of a gitlink, mode 160000, which names
 /// a commit of another repository; a checkout leaves an empty directory there. --changed-lines
-/// leaves it out and checks the other files, where it used to stop with exit 2 (TypeScript
-/// 988210480d4d87b1de176a28974ef4a7292ab4d1, `tsc/_submodules/TypeScript`).
+/// names it as not checked and checks the other files, where it used to stop with exit 2
+/// (TypeScript 988210480d4d87b1de176a28974ef4a7292ab4d1, `tsc/_submodules/TypeScript`).
 #[test]
 fn changed_lines_leave_out_a_submodule_bump() {
     let diff = "diff --git a/sub b/sub\nindex 4d4f005c854..5848bc5157b 160000\n--- a/sub\n+++ b/sub\n\
@@ -5899,7 +5919,15 @@ fn changed_lines_leave_out_a_submodule_bump() {
         text(&out)
     );
     assert!(
-        text(&out).ends_with("checked 1 input: 1 refused\n"),
+        text(&out).starts_with(
+            "sub: not checked: a submodule, whose changed line names a commit of another \
+             repository\n"
+        ),
+        "{}",
+        text(&out)
+    );
+    assert!(
+        text(&out).ends_with("checked 2 inputs: 1 refused, 1 not checked\n"),
         "{}",
         text(&out)
     );
@@ -5937,16 +5965,51 @@ fn changed_lines_report_and_fail_only_what_the_diff_adds() {
          b.rs:1:2: error[invisibles@1]: U+200B ZERO WIDTH SPACE\n\
          \x20 to preview a cleaning: text-inspect clean --policy source@1 --remove unexpected-invisibles b.rs\n\
          c.rs: source@1: nothing refused on the changed lines; 1 place refused on other lines\n\
-         2 places in 2 files on lines the diff did not add were not reported; check the whole files to see them\n\
-         checked 3 inputs: 2 refused, 1 passed on the changed lines\n"
+         2 places in 2 files on lines the diff did not add were not reported; to see them, check \
+         the whole files: text-inspect --policy source@1 a.rs c.rs\n\
+         checked 3 inputs: 2 refused, 1 passed with places refused on other lines\n"
     );
+    // A refusal is an error annotation, as the check fails; the lines after the annotations are
+    // the job summary, in Markdown, naming the policy and each file that did not pass.
     let github = run("github");
     assert_eq!(github.status.code(), Some(1));
     let lines: Vec<&str> = text(&github).lines().collect();
-    assert_eq!(lines.len(), 4, "{}", text(&github));
-    assert!(lines[0].starts_with("::warning file=a.rs,line=3,col=2,"));
-    assert!(lines[1].starts_with("::warning file=b.rs,line=1,col=2,"));
-    assert!(lines[2].starts_with("::notice title=text-inspect::2 places in 2 files"));
+    assert_eq!(lines.len(), 7, "{}", text(&github));
+    assert!(lines[0].starts_with("::error file=a.rs,line=3,col=2,"));
+    assert!(lines[1].starts_with("::error file=b.rs,line=1,col=2,"));
+    assert_eq!(
+        lines[2],
+        "::notice title=text-inspect::2 places in 2 files on lines the diff did not add were not \
+         reported; to see them, check the whole files: text-inspect --policy source@1 a.rs c.rs"
+    );
+    assert_eq!(
+        &lines[3..],
+        [
+            "checked 3 inputs under `source@1` (2 annotations): 2 refused, 1 passed with places \
+             refused on other lines",
+            "- refused: `a.rs`",
+            "- refused: `b.rs`",
+            "- passed with places refused on other lines: `c.rs`",
+        ]
+    );
+    let lowered = command()
+        .current_dir(&dir)
+        .args(["--policy", "source@1", "--changed-lines", "change.diff"])
+        .args(["--format", "github", "--github-level", "warning"])
+        .output()
+        .unwrap();
+    assert!(text(&lowered).starts_with("::warning file=a.rs,line=3,col=2,"));
+    // SARIF counts the places on other lines too, in a note about the whole run.
+    let sarif = run("sarif");
+    assert!(
+        text(&sarif).contains(
+            "{\"level\":\"note\",\"message\":{\"text\":\"2 places in 2 files on lines the diff \
+             did not add were not reported; to see them, check the whole files: text-inspect \
+             --policy source@1 a.rs c.rs\"},\"ruleId\":\"text-inspect\"}"
+        ),
+        "{}",
+        text(&sarif)
+    );
     let json = run("json");
     let doc = Json::parse(&json.stdout);
     let results = doc.field("results").list();
@@ -5998,8 +6061,22 @@ fn changed_lines_fail_when_matches_past_the_kept_ones_may_be_on_a_changed_line()
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    // The headline says the check is incomplete, never "0 places", and the next line gives the
+    // command that shows the rest.
     assert!(
-        text(&out).contains("a refusal keeps its first 64 rule matches, and none is on a changed line, but later ones may be"),
+        text(&out).starts_with(
+            "f.rs: source@1: refused: no place on the changed lines among the first 64 rule \
+             matches, which a refusal keeps, but places past them may be, so the check is \
+             incomplete; 64 on other lines\n"
+        ),
+        "{}",
+        text(&out)
+    );
+    assert!(
+        text(&out).contains(
+            "  the file fails, since a place past the kept matches may be on a changed line; to \
+             see them, check the whole file: text-inspect --policy source@1 f.rs\n"
+        ),
         "{}",
         text(&out)
     );
@@ -6041,10 +6118,10 @@ fn lists_take_crlf_and_blank_lines_and_skip_what_is_not_a_file() {
         text(&skipped),
         "ok.txt: source@1: requirements met\n\
          ok.txt: source@1: requirements met\n\
-         dir: skipped: not text (a directory)\n\
-         dangling: skipped: not text (a symbolic link to a file that does not exist)\n\
-         dirlink: skipped: not text (a symbolic link to a directory)\n\
-         checked 5 inputs: 2 passed, 3 skipped\n"
+         dir: not checked: not a file (a directory)\n\
+         dangling: not checked: not a file (a symbolic link to a file that does not exist)\n\
+         dirlink: not checked: not a file (a symbolic link to a directory)\n\
+         checked 5 inputs: 3 not checked, 2 passed\n"
     );
     let unread = run(&["--policy", "source@1", "--files-from", "list"]);
     assert_eq!(unread.status.code(), Some(2));
@@ -6133,7 +6210,7 @@ fn excerpts_show_letters_raw_mark_the_finding_inline_and_escape_by_reader() {
         b"\x01",
     );
     assert!(
-        text(&named).starts_with("::warning file=\u{05E9}%0Ax%2C\\u{200B}.txt,line=1,"),
+        text(&named).starts_with("::error file=\u{05E9}%0Ax%2C\\u{200B}.txt,line=1,"),
         "{}",
         text(&named)
     );
@@ -6445,7 +6522,8 @@ fn in_place_replaces_each_input_on_its_own_and_says_a_file_was_read_only() {
         "{}",
         text(&output)
     );
-    assert!(text(&output).ends_with("checked 3 inputs: 2 passed, 1 refused\n"));
+    // A repaired file passed, but its accepted text differs from it, so it is counted apart.
+    assert!(text(&output).ends_with("checked 3 inputs: 1 refused, 2 repaired\n"));
     std::fs::set_permissions(dir.join("c.txt"), std::fs::Permissions::from_mode(0o644)).unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }
