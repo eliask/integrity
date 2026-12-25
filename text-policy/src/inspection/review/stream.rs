@@ -3272,6 +3272,12 @@ impl ReviewState {
                 break;
             }
         }
+        // Back up over a trailing ASCII emoji/variation base ('#', '*', '0'..='9') so EmojiMachine
+        // and InvisiblesMachine see it before any following U+FE0F / U+20E3 / U+FE0E / U+FE00
+        // (including across chunk boundaries).
+        if consumed > 0 && matches!(bytes.get(consumed - 1), Some(b'#' | b'*' | b'0'..=b'9')) {
+            consumed -= 1;
+        }
         if consumed == 0 {
             return 0;
         }

@@ -28,10 +28,10 @@ use std::path::Path;
 
 use json::{JcsValue, ParseLimits};
 use text_policy::inspection::review::{
-    Medium, Review, ReviewOutcome, ReviewRequest, ReviewStream, review, write_json,
+    Medium, Outcome, Reason, Review, ReviewOutcome, ReviewRequest, ReviewStream, review, write_json,
 };
 use text_policy::stream::StreamEncoding;
-use text_policy::{Edition, Input, Options};
+use text_policy::{Edition, Input, Options, RuleId};
 
 const EDITION: Edition = Edition::U18_0_2026;
 const MAX_CASE_BYTES: usize = 4 * 1024;
@@ -512,5 +512,44 @@ fn chunk_invariance_vectors_fixtures_and_corpora() {
             let label = p.file_name().and_then(|n| n.to_str()).unwrap_or("repo");
             assert_utf8_chunk_invariant(label, text, Medium::File, 64);
         }
+    }
+}
+
+fn review_checked(label: &str, text: &str, medium: Medium) -> Review {
+    assert_utf8_chunk_invariant(label, text, medium, 64);
+    let request = ReviewRequest::new(EDITION, medium)
+        .expect("request")
+        .shown(64);
+    let options = Options::for_max_input((text.len() as u64).max(1 << 16));
+    match review(Input::Str(text), &request, &options).expect("review") {
+        ReviewOutcome::Complete(rev) => rev,
+        other @ ReviewOutcome::InvalidEncoding(..) => panic!("{label}: {other:?}"),
+    }
+}
+
+#[test]
+fn tier1_ascii_skim_backs_up_over_emoji_keycap_bases() {
+    let prefix = "a".repeat(40);
+    for (label, text) in [
+        ("room_keycap_1", "Room 1\u{FE0F}\u{20E3}".to_owned()),
+        ("keycap_1", "1\u{FE0F}\u{20E3}".to_owned()),
+        ("keycap_0_unq", "0\u{20E3}".to_owned()),
+        ("hash_fe0f", "#\u{FE0F}".to_owned()),
+        ("star_keycap", "*\u{FE0F}\u{20E3}".to_owned()),
+        ("prefixed_keycap_1", format!("{prefix}1\u{FE0F}\u{20E3}")),
+        ("prefixed_keycap_0_unq", format!("{prefix}0\u{20E3}")),
+        ("prefixed_hash_fe0f", format!("{prefix}#\u{FE0F}")),
+    ] {
+        let rev = review_checked(label, &text, Medium::String);
+        assert_eq!(rev.outcome(), Outcome::Clear, "{label}");
+        assert_eq!(rev.reason_count(Reason::Emoji), 1, "{label}");
+        assert_eq!(rev.reason_count(Reason::VariationSelectors), 0, "{label}");
+        let loc = rev
+            .locations()
+            .items()
+            .iter()
+            .find(|l| l.reason() == Reason::Emoji)
+            .expect("emoji location");
+        assert!(loc.possible_bytes().is_none(), "{label}");
     }
 }
