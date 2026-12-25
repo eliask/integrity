@@ -236,13 +236,15 @@ fn valid_account_name(name: &str, taken: &std::collections::HashSet<String>) -> 
 
 An international identifier needs more than any single check here:
 
-- choose an identifier specification, such as PRECIS or UTS #39;
+- choose an identifier specification, such as the UTS #39 identifier profile;
 - derive comparison keys under an explicit, versioned algorithm;
 - enforce uniqueness in the namespace that owns the names;
 - keep the original spelling for display;
 - review collisions when migrating existing names.
 
-text-policy ships no username preset and no table of lookalike letters: which spellings a namespace treats as the same is a decision of that namespace. [UTS #39 identifier profile](https://www.unicode.org/reports/tr39/tr39-34.html#General_Security_Profile) · [PRECIS framework, RFC 8264](https://www.rfc-editor.org/rfc/rfc8264.html)
+PRECIS, the IETF framework for usernames, is practically dead: its working group closed in 2017, its tables stop at Unicode 6.3, and the XMPP software that should use it mostly still runs its predecessor. text-policy keeps its ideas. [PRECIS and UTS #39](evidence/standards/parity.md)
+
+text-policy ships no username preset and no table of lookalike letters: which spellings a namespace treats as the same is a decision of that namespace. [UTS #39 identifier profile](https://www.unicode.org/reports/tr39/tr39-34.html#General_Security_Profile)
 
 Inspect legal name records without repairs to keep their exact spelling. On refusal, show the author which character or span was refused and where it is, and keep the rule ID in logs. The list below states what each preset's rules stop; [Presets](../spec/policy-string-1.md#presets) lists each preset's exact actions.
 
