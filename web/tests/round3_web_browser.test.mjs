@@ -30,41 +30,55 @@ test("the debugger after the third field trial", async () => {
       await cdp.send("Page.navigate", { url: "about:blank" });
       await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/text-policy/` });
       await cdp.waitFor(`() => document.querySelector('[data-role="review-headline"]')?.textContent === 'Nothing to inspect yet'`, "the page");
+      // Counts how often the verdict has shown "Checking text..." since the last trigger.
+      await cdp.evaluate(`(() => {
+        window.__checks = 0;
+        const note = () => {
+          if (document.querySelector('[data-role="verdict-heading"]')?.textContent === 'Checking text\u2026') window.__checks += 1;
+        };
+        new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true });
+        note();
+      })()`);
     };
-    const pick = (fieldId) => click(`[data-role="field-btn"][data-field-id="${fieldId}"]`);
-    const type = (text) =>
-      cdp.evaluate(`(() => {
+    // Every step that starts an evaluation calls this first, so verdict can tell that evaluation's
+    // result from an earlier one with the same heading: the page passes through "Checking text..."
+    // for each new text, policy or encoding.
+    const trigger = () => cdp.evaluate("window.__checks = 0");
+    const pick = async (fieldId) => (await trigger(), click(`[data-role="field-btn"][data-field-id="${fieldId}"]`));
+    const type = async (text) =>
+      (await trigger(), cdp.evaluate(`(() => {
         const ta = document.querySelector('textarea[data-role="text-input"]');
         ta.value = ${JSON.stringify(text)};
         ta.dispatchEvent(new Event('input', { bubbles: true }));
-      })()`);
-    const paste = (text) =>
-      cdp.evaluate(`(() => {
+      })()`));
+    const paste = async (text) =>
+      (await trigger(), cdp.evaluate(`(() => {
         const ta = document.querySelector('textarea[data-role="text-input"]');
         ta.focus();
         const data = new DataTransfer();
         data.setData('text/plain', ${JSON.stringify(text)});
         ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-      })()`);
+      })()`));
     // The verdict has settled, and the cleaning card under it is no longer "Cleaning...".
     const verdict = (heading) =>
       cdp.waitFor(
-        `() => document.querySelector('[data-role="verdict-heading"]')?.textContent === ${JSON.stringify(heading)} && !/^Cleaning/.test(document.querySelector('[data-role="clean-heading"]')?.textContent ?? 'Cleaning')`,
+        `() => window.__checks > 0 && document.querySelector('[data-role="verdict-heading"]')?.textContent === ${JSON.stringify(heading)} && !/^Cleaning/.test(document.querySelector('[data-role="clean-heading"]')?.textContent ?? 'Cleaning')`,
         heading,
       );
     const openFile = async (name, bytes) => {
+      await trigger();
       const file = path.join(scratch, name);
       fs.writeFileSync(file, bytes);
       const { root } = await cdp.send("DOM.getDocument");
       const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: 'input[type="file"]' });
       await cdp.send("DOM.setFileInputFiles", { files: [file], nodeId });
     };
-    const chooseEncoding = (id) =>
-      cdp.evaluate(`(() => {
+    const chooseEncoding = async (id) =>
+      (await trigger(), cdp.evaluate(`(() => {
         const s = document.querySelector('[data-role="file-encoding"]');
         s.value = ${JSON.stringify(id)};
         s.dispatchEvent(new Event('change', { bubbles: true }));
-      })()`);
+      })()`));
     // The page's own words, apart from the equivalent commands it prints on purpose.
     const prose = () =>
       cdp.evaluate(`(() => {
