@@ -60,7 +60,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
     // What to do comes from the engine's shared catalogue, the words every client shows.
     assert.equal(
       await read('[data-role="result-next-step"]'),
-      "Remove the hidden tag characters. If you copied the text, retype the visible part instead.",
+      "Remove the hidden tag characters. If you copied the text, retype the visible part instead. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
     );
     assert.doesNotMatch(await read("body"), /Exclamation mark/);
     assert.equal(await cdp.evaluate(`document.querySelectorAll('.itd-active-line-reveal .itd-reveal-token').length`), 1);
