@@ -60,7 +60,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     // review of the text the field would store still warns, so neither card is green. The field
     // refuses nothing, so nothing is suggested and the cleaning card cleans nothing.
     await type("Verify at https://p\u0430ypa\u0301l.com now");
-    await settled("Accepted with 1 repair; the review still warns: 1", "Accepted; the review still warns: 1");
+    await settled("Accepted with 1 repair; the review still warns: 1", "Accepted with repairs; the review still warns: 1");
     assert.equal(await greenPills(), 0);
     assert.equal(await cdp.evaluate(`document.querySelector('[data-role="verdict-heading"]').className`), "itd-verdict-pill is-neutral");
 
@@ -72,7 +72,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     // A repair that removes the only warned character leaves nothing to warn about.
     await click('[data-role="field-btn"][data-field-id="label@1"]');
     await type("note\u200Bbook");
-    await settled("Accepted with 1 repair", "Accepted");
+    await settled("Accepted with 1 repair", "Accepted with repairs");
     assert.equal(await cdp.evaluate(`document.querySelector('[data-role="verdict-heading"]').className`), "itd-verdict-pill is-repaired");
     // W11: the stored value is named for what it is.
     assert.match(await read('[data-part="decision"] .itd-diff-grid'), /Text after repairs/);

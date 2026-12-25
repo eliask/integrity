@@ -608,6 +608,14 @@ export function createPolicyPanelView(target, callbacks = {}) {
             ),
           );
         }
+        packList.appendChild(
+          el("p", {
+            className: "itd-pack-note",
+            "data-role": "pack-limit-note",
+            textContent:
+              "A pack allows every letter of its writing system. It does not stop a look-alike inside one system, such as a dotless i (U+0131) in a Latin name.",
+          })
+        );
         const packExamples = (rep.packs ?? []).flatMap((p) =>
           p.checked ? (p.examples ?? []) : [],
         );

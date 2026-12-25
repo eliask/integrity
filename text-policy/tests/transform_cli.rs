@@ -290,6 +290,19 @@ fn every_policy_check_lists_its_changes_in_plain_words() {
     assert_eq!(change.field("precision").text(), "exact");
 }
 
+/// `path` as one word of the command line the CLI suggests: bare when plain, else in single quotes.
+fn shell_word(path: &std::path::Path) -> String {
+    let word = path.to_str().unwrap();
+    let plain = word
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-_./=@+:,".contains(&b));
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("integrity-clean-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -317,11 +330,16 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
         line,
         format!(
             "clean --policy prose@1 --remove U+000C --replace U+0003=SPACE {}",
-            path.display()
+            shell_word(&path)
         )
     );
-    let args: Vec<&str> = line.split(' ').collect();
-    let preview = command().args(&args).output().unwrap();
+    // A shell would read the quoted path back as the path itself.
+    let words = line.strip_suffix(&shell_word(&path)).unwrap();
+    let preview = command()
+        .args(words.split_whitespace())
+        .arg(&path)
+        .output()
+        .unwrap();
     assert_eq!(preview.status.code(), Some(0), "{}", text(&preview));
     assert!(text(&preview).contains(": prose@1: accepted after cleaning"));
 
