@@ -473,11 +473,6 @@ pub(super) fn report(
 /// Below it, [`report`] checks every format.
 pub(super) const MANDATORY_BOUND: usize = 1 << 20;
 
-/// What a written file adds to the accepted text when the policy read a leading U+FEFF as the
-/// file's encoding signature: the signature, put back.
-pub(super) const SIGNATURE_PUT_BACK: &str =
-    ", with the byte-order mark the policy read as the file's signature put back";
-
 /// The room a report of `format` has under a report cap of `cap` bytes: a SARIF log of one input
 /// spends some on its head and end, around its results.
 fn format_cap(cap: usize, format: Format) -> usize {
@@ -3013,11 +3008,9 @@ pub(super) fn admission(
         match written {
             Written::File(path, bytes) | Written::Replaced(path, bytes, _) => {
                 let read_only = matches!(written, Written::Replaced(_, _, true));
-                // The written bytes differ from the accepted text by the signature put back.
-                let signature = report_of.signature > 0 && recipe.is_none();
                 writeln!(
                     out,
-                    "  wrote {bytes} byte{} to {}{}{}{}",
+                    "  wrote {bytes} byte{} to {}{}{}",
                     s(bytes),
                     super::quote(path),
                     if read_only {
@@ -3025,7 +3018,6 @@ pub(super) fn admission(
                     } else {
                         ""
                     },
-                    SIGNATURE_PUT_BACK.repeat(usize::from(signature)),
                     if args.crlf {
                         ", the accepted text with each line ending written as CR LF"
                     } else {

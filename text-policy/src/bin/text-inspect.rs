@@ -1965,20 +1965,6 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         .into());
     }
     options.encoding = encoding.unwrap_or(InputEncoding::Utf8);
-    // Accepted text is UTF-8; writing it over a UTF-16 file, or beside it, would change its
-    // encoding without a word.
-    if options.encoding != InputEncoding::Utf8
-        && matches!(options.writing, Writing::File { .. } | Writing::InPlace)
-    {
-        return Err(format!(
-            "-o and --in-place write UTF-8, but --encoding {} reads another encoding; convert \
-             the file first, as with iconv -f {} -t UTF-8, or use --write, which puts the \
-             accepted text on standard output as UTF-8",
-            options.encoding.id().replace('-', ""),
-            options.encoding.name()
-        )
-        .into());
-    }
     if writes && !(matches!(operation, "" | "clean") && has_policy) {
         return Err(if operation.is_empty() {
             requires_policy("--write, -o and --in-place each")
@@ -2877,9 +2863,9 @@ fn run_admission(
         _ => None,
     };
     // Whether the accepted text differs from the input: by a repair, or for a cleaning by any
-    // change, a removed byte-order mark included.
+    // change.
     let differs = |accepted: &text_policy::Accepted<'_>| match cleaned {
-        Some(_) => signature > 0 || original.is_none_or(|original| original != accepted.as_str()),
+        Some(_) => original.is_none_or(|original| original != accepted.as_str()),
         None => !accepted.repairs().is_empty(),
     };
     let changed = source
@@ -2917,37 +2903,18 @@ fn run_admission(
     if status == Status::Pass
         && let Admission::Pass(accepted) = admission
     {
-        // --line-endings crlf: the accepted text with each line ending written as CR LF, after
-        // acceptance, within the output cap. A policy check writes the encoding signature it
-        // read back before the text, as U+FEFF in UTF-8, since the policy read it as the file's
-        // encoding rather than as text, so a check that changes nothing leaves a UTF-8 file as it
-        // was and every encoding is written alike; a cleaning removes it, which it reports as a
-        // change.
-        let kept_signature = match recipe {
-            None if signature > 0 => "\u{FEFF}".as_bytes(),
-            _ => &[],
-        };
-        let converted;
-        let bytes = if args.crlf || !kept_signature.is_empty() {
-            let text = if args.crlf {
-                with_crlf(accepted.as_str())
-            } else {
-                accepted.as_str().to_owned()
-            };
-            converted = [kept_signature, text.as_bytes()].concat();
-            if u64::try_from(converted.len()).map_or(true, |len| len > args.caps.output_bytes()) {
-                return stopped(
-                    out,
-                    OperationError::Capacity {
-                        resource: text_policy::Resource::Output,
-                        limit: args.caps.output_bytes(),
-                    },
-                );
-            }
-            converted.as_slice()
-        } else {
-            accepted.as_str().as_bytes()
-        };
+        // The bytes written, which the output cap counts.
+        let written_bytes = serialized(args, signature > 0, accepted.as_str());
+        if u64::try_from(written_bytes.len()).map_or(true, |len| len > args.caps.output_bytes()) {
+            return stopped(
+                out,
+                OperationError::Capacity {
+                    resource: text_policy::Resource::Output,
+                    limit: args.caps.output_bytes(),
+                },
+            );
+        }
+        let bytes = written_bytes.as_slice();
         match &args.writing {
             Writing::None => {}
             Writing::Stdout => {
@@ -2965,14 +2932,22 @@ fn run_admission(
                     if file_finding {
                         line.push_str("final-newline check failed; ");
                     }
+                    // A cleaning's words are the report's, as -o gives them.
+                    let changes = net.as_ref().map(Changes::len);
                     match (recipe.is_some(), file_finding) {
-                        (true, false) => match net.as_ref().map(Changes::len) {
+                        (true, false) => match changes {
+                            Some(0) => {
+                                line.push_str("requirements met; the cleaning changes nothing")
+                            }
                             Some(n) => line.push_str(&format!(
                                 "accepted after cleaning: {n} change{} (the output differs)",
                                 render::s(n)
                             )),
                             None => line.push_str("accepted after cleaning"),
                         },
+                        (true, true) if changes == Some(0) => {
+                            line.push_str("the cleaning changes nothing");
+                        }
                         (true, true) => line.push_str("the cleaning leaves nothing else to fix"),
                         (false, true) if repairs == 0 => line.push_str("nothing else to fix"),
                         (false, true) => line.push_str(&format!(
@@ -2985,10 +2960,9 @@ fn run_admission(
                         }
                     }
                     let line = format!(
-                        "{line} | wrote {} byte{} to standard output{}{}",
+                        "{line} | wrote {} byte{} to standard output{}",
                         bytes.len(),
                         render::s(bytes.len()),
-                        render::SIGNATURE_PUT_BACK.repeat(usize::from(!kept_signature.is_empty())),
                         if args.crlf {
                             ", with each line ending written as CR LF"
                         } else {
@@ -3106,10 +3080,31 @@ fn review_warnings(
     Some((warnings, change_list::shell_line(&words)))
 }
 
-/// `text` with each LF that does not follow a CR written as CR LF: a serialization after
-/// acceptance, which changes nothing else.
-fn with_crlf(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + text.len() / 16);
+/// What `-o`, `--write` and `--in-place` write: the accepted `text` in the input's encoding,
+/// after the signature the policy read as the input's encoding when `signature` says it had one,
+/// since a signature is encoding, not text, with each line ending as CR LF under
+/// `--line-endings crlf`. A file the policy accepts unchanged is written as it was.
+fn serialized(args: &Args, signature: bool, text: &str) -> Vec<u8> {
+    let mut whole = String::with_capacity(text.len() + 3);
+    if signature {
+        whole.push('\u{FEFF}');
+    }
+    if args.crlf {
+        with_crlf(&mut whole, text);
+    } else {
+        whole.push_str(text);
+    }
+    match args.encoding {
+        InputEncoding::Utf8 => whole.into_bytes(),
+        InputEncoding::Utf16Le => whole.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+        InputEncoding::Utf16Be => whole.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+    }
+}
+
+/// `text` onto `out` with each LF that does not follow a CR written as CR LF: a serialization
+/// after acceptance, which changes nothing else.
+fn with_crlf(out: &mut String, text: &str) {
+    out.reserve(text.len() / 16);
     let mut previous = '\0';
     for c in text.chars() {
         if c == '\n' && previous != '\r' {
@@ -3118,7 +3113,6 @@ fn with_crlf(text: &str) -> String {
         out.push(c);
         previous = c;
     }
-    out
 }
 
 /// The next step a refusal suggests, from the library's suggestion: a command to run as it
