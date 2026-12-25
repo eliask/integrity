@@ -1,4 +1,4 @@
 bidi.input: review recommended: 1 warning location
 bidi.input:1:2: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE
     é[[\u{202E}]]x
-    what to do: Remove it so text displays in stored order. If it is meant in code or data, write it as an escape (such as \u202e) or name it so readers see it.
+    what to do: Remove it so text displays in stored order. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.

@@ -1,5 +1,5 @@
 bidi.input: Selected checks (rejects bidi-controls@1): refused: 1 place | edition u18.0.0-e18.0-cldr49-r1
 bidi.input:1:2: error[bidi-controls@1]: U+202E RIGHT-TO-LEFT OVERRIDE
     é[[\u{202E}]]x
-    what to do: Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape (such as \u202e) or name it so readers see it.
+    what to do: Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
   to preview a cleaning: text-inspect clean --reject bidi-controls@1 --remove direction-controls bidi.input
