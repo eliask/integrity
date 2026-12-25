@@ -376,10 +376,11 @@ missing = "a Deprecated table in bounded-unicode (PropList.txt is pinned)"
 reason = "Candidate opt-in rule; some deprecated characters are legitimate historical spellings."
 
 [[disposition]]
-predicate = "scalar/replacement-character@1"
-kind = "deferred"
-missing = "a scalar feature for U+FFFD"
-reason = "Candidate opt-in rule. U+FFFD can be typed deliberately, so it does not prove decoding loss."
+predicate = "rule/replacement-characters@1"
+kind = "rule"
+definition = "replacement-characters@1"
+relation = "exact"
+note = "U+FFFD alone."
 
 [[disposition]]
 predicate = "rule/object-replacements@1"

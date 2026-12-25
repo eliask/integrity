@@ -55,7 +55,7 @@ print(found.scalars["items"][1])
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :aae2cbe3a5cbdceb
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
 refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
 RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
@@ -122,7 +122,7 @@ console.log(found.scalars.items[1]);
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :aae2cbe3a5cbdceb
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
 refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
 RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
@@ -361,7 +361,7 @@ int main(void) {
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :aae2cbe3a5cbdceb
 accept "Café de Paris"
 refuse: 2 violations
   bidi-controls@1 at bytes 5..8
@@ -375,7 +375,7 @@ A later 1.x library may replace or drop tier 7. The same program, unchanged, the
 
 <!-- packaged example output without tier 7: c -->
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :aae2cbe3a5cbdceb
 accept "Café de Paris"
 refuse: 2 violations
   bidi-controls@1 at bytes 5..8
@@ -409,18 +409,13 @@ Name the edition yourself, as the examples' `EDITION` constant does, and change 
 
 ### Tell the user instead of repairing
 
-A preset repairs some characters, and the accepted text then simply lacks them or has a replacement: `label@1` deletes a zero width space or a soft hyphen, and turns a no-break space into a space. To refuse such a value instead and tell the user where the character is, set every rule the preset repairs to `reject`. Each preset in `catalogue()` lists its rules with their actions, so build the actions from it:
+A preset repairs some characters, and the accepted text then simply lacks them or has a replacement: `label@1` deletes a zero width space or a soft hyphen, and turns a no-break space into a space. To refuse such a value instead and tell the user where the character is, pass `reject_repairs=True` (`rejectRepairs: true` in JavaScript, `tp_policy_builder_reject_repairs()` in C, `.reject_repairs()` in Rust, `--reject-repairs` in the CLI), which turns every rule the preset repairs into `reject` before `actions` runs:
 
 ```python
-def refuse_repairs(preset):
-    """Each rule `preset` repairs, set to reject: a value passes only as typed."""
-    rules = next(p["rules"] for p in tp.catalogue()["presets"] if p["id"] == preset)
-    return {rule: "reject" for rule, action in rules.items() if action == "repair"}
-
-policy = tp.Policy.build(edition=EDITION, preset="label@1", actions=refuse_repairs("label@1"))
+policy = tp.Policy.build(edition=EDITION, preset="label@1", reject_repairs=True)
 ```
 
-For `label@1` these are `cr@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1` and `word-joiners@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u00a0b"` by `space-variants@1` at `[1, 2]` instead of accepted as `"a b"`. `label@1` refuses a direction mark such as `"a\u200fb"` already, by `direction-marks@1` at `[1, 2]`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing.
+For `label@1` these are `cr@1`, `hyphen-variants@1`, `latin-ligatures@1`, `non-nfc@1`, `outer-whitespace@1`, `paste-debris@1`, `soft-hyphens@1`, `space-variants@1` and `word-joiners@1`, and for `prose@1` `cr@1`, `line-end-whitespace@1`, `non-nfc@1` and `paste-debris@1`. `"Jo\u200bhn"` is then refused, by `invisibles@1` and `paste-debris@1` at `[2, 3]`, instead of accepted as `"John"`, and `"a\u00a0b"` by `space-variants@1` at `[1, 2]` instead of accepted as `"a b"`. `label@1` refuses a direction mark such as `"a\u200fb"` already, by `direction-marks@1` at `[1, 2]`. `non-nfc@1` changes only how an accent is encoded, which a person can neither see nor fix by retyping, so a field may leave it repairing by passing `actions={"non-nfc@1": "repair"}` alongside `reject_repairs=True`. The resulting `tp1:` string spells out every action explicitly; store that pinned `tp1:` string, not a preset name, to freeze a policy across releases.
 
 To show what a policy that keeps repairing changed, clean the value with an empty recipe, `policy.clean(f"tx-experimental-1:{EDITION}:", value, options)`: the result's `changes` give each change with the text it removed, its replacement, and its range in the value you passed and in the accepted text ([Clean text before admission](#clean-text-before-admission)). A pass's `repairs` is the proof record, not an edit list: its `before` ranges count UTF-8 bytes of intermediate texts you never hold. When a change's removed text and replacement look alike, as a composed `"\u00e9"` and `"e\u0301"` do, show their characters with `tp.scalar_labels(EDITION, text)` (`tp.scalarLabels` in JavaScript, `x->scalar_name()` in C): `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` and `['U+00E9 LATIN SMALL LETTER E WITH ACUTE']`.
 
@@ -474,7 +469,7 @@ The length was not checked yet.
 - **The words.** A description is the catalogue's `found` phrase for the primary reason, the character's code point and name when the finding has one, and a length limit's numbers, as in "is shorter than this field requires (2 graphemes, at least 3)". It comes from the refusal alone, so a stored refusal describes itself correctly long after its input is gone. A check's message adds where the character is: the text before it on its line, at most 12 graphemes and 64 scalars cut between graphemes so no letter, emoji or flag is split, with the line number after the first line, or `at the start`; and for a word that mixes writing systems, its odd letter. Every character of the quoted text that a reader could not see or that could change the display appears as `<U+XXXX>`: controls, spaces other than U+0020, direction and format characters, joiners and every variation selector (also inside an emoji sequence), tag characters, private-use, noncharacter and unassigned code points. A hidden message spelled in variation selectors or tags never survives in a message, and every binding gets the same words because the library writes them.
 - **What was not checked.** Admission stops at the first stage that fails, so a refusal at the candidate check says nothing about length: `checks_not_run` lists the checks of the policy it never reached, among `repairs`, `rules`, `normalization` and `limits`, and only checks the policy has ([The findings record](#the-findings-record)). Say they are unchecked; never imply the text meets them. To check them anyway, admit the value again once the person has fixed it.
 - **A repair that would change the letters around it.** When removing a character would join or split the letters beside it, as a zero width space between `e` and a combining accent would, the policy refuses instead of guessing. The finding's `edited` names that character and its location, and `location` covers the neighbors it affects.
-- **Words that stay yours.** The catalogue's English, the descriptions' included, can change in any release, so store and compare its IDs, never its sentences, and key your own translations by them: a rule ID such as `bidi-controls@1`, and for every other reason `kind:member` as the record spells it, such as `limit:max`, `repertoire:unsupported_spelling` or `invalid_encoding:invalid_utf8`. Each catalogue entry has a `noun`, such as "an invisible character", and a `found` phrase, such as "contains an invisible character", to build your own sentence from; fill in the numbers from the record, as "81 UTF-16 units; maximum 80". `catalogue()` gives the whole catalogue: the installed editions, the presets with their rules, the packs, the rules with whether each can repair, the units, the checks and every explanation.
+- **Words that stay yours.** The catalogue's English, the descriptions' included, can change in any release, so store and compare its IDs, never its sentences, and key your own translations by them: a rule ID such as `bidi-controls@1`, and for every other reason `kind:member` as the record spells it, such as `limit:max`, `repertoire:unsupported_spelling` or `invalid_encoding:invalid_utf8`. Each catalogue entry has a `noun`, such as "an invisible character", and a `found` phrase, such as "contains an invisible character", to build your own sentence from; fill in the numbers from the record, as "81 UTF-16 units; maximum 80". `catalogue()` gives the whole catalogue: the installed editions, the presets with their rules and `bom` handling (`"text"` or `"strip"`), the packs, the rules with whether each can repair, the units, the checks and every explanation.
 
 In C the findings are members of the tier-7 table `x = tp_experimental_v7()`: `x->admission_finding_count()` says how many there are, `x->admission_finding()` and `x->admission_finding_reason()` read them without JSON, `x->admission_finding_name()` writes a finding's name, or returns `UNSUPPORTED` for a malformed input's or a length limit's finding, which has none, `x->admission_finding_describe()` its words, and `x->admission_checks_not_run()` gives the checks as `TP_CHECK_` bits. Without tier 7, `tp_admission_refusal_info()` and `tp_admission_violation()` give every kept violation, `tp_violation_t.reason_id` is each one's catalogue ID, its `unit`, `bound` and `actual` give a limit's numbers, and `tp_explain()` borrows the sentences. JavaScript has `result.findings`, `result.descriptions` and `tp.explain(id)`, which returns `{ explanation, nextStep }`. [The findings record](#the-findings-record) · [Explain a refusal in Rust](../text-policy/docs/design.md#tell-the-person-what-to-do)
 
@@ -793,7 +788,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 - **`tp_policy_settings_json(policy, buf, cap, len)`**: The policy's settings as JSON
 - **`tp_policy_with_edition(policy, edition, len, out, diagnostic)`**: The same settings under another installed edition; `UNSUPPORTED`, with words naming the requested and installed editions, for one this build does not install
 - **`tp_policy_builder_new(edition, len, builder)`**: Start a builder; `TP_STATUS_UNSUPPORTED` for an edition this build does not install
-- **`tp_policy_builder_preset`, `_action`, `_repertoire_any`, `_repertoire_pack`, `_limit`, `_bom`**: Set one thing. Each refuses, at the call and leaving the builder unchanged, an unknown ID or constant and a setting that makes no policy even alone
+- **`tp_policy_builder_preset`, `_reject_repairs`, `_action`, `_repertoire_any`, `_repertoire_pack`, `_limit`, `_bom`**: Set one thing. Each refuses, at the call and leaving the builder unchanged, an unknown ID or constant and a setting that makes no policy even alone. `_reject_repairs` turns every rule currently set to `TP_ACTION_REPAIR` into `TP_ACTION_REJECT`
 - **`tp_policy_builder_message(builder, buf, cap, len)`**: Why the most recent setter call was refused; nothing after one that succeeded
 - **`tp_policy_builder_build(builder, policy)`**: Build a policy; the setters have refused whatever makes no policy, so it fails only when memory runs out
 - **`tp_admit_bytes(policy, encoding, input, len, options, keep_refused_text, admission)`, `tp_admit_utf16(...)`**: Admit a value; `options` is required, and `NULL` is `INVALID_ARGUMENT`
@@ -861,9 +856,9 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 - **`tp.Policy.parse(pinned, lib_path=None)`**
   - **Returns.** A `Policy`
   - **Raises.** `POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid)
-- **`tp.Policy.build(*, edition, repertoire="any", preset=None, actions=None, limits=None, bom=None, lib_path=None)`**
+- **`tp.Policy.build(*, edition, repertoire="any", preset=None, reject_repairs=False, actions=None, limits=None, bom=None, lib_path=None)`**
   - **Returns.** A `Policy`
-  - **Raises.** `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: an empty list of packs, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out.
+  - **Raises.** `TypeError` for a `reject_repairs` that is not a `bool`. `UNSUPPORTED` for an edition the library does not install, or a preset, rule or pack ID it does not know. `INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a repertoire string other than `"any"`, or a bound outside 0 to 2<sup>64</sup> − 1. `POLICY_ERROR` for settings that make no policy: an empty list of packs, a repair for a rule without one, a minimum above its maximum, a bound above 2<sup>53</sup> − 1, or a definition the library's features leave out.
 - **`policy.policy_string`**
   - **Returns.** The pinned `tp1:` string, a `str`. Policies compare and hash by it.
   - **Raises.** `INVALID_ARGUMENT` once the policy is closed
@@ -907,6 +902,7 @@ The parameters, by name, with their types and defaults:
 - **`preset`** (`str` or `None`): The preset whose rules the policy starts from, `"prose@1"`, `"label@1"` or `"source@1"`; `None` starts with every rule permitting
 - **`actions`** (`dict` of rule ID to `"reject"`, `"repair"` or `"permit"`, or `None`): Each rule to change after the preset; `"permit"` removes the rule
 - **`limits`** (`dict` of unit to bounds, or `None`): Units are `"bytes"`, `"scalars"`, `"utf16"` and `"graphemes"`; bounds are `{"min": n, "max": n}`, inclusive, counted on the accepted text. A bound left out or `None` is open.
+- **`reject_repairs`** (`bool`; `False`): Turn every repairing rule set by `preset` into `"reject"` before `actions` runs
 - **`bom`** (`"text"` or `"strip"`; the preset's, `"strip"` for `source@1` and `"text"` otherwise): `"strip"` removes an exact initial signature of a byte encoding, except directly before `#!`
 - **`pinned`** (`str`, or `bytes`, `bytearray` or `memoryview`): The stored pinned string, or its bytes as stored, UTF-8 or not. A policy file can end in one LF, which is not part of the string: remove it first.
 - **`input_data`** (`str`, or `bytes`, `bytearray` or `memoryview`): The value. A `str` passes as UTF-16 code units, two input-cap bytes each, and its ranges count code points ([Where ranges point](#where-ranges-point))
@@ -953,9 +949,9 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 - **`tp.Policy.parse(pinned)`**
   - **Returns.** A policy
   - **Throws.** `STATUS_POLICY_ERROR` with `kind` and `span`: [unavailable or invalid](#tell-unavailable-from-invalid)
-- **`tp.Policy.build({ edition, repertoire, preset, actions, limits, bom })`**
+- **`tp.Policy.build({ edition, repertoire, preset, rejectRepairs, actions, limits, bom })`**
   - **Returns.** A policy
-  - **Throws.** `STATUS_UNSUPPORTED` for an edition the module does not install, or a preset, rule or pack ID it does not know. `TypeError` for another member, or a repertoire that is neither a string nor an array. `STATUS_INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a bound outside 0 to 2<sup>64</sup> − 1, or a repertoire string other than `"any"`. `STATUS_POLICY_ERROR` for settings that make no policy, as in Python.
+  - **Throws.** `STATUS_UNSUPPORTED` for an edition the module does not install, or a preset, rule or pack ID it does not know. `TypeError` for another member, a `rejectRepairs` that is not a boolean, or a repertoire that is neither a string nor an array. `STATUS_INVALID_ARGUMENT` for an unknown action, unit, bound member or `bom` value, a bound outside 0 to 2<sup>64</sup> − 1, or a repertoire string other than `"any"`. `STATUS_POLICY_ERROR` for settings that make no policy, as in Python.
 - **`policy.policyString()`**
   - **Returns.** The pinned `tp1:` string
   - **Throws.** `STATUS_INVALID_ARGUMENT` once disposed
@@ -1000,7 +996,7 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 The parameters, by name, with their types and defaults:
 
 - **`source`** (Bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL; optional): Where to load the module from
-- **`edition`, `repertoire`, `preset`, `bom`** (As in Python; `bom` is the preset's unless given): As in Python
+- **`edition`, `repertoire`, `preset`, `rejectRepairs`, `bom`** (As in Python; `rejectRepairs` is `false` and `bom` is the preset's unless given): As in Python
 - **`actions`** (Object of rule ID to `"reject"`, `"repair"` or `"permit"`): As in Python
 - **`limits`** (Object of unit to `{ min, max }`): As in Python; a bound left out or `null` is open
 - **`pinned`** (String, or the stored bytes as a `Uint8Array` or `ArrayBuffer`): As in Python

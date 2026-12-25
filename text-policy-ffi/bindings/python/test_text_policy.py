@@ -358,6 +358,11 @@ class TestTextPolicyBindings(unittest.TestCase):
         catalogue = tp.catalogue()
         self.assertEqual([check["id"] for check in catalogue["checks"]], ["repairs", "rules", "normalization", "limits"])
         self.assertTrue(all(rule["next_step"] for rule in catalogue["rules"]))
+        for preset in catalogue["presets"]:
+            with tp.Policy.build(edition=EDITION_ID, preset=preset["id"]) as built:
+                settings = built.settings
+                self.assertEqual(preset["bom"], settings["bom"], preset["id"])
+                self.assertEqual(preset["rules"], settings["actions"], preset["id"])
 
     def test_a_refusal_names_its_input_form_and_units_as_a_pass_does(self) -> None:
         options = tp.Options.for_max_input(1024)
@@ -696,7 +701,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,"
                 "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair,"
                 "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,"
-                "tag-payloads@1=reject,unassigned@1=reject",
+                "replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject",
             )
             with tp.Policy.parse(pinned) as parsed:
                 self.assertEqual(parsed.policy_string, pinned)
@@ -707,6 +712,26 @@ class TestTextPolicyBindings(unittest.TestCase):
             _ = policy.policy_string
         with self.assertRaises(tp.TextPolicyError):
             policy.admit("a", tp.Options.for_max_input(8))
+
+    def test_reject_repairs_turns_preset_repairs_into_rejections(self) -> None:
+        with self.assertRaises(TypeError):
+            tp.Policy.build(edition=EDITION_ID, preset="prose@1", reject_repairs=1)  # type: ignore[arg-type]
+        for preset in ("prose@1", "label@1"):
+            with tp.Policy.build(edition=EDITION_ID, preset=preset, reject_repairs=True) as policy:
+                pin = policy.policy_string
+                self.assertNotIn("=repair", pin)
+                with tp.Policy.parse(pin) as parsed:
+                    self.assertEqual(parsed, policy)
+                refused = policy.admit("Jo\u200bhn", policy.options_for_text(16))
+                self.assertIsInstance(refused, tp.Refused)
+        with tp.Policy.build(
+            edition=EDITION_ID,
+            preset="prose@1",
+            reject_repairs=True,
+            actions={"non-nfc@1": "repair"},
+        ) as policy:
+            self.assertEqual(policy.settings["actions"]["non-nfc@1"], "repair")
+            self.assertEqual(policy.settings["actions"]["paste-debris@1"], "reject")
 
     def test_policy_strings_parse_build_and_refuse_like_the_vectors(self) -> None:
         for name, entry in POLICY_STRING_VECTORS["valid"].items():
@@ -847,7 +872,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         with self.assertRaises(TypeError):
             tp.Policy.build(**commonmark, rules={"line-end-whitespace@1": "permit"})  # type: ignore[call-arg]
         with tp.Policy.build(**commonmark, actions={"line-end-whitespace@1": "permit"}) as policy:
-            self.assertTrue(policy.policy_string.endswith(":73cc84c52aa1f7a1"))
+            self.assertTrue(policy.policy_string.endswith(":ed6ca8acabb0c479"))
         for kwargs in (
             {"actions": [("line-end-whitespace@1", "permit")]},
             {"limits": [("graphemes", {"max": 80})]},
@@ -2084,6 +2109,38 @@ class TestCaps(unittest.TestCase):
                 self._status(lambda: tp.inspect(EDITION_ID, "\u0e20\u0e32", no_storage)),
                 tp.STATUS_STORAGE_CAPACITY,
             )
+
+    def test_enums_stringify_as_their_names(self) -> None:
+        from enum import IntEnum
+
+        enum_classes = [
+            getattr(tp, name)
+            for name in tp.__all__
+            if isinstance(getattr(tp, name), type) and issubclass(getattr(tp, name), IntEnum)
+        ]
+        self.assertEqual(
+            [cls.__name__ for cls in enum_classes],
+            [
+                "CleaningOutcome",
+                "Encoding",
+                "InspectionOutcome",
+                "Outcome",
+                "PolicyErrorKind",
+                "ReviewOutcome",
+                "Status",
+            ],
+        )
+        for cls in enum_classes:
+            for member in cls:
+                expected = f"{cls.__name__}.{member.name}"
+                with self.subTest(member=expected):
+                    self.assertEqual(str(member), expected)
+                    self.assertEqual(f"{member}", expected)
+                    self.assertEqual(f"{member:d}", str(int(member)))
+                    self.assertEqual(int(member), member.value)
+                    self.assertEqual(member, member.value)
+        self.assertEqual(str(tp.Status.INPUT_TOO_LARGE), "Status.INPUT_TOO_LARGE")
+        self.assertEqual(int(tp.Status.INPUT_TOO_LARGE), 7)
 
 
 if __name__ == "__main__":

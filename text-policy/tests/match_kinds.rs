@@ -102,6 +102,11 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
         "a\u{FFFC}b",
         &["scalar"],
     ),
+    (
+        "any:replacement-characters@1=reject",
+        "a\u{FFFD}b",
+        &["scalar"],
+    ),
     ("any:non-nfc@1=reject", "ae\u{0301}", &["non_nfc"]),
     ("any:cr@1=reject", "a\rb", &["cr"]),
     ("any:cr@1=reject", "a\r\nb", &["crlf"]),

@@ -117,7 +117,7 @@ REPAIRABLE = {
     "latin-ligatures@1": True, "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
     "non-nfc@1": True, "nonstandard-separators@1": False, "object-replacements@1": False,
     "outer-whitespace@1": True, "paste-debris@1": True, "private-use@1": False,
-    "repeated-spaces@1": False, "soft-hyphens@1": True, "source-controls@1": False, "space-variants@1": True,
+    "repeated-spaces@1": False, "replacement-characters@1": False, "soft-hyphens@1": True, "source-controls@1": False, "space-variants@1": True,
     "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
     "width-forms@1": False, "word-joiners@1": True,
 }
@@ -126,7 +126,7 @@ UNITS = ["bytes", "scalars", "utf16", "graphemes"]
 COMMON_REJECTS = [
     "tag-payloads@1", "bidi-controls@1", "invisibles@1", "controls-except-lf@1",
     "nonstandard-separators@1", "private-use@1", "unassigned@1", "excessive-marks@1",
-    "detached-marks@1", "object-replacements@1",
+    "detached-marks@1", "object-replacements@1", "replacement-characters@1",
 ]
 # prose@1 keeps the author's spaces, hyphens and soft hyphens; label@1 folds them.
 PASTE_REPAIRS = ["cr@1", "paste-debris@1"]

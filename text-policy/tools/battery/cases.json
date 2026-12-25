@@ -662,7 +662,11 @@
   },
   {
    "id": "inv/uFFFD.txt",
-   "text": "U+0061 U+0062 U+FFFD U+0063 U+0064 U+000A"
+   "text": "U+0061 U+0062 U+FFFD U+0063 U+0064 U+000A",
+   "refuse": [
+    "prose",
+    "label"
+   ]
   },
   {
    "id": "inv/uFFFE.txt",
@@ -1624,10 +1628,8 @@
    "id": "d-multilingual/jp2/fw_latin_u3000.txt",
    "text": "U+FF2A U+FF2F U+FF28 U+FF2E U+3000 U+FF33 U+FF2D U+FF29 U+FF34 U+FF28",
    "pass": [
-    "label"
-   ],
-   "refuse": [
     "prose",
+    "label",
     "source"
    ]
   },

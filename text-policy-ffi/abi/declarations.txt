@@ -122,6 +122,7 @@
 1.0 function tp_policy_builder_new(const uint8_t*, size_t, TpPolicyBuilder**) -> tp_status_t
 1.0 function tp_policy_builder_preset(TpPolicyBuilder*, const uint8_t*, size_t) -> tp_status_t
 1.0 function tp_policy_builder_action(TpPolicyBuilder*, const uint8_t*, size_t, tp_action_t) -> tp_status_t
+1.0 function tp_policy_builder_reject_repairs(TpPolicyBuilder*) -> tp_status_t
 1.0 function tp_policy_builder_repertoire_any(TpPolicyBuilder*) -> tp_status_t
 1.0 function tp_policy_builder_repertoire_pack(TpPolicyBuilder*, const uint8_t*, size_t) -> tp_status_t
 1.0 function tp_policy_builder_limit(TpPolicyBuilder*, tp_unit_t, uint8_t, uint64_t, uint8_t, uint64_t) -> tp_status_t

@@ -548,8 +548,15 @@ def check_cli(cases, pins, installs) -> None:
                 check(result.returncode == 2 and f'"{first}" (bytes {start}..{start + len(first)})' in stderr,
                       f"definitions: text-inspect refuses {spec_name} under {key} over {first}, not its edition", stderr[:300])
             else:
-                check(result.stdout == outputs["combined"][args][1],
-                      f"definitions: {spec_name} under {key} checks text as the full build does", stderr[:200])
+                # The decision is the full build's, byte for byte once the advisory review note is set
+                # aside: a build without a review definition, such as emoji@1, says the review did not
+                # finish rather than leaving it out or inventing a finding.
+                mine, full = json.loads(result.stdout), json.loads(outputs["combined"][args][1])
+                note, _ = mine.pop("review_note", None), full.pop("review_note", None)
+                check(mine == full, f"definitions: {spec_name} under {key} checks text as the full build does",
+                      stderr[:200])
+                check(note is None or set(note) == {"unfinished"},
+                      f"definitions: {spec_name} under {key} says only that the review did not finish", note)
     check(0 < refused < len(pins), "definitions: some policies name a left-out definition and some do not", refused)
     report("command line", before, f"short policies expand under the newest installed edition; {compared} reports "
            "are byte-identical across installations; unavailable editions and definitions are refused over their IDs")

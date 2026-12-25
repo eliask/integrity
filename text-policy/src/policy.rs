@@ -297,6 +297,7 @@ const PROSE_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject),
     (RuleId::PASTE_DEBRIS_V1, Action::Repair),
     (RuleId::PRIVATE_USE_V1, Action::Reject),
+    (RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject),
     (RuleId::TAG_PAYLOADS_V1, Action::Reject),
     (RuleId::UNASSIGNED_V1, Action::Reject),
 ];
@@ -322,6 +323,7 @@ const LABEL_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::PASTE_DEBRIS_V1, Action::Repair),
     (RuleId::PRIVATE_USE_V1, Action::Reject),
     (RuleId::REPEATED_SPACES_V1, Action::Reject),
+    (RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject),
     (RuleId::SOFT_HYPHENS_V1, Action::Repair),
     (RuleId::SPACE_VARIANTS_V1, Action::Repair),
     (RuleId::STYLED_ALPHANUMERICS_V1, Action::Reject),
@@ -469,6 +471,27 @@ impl PolicyBuilder {
     pub const fn preset(mut self, preset: PresetId) -> Self {
         self.rules = preset.table();
         self.bom = preset.bom();
+        self
+    }
+
+    /// Turn every rule currently set to [`Action::Repair`] into [`Action::Reject`], leaving
+    /// permitted and rejected rules and BOM handling unchanged.
+    ///
+    /// Call this after [`Self::preset`] and before any explicit [`Self::action`] overrides (such
+    /// as keeping `non-nfc@1` repairing). The resulting [`Policy::as_str`] spells out every
+    /// action explicitly, so storing that pinned `tp1:` string—not a preset name—freezes the
+    /// policy across releases.
+    #[must_use]
+    pub const fn reject_repairs(mut self) -> Self {
+        let mut index = 0;
+        while index < RULE_COUNT {
+            // `index` is always below `RULE_COUNT`.
+            #[allow(clippy::indexing_slicing)]
+            if matches!(self.rules[index], Action::Repair) {
+                self.rules[index] = Action::Reject;
+            }
+            index += 1;
+        }
         self
     }
 

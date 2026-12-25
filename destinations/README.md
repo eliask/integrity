@@ -713,7 +713,7 @@ The baselines and broken components are written in Python without text-policy. t
 
 <!-- END TABLE: observers -->
 
-[suite.toml](suite.toml) pins each observer by version and digest and defines the components and destinations; [the cases](cases) hold the requirements, and [the evidence](evidence/2026-12-24-rules4b.jsonl) holds every observation.
+[suite.toml](suite.toml) pins each observer by version and digest and defines the components and destinations; [the cases](cases) hold the requirements, and [the evidence](evidence/2026-12-25-trial-friction.jsonl) holds every observation.
 
 ## Reproduce
 

@@ -955,6 +955,40 @@ expect_span = [14, 17]
 note = "The object it stands for is not in the text."
 
 [[rules]]
+id = "replacement-characters@1"
+title = "Replacement characters"
+summary = "Replacement characters (U+FFFD), which mean an earlier decoding step failed on some bytes and replaced them, so the original character is lost."
+next_step = "Recover the original text from its source with the right encoding, since the original character is lost. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
+noun = "a replacement character"
+found = "contains a replacement character"
+description = "Each U+FFFD REPLACEMENT CHARACTER"
+location = "Each matched scalar"
+witness = 'a\u{FFFD}b'
+witness_span = [1, 4]
+docs_data = "Fixed scalar"
+doc_target = "text-policy/docs/policies.md#replacement-characters"
+
+[[rules.examples]]
+id = "replacement-characters-plain-pass"
+label = "Positive: text without a replacement character"
+kind = "positive"
+text = "Clean UTF-8 text."
+expect_verdict = "pass"
+expect_accepted = "Clean UTF-8 text."
+note = "Only U+FFFD matches."
+
+[[rules.examples]]
+id = "replacement-characters-lost-byte-refuse"
+label = "Negative: replacement character left by a lossy decode"
+kind = "negative"
+text = "caf\uFFFD"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "replacement-characters@1"
+expect_span = [3, 6]
+note = "The original character was lost when an earlier decode substituted U+FFFD."
+
+[[rules]]
 id = "non-nfc@1"
 title = "Spellings not in NFC"
 content_label = "Characters in a nonstandard spelling"
@@ -1174,7 +1208,7 @@ summary = "Spaces that differ in width or prevent a line break, and can give tex
 next_step = "Replace the special space with an ordinary space. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
 noun = "a special space"
 found = "contains a special space"
-description = "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007"
+description = "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)"
 location = "Each matched scalar"
 witness = 'a\u{00A0}b'
 witness_span = [1, 3]
@@ -1258,7 +1292,7 @@ summary = "Unusual separators, such as the Unicode line and paragraph separators
 next_step = "Replace the separator with an ordinary space or line break. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
 noun = "a nonstandard separator"
 found = "contains a nonstandard separator"
-description = "U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007"
+description = "U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)"
 location = "Each matched scalar, each U+3000 of a run on its own"
 witness = 'a\u{2028}b'
 witness_span = [1, 4]

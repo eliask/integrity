@@ -48,6 +48,9 @@ use text_policy::{Admission, Attribution, Edition, Options, PolicyBuilder, Prese
 let label = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::LABEL_V1)
     .build()?;
+// Call `.reject_repairs()` after `.preset(...)` (and before explicit `.action(...)` overrides)
+// to turn every repairing rule into a refusal; store the resulting pinned `tp1:` string rather
+// than a preset name to freeze the policy.
 let original = "\u{00A0}\u{200B}\u{00A0}Ada\u{00A0}Lovelace";
 let Admission::Pass(accepted) = label.admit(original, &Options::for_max_input(1024))? else {
     unreachable!("label@1 accepts this name");

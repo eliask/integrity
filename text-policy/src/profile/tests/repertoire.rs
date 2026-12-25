@@ -343,7 +343,9 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
     };
     let cjk_scalar = |scalar: char| {
         // The derived CJK letters include admitted Han letter numbers such as 〇.
-        REFERENCE.cjk_letters[scalar as usize] || CJK_PUNCTUATION.contains(scalar)
+        REFERENCE.cjk_letters[scalar as usize]
+            || CJK_PUNCTUATION.contains(scalar)
+            || matches!(scalar, '\u{FF01}'..='\u{FF5E}')
     };
     let mut previous_cjk = false;
     for cluster in super::clusters(input) {

@@ -503,6 +503,11 @@ pub(crate) fn is_unit_exponent(edition: Edition, before: &str, after: &str) -> b
 /// CJK punctuation that counts as CJK context for U+3000.
 pub(crate) const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 
+/// Fullwidth ASCII forms (U+FF01..=U+FF5E), which count as East Asian context for U+3000.
+pub(crate) const fn is_fullwidth_ascii(scalar: char) -> bool {
+    matches!(scalar, '\u{FF01}'..='\u{FF5E}')
+}
+
 /// Whether `selector` after `base` is a registered standardized or ideographic variation
 /// sequence.
 pub(crate) fn is_registered_variation(edition: Edition, base: char, selector: char) -> bool {

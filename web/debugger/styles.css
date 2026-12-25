@@ -151,10 +151,13 @@ body.itd-page {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(19rem, 1fr);
   grid-template-rows: auto auto 1fr;
+  /* The rules that affect the text follow the field policy at once, so both fit above the fold
+     however long the applied policy string grows; the string comes after them, as on a narrow
+     page. */
   grid-template-areas:
     "main policy-head"
-    "main policy-string"
-    "main policy-rules";
+    "main policy-rules"
+    "main policy-string";
   gap: 0.9rem 1.35rem;
   align-items: start;
   flex: 1 0 auto;

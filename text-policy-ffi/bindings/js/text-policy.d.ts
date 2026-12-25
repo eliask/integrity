@@ -408,8 +408,9 @@ export interface CataloguePack {
   summary: string;
   title: string;
 }
-/** A preset and the action it sets for each rule. */
+/** A preset, its byte-order-mark handling and the action it sets for each rule. */
 export interface CataloguePreset {
+  bom: "text" | "strip";
   description: string;
   id: string;
   rules: Record<string, "reject" | "repair">;
@@ -670,6 +671,8 @@ export interface BuildSettings {
   /** `"any"`, the default, or one or more pack IDs. */
   repertoire?: "any" | string[];
   preset?: string;
+  /** Turn every repairing rule set by `preset` into `"reject"` before `actions` runs. */
+  rejectRepairs?: boolean;
   actions?: Record<string, "reject" | "repair" | "permit">;
   limits?: Partial<Record<Unit, { min?: U64 | null; max?: U64 | null }>>;
   bom?: "text" | "strip";

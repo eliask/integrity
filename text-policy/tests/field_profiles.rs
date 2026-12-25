@@ -448,6 +448,10 @@ fn cjk_labels_accept_japanese_marks_and_name_spellings() {
         "山﨑",
         "々\u{3000}!",
         "!\u{3000}々",
+        "\u{FF23}\u{3000}\u{FF12}",
+        "\u{FF01}\u{3000}\u{FF5E}",
+        "\u{FF01}\u{3000}!",
+        "!\u{3000}\u{FF5E}",
     ] {
         assert_eq!(accepted(&profile, input).as_str(), input, "{input:?}");
     }
@@ -468,6 +472,18 @@ fn packs_refuse_characters_outside_their_spelling_and_space_rules() {
         (multi, "á　text", 2..5, MatchKind::IdeographicSpaceContext),
         (cjk, "　!", 0..3, MatchKind::IdeographicSpaceContext),
         (cjk, "　ᄀ!", 0..3, MatchKind::IdeographicSpaceContext),
+        (
+            cjk,
+            "\u{FF00}\u{3000}\u{FF00}",
+            0..3,
+            MatchKind::OutsideRepertoire { scalar: '\u{FF00}' },
+        ),
+        (
+            cjk,
+            "\u{FF5F}\u{3000}\u{FF5F}",
+            0..3,
+            MatchKind::OutsideRepertoire { scalar: '\u{FF5F}' },
+        ),
         (
             greek,
             "ϝ",
@@ -1042,6 +1058,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::OBJECT_REPLACEMENTS_V1, Reject),
         (RuleId::PASTE_DEBRIS_V1, Repair),
         (RuleId::PRIVATE_USE_V1, Reject),
+        (RuleId::REPLACEMENT_CHARACTERS_V1, Reject),
         (RuleId::TAG_PAYLOADS_V1, Reject),
         (RuleId::UNASSIGNED_V1, Reject),
     ];
@@ -1069,6 +1086,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::PASTE_DEBRIS_V1, Repair),
         (RuleId::PRIVATE_USE_V1, Reject),
         (RuleId::REPEATED_SPACES_V1, Reject),
+        (RuleId::REPLACEMENT_CHARACTERS_V1, Reject),
         (RuleId::SOFT_HYPHENS_V1, Repair),
         (RuleId::SPACE_VARIANTS_V1, Repair),
         (RuleId::STYLED_ALPHANUMERICS_V1, Reject),

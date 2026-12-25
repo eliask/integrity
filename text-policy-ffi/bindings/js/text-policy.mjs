@@ -326,7 +326,7 @@ function choice(table, value, kind) {
 // keyword does in Python, so a misspelled or guessed name, such as `rules` for `actions`, is never
 // silently ignored. A bounds object is data, like Python's dict, so an unknown member of one
 // throws STATUS_INVALID_ARGUMENT instead.
-const BUILD_MEMBERS = ["edition", "repertoire", "preset", "actions", "limits", "bom"];
+const BUILD_MEMBERS = ["edition", "repertoire", "preset", "rejectRepairs", "actions", "limits", "bom"];
 const OPTIONS_MEMBERS = ["inputBytes", "outputBytes", "storageBytes"];
 const ADMIT_MEMBERS = ["encoding", "diagnostic"];
 const INSPECT_MEMBERS = [
@@ -991,7 +991,10 @@ class WasmRuntime {
 
   buildPolicy(options) {
     checkMembers(plainObject(options, "the Policy.build argument"), BUILD_MEMBERS, "the Policy.build argument");
-    const { edition, preset, actions = {}, repertoire, limits = {}, bom } = options;
+    const { edition, preset, rejectRepairs = false, actions = {}, repertoire, limits = {}, bom } = options;
+    if (typeof rejectRepairs !== "boolean") {
+      throw new TypeError(`rejectRepairs must be a boolean, got ${describe(rejectRepairs)}`);
+    }
     plainObject(actions, "actions");
     plainObject(limits, "limits");
     const builder = this.withAlloc(4, (slot) => {
@@ -1010,6 +1013,13 @@ class WasmRuntime {
           this.exports.tp_policy_builder_preset(builder, ptr, len),
         );
         check(status, "tp_policy_builder_preset", `preset ${JSON.stringify(preset)}`);
+      }
+      if (rejectRepairs) {
+        check(
+          this.exports.tp_policy_builder_reject_repairs(builder),
+          "tp_policy_builder_reject_repairs",
+          "",
+        );
       }
       for (const [rule, action] of Object.entries(actions)) {
         const code = choice(ACTIONS, action, "action");

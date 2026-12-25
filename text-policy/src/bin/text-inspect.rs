@@ -383,7 +383,8 @@ struct Args {
     /// default each finding's own severity, `error` for a refusal and `warning` for a review
     /// finding.
     github_level: Option<&'static str>,
-    /// Skip an input that holds a NUL byte or is not UTF-8, rather than check it.
+    /// Skip an input whose first 8,000 bytes hold a NUL byte (git's definition of binary), or
+    /// that is not a regular file, rather than check it.
     skip_binary: bool,
     /// `--changed-lines DIFF`: the inputs are the files the diff changes, and only findings on
     /// the lines it adds are reported.
@@ -624,6 +625,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--edition", true),
     ("--allow", true),
     ("--reject", true),
+    ("--reject-repairs", false),
     ("--repair", true),
     ("--permit", true),
     ("--limit", true),
@@ -665,6 +667,7 @@ const POLICY_OPTIONS: &[&str] = &[
     "--policy-string",
     "--allow",
     "--reject",
+    "--reject-repairs",
     "--repair",
     "--permit",
     "--limit",
@@ -991,6 +994,7 @@ enum Base {
 #[derive(Default)]
 struct PolicySelectors {
     base: Option<Base>,
+    reject_repairs: bool,
     actions: Vec<(RuleId, Action)>,
     packs: Option<PackSet>,
     limits: Vec<(Unit, LimitBounds)>,
@@ -1265,6 +1269,7 @@ fn looks_like_id(text: &str) -> bool {
 impl PolicySelectors {
     fn any(&self) -> bool {
         self.base.is_some()
+            || self.reject_repairs
             || !self.actions.is_empty()
             || self.packs.is_some()
             || !self.limits.is_empty()
@@ -1287,7 +1292,8 @@ impl PolicySelectors {
         let edition = || select_edition(self.edition.as_deref());
         // A policy file is named by its file, which says more to its reader than a list of rules;
         // changed by modifiers, it is a policy of its own, labelled by what it checks.
-        let modified = !self.actions.is_empty()
+        let modified = self.reject_repairs
+            || !self.actions.is_empty()
             || self.packs.is_some()
             || !self.limits.is_empty()
             || self.bom.is_some();
@@ -1314,6 +1320,9 @@ impl PolicySelectors {
             }
             Some(Base::File(path)) => read_policy_file(&path)?.into_builder(),
         };
+        if self.reject_repairs {
+            builder = builder.reject_repairs();
+        }
         if let Some(packs) = self.packs {
             builder = builder.repertoire(Repertoire::packs(packs));
         }
@@ -1495,9 +1504,10 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             policy_option.get_or_insert(option);
         }
         if POLICY_OPTIONS.contains(&option) || option == "--edition" {
-            options
-                .policy_args
-                .extend([OsString::from(option), value.clone()]);
+            options.policy_args.push(OsString::from(option));
+            if needs_value {
+                options.policy_args.push(value.clone());
+            }
         }
         if CLEAN_OPTIONS.contains(&option) {
             let text = value
@@ -1700,6 +1710,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                         .into());
                     }
                 });
+            }
+            "--reject-repairs" => {
+                selectors.reject_repairs = true;
             }
             "--reject" | "--repair" | "--permit" => {
                 let rule = parse_rule(option, &value)?;
@@ -1953,7 +1966,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         };
         if let Some(why) = refused {
             return Err(format!(
-                "--skip-binary skips inputs of a batch that are not UTF-8 text, but {why}"
+                "--skip-binary skips binary inputs of a batch (NUL in the first 8,000 bytes), but {why}"
             )
             .into());
         }
@@ -2208,6 +2221,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     Ok(options)
 }
 
+/// Git's binary-buffer probe size: a NUL byte in the first 8,000 bytes marks a file as binary.
+const BINARY_PROBE_BYTES: usize = 8_000;
+
 fn read_input(path: &OsStr, limit: usize) -> io::Result<Vec<u8>> {
     fn read_bounded(reader: impl Read, limit: usize) -> io::Result<Vec<u8>> {
         let cap = u64::try_from(limit.saturating_add(1)).unwrap_or(u64::MAX);
@@ -2226,6 +2242,45 @@ fn read_input(path: &OsStr, limit: usize) -> io::Result<Vec<u8>> {
         read_bounded(io::stdin().lock(), limit)
     } else {
         read_bounded(File::open(Path::new(path))?, limit)
+    }
+}
+
+enum Probed {
+    Text(Vec<u8>),
+    Binary { at: usize, probe: Vec<u8> },
+}
+
+/// Read at most `BINARY_PROBE_BYTES` bytes first; if a NUL byte appears there, return it
+/// immediately without reading the rest. Otherwise continue reading up to `limit + 1` bytes total.
+fn read_input_skip_binary(path: &OsStr, limit: usize) -> io::Result<Probed> {
+    fn probe_and_read(mut reader: impl Read, limit: usize) -> io::Result<Probed> {
+        let mut bytes = Vec::new();
+        reader
+            .by_ref()
+            .take(BINARY_PROBE_BYTES as u64)
+            .read_to_end(&mut bytes)?;
+        if let Some(at) = bytes.iter().position(|&b| b == 0) {
+            return Ok(Probed::Binary { at, probe: bytes });
+        }
+        let cap = limit.saturating_add(1);
+        if bytes.len() > cap {
+            bytes.truncate(cap);
+        } else if bytes.len() == BINARY_PROBE_BYTES && bytes.len() < cap {
+            let remaining = u64::try_from(cap - bytes.len()).unwrap_or(u64::MAX);
+            reader.take(remaining).read_to_end(&mut bytes)?;
+        }
+        Ok(Probed::Text(bytes))
+    }
+    if path == "-" {
+        if io::IsTerminal::is_terminal(&io::stdin()) {
+            warn(
+                "text-inspect: reading the text from the terminal: type or paste it, then press \
+                 Ctrl+D at the start of a line; to check a file, give its name",
+            );
+        }
+        probe_and_read(io::stdin().lock(), limit)
+    } else {
+        probe_and_read(File::open(Path::new(path))?, limit)
     }
 }
 
@@ -2606,7 +2661,8 @@ impl<'a> Source<'a> {
     }
 
     /// The input's bytes, at most `limit + 1` of them, or with `--skip-binary` why it was
-    /// skipped: a NUL byte, or bytes that are not UTF-8.
+    /// skipped: a NUL byte in the first 8,000 bytes (git's definition of binary), or not a
+    /// regular file.
     fn read(&self, limit: usize) -> Result<Vec<u8>, Failure> {
         let path: &OsStr = if !self.stdin && self.path == "-" {
             OsStr::new("./-")
@@ -2642,40 +2698,32 @@ impl<'a> Source<'a> {
         if let Some(what) = not_a_regular_file(path).filter(|_| self.skip_binary && !self.stdin) {
             return Err(Failure::Skipped(format!("not a regular file ({what})")));
         }
-        let bytes = match read_input(path, limit) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                // Why a listed input may not exist is said once, after the batch's summary.
-                return Err(Failure::Input(Problem::io(
+        if self.skip_binary {
+            return match read_input_skip_binary(path, limit) {
+                Ok(Probed::Text(bytes)) => Ok(bytes),
+                Ok(Probed::Binary { at, probe }) => {
+                    let hint = render::encoding_hint(&probe, InputEncoding::Utf8, false)
+                        .map_or_else(String::new, |hint| format!("; {hint}"));
+                    Err(Failure::Skipped(format!(
+                        "not text (a NUL byte at byte {at}){hint}"
+                    )))
+                }
+                Err(error) => Err(Failure::Input(Problem::io(
                     format_args!("cannot read {}", quote(path)),
                     &error,
-                )));
-            }
-        };
-        if self.skip_binary {
-            // Text in another encoding keeps the hint its refusal would give.
-            let hint = |malformed| {
-                render::encoding_hint(&bytes, InputEncoding::Utf8, malformed)
-                    .map_or_else(String::new, |hint| format!("; {hint}"))
+                ))),
             };
-            if let Some(at) = bytes.iter().position(|&b| b == 0) {
-                return Err(Failure::Skipped(format!(
-                    "not text (a NUL byte at byte {at}){}",
-                    hint(false)
-                )));
-            }
-            // A sequence cut by the input cap is not a sign of binary data.
-            if let Err(error) = std::str::from_utf8(&bytes)
-                && (error.error_len().is_some() || bytes.len() <= limit)
-            {
-                return Err(Failure::Skipped(format!(
-                    "not UTF-8 at byte {}{}",
-                    error.valid_up_to(),
-                    hint(true)
-                )));
+        }
+        match read_input(path, limit) {
+            Ok(bytes) => Ok(bytes),
+            Err(error) => {
+                // Why a listed input may not exist is said once, after the batch's summary.
+                Err(Failure::Input(Problem::io(
+                    format_args!("cannot read {}", quote(path)),
+                    &error,
+                )))
             }
         }
-        Ok(bytes)
     }
 
     /// `error` with this input's real length, when it is a regular file.
@@ -2891,7 +2939,12 @@ fn run_admission(
     // U+FEFF left at its start is text.
     let review_note = match admission {
         Admission::Pass(accepted)
-            if recipe.is_none() && args.format == Format::Text && !args.quiet =>
+            if recipe.is_none()
+                && matches!(
+                    args.format,
+                    Format::Text | Format::Json | Format::Jsonl | Format::Sarif
+                )
+                && !args.quiet =>
         {
             review_note(
                 args,

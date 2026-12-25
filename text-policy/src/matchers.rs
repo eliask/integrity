@@ -163,6 +163,7 @@ fn rule_matches(
         | RuleId::PRIVATE_USE_V1
         | RuleId::UNASSIGNED_V1
         | RuleId::OBJECT_REPLACEMENTS_V1
+        | RuleId::REPLACEMENT_CHARACTERS_V1
         | RuleId::HYPHEN_VARIANTS_V1
         | RuleId::SOFT_HYPHENS_V1
         | RuleId::LATIN_LIGATURES_V1 => scalars::scalar_rule(edition, text, rule, emit),

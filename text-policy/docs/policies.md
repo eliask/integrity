@@ -189,6 +189,10 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
   - **Presets.** `prose@1`: Refuses (`object-replacements@1`). `label@1`: Refuses (`object-replacements@1`). `source@1`: Refuses (`object-replacements@1`).
   - **Review.** Warns: object placeholder.
   - **To change it.** Refused by every preset.
+- **U+FFFD REPLACEMENT CHARACTER**: `a\u{FFFD}b`
+  - **Presets.** `prose@1`: Refuses (`replacement-characters@1`). `label@1`: Refuses (`replacement-characters@1`). `source@1`: Passes.
+  - **Review.** Warns: replacement character.
+  - **To change it.** `replacement-characters@1=reject`; `source@1` leaves it to the review ([Replacement characters](#replacement-characters)).
 - **An unassigned code point, such as U+0378**: `a\u{0378}b`
   - **Presets.** `prose@1`: Refuses (`unassigned@1`). `label@1`: Refuses (`unassigned@1`). `source@1`: Refuses (`unassigned@1`).
   - **Review.** Warns: unassigned character.
@@ -261,6 +265,7 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 - **`private-use@1`** (Refuses, prose and labels only): Characters whose look depends on a particular font or app, so readers elsewhere see something else.
 - **`unassigned@1`** (Refuses): Character codes Unicode has not assigned or has reserved, which have no defined meaning as text.
 - **`object-replacements@1`** (Refuses): Placeholders for an embedded object, such as an image, that copying left behind without the object.
+- **`replacement-characters@1`** (Refuses, prose and labels only): Replacement characters (U+FFFD), which mean an earlier decoding step failed on some bytes and replaced them, so the original character is lost.
 - **`nonstandard-separators@1`** (Refuses): Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data.
 - **`detached-marks@1`** (Refuses, prose and labels only): Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols.
 - **`excessive-marks@1`** (Refuses, prose and labels only): Stacks of seven or more marks on one letter, which can spill over neighboring lines.
@@ -298,7 +303,7 @@ let custom = policy
 assert_eq!(custom.preset(), None); // shown as "label@1, modified (permits mixed-script-words@1)"
 ```
 
-A preset name or a short form such as `label@1:any` names no edition. `text-inspect --policy-string` and debugger links expand a short form under the newest edition the build installs, and `Policy::parse_or_expand` under the edition its caller passes, so the same short form can name a different policy after an upgrade. A stored pinned string never changes meaning. `policy.preset()` names the preset whose expansion equals the policy's rule map exactly, whatever its repertoire, limits and BOM handling, and the inspector and debugger show that name, or describe the policy by what it checks, such as `label@1, modified (permits mixed-script-words@1)` or `Selected checks (rejects bidi-controls@1)`. A preset's expansion never changes: a new recommendation gets a new preset ID, and a stored policy keeps its own rule map. [Presets](../spec/policy-string-1.md#presets) · [Short forms](../spec/policy-string-1.md#short-forms) · [What an ID promises](#what-an-id-promises)
+A preset name or a short form such as `label@1:any` names no edition. `text-inspect --policy-string` and debugger links expand a short form under the newest edition the build installs, and `Policy::parse_or_expand` under the edition its caller passes, so the same short form can name a different policy after an upgrade. A stored pinned string never changes meaning. `policy.preset()` names the preset whose expansion equals the policy's rule map exactly, whatever its repertoire, limits and BOM handling, and the inspector and debugger show that name, or describe the policy by what it checks, such as `label@1, modified (permits mixed-script-words@1)` or `Selected checks (rejects bidi-controls@1)`. A preset's expansion never changes: a new recommendation gets a new preset ID, and a stored policy keeps its own rule map. To refuse every character a preset would silently repair (for audit callers who must witness invisible characters rather than delete them), call `.reject_repairs()` (`tp_policy_builder_reject_repairs()` in C, `reject_repairs=True` in Python, `rejectRepairs: true` in JavaScript, `--reject-repairs` in `text-inspect`) after selecting the preset and before any explicit rule overrides (such as keeping `non-nfc@1` repairing). The resulting `tp1:` string spells out every action explicitly, and a pinned `tp1:` string—not a preset name—is what freezes a policy. [Presets](../spec/policy-string-1.md#presets) · [Short forms](../spec/policy-string-1.md#short-forms) · [What an ID promises](#what-an-id-promises)
 
 ## Admitting accepted text again
 
@@ -458,6 +463,9 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 - **`object-replacements@1`**: Each U+FFFC OBJECT REPLACEMENT CHARACTER
   - **Location.** Each matched scalar. For example, `"a\u{FFFC}b"` at `[1,4)`.
   - **Data.** Fixed scalar
+- **`replacement-characters@1`**: Each U+FFFD REPLACEMENT CHARACTER
+  - **Location.** Each matched scalar. For example, `"a\u{FFFD}b"` at `[1,4)`.
+  - **Data.** Fixed scalar
 - **`non-nfc@1`**: Text segments that differ from their Unicode Normalization Form C (NFC) spelling
   - **Location.** Each normalization segment whose NFC differs, its unchanged edges included. For example, `"ae\u{0301}"` at `[1,4)`.
   - **Repair.** Rewrites each in Unicode's standard form (NFC)
@@ -477,7 +485,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
   - **Location.** Each matched scalar. For example, `"a\u{200B}b"` at `[1,4)`.
   - **Repair.** Removes them
   - **Data.** Unicode 18.0.0
-- **`space-variants@1`**: Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007
+- **`space-variants@1`**: Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)
   - **Location.** Each matched scalar. For example, `"a\u{00A0}b"` at `[1,3)`.
   - **Repair.** Replaces each with an ordinary space
   - **Data.** Unicode 18.0.0
@@ -485,7 +493,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
   - **Location.** Each matched scalar. For example, `"a\u{2010}b"` at `[1,4)`.
   - **Repair.** Replaces each with an ordinary hyphen (-)
   - **Data.** Fixed scalar set
-- **`nonstandard-separators@1`**: U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007
+- **`nonstandard-separators@1`**: U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)
   - **Location.** Each matched scalar, each U+3000 of a run on its own. For example, `"a\u{2028}b"` at `[1,4)`.
   - **Data.** Unicode 18.0.0
 - **`line-end-whitespace@1`**: Horizontal whitespace runs immediately before a hard line break or at field end
@@ -605,7 +613,7 @@ A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries o
 
 ### Hidden channels in whitespace
 
-Limiting hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Which choices each preset leaves, how they render and what closing each would refuse are measured in [What can still look identical after a text check](residual-choices.md). Default HTML collapses tabs and repeated spaces and can render a line break as a space. Use a repertoire that refuses TAB and match the profile to the field's whitespace rendering. `prose@1` keeps the typographic spaces, hyphens and soft hyphens, with any repertoire, so each space can take several spellings that look alike; a field that needs the bound also repairs `space-variants@1`, `hyphen-variants@1` and `soft-hyphens@1`, as `label@1` does. `east-asian-text@1` admits U+3000 immediately beside a single CJK pack letter or listed CJK punctuation, while `nonstandard-separators@1` admits contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, or U+3007 (including Japanese paragraph double-indents such as `\u{3000}\u{3000}日`) while refusing U+3000 runs without a CJK neighbor (`"\u{3000}\u{3000}"` or `"  \u{3000}\u{3000}abc"`). This keeps the alternate space spelling from carrying hidden information between Latin words. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
+Limiting hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Which choices each preset leaves, how they render and what closing each would refuse are measured in [What can still look identical after a text check](residual-choices.md). Default HTML collapses tabs and repeated spaces and can render a line break as a space. Use a repertoire that refuses TAB and match the profile to the field's whitespace rendering. `prose@1` keeps the typographic spaces, hyphens and soft hyphens, with any repertoire, so each space can take several spellings that look alike; a field that needs the bound also repairs `space-variants@1`, `hyphen-variants@1` and `soft-hyphens@1`, as `label@1` does. `east-asian-text@1` admits U+3000 immediately beside a single CJK pack letter, listed CJK punctuation, or a fullwidth ASCII form (U+FF01..=U+FF5E), while `nonstandard-separators@1` admits contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, U+3007, or a fullwidth ASCII form (U+FF01..=U+FF5E) (including Japanese paragraph double-indents such as `\u{3000}\u{3000}日` and legal designations such as `\u{FF23}\u{3000}\u{FF12}`) while refusing U+3000 runs without an East Asian neighbor (`"\u{3000}\u{3000}"` or `"  \u{3000}\u{3000}abc"`). This keeps the alternate space spelling from carrying hidden information between Latin words. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
 
 ## Bidirectional controls
 
@@ -665,6 +673,10 @@ The rule is reject-only and no preset selects it: fullwidth digits, Latin letter
 ## Object placeholders
 
 `object-replacements@1` matches U+FFFC OBJECT REPLACEMENT CHARACTER, which a rich-text editor puts where an image or other embedded object stood. Copied as plain text it stands for an object the text no longer has. Every preset rejects it.
+
+## Replacement characters
+
+`replacement-characters@1` matches U+FFFD REPLACEMENT CHARACTER, which means an earlier decoding step failed on some bytes and substituted it, so the original character is lost. `prose@1` and `label@1` reject it; `source@1` omits it and leaves U+FFFD to the review, and the rule remains available for any custom policy. It is separate from `object-replacements@1` because the cause and remedy differ: recover the original text from its source with the right encoding rather than removing a dropped object placeholder. Across FLORES-200, U+FFFD appeared in 1 of 409,836 lines (mojibake); across the repository corpus, it appeared in 289 files and 2,936 places across 21 repositories, mostly deliberate uses in source code and tests (unicode-org unicodetools 92, PHP 28, Node 25, CLDR 16, TypeScript 15, and others) testing replacement behaviour and Unicode tooling. [Active matchers](../spec/core-1.md#active-matchers)
 
 ## Blank characters that are not spaces
 

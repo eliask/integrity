@@ -2601,6 +2601,10 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         "〇\u{3000}\u{3000}a",
         "a\u{3000}\u{3000}。",
         "東\u{0301}\u{3000}\u{3000}a",
+        "\u{FF23}\u{3000}\u{FF12}",
+        "\u{FF01}\u{3000}a",
+        "a\u{3000}\u{FF5E}",
+        "\u{FF23}\u{3000}\u{3000}\u{FF12}",
     ] {
         assert_eq!(
             accept(&profile, ok).as_str(),
@@ -2679,6 +2683,17 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "x\u{3000}\u{3099}",
             1..4,
+            MatchKind::IdeographicSpaceContext,
+        ),
+        ("C\u{3000}2", 1..4, MatchKind::IdeographicSpaceContext),
+        (
+            "\u{FF00}\u{3000}\u{FF00}",
+            3..6,
+            MatchKind::IdeographicSpaceContext,
+        ),
+        (
+            "\u{FF5F}\u{3000}\u{FF5F}",
+            3..6,
             MatchKind::IdeographicSpaceContext,
         ),
     ] {
@@ -3626,6 +3641,38 @@ fn object_replacements_width_forms_and_source_controls_match_their_scalars() {
     );
     assert!(passes(&objects, "\u{FFFD}\u{FFFB}"));
 
+    let replacements = unrestricted_policy([(RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject)]);
+    assert_eq!(
+        witnesses(&refuse(&replacements, "caf\u{FFFD}")),
+        ["replacement-characters@1 E[3,6)"]
+    );
+    assert!(passes(&replacements, "\u{FFFC}\u{FFFB}"));
+    for &preset in PresetId::ALL {
+        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .build()
+            .unwrap();
+        if preset == PresetId::SOURCE_V1 {
+            assert!(passes(&policy, "a\u{FFFD}b"), "{preset}");
+            let strict = policy
+                .into_builder()
+                .action(RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject)
+                .build()
+                .unwrap();
+            assert_eq!(
+                witnesses(&refuse(&strict, "a\u{FFFD}b")),
+                ["replacement-characters@1 E[1,4)"],
+                "{preset} with replacement-characters@1=reject"
+            );
+        } else {
+            assert_eq!(
+                witnesses(&refuse(&policy, "a\u{FFFD}b")),
+                ["replacement-characters@1 E[1,4)"],
+                "{preset}"
+            );
+        }
+    }
+
     // Every <wide> and <narrow> form but U+3000.
     let width = unrestricted_policy([(RuleId::WIDTH_FORMS_V1, Action::Reject)]);
     assert!(passes(&width, "\u{5C71}\u{7530}\u{3000}\u{592A}\u{90CE}"));
@@ -3893,7 +3940,11 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
         .unwrap();
     for (text, accepted) in [
         ("John\u{3000}Smith", "John Smith"),
-        ("\u{FF2A}\u{3000}\u{FF33}", "\u{FF2A} \u{FF33}"),
+        // Beside fullwidth ASCII forms (U+FF01..=U+FF5E) it stays.
+        ("\u{FF2A}\u{3000}\u{FF33}", "\u{FF2A}\u{3000}\u{FF33}"),
+        ("\u{FF23}\u{3000}\u{FF12}", "\u{FF23}\u{3000}\u{FF12}"),
+        ("\u{FF01}\u{3000}a", "\u{FF01}\u{3000}a"),
+        ("a\u{3000}\u{FF5E}", "a\u{3000}\u{FF5E}"),
         // Beside CJK text it stays.
         (
             "\u{7530}\u{4E2D}\u{3000}\u{592A}\u{90CE}",
@@ -3916,8 +3967,28 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
         .build()
         .unwrap();
     assert_eq!(
+        accept(&prose, "\u{FF23}\u{3000}\u{FF12}").as_str(),
+        "\u{FF23}\u{3000}\u{FF12}"
+    );
+    assert_eq!(
+        accept(&prose, "\u{FF23}\u{3000}\u{3000}\u{FF12}").as_str(),
+        "\u{FF23}\u{3000}\u{3000}\u{FF12}"
+    );
+    assert_eq!(
         witnesses(&refuse(&prose, "John\u{3000}Smith")),
         ["nonstandard-separators@1 E[4,7)"]
+    );
+    assert_eq!(
+        witnesses(&refuse(&prose, "C\u{3000}2")),
+        ["nonstandard-separators@1 E[1,4)"]
+    );
+    let source = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::SOURCE_V1)
+        .build()
+        .unwrap();
+    assert_eq!(
+        accept(&source, "\u{FF23}\u{3000}\u{FF12}").as_str(),
+        "\u{FF23}\u{3000}\u{FF12}"
     );
 }
 
@@ -4359,4 +4430,58 @@ fn southeast_asian_word_breaks_after_the_feff_and_virama_decisions() {
             );
         }
     }
+}
+
+#[test]
+fn reject_repairs_turns_every_repair_into_reject_and_pins_explicitly() {
+    for &preset in PresetId::ALL {
+        let base = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .build()
+            .unwrap();
+        let strict = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .reject_repairs()
+            .build()
+            .unwrap();
+        assert_eq!(strict.bom(), base.bom(), "{preset}");
+        assert!(
+            strict.rules().all(|(_, action)| action != Action::Repair),
+            "{preset}: {}",
+            strict.as_str()
+        );
+        assert!(
+            !strict.as_str().contains("=repair"),
+            "{preset}: {}",
+            strict.as_str()
+        );
+        assert_eq!(Policy::parse(strict.as_str()).unwrap(), strict);
+        for (rule, action) in base.rules() {
+            let expected = if action == Action::Repair {
+                Action::Reject
+            } else {
+                action
+            };
+            assert_eq!(strict.action(rule), expected, "{preset}: {rule}");
+        }
+        if preset == PresetId::SOURCE_V1 {
+            assert_eq!(strict, base);
+        }
+    }
+
+    // Explicit overrides after reject_repairs() take effect.
+    let keep_nfc = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .reject_repairs()
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .unwrap();
+    assert_eq!(keep_nfc.action(RuleId::NON_NFC_V1), Action::Repair);
+    assert_eq!(keep_nfc.action(RuleId::PASTE_DEBRIS_V1), Action::Reject);
+    assert_eq!(keep_nfc.action(RuleId::CR_V1), Action::Reject);
+    assert_eq!(accept(&keep_nfc, "e\u{0301}").as_str(), "\u{00E9}");
+    assert_eq!(
+        witnesses(&refuse(&keep_nfc, "Jo\u{200B}hn")),
+        ["invisibles@1 E[2,5)", "paste-debris@1 E[2,5)"]
+    );
 }

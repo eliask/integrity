@@ -355,6 +355,7 @@ export function validateCatalogue(catalogue) {
     if (preset.title !== undefined) assertString(preset.title, "catalogue.preset.title");
     if (preset.summary !== undefined) assertString(preset.summary, "catalogue.preset.summary");
     if (preset.doc_target !== undefined) assertString(preset.doc_target, "catalogue.preset.doc_target");
+    if (preset.bom !== undefined) assertEnum(preset.bom, ["text", "strip"], "invalid-catalogue", "catalogue.preset.bom");
     if (preset.examples !== undefined) validateJson(preset.examples);
     validateRuleActions(preset.expansion, "catalogue.preset.expansion");
   }

@@ -304,6 +304,12 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
     let presets = cat_obj.get("presets").unwrap().as_array().unwrap();
     assert_eq!(presets.len(), PresetId::ALL.len());
     for (entry, preset) in presets.iter().zip(PresetId::ALL) {
+        let expected_bom = match preset.bom() {
+            text_policy::BomMode::Text => "text",
+            text_policy::BomMode::StripEncodedSignature => "strip",
+            _ => "unknown",
+        };
+        assert_eq!(at(entry, &["bom"]).as_str(), Some(expected_bom));
         assert_eq!(at(entry, &["id"]).as_str(), Some(preset.as_str()));
         let expansion = at(entry, &["expansion"]).as_object().unwrap();
         assert_eq!(expansion.len(), preset.expansion().len());

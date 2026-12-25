@@ -298,6 +298,7 @@ const CATALOGUE_RULES = {
     "latin-ligatures@1": true,
     "word-joiners@1": true,
     "source-controls@1": false,
+    "replacement-characters@1": false,
 };
 const CATALOGUE_PACKS = new Set(["cyrillic-text@1", "east-asian-text@1", "greek-text@1", "latin-text@1"]);
 const PRESETS = new Set(["label@1", "prose@1", "source@1"]);

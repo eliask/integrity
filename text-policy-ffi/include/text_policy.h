@@ -558,8 +558,9 @@ tp_status_t tp_options_for_max_input(uint64_t max_input_bytes, tp_options_t *out
 
 /*
  * Write the shared catalogue as record JSON, as every text writer does: the
- * installed editions, the presets with the rules
- * each sets, the packs, the rules with whether each can repair, the length
+ * installed editions, the presets with their settings (the rules each sets and
+ * its `bom` handling, `"text"` or `"strip"`), the packs, the rules with
+ * whether each can repair, the length
  * units, the checks a refusal can leave unrun, and for each rule and reason a
  * one-line English explanation and a suggested next step. The English text can
  * change in any release; key your own translations by the IDs. The FFI guide
@@ -721,6 +722,14 @@ tp_status_t tp_policy_builder_action(
     size_t rule_len,
     tp_action_t action
 );
+
+/*
+ * Turn every rule currently set to `TP_ACTION_REPAIR` into `TP_ACTION_REJECT`,
+ * leaving permitted and rejected rules and BOM handling unchanged. Call after
+ * `tp_policy_builder_preset()` and before any explicit
+ * `tp_policy_builder_action()` overrides.
+ */
+tp_status_t tp_policy_builder_reject_repairs(TpPolicyBuilder *builder);
 
 /* Allow every character: the repertoire `any`. */
 tp_status_t tp_policy_builder_repertoire_any(TpPolicyBuilder *builder);

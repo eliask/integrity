@@ -201,6 +201,7 @@ export function catalogueStateFromProtocol(catalogue) {
     catalogueFields[preset.id] = {
       id: preset.id,
       title: preset.title ?? null,
+      bom: preset.bom ?? "text",
       summary: preset.summary ?? "",
       description: preset.description ?? "",
       docTarget: preset.doc_target ?? null,
