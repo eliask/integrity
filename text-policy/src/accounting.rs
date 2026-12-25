@@ -267,22 +267,6 @@ impl<'a> Accounting<'a> {
         }
         Ok(())
     }
-
-    pub(crate) fn append_str_tracked(
-        &mut self,
-        output: &mut String,
-        requested_cap: &mut usize,
-        text: &str,
-        output_limit: u64,
-    ) -> Result<(), Exhaustion> {
-        let next_len = u64::try_from(output.len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(u64::try_from(text.len()).unwrap_or(u64::MAX));
-        if next_len > output_limit {
-            return Err(Exhaustion::OutputBytes);
-        }
-        self.push_str_tracked(output, requested_cap, text)
-    }
 }
 
 pub(crate) const fn require_output_bytes(actual: u64, limit: u64) -> Result<(), Exhaustion> {

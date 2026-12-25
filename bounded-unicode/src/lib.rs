@@ -956,6 +956,20 @@ impl Edition {
         normalization::nfc_scalars_for_edition(*self, input, meter)
     }
 
+    /// Normalize `input` to NFC scalar values into `scratch` under this edition, returning the
+    /// borrowed slice of composed scalars without copying them into a separate buffer.
+    pub fn nfc_into_scratch<'s, M: Meter + ?Sized>(
+        &self,
+        input: &str,
+        meter: &mut M,
+        scratch: &'s mut normalization::NormalizationScratch,
+    ) -> Result<&'s [char], M::Error>
+    where
+        M::Error: From<normalization::NormalizationError>,
+    {
+        normalization::nfc_into_scratch_for_edition(*self, input, meter, scratch)
+    }
+
     /// Normalize `input` to NFC scalar values into `output` under this edition using
     /// caller-owned bounded scratch storage.
     pub fn nfc_scalars_into<M: Meter + ?Sized>(

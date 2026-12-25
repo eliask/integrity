@@ -44,7 +44,7 @@ enum RecordedEvent {
 }
 
 impl RecordedEvent {
-    fn from_event(matcher: PolicyMatcher, event: Event<'_>) -> Self {
+    fn from_event(matcher: PolicyMatcher, event: Event) -> Self {
         match event {
             Event::Complete { span, kind, .. } => Self::Complete {
                 matcher,

@@ -1048,10 +1048,6 @@ impl<T> OptBox<T> {
         Ok(())
     }
 
-    fn clear(&mut self) {
-        self.0.clear();
-    }
-
     fn get_or_insert_with(&mut self, make: impl FnOnce() -> T) -> Result<&mut T, Exhaustion> {
         if self.0.is_empty() {
             self.0
@@ -1528,7 +1524,7 @@ impl StreamGroup {
         Ok(())
     }
 
-    fn finish(&self) -> Result<StreamLoc, Exhaustion> {
+    fn finish(self) -> Result<StreamLoc, Exhaustion> {
         let mut reasons = Reasons(self.reasons);
         if reasons.contains(Reason::BoundaryNonJoiner) {
             reasons = Reasons(reasons.0 & !WARNING_MASK);
@@ -1560,7 +1556,7 @@ impl StreamGroup {
             || reason == Reason::VariationSelectors
             || reasons.contains(Reason::TagPayload)
         {
-            self.extra.clone()
+            self.extra
         } else {
             OptBox::none()
         };
@@ -1700,22 +1696,27 @@ impl StreamTally {
             .first
             .get_mut(loc.reason.index())
             .ok_or(Exhaustion::Internal)?;
-        if first
+        let update_first = first
             .as_ref()
-            .is_none_or(|kept| (loc.start, loc.end) < (kept.start, kept.end))
-        {
-            *first = Some(loc.clone());
-        }
-        if self.shown == 0 {
+            .is_none_or(|kept| (loc.start, loc.end) < (kept.start, kept.end));
+        let keep_in_best = if self.shown == 0 {
+            false
+        } else if self.best.len() >= self.shown {
+            self.best.peek().is_some_and(|worst| loc < *worst)
+        } else {
+            true
+        };
+        if !keep_in_best {
+            if update_first {
+                *first = Some(loc);
+            }
             return Ok(());
         }
+        if update_first {
+            *first = Some(loc.clone());
+        }
         if self.best.len() >= self.shown {
-            match self.best.peek() {
-                Some(worst) if loc < *worst => {
-                    self.best.pop();
-                }
-                _ => return Ok(()),
-            }
+            self.best.pop();
         } else {
             self.best
                 .try_reserve(1)
@@ -1743,6 +1744,17 @@ impl StreamTally {
             }
             self.best = BinaryHeap::from(items);
         }
+    }
+
+    fn reset(&mut self) {
+        self.classes = [0; 6];
+        self.reasons = [0; Reason::COUNT];
+        self.total = 0;
+        self.best.clear();
+        for slot in &mut self.first {
+            *slot = None;
+        }
+        self.max_narrow_end_kept = 0;
     }
 
     fn merge_from(&mut self, other: &mut StreamTally) -> Result<(), Exhaustion> {
@@ -1781,28 +1793,48 @@ impl StreamTally {
             }
             self.best.push(loc);
         }
+        other.reset();
         Ok(())
     }
 
-    fn into_shown(self) -> Result<Vec<StreamLoc>, Exhaustion> {
+    fn into_shown(mut self) -> Result<Vec<StreamLoc>, Exhaustion> {
         let mut chosen: Vec<StreamLoc> = Vec::new();
         chosen
             .try_reserve_exact(self.shown.min(Reason::COUNT + self.best.len()))
             .map_err(|_| Exhaustion::AllocationFailed)?;
-        let class_representatives = ReviewClass::ALL.iter().filter_map(|&class| {
-            Reason::ALL
+        // Pick the earliest representative per class first, moving it without cloning.
+        for class in ReviewClass::ALL {
+            if chosen.len() >= self.shown {
+                break;
+            }
+            let idx = Reason::ALL
                 .iter()
                 .filter(|reason| reason.class() == class)
-                .find_map(|reason| self.first.get(reason.index()).and_then(Option::as_ref))
-                .cloned()
-        });
-        let reason_representatives = self.first.iter().flatten().cloned();
+                .find_map(|reason| {
+                    let i = reason.index();
+                    self.first.get(i).and_then(Option::as_ref).map(|_| i)
+                });
+            if let Some(i) = idx
+                && let Some(loc) = self.first.get_mut(i).and_then(Option::take)
+                && !chosen.contains(&loc)
+            {
+                chosen.push(loc);
+            }
+        }
+        // Then earliest representative per reason, moving without cloning.
+        for slot in &mut self.first {
+            if chosen.len() >= self.shown {
+                break;
+            }
+            if let Some(loc) = slot.take()
+                && !chosen.contains(&loc)
+            {
+                chosen.push(loc);
+            }
+        }
         let mut best = self.best.into_vec();
         best.sort_unstable();
-        for loc in class_representatives
-            .chain(reason_representatives)
-            .chain(best)
-        {
+        for loc in best {
             if chosen.len() >= self.shown {
                 break;
             }
@@ -1833,13 +1865,12 @@ struct PendingStyled {
 }
 
 /// Run of direction marks (`U+200E`, `U+200F`, `U+061C`) awaiting the first scalar after the run
-/// to decide `DirectionMarkInWord` vs `DirectionMark`.
+/// to decide `DirectionMarkInWord` vs `DirectionMark`. Entries live in the reusable
+/// `ReviewState::dir_mark_head` buffer to avoid per-run allocations.
 struct DirMarkRun {
     before_letter_or_digit: bool,
     run_start_dec: usize,
     run_end_dec: usize,
-    head: Vec<DirMarkEntry>,
-    head_cap: usize,
     total_count: u64,
     tail_first_dec: usize,
     tail_count: u64,
@@ -1955,10 +1986,13 @@ impl PendingAsciiWord {
 /// State held while `OuterWhitespaceMachine` is open so wide-only runs inside outer whitespace
 /// collapse correctly with `OuterWhitespace` (e.g., `" \u{0301}\u{0316}"`) and wide findings in
 /// mid-text whitespace runs group together (e.g., `"abc  \ndef"`).
+///
+/// Closed wide locations accumulate in the single reusable `ReviewState::pow_tally` (allocated
+/// lazily only when one whitespace run holds 2+ separate wide groups, keeping memory O(shown)
+/// and eliminating per-run ~9 KiB allocations).
 struct PendingOuterWs {
     start_dec: usize,
     narrow_seen: bool,
-    tally: OptBox<StreamTally>,
     wide_group: Option<StreamGroup>,
     collapsed_reasons: u64,
     collapsed_rules: u32,
@@ -1967,17 +2001,27 @@ struct PendingOuterWs {
 impl PendingOuterWs {
     fn flush_to_main(
         &mut self,
+        pow_tally: &mut OptBox<StreamTally>,
+        pow_has_items: &mut bool,
         main_tally: &mut OptBox<StreamTally>,
         shown: usize,
     ) -> Result<(), Exhaustion> {
         if let Some(done) = self.wide_group.take() {
             let loc = done.finish()?;
-            let t = self.tally.get_or_insert_with(|| StreamTally::new(shown))?;
-            t.record(loc)?;
+            if *pow_has_items {
+                let pt = pow_tally.get_or_insert_with(|| StreamTally::new(shown))?;
+                pt.record(loc)?;
+            } else {
+                let mt = main_tally.get_or_insert_with(|| StreamTally::new(shown))?;
+                mt.record(loc)?;
+            }
         }
-        if let Some(mut pt) = self.tally.0.pop() {
-            let mt = main_tally.get_or_insert_with(|| StreamTally::new(shown))?;
-            mt.merge_from(&mut pt)?;
+        if *pow_has_items {
+            if let Some(pt) = pow_tally.as_mut() {
+                let mt = main_tally.get_or_insert_with(|| StreamTally::new(shown))?;
+                mt.merge_from(pt)?;
+            }
+            *pow_has_items = false;
         }
         Ok(())
     }
@@ -2048,6 +2092,8 @@ struct ReviewState {
     pending_bom: Option<PendingLeadingBom>,
     pending_styled: Option<PendingStyled>,
     dir_mark_run: Option<DirMarkRun>,
+    dir_mark_head: Vec<DirMarkEntry>,
+    dir_mark_head_cap: usize,
     last_dir_run: Option<(usize, usize, Reason)>,
     pending_ascii_word: Option<PendingAsciiWord>,
 
@@ -2110,6 +2156,8 @@ struct ReviewState {
     wide_queue_cap: usize,
     wide_group: Option<StreamGroup>,
     pending_outer_ws: Option<PendingOuterWs>,
+    pow_tally: OptBox<StreamTally>,
+    pow_has_items: bool,
     main_tally: OptBox<StreamTally>,
 }
 
@@ -2247,6 +2295,8 @@ impl ReviewStream {
                 pending_bom: None,
                 pending_styled: None,
                 dir_mark_run: None,
+                dir_mark_head: Vec::new(),
+                dir_mark_head_cap: 0,
                 last_dir_run: None,
                 pending_ascii_word: None,
                 prev_non_zwnj_is_virama: false,
@@ -2297,6 +2347,8 @@ impl ReviewStream {
                 wide_queue_cap: 0,
                 wide_group: None,
                 pending_outer_ws: None,
+                pow_tally: OptBox::none(),
+                pow_has_items: false,
                 main_tally: OptBox::none(),
             },
         }
@@ -2861,7 +2913,6 @@ impl ReviewStream {
             state.pending_outer_ws = Some(PendingOuterWs {
                 start_dec: ws_start,
                 narrow_seen: state.last_narrow_push_end > ws_start,
-                tally: OptBox::none(),
                 wide_group: None,
                 collapsed_reasons: 0,
                 collapsed_rules: 0,
@@ -2958,6 +3009,9 @@ impl ReviewStream {
         }
         state.resolve_pending_outer_ws(&mut acct)?;
         state.flush_safe_wide(true, &mut acct)?;
+
+        acct.release_tracked_vec(&mut state.dir_mark_head, &mut state.dir_mark_head_cap);
+        state.pow_tally.0.clear();
 
         // Build final counts and materialize ReviewLocation only for the <= shown locations.
         let counts = Counts {
@@ -3896,11 +3950,15 @@ impl ReviewState {
 
         // Direction marks matched by DIRECTION_MARKS_V1 or PASTE_DEBRIS_V1.
         if matches!(kind, MatchKind::Scalar { scalar, .. } if is_direction_mark(scalar)) {
-            if let Some(run) = &mut self.dir_mark_run
+            if let Some(run) = &self.dir_mark_run
                 && dec_start >= run.run_start_dec
                 && dec_start < run.run_end_dec
             {
-                if let Some(entry) = run.head.iter_mut().find(|e| e.dec_start == dec_start) {
+                if let Some(entry) = self
+                    .dir_mark_head
+                    .iter_mut()
+                    .find(|e| e.dec_start == dec_start)
+                {
                     entry.extra_rules |= source_bit(source);
                 }
                 return Ok(());
@@ -4471,10 +4529,11 @@ impl ReviewState {
         if let Some(t) = self.main_tally.as_mut() {
             t.patch_narrow_with_wide(dec_start, dec_end, reason, source);
         }
-        if let Some(pow) = &mut self.pending_outer_ws
-            && let Some(t) = pow.tally.as_mut()
+        if self.pending_outer_ws.is_some()
+            && self.pow_has_items
+            && let Some(pt) = self.pow_tally.as_mut()
         {
-            t.patch_narrow_with_wide(dec_start, dec_end, reason, source);
+            pt.patch_narrow_with_wide(dec_start, dec_end, reason, source);
         }
 
         if rule == RuleId::OUTER_WHITESPACE_V1 {
@@ -4504,10 +4563,11 @@ impl ReviewState {
                     .replace(StreamGroup::new(&wf, &self.wide_extras))
                 {
                     let loc = done.finish()?;
-                    let t = pow
-                        .tally
+                    let pt = self
+                        .pow_tally
                         .get_or_insert_with(|| StreamTally::new(self.shown))?;
-                    t.record(loc)?;
+                    pt.record(loc)?;
+                    self.pow_has_items = true;
                 }
                 return Ok(());
             }
@@ -4584,7 +4644,12 @@ impl ReviewState {
         let Some(mut pow) = self.pending_outer_ws.take() else {
             return Ok(());
         };
-        pow.flush_to_main(&mut self.main_tally, self.shown)
+        pow.flush_to_main(
+            &mut self.pow_tally,
+            &mut self.pow_has_items,
+            &mut self.main_tally,
+            self.shown,
+        )
     }
 
     fn resolve_pending_outer_ws_with_finding(
@@ -4609,10 +4674,20 @@ impl ReviewState {
                 acct,
             )?;
             pow.wide_group = None;
-            pow.tally.clear();
+            if self.pow_has_items {
+                if let Some(pt) = self.pow_tally.as_mut() {
+                    pt.reset();
+                }
+                self.pow_has_items = false;
+            }
             acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)
         } else {
-            pow.flush_to_main(&mut self.main_tally, self.shown)?;
+            pow.flush_to_main(
+                &mut self.pow_tally,
+                &mut self.pow_has_items,
+                &mut self.main_tally,
+                self.shown,
+            )?;
             if !attached {
                 acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)?;
             }
@@ -4661,15 +4736,11 @@ impl ReviewState {
         let run = match &mut self.dir_mark_run {
             Some(r) => r,
             None => {
-                let mut head = Vec::new();
-                head.try_reserve_exact(1)
-                    .map_err(|_| Exhaustion::AllocationFailed)?;
+                self.dir_mark_head.clear();
                 self.dir_mark_run = Some(DirMarkRun {
                     before_letter_or_digit: prev_ld,
                     run_start_dec: snap.dec_start,
                     run_end_dec: snap.dec_end,
-                    head,
-                    head_cap: 1,
                     total_count: 0,
                     tail_first_dec: 0,
                     tail_count: 0,
@@ -4682,10 +4753,10 @@ impl ReviewState {
         };
         run.run_end_dec = snap.dec_end;
         run.total_count = run.total_count.saturating_add(1);
-        if run.head.len() < cap_keep {
+        if self.dir_mark_head.len() < cap_keep {
             acct.push_tracked(
-                &mut run.head,
-                &mut run.head_cap,
+                &mut self.dir_mark_head,
+                &mut self.dir_mark_head_cap,
                 DirMarkEntry {
                     scalar,
                     dec_start: snap.dec_start,
@@ -4712,7 +4783,7 @@ impl ReviewState {
         after_ld: bool,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        let Some(mut run) = self.dir_mark_run.take() else {
+        let Some(run) = self.dir_mark_run.take() else {
             return Ok(());
         };
         let reason = if run.before_letter_or_digit && after_ld {
@@ -4721,7 +4792,8 @@ impl ReviewState {
             Reason::DirectionMark
         };
         self.last_dir_run = Some((run.run_start_dec, run.run_end_dec, reason));
-        for entry in run.head.drain(..) {
+        let mut head = std::mem::take(&mut self.dir_mark_head);
+        for entry in head.drain(..) {
             let f = StreamFinding::from_single(
                 entry.dec_start,
                 entry.dec_end,
@@ -4736,7 +4808,10 @@ impl ReviewState {
             )?;
             self.push_narrow_finding_with_rules(f, entry.extra_rules, acct)?;
         }
-        acct.release_tracked_vec(&mut run.head, &mut run.head_cap);
+        self.dir_mark_head = head;
+        if self.dir_mark_head_cap > 16 {
+            acct.release_tracked_vec(&mut self.dir_mark_head, &mut self.dir_mark_head_cap);
+        }
         if run.tail_count > 0 {
             self.has_any_narrow = true;
             self.last_narrow_push_end = self.last_narrow_push_end.max(run.run_end_dec);
@@ -4749,7 +4824,12 @@ impl ReviewState {
                 pow.narrow_seen = true;
                 pow.collapsed_reasons = 0;
                 pow.collapsed_rules = 0;
-                pow.flush_to_main(&mut self.main_tally, self.shown)?;
+                pow.flush_to_main(
+                    &mut self.pow_tally,
+                    &mut self.pow_has_items,
+                    &mut self.main_tally,
+                    self.shown,
+                )?;
             }
             let mt = self
                 .main_tally
@@ -5030,7 +5110,12 @@ impl ReviewState {
             pow.narrow_seen = true;
             pow.collapsed_reasons = 0;
             pow.collapsed_rules = 0;
-            pow.flush_to_main(&mut self.main_tally, self.shown)?;
+            pow.flush_to_main(
+                &mut self.pow_tally,
+                &mut self.pow_has_items,
+                &mut self.main_tally,
+                self.shown,
+            )?;
         }
 
         // Scan up to 4 entries from the back for an RLE match so multi-rule homogeneous bursts

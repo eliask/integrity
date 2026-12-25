@@ -25,6 +25,7 @@ pub(crate) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
 /// `General_Category=Zs` scalar in the edition except U+1680 OGHAM SPACE MARK, which is visible.
 /// Exotic controls and separators (U+000B, U+000C, U+0085, U+1680, U+2028, U+2029) are left for
 /// their own rules.
+#[cfg(all(test, feature = "edition-u18"))]
 pub(crate) fn is_line_end_space(edition: Edition, scalar: char) -> bool {
     scalar == '\t'
         || (edition.unicode().major_category(scalar) == MajorCategory::Separator

@@ -8,6 +8,7 @@ use crate::accounting::Accounting;
 use crate::coordinates::range_of;
 use crate::execution::grow_tracked_string;
 use crate::location::{IngressMap, IngressMapBuildError, IngressMapBuilder, IngressTrackFail};
+use crate::stream::{DecodeError, StreamDecoder, StreamEncoding, StreamEncodingFailure};
 use crate::{
     BomMode, Exhaustion, IngressConfig, Offset, OffsetUnit, SourceEncoding, SourceId, SourceInfo,
     Span,
@@ -219,44 +220,16 @@ impl<'a> DecodedIngress<'a> {
     }
 }
 
-/// Outcome of strict ingress decoding, keeping the exact [`Exhaustion`] of a failure.
+/// Outcome of strict ingress decoding, keeping the exact [`Exhaustion`] of a failure and any
+/// signature consumed before an encoding failure.
 pub(crate) enum IngressDecode<'a> {
     Decoded(DecodedIngress<'a>),
-    InvalidEncoding(EncodingFailure),
+    InvalidEncoding(EncodingFailure, Option<Span>),
     Failed(Exhaustion),
 }
 
-/// Where a leading byte-order mark that `bom` consumes is in `input`, if any. A signature
-/// directly before `#!` is never consumed: the system runs a script with the interpreter it names
-/// only when its first bytes are `#!`, so the policy judges such a U+FEFF as text.
-pub(crate) fn consumed_signature(
-    input: Input<'_>,
-    bom: BomMode,
-    original_id: SourceId,
-) -> Option<Span> {
-    if bom != BomMode::StripEncodedSignature {
-        return None;
-    }
-    match input {
-        Input::Utf8Bytes(bytes)
-            if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) && bytes.get(3..5) != Some(b"#!") =>
-        {
-            Span::new(original_id, 0, 3)
-        }
-        Input::Utf16LeBytes(bytes)
-            if bytes.starts_with(&[0xFF, 0xFE])
-                && !before_shebang(bytes.get(2..6), Utf16Endian::Little) =>
-        {
-            Span::new(original_id, 0, 2)
-        }
-        Input::Utf16BeBytes(bytes)
-            if bytes.starts_with(&[0xFE, 0xFF])
-                && !before_shebang(bytes.get(2..6), Utf16Endian::Big) =>
-        {
-            Span::new(original_id, 0, 2)
-        }
-        _ => None,
-    }
+fn signature_span(original_id: SourceId, sig: Option<Range<u64>>) -> Option<Span> {
+    sig.and_then(|r| Span::new(original_id, r.start, r.end))
 }
 
 /// Decode `input`, which the caller has checked against its input cap.
@@ -274,15 +247,14 @@ pub(crate) fn decode_ingress<'a>(
 
     let orig_info = input.source_info(original_id);
     let dec_info = SourceInfo::new(decoded_id, SourceEncoding::Utf8, OffsetUnit::Bytes);
-    let signature = consumed_signature(input, config.bom, original_id);
 
     match input {
         Input::Str(text) => decode_str(text, orig_info, dec_info),
-        Input::Utf8Bytes(bytes) => decode_utf8_bytes(bytes, signature, orig_info, dec_info),
+        Input::Utf8Bytes(bytes) => decode_utf8_bytes(bytes, config.bom, orig_info, dec_info),
         Input::Utf16LeBytes(bytes) => decode_utf16_bytes(
             bytes,
-            Utf16Endian::Little,
-            signature,
+            StreamEncoding::Utf16Le,
+            config.bom,
             orig_info,
             dec_info,
             output_limit,
@@ -290,8 +262,8 @@ pub(crate) fn decode_ingress<'a>(
         ),
         Input::Utf16BeBytes(bytes) => decode_utf16_bytes(
             bytes,
-            Utf16Endian::Big,
-            signature,
+            StreamEncoding::Utf16Be,
+            config.bom,
             orig_info,
             dec_info,
             output_limit,
@@ -353,30 +325,23 @@ pub(crate) fn classify_utf8_error_at(bytes: &[u8], pos: usize) -> (usize, usize)
 
 fn decode_utf8_bytes<'a>(
     bytes: &'a [u8],
-    consumed_signature: Option<Span>,
+    bom: BomMode,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
 ) -> IngressDecode<'a> {
     let original_id = orig_info.id();
-    let full = match std::str::from_utf8(bytes) {
-        Ok(full) => full,
-        Err(err) => {
-            let (start, end) = classify_utf8_error_at(bytes, err.valid_up_to());
-            return utf8_failure(original_id, start, end);
+    let (text, sig) = match StreamDecoder::decode_utf8_single(bytes, bom) {
+        Ok(ok) => ok,
+        Err((err, sig)) => {
+            return stream_encoding_failure(original_id, err, sig);
         }
     };
-    let text_start = if consumed_signature.is_some() { 3 } else { 0 };
-    let Some(text) = full.get(text_start..) else {
-        return IngressDecode::Failed(Exhaustion::InputBytes);
-    };
+    let consumed_signature = signature_span(original_id, sig);
+    let text_start = consumed_signature.map_or(0, |s| s.end());
     let Ok(decoded_len) = Offset::try_from(text.len()) else {
         return IngressDecode::Failed(Exhaustion::InputBytes);
     };
-    let Ok(signature_len) = Offset::try_from(text_start) else {
-        return IngressDecode::Failed(Exhaustion::InputBytes);
-    };
-    let Some(map) =
-        IngressMap::utf8_with_signature(orig_info, dec_info, decoded_len, signature_len)
+    let Some(map) = IngressMap::utf8_with_signature(orig_info, dec_info, decoded_len, text_start)
     else {
         return IngressDecode::Failed(Exhaustion::Internal);
     };
@@ -388,152 +353,76 @@ fn decode_utf8_bytes<'a>(
     })
 }
 
-fn utf8_failure<'a>(original_id: SourceId, start: usize, end: usize) -> IngressDecode<'a> {
-    let (Ok(start_off), Ok(end_off)) = (Offset::try_from(start), Offset::try_from(end)) else {
+fn stream_encoding_failure<'a>(
+    original_id: SourceId,
+    err: StreamEncodingFailure,
+    sig: Option<Range<u64>>,
+) -> IngressDecode<'a> {
+    let Some(span) = Span::new(original_id, err.start(), err.end()) else {
         return IngressDecode::Failed(Exhaustion::InputBytes);
     };
-    let Some(span) = Span::new(original_id, start_off, end_off) else {
-        return IngressDecode::Failed(Exhaustion::InputBytes);
-    };
-    IngressDecode::InvalidEncoding(EncodingFailure::new(span, EncodingErrorKind::InvalidUtf8))
-}
-
-/// Whether the two UTF-16 code units in `next` spell `#!`. A signature directly before them is
-/// never consumed, as in UTF-8: the system runs a script with the interpreter it names only when
-/// its first bytes are `#!`, so the policy judges such a U+FEFF as text.
-fn before_shebang(next: Option<&[u8]>, endian: Utf16Endian) -> bool {
-    match next {
-        Some(&[a, b, c, d]) => {
-            endian.decode_unit([a, b]) == u16::from(b'#')
-                && endian.decode_unit([c, d]) == u16::from(b'!')
-        }
-        _ => false,
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Utf16Endian {
-    Little,
-    Big,
-}
-
-impl Utf16Endian {
-    const fn decode_unit(self, bytes: [u8; 2]) -> u16 {
-        match self {
-            Self::Little => u16::from_le_bytes(bytes),
-            Self::Big => u16::from_be_bytes(bytes),
-        }
-    }
+    let consumed = signature_span(original_id, sig).filter(|s| span.start() >= s.end());
+    IngressDecode::InvalidEncoding(EncodingFailure::new(span, err.kind()), consumed)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn decode_utf16_bytes<'a>(
     bytes: &'a [u8],
-    endian: Utf16Endian,
-    consumed_signature: Option<Span>,
+    encoding: StreamEncoding,
+    bom: BomMode,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
     output_limit: u64,
     accounting: &mut Accounting<'_>,
 ) -> IngressDecode<'a> {
     let original_id = orig_info.id();
-    let (signature_len, mut pos): (Offset, usize) = if consumed_signature.is_some() {
-        (2, 2)
-    } else {
-        (0, 0)
-    };
+    let mut decoder = StreamDecoder::new(encoding, bom);
     let mut out = String::new();
     let mut out_cap = 0usize;
     let mut map_builder: Option<IngressMapBuilder> = None;
 
-    while pos < bytes.len() {
-        let Some(b0) = bytes.get(pos).copied() else {
-            break;
-        };
-        let Some(b1) = bytes.get(pos + 1).copied() else {
-            return utf16_failure(
-                original_id,
-                pos,
-                pos + 1,
-                EncodingErrorKind::OddUtf16ByteLength,
-            );
-        };
-
-        let unit = endian.decode_unit([b0, b1]);
+    let mut push_chunk = |chunk: &str, sig_len: u64| -> Result<(), Exhaustion> {
         let builder = match map_builder.as_mut() {
             Some(builder) => builder,
             None => {
-                let Some(created) = IngressMap::builder(orig_info, dec_info, signature_len) else {
-                    return IngressDecode::Failed(Exhaustion::Internal);
+                let Some(created) = IngressMap::builder(orig_info, dec_info, sig_len) else {
+                    return Err(Exhaustion::Internal);
                 };
                 map_builder.insert(created)
             }
         };
-
-        if (0xDC00..=0xDFFF).contains(&unit) {
-            return utf16_failure(
-                original_id,
-                pos,
-                pos + 2,
-                EncodingErrorKind::UnpairedLowSurrogate,
-            );
+        for ch in chunk.chars() {
+            let orig_step = if u32::from(ch) >= 0x10000 { 4u64 } else { 2u64 };
+            push_decoded_char(
+                &mut out,
+                &mut out_cap,
+                builder,
+                ch,
+                orig_step,
+                output_limit,
+                accounting,
+            )?;
         }
+        Ok(())
+    };
 
-        let (ch, orig_step) = if (0xD800..=0xDBFF).contains(&unit) {
-            let next_pos = pos + 2;
-            let Some(lo_b0) = bytes.get(next_pos).copied() else {
-                return utf16_failure(
-                    original_id,
-                    pos,
-                    pos + 2,
-                    EncodingErrorKind::UnpairedHighSurrogate,
-                );
-            };
-            let Some(lo_b1) = bytes.get(next_pos + 1).copied() else {
-                return utf16_failure(
-                    original_id,
-                    pos,
-                    pos + 2,
-                    EncodingErrorKind::UnpairedHighSurrogate,
-                );
-            };
-
-            let lo = endian.decode_unit([lo_b0, lo_b1]);
-            let Some(ch) = decode_surrogate_pair(unit, lo) else {
-                return utf16_failure(
-                    original_id,
-                    pos,
-                    pos + 2,
-                    EncodingErrorKind::UnpairedHighSurrogate,
-                );
-            };
-            pos += 4;
-            (ch, 4u64)
-        } else {
-            let Some(ch) = char::from_u32(u32::from(unit)) else {
-                return utf16_failure(
-                    original_id,
-                    pos,
-                    pos + 2,
-                    EncodingErrorKind::UnpairedHighSurrogate,
-                );
-            };
-            pos += 2;
-            (ch, 2u64)
+    if let Err(err) = decoder.try_feed_with_sig(bytes, &mut push_chunk) {
+        return match err {
+            DecodeError::Encoding(enc) => {
+                stream_encoding_failure(original_id, enc, decoder.consumed_signature())
+            }
+            DecodeError::Sink(ex) => IngressDecode::Failed(ex),
         };
-
-        if let Err(ex) = push_decoded_char(
-            &mut out,
-            &mut out_cap,
-            builder,
-            ch,
-            orig_step,
-            output_limit,
-            accounting,
-        ) {
-            return IngressDecode::Failed(ex);
-        }
     }
+    let sig = match decoder.try_finish_ref_with_sig(&mut push_chunk) {
+        Ok(sig) => sig,
+        Err(DecodeError::Encoding(enc)) => {
+            return stream_encoding_failure(original_id, enc, decoder.consumed_signature());
+        }
+        Err(DecodeError::Sink(ex)) => return IngressDecode::Failed(ex),
+    };
+    let signature_len = sig.as_ref().map_or(0, |r| r.end);
+    let consumed_signature = signature_span(original_id, sig);
 
     finalize_utf16(
         out,
@@ -710,5 +599,5 @@ fn utf16_failure<'a>(
     let Some(span) = Span::new(original_id, start_off, end_off) else {
         return IngressDecode::Failed(Exhaustion::InputBytes);
     };
-    IngressDecode::InvalidEncoding(EncodingFailure::new(span, kind))
+    IngressDecode::InvalidEncoding(EncodingFailure::new(span, kind), None)
 }

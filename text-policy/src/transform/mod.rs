@@ -14,16 +14,17 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::accounting::Accounting;
-use crate::admission::{IngressInfo, consumed_signature_on_invalid_encoding};
+use crate::admission::IngressInfo;
 use crate::changes::{Contributor, NetItem, PassEdit, compose};
 use crate::coordinates::range_of;
 use crate::execution::{StorageAccount, TrackedString, TrackedVec, grow_tracked_string};
 use crate::ingress::{IngressDecode, decode_ingress};
 use crate::location::SourceId;
-use crate::matchers::{self, Event, Matcher, Replacement, Start};
+use crate::matchers::Start;
+use crate::stream::repairs::{NonNfcRepair, RepairChunk};
 use crate::{
     Accepted, Admission, BomMode, Edition, EncodingFailure, Exhaustion, IngressConfig, Input,
-    OperationError, Options, Policy, Refused, RuleId,
+    OperationError, Options, Policy, Refused,
 };
 
 mod compat;
@@ -373,13 +374,7 @@ fn run<'a>(
         &mut acct,
     ) {
         IngressDecode::Decoded(decoded) => decoded.into_parts(),
-        IngressDecode::InvalidEncoding(failure) => {
-            let signature = consumed_signature_on_invalid_encoding(
-                input,
-                IngressConfig { bom },
-                failure,
-                ORIGINAL,
-            );
+        IngressDecode::InvalidEncoding(failure, signature) => {
             return Err(TransformError::InvalidEncoding(
                 failure,
                 IngressInfo::of(input, signature),
@@ -658,37 +653,35 @@ fn then_nfc(
 ) -> Result<(TrackedString, StepRecord), Exhaustion> {
     let mut nfc = Builder::new(&mapped.inner, output_cap);
     let mut second = TrackedVec::<PassEdit>::new();
-    matchers::run(
-        edition,
-        &mapped.inner,
-        Start::Input,
-        Matcher::Rule(RuleId::NON_NFC_V1),
-        acct,
-        |event, acct| {
-            if let Event::Complete {
-                span,
-                replacement: Some(Replacement::Normalized { scalars, utf8_len }),
+    let mut repair = NonNfcRepair::new(edition);
+    let mut on_chunk =
+        |chunk: RepairChunk<'_>, acct: &mut Accounting<'_>| -> Result<(), Exhaustion> {
+            if let RepairChunk::Edit {
+                in_start,
+                in_end,
+                replacement,
                 ..
-            } = event
+            } = chunk
             {
-                nfc.replace(span.start, span.end, acct)?;
-                for &c in scalars {
-                    nfc.write_char(c, acct)?;
-                }
+                let start = usize::try_from(in_start).map_err(|_| Exhaustion::Internal)?;
+                let end = usize::try_from(in_end).map_err(|_| Exhaustion::Internal)?;
+                nfc.replace(start, end, acct)?;
+                nfc.write(replacement, acct)?;
                 second
                     .try_push(
                         PassEdit {
-                            start: span.start,
-                            end: span.end,
-                            replacement_len: utf8_len,
+                            start,
+                            end,
+                            replacement_len: replacement.len(),
                         },
                         acct.storage.as_deref_mut(),
                     )
                     .map_err(Accounting::map_storage_fail)?;
             }
             Ok(())
-        },
-    )?;
+        };
+    repair.push_str(&mapped.inner, 0, acct, &mut on_chunk)?;
+    repair.finish(acct, &mut on_chunk)?;
     let (out, _) = nfc.finish(acct)?;
     let mut items = TrackedVec::<NetItem>::new();
     for (i, edit) in first.edits.iter().enumerate() {
