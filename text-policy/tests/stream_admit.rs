@@ -595,55 +595,56 @@ fn streaming_seg_check_matches_check_segmentation_edge_cases() {
 
     // Helper: verify whole-text Policy::admit refuses at paste-debris@1 with exact locations and
     // edited scalars, and that AdmitStream agrees at 1-byte, 3-byte, and LF chunk splits.
-    let check_case =
-        |label: &str, input: &str, expected: &[(Vec<std::ops::Range<usize>>, char)]| {
-            let adm = prose.admit(Input::str(input), &opts).expect("whole admit");
-            let Admission::Refuse(refused) = &adm else {
-                panic!("{label}: expected refusal, got pass");
-            };
-            assert_eq!(
-                refused.at(),
-                CheckPoint::Repair(RuleId::PASTE_DEBRIS_V1),
-                "{label}: wrong checkpoint"
-            );
-            let got: Vec<(Vec<std::ops::Range<usize>>, char)> = refused
-                .findings(ed)
-                .iter()
-                .map(|f| {
-                    assert_eq!(
-                        f.primary(),
-                        Some(&Reason::RepairConflict {
-                            id: RuleId::PASTE_DEBRIS_V1,
-                            cause: ConflictCause::ChangesGraphemeSegmentation,
-                        }),
-                        "{label}: wrong reason"
-                    );
-                    let spans = match f.location() {
-                        Location::Exact(r) => vec![r],
-                        Location::Disjoint(sp) => sp.iter().collect(),
-                        other => panic!("{label}: unexpected location {other:?}"),
-                    };
-                    let (ch, _) = f.edited().expect("edited metadata");
-                    (spans, ch)
-                })
-                .collect();
-            assert_eq!(got.as_slice(), expected, "{label}: violations differ");
-
-            let whole_summary = summarize_whole(adm);
-            for (split_name, chunks) in [
-                ("1b", split_fixed(input.as_bytes(), 1)),
-                ("3b", split_fixed(input.as_bytes(), 3)),
-                ("lf", split_lf(input.as_bytes())),
-            ] {
-                let (sadm, sout) =
-                    run_stream(&prose, StreamEncoding::Utf8, sopts, &chunks).expect("stream admit");
-                assert_same_decision(
-                    &format!("{label}/{split_name}"),
-                    &whole_summary,
-                    &summarize_stream(sadm, sout),
-                );
-            }
+    let check_case = |label: &str, input: &str, expected: &[(&[std::ops::Range<usize>], char)]| {
+        let adm = prose.admit(Input::str(input), &opts).expect("whole admit");
+        let Admission::Refuse(refused) = &adm else {
+            panic!("{label}: expected refusal, got pass");
         };
+        assert_eq!(
+            refused.at(),
+            CheckPoint::Repair(RuleId::PASTE_DEBRIS_V1),
+            "{label}: wrong checkpoint"
+        );
+        let got: Vec<(Vec<std::ops::Range<usize>>, char)> = refused
+            .findings(ed)
+            .iter()
+            .map(|f| {
+                assert_eq!(
+                    f.primary(),
+                    Some(&Reason::RepairConflict {
+                        id: RuleId::PASTE_DEBRIS_V1,
+                        cause: ConflictCause::ChangesGraphemeSegmentation,
+                    }),
+                    "{label}: wrong reason"
+                );
+                let spans = match f.location() {
+                    Location::Exact(r) => vec![r],
+                    Location::Disjoint(sp) => sp.iter().collect(),
+                    other => panic!("{label}: unexpected location {other:?}"),
+                };
+                let (ch, _) = f.edited().expect("edited metadata");
+                (spans, ch)
+            })
+            .collect();
+        let got_refs: Vec<(&[std::ops::Range<usize>], char)> =
+            got.iter().map(|(s, c)| (s.as_slice(), *c)).collect();
+        assert_eq!(got_refs.as_slice(), expected, "{label}: violations differ");
+
+        let whole_summary = summarize_whole(adm);
+        for (split_name, chunks) in [
+            ("1b", split_fixed(input.as_bytes(), 1)),
+            ("3b", split_fixed(input.as_bytes(), 3)),
+            ("lf", split_lf(input.as_bytes())),
+        ] {
+            let (sadm, sout) =
+                run_stream(&prose, StreamEncoding::Utf8, sopts, &chunks).expect("stream admit");
+            assert_same_decision(
+                &format!("{label}/{split_name}"),
+                &whole_summary,
+                &summarize_stream(sadm, sout),
+            );
+        }
+    };
 
     // 1. Adjacent deletion U+200B U+200C before U+200D (si_Sinh.textproto / fill/distinct-common
     //    pattern): right edge of space must keep old_at_edge=true from U+200B, not overwrite with
@@ -651,7 +652,7 @@ fn streaming_seg_check_matches_check_segmentation_edge_cases() {
     check_case(
         "adj_del_zwsp_zwnj_before_zwj",
         " \u{200B}\u{200C}\u{200D} ",
-        &[(vec![0..1, 7..10], '\u{200B}')],
+        &[(&[0..1, 7..10], '\u{200B}')],
     );
 
     // 2. Deleted extender U+200C after tab before U+200D (IdnaTest.txt pattern): left-edge
@@ -659,7 +660,7 @@ fn streaming_seg_check_matches_check_segmentation_edge_cases() {
     check_case(
         "tab_zwnj_zwj_left_edge",
         "\t\u{200C}\u{200D}.",
-        &[(vec![1..7], '\u{200C}')],
+        &[(std::slice::from_ref(&(1..7)), '\u{200C}')],
     );
 
     // 3. Adjacent deletion U+200B U+200C after LF before U+200D U+200C U+0BC7
@@ -667,7 +668,7 @@ fn streaming_seg_check_matches_check_segmentation_edge_cases() {
     check_case(
         "lf_zwsp_zwnj_zwj_vowel",
         "\n\u{200B}\u{200C}\u{200D}\u{200C}\u{0BC7}",
-        &[(vec![4..16], '\u{200B}')],
+        &[(std::slice::from_ref(&(4..16)), '\u{200B}')],
     );
 
     // 4. Left-touching edit before an after-cluster conflict (het/joiners_3way pattern):
@@ -677,8 +678,8 @@ fn streaming_seg_check_matches_check_segmentation_edge_cases() {
         "joiners_3way_edited_scalar",
         &joiners,
         &[
-            (vec![0..6], '\u{200C}'),
-            (vec![3..6, 9..15, 18..24], '\u{200C}'),
+            (std::slice::from_ref(&(0..6)), '\u{200C}'),
+            (&[3..6, 9..15, 18..24], '\u{200C}'),
         ],
     );
 }

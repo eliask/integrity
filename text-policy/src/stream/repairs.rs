@@ -2534,7 +2534,7 @@ impl StreamingSegCheck {
             {
                 if old {
                     let mut spans = self.after_cluster_spans.clone();
-                    if !spans.as_slice().last().is_some_and(|r| r.end == end) {
+                    if spans.as_slice().last().is_none_or(|r| r.end != end) {
                         spans.push(at..end);
                     }
                     self.pending_after = Some(PendingAfterConflict {
@@ -2819,7 +2819,7 @@ impl StreamingSegCheck {
         let last_end = in_start.saturating_add(count.saturating_mul(step));
         if self.pending_before.is_some() {
             // Let `step_before_scalar` flush `pending_before` at the exact cluster boundary.
-            for off in (mid_start..last_start).step_by(step as usize) {
+            for off in (mid_start..last_start).step_by(s.len()) {
                 let old = self.step_before_scalar(scalar, off, acct, &mut *on_conflict)?;
                 if self.stopped {
                     return Ok(());
