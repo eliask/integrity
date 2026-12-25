@@ -317,6 +317,40 @@ fn decode_str<'a>(text: &'a str, orig_info: SourceInfo, dec_info: SourceInfo) ->
     })
 }
 
+/// Classify the maximal ill-formed UTF-8 subsequence starting at `pos` in `bytes`.
+///
+/// Called only after `std::str::from_utf8` fails at `err.valid_up_to() == pos`.
+pub(crate) fn classify_utf8_error_at(bytes: &[u8], pos: usize) -> (usize, usize) {
+    let Some(&b0) = bytes.get(pos) else {
+        return (pos, pos);
+    };
+    let (expected_cont, second_range) = match b0 {
+        0xC2..=0xDF => (1usize, 0x80u8..=0xBF),
+        0xE0 => (2, 0xA0..=0xBF),
+        0xE1..=0xEC | 0xEE..=0xEF => (2, 0x80..=0xBF),
+        0xED => (2, 0x80..=0x9F),
+        0xF0 => (3, 0x90..=0xBF),
+        0xF1..=0xF3 => (3, 0x80..=0xBF),
+        0xF4 => (3, 0x80..=0x8F),
+        _ => return (pos, pos + 1),
+    };
+    for k in 1..=expected_cont {
+        let cont_pos = pos + k;
+        let Some(&bk) = bytes.get(cont_pos) else {
+            return (pos, cont_pos);
+        };
+        let valid = if k == 1 {
+            second_range.contains(&bk)
+        } else {
+            (0x80..=0xBF).contains(&bk)
+        };
+        if !valid {
+            return (pos, cont_pos);
+        }
+    }
+    (pos, (pos + 1).min(bytes.len()))
+}
+
 fn decode_utf8_bytes<'a>(
     bytes: &'a [u8],
     consumed_signature: Option<Span>,
@@ -324,51 +358,16 @@ fn decode_utf8_bytes<'a>(
     dec_info: SourceInfo,
 ) -> IngressDecode<'a> {
     let original_id = orig_info.id();
-    let text_start = if consumed_signature.is_some() { 3 } else { 0 };
-    let mut pos = text_start;
-
-    while let Some(&b0) = bytes.get(pos) {
-        let (expected_cont, second_range) = match b0 {
-            0x00..=0x7F => {
-                pos += 1;
-                continue;
-            }
-            0xC2..=0xDF => (1usize, 0x80u8..=0xBF),
-            0xE0 => (2, 0xA0..=0xBF),
-            0xE1..=0xEC | 0xEE..=0xEF => (2, 0x80..=0xBF),
-            0xED => (2, 0x80..=0x9F),
-            0xF0 => (3, 0x90..=0xBF),
-            0xF1..=0xF3 => (3, 0x80..=0xBF),
-            0xF4 => (3, 0x80..=0x8F),
-            _ => {
-                return utf8_failure(original_id, pos, pos + 1);
-            }
-        };
-
-        for k in 1..=expected_cont {
-            let cont_pos = pos + k;
-            let Some(&bk) = bytes.get(cont_pos) else {
-                return utf8_failure(original_id, pos, cont_pos);
-            };
-
-            let valid = if k == 1 {
-                second_range.contains(&bk)
-            } else {
-                (0x80..=0xBF).contains(&bk)
-            };
-            if !valid {
-                return utf8_failure(original_id, pos, cont_pos);
-            }
+    let full = match std::str::from_utf8(bytes) {
+        Ok(full) => full,
+        Err(err) => {
+            let (start, end) = classify_utf8_error_at(bytes, err.valid_up_to());
+            return utf8_failure(original_id, start, end);
         }
-
-        pos += 1 + expected_cont;
-    }
-
-    let Some(tail) = bytes.get(text_start..) else {
-        return IngressDecode::Failed(Exhaustion::InputBytes);
     };
-    let Ok(text) = std::str::from_utf8(tail) else {
-        return utf8_failure(original_id, text_start, bytes.len());
+    let text_start = if consumed_signature.is_some() { 3 } else { 0 };
+    let Some(text) = full.get(text_start..) else {
+        return IngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Ok(decoded_len) = Offset::try_from(text.len()) else {
         return IngressDecode::Failed(Exhaustion::InputBytes);
