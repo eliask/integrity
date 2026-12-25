@@ -672,6 +672,7 @@ pub(crate) fn admit<'a>(
     test,
     feature = "edition-u18",
     feature = "emoji-data",
+    feature = "pack-arabic-script",
     feature = "pack-latin-text",
     feature = "pack-greek-text",
     feature = "pack-cyrillic-text",
@@ -703,6 +704,7 @@ impl Modes {
     test,
     feature = "edition-u18",
     feature = "emoji-data",
+    feature = "pack-arabic-script",
     feature = "pack-latin-text",
     feature = "pack-greek-text",
     feature = "pack-cyrillic-text",
@@ -851,12 +853,12 @@ impl Stages<'_> {
     ) -> Result<StageOutcome, Exhaustion> {
         let plan = self.policy.plan();
         let edition = plan.edition;
-        let packs = self.policy.repertoire().pack_set();
+        let repertoire = self.policy.repertoire();
         let output_limit = self.options.output_bytes();
         if self.modes.fast_path
             && plan.supports_clean_fast_path()
             && let Some(cert) =
-                crate::fast_path::try_clean_fast_path(plan, packs, decoded, output_limit)?
+                crate::fast_path::try_clean_fast_path(plan, repertoire, decoded, output_limit)?
         {
             return Ok(StageOutcome::Pass {
                 changed: false,
@@ -961,7 +963,8 @@ impl Stages<'_> {
         check(
             edition,
             plan.candidate_matchers(),
-            packs,
+            repertoire,
+            plan.delegated,
             candidate,
             self.start,
             &self.edit_map,
@@ -1028,7 +1031,8 @@ impl Stages<'_> {
                 check(
                     edition,
                     plan.output_matchers_after_nfc(),
-                    packs,
+                    repertoire,
+                    plan.delegated,
                     output,
                     self.start,
                     &self.edit_map,
@@ -1040,7 +1044,8 @@ impl Stages<'_> {
                 check(
                     edition,
                     plan.postcondition_matchers(),
-                    packs,
+                    repertoire,
+                    plan.delegated,
                     output,
                     self.start,
                     &self.edit_map,
@@ -1123,7 +1128,8 @@ impl Stages<'_> {
 fn check(
     edition: Edition,
     matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
-    packs: Option<&crate::PackSet>,
+    repertoire: &crate::Repertoire,
+    delegated: crate::profile::repertoire::DelegatedClasses,
     text: &str,
     start: Start,
     edit_map: &EditMap,
@@ -1132,7 +1138,7 @@ fn check(
     acct: &mut Accounting<'_>,
 ) -> Result<(), Exhaustion> {
     for entry in matchers {
-        let matcher = Matcher::of(entry.matcher, packs)?;
+        let matcher = Matcher::of(entry.matcher, repertoire, delegated)?;
         matchers::run(edition, text, start, matcher, acct, |event, _| {
             let Event::Complete { span, kind, .. } = event else {
                 return Ok(());
@@ -1486,6 +1492,7 @@ pub(crate) fn consumed_signature_on_invalid_encoding(
     test,
     feature = "edition-u18",
     feature = "emoji-data",
+    feature = "pack-arabic-script",
     feature = "pack-latin-text",
     feature = "pack-greek-text",
     feature = "pack-cyrillic-text",
@@ -1664,17 +1671,13 @@ mod tests {
         // A shorter repertoire match sorts before a longer rule match at the same start.
         let latin = PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
-            .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
+            .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
             .build()
             .unwrap();
-        let refused = refuse(&latin, "a\u{E0068}\u{E0069}", &OPTIONS);
+        let refused = refuse(&latin, "\u{0430}b", &OPTIONS);
         assert_eq!(
             witnesses(&refused),
-            [
-                "repertoire@1 E[1,5)",
-                "tag-payloads@1 E[1,9)",
-                "repertoire@1 E[5,9)"
-            ]
+            ["repertoire@1 E[0,2)", "mixed-script-words@1 E[0,3)"]
         );
     }
 
@@ -1851,6 +1854,7 @@ mod tests {
     #[test]
     fn the_fast_path_gives_the_full_path_result_across_fields_packs_and_options() {
         let repertoires = [
+            ("arabic", PackSet::single(PackId::ARABIC_SCRIPT_V1)),
             ("latin", PackSet::single(PackId::LATIN_TEXT_V1)),
             ("greek", PackSet::single(PackId::GREEK_TEXT_V1)),
             ("cyrillic", PackSet::single(PackId::CYRILLIC_TEXT_V1)),
@@ -2180,7 +2184,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(latin, 1384);
-        assert_eq!(union, 36528);
+        assert_eq!(latin, 1402);
+        assert_eq!(union, 36546);
     }
 }

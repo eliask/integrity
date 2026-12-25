@@ -7,7 +7,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::Edition;
 use crate::profile::CompiledPlan;
-use crate::profile::repertoire::check_repertoire_features;
+use crate::profile::repertoire::{check_repertoire_features, first_ineligible_scalar};
 use crate::{BuildError, Input, Options, PackSet, Repertoire, RuleId, Unit, UnknownId};
 
 /// The largest bound a policy accepts (`2^53 - 1`), which every binding represents exactly.
@@ -449,6 +449,7 @@ pub struct PolicyBuilder {
     edition: Edition,
     rules: RuleTable,
     repertoire: Repertoire,
+    repertoire_error: Option<BuildError>,
     limits: Limits,
     bom: BomMode,
 }
@@ -461,6 +462,7 @@ impl PolicyBuilder {
             edition,
             rules: [Action::Permit; RULE_COUNT],
             repertoire: Repertoire::unrestricted(),
+            repertoire_error: None,
             limits: Limits::default(),
             bom: BomMode::Text,
         }
@@ -511,6 +513,29 @@ impl PolicyBuilder {
     #[must_use]
     pub fn repertoire(mut self, repertoire: Repertoire) -> Self {
         self.repertoire = repertoire;
+        self.repertoire_error = None;
+        self
+    }
+
+    /// Add one explicit Unicode scalar value to the repertoire (replacing an unrestricted
+    /// repertoire on the first call, while keeping any selected packs).
+    #[must_use]
+    pub fn repertoire_scalar(self, scalar: char) -> Self {
+        self.repertoire_scalar_range(scalar, scalar)
+    }
+
+    /// Add an inclusive range of Unicode scalar values (`start..=end`) to the repertoire,
+    /// sorting and coalescing spans. The first call replaces an unrestricted repertoire; any
+    /// selected packs are kept. Eligibility under the builder's edition is checked in
+    /// [`Self::build`].
+    #[must_use]
+    pub fn repertoire_scalar_range(mut self, start: char, end: char) -> Self {
+        if self.repertoire_error.is_none() {
+            match self.repertoire.clone().with_scalar_range(start, end) {
+                Ok(repertoire) => self.repertoire = repertoire,
+                Err(error) => self.repertoire_error = Some(error),
+            }
+        }
         self
     }
 
@@ -528,9 +553,17 @@ impl PolicyBuilder {
     }
 
     pub fn build(self) -> Result<Policy, BuildError> {
+        if let Some(error) = self.repertoire_error {
+            return Err(error);
+        }
         let repertoire = self.repertoire;
         if repertoire.pack_set().is_some_and(PackSet::is_empty) {
             return Err(BuildError::EmptyPacks);
+        }
+        for span in repertoire.scalar_set().iter() {
+            if let Some(scalar) = first_ineligible_scalar(self.edition, span) {
+                return Err(BuildError::IneligibleRepertoireScalar(scalar));
+            }
         }
         for (index, &action) in self.rules.iter().enumerate() {
             let Some(&rule) = RuleId::ALL.get(index) else {
@@ -646,6 +679,11 @@ impl Policy {
     ///
     /// [`BuildError::AllocationFailed`] when the new pinned string cannot be allocated.
     pub fn with_edition(&self, edition: Edition) -> Result<Self, BuildError> {
+        for span in self.repertoire.scalar_set().iter() {
+            if let Some(scalar) = first_ineligible_scalar(edition, span) {
+                return Err(BuildError::IneligibleRepertoireScalar(scalar));
+            }
+        }
         Self::from_parts(
             edition,
             self.repertoire.clone(),
@@ -677,6 +715,7 @@ impl Policy {
             edition: self.edition,
             rules: self.rules,
             repertoire: self.repertoire,
+            repertoire_error: None,
             limits: self.limits,
             bom: self.bom,
         }

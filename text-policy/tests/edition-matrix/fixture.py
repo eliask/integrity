@@ -79,7 +79,7 @@ DELTA = (
 # The generators check each edition's data against these counts; the delta changes them.
 CHECKS = {
     "flag_tag_ids": 5685,  # fi99
-    "latin_clean_singletons": 1385,  # U+A7DE
+    "latin_clean_singletons": 1403,  # U+A7DE
     "word_script_states": 15,  # Cyrillic+Latin
 }
 

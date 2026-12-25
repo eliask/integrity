@@ -549,7 +549,7 @@ note = "One occurrence per run, however far it exceeds six marks; the run length
 id = "ogham-cjk-spacing"
 status = "matches only"
 facts = ["rule/nonstandard-separators@1"]
-tests = ["nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions", "ideographic_space_context_agrees_for_every_admitted_scalar"]
+tests = ["nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions"]
 note = "An ideographic space beside CJK text passes without a fact."
 
 [[mechanism]]

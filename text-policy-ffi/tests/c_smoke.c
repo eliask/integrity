@@ -704,6 +704,22 @@ int main(void) {
         check(check_len == strlen(passed) && memcmp(check_buf, passed, check_len) == 0, "check pass JSON");
     }
 
+    /* Explicit scalar range builder check (ABI 1.0 addition). */
+    {
+        TpPolicyBuilder *sb = NULL;
+        TpPolicy *sp = NULL;
+        check(tp_policy_builder_new(TP_STR("u18.0.0-e18.0-cldr49-r1"), &sb) == TP_STATUS_OK, "scalar builder new");
+        check(tp_policy_builder_repertoire_scalar_range(sb, 0x2212, 0x2212) == TP_STATUS_OK, "add U+2212");
+        check(tp_policy_builder_repertoire_pack(sb, TP_STR("latin-text@1")) == TP_STATUS_OK, "add latin pack after scalar");
+        check(tp_policy_builder_repertoire_scalar_range(sb, 0x0009, 0x0009) == TP_STATUS_POLICY_ERROR, "reject ineligible TAB");
+        check(tp_policy_builder_build(sb, &sp) == TP_STATUS_OK, "build scalar policy");
+        tp_policy_builder_free(sb);
+        const uint8_t *sp_str = NULL;
+        size_t sp_len = 0;
+        check(tp_policy_string(sp, &sp_str, &sp_len) == TP_STATUS_OK, "scalar policy string");
+        tp_policy_free(sp);
+    }
+
     tp_policy_free(policy);
     return 0;
 }

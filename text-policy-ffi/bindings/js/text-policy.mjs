@@ -91,6 +91,7 @@ export const POLICY_ERROR_NO_REPAIR = 10;
 export const POLICY_ERROR_CONFLICTING_LIMITS = 11;
 export const POLICY_ERROR_INTEGER_OUT_OF_RANGE = 12;
 export const POLICY_ERROR_FEATURE_DISABLED = 13;
+export const POLICY_ERROR_INVALID_REPERTOIRE_SCALAR = 14;
 
 // The growable structs start with their `uint32_t size`, which the binding sets.
 const OPTIONS_STRUCT_SIZE = 32;
@@ -163,6 +164,36 @@ const EXPERIMENTAL_EXPORTS = [
   "tp_scalar_name",
 ];
 
+const SCALAR_HEX_RE = /^u([0-9a-f]{4}|[1-9a-f][0-9a-f]{4,5})$/;
+const SCALAR_LIKE_RE = /^u[0-9a-fA-F]/;
+
+function parseScalarSpan(item) {
+  if (typeof item !== "string" || item.includes("@") || (!SCALAR_LIKE_RE.test(item) && !item.includes(".."))) {
+    return null;
+  }
+  const parts = item.split("..");
+  if (parts.length !== 1 && parts.length !== 2) {
+    throw new TextPolicyError(STATUS_POLICY_ERROR, `invalid scalar span ${JSON.stringify(item)}`);
+  }
+  const values = parts.map((part) => {
+    const match = SCALAR_HEX_RE.exec(part);
+    if (!match) {
+      throw new TextPolicyError(STATUS_POLICY_ERROR, `invalid scalar span ${JSON.stringify(item)}`);
+    }
+    const cp = Number.parseInt(match[1], 16);
+    if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+      throw new TextPolicyError(STATUS_POLICY_ERROR, `invalid scalar value in ${JSON.stringify(item)}`);
+    }
+    return cp;
+  });
+  const start = values[0];
+  const end = values[values.length - 1];
+  if (start > end || (start <= 0xd7ff && end >= 0xe000)) {
+    throw new TextPolicyError(STATUS_POLICY_ERROR, `invalid scalar range ${JSON.stringify(item)}`);
+  }
+  return [start, end];
+}
+
 // Builder constants of the C ABI, by the names the policy string uses.
 const ACTIONS = { permit: 1, reject: 2, repair: 3 };
 const UNITS = { bytes: 1, scalars: 2, utf16: 3, graphemes: 4 };
@@ -207,6 +238,7 @@ const POLICY_ERROR_NAMES = {
   [POLICY_ERROR_CONFLICTING_LIMITS]: "POLICY_ERROR_CONFLICTING_LIMITS",
   [POLICY_ERROR_INTEGER_OUT_OF_RANGE]: "POLICY_ERROR_INTEGER_OUT_OF_RANGE",
   [POLICY_ERROR_FEATURE_DISABLED]: "POLICY_ERROR_FEATURE_DISABLED",
+  [POLICY_ERROR_INVALID_REPERTOIRE_SCALAR]: "POLICY_ERROR_INVALID_REPERTOIRE_SCALAR",
 };
 
 // The input encodings by name: the names an admission record's `ingress.encoding` uses.
@@ -1035,10 +1067,19 @@ class WasmRuntime {
           throw new TextPolicyError(STATUS_POLICY_ERROR, "select at least one repertoire pack");
         }
         for (const pack of repertoire) {
-          const status = this.withId(pack, "pack", (ptr, len) =>
-            this.exports.tp_policy_builder_repertoire_pack(builder, ptr, len),
-          );
-          check(status, "tp_policy_builder_repertoire_pack", `pack ${JSON.stringify(pack)}`);
+          const span = parseScalarSpan(pack);
+          if (span !== null) {
+            check(
+              this.exports.tp_policy_builder_repertoire_scalar_range(builder, span[0], span[1]),
+              "tp_policy_builder_repertoire_scalar_range",
+              `scalar span ${JSON.stringify(pack)}`,
+            );
+          } else {
+            const status = this.withId(pack, "pack", (ptr, len) =>
+              this.exports.tp_policy_builder_repertoire_pack(builder, ptr, len),
+            );
+            check(status, "tp_policy_builder_repertoire_pack", `pack ${JSON.stringify(pack)}`);
+          }
         }
       } else if (typeof repertoire === "string") {
         throw new TextPolicyError(
@@ -1704,6 +1745,7 @@ export async function loadTextPolicy(wasmSource) {
     POLICY_ERROR_CONFLICTING_LIMITS,
     POLICY_ERROR_INTEGER_OUT_OF_RANGE,
     POLICY_ERROR_FEATURE_DISABLED,
+    POLICY_ERROR_INVALID_REPERTOIRE_SCALAR,
     TextPolicyError,
     Options: BoundOptions,
     Policy: {

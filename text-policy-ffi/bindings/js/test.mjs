@@ -1843,7 +1843,7 @@ test("a refusal groups its findings in UTF-16 units and says what it did not che
     assert.deepEqual([second.scalar, second.name], [0x200b, "ZERO WIDTH SPACE"]);
     assert.deepEqual(
       second.reasons.map((reason) => reason.id),
-      ["invisibles@1", "paste-debris@1", "repertoire:outside_repertoire"],
+      ["invisibles@1", "paste-debris@1"],
     );
     assert.deepEqual(refused.findings.checks_not_run, ["normalization", "limits"]);
     const { explanation, nextStep } = tp.explain(second.reasons[0].id);
@@ -2125,5 +2125,38 @@ test("a long parse diagnostic arrives whole", () => {
       err.status === STATUS_POLICY_ERROR &&
       err.kindName === "POLICY_ERROR_UNKNOWN_ID" &&
       err.message === `unknown preset, rule or pack ID: ${id} (bytes ${start}..${start + id.length})`,
+  );
+});
+
+test("repertoire scalar spans and arabic-script@1 round-trip", () => {
+  const mixed = tp.Policy.build({
+    edition: EDITION_ID,
+    preset: "prose@1",
+    repertoire: ["u2212", "latin-text@1", "u00b2..u00b3"],
+  });
+  try {
+    assert.ok(mixed.policyString().includes(":latin-text@1+u00b2..u00b3+u2212:"));
+    assert.deepEqual(mixed.settings().repertoire, ["latin-text@1", "u00b2..u00b3", "u2212"]);
+    assert.equal(mixed.admit("\u22121 x\u00b2", mixed.optionsForText(64)).outcome, OUTCOME_PASS);
+  } finally {
+    mixed.dispose();
+  }
+  const bare = tp.Policy.build({ edition: EDITION_ID, repertoire: ["u2212"] });
+  try {
+    assert.deepEqual(bare.settings().repertoire, ["u2212"]);
+    assert.equal(bare.admit("\u2212", bare.optionsForText(16)).outcome, OUTCOME_PASS);
+    assert.equal(bare.admit("a", bare.optionsForText(16)).outcome, OUTCOME_REFUSE);
+  } finally {
+    bare.dispose();
+  }
+  const arab = tp.Policy.build({ edition: EDITION_ID, preset: "prose@1", repertoire: ["arabic-script@1"] });
+  try {
+    assert.equal(arab.admit("\u0645\u064e\u0631\u0652\u062d\u064e\u0628\u064b\u0627", arab.optionsForText(64)).outcome, OUTCOME_PASS);
+  } finally {
+    arab.dispose();
+  }
+  assert.throws(
+    () => tp.Policy.parse("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u0009:95ed0308097cd673"),
+    (err) => err.status === STATUS_POLICY_ERROR && err.kind === tp.POLICY_ERROR_INVALID_REPERTOIRE_SCALAR && !err.isUnavailable(),
   );
 });

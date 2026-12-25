@@ -13,8 +13,8 @@ use std::ops::Range;
 
 use super::{Operation, Recipe, Selector, TransformError, clean, run};
 use crate::{
-    Action, Admission, BomMode, Input, Location, MatchKind, OperationError, Options, Policy,
-    Reason, Refused, RuleId, Subject,
+    Action, Admission, BomMode, Input, Location, MatchKind, OperationError, Options, PackId,
+    Policy, Reason, Refused, RuleId, Subject,
 };
 
 /// The most trials one suggestion makes. A refusal keeps only its first violations, so each
@@ -279,7 +279,11 @@ impl Wanted {
     /// read for a file's signature only when `encoded` is set: the input was encoded bytes, which
     /// a signature marks, and this is the first refusal read, since a later trial's text has none.
     /// In a string, such as copied text, it is an invisible character like any other.
-    fn read(&mut self, refused: &Refused, text: &str, encoded: bool) {
+    fn read(&mut self, refused: &Refused, text: &str, encoded: bool, policy: &Policy) {
+        let has_arabic_pack = policy
+            .repertoire()
+            .pack_set()
+            .is_some_and(|p| p.contains(PackId::ARABIC_SCRIPT_V1));
         for violation in refused.violations() {
             let scalar = violation.reason().kind().and_then(MatchKind::scalar);
             // A refused ligature, by a rule or the repertoire, is spelled as letters.
@@ -287,6 +291,18 @@ impl Wanted {
                 && LIGATURES.iter().any(|&(ligature, _)| ligature == c)
             {
                 push(&mut self.ligatures, c);
+                continue;
+            }
+            // Under arabic-script@1, an Arabic Presentation Form is refused as a compatibility
+            // duplicate; suggest NFKC so it folds to its base letters.
+            if has_arabic_pack
+                && let Reason::OutsideRepertoire {
+                    kind: MatchKind::OutsideRepertoire { scalar },
+                } = violation.reason()
+                && matches!(*scalar, '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}')
+                && super::has_compatibility_decomposition(policy.edition(), *scalar)
+            {
+                self.nfkc = true;
                 continue;
             }
             let Reason::Rule { id, kind } = violation.reason() else {
@@ -608,7 +624,7 @@ pub fn suggest_cleaning<'a>(
         input,
         Input::Utf8Bytes(_) | Input::Utf16LeBytes(_) | Input::Utf16BeBytes(_)
     );
-    wanted.read(refused, text, encoded);
+    wanted.read(refused, text, encoded, policy);
     if wanted.marks {
         let repairs = policy.rules().any(|(_, action)| action == Action::Repair);
         suggestion.manual.push(Manual::DirectionMarks {
@@ -657,7 +673,7 @@ pub fn suggest_cleaning<'a>(
             Ok(cleaned) => match cleaned.admission() {
                 Admission::Pass(_) => Trial::Accepted,
                 Admission::Refuse(still) => {
-                    wanted.read(still, cleaned.transformed().as_str(), false);
+                    wanted.read(still, cleaned.transformed().as_str(), false, &checking);
                     Trial::Refused(Box::new(still.clone()))
                 }
             },

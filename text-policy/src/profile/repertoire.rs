@@ -4,20 +4,314 @@ use std::fmt;
 use crate::Edition;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
-use crate::matchers::context::{CJK_PUNCTUATION, is_fullwidth_ascii};
+use crate::matchers::context::{CJK_PUNCTUATION, is_direction_mark};
 use crate::matchers::{Emit, Event};
-#[cfg(any(
-    feature = "pack-latin-text",
-    feature = "pack-greek-text",
-    feature = "pack-cyrillic-text"
-))]
+use crate::policy::RuleTable;
 use crate::range_value;
-use crate::{BuildError, Exhaustion, MatchKind, UnknownId};
+use crate::{Action, BuildError, Exhaustion, MatchKind, RuleId, UnknownId};
+use bounded_unicode::{ScalarClasses, ScriptSet};
 
-const IDEOGRAPHIC_SPACE: char = '\u{3000}';
+/// Maximum number of explicit scalar spans in one repertoire.
+pub const MAX_REPERTOIRE_SPANS: usize = 64;
+
+/// One inclusive range of Unicode scalar values in a repertoire's explicit scalar list.
+///
+/// Spans never cross the surrogate gap (`U+D800..=U+DFFF`).
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+pub struct ScalarSpan {
+    start: char,
+    end: char,
+}
+
+impl ScalarSpan {
+    /// Construct an inclusive scalar span `start..=end`.
+    ///
+    /// Returns `Err(BuildError::InvalidScalarRange)` when `start > end` or when the range
+    /// crosses the surrogate gap (`start <= U+D7FF && end >= U+E000`).
+    pub const fn new(start: char, end: char) -> Result<Self, BuildError> {
+        let lo = start as u32;
+        let hi = end as u32;
+        if lo > hi || (lo <= 0xD7FF && hi >= 0xE000) {
+            return Err(BuildError::InvalidScalarRange);
+        }
+        Ok(Self { start, end })
+    }
+
+    pub const fn single(scalar: char) -> Self {
+        Self {
+            start: scalar,
+            end: scalar,
+        }
+    }
+
+    pub const fn start(self) -> char {
+        self.start
+    }
+
+    pub const fn end(self) -> char {
+        self.end
+    }
+
+    pub const fn contains(self, scalar: char) -> bool {
+        (self.start as u32) <= (scalar as u32) && (scalar as u32) <= (self.end as u32)
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = char> {
+        (u32::from(self.start)..=u32::from(self.end)).filter_map(char::from_u32)
+    }
+}
+
+impl fmt::Debug for ScalarSpan {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, out)
+    }
+}
+
+impl fmt::Display for ScalarSpan {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.start == self.end {
+            write!(out, "u{:04x}", u32::from(self.start))
+        } else {
+            write!(
+                out,
+                "u{:04x}..u{:04x}",
+                u32::from(self.start),
+                u32::from(self.end)
+            )
+        }
+    }
+}
+
+/// Canonical list of sorted, disjoint, non-adjacent (coalesced) [`ScalarSpan`] values, capped
+/// at [`MAX_REPERTOIRE_SPANS`].
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub struct ScalarSet {
+    spans: Vec<ScalarSpan>,
+}
+
+impl ScalarSet {
+    pub const fn empty() -> Self {
+        Self { spans: Vec::new() }
+    }
+
+    /// Build a canonical [`ScalarSet`] by sorting and coalescing overlapping or adjacent spans.
+    pub fn from_spans(spans: impl IntoIterator<Item = ScalarSpan>) -> Result<Self, BuildError> {
+        let mut list: Vec<ScalarSpan> = spans.into_iter().collect();
+        if list.is_empty() {
+            return Ok(Self::empty());
+        }
+        list.sort_unstable_by_key(|s| (s.start as u32, s.end as u32));
+        let mut coalesced: Vec<ScalarSpan> = Vec::new();
+        for span in list {
+            if let Some(last) = coalesced.last_mut() {
+                let adjacent = last.end as u32 != 0xD7FF
+                    && (last.end as u32).saturating_add(1) >= span.start as u32;
+                if adjacent {
+                    if span.end as u32 > last.end as u32 {
+                        last.end = span.end;
+                    }
+                    continue;
+                }
+            }
+            coalesced.push(span);
+        }
+        if coalesced.len() > MAX_REPERTOIRE_SPANS {
+            return Err(BuildError::TooManyRepertoireSpans);
+        }
+        Ok(Self { spans: coalesced })
+    }
+
+    /// Insert one span, coalescing with overlapping or adjacent spans.
+    pub fn insert(&mut self, span: ScalarSpan) -> Result<(), BuildError> {
+        let mut next = self.spans.clone();
+        next.push(span);
+        *self = Self::from_spans(next)?;
+        Ok(())
+    }
+
+    pub fn spans(&self) -> &[ScalarSpan] {
+        &self.spans
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = ScalarSpan> + '_ {
+        self.spans.iter().copied()
+    }
+
+    pub fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    pub fn contains(&self, scalar: char) -> bool {
+        let cp = scalar as u32;
+        let idx = self.spans.partition_point(|s| (s.start as u32) <= cp);
+        idx.checked_sub(1)
+            .and_then(|i| self.spans.get(i))
+            .is_some_and(|s| cp <= s.end as u32)
+    }
+}
+
+/// Kind of advisory warning about an explicit scalar added to a restricted repertoire.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[non_exhaustive]
+pub enum RepertoireWarningKind {
+    /// A letter (`L*`) whose scripts do not overlap the scripts of the selected packs.
+    ForeignScriptLetter,
+    /// A character with a compatibility decomposition (NFKC changes it).
+    CompatibilityDecomposition,
+}
+
+impl RepertoireWarningKind {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::ForeignScriptLetter => "foreign-script-letter",
+            Self::CompatibilityDecomposition => "compatibility-decomposition",
+        }
+    }
+}
+
+/// Grouped advisory warning for a contiguous span of added scalars sharing a warning kind.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct RepertoireWarning {
+    kind: RepertoireWarningKind,
+    span: ScalarSpan,
+}
+
+impl RepertoireWarning {
+    pub const fn kind(&self) -> RepertoireWarningKind {
+        self.kind
+    }
+
+    pub const fn span(&self) -> ScalarSpan {
+        self.span
+    }
+
+    pub fn message(&self) -> String {
+        match self.kind {
+            RepertoireWarningKind::ForeignScriptLetter => {
+                format!(
+                    "{}: letter from a script outside the selected packs; mixed-script-words@1 still governs mixing inside words",
+                    self.span
+                )
+            }
+            RepertoireWarningKind::CompatibilityDecomposition => {
+                format!(
+                    "{}: has a compatibility decomposition (NFKC changes it); rules such as styled-alphanumerics@1 still apply",
+                    self.span
+                )
+            }
+        }
+    }
+}
+
+/// Whether `scalar` is eligible as an explicit repertoire addition under `edition`.
+///
+/// Gate 4: must be assigned (not `Cn`), not a noncharacter, not Private Use (`Co`), not `Cc`,
+/// not `White_Space`, not non-PCM `Cf`, not a combining mark (`Mn`/`Mc`/`Me`), and must have
+/// `NFC_Quick_Check = Yes`.
+pub(crate) fn is_eligible_repertoire_scalar(edition: Edition, scalar: char) -> bool {
+    let classes = edition.unicode().scalar_classes(scalar);
+    if classes.contains(ScalarClasses::CN)
+        || classes.contains(ScalarClasses::NONCHARACTER)
+        || classes.contains(ScalarClasses::CO)
+    {
+        return false;
+    }
+    if is_rule_governed_class(edition, scalar) {
+        return false;
+    }
+    if edition.unicode().is_mark(scalar) {
+        return false;
+    }
+    edition.unicode().is_nfc_quick_check_yes(scalar)
+}
+
+/// Find the first ineligible scalar in `span`, if any.
+pub(crate) fn first_ineligible_scalar(edition: Edition, span: ScalarSpan) -> Option<char> {
+    span.iter()
+        .find(|&c| !is_eligible_repertoire_scalar(edition, c))
+}
+
+/// Scripts covered by `packs` for foreign-script-letter warnings.
+fn pack_scripts(edition: Edition, packs: &PackSet) -> ScriptSet {
+    let mut set = ScriptSet::EMPTY;
+    let mut add = |name: &str| {
+        if let Some(script) = edition.unicode().script_from_name(name) {
+            set = set.insert(script);
+        }
+    };
+    for pack in packs.iter() {
+        match pack {
+            PackId::ARABIC_SCRIPT_V1 => add("Arab"),
+            PackId::LATIN_TEXT_V1 => add("Latn"),
+            PackId::GREEK_TEXT_V1 => add("Grek"),
+            PackId::CYRILLIC_TEXT_V1 => add("Cyrl"),
+            PackId::EAST_ASIAN_TEXT_V1 => {
+                for name in ["Hani", "Hira", "Kana", "Hang", "Bopo"] {
+                    add(name);
+                }
+            }
+        }
+    }
+    set
+}
+
+/// Advisory warnings for explicit scalar additions in `repertoire` under `edition`, grouped
+/// into contiguous spans per warning kind.
+pub fn repertoire_warnings(edition: Edition, repertoire: &Repertoire) -> Vec<RepertoireWarning> {
+    let scalars = repertoire.scalar_set();
+    if scalars.is_empty() {
+        return Vec::new();
+    }
+    let allowed_scripts = repertoire.pack_set().map(|p| pack_scripts(edition, p));
+    let mut foreign: Vec<ScalarSpan> = Vec::new();
+    let mut compat: Vec<ScalarSpan> = Vec::new();
+    let push_coalesced = |list: &mut Vec<ScalarSpan>, ch: char| {
+        if let Some(last) = list.last_mut()
+            && last.end as u32 != 0xD7FF
+            && (last.end as u32) + 1 == ch as u32
+        {
+            last.end = ch;
+            return;
+        }
+        list.push(ScalarSpan::single(ch));
+    };
+    for span in scalars.iter() {
+        for ch in span.iter() {
+            if let Some(allowed) = allowed_scripts
+                && let Some(scripts) = edition.unicode().letter_scripts(ch)
+                && !scripts.is_empty()
+                && !scripts.intersects(allowed)
+            {
+                push_coalesced(&mut foreign, ch);
+            }
+            if crate::transform::has_compatibility_decomposition(edition, ch) {
+                push_coalesced(&mut compat, ch);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(foreign.len() + compat.len());
+    for span in foreign {
+        out.push(RepertoireWarning {
+            kind: RepertoireWarningKind::ForeignScriptLetter,
+            span,
+        });
+    }
+    for span in compat {
+        out.push(RepertoireWarning {
+            kind: RepertoireWarningKind::CompatibilityDecomposition,
+            span,
+        });
+    }
+    out
+}
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum PackIdInner {
+    ArabicScriptV1,
     CyrillicTextV1,
     EastAsianTextV1,
     GreekTextV1,
@@ -29,6 +323,7 @@ enum PackIdInner {
 pub struct PackId(PackIdInner);
 
 impl PackId {
+    pub const ARABIC_SCRIPT_V1: Self = Self(PackIdInner::ArabicScriptV1);
     pub const LATIN_TEXT_V1: Self = Self(PackIdInner::LatinTextV1);
     pub const GREEK_TEXT_V1: Self = Self(PackIdInner::GreekTextV1);
     pub const CYRILLIC_TEXT_V1: Self = Self(PackIdInner::CyrillicTextV1);
@@ -36,6 +331,7 @@ impl PackId {
 
     /// All catalogue packs in canonical ASCII ID order.
     pub const ALL: &'static [Self] = &[
+        Self::ARABIC_SCRIPT_V1,
         Self::CYRILLIC_TEXT_V1,
         Self::EAST_ASIAN_TEXT_V1,
         Self::GREEK_TEXT_V1,
@@ -44,6 +340,7 @@ impl PackId {
 
     pub const fn as_str(&self) -> &'static str {
         match self.0 {
+            PackIdInner::ArabicScriptV1 => "arabic-script@1",
             PackIdInner::LatinTextV1 => "latin-text@1",
             PackIdInner::GreekTextV1 => "greek-text@1",
             PackIdInner::CyrillicTextV1 => "cyrillic-text@1",
@@ -68,6 +365,7 @@ impl PackId {
 
     const fn as_pack(&self) -> Pack {
         match self.0 {
+            PackIdInner::ArabicScriptV1 => Pack::ArabicScript,
             PackIdInner::LatinTextV1 => Pack::Latin,
             PackIdInner::GreekTextV1 => Pack::Greek,
             PackIdInner::CyrillicTextV1 => Pack::Cyrillic,
@@ -78,6 +376,7 @@ impl PackId {
     #[cfg(all(
         test,
         feature = "edition-u18",
+        feature = "pack-arabic-script",
         feature = "pack-latin-text",
         feature = "pack-greek-text",
         feature = "pack-cyrillic-text",
@@ -90,6 +389,7 @@ impl PackId {
     #[cfg(all(
         test,
         feature = "edition-u18",
+        feature = "pack-arabic-script",
         feature = "pack-latin-text",
         feature = "pack-greek-text",
         feature = "pack-cyrillic-text",
@@ -134,10 +434,41 @@ impl std::str::FromStr for PackId {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Pack {
+    ArabicScript,
     Latin,
     Greek,
     Cyrillic,
     EastAsian,
+}
+
+fn is_arabic_script_letter(tables: &PolicyTables, scalar: char) -> bool {
+    #[cfg(feature = "pack-arabic-script")]
+    {
+        range_value(tables.arabic_script_letters, scalar)
+    }
+    #[cfg(not(feature = "pack-arabic-script"))]
+    {
+        let _ = (tables, scalar);
+        false
+    }
+}
+
+const fn is_arabic_script_digit(scalar: char) -> bool {
+    matches!(scalar, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}')
+}
+
+/// TUS 18.0 Section 9.2 Arabic punctuation (excluding U+0640 tatweel and U+066D star).
+const fn is_arabic_script_punctuation(scalar: char) -> bool {
+    matches!(
+        scalar,
+        '\u{060C}' | '\u{061B}' | '\u{061F}' | '\u{06D4}' | '\u{066A}' | '\u{066B}' | '\u{066C}'
+    )
+}
+
+/// The 12 basic Arabic combining marks (U+064B..=U+0655, U+0670), admitted on any admitted
+/// Arabic `Lo` base letter.
+const fn is_arabic_script_mark(scalar: char) -> bool {
+    matches!(scalar, '\u{064B}'..='\u{0655}' | '\u{0670}')
 }
 
 #[cfg(feature = "pack-east-asian-text")]
@@ -180,6 +511,7 @@ fn mark_to_id(_tables: &PolicyTables, _mark: char) -> Option<u8> {
 impl Pack {
     fn contains_letter(self, tables: &PolicyTables, scalar: char) -> bool {
         match self {
+            Self::ArabicScript => is_arabic_script_letter(tables, scalar),
             Self::Latin => {
                 #[cfg(feature = "pack-latin-text")]
                 {
@@ -228,7 +560,9 @@ impl Pack {
     }
 
     fn contains(self, tables: &PolicyTables, scalar: char) -> bool {
-        shared(scalar)
+        shared(tables, scalar)
+            || (self == Self::ArabicScript
+                && (is_arabic_script_digit(scalar) || is_arabic_script_punctuation(scalar)))
             || (self == Self::EastAsian
                 && (CJK_PUNCTUATION.contains(scalar)
                     || EAST_ASIAN_SYMBOLS.contains(scalar)
@@ -238,6 +572,7 @@ impl Pack {
 
     fn marked_keys(self, tables: &'static PolicyTables) -> &'static [u32] {
         match self {
+            Self::ArabicScript => &[],
             Self::Latin => {
                 #[cfg(feature = "pack-latin-text")]
                 {
@@ -300,6 +635,7 @@ impl Pack {
     #[cfg(all(
         test,
         feature = "edition-u18",
+        feature = "pack-arabic-script",
         feature = "pack-latin-text",
         feature = "pack-greek-text",
         feature = "pack-cyrillic-text",
@@ -423,10 +759,14 @@ impl PackSet {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 enum RepertoireInner {
     Unrestricted,
-    Packs(PackSet),
+    Restricted {
+        packs: Option<PackSet>,
+        scalars: ScalarSet,
+    },
 }
 
-/// Explicit repertoire mode for a policy.
+/// Explicit repertoire mode for a policy: unrestricted (`any`), a non-empty union of packs,
+/// explicit scalar spans, or packs plus explicit scalar spans.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Repertoire(RepertoireInner);
 
@@ -436,18 +776,84 @@ impl Repertoire {
     }
 
     pub const fn packs(packs: PackSet) -> Self {
-        Self(RepertoireInner::Packs(packs))
+        Self(RepertoireInner::Restricted {
+            packs: Some(packs),
+            scalars: ScalarSet::empty(),
+        })
     }
 
-    pub(crate) const fn is_unrestricted(&self) -> bool {
+    /// Construct a bare scalar-list repertoire (no packs, no shared symbols).
+    pub fn scalars(scalars: ScalarSet) -> Result<Self, BuildError> {
+        if scalars.is_empty() {
+            return Err(BuildError::EmptyPacks);
+        }
+        Ok(Self(RepertoireInner::Restricted {
+            packs: None,
+            scalars,
+        }))
+    }
+
+    /// Construct a repertoire combining packs and explicit scalar additions.
+    pub const fn packs_and_scalars(packs: PackSet, scalars: ScalarSet) -> Self {
+        Self(RepertoireInner::Restricted {
+            packs: Some(packs),
+            scalars,
+        })
+    }
+
+    /// Return a copy with `start..=end` added to the explicit scalar list (replacing an
+    /// unrestricted repertoire with a bare scalar list on the first call).
+    pub fn with_scalar_range(self, start: char, end: char) -> Result<Self, BuildError> {
+        let span = ScalarSpan::new(start, end)?;
+        match self.0 {
+            RepertoireInner::Unrestricted => {
+                let mut scalars = ScalarSet::empty();
+                scalars.insert(span)?;
+                Ok(Self(RepertoireInner::Restricted {
+                    packs: None,
+                    scalars,
+                }))
+            }
+            RepertoireInner::Restricted { packs, mut scalars } => {
+                scalars.insert(span)?;
+                Ok(Self(RepertoireInner::Restricted { packs, scalars }))
+            }
+        }
+    }
+
+    /// Return a copy with `pack` added to the pack set (replacing an unrestricted repertoire on
+    /// the first call, while keeping any explicit scalar additions).
+    pub fn with_pack(self, pack: PackId) -> Self {
+        match self.0 {
+            RepertoireInner::Unrestricted => Self::packs(PackSet::single(pack)),
+            RepertoireInner::Restricted { mut packs, scalars } => {
+                match &mut packs {
+                    Some(set) => set.insert(pack),
+                    None => packs = Some(PackSet::single(pack)),
+                }
+                Self(RepertoireInner::Restricted { packs, scalars })
+            }
+        }
+    }
+
+    pub const fn is_unrestricted(&self) -> bool {
         matches!(self.0, RepertoireInner::Unrestricted)
     }
 
-    /// Return the selected packs, or `None` when the repertoire is unrestricted.
+    /// Return the selected packs, or `None` when unrestricted or bare scalar-list only.
     pub fn pack_set(&self) -> Option<&PackSet> {
         match &self.0 {
             RepertoireInner::Unrestricted => None,
-            RepertoireInner::Packs(packs) => Some(packs),
+            RepertoireInner::Restricted { packs, .. } => packs.as_ref(),
+        }
+    }
+
+    /// Return the explicit scalar additions (empty when unrestricted or packs-only).
+    pub fn scalar_set(&self) -> &ScalarSet {
+        static EMPTY: ScalarSet = ScalarSet::empty();
+        match &self.0 {
+            RepertoireInner::Unrestricted => &EMPTY,
+            RepertoireInner::Restricted { scalars, .. } => scalars,
         }
     }
 }
@@ -460,6 +866,12 @@ impl From<PackSet> for Repertoire {
 
 pub(crate) const fn check_pack_feature(pack: PackId) -> Result<(), BuildError> {
     match pack {
+        PackId::ARABIC_SCRIPT_V1 if !cfg!(feature = "pack-arabic-script") => {
+            Err(BuildError::FeatureDisabled {
+                feature: "pack-arabic-script",
+                id: pack.as_str(),
+            })
+        }
         PackId::LATIN_TEXT_V1 if !cfg!(feature = "pack-latin-text") => {
             Err(BuildError::FeatureDisabled {
                 feature: "pack-latin-text",
@@ -498,19 +910,17 @@ pub(crate) fn check_repertoire_features(repertoire: &Repertoire) -> Result<(), B
 }
 
 /// What every pack admits besides its own letters: LF, ASCII space, digits, punctuation and
-/// symbols, the listed quotes, dashes and ordinary symbols, and the typography `prose@1` keeps.
-fn shared(scalar: char) -> bool {
+/// symbols, the edition's `shared_symbols` list (sourced from `generate_policy.py` alongside the
+/// clean fast path), and the hyphens U+2010 and U+2011.
+///
+/// Visual confusables (such as U+2212 MINUS SIGN, a confusable of U+002D and U+2013) and
+/// compatibility forms that NFKC folds (the primes U+2032 and U+2033, U+00B5 MICRO SIGN and
+/// the superscript digits U+00B2, U+00B3 and U+00B9) stay out of every pack.
+fn shared(tables: &PolicyTables, scalar: char) -> bool {
     matches!(scalar, '\n' | ' '..='@' | '['..='`' | '{'..='~')
-        || "‘’‚“”„«»‹›–—…¿¡·".contains(scalar)
-        || ORDINARY_SYMBOLS.contains(scalar)
+        || tables.shared_symbols.contains(scalar)
         || is_kept_typography(scalar)
 }
-
-/// Ordinary symbols every text pack shares, each reviewed on its own: arithmetic, publishing,
-/// arrows, degrees and currency. Lookalikes and compatibility forms that NFKC folds to other
-/// characters stay out: U+2212 MINUS SIGN, the primes U+2032 and U+2033, U+00B5 MICRO SIGN and
-/// the superscript digits U+00B2, U+00B3 and U+00B9.
-const ORDINARY_SYMBOLS: &str = "×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶";
 
 /// Symbols the East Asian pack adds to the shared ones, reviewed for Japanese labels: U+3012
 /// POSTAL MARK, which starts a postal code, and U+266A EIGHTH NOTE, a common decoration.
@@ -544,28 +954,120 @@ const fn is_line_break(scalar: char) -> bool {
     matches!(scalar, '\n'..='\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
 }
 
-/// The no-break and typographic spaces, the hyphens U+2010 and U+2011 and the soft hyphen,
-/// which `prose@1` keeps, so a pack does not refuse correct typography such as French no-break
-/// and thin spaces.
-const fn is_kept_typography(scalar: char) -> bool {
-    matches!(
-        scalar,
-        '\u{00A0}' | '\u{00AD}' | '\u{2010}' | '\u{2011}' | '\u{202F}' | '\u{205F}'
-    ) || matches!(scalar, '\u{2000}'..='\u{200A}')
+/// Which rule-governed classes and specific subsets a policy delegates out of `repertoire@1`,
+/// derived purely from the pinned policy's `RuleTable` (a rule is active when its action is not
+/// `Action::Permit`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct DelegatedClasses {
+    pub(crate) controls: bool,
+    pub(crate) whitespace: bool,
+    pub(crate) space_variants: bool,
+    pub(crate) line_breaks: bool,
+    pub(crate) invisibles: bool,
+    pub(crate) bidi_controls: bool,
+    pub(crate) direction_marks: bool,
+    pub(crate) soft_hyphens: bool,
+    pub(crate) word_joiners: bool,
+    pub(crate) tag_payloads: bool,
 }
 
-fn cjk_neighbor(tables: &PolicyTables, scalar: char) -> bool {
-    #[cfg(feature = "pack-east-asian-text")]
-    {
-        cjk_letter_contains(tables, scalar)
-            || CJK_PUNCTUATION.contains(scalar)
-            || is_fullwidth_ascii(scalar)
+impl DelegatedClasses {
+    /// No rules active (for policy-free pack inspection): `repertoire@1` decides every scalar.
+    pub(crate) const NONE: Self = Self {
+        controls: false,
+        whitespace: false,
+        space_variants: false,
+        line_breaks: false,
+        invisibles: false,
+        bidi_controls: false,
+        direction_marks: false,
+        soft_hyphens: false,
+        word_joiners: false,
+        tag_payloads: false,
+    };
+
+    #[allow(clippy::indexing_slicing)] // `RuleId::index()` is always below `RULE_COUNT`.
+    pub(crate) const fn from_rules(rules: &RuleTable) -> Self {
+        const fn active(rules: &RuleTable, rule: RuleId) -> bool {
+            !matches!(rules[rule.index()], Action::Permit)
+        }
+        Self {
+            controls: active(rules, RuleId::CONTROLS_V1)
+                || active(rules, RuleId::CONTROLS_EXCEPT_LF_V1)
+                || active(rules, RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
+                || active(rules, RuleId::SOURCE_CONTROLS_V1),
+            whitespace: active(rules, RuleId::NONSTANDARD_SEPARATORS_V1),
+            space_variants: active(rules, RuleId::SPACE_VARIANTS_V1),
+            line_breaks: active(rules, RuleId::LINE_BREAKS_V1),
+            invisibles: active(rules, RuleId::INVISIBLES_V1),
+            bidi_controls: active(rules, RuleId::BIDI_CONTROLS_V1),
+            direction_marks: active(rules, RuleId::DIRECTION_MARKS_V1),
+            soft_hyphens: active(rules, RuleId::SOFT_HYPHENS_V1),
+            word_joiners: active(rules, RuleId::WORD_JOINERS_V1),
+            tag_payloads: active(rules, RuleId::TAG_PAYLOADS_V1),
+        }
     }
-    #[cfg(not(feature = "pack-east-asian-text"))]
-    {
-        let _ = (tables, scalar);
-        false
+}
+
+/// Whether `scalar` belongs to one of the three rule-governed classes (`Cc`, `White_Space`, or
+/// non-PCM `Cf`), regardless of which rules a policy enables. Used for Gate 4 explicit-addition
+/// eligibility.
+fn is_rule_governed_class(edition: Edition, scalar: char) -> bool {
+    let classes = edition.unicode().scalar_classes(scalar);
+    if classes.contains(ScalarClasses::CC) || classes.contains(ScalarClasses::WHITE_SPACE) {
+        return true;
     }
+    classes.contains(ScalarClasses::CF)
+        && !range_value(edition.tables().prepended_concatenation_marks, scalar)
+}
+
+const fn is_space_variant_scalar(scalar: char) -> bool {
+    matches!(
+        scalar,
+        '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+    )
+}
+
+/// Whether `scalar` is governed by an active rule in `delegated` rather than `repertoire@1`.
+///
+/// Classes are checked in strict precedence `Cc` -> non-PCM `Cf` -> `White_Space` so a scalar
+/// belonging to two classes (such as TAB/LF/CR/NEL in `Cc` + `White_Space`, or a `Cf` +
+/// `White_Space` scalar) is never delegated by a rule that does not govern its primary class.
+/// `Variation_Selector`, `Prepended_Concatenation_Mark`, `Co`, `Cn`, and combining marks
+/// (`Mn`/`Mc`/`Me`) remain under `repertoire@1`.
+pub(crate) fn is_delegated_to_rules(
+    edition: Edition,
+    scalar: char,
+    delegated: DelegatedClasses,
+) -> bool {
+    let classes = edition.unicode().scalar_classes(scalar);
+    if classes.contains(ScalarClasses::CC) {
+        return delegated.controls;
+    }
+    if classes.contains(ScalarClasses::CF)
+        && !range_value(edition.tables().prepended_concatenation_marks, scalar)
+    {
+        return delegated.invisibles
+            || (delegated.bidi_controls
+                && classes.contains(ScalarClasses::BIDI_CONTROL)
+                && !is_direction_mark(scalar))
+            || (delegated.direction_marks && is_direction_mark(scalar))
+            || (delegated.soft_hyphens && scalar == '\u{00AD}')
+            || (delegated.word_joiners && scalar == '\u{2060}')
+            || (delegated.tag_payloads && classes.contains(ScalarClasses::TAG_PAYLOAD));
+    }
+    if classes.contains(ScalarClasses::WHITE_SPACE) {
+        return delegated.whitespace
+            || (delegated.space_variants && is_space_variant_scalar(scalar))
+            || (delegated.line_breaks && matches!(scalar, '\u{2028}' | '\u{2029}'));
+    }
+    false
+}
+
+/// The hyphens U+2010 and U+2011, which `prose@1` keeps. Spaces and U+00AD are delegated to
+/// the whitespace, separator and soft-hyphen rules.
+const fn is_kept_typography(scalar: char) -> bool {
+    matches!(scalar, '\u{2010}' | '\u{2011}')
 }
 
 fn admitted_hangul_pair(
@@ -590,31 +1092,22 @@ fn admitted_hangul_pair(
     }
 }
 
-fn cjk_on_right(
-    edition: Edition,
-    next: Option<(usize, char)>,
-    chars: &std::str::CharIndices<'_>,
-) -> Result<bool, Exhaustion> {
-    let Some((_, scalar)) = next else {
-        return Ok(false);
-    };
-    Ok(cjk_neighbor(edition.tables(), scalar)
-        || (edition.unicode().modern_hangul_lead(scalar)
-            && admitted_hangul_pair(edition, scalar, chars.clone().next())?.is_some()))
-}
-
-/// Each scalar outside the packs with the marks attached to it, each U+3000 with no CJK
-/// character beside it under `east-asian-text@1`, each combining sequence with an admitted base that no
-/// pack spells, from its base, and each mark without a base.
+/// Each visible graphic scalar outside the repertoire with the marks attached to it, each combining
+/// sequence with an admitted base that no selected pack spells (from its base), and each mark
+/// without a base. Controls (`Cc`), non-PCM format characters (`Cf`) and `White_Space` are
+/// delegated only when `delegated` indicates that the policy contains a rule governing that class
+/// or subset.
 pub(crate) fn matches(
     edition: Edition,
-    packs: &PackSet,
+    repertoire: &Repertoire,
+    delegated: DelegatedClasses,
     text: &str,
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
+    let packs = repertoire.pack_set();
+    let scalars = repertoire.scalar_set();
     let tables = edition.tables();
-    let cjk = packs.contains(PackId::EAST_ASIAN_TEXT_V1);
-    let mut previous_cjk = false;
+    let cjk = packs.is_some_and(|p| p.contains(PackId::EAST_ASIAN_TEXT_V1));
     let mut chars = text.char_indices();
     let mut next = chars.next();
     while let Some((start, scalar)) = next {
@@ -625,7 +1118,6 @@ pub(crate) fn matches(
             )
         };
         let detached = edition.unicode().is_mark(scalar);
-        let space = cjk && scalar == IDEOGRAPHIC_SPACE;
         let hangul_lead = cjk && edition.unicode().modern_hangul_lead(scalar);
         if cjk && is_halfwidth_voicing(scalar) {
             // A voicing mark spells a voiced kana with the halfwidth kana before it.
@@ -641,15 +1133,14 @@ pub(crate) fn matches(
                 };
                 emit(Event::complete(base_start..start + scalar.len_utf8(), kind))?;
             }
-            previous_cjk = false;
             next = chars.next();
             continue;
         }
-        if !detached
-            && !space
-            && !hangul_lead
-            && !packs.iter().any(|id| id.as_pack().contains(tables, scalar))
-        {
+        let delegated_scalar = is_delegated_to_rules(edition, scalar, delegated);
+        let in_repertoire = delegated_scalar
+            || scalars.contains(scalar)
+            || packs.is_some_and(|p| p.iter().any(|id| id.as_pack().contains(tables, scalar)));
+        if !detached && !hangul_lead && !in_repertoire {
             // The marks attached to a letter outside the packs belong to its violation.
             let mut boundaries = edition.unicode().grapheme_boundaries();
             boundaries.starts_cluster(scalar);
@@ -664,69 +1155,63 @@ pub(crate) fn matches(
                 start..end,
                 MatchKind::OutsideRepertoire { scalar },
             ))?;
-            previous_cjk = false;
             continue;
         }
-        let mut invalid = detached;
         next = chars.next();
         let mut last_base = scalar;
-        let mut current_cjk = cjk && cjk_neighbor(tables, scalar);
         if cjk && let Some(syllable) = admitted_hangul_pair(edition, scalar, next)? {
             last_base = syllable;
-            current_cjk = true;
             next = chars.next();
             if hangul_lead && let Some(syllable) = admitted_hangul_pair(edition, syllable, next)? {
                 last_base = syllable;
                 next = chars.next();
             }
-        } else if hangul_lead {
+        } else if hangul_lead && !scalars.contains(scalar) {
             emit(outside(scalar))?;
-            previous_cjk = false;
-            continue;
-        }
-        if space && !previous_cjk && !cjk_on_right(edition, next, &chars)? {
-            emit(Event::complete(
-                start..start + scalar.len_utf8(),
-                MatchKind::IdeographicSpaceContext,
-            ))?;
-            previous_cjk = false;
             continue;
         }
         if !detached && !next.is_some_and(|(_, ch)| edition.unicode().is_mark(ch)) {
-            previous_cjk = current_cjk;
             continue;
         }
 
+        let arabic_base = !detached
+            && packs.is_some_and(|p| p.contains(PackId::ARABIC_SCRIPT_V1))
+            && is_arabic_script_letter(tables, scalar);
+        let mut arabic_marks_ok = arabic_base;
         let mut base_key =
             (last_base == scalar && u32::from(scalar) < (1 << 14)).then(|| u32::from(scalar) << 15);
         let mut mark_count = 0u32;
         let mut boundaries = edition.unicode().grapheme_boundaries();
         boundaries.starts_cluster(last_base);
-        let mut accepted = !detached;
+        let mut prefix_accepted = !detached;
+        let mut prefix_invalid = detached;
         while let Some((_, mark)) =
             next.filter(|&(_, ch)| edition.unicode().is_mark(ch) && !boundaries.starts_cluster(ch))
         {
-            if !invalid {
+            if arabic_marks_ok && !is_arabic_script_mark(mark) {
+                arabic_marks_ok = false;
+            }
+            if !prefix_invalid {
                 mark_count += 1;
-                accepted = false;
-                current_cjk = false;
-                invalid = true;
+                prefix_accepted = false;
+                prefix_invalid = true;
                 let mark_id = if mark_count <= 3 {
                     mark_to_id(tables, mark)
                 } else {
                     None
                 };
-                if let (Some(key), Some(id)) = (base_key.as_mut(), mark_id) {
+                if let (Some(key), Some(id)) = (base_key.as_mut(), mark_id)
+                    && let Some(packs) = packs
+                {
                     *key |= u32::from(id) << (15 - 5 * mark_count);
                     let pad = (3 - mark_count) * 5;
                     for id in packs.iter() {
                         let pack = id.as_pack();
                         let (can_extend, exact) = pack.marked_prefix_key(tables, *key, pad);
                         if can_extend {
-                            invalid = false;
+                            prefix_invalid = false;
                             if exact {
-                                accepted = true;
-                                current_cjk |= id == PackId::EAST_ASIAN_TEXT_V1;
+                                prefix_accepted = true;
                             }
                         }
                     }
@@ -734,8 +1219,7 @@ pub(crate) fn matches(
             }
             next = chars.next();
         }
-        previous_cjk = accepted && current_cjk;
-        if !accepted {
+        if !(prefix_accepted || arabic_marks_ok) {
             let end = next.map_or(text.len(), |(at, _)| at);
             // A mark with no base is an invalid sequence; an admitted base with marks that no
             // pack spells is a spelling the packs do not support.

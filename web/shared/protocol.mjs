@@ -508,12 +508,23 @@ function validateCompiledPolicy(policy, label = "policy") {
   assertNonEmptyString(policy.label, `${label}.label`);
   validateRuleActions(policy.rules, `${label}.rules`);
   assertPlainObject(policy.repertoire, `${label}.repertoire`);
-  assertEnum(policy.repertoire.mode, ["unrestricted", "packs"], "unknown-repertoire-mode", `${label}.repertoire.mode`);
+  assertEnum(policy.repertoire.mode, ["unrestricted", "packs", "scalars"], "unknown-repertoire-mode", `${label}.repertoire.mode`);
   if (policy.repertoire.mode === "packs") {
     if (!Array.isArray(policy.repertoire.packs) || policy.repertoire.packs.length === 0) {
       throw new ProtocolError("invalid-shape", `${label}.repertoire.packs must be a nonempty array`);
     }
     for (const pack of policy.repertoire.packs) assertNonEmptyString(pack, `${label}.repertoire.packs[]`);
+    if (policy.repertoire.scalars !== undefined) {
+      if (!Array.isArray(policy.repertoire.scalars)) {
+        throw new ProtocolError("invalid-shape", `${label}.repertoire.scalars must be an array`);
+      }
+      for (const span of policy.repertoire.scalars) assertNonEmptyString(span, `${label}.repertoire.scalars[]`);
+    }
+  } else if (policy.repertoire.mode === "scalars") {
+    if (!Array.isArray(policy.repertoire.scalars) || policy.repertoire.scalars.length === 0) {
+      throw new ProtocolError("invalid-shape", `${label}.repertoire.scalars must be a nonempty array`);
+    }
+    for (const span of policy.repertoire.scalars) assertNonEmptyString(span, `${label}.repertoire.scalars[]`);
   }
   assertPlainObject(policy.limits, `${label}.limits`);
   for (const [unit, bounds] of Object.entries(policy.limits)) {

@@ -2719,6 +2719,7 @@ fn edition_stability_and_manifest_identity() -> TestResult {
         }
 
         // Verify boundary scalars immediately outside snapshot ranges are refused by Repertoire.
+        // Because `pack_profile` sets no rules, no class is delegated.
         let contains_cp = |cp: u32| -> bool {
             let idx = included_ranges.partition_point(|&(start, _)| start <= cp);
             idx.checked_sub(1)
@@ -2751,19 +2752,36 @@ fn edition_stability_and_manifest_identity() -> TestResult {
         }
     }
 
-    // Contextual U+3000 and algorithmic Hangul composition in east-asian-text@1.
+    // Without a governing separator rule, U+3000 is refused by repertoire@1; with
+    // nonstandard-separators@1 it is delegated to that rule. Algorithmic Hangul composition stays
+    // in east-asian-text@1.
     let cjk_profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    assert!(accepted(&cjk_profile, "漢\u{3000}!")?.is_some());
     match admit(&cjk_profile, "!\u{3000}!")? {
         Admission::Refuse(refused) => {
             assert_eq!(witnesses(&refused), ["repertoire@1 E[1,4)"]);
         }
         other @ Admission::Pass(_) => {
             return Err(format!(
-                "east-asian-text@1 accepted U+3000 between ASCII: {other:?}"
+                "east-asian-text@1 accepted U+3000 between ASCII without a separator rule: {other:?}"
+            ));
+        }
+    }
+    let cjk_with_sep = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
+        .action(RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject)
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(accepted(&cjk_with_sep, "漢\u{3000}!")?.is_some());
+    match admit(&cjk_with_sep, "!\u{3000}!")? {
+        Admission::Refuse(refused) => {
+            assert_eq!(witnesses(&refused), ["nonstandard-separators@1 E[1,4)"]);
+        }
+        other @ Admission::Pass(_) => {
+            return Err(format!(
+                "nonstandard-separators@1 accepted U+3000 between ASCII: {other:?}"
             ));
         }
     }

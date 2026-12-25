@@ -262,8 +262,14 @@ export function createDebuggerSession(options = {}) {
       rules,
       repertoire:
         p.repertoire?.mode === "pack-union" && p.repertoire.packs?.length > 0
-          ? { mode: "packs", packs: [...p.repertoire.packs] }
-          : { mode: "unrestricted" },
+          ? {
+              mode: "packs",
+              packs: [...p.repertoire.packs],
+              ...(p.repertoire.scalars?.length ? { scalars: [...p.repertoire.scalars] } : {}),
+            }
+          : p.repertoire?.mode === "scalars" && p.repertoire.scalars?.length > 0
+            ? { mode: "scalars", scalars: [...p.repertoire.scalars] }
+            : { mode: "unrestricted" },
       limits: p.limits,
       // Without a BOM mode of its own the policy keeps the preset's, as text-inspect does.
       ...(p.bom ? { bom: p.bom } : {}),
@@ -313,8 +319,14 @@ export function createDebuggerSession(options = {}) {
       ...best,
       repertoire:
         policy.repertoire.mode === "packs"
-          ? { mode: "pack-union", packs: [...policy.repertoire.packs] }
-          : { mode: "unrestricted", packs: [] },
+          ? {
+              mode: "pack-union",
+              packs: [...policy.repertoire.packs],
+              ...(policy.repertoire.scalars?.length ? { scalars: [...policy.repertoire.scalars] } : {}),
+            }
+          : policy.repertoire.mode === "scalars"
+            ? { mode: "scalars", packs: [], scalars: [...policy.repertoire.scalars] }
+            : { mode: "unrestricted", packs: [] },
       limits: policy.limits,
       bom: policy.bom,
       edition: policy.edition,

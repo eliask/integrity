@@ -949,10 +949,10 @@ impl Run<'_> {
         }
         if features.has_packs() {
             for &(pack, index) in layout.packs.iter().flatten() {
-                let packs = PackSet::single(pack);
+                let repertoire = crate::Repertoire::packs(PackSet::single(pack));
                 self.count_matches(
                     text,
-                    Matcher::Repertoire(&packs),
+                    Matcher::Repertoire(&repertoire, repertoire::DelegatedClasses::NONE),
                     FeatureKind::Repertoire(pack),
                     index,
                     &mut occurrences,

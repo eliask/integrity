@@ -686,6 +686,16 @@ export function createPolicyPanelView(target, callbacks = {}) {
           : []),
       );
       appliedRepertoire.value.textContent = applied?.repertoire ?? "";
+      if (Array.isArray(applied?.repertoireWarnings) && applied.repertoireWarnings.length > 0) {
+        const warnText = applied.repertoireWarnings.map((w) => w.message).join("; ");
+        appliedRepertoire.value.appendChild(
+          el("span", {
+            className: "itd-repertoire-error",
+            "data-role": "repertoire-warnings",
+            textContent: ` Warning: ${warnText}`,
+          }),
+        );
+      }
       appliedLength.value.textContent = applied?.length ?? "";
       appliedBom.value.textContent = applied?.bom ?? "";
       appliedEdition.value.textContent = applied?.edition ?? "";

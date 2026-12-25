@@ -309,6 +309,21 @@ def bitmap_pages_512(out, prefix, members, cfg):
     out.write("];\n")
 
 
+# Shared non-ASCII punctuation and symbols admitted by every pack (quotes, guillemets, dashes,
+# ellipsis, inverted punctuation, middle dot, ordinary arithmetic/publishing/arrow/degree/currency
+# symbols, U+2015 HORIZONTAL BAR, U+2264 LESS-THAN OR EQUAL TO, U+2265 GREATER-THAN OR EQUAL TO).
+# Lookalikes (such as U+2212 MINUS SIGN, a visual confusable of U+002D and U+2013) and compatibility
+# forms that NFKC folds (such as U+2032/U+2033 primes, U+00B5 micro sign and superscript digits)
+# stay out.
+SHARED_SYMBOLS = (
+    "\u2018\u2019\u201A\u201C\u201D\u201E\u00AB\u00BB\u2039\u203A"
+    "\u2013\u2014\u2015\u2026\u00BF\u00A1\u00B7"
+    "\u00D7\u00F7\u00B1\u00A9\u00AE\u2122\u00BC\u00BD\u00BE"
+    "\u2022\u2020\u2021\u2030\u2190\u2192\u00B0"
+    "\u00A2\u00A3\u00A5\u20AC\u00A7\u00B6\u2264\u2265"
+)
+
+
 def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, primary, extensions, letters, marks, canonical, combining):
     indices = concrete_script_indices(aliases)
     sb = {script: 1 << index for script, index in indices.items()}
@@ -339,12 +354,12 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
         if key == "NFC_QC"
     ])
 
-    extra = "‘’‚“”„«»‹›–—…¿¡€£°§·"
-    # The typographic spaces, hyphens and soft hyphen that prose@1 keeps. Every pack admits
-    # them, but rules match them, so they never take the clean fast path.
-    typography = {0xA0, 0xAD, *range(0x2000, 0x200B), 0x2010, 0x2011, 0x202F, 0x205F}
-    cjkpun = "、。「」『』【】・〜！？（），：；"
-    shared = {10, *range(32, 65), *range(91, 97), *range(123, 127), *map(ord, extra), *typography}
+    # The hyphens U+2010 and U+2011 that prose@1 keeps. Every pack admits them, but rules match
+    # them, so they never take the clean fast path. Extended_Pictographic shared symbols stay out
+    # of the clean fast path too.
+    typography = {0x2010, 0x2011}
+    cjkpun = "\u3001\u3002\u300C\u300D\u300E\u300F\u3010\u3011\u30FB\u301C\uFF01\uFF1F\uFF08\uFF09\uFF0C\uFF1A\uFF1B"
+    shared = {10, *range(32, 65), *range(91, 97), *range(123, 127), *map(ord, SHARED_SYMBOLS), *typography}
     exceptions = {
         0xAD, 0x200B, 0x2060, 0xFEFF,
         0xA0, *range(0x2000, 0x200B), 0x202F, 0x205F,
@@ -381,13 +396,14 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
         ls = letter_scripts[cp]
         return sum(1 << j for j, m in enumerate(compatible) if not ls or (ls & m))
 
+    expected_excluded = typography | {cp for cp in shared if ep[cp]}
     sets = {}
     for name in ("EAST_ASIAN", "CYRILLIC", "GREEK", "LATIN"):
         allcp = {cp for cp, v in enumerate(letters[name]) if v} | shared
         if name == "EAST_ASIAN":
             allcp |= set(map(ord, cjkpun))
         good = {cp for cp in allcp if is_clean_singleton(cp)}
-        assert allcp - good == typography, name
+        assert allcp - good == expected_excluded, (name, [hex(x) for x in sorted(allcp - good - expected_excluded)], [hex(x) for x in sorted(expected_excluded - (allcp - good))])
         sets[name] = good
 
     checks = edition(data)["checks"]
@@ -710,6 +726,52 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
             8,
             cfg=pack_features[name],
         )
+
+    out.write(f"pub(super) const SHARED_SYMBOLS: &str = {rust_string_literal(SHARED_SYMBOLS)};\n")
+
+    # arabic-script@1: Script=Arabic, Identifier_Status=Allowed, General_Category=Lo.
+    # Script membership only; no spelling judgments.
+    arabic_marks = {*range(0x064B, 0x0656), 0x0670}
+    ny = property_values([
+        (*span(field), key)
+        for field, key, *_ in rows(data, "DerivedNormalizationProps.txt")
+        if key == "NFC_QC"
+    ])
+    arabic_lo = bytearray(LIMIT)
+    arabic_set = set()
+    for start, end, _, category, fields in unicode_data:
+        if category != "Lo":
+            continue
+        mapping = fields[2].split()
+        for cp in range(start, end + 1):
+            if primary[cp] != "Arab" or not allowed[cp]:
+                continue
+            assert cp not in ignored, hex(cp)
+            assert cp not in composition_excluded, hex(cp)
+            assert not mapping or mapping[0] not in excluded, hex(cp)
+            arabic_lo[cp] = 1
+            arabic_set.add(cp)
+    assert len(arabic_set) == 155, len(arabic_set)
+    assert all(not ny[cp] for cp in arabic_set), [hex(cp) for cp in arabic_set if ny[cp]]
+    decomposed_arabic = set()
+    for cp in arabic_set:
+        if cp in canonical:
+            base, *run = decompose(cp)
+            assert base in arabic_set and set(run) <= {0x0653, 0x0654, 0x0655}, (
+                hex(cp), hex(base), [hex(m) for m in run]
+            )
+            decomposed_arabic.add(cp)
+    assert len(decomposed_arabic) == 8, [hex(cp) for cp in sorted(decomposed_arabic)]
+    # NFC closure: composing any admitted Arabic Lo letter with any of the 12 marks stays in
+    # arabic_set (excluding Full_Composition_Exclusion pairs), so skipping output after NFC is sound.
+    for cp, parts in canonical.items():
+        if cp in composition_excluded or len(parts) != 2:
+            continue
+        if parts[0] in arabic_set and parts[1] in arabic_marks:
+            assert cp in arabic_set, (hex(cp), hex(parts[0]), hex(parts[1]))
+    table(out, "ARABIC_SCRIPT_LETTERS", "(u32, u32, bool)", (
+        f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(arabic_lo)
+    ), cfg='feature = "pack-arabic-script"')
 
     clean_fast_path_tables(
         data, out, unicode_data, masks, styled,

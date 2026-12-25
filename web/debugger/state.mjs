@@ -469,8 +469,14 @@ export function reduce(state, action) {
         baseRules: Object.freeze({ ...action.baseRules }),
         ruleOverrides: Object.freeze({ ...action.ruleOverrides }),
         repertoire: Object.freeze({
-          mode: action.repertoire.mode === "pack-union" ? "pack-union" : "unrestricted",
+          mode:
+            action.repertoire.mode === "pack-union" || action.repertoire.mode === "scalars"
+              ? action.repertoire.mode
+              : "unrestricted",
           packs: Object.freeze([...(action.repertoire.packs ?? [])]),
+          ...(action.repertoire.scalars?.length
+            ? { scalars: Object.freeze([...action.repertoire.scalars]) }
+            : {}),
         }),
         limits: Object.freeze(structuredClone(action.limits ?? {})),
         bom: action.bom ?? null,
@@ -1787,11 +1793,27 @@ function buildAppliedPolicy(policy, state) {
   const packLabels = (policy.repertoire.packs ?? []).map(
     (pid) => presentPack(pid, state.cataloguePacks).shortLabel,
   );
+  const scalars = Array.isArray(policy.repertoire.scalars) ? policy.repertoire.scalars : [];
+  let repertoire = "Any writing system";
+  if (policy.repertoire.mode === "packs") {
+    const base = formatListPlain(packLabels);
+    if (scalars.length > 0) {
+      const suffix = scalars.length <= 3 ? scalars.map((s) => `+${s}`).join(", ") : `+${scalars.length} ranges`;
+      repertoire = `${base} (${suffix})`;
+    } else {
+      repertoire = base;
+    }
+  } else if (policy.repertoire.mode === "scalars") {
+    repertoire = scalars.length <= 3 ? scalars.join(", ") : `${scalars.length} character ranges`;
+  }
+  const repertoireWarnings = Array.isArray(policy.repertoireWarnings)
+    ? Object.freeze(policy.repertoireWarnings.map((w) => Object.freeze({ ...w })))
+    : Object.freeze([]);
   return Object.freeze({
     label: readerPolicyLabel(policy.label, state),
     labelNote: null,
-    repertoire:
-      policy.repertoire.mode === "packs" ? formatListPlain(packLabels) : "Any writing system",
+    repertoire,
+    repertoireWarnings,
     length: formatLimits(policy.limits),
     bom: BOM_MODE_TEXT[policy.bom],
     edition: policy.edition,
@@ -1881,6 +1903,7 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   const canReset =
     Object.keys(state.ruleOverrides ?? {}).length > 0 ||
     state.repertoire?.mode === "pack-union" ||
+    state.repertoire?.mode === "scalars" ||
     hasLimitsOrBom;
 
   const { vm, refusal, characters, repairList, repairsTruncated, isInvalidEncoding, isIncompleteEval } =

@@ -96,10 +96,11 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/word-joiners@1` | 0 | 0 |  |
 | `rule/source-controls@1` | 62 | 4 | Cc 62 |
 | `rule/replacement-characters@1` | 1 | 1 | So 1 |
-| `repertoire/cyrillic-text@1` | 1,111,788 | 42 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
-| `repertoire/east-asian-text@1` | 1,077,117 | 3,044 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
-| `repertoire/greek-text@1` | 1,111,695 | 67 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
-| `repertoire/latin-text@1` | 1,110,645 | 53 | Cn 801,723, Lo 153,377, Co 137,468, So 7,557 |
+| `repertoire/arabic-script@1` | 1,111,795 | 62 | Cn 801,723, Lo 153,241, Co 137,468, So 7,557 |
+| `repertoire/cyrillic-text@1` | 1,111,800 | 41 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
+| `repertoire/east-asian-text@1` | 1,077,129 | 3,043 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
+| `repertoire/greek-text@1` | 1,111,707 | 66 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
+| `repertoire/latin-text@1` | 1,110,657 | 52 | Cn 801,723, Lo 153,377, Co 137,468, So 7,557 |
 | `exempt/invisibles@1/virama-joiner` | 0 | 0 |  |
 | `exempt/invisibles@1/joining-zwnj` | 0 | 0 |  |
 | `exempt/invisibles@1/word-break-zwsp` | 0 | 0 |  |
@@ -173,7 +174,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/Mn@1` | 2,090 | rule | `detached-marks@1` | conditional: [mark-attachment](#mechanisms) |  |
 | `prop/gc/Mn@1` | 2,090 | rule | `excessive-marks@1` | conditional: [mark-runs](#mechanisms) |  |
 | `prop/gc/L*` | 5 populations | rule | `mixed-script-words@1` | conditional: [mixed-script-words](#mechanisms) |  |
-| `repertoire/*` | 4 populations | repertoire |  | [pack-spellings](#mechanisms) | Each singleton population is every scalar the pack refuses on its own; marked spellings are sequences. |
+| `repertoire/*` | 5 populations | repertoire |  | [pack-spellings](#mechanisms) | Each singleton population is every scalar the pack refuses on its own; marked spellings are sequences. |
 | `prop/gc/L*` | 5 populations | unrestricted |  |  | Letters of every writing system pass an unrestricted repertoire; packs restrict them explicitly. Scope: repertoire:any. |
 | `rule/replacement-characters@1` | 1 | rule | `replacement-characters@1` | exact | U+FFFD alone. |
 | `rule/object-replacements@1` | 1 | rule | `object-replacements@1` | exact | U+FFFC alone. |
@@ -201,7 +202,7 @@ A mechanism is a context that decides a match. `exercised` means tests cover it 
 | nfc-segments | exercised | `rule/non-nfc@1` | `whole_and_segmented_nfc_follow_all_five_corpus_columns`, `nfc_can_create_or_remove_an_invisibles_match` |
 | mark-attachment | exercised | `rule/detached-marks@1` | `detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_idempotence` |
 | mark-runs | exercised | `rule/excessive-marks@1` | `an_excessive_mark_run_is_one_occurrence`, `excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotonicity`. One occurrence per run, however far it exceeds six marks; the run length is not yet a fact. |
-| ogham-cjk-spacing | matches only | `rule/nonstandard-separators@1` | `nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions`, `ideographic_space_context_agrees_for_every_admitted_scalar`. An ideographic space beside CJK text passes without a fact. |
+| ogham-cjk-spacing | matches only | `rule/nonstandard-separators@1` | `nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions`. An ideographic space beside CJK text passes without a fact. |
 | mixed-script-words | exercised | `rule/mixed-script-words@1` | `a_mixed_script_word_is_one_occurrence_over_the_word`, `mixed_script_checks_letter_and_mark_words`. A word is a run of letters and marks that also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script. |
 | pack-spellings | exercised | `repertoire/latin-text@1`, `repertoire/greek-text@1`, `repertoire/cyrillic-text@1`, `repertoire/east-asian-text@1` | `generated_spellings_agree_with_pinned_inputs`, `canonical_spellings_require_admitted_source_scalars` |
 | grapheme-boundaries | deferred |  | a grapheme-cluster count and length facts |

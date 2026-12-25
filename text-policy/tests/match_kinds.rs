@@ -8,6 +8,7 @@
     feature = "scalar-names",
     feature = "emoji-data",
     feature = "pack-latin-text",
+    feature = "pack-arabic-script",
     feature = "pack-east-asian-text"
 ))]
 #![forbid(unsafe_code)]
@@ -160,11 +161,7 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
         "\u{1ECD}\u{0301}",
         &["unsupported_spelling"],
     ),
-    (
-        "east-asian-text@1",
-        "a\u{3000}b",
-        &["outside_repertoire", "ideographic_space_context"],
-    ),
+    ("east-asian-text@1", "a\u{3000}b", &["outside_repertoire"]),
 ];
 
 /// The set of match kinds in a refusal's violations.

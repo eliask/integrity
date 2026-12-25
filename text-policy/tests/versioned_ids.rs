@@ -55,10 +55,11 @@ fn rule_ids_round_trip_and_sort_lexically() {
 
 #[test]
 fn pack_and_preset_ids_round_trip_and_sort_lexically() {
-    assert_eq!(PackId::ALL.len(), 4);
+    assert_eq!(PackId::ALL.len(), 5);
     assert_eq!(
         PackId::ALL,
         &[
+            PackId::ARABIC_SCRIPT_V1,
             PackId::CYRILLIC_TEXT_V1,
             PackId::EAST_ASIAN_TEXT_V1,
             PackId::GREEK_TEXT_V1,

@@ -122,7 +122,50 @@ REPAIRABLE = {
     "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
     "width-forms@1": False, "word-joiners@1": True,
 }
-PACKS = ["cyrillic-text@1", "east-asian-text@1", "greek-text@1", "latin-text@1"]
+PACKS = ["arabic-script@1", "cyrillic-text@1", "east-asian-text@1", "greek-text@1", "latin-text@1"]
+SCALAR_HEX_RE = re.compile(r"^u([0-9a-f]{4}|[1-9a-f][0-9a-f]{4,5})$")
+MAX_REPERTOIRE_SPANS = 64
+
+
+def parse_scalar_span(token):
+    parts = token.split("..")
+    assert len(parts) in (1, 2), token
+    cps = []
+    for part in parts:
+        m = SCALAR_HEX_RE.fullmatch(part)
+        assert m is not None, token
+        cp = int(m.group(1), 16)
+        assert 0 <= cp <= 0x10FFFF and not (0xD800 <= cp <= 0xDFFF), token
+        cps.append(cp)
+    lo, hi = cps[0], cps[-1]
+    assert lo <= hi and not (lo <= 0xD7FF and hi >= 0xE000), token
+    return (lo, hi)
+
+
+def format_scalar_span(lo, hi):
+    return f"u{lo:04x}" if lo == hi else f"u{lo:04x}..u{hi:04x}"
+
+
+def canonicalize_spans(spans):
+    ordered = sorted(spans)
+    merged = []
+    for lo, hi in ordered:
+        if merged and merged[-1][1] != 0xD7FF and merged[-1][1] + 1 >= lo:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    assert len(merged) <= MAX_REPERTOIRE_SPANS, len(merged)
+    return [format_scalar_span(lo, hi) for lo, hi in merged]
+
+
+def split_repertoire(items):
+    packs, spans = [], []
+    for item in items:
+        if "@" in item:
+            packs.append(item)
+        else:
+            spans.append(parse_scalar_span(item))
+    return ascii_sorted(set(packs)) + canonicalize_spans(spans)
 UNITS = ["bytes", "scalars", "utf16", "graphemes"]
 COMMON_REJECTS = [
     "tag-payloads@1", "bidi-controls@1", "invisibles@1", "controls-except-lf@1",
@@ -182,7 +225,7 @@ def bounds_text(bounds):
 def body(policy):
     """Everything before the checksum of the pinned string of `policy`."""
     repertoire = policy["repertoire"]
-    packs = "any" if repertoire == "any" else "+".join(ascii_sorted(set(repertoire)))
+    packs = "any" if repertoire == "any" else "+".join(repertoire)
     settings = {rule: action for rule, action in policy["rules"].items()}
     for unit, bounds in policy["limits"].items():
         settings[unit] = bounds_text(bounds)
@@ -211,7 +254,7 @@ def policy(repertoire="any", rules=None, limits=None, bom="text", edition=EDITIO
     }
     return {
         "edition": edition,
-        "repertoire": repertoire if repertoire == "any" else ascii_sorted(set(repertoire)),
+        "repertoire": repertoire if repertoire == "any" else split_repertoire(repertoire),
         "rules": {rule: rules[rule] for rule in ascii_sorted(rules)},
         "limits": {unit: limits[unit] for unit in UNITS if unit in limits},
         "bom": bom,
@@ -261,6 +304,18 @@ def valid_examples():
         ["latin-text@1", "greek-text@1"], label, {"graphemes": {"max": 80}},
     )
     yield "label-all-packs", policy(PACKS, label)
+    yield "arabic-script", policy(["arabic-script@1"], prose)
+    yield "prose-latin-math", policy(["latin-text@1", "u2212", "u00b3", "u00b2", "u03bc"], {**prose, "mixed-script-words@1": "reject"})
+    yield "bare-scalar-list", policy(["u2212"])
+    yield "lawvm-east-asian-legal", policy(
+        ["east-asian-text@1", "latin-text@1", "u2160..u216f", "u2460..u2473", "u25cb"],
+        {k: v for k, v in label.items() if k != "styled-alphanumerics@1"},
+    )
+    yield "lawvm-arabic-latin", policy(["arabic-script@1", "latin-text@1"], {**prose, "mixed-script-words@1": "reject"})
+    yield "lawvm-latin-sup", policy(
+        ["latin-text@1", "u00b2..u00b3", "u00b9"],
+        {k: v for k, v in label.items() if k != "styled-alphanumerics@1"},
+    )
     yield "source-any", policy("any", PRESETS["source@1"], bom="strip")
     yield "markdown-comment", policy(
         "any", {**prose, "line-end-whitespace@1": "reject"}, {"bytes": {"max": 65535}},
@@ -320,6 +375,14 @@ def short_examples():
         "prose@1:mixed-script-words@1=reject",
         # bom=text undoes the signature handling source@1 sets.
         "source@1:any:bom=text",
+        # Explicit scalar additions in any order, coalesced and sorted after packs.
+        "prose@1:latin-text@1+u2212+u00b3+u00b2+u03bc:mixed-script-words@1=reject",
+        "label@1:east-asian-text@1+latin-text@1+u2160..u216f+u2460..u2473+u25cb:styled-alphanumerics@1=permit",
+        "prose@1:arabic-script@1+latin-text@1:mixed-script-words@1=reject",
+        "label@1:latin-text@1+u00b2..u00b3+u00b9:styled-alphanumerics@1=permit",
+        "latin-text@1+u2212..u2212",
+        "arabic-script@1+u0640",
+        "u2214+u2212+u2213",
     ]:
         yield text, pinned(expand_short(text))
 
@@ -393,6 +456,29 @@ def invalid_examples(valid):
     yield "trailing-newline", good + "\n", "InvalidSyntax"
     yield "percent-encoded", good.replace(":", "%3A", 1), "InvalidSyntax"
     yield "plus-decoded-as-space", pinned(valid["label-latin-greek-max-80"]).replace("+", " "), "InvalidSyntax"
+    # Explicit scalar spans: syntax, canonicalization, duplicates, cap, and Gate 4 eligibility.
+    yield "scalar-before-pack", sealed(f"{head}u2212+latin-text@1"), "Noncanonical"
+    yield "scalar-uppercase", f"{head}latin-text@1+U2212:{check(head + 'latin-text@1+U2212')}", "InvalidSyntax"
+    yield "scalar-leading-zero", sealed(f"{head}latin-text@1+u02212"), "InvalidSyntax"
+    yield "scalar-singleton-range", sealed(f"{head}latin-text@1+u2212..u2212"), "Noncanonical"
+    yield "scalar-reversed-range", sealed(f"{head}latin-text@1+u2213..u2212"), "InvalidSyntax"
+    yield "scalar-surrogate", sealed(f"{head}latin-text@1+ud800"), "InvalidSyntax"
+    yield "scalar-cross-surrogate", sealed(f"{head}latin-text@1+ud7ff..ue000"), "InvalidSyntax"
+    yield "scalar-out-of-range", sealed(f"{head}latin-text@1+u110000"), "InvalidSyntax"
+    yield "scalar-duplicate", sealed(f"{head}latin-text@1+u2212+u2212"), "Duplicate"
+    yield "scalar-overlap", sealed(f"{head}latin-text@1+u2212..u2214+u2213"), "Duplicate"
+    yield "scalar-unsorted", sealed(f"{head}latin-text@1+u2214+u2212"), "Noncanonical"
+    yield "scalar-adjacent", sealed(f"{head}latin-text@1+u2212+u2213"), "Noncanonical"
+    yield "scalar-too-many-spans", sealed(f"{head}" + "+".join(f"u{0x2200 + 2 * i:04x}" for i in range(65))), "InvalidSyntax"
+    yield "scalar-ineligible-cc", sealed(f"{head}latin-text@1+u0009"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-ws", sealed(f"{head}latin-text@1+u00a0"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-cf", sealed(f"{head}latin-text@1+u200b"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-mark", sealed(f"{head}latin-text@1+u0301"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-co", sealed(f"{head}latin-text@1+ue000"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-cn", sealed(f"{head}latin-text@1+u0378"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-nonchar", sealed(f"{head}latin-text@1+ufdd0"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-nfc-no", sealed(f"{head}latin-text@1+u212b"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-nfc-maybe", sealed(f"{head}latin-text@1+u1161"), "InvalidRepertoireScalar"
 
 
 def short_invalid_examples():

@@ -63,9 +63,9 @@ static IDENTIFIER_ALLOWED: LazyLock<BTreeSet<u32>> = LazyLock::new(|| {
 
 struct Reference {
     members: [Vec<bool>; 4],
-    cjk_letters: Vec<bool>,
     categories: Vec<u8>,
     marks: Vec<bool>,
+    delegated: Vec<bool>,
     admitted_marks: [BTreeSet<char>; 4],
     marked: [BTreeSet<String>; 4],
     hangul: BTreeSet<String>,
@@ -137,6 +137,10 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
         .filter(|&(_, p)| p == "White_Space")
         .flat_map(|(range, _)| range)
         .collect();
+    let pcm: BTreeSet<_> = properties(ucd!("PropList.txt"))
+        .filter(|&(_, p)| p == "Prepended_Concatenation_Mark")
+        .flat_map(|(range, _)| range)
+        .collect();
     let unified: BTreeSet<_> = properties(ucd!("PropList.txt"))
         .filter(|&(_, p)| p == "Unified_Ideograph")
         .flat_map(|(range, _)| range)
@@ -150,6 +154,7 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
     let mut shared = vec![false; LIMIT];
     let mut categories = vec![0; LIMIT];
     let mut marks = vec![false; LIMIT];
+    let mut delegated = vec![false; LIMIT];
     let mut combining_class = vec![0; LIMIT];
     let mut canonical = BTreeMap::new();
     let mut range_start = None;
@@ -177,12 +182,13 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
             combining_class[i] = columns[3].parse().unwrap();
             categories[i] = category;
             marks[i] = category == b'M';
-            // ASCII digits, punctuation, symbols, space and LF, and every space separator
-            // (Zs) except the Ogham and ideographic spaces, which other rules decide.
-            shared[i] = (value <= 0x7F
+            delegated[i] = columns[2] == "Cc"
+                || whitespace.contains(&value)
+                || (columns[2] == "Cf" && !pcm.contains(&value));
+            // ASCII digits, punctuation, symbols, space and LF.
+            shared[i] = value <= 0x7F
                 && (matches!(category, b'N' | b'P' | b'S')
-                    || (matches!(value, 0x0A | 0x20) && whitespace.contains(&value))))
-                || (columns[2] == "Zs" && !matches!(value, 0x1680 | 0x3000));
+                    || (matches!(value, 0x0A | 0x20) && whitespace.contains(&value)));
             if (category != b'L' && !is_letter_number)
                 || ignorables.contains(&value)
                 || non_nfc.contains(&value)
@@ -244,9 +250,9 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
             }
         }
     }
-    // The listed quotes, dashes and ordinary symbols, and the hyphens and soft hyphen that
-    // prose@1 keeps.
-    let listed = "‘’‚“”„«»‹›–—…¿¡·×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶\u{2010}\u{2011}\u{00AD}";
+    // The listed quotes, dashes (including U+2015), ordinary symbols (including U+2264 and
+    // U+2265), and the hyphens U+2010 and U+2011.
+    let listed = "‘’‚“”„«»‹›–—\u{2015}…¿¡·×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶\u{2264}\u{2265}\u{2010}\u{2011}";
     for ch in listed.chars() {
         shared[ch as usize] = true;
     }
@@ -270,9 +276,9 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
     }
     let mut reference = Reference {
         members,
-        cjk_letters: letters[3].clone(),
         categories,
         marks,
+        delegated,
         admitted_marks: std::array::from_fn(|_| BTreeSet::new()),
         marked: std::array::from_fn(|_| BTreeSet::new()),
         hangul: BTreeSet::new(),
@@ -341,36 +347,18 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
             .filter(|&end| REFERENCE.hangul.contains(&input[start..end]))
             .last()
     };
-    let cjk_scalar = |scalar: char| {
-        // The derived CJK letters include admitted Han letter numbers such as 〇.
-        REFERENCE.cjk_letters[scalar as usize]
-            || CJK_PUNCTUATION.contains(scalar)
-            || matches!(scalar, '\u{FF01}'..='\u{FF5E}')
-    };
-    let mut previous_cjk = false;
     for cluster in super::clusters(input) {
         let mut chars = input[cluster.clone()].char_indices().peekable();
         while let Some((at, scalar)) = chars.next() {
             let start = cluster.start + at;
             let mark = REFERENCE.marks[scalar as usize];
+            let delegated = REFERENCE.delegated[scalar as usize];
             let hangul = has_cjk.then(|| hangul_end(start, input)).flatten();
             let letter_end = hangul.unwrap_or(start + scalar.len_utf8());
             while chars
                 .next_if(|&(at, _)| cluster.start + at < letter_end)
                 .is_some()
             {}
-            let space = has_cjk && scalar == '\u{3000}';
-            if space {
-                let next_cjk = input[letter_end..]
-                    .chars()
-                    .next()
-                    .is_some_and(|ch| cjk_scalar(ch) || hangul_end(letter_end, input).is_some());
-                if !previous_cjk && !next_cjk {
-                    findings.push((start..letter_end, MatchKind::IdeographicSpaceContext));
-                    previous_cjk = false;
-                    continue;
-                }
-            }
             if has_cjk && matches!(scalar, '\u{FF9E}' | '\u{FF9F}') {
                 let base = input[..start].chars().next_back();
                 let voiced = base.is_some_and(|base| {
@@ -392,12 +380,10 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
                         None => findings.push((start..letter_end, MatchKind::InvalidMarkSequence)),
                     }
                 }
-                previous_cjk = false;
                 continue;
             }
-            previous_cjk = has_cjk && (cjk_scalar(scalar) || hangul.is_some());
             if !mark
-                && !space
+                && !delegated
                 && hangul.is_none()
                 && !indexes
                     .iter()
@@ -425,7 +411,6 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
                             || REFERENCE.admitted_marks[pack].contains(&ch)
                     }) && REFERENCE.marked[pack].contains(&nfd)
                 };
-                previous_cjk = !mark && has_cjk && admitted(3);
                 if !mark && indexes.iter().copied().any(admitted) {
                     continue;
                 }
@@ -686,36 +671,261 @@ fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
     }
 }
 
+#[cfg(feature = "emoji-data")]
 #[test]
-fn ideographic_space_context_agrees_for_every_admitted_scalar() {
-    for (i, pack) in PACKS.into_iter().enumerate() {
-        // Enable the contextual rule even when the neighbour comes from another pack.
-        let mut packs = PackSet::from(pack);
-        packs.insert(PackId::EAST_ASIAN_TEXT_V1);
-        let scalars = (0..=0x10FFFF)
-            .filter_map(char::from_u32)
-            .filter(|&ch| REFERENCE.members[i][ch as usize]);
-        for ch in scalars {
-            for input in [format!("{ch}\u{3000}!"), format!("!\u{3000}{ch}")] {
-                let expected = matches(&packs, &input);
-                let mut actual = Vec::new();
-                crate::matchers::run(
-                    Edition::U18_0_2026,
-                    &input,
-                    crate::matchers::Start::Input,
-                    crate::matchers::Matcher::Repertoire(&packs),
-                    &mut crate::accounting::Accounting::new(None),
-                    |event, _| {
-                        if let crate::matchers::Event::Complete { span, kind, .. } = event {
-                            actual.push((span, kind));
-                        }
-                        Ok(())
-                    },
+fn repertoire_delegates_controls_whitespace_and_non_pcm_format_characters() {
+    let edition = Edition::U18_0_2026;
+    let tab_policy = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Permit)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .build()
+        .unwrap();
+    assert_eq!(accept(&tab_policy, "a\tb\n").as_str(), "a\tb\n");
+
+    let source_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::SOURCE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    assert_eq!(
+        accept(&source_latin, "a\tb\n\u{000C}\nc").as_str(),
+        "a\tb\n\u{000C}\nc"
+    );
+
+    let prose_cjk = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    assert_eq!(
+        accept(&prose_cjk, "日本語\u{200B}の").as_str(),
+        "日本語\u{200B}の"
+    );
+
+    let prose_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    assert_eq!(
+        accept(&prose_latin, "base\u{2060}+delta").as_str(),
+        "base\u{2060}+delta"
+    );
+
+    // Variation selectors and Prepended_Concatenation_Marks stay under repertoire@1.
+    for refused_ch in ['\u{FE0F}', '\u{E0100}', '\u{0600}'] {
+        let input = format!("a{refused_ch}");
+        let Admission::Refuse(refused) = prose_latin.admit(input.as_str(), &FULL).unwrap() else {
+            panic!("expected refusal for U+{:04X}", u32::from(refused_ch));
+        };
+        assert!(
+            refused.violations().iter().any(|v| {
+                matches!(
+                    v.reason(),
+                    Reason::OutsideRepertoire {
+                        kind: MatchKind::OutsideRepertoire { .. } | MatchKind::UnsupportedSpelling
+                    }
                 )
-                .unwrap();
-                assert_eq!(actual, expected, "{pack:?}: {input:?}");
-            }
+            }),
+            "U+{:04X}: {:?}",
+            u32::from(refused_ch),
+            refused.violations()
+        );
+    }
+}
+
+#[cfg(feature = "emoji-data")]
+#[test]
+fn repertoire_delegates_only_when_policy_governs_class() {
+    let edition = Edition::U18_0_2026;
+    let assert_outside = |policy: &Policy, input: &str, expected: char| {
+        let Admission::Refuse(refused) = policy.admit(input, &FULL).unwrap() else {
+            panic!(
+                "expected refusal for U+{:04X} under {policy}",
+                u32::from(expected)
+            );
+        };
+        assert_eq!(
+            refused.violations().len(),
+            1,
+            "{policy} {input:?}: {refused:?}"
+        );
+        assert_eq!(
+            refused.violations()[0].reason(),
+            &Reason::OutsideRepertoire {
+                kind: MatchKind::OutsideRepertoire { scalar: expected }
+            },
+            "{policy} {input:?}"
+        );
+    };
+    let assert_rule_only = |policy: &Policy, input: &str, rule: RuleId| {
+        let Admission::Refuse(refused) = policy.admit(input, &FULL).unwrap() else {
+            panic!("expected refusal for {input:?} under {policy}");
+        };
+        assert_eq!(
+            refused.violations().len(),
+            1,
+            "{policy} {input:?}: {refused:?}"
+        );
+        assert!(
+            matches!(refused.violations()[0].reason(), Reason::Rule { id, .. } if *id == rule),
+            "{policy} {input:?}: {:?}",
+            refused.violations()
+        );
+    };
+
+    // Minimal policy (latin-text@1 with no controls, separator or invisibles rule) refuses
+    // U+180E, a tag character and U+0007 as outside the repertoire.
+    let minimal = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::UNASSIGNED_V1, Action::Reject)
+        .build()
+        .unwrap();
+    for ch in ['\u{180E}', '\u{E0061}', '\u{0007}'] {
+        assert_outside(&minimal, &format!("a{ch}b"), ch);
+    }
+
+    // Edition-matrix custom policy (no controls, separator or invisibles rule) refuses U+180E,
+    // a tag character, U+0007, and interior U+2028/U+3000 as outside the repertoire.
+    let custom = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::CYRILLIC_TEXT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
+        ))
+        .action(RuleId::EMOJI_V1, Action::Reject)
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+        .action(RuleId::UNASSIGNED_V1, Action::Reject)
+        .limit(
+            crate::Unit::Bytes,
+            crate::LimitBounds {
+                min: Some(1),
+                max: None,
+            },
+        )
+        .build()
+        .unwrap();
+    for ch in ['\u{180E}', '\u{E0061}', '\u{0007}', '\u{2028}', '\u{3000}'] {
+        assert_outside(&custom, &format!("a{ch}b"), ch);
+    }
+
+    // Presets with latin-text@1 still delegate all three classes with no duplicate repertoire
+    // refusals.
+    for preset in [PresetId::LABEL_V1, PresetId::PROSE_V1, PresetId::SOURCE_V1] {
+        let policy = PolicyBuilder::new(edition)
+            .preset(preset)
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+            .build()
+            .unwrap();
+        for ch in ['\u{180E}', '\u{E0061}', '\u{0007}', '\u{202E}', '\u{2028}'] {
+            let input = format!("a{ch}b");
+            let Admission::Refuse(refused) = policy.admit(input.as_str(), &FULL).unwrap() else {
+                panic!(
+                    "expected refusal for U+{:04X} under {preset}",
+                    u32::from(ch)
+                );
+            };
+            assert!(
+                refused
+                    .violations()
+                    .iter()
+                    .all(|v| !matches!(v.reason(), Reason::OutsideRepertoire { .. })),
+                "{preset} U+{:04X}: {:?}",
+                u32::from(ch),
+                refused.violations()
+            );
         }
+    }
+    let prose_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    for kept in ["base\u{2060}+delta", "hand\u{00AD}book", "10\u{00A0}000"] {
+        assert_eq!(accept(&prose_latin, kept).as_str(), kept);
+    }
+
+    // controls-except-tab-lf@1 with latin-text@1 admits TAB and refuses U+0007 once by the rule.
+    let except_tab_lf = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .build()
+        .unwrap();
+    assert_eq!(accept(&except_tab_lf, "a\tb\n").as_str(), "a\tb\n");
+    assert_rule_only(
+        &except_tab_lf,
+        "a\u{0007}b",
+        RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
+    );
+
+    // controls@1 with latin-text@1 refuses TAB once, by the rule.
+    let all_controls = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    assert_rule_only(&all_controls, "a\tb", RuleId::CONTROLS_V1);
+
+    // Narrow rules delegate only the exact subset they govern and do not leak other classes.
+    let single_rule = |rule: RuleId| {
+        PolicyBuilder::new(edition)
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+            .action(rule, Action::Reject)
+            .build()
+            .unwrap()
+    };
+
+    let bidi = single_rule(RuleId::BIDI_CONTROLS_V1);
+    assert_rule_only(&bidi, "a\u{202E}b", RuleId::BIDI_CONTROLS_V1);
+    for ch in ['\u{180E}', '\u{E0061}', '\u{0007}'] {
+        assert_outside(&bidi, &format!("a{ch}b"), ch);
+    }
+
+    let dir_marks = single_rule(RuleId::DIRECTION_MARKS_V1);
+    assert_rule_only(&dir_marks, "a\u{200F}b", RuleId::DIRECTION_MARKS_V1);
+    assert_outside(&dir_marks, "a\u{180E}b", '\u{180E}');
+
+    let soft_hyphens = single_rule(RuleId::SOFT_HYPHENS_V1);
+    assert_rule_only(&soft_hyphens, "a\u{00AD}b", RuleId::SOFT_HYPHENS_V1);
+    for ch in ['\u{202E}', '\u{180E}'] {
+        assert_outside(&soft_hyphens, &format!("a{ch}b"), ch);
+    }
+
+    let word_joiners = single_rule(RuleId::WORD_JOINERS_V1);
+    assert_rule_only(&word_joiners, "a\u{2060}b", RuleId::WORD_JOINERS_V1);
+    assert_outside(&word_joiners, "a\u{180E}b", '\u{180E}');
+
+    let tag_payloads = single_rule(RuleId::TAG_PAYLOADS_V1);
+    assert_rule_only(&tag_payloads, "a\u{E0061}b", RuleId::TAG_PAYLOADS_V1);
+    for ch in ['\u{202E}', '\u{180E}', '\u{E007F}'] {
+        assert_outside(&tag_payloads, &format!("a{ch}b"), ch);
+    }
+
+    let space_variants = single_rule(RuleId::SPACE_VARIANTS_V1);
+    assert_rule_only(&space_variants, "a\u{00A0}b", RuleId::SPACE_VARIANTS_V1);
+    for ch in ['\u{2028}', '\u{0009}'] {
+        assert_outside(&space_variants, &format!("a{ch}b"), ch);
+    }
+
+    let line_breaks = single_rule(RuleId::LINE_BREAKS_V1);
+    assert_rule_only(&line_breaks, "a\u{2028}b", RuleId::LINE_BREAKS_V1);
+    for ch in ['\u{3000}', '\u{0009}'] {
+        assert_outside(&line_breaks, &format!("a{ch}b"), ch);
+    }
+
+    let separators = single_rule(RuleId::NONSTANDARD_SEPARATORS_V1);
+    assert_rule_only(&separators, "a\u{2028}b", RuleId::NONSTANDARD_SEPARATORS_V1);
+    assert_eq!(
+        accept(&separators, "10\u{00A0}000").as_str(),
+        "10\u{00A0}000"
+    );
+    // Cc precedence over White_Space: U+0009 and U+000B are refused by repertoire@1.
+    for ch in ['\u{0009}', '\u{000B}'] {
+        assert_outside(&separators, &format!("a{ch}b"), ch);
     }
 }
 
@@ -896,6 +1106,92 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
         }
         assert_eq!(additions, expected_additions);
     }
+}
+
+#[test]
+fn shared_includes_horizontal_bar_and_inequalities_and_excludes_minus_sign() {
+    for &pack in PackId::ALL {
+        for ch in ['\u{2015}', '\u{2264}', '\u{2265}'] {
+            assert!(
+                pack.contains(Edition::U18_0_2026, ch),
+                "{pack:?} should admit U+{:04X}",
+                u32::from(ch)
+            );
+        }
+        assert!(
+            !pack.contains(Edition::U18_0_2026, '\u{2212}'),
+            "{pack:?} must keep U+2212 outside shared"
+        );
+    }
+}
+
+#[test]
+fn arabic_script_v1_matches_snapshot_and_membership_rules() {
+    let expected = include_str!("../../../tests/fixtures/arabic-script@1.txt");
+    let actual = membership_snapshot(PackId::ARABIC_SCRIPT_V1);
+    assert_eq!(
+        actual, expected,
+        "arabic-script@1 membership snapshot differs"
+    );
+
+    // Exactly 155 Arabic Lo letters beyond shared + 20 digits + 7 section 9.2 punctuation.
+    let shared_count = (0..=0x10FFFF)
+        .filter_map(char::from_u32)
+        .filter(|&c| {
+            matches!(c, '\n' | ' '..='@' | '['..='`' | '{'..='~' | '\u{2010}' | '\u{2011}')
+                || Edition::U18_0_2026.tables().shared_symbols.contains(c)
+        })
+        .count();
+    let arabic_count = (0..=0x10FFFF)
+        .filter_map(char::from_u32)
+        .filter(|&c| PackId::ARABIC_SCRIPT_V1.contains(Edition::U18_0_2026, c))
+        .count();
+    assert_eq!(arabic_count, shared_count + 155 + 20 + 7);
+
+    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+        .build()
+        .unwrap();
+    let options = Options::for_max_input(4096);
+
+    // Basic Arabic text, combining marks (including stacked shadda + fatha), digits, punctuation.
+    for ok in [
+        "\u{0645}\u{064E}\u{0631}\u{0652}\u{062D}\u{064E}\u{0628}\u{064B}\u{0627}",
+        "\u{0634}\u{062F}\u{0651}\u{064E}\u{0629}",
+        "\u{0660}\u{0669}\u{06F0}\u{06F9}",
+        "\u{060C}\u{061B}\u{061F}\u{06D4}\u{066A}\u{066B}\u{066C}",
+        "\u{0627}\u{0654}", // decomposes/composes to U+0623
+    ] {
+        assert_eq!(accept(&policy, ok).as_str(), ok, "{ok:?}");
+    }
+
+    // Excluded: detached Arabic mark, mark on Latin/digit base, tatweel, presentation form,
+    // Quranic mark U+06D6, Sindhi U+06FD.
+    for bad in [
+        "\u{064E}",
+        "a\u{064E}",
+        "\u{0660}\u{064E}",
+        "\u{0640}",
+        "\u{FEE0}",
+        "\u{0628}\u{06D6}",
+        "\u{06FD}",
+    ] {
+        assert!(
+            matches!(policy.admit(bad, &options).unwrap(), Admission::Refuse(_)),
+            "expected refusal for {bad:?}"
+        );
+    }
+
+    // Tatweel opted in explicitly via +u0640.
+    let with_tatweel = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+        .repertoire_scalar('\u{0640}')
+        .build()
+        .unwrap();
+    assert_eq!(
+        accept(&with_tatweel, "\u{0644}\u{0640}\u{0627}").as_str(),
+        "\u{0644}\u{0640}\u{0627}"
+    );
 }
 
 #[test]

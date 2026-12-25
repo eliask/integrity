@@ -899,11 +899,29 @@ fn json_policy(out: &mut impl Write, policy: &Policy, cut: Cut) -> fmt::Result {
             ed.emoji_version(),
             ed.cldr_version()
         )?;
-        if let Some(packs) = policy.repertoire().pack_set() {
+        let repertoire = policy.repertoire();
+        if let Some(packs) = repertoire.pack_set() {
             out.write_str("{\"mode\":\"packs\",\"packs\":[")?;
             for (i, pack) in packs.iter().enumerate() {
                 comma(out, i)?;
                 write!(out, "\"{}\"", pack.as_str())?;
+            }
+            out.write_str("]")?;
+            let scalars = repertoire.scalar_set();
+            if !scalars.is_empty() {
+                out.write_str(",\"scalars\":[")?;
+                for (i, span) in scalars.iter().enumerate() {
+                    comma(out, i)?;
+                    write!(out, "\"{span}\"")?;
+                }
+                out.write_str("]")?;
+            }
+            out.write_str("}")?;
+        } else if !repertoire.scalar_set().is_empty() {
+            out.write_str("{\"mode\":\"scalars\",\"scalars\":[")?;
+            for (i, span) in repertoire.scalar_set().iter().enumerate() {
+                comma(out, i)?;
+                write!(out, "\"{span}\"")?;
             }
             out.write_str("]}")?;
         } else {

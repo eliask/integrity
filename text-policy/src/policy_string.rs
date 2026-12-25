@@ -6,11 +6,11 @@ use std::fmt::{self, Write as _};
 use std::ops::Range;
 
 use crate::policy::{Limits, RULE_COUNT, RULES_BY_ID, RuleTable, check_rule_feature};
-use crate::profile::repertoire::check_pack_feature;
+use crate::profile::repertoire::{check_pack_feature, first_ineligible_scalar};
 use crate::sha256::sha256;
 use crate::{
-    Action, BomMode, BuildError, Edition, LimitBounds, MAX_POLICY_INT, PackId, PackSet, Policy,
-    PresetId, Repertoire, RuleId, Unit, editions,
+    Action, BomMode, BuildError, Edition, LimitBounds, MAX_POLICY_INT, MAX_REPERTOIRE_SPANS,
+    PackId, PackSet, Policy, PresetId, Repertoire, RuleId, ScalarSet, ScalarSpan, Unit, editions,
 };
 
 const MARKER: &str = "tp1";
@@ -66,6 +66,9 @@ pub enum PolicyStringErrorKind {
     ConflictingLimits,
     /// An integer exceeds 9007199254740991.
     IntegerOutOfRange,
+    /// An explicit repertoire scalar is ineligible (unassigned, private-use, delegated to a rule,
+    /// a combining mark, or `NFC_QC != Yes`).
+    InvalidRepertoireScalar,
     /// The definition needs a crate feature that this build leaves out.
     FeatureDisabled {
         feature: &'static str,
@@ -110,6 +113,9 @@ impl fmt::Display for PolicyStringErrorKind {
             Self::NoRepair => out.write_str("rule has no repair"),
             Self::ConflictingLimits => out.write_str("minimum limit exceeds maximum limit"),
             Self::IntegerOutOfRange => out.write_str("integer exceeds 9007199254740991"),
+            Self::InvalidRepertoireScalar => out.write_str(
+                "scalar is not eligible in an explicit repertoire addition (must be assigned, non-PUA, non-mark, non-delegated, and NFC_QC=Yes)",
+            ),
             Self::FeatureDisabled { feature, id } => write!(
                 out,
                 "{id} requires the `{feature}` crate feature, which is disabled in this build"
@@ -340,14 +346,25 @@ fn write_body(
     out.write_char(':')?;
     out.write_str(edition.id())?;
     out.write_char(':')?;
-    match repertoire.pack_set() {
-        None => out.write_str("any")?,
-        Some(packs) => {
-            for (i, pack) in packs.iter().enumerate() {
-                if i > 0 {
+    match repertoire.is_unrestricted() {
+        true => out.write_str("any")?,
+        false => {
+            let mut wrote = false;
+            if let Some(packs) = repertoire.pack_set() {
+                for pack in packs.iter() {
+                    if wrote {
+                        out.write_char('+')?;
+                    }
+                    out.write_str(pack.as_str())?;
+                    wrote = true;
+                }
+            }
+            for span in repertoire.scalar_set().iter() {
+                if wrote {
                     out.write_char('+')?;
                 }
-                out.write_str(pack.as_str())?;
+                write!(out, "{span}")?;
+                wrote = true;
             }
         }
     }
@@ -507,7 +524,13 @@ fn is_version_marker(text: &str) -> bool {
 fn build_error(error: BuildError) -> PolicyStringErrorKind {
     match error {
         BuildError::ConflictingLimits(_) => PolicyStringErrorKind::ConflictingLimits,
-        BuildError::LimitOutOfRange(_) => PolicyStringErrorKind::IntegerOutOfRange,
+        BuildError::LimitOutOfRange(_) | BuildError::TooManyRepertoireSpans => {
+            PolicyStringErrorKind::IntegerOutOfRange
+        }
+        BuildError::InvalidScalarRange => PolicyStringErrorKind::InvalidSyntax {
+            expected: "a valid non-inverted scalar span not crossing surrogates",
+        },
+        BuildError::IneligibleRepertoireScalar(_) => PolicyStringErrorKind::InvalidRepertoireScalar,
         BuildError::NoRepair(_) => PolicyStringErrorKind::NoRepair,
         BuildError::FeatureDisabled { feature, id } => {
             PolicyStringErrorKind::FeatureDisabled { feature, id }
@@ -589,8 +612,58 @@ fn parse_preset(token: Token<'_>) -> Result<PresetId, PolicyStringError> {
     PresetId::from_id(token.text).ok_or_else(|| token.error(PolicyStringErrorKind::UnknownId))
 }
 
-fn parse_repertoire(token: Token<'_>, form: Form) -> Result<Repertoire, PolicyStringError> {
-    const EXPECTED: &str = "a repertoire: any, or pack IDs joined by +";
+fn is_hex_lower(b: u8) -> bool {
+    matches!(b, b'0'..=b'9' | b'a'..=b'f')
+}
+
+/// Parse a scalar token matching the ABNF:
+/// `scalar = %s"u" (4hex-lower / (%x31-39 / %x61-66) 4hex-lower / %s"10" 4hex-lower)`.
+/// Rejects surrogates (`U+D800..=U+DFFF`) as `InvalidSyntax`.
+fn parse_scalar_value(token: Token<'_>) -> Result<char, PolicyStringError> {
+    const EXPECTED: &str = "a scalar uXXXX (4 to 6 lowercase hex digits, no leading zero past 4 digits, no surrogates)";
+    let Some(hex) = token.text.strip_prefix('u') else {
+        return Err(token.syntax(EXPECTED));
+    };
+    let bytes = hex.as_bytes();
+    let valid_shape = match bytes {
+        [_, _, _, _] => bytes.iter().all(|&b| is_hex_lower(b)),
+        [first, ..] if bytes.len() == 5 => *first != b'0' && bytes.iter().all(|&b| is_hex_lower(b)),
+        [b'1', b'0', ..] if bytes.len() == 6 => bytes.iter().all(|&b| is_hex_lower(b)),
+        _ => false,
+    };
+    if !valid_shape {
+        return Err(token.syntax(EXPECTED));
+    }
+    let cp = u32::from_str_radix(hex, 16).map_err(|_| token.syntax(EXPECTED))?;
+    char::from_u32(cp).ok_or_else(|| token.syntax(EXPECTED))
+}
+
+fn parse_scalar_span(token: Token<'_>, form: Form) -> Result<ScalarSpan, PolicyStringError> {
+    const EXPECTED: &str = "a scalar span uXXXX or uXXXX..uYYYY";
+    if let Some((lo_tok, hi_tok)) = token.split_once("..") {
+        let lo = parse_scalar_value(lo_tok)?;
+        let hi = parse_scalar_value(hi_tok)?;
+        let lo_u = lo as u32;
+        let hi_u = hi as u32;
+        if hi_u < lo_u {
+            return Err(token.syntax(EXPECTED));
+        }
+        if hi_u == lo_u && form == Form::Pinned {
+            return Err(token.error(PolicyStringErrorKind::Noncanonical));
+        }
+        ScalarSpan::new(lo, hi).map_err(|_| token.syntax(EXPECTED))
+    } else {
+        let ch = parse_scalar_value(token)?;
+        Ok(ScalarSpan::single(ch))
+    }
+}
+
+fn parse_repertoire(
+    token: Token<'_>,
+    edition: Edition,
+    form: Form,
+) -> Result<Repertoire, PolicyStringError> {
+    const EXPECTED: &str = "a repertoire: any, pack IDs, scalar spans (uXXXX or uXXXX..uYYYY), or packs+scalars joined by +";
     if token.text == "any" {
         return Ok(Repertoire::unrestricted());
     }
@@ -599,41 +672,92 @@ fn parse_repertoire(token: Token<'_>, form: Form) -> Result<Repertoire, PolicySt
         return Err(token.syntax(EXPECTED));
     }
     let mut set: Option<PackSet> = None;
-    let mut previous: Option<&str> = None;
-    for pack in token.split('+') {
-        if !is_definition_id(pack.text) {
-            return Err(pack.syntax(EXPECTED));
-        }
-        // A short form takes its packs in any order; a pin spells them sorted.
-        let repeated = match form {
-            Form::Pinned => previous == Some(pack.text),
-            Form::Short => token
-                .split('+')
-                .take_while(|earlier| earlier.start < pack.start)
-                .any(|earlier| earlier.text == pack.text),
-        };
-        if repeated {
-            return Err(pack.error(PolicyStringErrorKind::Duplicate));
-        }
-        if form == Form::Pinned
-            && let Some(previous) = previous
-            && pack.text < previous
-        {
-            return Err(pack.error(PolicyStringErrorKind::Noncanonical));
-        }
-        previous = Some(pack.text);
-        let id = PackId::from_id(pack.text)
-            .ok_or_else(|| pack.error(PolicyStringErrorKind::UnknownId))?;
-        if let Err(error) = check_pack_feature(id) {
-            return Err(pack.error(build_error(error)));
-        }
-        match &mut set {
-            Some(set) => set.insert(id),
-            None => set = Some(PackSet::single(id)),
+    let mut previous_pack: Option<&str> = None;
+    let mut saw_scalar = false;
+    let mut raw_spans: Vec<ScalarSpan> = Vec::new();
+    for item in token.split('+') {
+        if item.text.contains('@') {
+            if saw_scalar && form == Form::Pinned {
+                return Err(item.error(PolicyStringErrorKind::Noncanonical));
+            }
+            if !is_definition_id(item.text) {
+                return Err(item.syntax(EXPECTED));
+            }
+            // A short form takes its packs in any order; a pin spells them sorted.
+            let repeated = match form {
+                Form::Pinned => previous_pack == Some(item.text),
+                Form::Short => token
+                    .split('+')
+                    .take_while(|earlier| earlier.start < item.start)
+                    .any(|earlier| earlier.text == item.text),
+            };
+            if repeated {
+                return Err(item.error(PolicyStringErrorKind::Duplicate));
+            }
+            if form == Form::Pinned
+                && let Some(previous) = previous_pack
+                && item.text < previous
+            {
+                return Err(item.error(PolicyStringErrorKind::Noncanonical));
+            }
+            previous_pack = Some(item.text);
+            let id = PackId::from_id(item.text)
+                .ok_or_else(|| item.error(PolicyStringErrorKind::UnknownId))?;
+            if let Err(error) = check_pack_feature(id) {
+                return Err(item.error(build_error(error)));
+            }
+            match &mut set {
+                Some(set) => set.insert(id),
+                None => set = Some(PackSet::single(id)),
+            }
+        } else if item.text.starts_with('u') {
+            saw_scalar = true;
+            if form == Form::Pinned && raw_spans.len() >= MAX_REPERTOIRE_SPANS {
+                return Err(item.syntax("at most 64 scalar spans"));
+            }
+            let span = parse_scalar_span(item, form)?;
+            match form {
+                Form::Pinned => {
+                    if let Some(&prev) = raw_spans.last() {
+                        if (span.start() as u32) < (prev.start() as u32) {
+                            return Err(item.error(PolicyStringErrorKind::Noncanonical));
+                        }
+                        if (span.start() as u32) <= (prev.end() as u32) {
+                            return Err(item.error(PolicyStringErrorKind::Duplicate));
+                        }
+                        if prev.end() as u32 != 0xD7FF
+                            && (span.start() as u32) == (prev.end() as u32) + 1
+                        {
+                            return Err(item.error(PolicyStringErrorKind::Noncanonical));
+                        }
+                    }
+                }
+                Form::Short => {
+                    // Reject any overlap with an earlier span; adjacent or out-of-order spans
+                    // coalesce cleanly.
+                    if raw_spans.iter().any(|&prev| {
+                        (span.start() as u32) <= (prev.end() as u32)
+                            && (prev.start() as u32) <= (span.end() as u32)
+                    }) {
+                        return Err(item.error(PolicyStringErrorKind::Duplicate));
+                    }
+                }
+            }
+            if first_ineligible_scalar(edition, span).is_some() {
+                return Err(item.error(PolicyStringErrorKind::InvalidRepertoireScalar));
+            }
+            raw_spans.push(span);
+        } else {
+            return Err(item.syntax(EXPECTED));
         }
     }
-    set.map(Repertoire::packs)
-        .ok_or_else(|| token.syntax(EXPECTED))
+    let scalars = ScalarSet::from_spans(raw_spans).map_err(|err| token.error(build_error(err)))?;
+    match (set, scalars.is_empty()) {
+        (Some(packs), true) => Ok(Repertoire::packs(packs)),
+        (Some(packs), false) => Ok(Repertoire::packs_and_scalars(packs, scalars)),
+        (None, false) => Repertoire::scalars(scalars).map_err(|err| token.error(build_error(err))),
+        (None, true) => Err(token.syntax(EXPECTED)),
+    }
 }
 
 fn parse_uint(token: Token<'_>) -> Result<u64, PolicyStringError> {
@@ -849,7 +973,7 @@ fn parse_pinned(input: &[u8]) -> Result<Policy, PolicyStringError> {
         return Err(check.error(PolicyStringErrorKind::ChecksumMismatch));
     }
     let edition = parse_edition(edition)?;
-    let repertoire = parse_repertoire(repertoire, Form::Pinned)?;
+    let repertoire = parse_repertoire(repertoire, edition, Form::Pinned)?;
     let parsed = parse_settings(
         settings,
         [Action::Permit; RULE_COUNT],
@@ -912,7 +1036,7 @@ fn parse_short(input: &[u8], edition: Edition) -> Result<Policy, PolicyStringErr
         None => ([Action::Permit; RULE_COUNT], BomMode::Text),
     };
     let repertoire = match repertoire {
-        Some(token) => parse_repertoire(token, Form::Short)?,
+        Some(token) => parse_repertoire(token, edition, Form::Short)?,
         None => Repertoire::unrestricted(),
     };
     let parsed = parse_settings(settings, start, start_bom, Form::Short)?;
@@ -949,6 +1073,7 @@ impl Policy {
     test,
     feature = "edition-u18",
     feature = "emoji-data",
+    feature = "pack-arabic-script",
     feature = "pack-latin-text",
     feature = "pack-greek-text",
     feature = "pack-cyrillic-text",
@@ -1009,6 +1134,7 @@ mod tests {
             PolicyStringErrorKind::NoRepair => "NoRepair",
             PolicyStringErrorKind::ConflictingLimits => "ConflictingLimits",
             PolicyStringErrorKind::IntegerOutOfRange => "IntegerOutOfRange",
+            PolicyStringErrorKind::InvalidRepertoireScalar => "InvalidRepertoireScalar",
             PolicyStringErrorKind::FeatureDisabled { .. } => "FeatureDisabled",
             PolicyStringErrorKind::AllocationFailed => "AllocationFailed",
         }
@@ -1022,16 +1148,26 @@ mod tests {
         let repertoire = o.get("repertoire").unwrap();
         builder = builder.repertoire(match repertoire.as_str() {
             Some("any") => Repertoire::unrestricted(),
-            _ => Repertoire::packs(
-                PackSet::new(
-                    repertoire
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|pack| PackId::from_id(pack.as_str().unwrap()).unwrap()),
-                )
-                .unwrap(),
-            ),
+            _ => {
+                let mut packs = Vec::new();
+                let mut scalars = Vec::new();
+                for entry in repertoire.as_array().unwrap() {
+                    let s = entry.as_str().unwrap();
+                    if s.contains('@') {
+                        packs.push(PackId::from_id(s).unwrap());
+                    } else {
+                        let span =
+                            parse_scalar_span(Token { text: s, start: 0 }, Form::Pinned).unwrap();
+                        scalars.push(span);
+                    }
+                }
+                let scalar_set = ScalarSet::from_spans(scalars).unwrap();
+                if packs.is_empty() {
+                    Repertoire::scalars(scalar_set).unwrap()
+                } else {
+                    Repertoire::packs_and_scalars(PackSet::new(packs).unwrap(), scalar_set)
+                }
+            }
         });
         for (rule, action) in o.get("rules").unwrap().as_object().unwrap().iter() {
             builder = builder.action(
@@ -1140,6 +1276,7 @@ mod tests {
             PolicyStringErrorKind::NoRepair,
             PolicyStringErrorKind::ConflictingLimits,
             PolicyStringErrorKind::IntegerOutOfRange,
+            PolicyStringErrorKind::InvalidRepertoireScalar,
             PolicyStringErrorKind::FeatureDisabled {
                 feature: "emoji-data",
                 id: "emoji@1",
@@ -1290,6 +1427,206 @@ mod tests {
                 "{short}"
             );
         }
+    }
+
+    #[test]
+    fn explicit_scalar_additions_parse_coalesce_validate_and_check_orthogonality() {
+        // Short-form reordering and coalescing.
+        let a = Policy::parse_or_expand(
+            "prose@1:latin-text@1+u2212+u00b3+u00b2+u03bc:mixed-script-words@1=reject",
+            ED,
+        )
+        .unwrap();
+        assert!(
+            a.as_str()
+                .contains(":latin-text@1+u00b2..u00b3+u03bc+u2212:")
+        );
+        assert_eq!(Policy::parse(a.as_str()).unwrap(), a);
+
+        // Bare scalar-list repertoire.
+        let ident = Policy::parse_or_expand("u002d+u0030..u0039+u005f+u0061..u007a", ED).unwrap();
+        assert!(
+            ident
+                .as_str()
+                .contains(":u002d+u0030..u0039+u005f+u0061..u007a:")
+        );
+        let opts = crate::Options::for_max_input(1024);
+        assert!(matches!(
+            ident.admit("abc_123-z", &opts).unwrap(),
+            crate::Admission::Pass(_)
+        ));
+        assert!(matches!(
+            ident.admit("Abc", &opts).unwrap(),
+            crate::Admission::Refuse(_)
+        ));
+        // Bare scalar-list does NOT include shared symbols.
+        assert!(matches!(
+            ident.admit("+", &opts).unwrap(),
+            crate::Admission::Refuse(_)
+        ));
+
+        // Short-form singleton range coalesces cleanly.
+        let singleton = Policy::parse_or_expand("latin-text@1+u2212..u2212", ED).unwrap();
+        assert!(singleton.as_str().contains(":latin-text@1+u2212:"));
+
+        // Pinned errors: pack after scalar, adjacent uncoalesced, singleton lo..lo, inverted,
+        // duplicate/overlap, surrogate, crossing surrogate, >64 spans, bad hex shape.
+        let seal = |body: &str| {
+            format!(
+                "{body}:{}",
+                &crate::sha256::sha256_hex(body.as_bytes())[..16]
+            )
+        };
+        let head = format!("tp1:{}:", ED.id());
+        for (body, expected_kind) in [
+            (
+                format!("{head}u2212+latin-text@1"),
+                PolicyStringErrorKind::Noncanonical,
+            ),
+            (
+                format!("{head}latin-text@1+u2212+u2213"),
+                PolicyStringErrorKind::Noncanonical,
+            ),
+            (
+                format!("{head}latin-text@1+u2212..u2212"),
+                PolicyStringErrorKind::Noncanonical,
+            ),
+            (
+                format!("{head}latin-text@1+u2213..u2212"),
+                PolicyStringErrorKind::InvalidSyntax { expected: "" },
+            ),
+            (
+                format!("{head}latin-text@1+u2212+u2212"),
+                PolicyStringErrorKind::Duplicate,
+            ),
+            (
+                format!("{head}latin-text@1+u2212..u2214+u2213"),
+                PolicyStringErrorKind::Duplicate,
+            ),
+            (
+                format!("{head}latin-text@1+u2214+u2212"),
+                PolicyStringErrorKind::Noncanonical,
+            ),
+            (
+                format!("{head}latin-text@1+ud800"),
+                PolicyStringErrorKind::InvalidSyntax { expected: "" },
+            ),
+            (
+                format!("{head}latin-text@1+ud7ff..ue000"),
+                PolicyStringErrorKind::InvalidSyntax { expected: "" },
+            ),
+            (
+                format!("{head}latin-text@1+u02212"),
+                PolicyStringErrorKind::InvalidSyntax { expected: "" },
+            ),
+            (
+                format!("{head}latin-text@1+u00a"),
+                PolicyStringErrorKind::InvalidSyntax { expected: "" },
+            ),
+        ] {
+            let err = Policy::parse(seal(&body)).unwrap_err();
+            assert_eq!(
+                std::mem::discriminant(&err.kind()),
+                std::mem::discriminant(&expected_kind),
+                "{body}: {err}"
+            );
+        }
+
+        // 64 spans pass, 65 spans fail.
+        let spans_64: Vec<String> = (0..64)
+            .map(|i| format!("u{:04x}", 0x2200 + i * 2))
+            .collect();
+        let ok_64 = format!("{head}{}", spans_64.join("+"));
+        assert!(Policy::parse(seal(&ok_64)).is_ok());
+        let spans_65: Vec<String> = (0..65)
+            .map(|i| format!("u{:04x}", 0x2200 + i * 2))
+            .collect();
+        let bad_65 = format!("{head}{}", spans_65.join("+"));
+        assert!(matches!(
+            Policy::parse(seal(&bad_65)).unwrap_err().kind(),
+            PolicyStringErrorKind::InvalidSyntax { .. }
+        ));
+
+        // Gate 4 ineligibility: Cn, Co, Cc, White_Space, non-PCM Cf, Mn/Mc/Me, NFC_QC=No, NFC_QC=Maybe.
+        for bad in [
+            "u0378", // Cn
+            "ue000", // Co
+            "u0009", // Cc
+            "u00a0", // White_Space
+            "u200b", // non-PCM Cf
+            "u0301", // Mn
+            "u0903", // Mc
+            "u20dd", // Me
+            "u037e", // NFC_QC=No
+            "u2126", // NFC_QC=No
+            "u1161", // NFC_QC=Maybe
+        ] {
+            let err = Policy::parse(seal(&format!("{head}latin-text@1+{bad}"))).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                PolicyStringErrorKind::InvalidRepertoireScalar,
+                "{bad}: {err}"
+            );
+            assert!(!err.kind().is_unavailable());
+        }
+
+        // Orthogonality: +u00b9 under label@1 is still refused by styled-alphanumerics@1.
+        let lbl_sup = Policy::parse_or_expand("label@1:latin-text@1+u00b9", ED).unwrap();
+        let crate::Admission::Refuse(refused) =
+            lbl_sup.admit("\u{00A7} 123\u{00B9}", &opts).unwrap()
+        else {
+            panic!("expected styled-alphanumerics@1 refusal");
+        };
+        assert!(
+            refused
+                .violations()
+                .iter()
+                .any(|v| v.reason().subject()
+                    == crate::Subject::Rule(RuleId::STYLED_ALPHANUMERICS_V1))
+        );
+        let lbl_sup_ok = Policy::parse_or_expand(
+            "label@1:latin-text@1+u00b9:styled-alphanumerics@1=permit",
+            ED,
+        )
+        .unwrap();
+        assert!(matches!(
+            lbl_sup_ok.admit("\u{00A7} 123\u{00B9}", &opts).unwrap(),
+            crate::Admission::Pass(_)
+        ));
+
+        // Orthogonality: +u0430 under latin-text@1 is still refused by mixed-script-words@1;
+        // +u03bc passes 5\u{03BC}s.
+        let mixed = Policy::parse_or_expand(
+            "prose@1:latin-text@1+u0430+u03bc:mixed-script-words@1=reject",
+            ED,
+        )
+        .unwrap();
+        assert!(matches!(
+            mixed.admit("5\u{03BC}s", &opts).unwrap(),
+            crate::Admission::Pass(_)
+        ));
+        let crate::Admission::Refuse(refused) = mixed.admit("p\u{0430}ypal", &opts).unwrap() else {
+            panic!("expected mixed-script-words@1 refusal");
+        };
+        assert!(
+            refused.violations().iter().any(
+                |v| v.reason().subject() == crate::Subject::Rule(RuleId::MIXED_SCRIPT_WORDS_V1)
+            )
+        );
+
+        // Repertoire warnings: foreign-script letter and compatibility decomposition.
+        let warnings = crate::repertoire_warnings(
+            ED,
+            Policy::parse_or_expand("latin-text@1+u0430+u2160..u216f", ED)
+                .unwrap()
+                .repertoire(),
+        );
+        assert!(warnings.iter().any(|w| w.kind()
+            == crate::RepertoireWarningKind::ForeignScriptLetter
+            && w.span().to_string() == "u0430"));
+        assert!(warnings.iter().any(|w| w.kind()
+            == crate::RepertoireWarningKind::CompatibilityDecomposition
+            && w.span().to_string() == "u2160..u216f"));
     }
 
     #[test]

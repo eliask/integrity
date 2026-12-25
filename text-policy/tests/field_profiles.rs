@@ -464,27 +464,6 @@ fn packs_refuse_characters_outside_their_spelling_and_space_rules() {
     let multi = multilingual();
     for (packs, input, range, kind) in [
         (
-            multi,
-            "Latin　text",
-            5..8,
-            MatchKind::IdeographicSpaceContext,
-        ),
-        (multi, "á　text", 2..5, MatchKind::IdeographicSpaceContext),
-        (cjk, "　!", 0..3, MatchKind::IdeographicSpaceContext),
-        (cjk, "　ᄀ!", 0..3, MatchKind::IdeographicSpaceContext),
-        (
-            cjk,
-            "\u{FF00}\u{3000}\u{FF00}",
-            0..3,
-            MatchKind::OutsideRepertoire { scalar: '\u{FF00}' },
-        ),
-        (
-            cjk,
-            "\u{FF5F}\u{3000}\u{FF5F}",
-            0..3,
-            MatchKind::OutsideRepertoire { scalar: '\u{FF5F}' },
-        ),
-        (
             greek,
             "ϝ",
             0..2,
@@ -580,17 +559,80 @@ fn packs_refuse_characters_outside_their_spelling_and_space_rules() {
             "{input:?}"
         );
 
-        // prose@1 also refuses an ideographic space between non-CJK text as a separator.
         let refused = refuse(&profile, input);
         assert_eq!(refused.at(), CheckPoint::Candidate, "{input:?}");
         violation(&refused, Subject::Repertoire, &location);
-        if kind == MatchKind::IdeographicSpaceContext && input != "　ᄀ!" {
+    }
+
+    // U+3000 is delegated from repertoire@1 to nonstandard-separators@1 only when a rule governs
+    // White_Space / space variants.
+    for (packs, input, range) in [
+        (multi, "Latin\u{3000}text", 5..8),
+        (multi, "á\u{3000}text", 2..5),
+        (cjk, "\u{3000}!", 0..3),
+    ] {
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::packs(packs))
+            .build()
+            .unwrap();
+        let repertoire_only = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::packs(packs))
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .build()
+            .unwrap();
+        let refused_rep = refuse(&repertoire_only, input);
+        assert_eq!(refused_rep.at(), CheckPoint::Candidate, "{input:?}");
+        assert_eq!(
+            violation(
+                &refused_rep,
+                Subject::Repertoire,
+                &exact(range.start, range.end)
+            )
+            .reason(),
+            &Reason::OutsideRepertoire {
+                kind: MatchKind::OutsideRepertoire { scalar: '\u{3000}' }
+            },
+            "{input:?}"
+        );
+        let refused = refuse(&profile, input);
+        assert_eq!(refused.at(), CheckPoint::Candidate, "{input:?}");
+        assert_eq!(
+            refused.violations().len(),
+            1,
+            "{input:?}: {:?}",
+            refused.violations()
+        );
+        violation(
+            &refused,
+            Subject::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
+            &exact(range.start, range.end),
+        );
+    }
+    // Outside-repertoire scalars beside U+3000 are still refused by repertoire@1.
+    for (input, range, scalar) in [
+        ("\u{3000}\u{1100}!", 3..6, '\u{1100}'),
+        ("\u{FF00}\u{3000}\u{FF00}", 0..3, '\u{FF00}'),
+        ("\u{FF5F}\u{3000}\u{FF5F}", 0..3, '\u{FF5F}'),
+    ] {
+        let repertoire_only = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::packs(cjk))
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .build()
+            .unwrap();
+        let refused = refuse(&repertoire_only, input);
+        assert_eq!(
             violation(
                 &refused,
-                Subject::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
-                &location,
-            );
-        }
+                Subject::Repertoire,
+                &exact(range.start, range.end)
+            )
+            .reason(),
+            &Reason::OutsideRepertoire {
+                kind: MatchKind::OutsideRepertoire { scalar }
+            },
+            "{input:?}"
+        );
     }
 }
 
@@ -1161,7 +1203,7 @@ fn frozen_profile_boundaries_and_refusals() {
         ("Å\nö", "candidate: line-breaks@1 [2,3)"),
         (
             "a\u{2028}b",
-            "candidate: line-breaks@1 [1,4), nonstandard-separators@1 [1,4), repertoire@1 [1,4)",
+            "candidate: line-breaks@1 [1,4), nonstandard-separators@1 [1,4)",
         ),
         // The repaired U+202F and the space after it.
         ("Å\u{202F} ö", "candidate: repeated-spaces@1 [2,6)"),

@@ -48,6 +48,7 @@
 1.0 constant TP_POLICY_ERROR_CONFLICTING_LIMITS 11
 1.0 constant TP_POLICY_ERROR_INTEGER_OUT_OF_RANGE 12
 1.0 constant TP_POLICY_ERROR_FEATURE_DISABLED 13
+1.0 constant TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR 14
 1.0 constant TP_LOCATION_EXACT 1
 1.0 constant TP_LOCATION_DISJOINT 2
 1.0 constant TP_LOCATION_COVERING 3
@@ -125,6 +126,7 @@
 1.0 function tp_policy_builder_refuse_hidden_deletions(TpPolicyBuilder*) -> tp_status_t
 1.0 function tp_policy_builder_repertoire_any(TpPolicyBuilder*) -> tp_status_t
 1.0 function tp_policy_builder_repertoire_pack(TpPolicyBuilder*, const uint8_t*, size_t) -> tp_status_t
+1.0 function tp_policy_builder_repertoire_scalar_range(TpPolicyBuilder*, uint32_t, uint32_t) -> tp_status_t
 1.0 function tp_policy_builder_limit(TpPolicyBuilder*, tp_unit_t, uint8_t, uint64_t, uint8_t, uint64_t) -> tp_status_t
 1.0 function tp_policy_builder_bom(TpPolicyBuilder*, tp_bom_t) -> tp_status_t
 1.0 function tp_policy_builder_message(const TpPolicyBuilder*, uint8_t*, size_t, size_t*) -> tp_status_t
