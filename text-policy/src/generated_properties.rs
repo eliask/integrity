@@ -161,6 +161,7 @@ pub(super) static WIDTH_FORMS: &[(u32, u32, bool)] = &[
     (0xFFE8, 0xFFEE, true),
 ];
 
+#[cfg(feature = "emoji-data")]
 #[rustfmt::skip]
 pub(super) static EMOJI: &[(u32, u32, bool)] = &[
     (0x23, 0x23, true),

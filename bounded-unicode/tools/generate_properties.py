@@ -458,8 +458,8 @@ def _encode_uleb128(value, out):
     out.append(value)
 
 
-def _rust_bytes_hex(out, name, data, per_line=16):
-    chunked_table(out, name, "u8", (f"0x{b:02X}" for b in data), per_line)
+def _rust_bytes_hex(out, name, data, per_line=16, cfg=None):
+    chunked_table(out, name, "u8", (f"0x{b:02X}" for b in data), per_line, cfg=cfg)
 
 
 def variation_tables(data, out):
@@ -503,9 +503,9 @@ def variation_tables(data, out):
             prev = value
         ivd_offsets.append(len(ivd_stream))
     assert len(ivd_stream) <= 0xFFFF, len(ivd_stream)
-    chunked_table(out, "IVD_BLOCK_FIRST", "u32", (f"0x{v:08X}" for v in ivd_first), 8)
-    chunked_table(out, "IVD_BLOCK_OFFSETS", "u16", (f"{v}" for v in ivd_offsets), 16)
-    _rust_bytes_hex(out, "IVD_STREAM", ivd_stream, 16)
+    chunked_table(out, "IVD_BLOCK_FIRST", "u32", (f"0x{v:08X}" for v in ivd_first), 8, cfg='feature = "ivd"')
+    chunked_table(out, "IVD_BLOCK_OFFSETS", "u16", (f"{v}" for v in ivd_offsets), 16, cfg='feature = "ivd"')
+    _rust_bytes_hex(out, "IVD_STREAM", ivd_stream, 16, cfg='feature = "ivd"')
 
 
 def emoji_tables(data, out):

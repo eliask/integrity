@@ -321,8 +321,12 @@ pub(crate) struct EditionBackend {
     pub compose_hangul: fn(char, char) -> Result<Option<char>, normalization::NormalizationError>,
     pub decompose_hangul: fn(char) -> Option<([u32; 3], usize)>,
     pub standardized_variants: &'static [u32],
+    pub has_ivd_data: bool,
+    #[cfg(feature = "ivd")]
     pub ivd_block_first: &'static [u32],
+    #[cfg(feature = "ivd")]
     pub ivd_block_offsets: &'static [u16],
+    #[cfg(feature = "ivd")]
     pub ivd_stream: &'static [u8],
     pub has_emoji_data: bool,
     #[cfg(feature = "emoji")]
@@ -404,8 +408,12 @@ macro_rules! edition_backend {
             compose_hangul: $($normalization)::+::unicode_compose_hangul,
             decompose_hangul: $($normalization)::+::unicode_decompose_hangul,
             standardized_variants: $properties::STANDARDIZED_VARIANTS,
+            has_ivd_data: cfg!(feature = "ivd"),
+            #[cfg(feature = "ivd")]
             ivd_block_first: $properties::IVD_BLOCK_FIRST,
+            #[cfg(feature = "ivd")]
             ivd_block_offsets: $properties::IVD_BLOCK_OFFSETS,
+            #[cfg(feature = "ivd")]
             ivd_stream: $properties::IVD_STREAM,
             has_emoji_data: cfg!(feature = "emoji"),
             #[cfg(feature = "emoji")]
@@ -461,6 +469,7 @@ const fn pack_variation_selector(selector: char) -> Option<u32> {
     }
 }
 
+#[cfg(feature = "ivd")]
 fn contains_delta_packed(firsts: &[u32], offsets: &[u16], stream: &[u8], target: u32) -> bool {
     let next = firsts.partition_point(|&first| first <= target);
     let Some(block_idx) = next.checked_sub(1) else {
@@ -838,6 +847,11 @@ impl Edition {
         (self.backend.compose_hangul)(first, second)
     }
 
+    /// Whether Ideographic Variation Database (IVD) sequence tables are compiled in for this edition.
+    pub const fn has_ivd_data(&self) -> bool {
+        self.backend.has_ivd_data
+    }
+
     /// Whether emoji sequence and text-presentation tables are compiled in for this edition.
     pub const fn has_emoji_data(&self) -> bool {
         self.backend.has_emoji_data
@@ -868,12 +882,15 @@ impl Edition {
         {
             return Some(VariationSequenceKind::Standardized);
         }
-        if contains_delta_packed(
-            self.backend.ivd_block_first,
-            self.backend.ivd_block_offsets,
-            self.backend.ivd_stream,
-            packed,
-        ) {
+        #[cfg(feature = "ivd")]
+        if self.has_ivd_data()
+            && contains_delta_packed(
+                self.backend.ivd_block_first,
+                self.backend.ivd_block_offsets,
+                self.backend.ivd_stream,
+                packed,
+            )
+        {
             return Some(VariationSequenceKind::Ideographic);
         }
         if self.has_emoji_data()
@@ -1227,8 +1244,11 @@ mod tests {
         (0x44 << 42) | (0x42 << 21) | 0x45, // 'D' + 'B' -> 'E'
     ];
     static TEST_STANDARDIZED_VARIANTS: &[u32] = &[((0x41u32) << 9) | 5]; // ('A', '\u{FE00}')
+    #[cfg(feature = "ivd")]
     static TEST_IVD_BLOCK_FIRST: &[u32] = &[((0x42u32) << 9) | 21]; // ('B', '\u{E0100}')
+    #[cfg(feature = "ivd")]
     static TEST_IVD_BLOCK_OFFSETS: &[u16] = &[0, 0];
+    #[cfg(feature = "ivd")]
     static TEST_IVD_STREAM: &[u8] = &[];
 
     #[cfg(feature = "emoji")]
@@ -1288,8 +1308,12 @@ mod tests {
         compose_hangul: test_compose_hangul,
         decompose_hangul: test_decompose_hangul,
         standardized_variants: TEST_STANDARDIZED_VARIANTS,
+        has_ivd_data: cfg!(feature = "ivd"),
+        #[cfg(feature = "ivd")]
         ivd_block_first: TEST_IVD_BLOCK_FIRST,
+        #[cfg(feature = "ivd")]
         ivd_block_offsets: TEST_IVD_BLOCK_OFFSETS,
+        #[cfg(feature = "ivd")]
         ivd_stream: TEST_IVD_STREAM,
         has_emoji_data: cfg!(feature = "emoji"),
         #[cfg(feature = "emoji")]
@@ -1683,7 +1707,11 @@ mod tests {
         }
         assert_eq!(
             u18.registered_variation_sequence('\u{3402}', '\u{E0100}'),
-            Some(VariationSequenceKind::Ideographic)
+            if cfg!(feature = "ivd") {
+                Some(VariationSequenceKind::Ideographic)
+            } else {
+                None
+            }
         );
         assert_eq!(
             u18.registered_variation_sequence('\u{203C}', '\u{FE0F}'),
@@ -1710,12 +1738,22 @@ mod tests {
         );
         assert_eq!(
             TEST_EDITION.registered_variation_sequence('B', '\u{E0100}'),
-            Some(VariationSequenceKind::Ideographic)
+            if cfg!(feature = "ivd") {
+                Some(VariationSequenceKind::Ideographic)
+            } else {
+                None
+            }
         );
         assert_eq!(
             TEST_EDITION.registered_variation_sequence('0', '\u{FE00}'),
             None
         );
+    }
+
+    #[test]
+    fn edition_ivd_data_availability_matches_feature() {
+        assert_eq!(Edition::U18_0_2026.has_ivd_data(), cfg!(feature = "ivd"));
+        assert_eq!(TEST_EDITION.has_ivd_data(), cfg!(feature = "ivd"));
     }
 
     #[test]

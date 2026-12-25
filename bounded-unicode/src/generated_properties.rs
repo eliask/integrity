@@ -2927,6 +2927,7 @@ pub(super) static STANDARDIZED_VARIANTS: &[u32] = &[
     0x05420A05, 0x05441C05, 0x05452205, 0x05472405, 0x054C0005,
 ];
 
+#[cfg(feature = "ivd")]
 #[rustfmt::skip]
 pub(super) static IVD_BLOCK_FIRST: &[u32] = &[
     0x00680415, 0x006BA815, 0x0070B615, 0x00763A15, 0x007B3015, 0x00820C15, 0x00875416, 0x008A6A16,
@@ -2960,6 +2961,7 @@ pub(super) static IVD_BLOCK_FIRST: &[u32] = &[
     0x05086415, 0x050CAA16, 0x0526F216, 0x0530BA15, 0x054A9A16, 0x056EC816, 0x059D9C15, 0x05BA9015,
 ];
 
+#[cfg(feature = "ivd")]
 #[rustfmt::skip]
 pub(super) static IVD_BLOCK_OFFSETS: &[u16] = &[
     0, 190, 382, 578, 772, 974, 1168, 1357, 1551, 1752, 1954, 2148, 2340, 2550, 2755, 2972,
@@ -2979,6 +2981,7 @@ pub(super) static IVD_BLOCK_OFFSETS: &[u16] = &[
     43568, 43755, 43991, 44190, 44413, 44629, 44818, 45034, 45169,
 ];
 
+#[cfg(feature = "ivd")]
 #[rustfmt::skip]
 pub(super) static IVD_STREAM: &[u8] = &[
     0x01, 0x01, 0x01, 0x01, 0xFC, 0x07, 0x01, 0x01, 0xFE, 0x03, 0x80, 0x04, 0x80, 0x84, 0x01, 0x01,

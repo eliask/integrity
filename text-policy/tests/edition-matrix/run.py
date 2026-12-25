@@ -540,7 +540,11 @@ def check_cli(cases, pins, installs) -> None:
             stderr = said(result)
             sections = pin.split(":")
             ids = sections[2].split("+") + (sections[3].split(",") if len(sections) == 5 else [])
-            missing = [d for d in left_out if d in ids or any(i.startswith(f"{d}=") for i in ids)]
+            missing = [
+                d for d in left_out
+                if (d != "invisibles@1" or sections[2] == "any")
+                and (d in ids or any(i.startswith(f"{d}=") for i in ids))
+            ]
             if missing:
                 refused += 1
                 first = min(missing, key=pin.index)

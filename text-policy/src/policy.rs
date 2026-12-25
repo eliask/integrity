@@ -430,14 +430,53 @@ const _: () = {
     assert!(valid_expansion(SOURCE_V1_RULES));
 };
 
-/// Whether this build can run `rule`. Every installed edition has the data the enabled features
-/// need, so availability depends on the features alone.
+/// Whether this build can run `rule` across unrestricted text (as inspection and review do).
+/// Every installed edition has the data the enabled features need, so availability depends on
+/// the features alone.
 pub(crate) const fn check_rule_feature(rule: RuleId) -> Result<(), BuildError> {
     if matches!(rule, RuleId::EMOJI_V1 | RuleId::INVISIBLES_V1) && !cfg!(feature = "emoji-data") {
         return Err(BuildError::FeatureDisabled {
             feature: "emoji-data",
             id: rule.as_str(),
         });
+    }
+    if matches!(rule, RuleId::INVISIBLES_V1) && !cfg!(feature = "ivd-data") {
+        return Err(BuildError::FeatureDisabled {
+            feature: "ivd-data",
+            id: rule.as_str(),
+        });
+    }
+    Ok(())
+}
+
+/// Whether this build can run `rule` under `repertoire`.
+///
+/// `emoji@1` always needs `emoji-data`. `invisibles@1` needs `emoji-data` and `ivd-data` when the
+/// repertoire is `any`; under pack repertoires, emoji are never accepted, and `pack-east-asian-text`
+/// implies `ivd-data`, so packs without `east-asian-text@1` need neither.
+pub(crate) const fn check_policy_rule_feature(
+    repertoire: &Repertoire,
+    rule: RuleId,
+) -> Result<(), BuildError> {
+    if matches!(rule, RuleId::EMOJI_V1) && !cfg!(feature = "emoji-data") {
+        return Err(BuildError::FeatureDisabled {
+            feature: "emoji-data",
+            id: rule.as_str(),
+        });
+    }
+    if matches!(rule, RuleId::INVISIBLES_V1) && repertoire.is_unrestricted() {
+        if !cfg!(feature = "emoji-data") {
+            return Err(BuildError::FeatureDisabled {
+                feature: "emoji-data",
+                id: rule.as_str(),
+            });
+        }
+        if !cfg!(feature = "ivd-data") {
+            return Err(BuildError::FeatureDisabled {
+                feature: "ivd-data",
+                id: rule.as_str(),
+            });
+        }
     }
     Ok(())
 }
@@ -579,7 +618,7 @@ impl PolicyBuilder {
             if action != Action::Permit
                 && let Some(&rule) = RuleId::ALL.get(index)
             {
-                check_rule_feature(rule)?;
+                check_policy_rule_feature(&repertoire, rule)?;
             }
         }
         Policy::from_parts(self.edition, repertoire, self.rules, self.limits, self.bom)

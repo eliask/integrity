@@ -5,7 +5,7 @@
 use std::fmt::{self, Write as _};
 use std::ops::Range;
 
-use crate::policy::{Limits, RULE_COUNT, RULES_BY_ID, RuleTable, check_rule_feature};
+use crate::policy::{Limits, RULE_COUNT, RULES_BY_ID, RuleTable, check_policy_rule_feature};
 use crate::profile::repertoire::{check_pack_feature, first_ineligible_scalar};
 use crate::sha256::sha256;
 use crate::{
@@ -814,6 +814,7 @@ struct Parsed {
 
 fn parse_settings(
     token: Option<Token<'_>>,
+    repertoire: &Repertoire,
     start: RuleTable,
     start_bom: BomMode,
     form: Form,
@@ -888,7 +889,7 @@ fn parse_settings(
                 return Err(setting.error(PolicyStringErrorKind::NoRepair));
             }
             if action != Action::Permit
-                && let Err(error) = check_rule_feature(rule)
+                && let Err(error) = check_policy_rule_feature(repertoire, rule)
             {
                 return Err(key.error(build_error(error)));
             }
@@ -900,12 +901,16 @@ fn parse_settings(
     Ok(parsed)
 }
 
-/// Every rule a preset sets is available in this build.
-fn check_start(token: Token<'_>, start: &RuleTable) -> Result<(), PolicyStringError> {
+/// Every rule a preset sets is available in this build for the repertoire.
+fn check_start(
+    token: Token<'_>,
+    repertoire: &Repertoire,
+    start: &RuleTable,
+) -> Result<(), PolicyStringError> {
     for (index, &action) in start.iter().enumerate() {
         if action != Action::Permit
             && let Some(&rule) = RuleId::ALL.get(index)
-            && let Err(error) = check_rule_feature(rule)
+            && let Err(error) = check_policy_rule_feature(repertoire, rule)
         {
             return Err(token.error(build_error(error)));
         }
@@ -976,6 +981,7 @@ fn parse_pinned(input: &[u8]) -> Result<Policy, PolicyStringError> {
     let repertoire = parse_repertoire(repertoire, edition, Form::Pinned)?;
     let parsed = parse_settings(
         settings,
+        &repertoire,
         [Action::Permit; RULE_COUNT],
         BomMode::Text,
         Form::Pinned,
@@ -1030,7 +1036,12 @@ fn parse_short(input: &[u8], edition: Edition) -> Result<Policy, PolicyStringErr
         Some(token) => {
             let preset = parse_preset(token)?;
             let table = preset.table();
-            check_start(token, &table)?;
+            let probe = if repertoire.is_none_or(|r| r.text == "any") {
+                Repertoire::unrestricted()
+            } else {
+                Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1))
+            };
+            check_start(token, &probe, &table)?;
             (table, preset.bom())
         }
         None => ([Action::Permit; RULE_COUNT], BomMode::Text),
@@ -1039,7 +1050,7 @@ fn parse_short(input: &[u8], edition: Edition) -> Result<Policy, PolicyStringErr
         Some(token) => parse_repertoire(token, edition, Form::Short)?,
         None => Repertoire::unrestricted(),
     };
-    let parsed = parse_settings(settings, start, start_bom, Form::Short)?;
+    let parsed = parse_settings(settings, &repertoire, start, start_bom, Form::Short)?;
     Policy::from_parts(edition, repertoire, parsed.rules, parsed.limits, parsed.bom)
         .map_err(|error| whole.error(build_error(error)))
 }
