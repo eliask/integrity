@@ -27,10 +27,11 @@ pub(crate) struct CompressedNames {
     pub algo_hex_prefixes: &'static [(u32, u32, &'static str)],
     pub tangut_component_ranges: &'static [(u32, u32, u32)],
     pub group_size: usize,
-    pub one_byte_count: usize,
-    pub dict_bytes: &'static [u8],
-    pub dict_offsets: &'static [u16],
-    pub runs: &'static [(u32, u32, u16)],
+    pub sym_counts: &'static [u8],
+    pub sym_symbols: &'static [u8],
+    pub dist_counts: &'static [u8],
+    pub dist_symbols: &'static [u8],
+    pub runs: &'static [(u32, u16, u16)],
     pub block_offsets: &'static [u32],
     pub stream: &'static [u8],
 }
@@ -40,9 +41,10 @@ pub(crate) static U18_COMPRESSED_NAMES: CompressedNames = CompressedNames {
     algo_hex_prefixes: crate::generated_scalar_names::ALGO_HEX_PREFIXES,
     tangut_component_ranges: crate::generated_scalar_names::TANGUT_COMPONENT_RANGES,
     group_size: crate::generated_scalar_names::NAME_GROUP_SIZE,
-    one_byte_count: crate::generated_scalar_names::NAME_ONE_BYTE_COUNT,
-    dict_bytes: crate::generated_scalar_names::NAME_DICT_BYTES,
-    dict_offsets: crate::generated_scalar_names::NAME_DICT_OFFSETS,
+    sym_counts: crate::generated_scalar_names::NAME_SYM_COUNTS,
+    sym_symbols: crate::generated_scalar_names::NAME_SYM_SYMBOLS,
+    dist_counts: crate::generated_scalar_names::NAME_DIST_COUNTS,
+    dist_symbols: crate::generated_scalar_names::NAME_DIST_SYMBOLS,
     runs: crate::generated_scalar_names::NAME_RUNS,
     block_offsets: crate::generated_scalar_names::NAME_BLOCK_OFFSETS,
     stream: crate::generated_scalar_names::NAME_STREAM,
@@ -224,63 +226,171 @@ fn write_hangul_syllable_name(
 }
 
 #[cfg(feature = "scalar-names")]
-const fn decode_lcp_tag(b: u8) -> Option<usize> {
-    if b >= 0x5D && b <= 0x68 {
-        Some((b - 0x5D) as usize)
-    } else {
+const NAME_LCP_COUNT: u8 = 12;
+#[cfg(feature = "scalar-names")]
+const NAME_EOB_SYM: u8 = 12;
+#[cfg(feature = "scalar-names")]
+const NAME_LIT_BASE: u8 = 13;
+#[cfg(feature = "scalar-names")]
+const NAME_MATCH_BASE: u8 = 53;
+#[cfg(feature = "scalar-names")]
+const NAME_LIT_BYTES: &[u8; 40] = b" ()-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+#[cfg(feature = "scalar-names")]
+const NAME_WINDOW_SIZE: usize = 2048;
+#[cfg(feature = "scalar-names")]
+const NAME_WINDOW_MASK: usize = NAME_WINDOW_SIZE - 1;
+
+#[cfg(feature = "scalar-names")]
+struct BitReader<'a> {
+    data: &'a [u8],
+    buf: u32,
+    bits: u32,
+}
+
+#[cfg(feature = "scalar-names")]
+impl<'a> BitReader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self {
+            data,
+            buf: 0,
+            bits: 0,
+        }
+    }
+
+    fn refill(&mut self) {
+        while self.bits <= 24 {
+            let Some((&byte, rest)) = self.data.split_first() else {
+                break;
+            };
+            self.data = rest;
+            self.buf = (self.buf << 8) | u32::from(byte);
+            self.bits += 8;
+        }
+    }
+
+    fn read_bits(&mut self, n: u32) -> Option<u32> {
+        if n == 0 {
+            return Some(0);
+        }
+        self.refill();
+        if self.bits < n {
+            return None;
+        }
+        self.bits -= n;
+        let val = self.buf >> self.bits;
+        self.buf &= if self.bits == 0 {
+            0
+        } else {
+            (1u32 << self.bits) - 1
+        };
+        Some(val)
+    }
+
+    fn decode_huff(&mut self, counts: &[u8], symbols: &[u8]) -> Option<u8> {
+        self.refill();
+        let mut code = 0u32;
+        let mut first = 0u32;
+        let mut index = 0usize;
+        for (len_idx, &count) in counts.iter().enumerate() {
+            let len = u32::try_from(len_idx).ok()?.checked_add(1)?;
+            if self.bits < len {
+                self.refill();
+                if self.bits < len {
+                    return None;
+                }
+            }
+            let bit = (self.buf >> (self.bits - len)) & 1;
+            code = (code << 1) | bit;
+            let c = u32::from(count);
+            let next_first = first.checked_add(c)?;
+            if code < next_first {
+                let sym_idx = index.checked_add(usize::try_from(code - first).ok()?)?;
+                self.bits -= len;
+                self.buf &= if self.bits == 0 {
+                    0
+                } else {
+                    (1u32 << self.bits) - 1
+                };
+                return symbols.get(sym_idx).copied();
+            }
+            index = index.checked_add(usize::from(count))?;
+            first = next_first << 1;
+        }
         None
     }
 }
 
 #[cfg(feature = "scalar-names")]
-const fn decode_one_byte_tag(b: u8) -> Option<usize> {
-    match b {
-        0x69..=0x7E => Some((b - 0x69) as usize),
-        0x5B => Some(22),
-        0x3A..=0x3C => Some(23 + (b - 0x3A) as usize),
-        _ => None,
+struct NameState {
+    buf: [u8; 128],
+    len: usize,
+    word_ends: [usize; 16],
+    word_count: usize,
+    cur_word_open: bool,
+    entry_idx: usize,
+}
+
+#[cfg(feature = "scalar-names")]
+impl NameState {
+    fn new() -> Self {
+        Self {
+            buf: [0u8; 128],
+            len: 0,
+            word_ends: [0usize; 16],
+            word_count: 0,
+            cur_word_open: false,
+            entry_idx: 0,
+        }
     }
-}
 
-#[cfg(feature = "scalar-names")]
-const fn decode_two_byte_prefix(b: u8) -> Option<usize> {
-    match b {
-        0x21 => Some(0),
-        0x23..=0x27 => Some(1 + (b - 0x23) as usize),
-        0x2A..=0x2C => Some(6 + (b - 0x2A) as usize),
-        0x2E..=0x2F => Some(9 + (b - 0x2E) as usize),
-        0x3D..=0x40 => Some(11 + (b - 0x3D) as usize),
-        _ => None,
+    fn finish_word(&mut self) -> Option<()> {
+        if self.cur_word_open {
+            let slot = self.word_ends.get_mut(self.word_count)?;
+            *slot = self.len;
+            self.word_count = self.word_count.checked_add(1)?;
+            self.cur_word_open = false;
+        }
+        Some(())
     }
-}
 
-#[cfg(feature = "scalar-names")]
-const fn printable_index(b: u8) -> Option<usize> {
-    match b {
-        0x21 => Some(0),
-        0x23..=0x5B => Some((b - 0x22) as usize),
-        0x5D..=0x7E => Some((b - 0x23) as usize),
-        _ => None,
+    fn push_byte(&mut self, byte: u8) -> Option<()> {
+        if byte == b' ' {
+            return self.finish_word();
+        }
+        if !self.cur_word_open {
+            if self.word_count > 0 {
+                let space = self.buf.get_mut(self.len)?;
+                *space = b' ';
+                self.len = self.len.checked_add(1)?;
+            }
+            self.cur_word_open = true;
+        }
+        let slot = self.buf.get_mut(self.len)?;
+        *slot = byte;
+        self.len = self.len.checked_add(1)?;
+        Some(())
     }
-}
 
-#[cfg(feature = "scalar-names")]
-const fn is_literal_char(b: u8) -> bool {
-    matches!(b, b'(' | b')' | b'-' | b'0'..=b'9' | b'A'..=b'Z')
-}
-
-#[cfg(feature = "scalar-names")]
-fn dict_word(tables: &CompressedNames, tid: usize) -> Option<&'static [u8]> {
-    let start = usize::from(*tables.dict_offsets.get(tid)?);
-    let end = usize::from(*tables.dict_offsets.get(tid.checked_add(1)?)?);
-    tables.dict_bytes.get(start..end)
+    fn start_next(&mut self, lcp: usize) -> Option<()> {
+        self.finish_word()?;
+        self.entry_idx = self.entry_idx.checked_add(1)?;
+        if lcp == 0 {
+            self.len = 0;
+            self.word_count = 0;
+        } else {
+            self.len = *self.word_ends.get(lcp.checked_sub(1)?)?;
+            self.word_count = lcp;
+        }
+        Some(())
+    }
 }
 
 /// The name of `cp` from the compressed tables, decoded into a buffer longer than any name.
 #[cfg(feature = "scalar-names")]
 fn decode_compressed(tables: &CompressedNames, cp: u32) -> Option<([u8; 128], usize)> {
     let next = tables.runs.partition_point(|&(start, _, _)| start <= cp);
-    let &(start, end, base) = next.checked_sub(1).and_then(|i| tables.runs.get(i))?;
+    let &(start, span_len, base) = next.checked_sub(1).and_then(|i| tables.runs.get(i))?;
+    let end = start.checked_add(u32::from(span_len))?;
     if cp > end {
         return None;
     }
@@ -290,78 +400,68 @@ fn decode_compressed(tables: &CompressedNames, cp: u32) -> Option<([u8; 128], us
     let in_block = id % tables.group_size;
     let block_start = usize::try_from(*tables.block_offsets.get(block_idx)?).ok()?;
     let block_end = usize::try_from(*tables.block_offsets.get(block_idx.checked_add(1)?)?).ok()?;
-    let mut slice = tables.stream.get(block_start..block_end)?;
+    let slice = tables.stream.get(block_start..block_end)?;
 
-    let mut buf = [0u8; 128];
-    let mut len = 0usize;
-    let mut word_ends = [0usize; 16];
-    let mut word_count = 0usize;
+    let mut reader = BitReader::new(slice);
+    let mut ring = [0u8; NAME_WINDOW_SIZE];
+    let mut rpos = 0usize;
+    let mut state = NameState::new();
 
-    for entry_idx in 0..=in_block {
-        if entry_idx > 0 {
-            let (&tag, rest) = slice.split_first()?;
-            slice = rest;
-            let lcp = decode_lcp_tag(tag)?;
-            if lcp == 0 {
-                len = 0;
-                word_count = 0;
-            } else {
-                let prev_end = *word_ends.get(lcp - 1)?;
-                len = prev_end;
-                word_count = lcp;
-            }
+    loop {
+        let sym = reader.decode_huff(tables.sym_counts, tables.sym_symbols)?;
+        if sym == NAME_EOB_SYM {
+            state.finish_word()?;
+            return (state.entry_idx == in_block).then_some((state.buf, state.len));
         }
-        while let Some((&b, rest)) = slice.split_first() {
-            if decode_lcp_tag(b).is_some() {
-                break;
+        if sym < NAME_LCP_COUNT {
+            if state.entry_idx == in_block {
+                state.finish_word()?;
+                return Some((state.buf, state.len));
             }
-            if b == b' ' {
-                slice = rest;
-                continue;
+            if let Some(slot) = ring.get_mut(rpos & NAME_WINDOW_MASK) {
+                *slot = sym;
             }
-            if word_count > 0 {
-                let slot = buf.get_mut(len)?;
-                *slot = b' ';
-                len = len.checked_add(1)?;
+            rpos = rpos.wrapping_add(1);
+            state.start_next(usize::from(sym))?;
+        } else if sym < NAME_MATCH_BASE {
+            let ch = *NAME_LIT_BYTES.get(usize::from(sym - NAME_LIT_BASE))?;
+            if let Some(slot) = ring.get_mut(rpos & NAME_WINDOW_MASK) {
+                *slot = ch;
             }
-            if let Some(tid) = decode_one_byte_tag(b) {
-                slice = rest;
-                let word = dict_word(tables, tid)?;
-                let end_len = len.checked_add(word.len())?;
-                let dst = buf.get_mut(len..end_len)?;
-                dst.copy_from_slice(word);
-                len = end_len;
-            } else if let Some(pfx) = decode_two_byte_prefix(b) {
-                let (&b2, after_two) = rest.split_first()?;
-                slice = after_two;
-                let lo = printable_index(b2)?;
-                let tid = tables
-                    .one_byte_count
-                    .checked_add(pfx.checked_mul(92)?.checked_add(lo)?)?;
-                let word = dict_word(tables, tid)?;
-                let end_len = len.checked_add(word.len())?;
-                let dst = buf.get_mut(len..end_len)?;
-                dst.copy_from_slice(word);
-                len = end_len;
+            rpos = rpos.wrapping_add(1);
+            state.push_byte(ch)?;
+        } else {
+            let mlen = 3usize.checked_add(usize::from(sym - NAME_MATCH_BASE))?;
+            let bkt = reader.decode_huff(tables.dist_counts, tables.dist_symbols)?;
+            let dist = if bkt < 4 {
+                usize::from(bkt) + 1
             } else {
-                let lit_len = slice.iter().take_while(|&&ch| is_literal_char(ch)).count();
-                if lit_len == 0 {
-                    return None;
-                }
-                let (word, after_lit) = slice.split_at_checked(lit_len)?;
-                slice = after_lit;
-                let end_len = len.checked_add(word.len())?;
-                let dst = buf.get_mut(len..end_len)?;
-                dst.copy_from_slice(word);
-                len = end_len;
+                let eb = u32::from(bkt / 2).checked_sub(1)?;
+                let base = ((2usize + usize::from(bkt & 1)) << eb).checked_add(1)?;
+                let extra = usize::try_from(reader.read_bits(eb)?).ok()?;
+                base.checked_add(extra)?
+            };
+            if dist > rpos || dist > NAME_WINDOW_SIZE {
+                return None;
             }
-            let end_slot = word_ends.get_mut(word_count)?;
-            *end_slot = len;
-            word_count = word_count.checked_add(1)?;
+            for _ in 0..mlen {
+                let ch = *ring.get(rpos.wrapping_sub(dist) & NAME_WINDOW_MASK)?;
+                if let Some(slot) = ring.get_mut(rpos & NAME_WINDOW_MASK) {
+                    *slot = ch;
+                }
+                rpos = rpos.wrapping_add(1);
+                if ch < NAME_LCP_COUNT {
+                    if state.entry_idx == in_block {
+                        state.finish_word()?;
+                        return Some((state.buf, state.len));
+                    }
+                    state.start_next(usize::from(ch))?;
+                } else {
+                    state.push_byte(ch)?;
+                }
+            }
         }
     }
-
-    Some((buf, len))
 }
 
 #[cfg(all(test, feature = "edition-u18"))]

@@ -814,18 +814,93 @@ def generate(data, out):
     emoji_tables(data, out)
 
 
-NAME_GROUP_SIZE = 32
-NAME_PRINTABLE = [c for c in range(0x21, 0x7F) if c not in (0x22, 0x5C)]
-NAME_LCP_BYTES = list(range(0x5D, 0x69))
-NAME_ONE_BYTE = list(range(0x69, 0x7F)) + [0x5B] + list(range(0x3A, 0x3D))
-NAME_TWO_BYTE_PFX = (
-    [0x21]
-    + list(range(0x23, 0x28))
-    + list(range(0x2A, 0x2D))
-    + [0x2E, 0x2F]
-    + list(range(0x3D, 0x41))
-)
-NAME_LIT_CHARS = set(b"()-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+NAME_GROUP_SIZE = 256
+NAME_MAX_DIST = 2048
+NAME_MIN_MATCH = 3
+NAME_MAX_MATCH = 34
+NAME_LIT_BYTES = sorted(b" ()-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+NAME_LCP_COUNT = 12
+NAME_EOB_SYM = NAME_LCP_COUNT
+NAME_LIT_BASE = NAME_EOB_SYM + 1
+NAME_MATCH_BASE = NAME_LIT_BASE + len(NAME_LIT_BYTES)
+
+
+def _length_limited_huff(freq, max_bits=15):
+    import heapq
+
+    items = sorted((c, s) for s, c in freq.items() if c > 0)
+    if not items:
+        return {}
+    if len(items) == 1:
+        return {items[0][1]: 1}
+    heap = [[c, i, [s]] for i, (c, s) in enumerate(items)]
+    heapq.heapify(heap)
+    lens = dict.fromkeys((s for _, s in items), 0)
+    uid = len(heap)
+    while len(heap) > 1:
+        a = heapq.heappop(heap)
+        b = heapq.heappop(heap)
+        for s in a[2]:
+            lens[s] += 1
+        for s in b[2]:
+            lens[s] += 1
+        heapq.heappush(heap, [a[0] + b[0], uid, a[2] + b[2]])
+        uid += 1
+    if max(lens.values()) > max_bits:
+        ordered = sorted(lens.keys(), key=lambda s: (lens[s], -freq[s], s))
+        clamped = {s: min(lens[s], max_bits) for s in ordered}
+        kraft = sum(1 << (max_bits - l) for l in clamped.values())
+        limit = 1 << max_bits
+        while kraft > limit:
+            for s in reversed(ordered):
+                if clamped[s] < max_bits:
+                    kraft -= 1 << (max_bits - clamped[s] - 1)
+                    clamped[s] += 1
+                    break
+        lens = clamped
+    return lens
+
+
+def _canonical_codes(lens):
+    max_b = max(lens.values())
+    counts = [0] * (max_b + 1)
+    by_len = sorted(lens.items(), key=lambda kv: (kv[1], kv[0]))
+    symbols = [s for s, _ in by_len]
+    for _, l in by_len:
+        counts[l] += 1
+    codes = {}
+    code = 0
+    prev_l = 0
+    for s, l in by_len:
+        code <<= l - prev_l
+        codes[s] = (code, l)
+        code += 1
+        prev_l = l
+    return counts[1:], symbols, codes
+
+
+def _dist_bucket(dist):
+    d = dist - 1
+    if d < 4:
+        return d, 0, 0
+    nb = d.bit_length() - 1
+    eb = nb - 1
+    bkt = nb * 2 + ((d >> eb) & 1)
+    return bkt, eb, d & ((1 << eb) - 1)
+
+
+def _decode_huff_py(reader, counts, symbols):
+    code = 0
+    first = 0
+    index = 0
+    for len_idx, count in enumerate(counts):
+        bit = reader()
+        code = (code << 1) | bit
+        if code < first + count:
+            return symbols[index + (code - first)]
+        index += count
+        first = (first + count) << 1
+    raise ValueError("invalid canonical Huffman code")
 
 
 def _algo_hex_ranges(named_map, prefix):
@@ -925,108 +1000,180 @@ def generate_names(data, out):
         if cp == run_prev + 1:
             run_prev = cp
         else:
-            runs.append((run_start, run_prev, run_base))
+            cur = run_start
+            off = run_base
+            while cur <= run_prev:
+                span_len = min(run_prev - cur, 0xFFFF)
+                runs.append((cur, span_len, off))
+                cur += span_len + 1
+                off += span_len + 1
             run_start = run_prev = cp
             run_base = idx
-    runs.append((run_start, run_prev, run_base))
+    cur = run_start
+    off = run_base
+    while cur <= run_prev:
+        span_len = min(run_prev - cur, 0xFFFF)
+        runs.append((cur, span_len, off))
+        cur += span_len + 1
+        off += span_len + 1
 
-    assert len(NAME_PRINTABLE) == 92
-    assert len(set(NAME_LCP_BYTES) | set(NAME_ONE_BYTE) | set(NAME_TWO_BYTE_PFX)) == 53
-    assert not ((set(NAME_LCP_BYTES) | set(NAME_ONE_BYTE) | set(NAME_TWO_BYTE_PFX)) & NAME_LIT_CHARS)
+    assert len(NAME_LIT_BYTES) == 40
+    lit_set = set(NAME_LIT_BYTES)
+    c2sym = {b: NAME_LIT_BASE + i for i, b in enumerate(NAME_LIT_BYTES)}
 
-    tok_counts = Counter()
+    # Pass 1: build word-LCP raw byte stream per block.
+    blocks_raw = []
     for i in range(0, len(rem), NAME_GROUP_SIZE):
+        blk = bytearray()
         prev_w = []
-        for _, name in rem[i:i + NAME_GROUP_SIZE]:
+        for j, (_, name) in enumerate(rem[i:i + NAME_GROUP_SIZE]):
             words = name.split(" ")
             assert len(words) <= 16
             assert len(name) <= 128
             lcp = 0
             while lcp < len(prev_w) and lcp < len(words) and prev_w[lcp] == words[lcp]:
                 lcp += 1
-            assert lcp < len(NAME_LCP_BYTES)
-            for w in words[lcp:]:
-                assert all(ord(ch) in NAME_LIT_CHARS for ch in w), w
-                tok_counts[w] += 1
+            assert lcp < NAME_LCP_COUNT
+            if j > 0:
+                blk.append(lcp)
+            tail = " ".join(words[lcp:]).encode("ascii")
+            assert all(b in lit_set for b in tail), name
+            blk.extend(tail)
             prev_w = words
+        blocks_raw.append(bytes(blk))
 
-    n1 = len(NAME_ONE_BYTE)
-    cap = n1 + len(NAME_TWO_BYTE_PFX) * len(NAME_PRINTABLE)
-    dict_words = [w for w, c in tok_counts.most_common(cap) if c >= 2]
-    w2id = {w: idx for idx, w in enumerate(dict_words)}
+    # Pass 2: greedy LZ77 inside each block (window=NAME_MAX_DIST, len=3..=34).
+    blk_tokens = []
+    sym_freq = Counter()
+    dist_freq = Counter()
+    for blk in blocks_raw:
+        toks = []
+        pos = 0
+        ht = {}
+        while pos < len(blk):
+            best_len = 0
+            best_dist = 0
+            if pos + NAME_MIN_MATCH <= len(blk):
+                key = blk[pos:pos + NAME_MIN_MATCH]
+                cands = ht.get(key)
+                if cands:
+                    for prev_pos in reversed(cands[-8:]):
+                        dist = pos - prev_pos
+                        if dist > NAME_MAX_DIST:
+                            break
+                        l = NAME_MIN_MATCH
+                        ml = min(NAME_MAX_MATCH, len(blk) - pos)
+                        while l < ml and blk[prev_pos + l] == blk[pos + l]:
+                            l += 1
+                        if l > best_len:
+                            best_len = l
+                            best_dist = dist
+                ht.setdefault(key, []).append(pos)
+            if best_len >= NAME_MIN_MATCH:
+                sym = NAME_MATCH_BASE + (best_len - NAME_MIN_MATCH)
+                bkt, eb, ex = _dist_bucket(best_dist)
+                toks.append((sym, bkt, eb, ex))
+                sym_freq[sym] += 1
+                dist_freq[bkt] += 1
+                for k in range(1, best_len):
+                    if pos + k + NAME_MIN_MATCH <= len(blk):
+                        ht.setdefault(
+                            blk[pos + k:pos + k + NAME_MIN_MATCH], []
+                        ).append(pos + k)
+                pos += best_len
+            else:
+                b = blk[pos]
+                sym = b if b < NAME_LCP_COUNT else c2sym[b]
+                toks.append((sym, None, 0, 0))
+                sym_freq[sym] += 1
+                pos += 1
+        toks.append((NAME_EOB_SYM, None, 0, 0))
+        sym_freq[NAME_EOB_SYM] += 1
+        blk_tokens.append(toks)
 
+    slens = _length_limited_huff(sym_freq, 15)
+    dlens = _length_limited_huff(dist_freq, 15)
+    scounts, ssyms, scodes = _canonical_codes(slens)
+    dcounts, dsyms, dcodes = _canonical_codes(dlens)
+    assert max(ssyms) < 256 and max(dsyms) < 22
+
+    # Pass 3: MSB-first canonical Huffman bitstream.
     stream = bytearray()
     block_offsets = [0]
-    for i in range(0, len(rem), NAME_GROUP_SIZE):
-        prev_w = []
-        for j, (_, name) in enumerate(rem[i:i + NAME_GROUP_SIZE]):
-            words = name.split(" ")
-            lcp = 0
-            while lcp < len(prev_w) and lcp < len(words) and prev_w[lcp] == words[lcp]:
-                lcp += 1
-            if j > 0:
-                stream.append(NAME_LCP_BYTES[lcp])
-            prev_lit = False
-            for w in words[lcp:]:
-                idx = w2id.get(w)
-                if idx is not None:
-                    prev_lit = False
-                    if idx < n1:
-                        stream.append(NAME_ONE_BYTE[idx])
-                    else:
-                        idx2 = idx - n1
-                        stream.append(NAME_TWO_BYTE_PFX[idx2 // len(NAME_PRINTABLE)])
-                        stream.append(NAME_PRINTABLE[idx2 % len(NAME_PRINTABLE)])
-                else:
-                    if prev_lit:
-                        stream.append(0x20)
-                    stream.extend(w.encode("ascii"))
-                    prev_lit = True
-            prev_w = words
+    for toks in blk_tokens:
+        buf = 0
+        nbits = 0
+        for sym, bkt, eb, ex in toks:
+            c, l = scodes[sym]
+            buf = (buf << l) | c
+            nbits += l
+            if bkt is not None:
+                dc, dl = dcodes[bkt]
+                buf = (buf << dl) | dc
+                nbits += dl
+                if eb:
+                    buf = (buf << eb) | ex
+                    nbits += eb
+            while nbits >= 8:
+                nbits -= 8
+                stream.append((buf >> nbits) & 0xFF)
+                buf &= (1 << nbits) - 1
+        if nbits > 0:
+            stream.append((buf << (8 - nbits)) & 0xFF)
         block_offsets.append(len(stream))
 
-    dict_blob = "".join(dict_words).encode("ascii")
-    dict_offsets = [0]
-    for w in dict_words:
-        dict_offsets.append(dict_offsets[-1] + len(w))
-    assert dict_offsets[-1] <= 0xFFFF
+    # Verify round-trip decoding of every remaining name before emitting Rust tables.
+    for bidx, expected_raw in enumerate(blocks_raw):
+        data_blk = stream[block_offsets[bidx]:block_offsets[bidx + 1]]
+        state = [0, 0]
 
-    # Verify round-trip decoding of all remaining names before emitting Rust tables.
-    lcp_map = {b: k for k, b in enumerate(NAME_LCP_BYTES)}
-    one_map = {b: k for k, b in enumerate(NAME_ONE_BYTE)}
-    two_map = {b: k for k, b in enumerate(NAME_TWO_BYTE_PFX)}
-    print_map = {b: k for k, b in enumerate(NAME_PRINTABLE)}
-    for idx, (cp, expected) in enumerate(rem):
-        bidx = idx // NAME_GROUP_SIZE
-        inb = idx % NAME_GROUP_SIZE
-        block = stream[block_offsets[bidx]:block_offsets[bidx + 1]]
-        pos = 0
-        cur_words = []
-        for entry in range(inb + 1):
-            if entry > 0:
-                lcp = lcp_map[block[pos]]
-                pos += 1
-                cur_words = cur_words[:lcp]
-            while pos < len(block) and block[pos] not in lcp_map:
-                b = block[pos]
-                if b in one_map:
-                    pos += 1
-                    tid = one_map[b]
-                    cur_words.append(dict_blob[dict_offsets[tid]:dict_offsets[tid + 1]].decode("ascii"))
-                elif b in two_map:
-                    pfx = two_map[b]
-                    b2 = block[pos + 1]
-                    pos += 2
-                    tid = n1 + pfx * len(NAME_PRINTABLE) + print_map[b2]
-                    cur_words.append(dict_blob[dict_offsets[tid]:dict_offsets[tid + 1]].decode("ascii"))
-                elif b == 0x20:
-                    pos += 1
+        def next_bit():
+            bi, bt = state
+            val = (data_blk[bi] >> (7 - bt)) & 1
+            bt += 1
+            if bt == 8:
+                bi += 1
+                bt = 0
+            state[0], state[1] = bi, bt
+            return val
+
+        def next_bits(n):
+            val = 0
+            for _ in range(n):
+                val = (val << 1) | next_bit()
+            return val
+
+        ring = bytearray(NAME_MAX_DIST)
+        rpos = 0
+        out_raw = bytearray()
+        while True:
+            sym = _decode_huff_py(next_bit, scounts, ssyms)
+            if sym == NAME_EOB_SYM:
+                break
+            if sym < NAME_LCP_COUNT:
+                out_raw.append(sym)
+                ring[rpos & (NAME_MAX_DIST - 1)] = sym
+                rpos += 1
+            elif sym < NAME_MATCH_BASE:
+                ch = NAME_LIT_BYTES[sym - NAME_LIT_BASE]
+                out_raw.append(ch)
+                ring[rpos & (NAME_MAX_DIST - 1)] = ch
+                rpos += 1
+            else:
+                mlen = NAME_MIN_MATCH + (sym - NAME_MATCH_BASE)
+                bkt = _decode_huff_py(next_bit, dcounts, dsyms)
+                if bkt < 4:
+                    dist = bkt + 1
                 else:
-                    start = pos
-                    while pos < len(block) and block[pos] in NAME_LIT_CHARS:
-                        pos += 1
-                    cur_words.append(block[start:pos].decode("ascii"))
-        assert " ".join(cur_words) == expected, hex(cp)
+                    eb = (bkt // 2) - 1
+                    base = ((2 + (bkt & 1)) << eb) + 1
+                    dist = base + next_bits(eb)
+                for _ in range(mlen):
+                    ch = ring[(rpos - dist) & (NAME_MAX_DIST - 1)]
+                    out_raw.append(ch)
+                    ring[rpos & (NAME_MAX_DIST - 1)] = ch
+                    rpos += 1
+        assert bytes(out_raw) == expected_raw, f"block {bidx} mismatch"
 
     cfg = 'feature = "scalar-names"'
     table(
@@ -1044,24 +1191,19 @@ def generate_names(data, out):
         cfg=cfg,
     )
     out.write(f"\n#[cfg({cfg})]\npub(crate) const NAME_GROUP_SIZE: usize = {NAME_GROUP_SIZE};\n")
-    out.write(f"#[cfg({cfg})]\npub(crate) const NAME_ONE_BYTE_COUNT: usize = {n1};\n")
-    chunked_table(out, "NAME_DICT_OFFSETS", "u16", (f"{v}" for v in dict_offsets), 16, cfg=cfg)
+    chunked_table(out, "NAME_SYM_COUNTS", "u8", (f"{v}" for v in scounts), 16, cfg=cfg)
+    chunked_table(out, "NAME_SYM_SYMBOLS", "u8", (f"{v}" for v in ssyms), 16, cfg=cfg)
+    chunked_table(out, "NAME_DIST_COUNTS", "u8", (f"{v}" for v in dcounts), 16, cfg=cfg)
+    chunked_table(out, "NAME_DIST_SYMBOLS", "u8", (f"{v}" for v in dsyms), 16, cfg=cfg)
     chunked_table(out, "NAME_BLOCK_OFFSETS", "u32", (f"{v}" for v in block_offsets), 12, cfg=cfg)
     table(
         out,
         "NAME_RUNS",
-        "(u32, u32, u16)",
-        (f"(0x{start:X}, 0x{end:X}, {base})" for start, end, base in runs),
+        "(u32, u16, u16)",
+        (f"(0x{start:X}, {span_len}, {base})" for start, span_len, base in runs),
         cfg=cfg,
     )
-    out.write(
-        f"\n#[cfg({cfg})]\n#[rustfmt::skip]\n"
-        f"pub(crate) static NAME_DICT_BYTES: &[u8] = {_rust_byte_string_wrapped(dict_blob)};\n"
-    )
-    out.write(
-        f"\n#[cfg({cfg})]\n#[rustfmt::skip]\n"
-        f"pub(crate) static NAME_STREAM: &[u8] = {_rust_byte_string_wrapped(bytes(stream))};\n"
-    )
+    chunked_table(out, "NAME_STREAM", "u8", (f"0x{b:02X}" for b in stream), 16, cfg=cfg)
 
 
 GENERAL_CATEGORIES = (
