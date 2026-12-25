@@ -736,6 +736,199 @@ fn repertoire_delegates_controls_whitespace_and_non_pcm_format_characters() {
     }
 }
 
+#[cfg(feature = "emoji-data")]
+#[test]
+fn repertoire_delegates_only_when_policy_governs_class() {
+    let edition = Edition::U18_0_2026;
+    let assert_outside = |policy: &Policy, input: &str, expected: char| {
+        let Admission::Refuse(refused) = policy.admit(input, &FULL).unwrap() else {
+            panic!(
+                "expected refusal for U+{:04X} under {policy}",
+                u32::from(expected)
+            );
+        };
+        assert_eq!(
+            refused.violations().len(),
+            1,
+            "{policy} {input:?}: {refused:?}"
+        );
+        assert_eq!(
+            refused.violations()[0].reason(),
+            &Reason::OutsideRepertoire {
+                kind: MatchKind::OutsideRepertoire { scalar: expected }
+            },
+            "{policy} {input:?}"
+        );
+    };
+    let assert_rule_only = |policy: &Policy, input: &str, rule: RuleId| {
+        let Admission::Refuse(refused) = policy.admit(input, &FULL).unwrap() else {
+            panic!("expected refusal for {input:?} under {policy}");
+        };
+        assert_eq!(
+            refused.violations().len(),
+            1,
+            "{policy} {input:?}: {refused:?}"
+        );
+        assert!(
+            matches!(refused.violations()[0].reason(), Reason::Rule { id, .. } if *id == rule),
+            "{policy} {input:?}: {:?}",
+            refused.violations()
+        );
+    };
+
+    // Minimal policy (latin-text@1 with no controls, separator or invisibles rule) refuses
+    // U+180E, a tag character and U+0007 as outside the repertoire.
+    let minimal = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::UNASSIGNED_V1, Action::Reject)
+        .build()
+        .unwrap();
+    for ch in ['\u{180E}', '\u{E0061}', '\u{0007}'] {
+        assert_outside(&minimal, &format!("a{ch}b"), ch);
+    }
+
+    // Edition-matrix custom policy (no controls, separator or invisibles rule) refuses U+180E,
+    // a tag character, U+0007, and interior U+2028/U+3000 as outside the repertoire.
+    let custom = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::CYRILLIC_TEXT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
+        ))
+        .action(RuleId::EMOJI_V1, Action::Reject)
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+        .action(RuleId::UNASSIGNED_V1, Action::Reject)
+        .limit(
+            crate::Unit::Bytes,
+            crate::LimitBounds {
+                min: Some(1),
+                max: None,
+            },
+        )
+        .build()
+        .unwrap();
+    for ch in ['\u{180E}', '\u{E0061}', '\u{0007}', '\u{2028}', '\u{3000}'] {
+        assert_outside(&custom, &format!("a{ch}b"), ch);
+    }
+
+    // Presets with latin-text@1 still delegate all three classes with no duplicate repertoire
+    // refusals.
+    for preset in [PresetId::LABEL_V1, PresetId::PROSE_V1, PresetId::SOURCE_V1] {
+        let policy = PolicyBuilder::new(edition)
+            .preset(preset)
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+            .build()
+            .unwrap();
+        for ch in ['\u{180E}', '\u{E0061}', '\u{0007}', '\u{202E}', '\u{2028}'] {
+            let input = format!("a{ch}b");
+            let Admission::Refuse(refused) = policy.admit(input.as_str(), &FULL).unwrap() else {
+                panic!(
+                    "expected refusal for U+{:04X} under {preset}",
+                    u32::from(ch)
+                );
+            };
+            assert!(
+                refused
+                    .violations()
+                    .iter()
+                    .all(|v| !matches!(v.reason(), Reason::OutsideRepertoire { .. })),
+                "{preset} U+{:04X}: {:?}",
+                u32::from(ch),
+                refused.violations()
+            );
+        }
+    }
+    let prose_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .build()
+        .unwrap();
+    for kept in ["base\u{2060}+delta", "hand\u{00AD}book", "10\u{00A0}000"] {
+        assert_eq!(accept(&prose_latin, kept).as_str(), kept);
+    }
+
+    // controls-except-tab-lf@1 with latin-text@1 admits TAB and refuses U+0007 once by the rule.
+    let except_tab_lf = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .build()
+        .unwrap();
+    assert_eq!(accept(&except_tab_lf, "a\tb\n").as_str(), "a\tb\n");
+    assert_rule_only(
+        &except_tab_lf,
+        "a\u{0007}b",
+        RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
+    );
+
+    // controls@1 with latin-text@1 refuses TAB once, by the rule.
+    let all_controls = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    assert_rule_only(&all_controls, "a\tb", RuleId::CONTROLS_V1);
+
+    // Narrow rules delegate only the exact subset they govern and do not leak other classes.
+    let single_rule = |rule: RuleId| {
+        PolicyBuilder::new(edition)
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+            .action(rule, Action::Reject)
+            .build()
+            .unwrap()
+    };
+
+    let bidi = single_rule(RuleId::BIDI_CONTROLS_V1);
+    assert_rule_only(&bidi, "a\u{202E}b", RuleId::BIDI_CONTROLS_V1);
+    for ch in ['\u{180E}', '\u{E0061}', '\u{0007}'] {
+        assert_outside(&bidi, &format!("a{ch}b"), ch);
+    }
+
+    let dir_marks = single_rule(RuleId::DIRECTION_MARKS_V1);
+    assert_rule_only(&dir_marks, "a\u{200F}b", RuleId::DIRECTION_MARKS_V1);
+    assert_outside(&dir_marks, "a\u{180E}b", '\u{180E}');
+
+    let soft_hyphens = single_rule(RuleId::SOFT_HYPHENS_V1);
+    assert_rule_only(&soft_hyphens, "a\u{00AD}b", RuleId::SOFT_HYPHENS_V1);
+    for ch in ['\u{202E}', '\u{180E}'] {
+        assert_outside(&soft_hyphens, &format!("a{ch}b"), ch);
+    }
+
+    let word_joiners = single_rule(RuleId::WORD_JOINERS_V1);
+    assert_rule_only(&word_joiners, "a\u{2060}b", RuleId::WORD_JOINERS_V1);
+    assert_outside(&word_joiners, "a\u{180E}b", '\u{180E}');
+
+    let tag_payloads = single_rule(RuleId::TAG_PAYLOADS_V1);
+    assert_rule_only(&tag_payloads, "a\u{E0061}b", RuleId::TAG_PAYLOADS_V1);
+    for ch in ['\u{202E}', '\u{180E}', '\u{E007F}'] {
+        assert_outside(&tag_payloads, &format!("a{ch}b"), ch);
+    }
+
+    let space_variants = single_rule(RuleId::SPACE_VARIANTS_V1);
+    assert_rule_only(&space_variants, "a\u{00A0}b", RuleId::SPACE_VARIANTS_V1);
+    for ch in ['\u{2028}', '\u{0009}'] {
+        assert_outside(&space_variants, &format!("a{ch}b"), ch);
+    }
+
+    let line_breaks = single_rule(RuleId::LINE_BREAKS_V1);
+    assert_rule_only(&line_breaks, "a\u{2028}b", RuleId::LINE_BREAKS_V1);
+    for ch in ['\u{3000}', '\u{0009}'] {
+        assert_outside(&line_breaks, &format!("a{ch}b"), ch);
+    }
+
+    let separators = single_rule(RuleId::NONSTANDARD_SEPARATORS_V1);
+    assert_rule_only(&separators, "a\u{2028}b", RuleId::NONSTANDARD_SEPARATORS_V1);
+    assert_eq!(
+        accept(&separators, "10\u{00A0}000").as_str(),
+        "10\u{00A0}000"
+    );
+    // Cc precedence over White_Space: U+0009 and U+000B are refused by repertoire@1.
+    for ch in ['\u{0009}', '\u{000B}'] {
+        assert_outside(&separators, &format!("a{ch}b"), ch);
+    }
+}
+
 fn enumerate_marked_spellings(pack: usize) -> BTreeSet<String> {
     let mut composed_starters = BTreeMap::<_, Vec<_>>::new();
     for &ch in REFERENCE.decomposition.keys() {

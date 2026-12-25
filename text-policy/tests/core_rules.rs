@@ -654,18 +654,19 @@ fn inspected_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)
 
 /// The number of matches of the repertoire of `packs` alone on `input`: the violations of a
 /// policy with that repertoire and no rules.
-fn repertoire_matches(packs: &PackSet, input: &str) -> u64 {
-    let single = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(*packs))
-        .build()
-        .unwrap();
+fn repertoire_matches(policy: &Policy, packs: &PackSet, input: &str) -> u64 {
+    let mut builder = PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::packs(*packs));
+    // Mirror active rules as Reject so conditional delegation matches `policy` without mutating
+    // `input` via preliminary repairs.
+    for (rule, _) in policy.rules() {
+        builder = builder.action(rule, Action::Reject);
+    }
+    let single = builder.build().unwrap();
     match admit(&single, input) {
         Admission::Pass(_) => 0,
         Admission::Refuse(refused) => {
             assert_eq!(refused.at(), CheckPoint::Candidate);
-            let count = refused.count(Subject::Repertoire);
-            assert_eq!(count, refused.total());
-            count
+            refused.count(Subject::Repertoire)
         }
     }
 }
@@ -853,7 +854,7 @@ fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
             if rule == RuleId::MIXED_SCRIPT_WORDS_V1
                 && let Some(packs) = policy.repertoire().pack_set()
             {
-                let count = repertoire_matches(packs, text);
+                let count = repertoire_matches(policy, packs, text);
                 if count > 0 {
                     found.push((Subject::Repertoire, Some(count)));
                 }

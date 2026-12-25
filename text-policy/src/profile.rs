@@ -221,6 +221,7 @@ pub(crate) struct CompiledMatcher {
 pub(crate) struct CompiledPlan {
     pub(crate) edition: Edition,
     pub(crate) ingress: IngressConfig,
+    pub(crate) delegated: repertoire::DelegatedClasses,
     prelim_repairs: [Option<RuleId>; PRELIMINARY_REPAIR_ORDER.len()],
     prelim_repairs_len: usize,
     pub(crate) repair_nfc: bool,
@@ -325,6 +326,7 @@ impl CompiledPlan {
         Self {
             edition,
             ingress: IngressConfig { bom },
+            delegated: repertoire::DelegatedClasses::from_rules(rules),
             prelim_repairs,
             prelim_repairs_len,
             repair_nfc,

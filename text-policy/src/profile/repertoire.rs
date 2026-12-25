@@ -4,10 +4,11 @@ use std::fmt;
 use crate::Edition;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
-use crate::matchers::context::CJK_PUNCTUATION;
+use crate::matchers::context::{CJK_PUNCTUATION, is_direction_mark};
 use crate::matchers::{Emit, Event};
+use crate::policy::RuleTable;
 use crate::range_value;
-use crate::{BuildError, Exhaustion, MatchKind, UnknownId};
+use crate::{Action, BuildError, Exhaustion, MatchKind, RuleId, UnknownId};
 use bounded_unicode::{ScalarClasses, ScriptSet};
 
 /// Maximum number of explicit scalar spans in one repertoire.
@@ -219,7 +220,7 @@ pub(crate) fn is_eligible_repertoire_scalar(edition: Edition, scalar: char) -> b
     {
         return false;
     }
-    if is_delegated_to_rules(edition, scalar) {
+    if is_rule_governed_class(edition, scalar) {
         return false;
     }
     if edition.unicode().is_mark(scalar) {
@@ -953,17 +954,114 @@ const fn is_line_break(scalar: char) -> bool {
     matches!(scalar, '\n'..='\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
 }
 
-/// Whether `scalar` is governed by dedicated rules rather than `repertoire@1`:
-/// controls (`Cc`), `White_Space`, and format characters (`Cf`) other than
-/// `Prepended_Concatenation_Mark`. `Variation_Selector`, `Prepended_Concatenation_Mark`,
-/// `Co`, `Cn`, and combining marks (`Mn`/`Mc`/`Me`) remain under `repertoire@1`.
-pub(crate) fn is_delegated_to_rules(edition: Edition, scalar: char) -> bool {
+/// Which rule-governed classes and specific subsets a policy delegates out of `repertoire@1`,
+/// derived purely from the pinned policy's `RuleTable` (a rule is active when its action is not
+/// `Action::Permit`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct DelegatedClasses {
+    pub(crate) controls: bool,
+    pub(crate) whitespace: bool,
+    pub(crate) space_variants: bool,
+    pub(crate) line_breaks: bool,
+    pub(crate) invisibles: bool,
+    pub(crate) bidi_controls: bool,
+    pub(crate) direction_marks: bool,
+    pub(crate) soft_hyphens: bool,
+    pub(crate) word_joiners: bool,
+    pub(crate) tag_payloads: bool,
+}
+
+impl DelegatedClasses {
+    /// No rules active (for policy-free pack inspection): `repertoire@1` decides every scalar.
+    pub(crate) const NONE: Self = Self {
+        controls: false,
+        whitespace: false,
+        space_variants: false,
+        line_breaks: false,
+        invisibles: false,
+        bidi_controls: false,
+        direction_marks: false,
+        soft_hyphens: false,
+        word_joiners: false,
+        tag_payloads: false,
+    };
+
+    #[allow(clippy::indexing_slicing)] // `RuleId::index()` is always below `RULE_COUNT`.
+    pub(crate) const fn from_rules(rules: &RuleTable) -> Self {
+        const fn active(rules: &RuleTable, rule: RuleId) -> bool {
+            !matches!(rules[rule.index()], Action::Permit)
+        }
+        Self {
+            controls: active(rules, RuleId::CONTROLS_V1)
+                || active(rules, RuleId::CONTROLS_EXCEPT_LF_V1)
+                || active(rules, RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
+                || active(rules, RuleId::SOURCE_CONTROLS_V1),
+            whitespace: active(rules, RuleId::NONSTANDARD_SEPARATORS_V1),
+            space_variants: active(rules, RuleId::SPACE_VARIANTS_V1),
+            line_breaks: active(rules, RuleId::LINE_BREAKS_V1),
+            invisibles: active(rules, RuleId::INVISIBLES_V1),
+            bidi_controls: active(rules, RuleId::BIDI_CONTROLS_V1),
+            direction_marks: active(rules, RuleId::DIRECTION_MARKS_V1),
+            soft_hyphens: active(rules, RuleId::SOFT_HYPHENS_V1),
+            word_joiners: active(rules, RuleId::WORD_JOINERS_V1),
+            tag_payloads: active(rules, RuleId::TAG_PAYLOADS_V1),
+        }
+    }
+}
+
+/// Whether `scalar` belongs to one of the three rule-governed classes (`Cc`, `White_Space`, or
+/// non-PCM `Cf`), regardless of which rules a policy enables. Used for Gate 4 explicit-addition
+/// eligibility.
+fn is_rule_governed_class(edition: Edition, scalar: char) -> bool {
     let classes = edition.unicode().scalar_classes(scalar);
     if classes.contains(ScalarClasses::CC) || classes.contains(ScalarClasses::WHITE_SPACE) {
         return true;
     }
     classes.contains(ScalarClasses::CF)
         && !range_value(edition.tables().prepended_concatenation_marks, scalar)
+}
+
+const fn is_space_variant_scalar(scalar: char) -> bool {
+    matches!(
+        scalar,
+        '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+    )
+}
+
+/// Whether `scalar` is governed by an active rule in `delegated` rather than `repertoire@1`.
+///
+/// Classes are checked in strict precedence `Cc` -> non-PCM `Cf` -> `White_Space` so a scalar
+/// belonging to two classes (such as TAB/LF/CR/NEL in `Cc` + `White_Space`, or a `Cf` +
+/// `White_Space` scalar) is never delegated by a rule that does not govern its primary class.
+/// `Variation_Selector`, `Prepended_Concatenation_Mark`, `Co`, `Cn`, and combining marks
+/// (`Mn`/`Mc`/`Me`) remain under `repertoire@1`.
+pub(crate) fn is_delegated_to_rules(
+    edition: Edition,
+    scalar: char,
+    delegated: DelegatedClasses,
+) -> bool {
+    let classes = edition.unicode().scalar_classes(scalar);
+    if classes.contains(ScalarClasses::CC) {
+        return delegated.controls;
+    }
+    if classes.contains(ScalarClasses::CF)
+        && !range_value(edition.tables().prepended_concatenation_marks, scalar)
+    {
+        return delegated.invisibles
+            || (delegated.bidi_controls
+                && classes.contains(ScalarClasses::BIDI_CONTROL)
+                && !is_direction_mark(scalar))
+            || (delegated.direction_marks && is_direction_mark(scalar))
+            || (delegated.soft_hyphens && scalar == '\u{00AD}')
+            || (delegated.word_joiners && scalar == '\u{2060}')
+            || (delegated.tag_payloads && classes.contains(ScalarClasses::TAG_PAYLOAD));
+    }
+    if classes.contains(ScalarClasses::WHITE_SPACE) {
+        return delegated.whitespace
+            || (delegated.space_variants && is_space_variant_scalar(scalar))
+            || (delegated.line_breaks && matches!(scalar, '\u{2028}' | '\u{2029}'));
+    }
+    false
 }
 
 /// The hyphens U+2010 and U+2011, which `prose@1` keeps. Spaces and U+00AD are delegated to
@@ -996,11 +1094,13 @@ fn admitted_hangul_pair(
 
 /// Each visible graphic scalar outside the repertoire with the marks attached to it, each combining
 /// sequence with an admitted base that no selected pack spells (from its base), and each mark
-/// without a base. Controls (`Cc`), `White_Space` and non-PCM format characters (`Cf`) are
-/// delegated to their dedicated rules.
+/// without a base. Controls (`Cc`), non-PCM format characters (`Cf`) and `White_Space` are
+/// delegated only when `delegated` indicates that the policy contains a rule governing that class
+/// or subset.
 pub(crate) fn matches(
     edition: Edition,
     repertoire: &Repertoire,
+    delegated: DelegatedClasses,
     text: &str,
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
@@ -1036,8 +1136,8 @@ pub(crate) fn matches(
             next = chars.next();
             continue;
         }
-        let delegated = is_delegated_to_rules(edition, scalar);
-        let in_repertoire = delegated
+        let delegated_scalar = is_delegated_to_rules(edition, scalar, delegated);
+        let in_repertoire = delegated_scalar
             || scalars.contains(scalar)
             || packs.is_some_and(|p| p.iter().any(|id| id.as_pack().contains(tables, scalar)));
         if !detached && !hangul_lead && !in_repertoire {

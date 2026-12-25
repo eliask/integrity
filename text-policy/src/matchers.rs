@@ -88,7 +88,7 @@ pub(crate) fn is_emoji(edition: Edition, scalar: char) -> bool {
 #[derive(Clone, Copy)]
 pub(crate) enum Matcher<'a> {
     Rule(RuleId),
-    Repertoire(&'a Repertoire),
+    Repertoire(&'a Repertoire, crate::profile::repertoire::DelegatedClasses),
 }
 
 impl<'a> Matcher<'a> {
@@ -96,6 +96,7 @@ impl<'a> Matcher<'a> {
     pub(crate) fn of(
         matcher: PolicyMatcher,
         repertoire: &'a Repertoire,
+        delegated: crate::profile::repertoire::DelegatedClasses,
     ) -> Result<Self, Exhaustion> {
         Ok(match matcher {
             PolicyMatcher::Rule(rule) => Self::Rule(rule),
@@ -103,7 +104,7 @@ impl<'a> Matcher<'a> {
                 if repertoire.is_unrestricted() {
                     return Err(Exhaustion::Internal);
                 }
-                Self::Repertoire(repertoire)
+                Self::Repertoire(repertoire, delegated)
             }
         })
     }
@@ -139,8 +140,8 @@ pub(crate) fn run(
     let mut emit = |event: Event<'_>| sink(event, acct);
     match matcher {
         Matcher::Rule(rule) => rule_matches(edition, text, start, rule, &mut emit),
-        Matcher::Repertoire(repertoire) => {
-            crate::profile::repertoire::matches(edition, repertoire, text, &mut emit)
+        Matcher::Repertoire(repertoire, delegated) => {
+            crate::profile::repertoire::matches(edition, repertoire, delegated, text, &mut emit)
         }
     }
 }

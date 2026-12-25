@@ -351,7 +351,7 @@ No pack includes emoji either, on purpose: a pack is a writing system's spelling
 - **Every pack**
   - **Scripts.** The shared characters, whatever the script
   - **Spelling model.** Single scalars
-  - **Notable inclusions.** ASCII space, digits, punctuation and symbols; LF; curly quotes `‘ ’ ‚ “ ” „` and guillemets `« » ‹ ›`; en and em dash, U+2015 HORIZONTAL BAR, and `…`; `¿ ¡`; `·` of Catalan; the symbols `× ÷ ± © ® ™ ¼ ½ ¾ • † ‡ ‰ ← → ° ¢ £ ¥ € § ¶ ≤ ≥`, each reviewed on its own; and the hyphens U+2010 and U+2011, which `prose@1` keeps and `label@1` folds before the pack check. Controls (`Cc`), `White_Space` (including TAB and no-break or typographic spaces) and non-PCM format characters (`Cf`, including U+00AD SOFT HYPHEN, joiners, direction marks and U+2060) are delegated to their dedicated rules
+  - **Notable inclusions.** ASCII space, digits, punctuation and symbols; LF; curly quotes `‘ ’ ‚ “ ” „` and guillemets `« » ‹ ›`; en and em dash, U+2015 HORIZONTAL BAR, and `…`; `¿ ¡`; `·` of Catalan; the symbols `× ÷ ± © ® ™ ¼ ½ ¾ • † ‡ ‰ ← → ° ¢ £ ¥ € § ¶ ≤ ≥`, each reviewed on its own; and the hyphens U+2010 and U+2011, which `prose@1` keeps and `label@1` folds before the pack check. Controls (`Cc`), `White_Space` (including TAB and no-break or typographic spaces) and non-PCM format characters (`Cf`, including U+00AD SOFT HYPHEN, joiners, direction marks and U+2060) are delegated to their dedicated rules when the policy contains a rule governing that class
   - **Notable exclusions.** Visual confusables such as U+2212 MINUS SIGN (confusable with U+002D and U+2013, though NFKC leaves it unchanged); compatibility forms that NFKC folds, such as the primes U+2032 and U+2033 (U+2033 folds), U+00B5 MICRO SIGN and the superscript digits; default ignorables that are not non-PCM `Cf` (such as variation selectors); letters that NFC changes; letters tagged `<font>`, `<super>`, `<sub>`, `<circle>`, `<square>`, `<wide>` or `<narrow>`; the OHM, ANGSTROM and KELVIN signs and U+037E GREEK QUESTION MARK; the marks U+0340, U+0341, U+0343 and U+0344, which never occur in NFC text
   - **Examples.** `12 × 3 = 36 €`, `«\u{00A0}42\u{00A0}»`
 - **`arabic-script@1`, Arabic script**
@@ -540,7 +540,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 - **`source-controls@1`**: Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), CR paired in CRLF, and a form feed (U+000C) that is its line's only character, after the start of the text or a line feed and before a line feed, a CRLF or the end of the text
   - **Location.** Each matched scalar. For example, `"a\u{000C}b"` at `[1,2)`.
   - **Data.** Unicode 18.0.0
-- **`repertoire@1`**: Visible graphic scalars and combining sequences outside the selected repertoire; controls (Cc), White_Space and non-PCM format characters (Cf) are delegated to their rules
+- **`repertoire@1`**: Visible graphic scalars and combining sequences outside the selected repertoire; controls (Cc), White_Space and non-PCM format characters (Cf) are delegated to their rules when the policy contains a rule governing that class
   - **Location.** Each visible scalar outside the repertoire, with the marks attached to it; a combining sequence whose base the repertoire admits but no pack spells, from its base through its last mark; and a mark with no base, through its run of marks. For example, `"a\u{0430}"` at `[1,3)`.
   - **Data.** [Writing-system packs](#writing-system-packs)
 <!-- END TABLE: first-principles-rules -->

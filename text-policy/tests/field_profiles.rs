@@ -564,7 +564,8 @@ fn packs_refuse_characters_outside_their_spelling_and_space_rules() {
         violation(&refused, Subject::Repertoire, &location);
     }
 
-    // U+3000 is delegated from repertoire@1 to nonstandard-separators@1.
+    // U+3000 is delegated from repertoire@1 to nonstandard-separators@1 only when a rule governs
+    // White_Space / space variants.
     for (packs, input, range) in [
         (multi, "Latin\u{3000}text", 5..8),
         (multi, "á\u{3000}text", 2..5),
@@ -580,13 +581,28 @@ fn packs_refuse_characters_outside_their_spelling_and_space_rules() {
             .action(RuleId::NON_NFC_V1, Action::Repair)
             .build()
             .unwrap();
+        let refused_rep = refuse(&repertoire_only, input);
+        assert_eq!(refused_rep.at(), CheckPoint::Candidate, "{input:?}");
         assert_eq!(
-            accepted(&repertoire_only, input).as_str(),
-            input,
+            violation(
+                &refused_rep,
+                Subject::Repertoire,
+                &exact(range.start, range.end)
+            )
+            .reason(),
+            &Reason::OutsideRepertoire {
+                kind: MatchKind::OutsideRepertoire { scalar: '\u{3000}' }
+            },
             "{input:?}"
         );
         let refused = refuse(&profile, input);
         assert_eq!(refused.at(), CheckPoint::Candidate, "{input:?}");
+        assert_eq!(
+            refused.violations().len(),
+            1,
+            "{input:?}: {:?}",
+            refused.violations()
+        );
         violation(
             &refused,
             Subject::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),

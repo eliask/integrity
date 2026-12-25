@@ -964,6 +964,7 @@ impl Stages<'_> {
             edition,
             plan.candidate_matchers(),
             repertoire,
+            plan.delegated,
             candidate,
             self.start,
             &self.edit_map,
@@ -1031,6 +1032,7 @@ impl Stages<'_> {
                     edition,
                     plan.output_matchers_after_nfc(),
                     repertoire,
+                    plan.delegated,
                     output,
                     self.start,
                     &self.edit_map,
@@ -1043,6 +1045,7 @@ impl Stages<'_> {
                     edition,
                     plan.postcondition_matchers(),
                     repertoire,
+                    plan.delegated,
                     output,
                     self.start,
                     &self.edit_map,
@@ -1126,6 +1129,7 @@ fn check(
     edition: Edition,
     matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
     repertoire: &crate::Repertoire,
+    delegated: crate::profile::repertoire::DelegatedClasses,
     text: &str,
     start: Start,
     edit_map: &EditMap,
@@ -1134,7 +1138,7 @@ fn check(
     acct: &mut Accounting<'_>,
 ) -> Result<(), Exhaustion> {
     for entry in matchers {
-        let matcher = Matcher::of(entry.matcher, repertoire)?;
+        let matcher = Matcher::of(entry.matcher, repertoire, delegated)?;
         matchers::run(edition, text, start, matcher, acct, |event, _| {
             let Event::Complete { span, kind, .. } = event else {
                 return Ok(());

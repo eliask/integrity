@@ -952,7 +952,7 @@ impl Run<'_> {
                 let repertoire = crate::Repertoire::packs(PackSet::single(pack));
                 self.count_matches(
                     text,
-                    Matcher::Repertoire(&repertoire),
+                    Matcher::Repertoire(&repertoire, repertoire::DelegatedClasses::NONE),
                     FeatureKind::Repertoire(pack),
                     index,
                     &mut occurrences,
