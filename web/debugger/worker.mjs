@@ -142,12 +142,18 @@ function editionFromPolicyString(policy) {
   return second > 4 ? policy.slice(4, second) : null;
 }
 
-function editionForResponse(response, fallbackEdition) {
+// An edition appears as its ID or as a record carrying it (the review's `{digest, id}`).
+function editionId(value) {
+  if (typeof value === "string") return value;
+  return typeof value?.id === "string" ? value.id : undefined;
+}
+
+export function editionForResponse(response, fallbackEdition) {
   const op = response?.operation;
   return (
-    op?.frame?.anatomy?.edition ??
-    op?.review?.edition ??
-    op?.frame?.metadata?.inspection?.edition ??
+    editionId(op?.frame?.anatomy?.edition) ??
+    editionId(op?.review?.edition) ??
+    editionId(op?.frame?.metadata?.inspection?.edition) ??
     editionFromPolicyString(op?.frame?.evaluations?.[0]?.key?.policy) ??
     editionFromPolicyString(op?.key?.policy) ??
     fallbackEdition

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { decodeScalarNamesTable } from "../shared/scalar-names.mjs";
+import { editionForResponse } from "../debugger/worker.mjs";
 
 const REPO_ROOT = new URL("../../", import.meta.url);
 const UCD_DIR = new URL("bounded-unicode/tools/ucd-18.0.0/", REPO_ROOT);
@@ -92,4 +93,12 @@ test("decodeScalarNamesTable fails closed on malformed assets", async () => {
   const badVersion = new Uint8Array(asset);
   badVersion[4] = 99;
   assert.throws(() => decodeScalarNamesTable(badVersion), /unsupported/);
+});
+
+test("the names asset is chosen by edition ID whether a response gives the ID or a record", () => {
+  const id = "u18.0.0-e18.0-cldr49-r1";
+  // The review record names its edition as {digest, id}; an anatomy frame as the ID.
+  assert.equal(editionForResponse({ operation: { review: { edition: { digest: "6e3b", id } } } }, null), id);
+  assert.equal(editionForResponse({ operation: { frame: { anatomy: { edition: id } } } }, null), id);
+  assert.equal(editionForResponse({ operation: {} }, id), id);
 });
