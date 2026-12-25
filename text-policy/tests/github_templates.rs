@@ -230,7 +230,7 @@ fn the_recipes_leave_out_what_the_pull_request_check_leaves_out() {
         .lines()
         .find_map(|line| line.trim().strip_prefix("skip=("))
         .and_then(|rest| rest.strip_suffix(')'))
-        .expect("the workflow lists its pathspecs in skip=(...)");
+        .unwrap_or_else(|| panic!("the workflow lists its pathspecs in skip=(...)"));
     let patterns: Vec<&str> = skip
         .split(' ')
         .map(|word| word.trim_matches('\''))

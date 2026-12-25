@@ -1119,7 +1119,7 @@ fn every_pack_row_names_its_languages() {
         .split("\n## Writing-system packs\n")
         .nth(1)
         .and_then(|rest| rest.split("\n## ").next())
-        .expect("policies.md has a Writing-system packs section");
+        .unwrap_or_else(|| panic!("policies.md has a Writing-system packs section"));
     for pack in text_policy::PackId::ALL {
         let heading = format!("- **`{}`", pack.as_str());
         let row = packs
