@@ -96,8 +96,8 @@ const AT_CAP = {
   "repeated-spaces": "clear repeated-spaces=1",
   "spaces-before-crs": "attention lone-carriage-return=262143 line-end-whitespace=262143",
   "distinct-ideographs": "clear",
-  "distinct-common": "attention direction-override=94 direction-embedding=94 direction-isolate=141 direction-terminator=94 joiner=141 zero-width-space=47 invisible=517 styled-letter=61417 detached-mark=47 unassigned=23833 separator=94 direction-mark=94 typography=6571 emoji=54955 not-nfc=188 space-variant=611 hyphen-variant=94",
-  "distinct-supplementary": "attention invisible=28 mixed-script-word=6 styled-letter=1456 blank-substitute=1 detached-mark=64 excessive-marks=33 unassigned=145355 typography=43 emoji=1133 not-nfc=8",
+  "distinct-common": "attention direction-override=94 direction-embedding=94 direction-isolate=141 direction-terminator=94 joiner=141 zero-width-space=47 invisible=517 styled-letter=48917 detached-mark=47 unassigned=23833 separator=94 direction-mark=94 typography=19071 emoji=54955 not-nfc=188 space-variant=611 hyphen-variant=94",
+  "distinct-supplementary": "attention invisible=28 mixed-script-word=6 styled-letter=1303 blank-substitute=1 detached-mark=64 excessive-marks=33 unassigned=145355 typography=196 emoji=1133 not-nfc=8",
   "distinct-marks": "attention variation-selectors=92416 invisible=386 unassigned=11580 not-nfc=7720",
 };
 
