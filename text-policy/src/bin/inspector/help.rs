@@ -279,7 +279,8 @@ control characters. LF, CRLF and TAB are ordinary.
 terminal-paste: what in the text can act as input when pasted at a prompt: every line break,
 a final one included, runs a command; Ctrl+C, Ctrl+\\ and Ctrl+Z stop the reader; Ctrl+D ends
 its input; erase keys, TAB completion, escape sequences and a bracketed-paste end marker
-change what runs.
+(a terminal wraps a paste in start and end markers so the program can tell it from typing;
+this one ends the paste early) change what runs.
 The headline names the most serious finding, and the next line says what it can do in plain
 words; --detail lists every finding with the terminal terms. Exit 1 when anything was found.
 To refuse literal direction controls in source code, check it against a policy: the source@1
@@ -317,11 +318,12 @@ POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow, --
 Inputs: each FILE in order, then each path --files-from PATH lists, one per line (LF or CRLF;
 blank lines are passed over), or ended by NUL with --null; - is standard input, also when
 there is no FILE, read as bytes and checked as a file is, so a leading U+FEFF is its signature.
-A list entry is a literal path. --stdin-filename NAME names standard input
-in reports. --skip-binary leaves unchecked, and names as not checked, each input with a NUL
-byte or bytes that are not UTF-8, and each that is not a regular file, such as a directory or a
-named pipe (outcome skipped, exit 0). Put --
-before a FILE that starts with -. --changed-lines DIFF checks the files a diff changes and
+A list entry is a literal path, so an entry - is a file of that name.
+--stdin-filename NAME names standard input in reports. --skip-binary leaves unchecked, and
+names as not checked, each input with a NUL byte or bytes that are not UTF-8, and each that is
+not a regular file, such as a directory or a named pipe (outcome skipped, exit 0). Put --
+before a FILE that starts with -, but a FILE argument - is standard input even after --: name
+a file called - as ./-. --changed-lines DIFF checks the files a diff changes and
 reports only what is on the lines it adds (text-inspect help policy). Each input is checked on its own, with its own caps; one that cannot be read is
 reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
@@ -445,10 +447,12 @@ fn reference(out: &mut impl Write) -> io::Result<()> {
 Caps, each per input:
   --input-bytes {DEFAULT_INPUT_BYTES}   bytes of the input; a longer one is not evaluated
   --storage-bytes {storage}   working storage of inspect, measure, a policy check and
-                explain, scaling with --input-bytes; anatomy, compare and the terminal targets
-                use none and do not take it
-  --output-bytes   bytes of the accepted text --write, -o or --in-place writes; 4 per input
-                byte by default
+                explain, scaling with --input-bytes; it is charged as it is used, so inspect, a
+                policy check and explain need none for a text with nothing to list or repair,
+                and measure always needs some; anatomy, compare and the terminal targets use
+                none and do not take it
+  --output-bytes   bytes of the accepted text --write, -o or --in-place writes, and of each
+                text made on the way to it, such as a cleaned text; 4 per input byte by default
   --report-bytes {report}   bytes of each report, {REPORT_BYTES_PER_INPUT_BYTE} per input byte by default
   --findings {DEFAULT_FINDINGS}   entries listed per list; a refusal keeps at most its first {WITNESSES}
                 violations

@@ -129,6 +129,19 @@ pub enum EncodingErrorKind {
     OddUtf16ByteLength,
 }
 
+impl EncodingErrorKind {
+    /// `invalid_utf8`, `unpaired_high_surrogate`, `unpaired_low_surrogate` or
+    /// `odd_utf16_byte_length`, as records name the failure.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::InvalidUtf8 => "invalid_utf8",
+            Self::UnpairedHighSurrogate => "unpaired_high_surrogate",
+            Self::UnpairedLowSurrogate => "unpaired_low_surrogate",
+            Self::OddUtf16ByteLength => "odd_utf16_byte_length",
+        }
+    }
+}
+
 impl fmt::Display for EncodingErrorKind {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {

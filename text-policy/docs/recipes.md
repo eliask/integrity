@@ -4,7 +4,9 @@ Each recipe below is a command to copy, with what it checks and what a failure l
 
 ## Refuse hidden characters in a commit
 
-Save this as `.git/hooks/pre-commit` and make it executable. It checks the staged version of each text file, so what you commit is what was checked, and refuses the commit when one holds direction controls, hidden characters, tag text or terminal controls. Files git treats as binary are skipped, and git counts text with a NUL byte among them.
+Save this as `.git/hooks/pre-commit` and make it executable. It checks the staged version of each text file, whole, so what you commit is what was checked, and refuses the commit when one holds direction controls, hidden characters, tag text or terminal controls. Files git treats as binary are skipped, and git counts text with a NUL byte among them. It leaves out the test fixtures and snapshots that [the pull-request check](#check-a-pull-request) leaves out, with the same pathspecs.
+
+Because it reads files whole, it is stricter than the pull-request check, which reports only the lines a change adds: a commit that touches one line of an old file with an old finding is refused here, and the same change passes in the pull request. Clean the file or leave it out with a pathspec; use the pull-request check alone if old findings must not block anyone locally.
 
 ```bash
 #!/usr/bin/env bash
@@ -12,7 +14,8 @@ set -uo pipefail
 status=0
 while IFS= read -r -d '' path; do
   git show ":$path" | text-inspect --policy source@1 --stdin-filename "$path" - || status=1
-done < <(git diff --cached --name-only --diff-filter=ACMR -z |
+done < <(git diff --cached --name-only --diff-filter=ACMR -z \
+           -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' |
          xargs -0 -r git grep --cached -I -l -z -e '' --)
 exit "$status"
 ```
@@ -29,7 +32,7 @@ trojan.rs:1:11: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERR
 
 ## Check a pull request
 
-Copy [examples/github/text-inspect.yml](../../examples/github/text-inspect.yml) to `.github/workflows/` in your repository. It annotates each finding on a line the pull request adds as an error and fails the check. Findings on lines the pull request did not touch are counted in one notice, with the command that shows them, and do not fail it, so an old file does not block an unrelated change. One case is an exception: when the first 64 rule matches of a refusal, which it keeps, all stand on other lines, the file fails as incomplete, since a later match may stand on a changed line. A file that is not UTF-8 fails the check, and a file git diff records as binary, such as an image or a file with a NUL byte, is named in a warning. Its core is two commands, run from the top of the repository:
+Copy [examples/github/text-inspect.yml](../../examples/github/text-inspect.yml) to `.github/workflows/` in your repository. It annotates each finding on a line the pull request adds as an error, one annotation for each place (the text report joins a run of identical places on one line, an annotation never does), and fails the check. Findings on lines the pull request did not touch are counted in one notice, with the command that shows them, and do not fail it, so an old file does not block an unrelated change. One case is an exception: when the first 64 rule matches of a refusal, which it keeps, all stand on other lines, the file fails as incomplete, since a later match may stand on a changed line. A file that is not UTF-8 fails the check, and a file git diff records as binary, such as an image or a file with a NUL byte, is named in a warning. Its core is two commands, run from the top of the repository:
 
 ```sh
 git diff -U0 "$BASE"...HEAD > change.diff
@@ -39,6 +42,8 @@ text-inspect --policy source@1 --changed-lines change.diff --format github
 `--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. In a replay of the last 300 commits of each of four open-source repositories, checking each commit's changed files whole failed 8 commits of three of them only for lines the commit did not touch; `--changed-lines` failed none of those and still failed the 4 commits that added a finding. The workflow writes a summary to the job's summary page: the policy, the counts, and each file that did not pass or was not checked. It takes its status from `text-inspect` itself, not from a pipeline, so the step fails in any shell. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
 
 To choose another policy for the whole repository, commit a policy file named `.text-policy` at its top: the workflow, the action and the hook below use it in place of `source@1`. The workflow and the action read it from the pull request's base commit, so a pull request cannot change the policy that judges it: one that changes `.text-policy` gets a notice, and the new policy takes effect after merge. A pull request can still change the workflow file itself, so have code owners review `.github/`. Write it with `text-inspect --print-policy-string --policy source@1 --reject styled-alphanumerics@1 > .text-policy`, for example, for Python source, where a styled letter names the same identifier as its plain one.
+
+`source@1` reads a U+FEFF at the start of a file as the file's encoding signature, not as text, so a pull request that adds a file starting with one passes; the review shows it only as a layout note. A repository that wants no byte-order marks reads it as text, which refuses it, by adding `--bom text` to the policy it writes: `text-inspect --print-policy-string --policy source@1 --bom text > .text-policy`. An old file that starts with one is then counted on other lines, as any old finding is.
 
 ## Leave out files that hold such characters on purpose
 
@@ -57,10 +62,11 @@ git ls-files -z -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/*.log' |
 
 ## Check localization data with direction marks
 
-Translations and locale data for Arabic, Persian, Hebrew and other right-to-left languages put direction marks (U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK) into values on purpose, to fix the reading order of numbers, punctuation and names beside right-to-left words. `source@1` refuses them, because the same marks in code can reorder what a reviewer reads. Check the reviewed localization directories with their own policy, which permits the three marks and still refuses direction controls, and the rest of the repository with `source@1`:
+Translations and locale data for Arabic, Persian, Hebrew and other right-to-left languages put direction marks (U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK) into values on purpose, to fix the reading order of numbers, punctuation and names beside right-to-left words. `source@1` refuses them, because the same marks in code can reorder what a reviewer reads. Check the reviewed localization directories with their own policy, which permits the three marks and still refuses direction controls, and the rest of the repository with `source@1`, leaving out the same fixtures and snapshots as the pull-request check, so adopting this recipe does not undo that one:
 
 ```sh
-git diff -U0 "$BASE"...HEAD -- . ':(exclude,glob)locales/**' > code.diff
+git diff -U0 "$BASE"...HEAD -- . ':(exclude,glob)locales/**' \
+  ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' > code.diff
 git diff -U0 "$BASE"...HEAD -- ':(glob)locales/**' > locales.diff
 text-inspect --policy source@1 --changed-lines code.diff --format github
 text-inspect --policy-string source@1:any:direction-marks@1=permit --changed-lines locales.diff --format github
@@ -70,7 +76,7 @@ Use it for directories of translation catalogues and locale formatting data that
 
 ## Check files before each commit
 
-With [pre-commit](https://pre-commit.com), add the hook this repository defines; it runs the `text-inspect` on your `PATH` over the staged text files, whole:
+With [pre-commit](https://pre-commit.com), add the hook this repository defines; it runs the `text-inspect` on your `PATH` over the staged text files, whole, so it is stricter than the pull-request check, as above:
 
 ```yaml
 repos:
@@ -79,6 +85,8 @@ repos:
     hooks:
       - id: text-inspect
         # For the repository's policy file: args: [--policy, .text-policy, --]
+        # Leave out what the pull-request check leaves out:
+        exclude: '(^|/)(fixtures|__snapshots__)/'
 ```
 
 Without pre-commit, the script in [Refuse hidden characters in a commit](#refuse-hidden-characters-in-a-commit) does the same with git alone.
@@ -134,14 +142,22 @@ Check each piece of text by who supplied it: instructions the operator wrote und
 | User requests, with whatever they paste | `source@1`, and the review | Refuse hidden content; show the review's warnings |
 | Files, retrieved documents, issue bodies, comments and tool results | `source@1`, and the review | Withhold refused text; show the review's warnings |
 
-The `instructions` recipe is `source@1` with five more rules, so lookalike and styled spellings that pass in data are refused where text carries authority:
+The `instructions` recipe is `source@1` with five more rules, which refuse a Latin word with a letter of another writing system in it, styled and fullwidth letters, long runs of combining marks and private-use characters. Data may keep those; text that carries authority should not:
 
 ```sh
 text-inspect --policy source@1 --reject mixed-script-words@1 --reject styled-alphanumerics@1 \
   --reject width-forms@1 --reject excessive-marks@1 --reject private-use@1 instructions.txt
 ```
 
+Its report names it by what it checks, `Selected checks (16 rules)`, not `source@1`, since a policy more than three rules from a preset has no preset name:
+
+```text
+instructions.txt: Selected checks (16 rules): requirements met
+```
+
 It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical, technical and East Asian writing uses, which `source@1` passes: fullwidth letters and punctuation, superscript and subscript digits, as in square metres or a chemical formula, circled digits, unit signs such as the kilogram sign and Roman numeral characters. An operator who writes instructions in Japanese leaves out `--reject width-forms@1`, as a deliberate part of the stored policy, and the rest are still refused. The suggested cleaning for a superscript is `--nfkc`, which writes the plain digit and so changes what the text says; the report says so.
+
+The recipe does not make text unambiguous, and neither does any preset. It refuses a Cyrillic letter inside a Latin word, but passes a whole word of lookalike letters, such as the Cyrillic spelling of `cop`, and a single Cyrillic letter standing as a word. It also keeps most choices between spellings that display alike, among them a no-break, narrow or thin space for a space, a doubled space, a hyphen or apostrophe lookalike, a variation selector after a digit or an emoji, a joiner in Persian or Arabic, and a decomposed accent for a composed one. A writer can hide bits in such choices, and a model that reads code points reads them; the review does not warn about them either. [What can still look identical after a text check](residual-choices.md) lists 28 such choices and what each preset does with them. `label@1` closes the most of them, but it takes one line and refuses line breaks, so no preset closes them for multi-line instructions. For those, keep the text the operator approved, have a reviewer read it as characters (`text-inspect anatomy FILE` lists each one), and hand the model the approved bytes unchanged, never a copy that someone retyped or an editor rewrote.
 
 For data, run the policy and the review on the same file:
 

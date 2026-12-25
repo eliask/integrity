@@ -10,8 +10,7 @@ use super::{
 };
 use crate::admission::Detail;
 use crate::inspection::INSPECTION_FORMAT;
-use crate::location::OffsetUnit;
-use crate::{Edition, EncodingErrorKind, OperationError, Resource, SourceEncoding};
+use crate::{Edition, OperationError, Resource};
 
 /// Write the JSON of one review call's result, whatever its verdict.
 ///
@@ -39,7 +38,7 @@ pub fn write_json(
             write!(
                 out,
                 ",\"error\":\"{}\",\"format\":\"{INSPECTION_FORMAT}\",\"limit\":null,\"location\":{{\"kind\":\"exact\",\"span\":",
-                encoding_error_id(failure.kind())
+                failure.kind().id()
             )?;
             span(out, failure.location())?;
             out.write_char('}')?;
@@ -138,8 +137,8 @@ fn complete(out: &mut (impl Write + ?Sized), review: &Review, ascii: bool) -> fm
     write!(
         out,
         ",\"encoding\":\"{}\",\"offset_unit\":\"{}\"}},\"locations\":",
-        encoding_id(review.ingress().encoding()),
-        offset_unit_id(review.ingress().offset_unit())
+        review.ingress().encoding().id(),
+        review.ingress().offset_unit().id()
     )?;
     detail(out, review.locations(), |out, item| {
         location(out, review.edition(), item, ascii)
@@ -358,31 +357,6 @@ impl<W: Write + ?Sized> Write for AsDyn<'_, W> {
 
 fn string(out: &mut (impl Write + ?Sized), value: &str, ascii: bool) -> fmt::Result {
     crate::json::write_report_string(out, value, ascii)
-}
-
-const fn encoding_id(encoding: SourceEncoding) -> &'static str {
-    match encoding {
-        SourceEncoding::Utf8 => "utf-8",
-        SourceEncoding::Utf16Le => "utf-16le",
-        SourceEncoding::Utf16Be => "utf-16be",
-        SourceEncoding::Utf16Native => "utf-16",
-    }
-}
-
-const fn offset_unit_id(unit: OffsetUnit) -> &'static str {
-    match unit {
-        OffsetUnit::Bytes => "bytes",
-        OffsetUnit::Utf16Units => "utf16_units",
-    }
-}
-
-const fn encoding_error_id(kind: EncodingErrorKind) -> &'static str {
-    match kind {
-        EncodingErrorKind::InvalidUtf8 => "invalid_utf8",
-        EncodingErrorKind::UnpairedHighSurrogate => "unpaired_high_surrogate",
-        EncodingErrorKind::UnpairedLowSurrogate => "unpaired_low_surrogate",
-        EncodingErrorKind::OddUtf16ByteLength => "odd_utf16_byte_length",
-    }
 }
 
 #[cfg(test)]

@@ -1108,3 +1108,28 @@ fn the_pages_show_the_executed_tables() {
         stale.join(", ")
     );
 }
+
+/// A reader finds a language by its name, so each writing-system pack row of the policy page
+/// names the languages the pack covers.
+#[test]
+fn every_pack_row_names_its_languages() {
+    let page =
+        std::fs::read_to_string(Path::new(ROOT).join("text-policy/docs/policies.md")).unwrap();
+    let packs = page
+        .split("\n## Writing-system packs\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .unwrap_or_else(|| panic!("policies.md has a Writing-system packs section"));
+    for pack in text_policy::PackId::ALL {
+        let heading = format!("- **`{}`", pack.as_str());
+        let row = packs
+            .split("\n- **")
+            .find(|row| format!("- **{row}").starts_with(&heading))
+            .unwrap_or_else(|| panic!("no row for {}", pack.as_str()));
+        assert!(
+            row.contains("\n  - **Languages.** "),
+            "the row for {} does not name its languages",
+            pack.as_str()
+        );
+    }
+}

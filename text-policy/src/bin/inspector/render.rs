@@ -513,7 +513,7 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
                 write!(out, "{display}: ")?;
             }
             if let Some(name) = head.name {
-                write!(out, "{name}: ")?;
+                write!(out, "{}: ", shown_label(name))?;
             }
             let mut words = String::new();
             verdict(&mut words, head, args.encoding)?;
@@ -913,7 +913,7 @@ pub(super) fn write_policy_human(
     policy: &Policy,
     label: &str,
 ) -> fmt::Result {
-    write!(out, " | {label}")?;
+    write!(out, " | {}", shown_label(label))?;
     human_edition(out, args, policy.edition())?;
     if policy.preset().is_none() && policy.bom() == BomMode::StripEncodedSignature {
         out.write_str(" | strips a byte-order mark")?;
@@ -4703,7 +4703,7 @@ pub(super) fn batch_summary(
     let github = args.format == Format::Github;
     write!(out, "checked {} input{}", tally.inputs, s(tally.inputs))?;
     if let Some(label) = label.filter(|_| github) {
-        write!(out, " under {}", code_span(label))?;
+        write!(out, " under {}", code_span(&shown_label(label)))?;
     }
     if github && tally.annotations > 0 {
         write!(
@@ -4810,6 +4810,12 @@ pub(super) fn missing_hint(out: &mut impl Write, args: &Args, tally: &Tally) -> 
              does unless given --diff-filter=d"
         )
     }
+}
+
+/// A policy's label as a human report shows it. A policy file's label is its path, which JSON
+/// carries as it is and a report escapes like any other name, so the line ends where the name does.
+pub(super) fn shown_label(label: &str) -> String {
+    diagnostic::display_name(label.as_bytes(), super::shown::Shown::TERMINAL)
 }
 
 /// `text` as a Markdown code span, which shows it literally: in a run of backticks longer than

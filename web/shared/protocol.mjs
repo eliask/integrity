@@ -825,6 +825,13 @@ function validateCoreOutcome(outcome, label = "core_outcome") {
 }
 
 const VALID_SUGGESTION_TRIALS = Object.freeze(["nothing", "accepted", "refused", "not-tried", "unchecked"]);
+const VALID_MANUAL_KINDS = Object.freeze([
+  "direction-marks",
+  "signature-before-shebang",
+  "byte-order-mark-in-text",
+  "unresolved-spelling",
+  "accepted-elsewhere",
+]);
 const VALID_SUGGESTED_OPERATIONS = Object.freeze(["remove", "replace", "collapse-spaces", "fold-width", "nfkc", "ascii-punctuation"]);
 
 /**
@@ -840,6 +847,10 @@ function validateSuggestion(suggestion, label) {
   if (suggestion.recipe !== null) assertNonEmptyString(suggestion.recipe, `${label}.recipe`);
   for (const key of ["in_line", "manual", "names", "operations", "spelled"]) {
     if (!Array.isArray(suggestion[key])) throw new ProtocolError("invalid-shape", `${label}.${key} must be an array`);
+  }
+  for (const [i, manual] of suggestion.manual.entries()) {
+    assertPlainObject(manual, `${label}.manual[${i}]`);
+    assertEnum(manual.kind, VALID_MANUAL_KINDS, "invalid-shape", `${label}.manual[${i}].kind`);
   }
   for (const [i, operation] of suggestion.operations.entries()) {
     assertPlainObject(operation, `${label}.operations[${i}]`);

@@ -2568,6 +2568,43 @@ fn clean_gives_accepted_or_proposed_text_with_its_changes() {
     );
 }
 
+/// A character the policy accepts elsewhere is a case of its own in the suggestion: the card
+/// names it and the places to change by hand, and no selector is offered for it.
+#[test]
+fn a_suggestion_names_a_character_the_policy_accepts_elsewhere() {
+    let mut engine = DemoEngine::new();
+    let cb = default_core_options_json(4096);
+    register_bytes(
+        &mut engine,
+        "page",
+        "1",
+        "1",
+        "int a;\n\u{C}\nint b;\n\u{C}x\u{1B}\n".as_bytes(),
+    );
+    let policy_ident = run_key_policy(&mut engine, "source@1");
+    let reply = parse_json(&engine.handle_json_only(&envelope(
+        "e",
+        "1",
+        &format!(
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-e\",\"specimen\":{{\"id\":\"page\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
+        ),
+    )));
+    let core = at(&reply, &["operation", "frame", "evaluations"])
+        .as_array()
+        .unwrap()[0]
+        .clone();
+    let manual = at(at(&core, &["core", "value"]), &["suggestion", "manual"])
+        .as_array()
+        .unwrap();
+    assert_eq!(manual.len(), 1, "{manual:?}");
+    assert_eq!(
+        at(&manual[0], &["kind"]).as_str(),
+        Some("accepted-elsewhere")
+    );
+    assert_eq!(at(&manual[0], &["scalar"]).as_u64(), Some(12));
+    assert_eq!(at(&manual[0], &["name"]).as_str(), Some("FORM FEED (FF)"));
+}
+
 /// What a refusal left unchecked comes from the library, for the policy that refused, with the
 /// catalogue's words for each check.
 #[test]

@@ -286,6 +286,18 @@ pub enum Reason {
 }
 
 impl Reason {
+    /// `invalid_encoding`, `rule`, `repertoire`, `repair_conflict` or `limit`, as records name
+    /// the kind of reason.
+    pub const fn id(&self) -> &'static str {
+        match self {
+            Self::InvalidEncoding(_) => "invalid_encoding",
+            Self::Rule { .. } => "rule",
+            Self::OutsideRepertoire { .. } => "repertoire",
+            Self::RepairConflict { .. } => "repair_conflict",
+            Self::Limit { .. } => "limit",
+        }
+    }
+
     /// The rule, repertoire, encoding or limit this violation counts against.
     pub const fn subject(&self) -> Subject {
         match *self {
@@ -426,6 +438,16 @@ pub enum Subject {
 const SUBJECTS: usize = 1 + RuleId::ALL.len() + 1 + 2 * Unit::ALL.len();
 
 impl Subject {
+    /// `encoding`, `rule`, `repertoire` or `limit`, as records name the kind of subject.
+    pub const fn id(&self) -> &'static str {
+        match self {
+            Self::Encoding => "encoding",
+            Self::Rule(_) => "rule",
+            Self::Repertoire => "repertoire",
+            Self::Limit { .. } => "limit",
+        }
+    }
+
     /// Every subject in the order a refusal counts them: the encoding, the catalogue's rules with
     /// the repertoire before `mixed-script-words@1`, then each maximum and each minimum by unit.
     const ORDER: [Self; SUBJECTS] = {

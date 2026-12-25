@@ -932,7 +932,7 @@ pub(crate) static CHECKS: [CheckText; 4] = [
     CheckText {
         id: "normalization",
         title: "Normalization",
-        explanation: "The final text, after normalization, was not checked.",
+        explanation: "Checking stopped before the text was converted to its normal form (NFC), so the converted text, the one that would be kept, was not checked.",
     },
     CheckText {
         id: "limits",

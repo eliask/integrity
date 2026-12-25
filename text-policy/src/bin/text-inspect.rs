@@ -1292,10 +1292,9 @@ impl PolicySelectors {
             || !self.limits.is_empty()
             || self.bom.is_some();
         let file_label = match &self.base {
-            Some(Base::File(path)) if path != "-" && !modified => Some(diagnostic::display_name(
-                path.as_encoded_bytes(),
-                shown::Shown::TERMINAL,
-            )),
+            Some(Base::File(path)) if path != "-" && !modified => {
+                Some(path.to_string_lossy().into_owned())
+            }
             _ => None,
         };
         let mut builder = match self.base {
@@ -2147,7 +2146,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             // A first word that names no file and looks like a word, not a path, was meant as
             // an operation.
             if let Some((first, false)) = words.first()
-                && !Path::new(first).exists()
+                && let Err(missing) = Path::new(first).metadata()
                 && first
                     .to_str()
                     .is_some_and(|word| !word.contains(['.', '/', '\\']) && word != "-")
@@ -2164,9 +2163,10 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 }
                 let suggestion = did_you_mean(word, OPERATIONS.iter().copied());
                 return Err(format!(
-                    "cannot read {} (No such file or directory), and it is not an operation \
-                     either{suggestion} (operations: {})",
+                    "cannot read {} ({}), and it is not an operation either{suggestion} \
+                     (operations: {})",
                     quote(first),
+                    io_words(&missing),
                     OPERATIONS.join(", ")
                 )
                 .into());
@@ -2958,7 +2958,7 @@ fn run_admission(
                     return Err(Failure::Fatal(CliError::io("")));
                 }
                 if !args.quiet {
-                    let mut line = format!("{}: {label}: ", source.display);
+                    let mut line = format!("{}: {}: ", source.display, render::shown_label(label));
                     let repairs = accepted.repairs().len();
                     // A failed file check makes the exit status 1, so the line never reads as a
                     // pass.

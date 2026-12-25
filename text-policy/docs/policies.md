@@ -336,24 +336,28 @@ No pack covers Arabic, Persian, Hebrew, Devanagari, Thai or the many other writi
   - **Notable exclusions.** TAB, which HTML collapses like a space; CR, which `cr@1` repairs to LF; symbols that look like others or that NFKC folds: U+2212 MINUS SIGN, the primes U+2032 and U+2033, U+00B5 MICRO SIGN and the superscript digits; default ignorables; letters that NFC changes; letters tagged `<font>`, `<super>`, `<sub>`, `<circle>`, `<square>`, `<wide>` or `<narrow>`; the OHM, ANGSTROM and KELVIN signs and U+037E GREEK QUESTION MARK; the marks U+0340, U+0341, U+0343 and U+0344, which never occur in NFC text
   - **Examples.** `12 × 3 = 36 €`, `«\u{00A0}42\u{00A0}»`
 - **`latin-text@1`, Latin text**
+  - **Languages.** English, French, German, Spanish, Portuguese, Italian, Dutch, Polish, Czech, Hungarian, Romanian, Turkish, Welsh, Icelandic, Swedish, Vietnamese and Hawaiian, among others written with Latin letters; not Yoruba, Navajo, Guarani or all of Lithuanian
   - **Scripts.** Letters (`L*`) whose primary script is Latin
   - **Spelling model.** Precomposed-canonical
   - **Notable inclusions.** U+02BC, the one `Identifier_Status=Allowed` Common or Inherited letter with `Latn` in `Script_Extensions`; Hawaiian ʻokina U+02BB; the ordinals `ª º`; ordinary compatibility letters such as Dutch `Ĳ`
   - **Notable exclusions.** Spellings with no precomposed letter, such as Yoruba `ẹ́` (`U+1EB9 U+0301`) and `m̄` (`U+006D U+0304`), and multi-scalar spellings of Navajo, Guarani and Lithuanian
   - **Examples.** `Renée`, `Ĳsselmeer`, `ʻōlelo Hawaiʻi`
 - **`greek-text@1`, Greek text**
+  - **Languages.** Modern Greek, and polytonic Greek as in Ancient Greek texts
   - **Scripts.** Greek letters marked `Identifier_Status=Allowed`
   - **Spelling model.** Precomposed-canonical
   - **Notable inclusions.** The polytonic letters of Greek Extended (U+1F00–U+1FFF) that NFC keeps, such as `ἀ` and `ᾳ`
   - **Notable exclusions.** Obsolete letters such as the archaic digamma `ϝ`; `Not_NFKC` forms such as `ϐ`
   - **Examples.** `Καλημέρα`, `ἀρετή`, `α\u{0345}\u{0301}`
 - **`cyrillic-text@1`, Cyrillic text**
+  - **Languages.** Russian, Ukrainian, Belarusian, Bulgarian, Serbian, Macedonian, Kazakh and Mongolian, among others written with Cyrillic letters
   - **Scripts.** Cyrillic letters marked `Allowed`
   - **Spelling model.** Precomposed-canonical, and Russian stress marks: a vowel `а е и о у ы э ю я`, small or capital, followed by U+0301 COMBINING ACUTE ACCENT, for which Unicode has no precomposed letters
   - **Notable inclusions.** Bulgarian `ѝ Ѝ`, whose grave accent tells the pronoun `ѝ` “her” from the conjunction `и` “and”; Macedonian `ѐ Ѐ`, as in `сѐ` “everything” against `се` “oneself”
   - **Notable exclusions.** `Restricted` archaic letters
   - **Examples.** `за\u{0301}мок` “castle” against `замо\u{0301}к` “lock”
 - **`east-asian-text@1`, East Asian text: Han, kana and Hangul**
+  - **Languages.** Chinese (Han characters), Japanese (Han, hiragana and katakana) and Korean (Hangul)
   - **Scripts.** Han, Hiragana, Katakana and Hangul letters marked `Allowed`, with more ideographs from the lists at right
   - **Spelling model.** Precomposed-canonical, so a kana with a combining voicing mark passes, as in `か\u{3099}`; Hangul syllables, or the conjoining jamo that spell an admitted syllable, a partly composed syllable with its trailing consonant included; the halfwidth voicing marks U+FF9E and U+FF9F only after a halfwidth kana that takes them; U+3000 IDEOGRAPHIC SPACE only beside a letter of the pack or the punctuation listed first
   - **Notable inclusions.** Ideographs listed in `kUnihanCore2020` or `kJIS0213`, such as `㶲`, `𠮟` and `﨑` (U+FA11, a unified ideograph without a canonical decomposition); `〇` U+3007, the one Han letter number marked `Allowed`; `々` and `〆`; the element names `鿔 鿭 𫟷 鿬 鿫`; standalone Hangul letters U+3131–U+3163; `、 。 「 」 『 』 【 】 ・ 〜`; U+3012 POSTAL MARK and U+266A EIGHTH NOTE; the fullwidth forms of ASCII U+FF01–U+FF5E; halfwidth katakana and their punctuation U+FF61–U+FF9D

@@ -208,3 +208,55 @@ fn the_agent_gate_refuses_a_leading_byte_order_mark() {
     assert_eq!(clean.status.code(), Some(0), "{clean:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The text of the `## HEADING` section of the recipes page, up to the next section.
+fn recipe_section(heading: &str) -> String {
+    let page =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/recipes.md")).unwrap();
+    let start = page
+        .find(&format!("\n## {heading}\n"))
+        .unwrap_or_else(|| panic!("recipes.md has no section {heading}"));
+    let rest = &page[start + 1..];
+    let end = rest[3..].find("\n## ").map_or(rest.len(), |at| at + 3);
+    rest[..end].to_owned()
+}
+
+/// Recipes meant to be combined leave out the same files: adopting the commit hook or the
+/// localization recipe must not undo the pathspecs of the pull-request check.
+#[test]
+fn the_recipes_leave_out_what_the_pull_request_check_leaves_out() {
+    let workflow = std::fs::read_to_string(Path::new(EXAMPLES).join("text-inspect.yml")).unwrap();
+    let skip = workflow
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("skip=("))
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("the workflow lists its pathspecs in skip=(...)"));
+    let patterns: Vec<&str> = skip
+        .split(' ')
+        .map(|word| word.trim_matches('\''))
+        .collect();
+    assert!(!patterns.is_empty(), "{skip}");
+    for heading in [
+        "Refuse hidden characters in a commit",
+        "Check localization data with direction marks",
+    ] {
+        let section = recipe_section(heading);
+        for pattern in &patterns {
+            let wanted = format!("':(exclude,glob){pattern}'");
+            assert!(
+                section.contains(&wanted),
+                "{heading} does not leave out {pattern} as the workflow does:\n{section}"
+            );
+        }
+    }
+    // The pre-commit hook's `exclude` is a regular expression over the path, so it names the
+    // folders.
+    let hook = recipe_section("Check files before each commit");
+    for pattern in &patterns {
+        let folder = pattern.trim_matches('*').trim_matches('/');
+        assert!(
+            hook.contains(folder),
+            "the pre-commit hook does not leave out {folder} as the workflow does:\n{hook}"
+        );
+    }
+}
