@@ -4,7 +4,7 @@ Paste a harmless demo into `cat` in Bash or zsh. If the date and time appear wit
 
 1. In Bash or zsh, run `cat > /dev/null` to wait for input and discard it.
 2. Open the [raw demo file](demo.txt?raw=true) in a browser. Continue only if the last command is `date`. Select all and copy (Ctrl+A, Ctrl+C, or Cmd+A, Cmd+C on a Mac). The raw file contains U+0003 (Ctrl+C).
-3. Return to the terminal where `cat` is waiting and paste once. If your terminal asks for confirmation, canceling ends the check without a result.
+3. Return to the terminal where `cat` is waiting and paste once. If your terminal asks for confirmation, choose the paste option you normally use; canceling ends the check without a result.
 
 ## Read the result
 

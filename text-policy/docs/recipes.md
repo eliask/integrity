@@ -1,6 +1,6 @@
-# Recipes
+# Command-line and CI recipes
 
-Each recipe below is a command to copy, with what it checks and what a failure looks like. They assume `text-inspect` is on your `PATH`; build it once with `cargo build --release --locked -p text-policy --bin text-inspect` and copy `target/release/text-inspect`, or write that path instead. Exit status 0 means every input passed, 1 that a check found something, 2 a usage or read error, 3 a check stopped by a cap and 4 an edition this build lacks. [Inspector guide](inspector.md)
+These commands assume `text-inspect` is on `PATH` (build it with `cargo build --release --locked -p text-policy --bin text-inspect` and use `target/release/text-inspect`). [Inspector guide and exit codes](inspector.md#outcomes-and-exit-codes)
 
 ## Refuse hidden characters in a commit
 
@@ -39,7 +39,7 @@ git diff -U0 "$BASE"...HEAD > change.diff
 text-inspect --policy source@1 --changed-lines change.diff --format github
 ```
 
-`--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. In a replay of the last 300 commits of each of four open-source repositories, checking each commit's changed files whole failed 8 commits of three of them only for lines the commit did not touch; `--changed-lines` failed none of those and still failed the 4 commits that added a finding. The workflow writes a summary to the job's summary page: the policy, the counts, and each file that did not pass or was not checked. It takes its status from `text-inspect` itself, not from a pipeline, so the step fails in any shell. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
+`--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. Replayed this way over 28,113 commits in eleven repositories, `source@1` refused 75 of them. [Repository results](evidence/repos/repositories.md) The workflow writes a summary to the job's summary page: the policy, the counts, and each file that did not pass or was not checked. It takes its status from `text-inspect` itself, not from a pipeline, so the step fails in any shell. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
 
 To choose another policy for the whole repository, commit a policy file named `.text-policy` at its top: the workflow, the action and the hook below use it in place of `source@1`. The workflow and the action read it from the pull request's base commit, so a pull request cannot change the policy that judges it: one that changes `.text-policy` gets a notice, the lines it adds there are checked like any file's, and the new policy takes effect after merge. A pull request can still change the workflow file itself, so have code owners review `.github/`. Write it with `text-inspect --print-policy-string --policy source@1 --reject styled-alphanumerics@1 > .text-policy`, for example, for Python source, where a styled letter names the same identifier as its plain one.
 
@@ -155,7 +155,7 @@ Its report names it by what it checks, `Selected checks (16 rules)`, not `source
 instructions.txt: Selected checks (16 rules): requirements met
 ```
 
-It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical, technical and East Asian writing uses, which `source@1` passes: fullwidth letters and punctuation, superscript and subscript digits, as in square metres or a chemical formula, circled digits, unit signs such as the kilogram sign and Roman numeral characters. An operator who writes instructions in Japanese leaves out `--reject width-forms@1`, as a deliberate part of the stored policy, and the rest are still refused. The suggested cleaning for a superscript is `--nfkc`, which writes the plain digit and so changes what the text says; the report says so.
+It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical, technical and East Asian writing uses, which `source@1` passes: fullwidth letters and punctuation, superscript and subscript digits, as in a chemical formula (a superscript two or three that ends a unit symbol, as in square metres, passes), circled digits, unit signs such as the kilogram sign and Roman numeral characters. An operator who writes instructions in Japanese leaves out `--reject width-forms@1`, as a deliberate part of the stored policy, and the rest are still refused. The suggested cleaning for a superscript is `--nfkc`, which writes the plain digit and so changes what the text says; the report says so.
 
 The recipe does not make text unambiguous, and neither does any preset. It refuses a Cyrillic letter inside a Latin word, but passes a whole word of lookalike letters, such as the Cyrillic spelling of `cop`, and a single Cyrillic letter standing as a word. It also keeps most choices between spellings that display alike, among them a no-break, narrow or thin space for a space, a doubled space, a hyphen or apostrophe lookalike, a variation selector after a digit or an emoji, a joiner in Persian or Arabic, and a decomposed accent for a composed one. A writer can hide bits in such choices, and a model that reads code points reads them; the review does not warn about them either. [What can still look identical after a text check](residual-choices.md) lists 28 such choices and what each preset does with them. `label@1` closes the most of them, but it takes one line and refuses line breaks, so no preset closes them for multi-line instructions. For those, keep the text the operator approved, have a reviewer read it as characters (`text-inspect anatomy FILE` lists each one), and hand the model the approved bytes unchanged, never a copy that someone retyped or an editor rewrote.
 
@@ -166,7 +166,7 @@ text-inspect --policy source@1 retrieved.txt
 text-inspect retrieved.txt
 ```
 
-`source@1` refuses what it names: direction controls and marks, invisible characters that no writing system or emoji sequence explains, hidden tag text, soft hyphens, U+2028 and U+2029, object placeholders, blank characters that are not spaces, unassigned code points and control characters other than tab, line feed and CRLF. It passes the invisible characters a spelling needs, such as a Persian non-joiner inside a word or a Khmer word break, so it does not refuse all hidden characters; the review shows what deserves a look without refusing it, such as a word that mixes writing systems. Right-to-left data that uses direction marks is refused, and the review shows each mark; a field whose writers you trust to use them gets its own pinned policy, such as `--permit direction-marks@1`, which still refuses direction controls. [What source@1 refuses](policies.md#field-profiles) · [The review](design.md#inspect-a-text-experimental)
+`source@1` refuses direction controls and marks, invisible characters that no writing system or emoji sequence explains, soft hyphens, word joiners, hidden tag text, U+2028 and U+2029, Ogham and ideographic spaces outside their scripts, object placeholders, blank characters that are not spaces, unassigned code points, noncharacters, and control characters other than tab, line feed, CRLF and a form feed alone on its line. It reads a byte-order mark at the start of a file as the file's encoding, unless `#!` follows it. It passes the invisible characters a spelling needs, such as a Persian non-joiner inside a word or a Khmer word break, so it does not refuse all hidden characters; the review shows what deserves a look without refusing it, such as a word that mixes writing systems. Right-to-left data that uses direction marks is refused, and the review shows each mark; a field whose writers you trust to use them gets its own pinned policy, such as `--permit direction-marks@1`, which still refuses direction controls. [What source@1 refuses](policies.md#field-profiles) · [The review](design.md#inspect-a-text-experimental)
 
 The application owns the boundary between instructions and data:
 
@@ -186,21 +186,7 @@ GitHub annotations and SARIF give only the length of hidden tag text and of a ru
 
 ## Clean pasted text
 
-Text copied from a PDF or a word processor can carry characters a field refuses, such as END OF TEXT (U+0003), FORM FEED, a Word line break (VERTICAL TAB) or a LINE SEPARATOR (U+2028). Check it against the field's policy; a refusal ends with the `clean` command that fixes what it names, which is the cleaning every client suggests:
-
-```sh
-text-inspect --policy prose@1 draft.txt
-```
-
-```text
-draft.txt: prose@1: refused: 2 places
-draft.txt:2:24: error[controls-except-lf@1]: U+0003 END OF TEXT
-draft.txt:4:1: error[controls-except-lf@1]: U+000C FORM FEED (FF)
-  to preview a cleaning: text-inspect clean --policy prose@1 --remove U+000C --replace U+0003=SPACE draft.txt
-  U+0003 END OF TEXT at 2:24 is inside a line, where it may have stood for a character, such as ] in text from a PDF: the command writes a space there; for ], write --replace U+0003=U+005D
-```
-
-The FORM FEED at the start of a line is removed; the END OF TEXT inside a line, which stood for a `]`, is replaced, since deleting it would lose the character. Run that line, or the one with `--replace U+0003=U+005D`, to see each change and whether the policy then accepts the text, and add `-o clean.txt` to write it, or `--in-place` to replace the file. For the clipboard, go through files, so that a refusal leaves the clipboard as it was: check the pasted file, run the command it suggests with `-o`, and copy the result only when that succeeds:
+Text copied from a PDF or a word processor can carry characters a field refuses, such as END OF TEXT (U+0003), FORM FEED, a Word line break (VERTICAL TAB) or a LINE SEPARATOR (U+2028). Check it against the field's policy first: a refusal ends with the `text-inspect clean` command that fixes what it names. A control inside a line, such as END OF TEXT, may have stood for a character, so the command writes a space there and says how to write the character instead. For the clipboard, go through files, so that a refusal leaves the clipboard as it was: check the pasted file, run the command it suggests with `-o`, and copy the result only when that succeeds:
 
 ```sh
 xclip -o -selection clipboard > pasted.txt
@@ -209,7 +195,7 @@ text-inspect clean --policy prose@1 --remove U+000C --replace U+0003=U+005D \
   -o cleaned.txt pasted.txt && xclip -i -selection clipboard cleaned.txt
 ```
 
-A cleaning never decides by itself: the policy checks the whole result. The suggestion fixes only what the policy refuses; ligatures, curly quotes and doubled spaces have their own transforms, `--nfkc`, `--ascii-punctuation` and `--collapse-spaces`, for you to add. [Cleaning](cleaning.md)
+A cleaning never decides by itself: the policy checks the whole result. The suggestion fixes only what the policy refuses; ligatures, curly quotes and doubled spaces have their own transforms, `--nfkc`, `--ascii-punctuation` and `--collapse-spaces`, for you to add. [Cleaning](cleaning.md) walks through a refused file and lists every selector.
 
 ## Check the clipboard before you paste
 

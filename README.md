@@ -23,6 +23,7 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
   ```text
   paste/try/demo.txt: review recommended: 1 warning location
   paste/try/demo.txt:2:1: warning[control]: U+0003 END OF TEXT (1 location)
+    what to do: Inside a line it may have stood for a character, such as ] in text copied from a PDF or a space between table cells: put that character in its place. Otherwise, remove it before pasting or storing the text.
     Layout: Outer whitespace (1, first U+000A LINE FEED (LF) at 3:5)
   ```
 
@@ -46,14 +47,14 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
 
 ## What the measurements show
 
-- **Where paste goes wrong.** Fifteen fault classes, each with the rule that must hold and the layer that can enforce it. [Paste model](paste/docs/model.md)
+- **Where paste goes wrong.** Fifteen fault classes, each with the rule that must hold and the layer that can enforce it. [What terminal paste must guarantee](paste/docs/model.md)
 - **Terminals.** In real clipboard, selection and drag-and-drop pastes into 12 terminals, xterm, GNOME Terminal, foot, Sakura and LXTerminal made a pasted Ctrl+C harmless by default. WezTerm and st passed it through, and so did Alacritty whenever the receiving program had not turned on bracketed paste, as with `cat`. Drag-and-drop in Xfce Terminal and kitty skipped the filter their clipboard paste applies. [Terminal table](paste/comparisons/terminals.md#terminals)
 - **Multiplexers.** One suite runs the same pastes directly and through tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS, into Bash and zsh. No multiplexer passes every case. Zellij's main branch, since #6155, and tmux's master now keep a pasted Ctrl+C from interrupting the program reading it. Both still let part of a paste reach a pane other than the one it started in; a four-patch tmux series fixes that. [Conformance results](paste/evidence/2026-12-14-conformance.md)
 - **What the screen shows.** Edit a command line containing an emoji sequence, a flag or a Devanagari conjunct inside any of those multiplexers, and the screen can show a different command from the one the shell runs. The shell and the multiplexer each count character widths their own way, and neither asks the other. [Edit-line results](paste/evidence/2026-12-15-edit-line.md)
 - **What a shell can do today.** One file to source for Bash or zsh keeps pasted lines out of the prompt after an interrupt, within measured limits. [Prevent pasted commands](paste/README.md)
 - **Upstream.** A report for each component, with its status and next step. [Reports](paste/reports/README.md)
 
-The lasting fix is to keep paste, keystrokes and control actions distinct all the way to the program, and to deliver a paste only to the program it was meant for. [Paste model](paste/docs/model.md) · [Design and verify a text interface](docs/framework.md) · [Limits of local guarantees](docs/limits-of-local-integrity.md)
+The lasting fix is to keep paste, keystrokes and control actions distinct all the way to the program, and to deliver a paste only to the program it was meant for. [What terminal paste must guarantee](paste/docs/model.md) · [Design and verify a text interface](docs/framework.md) · [Limits of local guarantees](docs/limits-of-local-integrity.md)
 
 ## Check text before you pass it on
 
@@ -61,15 +62,13 @@ The incident began with a character nobody could see: on screen, U+0003 looked l
 
 `text-policy` is a Rust library and command with no external runtime dependencies ([why](text-policy/docs/design.md#why-the-crate-builds-its-own-unicode-tables)). It reports what the original bytes contain, including malformed UTF-8, controls, white space and invisible or direction-changing characters, without changing anything. Choose a field profile to refuse matches or apply repairs that record what changed. Set length limits in the units the destination uses. [text-policy](text-policy/README.md) · [Field profiles and rules](text-policy/docs/policies.md) · [Inspector guide](text-policy/docs/inspector.md)
 
-Find the settings and reproducers for each text integrity failure class in the [failure-class catalogue](docs/failure-classes.md). See what readers receive under each setting in Markdown posts, narrow columns and browser form fields in the [destination results](destinations/README.md).
-
-What text does in practice that you would not expect, from emoji selectors in READMEs to NFKC rewriting Thai, each with a one-line way to see it: [field notes](docs/field-notes.md).
-
-The ways text is hidden from language models and reviewers, and which of them a character check closes: [hidden-text techniques](docs/hidden-text-techniques.md).
-
-Which invisible characters writing systems need, in which contexts, on what source, and what each preset does with them: [invisible characters that writing systems need](text-policy/docs/legitimate-invisibles.md).
-
-What a text that passes a check can still hide, as spellings that look the same: [what can still look identical after a text check](text-policy/docs/residual-choices.md). How lookalike detectors fail on ordinary text: [when lookalike detectors get ordinary text wrong](text-policy/docs/lookalike-detectors.md).
+- [Failure-class catalogue](docs/failure-classes.md): settings and reproducers for each text integrity failure class.
+- [Destination results](destinations/README.md): what readers receive under each setting in Markdown posts, narrow columns and browser form fields.
+- [Field notes](docs/field-notes.md): surprising text behavior, from emoji selectors in READMEs to NFKC rewriting Thai, each with a one-line reproducer.
+- [Hidden-text techniques](docs/hidden-text-techniques.md): ways text is hidden from language models and reviewers, and which ones a character check closes.
+- [Invisible characters that writing systems need](text-policy/docs/legitimate-invisibles.md): which ones, in which contexts, on what source, and what each preset does with them.
+- [What can still look identical after a text check](text-policy/docs/residual-choices.md): the spellings a text that passes a check can still hide.
+- [When lookalike detectors get ordinary text wrong](text-policy/docs/lookalike-detectors.md): how whole-word lookalike detectors fail on ordinary text.
 
 ## License
 

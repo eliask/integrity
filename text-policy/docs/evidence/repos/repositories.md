@@ -2,9 +2,9 @@
 
 Run as a pull-request check with `source@1`, `text-inspect` refused 75 of 28,113 commits in eleven flagship repositories. 54 of those changed only test fixtures. The other 21 added doubled zero-width spaces and control characters to translations, a byte order mark before `#!`, or controls and form feeds in generated and GNU-style files, with a few deliberate characters in documentation and data. Check each pull request at the top of its checkout with `git diff -U0 origin/main...HEAD | text-inspect --policy source@1 --changed-lines -`, and leave fixture directories out of the diff with a git pathspec such as `-- . ':!tests/fixtures'`. That check also refuses a file that is not UTF-8, which the replays skipped: it fails 29 more of the commits, each for a file kept in another encoding, mostly test inputs, so leave those out too.
 
-On 24 repositories chosen to span writing systems, the same rules found real defects, such as Akan annotations in CLDR spelled with a Greek epsilon and 718 Odia LibreOffice messages containing an unassigned code point. They still misjudge some ordinary spellings, such as the Mongolian vowel separator, a word-final virama with a zero-width non-joiner in South Indian translations and superscript unit symbols in labels, and they refuse right-to-left formatting patterns as labels. Each finding below names its repository, file, commit and the command that shows it.
+On 24 repositories chosen to span writing systems, the same rules found real defects, such as Akan annotations in CLDR spelled with a Greek epsilon and 718 Odia LibreOffice messages containing an unassigned code point. They misjudged some ordinary spellings, such as the Mongolian vowel separator, a word-final virama with a zero-width non-joiner in South Indian translations and superscript unit symbols in labels, which round 5 has since decided, and they refuse right-to-left formatting patterns as labels. Each finding below names its repository, file, commit and the command that shows it.
 
-The whole-tree scans and value checks come from `text-inspect` and its C library built after the RULES4C rule changes, at the commit `sources.toml` records. Pull-request replays come from that build where those changes could alter them and from the build after RULES4B elsewhere, as listed under the flagship table. The [comparisons](#what-recent-rule-changes-did) show what the two most recent rule rounds changed on the same inputs.
+The whole-tree scans and value checks come from `text-inspect` and its C library at the commit `sources.toml` records, built after the latest rule revision, which this page calls RULES4C. Pull-request replays come from that build where RULES4C could alter them and from the build after the revision before it, RULES4B, elsewhere, as listed under the flagship table. The [comparisons](#what-recent-rule-changes-did) say what each revision changed and show its effect on the same inputs.
 
 ## Rerun the check
 
@@ -224,7 +224,7 @@ Groups of at least 150 distinct values, by the script of the letters around the 
 
 ## File census
 
-Text files in the scanned trees, by case. Since RULES4B, `source@1` accepts a leading byte order mark unless it comes before `#!` or the file has another refusal, and a form feed alone on its line.
+Text files in the scanned trees, by case. `source@1` accepts a leading byte order mark unless it comes before `#!` or the file has another refusal, and a form feed alone on its line.
 
 Byte order marks, as files: a leading one and whether `source@1` accepts the file, a doubled one, one before `#!`, and one inside the file:
 
@@ -319,7 +319,7 @@ Each of these is a positive control: `repo_corpus.py controls` checks that the b
 ### A doubled zero-width space across projects
 
 - **Where:** git/git `po/ga.po` line 18198 at v2.98.0 (`dec13ab65fd1479d0d70a320aeac692fd289dcf2`); GNU Bash `po/pt_BR.po` line 4656 at bash-5.3 (`b8c60bc9ca365f8261fa97900b6fa939f6ebc303`); GCC `gcc/po/sv.po` and a comment in `gcc/config/xtensa/xtensa.cc`; dotnet/roslyn Portuguese `.xlf` files; CLDR Lao and Marathi annotations.
-- **What:** U+200B U+200B in the middle of an ordinary sentence, in Irish, Portuguese, Swedish, Korean and English text alike. The pair has no role in any of these languages; a translation tool probably left it.
+- **What:** U+200B U+200B in the middle of an ordinary sentence, in Irish, Portuguese, Swedish, Korean and English text alike. The pair has no role in any of these languages.
 - **Command:** `git -C ROOT/clones/git_git.git show dec13ab65fd1479d0d70a320aeac692fd289dcf2:po/ga.po | text-inspect --policy source@1 --stdin-filename ga.po -`
 
 ### A Cyrillic letter in a file name
@@ -370,7 +370,7 @@ These refusals are correct about the text and wrong about the intent; a reposito
 
 ## Misjudged ordinary text
 
-Western and CJK first, then Persian, Arabic and Hebrew, then Indic and the rest. Each is a proposal for the next rules round, with its source; none was changed in this track. Round 5 has since decided three, as each says.
+Western and CJK first, then Persian, Arabic and Hebrew, then Indic and the rest. Each is a proposal for a later rule revision, with its source. Round 5 has since decided three of them, as each says.
 
 ### Superscript units in labels
 
@@ -383,20 +383,19 @@ Western and CJK first, then Persian, Arabic and Hebrew, then Indic and the rest.
 ### Right-to-left formatting patterns in labels
 
 - **Where:** unicode-org/cldr `common/main/he.xml` line 242, `ar.xml` line 1578, `common/annotationsDerived/fa.xml` line 77; LibreOffice/translations `source/he/basctl/messages.po` line 89.
-- **What:** since RULES4B `label@1` refuses U+200E and U+200F rather than deleting them: 6,723 distinct values in eight repositories, among them 3,587 LibreOffice messages, 1,102 CLDR values, mostly date and number patterns, and 957 Firefox strings. Hebrew LibreOffice messages wrap a quoted placeholder in U+200F U+202A ... U+202C U+200F, a right-to-left mark around a left-to-right embedding; `prose@1` and `source@1` refuse the embedding in 1,251 distinct values in LibreOffice, Firefox and MediaWiki.
-- **Proposal:** none for labels, where silent reordering is the risk RULES4B removed. For localization values, the scoped override from the round 4B ruling: a field that holds translated messages may allow direction marks and embeddings, while overrides and isolates stay refused.
+- **What:** `label@1` refuses U+200E and U+200F rather than deleting them: 6,723 distinct values in eight repositories, among them 3,587 LibreOffice messages, 1,102 CLDR values, mostly date and number patterns, and 957 Firefox strings. Hebrew LibreOffice messages wrap a quoted placeholder in U+200F U+202A ... U+202C U+200F, a right-to-left mark around a left-to-right embedding; `prose@1` and `source@1` refuse the embedding in 1,251 distinct values in LibreOffice, Firefox and MediaWiki.
+- **Proposal:** none for labels, where refusing the marks prevents silent reordering. For localization values, a scoped override: a field that holds translated messages could allow direction marks and embeddings, while overrides and isolates stay refused.
 
 ### Word-final virama with a zero-width non-joiner
 
 - **Where:** unicode-org/cldr `common/annotations/kn.xml` line 1718 and `common/annotations/ml.xml` line 1122; mozilla-l10n/firefox-l10n Malayalam files.
-- **What:** Kannada, Malayalam, Bengali, Odia and Telugu text often ends a word with a virama followed by U+200C. Since RULES4C, `prose@1` and `label@1` refuse it where it was deleted before: 754 distinct values in eight repositories, 185 of them in CLDR. The Unicode Standard defines the sequence only between consonants, to show an explicit virama.
-- **Since round 5:** `prose@1` and `label@1` remove it as paste debris again, now on written sources: Indic keyboards delete it before a space or punctuation, and shaping every such word with and without it changed nothing. `source@1` refuses it. [Written sources](../indic/written-sources.md#word-final-virama--zwnj-kannada-malayalam-odia-telugu-bengali-devanagari)
-- **Proposal:** accept `<virama, ZWNJ>` before a word boundary in these scripts, as the round 4B ruling (section 6.2) suggests, after checking it against a written orthography. [Unicode 18 core specification, section 12.1, Explicit Virama](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/#G57332), [L2/05-372](https://www.unicode.org/L2/L2005/05372-pai-chillu.pdf)
+- **What:** Kannada, Malayalam, Bengali, Odia and Telugu text often ends a word with a virama followed by U+200C. From RULES4C to round 5, `prose@1` and `label@1` refused it where it had been deleted before: 754 distinct values in eight repositories, 185 of them in CLDR. The Unicode Standard defines the sequence only between consonants, to show an explicit virama.
+- **Status:** since round 5, `prose@1` and `label@1` remove it as paste debris, on written sources: Indic keyboard specifications delete it before a space or punctuation, The Unicode Standard gives it no function at a word end, and shaping every such word with and without it changed nothing. `source@1` refuses it. [Written sources](../indic/written-sources.md#word-final-virama--zwnj-kannada-malayalam-odia-telugu-bengali-devanagari) · [Invisible characters that writing systems need](../../legitimate-invisibles.md) · [Unicode 18 core specification, section 12.1, Explicit Virama](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/#G57332) · [L2/05-372](https://www.unicode.org/L2/L2005/05372-pai-chillu.pdf)
 
 ### The Mongolian vowel separator
 
 - **Where:** unicode-org/cldr `common/main/mn_Mong_MN.xml` lines 21 and 68, also in the JDK's copy; virtualvinodh/aksharamukha-python Mongolian test texts.
-- **What:** U+180E MONGOLIAN VOWEL SEPARATOR before a word-final A or E is standard Traditional Mongolian spelling. Every policy refuses it as an invisible character: 385 distinct values in CLDR, SIL's locale data, Google Fonts' language data and MediaWiki.
+- **What:** U+180E MONGOLIAN VOWEL SEPARATOR before a word-final A or E is standard Traditional Mongolian spelling. Before round 5 every policy refused it as an invisible character: 385 distinct values in CLDR, SIL's locale data, Google Fonts' language data and MediaWiki.
 - **Proposal:** accept U+180E between a Mongolian letter, optionally followed by a free variation selector, and a final U+1820 or U+1821. [Unicode 18 core specification, section 13.5, Special Shaping for Separated Vowels](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/#G27934)
 - **Since round 5:** every preset accepts U+180E between a Hudum letter, optionally with a free variation selector, and a word-final U+1820 or U+1821, which newly accepts 78 of these distinct values. Before a separated suffix it stays refused, since the standard names no suffix. [Invisibles and format characters](../../policies.md#invisibles-and-format-characters)
 - **Command:** `git -C ROOT/clones/unicode-org_cldr.git show c8f03665aafde887915b11c43f249acab9af3758:common/main/mn_Mong_MN.xml | text-inspect --policy source@1 --stdin-filename mn_Mong_MN.xml -`
@@ -404,14 +403,14 @@ Western and CJK first, then Persian, Arabic and Hebrew, then Indic and the rest.
 ### Form feed that is not alone on its line
 
 - **Where:** GCC `gcc/ira.cc` (indented), `gcc/algol68/Make-lang.in`, OpenSSL Perl sources in Node.js; see the census table.
-- **What:** since RULES4B `source@1` accepts a form feed alone on its line; GNU sources also indent it, follow it with spaces, or put code after it, and those are still refused.
+- **What:** `source@1` accepts a form feed alone on its line; GNU sources also indent it, follow it with spaces, or put code after it, and those are still refused.
 - **Proposal:** none yet. The census separates the cases so the next round can decide whether an indented form feed or one with trailing spaces counts as alone.
 
 ## What recent rule changes did
 
 Each table lists the repositories where a check's result changed on the same inputs, as files or commits newly accepted and newly refused. No other repository changed.
 
-### RULES4C
+### RULES4C: unresolved joiners and interior U+FEFF
 
 RULES4C refuses an interior U+FEFF and unresolved Indic, Ol Chiki and Sinhala joiners instead of deleting them, and accepts documented pre-virama joiners, the Marathi candra-A spelling and an Arabic ZWJ between joining letters. No flagship's `source@1` result changed; `prose@1` refuses a few more files there, where a joiner it used to delete now stays. In the Unicode-spanning repositories, `source@1` accepts 18 more files and 9 more commits, and `prose@1` refuses 234 more files and accepts 10, most of them Firefox and LibreOffice translations with the Indic joiners described [above](#word-final-virama-with-a-zero-width-non-joiner).
 
@@ -453,7 +452,7 @@ RULES4C refuses an interior U+FEFF and unresolved Indic, Ol Chiki and Sinhala jo
 | organicmaps/organicmaps | `source@1`, commits replayed | 3 | 0 |
 <!-- END TABLE: compare-rules4c -->
 
-### RULES4B
+### RULES4B: leading signature, lone form feed and direction marks in labels
 
 RULES4B lets `source@1` read one leading signature (never one before `#!`) and pass a form feed alone on its line, and makes `label@1` refuse direction marks. These repositories had finished on the earlier build when it merged.
 
@@ -489,5 +488,5 @@ RULES4B lets `source@1` read one leading signature (never one before `#!`) and p
 ## How the tool behaved
 
 - **Caps:** a file over the 8 MiB input cap is not evaluated and ends a pull-request check with exit 3. This stopped commits that update SQLite's amalgamation in Node.js (`deps/sqlite/sqlite3.c`, 9.4 MB), lexbor and `fileinfo` data in PHP, Unicode collation tests in CLDR and unicodetools, and 135 Nextcloud commits that rebuild a committed source map, `dist/core-common.js.map`.
-- **Submodules:** until RULES4B, `--changed-lines` read a submodule's path as a changed file and exited 2 on any pull request that moved a submodule, unless `--skip-binary` was given. TypeScript `988210480d4d87b1de176a28974ef4a7292ab4d1` is one. Builds since then skip gitlinks.
+- **Submodules:** builds before RULES4B read a submodule's path under `--changed-lines` as a changed file and exited 2 on any pull request that moved a submodule, unless `--skip-binary` was given. TypeScript `988210480d4d87b1de176a28974ef4a7292ab4d1` is one. Builds since then skip gitlinks.
 - **Shallow clones:** a range is only as complete as the clone. `run` refuses a range that reaches the clone's shallow boundary, and clones far enough back for TypeScript and Roslyn.

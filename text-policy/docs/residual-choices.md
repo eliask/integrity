@@ -1,8 +1,6 @@
 # What can still look identical after a text check
 
-A text that passes `prose@1`, `label@1` or `source@1` can often be written in another way that a reader cannot tell from it, such as a no-break space for a space or a Cyrillic word for a Latin one. The choice between such spellings can carry hidden bits, a watermark or a fingerprint, and two texts that look the same can differ byte for byte. In 243 of 525 test sentences, a variant built from the choices `prose@1` keeps drew identically to the original in all five tested font configurations and carried 95 bits on average; under `label@1`, the strictest preset, 226 of 350 variants were identical, at 26 bits on average. If that matters, as it does for text a model reads code point by code point or for names that must compare equal when they look equal, a passing check is not enough: use the strictest preset the field allows, compare names by their UTS #39 skeleton rather than their bytes, and treat the rendering results below as measurements in one browser, not as bounds.
-
-The rest of the page gives three views of each choice: whether each preset admits it, whether it rendered identically, and what closing it would refuse or change in ordinary text. [Field profiles](policies.md#field-profiles) · [Invisible characters that writing systems need](legitimate-invisibles.md) · [Hidden-text techniques](../../docs/hidden-text-techniques.md)
+A text that passes `prose@1`, `label@1` or `source@1` can often be written in another way that a reader cannot tell from it, such as a no-break space for a space or a Cyrillic word for a Latin one. The choice between such spellings can carry hidden bits, a watermark or a fingerprint, and two texts that look the same can differ byte for byte. In 243 of 525 test sentences, a variant built from the choices `prose@1` keeps drew identically to the original in all five tested font configurations and carried 95 bits on average; under `label@1`, the strictest preset, 226 of 350 variants were identical, at 26 bits on average. If that matters, as it does for text a model reads code point by code point or for names that must compare equal when they look equal, a passing check is not enough: use the strictest preset the field allows, compare names by their UTS #39 skeleton rather than their bytes, and treat the rendering results below as measurements in one browser, not as bounds. [Field profiles](policies.md#field-profiles) · [Invisible characters that writing systems need](legitimate-invisibles.md) · [Hidden-text techniques](../../docs/hidden-text-techniques.md)
 
 ## What each preset keeps
 
@@ -330,8 +328,8 @@ uv run --no-project python -I text-policy/tools/corpus/fetch.py
 uv run --no-project python -I text-policy/tools/lookalike/fetch.py
 uv run --no-project python -I text-policy/tools/residual/prepare.py
 cargo build --locked --release -p text-policy --bin text-inspect
-nice -n 19 uv run --offline --no-project python -I text-policy/tools/residual/calibrate.py
-nice -n 19 uv run --offline --no-project python -I text-policy/tools/residual/measure.py \
+uv run --offline --no-project python -I text-policy/tools/residual/calibrate.py
+uv run --offline --no-project python -I text-policy/tools/residual/measure.py \
     --flores-archive target/corpus/sha256/b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6
 uv run --offline --no-project python -I text-policy/tools/residual/report.py
 ```
