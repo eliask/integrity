@@ -2,7 +2,7 @@
 
 # Text integrity failure classes
 
-Choose a configuration for your field and renderer, then use the failure classes to find the failure you need to prevent or reproduce. [Paste model](../paste/docs/model.md)
+Choose a configuration for your field and renderer, then use the failure classes to find the failure you need to prevent or reproduce. [What terminal paste must guarantee](../paste/docs/model.md)
 
 ## Choose a configuration
 

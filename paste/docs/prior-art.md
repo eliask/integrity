@@ -1,6 +1,6 @@
 # A history of terminal paste safety
 
-xterm introduced bracketed paste in 2002, using start and end markers to help applications distinguish pasted text from keystrokes. It began filtering pasted controls by default in 2013, and VTE fixed the same problem in 2015 after a report that pasted controls could terminate a foreground command. Filter controls before sending a paste, preserve its markers, and keep unread text with its intended reader. [Paste interface model](model.md)
+xterm introduced bracketed paste in 2002, using start and end markers to help applications distinguish pasted text from keystrokes. It began filtering pasted controls by default in 2013, and VTE fixed the same problem in 2015 after a report that pasted controls could terminate a foreground command. Filter controls before sending a paste, preserve its markers, and keep unread text with its intended reader. [What terminal paste must guarantee](model.md)
 
 ## Timeline
 

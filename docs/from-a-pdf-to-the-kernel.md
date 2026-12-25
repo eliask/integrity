@@ -2,7 +2,7 @@
 
 How copying a mathematical formula led to an investigation across the computing stack, including a NetBSD kernel defect that source history traces to 2011.
 
-A printed `]` copied from an arXiv PDF in Firefox arrived on the clipboard as U+0003, the character a terminal reads as Ctrl+C. Pasted into `cat >> file`, it interrupted `cat`, and the shell ran the lines after it as commands. This page records every finding across PDF extractors, terminals, multiplexers, shells, Linux and BSD kernels, with its evidence and upstream status. To protect your terminal today, start with [terminal paste settings](../paste/mitigations/terminals.md). [The incident](../paste/cases/pdf-to-terminal.md) · [What a paste must guarantee](../paste/docs/model.md)
+A printed `]` copied from an arXiv PDF in Firefox arrived on the clipboard as U+0003, the character a terminal reads as Ctrl+C. Pasted into `cat >> file`, it interrupted `cat`, and the shell ran the lines after it as commands. This page records every finding across PDF extractors, terminals, multiplexers, shells, Linux and BSD kernels, with its evidence and upstream status. To protect your terminal today, start with [terminal paste settings](../paste/mitigations/terminals.md). [The incident](../paste/cases/pdf-to-terminal.md) · [What terminal paste must guarantee](../paste/docs/model.md)
 
 <!-- BEGIN TABLE: findings-summary -->
 

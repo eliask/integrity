@@ -13,7 +13,7 @@ Bracketed paste puts start and end markers around the text so the shell’s line
 
 ## Filter before sending
 
-The sender has to recognize ordinary paste and cover the configured signal characters, which can be reassigned. Keep the paste bound to its intended reader through handoff as well, so unread text stays with that reader or is discarded. [Filtering and handoff results](evidence/2026-12-10-filtering-sender.md) · [Paste interface model](docs/model.md)
+The sender has to recognize ordinary paste and cover the configured signal characters, which can be reassigned. Keep the paste bound to its intended reader through handoff as well, so unread text stays with that reader or is discarded. [Filtering and handoff results](evidence/2026-12-10-filtering-sender.md) · [What terminal paste must guarantee](docs/model.md)
 
 [Set up paste protection in your terminal](mitigations/terminals.md)
 

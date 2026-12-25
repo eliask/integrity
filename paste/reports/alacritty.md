@@ -1,6 +1,6 @@
 # Alacritty: filter quit and suspend in bracketed paste
 
-Add the usual quit and suspend characters, `^\` (U+001C) and `^Z` (U+001A), to the bracketed-paste filter in `alacritty/src/event.rs`. That branch already strips ESC and the interrupt character `^C` (U+0003). The kernel terminal device can act on a signal character before the receiving program reads the opening paste marker. zsh's line editor turns quit and suspend off while editing, so these two show in Bash, not in zsh. [#9131][alacritty-9131] · [Reproduce on master][repro] · [Why the shell matters][reader-rules] · [Paste handler][alacritty] · [Paste interface model][model]
+Add the usual quit and suspend characters, `^\` (U+001C) and `^Z` (U+001A), to the bracketed-paste filter in `alacritty/src/event.rs`. That branch already strips ESC and the interrupt character `^C` (U+0003). The kernel terminal device can act on a signal character before the receiving program reads the opening paste marker. zsh's line editor turns quit and suspend off while editing, so these two show in Bash, not in zsh. [#9131][alacritty-9131] · [Reproduce on master][repro] · [Why the shell matters][reader-rules] · [Paste handler][alacritty] · [What terminal paste must guarantee][model]
 
 The issue was closed on December 16 without a change, after the end-to-end reproduction on master was posted. PR #6729 added the interrupt filter. In #7328, a maintainer argued for leaving ordinary pastes unfiltered. [#6729][alacritty-6729] · [#7328][alacritty-7328]
 

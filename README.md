@@ -47,14 +47,14 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
 
 ## What the measurements show
 
-- **Where paste goes wrong.** Fifteen fault classes, each with the rule that must hold and the layer that can enforce it. [Paste model](paste/docs/model.md)
+- **Where paste goes wrong.** Fifteen fault classes, each with the rule that must hold and the layer that can enforce it. [What terminal paste must guarantee](paste/docs/model.md)
 - **Terminals.** In real clipboard, selection and drag-and-drop pastes into 12 terminals, xterm, GNOME Terminal, foot, Sakura and LXTerminal made a pasted Ctrl+C harmless by default. WezTerm and st passed it through, and so did Alacritty whenever the receiving program had not turned on bracketed paste, as with `cat`. Drag-and-drop in Xfce Terminal and kitty skipped the filter their clipboard paste applies. [Terminal table](paste/comparisons/terminals.md#terminals)
 - **Multiplexers.** One suite runs the same pastes directly and through tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS, into Bash and zsh. No multiplexer passes every case. Zellij's main branch, since #6155, and tmux's master now keep a pasted Ctrl+C from interrupting the program reading it. Both still let part of a paste reach a pane other than the one it started in; a four-patch tmux series fixes that. [Conformance results](paste/evidence/2026-12-14-conformance.md)
 - **What the screen shows.** Edit a command line containing an emoji sequence, a flag or a Devanagari conjunct inside any of those multiplexers, and the screen can show a different command from the one the shell runs. The shell and the multiplexer each count character widths their own way, and neither asks the other. [Edit-line results](paste/evidence/2026-12-15-edit-line.md)
 - **What a shell can do today.** One file to source for Bash or zsh keeps pasted lines out of the prompt after an interrupt, within measured limits. [Prevent pasted commands](paste/README.md)
 - **Upstream.** A report for each component, with its status and next step. [Reports](paste/reports/README.md)
 
-The lasting fix is to keep paste, keystrokes and control actions distinct all the way to the program, and to deliver a paste only to the program it was meant for. [Paste model](paste/docs/model.md) · [Design and verify a text interface](docs/framework.md) · [Limits of local guarantees](docs/limits-of-local-integrity.md)
+The lasting fix is to keep paste, keystrokes and control actions distinct all the way to the program, and to deliver a paste only to the program it was meant for. [What terminal paste must guarantee](paste/docs/model.md) · [Design and verify a text interface](docs/framework.md) · [Limits of local guarantees](docs/limits-of-local-integrity.md)
 
 ## Check text before you pass it on
 
