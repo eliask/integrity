@@ -184,6 +184,29 @@ int main(void) {
     );
     check(tp_policy_builder_preset(builder, TP_STR("prose@1")) == TP_STATUS_OK, "preset");
     check(
+        tp_policy_builder_reject_repairs(NULL) == TP_STATUS_INVALID_ARGUMENT,
+        "reject_repairs rejects null builder"
+    );
+    {
+        TpPolicyBuilder *strict_builder = NULL;
+        TpPolicy *strict_policy = NULL;
+        const uint8_t *pin_ptr = NULL;
+        size_t pin_len = 0;
+        check(
+            tp_policy_builder_new((const uint8_t *)edition, strlen(edition), &strict_builder) == TP_STATUS_OK,
+            "strict builder new"
+        );
+        check(tp_policy_builder_preset(strict_builder, TP_STR("prose@1")) == TP_STATUS_OK, "strict preset");
+        check(tp_policy_builder_reject_repairs(strict_builder) == TP_STATUS_OK, "reject repairs");
+        check(tp_policy_builder_build(strict_builder, &strict_policy) == TP_STATUS_OK, "strict build");
+        check(tp_policy_string(strict_policy, &pin_ptr, &pin_len) == TP_STATUS_OK, "strict policy string");
+        for (size_t i = 0; i + 7 <= pin_len; i++) {
+            check(memcmp(pin_ptr + i, "=repair", 7) != 0, "no =repair after reject_repairs");
+        }
+        tp_policy_free(strict_policy);
+        tp_policy_builder_free(strict_builder);
+    }
+    check(
         tp_policy_builder_action(builder, TP_STR("emoji@9"), TP_ACTION_REJECT) == TP_STATUS_UNSUPPORTED,
         "unknown rule unsupported"
     );

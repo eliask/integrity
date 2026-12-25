@@ -671,6 +671,8 @@ export interface BuildSettings {
   /** `"any"`, the default, or one or more pack IDs. */
   repertoire?: "any" | string[];
   preset?: string;
+  /** Turn every repairing rule set by `preset` into `"reject"` before `actions` runs. */
+  rejectRepairs?: boolean;
   actions?: Record<string, "reject" | "repair" | "permit">;
   limits?: Partial<Record<Unit, { min?: U64 | null; max?: U64 | null }>>;
   bom?: "text" | "strip";

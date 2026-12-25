@@ -475,6 +475,27 @@ impl PolicyBuilder {
         self
     }
 
+    /// Turn every rule currently set to [`Action::Repair`] into [`Action::Reject`], leaving
+    /// permitted and rejected rules and BOM handling unchanged.
+    ///
+    /// Call this after [`Self::preset`] and before any explicit [`Self::action`] overrides (such
+    /// as keeping `non-nfc@1` repairing). The resulting [`Policy::as_str`] spells out every
+    /// action explicitly, so storing that pinned `tp1:` string—not a preset name—freezes the
+    /// policy across releases.
+    #[must_use]
+    pub const fn reject_repairs(mut self) -> Self {
+        let mut index = 0;
+        while index < RULE_COUNT {
+            // `index` is always below `RULE_COUNT`.
+            #[allow(clippy::indexing_slicing)]
+            if matches!(self.rules[index], Action::Repair) {
+                self.rules[index] = Action::Reject;
+            }
+            index += 1;
+        }
+        self
+    }
+
     /// Set `rule`'s action. [`Action::Permit`] removes the rule.
     #[must_use]
     pub fn action(mut self, rule: RuleId, action: Action) -> Self {

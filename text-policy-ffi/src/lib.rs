@@ -1617,6 +1617,19 @@ pub unsafe extern "C" fn tp_policy_builder_preset(
     }
 }
 
+/// Turn every rule currently set to `TP_ACTION_REPAIR` into `TP_ACTION_REJECT`, leaving
+/// permitted and rejected rules and BOM handling unchanged.
+///
+/// # Safety
+/// - `builder` must be a live builder handle that no other call uses concurrently.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_builder_reject_repairs(
+    builder: *mut TpPolicyBuilder,
+) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    unsafe { with_builder(builder, |builder| builder.set(PolicyBuilder::reject_repairs)) }
+}
+
 /// Set the action of the rule named by `rule_ptr`/`rule_len`. `TP_ACTION_PERMIT` removes the rule.
 ///
 /// # Safety

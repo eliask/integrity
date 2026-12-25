@@ -538,7 +538,7 @@ test("a policy reads back its settings, compares by its pin and migrates only to
 test("every options object refuses a member it does not take with a TypeError, as Python refuses a keyword", () => {
   const COMMONMARK = { edition: EDITION_ID, preset: "prose@1", repertoire: "any" };
   const invalid = (message) => (err) => err instanceof TypeError && err.message === message;
-  const buildMembers = "its members are edition, repertoire, preset, actions, limits, bom";
+  const buildMembers = "its members are edition, repertoire, preset, rejectRepairs, actions, limits, bom";
   // `rules` for `actions` used to build the plain prose policy without a word.
   assert.throws(
     () => tp.Policy.build({ ...COMMONMARK, rules: { "line-end-whitespace@1": "permit" } }),
@@ -793,6 +793,41 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
   }
   assert.throws(() => policy.policyString(), TextPolicyError);
   assert.throws(() => policy.admit("a", tp.Options.forMaxInput(8)), TextPolicyError);
+});
+
+test("rejectRepairs turns preset repairs into rejections before actions", () => {
+  assert.throws(
+    () => tp.Policy.build({ edition: EDITION_ID, preset: "prose@1", rejectRepairs: 1 }),
+    TypeError,
+  );
+  for (const preset of ["prose@1", "label@1"]) {
+    withPolicy({ edition: EDITION_ID, preset, rejectRepairs: true }, (policy) => {
+      const pin = policy.policyString();
+      assert.ok(!pin.includes("=repair"), `${preset}: ${pin}`);
+      const parsed = tp.Policy.parse(pin);
+      try {
+        assert.ok(parsed.equals(policy));
+      } finally {
+        parsed.dispose();
+      }
+      assert.equal(
+        policy.admit("Jo\u200Bhn", policy.optionsForText(16)).outcome,
+        "refuse",
+      );
+    });
+  }
+  withPolicy(
+    {
+      edition: EDITION_ID,
+      preset: "prose@1",
+      rejectRepairs: true,
+      actions: { "non-nfc@1": "repair" },
+    },
+    (policy) => {
+      assert.equal(policy.settings().actions["non-nfc@1"], "repair");
+      assert.equal(policy.settings().actions["paste-debris@1"], "reject");
+    },
+  );
 });
 
 test("policy strings parse, build and refuse like the vectors", async () => {

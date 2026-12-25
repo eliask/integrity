@@ -624,6 +624,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--edition", true),
     ("--allow", true),
     ("--reject", true),
+    ("--reject-repairs", false),
     ("--repair", true),
     ("--permit", true),
     ("--limit", true),
@@ -665,6 +666,7 @@ const POLICY_OPTIONS: &[&str] = &[
     "--policy-string",
     "--allow",
     "--reject",
+    "--reject-repairs",
     "--repair",
     "--permit",
     "--limit",
@@ -991,6 +993,7 @@ enum Base {
 #[derive(Default)]
 struct PolicySelectors {
     base: Option<Base>,
+    reject_repairs: bool,
     actions: Vec<(RuleId, Action)>,
     packs: Option<PackSet>,
     limits: Vec<(Unit, LimitBounds)>,
@@ -1265,6 +1268,7 @@ fn looks_like_id(text: &str) -> bool {
 impl PolicySelectors {
     fn any(&self) -> bool {
         self.base.is_some()
+            || self.reject_repairs
             || !self.actions.is_empty()
             || self.packs.is_some()
             || !self.limits.is_empty()
@@ -1287,7 +1291,8 @@ impl PolicySelectors {
         let edition = || select_edition(self.edition.as_deref());
         // A policy file is named by its file, which says more to its reader than a list of rules;
         // changed by modifiers, it is a policy of its own, labelled by what it checks.
-        let modified = !self.actions.is_empty()
+        let modified = self.reject_repairs
+            || !self.actions.is_empty()
             || self.packs.is_some()
             || !self.limits.is_empty()
             || self.bom.is_some();
@@ -1314,6 +1319,9 @@ impl PolicySelectors {
             }
             Some(Base::File(path)) => read_policy_file(&path)?.into_builder(),
         };
+        if self.reject_repairs {
+            builder = builder.reject_repairs();
+        }
         if let Some(packs) = self.packs {
             builder = builder.repertoire(Repertoire::packs(packs));
         }
@@ -1495,9 +1503,10 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             policy_option.get_or_insert(option);
         }
         if POLICY_OPTIONS.contains(&option) || option == "--edition" {
-            options
-                .policy_args
-                .extend([OsString::from(option), value.clone()]);
+            options.policy_args.push(OsString::from(option));
+            if needs_value {
+                options.policy_args.push(value.clone());
+            }
         }
         if CLEAN_OPTIONS.contains(&option) {
             let text = value
@@ -1700,6 +1709,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                         .into());
                     }
                 });
+            }
+            "--reject-repairs" => {
+                selectors.reject_repairs = true;
             }
             "--reject" | "--repair" | "--permit" => {
                 let rule = parse_rule(option, &value)?;

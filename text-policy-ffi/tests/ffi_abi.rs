@@ -772,6 +772,57 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
 }
 
 #[test]
+fn policy_builder_reject_repairs_turns_repairs_into_rejections() {
+    // SAFETY: Null builder is refused without touching memory.
+    assert_eq!(
+        unsafe { tp_policy_builder_reject_repairs(ptr::null_mut()) },
+        TP_STATUS_INVALID_ARGUMENT
+    );
+    let mut builder: *mut TpPolicyBuilder = ptr::null_mut();
+    let edition = b"u18.0.0-e18.0-cldr49-r1";
+    let preset = b"prose@1";
+    let non_nfc = b"non-nfc@1";
+    // SAFETY: Every pointer is valid for its length and builder is freed once.
+    unsafe {
+        assert_eq!(
+            tp_policy_builder_new(edition.as_ptr(), edition.len(), &mut builder),
+            TP_STATUS_OK
+        );
+        assert_eq!(
+            tp_policy_builder_preset(builder, preset.as_ptr(), preset.len()),
+            TP_STATUS_OK
+        );
+        assert_eq!(tp_policy_builder_reject_repairs(builder), TP_STATUS_OK);
+        let mut strict: *mut TpPolicy = ptr::null_mut();
+        assert_eq!(tp_policy_builder_build(builder, &mut strict), TP_STATUS_OK);
+        let strict_pin = pinned(strict);
+        assert!(!strict_pin.contains("=repair"), "{strict_pin}");
+        assert!(strict_pin.contains("paste-debris@1=reject"), "{strict_pin}");
+        assert!(strict_pin.contains("non-nfc@1=reject"), "{strict_pin}");
+
+        // Overriding one rule back to repair after reject_repairs works.
+        assert_eq!(
+            tp_policy_builder_action(builder, non_nfc.as_ptr(), non_nfc.len(), TP_ACTION_REPAIR),
+            TP_STATUS_OK
+        );
+        let mut keep_nfc: *mut TpPolicy = ptr::null_mut();
+        assert_eq!(
+            tp_policy_builder_build(builder, &mut keep_nfc),
+            TP_STATUS_OK
+        );
+        let keep_nfc_pin = pinned(keep_nfc);
+        assert!(keep_nfc_pin.contains("non-nfc@1=repair"), "{keep_nfc_pin}");
+        assert!(
+            keep_nfc_pin.contains("paste-debris@1=reject"),
+            "{keep_nfc_pin}"
+        );
+        tp_policy_free(strict);
+        tp_policy_free(keep_nfc);
+        tp_policy_builder_free(builder);
+    }
+}
+
+#[test]
 fn a_pass_gives_its_text_and_record_and_owns_both() {
     let policy = build(PROSE_STRIP);
     let options = options_for(1024);

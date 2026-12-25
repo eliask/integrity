@@ -7622,3 +7622,41 @@ fn replacement_character_warns_with_recovery_advice() {
     );
     assert!(report.contains("original character is lost"), "{report}");
 }
+
+#[test]
+fn reject_repairs_refuses_what_prose_would_repair_and_allows_override() {
+    let strict_pin = text(&pipe(
+        &[
+            "--print-policy-string",
+            "--policy",
+            "prose@1",
+            "--reject-repairs",
+        ],
+        b"",
+    ))
+    .trim()
+    .to_owned();
+    assert!(strict_pin.starts_with("tp1:"), "{strict_pin}");
+    assert!(!strict_pin.contains("=repair"), "{strict_pin}");
+    assert!(strict_pin.contains("paste-debris@1=reject"), "{strict_pin}");
+    assert!(strict_pin.contains("non-nfc@1=reject"), "{strict_pin}");
+
+    // Refuses a zero-width space and non-NFC text that prose@1 normally repairs.
+    let zwsp = pipe(&["--policy", "prose@1", "--reject-repairs", "-"], "Jo\u{200B}hn\n".as_bytes());
+    assert_eq!(zwsp.status.code(), Some(1), "{}", text(&zwsp));
+    assert!(text(&zwsp).contains("paste-debris@1"), "{}", text(&zwsp));
+
+    // Explicit --repair after --reject-repairs re-enables that single repair.
+    let nfc_ok = pipe(
+        &[
+            "--policy",
+            "prose@1",
+            "--reject-repairs",
+            "--repair",
+            "non-nfc@1",
+            "-",
+        ],
+        "e\u{0301}\n".as_bytes(),
+    );
+    assert_eq!(nfc_ok.status.code(), Some(0), "{}", text(&nfc_ok));
+}

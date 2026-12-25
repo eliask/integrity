@@ -723,6 +723,14 @@ tp_status_t tp_policy_builder_action(
     tp_action_t action
 );
 
+/*
+ * Turn every rule currently set to `TP_ACTION_REPAIR` into `TP_ACTION_REJECT`,
+ * leaving permitted and rejected rules and BOM handling unchanged. Call after
+ * `tp_policy_builder_preset()` and before any explicit
+ * `tp_policy_builder_action()` overrides.
+ */
+tp_status_t tp_policy_builder_reject_repairs(TpPolicyBuilder *builder);
+
 /* Allow every character: the repertoire `any`. */
 tp_status_t tp_policy_builder_repertoire_any(TpPolicyBuilder *builder);
 

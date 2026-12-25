@@ -4417,3 +4417,60 @@ fn southeast_asian_word_breaks_after_the_feff_and_virama_decisions() {
         }
     }
 }
+
+#[test]
+fn reject_repairs_turns_every_repair_into_reject_and_pins_explicitly() {
+    for &preset in PresetId::ALL {
+        let base = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .build()
+            .unwrap();
+        let strict = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .reject_repairs()
+            .build()
+            .unwrap();
+        assert_eq!(strict.bom(), base.bom(), "{preset}");
+        assert!(
+            strict.rules().all(|(_, action)| action != Action::Repair),
+            "{preset}: {}",
+            strict.as_str()
+        );
+        assert!(
+            !strict.as_str().contains("=repair"),
+            "{preset}: {}",
+            strict.as_str()
+        );
+        assert_eq!(Policy::parse(strict.as_str()).unwrap(), strict);
+        for (rule, action) in base.rules() {
+            let expected = if action == Action::Repair {
+                Action::Reject
+            } else {
+                action
+            };
+            assert_eq!(strict.action(rule), expected, "{preset}: {rule}");
+        }
+        if preset == PresetId::SOURCE_V1 {
+            assert_eq!(strict, base);
+        }
+    }
+
+    // Explicit overrides after reject_repairs() take effect.
+    let keep_nfc = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .reject_repairs()
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .unwrap();
+    assert_eq!(keep_nfc.action(RuleId::NON_NFC_V1), Action::Repair);
+    assert_eq!(keep_nfc.action(RuleId::PASTE_DEBRIS_V1), Action::Reject);
+    assert_eq!(keep_nfc.action(RuleId::CR_V1), Action::Reject);
+    assert_eq!(accept(&keep_nfc, "e\u{0301}").as_str(), "\u{00E9}");
+    assert_eq!(
+        witnesses(&refuse(&keep_nfc, "Jo\u{200B}hn")),
+        [
+            "invisibles@1 E[2,5)",
+            "paste-debris@1 E[2,5)"
+        ]
+    );
+}
