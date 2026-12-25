@@ -182,7 +182,7 @@ Bounds per run: --max-ids 1000000 and --max-id-bytes 67108864 (sample IDs kept),
 4096 (strata in a summary, also when merging). Exceeding a bound is an error.
 A match is not a refusal. Exit status: 0 complete, 1 invalid encoding of FILE,
 2 usage, input or output error or an exceeded bound, 3 a text not inspected or stopped at a
-cap.
+cap, 4 an edition this build does not install.
 ";
 
 type CliResult<T> = Result<T, (u8, String)>;
@@ -201,6 +201,10 @@ fn check_results(path: &OsStr, samples: &OsStr, overwrite: bool) -> Result<(), S
 
 fn usage(message: impl Into<String>) -> (u8, String) {
     (2, message.into())
+}
+
+fn unavailable_edition(message: impl Into<String>) -> (u8, String) {
+    (4, message.into())
 }
 
 fn output_error(error: io::Error) -> (u8, String) {
@@ -396,10 +400,11 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
         None => caps,
     };
     let edition = match edition {
-        None => Edition::newest().ok_or_else(|| usage("this build installs no Unicode edition"))?,
+        None => Edition::newest()
+            .ok_or_else(|| unavailable_edition("this build installs no Unicode edition"))?,
         Some(raw) => raw.to_str().and_then(Edition::from_id).ok_or_else(|| {
             let installed: Vec<&str> = Edition::installed().iter().map(|ed| ed.id()).collect();
-            usage(format!(
+            unavailable_edition(format!(
                 "edition {} is not installed in this build (installed: {})",
                 quote(&raw),
                 installed.join(", ")

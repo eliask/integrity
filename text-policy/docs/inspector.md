@@ -196,7 +196,7 @@ Each input is checked on its own with its own caps. An input that cannot be read
 
 ## Editions
 
-JSON reports name the Unicode edition whose data they used, and `--detail` adds it to a human report; character names, categories, scripts and grapheme counts all come from that edition. A policy file or `tp1:` string names its own edition. For everything else `--edition ID` selects one, and without it `text-inspect` uses the newest edition the build installs. An edition the build does not install is refused with exit status 4 (except `facts --edition`, which currently treats it as a usage error and exits 2), never replaced by another, and the message lists the installed editions:
+JSON reports name the Unicode edition whose data they used, and `--detail` adds it to a human report; character names, categories, scripts and grapheme counts all come from that edition. A policy file or `tp1:` string names its own edition. For everything else `--edition ID` selects one, and without it `text-inspect` uses the newest edition the build installs. An edition the build does not install is refused with exit status 4, never replaced by another, and the message lists the installed editions:
 
 ```text
 text-inspect: edition "u18.0.0-e18.0-cldr49-r2" is not installed in this build (installed: u18.0.0-e18.0-cldr49-r1)
@@ -219,7 +219,7 @@ A short form leaves out `tp1:`, the edition and the checksum and can start from 
 
 ## Count what texts contain
 
-`facts` counts what a text contains under one edition, independently of any policy, so a statistical tool or a corpus study can use the counts without running or parsing a policy. A match is a fact, not a refusal: `facts` exits 0 whenever counting completes, 1 for malformed UTF-8, 2 for usage errors (including an uninstalled `--edition`), and 3 when a text is longer than `--input-bytes` (default `131,072` bytes for `facts`) or needs more working storage than `--storage-bytes`. Its output is always JSON in an experimental format that every result and summary names in `format`.
+`facts` counts what a text contains under one edition, independently of any policy, so a statistical tool or a corpus study can use the counts without running or parsing a policy. A match is a fact, not a refusal: `facts` exits 0 whenever counting completes, 1 for malformed UTF-8, 2 for usage, input, output or bound errors, 3 when a text is longer than `--input-bytes` (default `131,072` bytes for `facts`) or needs more working storage than `--storage-bytes`, and 4 for an edition this build does not install. Its output is always JSON in an experimental format that every result and summary names in `format`.
 
 ```sh
 text-inspect facts copied.txt
