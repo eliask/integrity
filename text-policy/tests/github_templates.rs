@@ -129,27 +129,18 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-q", "-m", "pr"]);
     // The workflow, and the composite action with the same pathspec as its exclude input.
-    let steps = [
-        (
-            run_block("text-inspect.yml", "Check the lines this pull request adds"),
-            "Changed files the workflow's pathspecs left out, not checked: 1",
-        ),
-        (
-            run_block(
-                "text-inspect-action/action.yml",
-                "Check the lines this pull request adds",
-            ),
-            "Changed files the exclude input left out, not checked: 1",
-        ),
+    let left_outs = [
+        "Changed files the workflow's pathspecs left out, not checked: 1",
+        "Changed files the exclude input left out, not checked: 1",
     ];
-    for (step, left_out) in steps {
+    for (step, left_out) in check_steps().into_iter().zip(left_outs) {
         let env = [
             ("BASE", base.as_str()),
             ("POLICY", ""),
             ("EXCLUDE", "tests/fixtures"),
         ];
         let out = bash(&dir, &step, &env);
-        git(&dir, &["checkout", "-q", "--", "."]);
+        assert_checkout_untouched(&dir);
         let log = String::from_utf8(out.stdout.clone()).unwrap();
         assert_eq!(out.status.code(), Some(1), "{log}");
         for annotation in [
@@ -178,6 +169,125 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
             );
         }
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The check steps of the workflow and of the composite action, which must behave alike.
+fn check_steps() -> [String; 2] {
+    [
+        run_block("text-inspect.yml", "Check the lines this pull request adds"),
+        run_block(
+            "text-inspect-action/action.yml",
+            "Check the lines this pull request adds",
+        ),
+    ]
+}
+
+/// A check step writes only outside the checkout it checks, so what it reads is what the pull
+/// request holds.
+fn assert_checkout_untouched(dir: &Path) {
+    let status = git(dir, &["status", "--porcelain", "--untracked-files=no"]);
+    assert!(
+        status.is_empty(),
+        "the check changed the checkout:\n{status}"
+    );
+}
+
+/// A scratch repository whose base commit has `.text-policy`, holding `source@1`, and `old.txt`
+/// with a direction control; returns it and the base commit.
+fn repository_with_a_policy(name: &str) -> (PathBuf, String) {
+    let dir = scratch(name);
+    git(&dir, &["init", "-q"]);
+    let policy = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
+        .args(["--print-policy-string", "--policy", "source@1"])
+        .output()
+        .unwrap();
+    std::fs::write(dir.join(".text-policy"), &policy.stdout).unwrap();
+    std::fs::write(dir.join("old.txt"), "x\u{202E}y\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
+    let base = git(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
+    git(&dir, &["checkout", "-q", "-b", "pr"]);
+    (dir, base)
+}
+
+/// A pull request that adds a direction control to `.text-policy` itself is checked against
+/// the base commit's policy and fails on that line.
+#[test]
+fn a_pull_request_cannot_hide_a_character_in_the_policy_file() {
+    if !tool_present("git") || !tool_present("bash") {
+        return;
+    }
+    let (dir, base) = repository_with_a_policy("policy-line");
+    let mut policy = std::fs::read_to_string(dir.join(".text-policy")).unwrap();
+    policy.push_str("# x\u{202E}y\n");
+    std::fs::write(dir.join(".text-policy"), policy).unwrap();
+    git(&dir, &["commit", "-q", "-a", "-m", "pr"]);
+    for step in check_steps() {
+        let env = [("BASE", base.as_str()), ("POLICY", ""), ("EXCLUDE", "")];
+        let out = bash(&dir, &step, &env);
+        assert_checkout_untouched(&dir);
+        let log = String::from_utf8(out.stdout.clone()).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        for annotation in [
+            "::notice file=.text-policy::This pull request changes .text-policy",
+            "::error file=.text-policy,line=2,col=4,title=bidi-controls@1 invisibles@1::U+202E",
+        ] {
+            assert!(log.contains(annotation), "{annotation}\n{log}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// When the pull request leaves `.text-policy` as the base has it, the commands the check prints
+/// name `.text-policy`, which runs in a clone, not the runner's copy.
+#[test]
+fn the_printed_commands_name_the_policy_file_a_clone_has() {
+    if !tool_present("git") || !tool_present("bash") {
+        return;
+    }
+    let (dir, base) = repository_with_a_policy("policy-name");
+    std::fs::write(dir.join("old.txt"), "x\u{202E}y\nclean\n").unwrap();
+    git(&dir, &["commit", "-q", "-a", "-m", "pr"]);
+    for step in check_steps() {
+        let env = [("BASE", base.as_str()), ("POLICY", ""), ("EXCLUDE", "")];
+        let out = bash(&dir, &step, &env);
+        let log = String::from_utf8(out.stdout.clone()).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{log}");
+        assert!(
+            log.contains("check the whole file: text-inspect --policy .text-policy old.txt"),
+            "{log}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A file that two lines of the action's `exclude` input match is counted once as left out.
+#[test]
+fn the_action_counts_each_left_out_file_once() {
+    if !tool_present("git") || !tool_present("bash") {
+        return;
+    }
+    let (dir, base) = repository_with_a_policy("left-out");
+    std::fs::create_dir_all(dir.join("tests/fixtures")).unwrap();
+    std::fs::write(dir.join("tests/fixtures/f.txt"), "\u{202E}\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "pr"]);
+    let step = &check_steps()[1];
+    let env = [
+        ("BASE", base.as_str()),
+        ("POLICY", ""),
+        ("EXCLUDE", "tests\ntests/fixtures"),
+    ];
+    let out = bash(&dir, step, &env);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let summary = std::fs::read_to_string(dir.join("runner/summary.md")).unwrap();
+    assert!(
+        summary
+            .lines()
+            .any(|line| line == "Changed files the exclude input left out, not checked: 1"),
+        "{summary}"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 

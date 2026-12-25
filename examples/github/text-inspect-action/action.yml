@@ -42,14 +42,17 @@ runs:
         BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
         EXCLUDE: ${{ inputs.exclude }}
       run: |
-        # A new or changed .text-policy takes effect after merge: the base commit's is written
-        # over the checkout's copy, so the commands the check prints name .text-policy.
+        # The base commit's .text-policy judges the pull request, so a change to it takes effect
+        # after merge, and the lines the change adds to it are checked like any file's. The
+        # base's copy goes to RUNNER_TEMP, outside the checkout; where the checkout's copy has
+        # the same bytes, the check names that one, so the commands it prints run in a clone.
         policy=$POLICY
         if [ -z "$policy" ]; then
           policy=source@1
           if git cat-file -e "$BASE:.text-policy" 2>/dev/null; then
-            git show "$BASE:.text-policy" > .text-policy
-            policy=.text-policy
+            policy="$RUNNER_TEMP/base.text-policy"
+            git show "$BASE:.text-policy" > "$policy"
+            if cmp -s "$policy" .text-policy; then policy=.text-policy; fi
           fi
           if ! git diff --quiet "$BASE"...HEAD -- .text-policy; then
             changed="This pull request changes .text-policy; the check used the base commit's policy, and the new one takes effect after merge."
@@ -57,13 +60,18 @@ runs:
           fi
         fi
         pathspecs=(.)
-        left_out=0
+        excluded=()
         while IFS= read -r path; do
           if [ -n "$path" ]; then
             pathspecs+=(":(exclude)$path")
-            left_out=$((left_out + $(git diff --name-only "$BASE"...HEAD -- "$path" | wc -l)))
+            excluded+=("$path")
           fi
         done <<< "$EXCLUDE"
+        # One listing of every excluded path, so a file two exclude lines match counts once.
+        left_out=0
+        if [ "${#excluded[@]}" -gt 0 ]; then
+          left_out=$(git diff --name-only "$BASE"...HEAD -- "${excluded[@]}" | wc -l)
+        fi
         git diff -U0 --no-color "$BASE"...HEAD -- "${pathspecs[@]}" > "$RUNNER_TEMP/change.diff"
         # The status is text-inspect's own, not a pipeline's, so the step fails in any shell.
         status=0
