@@ -1494,15 +1494,18 @@ fn refusal_places(
             Direction::Min => "minimum",
             _ => "maximum",
         };
-        let measured = refused.violations.iter().find_map(|(_, reason, _)| match **reason {
-            Reason::Limit {
-                unit: found,
-                direction: way,
-                bound,
-                actual,
-            } if found == unit && way == direction => Some((actual, bound)),
-            _ => None,
-        });
+        let measured = refused
+            .violations
+            .iter()
+            .find_map(|(_, reason, _)| match **reason {
+                Reason::Limit {
+                    unit: found,
+                    direction: way,
+                    bound,
+                    actual,
+                } if found == unit && way == direction => Some((actual, bound)),
+                _ => None,
+            });
         limits.push(match measured {
             Some((actual, limit)) => limit_words(unit, direction, actual, limit),
             None => format!("{}: outside the {bound}", unit_name(unit)),
@@ -1974,7 +1977,10 @@ fn json_refusal(
     diagnostic: bool,
     ctx: &mut Context<'_>,
 ) -> fmt::Result {
-    let violations = refused.violations.get(..kept).unwrap_or(&refused.violations);
+    let violations = refused
+        .violations
+        .get(..kept)
+        .unwrap_or(&refused.violations);
     out.write_str("{\"at\":")?;
     records::checkpoint(out, refused.at)?;
     out.write_str(",\"counts\":[")?;
@@ -2026,10 +2032,12 @@ fn json_accepted(
     accepted: &PassView<'_>,
     ctx: &mut Context<'_>,
 ) -> fmt::Result {
-    let pair = |out: &mut dyn Write, range: &Range<u64>| write!(out, "[{},{}]", range.start, range.end);
+    let pair =
+        |out: &mut dyn Write, range: &Range<u64>| write!(out, "[{},{}]", range.start, range.end);
     let kept = cut.keep(accepted.repairs.len(), args.findings_cap, 0);
     let truncated = if accepted.is_stream {
-        accepted.repairs_truncated || u64::try_from(kept).map_or(true, |k| k < accepted.repair_total)
+        accepted.repairs_truncated
+            || u64::try_from(kept).map_or(true, |k| k < accepted.repair_total)
     } else {
         kept < accepted.repairs.len()
     };
@@ -2198,9 +2206,7 @@ fn json_places(
             .filter_map(|found| {
                 let primary = found.violations().next()?;
                 let range = location_range(&found.location());
-                let pos = range
-                    .as_ref()
-                    .and_then(|r| ctx.position(r.start as u64));
+                let pos = range.as_ref().and_then(|r| ctx.position(r.start as u64));
                 let mut message = naming.words(&found, primary.reason(), range.clone());
                 if let Some((scalar, _)) = found.edited() {
                     let words = found
@@ -2322,7 +2328,10 @@ pub(super) fn json_admission(
             let pass = PassView::from_whole(a);
             write!(out, ",\"repair_count\":{},\"accepted\":", pass.repair_total)?;
             json_accepted(out, style, args, cut, &pass, ctx)?;
-            if output && cut.detail() && let Some(text) = pass.output_text {
+            if output
+                && cut.detail()
+                && let Some(text) = pass.output_text
+            {
                 out.write_str(",\"output\":")?;
                 records::string(out, text, true)?;
             }
@@ -2493,7 +2502,8 @@ pub(super) fn changed_lines(
         .last()
         .and_then(|last| location_range(&last.location()))
         .is_none_or(|range| file.adds_from(lines.line(range.start)));
-    let undecided = undecided_for_refusal(policy, refused.at(), refused.is_truncated(), cut_applies);
+    let undecided =
+        undecided_for_refusal(policy, refused.at(), refused.is_truncated(), cut_applies);
     Changed {
         reported: groups.iter().map(|group| group.places).sum(),
         other,
@@ -2530,7 +2540,8 @@ pub(super) fn changed_lines_stream(
         .and_then(|last| stream_location_first_range(&last.location))
         .and_then(|range| snippets.get(&range.start))
         .is_none_or(|sn| file.adds_from(sn.start_pos.line));
-    let undecided = undecided_for_refusal(policy, refused.at(), refused.is_truncated(), cut_applies);
+    let undecided =
+        undecided_for_refusal(policy, refused.at(), refused.is_truncated(), cut_applies);
     Changed {
         reported: groups.iter().map(|group| group.places).sum(),
         other,
@@ -2689,10 +2700,7 @@ impl WholeContext<'_> {
             if rules.next() == Some(RuleId::NON_NFC_V1) && rules.next().is_none() {
                 words.push_str(", which looks the same, spelled in NFC");
             }
-            if range.start == 0
-                && change.removed() == "\u{FEFF}"
-                && policy.bom() == BomMode::Text
-            {
+            if range.start == 0 && change.removed() == "\u{FEFF}" && policy.bom() == BomMode::Text {
                 words.push_str(
                     ", at the start, where a file's encoding signature stands, which this policy \
                      reads as text",
@@ -4015,9 +4023,7 @@ pub(super) fn admission(
                                         })
                                         .filter_map(|(_, _, loc)| stream_location_first_range(loc))
                                         .filter_map(|range| ctx.position(range.start))
-                                        .map(|Position { line, column }| {
-                                            format!("{line}:{column}")
-                                        })
+                                        .map(|Position { line, column }| format!("{line}:{column}"))
                                         .fold(Vec::new(), |mut places, place| {
                                             if !places.contains(&place) {
                                                 places.push(place);
@@ -4106,8 +4112,8 @@ pub(super) fn admission(
             Written::Unchanged => out.write_str("  unchanged: nothing to write\n")?,
             Written::Nothing if writes => out.write_str("  nothing written\n")?,
             Written::Nothing if recipe.is_some() && args.writing == Writing::None => {
-                let unchanged = split.is_ok()
-                    && whole.and_then(|w| w.changes).is_some_and(Changes::is_empty);
+                let unchanged =
+                    split.is_ok() && whole.and_then(|w| w.changes).is_some_and(Changes::is_empty);
                 if head.status == Status::Changed {
                     out.write_str("  nothing written\n")?;
                 } else if unchanged {
@@ -4579,7 +4585,9 @@ pub(super) fn measure(
                     super::quote(source.name),
                     reader_shown(args).bytes(input)
                 )?,
-                None => out.write_str("  note: full source omitted for streamed input (> 64 KiB)\n")?,
+                None => {
+                    out.write_str("  note: full source omitted for streamed input (> 64 KiB)\n")?
+                }
             }
         }
         Ok(())
@@ -4634,8 +4642,12 @@ fn write_encoding_failure(
             .utf8_chunks()
             .flat_map(|chunk| chunk.invalid().iter().copied())
             .find(|byte| (0x80..=0x9F).contains(byte)),
-        None => snippet
-            .and_then(|sn| sn.span_bytes.iter().copied().find(|b| (0x80..=0x9F).contains(b))),
+        None => snippet.and_then(|sn| {
+            sn.span_bytes
+                .iter()
+                .copied()
+                .find(|b| (0x80..=0x9F).contains(b))
+        }),
     };
     if let Some(byte) = c1.filter(|_| text(args) && args.encoding == super::InputEncoding::Utf8) {
         writeln!(
@@ -4984,7 +4996,9 @@ pub(super) fn review(
                     super::quote(source.name),
                     reader_shown(args).bytes(input)
                 )?,
-                None => out.write_str("  note: full source omitted for streamed input (> 64 KiB)\n")?,
+                None => {
+                    out.write_str("  note: full source omitted for streamed input (> 64 KiB)\n")?
+                }
             }
         }
         Ok(())

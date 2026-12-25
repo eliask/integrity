@@ -14,8 +14,8 @@ use text_policy::{
 use super::anatomy::{format_hex, write_hex};
 use super::render::{
     AdmissionData, Context, Cut, Head, Output, ReasonText, encoding_hint, further,
-    further_violations, human_counts, human_diagnostic, human_first_violation, human_refusal_counts,
-    json_admission, json_escaped, json_source, report, s, write_policy_human,
+    further_violations, human_counts, human_diagnostic, human_first_violation,
+    human_refusal_counts, json_admission, json_escaped, json_source, report, s, write_policy_human,
 };
 use super::{Args, ByteSpan, CliError, Failure, InputEncoding, Status};
 

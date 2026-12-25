@@ -4700,10 +4700,8 @@ fn run_admission_whole(
                 Writing::File { path, overwrite } => {
                     write::to_file(path, bytes, *overwrite)
                         .map_err(|problem| Failure::Fatal(problem.into()))?;
-                    written = render::Written::File(
-                        path,
-                        u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-                    );
+                    written =
+                        render::Written::File(path, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
                 }
                 Writing::InPlace if bytes == input.as_slice() => {
                     written = render::Written::Unchanged;
