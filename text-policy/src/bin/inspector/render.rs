@@ -2142,7 +2142,7 @@ impl AdmissionReport<'_> {
             );
         }
         if let Some((_, Some(found))) = self.checks {
-            ranges.push(found.span.clone());
+            ranges.push(found.span_usize());
         }
         ranges
     }
@@ -2916,13 +2916,14 @@ fn file_checks(
             None => out.write_str("null")?,
             Some(found) => {
                 write!(out, "\"{}\"", found.id())?;
-                json_position(out, locator, found.span.start)?;
+                json_position(out, locator, found.span_usize().start)?;
                 write!(out, ",\"span\":[{},{}]", found.span.start, found.span.end)?;
             }
         }
         return out.write_char('}');
     }
     if let Some(found) = found {
+        let span = found.span_usize();
         let message = found.message(*mode, edition);
         finding(
             out,
@@ -2930,7 +2931,7 @@ fn file_checks(
             locator,
             name,
             "warning",
-            Some(&found.span),
+            Some(&span),
             "final-newline",
             &message,
         )?;

@@ -3236,7 +3236,7 @@ fn run_admission(
     let mut other = changed.map_or(0, |changed| changed.other);
     // On a change, a finding about how the file ends counts only on a changed line.
     if let (Some(file), Some((mode, Some(found)))) = (source.changed, &checks)
-        && !render::LineFilter::new(file, args.encoding, &input).touches(Some(&found.span))
+        && !render::LineFilter::new(file, args.encoding, &input).touches(Some(&found.span_usize()))
     {
         checks = Some((*mode, None));
         other += 1;
