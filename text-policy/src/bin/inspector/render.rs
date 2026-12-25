@@ -4912,12 +4912,6 @@ pub(super) fn batch_summary(
                 None => out.write_char('\n')?,
             }
         }
-    } else if tally.named.len() < usize::try_from(tally.inputs).unwrap_or(usize::MAX) {
-        // The inputs to act on, after the lines of those that passed, so none is buried; each
-        // one's own lines say why.
-        for (words, name, _) in &tally.named {
-            writeln!(out, "  {words}: {name}")?;
-        }
     }
     // A change can add such characters on purpose, as a test fixture or recorded output does:
     // the way to keep them is to leave the file out, not to clean it. Said once for the run.

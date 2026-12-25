@@ -2729,6 +2729,8 @@ struct Checked {
     undecided: Option<render::Undecided>,
     /// Whether the policy accepted the input only with repairs, so the accepted text differs.
     repaired: bool,
+    /// Whether the headline includes a review warning or unfinished-review note.
+    has_review_note: bool,
 }
 
 impl Checked {
@@ -2786,6 +2788,7 @@ fn run_admission(
             other: 0,
             undecided: None,
             repaired: false,
+            has_review_note: false,
         })
     };
     // --input-bytes bounds the input alone: a cleaning that grows the text is bounded by the
@@ -3008,6 +3011,7 @@ fn run_admission(
                     other: 0,
                     undecided: None,
                     repaired: false,
+                    has_review_note: review_note.is_some(),
                 });
             }
             Writing::File { path, overwrite } => {
@@ -3040,6 +3044,7 @@ fn run_admission(
         }
         _ => None,
     };
+    let has_review_note = review_note.is_some();
     let report = render::AdmissionReport {
         source,
         input: &input,
@@ -3066,6 +3071,7 @@ fn run_admission(
             .and_then(|changed| changed.undecided),
         repaired: status == Status::Pass
             && matches!(admission, Admission::Pass(accepted) if differs(accepted)),
+        has_review_note,
     })
 }
 
@@ -3356,6 +3362,7 @@ fn run_review(
                 other: 0,
                 undecided: None,
                 repaired: false,
+                has_review_note: false,
             });
         }
     };
@@ -3365,6 +3372,7 @@ fn run_review(
         other: 0,
         undecided: None,
         repaired: false,
+        has_review_note: false,
     })
 }
 
@@ -3410,7 +3418,7 @@ fn run_target(
     source: &Source<'_>,
     direction: terminal::Direction,
     edition: Edition,
-) -> Result<Status, Failure> {
+) -> Result<Checked, Failure> {
     let head = Head::labelled("target", direction.id(), Status::Pass).with_display(&source.display);
     let bytes = source.read(input_cap(args.caps))?;
     match admit(bytes.len(), args.caps) {
@@ -3431,7 +3439,8 @@ fn run_target(
                     )
                 })
                 .flatten();
-            Ok(render::terminal(
+            let has_review_note = review.is_some();
+            let status = render::terminal(
                 out,
                 args,
                 head,
@@ -3440,16 +3449,34 @@ fn run_target(
                 &bytes,
                 &check,
                 review.as_ref(),
-            )?)
+            )?;
+            Ok(Checked {
+                status,
+                file_finding: false,
+                other: 0,
+                undecided: None,
+                repaired: false,
+                has_review_note,
+            })
         }
-        Err(error) => stop(
-            out,
-            args,
-            head,
-            &source.paths(),
-            source.measured(error),
-            bytes.len(),
-        ),
+        Err(error) => {
+            let status = stop(
+                out,
+                args,
+                head,
+                &source.paths(),
+                source.measured(error),
+                bytes.len(),
+            )?;
+            Ok(Checked {
+                status,
+                file_finding: false,
+                other: 0,
+                undecided: None,
+                repaired: false,
+                has_review_note: false,
+            })
+        }
     }
 }
 
@@ -3467,6 +3494,7 @@ fn run_one(
         other: 0,
         undecided: None,
         repaired: false,
+        has_review_note: false,
     };
     shown::use_edition(match check {
         Check::Inspect(edition) | Check::Measure(edition) | Check::Target(_, edition) => *edition,
@@ -3481,7 +3509,7 @@ fn run_one(
             recipe,
         } => run_admission(out, args, label, policy, recipe.as_deref(), source, stdout),
         Check::Target(direction, edition) => {
-            run_target(out, args, source, *direction, *edition).map(plain)
+            run_target(out, args, source, *direction, *edition)
         }
     }
 }
@@ -3695,6 +3723,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let mut out = render::Output::new(args.report_bytes);
         let mut why = None;
         let mut repaired = false;
+        let mut has_review_note = false;
         let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {
             Ok(checked) => {
                 let other = u64::try_from(checked.other).unwrap_or(u64::MAX);
@@ -3705,6 +3734,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 }
                 tally.repaired += u64::from(checked.repaired);
                 repaired = checked.repaired;
+                has_review_note = checked.has_review_note;
                 if let Some(undecided) = checked.undecided {
                     why = Some(undecided.why().to_owned());
                 }
@@ -3757,7 +3787,13 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             };
             tally.named.push((words, name, why));
         }
-        let deliver = match (&args.writing, args.quiet) {
+        let suppress_clean = args.format == Format::Text
+            && args.is_batch()
+            && !matches!(check, Check::Measure(_))
+            && matches!(outcome, "pass" | "clear")
+            && !repaired
+            && !has_review_note;
+        let deliver = match (&args.writing, args.quiet || suppress_clean) {
             (_, true) => false,
             (Writing::Stdout, _) => {
                 // The report of a check that wrote nothing goes beside the bytes, not among them.

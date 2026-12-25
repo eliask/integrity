@@ -346,7 +346,10 @@ JSON document, a github ::error command or a SARIF log too, except an unknown --
 plain text on standard error since no format is known. Option values are lower case.
 --color auto|always|never colours severities and
 verdicts in the text format; auto, the default, when standard output is a terminal and
-NO_COLOR is unset. --quiet prints nothing but errors:
+NO_COLOR is unset. In the text format with more than one input, clean inputs are omitted and
+only inputs that need attention, were refused, or were not checked are named before the final
+summary (a single input still says it is clear; measure prints every input; json, jsonl, github
+and sarif are unchanged). --quiet prints nothing but errors:
 the exit status is the answer. --detail adds an excerpt of the line around each finding, marked
 [[...]], lists more and names the Unicode edition; --full-source adds the whole input. Reports
 always escape what acts on a terminal or hides, as \\u{202E}; the text format also escapes
