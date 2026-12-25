@@ -1,7 +1,8 @@
 //! Experimental: one call that gives a form what it shows. [`check`] admits a value and gives
 //! whether it was accepted, the accepted text, each finding of a refusal as a message (its words
 //! for the person who typed it from [`Finding::describe`](crate::Finding::describe), the
-//! catalogue's next step, the reason ID and where it is), the checks a refusal did not reach, and
+//! catalogue's next step, the reason ID and where it is; a whole-field finding, such as two length
+//! limits both broken, gives one message per reason), the checks a refusal did not reach, and
 //! what a pass changed, as [`clean`](crate::transform::clean) with an empty recipe and
 //! [`cleaned_changes`](crate::changes::cleaned_changes) give it.
 //!
@@ -30,7 +31,8 @@ pub struct Checked<'a> {
     ingress: IngressInfo,
 }
 
-/// One finding of a refusal, for the person who typed the value.
+/// One finding of a refusal, or one reason of a whole-field finding, for the person who typed the
+/// value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckMessage {
     /// The finding in words, completing a sentence whose subject is the field
@@ -80,7 +82,8 @@ impl<'a> Checked<'a> {
             .map(crate::Accepted::as_str)
     }
 
-    /// Each finding of a refusal, in the order of the findings; empty for a pass.
+    /// Each finding of a refusal, in the order of the findings, a whole-field finding as one
+    /// message per reason; empty for a pass.
     pub fn messages(&self) -> &[CheckMessage] {
         &self.messages
     }
@@ -157,25 +160,32 @@ pub fn check<'a>(
         Admission::Refuse(refused) => *refused.ingress(),
     };
     if let Admission::Refuse(refused) = admitted {
-        let messages = refused
-            .findings(edition)
-            .iter()
-            .map(|finding| {
-                let reason = finding.primary();
-                let explanation = reason.map(catalogue::reason);
-                Ok(CheckMessage {
-                    text: finding.describe(edition, input)?,
-                    next_step: explanation.map_or("", |e| e.next_step),
+        let mut messages = Vec::new();
+        for finding in refused.findings(edition).iter() {
+            // A whole-field finding has no place its reasons share: each failed limit or check is
+            // its own message, as the CLI gives each its own line. Elsewhere one finding is one
+            // place and one message, its secondary reasons being the same place.
+            let members = if matches!(finding.location(), Location::WholeField) {
+                finding.reasons().count().max(1)
+            } else {
+                1
+            };
+            for member in 0..members {
+                let reason = finding.reasons().nth(member);
+                messages.push(CheckMessage {
+                    text: finding
+                        .describe_reason(edition, input, member)
+                        .map_err(CheckError::Describe)?,
+                    next_step: reason.map_or("", |r| catalogue::reason(r).next_step),
                     id: reason.map_or("", catalogue::reason_id),
                     span: match finding.location() {
                         Location::Exact(span) | Location::Covering(span) => Some(span),
                         Location::Disjoint(spans) => Some(spans.covering()),
                         Location::WholeField => None,
                     },
-                })
-            })
-            .collect::<Result<_, _>>()
-            .map_err(CheckError::Describe)?;
+                });
+            }
+        }
         return Ok(Checked {
             messages,
             checks_not_run: refused.checks_not_run(policy),
@@ -348,27 +358,34 @@ mod tests {
                             );
                             assert!(checked.changes().is_empty());
                             // The findings record's own fields, read one at a time.
-                            let expected: Vec<_> = refused
-                                .findings(edition)
-                                .iter()
-                                .map(|f| {
-                                    let reason = f.primary().expect("a reason");
+                            let mut expected = Vec::new();
+                            for f in refused.findings(edition).iter() {
+                                let span = match f.location() {
+                                    Location::WholeField => None,
+                                    Location::Disjoint(spans) => Some(spans.covering()),
+                                    Location::Exact(s) | Location::Covering(s) => Some(s),
+                                };
+                                let whole = span.is_none();
+                                for (member, reason) in f.reasons().enumerate() {
+                                    if member > 0 && !whole {
+                                        break;
+                                    }
                                     let explained =
                                         catalogue::explain(catalogue::reason_id(reason))
                                             .expect("explained");
-                                    let span = match f.location() {
-                                        Location::WholeField => None,
-                                        Location::Disjoint(spans) => Some(spans.covering()),
-                                        Location::Exact(s) | Location::Covering(s) => Some(s),
+                                    let words = if member == 0 {
+                                        f.describe(edition, input).expect("words")
+                                    } else {
+                                        f.describe_reason(edition, input, member).expect("words")
                                     };
-                                    (
-                                        f.describe(edition, input).expect("words"),
+                                    expected.push((
+                                        words,
                                         explained.next_step,
                                         explained.id,
-                                        span,
-                                    )
-                                })
-                                .collect();
+                                        span.clone(),
+                                    ));
+                                }
+                            }
                             let found: Vec<_> = checked
                                 .messages()
                                 .iter()
@@ -386,6 +403,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Two length limits both broken give two messages, each with its own numbers, as the CLI
+    /// gives two lines; one failed limit gives one.
+    #[test]
+    fn every_failed_limit_is_a_message() {
+        let edition = Edition::from_id("u18.0.0-e18.0-cldr49-r1").expect("installed");
+        let policy = Policy::parse_or_expand("label@1:any:graphemes=3..5,utf16=..6", edition)
+            .expect("a short form");
+        let options = Options::for_max_input(4096);
+        let checked = check(&policy, "abcdefgh", &options).expect("a result");
+        let found: Vec<_> = checked
+            .messages()
+            .iter()
+            .map(|m| (m.id, m.text.as_str(), m.span.clone()))
+            .collect();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            found
+                .iter()
+                .all(|(id, _, span)| *id == "limit:max" && span.is_none())
+        );
+        assert!(
+            found
+                .iter()
+                .any(|(_, t, _)| t.contains("8 UTF-16 units, at most 6"))
+        );
+        assert!(
+            found
+                .iter()
+                .any(|(_, t, _)| t.contains("8 graphemes, at most 5"))
+        );
+        let one = check(&policy, "abcdef", &options).expect("a result");
+        assert_eq!(one.messages().len(), 1);
     }
 
     #[test]

@@ -1509,6 +1509,39 @@ test("a check gives what admit, descriptions and an empty-recipe cleaning give",
   });
 });
 
+test("a check writes every hidden character of its quote as a code point", () => {
+  // A message spelled in supplementary variation selectors, a joiner, a variation selector in an
+  // emoji sequence and a tag character: none stays raw in the words a form shows.
+  const hidden = Array.from({ length: 28 }, (_, n) => String.fromCodePoint(0xe0100 + n)).join("");
+  const text = `Thanks${hidden}ab\u{200D}c\u{1F600}\u{FE0F}\u{E0041}\u{202E}`;
+  withPolicy({ edition: EDITION_ID, preset: "source@1" }, (policy) => {
+    const { messages } = policy.check(text, policy.optionsForText(100));
+    const last = messages.at(-1).text;
+    assert.ok(last.includes("<U+E0100><U+E0101>"), last);
+    assert.ok(last.includes("ab<U+200D>c\u{1F600}<U+FE0F><U+E0041>"), last);
+    for (const { text: said } of messages) {
+      assert.ok(!/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Mn}\p{Zs}]/u.test(said.replace(/ /g, "")), JSON.stringify(said));
+    }
+  });
+});
+
+test("a check has a message for every length limit that failed", () => {
+  withPolicy({ ...LABEL_ANY, limits: { graphemes: { min: 3, max: 5 }, utf16: { max: 6 } } }, (policy) => {
+    const options = policy.optionsForText(100);
+    const both = policy.check("abcdefgh", options).messages;
+    assert.deepEqual(
+      both.map((message) => message.text).sort(),
+      [
+        "is longer than this field allows (8 UTF-16 units, at most 6)",
+        "is longer than this field allows (8 graphemes, at most 5)",
+      ].sort(),
+    );
+    assert.deepEqual(both.map((message) => message.span), [null, null]);
+    assert.equal(policy.admit("abcdefgh", options).violations.total, 2);
+    assert.equal(policy.check("abcdef", options).messages.length, 1);
+  });
+});
+
 test("review gives the review@1 document, located in the input's units", () => {
   const caps = tp.Options.forMaxInput(4096);
   const text = "\u{1F600}a\u202Eb";

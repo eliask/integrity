@@ -263,21 +263,21 @@ pub(crate) fn check(
             out.write_char(',')?;
         }
         out.write_str("{\"id\":")?;
-        records::string(out, message.id, style.ascii)?;
+        records::text(out, style, message.id)?;
         out.write_str(",\"next_step\":")?;
-        records::string(out, message.next_step, style.ascii)?;
+        records::text(out, style, message.next_step)?;
         out.write_str(",\"span\":")?;
         match &message.span {
             Some(span) => write!(out, "[{},{}]", span.start, span.end)?,
             None => out.write_str("null")?,
         }
         out.write_str(",\"text\":")?;
-        records::string(out, &message.text, style.ascii)?;
+        records::text(out, style, &message.text)?;
         out.write_char('}')?;
     }
     out.write_str("],\"text\":")?;
     match checked.text() {
-        Some(text) => records::string(out, text, style.ascii)?,
+        Some(text) => records::text(out, style, text)?,
         None => out.write_str("null")?,
     }
     out.write_char('}')
