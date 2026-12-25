@@ -55,7 +55,7 @@ print(found.scalars["items"][1])
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :aae2cbe3a5cbdceb
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
 refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
 RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
@@ -122,7 +122,7 @@ console.log(found.scalars.items[1]);
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :aae2cbe3a5cbdceb
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
 refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
 RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
@@ -361,7 +361,7 @@ int main(void) {
 ```
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :aae2cbe3a5cbdceb
 accept "Café de Paris"
 refuse: 2 violations
   bidi-controls@1 at bytes 5..8
@@ -375,7 +375,7 @@ A later 1.x library may replace or drop tier 7. The same program, unchanged, the
 
 <!-- packaged example output without tier 7: c -->
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :cbba8fe59344ac0a
+tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-con ... :aae2cbe3a5cbdceb
 accept "Café de Paris"
 refuse: 2 violations
   bidi-controls@1 at bytes 5..8
