@@ -1063,22 +1063,31 @@ fn violation_words(edition: Edition, reason: &Reason, conditions: bool) -> (Stri
             direction,
             bound,
             actual,
-        } => {
-            let bound_word = match direction {
-                Direction::Min => "minimum",
-                _ => "maximum",
-            };
-            (
-                "limit".to_owned(),
-                format!("{}: {actual}, {bound_word} {bound}", unit_name(unit)),
-            )
-        }
+        } => (
+            "limit".to_owned(),
+            limit_words(unit, direction, actual, bound),
+        ),
         Reason::InvalidEncoding(kind) => ("encoding".to_owned(), kind.to_string()),
         ref other => {
             let mut id = String::new();
             let _ = subject_words(&mut id, other.subject());
             (id, other.describe(edition).to_string())
         }
+    }
+}
+
+/// `scalars: 8, maximum 5, 3 over`: a length against its bound, with the number to act on.
+fn limit_words(unit: Unit, direction: Direction, actual: u64, bound: u64) -> String {
+    let name = unit_name(unit);
+    match direction {
+        Direction::Min => format!(
+            "{name}: {actual}, minimum {bound}, {} under",
+            bound.saturating_sub(actual)
+        ),
+        _ => format!(
+            "{name}: {actual}, maximum {bound}, {} over",
+            actual.saturating_sub(bound)
+        ),
     }
 }
 
@@ -1227,7 +1236,7 @@ fn refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
                     _ => None,
                 });
         match measured {
-            Some((actual, limit)) => write!(out, "{}: {actual}, {bound} {limit}", unit_name(unit))?,
+            Some((actual, limit)) => out.write_str(&limit_words(unit, direction, actual, limit))?,
             None => write!(out, "{}: outside the {bound}", unit_name(unit))?,
         }
     }
@@ -1327,7 +1336,7 @@ fn refusal_places(
                     _ => None,
                 });
         limits.push(match measured {
-            Some((actual, limit)) => format!("{}: {actual}, {bound} {limit}", unit_name(unit)),
+            Some((actual, limit)) => limit_words(unit, direction, actual, limit),
             None => format!("{}: outside the {bound}", unit_name(unit)),
         });
     }
@@ -1997,6 +2006,20 @@ impl AdmissionReport<'_> {
         for change in changes.iter().take(kept) {
             let range = self.input_range(args, change.original_range());
             let mut words = change_list::describe(edition, change.removed(), change.replacement());
+            // What the change does to what a reader sees, where the names alone do not say.
+            let mut rules = change.rules();
+            if rules.next() == Some(RuleId::NON_NFC_V1) && rules.next().is_none() {
+                words.push_str(", which looks the same, spelled in NFC");
+            }
+            if range.start == 0
+                && change.removed() == "\u{FEFF}"
+                && self.policy.bom() == BomMode::Text
+            {
+                words.push_str(
+                    ", at the start, where a file's encoding signature stands, which this policy \
+                     reads as text",
+                );
+            }
             if change.may_stand_for_character() {
                 // The text around it, which tells what it stood for.
                 let mut around = String::new();
@@ -4513,6 +4536,34 @@ pub(super) fn batch_summary(
         }
     }
     Ok(())
+}
+
+/// Why inputs a diff or a list named do not exist, said once after the summary however many
+/// there are: a diff names files from the top of the repository, and a list of changed files
+/// names deleted ones.
+pub(super) fn missing_hint(out: &mut impl Write, args: &Args, tally: &Tally) -> fmt::Result {
+    if tally.missing == 0 {
+        return Ok(());
+    }
+    let count = format!(
+        "{} input{} named {} not exist",
+        tally.missing,
+        s(tally.missing),
+        if tally.missing == 1 { "does" } else { "do" }
+    );
+    if args.changed_lines.is_some() {
+        writeln!(
+            out,
+            "{count}: git diff names each file from the top of the repository, so run \
+             text-inspect there"
+        )
+    } else {
+        writeln!(
+            out,
+            "{count}: a list of changed files names deleted files too, as git diff --name-only \
+             does unless given --diff-filter=d"
+        )
+    }
 }
 
 /// `text` as a Markdown code span, which shows it literally: in a run of backticks longer than

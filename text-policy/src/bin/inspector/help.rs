@@ -304,7 +304,8 @@ Usage:
                                              transform the text, then check it: a preview,
                                              or written with -o, --in-place or --write
   text-inspect explain POLICY [FILE|-]       the check, with the bytes behind each finding
-  text-inspect --print-policy-string POLICY  print the policy's pinned tp1: string
+  text-inspect --print-policy-string POLICY  print the policy's pinned tp1: string, as
+                                             --print-policy-string --policy prose@1
   text-inspect compare BEFORE AFTER          byte equality, and each place the texts differ
   text-inspect target terminal-output FILE... what the text can do printed to a terminal
   text-inspect target terminal-paste FILE...  what the text can do pasted at a prompt

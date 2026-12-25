@@ -271,7 +271,8 @@ fn every_policy_check_lists_its_changes_in_plain_words() {
     assert_eq!(
         lines,
         [
-            "<stdin>:1:1: change[paste-debris@1]: removed U+FEFF ZERO WIDTH NO-BREAK SPACE",
+            "<stdin>:1:1: change[paste-debris@1]: removed U+FEFF ZERO WIDTH NO-BREAK SPACE, at the \
+             start, where a file's encoding signature stands, which this policy reads as text",
             "<stdin>:1:2: change[cr@1, outer-whitespace@1]: removed U+000D CARRIAGE RETURN (CR)",
             "<stdin>:1:3: change[paste-debris@1]: removed U+200C ZERO WIDTH NON-JOINER",
             "  the accepted text differs from the input: write it with -o PATH or --write",

@@ -481,7 +481,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     assert_eq!(
         text(&human),
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:4: change[non-nfc@1]: \
-         replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n\
+         replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE, which looks the same, spelled in NFC\n\
          \x20 the accepted text differs from the input: write it with -o PATH or --write\n"
     );
 
@@ -494,7 +494,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     assert_eq!(
         stderr,
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) \
-         | wrote 5 bytes to standard output\n<stdin>:1:4: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+         | wrote 5 bytes to standard output\n<stdin>:1:4: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE, which looks the same, spelled in NFC\n"
     );
     let quiet = pipe(&["--repair", "non-nfc@1", "--write", "--quiet"], input);
     assert_eq!(quiet.stdout, "Café".as_bytes());
@@ -2064,7 +2064,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
         b"abc",
     );
     assert!(
-        text(&output).contains(": refused: 1 place (graphemes: 3, maximum 2)\n"),
+        text(&output).contains(": refused: 1 place (graphemes: 3, maximum 2, 1 over)\n"),
         "{}",
         text(&output)
     );
@@ -2074,7 +2074,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
     );
     assert!(
         text(&output)
-            .contains(": refused: 2 places (scalars: 2, maximum 1; UTF-16 units: 2, maximum 1)\n"),
+            .contains(": refused: 2 places (scalars: 2, maximum 1, 1 over; UTF-16 units: 2, maximum 1, 1 over)\n"),
         "{}",
         text(&output)
     );
@@ -2084,7 +2084,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
     let output = pipe(&["--repair", "non-nfc@1", "-"], "e\u{0301}".as_bytes());
     assert_eq!(
         text(&output),
-        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n\
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE, which looks the same, spelled in NFC\n\
          \x20 the accepted text differs from the input: write it with -o PATH or --write\n"
     );
     let output = pipe(
@@ -3214,7 +3214,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     assert_eq!(
         stderr,
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs) \
-         | wrote 2 bytes to standard output\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+         | wrote 2 bytes to standard output\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE, which looks the same, spelled in NFC\n"
     );
     let printed = command()
         .args([
@@ -3384,7 +3384,7 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     );
     assert_eq!(
         std::str::from_utf8(&output.stderr).unwrap(),
-        "text-inspect: cannot read \"missing.rs\" (No such file or directory)\n"
+        "missing.rs: cannot read \"missing.rs\" (No such file or directory)\n"
     );
     let output = run(
         &[
@@ -4306,8 +4306,8 @@ fn reports_group_what_repeats_and_list_every_limit() {
     );
     assert!(
         text(&limits).ends_with(
-            "<stdin>: error[limit]: scalars: 10, maximum 5\n\
-             <stdin>: error[limit]: graphemes: 10, maximum 2\n"
+            "<stdin>: error[limit]: scalars: 10, maximum 5, 5 over\n\
+             <stdin>: error[limit]: graphemes: 10, maximum 2, 8 over\n"
         ),
         "{}",
         text(&limits)
@@ -6219,9 +6219,17 @@ fn lists_take_crlf_and_blank_lines_and_skip_what_is_not_a_file() {
         "{errors}"
     );
     assert!(errors.contains("cannot read \"dangling\" (a symbolic link to a file that does not exist); add --skip-binary"), "{errors}");
+    // Why a listed file may not exist is said once, after the summary.
     let missing = run(&["--files-from", "missing-list"]);
-    let errors = String::from_utf8(missing.stderr).unwrap();
-    assert!(errors.contains("the list names a file that does not exist, as git diff --name-only names deleted files unless given --diff-filter=d"), "{errors}");
+    assert!(
+        text(&missing).ends_with(
+            "checked 1 input: 1 unreadable\n1 input named does not exist: a list of changed \
+             files names deleted files too, as git diff --name-only does unless given \
+             --diff-filter=d\n"
+        ),
+        "{}",
+        text(&missing)
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -6551,7 +6559,7 @@ fn messages_name_what_they_mean_in_one_form() {
     );
     assert!(
         text(&grown).contains(
-            "error[limit]: scalars: 2, maximum 1; the repairs made the text longer, from 1 scalar\n"
+            "error[limit]: scalars: 2, maximum 1, 1 over; the repairs made the text longer, from 1 scalar\n"
         ),
         "{}",
         text(&grown)

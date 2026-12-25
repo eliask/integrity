@@ -259,6 +259,8 @@ impl CliError {
 pub(crate) struct Problem {
     pub(crate) message: String,
     pub(crate) os_error: Option<i32>,
+    /// The input does not exist, which a batch explains once for all such inputs.
+    pub(crate) missing: bool,
 }
 
 impl Problem {
@@ -266,6 +268,7 @@ impl Problem {
         Self {
             message: message.into(),
             os_error: None,
+            missing: false,
         }
     }
 
@@ -274,6 +277,7 @@ impl Problem {
         Self {
             message: format!("{what} ({})", io_words(error)),
             os_error: error.raw_os_error(),
+            missing: error.kind() == io::ErrorKind::NotFound,
         }
     }
 }
@@ -486,8 +490,11 @@ impl Args {
     }
 }
 
+/// `s` in double quotes, escaped for a terminal, with a quote inside it escaped too, so the name
+/// ends where the closing quote stands.
 fn quote(s: &OsStr) -> String {
-    format!("\"{}\"", shown::Shown::TERMINAL.bytes(s.as_encoded_bytes()))
+    let shown = shown::Shown::TERMINAL.bytes(s.as_encoded_bytes());
+    format!("\"{}\"", shown.replace('"', "\\\""))
 }
 
 /// The arguments with each `--option=value` split in two where `takes_value` names the option,
@@ -1820,8 +1827,18 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         return Err("--null applies only to --files-from".into());
     }
     if print_policy_string {
-        if !words.is_empty() {
-            return Err("--print-policy-string takes no input path or operation".into());
+        if let Some((word, _)) = words.first() {
+            // A preset after the flag reads as the usage line does; name the form that works.
+            let example = word
+                .to_str()
+                .filter(|word| looks_like_id(word))
+                .unwrap_or("prose@1");
+            return Err(format!(
+                "--print-policy-string takes no input path or operation; give the policy with \
+                 --policy or --policy-string, as text-inspect --print-policy-string --policy {}",
+                change_list::shell_line(&[example.as_bytes()])
+            )
+            .into());
         }
         let unrelated = [
             (options.format != Format::Text, "--format"),
@@ -2550,8 +2567,6 @@ pub(crate) struct Source<'a> {
     display: String,
     /// Whether an input that is not text is skipped: `--skip-binary`.
     skip_binary: bool,
-    /// Whether a `--files-from` list or a diff named the input.
-    listed: bool,
     /// With `--changed-lines`, the input's entry in the diff.
     changed: Option<&'a changed_lines::ChangedFile>,
 }
@@ -2589,7 +2604,6 @@ impl<'a> Source<'a> {
             name,
             display,
             skip_binary,
-            listed,
             changed,
         }
     }
@@ -2634,20 +2648,11 @@ impl<'a> Source<'a> {
         let bytes = match read_input(path, limit) {
             Ok(bytes) => bytes,
             Err(error) => {
-                let mut problem = Problem::io(format_args!("cannot read {}", quote(path)), &error);
-                let message = &mut problem.message;
-                if error.kind() == io::ErrorKind::NotFound && self.changed.is_some() {
-                    message.push_str(
-                        "; git diff names each file from the top of the repository, so run \
-                         text-inspect there",
-                    );
-                } else if error.kind() == io::ErrorKind::NotFound && self.listed {
-                    message.push_str(
-                        "; the list names a file that does not exist, as git diff --name-only \
-                         names deleted files unless given --diff-filter=d",
-                    );
-                }
-                return Err(Failure::Input(problem));
+                // Why a listed input may not exist is said once, after the batch's summary.
+                return Err(Failure::Input(Problem::io(
+                    format_args!("cannot read {}", quote(path)),
+                    &error,
+                )));
             }
         };
         if self.skip_binary {
@@ -3389,6 +3394,8 @@ struct Tally {
     /// The findings `--format github` annotated, so a reader of the summary can tell when a
     /// viewer shows only some of them.
     annotations: u64,
+    /// The inputs a list or a diff named that do not exist.
+    missing: u64,
     /// Each input that did not pass, with its outcome in words and, for an input not checked or
     /// a check that may be incomplete, why: what the summary of `--format github` names.
     named: Vec<(&'static str, String, Option<String>)>,
@@ -3600,12 +3607,15 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             Err(Failure::Input(problem)) => {
                 out = render::Output::new(usize::MAX);
                 render::input_error(&mut out, args, check, &source, &problem);
+                // Every line about an input starts with its name, so a search by file finds it.
                 if args.format == Format::Text {
                     warn(format_args!(
-                        "text-inspect: {}",
+                        "{}: {}",
+                        source.display,
                         cut_message(&problem.message)
                     ));
                 }
+                tally.missing += u64::from(problem.missing && listed);
                 ("error", 2, false)
             }
             Err(Failure::Fatal(error)) => {
@@ -3727,6 +3737,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let mut line = String::new();
         let _ = render::changed_lines_tally(&mut line, args, &tally);
         let _ = render::batch_summary(&mut line, args, check.label(), &tally);
+        let _ = render::missing_hint(&mut line, args, &tally);
         stdout.send(line.as_bytes()).map_err(fatal)?;
     }
     Ok(tally.exit())
