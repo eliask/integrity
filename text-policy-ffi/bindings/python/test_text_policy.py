@@ -109,12 +109,74 @@ def rule_violation(rule: str, span: list[int], scalar: int, name: str, classes: 
 
 
 
+GUARANTEES = REPO_ROOT / "text-policy/docs/guarantees.md"
+SYMBOLS = REPO_ROOT / "text-policy-ffi/abi/symbols.txt"
+
+
+def inventory(surface: str) -> list[tuple[set[str], str]]:
+    """The bullets of the stability inventory in guarantees.md whose text starts with `surface`,
+    such as "Python": the identifiers in each one's code spans, and its tier. A code span such as
+    `STATUS_` or `tp_policy_builder_*` names every identifier with that prefix and is kept as the
+    prefix; a span naming a file or package, such as `text-policy.d.ts`, names no identifier."""
+    section = GUARANTEES.read_text(encoding="utf-8").partition("\n## Stability tiers\n")[2].partition("\n## ")[0]
+    bullets = re.findall(r"^- (.*)\n  - \*\*Tier\.\*\* (.*)$", section, re.M)
+    found = []
+    for text, tier in bullets:
+        if text.startswith(surface):
+            spans = [span for span in re.findall(r"`([^`]+)`", text) if "-" not in span]
+            names = {name.rstrip("*") for span in spans for name in re.findall(r"[A-Za-z_][A-Za-z0-9_]*\*?", span)}
+            found.append((names, tier))
+    if not found:
+        raise AssertionError(f"guarantees.md lists no {surface} bullet")
+    return found
+
+
+def unlisted(names: set[str], listed: set[str]) -> list[str]:
+    """The names in `names` that `listed` neither names nor covers with a prefix ending in `_`."""
+    prefixes = tuple(name for name in listed if name.endswith("_"))
+    return sorted(name for name in names if name not in listed and not name.startswith(prefixes))
+
+
 def _found(reason_id: str) -> str:
     """The catalogue's phrase that completes "Your name ..." for a rule or reason ID."""
     catalogue = tp.catalogue()
     return next(entry["found"] for entry in [*catalogue["rules"], *catalogue["reasons"]] if entry["id"] == reason_id)
 
 class TestTextPolicyBindings(unittest.TestCase):
+    def test_the_stability_inventory_lists_every_python_export(self) -> None:
+        listed = set().union(*(names for names, _ in inventory("Python")))
+        exported = set(tp.__all__)
+        methods = {name for name in dir(tp.Policy) if not name.startswith("_")}
+        self.assertEqual(unlisted(exported | methods, listed), [], "exports guarantees.md does not list")
+        # What a listed name can be: an export, or a member of an exported class or record.
+        with self.assertRaises(tp.TextPolicyError) as raised:
+            tp.Policy.parse("tp1:")
+        members = {"text_policy"} | exported | set(vars(raised.exception))
+        for name in exported:
+            value = getattr(tp, name)
+            if isinstance(value, type):
+                members |= set(dir(value)) | set(getattr(value, "__annotations__", {}))
+        prefixes = {name for name in listed if name.endswith("_")}
+        self.assertEqual(sorted(listed - members - prefixes), [], "names guarantees.md lists that the binding lacks")
+        self.assertEqual(
+            sorted(prefix for prefix in prefixes if not any(name.startswith(prefix) for name in exported)), []
+        )
+
+    def test_the_stability_inventory_lists_every_c_function_and_table_member_with_its_tier(self) -> None:
+        bullets = inventory("C:")
+        tiers = {"stable": "Stable", "experimental": "Experimental"}
+        listed = {tier: set().union(*(n for n, t in bullets if t.startswith(word))) for tier, word in tiers.items()}
+        symbols = [line.split() for line in SYMBOLS.read_text(encoding="utf-8").splitlines() if line and line[0] != "#"]
+        stable = {name for name, version in symbols if not version.startswith("experimental")}
+        members = {name.partition(".")[2] for name, version in symbols if version.startswith("experimental")}
+        self.assertEqual(unlisted(stable, listed["stable"]), [], "stable functions the stable C bullet leaves out")
+        self.assertEqual(unlisted(members, listed["experimental"]), [], "table members the experimental C bullet leaves out")
+        # Every function listed is one the header declares, exported or inline.
+        header = (REPO_ROOT / "text-policy-ffi/include/text_policy.h").read_text(encoding="utf-8")
+        declared = set(re.findall(r"\b(tp_[a-z0-9_]+)\(", header))
+        functions = {name for names in listed.values() for name in names if name.startswith("tp_") and not name.endswith("_t")}
+        self.assertEqual(sorted(functions - declared - {"tp_policy_builder_"}), [])
+
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(
             (tp.ABI_VERSION_MAJOR, tp.ABI_VERSION_MINOR, tp.EXPERIMENTAL_ABI_VERSION, tp.INSPECTION_FORMAT),
