@@ -724,19 +724,20 @@ def tables(args):
     with open(args.sources, "rb") as file:
         sources = tomllib.load(file)
     results = args.root / "results"
-    rows = ["| Language | Repository | Release tags | Commits checked | Refused | Stopped at a cap | "
-            "Failed | Files in the tree | Refused by `source@1` | Not checked |",
-            "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    rows = ["| Language | Repository | Release tags | Commits | Refused | Stopped | Files | Files refused | "
+            "Too large |", "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for member in sources["flagship"]:
         prefix = results / clone_name(member["url"])
         header, total = replay_totals(prefix, "source@1")
         scan = json.loads(Path(f"{prefix}.scan.json").read_text())["checks"]["source@1"]["outcomes"]
         repo = member["url"].removeprefix("https://").removesuffix(".git")
         exits = total["exit"]
+        if exits.get("2"):
+            raise SystemExit(f"{repo}: {exits['2']} replayed commits failed; the flagship table has no column for it")
         shown = repo.split("/", 1)[1] if repo.startswith("github.com/") else repo.rsplit("/", 1)[1]
         rows.append(f"| {member['language']} | [{shown}]({member['url'].removesuffix('.git')}) | "
                     f"{member['old']['tag']} to {member['new']['tag']} | {total['checked']:,} | "
-                    f"{exits.get('1', 0):,} | {exits.get('3', 0):,} | {exits.get('2', 0):,} | "
+                    f"{exits.get('1', 0):,} | {exits.get('3', 0):,} | "
                     f"{sum(scan.values()) - scan.get('skipped', 0):,} | {scan.get('refuse', 0):,} | "
                     f"{scan.get('not-evaluated', 0):,} |")
     flagship = "\n".join(rows)
@@ -754,24 +755,30 @@ def tables(args):
                     f"{source['exit'].get('3', 0):,} | {sum(tree.values()) - tree.get('skipped', 0):,} | "
                     f"{tree.get('refuse', 0):,} | {checks['prose@1']['outcomes'].get('refuse', 0):,} |")
     unicode_table = "\n".join(rows)
-    rows = ["| Repository | Leading BOM | File accepted | File refused | Doubled | "
-            "Before `#!` | BOM inside | Form feed alone | Indented | Trailing space | Inside a line | "
-            "Direction marks: localization | Source code | Documentation | Other |",
-            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     members = [m["url"] for m in sources["flagship"]] + \
         [m["url"] for m in sorted((m for m in sources["candidate"] if "step" in m), key=lambda m: m["step"])]
-    for url in members:
-        census = json.loads(Path(f"{results / clone_name(url)}.scan.json").read_text())["census"]
-        marks = census.get("direction_marks", {})
-        cells = [census.get(key, 0) for key in (
-            "bom_signature", "bom_signature_accepted", "bom_signature_refused", "bom_doubled",
-            "bom_before_shebang", "bom_interior_files", "ff_alone_files", "ff_indented_files",
-            "ff_trailing_whitespace_files", "ff_embedded_files")]
-        cells += [marks.get(kind, {}).get("files", 0) for kind in ("localization", "source code", "documentation", "other")]
-        if any(cells):
-            repo = url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/")
-            rows.append(f"| {repo} | " + " | ".join(f"{c:,}" for c in cells) + " |")
-    census_table = "\n".join(rows)
+    census_columns = {
+        "census-bom": (["Leading BOM", "Accepted", "Refused", "Doubled", "Before `#!`", "Inside"],
+                       ["bom_signature", "bom_signature_accepted", "bom_signature_refused", "bom_doubled",
+                        "bom_before_shebang", "bom_interior_files"]),
+        "census-ff": (["Alone", "Indented", "Trailing space", "Inside a line"],
+                      ["ff_alone_files", "ff_indented_files", "ff_trailing_whitespace_files", "ff_embedded_files"]),
+        "census-marks": (["Localization", "Source code", "Documentation", "Other"],
+                         ["localization", "source code", "documentation", "other"]),
+    }
+    census_tables = {}
+    for table, (titles, keys) in census_columns.items():
+        rows = ["| Repository | " + " | ".join(titles) + " |", "| --- |" + " ---: |" * len(titles)]
+        for url in members:
+            census = json.loads(Path(f"{results / clone_name(url)}.scan.json").read_text())["census"]
+            if table == "census-marks":
+                cells = [census.get("direction_marks", {}).get(key, {}).get("files", 0) for key in keys]
+            else:
+                cells = [census.get(key, 0) for key in keys]
+            if any(cells):
+                repo = url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/")
+                rows.append(f"| {repo} | " + " | ".join(f"{c:,}" for c in cells) + " |")
+        census_tables[table] = "\n".join(rows)
     from collections import defaultdict
     merged = defaultdict(lambda: [0, 0, set()])
     for member in sources["candidate"]:
@@ -797,7 +804,7 @@ def tables(args):
             rows.append(f"| `{key[0]}` | {key[1]} | `{key[2]}` | {key[3]} | {key[4]} | {distinct:,} | "
                         f"{occurrences:,} | {len(repos)} |")
     values_table = "\n".join(rows)
-    generated = {"flagship": flagship, "unicode": unicode_table, "census": census_table, "values": values_table}
+    generated = {"flagship": flagship, "unicode": unicode_table, "values": values_table, **census_tables}
     for spec in args.before or []:
         label, _, directories = spec.partition("=")
         before, _, after = directories.partition("..")

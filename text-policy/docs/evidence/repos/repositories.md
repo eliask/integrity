@@ -43,22 +43,22 @@ The commands on this page name a clone as `ROOT/clones/NAME.git`, as `run` creat
 
 ## Flagship repositories
 
-Commits checked excludes commits that only delete files or change nothing a text check reads. Refused, Stopped at a cap and Failed count commits; the tree columns count files.
+Commits counts the commits checked, without those that only delete files or change nothing a text check reads. Refused and Stopped count commits, Stopped meaning a file over the 8 MiB input cap ended the check; no replay failed. Files, Files refused and Too large count the files of the tree at the later tag under `source@1`.
 
 <!-- BEGIN TABLE: flagship -->
-| Language | Repository | Release tags | Commits checked | Refused | Stopped at a cap | Failed | Files in the tree | Refused by `source@1` | Not checked |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| TypeScript | [microsoft/TypeScript](https://github.com/microsoft/TypeScript) | v7.0.2 to v7.1.2 | 732 | 40 | 0 | 0 | 69,741 | 820 | 0 |
-| Python | [python/cpython](https://github.com/python/cpython) | v3.14.0 to v3.15.0 | 5,619 | 2 | 0 | 0 | 5,434 | 11 | 0 |
-| JavaScript | [nodejs/node](https://github.com/nodejs/node) | v25.0.0 to v26.0.0 | 1,213 | 8 | 5 | 0 | 46,912 | 95 | 2 |
-| Java | [openjdk/jdk](https://github.com/openjdk/jdk) | jdk-26-ga to jdk-27-ga | 2,349 | 1 | 0 | 0 | 69,442 | 79 | 0 |
-| C# | [dotnet/roslyn](https://github.com/dotnet/roslyn) | v10.0.4 to v11.0.0 | 3,329 | 4 | 0 | 0 | 20,289 | 39 | 1 |
-| PHP | [php/php-src](https://github.com/php/php-src) | php-8.5.0 to php-8.6.0 | 3,548 | 3 | 5 | 0 | 27,816 | 92 | 2 |
-| Shell | [bash](https://git.savannah.gnu.org/git/bash) | bash-5.2 to bash-5.3 | 40 | 2 | 0 | 0 | 1,541 | 28 | 0 |
-| C++ | [gcc](https://gcc.gnu.org/git/gcc) | releases/gcc-15.1.0 to releases/gcc-16.1.0 | 8,818 | 12 | 1 | 0 | 157,785 | 161 | 1 |
-| HCL | [hashicorp/hcl](https://github.com/hashicorp/hcl) | v2.25.0 to v2.26.0 | 38 | 0 | 0 | 0 | 383 | 0 | 0 |
-| Go | [golang/go](https://github.com/golang/go) | go1.26.0 to go1.27.0 | 1,723 | 3 | 0 | 0 | 14,833 | 23 | 0 |
-| git | [git/git](https://github.com/git/git) | v2.56.0 to v2.98.0 | 704 | 0 | 0 | 0 | 4,846 | 4 | 0 |
+| Language | Repository | Release tags | Commits | Refused | Stopped | Files | Files refused | Too large |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| TypeScript | [microsoft/TypeScript](https://github.com/microsoft/TypeScript) | v7.0.2 to v7.1.2 | 732 | 40 | 0 | 69,741 | 820 | 0 |
+| Python | [python/cpython](https://github.com/python/cpython) | v3.14.0 to v3.15.0 | 5,619 | 2 | 0 | 5,434 | 11 | 0 |
+| JavaScript | [nodejs/node](https://github.com/nodejs/node) | v25.0.0 to v26.0.0 | 1,213 | 8 | 5 | 46,912 | 95 | 2 |
+| Java | [openjdk/jdk](https://github.com/openjdk/jdk) | jdk-26-ga to jdk-27-ga | 2,349 | 1 | 0 | 69,442 | 79 | 0 |
+| C# | [dotnet/roslyn](https://github.com/dotnet/roslyn) | v10.0.4 to v11.0.0 | 3,329 | 4 | 0 | 20,289 | 39 | 1 |
+| PHP | [php/php-src](https://github.com/php/php-src) | php-8.5.0 to php-8.6.0 | 3,548 | 3 | 5 | 27,816 | 92 | 2 |
+| Shell | [bash](https://git.savannah.gnu.org/git/bash) | bash-5.2 to bash-5.3 | 40 | 2 | 0 | 1,541 | 28 | 0 |
+| C++ | [gcc](https://gcc.gnu.org/git/gcc) | releases/gcc-15.1.0 to releases/gcc-16.1.0 | 8,818 | 12 | 1 | 157,785 | 161 | 1 |
+| HCL | [hashicorp/hcl](https://github.com/hashicorp/hcl) | v2.25.0 to v2.26.0 | 38 | 0 | 0 | 383 | 0 | 0 |
+| Go | [golang/go](https://github.com/golang/go) | go1.26.0 to go1.27.0 | 1,723 | 3 | 0 | 14,833 | 23 | 0 |
+| git | [git/git](https://github.com/git/git) | v2.56.0 to v2.98.0 | 704 | 0 | 0 | 4,846 | 4 | 0 |
 <!-- END TABLE: flagship -->
 
 Replays come from these builds; a replay was rerun with the newest build where its whole-tree `source@1` scan changed, and where its window had to be corrected to start exactly at midnight:
@@ -224,42 +224,87 @@ Groups of at least 150 distinct values, by the script of the letters around the 
 
 ## File census
 
-Leading byte order marks, form feeds and direction marks in the scanned text files, as files. A leading mark is accepted by `source@1` since RULES4B unless it comes before `#!` or with another refusal. Direction marks are counted by the kind of file: localization means a path under a locale directory, a gettext or Fluent file, or CLDR's `common/main` and `common/annotations`.
+Text files in the scanned trees, by case. Since RULES4B, `source@1` accepts a leading byte order mark unless it comes before `#!` or the file has another refusal, and a form feed alone on its line.
 
-<!-- BEGIN TABLE: census -->
-| Repository | Leading BOM | File accepted | File refused | Doubled | Before `#!` | BOM inside | Form feed alone | Indented | Trailing space | Inside a line | Direction marks: localization | Source code | Documentation | Other |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| microsoft/TypeScript | 832 | 825 | 7 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| python/cpython | 164 | 164 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| nodejs/node | 18 | 15 | 3 | 1 | 2 | 6 | 31 | 0 | 0 | 9 | 0 | 4 | 3 | 4 |
-| openjdk/jdk | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | 27 |
-| dotnet/roslyn | 19,176 | 19,141 | 35 | 0 | 1 | 6 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
-| php/php-src | 1 | 1 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 35 | 0 | 0 | 0 | 5 |
-| git.savannah.gnu.org/git/bash | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 1 | 0 | 2 | 0 | 0 | 0 | 0 |
-| gcc.gnu.org/git/gcc | 69 | 65 | 4 | 0 | 1 | 6 | 754 | 12 | 10 | 32 | 0 | 3 | 0 | 0 |
-| golang/go | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| git/git | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| unicode-org/cldr | 13 | 9 | 4 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 31 | 4 | 14 | 23 |
-| virtualvinodh/aksharamukha-python | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 4 |
-| keymanapp/keyboards | 2,085 | 1,909 | 176 | 0 | 0 | 20 | 1 | 0 | 0 | 0 | 0 | 19 | 6 | 49 |
-| googlefonts/lang | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 9 |
-| LibreOffice/translations | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 191 | 0 | 0 | 0 |
-| unicode-org/cldr-json | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 687 |
-| wikimedia/mediawiki | 1 | 1 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 52 | 1 | 1 | 0 |
-| hermitdave/FrequencyWords | 7 | 7 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 |
-| unicode-org/unicodetools | 131 | 65 | 66 | 0 | 0 | 17 | 3 | 0 | 0 | 0 | 0 | 5 | 154 | 0 |
-| google/language-resources | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 |
-| silnrsi/sldr | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 32 |
-| silnrsi/font-padauk | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| kaunghtetsan275/ricelang | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
-| nextcloud/server | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 |
-| mozilla-l10n/firefox-l10n | 7 | 5 | 2 | 0 | 0 | 3 | 3 | 0 | 0 | 0 | 259 | 0 | 0 | 2 |
-| PyThaiNLP/pythainlp | 8 | 7 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Ezhil-Language-Foundation/open-tamil | 3 | 3 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Sefaria/Sefaria-Project | 127 | 123 | 4 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 4 |
-| rosettatype/hyperglot | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 2 |
-| organicmaps/organicmaps | 3 | 3 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 |
-<!-- END TABLE: census -->
+Byte order marks, as files: a leading one and whether `source@1` accepts the file, a doubled one, one before `#!`, and one inside the file:
+
+<!-- BEGIN TABLE: census-bom -->
+| Repository | Leading BOM | Accepted | Refused | Doubled | Before `#!` | Inside |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| microsoft/TypeScript | 832 | 825 | 7 | 0 | 0 | 13 |
+| python/cpython | 164 | 164 | 0 | 0 | 0 | 0 |
+| nodejs/node | 18 | 15 | 3 | 1 | 2 | 6 |
+| openjdk/jdk | 1 | 1 | 0 | 0 | 0 | 0 |
+| dotnet/roslyn | 19,176 | 19,141 | 35 | 0 | 1 | 6 |
+| php/php-src | 1 | 1 | 0 | 0 | 0 | 1 |
+| gcc.gnu.org/git/gcc | 69 | 65 | 4 | 0 | 1 | 6 |
+| golang/go | 0 | 0 | 0 | 0 | 0 | 2 |
+| unicode-org/cldr | 13 | 9 | 4 | 0 | 0 | 0 |
+| keymanapp/keyboards | 2,085 | 1,909 | 176 | 0 | 0 | 20 |
+| LibreOffice/translations | 0 | 0 | 0 | 0 | 0 | 4 |
+| wikimedia/mediawiki | 1 | 1 | 0 | 0 | 0 | 2 |
+| hermitdave/FrequencyWords | 7 | 7 | 0 | 0 | 0 | 29 |
+| unicode-org/unicodetools | 131 | 65 | 66 | 0 | 0 | 17 |
+| google/language-resources | 1 | 1 | 0 | 0 | 0 | 1 |
+| silnrsi/sldr | 1 | 1 | 0 | 0 | 0 | 0 |
+| silnrsi/font-padauk | 3 | 3 | 0 | 0 | 0 | 0 |
+| kaunghtetsan275/ricelang | 0 | 0 | 0 | 0 | 0 | 2 |
+| nextcloud/server | 0 | 0 | 0 | 0 | 0 | 2 |
+| mozilla-l10n/firefox-l10n | 7 | 5 | 2 | 0 | 0 | 3 |
+| PyThaiNLP/pythainlp | 8 | 7 | 1 | 0 | 0 | 2 |
+| Ezhil-Language-Foundation/open-tamil | 3 | 3 | 0 | 0 | 0 | 3 |
+| Sefaria/Sefaria-Project | 127 | 123 | 4 | 0 | 0 | 2 |
+| rosettatype/hyperglot | 0 | 0 | 0 | 0 | 0 | 1 |
+| organicmaps/organicmaps | 3 | 3 | 0 | 0 | 0 | 1 |
+<!-- END TABLE: census-bom -->
+
+Form feeds, as files with at least one line of each kind:
+
+<!-- BEGIN TABLE: census-ff -->
+| Repository | Alone | Indented | Trailing space | Inside a line |
+| --- | ---: | ---: | ---: | ---: |
+| python/cpython | 0 | 0 | 0 | 1 |
+| nodejs/node | 31 | 0 | 0 | 9 |
+| openjdk/jdk | 1 | 0 | 0 | 0 |
+| dotnet/roslyn | 0 | 0 | 0 | 4 |
+| php/php-src | 1 | 0 | 0 | 35 |
+| git.savannah.gnu.org/git/bash | 6 | 1 | 0 | 2 |
+| gcc.gnu.org/git/gcc | 754 | 12 | 10 | 32 |
+| golang/go | 0 | 0 | 0 | 1 |
+| git/git | 8 | 0 | 0 | 0 |
+| unicode-org/cldr | 2 | 0 | 0 | 0 |
+| keymanapp/keyboards | 1 | 0 | 0 | 0 |
+| unicode-org/unicodetools | 3 | 0 | 0 | 0 |
+| mozilla-l10n/firefox-l10n | 3 | 0 | 0 | 0 |
+<!-- END TABLE: census-ff -->
+
+Files with U+200E, U+200F or U+061C, by kind of file. Localization means a path under a locale directory, a gettext or Fluent file, or CLDR's `common/main` and `common/annotations`.
+
+<!-- BEGIN TABLE: census-marks -->
+| Repository | Localization | Source code | Documentation | Other |
+| --- | ---: | ---: | ---: | ---: |
+| nodejs/node | 0 | 4 | 3 | 4 |
+| openjdk/jdk | 0 | 0 | 2 | 27 |
+| php/php-src | 0 | 0 | 0 | 5 |
+| gcc.gnu.org/git/gcc | 0 | 3 | 0 | 0 |
+| unicode-org/cldr | 31 | 4 | 14 | 23 |
+| virtualvinodh/aksharamukha-python | 0 | 0 | 4 | 4 |
+| keymanapp/keyboards | 0 | 19 | 6 | 49 |
+| googlefonts/lang | 18 | 0 | 0 | 9 |
+| LibreOffice/translations | 191 | 0 | 0 | 0 |
+| unicode-org/cldr-json | 0 | 0 | 3 | 687 |
+| wikimedia/mediawiki | 52 | 1 | 1 | 0 |
+| hermitdave/FrequencyWords | 0 | 0 | 29 | 0 |
+| unicode-org/unicodetools | 0 | 5 | 154 | 0 |
+| google/language-resources | 0 | 0 | 0 | 8 |
+| silnrsi/sldr | 0 | 0 | 0 | 32 |
+| kaunghtetsan275/ricelang | 0 | 0 | 0 | 3 |
+| nextcloud/server | 4 | 0 | 0 | 0 |
+| mozilla-l10n/firefox-l10n | 259 | 0 | 0 | 2 |
+| Sefaria/Sefaria-Project | 0 | 2 | 2 | 4 |
+| rosettatype/hyperglot | 29 | 0 | 0 | 2 |
+| organicmaps/organicmaps | 0 | 0 | 0 | 4 |
+<!-- END TABLE: census-marks -->
 
 ## Real defects
 
