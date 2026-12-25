@@ -2296,7 +2296,10 @@ mod tests {
                 edition.emoji_cursor().step(ch).is_some() || edition.text_presentation_base(ch);
             assert_eq!(edition.is_emoji_starter(ch), expected_starter);
         }
-        assert_eq!(edition.compose_pair('e', '\u{0301}').unwrap(), Some('\u{00E9}'));
+        assert_eq!(
+            edition.compose_pair('e', '\u{0301}').unwrap(),
+            Some('\u{00E9}')
+        );
         assert_eq!(
             edition.compose_pair('\u{1100}', '\u{1161}').unwrap(),
             Some('\u{AC00}')

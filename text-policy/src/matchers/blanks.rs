@@ -4,9 +4,9 @@
 
 use bounded_unicode::ScriptSet;
 
+use super::Event;
 use super::context::resolve_script_set;
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
-use super::Event;
 use crate::accounting::Accounting;
 use crate::{Class, Edition, Exhaustion, MatchKind};
 
@@ -210,7 +210,10 @@ impl BlankSubstitutesMachine {
                         let len = scalar.len_utf8();
                         for _ in 0..seg.count {
                             emit(
-                                Event::complete(at..at + len, MatchKind::Scalar { scalar, classes }),
+                                Event::complete(
+                                    at..at + len,
+                                    MatchKind::Scalar { scalar, classes },
+                                ),
                                 acct,
                             )?;
                             at += len;

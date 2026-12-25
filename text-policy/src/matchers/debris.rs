@@ -3,9 +3,9 @@
 //! that no line break falls there.
 
 use super::context::{
-    in_zero_width_run_pub, is_jamo_separation, is_word_joining_window, non_joiner_is_orthographic,
-    non_joiner_unresolved, opens_text_pub, passed_by_debris_test_pub, zwsp_classify_with_after,
-    ZeroWidthSpaceContext,
+    ZeroWidthSpaceContext, in_zero_width_run_pub, is_jamo_separation, is_word_joining_window,
+    non_joiner_is_orthographic, non_joiner_unresolved, opens_text_pub, passed_by_debris_test_pub,
+    zwsp_classify_with_after,
 };
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use super::{Event, Start};
@@ -68,7 +68,14 @@ impl WordJoinersMachine {
                 ) {
                     let classes = self.edition.classes(ch);
                     emit(
-                        Event::repair(start..end, MatchKind::Scalar { scalar: ch, classes }, ""),
+                        Event::repair(
+                            start..end,
+                            MatchKind::Scalar {
+                                scalar: ch,
+                                classes,
+                            },
+                            "",
+                        ),
                         acct,
                     )?;
                 }
@@ -531,7 +538,8 @@ impl PasteDebrisMachine {
             let after = (self.win_len > 1).then(|| self.win[1].0);
             let ahead2 = (self.win_len > 2).then(|| self.win[2].0);
             let ahead3 = (self.win_len > 3).then(|| self.win[3].0);
-            let signature = !self.seen_any && start == 0 && self.start_mode == Start::Input && ch == '\u{FEFF}';
+            let signature =
+                !self.seen_any && start == 0 && self.start_mode == Start::Input && ch == '\u{FEFF}';
             self.seen_any = true;
 
             // Resolve pending deferred runs BEFORE advancing scanner state on `ch` (unless `ch` is

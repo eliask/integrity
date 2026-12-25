@@ -2,12 +2,12 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use crate::Edition;
+use crate::accounting::Accounting;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
+use crate::matchers::Event;
 use crate::matchers::context::{CJK_PUNCTUATION, is_direction_mark};
 use crate::matchers::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
-use crate::matchers::Event;
-use crate::accounting::Accounting;
 use crate::policy::RuleTable;
 use crate::range_value;
 use crate::{Action, BuildError, Exhaustion, MatchKind, RuleId, UnknownId};
@@ -1207,9 +1207,10 @@ impl<'a> RepertoireMachine<'a> {
         }
         is_delegated_to_rules_classes(self.edition, scalar, facts.scalar_classes(), self.delegated)
             || self.scalars.contains(scalar)
-            || self
-                .packs
-                .is_some_and(|p| p.iter().any(|id| id.as_pack().contains(self.tables, scalar)))
+            || self.packs.is_some_and(|p| {
+                p.iter()
+                    .any(|id| id.as_pack().contains(self.tables, scalar))
+            })
     }
 
     /// Fast idle trigger predicate: `true` if `RepertoireMachine` must wake for `scalar`.
@@ -1236,8 +1237,9 @@ impl<'a> RepertoireMachine<'a> {
         boundaries.starts_cluster(last_base);
         let arabic_base =
             !detached && self.arabic && is_arabic_script_letter(self.tables, base_scalar);
-        let base_key = (!detached && last_base == base_scalar && u32::from(base_scalar) < (1 << 14))
-            .then(|| u32::from(base_scalar) << 15);
+        let base_key =
+            (!detached && last_base == base_scalar && u32::from(base_scalar) < (1 << 14))
+                .then(|| u32::from(base_scalar) << 15);
         MarkRunState {
             start,
             last_end: end,

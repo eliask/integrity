@@ -4,8 +4,8 @@ use std::ops::Range;
 
 use bounded_unicode::emoji::{EmojiCursor, SequenceFacts};
 
-use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use super::Event;
+use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind};
 
@@ -14,7 +14,11 @@ const MULTI: SequenceFacts = SINGLE
     .union(SequenceFacts::MINIMALLY_QUALIFIED)
     .union(SequenceFacts::UNQUALIFIED);
 
-pub(super) fn advance(cursor: EmojiCursor, is_root: bool, scalar: char) -> Option<(EmojiCursor, bool)> {
+pub(super) fn advance(
+    cursor: EmojiCursor,
+    is_root: bool,
+    scalar: char,
+) -> Option<(EmojiCursor, bool)> {
     let next = cursor.step(scalar)?;
     let accepted = next
         .facts()

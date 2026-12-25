@@ -3,9 +3,9 @@
 
 use bounded_unicode::MajorCategory;
 
+use super::Event;
 use super::context::is_registered_variation;
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
-use super::Event;
 use crate::accounting::Accounting;
 use crate::{Class, Edition, Exhaustion, MatchKind, range_value};
 

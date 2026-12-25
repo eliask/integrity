@@ -16,6 +16,7 @@ pub(crate) const fn is_direction_mark(scalar: char) -> bool {
 }
 
 #[cfg(test)]
+#[cfg(all(test, feature = "edition-u18"))]
 pub(crate) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
     edition.classes(scalar).contains(Class::WhiteSpace) && !is_line_break(scalar)
 }
@@ -35,6 +36,7 @@ pub(crate) fn is_line_end_space(edition: Edition, scalar: char) -> bool {
 /// and U+000D CARRIAGE RETURN. Exotic controls and separators (U+000B, U+000C, U+0085, U+1680,
 /// U+2028, U+2029) are left for their own rules.
 #[cfg(test)]
+#[cfg(all(test, feature = "edition-u18"))]
 pub(crate) fn is_outer_whitespace(edition: Edition, scalar: char) -> bool {
     matches!(scalar, '\n' | '\r') || is_line_end_space(edition, scalar)
 }
@@ -174,7 +176,9 @@ pub(crate) fn zwsp_classify_with_after(
     match (word_break, seen_zwsp_before) {
         (true, false) => ZeroWidthSpaceContext::WordBreak,
         (true, true) => ZeroWidthSpaceContext::RepeatedWordBreak,
-        (false, false) if is_jamo_separation(before, after) => ZeroWidthSpaceContext::JamoSeparation,
+        (false, false) if is_jamo_separation(before, after) => {
+            ZeroWidthSpaceContext::JamoSeparation
+        }
         (false, _)
             if before.zip(after).is_some_and(|(virama, letter)| {
                 is_virama(edition, virama) && shares_virama_script(edition, virama, letter)

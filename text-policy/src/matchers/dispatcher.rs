@@ -76,7 +76,7 @@ pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB
 const CLUSTER_RULES_MASK: u64 = rule_bit(RuleId::EMOJI_V1) | rule_bit(RuleId::INVISIBLES_V1);
 
 /// Mask of every rule handled by the fused dispatcher.
-#[cfg(test)]
+#[cfg(all(test, feature = "edition-u18"))]
 pub(crate) const FUSED_RULES_MASK: u64 = STATELESS_RULES_MASK | STEP3_STATEFUL_MASK;
 
 /// Rules whose trigger or stateless check reads `ScalarFacts` (`common_props.lookup`).
@@ -291,24 +291,21 @@ pub(crate) fn run_single_step3_rule(
     emit: &mut RuleSink<'_>,
 ) -> Result<(), Exhaustion> {
     match rule {
-        RuleId::BIDI_CONTROLS_V1 => {
-            run_single_stateless::<{ RuleId::BIDI_CONTROLS_V1.index() }, true>(
-                edition, text, acct, emit,
-            )
-        }
-        RuleId::DIRECTION_MARKS_V1 => {
-            run_single_stateless::<{ RuleId::DIRECTION_MARKS_V1.index() }, false>(
-                edition, text, acct, emit,
-            )
-        }
+        RuleId::BIDI_CONTROLS_V1 => run_single_stateless::<
+            { RuleId::BIDI_CONTROLS_V1.index() },
+            true,
+        >(edition, text, acct, emit),
+        RuleId::DIRECTION_MARKS_V1 => run_single_stateless::<
+            { RuleId::DIRECTION_MARKS_V1.index() },
+            false,
+        >(edition, text, acct, emit),
         RuleId::CONTROLS_V1 => {
             run_single_stateless::<{ RuleId::CONTROLS_V1.index() }, true>(edition, text, acct, emit)
         }
-        RuleId::CONTROLS_EXCEPT_LF_V1 => {
-            run_single_stateless::<{ RuleId::CONTROLS_EXCEPT_LF_V1.index() }, true>(
-                edition, text, acct, emit,
-            )
-        }
+        RuleId::CONTROLS_EXCEPT_LF_V1 => run_single_stateless::<
+            { RuleId::CONTROLS_EXCEPT_LF_V1.index() },
+            true,
+        >(edition, text, acct, emit),
         RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => {
             run_single_hybrid::<{ RuleId::CONTROLS_EXCEPT_TAB_LF_V1.index() }, _, CTX_NONE>(
                 edition,
@@ -336,41 +333,33 @@ pub(crate) fn run_single_step3_rule(
                 edition, text, acct, emit,
             )
         }
-        RuleId::PRIVATE_USE_V1 => {
-            run_single_stateless::<{ RuleId::PRIVATE_USE_V1.index() }, true>(
-                edition, text, acct, emit,
-            )
-        }
-        RuleId::UNASSIGNED_V1 => {
-            run_single_stateless::<{ RuleId::UNASSIGNED_V1.index() }, true>(
-                edition, text, acct, emit,
-            )
-        }
-        RuleId::OBJECT_REPLACEMENTS_V1 => {
-            run_single_stateless::<{ RuleId::OBJECT_REPLACEMENTS_V1.index() }, false>(
-                edition, text, acct, emit,
-            )
-        }
-        RuleId::REPLACEMENT_CHARACTERS_V1 => {
-            run_single_stateless::<{ RuleId::REPLACEMENT_CHARACTERS_V1.index() }, false>(
-                edition, text, acct, emit,
-            )
-        }
+        RuleId::PRIVATE_USE_V1 => run_single_stateless::<{ RuleId::PRIVATE_USE_V1.index() }, true>(
+            edition, text, acct, emit,
+        ),
+        RuleId::UNASSIGNED_V1 => run_single_stateless::<{ RuleId::UNASSIGNED_V1.index() }, true>(
+            edition, text, acct, emit,
+        ),
+        RuleId::OBJECT_REPLACEMENTS_V1 => run_single_stateless::<
+            { RuleId::OBJECT_REPLACEMENTS_V1.index() },
+            false,
+        >(edition, text, acct, emit),
+        RuleId::REPLACEMENT_CHARACTERS_V1 => run_single_stateless::<
+            { RuleId::REPLACEMENT_CHARACTERS_V1.index() },
+            false,
+        >(edition, text, acct, emit),
         RuleId::SOFT_HYPHENS_V1 => {
             run_single_stateless::<{ RuleId::SOFT_HYPHENS_V1.index() }, false>(
                 edition, text, acct, emit,
             )
         }
-        RuleId::HYPHEN_VARIANTS_V1 => {
-            run_single_stateless::<{ RuleId::HYPHEN_VARIANTS_V1.index() }, false>(
-                edition, text, acct, emit,
-            )
-        }
-        RuleId::LATIN_LIGATURES_V1 => {
-            run_single_stateless::<{ RuleId::LATIN_LIGATURES_V1.index() }, false>(
-                edition, text, acct, emit,
-            )
-        }
+        RuleId::HYPHEN_VARIANTS_V1 => run_single_stateless::<
+            { RuleId::HYPHEN_VARIANTS_V1.index() },
+            false,
+        >(edition, text, acct, emit),
+        RuleId::LATIN_LIGATURES_V1 => run_single_stateless::<
+            { RuleId::LATIN_LIGATURES_V1.index() },
+            false,
+        >(edition, text, acct, emit),
         RuleId::SOURCE_CONTROLS_V1 => run_single_machine::<_, CTX_PREV>(
             edition,
             text,
@@ -589,8 +578,7 @@ impl<'r> FusedDispatcher<'r> {
     ) -> Self {
         let enabled_stateless = rule_mask & STATELESS_RULES_MASK;
         let enabled_stateful = rule_mask & STEP3_STATEFUL_MASK;
-        let rep_machine =
-            repertoire.map(|(rep, del)| RepertoireMachine::new(edition, rep, del));
+        let rep_machine = repertoire.map(|(rep, del)| RepertoireMachine::new(edition, rep, del));
         // `blank@1` starts awake so it inspects scalar 0 and deactivates permanently on the first
         // non-blank scalar.
         let active_state_mask = enabled_stateful & rule_bit(RuleId::BLANK_V1);
@@ -654,7 +642,11 @@ impl<'r> FusedDispatcher<'r> {
         &mut self,
         chunk: &str,
         acct: &mut Accounting<'_>,
-        emit: &mut dyn FnMut(PolicyMatcher, Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+        emit: &mut dyn FnMut(
+            PolicyMatcher,
+            Event<'_>,
+            &mut Accounting<'_>,
+        ) -> Result<(), Exhaustion>,
     ) -> Result<(), Exhaustion> {
         let has_rep = self.repertoire.is_some();
         let enabled_all = self.enabled_stateless | self.enabled_stateful;
@@ -859,8 +851,15 @@ impl<'r> FusedDispatcher<'r> {
                             let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
                                 emit(PolicyMatcher::Rule($rule), ev, a)
                             };
-                            self.$machine
-                                .push_scalar(scalar, facts, &self.ctx, at, end, acct, &mut rule_emit)?;
+                            self.$machine.push_scalar(
+                                scalar,
+                                facts,
+                                &self.ctx,
+                                at,
+                                end,
+                                acct,
+                                &mut rule_emit,
+                            )?;
                             if self.$machine.is_permanently_done() {
                                 self.enabled_stateful &= !rule_bit($rule);
                                 self.active_state_mask &= !rule_bit($rule);
@@ -902,9 +901,8 @@ impl<'r> FusedDispatcher<'r> {
             if let Some(rep) = &mut self.repertoire
                 && (!rep.is_idle() || rep.triggers(scalar, facts))
             {
-                let mut rep_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
-                    emit(PolicyMatcher::Repertoire, ev, a)
-                };
+                let mut rep_emit =
+                    |ev: Event<'_>, a: &mut Accounting<'_>| emit(PolicyMatcher::Repertoire, ev, a);
                 rep.push_scalar(scalar, facts, &self.ctx, at, end, acct, &mut rep_emit)?;
                 if rep.is_idle() {
                     self.active_state_mask &= !REPERTOIRE_BIT;
@@ -949,15 +947,18 @@ impl<'r> FusedDispatcher<'r> {
     pub(crate) fn finish(
         &mut self,
         acct: &mut Accounting<'_>,
-        emit: &mut dyn FnMut(PolicyMatcher, Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+        emit: &mut dyn FnMut(
+            PolicyMatcher,
+            Event<'_>,
+            &mut Accounting<'_>,
+        ) -> Result<(), Exhaustion>,
     ) -> Result<(), Exhaustion> {
         let end = self.offset;
         if let Some(rep) = &mut self.repertoire
             && !rep.is_idle()
         {
-            let mut rep_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
-                emit(PolicyMatcher::Repertoire, ev, a)
-            };
+            let mut rep_emit =
+                |ev: Event<'_>, a: &mut Accounting<'_>| emit(PolicyMatcher::Repertoire, ev, a);
             rep.finish(end, acct, &mut rep_emit)?;
             self.active_state_mask &= !REPERTOIRE_BIT;
         }
@@ -1035,8 +1036,7 @@ mod tests {
             );
 
             // Stateless checks
-            if classes.contains(Class::BidiControl)
-                && !super::super::context::is_direction_mark(ch)
+            if classes.contains(Class::BidiControl) && !super::super::context::is_direction_mark(ch)
             {
                 assert_ne!(
                     covered & rule_bit(RuleId::BIDI_CONTROLS_V1),

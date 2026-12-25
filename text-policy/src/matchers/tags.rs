@@ -1,7 +1,7 @@
 //! `tag-payloads@1`: runs of tag letters outside an RGI flag tag sequence.
 
-use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use super::Event;
+use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind};
 
@@ -74,7 +74,10 @@ impl RuleMachine for TagPayloadsMachine {
                     .and_then(|id| std::str::from_utf8(id).ok())
                     .is_some_and(|id| self.edition.unicode().is_rgi_flag_id(id));
             if !flag {
-                emit(Event::complete(run.start..start, MatchKind::TagPayload), acct)?;
+                emit(
+                    Event::complete(run.start..start, MatchKind::TagPayload),
+                    acct,
+                )?;
             }
         }
         Ok(())

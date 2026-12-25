@@ -5,8 +5,8 @@ use std::ops::Range;
 
 use bounded_unicode::{JoiningType, MajorCategory, ScriptSet};
 
-use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use super::Event;
+use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind};
 
@@ -354,7 +354,8 @@ impl RuleMachine for MixedScriptWordsMachine {
                 }
                 _ => {
                     // Still inside the unspaced run (mark, empty-script letter, or unspaced letter).
-                    let joins = scripts.is_some() && facts.joining_type() == JoiningType::JoinCausing;
+                    let joins =
+                        scripts.is_some() && facts.joining_type() == JoiningType::JoinCausing;
                     fork.branch_a
                         .feed_scripts(scripts, end, self.word_script_groups, joins);
                     let concrete = scripts.filter(|s| !s.is_empty());

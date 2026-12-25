@@ -1,9 +1,9 @@
 //! Resumable `RuleMachine` implementations for line breaks, whitespace runs, and blank fields.
 
+use super::Event;
 use super::blanks::is_blank_rendering;
 use super::context::is_line_break;
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
-use super::Event;
 use crate::accounting::Accounting;
 use crate::{Exhaustion, MatchKind};
 

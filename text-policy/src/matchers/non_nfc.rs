@@ -73,9 +73,12 @@ impl NonNfcMachine {
         } else {
             let mut meter = AccountingMatchMeter(acct);
             self.scratch.clear();
-            self.edition
-                .unicode()
-                .nfc_scalars_into(&self.small, &mut meter, &mut self.scratch, &mut self.composed)?;
+            self.edition.unicode().nfc_scalars_into(
+                &self.small,
+                &mut meter,
+                &mut self.scratch,
+                &mut self.composed,
+            )?;
             !self.small.chars().eq(self.composed.iter().copied())
         };
         let seg_start = self.seg_start;
@@ -172,7 +175,12 @@ impl NonNfcMachine {
             let unicode = self.edition.unicode();
             let mut meter = AccountingMatchMeter(acct);
             self.scratch.clear();
-            unicode.nfc_scalars_into(&self.small, &mut meter, &mut self.scratch, &mut self.composed)?;
+            unicode.nfc_scalars_into(
+                &self.small,
+                &mut meter,
+                &mut self.scratch,
+                &mut self.composed,
+            )?;
             if !self.small.chars().eq(self.composed.iter().copied()) {
                 self.stream_changed = true;
             } else {

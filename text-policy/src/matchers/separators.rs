@@ -4,9 +4,9 @@
 
 use bounded_unicode::{Script, ScriptSet};
 
+use super::Event;
 use super::context::{CJK_PUNCTUATION, cjk_scripts, is_fullwidth_ascii};
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
-use super::Event;
 use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind};
 
@@ -99,8 +99,8 @@ impl SeparatorsMachine {
                 end,
                 prev_ogam,
             } => {
-                let has_ogam =
-                    prev_ogam || after.is_some_and(|next| is_ogham_letter(self.edition, self.ogam, next));
+                let has_ogam = prev_ogam
+                    || after.is_some_and(|next| is_ogham_letter(self.edition, self.ogam, next));
                 if !has_ogam && self.separators {
                     let scalar = '\u{1680}';
                     let kind = MatchKind::Scalar {
@@ -117,8 +117,9 @@ impl SeparatorsMachine {
                 prev_cjk,
             } => {
                 let has_cjk = prev_cjk
-                    || after
-                        .is_some_and(|next| is_cjk_context_scalar(self.edition, self.cjk_scripts, next));
+                    || after.is_some_and(|next| {
+                        is_cjk_context_scalar(self.edition, self.cjk_scripts, next)
+                    });
                 if !has_cjk {
                     let len = '\u{3000}'.len_utf8();
                     let classes = self.edition.classes('\u{3000}');
@@ -193,9 +194,9 @@ impl RuleMachine for SeparatorsMachine {
             }
             '\u{3000}' => {
                 let prev_cjk = !prev_was_space_sep
-                    && ctx
-                        .prev_non_mark
-                        .is_some_and(|prev| is_cjk_context_scalar(self.edition, self.cjk_scripts, prev));
+                    && ctx.prev_non_mark.is_some_and(|prev| {
+                        is_cjk_context_scalar(self.edition, self.cjk_scripts, prev)
+                    });
                 self.state = SepState::Ideographic {
                     start,
                     count: 1,

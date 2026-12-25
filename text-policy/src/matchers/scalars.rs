@@ -6,9 +6,9 @@ use std::ops::Range;
 
 use bounded_unicode::MajorCategory;
 
+use super::Event;
 use super::context::is_direction_mark;
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext, rule_bit};
-use super::Event;
 use crate::accounting::Accounting;
 use crate::editions::bmp_page_hit;
 use crate::{Class, Classes, Edition, Exhaustion, MatchKind, RuleId, range_value};

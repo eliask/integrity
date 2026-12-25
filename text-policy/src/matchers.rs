@@ -134,11 +134,9 @@ pub(crate) fn run(
         Matcher::Rule(rule) => {
             dispatcher::run_single_step3_rule(edition, text, start, rule, acct, &mut sink)
         }
-        Matcher::Repertoire(repertoire, delegated) => {
-            crate::profile::repertoire::run_repertoire(
-                edition, repertoire, delegated, text, acct, &mut sink,
-            )
-        }
+        Matcher::Repertoire(repertoire, delegated) => crate::profile::repertoire::run_repertoire(
+            edition, repertoire, delegated, text, acct, &mut sink,
+        ),
     }
 }
 
