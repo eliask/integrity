@@ -1,6 +1,6 @@
 # bounded-unicode
 
-`bounded-unicode` is a zero-dependency, `#![forbid(unsafe_code)]` Rust crate for edition-pinned Unicode properties, extended grapheme segmentation, NFC normalization with bounded scratch storage, and emoji sequence facts. It decouples text processing from the Rust compiler's own Unicode tables so upgrades stay explicit.
+`bounded-unicode` is a zero-dependency Rust crate (no `unsafe` code, enforced by `#![forbid(unsafe_code)]`) for edition-pinned Unicode properties, extended grapheme segmentation, canonical normalization (NFC) with bounded scratch storage, and emoji sequence facts. It decouples text processing from the Rust compiler's own Unicode tables so upgrades stay explicit.
 
 All Unicode queries and algorithms in this workspace crate dispatch through `Edition` handles. The algorithms take time linear in their input, or n log n where normalization sorts a run of combining marks, so callers bound the work by bounding the input. Normalization asks a dyn-compatible `Meter` before its scratch buffers grow, so callers can bound its storage as well.
 
@@ -10,7 +10,7 @@ All Unicode queries and algorithms in this workspace crate dispatch through `Edi
 - **Properties and opaque sets (`Edition::scalar_classes`, `ScalarClasses`, `Edition::is_mark`, `Edition::joining_type`, `Edition::letter_scripts`, `Script`, `ScriptSet`):** Provides general-category and binary flags, Arabic/Syriac joining types, CLDR Annex C flag-tag checks, and opaque property/script set operations without exposing generated bit layouts across crate boundaries.
 - **Grapheme segmentation (`Edition::grapheme_boundaries`, `Edition::grapheme_clusters`):** Default extended grapheme cluster boundaries per UAX #29 revision 49.
 - **Canonical normalization (`Edition::normalization_changes`, `Edition::normalization_changes_with_scratch`, `Edition::nfc_scalars`, `Edition::nfc_scalars_into`, `NormalizationScratch`):** Segment-by-segment UAX #15 revision 58 NFC normalization and decomposition helpers, with caller-owned bounded scratch storage whose growth each call reserves through `Meter`.
-- **Emoji sequence facts (`Edition::emoji_cursor`, `EmojiCursor`, `emoji::SequenceFacts`):** RGI, variation, qualification, and CLDR Annex C flag-tag sequence facts per UTS #51 revision 31.
+- **Emoji sequence facts (`Edition::emoji_cursor`, `EmojiCursor`, `emoji::SequenceFacts`):** Recommended for General Interchange (RGI), variation, qualification, and CLDR Annex C (flag-tag sequence) facts per UTS #51 revision 31.
 
 ## Table reproducibility and verification
 
@@ -19,7 +19,7 @@ Committed lookup tables are regenerated directly from the pinned upstream data i
 - Property, script, grapheme, emoji, and manifest tables: [`tools/generate_properties.py`](tools/generate_properties.py)
 - Normalization tables: [`src/normalization/generate.rs`](src/normalization/generate.rs)
 
-[The repository gate](../scripts/gate.sh) checks every vendored UCD SHA-256 digest, verifies byte-for-byte regeneration of all generated Rust modules, and compares scalar property tables across all 1,112,064 scalars against ICU4X via the workspace oracle.
+[The repository gate](../scripts/gate.sh) checks every vendored UCD SHA-256 digest, verifies byte-for-byte regeneration of all generated Rust modules, and compares scalar property tables across all 1,112,064 scalars against ICU4X.
 
 ## Licensing and specifications
 
