@@ -1413,3 +1413,46 @@ fn replacement_character_warns_as_unusual_text() {
     assert!(next_step.contains("lost"), "{next_step:?}");
     assert!(next_step.contains("source"), "{next_step:?}");
 }
+
+#[test]
+fn review_mixed_script_word_through_alm_with_arabic_letters() {
+    let text = "\u{0633}\u{0644}\u{061C}a";
+    let found = string(text);
+    assert_eq!(found.outcome(), Outcome::Attention);
+    assert!(found.locations().items().iter().any(|loc| {
+        loc.reason() == Reason::DirectionMarkInWord
+            && loc.secondary().contains(Reason::MixedScriptWord)
+    }));
+
+    // Verify odd-letter breakdown excludes U+061C directly via the policy API.
+    let edition = Edition::U18_0_2026;
+    let policy = text_policy::PolicyBuilder::new(edition)
+        .repertoire(text_policy::Repertoire::packs(
+            text_policy::PackId::ARABIC_SCRIPT_V1.into(),
+        ))
+        .action(
+            text_policy::RuleId::MIXED_SCRIPT_WORDS_V1,
+            text_policy::Action::Reject,
+        )
+        .action(
+            text_policy::RuleId::DIRECTION_MARKS_V1,
+            text_policy::Action::Reject,
+        )
+        .build()
+        .unwrap();
+    let Admission::Refuse(refused) = policy.admit(text, &OPTIONS).unwrap() else {
+        panic!("expected refusal for {text:?}");
+    };
+    let mixed = refused
+        .findings(edition)
+        .iter()
+        .find(|f| f.word_letters(edition, Input::str(text)).unwrap().is_some())
+        .unwrap();
+    let letters = mixed
+        .word_letters(edition, Input::str(text))
+        .unwrap()
+        .unwrap();
+    assert_eq!(letters.majority().unwrap().name(), "Arabic");
+    let odd: Vec<char> = letters.odd().items().iter().map(|l| l.scalar()).collect();
+    assert_eq!(odd, ['a']);
+}

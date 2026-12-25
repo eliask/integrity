@@ -4799,3 +4799,74 @@ fn refuse_hidden_deletions_refuses_only_hidden_deletions_and_keeps_substitutions
         ["invisibles@1 E[2,5)", "paste-debris@1 E[2,5)"]
     );
 }
+
+#[test]
+fn mixed_script_words_through_alm_with_arabic_script_pack() {
+    let edition = Edition::U18_0_2026;
+    let arab_only = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    // Pure Arabic words (and Arabic-Indic digits) containing U+061C pass.
+    for ok in [
+        "\u{0633}\u{0644}\u{061C}\u{0627}\u{0645}",
+        "\u{0633}\u{0644}\u{061C}\u{0661}\u{0627}",
+    ] {
+        assert!(passes(&arab_only, ok), "{ok:?}");
+    }
+
+    let arab_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::ARABIC_SCRIPT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
+        ))
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    // U+061C's Script_Extensions (Arab Syrc Thaa) does not trigger a false mix in Latin or Arabic.
+    assert!(passes(
+        &arab_latin,
+        "\u{0633}\u{0644}\u{061C}\u{0627}\u{0645}"
+    ));
+    assert!(passes(&arab_latin, "pay\u{061C}pal"));
+    // Arabic + Latin joined by U+061C is refused as one whole mixed-script word.
+    for mixed in ["\u{0633}\u{0644}\u{061C}abc", "a\u{061C}\u{0633}\u{0644}"] {
+        let expected = format!("mixed-script-words@1 E[0,{})", mixed.len());
+        assert_eq!(
+            witnesses(&refuse(&arab_latin, mixed)),
+            [expected],
+            "{mixed:?}"
+        );
+    }
+
+    // Under label@1:arabic-script@1,latin-text@1, direction-marks@1 and mixed-script-words@1
+    // both refuse with no duplicate repertoire@1 refusal on U+061C.
+    let label_arab_latin = PolicyBuilder::new(edition)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::ARABIC_SCRIPT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
+        ))
+        .build()
+        .unwrap();
+    let label_refused = refuse(&label_arab_latin, "\u{0633}\u{0644}\u{061C}abc");
+    assert_eq!(
+        witnesses(&label_refused),
+        ["mixed-script-words@1 E[0,9)", "direction-marks@1 E[4,6)"]
+    );
+
+    // Without invisibles@1 or direction-marks@1, U+061C is refused by repertoire@1.
+    let no_cf_rule = PolicyBuilder::new(edition)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+    assert_eq!(
+        witnesses(&refuse(
+            &no_cf_rule,
+            "\u{0633}\u{0644}\u{061C}\u{0627}\u{0645}"
+        )),
+        ["repertoire@1 E[4,6)"]
+    );
+}
