@@ -4,7 +4,9 @@
 //! exports none of them, and a caller reaches them through the exact-version function table
 //! that the stable [`tp_experimental_api`] returns, or `NULL` when the library has no such tier.
 //! A WebAssembly module also exports them by name, since JavaScript calls exports, not C
-//! function pointers. Inspection results also carry the inspection format tag.
+//! function pointers. Inspection results also carry the inspection format tag. Every JSON document
+//! is record JSON, as the header defines it: RFC 8785's form, except that each character of the
+//! output-safety set that comes from the input is a lowercase `\uXXXX` escape.
 #![allow(unsafe_code)]
 #![deny(
     unsafe_op_in_unsafe_fn,
@@ -493,6 +495,9 @@ pub struct TpAdmission {
 pub struct TpInspection {
     outcome: InspectionOutcome,
     edition: Edition,
+    /// The input's form, which a malformed input's record names; a complete inspection's record
+    /// takes it from the inspection.
+    ingress: json::Ingress,
 }
 
 /// Opaque single-owner `review@1` result, with the request that made it. The result is always
@@ -940,7 +945,7 @@ pub extern "C" fn tp_abi_version() -> u32 {
     TP_ABI_VERSION
 }
 
-/// Write a canonical JSON array of the editions this build installs, oldest first, into `out_buf`.
+/// Write the editions this build installs as a record JSON array, oldest first, into `out_buf`.
 ///
 /// # Safety
 /// - `out_len` must be non-null and writable.
@@ -994,7 +999,7 @@ pub unsafe extern "C" fn tp_policy_options_for_input(
     })
 }
 
-/// Write the shared catalogue, with the editions this build installs, as canonical JSON.
+/// Write the shared catalogue, with the editions this build installs, as record JSON.
 ///
 /// # Safety
 /// - `out_len` must be non-null and writable.
@@ -1371,7 +1376,7 @@ pub unsafe extern "C" fn tp_policy_string(
     })
 }
 
-/// Write what `policy` is made of as canonical JSON, in the form the bindings' builders take:
+/// Write what `policy` is made of as record JSON, in the form the bindings' builders take:
 /// `{"actions":{"id":"reject"|"repair",...},"bom":"text"|"strip","edition":"id",
 /// "limits":{"unit":{"max":N,"min":N},...},"repertoire":"any"|["pack",...]}`.
 ///
@@ -1954,7 +1959,7 @@ pub unsafe extern "C" fn tp_admission_accepted_utf8(
     })
 }
 
-/// Write the admission as canonical JSON: the accepted record of a pass, without its text, or
+/// Write the admission as record JSON: the accepted record of a pass, without its text, or
 /// the refusal record.
 ///
 /// # Safety
@@ -2447,7 +2452,7 @@ pub unsafe extern "C" fn tp_admission_finding_count(
     })
 }
 
-/// Experimental: write the refusal's findings as canonical JSON.
+/// Experimental: write the refusal's findings as record JSON.
 ///
 /// # Safety
 /// - `admission` must be `NULL` or point to a live `TpAdmission`.
@@ -2526,7 +2531,12 @@ unsafe fn inspect(
                 .scalars(kept(request.scalars)),
         );
     let outcome = inspection::inspect(input, &request, &options).map_err(operation_status)?;
-    try_box(TpInspection { outcome, edition }).ok_or(TP_STATUS_ALLOCATION_FAILED)
+    try_box(TpInspection {
+        outcome,
+        edition,
+        ingress: json::Ingress::of(&input),
+    })
+    .ok_or(TP_STATUS_ALLOCATION_FAILED)
 }
 
 /// The rules and packs `request` asks an inspection to count: every rule, or the comma-separated
@@ -2646,7 +2656,7 @@ pub unsafe extern "C" fn tp_inspection_outcome(
     }
 }
 
-/// Write the inspection as canonical JSON: the inspection record, or where the input stops being
+/// Write the inspection as record JSON: the inspection record, or where the input stops being
 /// well formed.
 ///
 /// # Safety
@@ -2681,7 +2691,7 @@ pub unsafe extern "C" fn tp_inspection_json(
                         records::inspection(sink, style, counted)
                     }
                     InspectionOutcome::InvalidEncoding(failure) => {
-                        json::encoding_failure(sink, failure)
+                        json::encoding_failure(sink, failure, &inspection.ingress)
                     }
                 }
             })
@@ -3008,10 +3018,15 @@ fn cleaning_handle(
     Ok(try_box(handle).ok_or(TP_STATUS_ALLOCATION_FAILED)?)
 }
 
-/// The result of a transform that stopped: a handle for a malformed input, else why it stopped.
-fn transform_stop(error: TransformError, recipe: &Recipe) -> Result<*mut TpCleaning, Stop> {
+/// The result of a transform that stopped: a handle for a malformed input, whose record names
+/// `ingress`, else why it stopped.
+fn transform_stop(
+    error: TransformError,
+    recipe: &Recipe,
+    ingress: &json::Ingress,
+) -> Result<*mut TpCleaning, Stop> {
     match error {
-        TransformError::InvalidEncoding(failure) => malformed_handle(&failure),
+        TransformError::InvalidEncoding(failure) => malformed_handle(&failure, ingress),
         TransformError::Unavailable { operation } => Err(Stop::Unavailable {
             index: operation,
             operation: recipe
@@ -3025,11 +3040,14 @@ fn transform_stop(error: TransformError, recipe: &Recipe) -> Result<*mut TpClean
     }
 }
 
-fn malformed_handle(failure: &EncodingFailure) -> Result<*mut TpCleaning, Stop> {
+fn malformed_handle(
+    failure: &EncodingFailure,
+    ingress: &json::Ingress,
+) -> Result<*mut TpCleaning, Stop> {
     let handle = TpCleaning {
         proposed: None,
         admission: None,
-        record: render(|sink| json::malformed_input(sink, failure))?,
+        record: render(|sink| json::malformed_input(sink, failure, ingress))?,
     };
     Ok(try_box(handle).ok_or(TP_STATUS_ALLOCATION_FAILED)?)
 }
@@ -3067,7 +3085,7 @@ unsafe fn run_recipe(
                     .map_err(changes_status)?;
                 cleaning_handle(&transformed, Some(&changes), unit, &ingress, None)
             }
-            Err(error) => transform_stop(error, &recipe),
+            Err(error) => transform_stop(error, &recipe, &ingress),
         };
     };
     if policy.edition() != recipe.edition() {
@@ -3096,7 +3114,19 @@ unsafe fn run_recipe(
                 Some(admission),
             )
         }
-        Err(error) => transform_stop(error, &recipe),
+        Err(TransformError::InvalidEncoding(failure)) => {
+            // Decoding followed the policy's byte-order-mark handling, so the signature it
+            // consumed is the one admission records for the same input.
+            let Ok(Admission::Refuse(refused)) = policy.admit(input, &options) else {
+                return Err(TP_STATUS_INTERNAL_ERROR.into());
+            };
+            let ingress = json::Ingress {
+                signature: refused.ingress().consumed_signature(),
+                ..ingress
+            };
+            malformed_handle(&failure, &ingress)
+        }
+        Err(error) => transform_stop(error, &recipe, &ingress),
     }
 }
 
@@ -3326,7 +3356,7 @@ pub unsafe extern "C" fn tp_cleaning_admission(cleaning: *const TpCleaning) -> *
         .map_or(ptr::null(), ptr::from_ref)
 }
 
-/// Write the cleaning record as canonical JSON: the net changes and the history, or where a
+/// Write the cleaning record as record JSON: the net changes and the history, or where a
 /// malformed input stops being well formed.
 ///
 /// # Safety

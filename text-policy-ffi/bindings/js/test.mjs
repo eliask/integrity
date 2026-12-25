@@ -84,6 +84,68 @@ function refusalRecord({ at, counts, diagnostic, ingress, violations }) {
 
 const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATUS_INPUT_TOO_LARGE;
 
+const GUARANTEES_URL = new URL("text-policy/docs/guarantees.md", REPO_ROOT);
+
+/**
+ * The identifiers in the code spans of the stability inventory's bullets that start with
+ * `surface`, such as "JavaScript". A span such as `STATUS_` names every identifier with that
+ * prefix; a span naming a file or package, such as `text-policy.d.ts`, names none.
+ */
+async function inventoryNames(surface) {
+  const text = await readFile(GUARANTEES_URL, "utf8");
+  const section = text.split("\n## Stability tiers\n")[1].split("\n## ")[0];
+  const names = new Set();
+  for (const [, bullet] of section.matchAll(/^- (.*)\n {2}- \*\*Tier\.\*\* .*$/gm)) {
+    if (!bullet.startsWith(surface)) continue;
+    for (const [, span] of bullet.matchAll(/`([^`]+)`/g)) {
+      if (span.includes("-")) continue;
+      for (const [name] of span.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)) names.add(name);
+    }
+  }
+  return names;
+}
+
+test("the stability inventory lists every JavaScript export", async () => {
+  const listed = await inventoryNames("JavaScript");
+  const prefixes = [...listed].filter((name) => name.endsWith("_"));
+  const covered = (name) => listed.has(name) || prefixes.some((prefix) => name.startsWith(prefix));
+  const methods = (object) => Object.getOwnPropertyNames(object).filter((name) => name !== "constructor");
+  const exported = withPolicy(LABEL_ANY, (policy) => [
+    ...Object.keys(binding),
+    ...Object.keys(tp),
+    ...Object.keys(tp.Policy),
+    ...Object.keys(tp.wasm),
+    ...methods(Object.getPrototypeOf(policy)),
+    "forMaxInput",
+  ]);
+  assert.deepEqual(exported.filter((name) => !covered(name)), [], "exports guarantees.md does not list");
+  // What a listed name can be: an export, a member of a refusal or an error, or a module name.
+  const refused = withPolicy(LABEL_ANY, (policy) => policy.admit("a\u202Eb", tp.Options.forMaxInput(64)));
+  const error = (() => {
+    try {
+      tp.Policy.parse("tp1:");
+    } catch (err) {
+      return err;
+    }
+    throw new Error("a bad pin parsed");
+  })();
+  const members = new Set([
+    ...exported,
+    ...Object.keys(refused),
+    ...Object.keys(refused.violations),
+    "total",
+    "truncated",
+    ...Object.keys(error),
+    ...methods(TextPolicyError.prototype),
+  ]);
+  assert.deepEqual(
+    [...listed].filter((name) => !members.has(name) && !name.endsWith("_")),
+    [],
+    "names guarantees.md lists that the binding lacks",
+  );
+  assert.deepEqual(prefixes.filter((prefix) => !exported.some((name) => name.startsWith(prefix))), []);
+});
+
 test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.deepEqual(
     [ABI_VERSION_MAJOR, ABI_VERSION_MINOR, EXPERIMENTAL_ABI_VERSION, INSPECTION_FORMAT],
@@ -185,6 +247,7 @@ test("inspect counts each Script_Extensions value once", () => {
     outcome: INSPECTION_INVALID_ENCODING,
     error: "unpaired_low_surrogate",
     format: INSPECTION_FORMAT,
+    ingress: { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" },
     location: { kind: "exact", span: [1, 2] },
   });
   assert.throws(() => tp.inspect(EDITION_ID, text, {}), TypeError);
@@ -1379,7 +1442,13 @@ test("every result names its outcome, as a log line shows it", () => {
     assert.equal(policy.admit("a\u202Eb", options).outcome, "refuse");
     assert.equal(JSON.parse(JSON.stringify(policy.admit("a", options))).outcome, tp.OUTCOME_PASS);
     assert.equal(policy.clean(REMOVE_ETX, "a\u0003", options).outcome, "complete");
-    assert.equal(policy.clean(REMOVE_ETX, new Uint8Array([0xff]), options).outcome, "invalid_encoding");
+    const malformed = new Uint8Array([0x61, 0xff]);
+    assert.deepEqual(policy.clean(REMOVE_ETX, malformed, options), {
+      outcome: "invalid_encoding",
+      error: "invalid_utf8",
+      ingress: policy.admit(malformed, options).ingress,
+      location: { kind: "exact", span: [1, 2] },
+    });
   });
   assert.equal(tp.inspect(EDITION_ID, "a", options).outcome, "complete");
   assert.equal(tp.inspect(EDITION_ID, new Uint8Array([0xff]), options).outcome, "invalid_encoding");
@@ -1838,6 +1907,7 @@ test("a cleaning admits the proposed text, with ranges in the caller's units", (
     assert.deepEqual(malformed, {
       outcome: CLEANING_INVALID_ENCODING,
       error: "unpaired_high_surrogate",
+      ingress: { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" },
       location: { kind: "exact", span: [2, 3] },
     });
   });

@@ -1,4 +1,5 @@
-"""Check that public Markdown tables render on GitHub without narrow strips or a cut-off edge.
+"""Check that public Markdown tables render on GitHub without narrow strips or a cut-off edge, and that
+no code span is cut.
 
 Usage: uv run --offline --no-project python -I scripts/check-md-tables.py [FILE...]
 Without arguments it checks every tracked Markdown file except the dated evidence records, where dense
@@ -11,6 +12,11 @@ longest cell if the table fits, and otherwise shares the space in proportion to 
 down to its longest word. It fails a table that cannot fit even with every column at its longest word,
 or that wraps a cell onto more than MAX_LINES lines. The visible text of a cell is what a reader sees:
 links count as their text and code spans without backticks.
+
+A code span that does not close shows its backticks and runs into the following prose, so the check
+also fails any line outside a code block with a backtick string that no string of the same length
+closes, and any table cell with one: GitHub splits a row at every `|` not escaped as `\\|`, even
+inside a code span, so a `|` in code cuts the span in two.
 """
 import math
 import re
@@ -49,8 +55,40 @@ def visible(cell):
     return cell.replace("`", "").replace("**", "").replace("\\|", "|").strip()
 
 
+def unclosed_code(text):
+    """The offset of the first backtick string in `text` that no later string of the same length
+    closes, or None. A backslash escapes the character after it outside a code span."""
+    i = 0
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+        elif text[i] == "`":
+            run = len(text[i:]) - len(text[i:].lstrip("`"))
+            close = re.compile(f"(?<!`)`{{{run}}}(?!`)").search(text, i + run)
+            if close is None:
+                return i
+            i = close.end()
+        else:
+            i += 1
+    return None
+
+
+def prose_lines(lines):
+    """Yield (line number, line) for every line outside code fences."""
+    fence = ""
+    for number, line in enumerate(lines, 1):
+        match = FENCE.match(line)
+        if fence:
+            if match and match[1].startswith(fence) and not match[2].strip():
+                fence = ""
+        elif match:
+            fence = match[1]
+        else:
+            yield number, line
+
+
 def tables(lines):
-    """Yield (first line number, rows of visible cell text) for every table outside code fences."""
+    """Yield (first line number, rows of raw cell text) for every table outside code fences."""
     fence = ""
     i = 0
     while i < len(lines):
@@ -61,10 +99,10 @@ def tables(lines):
         elif match:
             fence = match[1]
         elif "|" in lines[i] and i + 1 < len(lines) and SEPARATOR.match(lines[i + 1]):
-            start, rows = i, [[visible(c) for c in split_cells(lines[i])]]
+            start, rows = i, [split_cells(lines[i])]
             i += 2
             while i < len(lines) and lines[i].strip() and "|" in lines[i]:
-                rows.append([visible(c) for c in split_cells(lines[i])])
+                rows.append(split_cells(lines[i]))
                 i += 1
             yield start + 1, rows
             continue
@@ -90,12 +128,23 @@ def lines_needed(rows):
 
 
 def problems(text):
-    for number, rows in tables(text.split("\n")):
+    lines = text.split("\n")
+    for number, line in prose_lines(lines):
+        at = unclosed_code(line)
+        if at is not None:
+            yield number, f"a code span does not close: {line[at:at + 40]!r}"
+    for number, raw in tables(lines):
+        for index, row in enumerate(raw):
+            cut = next((cell.strip() for cell in row if unclosed_code(cell) is not None), None)
+            if cut is not None:
+                # The separator line follows the header row.
+                yield number + index + (index > 0), f"a `|` cuts a code span in this row; write it as `\\|`: {cut[:40]!r}"
+        rows = [[visible(cell) for cell in row] for row in raw]
         worst, overflow = lines_needed(rows)
         if worst is None:
-            yield number, f"too many or too wide columns: {overflow} pixels wider than GitHub's {COLUMN}-pixel column even with every cell wrapped at its longest word"
+            yield number, f"table does not fit GitHub's width: too many or too wide columns: {overflow} pixels wider than GitHub's {COLUMN}-pixel column even with every cell wrapped at its longest word"
         elif worst > MAX_LINES:
-            yield number, f"a cell wraps onto {worst} lines (limit {MAX_LINES})"
+            yield number, f"table does not fit GitHub's width: a cell wraps onto {worst} lines (limit {MAX_LINES})"
 
 
 def tracked_markdown():
@@ -110,11 +159,12 @@ def main(argv):
     for name in names:
         path = Path(name) if argv else ROOT / name
         for number, message in problems(path.read_text(encoding="utf-8")):
-            print(f"{name}:{number}: table does not fit GitHub's width: {message}. "
-                  "Use a heading or a list with bold labels for per-item prose.")
+            print(f"{name}:{number}: {message}")
             found += 1
     if found:
-        print(f"{found} table(s) do not fit GitHub's width; see the Writing rules in AGENTS.md.", file=sys.stderr)
+        print(f"{found} problem(s): a table that does not fit GitHub's width needs a heading or a list with bold "
+              "labels for per-item prose (the Writing rules in AGENTS.md); a cut code span needs its closing "
+              "backticks.", file=sys.stderr)
     return 1 if found else 0
 
 
