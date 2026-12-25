@@ -625,7 +625,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--edition", true),
     ("--allow", true),
     ("--reject", true),
-    ("--reject-repairs", false),
+    ("--refuse-hidden-deletions", false),
     ("--repair", true),
     ("--permit", true),
     ("--limit", true),
@@ -667,7 +667,7 @@ const POLICY_OPTIONS: &[&str] = &[
     "--policy-string",
     "--allow",
     "--reject",
-    "--reject-repairs",
+    "--refuse-hidden-deletions",
     "--repair",
     "--permit",
     "--limit",
@@ -994,7 +994,7 @@ enum Base {
 #[derive(Default)]
 struct PolicySelectors {
     base: Option<Base>,
-    reject_repairs: bool,
+    refuse_hidden_deletions: bool,
     actions: Vec<(RuleId, Action)>,
     packs: Option<PackSet>,
     limits: Vec<(Unit, LimitBounds)>,
@@ -1269,7 +1269,7 @@ fn looks_like_id(text: &str) -> bool {
 impl PolicySelectors {
     fn any(&self) -> bool {
         self.base.is_some()
-            || self.reject_repairs
+            || self.refuse_hidden_deletions
             || !self.actions.is_empty()
             || self.packs.is_some()
             || !self.limits.is_empty()
@@ -1292,7 +1292,7 @@ impl PolicySelectors {
         let edition = || select_edition(self.edition.as_deref());
         // A policy file is named by its file, which says more to its reader than a list of rules;
         // changed by modifiers, it is a policy of its own, labelled by what it checks.
-        let modified = self.reject_repairs
+        let modified = self.refuse_hidden_deletions
             || !self.actions.is_empty()
             || self.packs.is_some()
             || !self.limits.is_empty()
@@ -1320,8 +1320,8 @@ impl PolicySelectors {
             }
             Some(Base::File(path)) => read_policy_file(&path)?.into_builder(),
         };
-        if self.reject_repairs {
-            builder = builder.reject_repairs();
+        if self.refuse_hidden_deletions {
+            builder = builder.refuse_hidden_deletions();
         }
         if let Some(packs) = self.packs {
             builder = builder.repertoire(Repertoire::packs(packs));
@@ -1711,8 +1711,8 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                     }
                 });
             }
-            "--reject-repairs" => {
-                selectors.reject_repairs = true;
+            "--refuse-hidden-deletions" => {
+                selectors.refuse_hidden_deletions = true;
             }
             "--reject" | "--repair" | "--permit" => {
                 let rule = parse_rule(option, &value)?;

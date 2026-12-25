@@ -7622,44 +7622,78 @@ fn replacement_character_warns_with_recovery_advice() {
 }
 
 #[test]
-fn reject_repairs_refuses_what_prose_would_repair_and_allows_override() {
-    let strict_pin = text(&pipe(
+fn refuse_hidden_deletions_keeps_substitutions_and_refuses_invisibles() {
+    let prose_pin = text(&pipe(
         &[
             "--print-policy-string",
             "--policy",
             "prose@1",
-            "--reject-repairs",
+            "--refuse-hidden-deletions",
         ],
         b"",
     ))
     .trim()
     .to_owned();
-    assert!(strict_pin.starts_with("tp1:"), "{strict_pin}");
-    assert!(!strict_pin.contains("=repair"), "{strict_pin}");
-    assert!(strict_pin.contains("paste-debris@1=reject"), "{strict_pin}");
-    assert!(strict_pin.contains("non-nfc@1=reject"), "{strict_pin}");
+    assert!(prose_pin.starts_with("tp1:"), "{prose_pin}");
+    assert!(prose_pin.contains("paste-debris@1=reject"), "{prose_pin}");
+    assert!(prose_pin.contains("non-nfc@1=repair"), "{prose_pin}");
+    assert!(prose_pin.contains("cr@1=repair"), "{prose_pin}");
+    assert!(
+        prose_pin.contains("line-end-whitespace@1=repair"),
+        "{prose_pin}"
+    );
 
-    // Refuses a zero-width space and non-NFC text that prose@1 normally repairs.
+    // Refuses a zero-width space that prose@1 normally repairs, while still normalizing NFC.
     let zwsp = pipe(
-        &["--policy", "prose@1", "--reject-repairs", "-"],
+        &["--policy", "prose@1", "--refuse-hidden-deletions", "-"],
         "Jo\u{200B}hn\n".as_bytes(),
     );
     assert_eq!(zwsp.status.code(), Some(1), "{}", text(&zwsp));
     assert!(text(&zwsp).contains("paste-debris@1"), "{}", text(&zwsp));
 
-    // Explicit --repair after --reject-repairs re-enables that single repair.
     let nfc_ok = pipe(
-        &[
-            "--policy",
-            "prose@1",
-            "--reject-repairs",
-            "--repair",
-            "non-nfc@1",
-            "-",
-        ],
+        &["--policy", "prose@1", "--refuse-hidden-deletions", "-"],
         "e\u{0301}\n".as_bytes(),
     );
     assert_eq!(nfc_ok.status.code(), Some(0), "{}", text(&nfc_ok));
+
+    // Under label@1, thin space in a section number passes (repaired by space-variants@1),
+    // while a soft hyphen is refused (soft-hyphens@1).
+    let section = pipe(
+        &["--policy", "label@1", "--refuse-hidden-deletions", "-"],
+        "12\u{2009}b\u{00A7}".as_bytes(),
+    );
+    assert_eq!(section.status.code(), Some(0), "{}", text(&section));
+    assert!(
+        text(&section).contains("space-variants@1"),
+        "{}",
+        text(&section)
+    );
+
+    let shy = pipe(
+        &["--policy", "label@1", "--refuse-hidden-deletions", "-"],
+        "hand\u{00AD}book".as_bytes(),
+    );
+    assert_eq!(shy.status.code(), Some(1), "{}", text(&shy));
+    assert!(text(&shy).contains("soft-hyphens@1"), "{}", text(&shy));
+
+    // Explicit --repair after --refuse-hidden-deletions re-enables that single repair.
+    let shy_ok = pipe(
+        &[
+            "--policy",
+            "label@1",
+            "--refuse-hidden-deletions",
+            "--repair",
+            "soft-hyphens@1",
+            "-",
+        ],
+        "hand\u{00AD}book".as_bytes(),
+    );
+    assert_eq!(shy_ok.status.code(), Some(0), "{}", text(&shy_ok));
+
+    // Old option name is removed with no alias.
+    let old = pipe(&["--policy", "prose@1", "--reject-repairs", "-"], b"ok\n");
+    assert_eq!(old.status.code(), Some(2), "{}", text(&old));
 }
 
 #[test]

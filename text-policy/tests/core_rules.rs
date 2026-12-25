@@ -4433,7 +4433,13 @@ fn southeast_asian_word_breaks_after_the_feff_and_virama_decisions() {
 }
 
 #[test]
-fn reject_repairs_turns_every_repair_into_reject_and_pins_explicitly() {
+fn refuse_hidden_deletions_refuses_only_hidden_deletions_and_keeps_substitutions() {
+    let hidden_deletions = [
+        RuleId::DIRECTION_MARKS_V1,
+        RuleId::PASTE_DEBRIS_V1,
+        RuleId::SOFT_HYPHENS_V1,
+        RuleId::WORD_JOINERS_V1,
+    ];
     for &preset in PresetId::ALL {
         let base = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(preset)
@@ -4441,23 +4447,13 @@ fn reject_repairs_turns_every_repair_into_reject_and_pins_explicitly() {
             .unwrap();
         let strict = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(preset)
-            .reject_repairs()
+            .refuse_hidden_deletions()
             .build()
             .unwrap();
         assert_eq!(strict.bom(), base.bom(), "{preset}");
-        assert!(
-            strict.rules().all(|(_, action)| action != Action::Repair),
-            "{preset}: {}",
-            strict.as_str()
-        );
-        assert!(
-            !strict.as_str().contains("=repair"),
-            "{preset}: {}",
-            strict.as_str()
-        );
         assert_eq!(Policy::parse(strict.as_str()).unwrap(), strict);
         for (rule, action) in base.rules() {
-            let expected = if action == Action::Repair {
+            let expected = if action == Action::Repair && hidden_deletions.contains(&rule) {
                 Action::Reject
             } else {
                 action
@@ -4469,19 +4465,68 @@ fn reject_repairs_turns_every_repair_into_reject_and_pins_explicitly() {
         }
     }
 
-    // Explicit overrides after reject_repairs() take effect.
-    let keep_nfc = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .reject_repairs()
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+    // Thin space in a section number passes under label@1 + refuse_hidden_deletions().
+    let label_strict = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .refuse_hidden_deletions()
         .build()
         .unwrap();
-    assert_eq!(keep_nfc.action(RuleId::NON_NFC_V1), Action::Repair);
-    assert_eq!(keep_nfc.action(RuleId::PASTE_DEBRIS_V1), Action::Reject);
-    assert_eq!(keep_nfc.action(RuleId::CR_V1), Action::Reject);
-    assert_eq!(accept(&keep_nfc, "e\u{0301}").as_str(), "\u{00E9}");
+    assert_eq!(label_strict.action(RuleId::SPACE_VARIANTS_V1), Action::Repair);
+    assert_eq!(label_strict.action(RuleId::HYPHEN_VARIANTS_V1), Action::Repair);
+    assert_eq!(label_strict.action(RuleId::LATIN_LIGATURES_V1), Action::Repair);
+    assert_eq!(label_strict.action(RuleId::OUTER_WHITESPACE_V1), Action::Repair);
+    assert_eq!(label_strict.action(RuleId::NON_NFC_V1), Action::Repair);
+    assert_eq!(label_strict.action(RuleId::CR_V1), Action::Repair);
+    assert_eq!(label_strict.action(RuleId::PASTE_DEBRIS_V1), Action::Reject);
+    assert_eq!(label_strict.action(RuleId::SOFT_HYPHENS_V1), Action::Reject);
+    assert_eq!(label_strict.action(RuleId::WORD_JOINERS_V1), Action::Reject);
     assert_eq!(
-        witnesses(&refuse(&keep_nfc, "Jo\u{200B}hn")),
+        accept(&label_strict, "12\u{2009}b\u{00A7}").as_str(),
+        "12 b\u{00A7}"
+    );
+    assert_eq!(
+        witnesses(&refuse(&label_strict, "hand\u{00AD}book")),
+        ["soft-hyphens@1 E[4,6)"]
+    );
+
+    // Custom policy repairing direction-marks@1 and soft-hyphens@1 flips both to reject.
+    let custom_strict = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
+        .action(RuleId::DIRECTION_MARKS_V1, Action::Repair)
+        .refuse_hidden_deletions()
+        .build()
+        .unwrap();
+    assert_eq!(custom_strict.action(RuleId::SOFT_HYPHENS_V1), Action::Reject);
+    assert_eq!(
+        custom_strict.action(RuleId::DIRECTION_MARKS_V1),
+        Action::Reject
+    );
+    assert_eq!(custom_strict.action(RuleId::PASTE_DEBRIS_V1), Action::Reject);
+    assert_eq!(custom_strict.action(RuleId::CR_V1), Action::Repair);
+    assert_eq!(
+        custom_strict.action(RuleId::LINE_END_WHITESPACE_V1),
+        Action::Repair
+    );
+    assert_eq!(custom_strict.action(RuleId::NON_NFC_V1), Action::Repair);
+    assert_eq!(
+        witnesses(&refuse(&custom_strict, "hand\u{00AD}book")),
+        ["soft-hyphens@1 E[4,6)"]
+    );
+    assert_eq!(accept(&custom_strict, "e\u{0301}").as_str(), "\u{00E9}");
+
+    // Explicit overrides after refuse_hidden_deletions() take effect.
+    let keep_shy = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .refuse_hidden_deletions()
+        .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
+        .build()
+        .unwrap();
+    assert_eq!(keep_shy.action(RuleId::SOFT_HYPHENS_V1), Action::Repair);
+    assert_eq!(keep_shy.action(RuleId::PASTE_DEBRIS_V1), Action::Reject);
+    assert_eq!(accept(&keep_shy, "hand\u{00AD}book").as_str(), "handbook");
+    assert_eq!(
+        witnesses(&refuse(&keep_shy, "Jo\u{200B}hn")),
         ["invisibles@1 E[2,5)", "paste-debris@1 E[2,5)"]
     );
 }

@@ -106,11 +106,17 @@ pub(crate) struct RuleDescriptor {
     matcher_priority: u16,
     repair_priority: Option<u16>,
     impact: Option<RepairImpact>,
+    deletes_hidden: bool,
 }
 
 impl RuleDescriptor {
     pub(crate) const fn is_repairable(&self) -> bool {
         self.repair_priority.is_some()
+    }
+
+    /// Whether the rule's repair deletes default-ignorable or format (`Cf`) characters.
+    pub(crate) const fn deletes_hidden(&self) -> bool {
+        self.deletes_hidden
     }
 
     /// Where the rule's repair pass runs, counting from 1; `None` when it has no repair.
@@ -258,198 +264,231 @@ impl RuleId {
                 matcher_priority: 1,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::EmojiV1 => &RuleDescriptor {
                 id: "emoji@1",
                 matcher_priority: 2,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::BidiControlsV1 => &RuleDescriptor {
                 id: "bidi-controls@1",
                 matcher_priority: 3,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::DirectionMarksV1 => &RuleDescriptor {
                 id: "direction-marks@1",
                 matcher_priority: 4,
                 repair_priority: Some(3),
                 impact: Some(RepairImpact::Layout),
+                deletes_hidden: true,
             },
             RuleIdInner::InvisiblesV1 => &RuleDescriptor {
                 id: "invisibles@1",
                 matcher_priority: 5,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::ControlsV1 => &RuleDescriptor {
                 id: "controls@1",
                 matcher_priority: 6,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::ControlsExceptTabLfV1 => &RuleDescriptor {
                 id: "controls-except-tab-lf@1",
                 matcher_priority: 7,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::ControlsExceptLfV1 => &RuleDescriptor {
                 id: "controls-except-lf@1",
                 matcher_priority: 8,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::StyledAlphanumericsV1 => &RuleDescriptor {
                 id: "styled-alphanumerics@1",
                 matcher_priority: 9,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::WidthFormsV1 => &RuleDescriptor {
                 id: "width-forms@1",
                 matcher_priority: 10,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::PrivateUseV1 => &RuleDescriptor {
                 id: "private-use@1",
                 matcher_priority: 11,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::UnassignedV1 => &RuleDescriptor {
                 id: "unassigned@1",
                 matcher_priority: 12,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::ObjectReplacementsV1 => &RuleDescriptor {
                 id: "object-replacements@1",
                 matcher_priority: 13,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::NonNfcV1 => &RuleDescriptor {
                 id: "non-nfc@1",
                 matcher_priority: 14,
                 repair_priority: Some(11),
                 impact: Some(RepairImpact::Spelling),
+                deletes_hidden: false,
             },
             RuleIdInner::CrV1 => &RuleDescriptor {
                 id: "cr@1",
                 matcher_priority: 15,
                 repair_priority: Some(1),
                 impact: Some(RepairImpact::Spelling),
+                deletes_hidden: false,
             },
             RuleIdInner::LineBreaksV1 => &RuleDescriptor {
                 id: "line-breaks@1",
                 matcher_priority: 16,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::SoftHyphensV1 => &RuleDescriptor {
                 id: "soft-hyphens@1",
                 matcher_priority: 17,
                 repair_priority: Some(2),
                 impact: Some(RepairImpact::Layout),
+                deletes_hidden: true,
             },
             RuleIdInner::PasteDebrisV1 => &RuleDescriptor {
                 id: "paste-debris@1",
                 matcher_priority: 18,
                 repair_priority: Some(4),
                 impact: Some(RepairImpact::Layout),
+                deletes_hidden: true,
             },
             RuleIdInner::SpaceVariantsV1 => &RuleDescriptor {
                 id: "space-variants@1",
                 matcher_priority: 19,
                 repair_priority: Some(6),
                 impact: Some(RepairImpact::Layout),
+                deletes_hidden: false,
             },
             RuleIdInner::HyphenVariantsV1 => &RuleDescriptor {
                 id: "hyphen-variants@1",
                 matcher_priority: 20,
                 repair_priority: Some(7),
                 impact: Some(RepairImpact::Layout),
+                deletes_hidden: false,
             },
             RuleIdInner::NonstandardSeparatorsV1 => &RuleDescriptor {
                 id: "nonstandard-separators@1",
                 matcher_priority: 21,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::LineEndWhitespaceV1 => &RuleDescriptor {
                 id: "line-end-whitespace@1",
                 matcher_priority: 22,
                 repair_priority: Some(8),
                 impact: Some(RepairImpact::DiscardedWhitespace),
+                deletes_hidden: false,
             },
             RuleIdInner::OuterWhitespaceV1 => &RuleDescriptor {
                 id: "outer-whitespace@1",
                 matcher_priority: 23,
                 repair_priority: Some(9),
                 impact: Some(RepairImpact::DiscardedWhitespace),
+                deletes_hidden: false,
             },
             RuleIdInner::RepeatedSpacesV1 => &RuleDescriptor {
                 id: "repeated-spaces@1",
                 matcher_priority: 24,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::DetachedMarksV1 => &RuleDescriptor {
                 id: "detached-marks@1",
                 matcher_priority: 25,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::ExcessiveMarksV1 => &RuleDescriptor {
                 id: "excessive-marks@1",
                 matcher_priority: 26,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::BlankV1 => &RuleDescriptor {
                 id: "blank@1",
                 matcher_priority: 27,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::BlankSubstitutesV1 => &RuleDescriptor {
                 id: "blank-substitutes@1",
                 matcher_priority: 28,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::MixedScriptWordsV1 => &RuleDescriptor {
                 id: "mixed-script-words@1",
                 matcher_priority: 30,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::LatinLigaturesV1 => &RuleDescriptor {
                 id: "latin-ligatures@1",
                 matcher_priority: 31,
                 repair_priority: Some(10),
                 impact: Some(RepairImpact::Spelling),
+                deletes_hidden: false,
             },
             RuleIdInner::WordJoinersV1 => &RuleDescriptor {
                 id: "word-joiners@1",
                 matcher_priority: 32,
                 repair_priority: Some(5),
                 impact: Some(RepairImpact::Layout),
+                deletes_hidden: true,
             },
             RuleIdInner::SourceControlsV1 => &RuleDescriptor {
                 id: "source-controls@1",
                 matcher_priority: 33,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
             RuleIdInner::ReplacementCharactersV1 => &RuleDescriptor {
                 id: "replacement-characters@1",
                 matcher_priority: 34,
                 repair_priority: None,
                 impact: None,
+                deletes_hidden: false,
             },
         }
     }
@@ -567,6 +606,42 @@ mod catalogue_growth {
                 "{id}"
             );
             assert_eq!(id.repair_impact(), descriptor.impact, "{id}");
+            assert!(
+                !descriptor.deletes_hidden() || descriptor.is_repairable(),
+                "{id}"
+            );
+        }
+    }
+
+    #[cfg(feature = "edition-u18")]
+    #[test]
+    fn deletes_hidden_matches_the_exact_set_of_hidden_deleting_repairs() {
+        let mut hidden: Vec<RuleId> = RuleId::ALL
+            .iter()
+            .copied()
+            .filter(|id| id.descriptor().deletes_hidden())
+            .collect();
+        hidden.sort();
+        assert_eq!(
+            hidden,
+            [
+                RuleId::DIRECTION_MARKS_V1,
+                RuleId::PASTE_DEBRIS_V1,
+                RuleId::SOFT_HYPHENS_V1,
+                RuleId::WORD_JOINERS_V1,
+            ]
+        );
+        let edition = crate::Edition::U18_0_2026;
+        for scalar in (0..=0x10_FFFFu32).filter_map(char::from_u32) {
+            let classes = edition.classes(scalar);
+            if classes.contains(crate::Class::WhiteSpace) {
+                assert!(
+                    !classes.contains(crate::Class::Format)
+                        && !classes.contains(crate::Class::DefaultIgnorable),
+                    "White_Space scalar U+{:04X} is Cf or Default_Ignorable_Code_Point",
+                    u32::from(scalar)
+                );
+            }
         }
     }
 

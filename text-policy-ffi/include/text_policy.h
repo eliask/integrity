@@ -724,12 +724,15 @@ tp_status_t tp_policy_builder_action(
 );
 
 /*
- * Turn every rule currently set to `TP_ACTION_REPAIR` into `TP_ACTION_REJECT`,
- * leaving permitted and rejected rules and BOM handling unchanged. Call after
- * `tp_policy_builder_preset()` and before any explicit
+ * Turn every repairing rule that deletes default-ignorable or format (Cf)
+ * characters (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`,
+ * `word-joiners@1`) currently set to `TP_ACTION_REPAIR` into
+ * `TP_ACTION_REJECT`, leaving substituting repairs, `White_Space`-trimming
+ * repairs, permitted and rejected rules, and BOM handling unchanged. Call
+ * after `tp_policy_builder_preset()` and before any explicit
  * `tp_policy_builder_action()` overrides.
  */
-tp_status_t tp_policy_builder_reject_repairs(TpPolicyBuilder *builder);
+tp_status_t tp_policy_builder_refuse_hidden_deletions(TpPolicyBuilder *builder);
 
 /* Allow every character: the repertoire `any`. */
 tp_status_t tp_policy_builder_repertoire_any(TpPolicyBuilder *builder);

@@ -671,8 +671,12 @@ export interface BuildSettings {
   /** `"any"`, the default, or one or more pack IDs. */
   repertoire?: "any" | string[];
   preset?: string;
-  /** Turn every repairing rule set by `preset` into `"reject"` before `actions` runs. */
-  rejectRepairs?: boolean;
+  /**
+   * Turn repairing rules that delete default-ignorable or format (`Cf`) characters
+   * (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`, `word-joiners@1`)
+   * into `"reject"` before `actions` runs.
+   */
+  refuseHiddenDeletions?: boolean;
   actions?: Record<string, "reject" | "repair" | "permit">;
   limits?: Partial<Record<Unit, { min?: U64 | null; max?: U64 | null }>>;
   bom?: "text" | "strip";

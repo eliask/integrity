@@ -1396,7 +1396,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
 
     declare("tp_policy_builder_new", u32, u8_ptr, size, ctypes.POINTER(_TpPolicyBuilderPtr))
     declare("tp_policy_builder_preset", u32, _TpPolicyBuilderPtr, u8_ptr, size)
-    declare("tp_policy_builder_reject_repairs", u32, _TpPolicyBuilderPtr)
+    declare("tp_policy_builder_refuse_hidden_deletions", u32, _TpPolicyBuilderPtr)
     declare("tp_policy_builder_repertoire_pack", u32, _TpPolicyBuilderPtr, u8_ptr, size)
     declare("tp_policy_builder_action", u32, _TpPolicyBuilderPtr, u8_ptr, size, u32)
     declare("tp_policy_builder_repertoire_any", u32, _TpPolicyBuilderPtr)
@@ -1668,7 +1668,7 @@ class Policy:
         edition: str,
         repertoire: str | Iterable[str] = "any",
         preset: str | None = None,
-        reject_repairs: bool = False,
+        refuse_hidden_deletions: bool = False,
         actions: Mapping[str, str] | None = None,
         limits: Mapping[str, Bounds | Mapping[str, int | None]] | None = None,
         bom: str | None = None,
@@ -1677,15 +1677,19 @@ class Policy:
         """Build a policy under the installed `edition`.
 
         `repertoire` is `"any"`, the default, or pack IDs such as `["latin-text@1"]`. `preset`, such as `"prose@1"`,
-        gives the starting rules; `reject_repairs=True` turns every repairing rule it sets into
-        `"reject"` before `actions` runs. `actions` then sets each named rule to `"reject"`, `"repair"`
+        gives the starting rules; `refuse_hidden_deletions=True` turns every repairing rule that deletes
+        default-ignorable or format (`Cf`) characters (`direction-marks@1`, `paste-debris@1`,
+        `soft-hyphens@1`, `word-joiners@1`) into `"reject"` before `actions` runs, leaving substituting
+        and whitespace-trimming repairs intact. `actions` then sets each named rule to `"reject"`, `"repair"`
         or `"permit"`, which removes it. `limits` maps a unit (`"bytes"`, `"scalars"`, `"utf16"`
         or `"graphemes"`) to inclusive bounds such as `{"max": 80}`. `bom` is `"text"` or
         `"strip"`, which removes an exact initial signature of the declared encoding; `None`, the
         default, keeps the preset's handling, `"strip"` for `"source@1"` and `"text"` otherwise.
         """
-        if not isinstance(reject_repairs, bool):
-            raise TypeError(f"reject_repairs must be a bool, got {type(reject_repairs).__name__}")
+        if not isinstance(refuse_hidden_deletions, bool):
+            raise TypeError(
+                f"refuse_hidden_deletions must be a bool, got {type(refuse_hidden_deletions).__name__}"
+            )
         for name, value in (("actions", actions), ("limits", limits)):
             if value is not None and not isinstance(value, Mapping):
                 raise TypeError(f"{name} must be a mapping, got {type(value).__name__}")
@@ -1709,10 +1713,10 @@ class Policy:
                     "tp_policy_builder_preset",
                     f"preset {preset!r}",
                 )
-            if reject_repairs:
+            if refuse_hidden_deletions:
                 check(
-                    lib.tp_policy_builder_reject_repairs(builder),
-                    "tp_policy_builder_reject_repairs",
+                    lib.tp_policy_builder_refuse_hidden_deletions(builder),
+                    "tp_policy_builder_refuse_hidden_deletions",
                     "",
                 )
             for rule, action in (actions or {}).items():

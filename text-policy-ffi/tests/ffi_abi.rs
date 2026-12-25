@@ -772,52 +772,130 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
 }
 
 #[test]
-fn policy_builder_reject_repairs_turns_repairs_into_rejections() {
+fn policy_builder_refuse_hidden_deletions_turns_hidden_deletions_into_rejections() {
     // SAFETY: Null builder is refused without touching memory.
     assert_eq!(
-        unsafe { tp_policy_builder_reject_repairs(ptr::null_mut()) },
+        unsafe { tp_policy_builder_refuse_hidden_deletions(ptr::null_mut()) },
         TP_STATUS_INVALID_ARGUMENT
     );
     let mut builder: *mut TpPolicyBuilder = ptr::null_mut();
     let edition = b"u18.0.0-e18.0-cldr49-r1";
-    let preset = b"prose@1";
-    let non_nfc = b"non-nfc@1";
-    // SAFETY: Every pointer is valid for its length and builder is freed once.
+    let prose = b"prose@1";
+    let label = b"label@1";
+    let soft_hyphens = b"soft-hyphens@1";
+    let options = options_for(128);
+    // SAFETY: Every pointer is valid for its length and every handle is freed once.
     unsafe {
         assert_eq!(
             tp_policy_builder_new(edition.as_ptr(), edition.len(), &mut builder),
             TP_STATUS_OK
         );
         assert_eq!(
-            tp_policy_builder_preset(builder, preset.as_ptr(), preset.len()),
+            tp_policy_builder_preset(builder, prose.as_ptr(), prose.len()),
             TP_STATUS_OK
         );
-        assert_eq!(tp_policy_builder_reject_repairs(builder), TP_STATUS_OK);
-        let mut strict: *mut TpPolicy = ptr::null_mut();
-        assert_eq!(tp_policy_builder_build(builder, &mut strict), TP_STATUS_OK);
-        let strict_pin = pinned(strict);
-        assert!(!strict_pin.contains("=repair"), "{strict_pin}");
-        assert!(strict_pin.contains("paste-debris@1=reject"), "{strict_pin}");
-        assert!(strict_pin.contains("non-nfc@1=reject"), "{strict_pin}");
-
-        // Overriding one rule back to repair after reject_repairs works.
         assert_eq!(
-            tp_policy_builder_action(builder, non_nfc.as_ptr(), non_nfc.len(), TP_ACTION_REPAIR),
+            tp_policy_builder_refuse_hidden_deletions(builder),
             TP_STATUS_OK
         );
-        let mut keep_nfc: *mut TpPolicy = ptr::null_mut();
+        let mut strict_prose: *mut TpPolicy = ptr::null_mut();
         assert_eq!(
-            tp_policy_builder_build(builder, &mut keep_nfc),
+            tp_policy_builder_build(builder, &mut strict_prose),
             TP_STATUS_OK
         );
-        let keep_nfc_pin = pinned(keep_nfc);
-        assert!(keep_nfc_pin.contains("non-nfc@1=repair"), "{keep_nfc_pin}");
+        let prose_pin = pinned(strict_prose);
+        assert!(prose_pin.contains("paste-debris@1=reject"), "{prose_pin}");
+        assert!(prose_pin.contains("non-nfc@1=repair"), "{prose_pin}");
+        assert!(prose_pin.contains("cr@1=repair"), "{prose_pin}");
         assert!(
-            keep_nfc_pin.contains("paste-debris@1=reject"),
-            "{keep_nfc_pin}"
+            prose_pin.contains("line-end-whitespace@1=repair"),
+            "{prose_pin}"
         );
-        tp_policy_free(strict);
-        tp_policy_free(keep_nfc);
+
+        assert_eq!(
+            tp_policy_builder_preset(builder, label.as_ptr(), label.len()),
+            TP_STATUS_OK
+        );
+        assert_eq!(
+            tp_policy_builder_refuse_hidden_deletions(builder),
+            TP_STATUS_OK
+        );
+        let mut strict_label: *mut TpPolicy = ptr::null_mut();
+        assert_eq!(
+            tp_policy_builder_build(builder, &mut strict_label),
+            TP_STATUS_OK
+        );
+        let label_pin = pinned(strict_label);
+        assert!(label_pin.contains("paste-debris@1=reject"), "{label_pin}");
+        assert!(label_pin.contains("soft-hyphens@1=reject"), "{label_pin}");
+        assert!(label_pin.contains("word-joiners@1=reject"), "{label_pin}");
+        assert!(label_pin.contains("space-variants@1=repair"), "{label_pin}");
+        assert!(
+            label_pin.contains("hyphen-variants@1=repair"),
+            "{label_pin}"
+        );
+
+        let section = "12\u{2009}b\u{00A7}".as_bytes();
+        let mut adm_ok: *mut TpAdmission = ptr::null_mut();
+        assert_eq!(
+            tp_admit_bytes(
+                strict_label,
+                TP_ENCODING_UTF8,
+                section.as_ptr(),
+                section.len(),
+                &options,
+                0,
+                &mut adm_ok
+            ),
+            TP_STATUS_OK
+        );
+        assert_eq!(tp_admission_outcome(adm_ok), TP_OUTCOME_PASS);
+        tp_admission_free(adm_ok);
+
+        let shy = "hand\u{00AD}book".as_bytes();
+        let mut adm_no: *mut TpAdmission = ptr::null_mut();
+        assert_eq!(
+            tp_admit_bytes(
+                strict_label,
+                TP_ENCODING_UTF8,
+                shy.as_ptr(),
+                shy.len(),
+                &options,
+                0,
+                &mut adm_no
+            ),
+            TP_STATUS_OK
+        );
+        assert_eq!(tp_admission_outcome(adm_no), TP_OUTCOME_REFUSE);
+        tp_admission_free(adm_no);
+
+        // Overriding one rule back to repair after refuse_hidden_deletions works.
+        assert_eq!(
+            tp_policy_builder_action(
+                builder,
+                soft_hyphens.as_ptr(),
+                soft_hyphens.len(),
+                TP_ACTION_REPAIR
+            ),
+            TP_STATUS_OK
+        );
+        let mut keep_shy: *mut TpPolicy = ptr::null_mut();
+        assert_eq!(
+            tp_policy_builder_build(builder, &mut keep_shy),
+            TP_STATUS_OK
+        );
+        let keep_shy_pin = pinned(keep_shy);
+        assert!(
+            keep_shy_pin.contains("soft-hyphens@1=repair"),
+            "{keep_shy_pin}"
+        );
+        assert!(
+            keep_shy_pin.contains("paste-debris@1=reject"),
+            "{keep_shy_pin}"
+        );
+        tp_policy_free(strict_prose);
+        tp_policy_free(strict_label);
+        tp_policy_free(keep_shy);
         tp_policy_builder_free(builder);
     }
 }

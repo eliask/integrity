@@ -1617,19 +1617,21 @@ pub unsafe extern "C" fn tp_policy_builder_preset(
     }
 }
 
-/// Turn every rule currently set to `TP_ACTION_REPAIR` into `TP_ACTION_REJECT`, leaving
-/// permitted and rejected rules and BOM handling unchanged.
+/// Turn every repairing rule that deletes default-ignorable or format (`Cf`) characters
+/// (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`, `word-joiners@1`) currently set to
+/// `TP_ACTION_REPAIR` into `TP_ACTION_REJECT`, leaving substituting repairs,
+/// `White_Space`-trimming repairs, permitted and rejected rules, and BOM handling unchanged.
 ///
 /// # Safety
 /// - `builder` must be a live builder handle that no other call uses concurrently.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tp_policy_builder_reject_repairs(
+pub unsafe extern "C" fn tp_policy_builder_refuse_hidden_deletions(
     builder: *mut TpPolicyBuilder,
 ) -> TpStatus {
     // SAFETY: Upheld by the caller.
     unsafe {
         with_builder(builder, |builder| {
-            builder.set(PolicyBuilder::reject_repairs)
+            builder.set(PolicyBuilder::refuse_hidden_deletions)
         })
     }
 }

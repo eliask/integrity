@@ -713,24 +713,33 @@ class TestTextPolicyBindings(unittest.TestCase):
         with self.assertRaises(tp.TextPolicyError):
             policy.admit("a", tp.Options.for_max_input(8))
 
-    def test_reject_repairs_turns_preset_repairs_into_rejections(self) -> None:
+    def test_refuse_hidden_deletions_keeps_substitutions_and_refuses_invisibles(self) -> None:
         with self.assertRaises(TypeError):
-            tp.Policy.build(edition=EDITION_ID, preset="prose@1", reject_repairs=1)  # type: ignore[arg-type]
+            tp.Policy.build(edition=EDITION_ID, preset="prose@1", refuse_hidden_deletions=1)  # type: ignore[arg-type]
         for preset in ("prose@1", "label@1"):
-            with tp.Policy.build(edition=EDITION_ID, preset=preset, reject_repairs=True) as policy:
+            with tp.Policy.build(edition=EDITION_ID, preset=preset, refuse_hidden_deletions=True) as policy:
                 pin = policy.policy_string
-                self.assertNotIn("=repair", pin)
+                self.assertIn("paste-debris@1=reject", pin)
+                self.assertIn("non-nfc@1=repair", pin)
                 with tp.Policy.parse(pin) as parsed:
                     self.assertEqual(parsed, policy)
                 refused = policy.admit("Jo\u200bhn", policy.options_for_text(16))
                 self.assertIsInstance(refused, tp.Refused)
+        with tp.Policy.build(edition=EDITION_ID, preset="label@1", refuse_hidden_deletions=True) as policy:
+            accepted = policy.admit("12\u2009b\u00a7", policy.options_for_text(16))
+            self.assertIsInstance(accepted, tp.Accepted)
+            self.assertEqual(accepted.text, "12 b\u00a7")
+            refused_shy = policy.admit("hand\u00adbook", policy.options_for_text(16))
+            self.assertIsInstance(refused_shy, tp.Refused)
+            self.assertEqual(policy.settings["actions"]["soft-hyphens@1"], "reject")
+            self.assertEqual(policy.settings["actions"]["space-variants@1"], "repair")
         with tp.Policy.build(
             edition=EDITION_ID,
-            preset="prose@1",
-            reject_repairs=True,
-            actions={"non-nfc@1": "repair"},
+            preset="label@1",
+            refuse_hidden_deletions=True,
+            actions={"soft-hyphens@1": "repair"},
         ) as policy:
-            self.assertEqual(policy.settings["actions"]["non-nfc@1"], "repair")
+            self.assertEqual(policy.settings["actions"]["soft-hyphens@1"], "repair")
             self.assertEqual(policy.settings["actions"]["paste-debris@1"], "reject")
 
     def test_policy_strings_parse_build_and_refuse_like_the_vectors(self) -> None:
