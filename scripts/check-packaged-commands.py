@@ -9,6 +9,7 @@ paragraph before it must say it needs a checkout.
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,6 +26,7 @@ def files():
 
 
 def problems(path):
+    label = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
     lines = path.read_text(encoding="utf-8").splitlines()
     open_at = None
     for i, line in enumerate(lines):
@@ -42,14 +44,42 @@ def problems(path):
                         paragraph.append(lines[before])
                         before -= 1
                     if "checkout" not in " ".join(paragraph):
-                        yield f"{path.relative_to(ROOT)}:{open_at + 1}: runs a tool the packages lack, and the text before it does not say it needs a checkout"
+                        yield f"{label}:{open_at + 1}: runs a tool the packages lack, and the text before it does not say it needs a checkout"
                 open_at = None
 
 
+def self_test():
+    with tempfile.TemporaryDirectory() as scratch:
+        bad = Path(scratch) / "bad.md"
+        bad.write_text(
+            "Run the generator:\n\n```sh\npython text-policy/tools/generate_policy.py\n```\n",
+            encoding="utf-8",
+        )
+        found = list(problems(bad))
+        if len(found) != 1 or "does not say it needs a checkout" not in found[0]:
+            raise SystemExit(f"self-test: bad.md: expected checkout complaint, got {found!r}")
+        good = Path(scratch) / "good.md"
+        good.write_text(
+            "From a repository checkout, run:\n\n```sh\npython text-policy/tools/generate_policy.py\n```\n",
+            encoding="utf-8",
+        )
+        ok = list(problems(good))
+        if ok:
+            raise SystemExit(f"self-test: good.md: expected no problems, got {ok!r}")
+    print("check-packaged-commands.py self-test passed.")
+
+
 def main():
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        return 0
+    if sys.argv[1:]:
+        print(__doc__, file=sys.stderr)
+        return 2
     found = [problem for path in files() for problem in problems(path)]
     print("\n".join(found))
     return 1 if found else 0
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

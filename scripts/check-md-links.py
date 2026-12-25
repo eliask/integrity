@@ -227,7 +227,83 @@ def check_file(name, known_paths, commits, problems):
         check_markdown(path, name, lines, known_paths, problems)
 
 
+def check_demo(repository, files, problems):
+    if DEMO not in files or sha256((repository / DEMO).read_bytes()).hexdigest() != DEMO_SHA256:
+        problems.append(f"{DEMO}: expected the documented demo bytes, including Ctrl+C")
+
+
+def self_test():
+    import tempfile
+
+    def require(problems, needle, case):
+        if not any(needle in item for item in problems):
+            raise SystemExit(f"self-test: {case}: expected problem containing {needle!r}, got {problems!r}")
+
+    p = []
+    check_raw("ex.md", ["bad\x07line"], p)
+    require(p, "raw control character U+0007", "raw control")
+
+    p = []
+    check_raw("ex.md", decode_lines(b"\xff"), p)
+    require(p, "invalid UTF-8 byte 0xFF", "invalid UTF-8 byte")
+
+    p = []
+    check_private_paths("ex.md", ["/" + "home/alice/log.txt"], p)
+    require(p, "private home directory path", "private home path")
+
+    known = {"README.md", "Cargo.toml"}
+    for target, needle, case in (
+        ("../outside.md", "leaves the repository", "link leaves repo"),
+        ("missing.md", "no such file in the repository", "missing file link"),
+        ("README.md#no-such-heading", "no heading anchor #no-such-heading", "missing anchor"),
+        ("Cargo.toml#L10", "line anchor on a repository file", "line anchor"),
+    ):
+        p = []
+        check_target(root / "README.md", "README.md", 1, target, known, p)
+        require(p, needle, case)
+
+    p = []
+    md_lines = [
+        "**Observed:** x",
+        "Measured (run).",
+        "According to its source, ok.",
+        "[a][missing]",
+        "",
+        "[unused]: README.md",
+    ]
+    check_markdown(root / "README.md", "ex.md", md_lines, known, p)
+    require(p, "bold claim-kind label", "bold claim label")
+    require(p, "parenthetical process tag", "process tag")
+    require(p, "provenance narrated instead of linked", "narrated provenance")
+    require(p, "[missing] has no definition", "missing refdef")
+    require(p, "[unused] defined but unused", "unused refdef")
+
+    with tempfile.TemporaryDirectory() as scratch:
+        tmp = Path(scratch)
+        demo = tmp / DEMO
+        demo.parent.mkdir(parents=True)
+        demo.write_bytes(b"wrong")
+        p = []
+        check_demo(tmp, {DEMO}, p)
+        require(p, "expected the documented demo bytes", "tampered demo")
+
+    head_sha = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    p = []
+    check_release_references(root, "ex.md", [head_sha], {}, p)
+    require(p, "commit from this repository", "local commit hash")
+
+    print("check-md-links.py self-test passed.")
+
+
 def main():
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        return 0
+    if sys.argv[1:]:
+        print(__doc__, file=sys.stderr)
+        return 2
     problems = []
     try:
         listing = subprocess.run(
@@ -237,8 +313,7 @@ def main():
         files = {name for name in listing.split("\0") if name and (root / name).is_file()}
         directories = {parent.as_posix() for name in files for parent in Path(name).parents}
         known_paths = files | directories
-        if DEMO not in files or sha256((root / DEMO).read_bytes()).hexdigest() != DEMO_SHA256:
-            problems.append(f"{DEMO}: expected the documented demo bytes, including Ctrl+C")
+        check_demo(root, files, problems)
 
         commits = {}
         for name in sorted(files):

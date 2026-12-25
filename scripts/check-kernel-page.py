@@ -845,10 +845,11 @@ def mask(text):
     return re.sub(r"(?m)^\s*\d+\.(?=\s)", blank, text)
 
 
-def check(page, exceptions, sweep):
+def check(page, exceptions, sweep, *, source=None, claims=None):
     """Problems on one page: claims that differ, exceptions that went stale and, if sweep, unchecked numbers."""
     name = page.relative_to(ROOT)
-    source = page.read_text(encoding="utf-8")
+    if source is None:
+        source = page.read_text(encoding="utf-8")
     text = mask(source)
     covered = [False] * len(text)
     problems = []
@@ -856,7 +857,8 @@ def check(page, exceptions, sweep):
     def line_of(index):
         return text.count("\n", 0, index) + 1
 
-    claims = [(n, phrase, values) for p, n, phrase, values in CLAIMS if p == page]
+    if claims is None:
+        claims = [(n, phrase, values) for p, n, phrase, values in CLAIMS if p == page]
     for claim_name, phrase, values in claims:
         parts = phrase.split("{}")
         if len(parts) - 1 != len(values):
@@ -894,7 +896,7 @@ def check(page, exceptions, sweep):
     return problems, len(claims), len(exceptions)
 
 
-def main():
+def evaluate(unsupported=None):
     problems = []
     summary = []
     for page, exceptions, sweep in ((KERNEL_PAGE, EXCEPTIONS, True), (CASE_PAGE, CASE_EXCEPTIONS, True), (README, README_EXCEPTIONS, False),
@@ -902,7 +904,58 @@ def main():
         found, claims, declared = check(page, exceptions, sweep)
         problems += found
         summary.append(f"{page.relative_to(ROOT)}: {claims} claims and {declared} declared exceptions")
-    problems += [f"the tables do not support: {statement}" for statement in UNSUPPORTED]
+    items = UNSUPPORTED if unsupported is None else unsupported
+    problems += [f"the tables do not support: {statement}" for statement in items]
+    return problems, summary
+
+
+def self_test():
+    def require_problem(problems, needle, case):
+        if not any(needle in p for p in problems):
+            raise SystemExit(f"self-test: {case}: expected problem containing {needle!r}, got {problems!r}")
+
+    source = KERNEL_PAGE.read_text(encoding="utf-8")
+    masked = mask(source)
+    target = next((n, phrase, values) for p, n, phrase, values in CLAIMS if p == KERNEL_PAGE and values)
+    _, phrase, values = target
+    pattern = SLOT.join(re.escape(part) for part in phrase.split("{}"))
+    match = re.search(pattern, masked)
+    assert match is not None, f"self-test: could not locate claim {target[0]!r}"
+    span_text = source[match.start():match.end()]
+    digit_match = re.search(r"\d+", span_text)
+    assert digit_match is not None, f"self-test: no digit in {span_text!r}"
+    wrong_num = str(int(digit_match.group(0)) + 1)
+    mutated_span = span_text[:digit_match.start()] + wrong_num + span_text[digit_match.end():]
+    mutated = source[:match.start()] + mutated_span + source[match.end():]
+    problems, _, _ = check(KERNEL_PAGE, EXCEPTIONS, True, source=mutated)
+    require_problem(problems, "the page says", "wrong number in claim")
+    require_problem(problems, "the tables give", "wrong number gives table value")
+
+    removed = source[:match.start()] + source[match.end():]
+    problems, _, _ = check(KERNEL_PAGE, EXCEPTIONS, True, source=removed)
+    require_problem(problems, "has no phrase of the form", "missing claim phrase")
+
+    stray = source + "\nThere were 987654 stray trials.\n"
+    problems, _, _ = check(KERNEL_PAGE, EXCEPTIONS, True, source=stray)
+    require_problem(problems, "neither checked nor a declared exception", "uncovered stray number")
+
+    problems, _, _ = check(KERNEL_PAGE, [("999999 nonexistent phrase", "test"), *EXCEPTIONS], True, source=source)
+    require_problem(problems, "is no longer on the page", "stale exception")
+
+    problems, _ = evaluate(unsupported=["synthetic unsupported statement"])
+    require_problem(problems, "the tables do not support: synthetic unsupported statement", "unsupported invariant")
+
+    print("check-kernel-page.py self-test passed.")
+
+
+def main():
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        return 0
+    if sys.argv[1:]:
+        print(__doc__, file=sys.stderr)
+        return 2
+    problems, summary = evaluate()
     for problem in problems:
         print(problem)
     if problems:

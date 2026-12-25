@@ -260,10 +260,15 @@ echo "== text-inspect packages =="
 echo "== Markdown checks =="
 "${run_python[@]}" scripts/check-policy-catalogue.py
 "${run_python[@]}" scripts/check-paste-tables.py
+"${run_python[@]}" scripts/check-kernel-page.py --self-test
 "${run_python[@]}" scripts/check-kernel-page.py
+"${run_python[@]}" scripts/check-md-links.py --self-test
 "${run_python[@]}" scripts/check-md-links.py
 "${run_python[@]}" scripts/check-md-tables.py
+"${run_python[@]}" scripts/check-packaged-commands.py --self-test
 "${run_python[@]}" scripts/check-packaged-commands.py
+"${run_python[@]}" scripts/check-action-pins.py --self-test
+"${run_python[@]}" scripts/check-action-pins.py --offline
 for test_script in scripts/test-*.py; do
     printf '== %s ==\n' "$test_script" | tee -a "$catalogue_tests"
     "${run_python[@]}" "$test_script" -v 2>&1 | tee -a "$catalogue_tests"
