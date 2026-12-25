@@ -109,3 +109,13 @@ Searched: TUS 18 13.10 (whole); L2/05-243R (WG2 N2984R, Everson, final Ol Chiki 
 | Keyman keyboards | [keyboards](https://github.com/keymanapp/keyboards/tree/4f5c68440d57f6df93837e12f9e29fd70b71874a) | `4f5c68440d57f6df93837e12f9e29fd70b71874a` |
 
 Not read: the ACM paper [Building a Public Domain Voice Database for Odia](https://dl.acm.org/doi/fullHtml/10.1145/3487553.3524931) could not be fetched (HTTP 403), so Odia loanword joiner behavior in that paper remains unverified.
+
+
+## RFC 5892 CONTEXTJ (considered)
+
+[RFC 5892 Appendix A](https://www.rfc-editor.org/rfc/rfc5892#appendix-A) defines the IDNA2008 and PRECIS contextual joiner rules for U+200C ZERO WIDTH NON-JOINER (rule A.1) and U+200D ZERO WIDTH JOINER (rule A.2).
+
+- **Rule A.1 (U+200C):** allows U+200C whenever `Canonical_Combining_Class(Before(cp)) == Virama` (9), or when it matches `(Joining_Type:{L,D})(Joining_Type:T)* U+200C (Joining_Type:T)*(Joining_Type:{R,D})`. Because the virama branch places no condition on what follows U+200C, it permits word-final virama + ZWNJ (and virama + ZWNJ + ZWJ, or virama + ZWNJ before a combining mark) only by omission, and says nothing about any function at a word end.
+- **Rule A.2 (U+200D):** allows U+200D only when `Canonical_Combining_Class(Before(cp)) == Virama` (9), with no lookahead. It therefore permits virama + ZWJ + ZWNJ (the unresolved Kannada pair) by omission, while rejecting pre-virama ZWJ (Bengali ra-phala, TUS 18 12.2), Marathi U+0905 U+200D U+0945 (L2/07-255), Arabic joining-form ZWJ, Hebrew meteg ZWJ, and emoji ZWJ sequences.
+- **Measured on FLORES-200 `dev` (4,870 U+200C/U+200D occurrences in 203,388 sentences):** RFC 5892 A.1 accepts 183 word-final virama + ZWNJ occurrences (179 deleted by `prose@1` and refused by `source@1`; 4 refused by both), 1 virama + ZWNJ + ZWJ (`kan_Knda/0130`), and 56 virama + ZWJ + ZWNJ (`kan_Knda/0059` and similar, accepted by A.2). Conversely, A.1 rejects 12 Arabic-script ZWNJ occurrences after a right-joining letter (`ace_Arab/0154`), and A.2 rejects 11 Marathi U+0905 U+200D U+0945 occurrences (`mar_Deva/0024`), 3 Bengali pre-virama ZWJ occurrences (`ben_Beng/0807`), and 1 Pashto word-initial ZWJ (`pbt_Arab/0531`). See the [standards parity comparison](../standards/parity.md#rfc-5892-contextj-and-joiner-contexts).
+- **Verdict:** not a written source establishing a word-end function for virama + ZWNJ. Rule A.1 is permissive after any virama because it omits a following-character check.
