@@ -409,12 +409,10 @@ fn chunk_invariance_vectors_fixtures_and_corpora() {
             return;
         }
         match val {
-            JcsValue::String(s) => {
-                if !s.is_empty() && s.len() <= 512 {
-                    *count += 1;
-                    *bytes += s.len();
-                    out.push(s.clone());
-                }
+            JcsValue::String(s) if !s.is_empty() && s.len() <= 512 => {
+                *count += 1;
+                *bytes += s.len();
+                out.push(s.clone());
             }
             JcsValue::Array(arr) => {
                 for item in arr {
@@ -499,20 +497,20 @@ fn chunk_invariance_vectors_fixtures_and_corpora() {
 
     // 5. Mounted repo-corpus samples (skipped gracefully if absent).
     let values_dir = Path::new("/corpora/repo-corpus/values");
-    if values_dir.exists() {
-        if let Ok(entries) = std::fs::read_dir(values_dir) {
-            let mut paths: Vec<_> = entries
-                .filter_map(Result::ok)
-                .map(|e| e.path())
-                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
-                .collect();
-            paths.sort();
-            for p in paths.into_iter().take(4) {
-                let raw = std::fs::read(&p).expect("read repo value");
-                let text = trim_utf8_prefix(&raw, MAX_CASE_BYTES);
-                let label = p.file_name().and_then(|n| n.to_str()).unwrap_or("repo");
-                assert_utf8_chunk_invariant(label, text, Medium::File, 64);
-            }
+    if values_dir.exists()
+        && let Ok(entries) = std::fs::read_dir(values_dir)
+    {
+        let mut paths: Vec<_> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+            .collect();
+        paths.sort();
+        for p in paths.into_iter().take(4) {
+            let raw = std::fs::read(&p).expect("read repo value");
+            let text = trim_utf8_prefix(&raw, MAX_CASE_BYTES);
+            let label = p.file_name().and_then(|n| n.to_str()).unwrap_or("repo");
+            assert_utf8_chunk_invariant(label, text, Medium::File, 64);
         }
     }
 }

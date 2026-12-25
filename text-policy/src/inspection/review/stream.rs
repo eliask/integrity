@@ -4,6 +4,8 @@
 //! with a 32-byte clean-ASCII skim, lazy tally allocation, RLE-compressed sweep-line queues, and
 //! bounded working storage metered against [`Options::storage_bytes`].
 
+#![allow(clippy::cast_possible_truncation, clippy::indexing_slicing)]
+
 use std::collections::{BinaryHeap, VecDeque};
 
 use bounded_unicode::MajorCategory;
@@ -370,7 +372,7 @@ impl TagPrefix {
         *self = a;
     }
 
-    fn to_tag_text(&self) -> Result<super::TagText, Exhaustion> {
+    fn to_tag_text(self) -> Result<super::TagText, Exhaustion> {
         let slice = self
             .text
             .get(..usize::from(self.len))
@@ -454,7 +456,7 @@ impl VsBytesPrefix {
         *self = a;
     }
 
-    fn to_possible_bytes(&self) -> Result<Option<PossibleBytes>, Exhaustion> {
+    fn to_possible_bytes(self) -> Result<Option<PossibleBytes>, Exhaustion> {
         let length = self.end_idx.saturating_sub(self.start_idx);
         if length == 0 {
             return Ok(None);
@@ -2176,7 +2178,7 @@ impl ReviewStream {
                     }
                     ZwnjSideKind::Passed => {
                         run.right_dist = run.right_dist.saturating_add(1);
-                        if usize::from(run.right_dist) >= NON_JOINER_REACH + 1 {
+                        if usize::from(run.right_dist) > NON_JOINER_REACH {
                             run.right_arabic = Some(None);
                         }
                     }
@@ -2364,7 +2366,7 @@ impl ReviewStream {
             let tags = if all_reasons.contains(Reason::TagPayload) {
                 loc.extra
                     .as_ref()
-                    .and_then(|e| e.tags.as_ref())
+                    .and_then(|e| e.tags)
                     .map(TagPrefix::to_tag_text)
                     .transpose()?
             } else {
@@ -2373,7 +2375,7 @@ impl ReviewStream {
             let bytes = if loc.reason == Reason::VariationSelectors {
                 loc.extra
                     .as_ref()
-                    .and_then(|e| e.vs_bytes.as_ref())
+                    .and_then(|e| e.vs_bytes)
                     .map(VsBytesPrefix::to_possible_bytes)
                     .transpose()?
                     .flatten()
@@ -2851,7 +2853,7 @@ impl ReviewState {
         for run in self.homog_runs.iter().flatten() {
             if dec_start >= run.dec_start
                 && dec_start < run.dec_end
-                && (dec_start - run.dec_start) % run.len_utf8 == 0
+                && (dec_start - run.dec_start).is_multiple_of(run.len_utf8)
             {
                 let k = ((dec_start - run.dec_start) / run.len_utf8) as u64;
                 return Some(ScalarSnap {
@@ -2897,7 +2899,7 @@ impl ReviewState {
         for run in self.homog_runs.iter().flatten() {
             if dec_end > run.dec_start
                 && dec_end <= run.dec_end
-                && (dec_end - run.dec_start) % run.len_utf8 == 0
+                && (dec_end - run.dec_start).is_multiple_of(run.len_utf8)
             {
                 let k = ((dec_end - run.dec_start) / run.len_utf8) as u64;
                 return Some(ScalarSnap {
