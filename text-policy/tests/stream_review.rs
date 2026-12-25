@@ -608,3 +608,42 @@ fn tag_payload_without_ascii_chars_still_emits_empty_tag_text() {
         assert!(!tags.is_truncated(), "{label}");
     }
 }
+
+#[test]
+fn bridged_groups_preserve_intermediate_scalars() {
+    let handshake = review_checked(
+        "joiner_handshake",
+        "\u{1F9D1}\u{1F3FB}\u{200D}\u{1F91D}\u{200D}\u{1F9D1}",
+        Medium::File,
+    );
+    let joiner = handshake
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::Joiner)
+        .expect("joiner location");
+    assert_eq!(joiner.scalars().total(), 3);
+    assert_eq!(
+        joiner.scalars().items(),
+        &['\u{200D}', '\u{1F91D}', '\u{200D}']
+    );
+    assert!(!joiner.scalars().is_truncated());
+
+    let detached = review_checked(
+        "detached_bridged_by_non_nfc",
+        "\u{036F}\u{0374}\u{0387}\u{0483}",
+        Medium::File,
+    );
+    let dm = detached
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::DetachedMark)
+        .expect("detached-mark location");
+    assert_eq!(dm.scalars().total(), 4);
+    assert_eq!(
+        dm.scalars().items(),
+        &['\u{036F}', '\u{0374}', '\u{0387}', '\u{0483}']
+    );
+    assert!(!dm.scalars().is_truncated());
+}

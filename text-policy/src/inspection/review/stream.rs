@@ -757,6 +757,30 @@ impl ScalarPrefix {
     fn total(&self) -> u64 {
         self.end_idx.saturating_sub(self.start_idx)
     }
+
+    fn fill_from(&mut self, covering: &ScalarPrefix) {
+        let target = self.total().min(SCALARS_CAP as u64) as usize;
+        if usize::from(self.len) >= target || covering.start_idx > self.start_idx {
+            return;
+        }
+        let off = self.start_idx.saturating_sub(covering.start_idx) as usize;
+        let cov_len = usize::from(covering.len);
+        while usize::from(self.len) < target {
+            let cur = usize::from(self.len);
+            let Some(&ch) = (off + cur < cov_len)
+                .then(|| covering.items.get(off + cur))
+                .flatten()
+            else {
+                break;
+            };
+            if let Some(dst) = self.items.get_mut(cur) {
+                *dst = ch;
+                self.len += 1;
+            } else {
+                break;
+            }
+        }
+    }
 }
 
 /// Overlap-safe prefix capture for decoded tag payload ASCII characters (`U+E0020..=U+E007E`).
@@ -1512,6 +1536,9 @@ impl StreamGroup {
                 self.best_orig_end = foe;
             }
             self.best_scalars.merge(&scalars);
+            self.best_scalars.fill_from(&self.union_scalars);
+        } else {
+            self.best_scalars.fill_from(&self.union_scalars);
         }
         self.reasons |= f.reason.bit() | extra_reasons;
         self.rules |= source_bit(f.source) | extra_rules;
@@ -1532,6 +1559,8 @@ impl StreamGroup {
         let reason = reasons.iter().next().unwrap_or(Reason::Invisible);
         let (start, end, orig_start, orig_end, line, column, scalars) =
             if self.best_class == reason.class() {
+                let mut best_scalars = self.best_scalars;
+                best_scalars.fill_from(&self.union_scalars);
                 (
                     self.best_start,
                     self.best_end,
@@ -1539,7 +1568,7 @@ impl StreamGroup {
                     self.best_orig_end,
                     self.best_line,
                     self.best_column,
-                    self.best_scalars,
+                    best_scalars,
                 )
             } else {
                 (
@@ -5210,8 +5239,35 @@ impl ReviewState {
         wm
     }
 
+    fn repair_incomplete_scalars(&self, loc: &mut StreamLoc) {
+        let target = usize::try_from(loc.scalars.total())
+            .unwrap_or(usize::MAX)
+            .min(SCALARS_CAP);
+        if usize::from(loc.scalars.len) >= target {
+            return;
+        }
+        let mut items = ['\0'; SCALARS_CAP];
+        let mut count = 0usize;
+        let mut cur = loc.start;
+        while cur < loc.end && count < target {
+            let Some(sn) = self.find_snap_start(cur) else {
+                break;
+            };
+            if let Some(dst) = items.get_mut(count) {
+                *dst = sn.scalar;
+                count += 1;
+            }
+            cur = sn.dec_end;
+        }
+        if count > usize::from(loc.scalars.len) {
+            loc.scalars.items = items;
+            loc.scalars.len = count as u8;
+        }
+    }
+
     fn close_narrow_group(&mut self, group: StreamGroup) -> Result<(), Exhaustion> {
         let mut loc = group.finish()?;
+        self.repair_incomplete_scalars(&mut loc);
         self.last_narrow_loc = Some((loc.start, loc.end, loc.reason.class(), loc.reason));
         if self.open_wide_any {
             for tr in self.open_wide_tracks.iter_mut().flatten() {
@@ -5514,7 +5570,8 @@ impl ReviewState {
                 .wide_group
                 .replace(StreamGroup::new(&item, &self.wide_extras))
             {
-                let loc = done.finish()?;
+                let mut loc = done.finish()?;
+                self.repair_incomplete_scalars(&mut loc);
                 let mt = self
                     .main_tally
                     .get_or_insert_with(|| StreamTally::new(self.shown))?;
@@ -5525,7 +5582,8 @@ impl ReviewState {
             && (eof || group.end <= wm)
             && let Some(done) = self.wide_group.take()
         {
-            let loc = done.finish()?;
+            let mut loc = done.finish()?;
+            self.repair_incomplete_scalars(&mut loc);
             let mt = self
                 .main_tally
                 .get_or_insert_with(|| StreamTally::new(self.shown))?;
