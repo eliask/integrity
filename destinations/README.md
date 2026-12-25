@@ -1,15 +1,15 @@
 # What readers get from prose and name fields
 
-`prose@1` deletes the two trailing spaces that make a CommonMark line break, so readers see one line where the author wrote two. It keeps no-break spaces, nonbreaking hyphens and soft hyphens, so numbers and names stay on one line in narrow columns and long words break where the author marked them. `label@1` accepts a required name of three spaces, a no-break space or a zero-width space as an empty name, after the browser's `required` check has already let it through, and a form's `maxlength` cuts a name that is too long, even inside a character, before any server-side check sees it. Use the configurations below; each delivered every case for its kind of field.
+`prose@1` deletes the two trailing spaces that make a CommonMark line break, so readers see one line where the author wrote two. It keeps no-break spaces, nonbreaking hyphens and soft hyphens, so numbers and names stay on one line in narrow columns and long words break where the author marked them. `label@1` accepts a required name of three spaces, a no-break space or a zero-width space as an empty name, after the browser's `required` check has already let it through, and a form's `maxlength` cuts a name that is too long, even inside a character, before any server-side check sees it. Use the configurations below; each delivered every case for its kind of field. [Destination configurations](../text-policy/docs/destinations.md) gives ready-to-store pinned `tp1:` strings.
 
 ## What to configure
 
-- **CommonMark body text:** `prose@1:any:line-end-whitespace@1=permit`. In Rust, add `.action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)` to the `prose@1` builder.
+- **CommonMark body text:** `prose@1:any:line-end-whitespace@1=permit`. In Rust, add `.action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)` to the `prose@1` builder. (CommonMark is the standard Markdown specification where two trailing spaces make a line break.)
 - **Plain multiline text:** `prose@1:any`, the preset unchanged.
-- **Required display name:** `label@1:any:graphemes=1..`. In Rust, add `.limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })` to the `label@1` builder. Use `label@1` without the minimum only where an empty name is a valid answer.
-- **A field with `maxlength`:** check the text with a maximum in UTF-16 units, the unit `maxlength` counts, before it enters the field, for example `label@1:any:utf16=..5` for `maxlength="5"`. A server-side check cannot help, because the browser has already cut the text.
+- **Required display name:** `label@1:any:graphemes=1..`. In Rust, add `.limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })` to the `label@1` builder. (A grapheme cluster is what a reader sees as one character.) Use `label@1` without the minimum only where an empty name is valid.
+- **A field with `maxlength`:** check the text with a maximum in UTF-16 code units (the unit HTML `maxlength` counts) before it enters the field, for example `label@1:any:utf16=..5` for `maxlength="5"`, or `label@1:any:graphemes=1..,utf16=..5` when the field is also required. A server-side check cannot prevent silent truncation because the browser cuts the text before sending it.
 
-`text-inspect --policy-string` accepts these short forms and prints the full `tp1:` policy string to keep, since a short form follows the newest Unicode edition. [Policy strings](../text-policy/docs/inspector.md#policy-strings) · [Field profiles](../text-policy/docs/policies.md#field-profiles)
+`text-inspect --print-policy-string --policy-string SHORT_FORM` accepts these short forms and prints the full `tp1:` policy string to keep, since a short form follows the newest Unicode edition. [Policy strings](../text-policy/docs/inspector.md#policy-strings) · [Field profiles](../text-policy/docs/policies.md#field-profiles)
 
 To search or compare prose, fold a separate copy, for example with `space-variants@1`, `hyphen-variants@1` and `soft-hyphens@1` set to repair, and show readers the accepted text. [Copy-paste repairs](../text-policy/docs/policies.md#copy-paste-repairs-and-spacing)
 
@@ -455,71 +455,14 @@ When the check runs before the text enters the field, `label@1` with a limit of 
 
 <!-- END TABLE: results-maxlength-client -->
 
-## Decisions
+## Decision limits and retirement conditions
 
-### CommonMark line breaks
+Each choice above carries specific gaps and conditions under which it should be revisited:
 
-**Decision.** Keep line-end spaces in CommonMark fields, and let `prose@1` trim them only in plain text.
-
-**Promise.** Two-space and backslash line breaks reach readers as line breaks, wrapped source lines reach them as one paragraph, and no valid post is refused for its line-end spaces.
-
-**Boundary.** Only the CommonMark parser knows whether line-end spaces make a break, and it runs after the text policy has decided. The policy sees the same bytes in a plain field, so the field's configuration must carry the format.
-
-**Finding.** Keeping line-end spaces delivered 4 of 4 CommonMark cases and 2 of 2 plain-text cases, with no refusals. `prose@1` delivered 3 of 4 CommonMark cases: markdown-it-py and pandoc both parsed its output of the two-space break as a soft break, and Chromium showed one line. Refusing line-end spaces turned away 2 of 4 CommonMark cases and 1 of 2 plain cases. The cases are single short paragraphs; lists, code blocks and other Markdown dialects are untested.
-
-**Alternatives.** `prose@1` alone delivers 1 of 6 cases wrongly. Refusing line-end spaces refuses 3 of 6 that needed no refusal. Keeping them has neither problem. Applying the policy to each parsed paragraph and writing it back as Markdown is not built; it could also drop the spaces that make no break.
-
-**Retirement.** Retire this if the field uses a Markdown dialect where trailing spaces mean something else, or if stored line-end spaces turn out to carry hidden data that someone reading the source acts on.
-
-**Challenge.** A dialect that breaks on every line feed; trailing spaces at the end of a paragraph or inside a code block; a page that shows the Markdown source instead of the rendered post.
-
-### No-break characters and soft hyphens
-
-**Decision.** Keep no-break spaces, nonbreaking hyphens and soft hyphens in prose that readers see, and fold them only in a separate copy used for search or comparison. `prose@1` does this.
-
-**Promise.** A number or name the author tied together stays on one line at every column width, a long word breaks where the author marked it, and ordinary spellings are unchanged.
-
-**Boundary.** Only the author knows whether a space or hyphen must hold or where a word may break, and only the browser acts on it, at layout. Folding or deleting the character before storage removes the one signal the browser had. A search or comparison can fold its own copy without changing what readers see.
-
-**Finding.** `prose@1` delivered 5 of 5 cases: it kept the quantity and the name together at all 16 widths, broke the long word at its soft hyphen in a 160-pixel column and left the ordinary spellings unchanged. Replacing the variants and deleting the soft hyphen split the quantity at 6 of 16 widths and the name at 11 of 16, and the word overflowed the column. Copying and in-page search were not observed, so the cost of keeping two spellings of the same visible text is unmeasured.
-
-**Alternatives.** Replacing the variants and deleting soft hyphens, which `label@1` does for compact labels, delivers 2 of 5 cases. Folding only in a search or comparison copy is not built into text-policy.
-
-**Retirement.** Retire this if search or comparison over the stored text misses matches that readers need and cannot use a folded copy, or if browsers stop honouring these characters.
-
-**Challenge.** Copying shown text into another field; in-page search typed with an ordinary space; a font with no nonbreaking-hyphen glyph; quantities in languages that use other spaces, such as U+202F NARROW NO-BREAK SPACE in French.
-
-### Required names
-
-**Decision.** Configure required names with `label@1:any:graphemes=1..`, and use `label@1` alone only where an empty name is allowed.
-
-**Promise.** No entry without a visible name is published, and ordinary, one-character and padded names are delivered.
-
-**Boundary.** The browser checks the raw value before sending it, the policy repairs it afterwards, and only a check on the repaired value sees what will be stored. The minimum is measured on that value.
-
-**Finding.** With the minimum, no blank name was published in either destination, and 3 of 3 real names were delivered. `label@1` alone refused only the two blank-looking characters its blank rule lists. It published the other blank names as empty ones, 3 of 6 from the form and 4 of 6 from a program, and Chromium showed each with no ink and an empty accessible name. The browser's `required` check refused only the empty field. Blank-looking characters beyond these six, and fonts that draw U+2800 with visible dots, are untested.
-
-**Alternatives.** Pass-through published 5 blank names from the form and 6 from a program, `label@1` 3 and 4, and `label@1` with the minimum none. The browser's `required` attribute alone catches only the empty field.
-
-**Retirement.** Retire the minimum when the destination itself refuses an empty stored name, or if the blank rule changes to match empty text.
-
-**Challenge.** A blank-looking character that no repair removes and the blank rule does not list; a font that draws an invisible character; an optional name, where the minimum would refuse a valid empty answer.
-
-### Length limits
-
-**Decision.** Where a field has `maxlength`, check the text before it enters the field, with a maximum in UTF-16 units equal to `maxlength`.
-
-**Promise.** A name that fits is saved whole, including a decomposed spelling that fits once composed, and a name that does not fit is refused with a reason instead of being cut.
-
-**Boundary.** The browser applies `maxlength` when the text is pasted, before anything is sent, so only a check in the page sees the whole text. That check must count what `maxlength` counts.
-
-**Finding.** Checked after sending, all six configurations delivered 1 of 4 cases correctly and saved 3 names cut. Checked before the field, `label@1` up to 5 UTF-16 units got 4 of 4 right, `label@1` up to 5 characters 3 of 4, and `label@1` with no limit 2 of 4. Other `maxlength` values, typed rather than pasted text, and other browsers are untested.
-
-**Alternatives.** Today, a `maxlength` with a server-side `label@1` cuts long names silently. Dropping `maxlength` and refusing long names on the server with a UTF-16 limit avoids the cut but is not tested here.
-
-**Retirement.** Retire this if browsers stop cutting pasted text, or if the field drops `maxlength` and the server refuses long names itself.
-
-**Challenge.** A limit set in bytes for a database column; text typed one key at a time; a paste that ends in the middle of an emoji sequence the policy has not seen.
+- **CommonMark line breaks.** Keeping line-end spaces delivered 4 of 4 CommonMark cases and 2 of 2 plain-text cases; lists, code blocks and other Markdown dialects are untested. Revisit if the field uses a dialect where trailing spaces mean something else, or if stored line-end spaces turn out to carry hidden data that someone reading the source acts on.
+- **No-break characters and soft hyphens.** `prose@1` delivered 5 of 5 cases; copying shown text, in-page search with ASCII space, and fonts without a nonbreaking-hyphen glyph remain untested. Revisit if search or comparison over stored text cannot use a folded copy, or if browsers stop honouring these characters.
+- **Required names.** With `label@1:any:graphemes=1..` no blank name was published and 3 of 3 real names were delivered; blank-looking characters beyond the six tested and fonts that draw U+2800 visibly are untested. Drop the minimum when the destination itself refuses an empty stored name, or if the blank rule changes to match empty text.
+- **Length limits.** A UTF-16 maximum checked before the field got 4 of 4 cases right for `maxlength="5"`; other `maxlength` values, key-by-key typing, and other browsers are untested. Revisit if browsers stop truncating pastes or if the field drops `maxlength` and enforces the UTF-16 limit on the server.
 
 ## How a result is decided
 
