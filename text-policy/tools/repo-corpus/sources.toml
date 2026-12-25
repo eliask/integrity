@@ -4,12 +4,15 @@
 # built or run.
 
 [run]
-# Every scan and replay uses text-inspect built from this commit of this repository; run
-# refuses a binary whose --version names another.
+# Whole-tree scans and value checks use text-inspect built from this commit of this repository.
 text_inspect = "9d3b4ce9acc2a2753ba990e1005024290579da75"
+# Pull-request replays run the documented PR command (without --skip-binary) using text-inspect
+# built from this commit, which includes the incomplete-change decoding fix, round 5, backprop and
+# TRIAL-FRICTION.
+replay_text_inspect = "d69c52384441600f0a41fc504837bac88888bacb"
 # Earlier builds whose results the evidence page compares or still uses, by the rule round
 # they end; pages name builds this way, since they never cite this repository's commits.
-builds = { "570f0ff5d1bddcbf68920ac8ed3ba9e5f67c46f7" = "before RULES4B", "a41214664007d74158237c42525c19ecadc6dd37" = "after RULES4B", "9d3b4ce9acc2a2753ba990e1005024290579da75" = "after RULES4C" }
+builds = { "570f0ff5d1bddcbf68920ac8ed3ba9e5f67c46f7" = "before RULES4B", "a41214664007d74158237c42525c19ecadc6dd37" = "after RULES4B", "9d3b4ce9acc2a2753ba990e1005024290579da75" = "after RULES4C", "d69c52384441600f0a41fc504837bac88888bacb" = "after round 5 and TRIAL-FRICTION" }
 # The selection below was measured with text-inspect facts from this commit.
 measured_with = "c18686ddf053d0c768422fc66d6796d10a9468fc"
 # Unicode-spanning members replay their commits since this date with source@1, from clones

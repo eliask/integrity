@@ -1,21 +1,23 @@
 # Text policy on real repositories
 
-Run as a pull-request check with `source@1`, `text-inspect` refused 75 of 28,113 commits in eleven flagship repositories. 54 of those changed only test fixtures. The other 21 added doubled zero-width spaces and control characters to translations, a byte order mark before `#!`, or controls and form feeds in generated and GNU-style files, with a few deliberate characters in documentation and data. Check each pull request at the top of its checkout with `git diff -U0 origin/main...HEAD | text-inspect --policy source@1 --changed-lines -`, and leave fixture directories out of the diff with a git pathspec such as `-- . ':!tests/fixtures'`. That check also refuses a file that is not UTF-8, which the replays skipped: it fails 29 more of the commits, each for a file kept in another encoding, mostly test inputs, so leave those out too.
+Run as a pull-request check with `source@1`, `text-inspect` refused 103 of 28,113 commits in eleven flagship repositories. 79 of those changed only test fixtures or test inputs: 54 with hidden or control characters in UTF-8 files, and 25 with files that are not UTF-8. The other 24 were 21 UTF-8 commits that added doubled zero-width spaces and control characters to translations, a byte order mark before `#!`, or controls and form feeds in generated and GNU-style files, with a few deliberate characters in documentation and data, plus 3 commits touching legacy-encoded non-test files (GCC gettext catalogues, one together with testsuite files, and vendored C# sources). Check each pull request at the top of its checkout with `git diff -U0 origin/main...HEAD | text-inspect --policy source@1 --changed-lines -`, and leave fixture directories and legacy-encoded paths out of the diff with a git pathspec such as `-- . ':!tests/fixtures'`.
 
 On 24 repositories chosen to span writing systems, the same rules found real defects, such as Akan annotations in CLDR spelled with a Greek epsilon and 718 Odia LibreOffice messages containing an unassigned code point. They misjudged some ordinary spellings, such as the Mongolian vowel separator, a word-final virama with a zero-width non-joiner in South Indian translations and superscript unit symbols in labels, which round 5 has since decided, and they refuse right-to-left formatting patterns as labels. Each finding below names its repository, file, commit and the command that shows it.
 
-The whole-tree scans and value checks come from `text-inspect` and its C library at the commit `sources.toml` records, built after the latest rule revision, which this page calls RULES4C. Pull-request replays come from that build where RULES4C could alter them and from the build after the revision before it, RULES4B, elsewhere, as listed under the flagship table. The [comparisons](#what-recent-rule-changes-did) say what each revision changed and show its effect on the same inputs.
+The whole-tree scans and value checks come from `text-inspect` and its C library at the commit `sources.toml` records under `text_inspect`, built after the latest rule revision covered by the scans, which this page calls RULES4C. Pull-request replays come from the build `sources.toml` records under `replay_text_inspect` (after round 5 and TRIAL-FRICTION), running the documented pull-request command without `--skip-binary`. The [comparisons](#what-recent-rule-changes-did) say what each revision changed and show its effect on the same inputs.
 
 ## Rerun the check
 
-The repositories, their pinned commits and the rules that chose them are in [sources.toml](../../../tools/repo-corpus/sources.toml); no repository data is kept here. From the root of a checkout of the repository, which holds the tools the packaged documentation lacks, at the commit that `sources.toml` names under `[run]`, with 30 GB free in `ROOT`:
+The repositories, their pinned commits and the rules that chose them are in [sources.toml](../../../tools/repo-corpus/sources.toml); no repository data is kept here. From the root of a checkout of the repository, which holds the tools the packaged documentation lacks, with 30 GB free in `ROOT`, run the scans and values with the commit `sources.toml` names under `text_inspect`, and the replays (`--replay-only`, adding `--force` to rerun finished ones) with the commit it names under `replay_text_inspect`:
 
 ```sh
 cargo build --release --locked -p text-policy --bin text-inspect -p text-policy-ffi
 tool=text-policy/tools/repo-corpus/repo_corpus.py
 sources=text-policy/tools/repo-corpus/sources.toml
 uv run --offline --no-project python -I $tool run --sources $sources --root ROOT \
-    --text-inspect target/release/text-inspect
+    --text-inspect target/release/text-inspect --scan-only
+uv run --offline --no-project python -I $tool run --sources $sources --root ROOT \
+    --text-inspect REPLAY_TEXT_INSPECT --replay-only
 uv run --offline --no-project python -I $tool values --sources $sources --root ROOT \
     --text-inspect target/release/text-inspect --lib target/release/libtext_policy_ffi.so \
     --binding text-policy-ffi/bindings/python
@@ -35,7 +37,7 @@ The commands on this page name a clone as `ROOT/clones/NAME.git`, as `run` creat
 
 **Unicode-spanning repositories.** The candidates came from four categories: projects that keep their translations in git, language-data repositories, text libraries for particular writing systems, and emoji and font repositories. 50 were chosen from the four categories by hand and 40 came from a research report's catalogue; each was measured on a shallow clone before it could count, and `sources.toml` marks which came from where. A file counts as text in a script when it holds at least 100 characters of that script and at most four scripts do, which keeps code charts and test tables from counting. The greedy choice repeatedly added the candidate covering the most new scripts and (script, feature) pairs, until no candidate added one; it chose 24. This set is a stress grid for the rules, not a sample: its counts say where the rules meet real text, never how often a repository has a problem.
 
-**Pull-request replays.** Every non-merge commit is checked as a pull request: `git diff -U0 PARENT COMMIT` with `--changed-lines`, on the files the commit adds or modifies, as committed. A refused commit is one where the policy refuses a place on a line the commit adds. Flagship repositories replay every non-merge commit between their two tags with `source@1`; Unicode-spanning repositories replay every commit since 2025-12-24T00:00Z with `source@1`. The replays pass `--skip-binary`, which leaves a file that is not UTF-8, or one with a NUL byte that git still diffs as text, unchecked. 44 replayed commits changed such a file. Checked again without `--skip-binary`, as the pull-request check runs, 29 more flagship commits fail: PHP tests in Big5, CP1251 and EUC-JP, GCC test files and gettext catalogues in Latin-1 and ISO-8859-7, Go and git test data, a Roslyn and a Node.js fixture, a PHP archive and C# sources in Latin-1. 10 more fail in the Unicode-spanning repositories: 7 Firefox commits that update Hunspell dictionaries in legacy encodings and 3 Organic Maps commits that change binary style files git diffs as text.
+**Pull-request replays.** Every non-merge commit is checked as a pull request: `git --attr-source=COMMIT diff -U0 PARENT COMMIT` with `--changed-lines` and no `--skip-binary`, on the files the commit adds or modifies, as committed. Passing `--attr-source=COMMIT` makes bare clones read each commit's `.gitattributes` just as a checkout does, so files git records as binary (including PHP's `pear/install-pear-nozlib.phar`, Organic Maps's `*.bin` style files, and Nextcloud's `/dist/*` and `/core/css/*.css*`) are left out with a skipped notice rather than diffed as text. A refused commit is one where the policy refuses a place on a line the commit adds, or where decoding stops before rules run on a file that is not UTF-8 (even if the non-UTF-8 byte is on an unchanged line). Flagship repositories replay every non-merge commit between their two tags with `source@1`; Unicode-spanning repositories replay every commit since 2025-12-24T00:00Z with `source@1`. Compared with earlier replays that passed `--skip-binary`, 28 more flagship commits fail, every one for a file that is not UTF-8 (20 of them with the non-UTF-8 byte on an unchanged line): 25 change only test fixtures or test inputs (17 in PHP, including Big5, CP1251 and EUC-JP tests under `ext/*/tests/` and Shift_JIS in `ext/gd/libgd/gdtestft.c`; 2 GCC testsuite files; 2 Go `testdata/` files; 2 git `t/t4201-shortlog.sh` commits; 1 Roslyn Shift_JIS F# test resource; 1 Node.js WPT PDF fixture with no NUL byte), 1 mixes a gettext catalogue with testsuite files (GCC `254a858ae7ae`: `libstdc++-v3/po/fr.po` plus 11 testsuite files), and 2 change only non-test files (GCC `a0a6eb605fdc`: `libcpp/po/ca.po` in Latin-1 and `libcpp/po/el.po` in ISO-8859-7; GCC `7a79219383c8`: `zlib/contrib/dotzlib/DotZLib/*.cs` with a Latin-1 copyright byte). In the Unicode-spanning repositories, 7 more Firefox commits fail for Hunspell dictionaries with non-UTF-8 bytes (ISO-8859-2 `pl.aff`/`pl.dic` and `sl.aff`/`sl.dic`, `hu.aff`/`hu.dic`, and ISO-8859-1 `xh.dic` and `en-US.dic` copies under `ja/`, `ja-JP-mac/` and `zh-TW/`; `hu.aff` declares `SET UTF-8` but carries Latin-1/2 bytes in its comment header). Honoring `.gitattributes` drops Nextcloud from 224 refused and 135 stopped to 23 refused and 0 stopped (every dropped commit touched only `/dist/*` or `/core/css/*`, which its `.gitattributes` marks `binary`), and round 5's Mongolian vowel separator rule newly accepts `kaunghtetsan275/ricelang` `b52aaa1f7f63` (`demo/server.py` line 254).
 
 **Whole-tree scans.** Every regular file of the pinned tree is checked with `source@1`, `prose@1` and the default review. A file with a NUL byte or bytes that are not UTF-8 is skipped, and one over the 8 MiB input cap is not evaluated; the tables count both separately.
 
@@ -50,25 +52,33 @@ Commits counts the commits checked, without those that only delete files or chan
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | TypeScript | [microsoft/TypeScript](https://github.com/microsoft/TypeScript) | v7.0.2 to v7.1.2 | 732 | 40 | 0 | 69,741 | 820 | 0 |
 | Python | [python/cpython](https://github.com/python/cpython) | v3.14.0 to v3.15.0 | 5,619 | 2 | 0 | 5,434 | 11 | 0 |
-| JavaScript | [nodejs/node](https://github.com/nodejs/node) | v25.0.0 to v26.0.0 | 1,213 | 8 | 5 | 46,912 | 95 | 2 |
+| JavaScript | [nodejs/node](https://github.com/nodejs/node) | v25.0.0 to v26.0.0 | 1,213 | 9 | 5 | 46,912 | 95 | 2 |
 | Java | [openjdk/jdk](https://github.com/openjdk/jdk) | jdk-26-ga to jdk-27-ga | 2,349 | 1 | 0 | 69,442 | 79 | 0 |
-| C# | [dotnet/roslyn](https://github.com/dotnet/roslyn) | v10.0.4 to v11.0.0 | 3,329 | 4 | 0 | 20,289 | 39 | 1 |
-| PHP | [php/php-src](https://github.com/php/php-src) | php-8.5.0 to php-8.6.0 | 3,548 | 3 | 5 | 27,816 | 92 | 2 |
+| C# | [dotnet/roslyn](https://github.com/dotnet/roslyn) | v10.0.4 to v11.0.0 | 3,329 | 5 | 0 | 20,289 | 39 | 1 |
+| PHP | [php/php-src](https://github.com/php/php-src) | php-8.5.0 to php-8.6.0 | 3,548 | 20 | 5 | 27,816 | 92 | 2 |
 | Shell | [bash](https://git.savannah.gnu.org/git/bash) | bash-5.2 to bash-5.3 | 40 | 2 | 0 | 1,541 | 28 | 0 |
-| C++ | [gcc](https://gcc.gnu.org/git/gcc) | releases/gcc-15.1.0 to releases/gcc-16.1.0 | 8,818 | 12 | 1 | 157,785 | 161 | 1 |
+| C++ | [gcc](https://gcc.gnu.org/git/gcc) | releases/gcc-15.1.0 to releases/gcc-16.1.0 | 8,818 | 17 | 1 | 157,785 | 161 | 1 |
 | HCL | [hashicorp/hcl](https://github.com/hashicorp/hcl) | v2.25.0 to v2.26.0 | 38 | 0 | 0 | 383 | 0 | 0 |
-| Go | [golang/go](https://github.com/golang/go) | go1.26.0 to go1.27.0 | 1,723 | 3 | 0 | 14,833 | 23 | 0 |
-| git | [git/git](https://github.com/git/git) | v2.56.0 to v2.98.0 | 704 | 0 | 0 | 4,846 | 4 | 0 |
+| Go | [golang/go](https://github.com/golang/go) | go1.26.0 to go1.27.0 | 1,723 | 5 | 0 | 14,833 | 23 | 0 |
+| git | [git/git](https://github.com/git/git) | v2.56.0 to v2.98.0 | 704 | 2 | 0 | 4,846 | 4 | 0 |
 <!-- END TABLE: flagship -->
 
-Replays come from these builds; a replay was rerun with the newest build where its whole-tree `source@1` scan changed, and where its window had to be corrected to start exactly at midnight:
+Replays come from this build, running the documented pull-request command without `--skip-binary`:
 
 <!-- BEGIN TABLE: replay-builds -->
-- **after RULES4B:** microsoft/TypeScript, python/cpython, nodejs/node, openjdk/jdk, dotnet/roslyn, php/php-src, git.savannah.gnu.org/git/bash, gcc.gnu.org/git/gcc, hashicorp/hcl, golang/go, git/git, virtualvinodh/aksharamukha-python, googlefonts/lang, LibreOffice/translations, hermitdave/FrequencyWords, hailaykidu/MoVoC, google/language-resources, silnrsi/sldr, milesj/emojibase, silnrsi/font-padauk, kaunghtetsan275/ricelang, gege-mn/gege-converter, PyThaiNLP/pythainlp, Ezhil-Language-Foundation/open-tamil, open-korean-text/open-korean-text, rosettatype/hyperglot
-- **after RULES4C:** unicode-org/cldr, keymanapp/keyboards, unicode-org/cldr-json, wikimedia/mediawiki, unicode-org/unicodetools, nextcloud/server, mozilla-l10n/firefox-l10n, Sefaria/Sefaria-Project, organicmaps/organicmaps
+- **after round 5 and TRIAL-FRICTION:** microsoft/TypeScript, python/cpython, nodejs/node, openjdk/jdk, dotnet/roslyn, php/php-src, git.savannah.gnu.org/git/bash, gcc.gnu.org/git/gcc, hashicorp/hcl, golang/go, git/git, unicode-org/cldr, virtualvinodh/aksharamukha-python, keymanapp/keyboards, googlefonts/lang, LibreOffice/translations, unicode-org/cldr-json, wikimedia/mediawiki, hermitdave/FrequencyWords, unicode-org/unicodetools, hailaykidu/MoVoC, google/language-resources, silnrsi/sldr, milesj/emojibase, silnrsi/font-padauk, kaunghtetsan275/ricelang, nextcloud/server, mozilla-l10n/firefox-l10n, gege-mn/gege-converter, PyThaiNLP/pythainlp, Ezhil-Language-Foundation/open-tamil, Sefaria/Sefaria-Project, open-korean-text/open-korean-text, rosettatype/hyperglot, organicmaps/organicmaps
 <!-- END TABLE: replay-builds -->
 
 TypeScript's refusals sit almost all in `tsc/testdata` and `tests/baselines`: compiler output with ESC colour codes, files that test byte order marks, and separators. Its range from v7.0.2 to v7.1.2 has 736 commits once the clone reaches far enough back; a clone cut at 2025 made 380 older commits look new, which `run` now refuses. Roslyn's range holds 1,119 commits from 2018 to 2024 that a merged-in history brought into the release, among them root commits, which are replayed against the empty tree.
+
+The 28 flagship refusals that come from non-UTF-8 files break down into:
+
+- **PHP tests (17 commits):** 16 commits touching `ext/*/tests/` — including `3502c6500c22` (56 Big5 and CP1251 Windows multibyte-path tests), `9dc29aafa5ee` (EUC-JP `iconv` tests), `02a7c49564be` (raw BER bytes in an LDAP test), `99ed66b49fa5` (JPEG bytes in an image test) and `f6852befa34b` (raw `0xD7` in a multipart header test) — plus `d826d4948324` (Shift_JIS in `ext/gd/libgd/gdtestft.c`). PHP's `pear/install-pear-nozlib.phar` (`a082f1211aa4`), previously counted among 29 extra refusals, is marked `binary` in `.gitattributes`, so `git diff` leaves it out as in a checkout.
+- **GCC legacy-encoded files (5 commits):** 2 testsuite-only commits (`92b6926a85e4`, `gcc/testsuite/rust/compile/macros/builtin/invalid_utf8`; `cf270d06000e`, Latin-1 `gcc/testsuite/gfortran.dg/intrinsic_actual_4.f90`), 1 mixed commit (`254a858ae7ae`, Latin-1 `libstdc++-v3/po/fr.po` with 11 testsuite files), 1 gettext-only commit (`a0a6eb605fdc`, Latin-1 `libcpp/po/ca.po` and ISO-8859-7 `libcpp/po/el.po`), and 1 vendored C# commit (`7a79219383c8`, Latin-1 copyright byte in `zlib/contrib/dotzlib/DotZLib/{ChecksumImpl,CodecBase,GZipStream}.cs`).
+- **Go test data (2 commits):** `388145c51b07` (`src/compress/flate/testdata/huffman-text.sync.expect` and `-noinput`, compressed bytes without a NUL) and `f5d830d57ae0` (`src/cmd/go/testdata/script/get_panic_issue75251.txt`, deliberate `0xFF`).
+- **git test script (2 commits):** `253118d1d99b` and `da2926c8f5fa` (`t/t4201-shortlog.sh`, non-UTF-8 test bytes).
+- **Roslyn test resource (1 commit):** `ecc1a4c80f80` (`src/Workspaces/MSBuild/Test/Resources/NetCoreMultiTFM_ProjectReferenceToFSharp/fsharplib/Library.fs`, Shift_JIS).
+- **Node.js fixture (1 commit):** `1baafcc882e8` (`test/fixtures/wpt/resources/example.pdf`, a 618-byte PDF with no NUL byte and non-UTF-8 header comment bytes).
 
 ## Unicode-spanning repositories
 
@@ -89,9 +99,9 @@ TypeScript's refusals sit almost all in `tsc/testdata` and `tests/baselines`: co
 | 12 | [silnrsi/sldr](https://github.com/silnrsi/sldr) | `6ce8c0702dc6` | 33 | 4 | 0 | 4,128 | 856 | 4,050 |
 | 13 | [milesj/emojibase](https://github.com/milesj/emojibase) | `eccb5b07e696` | 8 | 2 | 0 | 647 | 12 | 189 |
 | 14 | [silnrsi/font-padauk](https://github.com/silnrsi/font-padauk) | `306e1a9b8334` | 3 | 0 | 0 | 2,024 | 7 | 25 |
-| 15 | [kaunghtetsan275/ricelang](https://github.com/kaunghtetsan275/ricelang) | `21305d824714` | 64 | 9 | 0 | 86 | 30 | 36 |
-| 16 | [nextcloud/server](https://github.com/nextcloud/server) | `b5c60d1dc021` | 6,171 | 224 | 135 | 17,996 | 84 | 7,547 |
-| 17 | [mozilla-l10n/firefox-l10n](https://github.com/mozilla-l10n/firefox-l10n) | `10e318a3a5ae` | 17,203 | 232 | 5 | 45,774 | 932 | 377 |
+| 15 | [kaunghtetsan275/ricelang](https://github.com/kaunghtetsan275/ricelang) | `21305d824714` | 64 | 8 | 0 | 86 | 30 | 36 |
+| 16 | [nextcloud/server](https://github.com/nextcloud/server) | `b5c60d1dc021` | 6,171 | 23 | 0 | 17,996 | 84 | 7,547 |
+| 17 | [mozilla-l10n/firefox-l10n](https://github.com/mozilla-l10n/firefox-l10n) | `10e318a3a5ae` | 17,203 | 239 | 5 | 45,774 | 932 | 377 |
 | 18 | [gege-mn/gege-converter](https://github.com/gege-mn/gege-converter) | `20fb6b8c3398` | 20 | 1 | 0 | 98 | 7 | 6 |
 | 19 | [PyThaiNLP/pythainlp](https://github.com/PyThaiNLP/pythainlp) | `ed01f9add341` | 1,283 | 7 | 0 | 477 | 5 | 64 |
 | 20 | [Ezhil-Language-Foundation/open-tamil](https://github.com/Ezhil-Language-Foundation/open-tamil) | `5ce20bd727a6` | 0 | 0 | 0 | 1,077 | 13 | 528 |
@@ -366,6 +376,7 @@ These refusals are correct about the text and wrong about the intent; a reposito
 - **Generated files:** formatted manual pages with backspace overstrike (Bash `doc/bash.0`), `configure` scripts using BEL as an awk separator (CPython, GCC, Bash), Perl and assembly sources with form feeds followed by code (OpenSSL in Node.js).
 - **Locale data:** CLDR's direction marks inside date, number and list patterns (`ar.xml`, `fa.xml`, `he.xml`, also in the JDK's copy under `make/data/cldr`), soft hyphens that mark where long city names may break (`de.xml`, `nl.xml`), U+2060 WORD JOINER in list patterns (`en.xml`), and date skeletons such as `MMMM` beside letters of another script, which `label@1` reads as mixed-script words.
 - **Keyboards and inventories:** keyboard definitions that emit joiners, direction controls and prepended concatenation marks, and exemplar sets that list combining marks on their own.
+- **Legacy-encoded files:** non-UTF-8 text files that git diffs as text fail the pull-request check even when the non-UTF-8 byte is on an unchanged line, because decoding stops before rules run. Examples are PHP tests in Big5, CP1251, EUC-JP and Shift_JIS, GCC gettext catalogues in Latin-1 and ISO-8859-7 (`libcpp/po/{ca,el}.po`, `libstdc++-v3/po/fr.po`), GCC's vendored `zlib/contrib/dotzlib/DotZLib/*.cs` (Latin-1 copyright byte), Firefox Hunspell dictionaries (`pl.aff`/`pl.dic` and `sl.aff`/`sl.dic` in ISO-8859-2; `hu.aff`/`hu.dic` with non-UTF-8 bytes despite `SET UTF-8` in `hu.aff`; `xh.dic` and `en-US.dic` copies in ISO-8859-1), Go and git test data, Roslyn's Shift_JIS F# test resource, and Node.js's 618-byte WPT PDF fixture (no NUL byte).
 - **Ahead of the edition:** CLDR's script metadata and Keyman's experimental keyboards use code points that Unicode 18 leaves unassigned, such as U+16D93 and the U+16E00 range.
 
 ## Misjudged ordinary text
@@ -412,7 +423,7 @@ Each table lists the repositories where a check's result changed on the same inp
 
 ### RULES4C: unresolved joiners and interior U+FEFF
 
-RULES4C refuses an interior U+FEFF and unresolved Indic, Ol Chiki and Sinhala joiners instead of deleting them, and accepts documented pre-virama joiners, the Marathi candra-A spelling and an Arabic ZWJ between joining letters. No flagship's `source@1` result changed; `prose@1` refuses a few more files there, where a joiner it used to delete now stays. In the Unicode-spanning repositories, `source@1` accepts 18 more files and 9 more commits, and `prose@1` refuses 234 more files and accepts 10, most of them Firefox and LibreOffice translations with the Indic joiners described [above](#word-final-virama-with-a-zero-width-non-joiner).
+RULES4C refuses an interior U+FEFF and unresolved Indic, Ol Chiki and Sinhala joiners instead of deleting them, and accepts documented pre-virama joiners, the Marathi candra-A spelling and an Arabic ZWJ between joining letters. No flagship's `source@1` result changed; `prose@1` refuses a few more files there, where a joiner it used to delete now stays. In the Unicode-spanning repositories, `source@1` accepts 18 more files and 9 more commits, and `prose@1` refuses 234 more files and accepts 10, most of them Firefox and LibreOffice translations with the Indic joiners described [above](#word-final-virama-with-a-zero-width-non-joiner). Rerunning the replay comparison without `--skip-binary` and with `--attr-source=COMMIT` left every row unchanged (those historical builds predate the incomplete-decoding fix, so non-UTF-8 bytes on unchanged lines still passed there).
 
 <!-- BEGIN TABLE: compare-rules4c -->
 | Repository | Check | Newly accepted | Newly refused |
@@ -454,7 +465,7 @@ RULES4C refuses an interior U+FEFF and unresolved Indic, Ol Chiki and Sinhala jo
 
 ### RULES4B: leading signature, lone form feed and direction marks in labels
 
-RULES4B lets `source@1` read one leading signature (never one before `#!`) and pass a form feed alone on its line, and makes `label@1` refuse direction marks. These repositories had finished on the earlier build when it merged.
+RULES4B lets `source@1` read one leading signature (never one before `#!`) and pass a form feed alone on its line, and makes `label@1` refuse direction marks. These repositories had finished on the earlier build when it merged. Rerunning the replay comparison without `--skip-binary` and with `--attr-source=COMMIT` matched every previously completed row and completed Roslyn's replay, which had not finished before (179 newly accepted commits from leading signatures). Those historical builds also predate the incomplete-decoding fix.
 
 <!-- BEGIN TABLE: compare-rules4b -->
 | Repository | Check | Newly accepted | Newly refused |
@@ -466,6 +477,7 @@ RULES4B lets `source@1` read one leading signature (never one before `#!`) and p
 | openjdk/jdk | `source@1`, files in the tree | 2 | 0 |
 | dotnet/roslyn | `source@1`, files in the tree | 19,141 | 0 |
 | dotnet/roslyn | review, files warned | 1 | 0 |
+| dotnet/roslyn | `source@1`, commits replayed | 179 | 0 |
 | php/php-src | `source@1`, files in the tree | 3 | 0 |
 | php/php-src | `prose@1`, files in the tree | 1 | 0 |
 | php/php-src | review, files warned | 1 | 0 |
@@ -487,6 +499,6 @@ RULES4B lets `source@1` read one leading signature (never one before `#!`) and p
 
 ## How the tool behaved
 
-- **Caps:** a file over the 8 MiB input cap is not evaluated and ends a pull-request check with exit 3. This stopped commits that update SQLite's amalgamation in Node.js (`deps/sqlite/sqlite3.c`, 9.4 MB), lexbor and `fileinfo` data in PHP, Unicode collation tests in CLDR and unicodetools, and 135 Nextcloud commits that rebuild a committed source map, `dist/core-common.js.map`.
+- **Caps:** a file over the 8 MiB input cap is not evaluated and ends a pull-request check with exit 3. This stopped commits that update SQLite's amalgamation in Node.js (`deps/sqlite/sqlite3.c`, 9.4 MB), lexbor and `fileinfo` data in PHP, and Unicode collation tests in CLDR and unicodetools. Nextcloud's `.gitattributes` marks `/dist/* binary`, so a checkout's `git diff` leaves `dist/core-common.js.map` out rather than stopping on it (0 stopped commits, down from 135 when diffed as text).
 - **Submodules:** builds before RULES4B read a submodule's path under `--changed-lines` as a changed file and exited 2 on any pull request that moved a submodule, unless `--skip-binary` was given. TypeScript `988210480d4d87b1de176a28974ef4a7292ab4d1` is one. Builds since then skip gitlinks.
 - **Shallow clones:** a range is only as complete as the clone. `run` refuses a range that reaches the clone's shallow boundary, and clones far enough back for TypeScript and Roslyn.
