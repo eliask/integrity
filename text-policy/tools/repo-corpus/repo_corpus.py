@@ -1,0 +1,1053 @@
+"""Check pinned commits of cloned public repositories with text-inspect.
+
+Every operation reads the clone's object store with git plumbing; nothing is checked out,
+built or run from a clone. A blob a partial clone did not fetch is never fetched
+(GIT_NO_LAZY_FETCH) and is counted as missing. Global and system git configuration are
+ignored, so diffs are those of a clean CI runner. Keep clones and results under one corpus
+root outside the repository. Run from anywhere:
+
+    uv run --offline --no-project python -I text-policy/tools/repo-corpus/repo_corpus.py \\
+        run --sources sources.toml --root ROOT --text-inspect BIN [--only NAME]... [--scan-only]
+    ... values   --sources sources.toml --root ROOT --text-inspect BIN --lib LIB --binding DIR
+    ... controls --sources sources.toml --root ROOT --text-inspect BIN
+    ... tables   --sources sources.toml --root ROOT --page PAGE [--before LABEL=DIR[..DIR]]...
+    ... findings --sources sources.toml --root ROOT --out FILE
+    ... measure  --clone CLONE --commit REV --text-inspect BIN --out PREFIX
+    ... select   --sources sources.toml --measured DIR --out FILE
+
+run clones every member of sources.toml under ROOT/clones, scans its pinned tree whole with
+source@1, prose@1 and the default review, and replays its commits as pull requests: `git diff
+-U0 PARENT COMMIT` with --changed-lines, on the files each commit adds or modifies, as
+committed. It writes ROOT/results and skips what a run with the same build finished. values
+admits the human-readable values of the Unicode-spanning members under prose@1 and label@1;
+controls checks the positive controls; tables rewrites the evidence page's tables; findings
+groups refused places for review. measure and select made the Unicode-spanning choice: facts
+counts per candidate, then the greedy selection.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import tomllib
+
+# Every file up to 8 MiB is checked: ft/cli-w2's default --input-bytes, which master's
+# 128 KiB default would leave large sources and translation catalogs unchecked.
+INPUT_BYTES = 8388608
+GIT_ENV = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0",
+               GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+SCAN_CHECKS = {
+    "source@1": ["--policy", "source@1"],
+    "prose@1": ["--policy", "prose@1"],
+    "review@1": [],
+}
+
+
+def git(clone, *args):
+    return subprocess.run(["git", "-C", str(clone), *args], env=GIT_ENV, check=True,
+                          capture_output=True).stdout
+
+
+def resolve(clone, rev):
+    return git(clone, "rev-parse", "--verify", rev + "^{commit}").decode("ascii").strip()
+
+
+def tree_entries(clone, commit):
+    """(mode, sha, path) of every blob in the commit's tree."""
+    for entry in git(clone, "ls-tree", "-r", "-z", "--full-tree", commit).split(b"\0"):
+        if entry:
+            meta, path = entry.split(b"\t", 1)
+            mode, kind, sha = meta.split(b" ")
+            if kind == b"blob":
+                yield mode.decode("ascii"), sha.decode("ascii"), path
+
+
+class Blobs:
+    """One `git cat-file --batch`; get(sha) returns the bytes, or None when missing."""
+
+    def __init__(self, clone):
+        self.proc = subprocess.Popen(["git", "-C", str(clone), "cat-file", "--batch"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=GIT_ENV)
+
+    def get(self, sha):
+        self.proc.stdin.write(sha.encode("ascii") + b"\n")
+        self.proc.stdin.flush()
+        header = self.proc.stdout.readline().split()
+        if header[1] == b"missing":
+            return None
+        data = self.proc.stdout.read(int(header[2]))
+        self.proc.stdout.read(1)
+        return data
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait()
+
+
+def missing_objects(clone, commit):
+    out = git(clone, "rev-list", "--objects", "--missing=print", "--no-walk", commit)
+    return {line[1:].split(b" ")[0].decode("ascii") for line in out.splitlines() if line.startswith(b"?")}
+
+
+def text_inspect(binary, args, cwd=None):
+    proc = subprocess.run(["nice", "-n", "19", binary, *args], cwd=cwd, capture_output=True)
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def compact(doc):
+    """Keep what a finding needs: path, outcome, the places and counts; drop the policy block."""
+    out = {k: doc[k] for k in ("path", "outcome", "exit") if k in doc}
+    for key in ("places", "changed_lines", "error"):
+        if key in doc:
+            out[key] = doc[key]
+    if "refusal" in doc:
+        out["refusal_counts"] = doc["refusal"].get("counts")
+        out["violations"] = [
+            {"line": v.get("line"), "column": v.get("column"), "rule": v["reason"].get("rule"),
+             "scalar": v["reason"].get("match", {}).get("scalar"),
+             "name": v["reason"].get("match", {}).get("name")}
+            for v in doc["refusal"].get("violations", {}).get("items", [])[:20]]
+    if "review" in doc:
+        review = doc["review"]
+        out["reasons"] = review.get("reasons")
+        out["locations"] = review.get("locations", {}).get("items", [])[:20]
+    return out
+
+
+def measure(args):
+    commit = resolve(args.clone, args.commit)
+    entries = [(sha, path) for mode, sha, path in tree_entries(args.clone, commit)
+               if mode in ("100644", "100755")]
+    missing = missing_objects(args.clone, commit)
+    counts = {"files": len(entries), "text": 0, "binary": 0, "missing": 0, "oversize": 0, "text_bytes": 0}
+    by_sha = {}
+    for sha, path in entries:
+        by_sha.setdefault(sha, []).append(path)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    blobs = Blobs(args.clone)
+    with tempfile.NamedTemporaryFile("wb", dir=args.out.parent, suffix=".jsonl", delete=False) as samples:
+        for sha, paths in by_sha.items():
+            data = None if sha in missing else blobs.get(sha)
+            if data is None:
+                counts["missing"] += len(paths)
+                continue
+            if len(data) > INPUT_BYTES:
+                counts["oversize"] += len(paths)
+                continue
+            try:
+                if b"\0" in data:
+                    raise UnicodeDecodeError("utf-8", data, 0, 1, "NUL")
+                text = data.decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                counts["binary"] += len(paths)
+                continue
+            for path in paths:
+                record = {"id": path.decode("utf-8", errors="backslashreplace"), "text": text}
+                samples.write(json.dumps(record, ensure_ascii=True).encode("ascii") + b"\n")
+                counts["text"] += 1
+                counts["text_bytes"] += len(data)
+    blobs.close()
+    try:
+        with open(f"{args.out}.summary.json", "wb") as out:
+            counts["facts_exit"] = subprocess.run(
+                ["nice", "-n", "19", args.text_inspect, "facts", "--samples", samples.name,
+                 "--input-bytes", str(INPUT_BYTES), "--results", f"{args.out}.results.jsonl",
+                 "--overwrite"], stdout=out, check=False).returncode
+    finally:
+        os.unlink(samples.name)
+    record = {"clone": str(args.clone), "commit": commit, **counts}
+    Path(f"{args.out}.read.json").write_text(json.dumps(record, indent=1) + "\n")
+    print(json.dumps(record))
+
+
+def write_files(blobs, root, entries):
+    """Write each (mode, sha, path) regular file under root; return (written paths, skipped)."""
+    written, skipped = [], []
+    for mode, sha, path in entries:
+        shown = path.decode("utf-8", "backslashreplace")
+        parts = path.split(b"/")
+        if any(part in (b"", b".", b"..") or part.lower() == b".git" for part in parts):
+            skipped.append({"path": shown, "mode": "unsafe path"})
+            continue
+        target = root / os.fsdecode(path)
+        if mode not in ("100644", "100755"):
+            skipped.append({"path": shown, "mode": mode})
+            continue
+        data = blobs.get(sha)
+        if data is None:
+            skipped.append({"path": shown, "mode": "missing"})
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        written.append(path)
+    return written, skipped
+
+
+LOCALIZATION = re.compile(r"(^|/)(locales?|l10n|i18n|translations?|lang|languages|po|values-[^/]+)/|"
+                          r"\.(po|pot|xlf|xliff|ftl|properties|lcl|resx|strings)$|^common/(main|annotations)", re.I)
+SOURCE_CODE = re.compile(r"\.(c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|rs|go|py|pyi|js|mjs|cjs|ts|tsx|jsx|java|kt|cs|"
+                         r"fs|vb|php|rb|pl|pm|sh|bash|zsh|ps1|lua|swift|scala|hcl|tf|s|asm|el|lisp|tcl|"
+                         r"sql|r|jl|dart|zig|d|f90|ada|adb|ads|gd|cmake)$", re.I)
+DOCUMENTATION = re.compile(r"\.(md|rst|txt|adoc|asciidoc|html?|tex|texi|texinfo|man|[1-9])$", re.I)
+DIRECTION_MARKS = {0x200E: "LRM", 0x200F: "RLM", 0x061C: "ALM"}
+
+
+def file_kind(path):
+    """A coarse kind for reporting where direction marks sit: localization, source code,
+    documentation or other data."""
+    if LOCALIZATION.search(path):
+        return "localization"
+    if SOURCE_CODE.search(path):
+        return "source code"
+    if DOCUMENTATION.search(path):
+        return "documentation"
+    return "other"
+
+
+def census_file(path, data, census):
+    """Count the signature, form-feed and direction-mark cases of one text file (raw bytes);
+    a file with a NUL byte or bytes that are not UTF-8 is not text and is passed over."""
+    if b"\0" in data:
+        return
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return
+    bom = b"\xef\xbb\xbf"
+    if data.startswith(bom):
+        census["bom_signature"] += 1
+        census["bom_paths"].add(path)
+        if data.startswith(bom * 2):
+            census["bom_doubled"] += 1
+        if data[3:5] == b"#!":
+            census["bom_before_shebang"] += 1
+            census["examples"].setdefault("bom_before_shebang", path)
+    start = 6 if data.startswith(bom * 2) else 3 if data.startswith(bom) else 0
+    if bom in data[start:]:
+        census["bom_interior_files"] += 1
+        census["examples"].setdefault("bom_interior", path)
+    if b"\x0c" in data:
+        seen = set()
+        for line in data.split(b"\n"):
+            if b"\x0c" not in line:
+                continue
+            line = line.removesuffix(b"\r")
+            core = line.strip(b" \t")
+            if line == b"\x0c":
+                case = "ff_alone"
+            elif core == b"\x0c" and line.startswith((b" ", b"\t")) and not line.endswith((b" ", b"\t")):
+                case = "ff_indented"
+            elif core == b"\x0c":
+                case = "ff_trailing_whitespace"
+            else:
+                case = "ff_embedded"
+            census[case + "_lines"] += 1
+            seen.add(case)
+        for case in seen:
+            census[case + "_files"] += 1
+            census["examples"].setdefault(case, path)
+    if any(mark in data for mark in (b"\xe2\x80\x8e", b"\xe2\x80\x8f", b"\xd8\x9c")):
+        kind = file_kind(path)
+        inside = 0
+        for at, ch in enumerate(text):
+            if ord(ch) in DIRECTION_MARKS:
+                census["direction_marks"][kind][DIRECTION_MARKS[ord(ch)]] += 1
+                if 0 < at < len(text) - 1 and text[at - 1].isalpha() and text[at + 1].isalpha():
+                    inside += 1
+        census["direction_marks"][kind]["files"] += 1
+        census["direction_marks"][kind]["inside_words"] += inside
+
+
+def new_census():
+    from collections import Counter, defaultdict
+    census = Counter()
+    census["examples"] = {}
+    census["bom_paths"] = set()
+    census["direction_marks"] = defaultdict(Counter)
+    return census
+
+
+def scan_commit(clone, commit, text_inspect_bin, tree, prefix):
+    """Write the commit's regular files under tree, check them whole, then remove tree."""
+    if tree.exists():
+        shutil.rmtree(tree)
+    tree.mkdir(parents=True)
+    entries = list(tree_entries(clone, commit))
+    blobs = Blobs(clone)
+    written, skipped = write_files(blobs, tree, entries)
+    blobs.close()
+    sha_of = {path: sha for mode, sha, path in entries}
+    census = new_census()
+    eligible_bytes = 0
+    for path in written:
+        data = (tree / os.fsdecode(path)).read_bytes()
+        eligible_bytes += len(data)
+        census_file(path.decode("utf-8", "backslashreplace"), data, census)
+    listing = tree.parent / (tree.name + ".files")
+    listing.write_bytes(b"".join(path + b"\0" for path in written))
+    summary = {"commit": commit, "files": len(written), "bytes": eligible_bytes,
+               "distinct_blobs": len({sha_of[path] for path in written}), "not_regular": skipped,
+               "version": text_inspect(text_inspect_bin, ["--version"])[1].decode().strip(), "checks": {}}
+    by_path = {path.decode("utf-8", "backslashreplace"): sha_of[path] for path in written}
+    for name, policy in SCAN_CHECKS.items():
+        status, out, err = text_inspect(text_inspect_bin, [
+            *policy, "--input-bytes", str(INPUT_BYTES), "--skip-binary", "--files-from", str(listing),
+            "--null", "--format", "jsonl"], cwd=tree)
+        outcomes, excluded, refused_blobs = {}, {}, set()
+        with open(f"{prefix}.{name}.jsonl", "w") as kept:
+            for line in out.splitlines():
+                doc = json.loads(line)
+                outcome = doc.get("outcome", "?")
+                outcomes[outcome] = outcomes.get(outcome, 0) + 1
+                if outcome == "skipped":
+                    reason = doc.get("skipped", "")
+                    reason = ("binary (NUL byte)" if "NUL" in reason else
+                              "encoding (not UTF-8)" if "UTF-8" in reason else reason)
+                    excluded[reason] = excluded.get(reason, 0) + 1
+                elif outcome == "not-evaluated":
+                    excluded["size (over the input cap)"] = excluded.get("size (over the input cap)", 0) + 1
+                if outcome in ("refuse", "attention"):
+                    refused_blobs.add(by_path.get(doc.get("path")))
+                if name == "source@1" and doc.get("path") in census["bom_paths"]:
+                    census["bom_signature_accepted" if outcome == "pass" else "bom_signature_refused"] += 1
+                if outcome not in ("pass", "clear", "skipped"):
+                    kept.write(json.dumps(compact(doc), ensure_ascii=True) + "\n")
+        summary["checks"][name] = {"exit": status, "outcomes": outcomes, "excluded": excluded,
+                                   "flagged_distinct_blobs": len(refused_blobs - {None}),
+                                   "stderr": err.decode("utf-8", "backslashreplace")[:2000]}
+    census["direction_marks"] = {kind: dict(counts) for kind, counts in census["direction_marks"].items()}
+    del census["bom_paths"]
+    summary["census"] = dict(census)
+    Path(f"{prefix}.scan.json").write_text(json.dumps(summary, indent=1) + "\n")
+    shutil.rmtree(tree)
+    listing.unlink()
+    return summary
+
+
+def changed_entries(clone, parent, commit):
+    """(mode, sha, path) of each file the commit adds or modifies, under its new name."""
+    fields = git(clone, "diff", "--raw", "-z", "--no-abbrev", "--diff-filter=d", parent, commit).split(b"\0")
+    entries, i = [], 0
+    while i < len(fields) and fields[i]:
+        meta = fields[i].decode("ascii").split()
+        renamed = meta[4][0] in "RC"
+        entries.append((meta[1], meta[3], fields[i + 2] if renamed else fields[i + 1]))
+        i += 3 if renamed else 2
+    return entries
+
+
+def replay_commits(clone, commits, text_inspect_bin, policies, work, prefix, header):
+    """Check each commit as a pull request with each policy; write PREFIX.replay.POLICY.jsonl."""
+    shallow_file = Path(git(clone, "rev-parse", "--git-path", "shallow").decode().strip())
+    if not shallow_file.is_absolute():
+        shallow_file = clone / shallow_file
+    shallow = set(shallow_file.read_text().split()) if shallow_file.exists() else set()
+    version = text_inspect(text_inspect_bin, ["--version"])[1].decode().strip()
+    totals = {policy: {"commits": len(commits), "checked": 0, "files": {}, "exit": {}} for policy in policies}
+    outs = {policy: open(f"{prefix}.replay.{policy}.jsonl", "w") for policy in policies}
+    for policy, out in outs.items():
+        out.write(json.dumps({"version": version, "policy": policy, **header, "commits": len(commits)}) + "\n")
+    blobs = Blobs(clone)
+    work.mkdir(parents=True, exist_ok=True)
+    tree, patch = work / "tree", work / "change.patch"
+    for commit in commits:
+        if commit in shallow:
+            for out in outs.values():
+                out.write(json.dumps({"commit": commit, "skipped": "shallow boundary"}) + "\n")
+            continue
+        parents = git(clone, "rev-list", "--parents", "-n", "1", commit).decode().split()[1:]
+        # A root commit, such as the first commit of a merged-in history, adds every file.
+        parent = parents[0] if parents else EMPTY_TREE
+        entries = changed_entries(clone, parent, commit)
+        if not entries:
+            continue
+        if tree.exists():
+            shutil.rmtree(tree)
+        tree.mkdir()
+        written, skipped = write_files(blobs, tree, entries)
+        patch.write_bytes(git(clone, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
+                              parent, commit))
+        for policy in policies:
+            status, stdout, stderr = text_inspect(text_inspect_bin, [
+                "--policy", policy, "--changed-lines", str(patch), "--skip-binary",
+                "--format", "jsonl"], cwd=tree)
+            total = totals[policy]
+            total["checked"] += 1
+            total["exit"][str(status)] = total["exit"].get(str(status), 0) + 1
+            outcomes, kept = {}, []
+            for line in stdout.splitlines():
+                doc = json.loads(line)
+                outcome = doc.get("outcome", "error")
+                outcomes[outcome] = outcomes.get(outcome, 0) + 1
+                total["files"][outcome] = total["files"].get(outcome, 0) + 1
+                if outcome not in ("pass", "skipped"):
+                    kept.append(compact(doc))
+            record = {"commit": commit, "files": len(written), "exit": status, "outcomes": outcomes}
+            if skipped:
+                record["not_regular"] = skipped
+            if kept:
+                record["reports"] = kept
+            if stderr:
+                record["stderr"] = stderr.decode("utf-8", "backslashreplace")[:2000]
+            outs[policy].write(json.dumps(record, ensure_ascii=True) + "\n")
+    blobs.close()
+    for policy, out in outs.items():
+        out.write(json.dumps({"totals": totals[policy]}) + "\n")
+        out.close()
+    if tree.exists():
+        shutil.rmtree(tree)
+    return totals
+
+
+# The Unicode-spanning selection counts real text, not character inventories. A file is text
+# in script S when S has at least SCRIPT_SCALARS scalars in it and at most MAX_SCRIPTS scripts
+# do (a code chart or test table holds dozens). A candidate covers S when at least MIN_FILES
+# files are text in S, and covers the pair (S, F) when feature F occurs in at least MIN_FILES
+# files that are text in S. Latin is paired with a feature only in files whose sole text
+# script is Latin, since Latin markup and identifiers surround text in every script.
+SCRIPT_SCALARS = 100
+MAX_SCRIPTS = 4
+MIN_FILES = 2
+NOT_SCRIPTS = ("Zyyy", "Zinh", "Zzzz")
+FEATURES = (
+    "exempt/invisibles@1/virama-joiner", "exempt/invisibles@1/joining-zwnj",
+    "exempt/invisibles@1/joining-form-zwj", "exempt/invisibles@1/emoji-sequence",
+    "exempt/invisibles@1/registered-variation", "exempt/invisibles@1/word-break-zwsp",
+    "prop/Join_Control@1", "prop/Variation_Selector@1", "prop/gc/Mn@1", "prop/gc/Mc@1",
+    "prop/gc/Me@1", "rule/direction-marks@1", "rule/bidi-controls@1", "rule/invisibles@1",
+    "rule/non-nfc@1", "rule/detached-marks@1", "rule/excessive-marks@1",
+    "rule/mixed-script-words@1", "rule/emoji@1", "rule/tag-payloads@1",
+    "rule/styled-alphanumerics@1", "rule/width-forms@1", "rule/space-variants@1",
+    "rule/hyphen-variants@1", "rule/soft-hyphens@1", "rule/nonstandard-separators@1",
+    "rule/blank-substitutes@1", "rule/private-use@1", "rule/unassigned@1",
+    "rule/object-replacements@1", "rule/paste-debris@1",
+)
+
+
+def covered(results_path):
+    """The scripts and (script, feature) pairs a candidate's per-file facts results cover."""
+    files = {}
+    with open(results_path) as results:
+        for line in results:
+            counts = json.loads(line).get("counts", {})
+            scripts = [key[10:14] for key, value in counts.items() if key.startswith("script/sc/")
+                       and key[10:14] not in NOT_SCRIPTS and value >= SCRIPT_SCALARS]
+            if not scripts or len(scripts) > MAX_SCRIPTS:
+                continue
+            paired = [sc for sc in scripts if sc != "Latn"] or scripts
+            for sc in scripts:
+                files[sc] = files.get(sc, 0) + 1
+            for sc in paired:
+                for feature in FEATURES:
+                    if counts.get(feature):
+                        files[(sc, feature)] = files.get((sc, feature), 0) + 1
+    return {key if isinstance(key, str) else f"{key[0]} {key[1]}"
+            for key, count in files.items() if count >= MIN_FILES}
+
+
+def select(args):
+    with open(args.sources, "rb") as file:
+        candidates = tomllib.load(file)["candidate"]
+    pool = []
+    for candidate in candidates:
+        url = candidate["url"]
+        repo = url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/")
+        name = repo.replace("/", "_")
+        read = json.loads((args.measured / f"{name}.read.json").read_text())
+        pool.append({"repo": repo, "url": url, "category": candidate["category"],
+                     "origin": candidate["origin"], "commit": read["commit"],
+                     "text_files": read["text"], "text_bytes": read["text_bytes"],
+                     "items": sorted(covered(args.measured / f"{name}.results.jsonl"))})
+    done, steps = set(), []
+    remaining = list(pool)
+    while remaining:
+        gain = lambda c: len(set(c["items"]) - done)
+        best = min(remaining, key=lambda c: (-gain(c), c["text_bytes"], c["repo"]))
+        new = sorted(set(best["items"]) - done)
+        if not new:
+            break
+        steps.append({"repo": best["repo"], "new": new})
+        done |= set(new)
+        remaining.remove(best)
+    result = {"rule": {"script_scalars": SCRIPT_SCALARS, "max_scripts": MAX_SCRIPTS,
+                       "min_files": MIN_FILES, "features": list(FEATURES)},
+              "pool": pool, "steps": steps,
+              "uncovered_by_choice": sorted(set().union(*(set(c["items"]) for c in pool)) - done)}
+    args.out.write_text(json.dumps(result, indent=1) + "\n")
+    for number, step in enumerate(steps, 1):
+        scripts = sorted({i.split()[0] for i in step["new"]})
+        print(number, step["repo"], len(step["new"]), "new;", "scripts:", " ".join(scripts))
+
+
+def clone_name(url):
+    return url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/").replace("/", "_")
+
+
+def shallow_commits(clone):
+    path = Path(git(clone, "rev-parse", "--git-path", "shallow").decode().strip())
+    path = path if path.is_absolute() else clone / path
+    return set(path.read_text().split()) if path.exists() else set()
+
+
+def has_commit(clone, commit):
+    return subprocess.run(["git", "-C", str(clone), "cat-file", "-e", commit + "^{commit}"],
+                          env=GIT_ENV, capture_output=True).returncode == 0
+
+
+def ensure(clone, url, since, refs, branches):
+    """Clone url bare with history since `since`, then fetch any pinned ref still missing.
+    A flagship takes every branch, since its release tags sit on release branches."""
+    env = dict(GIT_ENV, GIT_LFS_SKIP_SMUDGE="1")
+    if not clone.exists():
+        cloned = subprocess.run(["nice", "-n", "19", "git", "clone", "--quiet", "--bare", f"--shallow-since={since}",
+                                 *(["--no-single-branch"] if branches else []), url, str(clone)], env=env)
+        if cloned.returncode:
+            # git refuses --shallow-since when no commit is that recent; the pinned tree is
+            # then the last commit, and there is nothing to replay.
+            shutil.rmtree(clone, ignore_errors=True)
+            subprocess.run(["nice", "-n", "19", "git", "clone", "--quiet", "--bare", "--depth", "1", url,
+                            str(clone)], env=env, check=True)
+    for ref, commit in refs:
+        if not has_commit(clone, commit):
+            subprocess.run(["git", "-C", str(clone), "fetch", "--quiet", f"--shallow-since={since}",
+                            "origin", ref], env=env, check=True)
+        if not has_commit(clone, commit):
+            raise SystemExit(f"{url}: {ref} does not supply {commit}")
+
+
+def finished(prefix, policies, version):
+    """Whether a previous run left a complete scan and replays from this build."""
+    try:
+        scan_version = json.loads(Path(f"{prefix}.scan.json").read_text())["version"]
+        for policy in policies:
+            lines = Path(f"{prefix}.replay.{policy}.jsonl").read_text().splitlines()
+            if json.loads(lines[0])["version"] != version or "totals" not in json.loads(lines[-1]):
+                return False
+    except (OSError, KeyError, IndexError, ValueError):
+        return False
+    return scan_version == version
+
+
+def run(args):
+    with open(args.sources, "rb") as file:
+        sources = tomllib.load(file)
+    settings = sources["run"]
+    version = text_inspect(args.text_inspect, ["--version"])[1].decode().strip()
+    if f"({settings['text_inspect']})" not in version:
+        raise SystemExit(f"{args.text_inspect} is {version!r}; sources.toml pins {settings['text_inspect']}")
+    jobs = []
+    for member in sources["flagship"]:
+        jobs.append((member["url"], member["clone_since"],
+                     [(f"refs/tags/{member[end]['tag']}:refs/tags/{member[end]['tag']}", member[end]["commit"])
+                      for end in ("old", "new")],
+                     ["source@1"], (member["old"]["commit"], member["new"]["commit"])))
+    for member in sources["candidate"]:
+        if "step" in member:
+            jobs.append((member["url"], settings["unicode_clone_since"],
+                         [(member["measured"], member["measured"])],
+                         ["source@1"], (None, member["measured"])))
+    for url, since, refs, policies, (old, new) in jobs:
+        name = clone_name(url)
+        if args.only and name not in args.only:
+            continue
+        clone, prefix = args.root / "clones" / f"{name}.git", args.root / "results" / name
+        prefix.parent.mkdir(parents=True, exist_ok=True)
+        if finished(prefix, [] if args.scan_only else policies, version):
+            print(f"{name}: done")
+            continue
+        ensure(clone, url, since, refs, branches=bool(old))
+        if old:
+            commits = git(clone, "rev-list", "--no-merges", "--reverse", f"{old}..{new}").decode().split()
+            header = {"range": f"{old}..{new}"}
+        else:
+            commits = git(clone, "rev-list", "--no-merges", "--reverse",
+                          f"--since={settings['replay_since']}", new).decode().split()
+            header = {"since": settings["replay_since"], "commit": new}
+        # A shallow boundary inside OLD..NEW means history that would join the range to OLD is
+        # missing, so the range would hold commits OLD already contains.
+        if old and shallow_commits(clone) & set(git(clone, "rev-list", f"{old}..{new}").decode().split()):
+            raise SystemExit(f"{name}: {old}..{new} reaches the shallow boundary; clone from earlier")
+        try:
+            summary = json.loads(Path(f"{prefix}.scan.json").read_text())
+        except OSError:
+            summary = {}
+        if summary.get("version") != version or summary.get("commit") != new:
+            print(f"{name}: scan {new}", flush=True)
+            summary = scan_commit(clone, new, args.text_inspect, args.root / "trees" / name, prefix)
+        print(json.dumps({check: value["outcomes"] for check, value in summary["checks"].items()}), flush=True)
+        if args.scan_only:
+            continue
+        print(f"{name}: replay {len(commits)} commits with {', '.join(policies)}", flush=True)
+        totals = replay_commits(clone, commits, args.text_inspect, policies, args.root / "work" / name,
+                                prefix, header)
+        print(json.dumps(totals), flush=True)
+
+
+SCRIPT_WORDS = {"CJK": "Han", "HANGUL": "Hangul", "HIRAGANA": "Hiragana", "KATAKANA": "Katakana",
+                "BOPOMOFO": "Bopomofo", "OL": "Ol Chiki", "NEW": "New Tai Lue", "TAI": "Tai",
+                "OLD": "Old", "MEETEI": "Meetei Mayek", "KAYAH": "Kayah Li", "CANADIAN": "Canadian Syllabics"}
+
+
+def context_script(text, index):
+    """The script word of the nearest letter or mark around text[index], from its character name.
+    A grouping aid for review, not the Unicode Script property."""
+    import unicodedata
+    for distance in range(1, 40):
+        for at in (index - distance, index + distance):
+            if 0 <= at < len(text) and unicodedata.category(text[at])[0] in "LM" and ord(text[at]) > 0x7F:
+                word = unicodedata.name(text[at], "UNKNOWN").split()[0]
+                return SCRIPT_WORDS.get(word, word.title())
+    return "ASCII only" if all(ord(c) < 0x80 or c == text[index] for c in text) else "none nearby"
+
+
+def findings(args):
+    """Group every refused place by check, rule, character and the script around it."""
+    with open(args.sources, "rb") as file:
+        sources = tomllib.load(file)
+    members = [(clone_name(m["url"]), m["url"], "flagship") for m in sources["flagship"]]
+    members += [(clone_name(m["url"]), m["url"], "unicode") for m in sources["candidate"] if "step" in m]
+    groups = {}
+    for name, url, corpus in members:
+        prefix = args.root / "results" / name
+        clone = args.root / "clones" / f"{name}.git"
+        places = []
+        try:
+            scan_commit_id = json.loads(Path(f"{prefix}.scan.json").read_text())["commit"]
+        except OSError:
+            continue
+        for check in ("source@1", "prose@1"):
+            for line in open(f"{prefix}.{check}.jsonl"):
+                doc = json.loads(line)
+                for v in doc.get("violations") or []:
+                    places.append(("tree", check, scan_commit_id, doc["path"], v["line"], v["column"],
+                                   v["rule"] or "", v["name"] or ""))
+        for check in ("source@1", "prose@1"):
+            try:
+                lines = open(f"{prefix}.replay.{check}.jsonl").read().splitlines()
+            except OSError:
+                continue
+            for line in lines[1:]:
+                record = json.loads(line)
+                for report in record.get("reports", []):
+                    for item in report.get("places", {}).get("items", []):
+                        if item.get("changed"):
+                            for rule in item["rules"]:
+                                places.append(("replay", check, record["commit"], report["path"],
+                                               item["line"], item["column"], rule, item["message"]))
+        blobs = Blobs(clone)
+        texts = {}
+        for kind, check, commit, path, line, column, rule, what in places:
+            if (commit, path) not in texts:
+                data = blobs.get(f"{commit}:{path}") if "\n" not in path else None
+                texts[(commit, path)] = data.decode("utf-8", "replace").split("\n") if data else []
+            lines = texts[(commit, path)]
+            text = lines[line - 1] if line and 0 < line <= len(lines) else ""
+            script = context_script(text, column - 1) if text and column and column <= len(text) else "unknown"
+            what = what.removeprefix("U+").split(" ", 1)[-1] if what.startswith("U+") else what
+            key = (corpus, check, rule, what, script)
+            group = groups.setdefault(key, {"places": 0, "files": set(), "members": set(), "examples": []})
+            group["places"] += 1
+            group["files"].add((name, path))
+            group["members"].add(name)
+            if len(group["examples"]) < 3 and (name, path) not in {(e[0], e[2]) for e in group["examples"]}:
+                group["examples"].append((name, url, path, commit, line, column, kind))
+        blobs.close()
+    rows = [{"corpus": k[0], "check": k[1], "rule": k[2], "what": k[3], "script": k[4],
+             "places": g["places"], "files": len(g["files"]), "members": sorted(g["members"]),
+             "examples": g["examples"]} for k, g in groups.items()]
+    rows.sort(key=lambda r: (r["corpus"], r["check"], -r["files"]))
+    args.out.write_text(json.dumps(rows, indent=1, ensure_ascii=True) + "\n")
+    print(f"{len(rows)} groups written to {args.out}")
+
+
+TABLE = re.compile(r"(<!-- BEGIN TABLE: ([a-z0-9-]+) -->\n).*?(\n<!-- END TABLE: \2 -->)", re.S)
+
+
+def replay_totals(prefix, policy):
+    lines = Path(f"{prefix}.replay.{policy}.jsonl").read_text().splitlines()
+    return json.loads(lines[0]), json.loads(lines[-1])["totals"]
+
+
+def flagged(path, outcomes=("refuse", "attention")):
+    """Paths a whole-tree check flagged, or None when the results are missing."""
+    try:
+        return {json.loads(line)["path"] for line in open(path) if json.loads(line)["outcome"] in outcomes}
+    except OSError:
+        return None
+
+
+def replay_exits(path):
+    """Each checked commit's exit status in a complete replay, or None when it is missing or
+    unfinished."""
+    try:
+        lines = Path(path).read_text().splitlines()
+    except OSError:
+        return None
+    if not lines or "totals" not in json.loads(lines[-1]):
+        return None
+    return {record["commit"]: record.get("exit") for record in map(json.loads, lines[1:-1]) if "exit" in record}
+
+
+def compare_table(members, before, after):
+    """Files and commits newly accepted and newly refused between two runs, per repository."""
+    rows = ["| Repository | Check | Newly accepted | Newly refused |", "| --- | --- | ---: | ---: |"]
+    for url in members:
+        name = clone_name(url)
+        repo = url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/")
+        for check, kind in (("source@1", "tree"), ("prose@1", "tree"), ("review@1", "tree"),
+                            ("source@1", "replay"), ("prose@1", "replay")):
+            if kind == "tree":
+                old, new = flagged(before / f"{name}.{check}.jsonl"), flagged(after / f"{name}.{check}.jsonl")
+                label = f"`{check}`, files in the tree" if check != "review@1" else "review, files warned"
+            else:
+                # Only commits both replays checked count, so a changed window does not.
+                old = replay_exits(before / f"{name}.replay.{check}.jsonl")
+                new = replay_exits(after / f"{name}.replay.{check}.jsonl")
+                if old is not None and new is not None:
+                    both = old.keys() & new.keys()
+                    old = {commit for commit in both if old[commit] == 1}
+                    new = {commit for commit in both if new[commit] == 1}
+                label = f"`{check}`, commits replayed"
+            if old is None or new is None or (old == new):
+                continue
+            rows.append(f"| {repo} | {label} | {len(old - new):,} | {len(new - old):,} |")
+    return "\n".join(rows)
+
+
+def tables(args):
+    """Render the evidence page's tables from a run's results and replace them in the page."""
+    with open(args.sources, "rb") as file:
+        sources = tomllib.load(file)
+    results = args.root / "results"
+    rows = ["| Language | Repository | Release tags | Commits checked | Refused | Stopped at a cap | "
+            "Failed | Files in the tree | Refused by `source@1` | Not checked |",
+            "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for member in sources["flagship"]:
+        prefix = results / clone_name(member["url"])
+        header, total = replay_totals(prefix, "source@1")
+        scan = json.loads(Path(f"{prefix}.scan.json").read_text())["checks"]["source@1"]["outcomes"]
+        repo = member["url"].removeprefix("https://").removesuffix(".git")
+        exits = total["exit"]
+        shown = repo.split("/", 1)[1] if repo.startswith("github.com/") else repo.rsplit("/", 1)[1]
+        rows.append(f"| {member['language']} | [{shown}]({member['url'].removesuffix('.git')}) | "
+                    f"{member['old']['tag']} to {member['new']['tag']} | {total['checked']:,} | "
+                    f"{exits.get('1', 0):,} | {exits.get('3', 0):,} | {exits.get('2', 0):,} | "
+                    f"{sum(scan.values()) - scan.get('skipped', 0):,} | {scan.get('refuse', 0):,} | "
+                    f"{scan.get('not-evaluated', 0):,} |")
+    flagship = "\n".join(rows)
+    rows = ["| Step | Repository | Pinned commit | Commits checked | Refused | Stopped at a cap | "
+            "Files in the tree | Refused by `source@1` | Refused by `prose@1` |",
+            "| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for member in sorted((m for m in sources["candidate"] if "step" in m), key=lambda m: m["step"]):
+        prefix = results / clone_name(member["url"])
+        _, source = replay_totals(prefix, "source@1")
+        checks = json.loads(Path(f"{prefix}.scan.json").read_text())["checks"]
+        tree = checks["source@1"]["outcomes"]
+        repo = member["url"].removeprefix("https://").removesuffix(".git").removeprefix("github.com/")
+        rows.append(f"| {member['step']} | [{repo}]({member['url'].removesuffix('.git')}) | "
+                    f"`{member['measured'][:12]}` | {source['checked']:,} | {source['exit'].get('1', 0):,} | "
+                    f"{source['exit'].get('3', 0):,} | {sum(tree.values()) - tree.get('skipped', 0):,} | "
+                    f"{tree.get('refuse', 0):,} | {checks['prose@1']['outcomes'].get('refuse', 0):,} |")
+    unicode_table = "\n".join(rows)
+    rows = ["| Repository | Leading BOM | File accepted | File refused | Doubled | "
+            "Before `#!` | BOM inside | Form feed alone | Indented | Trailing space | Inside a line | "
+            "Direction marks: localization | Source code | Documentation | Other |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    members = [m["url"] for m in sources["flagship"]] + \
+        [m["url"] for m in sorted((m for m in sources["candidate"] if "step" in m), key=lambda m: m["step"])]
+    for url in members:
+        census = json.loads(Path(f"{results / clone_name(url)}.scan.json").read_text())["census"]
+        marks = census.get("direction_marks", {})
+        cells = [census.get(key, 0) for key in (
+            "bom_signature", "bom_signature_accepted", "bom_signature_refused", "bom_doubled",
+            "bom_before_shebang", "bom_interior_files", "ff_alone_files", "ff_indented_files",
+            "ff_trailing_whitespace_files", "ff_embedded_files")]
+        cells += [marks.get(kind, {}).get("files", 0) for kind in ("localization", "source code", "documentation", "other")]
+        if any(cells):
+            repo = url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/")
+            rows.append(f"| {repo} | " + " | ".join(f"{c:,}" for c in cells) + " |")
+    census_table = "\n".join(rows)
+    from collections import defaultdict
+    merged = defaultdict(lambda: [0, 0, set()])
+    for member in sources["candidate"]:
+        path = args.root / "values" / f"{clone_name(member['url'])}.json"
+        if "step" not in member or not path.exists():
+            continue
+        for group in json.loads(path.read_text())["groups"]:
+            # Paragraph-long values make line breaks and spacing expected label refusals, and
+            # inventories and keyboard definitions are not text a person wrote.
+            if (group["decision"] == "repaired" and group["policy"] == "prose@1") or \
+                    group["kind"] in ("character inventory", "keyboard definition") or \
+                    group["rule"] in ("line-breaks@1", "repeated-spaces@1", "outer-whitespace@1",
+                                      "line-end-whitespace@1"):
+                continue
+            key = (group["policy"], group["decision"], group["rule"], group["kind"], group["script"])
+            merged[key][0] += group["distinct_values"]
+            merged[key][1] += group["occurrences"]
+            merged[key][2].add(member["url"].removeprefix("https://github.com/").removesuffix(".git"))
+    rows = ["| Policy | Decision | Rule | Kind of value | Script around it | Distinct values | Occurrences | Repositories |",
+            "| --- | --- | --- | --- | --- | ---: | ---: | ---: |"]
+    for key, (distinct, occurrences, repos) in sorted(merged.items(), key=lambda kv: (kv[0][0], kv[0][1], -kv[1][0])):
+        if distinct >= args.min_values:
+            rows.append(f"| `{key[0]}` | {key[1]} | `{key[2]}` | {key[3]} | {key[4]} | {distinct:,} | "
+                        f"{occurrences:,} | {len(repos)} |")
+    values_table = "\n".join(rows)
+    generated = {"flagship": flagship, "unicode": unicode_table, "census": census_table, "values": values_table}
+    for spec in args.before or []:
+        label, _, directories = spec.partition("=")
+        before, _, after = directories.partition("..")
+        generated[f"compare-{label}"] = compare_table(members, Path(before), Path(after) if after else results)
+    builds = {}
+    for url in members:
+        header = json.loads(Path(f"{results / clone_name(url)}.replay.source@1.jsonl").read_text().splitlines()[0])
+        commit = header["version"].split("(")[-1].rstrip(")")
+        builds.setdefault(sources["run"]["builds"].get(commit, commit), []).append(
+            url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/"))
+    generated["replay-builds"] = "\n".join(f"- **{build}:** {', '.join(repos)}" for build, repos in builds.items())
+    page = args.page.read_text()
+    page = TABLE.sub(lambda m: m.group(1) + generated[m.group(2)] + m.group(3), page)
+    args.page.write_text(page)
+    print("\n\n".join(generated.values()))
+
+
+XML_VALUE = re.compile(r"<([\w:-]+)[^<>]*>([^<>]*[^<>\s][^<>]*)</\1>")
+INVENTORY_TAGS = {"exemplarCharacters", "characterLabelPattern", "parseLenient", "transformName"}
+QUOTED = r'"((?:[^"\\]|\\.)*)"'
+JSON_VALUE = re.compile(r'"(?:[^"\\]|\\.)*"\s*:\s*' + QUOTED)
+PO_VALUE = re.compile(r'^(?:msgstr(?:\[\d+\])?\s+)?' + QUOTED + r'\s*$')
+TEXTPROTO_VALUE = re.compile(r'^\s*\w+:\s*' + QUOTED + r'\s*$')
+KEY_VALUE = re.compile(r"^\s*[\w.-]+\s*=\s*(.*\S)\s*$")
+
+
+def value_kind(path):
+    """Which extractor reads a file, and the kind of value it yields; None leaves it out."""
+    if re.search(r"(^|/)common/(main|annotations|annotationsDerived|subdivisions)/[^/]+\.xml$", path) or \
+            re.search(r"(^|/)sldr/.+\.xml$", path):
+        return "xml", "locale data"
+    if path.endswith(".kvks"):
+        return "xml", "keyboard definition"
+    if re.search(r"(^|/)values-[^/]+/strings\.xml$", path):
+        return "xml", "localization"
+    if path.endswith((".po", ".pot")):
+        return "po", "localization"
+    if path.endswith(".json") and re.search(r"(^|/)(main|annotations|annotationsDerived)/", path) and "cldr" in path:
+        return "json", "locale data"
+    if path.endswith(".json") and LOCALIZATION.search(path):
+        return "json", "localization"
+    if path.endswith((".ftl", ".properties")) or path.endswith("strings/strings.txt"):
+        return "keyvalue", "localization"
+    if path.endswith(".textproto"):
+        return "textproto", "language data"
+    return None
+
+
+def extract_values(kind, text):
+    """Yield (line, value, is an inventory) for each human-readable value; JSON and PO escapes
+    are decoded, and a UnicodeSet such as an exemplar list counts as a character inventory."""
+    import html
+    in_msgstr = False
+    for number, line in enumerate(text.split("\n"), 1):
+        if kind == "xml":
+            for match in XML_VALUE.finditer(line):
+                value = html.unescape(match.group(2))
+                inventory = match.group(1) in INVENTORY_TAGS or (value.startswith("[") and value.endswith("]"))
+                yield number, value, inventory
+        elif kind == "json":
+            for match in JSON_VALUE.finditer(line):
+                try:
+                    yield number, json.loads('"' + match.group(1) + '"'), False
+                except ValueError:
+                    pass
+        elif kind == "po":
+            stripped = line.strip()
+            if stripped.startswith("msgstr"):
+                in_msgstr = True
+            elif not stripped.startswith('"'):
+                in_msgstr = False
+            match = PO_VALUE.match(stripped) if in_msgstr else None
+            if match and match.group(1):
+                try:
+                    yield number, json.loads('"' + match.group(1) + '"'), False
+                except ValueError:
+                    pass
+        elif kind == "textproto":
+            match = TEXTPROTO_VALUE.match(line)
+            if match:
+                try:
+                    yield number, json.loads('"' + match.group(1) + '"'), False
+                except ValueError:
+                    pass
+        elif kind == "keyvalue":
+            match = KEY_VALUE.match(line)
+            if match and not line.lstrip().startswith(("#", "!")):
+                yield number, match.group(1), False
+
+
+def values(args):
+    """Extract the human-readable values of the Unicode-spanning members and admit each
+    distinct value under prose@1 and label@1 through the C library."""
+    import sys
+    from collections import Counter
+    sys.path.insert(0, str(args.binding))
+    os.environ["TEXT_POLICY_LIB"] = str(args.lib)
+    import text_policy
+    with open(args.sources, "rb") as file:
+        sources = tomllib.load(file)
+    policies = {}
+    for preset in ("prose@1", "label@1"):
+        pinned = text_inspect(args.text_inspect, ["--print-policy-string", "--policy", preset])[1].decode().strip()
+        policies[preset] = text_policy.Policy.parse(pinned)
+    cap = 1 << 20
+    options = text_policy.Options(input_bytes=cap, output_bytes=4 * cap, storage_bytes=72 * cap + 65536)
+    out_dir = args.root / "values"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for member in sorted((m for m in sources["candidate"] if "step" in m), key=lambda m: m["step"]):
+        name = clone_name(member["url"])
+        if args.only and name not in args.only:
+            continue
+        clone, commit = args.root / "clones" / f"{name}.git", member["measured"]
+        occurrences = {}
+        counts = Counter()
+        blobs = Blobs(clone)
+        for mode, sha, path in tree_entries(clone, commit):
+            shown = path.decode("utf-8", "backslashreplace")
+            chosen = value_kind(shown)
+            if mode not in ("100644", "100755") or not chosen:
+                continue
+            data = blobs.get(sha)
+            try:
+                text = data.decode("utf-8") if data else None
+            except UnicodeDecodeError:
+                text = None
+            if text is None:
+                counts["files not UTF-8 or missing"] += 1
+                continue
+            counts[f"files: {chosen[1]}"] += 1
+            for line, value, inventory in extract_values(chosen[0], text):
+                kind = "character inventory" if inventory else chosen[1]
+                counts[f"values: {kind}"] += 1
+                occurrences.setdefault(value, []).append((kind, shown, line))
+        blobs.close()
+        groups = {}
+        for value, places in occurrences.items():
+            for preset, policy in policies.items():
+                try:
+                    result = policy.admit(value, options)
+                except text_policy.TextPolicyError as error:
+                    findings = [("error", str(error.kind) if hasattr(error, "kind") else "error", None)]
+                else:
+                    if isinstance(result, text_policy.Refused):
+                        findings = [("refused", v["reason"].get("rule") or v["reason"].get("kind"),
+                                     v["location"].get("span")) for v in result.violations]
+                    else:
+                        findings = [("repaired", r["rule"], r["source"].get("span")) for r in result.repairs]
+                for decision, rule, span in {(d, r, tuple(sp) if sp else None) for d, r, sp in findings}:
+                    at = span[0] if span else 0
+                    script = context_script(value, at) if value and at < len(value) else "unknown"
+                    what = ""
+                    if span and span[1] - span[0] == 1 and at < len(value):
+                        what = "U+%04X" % ord(value[at])
+                    key = (preset, decision, rule, what, script, places[0][0])
+                    group = groups.setdefault(key, {"distinct_values": 0, "occurrences": 0, "examples": []})
+                    group["distinct_values"] += 1
+                    group["occurrences"] += len(places)
+                    if len(group["examples"]) < 3:
+                        kind, path, line = places[0]
+                        group["examples"].append({"value": value, "path": path, "line": line, "kind": kind})
+        rows = [{"policy": k[0], "decision": k[1], "rule": k[2], "scalar": k[3], "script": k[4],
+                 "kind": k[5], **g}
+                for k, g in groups.items()]
+        rows.sort(key=lambda r: (r["policy"], r["decision"], -r["distinct_values"]))
+        summary = {"member": name, "commit": commit, "distinct_values": len(occurrences),
+                   "counts": dict(counts), "groups": rows}
+        (out_dir / f"{name}.json").write_text(json.dumps(summary, indent=1, ensure_ascii=True) + "\n")
+        print(name, len(occurrences), dict(counts), flush=True)
+
+
+def controls(args):
+    """Check that the build still finds each real defect sources.toml lists as a positive control."""
+    with open(args.sources, "rb") as file:
+        sources = tomllib.load(file)
+    missing = 0
+    for control in sources["control"]:
+        clone = args.root / "clones" / f"{clone_name(control['url'])}.git"
+        data = git(clone, "cat-file", "blob", f"{control['commit']}:{control['path']}")
+        line = control["line"]
+        if control.get("line_only"):
+            # A field check of a whole data file stops listing after its first violations,
+            # so a value deep in the file is checked as its own line.
+            data, line = data.split(b"\n")[line - 1].strip(), 1
+        check = [] if control["check"] == "review@1" else ["--policy", control["check"]]
+        proc = subprocess.run([args.text_inspect, *check, "--format", "json", "--findings", "100000",
+                               "--stdin-filename", control["path"], "-"], input=data, capture_output=True)
+        doc = json.loads(proc.stdout)
+        if "review" in doc:
+            places = [(item["line"], [sc["scalar"] for sc in item["scalars"]["items"]] +
+                       [odd["scalar"] for odd in ((item.get("word") or {}).get("odd") or {}).get("items", [])])
+                      for item in doc["review"]["locations"]["items"]]
+        else:
+            # Each violation's span gives the scalars it covers, a word for a mixed-script word.
+            places = [(v.get("line"), [ord(ch) for ch in data[slice(*v["location"]["span"])]
+                                       .decode("utf-8", "replace")])
+                      for v in doc.get("refusal", {}).get("violations", {}).get("items", [])
+                      if v.get("location", {}).get("span")]
+        scalar = int(control["scalar"].removeprefix("U+"), 16)
+        found = any(at == line and scalar in scalars for at, scalars in places)
+        missing += not found
+        print(f"{'found' if found else 'MISSING'}: {control['what']} "
+              f"({control['url'].removesuffix('.git')} {control['path']}:{control['line']}, {control['check']})")
+    if missing:
+        raise SystemExit(f"{missing} positive controls not found")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="operation", required=True)
+    p = sub.add_parser("run", help="clone and check every member of sources.toml")
+    p.add_argument("--sources", required=True, type=Path)
+    p.add_argument("--root", required=True, type=Path)
+    p.add_argument("--text-inspect", required=True)
+    p.add_argument("--only", action="append", help="a clone name; repeat for several")
+    p.add_argument("--scan-only", action="store_true", help="scan the pinned trees, without replays")
+    p = sub.add_parser("findings", help="group the refused places of a run for review")
+    p.add_argument("--sources", required=True, type=Path)
+    p.add_argument("--root", required=True, type=Path)
+    p.add_argument("--out", required=True, type=Path)
+    p = sub.add_parser("tables", help="replace the evidence page's tables with a run's results")
+    p.add_argument("--sources", required=True, type=Path)
+    p.add_argument("--root", required=True, type=Path)
+    p.add_argument("--page", required=True, type=Path)
+    p.add_argument("--min-values", type=int, default=150, help="smallest group the values table lists")
+    p.add_argument("--before", action="append", help="LABEL=BEFORE[..AFTER]: results of an earlier build, "
+                   "compared with AFTER (default the run's results) in the table compare-LABEL")
+    p = sub.add_parser("values", help="admit the extracted values of the Unicode members")
+    p.add_argument("--sources", required=True, type=Path)
+    p.add_argument("--root", required=True, type=Path)
+    p.add_argument("--text-inspect", required=True)
+    p.add_argument("--lib", required=True, type=Path, help="libtext_policy_ffi.so of the same build")
+    p.add_argument("--binding", required=True, type=Path, help="text-policy-ffi/bindings/python")
+    p.add_argument("--only", action="append")
+    p = sub.add_parser("controls", help="check that the real defects listed in sources.toml are found")
+    p.add_argument("--sources", required=True, type=Path)
+    p.add_argument("--root", required=True, type=Path)
+    p.add_argument("--text-inspect", required=True)
+    p = sub.add_parser("select")
+    p.add_argument("--sources", required=True, type=Path)
+    p.add_argument("--measured", required=True, type=Path)
+    p.add_argument("--out", required=True, type=Path)
+    p = sub.add_parser("measure")
+    p.add_argument("--clone", required=True, type=Path)
+    p.add_argument("--text-inspect", required=True)
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--commit", required=True)
+    args = parser.parse_args()
+    {"measure": measure, "select": select, "run": run, "findings": findings, "tables": tables, "values": values, "controls": controls}[args.operation](args)
+
+
+if __name__ == "__main__":
+    main()
