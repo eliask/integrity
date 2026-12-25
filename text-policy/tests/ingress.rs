@@ -597,11 +597,12 @@ fn utf8_invalid_spans_match_maximal_subpart_after_single_pass_validation() {
         // Valid prefix stopped by non-continuation byte
         (b"\xE2\x82x", keep, err(0, 2), None),
         (b"\xF0\x9F\x98x", keep, err(0, 3), None),
-        // BOM followed by invalid byte (with and without shebang; admission records the leading
-        // signature on invalid encoding whenever the failure starts past it).
+        // BOM followed by invalid byte: admission records the leading signature on invalid
+        // encoding when the failure starts past it, except before `#!`, where the mark stays
+        // text as it does on valid input.
         (b"\xEF\xBB\xBF\xFF", strip, err(3, 4), Some(0..3)),
         (b"\xEF\xBB\xBF\xFF", keep, err(3, 4), None),
-        (b"\xEF\xBB\xBF#!\xFF", strip, err(5, 6), Some(0..3)),
+        (b"\xEF\xBB\xBF#!\xFF", strip, err(5, 6), None),
         // Truncated BOM
         (b"\xEF\xBB", strip, err(0, 2), None),
     ];
