@@ -35,9 +35,9 @@ use crate::matchers::core::ScalarFacts;
 use crate::matchers::{self, Event, FusedDispatcher, Start};
 use crate::profile::PRELIMINARY_REPAIR_ORDER;
 use crate::{
-    CheckPoint, ConflictCause, Counts, Direction, Edition, Exhaustion, OffsetUnit, OperationError,
-    Options, PackId, Policy, PolicyMatcher, PresetId, RepairLedger, Resource, RuleId,
-    SourceEncoding, Span, Subject, Unit,
+    CheckPoint, ConflictCause, Counts, Direction, Edition, Exhaustion, MatchKind, OffsetUnit,
+    OperationError, Options, PackId, Policy, PolicyMatcher, PresetId, RepairLedger, Resource,
+    RuleId, SourceEncoding, Span, Subject, Unit,
 };
 
 const DEFAULT_STREAM_STORAGE_BYTES: u64 = 4 * 1024 * 1024;
@@ -49,6 +49,8 @@ const MAX_PRELIM: usize = PRELIMINARY_REPAIR_ORDER.len();
 const MAX_PASSES: usize = MAX_PRELIM + 1;
 const NFC_STAGE_ID: usize = MAX_PRELIM;
 const OUTPUT_STAGE_ID: usize = MAX_PRELIM + 1;
+/// Bytes of output a deferred run of the output guards scans between handing events to the sink.
+const DEFERRED_OUT_SLICE: usize = 4_096;
 
 // ---------------------------------------------------------------------------------------------
 // Public streaming admission types
@@ -362,6 +364,16 @@ pub(crate) trait AdmitSink {
     /// Notify the sink that `output_bytes` exceeded its configured cap during an edit at
     /// `stage_idx` (`0..=NFC_STAGE_ID`).
     fn on_output_cap_exceeded(&mut self, stage_idx: usize) -> Result<(), Exhaustion>;
+
+    /// Whether [`Self::output_so_far`] gives the whole output at the end, so the output guards
+    /// can run once over it then instead of alongside.
+    const KEEPS_OUTPUT: bool = false;
+
+    /// Every output byte so far, or `None` if the sink does not keep it or an output cap was
+    /// exceeded, which ends the admission before the output guards count.
+    fn output_so_far(&self) -> Option<&str> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1056,6 +1068,18 @@ impl AdmitSink for WholeSink<'_> {
             self.output_cap_exceeded_stage = Some(stage_idx);
         }
         Ok(())
+    }
+
+    const KEEPS_OUTPUT: bool = true;
+
+    fn output_so_far(&self) -> Option<&str> {
+        if self.output_cap_exceeded_stage.is_some() {
+            None
+        } else if self.output_materialized {
+            Some(&self.output_buf.inner)
+        } else {
+            self.decoded.get(..self.borrowed_len)
+        }
     }
 }
 
@@ -1994,7 +2018,15 @@ struct PipelineTail<'p, S: AdmitSink> {
     cand_dispatcher: FusedDispatcher<'p>,
     cand_post_mask: u64,
     non_nfc: Option<NonNfcRepair>,
+    /// The output guards after NFC, fed alongside unless `out_deferred`.
     out_dispatcher: Option<FusedDispatcher<'p>>,
+    /// With a sink that keeps the output, the output guards run once over it at the end, and
+    /// only when they can count: not after a candidate refusal, and, while NFC changed nothing,
+    /// only the repair postconditions (`out_post_mask`), since the output is then the candidate
+    /// and the other guards are the candidate guards from the same start, which found nothing.
+    out_deferred: bool,
+    /// The start the output guards read from, for the postconditions run alone.
+    out_start: Start,
     out_post_mask: u64,
     cand_offset: u64,
     out_offset: u64,
@@ -2002,6 +2034,9 @@ struct PipelineTail<'p, S: AdmitSink> {
     can_skip_out_after_nfc: bool,
     saw_ctx_trigger: bool,
     counter: MeasureCounter,
+    /// With a sink that keeps the output, `counter` counts it once at the end instead of piece
+    /// by piece.
+    count_deferred: bool,
     sink: S,
     cand_pruned: bool,
     // Fast-path ASCII trailing state for `StreamSink`.
@@ -2080,9 +2115,87 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
 
     fn set_start(&mut self, start: Start) {
         self.cand_dispatcher.set_start(start);
+        self.set_out_start(start);
+    }
+
+    /// Every such call comes before the output guards read a byte: it follows an edit at the
+    /// start, before which nothing reached the output.
+    fn set_out_start(&mut self, start: Start) {
+        self.out_start = start;
         if let Some(out) = &mut self.out_dispatcher {
             out.set_start(start);
         }
+    }
+
+    /// Run the deferred output guards once over the whole output, as feeding them alongside
+    /// would have: their events locate the same through the finished passes, which hold every
+    /// edit before a span's end, and one matcher's events keep their order.
+    fn run_deferred_out_guards(&mut self, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
+        if !self.out_deferred || self.sink.has_candidate_refusal() {
+            return Ok(());
+        }
+        let Some(len) = self.sink.output_so_far().map(str::len) else {
+            // An output cap was exceeded: the admission fails before output guards count.
+            return Ok(());
+        };
+        if u64::try_from(len).ok() != Some(self.out_offset) {
+            return Err(Exhaustion::Internal);
+        }
+        let mut post_only;
+        let out_d = if self.nfc_changed {
+            match &mut self.out_dispatcher {
+                Some(out_d) => out_d,
+                None => return Ok(()),
+            }
+        } else if self.out_post_mask != 0 {
+            post_only = FusedDispatcher::with_repertoire(
+                self.edition,
+                self.out_start,
+                self.out_post_mask,
+                None,
+            );
+            &mut post_only
+        } else {
+            return Ok(());
+        };
+        let out_post_mask = self.out_post_mask;
+        // The output stays borrowed from the sink while a slice is scanned, so each slice's
+        // events wait in a metered buffer and reach the sink after it.
+        let mut events: Vec<(PolicyMatcher, Range<usize>, MatchKind)> = Vec::new();
+        let mut events_cap = 0usize;
+        let mut at = 0usize;
+        let result = (|| -> Result<(), Exhaustion> {
+            while at < len {
+                let text = self.sink.output_so_far().ok_or(Exhaustion::Internal)?;
+                let mut end = at.saturating_add(DEFERRED_OUT_SLICE).min(len);
+                while !text.is_char_boundary(end) {
+                    end += 1;
+                }
+                let slice = text.get(at..end).ok_or(Exhaustion::Internal)?;
+                out_d.feed_str(slice, acct, &mut |m, ev, a| {
+                    if let Event::Complete { span, kind, .. } = ev {
+                        a.push_tracked(&mut events, &mut events_cap, (m, span, kind))?;
+                    }
+                    Ok(())
+                })?;
+                for (m, span, kind) in events.drain(..) {
+                    Self::emit_out_event(
+                        out_post_mask,
+                        &mut self.sink,
+                        m,
+                        Event::complete(span, kind),
+                        acct,
+                    )?;
+                }
+                at = end;
+            }
+            let sink = &mut self.sink;
+            out_d.finish(acct, &mut |m, ev, a| {
+                Self::emit_out_event(out_post_mask, sink, m, ev, a)
+            })
+        })();
+        acct.release_tracked_vec(&mut events, &mut events_cap);
+        result
     }
 
     fn push_output_keep(
@@ -2091,14 +2204,18 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         from_edit: bool,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        if let Some(out_d) = &mut self.out_dispatcher {
+        if !self.out_deferred
+            && let Some(out_d) = &mut self.out_dispatcher
+        {
             let out_post_mask = self.out_post_mask;
             let sink = &mut self.sink;
             out_d.feed_str(text, acct, &mut |m, ev, a| {
                 Self::emit_out_event(out_post_mask, sink, m, ev, a)
             })?;
         }
-        self.counter.feed_str(text);
+        if !self.count_deferred {
+            self.counter.feed_str(text);
+        }
         self.out_offset = self.out_offset.saturating_add(text.len() as u64);
         self.sink.on_output_keep(text, from_edit, acct)
     }
@@ -2113,14 +2230,18 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         let s = ch.encode_utf8(&mut buf);
         let at = usize::try_from(self.out_offset).unwrap_or(0);
         let end = at.wrapping_add(s.len());
-        if let Some(out_d) = &mut self.out_dispatcher {
+        if !self.out_deferred
+            && let Some(out_d) = &mut self.out_dispatcher
+        {
             let out_post_mask = self.out_post_mask;
             let sink = &mut self.sink;
             out_d.step_scalar_precomputed(ch, facts, at, end, acct, &mut |m, ev, a| {
                 Self::emit_out_event(out_post_mask, sink, m, ev, a)
             })?;
         }
-        self.counter.feed_scalar(ch);
+        if !self.count_deferred {
+            self.counter.feed_scalar(ch);
+        }
         self.out_offset = self.out_offset.saturating_add(s.len() as u64);
         self.sink.on_output_keep(s, false, acct)
     }
@@ -2134,7 +2255,9 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         if count == 0 {
             return Ok(());
         }
-        if let Some(out_d) = &mut self.out_dispatcher {
+        if !self.out_deferred
+            && let Some(out_d) = &mut self.out_dispatcher
+        {
             let mut buf = [0u8; 4];
             let s = scalar.encode_utf8(&mut buf);
             let out_post_mask = self.out_post_mask;
@@ -2145,7 +2268,9 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 })?;
             }
         }
-        self.counter.feed_repeat(scalar, count);
+        if !self.count_deferred {
+            self.counter.feed_repeat(scalar, count);
+        }
         self.out_offset = self
             .out_offset
             .saturating_add(count.saturating_mul(scalar.len_utf8() as u64));
@@ -2172,10 +2297,8 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
             } => {
                 self.nfc_changed = true;
                 let out_start = self.out_offset;
-                if in_start == 0
-                    && let Some(out_d) = &mut self.out_dispatcher
-                {
-                    out_d.set_start(Start::Later);
+                if in_start == 0 {
+                    self.set_out_start(Start::Later);
                 }
                 self.sink.on_pass_edit(
                     NFC_STAGE_ID,
@@ -2188,14 +2311,18 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                     suffix,
                     acct,
                 )?;
-                if let Some(out_d) = &mut self.out_dispatcher {
+                if !self.out_deferred
+                    && let Some(out_d) = &mut self.out_dispatcher
+                {
                     let out_post_mask = self.out_post_mask;
                     let sink = &mut self.sink;
                     out_d.feed_str(replacement, acct, &mut |m, ev, a| {
                         Self::emit_out_event(out_post_mask, sink, m, ev, a)
                     })?;
                 }
-                self.counter.feed_str(replacement);
+                if !self.count_deferred {
+                    self.counter.feed_str(replacement);
+                }
                 self.out_offset = self.out_offset.saturating_add(replacement.len() as u64);
                 self.sink.on_output_replacement(replacement, acct)
             }
@@ -2292,7 +2419,9 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 let mid = count - 4;
                 self.cand_offset = self.cand_offset.saturating_add(mid.saturating_mul(step));
                 self.sink.on_candidate_keep_repeat(scalar, mid);
-                self.counter.feed_repeat(scalar, mid);
+                if !self.count_deferred {
+                    self.counter.feed_repeat(scalar, mid);
+                }
                 self.out_offset = self.out_offset.saturating_add(mid.saturating_mul(step));
                 self.sink.on_output_keep_repeat(scalar, mid, acct)?;
                 for _ in 0..2 {
@@ -2327,12 +2456,21 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 nfc.release(acct);
             }
         }
-        if let Some(out_d) = &mut self.out_dispatcher {
+        if self.out_deferred {
+            self.run_deferred_out_guards(acct)?;
+        } else if let Some(out_d) = &mut self.out_dispatcher {
             let out_post_mask = self.out_post_mask;
             let sink = &mut self.sink;
             out_d.finish(acct, &mut |m, ev, a| {
                 Self::emit_out_event(out_post_mask, sink, m, ev, a)
             })?;
+        }
+        if self.count_deferred
+            && let Some(output) = self.sink.output_so_far()
+        {
+            // Counting is chunk-invariant, so one pass over the output counts what feeding each
+            // piece would have. Without the output, a cap was exceeded and the counts never count.
+            self.counter.feed_str(output);
         }
         // Check length limits at Output stage from MeasureCounter.
         let vals = [
@@ -2815,6 +2953,18 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             }
         }
 
+        let ascii_admits_latin = repertoire
+            .pack_set()
+            .is_none_or(|p| p.contains(PackId::LATIN_TEXT_V1));
+        let fast_mode = if fast_path_enabled
+            && (repertoire.is_unrestricted() || repertoire.pack_set().is_some())
+            && ascii_admits_latin
+        {
+            plan.clean_field_kind
+        } else {
+            None
+        };
+
         let mut out_mask = 0u64;
         let mut out_post_mask = 0u64;
         let mut out_rep = None;
@@ -2846,18 +2996,10 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         let cand_dispatcher =
             FusedDispatcher::with_repertoire(edition, start_mode, cand_mask, cand_rep);
         let non_nfc = plan.repair_nfc.then(|| NonNfcRepair::new(edition));
-
-        let ascii_admits_latin = repertoire
-            .pack_set()
-            .is_none_or(|p| p.contains(PackId::LATIN_TEXT_V1));
-        let fast_mode = if fast_path_enabled
-            && (repertoire.is_unrestricted() || repertoire.pack_set().is_some())
-            && ascii_admits_latin
-        {
-            plan.clean_field_kind
-        } else {
-            None
-        };
+        // The fast path syncs the output guards past clean ASCII instead of feeding them, so a
+        // deferred run could not replay it.
+        let out_deferred = S::KEEPS_OUTPUT && out_dispatcher.is_some() && fast_mode.is_none();
+        let count_deferred = S::KEEPS_OUTPUT && fast_mode.is_none();
         let can_skip_out_after_nfc = nfc_closure_skip && plan.can_skip_output_after_nfc;
 
         Ok(Self {
@@ -2877,6 +3019,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 cand_post_mask,
                 non_nfc,
                 out_dispatcher,
+                out_deferred,
+                out_start: start_mode,
                 out_post_mask,
                 cand_offset: 0,
                 out_offset: 0,
@@ -2884,6 +3028,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 can_skip_out_after_nfc,
                 saw_ctx_trigger: false,
                 counter: MeasureCounter::new(edition),
+                count_deferred,
                 sink,
                 cand_pruned: false,
                 fast_mode,
