@@ -306,9 +306,10 @@ pub(crate) struct EditionBackend {
     pub grapheme_classes: usize,
     pub grapheme_extender_mask: u32,
     pub grapheme_dfa: &'static [u8],
-    pub script_names: &'static [(&'static str, Script)],
-    pub letter_scripts: &'static [(u32, u32, Option<ScriptSet>)],
-    pub mark_scripts: &'static [(u32, u32, Option<ScriptSet>)],
+    pub script_codes: &'static [u8],
+    pub script_sets: &'static [ScriptSet],
+    pub letter_scripts: &'static [(u32, u16, u16)],
+    pub mark_scripts: &'static [(u32, u16, u16)],
     pub flag_ids_bytes: &'static [u8],
     pub flag_ids_offsets: &'static [u16],
     pub canonical_combining_class: &'static [(u32, u8)],
@@ -379,7 +380,8 @@ macro_rules! edition_backend {
             grapheme_classes: $properties::GRAPHEME_CLASSES,
             grapheme_extender_mask: $properties::GRAPHEME_EXTENDER_MASK,
             grapheme_dfa: $properties::GRAPHEME_DFA,
-            script_names: $properties::SCRIPT_NAMES,
+            script_codes: $properties::SCRIPT_CODES,
+            script_sets: $properties::SCRIPT_SETS,
             letter_scripts: $properties::LETTER_SCRIPTS,
             mark_scripts: $properties::MARK_SCRIPTS,
             #[cfg(feature = "emoji")]
@@ -613,17 +615,30 @@ impl Edition {
 
     /// Look up a concrete script handle by its UCD short script name (for example `"Latn"`).
     pub const fn script_from_name(&self, name: &str) -> Option<Script> {
-        let mut entries = self.backend.script_names;
-        while !entries.is_empty() {
-            let mid = entries.len() / 2;
-            let (left, right) = entries.split_at(mid);
-            let Some((entry, rest)) = right.split_first() else {
-                break;
-            };
-            match cmp_bytes(entry.0.as_bytes(), name.as_bytes()) {
-                Ordering::Equal => return Some(entry.1),
-                Ordering::Less => entries = rest,
-                Ordering::Greater => entries = left,
+        if name.len() != 4 {
+            return None;
+        }
+        let codes = self.backend.script_codes;
+        let count = codes.len() / 4;
+        let mut lo = 0usize;
+        let mut hi = count;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let (_, right) = codes.split_at(mid * 4);
+            if right.len() < 4 {
+                return None;
+            }
+            let (entry, _) = right.split_at(4);
+            match cmp_bytes(entry, name.as_bytes()) {
+                Ordering::Equal => {
+                    if mid > u16::MAX as usize {
+                        return None;
+                    }
+                    #[allow(clippy::cast_possible_truncation)]
+                    return Some(Script::from_bit(mid as u16));
+                }
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
             }
         }
         None
@@ -646,12 +661,12 @@ impl Edition {
 
     /// Effective scripts for a letter, excluding Common and Inherited, under this edition.
     pub fn letter_scripts(&self, scalar: char) -> Option<ScriptSet> {
-        range_value(self.backend.letter_scripts, scalar)
+        script_range_value(self.backend.letter_scripts, self.backend.script_sets, scalar)
     }
 
     /// Effective scripts for a combining mark, excluding Common and Inherited, under this edition.
     pub fn mark_scripts(&self, scalar: char) -> Option<ScriptSet> {
-        range_value(self.backend.mark_scripts, scalar)
+        script_range_value(self.backend.mark_scripts, self.backend.script_sets, scalar)
     }
 
     /// Joining type of `scalar` under this edition.
@@ -1037,6 +1052,23 @@ pub enum JoiningType {
     Transparent,
 }
 
+pub(crate) fn script_range_value(
+    table: &[(u32, u16, u16)],
+    sets: &[ScriptSet],
+    scalar: char,
+) -> Option<ScriptSet> {
+    let cp = u32::from(scalar);
+    let next = table.partition_point(|&(start, _, _)| start <= cp);
+    let &(start, len_minus_1, set_idx) = next.checked_sub(1).and_then(|i| table.get(i))?;
+    let end = start.checked_add(u32::from(len_minus_1))?;
+    if cp <= end {
+        sets.get(usize::from(set_idx)).copied()
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn range_value<T: Copy + Default>(table: &[(u32, u32, T)], scalar: char) -> T {
     let cp = u32::from(scalar);
     let next = table.partition_point(|&(start, _, _)| start <= cp);
@@ -1138,16 +1170,13 @@ mod tests {
     static TEST_MAJOR_CATEGORY: &[(u32, u32, MajorCategory)] =
         &[(0x41, 0x41, MajorCategory::Symbol)];
     static TEST_MARKS: &[(u32, u32, bool)] = &[(0x5A, 0x5A, true)];
-    static TEST_SCRIPT_NAMES: &[(&str, Script)] = &[
-        ("TestA", Script::from_bit(4)),
-        ("TestB", Script::from_bit(5)),
+    static TEST_SCRIPT_CODES: &[u8] = b"TstATstB";
+    static TEST_SCRIPT_SETS: &[ScriptSet] = &[
+        ScriptSet::from_raw([1, 0, 0]),
+        ScriptSet::from_raw([2, 0, 0]),
     ];
-    static TEST_LETTER_SCRIPTS: &[(u32, u32, Option<ScriptSet>)] = &[
-        (0x31, 0x31, Some(ScriptSet::from_raw([0x20, 0, 0]))),
-        (0x41, 0x41, Some(ScriptSet::from_raw([0x10, 0, 0]))),
-    ];
-    static TEST_MARK_SCRIPTS: &[(u32, u32, Option<ScriptSet>)] =
-        &[(0x5A, 0x5A, Some(ScriptSet::from_raw([0x10, 0, 0])))];
+    static TEST_LETTER_SCRIPTS: &[(u32, u16, u16)] = &[(0x31, 0, 1), (0x41, 0, 0)];
+    static TEST_MARK_SCRIPTS: &[(u32, u16, u16)] = &[(0x5A, 0, 0)];
     static TEST_JOINING_TYPE: &[(u32, u32, JoiningType)] = &[(0x41, 0x41, JoiningType::Dual)];
     static TEST_FLAG_IDS_BYTES: &[u8] = b"zz01zz99";
     static TEST_FLAG_IDS_OFFSETS: &[u16] = &[0, 4, 8];
@@ -1233,7 +1262,8 @@ mod tests {
         grapheme_classes: generated_properties::GRAPHEME_CLASSES,
         grapheme_extender_mask: generated_properties::GRAPHEME_EXTENDER_MASK,
         grapheme_dfa: generated_properties::GRAPHEME_DFA,
-        script_names: TEST_SCRIPT_NAMES,
+        script_codes: TEST_SCRIPT_CODES,
+        script_sets: TEST_SCRIPT_SETS,
         letter_scripts: TEST_LETTER_SCRIPTS,
         mark_scripts: TEST_MARK_SCRIPTS,
         flag_ids_bytes: TEST_FLAG_IDS_BYTES,
@@ -1333,8 +1363,8 @@ mod tests {
         assert!(!Edition::U18_0_2026.is_mark('Z'));
         assert!(Edition::U18_0_2026.is_mark('\u{0301}'));
 
-        let test_a = TEST_EDITION.script_from_name("TestA").unwrap();
-        let test_b = TEST_EDITION.script_from_name("TestB").unwrap();
+        let test_a = TEST_EDITION.script_from_name("TstA").unwrap();
+        let test_b = TEST_EDITION.script_from_name("TstB").unwrap();
         assert_eq!(TEST_EDITION.script_from_name("Latn"), None);
         assert_eq!(
             TEST_EDITION.letter_scripts('A'),
@@ -1741,8 +1771,12 @@ mod tests {
         assert!(u18.letter_scripts('\u{02B9}').unwrap().is_empty()); // Common letter
         assert_eq!(u18.letter_scripts('1'), None);
 
-        for [a, b] in generated_properties::SCRIPT_NAMES.array_windows() {
-            assert!(a.0 < b.0, "SCRIPT_NAMES not strictly sorted");
+        for pair in generated_properties::SCRIPT_CODES
+            .chunks_exact(4)
+            .collect::<Vec<_>>()
+            .windows(2)
+        {
+            assert!(pair[0] < pair[1], "SCRIPT_CODES not strictly sorted");
         }
     }
 
