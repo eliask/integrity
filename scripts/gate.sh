@@ -243,6 +243,9 @@ cargo build -p text-policy-ffi --locked --offline
 # and C++17 against the committed tables. Only the packaged library has a SONAME, which
 # scripts/package-release.py sets and checks.
 "${run_python[@]}" text-policy-ffi/abi/check_abi.py --self-test
+# The per-target layout check that release.yml and ci.yml run on each runner, here on this host,
+# so a change to check_abi.py's comparison cannot break it unseen.
+"${run_python[@]}" packaging/check-layout.py x86_64-unknown-linux-gnu
 if [[ -f target/debug/libtext_policy_ffi.so ]]; then
     "${run_python[@]}" text-policy-ffi/abi/check_abi.py target/debug/libtext_policy_ffi.so
 fi
