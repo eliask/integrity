@@ -4,7 +4,7 @@ use std::fmt;
 use crate::Edition;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
-use crate::matchers::context::CJK_PUNCTUATION;
+use crate::matchers::context::{CJK_PUNCTUATION, is_fullwidth_ascii};
 use crate::matchers::{Emit, Event};
 #[cfg(any(
     feature = "pack-latin-text",
@@ -557,7 +557,9 @@ const fn is_kept_typography(scalar: char) -> bool {
 fn cjk_neighbor(tables: &PolicyTables, scalar: char) -> bool {
     #[cfg(feature = "pack-east-asian-text")]
     {
-        cjk_letter_contains(tables, scalar) || CJK_PUNCTUATION.contains(scalar)
+        cjk_letter_contains(tables, scalar)
+            || CJK_PUNCTUATION.contains(scalar)
+            || is_fullwidth_ascii(scalar)
     }
     #[cfg(not(feature = "pack-east-asian-text"))]
     {

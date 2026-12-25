@@ -477,7 +477,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
   - **Location.** Each matched scalar. For example, `"a\u{200B}b"` at `[1,4)`.
   - **Repair.** Removes them
   - **Data.** Unicode 18.0.0
-- **`space-variants@1`**: Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007
+- **`space-variants@1`**: Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)
   - **Location.** Each matched scalar. For example, `"a\u{00A0}b"` at `[1,3)`.
   - **Repair.** Replaces each with an ordinary space
   - **Data.** Unicode 18.0.0
@@ -485,7 +485,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
   - **Location.** Each matched scalar. For example, `"a\u{2010}b"` at `[1,4)`.
   - **Repair.** Replaces each with an ordinary hyphen (-)
   - **Data.** Fixed scalar set
-- **`nonstandard-separators@1`**: U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007
+- **`nonstandard-separators@1`**: U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)
   - **Location.** Each matched scalar, each U+3000 of a run on its own. For example, `"a\u{2028}b"` at `[1,4)`.
   - **Data.** Unicode 18.0.0
 - **`line-end-whitespace@1`**: Horizontal whitespace runs immediately before a hard line break or at field end
@@ -605,7 +605,7 @@ A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries o
 
 ### Hidden channels in whitespace
 
-Limiting hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Which choices each preset leaves, how they render and what closing each would refuse are measured in [What can still look identical after a text check](residual-choices.md). Default HTML collapses tabs and repeated spaces and can render a line break as a space. Use a repertoire that refuses TAB and match the profile to the field's whitespace rendering. `prose@1` keeps the typographic spaces, hyphens and soft hyphens, with any repertoire, so each space can take several spellings that look alike; a field that needs the bound also repairs `space-variants@1`, `hyphen-variants@1` and `soft-hyphens@1`, as `label@1` does. `east-asian-text@1` admits U+3000 immediately beside a single CJK pack letter or listed CJK punctuation, while `nonstandard-separators@1` admits contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, or U+3007 (including Japanese paragraph double-indents such as `\u{3000}\u{3000}日`) while refusing U+3000 runs without a CJK neighbor (`"\u{3000}\u{3000}"` or `"  \u{3000}\u{3000}abc"`). This keeps the alternate space spelling from carrying hidden information between Latin words. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
+Limiting hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Which choices each preset leaves, how they render and what closing each would refuse are measured in [What can still look identical after a text check](residual-choices.md). Default HTML collapses tabs and repeated spaces and can render a line break as a space. Use a repertoire that refuses TAB and match the profile to the field's whitespace rendering. `prose@1` keeps the typographic spaces, hyphens and soft hyphens, with any repertoire, so each space can take several spellings that look alike; a field that needs the bound also repairs `space-variants@1`, `hyphen-variants@1` and `soft-hyphens@1`, as `label@1` does. `east-asian-text@1` admits U+3000 immediately beside a single CJK pack letter, listed CJK punctuation, or a fullwidth ASCII form (U+FF01..=U+FF5E), while `nonstandard-separators@1` admits contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, U+3007, or a fullwidth ASCII form (U+FF01..=U+FF5E) (including Japanese paragraph double-indents such as `\u{3000}\u{3000}日` and legal designations such as `\u{FF23}\u{3000}\u{FF12}`) while refusing U+3000 runs without an East Asian neighbor (`"\u{3000}\u{3000}"` or `"  \u{3000}\u{3000}abc"`). This keeps the alternate space spelling from carrying hidden information between Latin words. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
 
 ## Bidirectional controls
 

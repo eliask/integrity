@@ -1624,10 +1624,8 @@
    "id": "d-multilingual/jp2/fw_latin_u3000.txt",
    "text": "U+FF2A U+FF2F U+FF28 U+FF2E U+3000 U+FF33 U+FF2D U+FF29 U+FF34 U+FF28",
    "pass": [
-    "label"
-   ],
-   "refuse": [
     "prose",
+    "label",
     "source"
    ]
   },

@@ -2601,6 +2601,10 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         "〇\u{3000}\u{3000}a",
         "a\u{3000}\u{3000}。",
         "東\u{0301}\u{3000}\u{3000}a",
+        "\u{FF23}\u{3000}\u{FF12}",
+        "\u{FF01}\u{3000}a",
+        "a\u{3000}\u{FF5E}",
+        "\u{FF23}\u{3000}\u{3000}\u{FF12}",
     ] {
         assert_eq!(
             accept(&profile, ok).as_str(),
@@ -2679,6 +2683,17 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "x\u{3000}\u{3099}",
             1..4,
+            MatchKind::IdeographicSpaceContext,
+        ),
+        ("C\u{3000}2", 1..4, MatchKind::IdeographicSpaceContext),
+        (
+            "\u{FF00}\u{3000}\u{FF00}",
+            3..6,
+            MatchKind::IdeographicSpaceContext,
+        ),
+        (
+            "\u{FF5F}\u{3000}\u{FF5F}",
+            3..6,
             MatchKind::IdeographicSpaceContext,
         ),
     ] {
@@ -3893,7 +3908,11 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
         .unwrap();
     for (text, accepted) in [
         ("John\u{3000}Smith", "John Smith"),
-        ("\u{FF2A}\u{3000}\u{FF33}", "\u{FF2A} \u{FF33}"),
+        // Beside fullwidth ASCII forms (U+FF01..=U+FF5E) it stays.
+        ("\u{FF2A}\u{3000}\u{FF33}", "\u{FF2A}\u{3000}\u{FF33}"),
+        ("\u{FF23}\u{3000}\u{FF12}", "\u{FF23}\u{3000}\u{FF12}"),
+        ("\u{FF01}\u{3000}a", "\u{FF01}\u{3000}a"),
+        ("a\u{3000}\u{FF5E}", "a\u{3000}\u{FF5E}"),
         // Beside CJK text it stays.
         (
             "\u{7530}\u{4E2D}\u{3000}\u{592A}\u{90CE}",
@@ -3916,8 +3935,28 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
         .build()
         .unwrap();
     assert_eq!(
+        accept(&prose, "\u{FF23}\u{3000}\u{FF12}").as_str(),
+        "\u{FF23}\u{3000}\u{FF12}"
+    );
+    assert_eq!(
+        accept(&prose, "\u{FF23}\u{3000}\u{3000}\u{FF12}").as_str(),
+        "\u{FF23}\u{3000}\u{3000}\u{FF12}"
+    );
+    assert_eq!(
         witnesses(&refuse(&prose, "John\u{3000}Smith")),
         ["nonstandard-separators@1 E[4,7)"]
+    );
+    assert_eq!(
+        witnesses(&refuse(&prose, "C\u{3000}2")),
+        ["nonstandard-separators@1 E[1,4)"]
+    );
+    let source = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::SOURCE_V1)
+        .build()
+        .unwrap();
+    assert_eq!(
+        accept(&source, "\u{FF23}\u{3000}\u{FF12}").as_str(),
+        "\u{FF23}\u{3000}\u{FF12}"
     );
 }
 

@@ -4,7 +4,7 @@
 
 use bounded_unicode::{Script, ScriptSet};
 
-use super::context::{CJK_PUNCTUATION, resolve_script_set};
+use super::context::{CJK_PUNCTUATION, is_fullwidth_ascii, resolve_script_set};
 use super::{Emit, Event};
 use crate::{Edition, Exhaustion, MatchKind};
 
@@ -20,6 +20,7 @@ fn is_ogham_letter(edition: Edition, ogam: Option<Script>, scalar: char) -> bool
 fn is_cjk_context_scalar(edition: Edition, cjk_scripts: ScriptSet, scalar: char) -> bool {
     scalar == '\u{3007}'
         || CJK_PUNCTUATION.contains(scalar)
+        || is_fullwidth_ascii(scalar)
         || edition
             .unicode()
             .letter_scripts(scalar)
@@ -44,7 +45,8 @@ enum Rule {
 }
 
 /// Every U+2028 and U+2029, U+1680 without an Ogham letter on either side, and each U+3000 of a
-/// run with no CJK letter, listed CJK punctuation or U+3007 on either side.
+/// run with no CJK letter, listed CJK punctuation, U+3007 or fullwidth ASCII form
+/// (U+FF01..=U+FF5E) on either side.
 pub(super) fn nonstandard_separators(
     edition: Edition,
     text: &str,
