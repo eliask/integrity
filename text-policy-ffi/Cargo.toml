@@ -30,3 +30,11 @@ scalar-names = ["text-policy/scalar-names"]
 
 [dependencies]
 text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["emoji-data", "ivd-data", "pack-arabic-script", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text"] }
+
+[[test]]
+name = "ffi_abi"
+required-features = ["edition-u18", "experimental"]
+
+[[test]]
+name = "ffi_oom"
+required-features = ["edition-u18", "experimental"]
