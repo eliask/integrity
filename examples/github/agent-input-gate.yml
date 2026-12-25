@@ -17,7 +17,7 @@
 #   uploads them. The agent job needs: text-gate and reads the uploaded files, never the event
 #   or the API again, since an edit after the check would reach the agent unchecked.
 # - Every file is checked whole, so no --changed-lines, which reports only the lines a diff
-#   adds, and no --skip-binary, which skips a file with a NUL byte: both can exit 0 on text the
+#   adds, and no --skip-binary, which skips a file with a NUL byte in its first 8,000 bytes: both can exit 0 on text the
 #   policy refuses.
 # - Text the agent fetches later, such as a file it opens or a tool's result, needs its own
 #   check before the agent reads it.

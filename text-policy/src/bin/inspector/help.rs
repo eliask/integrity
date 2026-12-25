@@ -323,8 +323,10 @@ blank lines are passed over), or ended by NUL with --null; - is standard input, 
 there is no FILE, read as bytes and checked as a file is, so a leading U+FEFF is its signature.
 A list entry is a literal path, so an entry - is a file of that name.
 --stdin-filename NAME names standard input in reports. --skip-binary leaves unchecked, and
-names as not checked, each input with a NUL byte or bytes that are not UTF-8, and each that is
-not a regular file, such as a directory or a named pipe (outcome skipped, exit 0). Put --
+names as not checked, each input with a NUL byte in its first 8,000 bytes (git's definition of
+binary), read without reading the rest, and each that is not a regular file, such as a
+directory or a named pipe (outcome skipped, exit 0). A file without a NUL byte there that is
+not valid UTF-8 is checked as text and refused with its encoding hint. Put --
 before a FILE that starts with -, but a FILE argument - is standard input even after --: name
 a file called - as ./-. --changed-lines DIFF checks the files a diff changes and
 reports only what is on the lines it adds (text-inspect help policy). Each input is checked on its own, with its own caps; one that cannot be read is
@@ -399,7 +401,7 @@ Outcomes (JSON \"outcome\" and exit status):
   pass           0  accepted text, valid input, identical bytes or nothing to flag
   pass-on-changed-lines
                  0  --changed-lines: the policy refuses only lines the diff does not add
-  skipped        0  not checked: --skip-binary and a NUL byte, bytes that are not UTF-8 or
+  skipped        0  not checked: --skip-binary and a NUL byte in the first 8,000 bytes or
                     no regular file, or --changed-lines and a link, binary file or submodule
   attention      1  inspect found a warning, or a terminal target found something
   refuse         1  the policy refuses the input, including malformed input at ingress

@@ -4482,8 +4482,9 @@ fn reports_group_what_repeats_and_list_every_limit() {
     );
 }
 
-/// `--skip-binary` skips an input with a NUL byte or bytes that are not UTF-8, and counts and
-/// lists it, so a list of every tracked file checks the text files alone.
+/// `--skip-binary` follows git's definition of binary: a NUL byte in the first 8,000 bytes (read
+/// without reading the rest), or a non-regular file. A file without one that is not valid UTF-8
+/// is checked as text and refused with its encoding hint.
 #[test]
 fn skip_binary_skips_and_lists_inputs_that_are_not_text() {
     let dir = scratch(
@@ -4504,31 +4505,28 @@ fn skip_binary_skips_and_lists_inputs_that_are_not_text() {
         report.contains("nul.bin: not checked: not text (a NUL byte at byte 1)\n"),
         "{report}"
     );
-    // A file in another encoding keeps the hint its refusal would give.
+    // A file without a NUL byte that is not valid UTF-8 is checked as text and refused with its
+    // encoding hint rather than skipped.
     assert!(
-        report.contains(
-            "latin1.txt: not checked: not UTF-8 at byte 3; the text is not UTF-8: find out which \
-             encoding it was saved in and convert it, with iconv -f THAT-ENCODING -t UTF-8\n"
-        ),
+        report.contains("latin1.txt: source@1: refused at ingress:"),
         "{report}"
     );
     assert!(
-        report.contains("checked 4 inputs: 1 refused, 2 not checked, 1 passed\n"),
+        report.contains("iconv -f THAT-ENCODING -t UTF-8"),
         "{report}"
     );
-    // A file that was not checked is a warning, never a quiet notice, and the summary names it.
-    let github = run(&[&["--skip-binary", "--format", "github"][..], &files[..3]].concat());
+    assert!(
+        report.contains("checked 4 inputs: 2 refused, 1 not checked, 1 passed\n"),
+        "{report}"
+    );
+    // A binary file that was not checked is a warning; latin1.txt is now an error annotation.
+    let github = run(&[&["--skip-binary", "--format", "github"][..], &files[..2]].concat());
     assert_eq!(github.status.code(), Some(0));
     assert_eq!(
         text(&github),
         "::warning file=nul.bin,title=not checked::not text (a NUL byte at byte 1)\n\
-         ::warning file=latin1.txt,title=not checked::not UTF-8 at byte 3; the text is not \
-         UTF-8: find out which encoding it was saved in and convert it, with iconv -f \
-         THAT-ENCODING -t UTF-8\n\
-         checked 3 inputs (2 annotations): 2 not checked, 1 clear\n\
-         - not checked: `nul.bin` (not text (a NUL byte at byte 1))\n\
-         - not checked: `latin1.txt` (not UTF-8 at byte 3; the text is not UTF-8: find out which \
-         encoding it was saved in and convert it, with iconv -f THAT-ENCODING -t UTF-8)\n"
+         checked 2 inputs (1 annotation): 1 not checked, 1 clear\n\
+         - not checked: `nul.bin` (not text (a NUL byte at byte 1))\n"
     );
     let sarif = text(&run(&["--skip-binary", "--format", "sarif", "nul.bin"])).to_owned();
     assert!(
@@ -7729,6 +7727,71 @@ fn policy_pass_carries_review_note_in_json_jsonl_and_sarif() {
     let unfin_doc = Json::parse(&json_unfin.stdout);
     assert_eq!(unfin_doc.field("outcome").text(), "pass");
     assert!(!unfin_doc.field("review_note").field("unfinished").text().is_empty());
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn skip_binary_probes_first_8000_bytes_for_nul() {
+    let mut nul_at_7999 = vec![b'a'; 8_000];
+    nul_at_7999[7_999] = 0;
+    let mut nul_at_8000 = vec![b'a'; 8_001];
+    nul_at_8000[8_000] = 0;
+    let mut big_nul = vec![b'a'; 20_000];
+    big_nul[0] = 0;
+    // UTF-16LE BOM + "hi" has NUL bytes in the first 8,000 bytes.
+    let utf16le: &[u8] = &[0xFF, 0xFE, b'h', 0, b'i', 0];
+    let dir = scratch(
+        "skip-binary-8000",
+        &[
+            ("nul7999.bin", &nul_at_7999),
+            ("nul8000.txt", &nul_at_8000),
+            ("big_nul.bin", &big_nul),
+            ("utf16le.txt", utf16le),
+        ],
+    );
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+
+    // NUL at byte 7,999 (the 8,000th byte) is skipped.
+    let r7999 = run(&["--skip-binary", "--policy", "source@1", "--format", "json", "nul7999.bin"]);
+    assert_eq!(r7999.status.code(), Some(0), "{}", text(&r7999));
+    let j7999 = Json::parse(&r7999.stdout);
+    assert_eq!(j7999.field("outcome").text(), "skipped");
+    assert!(j7999.field("skipped").text().contains("a NUL byte at byte 7999"));
+
+    // NUL at byte 8,000 (the 8,001st byte) is NOT skipped; source@1 refuses U+0000.
+    let r8000 = run(&["--skip-binary", "--policy", "source@1", "--format", "json", "nul8000.txt"]);
+    assert_eq!(r8000.status.code(), Some(1), "{}", text(&r8000));
+    let j8000 = Json::parse(&r8000.stdout);
+    assert_eq!(j8000.field("outcome").text(), "refuse");
+    assert!(text(&r8000).contains("source-controls@1"), "{}", text(&r8000));
+
+    // A file larger than --input-bytes with NUL at byte 0 is skipped without reading the rest.
+    let rbig = run(&[
+        "--skip-binary",
+        "--policy",
+        "source@1",
+        "--input-bytes",
+        "100",
+        "--format",
+        "json",
+        "big_nul.bin",
+    ]);
+    assert_eq!(rbig.status.code(), Some(0), "{}", text(&rbig));
+    assert_eq!(Json::parse(&rbig.stdout).field("outcome").text(), "skipped");
+
+    // UTF-16LE with NUL in the first 8,000 bytes is skipped with its encoding hint.
+    let ru16 = run(&["--skip-binary", "--policy", "source@1", "--format", "json", "utf16le.txt"]);
+    assert_eq!(ru16.status.code(), Some(0), "{}", text(&ru16));
+    let ju16 = Json::parse(&ru16.stdout);
+    assert_eq!(ju16.field("outcome").text(), "skipped");
+    assert!(ju16.field("skipped").text().contains("UTF-16LE"), "{}", ju16.field("skipped").text());
+
+    // Non-regular entry (directory) stays skipped.
+    let rdir = run(&["--skip-binary", "--policy", "source@1", "--format", "json", "sub"]);
+    assert_eq!(rdir.status.code(), Some(0), "{}", text(&rdir));
+    assert_eq!(Json::parse(&rdir.stdout).field("outcome").text(), "skipped");
 
     let _ = std::fs::remove_dir_all(dir);
 }

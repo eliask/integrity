@@ -404,8 +404,9 @@ fn commands(page: &str) -> Vec<&str> {
     found
 }
 
-/// A pull-request check must refuse a file that is not UTF-8, which `--skip-binary` would leave
-/// unchecked, so no page, help text or template shows it with `--changed-lines`.
+/// A pull-request check must catch files with a NUL byte in their first 8,000 bytes, which
+/// `--skip-binary` leaves unchecked, so no page, help text or template shows it with
+/// `--changed-lines`.
 #[test]
 fn no_command_checks_a_change_with_skip_binary() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
