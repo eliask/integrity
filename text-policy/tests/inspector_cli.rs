@@ -481,7 +481,8 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     assert_eq!(
         text(&human),
         "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:4: change[non-nfc@1]: \
-         replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+         replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n\
+         \x20 the accepted text differs from the input: write it with -o PATH or --write\n"
     );
 
     let output = pipe(&["--repair", "non-nfc@1", "--write"], input);
@@ -2083,7 +2084,8 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
     let output = pipe(&["--repair", "non-nfc@1", "-"], "e\u{0301}".as_bytes());
     assert_eq!(
         text(&output),
-        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n"
+        "<stdin>: Selected checks (repairs non-nfc@1): accepted with 1 repair (the output differs)\n<stdin>:1:1: change[non-nfc@1]: replaced U+0065 LATIN SMALL LETTER E, U+0301 COMBINING ACUTE ACCENT with U+00E9 LATIN SMALL LETTER E WITH ACUTE\n\
+         \x20 the accepted text differs from the input: write it with -o PATH or --write\n"
     );
     let output = pipe(
         &[
@@ -4156,6 +4158,39 @@ fn writing_to_a_file_never_loses_text() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// No pass headline reads as clean while the default review warns or the accepted text differs
+/// from the file: a pass says how many places the review warns about and the command that shows
+/// them, and a repaired pass that wrote nothing says how to write the accepted text. The policy
+/// alone decides the exit status.
+#[test]
+fn a_pass_says_when_the_review_warns_and_how_to_write_a_repaired_text() {
+    let dir = scratch(
+        "pass-next-steps",
+        &[
+            ("paypal.txt", "Pay at p\u{0430}ypal.com\n".as_bytes()),
+            ("crlf.txt", b"one\r\ntwo\r\n"),
+        ],
+    );
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let lookalike = run(&["--policy", "prose@1", "paypal.txt"]);
+    assert_eq!(lookalike.status.code(), Some(0));
+    assert_eq!(
+        text(&lookalike),
+        "paypal.txt: prose@1: requirements met; the review warns about 1 place (run text-inspect \
+         paypal.txt)\n"
+    );
+    let repaired = run(&["--policy", "prose@1", "crlf.txt"]);
+    assert_eq!(repaired.status.code(), Some(0));
+    assert!(
+        text(&repaired).ends_with(
+            "  the accepted text differs from the file: write it with -o PATH or --in-place\n"
+        ),
+        "{}",
+        text(&repaired)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Decoded hidden text is labelled in the text report and kept out of annotations and SARIF,
 /// which bots read; JSON keeps it in its own fields.
 #[test]
@@ -4317,6 +4352,7 @@ fn reports_group_what_repeats_and_list_every_limit() {
             "  30 changes [cr@1]: replaced U+000D CARRIAGE RETURN (CR), U+000A LINE FEED (LF) with U+000A LINE FEED (LF)",
             "<stdin>:1:5: change[line-end-whitespace@1]: removed 2 x U+0020 SPACE",
             "  59 further changes not listed",
+            "  the accepted text differs from the input: write it with -o PATH or --write",
         ]
     );
 }
@@ -5855,7 +5891,7 @@ fn reports_point_at_utf16_an_empty_value_and_what_an_override_displays() {
     let empty = pipe(&["--policy", "label@1", "-"], b"   ");
     assert_eq!(empty.status.code(), Some(0));
     assert!(
-        text(&empty).ends_with(
+        text(&empty).contains(
             "  the accepted text is empty; add --limit graphemes=1.. to require a value\n"
         ),
         "{}",

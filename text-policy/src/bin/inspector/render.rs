@@ -777,6 +777,19 @@ pub(super) fn human_edition(out: &mut impl Write, args: &Args, edition: Edition)
 
 /// How a policy check passed: `requirements met`, `valid UTF-8` for a policy that checks
 /// nothing, or `accepted with N repairs`, which says the output differs from the input.
+/// `; the review warns about 2 places (run text-inspect FILE)`: the policy alone decides, but a
+/// pass never reads as clean while the review warns.
+pub(super) fn review_note(out: &mut impl Write, review: Option<&(u64, String)>) -> fmt::Result {
+    match review {
+        Some((warnings, command)) => write!(
+            out,
+            "; the review warns about {warnings} place{} (run {command})",
+            s(*warnings)
+        ),
+        None => Ok(()),
+    }
+}
+
 pub(super) fn pass_words(out: &mut impl Write, label: &str, repairs: usize) -> fmt::Result {
     match repairs {
         0 if label == "No field restrictions" => out.write_str("valid UTF-8"),
@@ -1782,6 +1795,9 @@ pub(super) struct AdmissionReport<'a> {
     pub(super) hint: Option<&'a Hint>,
     /// With `--changed-lines`, what the report leaves out.
     pub(super) changed: Option<Changed>,
+    /// For a policy check that passed, how many places the default review warns about and the
+    /// command that shows them, when it warns.
+    pub(super) review: Option<(u64, String)>,
 }
 
 /// With `--changed-lines`, how a refusal's places fall on `file`'s changed lines: the places on
@@ -2627,7 +2643,15 @@ pub(super) fn admission(
         match admission {
             Admission::Pass(accepted) => {
                 let cleaned = proposed.map(|_| report_of.changes.map(Changes::len));
-                human_pass(out, args, policy, head, accepted, cleaned)?;
+                human_pass(
+                    out,
+                    args,
+                    policy,
+                    head,
+                    accepted,
+                    cleaned,
+                    report_of.review.as_ref(),
+                )?;
                 if text(args) && (!accepted.repairs().is_empty() || proposed.is_some()) {
                     report_of.change_lines(out, args, cut, &mut locator)?;
                 }
@@ -2824,6 +2848,23 @@ pub(super) fn admission(
                     out.write_str("  nothing written: the policy refuses the cleaned text\n")?;
                 }
             }
+            // A repaired text is accepted, but the file as it stands is not that text.
+            Written::Nothing
+                if recipe.is_none()
+                    && head.status == Status::Pass
+                    && matches!(admission, Admission::Pass(accepted) if !accepted.repairs().is_empty()) =>
+            {
+                writeln!(
+                    out,
+                    "  the accepted text differs from the {}: write it with -o PATH or {}",
+                    if source.stdin { "input" } else { "file" },
+                    if source.stdin {
+                        "--write"
+                    } else {
+                        "--in-place"
+                    }
+                )?;
+            }
             Written::Nothing => {}
         }
         if args.full_source && cut.detail() {
@@ -2855,6 +2896,7 @@ fn human_pass(
     head: Head<'_>,
     accepted: &Accepted<'_>,
     cleaned: Option<Option<usize>>,
+    review: Option<&(u64, String)>,
 ) -> fmt::Result {
     if !text(args) {
         return Ok(());
@@ -2895,6 +2937,7 @@ fn human_pass(
     } else {
         pass_words(out, head.label.unwrap_or_default(), repairs.len())?;
     }
+    review_note(out, review)?;
     if args.detail {
         out.write_str(" | output ")?;
         human_counts(out, accepted.counts())?;

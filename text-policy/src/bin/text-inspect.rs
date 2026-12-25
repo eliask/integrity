@@ -2670,6 +2670,18 @@ impl<'a> Source<'a> {
         )
     }
 
+    /// The input as a word of a suggested command, so it reads what the check read: the path, or
+    /// for standard input the name `--stdin-filename` gave it, the file it came from, else `-`.
+    fn command_path(&self) -> Vec<u8> {
+        if !self.stdin {
+            path_word(self.path.as_encoded_bytes())
+        } else if self.name != "-" {
+            path_word(self.name.as_encoded_bytes())
+        } else {
+            b"-".to_vec()
+        }
+    }
+
     fn paths(&self) -> [(&'static str, &'a OsStr); 1] {
         [("path", self.name)]
     }
@@ -2826,6 +2838,14 @@ fn run_admission(
         }
         Admission::Refuse(_) => Status::Refuse,
     };
+    // A policy decides alone, but a pass says when the default review would warn, as the
+    // debugger does, so no headline reads as clean while the review warns.
+    let review_note = match admission {
+        Admission::Pass(_) if recipe.is_none() && args.format == Format::Text && !args.quiet => {
+            review_warnings(args, policy.edition(), source, &input)
+        }
+        _ => None,
+    };
     let mut checks = file_check(args, &input);
     let mut other = changed.map_or(0, |changed| changed.other);
     // On a change, a finding about how the file ends counts only on a changed line.
@@ -2903,6 +2923,7 @@ fn run_admission(
                         )),
                         (false, false) => {
                             let _ = render::pass_words(&mut line, label, repairs);
+                            let _ = render::review_note(&mut line, review_note.as_ref());
                         }
                     }
                     let line = format!(
@@ -2931,6 +2952,7 @@ fn run_admission(
                         changes: net.as_ref(),
                         hint: None,
                         changed: None,
+                        review: review_note.clone(),
                     };
                     let summary = render::write_summary(args, &line, &report);
                     let _ = io::stderr().lock().write_all(summary.as_bytes());
@@ -2987,6 +3009,7 @@ fn run_admission(
         changes: net.as_ref(),
         hint: hint.as_ref(),
         changed,
+        review: review_note,
     };
     let status = render::admission(out, args, head, &report)?;
     Ok(Checked {
@@ -2997,6 +3020,31 @@ fn run_admission(
         repaired: status == Status::Pass
             && matches!(admission, Admission::Pass(accepted) if differs(accepted)),
     })
+}
+
+/// How many places the default review of `input` warns about, and the command that shows them,
+/// when it warns.
+fn review_warnings(
+    args: &Args,
+    edition: Edition,
+    source: &Source<'_>,
+    input: &[u8],
+) -> Option<(u64, String)> {
+    let request = ReviewRequest::new(edition, Medium::File).ok()?;
+    let Ok(ReviewOutcome::Complete(found)) =
+        review(args.encoding.to_input(input), &request, &args.caps)
+    else {
+        return None;
+    };
+    let warnings = found.warnings();
+    if warnings == 0 {
+        return None;
+    }
+    let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec()];
+    words.extend(args.input_words());
+    words.push(source.command_path());
+    let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
+    Some((warnings, change_list::shell_line(&words)))
 }
 
 /// `text` with each LF that does not follow a CR written as CR LF: a serialization after
