@@ -16,10 +16,12 @@ pub(super) fn compatibility(scalar: char) -> Option<&'static str> {
     if scalar < '\u{00A0}' {
         return None;
     }
-    let i = tables::COMPATIBILITY
-        .binary_search_by_key(&scalar, |&(c, _)| c)
+    let i = tables::COMPATIBILITY_KEYS
+        .binary_search(&u32::from(scalar))
         .ok()?;
-    tables::COMPATIBILITY.get(i).map(|&(_, mapped)| mapped)
+    let start = usize::from(*tables::COMPATIBILITY_OFFSETS.get(i)?);
+    let end = usize::from(*tables::COMPATIBILITY_OFFSETS.get(i.checked_add(1)?)?);
+    tables::COMPATIBILITY_STR.get(start..end)
 }
 
 /// The `<wide>` or `<narrow>` mapping of `scalar`; U+3000 IDEOGRAPHIC SPACE has none here.
