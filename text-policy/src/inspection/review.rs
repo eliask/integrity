@@ -78,9 +78,9 @@ const NON_JOINER_REACH: usize = 4;
 /// The rules a review runs, in catalogue order. `controls@1`, `controls-except-tab-lf@1`,
 /// `controls-except-lf@1`, `source-controls@1` and `line-breaks@1` are left out: controls, TAB
 /// and line feeds come from the scan of scalar facts, which also classifies what `direction-marks@1`,
-/// `object-replacements@1` and `blank-substitutes@1` match; those three run so that a review
-/// counts their matches.
-pub const RULES: [RuleId; 25] = [
+/// `object-replacements@1`, `replacement-characters@1` and `blank-substitutes@1` match; those
+/// four run so that a review counts their matches.
+pub const RULES: [RuleId; 26] = [
     RuleId::TAG_PAYLOADS_V1,
     RuleId::EMOJI_V1,
     RuleId::BIDI_CONTROLS_V1,
@@ -106,10 +106,11 @@ pub const RULES: [RuleId; 25] = [
     RuleId::BLANK_SUBSTITUTES_V1,
     RuleId::MIXED_SCRIPT_WORDS_V1,
     RuleId::WORD_JOINERS_V1,
+    RuleId::REPLACEMENT_CHARACTERS_V1,
 ];
 
 /// The source index of the scan of scalar facts, after the rules.
-#[allow(clippy::cast_possible_truncation, reason = "25 rules")]
+#[allow(clippy::cast_possible_truncation, reason = "26 rules")]
 const SCAN: u8 = RULES.len() as u8;
 
 /// Where the text came from, which decides what a leading U+FEFF is.
@@ -1224,6 +1225,7 @@ impl Classifier<'_> {
             // reason a match without one would get.
             RuleId::DIRECTION_MARKS_V1 => Reason::DirectionMark,
             RuleId::OBJECT_REPLACEMENTS_V1 => Reason::ObjectPlaceholder,
+            RuleId::REPLACEMENT_CHARACTERS_V1 => Reason::ReplacementCharacter,
             RuleId::BLANK_SUBSTITUTES_V1 => Reason::BlankSubstitute,
             RuleId::INVISIBLES_V1 | RuleId::PASTE_DEBRIS_V1 => match kind {
                 MatchKind::Scalar {

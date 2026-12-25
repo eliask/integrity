@@ -57,6 +57,7 @@ braille-blank|both|U+2800 BRAILLE PATTERN BLANK between words outside Braille|00
 null-notehead|techniques|U+1D159 MUSICAL SYMBOL NULL NOTEHEAD alone|1D159|pass|refuse:blank-substitutes@1+blank@1|refuse:blank-substitutes@1|
 hangul-filler|both|U+3164 HANGUL FILLER alone|3164|refuse:invisibles@1|refuse:blank@1+invisibles@1|refuse:invisibles@1|Refused by every preset
 object-replacement|policies|U+FFFC OBJECT REPLACEMENT CHARACTER|0061 FFFC 0062|refuse:object-replacements@1|refuse:object-replacements@1|refuse:object-replacements@1|Refused by every preset
+replacement-character|policies|U+FFFD REPLACEMENT CHARACTER|0061 FFFD 0062|refuse:replacement-characters@1|refuse:replacement-characters@1|refuse:replacement-characters@1|Refused by every preset
 unassigned|policies|An unassigned code point, such as U+0378|0061 0378 0062|refuse:unassigned@1|refuse:unassigned@1|refuse:unassigned@1|Refused by every preset
 private-use|both|A private-use character, such as U+E000|0061 E000 0062|refuse:private-use@1|refuse:private-use@1|pass|`private-use@1=reject`; `source@1` keeps icon-font characters
 bom|policies|A byte-order mark at the start of a file|FEFF 0061|repair:paste-debris@1=0061|repair:paste-debris@1=0061|signature|`bom=text` checks the signature as text, which `source@1` then refuses

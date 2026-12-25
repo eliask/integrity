@@ -3641,6 +3641,24 @@ fn object_replacements_width_forms_and_source_controls_match_their_scalars() {
     );
     assert!(passes(&objects, "\u{FFFD}\u{FFFB}"));
 
+    let replacements = unrestricted_policy([(RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject)]);
+    assert_eq!(
+        witnesses(&refuse(&replacements, "caf\u{FFFD}")),
+        ["replacement-characters@1 E[3,6)"]
+    );
+    assert!(passes(&replacements, "\u{FFFC}\u{FFFB}"));
+    for &preset in PresetId::ALL {
+        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .build()
+            .unwrap();
+        assert_eq!(
+            witnesses(&refuse(&policy, "a\u{FFFD}b")),
+            ["replacement-characters@1 E[1,4)"],
+            "{preset}"
+        );
+    }
+
     // Every <wide> and <narrow> form but U+3000.
     let width = unrestricted_policy([(RuleId::WIDTH_FORMS_V1, Action::Reject)]);
     assert!(passes(&width, "\u{5C71}\u{7530}\u{3000}\u{592A}\u{90CE}"));

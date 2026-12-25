@@ -149,10 +149,10 @@ text-inspect --policy source@1 --reject mixed-script-words@1 --reject styled-alp
   --reject width-forms@1 --reject excessive-marks@1 --reject private-use@1 instructions.txt
 ```
 
-Its report names it by what it checks, `Selected checks (16 rules)`, not `source@1`, since a policy more than three rules from a preset has no preset name:
+Its report names it by what it checks, `Selected checks (17 rules)`, not `source@1`, since a policy more than three rules from a preset has no preset name:
 
 ```text
-instructions.txt: Selected checks (16 rules): requirements met
+instructions.txt: Selected checks (17 rules): requirements met
 ```
 
 It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical, technical and East Asian writing uses, which `source@1` passes: fullwidth letters and punctuation, superscript and subscript digits, as in a chemical formula (a superscript two or three that ends a unit symbol, as in square metres, passes), circled digits, unit signs such as the kilogram sign and Roman numeral characters. An operator who writes instructions in Japanese leaves out `--reject width-forms@1`, as a deliberate part of the stored policy, and the rest are still refused. The suggested cleaning for a superscript is `--nfkc`, which writes the plain digit and so changes what the text says; the report says so.
@@ -197,7 +197,7 @@ Store the pinned string from `--print-policy-string --policy prose@1 --allow lat
 
 - **What fails.** Exit status 1 fails either command: `refuse` when the policy rejects a character or rule violation, `attention` when the inspector warns (including `c1-control`, `replacement-character`, `mixed-script-word`, and hidden characters), and `invalid` when the bytes are not valid UTF-8. Exit status 3 means the file exceeded a cap and was not checked completely.
 - **When a pinned policy beats the inspector.** An unconstrained inspection only flags words that mix scripts: it passes a whole word spelled in Cyrillic lookalikes or a single stray Cyrillic letter standing alone. A field policy with writing-system packs (`prose@1` with `--allow latin-text@1`) refuses any Cyrillic or Greek letter outright, as well as C1 control characters, stray invisibles, and U+FFFD REPLACEMENT CHARACTER (which no pack covers), so unexpected scripts and lost bytes cannot slip through unnoticed.
-- **When to keep the inspector beside the policy.** Unrestricted `prose@1` (without `--allow`) passes U+FFFD REPLACEMENT CHARACTER with exit 0 (noting that the review warns about it), and a field that allows both Latin and Cyrillic passes a mixed-script word such as Cyrillic U+0415 inside `EU`. Running `text-inspect extracted.txt` alongside the policy check catches both as warnings (`replacement-character` and `mixed-script-word`) and exits 1.
+- **When to keep the inspector beside the policy.** Every preset now refuses U+FFFD REPLACEMENT CHARACTER through `replacement-characters@1`, including unrestricted `prose@1` (without `--allow`). A field that allows both Latin and Cyrillic still passes a mixed-script word such as Cyrillic U+0415 inside `EU`. Running `text-inspect extracted.txt` alongside the policy check catches mixed-script words (`mixed-script-word`) and exits 1.
 
 ## Clean pasted text
 

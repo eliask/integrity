@@ -5,7 +5,7 @@ use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, U
 use crate::PresetId;
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 32] = [
+pub(crate) static RULES: [RuleText; 33] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -357,6 +357,17 @@ pub(crate) static RULES: [RuleText; 32] = [
         next_step: "Remove the control character, or, inside a line, put the character it stood for in its place. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
         noun: "a control character",
         found: "contains a control character",
+    },
+    RuleText {
+        id: "replacement-characters@1",
+        title: "Replacement characters",
+        summary: "Replacement characters (U+FFFD), which mean an earlier decoding step failed on some bytes and replaced them, so the original character is lost.",
+        description: "Each U+FFFD REPLACEMENT CHARACTER",
+        content_label: None,
+        repair_effect: None,
+        next_step: "Recover the original text from its source with the right encoding, since the original character is lost. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
+        noun: "a replacement character",
+        found: "contains a replacement character",
     },
 ];
 

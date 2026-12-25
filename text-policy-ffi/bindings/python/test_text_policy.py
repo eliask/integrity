@@ -701,7 +701,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,"
                 "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair,"
                 "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,"
-                "tag-payloads@1=reject,unassigned@1=reject",
+                "replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject",
             )
             with tp.Policy.parse(pinned) as parsed:
                 self.assertEqual(parsed.policy_string, pinned)
@@ -852,7 +852,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         with self.assertRaises(TypeError):
             tp.Policy.build(**commonmark, rules={"line-end-whitespace@1": "permit"})  # type: ignore[call-arg]
         with tp.Policy.build(**commonmark, actions={"line-end-whitespace@1": "permit"}) as policy:
-            self.assertTrue(policy.policy_string.endswith(":73cc84c52aa1f7a1"))
+            self.assertTrue(policy.policy_string.endswith(":ed6ca8acabb0c479"))
         for kwargs in (
             {"actions": [("line-end-whitespace@1", "permit")]},
             {"limits": [("graphemes", {"max": 80})]},

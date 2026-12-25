@@ -5904,6 +5904,70 @@
       }
     },
     {
+      "id": "replacement-characters-prose-refuse",
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:e50d92423aff4c66",
+      "input": {
+        "kind": "str",
+        "text": "caf\ufffd"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "refusal": {
+          "at": {
+            "stage": "candidate"
+          },
+          "counts": [
+            {
+              "count": 1,
+              "subject": {
+                "kind": "rule",
+                "rule": "replacement-characters@1"
+              }
+            }
+          ],
+          "diagnostic": {
+            "at": {
+              "stage": "candidate"
+            },
+            "text": "caf\ufffd"
+          },
+          "ingress": {
+            "consumed_signature": null,
+            "encoding": "utf-8",
+            "offset_unit": "bytes"
+          },
+          "violations": {
+            "items": [
+              {
+                "at": {
+                  "stage": "candidate"
+                },
+                "location": {
+                  "kind": "exact",
+                  "span": [
+                    3,
+                    6
+                  ]
+                },
+                "reason": {
+                  "kind": "rule",
+                  "match": {
+                    "classes": [],
+                    "kind": "scalar",
+                    "name": "REPLACEMENT CHARACTER",
+                    "scalar": 65533
+                  },
+                  "rule": "replacement-characters@1"
+                }
+              }
+            ],
+            "total": 1,
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
       "id": "width-forms-refuse-keep-ideographic-space",
       "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:width-forms@1=reject:24a8c05166bc7218",
       "input": {

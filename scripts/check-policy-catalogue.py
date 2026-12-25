@@ -128,6 +128,7 @@ FIELD_TABLE_ORDER = [
     "private-use@1",
     "unassigned@1",
     "object-replacements@1",
+    "replacement-characters@1",
     "nonstandard-separators@1",
     "detached-marks@1",
     "excessive-marks@1",

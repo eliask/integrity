@@ -737,7 +737,7 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
              emoji@1=reject,excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,\
              non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,\
              paste-debris@1=repair,\
-             private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject"
+             private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject"
         )
     );
     let (status, parsed, message, error) = parse(&text);

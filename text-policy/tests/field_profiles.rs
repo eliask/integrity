@@ -1058,6 +1058,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::OBJECT_REPLACEMENTS_V1, Reject),
         (RuleId::PASTE_DEBRIS_V1, Repair),
         (RuleId::PRIVATE_USE_V1, Reject),
+        (RuleId::REPLACEMENT_CHARACTERS_V1, Reject),
         (RuleId::TAG_PAYLOADS_V1, Reject),
         (RuleId::UNASSIGNED_V1, Reject),
     ];
@@ -1085,6 +1086,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::PASTE_DEBRIS_V1, Repair),
         (RuleId::PRIVATE_USE_V1, Reject),
         (RuleId::REPEATED_SPACES_V1, Reject),
+        (RuleId::REPLACEMENT_CHARACTERS_V1, Reject),
         (RuleId::SOFT_HYPHENS_V1, Repair),
         (RuleId::SPACE_VARIANTS_V1, Repair),
         (RuleId::STYLED_ALPHANUMERICS_V1, Reject),
@@ -1102,6 +1104,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::INVISIBLES_V1, Reject),
         (RuleId::NONSTANDARD_SEPARATORS_V1, Reject),
         (RuleId::OBJECT_REPLACEMENTS_V1, Reject),
+        (RuleId::REPLACEMENT_CHARACTERS_V1, Reject),
         (RuleId::SOFT_HYPHENS_V1, Reject),
         (RuleId::SOURCE_CONTROLS_V1, Reject),
         (RuleId::TAG_PAYLOADS_V1, Reject),

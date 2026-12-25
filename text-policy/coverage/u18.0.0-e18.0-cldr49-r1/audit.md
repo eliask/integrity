@@ -1,6 +1,6 @@
 # Coverage audit for edition u18.0.0-e18.0-cldr49-r1
 
-Every one of the 1,112,064 Unicode scalar values has exactly one `General_Category`, one raw `Script` and a nonempty `Script_Extensions` set. Every population that inspection reports now has a reviewed disposition, which the gate re-checks against the engine on each commit. The gaps that remain are listed under [Deferred](#deferred). U+FFFD, fullwidth lookalikes, mixed digit sets and a Braille blank inside a word all pass every rule today.
+Every one of the 1,112,064 Unicode scalar values has exactly one `General_Category`, one raw `Script` and a nonempty `Script_Extensions` set. Every population that inspection reports now has a reviewed disposition, which the gate re-checks against the engine on each commit. The gaps that remain are listed under [Deferred](#deferred). Fullwidth lookalikes, mixed digit sets and a Braille blank inside a word pass every preset today.
 
 ## How the audit works
 
@@ -95,6 +95,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/latin-ligatures@1` | 7 | 1 | Ll 7 |
 | `rule/word-joiners@1` | 0 | 0 |  |
 | `rule/source-controls@1` | 62 | 4 | Cc 62 |
+| `rule/replacement-characters@1` | 1 | 1 | So 1 |
 | `repertoire/cyrillic-text@1` | 1,111,788 | 42 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
 | `repertoire/east-asian-text@1` | 1,077,117 | 3,044 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
 | `repertoire/greek-text@1` | 1,111,695 | 67 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
@@ -174,6 +175,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/L*` | 5 populations | rule | `mixed-script-words@1` | conditional: [mixed-script-words](#mechanisms) |  |
 | `repertoire/*` | 4 populations | repertoire |  | [pack-spellings](#mechanisms) | Each singleton population is every scalar the pack refuses on its own; marked spellings are sequences. |
 | `prop/gc/L*` | 5 populations | unrestricted |  |  | Letters of every writing system pass an unrestricted repertoire; packs restrict them explicitly. Scope: repertoire:any. |
+| `rule/replacement-characters@1` | 1 | rule | `replacement-characters@1` | exact | U+FFFD alone. |
 | `rule/object-replacements@1` | 1 | rule | `object-replacements@1` | exact | U+FFFC alone. |
 | `rule/blank-substitutes@1` | 4 | rule | `blank-substitutes@1` | conditional: [braille-blanks](#mechanisms) |  |
 | `rule/latin-ligatures@1` | 7 | rule | `latin-ligatures@1` | exact | U+FB00 through U+FB06, the Latin ligatures of the Alphabetic Presentation Forms block. |
@@ -218,7 +220,6 @@ These predicates cannot be inspected yet. Each needs the input or capability sho
 | Predicate | Needs | Why |
 | --- | --- | --- |
 | `prop/Deprecated@1` | a Deprecated table in bounded-unicode (PropList.txt is pinned) | Candidate opt-in rule; some deprecated characters are legitimate historical spellings. |
-| `scalar/replacement-character@1` | a scalar feature for U+FFFD | Candidate opt-in rule. U+FFFD can be typed deliberately, so it does not prove decoding loss. |
 | `prop/Decomposition_Type@1` | decomposition types and NFKC changes in the inspection tables | Compatibility lookalikes beyond the width forms, such as ligatures and the letterlike symbols, match no rule. |
 | `prop/Identifier_Status@1` | IdentifierType.txt in a separately pinned inspection-data supplement | Restricted identifiers are described, not refused. |
 | `prop/Bidi_Class@1` | DerivedBidiClass.txt and the bidi algorithm | Implicit reordering without controls needs destination analysis. |

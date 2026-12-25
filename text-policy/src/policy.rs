@@ -297,6 +297,7 @@ const PROSE_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject),
     (RuleId::PASTE_DEBRIS_V1, Action::Repair),
     (RuleId::PRIVATE_USE_V1, Action::Reject),
+    (RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject),
     (RuleId::TAG_PAYLOADS_V1, Action::Reject),
     (RuleId::UNASSIGNED_V1, Action::Reject),
 ];
@@ -322,6 +323,7 @@ const LABEL_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::PASTE_DEBRIS_V1, Action::Repair),
     (RuleId::PRIVATE_USE_V1, Action::Reject),
     (RuleId::REPEATED_SPACES_V1, Action::Reject),
+    (RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject),
     (RuleId::SOFT_HYPHENS_V1, Action::Repair),
     (RuleId::SPACE_VARIANTS_V1, Action::Repair),
     (RuleId::STYLED_ALPHANUMERICS_V1, Action::Reject),
@@ -341,6 +343,7 @@ const SOURCE_V1_RULES: &[(RuleId, Action)] = &[
     (RuleId::INVISIBLES_V1, Action::Reject),
     (RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject),
     (RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject),
+    (RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject),
     (RuleId::SOFT_HYPHENS_V1, Action::Reject),
     (RuleId::SOURCE_CONTROLS_V1, Action::Reject),
     (RuleId::TAG_PAYLOADS_V1, Action::Reject),
