@@ -3967,7 +3967,7 @@ fn mixed_script_words_see_through_transparent_characters() {
         let expected = format!("mixed-script-words@1 E[0,{end})");
         assert_eq!(
             witnesses(&refuse(&prose_any, word.as_str())),
-            [expected.clone()],
+            std::slice::from_ref(&expected),
             "{word:?}"
         );
         if ch == '\u{00AD}' {
@@ -4018,6 +4018,52 @@ fn mixed_script_words_see_through_transparent_characters() {
     );
     assert!(passes(&prose_any, "hand\u{00AD}book"));
     assert!(passes(&prose_lat_cyr, "hand\u{00AD}book"));
+}
+
+#[test]
+fn mixed_script_words_do_not_end_at_digit_or_underscore_after_unspaced_lookalike() {
+    let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)]);
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .build()
+        .unwrap();
+    let prose_mixed = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
+
+    for (word, label_expected) in [
+        ("g\u{101D}1ogle", "mixed-script-words@1 E[0,9)"),
+        ("p\u{101D}_ypal", "mixed-script-words@1 E[0,9)"),
+        ("g\u{101D}\u{00AD}ogle", "mixed-script-words@1 D[0,4)[6,10)"),
+    ] {
+        let expected = format!("mixed-script-words@1 E[0,{})", word.len());
+        assert_eq!(
+            witnesses(&refuse(&mixed, word)),
+            std::slice::from_ref(&expected),
+            "{word:?}"
+        );
+        assert_eq!(
+            witnesses(&refuse(&label, word)),
+            [label_expected],
+            "{word:?}"
+        );
+        assert_eq!(
+            witnesses(&refuse(&prose_mixed, word)),
+            [expected],
+            "{word:?}"
+        );
+    }
+
+    // Legitimate boundaries without enclosing same-script letters still pass.
+    for text in [
+        "\u{0E15}\u{0E49}\u{0E2D}\u{0E07}wfh\u{0E23}\u{0E31}\u{0E1A}",
+        "100m\u{3068}200m",
+        "\u{0E01}123a",
+    ] {
+        assert!(passes(&mixed, text), "{text:?}");
+    }
 }
 
 #[test]

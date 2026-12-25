@@ -854,6 +854,24 @@ fn review_sees_through_transparent_characters_in_mixed_script_words() {
 }
 
 #[test]
+fn review_warns_for_digit_or_underscore_after_unspaced_lookalike() {
+    for text in ["g\u{101D}1ogle", "p\u{101D}_ypal", "g\u{101D}\u{00AD}ogle"] {
+        let found = string(text);
+        assert_eq!(found.outcome(), Outcome::Attention, "{text:?}");
+        let location = found
+            .locations()
+            .items()
+            .iter()
+            .find(|loc| loc.reason() == Reason::MixedScriptWord)
+            .unwrap_or_else(|| panic!("expected MixedScriptWord for {text:?}"));
+        assert_eq!(&text[location.location()], text, "{text:?}");
+        let word = location.word().unwrap();
+        assert_eq!(word.majority().unwrap().name(), "Latin", "{text:?}");
+        assert_eq!(word.odd().items()[0].scalar(), '\u{101D}', "{text:?}");
+    }
+}
+
+#[test]
 fn lines_and_columns_count_scalars_after_line_feeds() {
     let review = string("first line\n\u{E9}t\u{E9} \u{202E}x");
     let location = &review.locations().items()[0];

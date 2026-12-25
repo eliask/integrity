@@ -85,8 +85,9 @@ fn script_change_ends_word(
 }
 
 /// The first letter after the run of letters from scripts written without spaces that starts
-/// `rest`, past marks and letters without a script of their own: its offset in `rest` and its
-/// scripts. `None` if a non-letter or the end of the text comes first.
+/// `rest`, past marks, letters without a script of their own, and scalars `joins_word` keeps
+/// inside a word (numbers, underscores and transparent format characters): its offset in `rest`
+/// and its scripts. `None` if another non-letter or the end of the text comes first.
 fn letter_after_unspaced_run(
     edition: Edition,
     rest: &str,
@@ -94,7 +95,7 @@ fn letter_after_unspaced_run(
 ) -> Option<(usize, ScriptSet)> {
     for (offset, scalar) in rest.char_indices() {
         match edition.unicode().letter_scripts(scalar) {
-            None if edition.unicode().is_mark(scalar) => {}
+            None if edition.unicode().is_mark(scalar) || joins_word(edition, scalar) => {}
             None => return None,
             Some(scripts) if scripts.is_empty() || scripts.intersects(unspaced) => {}
             Some(scripts) => return Some((offset, scripts)),
