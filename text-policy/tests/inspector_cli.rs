@@ -256,6 +256,43 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     );
 }
 
+/// JSON carries a policy file's path and an input's path as they are; only the human report
+/// escapes a backslash. Unix permits a backslash in a file name, so this runs everywhere the
+/// path on Windows would show one.
+#[cfg(unix)]
+#[test]
+fn json_carries_paths_with_backslashes_as_they_are() {
+    let policy_path = temp_file("back\\slash.tp1");
+    let input_path = temp_file("back\\slash.txt");
+    let pinned = text_policy::PolicyBuilder::new(text_policy::Edition::U18_0_2026)
+        .preset(text_policy::PresetId::PROSE_V1)
+        .build()
+        .unwrap();
+    std::fs::write(&policy_path, pinned.as_str()).unwrap();
+    std::fs::write(&input_path, "ok\n").unwrap();
+    let (policy, input) = (policy_path.to_str().unwrap(), input_path.to_str().unwrap());
+
+    let json = command()
+        .args(["--policy", policy, "--format=json", input])
+        .output()
+        .unwrap();
+    assert_eq!(json.status.code(), Some(0));
+    let report = Json::parse(&json.stdout);
+    assert_eq!(report.field("label").text(), policy);
+    assert_eq!(report.field("path").text(), input);
+
+    let human = command()
+        .args(["--policy", policy, input])
+        .output()
+        .unwrap();
+    let words = text(&human);
+    assert!(words.contains(&shown_path(&input_path)), "{words}");
+    assert!(words.contains(&shown_path(&policy_path)), "{words}");
+    assert!(!words.contains(policy), "{words}");
+    let _ = std::fs::remove_file(policy_path);
+    let _ = std::fs::remove_file(input_path);
+}
+
 #[test]
 fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     use text_policy::{Action, LimitBounds, PolicyBuilder, PresetId, Repertoire, RuleId, Unit};
@@ -286,7 +323,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("schema").num(), 10);
     // A policy file is named by its file.
-    assert_eq!(report.field("label").text(), shown_path(&policy_path));
+    assert_eq!(report.field("label").text(), path_str);
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("repair_count").num(), 2);
     assert_eq!(report.field("accepted").field("repairs").list().len(), 2);
@@ -6619,10 +6656,16 @@ fn messages_name_what_they_mean_in_one_form() {
         "{}",
         String::from_utf8_lossy(&lower.stderr)
     );
-    assert!(error(&["notes"]).starts_with(&format!(
+    // The reason is the platform's own words for a missing file, as for any other input.
+    let notes = error(&["notes"]);
+    let expected = format!(
         "text-inspect: cannot read \"notes\" ({}), and it is not an operation either",
         missing_message()
-    )));
+    );
+    assert!(
+        notes.starts_with(&expected),
+        "expected a message starting {expected:?}, got {notes:?}"
+    );
     // A cleaning counts its changes as a check counts its repairs.
     assert!(text(&lower).contains(": accepted after cleaning: 1 change (the output differs)\n"));
     // Units have one name, and a limit says when repairs lengthened the text.
