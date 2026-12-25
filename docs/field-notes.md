@@ -68,7 +68,7 @@ U+00B4 ACUTE ACCENT is a spacing symbol; the tone mark that belongs on a letter 
 
 When UTF-8 bytes are decoded as Windows-1252 and saved again, bytes 0x81, 0x8D, 0x8F, 0x90 and 0x9D become the C1 controls of the same number: Windows-1252 assigns them no character, and the decoder browsers use maps them to those controls. An example data file in a large open-source project reads `Grace ` followed by U+00F0, U+0178, U+008D and U+2019, which are the UTF-8 bytes F0 9F 8D 92 of U+1F352 CHERRIES decoded that way. A C1 control in UTF-8 text usually points at such a decoding error upstream.
 
-- **See it:** `printf 'Grace \u00F0\u0178\u008D\u2019\n' | text-inspect` prints `warning[control]: U+008D REVERSE LINE FEED`. [WHATWG windows-1252 index](https://encoding.spec.whatwg.org/index-windows-1252.txt)
+- **See it:** `printf 'Grace \u00F0\u0178\u008D\u2019\n' | text-inspect` prints `warning[c1-control]: U+008D REVERSE LINE FEED`. [WHATWG windows-1252 index](https://encoding.spec.whatwg.org/index-windows-1252.txt)
 - **Do:** fix the decoding where the text entered the system instead of deleting the control, which leaves the rest of the garbled text in place. [Encoding](failure-classes.md#encoding)
 
 ## Text in repositories

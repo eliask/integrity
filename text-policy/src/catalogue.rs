@@ -236,6 +236,14 @@ pub fn byte_order_mark_inside_text() -> &'static Explanation {
     &text::REASONS[text::SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT]
 }
 
+/// The explanation of a C1 control character (`U+0080..=U+009F`) matched by a control rule:
+/// usually a character from another code page, such as Windows-1252 or code page 850, read as
+/// Latin-1.
+#[allow(clippy::indexing_slicing)] // The index is a generated name for an entry.
+pub fn c1_control() -> &'static Explanation {
+    &text::REASONS[text::MATCH_C1_CONTROL]
+}
+
 /// The explanation of a match whose kind says more than its rule: a joiner before an Arabic vowel
 /// mark, a zero-width space after the first of a run at a word break, or a joiner or zero-width
 /// space in an unresolved Indic, Sinhala or Ol Chiki spelling, which

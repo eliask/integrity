@@ -52,6 +52,7 @@ use crate::{
 
 mod json;
 
+pub use crate::c1::CodePageReadings;
 pub use json::write_json;
 
 /// The classification this module implements. A change to which findings warrant attention
@@ -244,6 +245,7 @@ reasons! {
     Escape => DirectionAndControls, "escape", "Escape character";
     LoneCarriageReturn => DirectionAndControls, "lone-carriage-return", "Carriage return without a line feed";
     Control => DirectionAndControls, "control", "Control character";
+    C1Control => DirectionAndControls, "c1-control", "C1 control character";
     TagPayload => HiddenContent, "tag-payload", "Hidden tag characters";
     VariationSelectors => HiddenContent, "variation-selectors", "Unexplained variation selectors";
     Joiner => HiddenContent, "joiner", "Unjustified joiner";
@@ -594,6 +596,7 @@ pub struct ReviewLocation {
     tags: Option<TagText>,
     bytes: Option<PossibleBytes>,
     word: Option<WordLetters>,
+    code_page_readings: Option<CodePageReadings>,
 }
 
 impl ReviewLocation {
@@ -649,6 +652,11 @@ impl ReviewLocation {
     /// The odd letters, for a mixed-script word.
     pub const fn word(&self) -> Option<&WordLetters> {
         self.word.as_ref()
+    }
+
+    /// Windows-1252 and code page 850 readings, for a C1 control character (`U+0080..=U+009F`).
+    pub const fn code_page_readings(&self) -> Option<CodePageReadings> {
+        self.code_page_readings
     }
 }
 
@@ -1163,6 +1171,7 @@ impl Classifier<'_> {
             // Inside the text it can be an old spelling of a word joiner or the signature of a
             // file joined onto another, and no rule can tell which.
             '\u{FEFF}' => Reason::ByteOrderMarkInText,
+            '\u{0080}'..='\u{009F}' => Reason::C1Control,
             _ if scalar != '\n' && self.edition.classes(scalar).contains(Class::Control) => {
                 Reason::Control
             }
@@ -1417,6 +1426,10 @@ impl Classifier<'_> {
                     })
                 })
                 .transpose()?;
+            let scalars = kept_scalars(extent)?;
+            let code_page_readings = (loc.reason == Reason::C1Control)
+                .then(|| scalars.items().first().copied().and_then(crate::c1::readings))
+                .flatten();
             locations.push(ReviewLocation {
                 reason: loc.reason,
                 secondary: Reasons(loc.secondary),
@@ -1424,10 +1437,11 @@ impl Classifier<'_> {
                 location: locate(map, range)?,
                 line,
                 column,
-                scalars: kept_scalars(extent)?,
+                scalars,
                 tags,
                 bytes,
                 word,
+                code_page_readings,
             });
         }
         Ok(locations)

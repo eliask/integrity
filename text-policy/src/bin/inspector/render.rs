@@ -1988,6 +1988,9 @@ pub(super) struct Hint {
     pub(super) spelled: Vec<char>,
     /// The cases to judge by hand.
     pub(super) manual: Vec<Manual>,
+    /// Per-code-page manual `--replace` choices for C1 control characters, with each runnable
+    /// `text-inspect clean` command when the code page maps at least one scalar present.
+    pub(super) code_page_choices: Vec<(text_policy::transform::CodePageChoice, Option<String>)>,
     /// What the policy would still refuse after the command, place counts by subject; empty when
     /// it would accept, `None` when the command could not be tried within the caps.
     pub(super) remains: Option<Vec<String>>,
@@ -2108,10 +2111,21 @@ impl AdmissionReport<'_> {
                 // The text around it, which tells what it stood for.
                 let mut around = String::new();
                 locator.excerpt_within(&mut around, "", &range, reader_shown(args), 20)?;
-                let _ = write!(
-                    words,
-                    "; may have stood for a character, in \"{around}\"; consider --replace"
-                );
+                let mut removed = change.removed().chars();
+                if let (Some(c), None) = (removed.next(), removed.next())
+                    && let Some(readings) = text_policy::c1::format_reading(edition, c)
+                {
+                    let _ = write!(
+                        words,
+                        "; {readings}, in \"{around}\"; consider re-decoding from the source \
+                         code page"
+                    );
+                } else {
+                    let _ = write!(
+                        words,
+                        "; may have stood for a character, in \"{around}\"; consider --replace"
+                    );
+                }
             }
             finding(
                 out,
@@ -3035,6 +3049,48 @@ pub(super) fn admission(
                                  use U+2060 WORD JOINER where the line must not break, or, if it \
                                  is a signature, add --remove U+FEFF to the cleaning"
                             )?,
+                            Manual::C1CodePage => {
+                                if let Some(hint) = report_of.hint {
+                                    for (choice, command) in &hint.code_page_choices {
+                                        let pairs: Vec<String> = choice
+                                            .mappings()
+                                            .iter()
+                                            .map(|&(from, to)| {
+                                                format!(
+                                                    "U+{:04X} -> {}",
+                                                    u32::from(from),
+                                                    scalar_label(edition, to)
+                                                )
+                                            })
+                                            .collect();
+                                        let unmapped: Vec<String> = choice
+                                            .unmapped()
+                                            .iter()
+                                            .map(|&scalar| format!("U+{:04X}", u32::from(scalar)))
+                                            .collect();
+                                        let mut detail = pairs.join(", ");
+                                        if !unmapped.is_empty() {
+                                            if !detail.is_empty() {
+                                                detail.push_str("; ");
+                                            }
+                                            let _ = write!(
+                                                detail,
+                                                "unassigned: {}",
+                                                unmapped.join(", ")
+                                            );
+                                        }
+                                        writeln!(
+                                            out,
+                                            "  if the source was {} ({}):",
+                                            choice.label(),
+                                            detail
+                                        )?;
+                                        if let Some(command) = command {
+                                            writeln!(out, "    {command}")?;
+                                        }
+                                    }
+                                }
+                            }
                             Manual::AcceptedElsewhere { scalar } => {
                                 let places: Vec<String> = refused
                                     .violations()
@@ -3689,7 +3745,7 @@ pub(super) fn review(
             for location in ordered {
                 review_location(out, args, &mut locator, source, edition, location)?;
                 if args.detail && text(args) && location.class().is_warning() {
-                    review_advice(out, args, input, location)?;
+                    review_advice(out, args, edition, input, location)?;
                 }
             }
             listed
@@ -3849,6 +3905,27 @@ fn review_rows(
                     )?;
                 }
             }
+            if reason == ReviewReason::C1Control {
+                let mut shown_c1: Vec<char> = Vec::new();
+                if let Some(&c) = location.scalars().items().first() {
+                    shown_c1.push(c);
+                }
+                for item in items.iter().filter(|item| item.reason() == reason) {
+                    if let Some(&c) = item.scalars().items().first()
+                        && !shown_c1.contains(&c)
+                    {
+                        shown_c1.push(c);
+                    }
+                }
+                let readings: Vec<String> = shown_c1
+                    .iter()
+                    .take(OTHER_CHARACTERS + 1)
+                    .filter_map(|&c| text_policy::c1::format_reading(edition, c))
+                    .collect();
+                if !readings.is_empty() {
+                    let _ = write!(message, " ({})", readings.join("; "));
+                }
+            }
             message.push(' ');
         }
         write!(message, "({count} location{})", s(count))?;
@@ -3884,6 +3961,7 @@ const DISPLAYS_AS_SHOWN: usize = 60;
 fn review_advice(
     out: &mut impl Write,
     args: &Args,
+    edition: Edition,
     input: &[u8],
     location: &ReviewLocation,
 ) -> fmt::Result {
@@ -3911,6 +3989,12 @@ fn review_advice(
                 reader_shown(args).bytes(displayed.as_bytes())
             )?;
         }
+    }
+    if location.reason() == ReviewReason::C1Control
+        && let Some(&scalar) = location.scalars().items().first()
+        && let Some(readings) = text_policy::c1::format_reading(edition, scalar)
+    {
+        writeln!(out, "    {readings}")?;
     }
     writeln!(
         out,

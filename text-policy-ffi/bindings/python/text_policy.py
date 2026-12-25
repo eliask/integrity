@@ -558,10 +558,18 @@ class ReviewTags(TypedDict):
     truncated: bool
 
 
+class ReviewCodePageReadings(TypedDict):
+    """Windows-1252 and code page 850 readings for a C1 control character (U+0080..=U+009F)."""
+
+    cp850: ReviewScalar | None
+    windows_1252: ReviewScalar | None
+
+
 ReviewLocation = TypedDict(
     "ReviewLocation",
     {
         "class": int,
+        "code_page_readings": ReviewCodePageReadings | None,
         "column": int,
         "line": int,
         "possible_bytes": ReviewPossibleBytes | None,
@@ -2637,6 +2645,7 @@ __all__ = [
     "RepertoireSubject",
     "Review",
     "ReviewClass",
+    "ReviewCodePageReadings",
     "ReviewLetter",
     "ReviewLocation",
     "ReviewOutcome",

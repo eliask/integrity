@@ -3234,6 +3234,57 @@ fn suggest(
             (found.scalar(), at, found.count(), found.example())
         })
         .collect();
+    let code_page_choices = suggestion
+        .code_page_choices()
+        .iter()
+        .map(|choice| {
+            let command = (!choice.mappings().is_empty()).then(|| {
+                let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec(), b"clean".to_vec()];
+                let mut given = args.policy_args.iter();
+                while let Some(arg) = given.next() {
+                    if suggestion.ingress().is_some() && arg == "--bom" {
+                        given.next();
+                        continue;
+                    }
+                    words.push(arg.as_encoded_bytes().to_vec());
+                }
+                if suggestion.ingress() == Some(BomMode::StripEncodedSignature) {
+                    words.extend([b"--bom".to_vec(), b"strip-encoded-signature".to_vec()]);
+                }
+                words.extend(args.input_words());
+                if prior.is_some() {
+                    for label in &args.transform_labels {
+                        match label.split_once(' ') {
+                            Some((option, value)) => {
+                                words.extend([
+                                    option.as_bytes().to_vec(),
+                                    value.as_bytes().to_vec(),
+                                ]);
+                            }
+                            None => words.push(label.as_bytes().to_vec()),
+                        }
+                    }
+                }
+                for operation in suggestion.added() {
+                    words.extend(
+                        change_list::options(operation)
+                            .into_iter()
+                            .map(String::into_bytes),
+                    );
+                }
+                for &(from, to) in choice.mappings() {
+                    words.push(b"--replace".to_vec());
+                    words.push(
+                        format!("U+{:04X}=U+{:04X}", u32::from(from), u32::from(to)).into_bytes(),
+                    );
+                }
+                words.push(source.command_path());
+                let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
+                change_list::shell_line(&words)
+            });
+            (choice.clone(), command)
+        })
+        .collect();
     Some(render::Hint {
         command,
         piped: source.piped(),
@@ -3242,6 +3293,7 @@ fn suggest(
         in_line,
         spelled: suggestion.spelled().to_vec(),
         manual: suggestion.manual().to_vec(),
+        code_page_choices,
         remains: match suggestion.trial() {
             Trial::Nothing | Trial::Accepted => Some(Vec::new()),
             Trial::Refused(still) => Some(render::still_refused(edition, still)),

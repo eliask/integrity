@@ -97,3 +97,40 @@ test("a character the field accepts elsewhere is named on the card, with no step
     "U+000C FORM FEED (FF) is refused in some places, but the field accepts it elsewhere in the text, so no cleaning removes it: change it by hand at the places marked as refused.",
   ]);
 });
+
+test("C1 controls show per-code-page manual choices with no automatic removal", () => {
+  const state = {
+    ...stateFor("Syst\u008Ame", null),
+    evaluationVm: {
+      suggestion: {
+        bom: null,
+        code_page_choices: [
+          {
+            code_page: "windows-1252",
+            label: "Windows-1252",
+            mappings: [{ from: 0x8a, from_name: "U+008A", to: 0x0160, to_name: "LATIN CAPITAL LETTER S WITH CARON" }],
+            unmapped: [],
+          },
+          {
+            code_page: "cp850",
+            label: "code page 850",
+            mappings: [{ from: 0x8a, from_name: "U+008A", to: 0x00e8, to_name: "LATIN SMALL LETTER E WITH GRAVE" }],
+            unmapped: [],
+          },
+        ],
+        in_line: [],
+        manual: [{ kind: "c1-code-page" }],
+        names: [],
+        operations: [],
+        recipe: null,
+        spelled: [],
+        trial: "nothing",
+      },
+    },
+  };
+  const view = buildCleaningView({ state, markers: [], policyName: "Multiline prose", fieldActive: true });
+  assert.deepEqual(view.advice, [
+    "If the source was Windows-1252 (U+008A -> U+0160 LATIN CAPITAL LETTER S WITH CARON), use --replace U+008A=U+0160.",
+    "If the source was code page 850 (U+008A -> U+00E8 LATIN SMALL LETTER E WITH GRAVE), use --replace U+008A=U+00E8.",
+  ]);
+});

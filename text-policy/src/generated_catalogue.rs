@@ -414,7 +414,7 @@ pub(crate) static PACKS: [PackText; 4] = [
 ];
 
 /// The reasons that are not a rule; each index has a name below.
-pub(crate) static REASONS: [Explanation; 26] = [
+pub(crate) static REASONS: [Explanation; 27] = [
     Explanation {
         id: "repertoire:outside_repertoire",
         explanation: "A character from a writing system or symbol set this field does not accept.",
@@ -542,6 +542,13 @@ pub(crate) static REASONS: [Explanation; 26] = [
         found: "contains a byte-order mark inside the text",
     },
     Explanation {
+        id: "match:c1_control",
+        explanation: "A C1 control character (U+0080 to U+009F), which in UTF-8 text is usually a character from another code page, such as Windows-1252 or code page 850, read as Latin-1.",
+        next_step: "Re-decode the text from its real source encoding (such as Windows-1252 or code page 850) instead of Latin-1.",
+        noun: "a C1 control character",
+        found: "contains a C1 control character",
+    },
+    Explanation {
         id: "match:mark_after_joiner",
         explanation: "An invisible joiner before an Arabic vowel mark: the mark belongs before the joiner, and in this order how it shows is undefined.",
         next_step: "Type the vowel mark before the joiner, or remove the joiner.",
@@ -617,17 +624,18 @@ pub(crate) const RESOURCE_OUTPUT: usize = 14;
 pub(crate) const RESOURCE_STORAGE: usize = 15;
 pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 16;
 pub(crate) const SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT: usize = 17;
-pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 18;
-pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 19;
-pub(crate) const MATCH_FINAL_VIRAMA_NON_JOINER: usize = 20;
-pub(crate) const MATCH_VIRAMA_JOINER_PAIR: usize = 21;
-pub(crate) const MATCH_CHILLU_NON_JOINER: usize = 22;
-pub(crate) const MATCH_VIRAMA_ZERO_WIDTH_SPACE: usize = 23;
-pub(crate) const MATCH_OL_CHIKI_NON_JOINER: usize = 24;
-pub(crate) const MATCH_SINHALA_VOWEL_SIGN_NON_JOINER: usize = 25;
+pub(crate) const MATCH_C1_CONTROL: usize = 18;
+pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 19;
+pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 20;
+pub(crate) const MATCH_FINAL_VIRAMA_NON_JOINER: usize = 21;
+pub(crate) const MATCH_VIRAMA_JOINER_PAIR: usize = 22;
+pub(crate) const MATCH_CHILLU_NON_JOINER: usize = 23;
+pub(crate) const MATCH_VIRAMA_ZERO_WIDTH_SPACE: usize = 24;
+pub(crate) const MATCH_OL_CHIKI_NON_JOINER: usize = 25;
+pub(crate) const MATCH_SINHALA_VOWEL_SIGN_NON_JOINER: usize = 26;
 
 /// In `review::Reason::ALL` order.
-pub(crate) static REVIEW_REASONS: [Explanation; 41] = [
+pub(crate) static REVIEW_REASONS: [Explanation; 42] = [
     Explanation {
         id: "direction-override",
         explanation: "Reverses the order in which the text after it is displayed, so what you see is not what is stored.",
@@ -676,6 +684,13 @@ pub(crate) static REVIEW_REASONS: [Explanation; 41] = [
         next_step: "Inside a line it may have stood for a character, such as ] in text copied from a PDF or a space between table cells: put that character in its place. Otherwise, remove it before pasting or storing the text.",
         noun: "a control character",
         found: "contains a control character",
+    },
+    Explanation {
+        id: "c1-control",
+        explanation: "A C1 control character (U+0080 to U+009F), which in UTF-8 text is usually a character from another code page, such as Windows-1252 or code page 850, read as Latin-1.",
+        next_step: "Re-decode the text from its real source encoding (such as Windows-1252 or code page 850) instead of Latin-1.",
+        noun: "a C1 control character",
+        found: "contains a C1 control character",
     },
     Explanation {
         id: "tag-payload",

@@ -7466,3 +7466,32 @@ fn a_suggested_command_repeats_the_input_options() {
     let json = Json::parse(&pipe(&["--format", "json", "-"], b"hi\n").stdout);
     assert_eq!(json.field("path").text(), "<stdin>");
 }
+
+#[test]
+fn c1_controls_name_code_page_readings_and_manual_commands() {
+    let input = "Syst\u{008A}me International d'Unit\u{0082}s\n";
+    let review = text(&pipe(&["-"], input.as_bytes())).to_owned();
+    assert!(review.contains("warning[c1-control]:"), "{review}");
+    assert!(
+        review.contains("U+0082 is U+201A SINGLE LOW-9 QUOTATION MARK in Windows-1252 and U+00E9 LATIN SMALL LETTER E WITH ACUTE in code page 850"),
+        "{review}"
+    );
+    assert!(
+        review.contains("U+008A is U+0160 LATIN CAPITAL LETTER S WITH CARON in Windows-1252 and U+00E8 LATIN SMALL LETTER E WITH GRAVE in code page 850"),
+        "{review}"
+    );
+    let policy = text(&pipe(&["--policy", "prose@1", "-"], input.as_bytes())).to_owned();
+    assert!(
+        policy.contains("text-inspect clean --policy prose@1 --replace U+0082=U+201A --replace U+008A=U+0160 -"),
+        "{policy}"
+    );
+    assert!(
+        policy.contains("text-inspect clean --policy prose@1 --replace U+0082=U+00E9 --replace U+008A=U+00E8 -"),
+        "{policy}"
+    );
+    let detail = text(&pipe(&["--detail", "-"], "a\u{008D}b\n".as_bytes())).to_owned();
+    assert!(
+        detail.contains("U+008D is unassigned in Windows-1252 and U+00EC LATIN SMALL LETTER I WITH GRAVE in code page 850"),
+        "{detail}"
+    );
+}

@@ -517,3 +517,46 @@ fn a_scalar_the_policy_accepts_elsewhere_is_left_to_a_person() {
         [Operation::Remove(scalars(&['\u{C}', '\u{1B}']))]
     );
 }
+
+#[test]
+fn c1_controls_offer_per_code_page_manual_choices_without_auto_repair() {
+    let text = "Syst\u{008A}me International d'Unit\u{0082}s\u{0085}\u{009E}";
+    let suggestion = suggest(&preset(PresetId::PROSE_V1), text);
+    assert!(
+        suggestion.recipe().is_none(),
+        "C1 controls must not be auto-repaired: {:?}",
+        suggestion.added()
+    );
+    assert!(suggestion.manual().contains(&Manual::C1CodePage));
+    let choices = suggestion.code_page_choices();
+    assert_eq!(choices.len(), 2);
+    assert_eq!(choices[0].code_page(), "windows-1252");
+    assert_eq!(
+        choices[0].mappings(),
+        [
+            ('\u{0082}', '\u{201A}'),
+            ('\u{0085}', '\u{2026}'),
+            ('\u{008A}', '\u{0160}'),
+            ('\u{009E}', '\u{017E}'),
+        ]
+    );
+    assert_eq!(choices[1].code_page(), "cp850");
+    assert_eq!(
+        choices[1].mappings(),
+        [
+            ('\u{0082}', '\u{00E9}'),
+            ('\u{0085}', '\u{00E0}'),
+            ('\u{008A}', '\u{00E8}'),
+            ('\u{009E}', '\u{00D7}'),
+        ]
+    );
+
+    // Unassigned byte in Windows-1252 (0x8D) is listed as unmapped there and mapped in CP850.
+    let gap = suggest(&preset(PresetId::PROSE_V1), "a\u{008D}b");
+    assert_eq!(gap.code_page_choices()[0].unmapped(), ['\u{008D}']);
+    assert!(gap.code_page_choices()[0].mappings().is_empty());
+    assert_eq!(
+        gap.code_page_choices()[1].mappings(),
+        [('\u{008D}', '\u{00EC}')]
+    );
+}

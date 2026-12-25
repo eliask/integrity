@@ -74,7 +74,9 @@ fn class_1_direction_formatting_escape_and_controls() {
         ("a\u{2069}b", DirectionTerminator),
         ("a\u{1B}[2Jb", Escape),
         ("a\u{3}b", Control),
-        ("a\u{85}b", Control),
+        ("a\u{85}b", C1Control),
+        ("a\u{82}b", C1Control),
+        ("a\u{8D}b", C1Control),
         ("a\u{7F}b", Control),
         ("a\u{0C}b", Control),
         // A CR with no LF after it returns a terminal to the start of the line, so the text
@@ -1061,4 +1063,39 @@ fn a_cyrillic_letter_in_a_latin_file_name_is_found_by_the_review() {
         strict.admit(Input::str(text), &OPTIONS),
         Ok(Admission::Refuse(_))
     ));
+}
+
+#[test]
+fn c1_controls_report_windows_1252_and_cp850_readings() {
+    let review = run(Medium::File, "Syst\u{008A}me d'Unit\u{0082}s \u{008D}\n");
+    assert_eq!(review.outcome(), Outcome::Attention);
+    assert_eq!(
+        reasons(&review),
+        [Reason::C1Control, Reason::C1Control, Reason::C1Control]
+    );
+    let items = review.locations().items();
+    let r8a = items[0].code_page_readings().unwrap();
+    assert_eq!(r8a.windows_1252(), Some('\u{0160}'));
+    assert_eq!(r8a.cp850(), Some('\u{00E8}'));
+    let r82 = items[1].code_page_readings().unwrap();
+    assert_eq!(r82.windows_1252(), Some('\u{201A}'));
+    assert_eq!(r82.cp850(), Some('\u{00E9}'));
+    let r8d = items[2].code_page_readings().unwrap();
+    assert_eq!(r8d.windows_1252(), None);
+    assert_eq!(r8d.cp850(), Some('\u{00EC}'));
+
+    let mut out = String::new();
+    let result = Ok(ReviewOutcome::Complete(review));
+    write_json(&mut out, &request(Medium::File), &result, true).unwrap();
+    assert!(out.contains("\"code_page_readings\":{\"cp850\":{"), "{out}");
+    assert!(out.contains("\"windows_1252\":null"), "{out}");
+
+    // Ensure every C1 byte has a CP850 reading and Windows-1252 is None only for the five gaps.
+    for code in 0x80u32..=0x9F {
+        let ch = char::from_u32(code).unwrap();
+        let reading = text_policy::c1::readings(ch).unwrap();
+        assert!(reading.cp850().is_some(), "U+{code:04X}");
+        let gap = matches!(code, 0x81 | 0x8D | 0x8F | 0x90 | 0x9D);
+        assert_eq!(reading.windows_1252().is_none(), gap, "U+{code:04X}");
+    }
 }

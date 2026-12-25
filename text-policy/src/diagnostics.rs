@@ -349,6 +349,18 @@ impl<'a> Finding<'a> {
         if let Some(explanation) = primary.kind().and_then(catalogue::match_kind) {
             return Some(*explanation);
         }
+        if let Reason::Rule { id, kind } = primary
+            && matches!(
+                *id,
+                RuleId::CONTROLS_V1
+                    | RuleId::CONTROLS_EXCEPT_LF_V1
+                    | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
+                    | RuleId::SOURCE_CONTROLS_V1
+            )
+            && kind.scalar().is_some_and(crate::c1::is_c1)
+        {
+            return Some(*catalogue::c1_control());
+        }
         if let Reason::RepairConflict {
             id: RuleId::LINE_END_WHITESPACE_V1,
             cause: ConflictCause::ChangesGraphemeSegmentation,

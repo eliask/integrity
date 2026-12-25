@@ -83,6 +83,8 @@ REASON_IDS = [
     "signature:byte_order_mark",
     # And for its match of U+FEFF anywhere else, inside the text.
     "signature:byte_order_mark_inside_text",
+    # And for a control rule's match of a C1 control (U+0080..=U+009F).
+    "match:c1_control",
     # A finding's explanation for invisibles@1's two contextual match kinds.
     "match:mark_after_joiner",
     "match:repeated_word_break",

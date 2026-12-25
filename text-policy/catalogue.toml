@@ -1903,6 +1903,16 @@ next_step = "Use U+2060 WORD JOINER where the line must not break. Remove the by
 noun = "a byte-order mark inside the text"
 found = "contains a byte-order mark inside the text"
 
+# Not a reason of its own: a finding's explanation when a control rule matches a C1 control
+# (U+0080 to U+009F), which in UTF-8 text is usually a character from another code page read as
+# Latin-1.
+[[reasons]]
+id = "match:c1_control"
+explanation = "A C1 control character (U+0080 to U+009F), which in UTF-8 text is usually a character from another code page, such as Windows-1252 or code page 850, read as Latin-1."
+next_step = "Re-decode the text from its real source encoding (such as Windows-1252 or code page 850) instead of Latin-1."
+noun = "a C1 control character"
+found = "contains a C1 control character"
+
 # Not reasons of their own: a finding's explanation when invisibles@1 matched a joiner before an
 # Arabic vowel mark, or a zero-width space after the first of a run at a word break.
 [[reasons]]
@@ -2065,6 +2075,13 @@ explanation = "An invisible control character. Pasted into a terminal or another
 next_step = "Inside a line it may have stood for a character, such as ] in text copied from a PDF or a space between table cells: put that character in its place. Otherwise, remove it before pasting or storing the text."
 noun = "a control character"
 found = "contains a control character"
+
+[[review_reasons]]
+id = "c1-control"
+explanation = "A C1 control character (U+0080 to U+009F), which in UTF-8 text is usually a character from another code page, such as Windows-1252 or code page 850, read as Latin-1."
+next_step = "Re-decode the text from its real source encoding (such as Windows-1252 or code page 850) instead of Latin-1."
+noun = "a C1 control character"
+found = "contains a C1 control character"
 
 [[review_reasons]]
 id = "tag-payload"
