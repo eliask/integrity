@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use bounded_unicode::ScalarClasses;
+use bounded_unicode::{ScalarClasses, ScriptSet};
 use crate::Edition;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
@@ -9,6 +9,303 @@ use crate::matchers::context::CJK_PUNCTUATION;
 use crate::matchers::{Emit, Event};
 use crate::range_value;
 use crate::{BuildError, Exhaustion, MatchKind, UnknownId};
+
+/// Maximum number of explicit scalar spans in one repertoire.
+pub const MAX_REPERTOIRE_SPANS: usize = 64;
+
+/// One inclusive range of Unicode scalar values in a repertoire's explicit scalar list.
+///
+/// Spans never cross the surrogate gap (`U+D800..=U+DFFF`).
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+pub struct ScalarSpan {
+    start: char,
+    end: char,
+}
+
+impl ScalarSpan {
+    /// Construct an inclusive scalar span `start..=end`.
+    ///
+    /// Returns `Err(BuildError::InvalidScalarRange)` when `start > end` or when the range
+    /// crosses the surrogate gap (`start <= U+D7FF && end >= U+E000`).
+    pub const fn new(start: char, end: char) -> Result<Self, BuildError> {
+        let lo = start as u32;
+        let hi = end as u32;
+        if lo > hi || (lo <= 0xD7FF && hi >= 0xE000) {
+            return Err(BuildError::InvalidScalarRange);
+        }
+        Ok(Self { start, end })
+    }
+
+    pub const fn single(scalar: char) -> Self {
+        Self {
+            start: scalar,
+            end: scalar,
+        }
+    }
+
+    pub const fn start(self) -> char {
+        self.start
+    }
+
+    pub const fn end(self) -> char {
+        self.end
+    }
+
+    pub const fn contains(self, scalar: char) -> bool {
+        (self.start as u32) <= (scalar as u32) && (scalar as u32) <= (self.end as u32)
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = char> {
+        (u32::from(self.start)..=u32::from(self.end)).filter_map(char::from_u32)
+    }
+}
+
+impl fmt::Debug for ScalarSpan {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, out)
+    }
+}
+
+impl fmt::Display for ScalarSpan {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.start == self.end {
+            write!(out, "u{:04x}", u32::from(self.start))
+        } else {
+            write!(
+                out,
+                "u{:04x}..u{:04x}",
+                u32::from(self.start),
+                u32::from(self.end)
+            )
+        }
+    }
+}
+
+/// Canonical list of sorted, disjoint, non-adjacent (coalesced) [`ScalarSpan`] values, capped
+/// at [`MAX_REPERTOIRE_SPANS`].
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub struct ScalarSet {
+    spans: Vec<ScalarSpan>,
+}
+
+impl ScalarSet {
+    pub const fn empty() -> Self {
+        Self { spans: Vec::new() }
+    }
+
+    /// Build a canonical [`ScalarSet`] by sorting and coalescing overlapping or adjacent spans.
+    pub fn from_spans(spans: impl IntoIterator<Item = ScalarSpan>) -> Result<Self, BuildError> {
+        let mut list: Vec<ScalarSpan> = spans.into_iter().collect();
+        if list.is_empty() {
+            return Ok(Self::empty());
+        }
+        list.sort_unstable_by_key(|s| (s.start as u32, s.end as u32));
+        let mut coalesced: Vec<ScalarSpan> = Vec::new();
+        for span in list {
+            if let Some(last) = coalesced.last_mut() {
+                let adjacent = last.end as u32 != 0xD7FF
+                    && (last.end as u32).saturating_add(1) >= span.start as u32;
+                if adjacent {
+                    if span.end as u32 > last.end as u32 {
+                        last.end = span.end;
+                    }
+                    continue;
+                }
+            }
+            coalesced.push(span);
+        }
+        if coalesced.len() > MAX_REPERTOIRE_SPANS {
+            return Err(BuildError::TooManyRepertoireSpans);
+        }
+        Ok(Self { spans: coalesced })
+    }
+
+    /// Insert one span, coalescing with overlapping or adjacent spans.
+    pub fn insert(&mut self, span: ScalarSpan) -> Result<(), BuildError> {
+        let mut next = self.spans.clone();
+        next.push(span);
+        *self = Self::from_spans(next)?;
+        Ok(())
+    }
+
+    pub fn spans(&self) -> &[ScalarSpan] {
+        &self.spans
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = ScalarSpan> + '_ {
+        self.spans.iter().copied()
+    }
+
+    pub fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    pub fn contains(&self, scalar: char) -> bool {
+        let cp = scalar as u32;
+        let idx = self.spans.partition_point(|s| (s.start as u32) <= cp);
+        idx.checked_sub(1)
+            .and_then(|i| self.spans.get(i))
+            .is_some_and(|s| cp <= s.end as u32)
+    }
+}
+
+/// Kind of advisory warning about an explicit scalar added to a restricted repertoire.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[non_exhaustive]
+pub enum RepertoireWarningKind {
+    /// A letter (`L*`) whose scripts do not overlap the scripts of the selected packs.
+    ForeignScriptLetter,
+    /// A character with a compatibility decomposition (NFKC changes it).
+    CompatibilityDecomposition,
+}
+
+impl RepertoireWarningKind {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::ForeignScriptLetter => "foreign-script-letter",
+            Self::CompatibilityDecomposition => "compatibility-decomposition",
+        }
+    }
+}
+
+/// Grouped advisory warning for a contiguous span of added scalars sharing a warning kind.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct RepertoireWarning {
+    kind: RepertoireWarningKind,
+    span: ScalarSpan,
+}
+
+impl RepertoireWarning {
+    pub const fn kind(&self) -> RepertoireWarningKind {
+        self.kind
+    }
+
+    pub const fn span(&self) -> ScalarSpan {
+        self.span
+    }
+
+    pub fn message(&self) -> String {
+        match self.kind {
+            RepertoireWarningKind::ForeignScriptLetter => {
+                format!(
+                    "{}: letter from a script outside the selected packs; mixed-script-words@1 still governs mixing inside words",
+                    self.span
+                )
+            }
+            RepertoireWarningKind::CompatibilityDecomposition => {
+                format!(
+                    "{}: has a compatibility decomposition (NFKC changes it); rules such as styled-alphanumerics@1 still apply",
+                    self.span
+                )
+            }
+        }
+    }
+}
+
+/// Whether `scalar` is eligible as an explicit repertoire addition under `edition`.
+///
+/// Gate 4: must be assigned (not `Cn`), not a noncharacter, not Private Use (`Co`), not `Cc`,
+/// not `White_Space`, not non-PCM `Cf`, not a combining mark (`Mn`/`Mc`/`Me`), and must have
+/// `NFC_Quick_Check = Yes`.
+pub(crate) fn is_eligible_repertoire_scalar(edition: Edition, scalar: char) -> bool {
+    let classes = edition.unicode().scalar_classes(scalar);
+    if classes.contains(ScalarClasses::CN)
+        || classes.contains(ScalarClasses::NONCHARACTER)
+        || classes.contains(ScalarClasses::CO)
+    {
+        return false;
+    }
+    if is_delegated_to_rules(edition, scalar) {
+        return false;
+    }
+    if edition.unicode().is_mark(scalar) {
+        return false;
+    }
+    edition.unicode().is_nfc_quick_check_yes(scalar)
+}
+
+/// Find the first ineligible scalar in `span`, if any.
+pub(crate) fn first_ineligible_scalar(edition: Edition, span: ScalarSpan) -> Option<char> {
+    span.iter()
+        .find(|&c| !is_eligible_repertoire_scalar(edition, c))
+}
+
+/// Scripts covered by `packs` for foreign-script-letter warnings.
+fn pack_scripts(edition: Edition, packs: &PackSet) -> ScriptSet {
+    let mut set = ScriptSet::EMPTY;
+    let mut add = |name: &str| {
+        if let Some(script) = edition.unicode().script_from_name(name) {
+            set = set.insert(script);
+        }
+    };
+    for pack in packs.iter() {
+        match pack {
+            PackId::LATIN_TEXT_V1 => add("Latn"),
+            PackId::GREEK_TEXT_V1 => add("Grek"),
+            PackId::CYRILLIC_TEXT_V1 => add("Cyrl"),
+            PackId::EAST_ASIAN_TEXT_V1 => {
+                for name in ["Hani", "Hira", "Kana", "Hang", "Bopo"] {
+                    add(name);
+                }
+            }
+        }
+    }
+    set
+}
+
+/// Advisory warnings for explicit scalar additions in `repertoire` under `edition`, grouped
+/// into contiguous spans per warning kind.
+pub fn repertoire_warnings(edition: Edition, repertoire: &Repertoire) -> Vec<RepertoireWarning> {
+    let scalars = repertoire.scalar_set();
+    if scalars.is_empty() {
+        return Vec::new();
+    }
+    let allowed_scripts = repertoire.pack_set().map(|p| pack_scripts(edition, p));
+    let mut foreign: Vec<ScalarSpan> = Vec::new();
+    let mut compat: Vec<ScalarSpan> = Vec::new();
+    let push_coalesced = |list: &mut Vec<ScalarSpan>, ch: char| {
+        if let Some(last) = list.last_mut()
+            && last.end as u32 != 0xD7FF
+            && (last.end as u32) + 1 == ch as u32
+        {
+            last.end = ch;
+            return;
+        }
+        list.push(ScalarSpan::single(ch));
+    };
+    for span in scalars.iter() {
+        for ch in span.iter() {
+            if let Some(allowed) = allowed_scripts
+                && let Some(scripts) = edition.unicode().letter_scripts(ch)
+                && !scripts.is_empty()
+                && !scripts.intersects(allowed)
+            {
+                push_coalesced(&mut foreign, ch);
+            }
+            if crate::transform::has_compatibility_decomposition(edition, ch) {
+                push_coalesced(&mut compat, ch);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(foreign.len() + compat.len());
+    for span in foreign {
+        out.push(RepertoireWarning {
+            kind: RepertoireWarningKind::ForeignScriptLetter,
+            span,
+        });
+    }
+    for span in compat {
+        out.push(RepertoireWarning {
+            kind: RepertoireWarningKind::CompatibilityDecomposition,
+            span,
+        });
+    }
+    out
+}
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum PackIdInner {
@@ -417,10 +714,14 @@ impl PackSet {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 enum RepertoireInner {
     Unrestricted,
-    Packs(PackSet),
+    Restricted {
+        packs: Option<PackSet>,
+        scalars: ScalarSet,
+    },
 }
 
-/// Explicit repertoire mode for a policy.
+/// Explicit repertoire mode for a policy: unrestricted (`any`), a non-empty union of packs,
+/// explicit scalar spans, or packs plus explicit scalar spans.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Repertoire(RepertoireInner);
 
@@ -430,18 +731,84 @@ impl Repertoire {
     }
 
     pub const fn packs(packs: PackSet) -> Self {
-        Self(RepertoireInner::Packs(packs))
+        Self(RepertoireInner::Restricted {
+            packs: Some(packs),
+            scalars: ScalarSet::empty(),
+        })
     }
 
-    pub(crate) const fn is_unrestricted(&self) -> bool {
+    /// Construct a bare scalar-list repertoire (no packs, no shared symbols).
+    pub fn scalars(scalars: ScalarSet) -> Result<Self, BuildError> {
+        if scalars.is_empty() {
+            return Err(BuildError::EmptyPacks);
+        }
+        Ok(Self(RepertoireInner::Restricted {
+            packs: None,
+            scalars,
+        }))
+    }
+
+    /// Construct a repertoire combining packs and explicit scalar additions.
+    pub const fn packs_and_scalars(packs: PackSet, scalars: ScalarSet) -> Self {
+        Self(RepertoireInner::Restricted {
+            packs: Some(packs),
+            scalars,
+        })
+    }
+
+    /// Return a copy with `start..=end` added to the explicit scalar list (replacing an
+    /// unrestricted repertoire with a bare scalar list on the first call).
+    pub fn with_scalar_range(self, start: char, end: char) -> Result<Self, BuildError> {
+        let span = ScalarSpan::new(start, end)?;
+        match self.0 {
+            RepertoireInner::Unrestricted => {
+                let mut scalars = ScalarSet::empty();
+                scalars.insert(span)?;
+                Ok(Self(RepertoireInner::Restricted {
+                    packs: None,
+                    scalars,
+                }))
+            }
+            RepertoireInner::Restricted { packs, mut scalars } => {
+                scalars.insert(span)?;
+                Ok(Self(RepertoireInner::Restricted { packs, scalars }))
+            }
+        }
+    }
+
+    /// Return a copy with `pack` added to the pack set (replacing an unrestricted repertoire on
+    /// the first call, while keeping any explicit scalar additions).
+    pub fn with_pack(self, pack: PackId) -> Self {
+        match self.0 {
+            RepertoireInner::Unrestricted => Self::packs(PackSet::single(pack)),
+            RepertoireInner::Restricted { mut packs, scalars } => {
+                match &mut packs {
+                    Some(set) => set.insert(pack),
+                    None => packs = Some(PackSet::single(pack)),
+                }
+                Self(RepertoireInner::Restricted { packs, scalars })
+            }
+        }
+    }
+
+    pub const fn is_unrestricted(&self) -> bool {
         matches!(self.0, RepertoireInner::Unrestricted)
     }
 
-    /// Return the selected packs, or `None` when the repertoire is unrestricted.
+    /// Return the selected packs, or `None` when unrestricted or bare scalar-list only.
     pub fn pack_set(&self) -> Option<&PackSet> {
         match &self.0 {
             RepertoireInner::Unrestricted => None,
-            RepertoireInner::Packs(packs) => Some(packs),
+            RepertoireInner::Restricted { packs, .. } => packs.as_ref(),
+        }
+    }
+
+    /// Return the explicit scalar additions (empty when unrestricted or packs-only).
+    pub fn scalar_set(&self) -> &ScalarSet {
+        static EMPTY: ScalarSet = ScalarSet::empty();
+        match &self.0 {
+            RepertoireInner::Unrestricted => &EMPTY,
+            RepertoireInner::Restricted { scalars, .. } => scalars,
         }
     }
 }
@@ -577,18 +944,20 @@ fn admitted_hangul_pair(
     }
 }
 
-/// Each visible graphic scalar outside the packs with the marks attached to it, each combining
-/// sequence with an admitted base that no pack spells (from its base), and each mark without a
-/// base. Controls (`Cc`), `White_Space` and non-PCM format characters (`Cf`) are delegated to
-/// their dedicated rules.
+/// Each visible graphic scalar outside the repertoire with the marks attached to it, each combining
+/// sequence with an admitted base that no selected pack spells (from its base), and each mark
+/// without a base. Controls (`Cc`), `White_Space` and non-PCM format characters (`Cf`) are
+/// delegated to their dedicated rules.
 pub(crate) fn matches(
     edition: Edition,
-    packs: &PackSet,
+    repertoire: &Repertoire,
     text: &str,
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
+    let packs = repertoire.pack_set();
+    let scalars = repertoire.scalar_set();
     let tables = edition.tables();
-    let cjk = packs.contains(PackId::EAST_ASIAN_TEXT_V1);
+    let cjk = packs.is_some_and(|p| p.contains(PackId::EAST_ASIAN_TEXT_V1));
     let mut chars = text.char_indices();
     let mut next = chars.next();
     while let Some((start, scalar)) = next {
@@ -618,11 +987,10 @@ pub(crate) fn matches(
             continue;
         }
         let delegated = is_delegated_to_rules(edition, scalar);
-        if !detached
-            && !delegated
-            && !hangul_lead
-            && !packs.iter().any(|id| id.as_pack().contains(tables, scalar))
-        {
+        let in_repertoire = delegated
+            || scalars.contains(scalar)
+            || packs.is_some_and(|p| p.iter().any(|id| id.as_pack().contains(tables, scalar)));
+        if !detached && !hangul_lead && !in_repertoire {
             // The marks attached to a letter outside the packs belong to its violation.
             let mut boundaries = edition.unicode().grapheme_boundaries();
             boundaries.starts_cluster(scalar);
@@ -649,7 +1017,7 @@ pub(crate) fn matches(
                 last_base = syllable;
                 next = chars.next();
             }
-        } else if hangul_lead {
+        } else if hangul_lead && !scalars.contains(scalar) {
             emit(outside(scalar))?;
             continue;
         }
@@ -675,7 +1043,9 @@ pub(crate) fn matches(
                 } else {
                     None
                 };
-                if let (Some(key), Some(id)) = (base_key.as_mut(), mark_id) {
+                if let (Some(key), Some(id)) = (base_key.as_mut(), mark_id)
+                    && let Some(packs) = packs
+                {
                     *key |= u32::from(id) << (15 - 5 * mark_count);
                     let pad = (3 - mark_count) * 5;
                     for id in packs.iter() {

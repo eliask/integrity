@@ -144,7 +144,7 @@ POLICY is one base, changed by any MODIFIER:
   --policy-string STR   a pinned tp1: string, or a short form such as label@1:latin-text@1
   (no base)             only what the modifiers select
 MODIFIER, applied after the base whatever the order, each subject once:
-  --allow PACK...  the repertoire is these writing-system packs (repeat for a union)
+  --allow ITEM...  a writing-system pack or explicit scalar span uXXXX[..uYYYY] (repeatable)
   --refuse-hidden-deletions
                    turn repairs that delete invisible or format characters into refusals
                    before --reject/--repair/--permit
@@ -385,7 +385,9 @@ A policy is built in a fixed order: the edition, one base, the modifiers, then v
 --edition ID selects the Unicode edition of a preset, a short form or modifiers alone, and of
            inspect, measure, anatomy and target. It defaults to the newest edition this build
            installs. A pinned policy names its own edition.
---allow PACK, repeated, makes the repertoire that union of writing-system packs; without it
+--allow PACK, repeated, makes the repertoire that union of writing-system packs; --allow uXXXX
+or uXXXX..uYYYY adds explicit eligible scalar spans (or forms a bare scalar list with no packs).
+Without --allow
            the repertoire is the base's, unrestricted for a preset.
 --refuse-hidden-deletions turns repairing rules that delete default-ignorable or format (Cf)
            characters (direction-marks@1, paste-debris@1, soft-hyphens@1, word-joiners@1) into

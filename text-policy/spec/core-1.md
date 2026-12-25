@@ -73,7 +73,7 @@ A `Rule` violation, and an `OutsideRepertoire` violation, carries a match object
   - **`name`, as this release writes it.** `CRLF`
 - **`ideographic_space_context`**
   - **Members besides `kind` and `name`.** `scalar`
-  - **Produced by.** `nonstandard-separators` for U+3000; the repertoire under `east-asian-text@1`
+  - **Produced by.** `nonstandard-separators` for U+3000
   - **`name`, as this release writes it.** The scalar's name.
 - **`outside_repertoire`**
   - **Members besides `kind` and `name`.** `scalar`

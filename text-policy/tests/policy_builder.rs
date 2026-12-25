@@ -851,21 +851,13 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     };
     assert_eq!(
         witnesses(&double),
-        [
-            (
-                Reason::Rule {
-                    id: RuleId::INVISIBLES_V1,
-                    kind: feff,
-                },
-                exact(3, 6)
-            ),
-            (
-                Reason::OutsideRepertoire {
-                    kind: MatchKind::OutsideRepertoire { scalar: '\u{FEFF}' }
-                },
-                exact(3, 6)
-            )
-        ]
+        [(
+            Reason::Rule {
+                id: RuleId::INVISIBLES_V1,
+                kind: feff,
+            },
+            exact(3, 6)
+        )]
     );
 
     // 3. &str input never strips U+FEFF even with StripEncodedSignature.
@@ -1134,4 +1126,122 @@ fn with_edition_keeps_every_definition_and_writes_its_own_pin() {
         assert_eq!(Policy::parse(moved.as_str()).unwrap(), moved);
     }
     assert_eq!(policy.with_edition(ED).unwrap(), policy);
+}
+
+#[test]
+fn explicit_scalar_additions_coalesce_validate_and_warn() {
+    use text_policy::{
+        MAX_REPERTOIRE_SPANS, RepertoireWarningKind, ScalarSpan, repertoire_warnings,
+    };
+
+    // Coalescing singletons and adjacent/overlapping ranges.
+    let policy = PolicyBuilder::new(ED)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(latin_repertoire())
+        .repertoire_scalar('\u{2212}')
+        .repertoire_scalar('\u{00B3}')
+        .repertoire_scalar_range('\u{00B2}', '\u{00B2}')
+        .repertoire_scalar('\u{03BC}')
+        .build()
+        .unwrap();
+    assert!(
+        policy
+            .as_str()
+            .contains(":latin-text@1+u00b2..u00b3+u03bc+u2212:")
+    );
+    assert_eq!(
+        policy.repertoire().scalar_set().spans(),
+        &[
+            ScalarSpan::new('\u{00B2}', '\u{00B3}').unwrap(),
+            ScalarSpan::single('\u{03BC}'),
+            ScalarSpan::single('\u{2212}'),
+        ]
+    );
+    assert!(matches!(
+        policy.admit("\u{2212}1 x\u{00B2} \u{03BC}m", &OPTIONS).unwrap(),
+        Admission::Pass(_)
+    ));
+
+    // Bare scalar-list admits listed scalars and refuses unlisted ASCII letters.
+    let bare = PolicyBuilder::new(ED)
+        .repertoire_scalar('\u{2212}')
+        .repertoire_scalar_range('0', '9')
+        .build()
+        .unwrap();
+    assert!(bare.as_str().contains(":u0030..u0039+u2212"));
+    assert!(matches!(
+        bare.admit("\u{2212}42", &OPTIONS).unwrap(),
+        Admission::Pass(_)
+    ));
+    assert!(matches!(
+        bare.admit("a42", &OPTIONS).unwrap(),
+        Admission::Refuse(_)
+    ));
+
+    // Reversed range fails with InvalidScalarRange.
+    assert!(matches!(
+        PolicyBuilder::new(ED)
+            .repertoire_scalar_range('\u{2213}', '\u{2212}')
+            .build(),
+        Err(BuildError::InvalidScalarRange)
+    ));
+
+    // Exceeding MAX_REPERTOIRE_SPANS fails with TooManyRepertoireSpans.
+    let mut too_many = PolicyBuilder::new(ED);
+    for i in 0..=MAX_REPERTOIRE_SPANS {
+        let ch = char::from_u32(0x2200 + (i as u32) * 2).unwrap();
+        too_many = too_many.repertoire_scalar(ch);
+    }
+    assert!(matches!(
+        too_many.build(),
+        Err(BuildError::TooManyRepertoireSpans)
+    ));
+
+    // Gate 4 rejections.
+    for ineligible in [
+        '\u{0009}', // Cc
+        '\u{00A0}', // White_Space
+        '\u{200B}', // non-PCM Cf
+        '\u{0301}', // combining mark Mn
+        '\u{E000}', // Co Private Use
+        '\u{0378}', // Cn unassigned
+        '\u{FDD0}', // Noncharacter
+        '\u{212B}', // NFC_QC=No
+        '\u{1161}', // NFC_QC=Maybe
+    ] {
+        assert_eq!(
+            PolicyBuilder::new(ED)
+                .repertoire(latin_repertoire())
+                .repertoire_scalar(ineligible)
+                .build()
+                .unwrap_err(),
+            BuildError::IneligibleRepertoireScalar(ineligible),
+            "expected U+{:04X} to be ineligible",
+            u32::from(ineligible)
+        );
+    }
+
+    // Advisory warnings: U+2212 has none; U+03BC warns foreign-script; U+00B2 warns compat.
+    let clean = PolicyBuilder::new(ED)
+        .repertoire(latin_repertoire())
+        .repertoire_scalar('\u{2212}')
+        .build()
+        .unwrap();
+    assert!(repertoire_warnings(ED, clean.repertoire()).is_empty());
+
+    let warnings = repertoire_warnings(ED, policy.repertoire());
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.kind() == RepertoireWarningKind::CompatibilityDecomposition
+                && w.span() == ScalarSpan::new('\u{00B2}', '\u{00B3}').unwrap()),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.kind() == RepertoireWarningKind::ForeignScriptLetter
+                && w.span() == ScalarSpan::single('\u{03BC}')),
+        "{warnings:?}"
+    );
 }

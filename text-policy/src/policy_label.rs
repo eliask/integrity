@@ -39,8 +39,30 @@ pub(crate) enum Detail {
 pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
     let full = detail == Detail::Full;
     let mut extras: Vec<String> = Vec::new();
-    if let Some(packs) = policy.repertoire().pack_set() {
-        extras.extend(packs.iter().map(|pack| pack.as_str().to_owned()));
+    let repertoire = policy.repertoire();
+    let scalars = repertoire.scalar_set();
+    if let Some(packs) = repertoire.pack_set() {
+        let mut pack_names: Vec<&str> = packs.iter().map(|pack| pack.as_str()).collect();
+        if !scalars.is_empty() {
+            let suffix = if scalars.len() <= 3 {
+                let parts: Vec<String> = scalars.iter().map(|s| format!("+{s}")).collect();
+                format!("({})", parts.join(", "))
+            } else {
+                format!("(+{} ranges)", scalars.len())
+            };
+            if let Some(last) = pack_names.pop() {
+                extras.extend(pack_names.into_iter().map(str::to_owned));
+                extras.push(format!("{last} {suffix}"));
+            }
+        } else {
+            extras.extend(pack_names.into_iter().map(str::to_owned));
+        }
+    } else if !scalars.is_empty() {
+        if scalars.len() <= 3 {
+            extras.extend(scalars.iter().map(|s| s.to_string()));
+        } else {
+            extras.push(format!("{} character ranges", scalars.len()));
+        }
     }
     extras.extend(length_words(policy));
     // Length limits and byte-order-mark handling other than the preset's change a preset as
@@ -87,7 +109,7 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
         parts.extend(extras);
         return with_parts("Selected checks", &parts);
     }
-    if policy.repertoire().pack_set().is_some() {
+    if !policy.repertoire().is_unrestricted() {
         return with_parts("Writing systems only", &extras);
     }
     if !extras.is_empty() {

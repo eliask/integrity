@@ -9,7 +9,7 @@ use crate::accounting::require_output_bytes;
 use crate::editions::PolicyTables;
 use crate::matchers::joins_word;
 use crate::profile::CompiledPlan;
-use crate::{Counts, Edition, Exhaustion, PackId, PackSet, PresetId, Unit};
+use crate::{Counts, Edition, Exhaustion, PackId, PackSet, PresetId, Repertoire, Unit};
 
 const BLOCK: usize = 256;
 const LATIN_FAMILY_MASK: u8 = 0b11_1001;
@@ -26,13 +26,19 @@ enum AsciiScan {
 
 pub(crate) fn try_clean_fast_path(
     plan: &CompiledPlan,
-    packs: Option<&PackSet>,
+    repertoire: &Repertoire,
     decoded: &str,
     output_limit: u64,
 ) -> Result<Option<CleanCert>, Exhaustion> {
     let Some(field) = plan.clean_field_kind else {
         return Ok(None);
     };
+    // Bare scalar-list repertoires do not include shared symbols or Latin letters, so skip the
+    // clean fast path. Packs+scalars remain sound by monotonicity.
+    if !repertoire.is_unrestricted() && repertoire.pack_set().is_none() {
+        return Ok(None);
+    }
+    let packs = repertoire.pack_set();
 
     let total_bytes = u64::try_from(decoded.len()).unwrap_or(u64::MAX);
     if plan

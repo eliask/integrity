@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use crate::accounting::{Accounting, AccountingMatchMeter};
-use crate::{Edition, Exhaustion, MatchKind, PackSet, PolicyMatcher, RuleId};
+use crate::{Edition, Exhaustion, MatchKind, PolicyMatcher, Repertoire, RuleId};
 
 mod blanks;
 pub(crate) mod context;
@@ -84,22 +84,27 @@ pub(crate) fn is_emoji(edition: Edition, scalar: char) -> bool {
         && found
 }
 
-/// The matcher to run: one rule, or the repertoire of these packs.
+/// The matcher to run: one rule, or the repertoire.
 #[derive(Clone, Copy)]
 pub(crate) enum Matcher<'a> {
     Rule(RuleId),
-    Repertoire(&'a PackSet),
+    Repertoire(&'a Repertoire),
 }
 
 impl<'a> Matcher<'a> {
-    /// The matcher a policy with these packs runs for `matcher`.
+    /// The matcher a policy with this repertoire runs for `matcher`.
     pub(crate) fn of(
         matcher: PolicyMatcher,
-        packs: Option<&'a PackSet>,
+        repertoire: &'a Repertoire,
     ) -> Result<Self, Exhaustion> {
         Ok(match matcher {
             PolicyMatcher::Rule(rule) => Self::Rule(rule),
-            PolicyMatcher::Repertoire => Self::Repertoire(packs.ok_or(Exhaustion::Internal)?),
+            PolicyMatcher::Repertoire => {
+                if repertoire.is_unrestricted() {
+                    return Err(Exhaustion::Internal);
+                }
+                Self::Repertoire(repertoire)
+            }
         })
     }
 }
@@ -134,8 +139,8 @@ pub(crate) fn run(
     let mut emit = |event: Event<'_>| sink(event, acct);
     match matcher {
         Matcher::Rule(rule) => rule_matches(edition, text, start, rule, &mut emit),
-        Matcher::Repertoire(packs) => {
-            crate::profile::repertoire::matches(edition, packs, text, &mut emit)
+        Matcher::Repertoire(repertoire) => {
+            crate::profile::repertoire::matches(edition, repertoire, text, &mut emit)
         }
     }
 }

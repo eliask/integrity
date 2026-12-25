@@ -819,6 +819,11 @@ impl Edition {
         normalization::tables::decomposition_values_for_scalar_in(self.backend, scalar)
     }
 
+    /// Whether `scalar` has `NFC_Quick_Check = Yes` under this edition.
+    pub fn is_nfc_quick_check_yes(&self, scalar: char) -> bool {
+        !self.backend.is_nfc_not_yes(scalar)
+    }
+
     /// Whether `scalar` is a modern Hangul leading jamo under this edition.
     pub fn modern_hangul_lead(&self, scalar: char) -> bool {
         (self.backend.modern_hangul_lead)(scalar)

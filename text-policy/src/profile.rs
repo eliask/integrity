@@ -8,7 +8,10 @@ use crate::{Action, BomMode, IngressConfig, PolicyMatcher, PresetId, RuleId, Unk
 pub(crate) mod repertoire;
 pub(crate) mod rewrite;
 
-pub use repertoire::{PackId, PackSet, Repertoire};
+pub use repertoire::{
+    MAX_REPERTOIRE_SPANS, PackId, PackSet, Repertoire, RepertoireWarning, RepertoireWarningKind,
+    ScalarSet, ScalarSpan, repertoire_warnings,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[non_exhaustive]
@@ -84,6 +87,9 @@ pub enum BuildError {
     ConflictingLimits(Unit),
     LimitOutOfRange(Unit),
     EmptyPacks,
+    InvalidScalarRange,
+    TooManyRepertoireSpans,
+    IneligibleRepertoireScalar(char),
     AllocationFailed,
     FeatureDisabled {
         feature: &'static str,
@@ -114,7 +120,20 @@ impl fmt::Display for BuildError {
                 unit.id(),
                 crate::MAX_POLICY_INT
             ),
-            Self::EmptyPacks => out.write_str("select at least one repertoire pack"),
+            Self::EmptyPacks => out.write_str("select at least one repertoire pack or scalar span"),
+            Self::InvalidScalarRange => {
+                out.write_str("scalar range is inverted or crosses the surrogate gap")
+            }
+            Self::TooManyRepertoireSpans => write!(
+                out,
+                "repertoire exceeds the maximum of {} explicit scalar spans",
+                repertoire::MAX_REPERTOIRE_SPANS
+            ),
+            Self::IneligibleRepertoireScalar(scalar) => write!(
+                out,
+                "U+{:04X} is not eligible as an explicit repertoire addition",
+                u32::from(scalar)
+            ),
             Self::AllocationFailed => out.write_str("memory allocation failed"),
             Self::FeatureDisabled { feature, id } => write!(
                 out,
@@ -297,8 +316,11 @@ impl CompiledPlan {
             .copied()
             .find(|preset| preset.table() == *rules);
         // differential_nfc_closure_skip_and_zwsp_witness checks every installed edition's packs for
-        // closure under NFC.
-        let can_skip_output_after_nfc = !repertoire.is_unrestricted() && clean_field_kind.is_some();
+        // closure under NFC. Explicit scalar additions disable the skip until proven closed for
+        // arbitrary spans (Gate 4 already guarantees NFC_QC=Yes).
+        let can_skip_output_after_nfc = !repertoire.is_unrestricted()
+            && repertoire.scalar_set().is_empty()
+            && clean_field_kind.is_some();
 
         Self {
             edition,

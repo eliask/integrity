@@ -8206,3 +8206,127 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn cli_allow_accepts_scalar_spans_warns_and_never_overrides_rules() {
+    // Clean addition (U+2212) passes without warnings and prints in policy string.
+    let out = pipe(
+        &[
+            "--policy",
+            "prose@1",
+            "--allow",
+            "latin-text@1",
+            "--allow",
+            "u2212",
+        ],
+        "\u{2212}1".as_bytes(),
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", shown(&out));
+    assert!(out.stderr.is_empty(), "{}", shown(&out));
+
+    let printed = pipe(
+        &[
+            "--policy",
+            "prose@1",
+            "--allow",
+            "latin-text@1",
+            "--allow",
+            "u2212",
+            "--allow",
+            "u00b3",
+            "--allow",
+            "u00b2",
+            "--print-policy-string",
+        ],
+        b"",
+    );
+    assert_eq!(printed.status.code(), Some(0), "{}", shown(&printed));
+    assert!(
+        text(&printed).contains(":latin-text@1+u00b2..u00b3+u2212:"),
+        "{}",
+        shown(&printed)
+    );
+    let printed_err = String::from_utf8_lossy(&printed.stderr);
+    assert!(
+        printed_err.contains("warning:") && printed_err.contains("compatibility decomposition"),
+        "{}",
+        shown(&printed)
+    );
+
+    // Foreign-script letter warning for Greek mu (U+03BC).
+    let greek_mu = pipe(
+        &[
+            "--policy",
+            "prose@1",
+            "--allow",
+            "latin-text@1",
+            "--allow",
+            "u03bc",
+        ],
+        "10 \u{03BC}m".as_bytes(),
+    );
+    assert_eq!(greek_mu.status.code(), Some(0), "{}", shown(&greek_mu));
+    let mu_err = String::from_utf8_lossy(&greek_mu.stderr);
+    assert!(
+        mu_err.contains("warning:") && mu_err.contains("script outside the selected packs"),
+        "{}",
+        shown(&greek_mu)
+    );
+
+    // Compatibility decomposition warning for U+00B2..U+00B3, passing under prose@1.
+    let sup = pipe(
+        &[
+            "--policy",
+            "prose@1",
+            "--allow",
+            "latin-text@1",
+            "--allow",
+            "u00b2..u00b3",
+        ],
+        "x\u{00B2}".as_bytes(),
+    );
+    assert_eq!(sup.status.code(), Some(0), "{}", shown(&sup));
+    let sup_err = String::from_utf8_lossy(&sup.stderr);
+    assert!(
+        sup_err.contains("warning:") && sup_err.contains("compatibility decomposition"),
+        "{}",
+        shown(&sup)
+    );
+
+    // Orthogonality: adding U+212B (NFC_QC=No) is refused as ineligible.
+    let bad = pipe(
+        &[
+            "--policy",
+            "prose@1",
+            "--allow",
+            "latin-text@1",
+            "--allow",
+            "u212b",
+        ],
+        b"x",
+    );
+    assert_eq!(bad.status.code(), Some(2), "{}", shown(&bad));
+
+    // Orthogonality: adding U+1D400 (MATHEMATICAL BOLD CAPITAL A) under label@1 (which rejects
+    // styled-alphanumerics@1) still refuses it via styled-alphanumerics@1.
+    let ortho = pipe(
+        &[
+            "--policy",
+            "label@1",
+            "--allow",
+            "latin-text@1",
+            "--allow",
+            "u1d400",
+            "--format=json",
+        ],
+        "\u{1D400}".as_bytes(),
+    );
+    assert_eq!(ortho.status.code(), Some(1), "{}", shown(&ortho));
+    let report = Json::parse(&ortho.stdout);
+    let rules = counted_rules(&report);
+    assert!(
+        rules.contains(&"styled-alphanumerics@1"),
+        "{}",
+        shown(&ortho)
+    );
+}

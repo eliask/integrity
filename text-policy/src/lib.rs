@@ -64,7 +64,10 @@ pub use location::{OffsetUnit, SourceEncoding};
 pub(crate) use policy::IngressConfig;
 pub use policy::{Action, BomMode, LimitBounds, MAX_POLICY_INT, Policy, PolicyBuilder, PresetId};
 pub use policy_string::{PolicyStringError, PolicyStringErrorKind};
-pub use profile::{BuildError, ConflictCause, PackId, PackSet, Repertoire, Unit};
+pub use profile::{
+    BuildError, ConflictCause, MAX_REPERTOIRE_SPANS, PackId, PackSet, Repertoire,
+    RepertoireWarning, RepertoireWarningKind, ScalarSet, ScalarSpan, Unit, repertoire_warnings,
+};
 
 use bounded_unicode::ScalarClasses;
 

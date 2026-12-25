@@ -18,7 +18,7 @@ use text_policy::transform::{self, Recipe, TransformError, Trial};
 use text_policy::{
     Action, Admission, BomMode, Edition, Input, LimitBounds, OperationError, Options, PackId,
     PackSet, Policy, PolicyBuilder, PolicyStringError, PolicyStringErrorKind, PresetId, Repertoire,
-    RuleId, Unit,
+    RuleId, ScalarSpan, Unit, repertoire_warnings,
 };
 
 use help::Topic;
@@ -814,7 +814,7 @@ fn missing_value(option: &str) -> String {
         "--policy" => "a preset ID or a policy file",
         "--policy-string" => "a policy string",
         "--edition" => "an edition ID",
-        "--allow" => "a pack ID",
+        "--allow" => "a pack ID or scalar span (uXXXX or uXXXX..uYYYY)",
         "--reject" | "--repair" | "--permit" => "a rule ID",
         "--limit" => "UNIT=BOUND",
         "--bom" => "text or strip-encoded-signature",
@@ -851,19 +851,63 @@ fn parse_rule(option: &str, value: &OsStr) -> Result<RuleId, String> {
     })
 }
 
-fn parse_pack(value: &OsStr) -> Result<PackId, String> {
-    value
-        .to_str()
-        .and_then(|id| id.parse::<PackId>().ok())
-        .ok_or_else(|| {
-            let ids: Vec<&str> = PackId::ALL.iter().map(PackId::as_str).collect();
-            let suggestion = did_you_mean(&value.to_string_lossy(), ids.iter().copied());
-            invalid_value(
-                "--allow",
-                value,
-                format!("expected {}{suggestion}", list_or(&ids)),
+enum AllowItem {
+    Pack(PackId),
+    Span(ScalarSpan),
+}
+
+fn parse_allow_scalar(text: &str) -> Result<char, String> {
+    let hex = text
+        .strip_prefix('u')
+        .ok_or_else(|| "scalar must start with lowercase u".to_owned())?;
+    let bytes = hex.as_bytes();
+    let ok = match bytes.len() {
+        4 => bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        5 => bytes[0] != b'0' && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        6 => {
+            bytes[0] == b'1'
+                && bytes[1] == b'0'
+                && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }
+        _ => false,
+    };
+    if !ok {
+        return Err(
+            "expected lowercase uXXXX (4 to 6 hex digits, no leading zero past 4 digits)".to_owned(),
+        );
+    }
+    let cp = u32::from_str_radix(hex, 16).map_err(|_| "invalid hex scalar".to_owned())?;
+    char::from_u32(cp).ok_or_else(|| "surrogate or out-of-range scalar".to_owned())
+}
+
+fn parse_allow(value: &OsStr) -> Result<AllowItem, String> {
+    let text = value.to_str().ok_or_else(|| {
+        let ids: Vec<&str> = PackId::ALL.iter().map(PackId::as_str).collect();
+        invalid_value("--allow", value, format!("expected {} or uXXXX[..uYYYY]", list_or(&ids)))
+    })?;
+    if let Ok(pack) = text.parse::<PackId>() {
+        return Ok(AllowItem::Pack(pack));
+    }
+    if text.starts_with('u') && !text.contains('@') {
+        let span = if let Some((lo_s, hi_s)) = text.split_once("..") {
+            let lo = parse_allow_scalar(lo_s).map_err(|e| invalid_value("--allow", value, e))?;
+            let hi = parse_allow_scalar(hi_s).map_err(|e| invalid_value("--allow", value, e))?;
+            ScalarSpan::new(lo, hi)
+                .map_err(|e| invalid_value("--allow", value, e.to_string()))?
+        } else {
+            ScalarSpan::single(
+                parse_allow_scalar(text).map_err(|e| invalid_value("--allow", value, e))?,
             )
-        })
+        };
+        return Ok(AllowItem::Span(span));
+    }
+    let ids: Vec<&str> = PackId::ALL.iter().map(PackId::as_str).collect();
+    let suggestion = did_you_mean(text, ids.iter().copied());
+    Err(invalid_value(
+        "--allow",
+        value,
+        format!("expected {} or uXXXX[..uYYYY]{suggestion}", list_or(&ids)),
+    ))
 }
 
 /// `UNIT=MAX`, `UNIT=MIN..MAX`, `UNIT=MIN..` or `UNIT=..MAX`, the bounds of a short form.
@@ -997,6 +1041,7 @@ struct PolicySelectors {
     refuse_hidden_deletions: bool,
     actions: Vec<(RuleId, Action)>,
     packs: Option<PackSet>,
+    scalars: Vec<ScalarSpan>,
     limits: Vec<(Unit, LimitBounds)>,
     bom: Option<BomMode>,
     edition: Option<OsString>,
@@ -1272,6 +1317,7 @@ impl PolicySelectors {
             || self.refuse_hidden_deletions
             || !self.actions.is_empty()
             || self.packs.is_some()
+            || !self.scalars.is_empty()
             || !self.limits.is_empty()
             || self.bom.is_some()
     }
@@ -1295,6 +1341,7 @@ impl PolicySelectors {
         let modified = self.refuse_hidden_deletions
             || !self.actions.is_empty()
             || self.packs.is_some()
+            || !self.scalars.is_empty()
             || !self.limits.is_empty()
             || self.bom.is_some();
         let file_label = match &self.base {
@@ -1303,6 +1350,7 @@ impl PolicySelectors {
             }
             _ => None,
         };
+        let mut existing_scalars: Vec<ScalarSpan> = Vec::new();
         let mut builder = match self.base {
             None => PolicyBuilder::new(edition()?),
             Some(Base::Preset(preset)) => PolicyBuilder::new(edition()?).preset(preset),
@@ -1312,19 +1360,33 @@ impl PolicySelectors {
                     Some(edition) => edition,
                     None => select_edition(self.edition.as_deref())?,
                 };
-                Policy::parse_or_expand(text.as_encoded_bytes(), edition)
-                    .map_err(|error| {
-                        policy_string_error("policy string", text.as_encoded_bytes(), &error)
-                    })?
-                    .into_builder()
+                let parsed = Policy::parse_or_expand(text.as_encoded_bytes(), edition).map_err(
+                    |error| policy_string_error("policy string", text.as_encoded_bytes(), &error),
+                )?;
+                existing_scalars = parsed.repertoire().scalar_set().spans().to_vec();
+                parsed.into_builder()
             }
-            Some(Base::File(path)) => read_policy_file(&path)?.into_builder(),
+            Some(Base::File(path)) => {
+                let parsed = read_policy_file(&path)?;
+                existing_scalars = parsed.repertoire().scalar_set().spans().to_vec();
+                parsed.into_builder()
+            }
         };
         if self.refuse_hidden_deletions {
             builder = builder.refuse_hidden_deletions();
         }
         if let Some(packs) = self.packs {
-            builder = builder.repertoire(Repertoire::packs(packs));
+            let mut repertoire = Repertoire::packs(packs);
+            for span in existing_scalars.into_iter().chain(self.scalars) {
+                repertoire = repertoire
+                    .with_scalar_range(span.start(), span.end())
+                    .map_err(|error| CliError::policy(error.to_string()))?;
+            }
+            builder = builder.repertoire(repertoire);
+        } else {
+            for span in self.scalars {
+                builder = builder.repertoire_scalar_range(span.start(), span.end());
+            }
         }
         for (rule, action) in self.actions {
             builder = builder.action(rule, action);
@@ -1338,6 +1400,9 @@ impl PolicySelectors {
         let policy = builder
             .build()
             .map_err(|error| CliError::policy(error.to_string()))?;
+        for warning in repertoire_warnings(policy.edition(), policy.repertoire()) {
+            let _ = writeln!(io::stderr(), "warning: {}", warning.message());
+        }
         Ok(Selected {
             label: file_label.unwrap_or_else(|| render::policy_label(&policy)),
             policy: Box::new(policy),
@@ -1677,13 +1742,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 once(selectors.edition.is_some())?;
                 selectors.edition = Some(value);
             }
-            "--allow" => {
-                let pack = parse_pack(&value)?;
-                match &mut selectors.packs {
+            "--allow" => match parse_allow(&value)? {
+                AllowItem::Pack(pack) => match &mut selectors.packs {
                     Some(set) => set.insert(pack),
                     None => selectors.packs = Some(PackSet::single(pack)),
-                }
-            }
+                },
+                AllowItem::Span(span) => selectors.scalars.push(span),
+            },
             "--limit" => {
                 let (unit, bounds) = parse_limit(&value)?;
                 if selectors.limits.iter().any(|&(used, _)| used == unit) {

@@ -851,12 +851,12 @@ impl Stages<'_> {
     ) -> Result<StageOutcome, Exhaustion> {
         let plan = self.policy.plan();
         let edition = plan.edition;
-        let packs = self.policy.repertoire().pack_set();
+        let repertoire = self.policy.repertoire();
         let output_limit = self.options.output_bytes();
         if self.modes.fast_path
             && plan.supports_clean_fast_path()
             && let Some(cert) =
-                crate::fast_path::try_clean_fast_path(plan, packs, decoded, output_limit)?
+                crate::fast_path::try_clean_fast_path(plan, repertoire, decoded, output_limit)?
         {
             return Ok(StageOutcome::Pass {
                 changed: false,
@@ -961,7 +961,7 @@ impl Stages<'_> {
         check(
             edition,
             plan.candidate_matchers(),
-            packs,
+            repertoire,
             candidate,
             self.start,
             &self.edit_map,
@@ -1028,7 +1028,7 @@ impl Stages<'_> {
                 check(
                     edition,
                     plan.output_matchers_after_nfc(),
-                    packs,
+                    repertoire,
                     output,
                     self.start,
                     &self.edit_map,
@@ -1040,7 +1040,7 @@ impl Stages<'_> {
                 check(
                     edition,
                     plan.postcondition_matchers(),
-                    packs,
+                    repertoire,
                     output,
                     self.start,
                     &self.edit_map,
@@ -1123,7 +1123,7 @@ impl Stages<'_> {
 fn check(
     edition: Edition,
     matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
-    packs: Option<&crate::PackSet>,
+    repertoire: &crate::Repertoire,
     text: &str,
     start: Start,
     edit_map: &EditMap,
@@ -1132,7 +1132,7 @@ fn check(
     acct: &mut Accounting<'_>,
 ) -> Result<(), Exhaustion> {
     for entry in matchers {
-        let matcher = Matcher::of(entry.matcher, packs)?;
+        let matcher = Matcher::of(entry.matcher, repertoire)?;
         matchers::run(edition, text, start, matcher, acct, |event, _| {
             let Event::Complete { span, kind, .. } = event else {
                 return Ok(());
@@ -1664,17 +1664,13 @@ mod tests {
         // A shorter repertoire match sorts before a longer rule match at the same start.
         let latin = PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
-            .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
+            .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
             .build()
             .unwrap();
-        let refused = refuse(&latin, "a\u{E0068}\u{E0069}", &OPTIONS);
+        let refused = refuse(&latin, "\u{0430}b", &OPTIONS);
         assert_eq!(
             witnesses(&refused),
-            [
-                "repertoire@1 E[1,5)",
-                "tag-payloads@1 E[1,9)",
-                "repertoire@1 E[5,9)"
-            ]
+            ["repertoire@1 E[0,2)", "mixed-script-words@1 E[0,3)"]
         );
     }
 
@@ -2180,7 +2176,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(latin, 1384);
-        assert_eq!(union, 36528);
+        assert_eq!(latin, 1402);
+        assert_eq!(union, 36546);
     }
 }

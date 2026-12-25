@@ -290,21 +290,9 @@ fn rule_conflict_and_limit_refusals_locate_every_violation() {
                 exact(0, 1)
             ),
             (
-                Reason::OutsideRepertoire {
-                    kind: MatchKind::OutsideRepertoire { scalar: '\x03' }
-                },
-                exact(0, 1)
-            ),
-            (
                 Reason::Rule {
                     id: RuleId::BIDI_CONTROLS_V1,
                     kind: scalar_kind('\u{202E}'),
-                },
-                exact(2, 5)
-            ),
-            (
-                Reason::OutsideRepertoire {
-                    kind: MatchKind::OutsideRepertoire { scalar: '\u{202E}' }
                 },
                 exact(2, 5)
             ),

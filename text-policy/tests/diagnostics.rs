@@ -50,7 +50,7 @@ fn username() -> Policy {
 fn one_character_found_by_three_reasons_is_one_finding() {
     let policy = username();
     let refused = refuse(&policy, "Al\u{200B}ice");
-    assert_eq!(refused.total(), 3);
+    assert_eq!(refused.total(), 2);
     let findings = refused.findings(policy.edition());
     assert_eq!(findings.len(), 1);
     let finding = findings.get(0).unwrap();
@@ -58,14 +58,7 @@ fn one_character_found_by_three_reasons_is_one_finding() {
     assert_eq!(finding.scalar(), Some('\u{200B}'));
     assert_eq!(finding.name().as_deref(), Some("ZERO WIDTH SPACE"));
     let ids: Vec<_> = finding.reasons().map(catalogue::reason_id).collect();
-    assert_eq!(
-        ids,
-        [
-            "invisibles@1",
-            "paste-debris@1",
-            "repertoire:outside_repertoire"
-        ]
-    );
+    assert_eq!(ids, ["invisibles@1", "paste-debris@1"]);
     assert_eq!(
         finding.explanation().unwrap().next_step,
         catalogue::rule(RuleId::INVISIBLES_V1).next_step
@@ -438,7 +431,6 @@ fn an_emoji_outside_the_packs_names_the_repertoire_that_takes_it() {
         ids,
         [
             "repertoire:emoji",
-            "repertoire:outside_repertoire",
             "repertoire:emoji",
             "repertoire:outside_repertoire",
         ]

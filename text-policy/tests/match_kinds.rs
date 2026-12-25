@@ -163,7 +163,7 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     (
         "east-asian-text@1",
         "a\u{3000}b",
-        &["outside_repertoire", "ideographic_space_context"],
+        &["outside_repertoire"],
     ),
 ];
 

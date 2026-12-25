@@ -40,6 +40,21 @@ pub use suggest::{
     CodePageChoice, InLine, MAX_TRIALS, Manual, Suggestion, Trial, suggest_cleaning,
 };
 
+/// Whether `scalar` has a compatibility decomposition under `edition` (i.e., NFKC changes it),
+/// falling back to the policy property tables when the transform compatibility tables are absent
+/// for `edition`.
+pub fn has_compatibility_decomposition(edition: Edition, scalar: char) -> bool {
+    if compat::available(edition) {
+        return compat::compatibility(scalar).is_some();
+    }
+    let tables = edition.tables();
+    let cp = u32::from(scalar);
+    crate::range_value(tables.compatibility_notes, scalar)
+        || crate::range_value(tables.styled_compatibility, scalar).is_some()
+        || crate::range_value(tables.width_forms, scalar)
+        || tables.latin_ligatures.iter().any(|&(lig, _)| lig == cp)
+}
+
 /// The `ascii-punctuation` table, in scalar order: curly quotation marks and apostrophes, the
 /// figure, en and em dashes, and the ellipsis. Other punctuation is left alone.
 pub const ASCII_PUNCTUATION: &[(char, &str)] = &[
