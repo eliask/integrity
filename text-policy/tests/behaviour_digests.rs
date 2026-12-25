@@ -24,6 +24,10 @@
 //!   `behaviour_digests_with_contexts` digests them; `scripts/gate.sh --full` runs it.
 //! - `texts`: the `text` of every example in `catalogue.toml` in file order, then every corpus
 //!   fixture in `tools/corpus/fixtures/attention-1.jsonl` in file order.
+//! - `spellings`: the code points of every case in `tests/fixtures/invisibles/audit-cases.txt`
+//!   whose writing system is listed in [`SPELLING_GROUPS`], the Indic scripts, Sinhala, Ol Chiki
+//!   and Mongolian, in file order; each alone, then followed by a space and its own first scalar,
+//!   so a joiner the case ends with is also probed before the next word.
 //!
 //! # Subjects and listings
 //!
@@ -41,6 +45,9 @@
 //! - `field/FIELD:REPERTOIRE`: the decisions of admission by the named field with an
 //!   unrestricted repertoire (`any`) or with `latin-text@1`. A probe accepted unchanged has no line.
 //!   Otherwise the line goes on with `repair` and the accepted text escaped, or with `refuse`.
+//! - `review`: what the review, `review@1`, gives a probe read as a string, with no line when it
+//!   finds nothing: `clear` or `attention`, then each reason with a location in rank order as
+//!   `ID=COUNT`. Only the `texts` and `spellings` groups have it.
 //! - `refusal/FIELD:REPERTOIRE`: why that field refuses. A probe it does not refuse has no
 //!   line. Otherwise the line goes on with the failing stage (`repair:RULE` for a preliminary
 //!   repair) and every kept violation in order, each `SUBJECT@LOCATION`. The subject is a rule
@@ -76,6 +83,7 @@ use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
 use text_policy::Edition;
+use text_policy::inspection::review::{Medium, ReviewOutcome, ReviewRequest, review};
 use text_policy::inspection::{
     DetailRequest, FeatureKind, InspectionOutcome, InspectionRequest, Vocabulary, inspect,
 };
@@ -107,21 +115,40 @@ const CONTEXTS: [char; 12] = [
     '\u{1F468}',
 ];
 
+/// The writing systems of the audit cases the `spellings` group probes: the scripts whose joiner
+/// and zero-width-space spellings rounds 4C and 5 decided case by case.
+const SPELLING_GROUPS: [&str; 12] = [
+    "Bengali",
+    "Devanagari",
+    "Gujarati",
+    "Gurmukhi",
+    "Kannada",
+    "Malayalam",
+    "Mongolian",
+    "Ol Chiki",
+    "Oriya",
+    "Sinhala",
+    "Tamil",
+    "Telugu",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Group {
     Scalars,
     Contexts,
     Texts,
+    Spellings,
 }
 
 impl Group {
-    const ALL: [Self; 3] = [Self::Scalars, Self::Contexts, Self::Texts];
+    const ALL: [Self; 4] = [Self::Scalars, Self::Contexts, Self::Texts, Self::Spellings];
 
     const fn name(self) -> &'static str {
         match self {
             Self::Scalars => "scalars",
             Self::Contexts => "contexts",
             Self::Texts => "texts",
+            Self::Spellings => "spellings",
         }
     }
 }
@@ -468,6 +495,39 @@ fn field_digests(
         .collect()
 }
 
+/// The `review` listing: each probe the review finds something in, its outcome and reasons.
+fn review_digest(group: Group, probes: &mut ProbeSource<'_>) -> Digest {
+    let request = ReviewRequest::new(Edition::U18_0_2026, Medium::String).unwrap();
+    let mut listing = Listing::new(REVIEW, group);
+    let mut line = String::new();
+    probes(&mut |text| {
+        let ReviewOutcome::Complete(review) = review(text, &request, &OPTIONS).unwrap() else {
+            panic!("review of {text:?} did not complete");
+        };
+        let mut reasons = review.reason_counts().peekable();
+        if reasons.peek().is_none() {
+            return;
+        }
+        line.clear();
+        escape(&mut line, text);
+        let _ = write!(line, " {}", review.outcome().id());
+        for (reason, count) in reasons {
+            let _ = write!(line, " {}={count}", reason.id());
+        }
+        listing.line(&line);
+    });
+    let (lines, hex) = listing.finish();
+    Digest {
+        subject: REVIEW.to_owned(),
+        group,
+        lines,
+        hex,
+    }
+}
+
+/// The subject of the review listing.
+const REVIEW: &str = "review";
+
 /// `refusal/FIELD:REPERTOIRE` for `field/FIELD:REPERTOIRE`.
 fn refusal_subject(field: &str) -> String {
     format!("refusal/{}", field.strip_prefix("field/").unwrap())
@@ -532,13 +592,43 @@ fn texts() -> Vec<String> {
     texts
 }
 
-/// Compute the digests of `groups`, with a thread for the matchers and one for each field per group.
+/// The `spellings` group: each audit case of [`SPELLING_GROUPS`] alone, then followed by a space
+/// and its own first scalar.
+fn spellings() -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cases =
+        std::fs::read_to_string(root.join("tests/fixtures/invisibles/audit-cases.txt")).unwrap();
+    let mut texts = Vec::new();
+    for line in cases.lines() {
+        let columns: Vec<&str> = line.split('|').collect();
+        if line.starts_with('#') || columns.len() < 7 || !SPELLING_GROUPS.contains(&columns[3]) {
+            continue;
+        }
+        let text: String = columns[6]
+            .split(' ')
+            .map(|hex| char::from_u32(u32::from_str_radix(hex, 16).unwrap()).unwrap())
+            .collect();
+        let next_word = format!("{text} {}", text.chars().next().unwrap());
+        texts.extend([text, next_word]);
+    }
+    assert!(
+        texts.len() >= 160,
+        "found only {} spelling probes",
+        texts.len()
+    );
+    texts
+}
+
+/// Compute the digests of `groups`, with a thread for the matchers, one for the review and one
+/// for each field per group.
 fn compute(groups: &[Group]) -> Vec<Digest> {
     let matchers = Matchers::new();
     let fields = fields();
     let texts = texts();
+    let spellings = spellings();
     let probe = |group: Group| {
         let texts = &texts;
+        let spellings = &spellings;
         move |visit: &mut dyn FnMut(&str)| match group {
             Group::Scalars => {
                 let mut buffer = [0; 4];
@@ -568,6 +658,11 @@ fn compute(groups: &[Group]) -> Vec<Digest> {
                     visit(text);
                 }
             }
+            Group::Spellings => {
+                for text in spellings {
+                    visit(text);
+                }
+            }
         }
     };
     let mut digests = std::thread::scope(|scope| {
@@ -576,6 +671,9 @@ fn compute(groups: &[Group]) -> Vec<Digest> {
             let probe = &probe;
             let matchers = &matchers;
             workers.push(scope.spawn(move || matchers.digest(group, &mut probe(group))));
+            if matches!(group, Group::Texts | Group::Spellings) {
+                workers.push(scope.spawn(move || vec![review_digest(group, &mut probe(group))]));
+            }
             for (subject, profile) in &fields {
                 workers.push(
                     scope.spawn(move || field_digests(subject, profile, group, &mut probe(group))),
@@ -592,6 +690,7 @@ fn compute(groups: &[Group]) -> Vec<Digest> {
         .subjects
         .iter()
         .map(|subject| subject.id.clone())
+        .chain([REVIEW.to_owned()])
         .chain(
             fields
                 .iter()
@@ -765,7 +864,7 @@ fn check(groups: &[Group]) {
 
 #[test]
 fn behaviour_digests() {
-    check(&[Group::Scalars, Group::Texts]);
+    check(&[Group::Scalars, Group::Texts, Group::Spellings]);
 }
 
 #[test]
