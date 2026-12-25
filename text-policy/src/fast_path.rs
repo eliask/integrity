@@ -139,12 +139,18 @@ pub(crate) fn try_clean_fast_path(
 
 fn reduce_pairs_source(prev: &[u8], curr: &[u8]) -> (bool, usize) {
     let mut acc = [0u8; 32];
-    let mut cr_total = 0usize;
+    let mut cr_acc = [0u8; 32];
     let (p_chunks, p_rem) = prev.as_chunks::<32>();
     let (c_chunks, c_rem) = curr.as_chunks::<32>();
+    // BLOCK is 256 (8 chunks of 32), so each lane holds at most 8 and wrapping_add never wraps.
+    // Using wrapping_add avoids per-byte overflow-check branches under release overflow-checks.
     for (p_arr, c_arr) in p_chunks.iter().zip(c_chunks.iter()) {
-        let mut cr_chunk = 0u8;
-        for ((dst, &p), &x) in acc.iter_mut().zip(p_arr.iter()).zip(c_arr.iter()) {
+        for (((dst, cr_dst), &p), &x) in acc
+            .iter_mut()
+            .zip(cr_acc.iter_mut())
+            .zip(p_arr.iter())
+            .zip(c_arr.iter())
+        {
             let outside = u8::from(x.wrapping_sub(32) > 94)
                 & u8::from(x != b'\n')
                 & u8::from(x != b'\t')
@@ -152,13 +158,14 @@ fn reduce_pairs_source(prev: &[u8], curr: &[u8]) -> (bool, usize) {
             let is_cr = u8::from(p == b'\r');
             let bad_cr = is_cr & u8::from(x != b'\n');
             *dst |= outside | bad_cr;
-            cr_chunk += is_cr;
+            *cr_dst = cr_dst.wrapping_add(is_cr);
         }
-        cr_total += usize::from(cr_chunk);
     }
     let mut bad = 0u8;
-    for &v in &acc {
+    let mut cr_total = 0usize;
+    for (&v, &cr) in acc.iter().zip(cr_acc.iter()) {
         bad |= v;
+        cr_total = cr_total.wrapping_add(usize::from(cr));
     }
     for (&p, &x) in p_rem.iter().zip(c_rem.iter()) {
         let outside = u8::from(x.wrapping_sub(32) > 94)
@@ -168,7 +175,7 @@ fn reduce_pairs_source(prev: &[u8], curr: &[u8]) -> (bool, usize) {
         let is_cr = u8::from(p == b'\r');
         let bad_cr = is_cr & u8::from(x != b'\n');
         bad |= outside | bad_cr;
-        cr_total += usize::from(is_cr);
+        cr_total = cr_total.wrapping_add(usize::from(is_cr));
     }
     (bad != 0, cr_total)
 }
