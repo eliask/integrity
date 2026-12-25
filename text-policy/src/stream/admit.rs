@@ -1695,6 +1695,8 @@ impl PendingConflicts {
 
 struct StageState {
     rule: RuleId,
+    /// `prelim_bit(rule)`, the stage's bit in a trigger mask.
+    bit: u16,
     seg: Option<StreamingSegCheck>,
     ctx: RepairContext,
     in_offset: u64,
@@ -1821,6 +1823,7 @@ impl PrelimStage {
             repair,
             state: StageState {
                 rule,
+                bit: prelim_bit(rule),
                 seg: None,
                 ctx: RepairContext::new(),
                 in_offset: 0,
@@ -1848,16 +1851,133 @@ impl PrelimStage {
         if offset > 0 {
             self.state.needs_seed = true;
         }
-        if let PrelimRepair::OuterWhitespace(m) = &mut self.repair
-            && offset > 0
-        {
-            m.mark_seen_non_ws();
-        }
+        self.sync_repair_clean_ascii(offset);
         if let Some(last) = last3[2]
             && self.state.needs_seg
         {
             let _ = self.state.prefix_b.starts_cluster(last);
             self.state.prefix_cluster_start = offset.saturating_sub(1);
+        }
+    }
+
+    /// The repair machine's part of [`Self::sync_clean_ascii`], for a stage whose state the
+    /// [`LeadState`] keeps.
+    fn sync_repair_clean_ascii(&mut self, offset: u64) {
+        if let PrelimRepair::OuterWhitespace(m) = &mut self.repair
+            && offset > 0
+        {
+            m.mark_seen_non_ws();
+        }
+    }
+
+    /// Whether this stage passes `trig`'s scalar through unchanged without running its repair.
+    #[inline]
+    fn bypasses(&self, trig: u16) -> bool {
+        self.repair.is_idle() && (trig & self.state.bit) == 0
+    }
+}
+
+/// The state every preliminary stage tracks while it has seen exactly the decoded input, edited
+/// nothing and holds nothing: its repair context, offsets and grapheme prefix are then the same
+/// for all such stages. The engine keeps one copy, advanced once per input scalar, for the stages
+/// in `AdmitEngine::synced`, instead of advancing each stage's own copy. A stage takes its own
+/// copy (`materialize`) before it runs its repair or falls behind the input, and shares again once
+/// its own state equals this one.
+#[derive(Clone, Copy)]
+struct LeadState {
+    ctx: RepairContext,
+    offset: u64,
+    prefix_b: grapheme::Boundaries,
+    prefix_cluster_start: u64,
+}
+
+impl LeadState {
+    fn new(edition: Edition) -> Self {
+        Self {
+            ctx: RepairContext::new(),
+            offset: 0,
+            prefix_b: edition.unicode().grapheme_boundaries(),
+            prefix_cluster_start: 0,
+        }
+    }
+
+    /// What a bypassed stage after the first does with `ch` (stage 0 differs only when it reads a
+    /// leading U+FEFF as a signature, which the caller handles).
+    #[inline]
+    fn advance(&mut self, ch: char, facts: ScalarFacts, step: u64, is_mark: bool) {
+        let s = self.offset;
+        self.offset = s.saturating_add(step);
+        if self.prefix_b.starts_cluster_props(facts.props) {
+            self.prefix_cluster_start = s;
+        }
+        self.ctx.advance(ch, is_mark, Start::Later);
+    }
+
+    /// What [`PrelimStage::sync_clean_ascii`] does to the state of a stage that tracks a prefix.
+    fn sync_clean_ascii(&mut self, offset: u64, last3: [Option<char>; 3]) {
+        self.offset = offset;
+        self.ctx.sync_clean_ascii(offset > 0, last3);
+        if let Some(last) = last3[2] {
+            let _ = self.prefix_b.starts_cluster(last);
+            self.prefix_cluster_start = offset.saturating_sub(1);
+        }
+    }
+
+    /// Whether `state` is exactly what this lead holds, so the stage can share it from here on.
+    fn matches(&self, state: &StageState) -> bool {
+        !state.any_edit
+            && state.seg.is_none()
+            && state.in_offset == self.offset
+            && state.out_offset == self.offset
+            && state.ctx == self.ctx
+            && (!state.needs_seg
+                || (state.prefix_b == self.prefix_b
+                    && state.prefix_cluster_start == self.prefix_cluster_start))
+    }
+
+    /// Give `state` its own copy of the shared state. A stage that shared the lead over at least
+    /// one scalar bypassed it, so it reseeds its repair machine when it next runs.
+    fn materialize_into(&self, state: &mut StageState) {
+        state.ctx = self.ctx;
+        state.in_offset = self.offset;
+        state.out_offset = self.offset;
+        if state.needs_seg {
+            state.prefix_b = self.prefix_b;
+            state.prefix_cluster_start = self.prefix_cluster_start;
+        }
+        if self.offset > 0 {
+            state.needs_seed = true;
+        }
+    }
+}
+
+/// The bits of the first `len` stages.
+const fn stage_mask(len: usize) -> u16 {
+    if len >= 16 {
+        u16::MAX
+    } else {
+        (1u16 << len) - 1
+    }
+}
+
+/// Give each stage from `from` on that shares `lead` its own copy of it.
+fn materialize_from(
+    stages: &mut [Option<PrelimStage>],
+    from: usize,
+    lead: &LeadState,
+    synced: &mut u16,
+) {
+    let pending = *synced >> from;
+    if pending == 0 {
+        return;
+    }
+    for (rel, stage) in stages.iter_mut().enumerate().skip(from) {
+        let bit = 1u16 << rel;
+        if *synced & bit != 0
+            && let Some(stage) = stage
+        {
+            lead.materialize_into(&mut stage.state);
+            *synced &= !bit;
         }
     }
 }
@@ -2255,6 +2375,101 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
     }
 }
 
+/// Advance an idle stage over one scalar it passes through unchanged.
+#[inline]
+fn bypass_stage<S: AdmitSink>(
+    stage: &mut PrelimStage,
+    stage_idx: usize,
+    stage_start: Start,
+    ch: char,
+    facts: ScalarFacts,
+    tail: &mut PipelineTail<'_, S>,
+    acct: &mut Accounting<'_>,
+) -> Result<(), Exhaustion> {
+    let step = ch.len_utf8() as u64;
+    let rule = stage.state.rule;
+    let s = stage.state.in_offset;
+    stage.state.in_offset = s.saturating_add(step);
+    stage.state.out_offset = stage.state.out_offset.saturating_add(step);
+    if let Some(seg) = &mut stage.state.seg {
+        let mut buf = [0u8; 4];
+        let mut on_conflict =
+            |conf: RepairConflict, a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
+                tail.sink.on_repair_conflict(stage_idx, rule, conf, a)
+            };
+        seg.push_keep(s, ch.encode_utf8(&mut buf), acct, &mut on_conflict)?;
+    }
+    // `line-end-whitespace@1` reseeds its mark check from the prefix even after it has edited.
+    if stage.state.needs_seg
+        && (!stage.state.any_edit || rule == RuleId::LINE_END_WHITESPACE_V1)
+        && stage.state.prefix_b.starts_cluster_props(facts.props)
+    {
+        stage.state.prefix_cluster_start = s;
+    }
+    stage.state.ctx.advance(ch, facts.is_mark(), stage_start);
+    stage.state.needs_seed = true;
+    Ok(())
+}
+
+/// Run the repair of `stages[rel]` on one scalar, forwarding what it emits through the stages
+/// after it.
+fn run_stage<S: AdmitSink>(
+    edition: Edition,
+    stages: &mut [Option<PrelimStage>],
+    rel: usize,
+    stage_idx: usize,
+    stage_start: Start,
+    ch: char,
+    facts: ScalarFacts,
+    tail: &mut PipelineTail<'_, S>,
+    acct: &mut Accounting<'_>,
+) -> Result<(), Exhaustion> {
+    let Some((Some(stage), rest)) = stages.get_mut(rel..).and_then(<[_]>::split_first_mut) else {
+        return tail.push_cand_scalar_precomputed(ch, facts, acct);
+    };
+    let rule = stage.state.rule;
+    let state = &mut stage.state;
+    let repair = &mut stage.repair;
+    let s = state.in_offset;
+    let e = s.saturating_add(ch.len_utf8() as u64);
+    state.in_offset = e;
+    state.seed_if_needed(repair);
+    let prev_non_mark = state.ctx.prev_non_mark;
+    let mut pending = PendingConflicts::new();
+    let mut emit = |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
+        handle_stage_chunk(edition, state, rest, stage_idx, c, tail, a)
+    };
+    let mut on_conflict =
+        |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
+            pending.push(conf);
+            Ok(true)
+        };
+    repair.push_scalar(
+        ch,
+        facts,
+        s,
+        e,
+        prev_non_mark,
+        acct,
+        &mut emit,
+        &mut on_conflict,
+    )?;
+    state.ctx.advance(ch, facts.is_mark(), stage_start);
+    // Once `line-end-whitespace@1` has edited, its output no longer tracks the prefix of its
+    // input, so the prefix it reseeds from on waking comes from its own mark check whenever it
+    // goes idle.
+    if state.any_edit
+        && let PrelimRepair::LineEndWhitespace(m) = repair
+        && m.is_idle()
+    {
+        (state.prefix_b, state.prefix_cluster_start) = m.boundaries();
+    }
+    if !pending.is_empty() {
+        pending.drain_into(stage_idx, rule, &mut tail.sink, acct)?;
+    }
+    Ok(())
+}
+
 /// Forward a single scalar with precomputed `ScalarFacts` through `stages` using a flat
 /// per-stage idle bypass, recursing into `handle_stage_chunk` only for an active or triggered
 /// stage.
@@ -2271,92 +2486,106 @@ fn forward_scalar_from<S: AdmitSink>(
         return tail.push_cand_scalar_precomputed(ch, facts, acct);
     }
     let trig = prelim_trigger_mask(edition, ch, facts, tail.enabled_prelim_mask);
-    let step = ch.len_utf8() as u64;
-    let is_mark = facts.is_mark();
-    let mut rel = 0usize;
-    let len = stages.len();
-    while rel < len {
+    for rel in 0..stages.len() {
         let stage_idx = base_idx + rel;
         let stage_start = if stage_idx == 0 {
             tail.start_mode
         } else {
             Start::Later
         };
-        let bypass = match stages.get_mut(rel) {
-            Some(Some(stage)) => {
-                let rule = stage.state.rule;
-                stage.repair.is_idle()
-                    && (trig & prelim_bit(rule)) == 0
-                    && (!stage.state.any_edit || rule != RuleId::LINE_END_WHITESPACE_V1)
-            }
-            _ => {
-                rel += 1;
-                continue;
-            }
+        let Some(Some(stage)) = stages.get_mut(rel) else {
+            continue;
         };
-        if bypass {
-            if let Some(Some(stage)) = stages.get_mut(rel) {
-                let rule = stage.state.rule;
-                let s = stage.state.in_offset;
-                stage.state.in_offset = s.saturating_add(step);
-                stage.state.out_offset = stage.state.out_offset.saturating_add(step);
-                if let Some(seg) = &mut stage.state.seg {
-                    let mut buf = [0u8; 4];
-                    let mut on_conflict = |conf: RepairConflict,
-                                           a: &mut Accounting<'_>|
-                     -> Result<bool, Exhaustion> {
-                        tail.sink.on_repair_conflict(stage_idx, rule, conf, a)
-                    };
-                    seg.push_keep(s, ch.encode_utf8(&mut buf), acct, &mut on_conflict)?;
-                } else if stage.state.needs_seg
-                    && !stage.state.any_edit
-                    && stage.state.prefix_b.starts_cluster_props(facts.props)
-                {
-                    stage.state.prefix_cluster_start = s;
-                }
-                stage.state.ctx.advance(ch, is_mark, stage_start);
-                stage.state.needs_seed = true;
-            }
-            rel += 1;
+        if stage.bypasses(trig) {
+            bypass_stage(stage, stage_idx, stage_start, ch, facts, tail, acct)?;
             continue;
         }
-        let Some((Some(stage), rest)) = stages.get_mut(rel..).and_then(<[_]>::split_first_mut)
-        else {
-            break;
-        };
-        let rule = stage.state.rule;
-        let state = &mut stage.state;
-        let repair = &mut stage.repair;
-        let s = state.in_offset;
-        let e = s.saturating_add(step);
-        state.in_offset = e;
-        state.seed_if_needed(repair);
-        let prev_non_mark = state.ctx.prev_non_mark;
-        let mut pending = PendingConflicts::new();
-        let mut emit = |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-            handle_stage_chunk(edition, state, rest, stage_idx, c, tail, a)
-        };
-        let mut on_conflict =
-            |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
-                pending.push(conf);
-                Ok(true)
-            };
-        repair.push_scalar(
+        return run_stage(
+            edition,
+            stages,
+            rel,
+            stage_idx,
+            stage_start,
             ch,
             facts,
-            s,
-            e,
-            prev_non_mark,
+            tail,
             acct,
-            &mut emit,
-            &mut on_conflict,
-        )?;
-        state.ctx.advance(ch, is_mark, stage_start);
-        if !pending.is_empty() {
-            pending.drain_into(stage_idx, rule, &mut tail.sink, acct)?;
+        );
+    }
+    tail.push_cand_scalar_precomputed(ch, facts, acct)
+}
+
+/// Forward one input scalar through every stage, as [`forward_scalar_from`] does from stage 0,
+/// letting the stages in `synced` share `lead`: a bypassed stage there costs nothing, and the lead
+/// advances once for all of them.
+fn forward_input_scalar<S: AdmitSink>(
+    edition: Edition,
+    stages: &mut [Option<PrelimStage>],
+    lead: &mut LeadState,
+    synced: &mut u16,
+    ch: char,
+    facts: ScalarFacts,
+    tail: &mut PipelineTail<'_, S>,
+    acct: &mut Accounting<'_>,
+) -> Result<(), Exhaustion> {
+    if stages.is_empty() {
+        return tail.push_cand_scalar_precomputed(ch, facts, acct);
+    }
+    let trig = prelim_trigger_mask(edition, ch, facts, tail.enabled_prelim_mask);
+    let step = ch.len_utf8() as u64;
+    let is_mark = facts.is_mark();
+    if *synced & 1 != 0 && !lead.ctx.seen_any && tail.start_mode == Start::Input && ch == '\u{FEFF}'
+    {
+        // Stage 0 reads a leading U+FEFF as a signature in its context; the lead does not.
+        materialize_from(stages, 0, lead, synced);
+    }
+    if trig == 0 && *synced == stage_mask(stages.len()) {
+        lead.advance(ch, facts, step, is_mark);
+        return tail.push_cand_scalar_precomputed(ch, facts, acct);
+    }
+    let mut prior_unedited = true;
+    for rel in 0..stages.len() {
+        let bit = 1u16 << rel;
+        let stage_start = if rel == 0 {
+            tail.start_mode
+        } else {
+            Start::Later
+        };
+        let Some(Some(stage)) = stages.get_mut(rel) else {
+            continue;
+        };
+        if *synced & bit != 0 {
+            if trig & stage.state.bit == 0 {
+                continue;
+            }
+            materialize_from(stages, rel, lead, synced);
+        } else if stage.bypasses(trig) {
+            if prior_unedited && lead.matches(&stage.state) {
+                stage.state.needs_seed = true;
+                *synced |= bit;
+            } else {
+                prior_unedited &= !stage.state.any_edit;
+                bypass_stage(stage, rel, stage_start, ch, facts, tail, acct)?;
+            }
+            continue;
+        } else {
+            materialize_from(stages, rel + 1, lead, synced);
         }
+        run_stage(
+            edition,
+            stages,
+            rel,
+            rel,
+            stage_start,
+            ch,
+            facts,
+            tail,
+            acct,
+        )?;
+        lead.advance(ch, facts, step, is_mark);
         return Ok(());
     }
+    lead.advance(ch, facts, step, is_mark);
     tail.push_cand_scalar_precomputed(ch, facts, acct)
 }
 
@@ -2531,6 +2760,10 @@ pub(crate) struct AdmitEngine<'p, S: AdmitSink> {
     edition: Edition,
     stages: [Option<PrelimStage>; MAX_PRELIM],
     stages_len: usize,
+    /// The state the stages in `synced` share.
+    lead: LeadState,
+    /// Bit `i` set: stage `i` reads its context, offsets and prefix from `lead`, not its own.
+    synced: u16,
     tail: PipelineTail<'p, S>,
 }
 
@@ -2631,6 +2864,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             edition,
             stages,
             stages_len,
+            lead: LeadState::new(edition),
+            synced: stage_mask(stages_len),
             tail: PipelineTail {
                 edition,
                 policy,
@@ -2683,9 +2918,15 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     ) -> Result<(), Exhaustion> {
         self.tail.fast_active = false;
         let offset = self.tail.cand_offset;
-        for st in self.stages.iter_mut().take(self.stages_len).flatten() {
-            st.sync_clean_ascii(offset, last_bytes);
+        for (rel, st) in self.stages.iter_mut().take(self.stages_len).enumerate() {
+            let Some(st) = st else { continue };
+            if self.synced & (1u16 << rel) != 0 {
+                st.sync_repair_clean_ascii(offset);
+            } else {
+                st.sync_clean_ascii(offset, last_bytes);
+            }
         }
+        self.lead.sync_clean_ascii(offset, last_bytes);
         self.tail.cand_dispatcher.sync_after_clean_ascii(
             usize::try_from(offset).unwrap_or(0),
             last_bytes,
@@ -2715,7 +2956,16 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     fn feed_scalar_cold(&mut self, ch: char, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
         let facts = ScalarFacts::of(self.edition, ch);
         let stages = self.stages.get_mut(..self.stages_len).unwrap_or(&mut []);
-        forward_scalar_from(self.edition, stages, 0, ch, facts, &mut self.tail, acct)
+        forward_input_scalar(
+            self.edition,
+            stages,
+            &mut self.lead,
+            &mut self.synced,
+            ch,
+            facts,
+            &mut self.tail,
+            acct,
+        )
     }
 
     pub(crate) fn feed_str(
@@ -2930,6 +3180,9 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         // Finish preliminary stages in order, draining each into downstream stages.
         let edition = self.edition;
         let n = self.stages_len;
+        if let Some(stages) = self.stages.get_mut(..n) {
+            materialize_from(stages, 0, &self.lead, &mut self.synced);
+        }
         for idx in 0..n {
             if let Some(slice) = self.stages.get_mut(idx..n)
                 && let Some((Some(stage), rest)) = slice.split_first_mut()

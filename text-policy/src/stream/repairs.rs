@@ -374,7 +374,7 @@ fn common_edge(
 // Sliding minimal context for waking idle repair machines
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RepairContext {
     pub(crate) prev: Option<char>,
     pub(crate) prev2: Option<char>,
@@ -1529,6 +1529,12 @@ impl LineEndWhitespaceRepair {
 
     pub(crate) fn seed_boundaries(&mut self, boundaries: grapheme::Boundaries, cluster_start: u64) {
         self.marks_check.seed(boundaries, cluster_start);
+    }
+
+    /// The grapheme state and current cluster start of the input so far, what
+    /// [`Self::seed_boundaries`] takes.
+    pub(crate) const fn boundaries(&self) -> (grapheme::Boundaries, u64) {
+        (self.marks_check.boundaries, self.marks_check.cluster_start)
     }
 
     pub(crate) fn push_scalar(

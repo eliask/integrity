@@ -67,6 +67,16 @@ impl Boundaries {
     }
 }
 
+/// Two scanners are equal when they belong to the same edition and are in the same state, so
+/// they answer every later scalar alike.
+impl PartialEq for Boundaries {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.backend, other.backend) && self.state == other.state
+    }
+}
+
+impl Eq for Boundaries {}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct InvalidCluster;
