@@ -7,7 +7,7 @@ Choose a configuration for your field and renderer, then use the failure classes
 ## Choose a configuration
 
 1. Use `prose@1` for multiline body text, `label@1` for compact single-line labels and display names, and `source@1` for literal source code and configuration files.
-2. Choose a repertoire. A policy allows any writing system unless it selects writing-system packs (`PackSet`, such as `latin-text@1`, which includes the Hawaiian ʻokina). Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling.
+2. Choose a repertoire. A policy allows any writing system unless it selects writing-system packs (`PackSet`, such as `latin-text@1`, which includes the Hawaiian ʻokina). Use a separate identifier policy, such as the UTS #39 identifier profile, for account identifiers, and inspect legal name records without repairs to preserve their exact spelling.
 3. Match the renderer. Use plain `prose@1` for multiline text shown as plain text, where LF makes a line break and interior spacing is visible, and permit `line-end-whitespace@1` for CommonMark bodies. `label@1` assumes trimmed edges and one visible space between words; for a required name, add a minimum of one grapheme.
 4. When the receiving platform counts length its own way, set limits in its `Unit` (`bytes`, `scalars`, `utf16`, or `graphemes`) and check the accepted text before anything shortens it. [Adapter guidance](../text-policy/docs/destinations.md) · [Destination results](../destinations/README.md)
 5. Set input, output and storage caps with `Options`.

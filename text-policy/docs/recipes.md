@@ -121,7 +121,7 @@ printf '%s' "$name" | text-inspect --policy label@1 --limit graphemes=1..64 --wr
 <stdin>:1:1: error[mixed-script-words@1]: U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word
 ```
 
-Add `--allow latin-text@1` to accept Latin letters only. A display name is not an account identifier: for usernames, use an identifier profile such as PRECIS. [Choose a field profile](../README.md#choose-a-field-profile)
+Add `--allow latin-text@1` to accept Latin letters only. A display name is not an account identifier: for usernames, use an identifier profile such as the UTS #39 identifier profile. [Choose a field profile](../README.md#choose-a-field-profile)
 
 ## Check a comment body
 

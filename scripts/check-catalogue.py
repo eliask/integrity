@@ -496,7 +496,7 @@ def render(catalogue, allowed, passed):
         "and `source@1` for literal source code and configuration files.\n"
         "2. Choose a repertoire. A policy allows any writing system unless it selects writing-system packs "
         "(`PackSet`, such as `latin-text@1`, which includes the Hawaiian ʻokina). "
-        "Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records "
+        "Use a separate identifier policy, such as the UTS #39 identifier profile, for account identifiers, and inspect legal name records "
         "without repairs to preserve their exact spelling.\n"
         "3. Match the renderer. Use plain `prose@1` for multiline text shown as plain text, where LF makes a "
         "line break and interior spacing is visible, and permit `line-end-whitespace@1` for CommonMark bodies. "
