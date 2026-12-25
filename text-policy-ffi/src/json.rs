@@ -68,22 +68,34 @@ pub(crate) fn editions(out: &mut Sink<'_>) -> fmt::Result {
     out.write_char(']')
 }
 
-/// `{"error":"invalid_utf8","format":"inspection-experimental-3","location":{...}}`: where an
-/// inspected input stops being well formed.
-pub(crate) fn encoding_failure(out: &mut Sink<'_>, failure: &EncodingFailure) -> fmt::Result {
+/// `{"error":"invalid_utf8","format":"inspection-experimental-3","ingress":{...},"location":{...}}`:
+/// where an inspected input stops being well formed, in the units `ingress` names.
+pub(crate) fn encoding_failure(
+    out: &mut Sink<'_>,
+    failure: &EncodingFailure,
+    ingress: &Ingress,
+) -> fmt::Result {
     write!(
         out,
-        "{{\"error\":\"{}\",\"format\":\"{INSPECTION_FORMAT}\",\"location\":",
+        "{{\"error\":\"{}\",\"format\":\"{INSPECTION_FORMAT}\",\"ingress\":",
         failure.kind().id()
     )?;
+    ingress.write(out)?;
+    out.write_str(",\"location\":")?;
     records::location(out, &Location::Exact(failure.location()))?;
     out.write_char('}')
 }
 
-/// `{"error":"invalid_utf8","location":{...}}`: where the input of a transform or cleaning stops
-/// being well formed.
-pub(crate) fn malformed_input(out: &mut Sink<'_>, failure: &EncodingFailure) -> fmt::Result {
-    write!(out, "{{\"error\":\"{}\",\"location\":", failure.kind().id())?;
+/// `{"error":"invalid_utf8","ingress":{...},"location":{...}}`: where the input of a transform or
+/// cleaning stops being well formed, in the units `ingress` names.
+pub(crate) fn malformed_input(
+    out: &mut Sink<'_>,
+    failure: &EncodingFailure,
+    ingress: &Ingress,
+) -> fmt::Result {
+    write!(out, "{{\"error\":\"{}\",\"ingress\":", failure.kind().id())?;
+    ingress.write(out)?;
+    out.write_str(",\"location\":")?;
     records::location(out, &Location::Exact(failure.location()))?;
     out.write_char('}')
 }
@@ -147,8 +159,8 @@ impl<'t> InputOffsets<'t> {
     }
 }
 
-/// The form of a transform's input, as a record's `ingress` names it: the encoding, the unit its
-/// original ranges count in and the byte-order mark decoding consumed, if any.
+/// The form of an inspected or transformed input, as a record's `ingress` names it: the encoding,
+/// the unit its original ranges count in and the byte-order mark decoding consumed, if any.
 #[derive(Clone)]
 pub(crate) struct Ingress {
     pub(crate) encoding: SourceEncoding,
@@ -157,6 +169,8 @@ pub(crate) struct Ingress {
 }
 
 impl Ingress {
+    /// The form of `input` with no byte-order mark consumed, as inspection and a transform without
+    /// a policy decode it: they read a byte-order mark as text.
     pub(crate) const fn of(input: &Input<'_>) -> Self {
         Self {
             encoding: input.encoding(),
@@ -165,20 +179,9 @@ impl Ingress {
         }
     }
 
-    /// `{"consumed_signature":[S,E]|null,"encoding":"utf-8","offset_unit":"bytes"}`, the shape
-    /// of every record's `ingress`.
+    /// The record's `ingress`, as every record writes it.
     fn write(&self, out: &mut Sink<'_>) -> fmt::Result {
-        out.write_str("{\"consumed_signature\":")?;
-        match &self.signature {
-            Some(span) => write!(out, "[{},{}]", span.start, span.end)?,
-            None => out.write_str("null")?,
-        }
-        write!(
-            out,
-            ",\"encoding\":\"{}\",\"offset_unit\":\"{}\"}}",
-            self.encoding.id(),
-            self.unit.id()
-        )
+        records::ingress_of(out, self.signature.clone(), self.encoding, self.unit)
     }
 }
 

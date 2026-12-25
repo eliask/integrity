@@ -417,6 +417,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             (invalid.error, invalid.format, invalid.location),
             ("unpaired_low_surrogate", tp.INSPECTION_FORMAT, {"kind": "exact", "span": [1, 2]}),
         )
+        self.assertEqual(invalid.ingress, result.ingress)
         with self.assertRaises(TypeError):
             tp.inspect(EDITION_ID, text, None)  # type: ignore[arg-type]
         with self.assertRaises(tp.TextPolicyError) as absent:
@@ -947,8 +948,8 @@ class TestTextPolicyBindings(unittest.TestCase):
                     inspected = tp.inspect(EDITION_ID, sample, options)
                     self.assertIsInstance(inspected, tp.InvalidEncoding)
                     self.assertEqual(
-                        (inspected.error, inspected.location),
-                        (expected_kind, {"kind": "exact", "span": expected_span}),
+                        (inspected.error, inspected.ingress, inspected.location),
+                        (expected_kind, result.ingress, {"kind": "exact", "span": expected_span}),
                     )
 
     def test_embedded_nul_bytes_and_buffer_independence(self) -> None:
@@ -1471,20 +1472,33 @@ class TestCleaning(unittest.TestCase):
         self.assertEqual(ctx.exception.requested_edition, "u99.0.0-e99.0-cldr99-r1")
         with self.assertRaises(TypeError):
             tp.transform(b"tx", "a", options)  # type: ignore[arg-type]
-        # Malformed input runs no operation and replaces nothing.
+        # Malformed input runs no operation and replaces nothing. The record names the input's
+        # form, as an admission's does.
+        located = {"kind": "exact", "span": [1, 2]}
+        in_code_points = {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "code_points"}
+        in_bytes = {"consumed_signature": None, "encoding": "utf-8", "offset_unit": "bytes"}
         with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
-            for data, error, span in [
-                ("\U0001F600\ud800\u0003", "unpaired_high_surrogate", [1, 2]),
-                (b"a\xff\x03", "invalid_utf8", [1, 2]),
+            for data, error, ingress in [
+                ("\U0001F600\ud800\u0003", "unpaired_high_surrogate", in_code_points),
+                (b"a\xff\x03", "invalid_utf8", in_bytes),
             ]:
                 for result in (tp.transform(REMOVE_ETX, data, options), policy.clean(REMOVE_ETX, data, options)):
                     with self.subTest(data=ascii(data)):
-                        self.assertEqual(result, tp.MalformedInput(error=error, location={"kind": "exact", "span": span}))
+                        self.assertEqual(result, tp.MalformedInput(error=error, ingress=ingress, location=located))
                         self.assertEqual(result.outcome, tp.CleaningOutcome.INVALID_ENCODING)
+                        self.assertEqual(result.ingress, policy.admit(data, options).ingress)
             # The input cap applies before the input is copied.
             with self.assertRaises(tp.TextPolicyError) as ctx:
                 policy.clean(REMOVE_ETX, "abc", tp.Options.for_max_input(4))
             self.assertEqual(ctx.exception.status, tp.STATUS_INPUT_TOO_LARGE)
+        # A cleaning consumes the byte-order mark its policy strips, as admission does; a
+        # transform reads it as text.
+        signed = b"\xef\xbb\xbfa\xff"
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", bom="strip") as policy:
+            cleaned = policy.clean(REMOVE_ETX, signed, options)
+            self.assertEqual(cleaned.ingress, {**in_bytes, "consumed_signature": [0, 3]})
+            self.assertEqual(cleaned.ingress, policy.admit(signed, options).ingress)
+        self.assertEqual(tp.transform(REMOVE_ETX, signed, options).ingress, in_bytes)
 
 
 class _OtherAbiLibrary:

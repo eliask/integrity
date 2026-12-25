@@ -495,6 +495,9 @@ pub struct TpAdmission {
 pub struct TpInspection {
     outcome: InspectionOutcome,
     edition: Edition,
+    /// The input's form, which a malformed input's record names; a complete inspection's record
+    /// takes it from the inspection.
+    ingress: json::Ingress,
 }
 
 /// Opaque single-owner `review@1` result, with the request that made it. The result is always
@@ -2528,7 +2531,12 @@ unsafe fn inspect(
                 .scalars(kept(request.scalars)),
         );
     let outcome = inspection::inspect(input, &request, &options).map_err(operation_status)?;
-    try_box(TpInspection { outcome, edition }).ok_or(TP_STATUS_ALLOCATION_FAILED)
+    try_box(TpInspection {
+        outcome,
+        edition,
+        ingress: json::Ingress::of(&input),
+    })
+    .ok_or(TP_STATUS_ALLOCATION_FAILED)
 }
 
 /// The rules and packs `request` asks an inspection to count: every rule, or the comma-separated
@@ -2683,7 +2691,7 @@ pub unsafe extern "C" fn tp_inspection_json(
                         records::inspection(sink, style, counted)
                     }
                     InspectionOutcome::InvalidEncoding(failure) => {
-                        json::encoding_failure(sink, failure)
+                        json::encoding_failure(sink, failure, &inspection.ingress)
                     }
                 }
             })
@@ -3010,10 +3018,15 @@ fn cleaning_handle(
     Ok(try_box(handle).ok_or(TP_STATUS_ALLOCATION_FAILED)?)
 }
 
-/// The result of a transform that stopped: a handle for a malformed input, else why it stopped.
-fn transform_stop(error: TransformError, recipe: &Recipe) -> Result<*mut TpCleaning, Stop> {
+/// The result of a transform that stopped: a handle for a malformed input, whose record names
+/// `ingress`, else why it stopped.
+fn transform_stop(
+    error: TransformError,
+    recipe: &Recipe,
+    ingress: &json::Ingress,
+) -> Result<*mut TpCleaning, Stop> {
     match error {
-        TransformError::InvalidEncoding(failure) => malformed_handle(&failure),
+        TransformError::InvalidEncoding(failure) => malformed_handle(&failure, ingress),
         TransformError::Unavailable { operation } => Err(Stop::Unavailable {
             index: operation,
             operation: recipe
@@ -3027,11 +3040,14 @@ fn transform_stop(error: TransformError, recipe: &Recipe) -> Result<*mut TpClean
     }
 }
 
-fn malformed_handle(failure: &EncodingFailure) -> Result<*mut TpCleaning, Stop> {
+fn malformed_handle(
+    failure: &EncodingFailure,
+    ingress: &json::Ingress,
+) -> Result<*mut TpCleaning, Stop> {
     let handle = TpCleaning {
         proposed: None,
         admission: None,
-        record: render(|sink| json::malformed_input(sink, failure))?,
+        record: render(|sink| json::malformed_input(sink, failure, ingress))?,
     };
     Ok(try_box(handle).ok_or(TP_STATUS_ALLOCATION_FAILED)?)
 }
@@ -3069,7 +3085,7 @@ unsafe fn run_recipe(
                     .map_err(changes_status)?;
                 cleaning_handle(&transformed, Some(&changes), unit, &ingress, None)
             }
-            Err(error) => transform_stop(error, &recipe),
+            Err(error) => transform_stop(error, &recipe, &ingress),
         };
     };
     if policy.edition() != recipe.edition() {
@@ -3098,7 +3114,19 @@ unsafe fn run_recipe(
                 Some(admission),
             )
         }
-        Err(error) => transform_stop(error, &recipe),
+        Err(TransformError::InvalidEncoding(failure)) => {
+            // Decoding followed the policy's byte-order-mark handling, so the signature it
+            // consumed is the one admission records for the same input.
+            let Ok(Admission::Refuse(refused)) = policy.admit(input, &options) else {
+                return Err(TP_STATUS_INTERNAL_ERROR.into());
+            };
+            let ingress = json::Ingress {
+                signature: refused.ingress().consumed_signature(),
+                ..ingress
+            };
+            malformed_handle(&failure, &ingress)
+        }
+        Err(error) => transform_stop(error, &recipe, &ingress),
     }
 }
 

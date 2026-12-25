@@ -710,10 +710,10 @@ Each kept list `D` is `{"items":[...], "total":N, "truncated":B}`: `total` is ex
 ### A malformed input
 
 ```text
-{"error":E, "format":"inspection-experimental-3", "location":{"kind":"exact", "span":[S,E]}}
+{"error":E, "format":"inspection-experimental-3", "ingress":I, "location":{"kind":"exact", "span":[S,E]}}
 ```
 
-Nothing is counted. `error` and `location` are as in an admission's `invalid_encoding` violation.
+Nothing is counted. `error` and `location` are as in an admission's `invalid_encoding` violation, and `ingress` names the input's encoding and the unit `location` counts in, as in an admission record. Inspection reads a byte-order mark as text, so `consumed_signature` is null.
 
 ## The review document
 
@@ -754,7 +754,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 
 - **The recipe** is its text form, `tx-experimental-1:EDITION:OP,OP,...`, under the policy's edition; only the canonical spelling parses. `tp.transform(recipe, value, options)` in both bindings, or `x->transform_bytes` and `x->transform_utf16` in C, runs a recipe with no policy and gives only the proposed text.
 - **The result.** Python gives `tp.Cleaned(proposed, admission, changes, history, ingress)`, and JavaScript `{ outcome: "complete", proposed, admission, changes, history, ingress }`. `admission` is the pass or refusal `admit` gives, of the proposed text, so its locations point into `proposed`. `changes` lists what changed from the input to the accepted text, transforms and repairs together, and is `None` or `null` when the policy refused the proposed text. Show a refused cleaning's proposed text only labelled as proposed, beside the refusal. A transform's result has no `admission`, and its `changes` run to the proposed text.
-- **Malformed input** gives `tp.MalformedInput(error, location)` in Python, `{ outcome: "invalid_encoding", error, location }` in JavaScript and the outcome `TP_CLEANING_INVALID_ENCODING` in C. No operation ran and nothing was replaced with U+FFFD: decode the input correctly first.
+- **Malformed input** gives `tp.MalformedInput(error, ingress, location)` in Python, `{ outcome: "invalid_encoding", error, ingress, location }` in JavaScript and the outcome `TP_CLEANING_INVALID_ENCODING` in C. No operation ran and nothing was replaced with U+FFFD: decode the input correctly first.
 - **Errors.** A recipe that does not parse raises or returns `POLICY_ERROR`, with the byte where it stops in the message or diagnostic. A recipe naming an edition the build does not install is `UNSUPPORTED`, with `requested_edition` (`requestedEdition`) and the installed editions, and so is an operation that needs Unicode data the build lacks for the recipe's edition, such as `nfkc` outside `u18.0.0-e18.0-cldr49-r1`. A policy under another edition than the recipe's is `INVALID_ARGUMENT`.
 - **In C**, the calls are members of the tier-7 table: `x->cleaning_proposed_utf8()` borrows the proposed text, `x->cleaning_admission()` lends the admission, which every `tp_admission_*()` reader takes and which you never free, and `x->cleaning_json()` writes the cleaning record. The C call writes words for the three errors above into its optional `tp_diagnostic_t`, as `tp_policy_parse()` does.
 
@@ -767,7 +767,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 - A change `C` is `{"operations":[N, ...], "original":[S,E], "output":[S,E], "precision":"exact"|"composed"|"coarse", "removed":"...", "replacement":"...", "rules":["id", ...]}`: the range of the input it replaced and the range of the result its replacement fills ([Where ranges point](#where-ranges-point)), the text it removed and the text that replaces it, the recipe positions and the admission repairs that contributed, and its precision. `exact` is one edit, `composed` overlapping edits of several steps that cannot be divided, and `coarse` the text from the first difference to the last, when the precise list does not fit the storage cap. Applying the changes in order to the input gives the result exactly. The list is derived, neither unique nor minimal: the history and the repair ledger stay the records.
 - `H` is `{"recipe":"tx-experimental-1:...", "steps":[{"edits":[{"after":[S,E], "before":[S,E], "replacement":"..."}, ...], "index":N, "operation":"remove=U+0003"}, ...]}`: one step per operation in the order they ran, including those that changed nothing, with each edit's range in the text the operation was given (`before`) and in the text it made (`after`), in UTF-8 bytes.
 - `I` is the input's form, as in an admission record, which names the units of each change's `original`.
-- A malformed input gives `{"error":E, "location":{"kind":"exact", "span":[S,E]}}`, with `error` as in an admission's `invalid_encoding` violation.
+- A malformed input gives `{"error":E, "ingress":I, "location":{"kind":"exact", "span":[S,E]}}`, with `error` as in an admission's `invalid_encoding` violation and `I` naming the unit of `location`. A cleaning decodes as its policy does, so `consumed_signature` is the byte-order mark an admission of the same input consumes; a transform reads one as text.
 
 ## C reference
 
@@ -876,7 +876,7 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
   - **Returns.** `tp.Accepted(text, counts, ingress, repairs)` or `tp.Refused(at, counts, ingress, violations, diagnostic, findings, descriptions)`, frozen dataclasses holding [the admission record](#the-admission-record); `violations` is a `tp.KeptList` of `tp.Violation`, `findings`, experimental, a `tp.Findings` dict ([The findings record](#the-findings-record)) or `None` when the library has no experimental tier 7, and `descriptions` a list of each finding in words ([Show a refusal](#show-a-refusal-to-the-person-who-typed-it)), `None` with `findings`
   - **Raises.** `INPUT_TOO_LARGE`, before the input is copied; `OUTPUT_CAPACITY` or `STORAGE_CAPACITY`. `INVALID_ARGUMENT` for an unknown encoding, a `str` with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a closed policy.
 - **`policy.clean(recipe, input_data, options, *, encoding=None)`**
-  - **Returns.** Experimental: `tp.Cleaned(proposed, admission, changes, history, ingress)`, or `tp.MalformedInput(error, location)` for a malformed input ([Clean text before admission](#clean-text-before-admission)). `admission` is a `tp.Accepted` or `tp.Refused` of the proposed text, located in it; `changes` is a list of `tp.Change`, or `None` for a refusal; `history` a `tp.TransformHistory`.
+  - **Returns.** Experimental: `tp.Cleaned(proposed, admission, changes, history, ingress)`, or `tp.MalformedInput(error, ingress, location)` for a malformed input ([Clean text before admission](#clean-text-before-admission)). `admission` is a `tp.Accepted` or `tp.Refused` of the proposed text, located in it; `changes` is a list of `tp.Change`, or `None` for a refusal; `history` a `tp.TransformHistory`.
   - **Raises.** `POLICY_ERROR` for a recipe that does not parse; `UNSUPPORTED` for a recipe edition the library does not install, with `requested_edition` and `installed_editions`, or an operation it cannot run, and when the library has no experimental tier 7; `INVALID_ARGUMENT` for a recipe under another edition; `TypeError` for a recipe that is not a `str`. The input and the caps as in `admit`.
 - **`policy.check(input_data, options, *, encoding=None)`**
   - **Returns.** Experimental: `tp.Checked(accepted, text, messages, checks_not_run, changes, ingress)`, frozen: whether the policy accepted the value, the accepted text or `None`, each finding of a refusal as a `tp.CheckMessage` dict `{id, next_step, span, text}` with the words `descriptions` gives followed by where the character is, the checks a refusal never reached, and what a pass changed as `clean` with an empty recipe gives it ([Check a value in one call](#check-a-value-in-one-call))
@@ -971,7 +971,7 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
   - **Returns.** `{ outcome: "pass", text, counts, ingress, repairs }` or `{ outcome: "refuse", at, counts, violations, diagnostic, findings, descriptions }`, as in [the admission record](#the-admission-record); `violations` is an array with `total` and `truncated`, `diagnostic` is `null` unless asked for and kept, and `findings` and `descriptions` are experimental, as in Python
   - **Throws.** `STATUS_INPUT_TOO_LARGE`, before the input is copied; `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY`. `TypeError` for `options` that are not `Options` or an input that is neither a string nor bytes. `STATUS_INVALID_ARGUMENT` for an unknown encoding, a string with an encoding other than `"utf-16"`, `"utf-16"` bytes of odd length, or a disposed policy.
 - **`policy.clean(recipe, input, options, { encoding })`**
-  - **Returns.** Experimental: `{ outcome: "complete", proposed, admission, changes, history }` or `{ outcome: "invalid_encoding", error, location }`, as in Python
+  - **Returns.** Experimental: `{ outcome: "complete", proposed, admission, changes, history, ingress }` or `{ outcome: "invalid_encoding", error, ingress, location }`, as in Python
   - **Throws.** As in Python, with `STATUS_` names; `TypeError` for a recipe that is not a string
 - **`policy.check(input, options, { encoding })`**
   - **Returns.** Experimental: `{ accepted, text, messages, checks_not_run, changes }`, as in Python, with spans in UTF-16 code units of a string
@@ -979,13 +979,13 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 - **`policy.dispose()`**
   - **Returns.** Frees the policy; a second call does nothing. A policy has no finalizer, so call it.
 - **`tp.inspect(edition, input, options, { encoding, rules, packs, occurrences, occurrencesPerFeature, characters, skipPlainWhitespace, scalars })`**
-  - **Returns.** Experimental: `{ outcome: "complete", ... }` or `{ outcome: "invalid_encoding", error, format, location }`, as in [the inspection record](#the-inspection-record)
+  - **Returns.** Experimental: `{ outcome: "complete", ... }` or `{ outcome: "invalid_encoding", error, format, ingress, location }`, as in [the inspection record](#the-inspection-record)
   - **Throws.** As in Python, with `STATUS_` names
 - **`tp.review(edition, input, options, { encoding, medium, shown })`**
   - **Returns.** Experimental: [the review document](#the-review-document), with `outcome` `"clear"`, `"attention"` or `"invalid"`
   - **Throws.** `STATUS_INPUT_TOO_LARGE`, `STATUS_OUTPUT_CAPACITY` or `STATUS_STORAGE_CAPACITY` for a review that cannot finish; `STATUS_UNSUPPORTED` as for `tp.inspect`; `TypeError` for another member, `STATUS_INVALID_ARGUMENT` for another medium
 - **`tp.transform(recipe, input, options, { encoding })`**
-  - **Returns.** Experimental: `{ outcome: "complete", proposed, changes, history }` or `{ outcome: "invalid_encoding", error, location }`, as in Python
+  - **Returns.** Experimental: `{ outcome: "complete", proposed, changes, history, ingress }` or `{ outcome: "invalid_encoding", error, ingress, location }`, as in Python
   - **Throws.** As for `policy.clean`, less the check of the policy's edition
 - **`tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)`**
   - **Returns.** The module's memory, its raw exports and its allocator, for measurement and tests, outside the compatibility promise

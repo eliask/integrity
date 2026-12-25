@@ -1160,10 +1160,12 @@ typedef struct tp_experimental_v7_t {
      * the format this library's tag names. A complete inspection is
      * `{"characters":D,"counts":C,"features":[F,...],"format":T,"ingress":I,
      * "occurrences":D,"scalars":D|null,"scripts":[S,...]}` and a malformed input
-     * `{"error":E,"format":T,"location":L}`, where `T` is the format tag, `E` is
-     * `invalid_utf8`, `unpaired_high_surrogate`, `unpaired_low_surrogate` or
-     * `odd_utf16_byte_length` and `L` locates the first malformed code unit or
-     * subsequence.
+     * `{"error":E,"format":T,"ingress":I,"location":L}`, where `T` is the format
+     * tag, `E` is `invalid_utf8`, `unpaired_high_surrogate`,
+     * `unpaired_low_surrogate` or `odd_utf16_byte_length`, `I` is the input's
+     * form as in an admission record, with no byte-order mark consumed, and `L`
+     * locates the first malformed code unit or subsequence in the units `I`
+     * names.
      */
     tp_status_t (*inspection_json)(
         const TpInspection *inspection, uint8_t *out_buf, size_t out_cap, size_t *out_len);
@@ -1291,8 +1293,9 @@ typedef struct tp_experimental_v7_t {
      *   "before":[S,E],"replacement":"..."},...],"index":N,"operation":"..."},...]}`,
      *   with `before` and `after` in UTF-8 bytes of the text the operation was
      *   given and of the text it made.
-     * A malformed input is `{"error":E,"location":L}`, with `E` and `L` as in an
-     * inspection's.
+     * A malformed input is `{"error":E,"ingress":I,"location":L}`, with `E`,
+     * `I` and `L` as in an inspection's, except that a cleaning's `I` names the
+     * byte-order mark an admission of the same input under the policy consumes.
      */
     tp_status_t (*cleaning_json)(const TpCleaning *cleaning, uint8_t *out_buf, size_t out_cap, size_t *out_len);
 

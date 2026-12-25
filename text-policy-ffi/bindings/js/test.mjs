@@ -185,6 +185,7 @@ test("inspect counts each Script_Extensions value once", () => {
     outcome: INSPECTION_INVALID_ENCODING,
     error: "unpaired_low_surrogate",
     format: INSPECTION_FORMAT,
+    ingress: { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" },
     location: { kind: "exact", span: [1, 2] },
   });
   assert.throws(() => tp.inspect(EDITION_ID, text, {}), TypeError);
@@ -1379,7 +1380,13 @@ test("every result names its outcome, as a log line shows it", () => {
     assert.equal(policy.admit("a\u202Eb", options).outcome, "refuse");
     assert.equal(JSON.parse(JSON.stringify(policy.admit("a", options))).outcome, tp.OUTCOME_PASS);
     assert.equal(policy.clean(REMOVE_ETX, "a\u0003", options).outcome, "complete");
-    assert.equal(policy.clean(REMOVE_ETX, new Uint8Array([0xff]), options).outcome, "invalid_encoding");
+    const malformed = new Uint8Array([0x61, 0xff]);
+    assert.deepEqual(policy.clean(REMOVE_ETX, malformed, options), {
+      outcome: "invalid_encoding",
+      error: "invalid_utf8",
+      ingress: policy.admit(malformed, options).ingress,
+      location: { kind: "exact", span: [1, 2] },
+    });
   });
   assert.equal(tp.inspect(EDITION_ID, "a", options).outcome, "complete");
   assert.equal(tp.inspect(EDITION_ID, new Uint8Array([0xff]), options).outcome, "invalid_encoding");
@@ -1838,6 +1845,7 @@ test("a cleaning admits the proposed text, with ranges in the caller's units", (
     assert.deepEqual(malformed, {
       outcome: CLEANING_INVALID_ENCODING,
       error: "unpaired_high_surrogate",
+      ingress: { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" },
       location: { kind: "exact", span: [2, 3] },
     });
   });
