@@ -2244,6 +2244,51 @@ class TestCaps(unittest.TestCase):
         self.assertEqual(ctx.exception.kind, tp.PolicyErrorKind.INVALID_REPERTOIRE_SCALAR)
         self.assertFalse(ctx.exception.is_unavailable())
 
+    def test_oversized_str_is_refused_without_scanning_or_encoding(self) -> None:
+        class CountingStr(str):
+            def __iter__(self):
+                raise AssertionError("scanned oversized str")
+
+        orig_encode = tp._encode_utf16
+        orig_copy = tp._copy_input
+
+        def fail_encode(text: str) -> bytes:
+            raise AssertionError("_encode_utf16 was called")
+
+        def fail_copy(raw: bytes | memoryview, units: bool) -> object:
+            raise AssertionError("_copy_input was called")
+
+        tp._encode_utf16 = fail_encode
+        tp._copy_input = fail_copy
+        try:
+            options = tp.Options.for_max_input(10)
+            with self.assertRaises(tp.TextPolicyError) as ctx:
+                tp._input_buffer(CountingStr("\U0001F600" * 10), None, options)
+            self.assertEqual(ctx.exception.status, tp.STATUS_INPUT_TOO_LARGE)
+            self.assertEqual(ctx.exception.actual, 20)
+            self.assertIs(ctx.exception.actual_exact, False)
+            self.assertIn("at least 20 bytes", str(ctx.exception))
+
+            with self.assertRaises(tp.TextPolicyError) as ctx:
+                tp._input_buffer(CountingStr("a" * 10), None, options)
+            self.assertEqual(ctx.exception.status, tp.STATUS_INPUT_TOO_LARGE)
+            self.assertEqual(ctx.exception.actual, 20)
+            self.assertIs(ctx.exception.actual_exact, True)
+            self.assertIn("20 bytes", str(ctx.exception))
+            self.assertNotIn("at least", str(ctx.exception))
+
+            # 2 * len == 6 <= 10, but exact UTF-16 byte length is 12 > 10.
+            with self.assertRaises(tp.TextPolicyError) as ctx:
+                tp._input_buffer("\U0001F600" * 3, None, options)
+            self.assertEqual(ctx.exception.status, tp.STATUS_INPUT_TOO_LARGE)
+            self.assertEqual(ctx.exception.actual, 12)
+            self.assertIs(ctx.exception.actual_exact, True)
+            self.assertIn("12 bytes", str(ctx.exception))
+            self.assertNotIn("at least", str(ctx.exception))
+        finally:
+            tp._encode_utf16 = orig_encode
+            tp._copy_input = orig_copy
+
 
 if __name__ == "__main__":
     unittest.main()
