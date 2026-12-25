@@ -3159,17 +3159,54 @@ fn review_gives_the_review_document_and_never_an_unfinished_clear() {
     let (_, copied) = review_raw(Some(TP_ENCODING_UTF8), bom, TP_MEDIUM_STRING, 64, &options);
     assert_eq!(review_result(copied).0, TP_REVIEW_ATTENTION);
 
-    let (status, invalid) = review_raw(
-        Some(TP_ENCODING_UTF8),
-        b"a\xFF",
-        TP_MEDIUM_FILE,
-        64,
-        &options,
-    );
-    assert_eq!(status, TP_STATUS_OK);
-    let (outcome, json) = review_result(invalid);
-    assert_eq!(outcome, TP_REVIEW_INVALID_ENCODING);
-    assert_eq!(member(&json, "outcome").as_str(), Some("invalid"));
+    let lone_surrogate: Vec<u8> = [0x61u16, 0xD800]
+        .into_iter()
+        .flat_map(u16::to_ne_bytes)
+        .collect();
+    for (encoding, bytes, error, ingress_enc, ingress_unit, span) in [
+        (
+            Some(TP_ENCODING_UTF8),
+            b"a\xFF".as_slice(),
+            "invalid_utf8",
+            "utf-8",
+            "bytes",
+            [1u64, 2],
+        ),
+        (
+            Some(TP_ENCODING_UTF16_LE),
+            [b'a', 0x00, 0x00, 0xD8].as_slice(),
+            "unpaired_high_surrogate",
+            "utf-16le",
+            "bytes",
+            [2, 4],
+        ),
+        (
+            None,
+            lone_surrogate.as_slice(),
+            "unpaired_high_surrogate",
+            "utf-16",
+            "utf16_units",
+            [1, 2],
+        ),
+    ] {
+        let (status, invalid) = review_raw(encoding, bytes, TP_MEDIUM_FILE, 64, &options);
+        assert_eq!(status, TP_STATUS_OK);
+        let (outcome, json) = review_result(invalid);
+        assert_eq!(outcome, TP_REVIEW_INVALID_ENCODING);
+        assert_eq!(member(&json, "outcome").as_str(), Some("invalid"));
+        assert_eq!(member(&json, "error").as_str(), Some(error));
+        let ingress = member(&json, "ingress");
+        assert_eq!(member(ingress, "encoding").as_str(), Some(ingress_enc));
+        assert_eq!(member(ingress, "offset_unit").as_str(), Some(ingress_unit));
+        assert_eq!(member(ingress, "consumed_signature"), &JcsValue::Null);
+        let loc_span = member(member(&json, "location"), "span")
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            [loc_span[0].as_u64(), loc_span[1].as_u64()],
+            [Some(span[0]), Some(span[1])]
+        );
+    }
 
     // Counts stay exact however few locations are kept.
     let many = format!("{}x\u{202E}", "\u{200B}".repeat(150));

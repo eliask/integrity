@@ -848,9 +848,27 @@ fn malformed_input_to_inspect_keeps_the_escaped_source() {
     let review = report.field("review");
     assert_eq!(review.field("outcome").text(), "invalid");
     assert_eq!(review.field("error").text(), "invalid_utf8");
+    let ingress = review.field("ingress");
+    assert_eq!(ingress.field("encoding").text(), "utf-8");
+    assert_eq!(ingress.field("offset_unit").text(), "bytes");
+    assert!(matches!(ingress.field("consumed_signature"), Json::Null));
     assert_eq!(review.field("location").field("span").span(), 1..2);
     assert!(review.get("locations").is_none());
     assert_eq!(report.field("source").text(), "a\\xFFb\\u{001B}\\u{202E}");
+
+    let utf16 = pipe(&["--encoding", "utf16le", "--format=json"], b"a\x00\x00\xD8");
+    assert_eq!(utf16.status.code(), Some(1));
+    let utf16_report = Json::parse(&utf16.stdout);
+    let review16 = utf16_report.field("review");
+    assert_eq!(review16.field("outcome").text(), "invalid");
+    assert_eq!(review16.field("error").text(), "unpaired_high_surrogate");
+    assert_eq!(review16.field("ingress").field("encoding").text(), "utf-16le");
+    assert_eq!(review16.field("ingress").field("offset_unit").text(), "bytes");
+    assert!(matches!(
+        review16.field("ingress").field("consumed_signature"),
+        Json::Null
+    ));
+    assert_eq!(review16.field("location").field("span").span(), 2..4);
 }
 
 #[test]

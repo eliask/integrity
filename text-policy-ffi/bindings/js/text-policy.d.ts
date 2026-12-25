@@ -611,6 +611,7 @@ export interface InvalidReview {
   edition: { digest: string; id: string };
   error: InvalidEncodingReason["error"];
   format: string;
+  ingress: Ingress;
   limit: null;
   location: ExactLocation;
   medium: "file" | "string";

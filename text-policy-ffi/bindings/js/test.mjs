@@ -1688,9 +1688,16 @@ test("review gives the review@1 document, located in the input's units", () => {
     [2, 151, true],
   );
   assert.deepEqual(capped.locations.items.map((item) => item.reason), ["direction-override", "zero-width-space"]);
-  // Malformed input is invalid, never clear.
+  // Malformed input is invalid, never clear, and carries ingress.
   const invalid = tp.review(EDITION_ID, "a\uDC00", caps);
   assert.deepEqual([invalid.outcome, invalid.error, invalid.location.span], ["invalid", "unpaired_low_surrogate", [1, 2]]);
+  assert.deepEqual(invalid.ingress, { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" });
+  const invalidBytes = tp.review(EDITION_ID, new Uint8Array([0x61, 0xff]), caps, { medium: "file" });
+  assert.deepEqual(
+    [invalidBytes.outcome, invalidBytes.error, invalidBytes.location.span],
+    ["invalid", "invalid_utf8", [1, 2]],
+  );
+  assert.deepEqual(invalidBytes.ingress, { consumed_signature: null, encoding: "utf-8", offset_unit: "bytes" });
   // A review that cannot finish throws.
   assert.throws(() => tp.review(EDITION_ID, "abcdef", tp.Options.forMaxInput(2)), tooLarge);
   const tight = new Options({ inputBytes: 1 << 16, outputBytes: 1 << 18, storageBytes: 1024 });

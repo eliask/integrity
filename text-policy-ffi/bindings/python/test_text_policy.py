@@ -1857,8 +1857,34 @@ class TestReview(unittest.TestCase):
         result = tp.review(EDITION_ID, b"ab\xffcd", options, medium="file")
         assert isinstance(result, tp.InvalidReview)
         self.assertEqual(
-            (result.outcome, result.error, result.location, result.medium),
-            (tp.ReviewOutcome.INVALID_ENCODING, "invalid_utf8", {"kind": "exact", "span": [2, 3]}, "file"),
+            (result.outcome, result.error, result.ingress, result.location, result.medium),
+            (
+                tp.ReviewOutcome.INVALID_ENCODING,
+                "invalid_utf8",
+                {"consumed_signature": None, "encoding": "utf-8", "offset_unit": "bytes"},
+                {"kind": "exact", "span": [2, 3]},
+                "file",
+            ),
+        )
+        as_utf16le = tp.review(EDITION_ID, b"a\x00\x00\xd8", options, encoding="utf-16le", medium="file")
+        assert isinstance(as_utf16le, tp.InvalidReview)
+        self.assertEqual(
+            (as_utf16le.error, as_utf16le.ingress, as_utf16le.location),
+            (
+                "unpaired_high_surrogate",
+                {"consumed_signature": None, "encoding": "utf-16le", "offset_unit": "bytes"},
+                {"kind": "exact", "span": [2, 4]},
+            ),
+        )
+        as_str = tp.review(EDITION_ID, "\U0001F600\udc00", options)
+        assert isinstance(as_str, tp.InvalidReview)
+        self.assertEqual(
+            (as_str.error, as_str.ingress, as_str.location),
+            (
+                "unpaired_low_surrogate",
+                {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "code_points"},
+                {"kind": "exact", "span": [1, 2]},
+            ),
         )
 
     def test_a_review_that_cannot_finish_raises_and_never_reads_as_clear(self) -> None:
@@ -1907,6 +1933,24 @@ class TestReview(unittest.TestCase):
         )
         self.assertEqual(record_types.errors(record, shape), [])
         self.assertNotEqual(record_types.errors({**record, "extra": 1}, shape), [])
+        invalid = tp.review(EDITION_ID, b"a\xff", options)
+        assert isinstance(invalid, tp.InvalidReview)
+        invalid_record = {key: value for key, value in dataclasses.asdict(invalid).items() if key != "outcome"}
+        invalid_shape = typing.TypedDict(
+            "InvalidReviewed",
+            {
+                "classification": str,
+                "edition": dict[str, str],
+                "error": str,
+                "format": str,
+                "ingress": tp.Ingress,
+                "limit": None,
+                "location": tp.ExactLocation,
+                "medium": str,
+            },
+        )
+        self.assertEqual(record_types.errors(invalid_record, invalid_shape), [])
+        self.assertNotEqual(record_types.errors({k: v for k, v in invalid_record.items() if k != "ingress"}, invalid_shape), [])
 
 
 class TestCompatibility(unittest.TestCase):

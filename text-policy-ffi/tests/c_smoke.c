@@ -469,6 +469,43 @@ int main(void) {
     check(strstr(reviewed, "\"classification\":\"review@1\"") != NULL, "review classification");
     free(reviewed);
     x->review_free(review);
+    TpReview *invalid_review = NULL;
+    check(
+        x->review_bytes(
+            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, malformed, 3, TP_MEDIUM_FILE,
+            64, &options, &invalid_review
+        ) == TP_STATUS_OK,
+        "malformed review bytes"
+    );
+    check(x->review_outcome(invalid_review) == TP_REVIEW_INVALID_ENCODING, "malformed review outcome");
+    reviewed = review_json(invalid_review);
+    check(
+        strstr(reviewed, "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"}")
+            != NULL,
+        "malformed review bytes ingress"
+    );
+    check(strstr(reviewed, "\"location\":{\"kind\":\"exact\",\"span\":[0,1]}") != NULL, "malformed review bytes span");
+    free(reviewed);
+    x->review_free(invalid_review);
+    const uint16_t lone_high[] = {'a', 0xD800};
+    invalid_review = NULL;
+    check(
+        x->review_utf16(
+            (const uint8_t *)edition, strlen(edition), lone_high, 2, TP_MEDIUM_STRING, 64, &options,
+            &invalid_review
+        ) == TP_STATUS_OK,
+        "malformed review utf16"
+    );
+    check(x->review_outcome(invalid_review) == TP_REVIEW_INVALID_ENCODING, "malformed review utf16 outcome");
+    reviewed = review_json(invalid_review);
+    check(
+        strstr(reviewed, "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-16\",\"offset_unit\":\"utf16_units\"}")
+            != NULL,
+        "malformed review utf16 ingress"
+    );
+    check(strstr(reviewed, "\"location\":{\"kind\":\"exact\",\"span\":[1,2]}") != NULL, "malformed review utf16 span");
+    free(reviewed);
+    x->review_free(invalid_review);
     TpReview *not_reviewed = NULL;
     check(
         x->review_bytes(

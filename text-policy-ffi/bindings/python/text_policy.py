@@ -948,14 +948,15 @@ class Review:
 @dataclass(frozen=True)
 class InvalidReview:
     """Experimental: an input malformed in its encoding, so nothing was classified: the `error`,
-    the `location` of the first malformed subsequence, and the `medium` and `format` of the
-    review."""
+    the `ingress` form naming the units of `location`, the `location` of the first malformed
+    subsequence, and the `medium` and `format` of the review."""
 
     outcome: ClassVar[ReviewOutcome] = ReviewOutcome.INVALID_ENCODING
     classification: Literal["review@1"]
     edition: dict[str, str]
     error: Literal["invalid_utf8", "unpaired_high_surrogate", "unpaired_low_surrogate", "odd_utf16_byte_length"]
     format: str
+    ingress: Ingress
     limit: None
     location: ExactLocation
     medium: Literal["file", "string"]

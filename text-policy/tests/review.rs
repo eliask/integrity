@@ -851,16 +851,34 @@ fn json_carries_the_classification_edition_and_outcome_for_every_verdict() {
         Some("Hidden tag characters")
     );
 
-    for (result, outcome, error) in [
+    for (result, outcome, error, encoding, offset_unit) in [
         (
             review(text, &request, &Options::for_max_input(2)),
             "not-evaluated",
             "input_too_large",
+            None,
+            None,
         ),
         (
             review(Input::utf8_bytes(b"\xFF"), &request, &OPTIONS),
             "invalid",
             "invalid_utf8",
+            Some("utf-8"),
+            Some("bytes"),
+        ),
+        (
+            review(Input::utf16_le_bytes(b"\x00\xD8"), &request, &OPTIONS),
+            "invalid",
+            "unpaired_high_surrogate",
+            Some("utf-16le"),
+            Some("bytes"),
+        ),
+        (
+            review(Input::utf16_units(&[0xD800]), &request, &OPTIONS),
+            "invalid",
+            "unpaired_high_surrogate",
+            Some("utf-16"),
+            Some("utf16_units"),
         ),
     ] {
         let value = json_of(Medium::File, &result);
@@ -870,6 +888,15 @@ fn json_carries_the_classification_edition_and_outcome_for_every_verdict() {
             field(&value, "classification").as_str(),
             Some(CLASSIFICATION)
         );
+        if let (Some(encoding), Some(offset_unit)) = (encoding, offset_unit) {
+            let ingress = field(&value, "ingress");
+            assert_eq!(field(ingress, "encoding").as_str(), Some(encoding));
+            assert_eq!(field(ingress, "offset_unit").as_str(), Some(offset_unit));
+            assert_eq!(
+                field(ingress, "consumed_signature"),
+                &json::JcsValue::Null
+            );
+        }
     }
 }
 

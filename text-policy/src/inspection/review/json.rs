@@ -8,7 +8,7 @@ use super::{
     CLASSIFICATION, OddLetter, PossibleBytes, Reasons, Review, ReviewClass, ReviewLocation,
     ReviewOutcome, ReviewRequest, TagText, Verdict, WordLetters,
 };
-use crate::admission::Detail;
+use crate::admission::{Detail, IngressInfo};
 use crate::inspection::INSPECTION_FORMAT;
 use crate::{Edition, OperationError, Resource};
 
@@ -17,8 +17,9 @@ use crate::{Edition, OperationError, Resource};
 /// Every result has `classification`, `edition` (`id` and `digest`), `format`, `medium` and
 /// `outcome`: `clear`, `attention`, `invalid`, `not-evaluated` or `stopped`. A completed review
 /// adds `classes`, `counts`, `ingress`, `locations`, `reasons`, `rules` and `warnings`; one that
-/// gave no review adds `error` and `limit`, and an invalid input `location`. Locations are in
-/// the input's offset units. With `ascii`, every non-ASCII character in a string is escaped.
+/// gave no review adds `error` and `limit`, and an invalid input `ingress` and `location`.
+/// Locations are in the input's offset units. With `ascii`, every non-ASCII character in a string
+/// is escaped.
 ///
 /// # Errors
 ///
@@ -33,13 +34,15 @@ pub fn write_json(
     let verdict = Verdict::of(result);
     match result {
         Ok(ReviewOutcome::Complete(review)) => complete(out, review, ascii),
-        Ok(ReviewOutcome::InvalidEncoding(failure, _)) => {
+        Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
             header(out, edition)?;
             write!(
                 out,
-                ",\"error\":\"{}\",\"format\":\"{INSPECTION_FORMAT}\",\"limit\":null,\"location\":{{\"kind\":\"exact\",\"span\":",
+                ",\"error\":\"{}\",\"format\":\"{INSPECTION_FORMAT}\",\"ingress\":",
                 failure.kind().id()
             )?;
+            ingress_json(out, ingress)?;
+            out.write_str(",\"limit\":null,\"location\":{\"kind\":\"exact\",\"span\":")?;
             span(out, failure.location())?;
             out.write_char('}')?;
             footer(out, request, verdict)
@@ -93,6 +96,20 @@ fn footer(
     )
 }
 
+fn ingress_json(out: &mut (impl Write + ?Sized), ingress: &IngressInfo) -> fmt::Result {
+    out.write_str("{\"consumed_signature\":")?;
+    match ingress.consumed_signature() {
+        Some(range) => span(out, range)?,
+        None => out.write_str("null")?,
+    }
+    write!(
+        out,
+        ",\"encoding\":\"{}\",\"offset_unit\":\"{}\"}}",
+        ingress.encoding().id(),
+        ingress.offset_unit().id()
+    )
+}
+
 fn edition_json(out: &mut (impl Write + ?Sized), edition: Edition) -> fmt::Result {
     write!(
         out,
@@ -126,20 +143,9 @@ fn complete(out: &mut (impl Write + ?Sized), review: &Review, ascii: bool) -> fm
         review.counts.utf16_units
     )?;
     edition_json(out, review.edition())?;
-    write!(
-        out,
-        ",\"format\":\"{INSPECTION_FORMAT}\",\"ingress\":{{\"consumed_signature\":"
-    )?;
-    match review.ingress().consumed_signature() {
-        Some(range) => span(out, range)?,
-        None => out.write_str("null")?,
-    }
-    write!(
-        out,
-        ",\"encoding\":\"{}\",\"offset_unit\":\"{}\"}},\"locations\":",
-        review.ingress().encoding().id(),
-        review.ingress().offset_unit().id()
-    )?;
+    write!(out, ",\"format\":\"{INSPECTION_FORMAT}\",\"ingress\":")?;
+    ingress_json(out, review.ingress())?;
+    out.write_str(",\"locations\":")?;
     detail(out, review.locations(), |out, item| {
         location(out, review.edition(), item, ascii)
     })?;
