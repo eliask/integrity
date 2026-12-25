@@ -48,18 +48,16 @@ A policy file holds the pinned string, optionally followed by one LF (`0A`), and
 
 ## Meaning
 
-| Part | Meaning |
-| --- | --- |
-| `tp1` | Evaluation under `core@1` with strict decoding. |
-| Edition | The installed edition with exactly this ID, which supplies the Unicode data. A reader never substitutes another edition. [Unavailable editions](edition-manifest-1.md#unavailable-editions) |
-| `any` | An unrestricted repertoire: `repertoire@1` does not apply. |
-| Pack IDs | `repertoire@1` refuses text outside the union of the packs. |
-| `RULE=reject` | The rule refuses what it matches. |
-| `RULE=repair` | The rule repairs what it matches. |
-| A rule without a setting | Permits. Adding a rule to the catalogue never changes an existing policy. |
-| `UNIT=MIN..MAX` | Inclusive length bounds on the accepted text in that unit: UTF-8 `bytes`, Unicode `scalars`, `utf16` code units or default extended `graphemes`. Leaving out a bound leaves that side unbounded. |
-| `bom=strip` | Strip an exact initial signature of a declared raw-byte encoding, except directly before `#!`. Without it, a leading U+FEFF is text. [Ingress](core-1.md#ingress-and-source-coordinates) |
-| Check | The first 16 lowercase hex digits of SHA-256 over the bytes of `body`. |
+- **`tp1`:** Evaluation under `core@1` with strict decoding.
+- **Edition:** The installed edition with exactly this ID, which supplies the Unicode data. A reader never substitutes another edition. [Unavailable editions](edition-manifest-1.md#unavailable-editions)
+- **`any`:** An unrestricted repertoire: `repertoire@1` does not apply.
+- **Pack IDs:** `repertoire@1` refuses text outside the union of the packs.
+- **`RULE=reject`:** The rule refuses what it matches.
+- **`RULE=repair`:** The rule repairs what it matches.
+- **A rule without a setting:** Permits. Adding a rule to the catalogue never changes an existing policy.
+- **`UNIT=MIN..MAX`:** Inclusive length bounds on the accepted text in that unit: UTF-8 `bytes`, Unicode `scalars`, `utf16` code units or default extended `graphemes`. Leaving out a bound leaves that side unbounded.
+- **`bom=strip`:** Strip an exact initial signature of a declared raw-byte encoding, except directly before `#!`. Without it, a leading U+FEFF is text. [Ingress](core-1.md#ingress-and-source-coordinates)
+- **Check:** The first 16 lowercase hex digits of SHA-256 over the bytes of `body`.
 
 Every bound is an integer from 0 through 9,007,199,254,740,991 (2<sup>53</sup> − 1), so it survives a JSON number in any language. A bound belongs to the policy whatever an installation can evaluate: a maximum above an implementation's input cap is valid and keeps its meaning. [Coordinate ceiling](core-1.md#coordinate-ceiling)
 
@@ -233,10 +231,8 @@ There is no checksum and no spelling check: the expansion is written canonically
 
 ### Where each form is accepted
 
-| Entry point | Pinned `tp1:` string | Short form |
-| --- | --- | --- |
-| `Policy::parse`, `tp_policy_parse`, the Python and JavaScript `Policy.parse`, policy files (`--policy`) | Yes | No: `InvalidSyntax` over the first section |
-| `Policy::parse_or_expand`, `text-inspect --policy-string`, debugger links | Yes, read as above | Yes, expanded under the entry point's edition |
+- **`Policy::parse`, `tp_policy_parse`, the Python and JavaScript `Policy.parse`, policy files (`--policy`):** Pinned `tp1:` string: Yes. Short form: No (`InvalidSyntax` over the first section).
+- **`Policy::parse_or_expand`, `text-inspect --policy-string`, debugger links:** Pinned `tp1:` string: Yes, read as above. Short form: Yes, expanded under the entry point's edition.
 
 ## Permanence
 
