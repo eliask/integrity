@@ -297,11 +297,12 @@ def self_test():
     print("check-md-links.py self-test passed.")
 
 
-def main():
-    if sys.argv[1:] == ["--self-test"]:
+def main(argv=None):
+    args = [] if argv is None else argv
+    if args == ["--self-test"]:
         self_test()
         return 0
-    if sys.argv[1:]:
+    if args:
         print(__doc__, file=sys.stderr)
         return 2
     problems = []
@@ -328,4 +329,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
