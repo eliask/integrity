@@ -167,6 +167,26 @@ export function detectEncodingFromBytes(bytes) {
 }
 
 /**
+ * The UTF-16 byte order that UTF-8 input without a signature looks written in, or null. Input
+ * that text-inspect reads as UTF-8 gets the same test: NUL bytes alternate with ASCII bytes, at
+ * least three pairs in four and at least two of them, as UTF-16 text of ASCII letters is stored.
+ */
+export function detectUtf16WithoutSignature(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4) return null;
+  const ascii = (b) => b >= 1 && b < 0x80;
+  const pairs = Math.floor(bytes.byteLength / 2);
+  let le = 0;
+  let be = 0;
+  for (let i = 0; i + 1 < bytes.byteLength; i += 2) {
+    if (ascii(bytes[i]) && bytes[i + 1] === 0) le += 1;
+    else if (bytes[i] === 0 && ascii(bytes[i + 1])) be += 1;
+  }
+  if (le >= 2 && le * 4 >= pairs * 3) return "utf-16le";
+  if (be >= 2 && be * 4 >= pairs * 3) return "utf-16be";
+  return null;
+}
+
+/**
  * Copies every UTF-16 code unit faithfully via charCodeAt() so lone
  * surrogates and CRLF never normalize or collapse.
  */

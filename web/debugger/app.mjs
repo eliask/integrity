@@ -93,6 +93,9 @@ export function mountDebuggerPage(rootEl, options = {}) {
     onOpenFile: (file) => {
       void session.loadFile(file);
     },
+    onFileEncoding: (encoding) => {
+      void session.setFileEncoding(encoding);
+    },
     onSelectMarker: (markerId, opts) => {
       session.selectMarker(markerId, opts);
     },

@@ -128,6 +128,9 @@ export function createMarkedTextView(container, callbacks = {}) {
   let fileInput = null;
   let openFileBtn = null;
   let sourceBadge = null;
+  let encodingPicker = null;
+  let encodingSelect = null;
+  let encodingHint = null;
 
   const root = el("section", {
     className: "itd-part itd-marked-text",
@@ -195,6 +198,20 @@ export function createMarkedTextView(container, callbacks = {}) {
       hidden: true,
     });
 
+    // How an opened file's bytes are read; shown only for a file.
+    encodingSelect = el("select", {
+      className: "itd-example-select",
+      "data-role": "file-encoding",
+    });
+    encodingSelect.addEventListener("change", () => callbacks.onFileEncoding?.(encodingSelect.value));
+    encodingPicker = el(
+      "label",
+      { className: "itd-example-picker", hidden: true },
+      el("span", { className: "itd-example-picker-label", textContent: "File encoding" }),
+      encodingSelect,
+    );
+    encodingHint = el("p", { className: "itd-file-encoding-hint", "data-role": "file-encoding-hint", hidden: true });
+
     const header = el(
       "div",
       { className: "itd-text-card-header" },
@@ -208,11 +225,13 @@ export function createMarkedTextView(container, callbacks = {}) {
         "div",
         { className: "itd-input-actions" },
         sourceBadge,
+        encodingPicker,
         openFileBtn,
         fileInput,
       ),
     );
     root.appendChild(header);
+    root.appendChild(encodingHint);
   }
 
   const markedList = el("div", {
@@ -1300,6 +1319,19 @@ export function createMarkedTextView(container, callbacks = {}) {
           fileOpt.hidden = true;
           selExample.value = "__custom__";
         }
+      }
+
+      if (encodingPicker) {
+        const fe = vm.fileEncoding;
+        encodingPicker.hidden = !fe;
+        if (fe) {
+          if (encodingSelect.options.length !== fe.options.length) {
+            encodingSelect.replaceChildren(...fe.options.map((o) => el("option", { value: o.id, textContent: o.label })));
+          }
+          encodingSelect.value = fe.value;
+        }
+        encodingHint.hidden = !fe?.hint;
+        encodingHint.textContent = fe?.hint ?? "";
       }
 
       if (sourceBadge) {

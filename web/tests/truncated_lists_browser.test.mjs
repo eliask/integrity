@@ -97,7 +97,7 @@ test("lists cut at the report limits say they are incomplete", async () => {
     assert.equal(refused.scope, SCOPE);
     assert.equal(
       refused.violationsNote,
-      "This text breaks the policy in 600 places; the page lists the first 64.",
+      "This text has 600 rule matches against the policy (one place can match several rules); the page lists the first 64.",
     );
     assert.equal(
       refused.decisionNote,

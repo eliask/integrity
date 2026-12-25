@@ -438,12 +438,15 @@ export function reduce(state, action) {
         errorMessage: null,
       });
 
-    case "POLICY_LIMITS_CHANGED":
-      return nextEvalState(state, action.evalSeq, {
-        policyDraftError: null,
-        policyLinkError: null,
-        limits: Object.freeze(structuredClone(action.limits ?? {})),
-      });
+    case "POLICY_LIMITS_CHANGED": {
+      const limits = Object.freeze(structuredClone(action.limits ?? {}));
+      // A limit typed while the pack choice is incomplete is kept for when it is complete, and
+      // changes nothing else: the incomplete choice still stands, as it does for a rule or a profile.
+      if (state.policyDraftError) {
+        return Object.freeze({ ...state, evalSeq: action.evalSeq, limits, policyLinkError: null });
+      }
+      return nextEvalState(state, action.evalSeq, { policyLinkError: null, limits });
+    }
 
     case "POLICY_RESET":
       return nextEvalState(state, action.evalSeq, {
@@ -795,7 +798,7 @@ const formatCount = (n) => n.toLocaleString("en-US");
 
 // What a list cut at its limit leaves out, in the reader's words: the full count.
 function unlistedViolationsSentence(refusal) {
-  return `This text breaks the policy in ${formatCount(refusal.total)} places; the page lists the first ${formatCount(refusal.violations.length)}.`;
+  return `This text has ${formatCount(refusal.total)} rule matches against the policy (one place can match several rules); the page lists the first ${formatCount(refusal.violations.length)}.`;
 }
 
 function unmarkedCharactersSentence(characters) {
@@ -1653,9 +1656,10 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
 
     return named({
       kind: "refuse",
-      // The verdict is on the text as pasted; the cleaning card below judges a cleaned copy.
-      heading: "Refused as pasted",
-      gloss: "A field with this policy would not store the text as pasted. Clean a copy, below, checks a cleaned version.",
+      // The verdict is on the text as it came, pasted or from a file; the cleaning card below
+      // judges a cleaned copy.
+      heading: state.inputSource?.kind === "file" ? "Refused as the file is" : "Refused as pasted",
+      gloss: `A field with this policy would not store the ${state.inputSource?.kind === "file" ? "file's text as it is" : "text as pasted"}. Clean a copy, below, checks a cleaned version.`,
       summary: refExplain.headline,
       orderNote: refExplain.orderNote,
       nextStep: refusalNextStep(selected.reason, state.catalogueRules, state.catalogueReasons),
@@ -2047,6 +2051,29 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   });
 }
 
+const FILE_ENCODINGS = Object.freeze([
+  Object.freeze({ id: "utf-8", label: "UTF-8" }),
+  Object.freeze({ id: "utf-16le", label: "UTF-16LE" }),
+  Object.freeze({ id: "utf-16be", label: "UTF-16BE" }),
+]);
+
+/**
+ * The choice of how an opened file's bytes are read, as `text-inspect --encoding` offers: the
+ * signature's reading is the default, and a file that looks like UTF-16 without one says so.
+ */
+function buildFileEncoding(state) {
+  const src = state.inputSource;
+  if (src?.kind !== "file") return null;
+  const looksLike = src.looksLike ? FILE_ENCODINGS.find((e) => e.id === src.looksLike) : null;
+  return Object.freeze({
+    options: FILE_ENCODINGS,
+    value: src.encoding,
+    hint: looksLike
+      ? `Looks like ${looksLike.label} without a byte-order mark. Choose ${looksLike.label} under File encoding to read it that way.`
+      : null,
+  });
+}
+
 function buildSourceBadge(state, sourceMap) {
   const src = state.inputSource;
   if (!src || src.kind === "loading" || src.kind === "example" || src.kind === "initial") return null;
@@ -2220,9 +2247,13 @@ export function deriveFirstScreenViewModel(state) {
     totalLines: sourceMap.lines.length,
     utf16Start: curLine.displayStart,
     utf16End: curLine.displayEnd,
+    // The empty line after a final line break is not among the lines the review counts, so it
+    // says what it is instead of numbering past the count.
     label:
       sourceMap.lines.length > 1
-        ? `Line ${curLine.lineNumber} (logical order, as stored)`
+        ? curLine.index === sourceMap.lines.length - 1 && curLine.displayStart === curLine.displayEnd
+          ? `Empty line ${curLine.lineNumber}, after the last line break (logical order, as stored)`
+          : `Line ${curLine.lineNumber} (logical order, as stored)`
         : "Logical order (as stored)",
     segments: buildLogicalLineSegments(sourceMap, curLine, lineMarkers),
   });
@@ -2310,6 +2341,7 @@ export function deriveFirstScreenViewModel(state) {
     exampleTitle: state.example?.title ?? "",
     inputSource: state.inputSource,
     sourceBadge: buildSourceBadge(state, sourceMap),
+    fileEncoding: buildFileEncoding(state),
     sourceKey: state.specimen ? `${state.specimen.id}:${state.specimen.revision}` : "none",
     sourceText: sourceMap.displayText,
     sourceMap,
