@@ -194,7 +194,7 @@ fn inspect(edition: &str, input: &[u8]) -> Option<String> {
             write!(
                 record,
                 r#"{{"error":"{}","format":"{INSPECTION_FORMAT}","location":"#,
-                records::encoding_error_id(failure.kind())
+                failure.kind().id()
             )
             .ok()?;
             records::location(&mut record, &Location::Exact(failure.location())).ok()?;

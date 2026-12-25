@@ -455,6 +455,38 @@ pub enum MatchKind {
 }
 
 impl MatchKind {
+    /// The kind's name in records, such as `scalar` or `mixed_script_word`.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Scalar { .. } => "scalar",
+            Self::StyledCompatibility { .. } => "styled_compatibility",
+            Self::TagPayload => "tag_payload",
+            Self::Emoji => "emoji",
+            Self::NonNfc => "non_nfc",
+            Self::CrLf => "crlf",
+            Self::Cr => "cr",
+            Self::HardBreak { .. } => "hard_break",
+            Self::LineEndWhitespace => "line_end_whitespace",
+            Self::OuterWhitespace => "outer_whitespace",
+            Self::RepeatedSpaces => "repeated_spaces",
+            Self::OutsideRepertoire { .. } => "outside_repertoire",
+            Self::UnsupportedSpelling => "unsupported_spelling",
+            Self::InvalidMarkSequence => "invalid_mark_sequence",
+            Self::ExcessiveMarks => "excessive_marks",
+            Self::BlankField => "blank_field",
+            Self::IdeographicSpaceContext => "ideographic_space_context",
+            Self::MixedScriptWord => "mixed_script_word",
+            Self::RepeatedWordBreak { .. } => "repeated_word_break",
+            Self::MarkAfterJoiner { .. } => "mark_after_joiner",
+            Self::FinalViramaNonJoiner { .. } => "final_virama_non_joiner",
+            Self::ViramaJoinerPair => "virama_joiner_pair",
+            Self::ChilluNonJoiner { .. } => "chillu_non_joiner",
+            Self::ViramaZeroWidthSpace { .. } => "virama_zero_width_space",
+            Self::OlChikiNonJoiner { .. } => "ol_chiki_non_joiner",
+            Self::SinhalaVowelSignNonJoiner { .. } => "sinhala_vowel_sign_non_joiner",
+        }
+    }
+
     /// Whether this is a joiner or zero-width space of a spelling that real text uses but no
     /// source documents, such as a non-joiner after a virama at the end of a word: its purpose is
     /// unresolved, so no repair or suggested cleaning removes it.

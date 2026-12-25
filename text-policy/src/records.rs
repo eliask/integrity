@@ -13,9 +13,8 @@ use text_policy::inspection::{
     CharacterInfo, Detail, INSPECTION_FORMAT, Inspection, Occurrence, ScalarFacts,
 };
 use text_policy::{
-    Accepted, Attribution, Check, CheckPoint, Classes, ConflictCause, Counts, Diagnostic,
-    Direction, Edition, EncodingErrorKind, IngressInfo, Location, MatchKind, OffsetUnit, Reason,
-    Refused, Repair, RepairImpact, SourceEncoding, Spans, Subject, Violation, catalogue,
+    Accepted, Attribution, Check, CheckPoint, Classes, Counts, Diagnostic, Edition, IngressInfo,
+    Location, MatchKind, Reason, Refused, Repair, Spans, Subject, Violation, catalogue,
 };
 
 /// How text from the input is written: with `ascii`, every non-ASCII character as `\uXXXX`, for
@@ -110,24 +109,6 @@ pub(crate) fn counts(out: &mut (impl Write + ?Sized), counts: &Counts) -> fmt::R
     )
 }
 
-pub(crate) const fn encoding_id(encoding: SourceEncoding) -> &'static str {
-    match encoding {
-        SourceEncoding::Utf8 => "utf-8",
-        SourceEncoding::Utf16Le => "utf-16le",
-        SourceEncoding::Utf16Be => "utf-16be",
-        SourceEncoding::Utf16Native => "utf-16",
-        _ => "unknown",
-    }
-}
-
-pub(crate) const fn offset_unit_id(unit: OffsetUnit) -> &'static str {
-    match unit {
-        OffsetUnit::Bytes => "bytes",
-        OffsetUnit::Utf16Units => "utf16_units",
-        _ => "unknown",
-    }
-}
-
 /// `{"consumed_signature":[S,E]|null,"encoding":"utf-8","offset_unit":"bytes"}`: the input's
 /// form, in whose units every original location counts.
 pub(crate) fn ingress(out: &mut (impl Write + ?Sized), ingress: &IngressInfo) -> fmt::Result {
@@ -139,8 +120,8 @@ pub(crate) fn ingress(out: &mut (impl Write + ?Sized), ingress: &IngressInfo) ->
     write!(
         out,
         ",\"encoding\":\"{}\",\"offset_unit\":\"{}\"}}",
-        encoding_id(ingress.encoding()),
-        offset_unit_id(ingress.offset_unit())
+        ingress.encoding().id(),
+        ingress.offset_unit().id()
     )
 }
 
@@ -175,38 +156,6 @@ pub(crate) fn attribution(
         Attribution::Exact(range) => location(out, &Location::Exact(range.clone())),
         Attribution::Covering(range) => location(out, &Location::Covering(range.clone())),
         Attribution::Disjoint(spans) => location(out, &Location::Disjoint(*spans)),
-    }
-}
-
-pub(crate) const fn match_kind_id(kind: MatchKind) -> &'static str {
-    match kind {
-        MatchKind::Scalar { .. } => "scalar",
-        MatchKind::StyledCompatibility { .. } => "styled_compatibility",
-        MatchKind::TagPayload => "tag_payload",
-        MatchKind::Emoji => "emoji",
-        MatchKind::NonNfc => "non_nfc",
-        MatchKind::CrLf => "crlf",
-        MatchKind::Cr => "cr",
-        MatchKind::HardBreak { .. } => "hard_break",
-        MatchKind::LineEndWhitespace => "line_end_whitespace",
-        MatchKind::OuterWhitespace => "outer_whitespace",
-        MatchKind::RepeatedSpaces => "repeated_spaces",
-        MatchKind::OutsideRepertoire { .. } => "outside_repertoire",
-        MatchKind::UnsupportedSpelling => "unsupported_spelling",
-        MatchKind::InvalidMarkSequence => "invalid_mark_sequence",
-        MatchKind::ExcessiveMarks => "excessive_marks",
-        MatchKind::BlankField => "blank_field",
-        MatchKind::IdeographicSpaceContext => "ideographic_space_context",
-        MatchKind::MixedScriptWord => "mixed_script_word",
-        MatchKind::RepeatedWordBreak { .. } => "repeated_word_break",
-        MatchKind::MarkAfterJoiner { .. } => "mark_after_joiner",
-        MatchKind::FinalViramaNonJoiner { .. } => "final_virama_non_joiner",
-        MatchKind::ViramaJoinerPair => "virama_joiner_pair",
-        MatchKind::ChilluNonJoiner { .. } => "chillu_non_joiner",
-        MatchKind::ViramaZeroWidthSpace { .. } => "virama_zero_width_space",
-        MatchKind::OlChikiNonJoiner { .. } => "ol_chiki_non_joiner",
-        MatchKind::SinhalaVowelSignNonJoiner { .. } => "sinhala_vowel_sign_non_joiner",
-        _ => "unknown",
     }
 }
 
@@ -249,7 +198,7 @@ pub(crate) fn match_kind(
         classes(out, set)?;
         out.write_char(',')?;
     }
-    write!(out, "\"kind\":\"{}\",\"name\":", match_kind_id(kind))?;
+    write!(out, "\"kind\":\"{}\",\"name\":", kind.id())?;
     match kind.scalar() {
         Some(scalar) => {
             scalar_name(out, style.edition, scalar)?;
@@ -261,41 +210,6 @@ pub(crate) fn match_kind(
         write!(out, ",\"tag\":\"{}\"", tag.name())?;
     }
     out.write_char('}')
-}
-
-pub(crate) const fn direction_id(direction: Direction) -> &'static str {
-    match direction {
-        Direction::Max => "max",
-        Direction::Min => "min",
-        _ => "unknown",
-    }
-}
-
-pub(crate) const fn encoding_error_id(kind: EncodingErrorKind) -> &'static str {
-    match kind {
-        EncodingErrorKind::InvalidUtf8 => "invalid_utf8",
-        EncodingErrorKind::UnpairedHighSurrogate => "unpaired_high_surrogate",
-        EncodingErrorKind::UnpairedLowSurrogate => "unpaired_low_surrogate",
-        EncodingErrorKind::OddUtf16ByteLength => "odd_utf16_byte_length",
-        _ => "unknown",
-    }
-}
-
-pub(crate) const fn cause_id(cause: ConflictCause) -> &'static str {
-    match cause {
-        ConflictCause::StillMatches => "still_matches",
-        ConflictCause::ChangesGraphemeSegmentation => "changes_grapheme_segmentation",
-        _ => "unknown",
-    }
-}
-
-pub(crate) const fn impact_id(impact: RepairImpact) -> &'static str {
-    match impact {
-        RepairImpact::Spelling => "spelling",
-        RepairImpact::Layout => "layout",
-        RepairImpact::DiscardedWhitespace => "discarded_whitespace",
-        _ => "unknown",
-    }
 }
 
 /// `{"kind":"rule","match":{...},"rule":"id"}`, `{"kind":"repertoire","match":{...}}`,
@@ -321,7 +235,7 @@ pub(crate) fn reason(
         Reason::RepairConflict { id, cause } => write!(
             out,
             "{{\"cause\":\"{}\",\"kind\":\"repair_conflict\",\"rule\":\"{}\"}}",
-            cause_id(cause),
+            cause.id(),
             id.as_str()
         ),
         Reason::Limit {
@@ -332,15 +246,15 @@ pub(crate) fn reason(
         } => write!(
             out,
             "{{\"actual\":{actual},\"bound\":{bound},\"direction\":\"{}\",\"kind\":\"limit\",\"unit\":\"{}\"}}",
-            direction_id(direction),
+            direction.id(),
             unit.id()
         ),
         Reason::InvalidEncoding(kind) => write!(
             out,
             "{{\"error\":\"{}\",\"kind\":\"invalid_encoding\"}}",
-            encoding_error_id(kind)
+            kind.id()
         ),
-        _ => out.write_str("{\"kind\":\"unknown\"}"),
+        ref other => write!(out, "{{\"kind\":\"{}\"}}", other.id()),
     }
 }
 
@@ -382,11 +296,11 @@ pub(crate) fn subject(out: &mut (impl Write + ?Sized), subject: Subject) -> fmt:
         Subject::Limit { unit, direction } => write!(
             out,
             "{{\"direction\":\"{}\",\"kind\":\"limit\",\"unit\":\"{}\"}}",
-            direction_id(direction),
+            direction.id(),
             unit.id()
         ),
         Subject::Encoding => out.write_str("{\"kind\":\"encoding\"}"),
-        _ => out.write_str("{\"kind\":\"unknown\"}"),
+        other => write!(out, "{{\"kind\":\"{}\"}}", other.id()),
     }
 }
 
@@ -889,13 +803,12 @@ pub(crate) fn suggestion(
     style: Style,
     suggestion: &text_policy::transform::Suggestion,
 ) -> fmt::Result {
-    use text_policy::transform::{Manual, Operation, Selector, Trial};
+    use text_policy::transform::{Manual, Operation, Selector};
     out.write_str("{\"bom\":")?;
-    out.write_str(match suggestion.ingress() {
-        Some(text_policy::BomMode::StripEncodedSignature) => "\"strip-encoded-signature\"",
-        Some(_) => "\"text\"",
-        None => "null",
-    })?;
+    match suggestion.ingress() {
+        Some(bom) => write!(out, "\"{}\"", bom.as_str())?,
+        None => out.write_str("null")?,
+    }
     out.write_str(",\"in_line\":[")?;
     for (i, found) in suggestion.in_line().iter().enumerate() {
         if i > 0 {
@@ -923,16 +836,12 @@ pub(crate) fn suggestion(
                 "{{\"action\":\"{}\",\"kind\":\"direction-marks\"}}",
                 action.as_str()
             )?,
-            Manual::SignatureBeforeShebang => {
-                out.write_str("{\"kind\":\"signature-before-shebang\"}")?;
+            Manual::AcceptedElsewhere { scalar } => {
+                out.write_str("{\"kind\":\"accepted-elsewhere\",\"name\":")?;
+                scalar_name(out, style.edition, *scalar)?;
+                write!(out, ",\"scalar\":{}}}", u32::from(*scalar))?;
             }
-            Manual::ByteOrderMarkInText => {
-                out.write_str("{\"kind\":\"byte-order-mark-in-text\"}")?;
-            }
-            Manual::UnresolvedSpelling => {
-                out.write_str("{\"kind\":\"unresolved-spelling\"}")?;
-            }
-            _ => out.write_str("{\"kind\":\"other\"}")?,
+            other => write!(out, "{{\"kind\":\"{}\"}}", other.id())?,
         }
     }
     out.write_str("],\"names\":[")?;
@@ -991,12 +900,6 @@ pub(crate) fn suggestion(
         write!(out, "{}", u32::from(*c))?;
     }
     out.write_str("],\"trial\":")?;
-    out.write_str(match suggestion.trial() {
-        Trial::Nothing => "\"nothing\"",
-        Trial::Accepted => "\"accepted\"",
-        Trial::Refused(_) => "\"refused\"",
-        Trial::NotTried(_) => "\"not-tried\"",
-        _ => "\"unchecked\"",
-    })?;
+    write!(out, "\"{}\"", suggestion.trial().id())?;
     out.write_char('}')
 }

@@ -119,6 +119,33 @@ pub enum Trial {
     Unchecked(OperationError),
 }
 
+impl Trial {
+    /// `nothing`, `accepted`, `refused`, `not-tried` or `unchecked`, as records name what the
+    /// trial gave.
+    pub const fn id(&self) -> &'static str {
+        match self {
+            Self::Nothing => "nothing",
+            Self::Accepted => "accepted",
+            Self::Refused(_) => "refused",
+            Self::NotTried(_) => "not-tried",
+            Self::Unchecked(_) => "unchecked",
+        }
+    }
+}
+
+impl Manual {
+    /// The case's name in records, such as `direction-marks` or `accepted-elsewhere`.
+    pub const fn id(&self) -> &'static str {
+        match self {
+            Self::DirectionMarks { .. } => "direction-marks",
+            Self::SignatureBeforeShebang => "signature-before-shebang",
+            Self::ByteOrderMarkInText => "byte-order-mark-in-text",
+            Self::UnresolvedSpelling => "unresolved-spelling",
+            Self::AcceptedElsewhere { .. } => "accepted-elsewhere",
+        }
+    }
+}
+
 impl Suggestion {
     /// The recipe to run: `prior`'s operations, then the ones this adds. `None` when it adds
     /// none.

@@ -67,6 +67,16 @@ pub enum ConflictCause {
     ChangesGraphemeSegmentation,
 }
 
+impl ConflictCause {
+    /// `still_matches` or `changes_grapheme_segmentation`, as records name the cause.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::StillMatches => "still_matches",
+            Self::ChangesGraphemeSegmentation => "changes_grapheme_segmentation",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum BuildError {

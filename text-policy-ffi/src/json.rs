@@ -74,7 +74,7 @@ pub(crate) fn encoding_failure(out: &mut Sink<'_>, failure: &EncodingFailure) ->
     write!(
         out,
         "{{\"error\":\"{}\",\"format\":\"{INSPECTION_FORMAT}\",\"location\":",
-        records::encoding_error_id(failure.kind())
+        failure.kind().id()
     )?;
     records::location(out, &Location::Exact(failure.location()))?;
     out.write_char('}')
@@ -83,11 +83,7 @@ pub(crate) fn encoding_failure(out: &mut Sink<'_>, failure: &EncodingFailure) ->
 /// `{"error":"invalid_utf8","location":{...}}`: where the input of a transform or cleaning stops
 /// being well formed.
 pub(crate) fn malformed_input(out: &mut Sink<'_>, failure: &EncodingFailure) -> fmt::Result {
-    write!(
-        out,
-        "{{\"error\":\"{}\",\"location\":",
-        records::encoding_error_id(failure.kind())
-    )?;
+    write!(out, "{{\"error\":\"{}\",\"location\":", failure.kind().id())?;
     records::location(out, &Location::Exact(failure.location()))?;
     out.write_char('}')
 }
@@ -180,8 +176,8 @@ impl Ingress {
         write!(
             out,
             ",\"encoding\":\"{}\",\"offset_unit\":\"{}\"}}",
-            records::encoding_id(self.encoding),
-            records::offset_unit_id(self.unit)
+            self.encoding.id(),
+            self.unit.id()
         )
     }
 }

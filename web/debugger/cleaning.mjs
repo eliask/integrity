@@ -408,6 +408,10 @@ function suggestionAdvice(suggestion, sourceMap, catalogueRules) {
       advice.push("A joiner or zero width space in a spelling that real text uses but no source documents is not removed automatically: check the word with someone who writes the language, and remove it only if it does nothing there.");
     } else if (manual.kind === "byte-order-mark-in-text") {
       advice.push("A byte-order mark inside the text can keep a line from breaking or be the signature of a file joined onto another: use U+2060 WORD JOINER where the line must not break, or delete it from the text if it is a signature.");
+    } else if (manual.kind === "accepted-elsewhere") {
+      advice.push(
+        `${formatCodePointHex(manual.scalar)} ${manual.name} is refused in some places, but the field accepts it elsewhere in the text, so no cleaning removes it: change it by hand at the places marked as refused.`,
+      );
     } else if (manual.kind === "direction-marks") {
       const directionMarks = presentRule("direction-marks@1", catalogueRules).name;
       advice.push(

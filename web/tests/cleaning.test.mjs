@@ -75,3 +75,25 @@ test("a change after a character outside the BMP is placed in UTF-16 units", () 
   assert.equal(view.changes[0].where, "line 1, column 2");
   assert.equal(view.preview.copyLabel, "Copy accepted text");
 });
+
+test("a character the field accepts elsewhere is named on the card, with no step for it", () => {
+  const state = {
+    ...stateFor("int a;\n\f\nint b;\n\fx\u001b\n", null),
+    evaluationVm: {
+      suggestion: {
+        bom: null,
+        in_line: [],
+        manual: [{ kind: "accepted-elsewhere", name: "FORM FEED (FF)", scalar: 12 }],
+        names: [],
+        operations: [],
+        recipe: null,
+        spelled: [],
+        trial: "nothing",
+      },
+    },
+  };
+  const view = buildCleaningView({ state, markers: [], policyName: "Source code", fieldActive: true });
+  assert.deepEqual(view.advice, [
+    "U+000C FORM FEED (FF) is refused in some places, but the field accepts it elsewhere in the text, so no cleaning removes it: change it by hand at the places marked as refused.",
+  ]);
+});

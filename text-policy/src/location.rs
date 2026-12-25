@@ -29,6 +29,16 @@ pub enum OffsetUnit {
     Utf16Units,
 }
 
+impl OffsetUnit {
+    /// `bytes` or `utf16_units`, as records name the unit.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Bytes => "bytes",
+            Self::Utf16Units => "utf16_units",
+        }
+    }
+}
+
 /// Character encoding of a source buffer or internal text value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -37,6 +47,18 @@ pub enum SourceEncoding {
     Utf16Le,
     Utf16Be,
     Utf16Native,
+}
+
+impl SourceEncoding {
+    /// `utf-8`, `utf-16le`, `utf-16be` or `utf-16`, as records name the encoding.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Utf8 => "utf-8",
+            Self::Utf16Le => "utf-16le",
+            Self::Utf16Be => "utf-16be",
+            Self::Utf16Native => "utf-16",
+        }
+    }
 }
 
 /// The encoding and offset unit of a [`SourceId`].
