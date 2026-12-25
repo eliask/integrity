@@ -350,7 +350,7 @@ The FLORES-200 archive is identified by its SHA-256, `b8b0b76783024b85797e5cc750
 
 The measurements read a prepared stream of 7,976 sentences with SHA-256 `e6b9efbf076b72998de161ea3b01586601cc51510b9e8ae2cc070621318ad883` and the fixture stream `21216e3c2f62755c831ce52c254ae6ed2d7dc973d3f3a73706a07057a8f599ec`, under edition `u18.0.0-e18.0-cldr49-r1`. The summary records both digests and the feature vocabulary's digest. [Summary](incidence.summary.json) · [Vocabulary](features.manifest.json)
 
-Run these commands from the repository root. Only the first needs a network connection; it stores the archive under `target/corpus/sha256/` by its digest, and a copy placed there under that name works as well. The field decisions and the extension's headlines come from `outcomes.mjs`, which loads the extension package that `build-extension.py` writes.
+Run these commands from the root of a checkout of the repository, which holds the tools the packaged documentation lacks. Only the first needs a network connection; it stores the archive under `target/corpus/sha256/` by its digest, and a copy placed there under that name works as well. The field decisions and the extension's headlines come from `outcomes.mjs`, which loads the extension package that `build-extension.py` writes.
 
 ```sh
 uv run --no-project python -I text-policy/tools/corpus/fetch.py
@@ -372,7 +372,7 @@ uv run --offline --no-project python -I text-policy/tools/corpus/report.py \
   --outcomes "$R/outcomes.jsonl"
 ```
 
-To read the contexts behind a cell, give the feature and language to the review script, which escapes every non-ASCII character as `<XXXX>`:
+To read the contexts behind a cell, from the same checkout, give the feature and language to the review script, which escapes every non-ASCII character as `<XXXX>`:
 
 ```sh
 uv run --offline --no-project python -I text-policy/tools/corpus/review.py \

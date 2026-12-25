@@ -94,7 +94,7 @@ text-policy has no whole-word lookalike rule for these reasons. `mixed-script-wo
 
 ## Reproduce
 
-The scripts read every input from a cache keyed by SHA-256 and check each file before using it. The data is not kept in this repository. Run from the repository root; the first two commands need the network:
+The scripts read every input from a cache keyed by SHA-256 and check each file before using it. The data is not kept in this repository. These commands need a checkout of the repository, which holds the scripts; the packaged documentation does not. Run them from its root; the first two need the network:
 
 ```sh
 uv run --no-project python -I text-policy/tools/corpus/fetch.py

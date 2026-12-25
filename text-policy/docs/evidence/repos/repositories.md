@@ -8,7 +8,7 @@ The whole-tree scans and value checks come from `text-inspect` and its C library
 
 ## Rerun the check
 
-The repositories, their pinned commits and the rules that chose them are in [sources.toml](../../../tools/repo-corpus/sources.toml); no repository data is kept here. From the repository root, at the commit that `sources.toml` names under `[run]`, with 30 GB free in `ROOT`:
+The repositories, their pinned commits and the rules that chose them are in [sources.toml](../../../tools/repo-corpus/sources.toml); no repository data is kept here. From the root of a checkout of the repository, which holds the tools the packaged documentation lacks, at the commit that `sources.toml` names under `[run]`, with 30 GB free in `ROOT`:
 
 ```sh
 cargo build --release --locked -p text-policy --bin text-inspect -p text-policy-ffi

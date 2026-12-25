@@ -335,6 +335,7 @@ echo "== Markdown checks =="
 "${run_python[@]}" scripts/check-kernel-page.py
 "${run_python[@]}" scripts/check-md-links.py
 "${run_python[@]}" scripts/check-md-tables.py
+"${run_python[@]}" scripts/check-packaged-commands.py
 for test_script in scripts/test-*.py; do
     printf '== %s ==\n' "$test_script" | tee -a "$catalogue_tests"
     "${run_python[@]}" "$test_script" -v 2>&1 | tee -a "$catalogue_tests"
