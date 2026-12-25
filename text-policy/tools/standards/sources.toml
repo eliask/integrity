@@ -1,0 +1,35 @@
+# Pinned inputs for the PRECIS and UTS #39 test-only evaluators.
+# fetch.py caches each file at target/standards/sha256/<name> and checks its size and SHA-256.
+# The other UCD 18.0.0 files are read directly from bounded-unicode/tools/ucd-18.0.0/.
+
+[[source]]
+id = "hangul-syllable-type-18.0.0"
+file = "HangulSyllableType.txt"
+what = "Unicode 18.0.0 HangulSyllableType.txt (for PRECIS OldHangulJamo)"
+size = 51360
+sha256 = "0468ce5e735a6e3f0e9d12ec006410e86cedc515c34706704c756808a6cf740e"
+urls = ["https://www.unicode.org/Public/18.0.0/ucd/HangulSyllableType.txt"]
+
+[[source]]
+id = "special-casing-18.0.0"
+file = "SpecialCasing.txt"
+what = "Unicode 18.0.0 SpecialCasing.txt (for PRECIS toLowerCase)"
+size = 17422
+sha256 = "8538dea57c184f1ef3783885ea79677b10f6efa06423717157e63712f14d1ad2"
+urls = ["https://www.unicode.org/Public/18.0.0/ucd/SpecialCasing.txt"]
+
+[[source]]
+id = "case-folding-18.0.0"
+file = "CaseFolding.txt"
+what = "Unicode 18.0.0 CaseFolding.txt (for diagnostic comparison against CaseFolding)"
+size = 88776
+sha256 = "a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d"
+urls = ["https://www.unicode.org/Public/18.0.0/ucd/CaseFolding.txt"]
+
+[[source]]
+id = "uts39-data-18.0.0"
+file = "uts39-data-18.0.0.zip"
+what = "UTS #39 18.0.0 data: confusables.txt, IdentifierStatus.txt, IdentifierType.txt, intentional.txt"
+size = 435141
+sha256 = "57a61dc4cf2fcd01d88b23cbcfec9a610dffbeb0b8a750b58b68ce26a6618d48"
+urls = ["https://www.unicode.org/Public/security/latest/uts39-data-18.0.0.zip"]
