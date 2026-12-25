@@ -313,7 +313,7 @@ test("a refusal says which checks it did not run, in the library's list and the 
       max.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      `() => document.querySelector('[data-role="result-checks-note"]')?.innerText === "The final text, after normalization, was not checked."`,
+      `() => document.querySelector('[data-role="result-checks-note"]')?.innerText === "Checking stopped before the text was converted to its normal form (NFC), so the converted text, the one that would be kept, was not checked."`,
       "the one check not run",
     );
     // A text the policy accepts ran every check.
