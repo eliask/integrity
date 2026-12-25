@@ -2724,9 +2724,9 @@ struct Checked {
     status: Status,
     file_finding: bool,
     other: usize,
-    /// With `--changed-lines`, whether places past the 64 a refusal keeps may be on changed
-    /// lines, so the check is incomplete.
-    undecided: bool,
+    /// With `--changed-lines`, why a refusal that lists no place on a changed line may hold one
+    /// there, so the check is incomplete.
+    undecided: Option<render::Undecided>,
     /// Whether the policy accepted the input only with repairs, so the accepted text differs.
     repaired: bool,
 }
@@ -2784,7 +2784,7 @@ fn run_admission(
             status,
             file_finding: false,
             other: 0,
-            undecided: false,
+            undecided: None,
             repaired: false,
         })
     };
@@ -2875,7 +2875,8 @@ fn run_admission(
         Admission::Pass(accepted) if args.require_unchanged && differs(accepted) => Status::Changed,
         Admission::Pass(_) => Status::Pass,
         Admission::Refuse(_)
-            if changed.is_some_and(|changed| changed.reported == 0 && !changed.undecided) =>
+            if changed
+                .is_some_and(|changed| changed.reported == 0 && changed.undecided.is_none()) =>
         {
             Status::ChangedLinesPass
         }
@@ -3005,7 +3006,7 @@ fn run_admission(
                     status,
                     file_finding,
                     other: 0,
-                    undecided: false,
+                    undecided: None,
                     repaired: false,
                 });
             }
@@ -3060,7 +3061,9 @@ fn run_admission(
         status,
         file_finding,
         other,
-        undecided: changed.is_some_and(|changed| changed.undecided && changed.reported == 0),
+        undecided: changed
+            .filter(|changed| changed.reported == 0)
+            .and_then(|changed| changed.undecided),
         repaired: status == Status::Pass
             && matches!(admission, Admission::Pass(accepted) if differs(accepted)),
     })
@@ -3299,7 +3302,7 @@ fn run_review(
                 )?,
                 file_finding: false,
                 other: 0,
-                undecided: false,
+                undecided: None,
                 repaired: false,
             });
         }
@@ -3308,7 +3311,7 @@ fn run_review(
         status,
         file_finding,
         other: 0,
-        undecided: false,
+        undecided: None,
         repaired: false,
     })
 }
@@ -3410,7 +3413,7 @@ fn run_one(
         status,
         file_finding: false,
         other: 0,
-        undecided: false,
+        undecided: None,
         repaired: false,
     };
     shown::use_edition(match check {
@@ -3650,8 +3653,8 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 }
                 tally.repaired += u64::from(checked.repaired);
                 repaired = checked.repaired;
-                if checked.undecided {
-                    why = Some(render::UNDECIDED.to_owned());
+                if let Some(undecided) = checked.undecided {
+                    why = Some(undecided.why().to_owned());
                 }
                 (
                     outcome_id(checked.status, checked.file_finding),

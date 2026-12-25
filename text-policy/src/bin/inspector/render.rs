@@ -1312,13 +1312,19 @@ fn refusal_places(
     // too, so a cut refusal counts at least those it knows of, and one that knows of none on a
     // changed line is incomplete.
     if let Some(changed) = changed {
-        if changed.undecided && places == 0 {
-            write!(
-                out,
-                ": no place on the changed lines among the first {} rule matches, which a \
-                 refusal keeps, but places past them may be, so the check is incomplete",
-                text_policy::WITNESSES
-            )?;
+        if let (Some(undecided), 0) = (changed.undecided, places) {
+            match undecided {
+                Undecided::Cut => write!(
+                    out,
+                    ": no place on the changed lines among the first {} rule matches, which a \
+                     refusal keeps, but places past them may be, so the check is incomplete",
+                    text_policy::WITNESSES
+                )?,
+                Undecided::Early => out.write_str(
+                    ": no place on the changed lines, but the check stopped before the rules ran \
+                     on them, so it is incomplete",
+                )?,
+            }
         } else {
             let at_least = if refused.is_truncated() {
                 "at least "
@@ -1932,7 +1938,7 @@ pub(super) fn changed_lines(
         return Changed {
             reported: 0,
             other: 0,
-            undecided: false,
+            undecided: None,
         };
     };
     let naming = Naming {
@@ -1944,12 +1950,18 @@ pub(super) fn changed_lines(
     let lines = LineFilter::new(file, args.encoding, input);
     let (groups, other) =
         grouped_violations(naming, refused, refused.violations().len(), Some(&lines));
-    let undecided = refused.is_truncated()
-        && refused
-            .violations()
-            .last()
-            .and_then(|last| location_range(&last.location()))
-            .is_none_or(|range| file.adds_from(lines.line(range.start)));
+    // A refusal at decoding or at a repair comes before the rules, which then ran on no line.
+    let undecided = if matches!(refused.at(), CheckPoint::Ingress | CheckPoint::Repair(_)) {
+        Some(Undecided::Early)
+    } else {
+        (refused.is_truncated()
+            && refused
+                .violations()
+                .last()
+                .and_then(|last| location_range(&last.location()))
+                .is_none_or(|range| file.adds_from(lines.line(range.start))))
+        .then_some(Undecided::Cut)
+    };
     Changed {
         reported: groups.iter().map(|group| group.places).sum(),
         other,
@@ -2666,14 +2678,39 @@ impl<'a> LineFilter<'a> {
     }
 }
 
-/// What a check of a change left out: the places on lines it did not add, and whether a refusal
-/// that kept only its first violations may hold others on changed lines.
+/// What a check of a change left out: the places on lines it did not add, and whether the
+/// refusal may hold others on changed lines that it did not find.
 #[derive(Clone, Copy)]
 pub(super) struct Changed {
     /// The places on changed lines.
     pub(super) reported: usize,
     pub(super) other: usize,
-    pub(super) undecided: bool,
+    pub(super) undecided: Option<Undecided>,
+}
+
+/// Why a refusal under `--changed-lines` may hold places on changed lines that it does not list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Undecided {
+    /// It kept its first rule matches, and places past them may be on changed lines.
+    Cut,
+    /// It came at decoding or at a repair, before the rules, which then ran on no line.
+    Early,
+}
+
+impl Undecided {
+    /// Why the file fails although no place it lists is on a changed line, as a summary says it.
+    pub(super) const fn why(self) -> &'static str {
+        match self {
+            Self::Cut => {
+                "incomplete: a refusal keeps its first 64 rule matches, none on a changed line, \
+                 and places past them may be on changed lines"
+            }
+            Self::Early => {
+                "incomplete: the check stopped on another line, at decoding or a repair, before \
+                 the rules ran on the changed lines"
+            }
+        }
+    }
 }
 
 /// One finding as a diagnostic line, and with `--detail` in a text report its excerpt.
@@ -2790,7 +2827,9 @@ pub(super) fn admission(
                 write!(
                     out,
                     ",\"changed_lines\":{{\"reported\":{},\"other\":{},\"undecided\":{}}}",
-                    changed.reported, changed.other, changed.undecided
+                    changed.reported,
+                    changed.other,
+                    changed.undecided.is_some()
                 )?;
             }
             json_cleaning(out, args, cut, edition, report_of)?;
@@ -2935,13 +2974,23 @@ pub(super) fn admission(
                     }
                 }
                 let mut left_out = places_left_out(refused, &groups, kept, args.findings_cap);
-                if report_of
+                let undecided = report_of
                     .changed
-                    .is_some_and(|changed| changed.undecided && groups.is_empty())
-                {
+                    .and_then(|changed| changed.undecided)
+                    .filter(|_| groups.is_empty());
+                if let Some(undecided) = undecided {
                     left_out.push(format!(
-                        "the file fails, since a place past the kept matches may be on a changed \
-                         line; to see them, check the whole file: {}",
+                        "the file fails, since {}, check the whole file: {}",
+                        match undecided {
+                            Undecided::Cut => {
+                                "a place past the kept matches may be on a changed line; to see \
+                                 them"
+                            }
+                            Undecided::Early => {
+                                "the rules did not run on its changed lines; to see where the \
+                                 check stopped"
+                            }
+                        },
                         super::whole_check(args, &[source.path.as_encoded_bytes()])
                     ));
                 }
@@ -4572,10 +4621,6 @@ pub(super) fn outcome_words(outcome: &str) -> &'static str {
         .find(|(id, _)| *id == outcome)
         .map_or("other", |(_, words)| words)
 }
-
-/// Why a refusal under `--changed-lines` that names no place on a changed line still fails.
-pub(super) const UNDECIDED: &str = "incomplete: a refusal keeps its first 64 rule matches, none \
-     on a changed line, and places past them may be on changed lines";
 
 /// With `--changed-lines`, the one line that counts the places left out because they are on
 /// lines the diff did not add, with the command that checks those files whole: in text, and as

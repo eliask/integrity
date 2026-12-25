@@ -6274,6 +6274,54 @@ fn changed_lines_fail_when_matches_past_the_kept_ones_may_be_on_a_changed_line()
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A refusal at decoding or at a repair comes before the rules, which then run on no line: a
+/// change that adds a direction control to a file with an old byte that is not UTF-8, or an old
+/// place a repair refuses, fails as incomplete instead of passing.
+#[test]
+fn changed_lines_fail_when_the_check_stopped_before_the_rules() {
+    let diff = b"--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1 @@\n+x\n";
+    let dir = scratch(
+        "changed-lines-early",
+        &[
+            ("f.txt", b"evil \xE2\x80\xAE\nb\ncaf\xE9\n"),
+            ("first.diff", diff),
+        ],
+    );
+    let run = |policy: &str| {
+        command()
+            .current_dir(&dir)
+            .args(["--policy", policy, "--changed-lines", "first.diff"])
+            .output()
+            .unwrap()
+    };
+    let out = run("source@1");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).starts_with(
+            "f.txt: source@1: refused at ingress: no place on the changed lines, but the check \
+             stopped before the rules ran on them, so it is incomplete; 1 on other lines\n  the \
+             file fails, since the rules did not run on its changed lines; to see where the check \
+             stopped, check the whole file: text-inspect --policy source@1 f.txt\n"
+        ),
+        "{}",
+        text(&out)
+    );
+    // A zero width space between a letter and its accent stops prose@1 at its repair.
+    std::fs::write(
+        dir.join("f.txt"),
+        "evil \u{202E}\nb\ne\u{200B}\u{0301}\n".as_bytes(),
+    )
+    .unwrap();
+    let out = run("prose@1");
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).starts_with("f.txt: prose@1: refused at the paste-debris@1 repair: no place"),
+        "{}",
+        text(&out)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[cfg(unix)]
 #[test]
 fn lists_take_crlf_and_blank_lines_and_skip_what_is_not_a_file() {
