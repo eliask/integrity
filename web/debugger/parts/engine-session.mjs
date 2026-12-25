@@ -19,6 +19,7 @@ import { deriveEvaluationViewModel } from "../evaluation.mjs";
 import { compilePolicyDraft, compilePolicyString } from "../policy.mjs";
 import {
   detectEncodingFromBytes,
+  detectUtf16WithoutSignature,
   spliceBackingUnits,
   stringToUtf16Units,
 } from "../source-map.mjs";
@@ -617,6 +618,30 @@ export function createDebuggerSession(options = {}) {
     return String(backingRevision);
   };
 
+  /** Opens file bytes as `encoding`, or as the signature says, else UTF-8, when it is null. */
+  const openFileBytes = (rawBytes, filename, encoding) => {
+    const chosen = encoding ?? detectEncodingFromBytes(rawBytes);
+    const specimen = createSpecimen({
+      id: `${sessionId}-file`,
+      revision: nextRevision(),
+      kind: "bytes",
+      declaredEncoding: chosen,
+      data: rawBytes,
+    });
+    return startWithSpecimen({
+      specimen,
+      example: null,
+      inputSource: Object.freeze({
+        kind: "file",
+        filename,
+        encoding: chosen,
+        byteLength: rawBytes.byteLength,
+        // Read as UTF-8, bytes that look like UTF-16 without a signature say so.
+        looksLike: chosen === "utf-8" ? detectUtf16WithoutSignature(rawBytes) : null,
+      }),
+    });
+  };
+
   const startWithSpecimen = ({ specimen, example, inputSource }) => {
     const evalSeq = state.evalSeq + 1;
     dispatch({
@@ -792,6 +817,18 @@ export function createDebuggerSession(options = {}) {
       }
     },
 
+    /**
+     * Reads the open file's bytes as another encoding, as `text-inspect --encoding` does: a
+     * UTF-16 file with a signature is read as UTF-16 already, and one without says what it
+     * looks like, so the reader chooses.
+     */
+    async setFileEncoding(encoding) {
+      const src = state.inputSource;
+      if (src?.kind !== "file" || !state.specimen || src.encoding === encoding) return latestVm;
+      if (!["utf-8", "utf-16le", "utf-16be"].includes(encoding)) return latestVm;
+      return openFileBytes(state.specimen.getBytesCopy(), src.filename, encoding);
+    },
+
     async loadFile(file) {
       try {
         const rawSpec = await readBoundedFile(file, {
@@ -799,25 +836,11 @@ export function createDebuggerSession(options = {}) {
           revision: nextRevision(),
           declaredEncoding: "utf-8",
         });
-        const rawBytes = rawSpec.getBytesCopy();
-        const detectedEncoding = detectEncodingFromBytes(rawBytes);
-        const specimen = createSpecimen({
-          id: `${sessionId}-file`,
-          revision: nextRevision(),
-          kind: "bytes",
-          declaredEncoding: detectedEncoding,
-          data: rawBytes,
-        });
-        return startWithSpecimen({
-          specimen,
-          example: null,
-          inputSource: Object.freeze({
-            kind: "file",
-            filename: typeof file?.name === "string" ? file.name : "file",
-            encoding: detectedEncoding,
-            byteLength: rawBytes.byteLength,
-          }),
-        });
+        return openFileBytes(
+          rawSpec.getBytesCopy(),
+          typeof file?.name === "string" ? file.name : "file",
+          null,
+        );
       } catch (err) {
         dispatch({
           type: "INPUT_ERROR",

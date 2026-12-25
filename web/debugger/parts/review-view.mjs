@@ -114,6 +114,9 @@ export function createReviewView(container, callbacks = {}) {
           }),
         ),
       ];
+      if (review.summary) {
+        children.push(el("p", { className: "itd-review-summary", "data-role": "review-summary", textContent: review.summary }));
+      }
       if (review.detail) {
         children.push(el("p", { className: "itd-review-detail", "data-role": "review-detail", textContent: review.detail }));
       }

@@ -92,7 +92,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     assert.equal(order[0].label, "Suggested for what the field refuses: replace U+0003 END OF TEXT with a space");
     assert.match(order[1].label, /^Remove control characters, except tab and line breaks\n/);
     assert.deepEqual(await advice(), [
-      "U+0003 END OF TEXT at line 1, column 8 is inside a line, where it may have stood for a character, such as ] in text from a PDF: the suggestion writes a space there. For ], use --replace U+0003=U+005D in the command.",
+      "U+0003 END OF TEXT at line 1, column 8 is inside a line, where it may have stood for a character, such as ] in text from a PDF: the suggestion writes a space there. To write ] instead, type it in the text where the marked character is.",
     ]);
     assert.equal(
       await cdp.evaluate(`document.querySelector('[data-role="clean-command"]').innerText`),
@@ -184,9 +184,11 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     ]);
 
     // The field repairs zero-width spaces beside a space itself, so nothing is suggested and the
-    // card says the field accepts the text as it is.
+    // card says the field repaired the text, in the verdict's amber, not that it accepts it as it is.
     await type("Free\u200B gift\u200B card\u200B for\u200B you\u2026");
-    await cdp.waitFor(`() => document.querySelector('[data-role="clean-summary"]')?.textContent === "Nothing to clean: the field accepts the text as it is."`, "nothing suggested");
+    await cdp.waitFor(`() => document.querySelector('[data-role="clean-summary"]')?.textContent === "The field accepts the text after its own repairs, which are shown above. No step is chosen, so nothing more is cleaned."`, "nothing suggested");
+    assert.equal(await cdp.evaluate(`document.querySelector('[data-role="clean-heading"]').textContent`), "Accepted with repairs");
+    assert.equal(await cdp.evaluate(`document.querySelector('[data-role="clean-heading"]').className`), "itd-verdict-pill is-repaired");
     assert.deepEqual((await steps()).map((s) => s.id)[0], "controls");
     // The reader's own step removes them: four changes, in position order.
     await cdp.evaluate(`document.querySelector('[data-role="clean-step"][data-step-id="invisibles"]').click()`);

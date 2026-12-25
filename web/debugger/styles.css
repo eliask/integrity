@@ -339,6 +339,12 @@ body.itd-page {
   cursor: pointer;
 }
 
+.itd-marked-text .itd-file-encoding-hint {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--itd-fg);
+}
+
 .itd-marked-text .itd-input-actions {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1778,9 +1784,13 @@ body.itd-page {
   border-color: var(--itd-mark-border);
 }
 
-.itd-review :is(.itd-review-detail, .itd-review-described, .itd-review-note, .itd-review-explain, .itd-review-next) {
+.itd-review :is(.itd-review-summary, .itd-review-detail, .itd-review-described, .itd-review-note, .itd-review-explain, .itd-review-next) {
   margin: 0;
   font-size: 0.9rem;
+}
+
+.itd-review .itd-review-summary {
+  font-weight: 700;
 }
 
 .itd-review .itd-review-detail {
@@ -1946,6 +1956,12 @@ body.itd-page {
   background: var(--itd-pass-bg);
   color: var(--itd-pass-fg);
   border-color: var(--itd-pass-border);
+}
+
+.itd-cleaning .itd-verdict-pill.is-repaired {
+  background: var(--itd-mark-bg);
+  color: var(--itd-mark-fg);
+  border-color: var(--itd-mark-border);
 }
 
 .itd-cleaning .itd-verdict-pill.is-refuse {

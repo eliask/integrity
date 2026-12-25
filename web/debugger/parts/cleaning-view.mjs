@@ -35,6 +35,7 @@ const COPY_FAILED_NOTE = "The browser did not allow the copy. Select the text ab
 
 const PILL_CLASS = Object.freeze({
   accepted: "is-pass",
+  repaired: "is-repaired",
   "accepted-unclear": "is-neutral",
   refused: "is-refuse",
   "cannot-clean": "is-refuse",
