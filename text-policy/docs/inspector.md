@@ -172,19 +172,17 @@ Each input is checked on its own with its own caps. An input that cannot be read
 
 `text-inspect help OPERATION`, or `--help` after the operation, shows that operation's options with examples, and for an operation that takes several inputs the options that choose them and their caps; `text-inspect --help` lists every option, rule, preset and pack. Options take a value as `--option VALUE` or `--option=VALUE`; `-h` is `--help`, `-V` is `--version`, `-q` is `--quiet` and `-o` is `--output`.
 
-| Arguments | Result |
-| --- | --- |
-| `FILE...` or `inspect FILE...` | What deserves attention, by `review@1`: warnings, typography and layout, with exact counts |
-| `--policy PRESET FILE...` | Check against a preset, changed by any modifiers |
-| `--print-policy-string POLICY` | Print the pinned `tp1:` string to store, for any base and modifiers |
-| `measure FILE...` | Validity and the four counts |
-| `explain POLICY FILE` | One check with the bytes and provenance behind each violation and repair |
-| `anatomy FILE` | Every scalar with its bytes, UTF-16 units, properties and grapheme cluster, then each cluster of several scalars, or with `--detail` every cluster |
-| `clean POLICY [TRANSFORM...] FILE...` | Transform the text, then check it against the policy: a preview of each change, or the accepted text written with `-o`, `--in-place` or `--write` |
-| `compare BEFORE AFTER` | Byte equality, malformed UTF-8 included, the first differing offset, which input ended there when one is a prefix of the other, and each place they differ as a removal, an addition or a replacement with its line and column in both; past 512 edits, one region from the first difference to the last; `--detail` shows both around the first difference |
-| `target terminal-output FILE...` | What the text can do printed to a terminal, as a log is: escape sequences by family (CSI, window title, OSC 8 link, OSC 52 clipboard, unfinished), a CR without LF, backspace and other controls. LF, CRLF and TAB are ordinary. A file with nothing to flag gets a pointer to `text-inspect FILE` for hidden characters, which do not act on a terminal. |
-| `target terminal-paste FILE...` | What the text can do pasted at a prompt: each line break, a final one included, runs a command; Ctrl+C, Ctrl+D, erase keys, TAB, escape sequences and a bracketed-paste end marker change what runs |
-| `facts FILE` | Counts of every category, script, rule match and exemption, as JSON. Experimental. |
+- **`FILE...` or `inspect FILE...`**: What deserves attention, by `review@1`: warnings, typography and layout, with exact counts
+- **`--policy PRESET FILE...`**: Check against a preset, changed by any modifiers
+- **`--print-policy-string POLICY`**: Print the pinned `tp1:` string to store, for any base and modifiers
+- **`measure FILE...`**: Validity and the four counts
+- **`explain POLICY FILE`**: One check with the bytes and provenance behind each violation and repair
+- **`anatomy FILE`**: Every scalar with its bytes, UTF-16 units, properties and grapheme cluster, then each cluster of several scalars, or with `--detail` every cluster
+- **`clean POLICY [TRANSFORM...] FILE...`**: Transform the text, then check it against the policy: a preview of each change, or the accepted text written with `-o`, `--in-place` or `--write`
+- **`compare BEFORE AFTER`**: Byte equality, malformed UTF-8 included, the first differing offset, which input ended there when one is a prefix of the other, and each place they differ as a removal, an addition or a replacement with its line and column in both; past 512 edits, one region from the first difference to the last; `--detail` shows both around the first difference
+- **`target terminal-output FILE...`**: What the text can do printed to a terminal, as a log is: escape sequences by family (CSI, window title, OSC 8 link, OSC 52 clipboard, unfinished), a CR without LF, backspace and other controls. LF, CRLF and TAB are ordinary. A file with nothing to flag gets a pointer to `text-inspect FILE` for hidden characters, which do not act on a terminal.
+- **`target terminal-paste FILE...`**: What the text can do pasted at a prompt: each line break, a final one included, runs a command; Ctrl+C, Ctrl+D, erase keys, TAB, escape sequences and a bracketed-paste end marker change what runs
+- **`facts FILE`**: Counts of every category, script, rule match and exemption, as JSON. Experimental.
 
 ## Editions
 
@@ -272,12 +270,20 @@ A report longer than `--report-bytes` leaves out optional detail first (texts, t
 
 Each cap applies to each input on its own, each option means one thing, and each is given at most once. The default input cap lets through every text file of a sample of about 30,000 files in 12 repositories, whose largest was 5.4 MB; a policy check of a 16 MiB file peaked at 21 to 85 MB of memory, the most for a text with 260,000 repairs.
 
-| Flag | Default | Scope |
-| --- | ---: | --- |
-| `--input-bytes` | 8,388,608 | Bytes of the input, each file of a comparison on its own. A longer input is not evaluated, and the headline names it, the cap and the option; the inspector reads at most one byte past the cap. |
-| `--storage-bytes` | 72 per input byte plus 65,536: 604,045,312 for the default input cap | Working storage the engine holds at once in `inspect`, `measure`, a policy check and `explain`. A check that copies nothing, such as a pass with no repairs, needs none. `anatomy`, `compare` and the terminal targets use no engine storage, `--input-bytes` and `--findings` bound what they hold, and they refuse the flag. |
-| `--output-bytes` | 4 per input byte | The accepted text that `--write`, `-o` or `--in-place` writes, and each text the engine makes on the way. A check that writes nothing is never stopped by its accepted copy, and the flag needs one of those three. |
-| `--report-bytes` | 16 per input byte, at least 2,097,152: 134,217,728 for the default input cap | Bytes of each report. A longer report is cut as [Machine-readable output](#machine-readable-output) describes. |
-| `--findings` | 100 | Entries listed per list: inspection locations, a refusal's places (its violations in JSON), repairs, terminal findings, scalars and grapheme clusters. A refusal always lists its first violation and keeps at most its first 64. Counts and verdicts never depend on it. |
+- **`--input-bytes`**
+  - **Default.** 8,388,608
+  - **Scope.** Bytes of the input, each file of a comparison on its own. A longer input is not evaluated, and the headline names it, the cap and the option; the inspector reads at most one byte past the cap.
+- **`--storage-bytes`**
+  - **Default.** 72 per input byte plus 65,536: 604,045,312 for the default input cap
+  - **Scope.** Working storage the engine holds at once in `inspect`, `measure`, a policy check and `explain`. A check that copies nothing, such as a pass with no repairs, needs none. `anatomy`, `compare` and the terminal targets use no engine storage, `--input-bytes` and `--findings` bound what they hold, and they refuse the flag.
+- **`--output-bytes`**
+  - **Default.** 4 per input byte
+  - **Scope.** The accepted text that `--write`, `-o` or `--in-place` writes, and each text the engine makes on the way. A check that writes nothing is never stopped by its accepted copy, and the flag needs one of those three.
+- **`--report-bytes`**
+  - **Default.** 16 per input byte, at least 2,097,152: 134,217,728 for the default input cap
+  - **Scope.** Bytes of each report. A longer report is cut as [Machine-readable output](#machine-readable-output) describes.
+- **`--findings`**
+  - **Default.** 100
+  - **Scope.** Entries listed per list: inspection locations, a refusal's places (its violations in JSON), repairs, terminal findings, scalars and grapheme clusters. A refusal always lists its first violation and keeps at most its first 64. Counts and verdicts never depend on it.
 
 When a cap stops a check, the report says which input, the resource, its amount and the option that raises it, such as `big.log: source@1: not evaluated: 9000000 bytes, longer than the 8388608-byte input cap; to check it, raise --input-bytes to at least 9000000`, and the input exits 3. The size comes from the file's metadata, since the inspector reads at most one byte past the cap; for standard input or a pipe it is unknown and left out. A check stopped by the storage cap says how far to raise it, the default for an input of that length, which is enough; one stopped by the output cap names the accepted text or a text the check made on the way to it, since the engine does not say which. An incomplete check never passes.

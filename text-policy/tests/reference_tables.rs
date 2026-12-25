@@ -919,6 +919,16 @@ fn group_order<'a>(cases: &[&'a Case<'a>]) -> Vec<&'a Case<'a>> {
     out
 }
 
+/// The text as a sentence: with a full stop unless it already ends in one.
+fn stop(text: impl AsRef<str>) -> String {
+    let text = text.as_ref();
+    if text.ends_with('.') {
+        text.to_owned()
+    } else {
+        format!("{text}.")
+    }
+}
+
 fn render_invisibles(cases: &[Case<'_>], runs: &[Run], counts: &Incidence) -> String {
     let ran: HashMap<&str, &Run> = cases.iter().map(|case| case.id).zip(runs).collect();
     let mut out = String::new();
@@ -931,50 +941,32 @@ fn render_invisibles(cases: &[Case<'_>], runs: &[Run], counts: &Incidence) -> St
                 continue;
             }
             writeln!(out, "### {group}\n").unwrap();
-            writeln!(
-                out,
-                "| ID | Text | What it is | `prose@1` | `label@1` | `source@1` | Review |"
-            )
-            .unwrap();
-            writeln!(out, "| --- | --- | --- | --- | --- | --- | --- |").unwrap();
-            let ordered = group_order(&members);
-            for case in &ordered {
+            // A GitHub table gives each cell of prose a narrow strip, so each case is a list entry.
+            for case in group_order(&members) {
                 let run = ran[case.id];
                 writeln!(
                     out,
-                    "| {} | {} | {} | {} | {} | {} | {} |",
+                    "- **{}** {}: {}\n  - **Presets.** `prose@1`: {} `label@1`: {} `source@1`: {} Review: {}",
                     case.id,
                     code(case.scalars.iter().copied()),
                     what_cell(case),
-                    outcome_cell(&case.scalars, &run.outcomes[0]),
-                    outcome_cell(&case.scalars, &run.outcomes[1]),
-                    outcome_cell(&case.scalars, &run.outcomes[2]),
-                    run.review,
+                    stop(outcome_cell(&case.scalars, &run.outcomes[0])),
+                    stop(outcome_cell(&case.scalars, &run.outcomes[1])),
+                    stop(outcome_cell(&case.scalars, &run.outcomes[2])),
+                    stop(&run.review),
                 )
                 .unwrap();
-            }
-            writeln!(out).unwrap();
-            writeln!(
-                out,
-                "| ID | Evidence | Implemented context | Source | FLORES-200 |"
-            )
-            .unwrap();
-            writeln!(out, "| --- | --- | --- | --- | --- |").unwrap();
-            for case in &ordered {
-                if case.source.starts_with("near miss of ") {
-                    continue;
+                if !case.source.starts_with("near miss of ") {
+                    writeln!(
+                        out,
+                        "  - **Evidence.** {} **Implemented context.** {} **Source.** {} **FLORES-200.** {}",
+                        stop(evidence_cell(case)),
+                        stop(context_cell(case, run)),
+                        stop(source_cell(case.source)),
+                        stop(incidence_cell(counts, case, run, scripts, name)),
+                    )
+                    .unwrap();
                 }
-                let run = ran[case.id];
-                writeln!(
-                    out,
-                    "| {} | {} | {} | {} | {} |",
-                    case.id,
-                    evidence_cell(case),
-                    context_cell(case, run),
-                    source_cell(case.source),
-                    incidence_cell(counts, case, run, scripts, name),
-                )
-                .unwrap();
             }
             writeln!(out).unwrap();
         }
@@ -1007,27 +999,25 @@ fn render_scalar_counts(counts: &Incidence) -> String {
 
 fn render_matrix(rows: &[Row<'_>], runs: &[Run], page: &str) -> String {
     let policies = page == "policies";
-    let mut out = String::from("| Text | Example | `prose@1` | `label@1` | `source@1` | Review |");
-    out.push_str(if policies { " To change it |\n" } else { "\n" });
-    out.push_str("| --- | --- | --- | --- | --- | --- |");
-    out.push_str(if policies { " --- |\n" } else { "\n" });
+    let mut out = String::new();
     for (row, run) in rows.iter().zip(runs) {
         if row.pages != page && row.pages != "both" {
             continue;
         }
+        // One entry per text: three preset outcomes and a review do not fit a GitHub table's width.
         write!(
             out,
-            "| {} | {} | {} | {} | {} | {} |",
+            "- **{}**: {}\n  - **Presets.** `prose@1`: {} `label@1`: {} `source@1`: {}\n  - **Review.** {}",
             row.text,
             code(row.scalars.iter().copied()),
-            outcome_cell(&row.scalars, &run.outcomes[0]),
-            outcome_cell(&row.scalars, &run.outcomes[1]),
-            outcome_cell(&row.scalars, &run.outcomes[2]),
-            run.review,
+            stop(outcome_cell(&row.scalars, &run.outcomes[0])),
+            stop(outcome_cell(&row.scalars, &run.outcomes[1])),
+            stop(outcome_cell(&row.scalars, &run.outcomes[2])),
+            stop(&run.review),
         )
         .unwrap();
         if policies {
-            write!(out, " {} |", row.change).unwrap();
+            write!(out, "\n  - **To change it.** {}", stop(row.change)).unwrap();
         }
         out.push('\n');
     }

@@ -42,16 +42,42 @@ Keeping line-end spaces delivered all four CommonMark cases as written. `prose@1
 
 <!-- END TABLE: summary-markdown -->
 
-Each cell gives the result and the lines Chromium showed, with ` / ` between lines. In the cells, `␠` marks a space a reader cannot see, `⏎` a line feed, `\\` a backslash, and an escape such as `\u{00A0}` an invisible or look-alike character.
+Each component's entry gives the result and the lines Chromium showed, with ` / ` between lines. In the results, `␠` marks a space a reader cannot see, `⏎` a line feed, `\\` a backslash, and an escape such as `\u{00A0}` an invisible or look-alike character.
 
 <!-- BEGIN TABLE: results-markdown -->
 
-| Result for each case | Source | Pass-through | NFC only | LF only | prose@1 | prose@1 keeping line-end spaces | prose@1 refusing line-end spaces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `markdown-two-space-break` | `first␠␠⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Fail**: `first second` | **Pass**: `first` / `second` | **Refused, unnecessary** |
-| `markdown-backslash-break` | `first\\⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` |
-| `markdown-soft-break` | `first⏎second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` |
-| `markdown-one-trailing-space` | `first␠⏎second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Pass**: `first second` | **Refused, unnecessary** |
+- **`markdown-two-space-break`**
+  - **Source.** `first␠␠⏎second`
+  - **Pass-through.** **Pass**: `first` / `second`
+  - **NFC only.** **Pass**: `first` / `second`
+  - **LF only.** **Pass**: `first` / `second`
+  - **prose@1.** **Fail**: `first second`
+  - **prose@1 keeping line-end spaces.** **Pass**: `first` / `second`
+  - **prose@1 refusing line-end spaces.** **Refused, unnecessary**
+- **`markdown-backslash-break`**
+  - **Source.** `first\\⏎second`
+  - **Pass-through.** **Pass**: `first` / `second`
+  - **NFC only.** **Pass**: `first` / `second`
+  - **LF only.** **Pass**: `first` / `second`
+  - **prose@1.** **Pass**: `first` / `second`
+  - **prose@1 keeping line-end spaces.** **Pass**: `first` / `second`
+  - **prose@1 refusing line-end spaces.** **Pass**: `first` / `second`
+- **`markdown-soft-break`**
+  - **Source.** `first⏎second`
+  - **Pass-through.** **Pass**: `first second`
+  - **NFC only.** **Pass**: `first second`
+  - **LF only.** **Pass**: `first second`
+  - **prose@1.** **Pass**: `first second`
+  - **prose@1 keeping line-end spaces.** **Pass**: `first second`
+  - **prose@1 refusing line-end spaces.** **Pass**: `first second`
+- **`markdown-one-trailing-space`**
+  - **Source.** `first␠⏎second`
+  - **Pass-through.** **Pass**: `first second`
+  - **NFC only.** **Pass**: `first second`
+  - **LF only.** **Pass**: `first second`
+  - **prose@1.** **Pass**: `first second`
+  - **prose@1 keeping line-end spaces.** **Pass**: `first second`
+  - **prose@1 refusing line-end spaces.** **Refused, unnecessary**
 
 <!-- END TABLE: results-markdown -->
 
@@ -72,10 +98,22 @@ In plain text every component delivered both cases, except that refusing line-en
 
 <!-- BEGIN TABLE: results-plain -->
 
-| Result for each case | Source | Pass-through | NFC only | LF only | prose@1 | prose@1 keeping line-end spaces | prose@1 refusing line-end spaces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `plain-trailing-spaces` | `first␠␠⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Refused, unnecessary** |
-| `plain-lines` | `first⏎second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` | **Pass**: `first` / `second` |
+- **`plain-trailing-spaces`**
+  - **Source.** `first␠␠⏎second`
+  - **Pass-through.** **Pass**: `first` / `second`
+  - **NFC only.** **Pass**: `first` / `second`
+  - **LF only.** **Pass**: `first` / `second`
+  - **prose@1.** **Pass**: `first` / `second`
+  - **prose@1 keeping line-end spaces.** **Pass**: `first` / `second`
+  - **prose@1 refusing line-end spaces.** **Refused, unnecessary**
+- **`plain-lines`**
+  - **Source.** `first⏎second`
+  - **Pass-through.** **Pass**: `first` / `second`
+  - **NFC only.** **Pass**: `first` / `second`
+  - **LF only.** **Pass**: `first` / `second`
+  - **prose@1.** **Pass**: `first` / `second`
+  - **prose@1 keeping line-end spaces.** **Pass**: `first` / `second`
+  - **prose@1 refusing line-end spaces.** **Pass**: `first` / `second`
 
 <!-- END TABLE: results-plain -->
 
@@ -98,13 +136,46 @@ Chromium showed each text at 15 widths from 48 to 160 pixels and at 600. `prose@
 
 <!-- BEGIN TABLE: results-narrow-prose -->
 
-| Result for each case | Source | Pass-through | NFC only | LF only | prose@1 | prose@1 keeping line-end spaces | prose@1 replacing space and hyphen variants, deleting soft hyphens |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `quantity-no-break-space` | `Total 10\u{00A0}000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Fail**: split at 6 of 16 widths, as at 96 px: `Total 10` / `000 EUR` |
-| `quantity-ordinary-space` | `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` | **Pass**: `Total 10 000 EUR` |
-| `hyphenated-name-nonbreaking` | `Dear Jean\u{2011}Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Fail**: split at 11 of 16 widths, as at 128 px: `Dear Jean-` / `Pierre Martin` |
-| `hyphenated-name-ascii` | `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` | **Pass**: `Dear Jean-Pierre Martin` |
-| `word-soft-hyphen` | `Donaudampfschiff\u{00AD}fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt` | **Fail**: at 160 px: `Donaudampfschifffahrt`, wider than the column |
+- **`quantity-no-break-space`**
+  - **Source.** `Total 10\u{00A0}000 EUR`
+  - **Pass-through.** **Pass**: `Total 10 000 EUR`
+  - **NFC only.** **Pass**: `Total 10 000 EUR`
+  - **LF only.** **Pass**: `Total 10 000 EUR`
+  - **prose@1.** **Pass**: `Total 10 000 EUR`
+  - **prose@1 keeping line-end spaces.** **Pass**: `Total 10 000 EUR`
+  - **prose@1 replacing space and hyphen variants, deleting soft hyphens.** **Fail**: split at 6 of 16 widths, as at 96 px: `Total 10` / `000 EUR`
+- **`quantity-ordinary-space`**
+  - **Source.** `Total 10 000 EUR`
+  - **Pass-through.** **Pass**: `Total 10 000 EUR`
+  - **NFC only.** **Pass**: `Total 10 000 EUR`
+  - **LF only.** **Pass**: `Total 10 000 EUR`
+  - **prose@1.** **Pass**: `Total 10 000 EUR`
+  - **prose@1 keeping line-end spaces.** **Pass**: `Total 10 000 EUR`
+  - **prose@1 replacing space and hyphen variants, deleting soft hyphens.** **Pass**: `Total 10 000 EUR`
+- **`hyphenated-name-nonbreaking`**
+  - **Source.** `Dear Jean\u{2011}Pierre Martin`
+  - **Pass-through.** **Pass**: `Dear Jean-Pierre Martin`
+  - **NFC only.** **Pass**: `Dear Jean-Pierre Martin`
+  - **LF only.** **Pass**: `Dear Jean-Pierre Martin`
+  - **prose@1.** **Pass**: `Dear Jean-Pierre Martin`
+  - **prose@1 keeping line-end spaces.** **Pass**: `Dear Jean-Pierre Martin`
+  - **prose@1 replacing space and hyphen variants, deleting soft hyphens.** **Fail**: split at 11 of 16 widths, as at 128 px: `Dear Jean-` / `Pierre Martin`
+- **`hyphenated-name-ascii`**
+  - **Source.** `Dear Jean-Pierre Martin`
+  - **Pass-through.** **Pass**: `Dear Jean-Pierre Martin`
+  - **NFC only.** **Pass**: `Dear Jean-Pierre Martin`
+  - **LF only.** **Pass**: `Dear Jean-Pierre Martin`
+  - **prose@1.** **Pass**: `Dear Jean-Pierre Martin`
+  - **prose@1 keeping line-end spaces.** **Pass**: `Dear Jean-Pierre Martin`
+  - **prose@1 replacing space and hyphen variants, deleting soft hyphens.** **Pass**: `Dear Jean-Pierre Martin`
+- **`word-soft-hyphen`**
+  - **Source.** `Donaudampfschiff\u{00AD}fahrt`
+  - **Pass-through.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
+  - **NFC only.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
+  - **LF only.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
+  - **prose@1.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
+  - **prose@1 keeping line-end spaces.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
+  - **prose@1 replacing space and hyphen variants, deleting soft hyphens.** **Fail**: at 160 px: `Donaudampfschifffahrt`, wider than the column
 
 <!-- END TABLE: results-narrow-prose -->
 
@@ -128,17 +199,69 @@ When the member types the name into a form, `label@1` with the one-character min
 
 <!-- BEGIN TABLE: results-label-form -->
 
-| Result for each case | Source | Pass-through | NFC only | LF only | label@1 | label@1 with at least 1 character |
-| --- | --- | --- | --- | --- | --- | --- |
-| `name-empty` | (empty) | **Refused as required** by the browser | **Refused as required** by the browser | **Refused as required** by the browser | **Refused as required** by the browser | **Refused as required** by the browser |
-| `name-three-spaces` | `␠␠␠` | **Fail**: blank entry, empty accessible name | **Fail**: blank entry, empty accessible name | **Fail**: blank entry, empty accessible name | **Fail**: blank entry, empty accessible name | **Refused as required** |
-| `name-no-break-space` | `\u{00A0}` | **Fail**: blank entry, accessible name `\u{00A0}` | **Fail**: blank entry, accessible name `\u{00A0}` | **Fail**: blank entry, accessible name `\u{00A0}` | **Fail**: blank entry, empty accessible name | **Refused as required** |
-| `name-zero-width-space` | `\u{200B}` | **Fail**: blank entry, accessible name `\u{200B}` | **Fail**: blank entry, accessible name `\u{200B}` | **Fail**: blank entry, accessible name `\u{200B}` | **Fail**: blank entry, empty accessible name | **Refused as required** |
-| `name-hangul-filler` | `\u{3164}` | **Fail**: blank entry, accessible name `\u{3164}` | **Fail**: blank entry, accessible name `\u{3164}` | **Fail**: blank entry, accessible name `\u{3164}` | **Refused as required** | **Refused as required** |
-| `name-braille-blank` | `\u{2800}` | **Fail**: blank entry, accessible name `\u{2800}` | **Fail**: blank entry, accessible name `\u{2800}` | **Fail**: blank entry, accessible name `\u{2800}` | **Refused as required** | **Refused as required** |
-| `name-ordinary` | `Ada Lovelace` | **Pass**: `Ada Lovelace` | **Pass**: `Ada Lovelace` | **Pass**: `Ada Lovelace` | **Pass**: `Ada Lovelace` | **Pass**: `Ada Lovelace` |
-| `name-one-character` | `李` | **Pass**: `李` | **Pass**: `李` | **Pass**: `李` | **Pass**: `李` | **Pass**: `李` |
-| `name-padded` | `␠␠Ada␠␠` | **Pass**: `Ada` | **Pass**: `Ada` | **Pass**: `Ada` | **Pass**: `Ada` | **Pass**: `Ada` |
+- **`name-empty`**
+  - **Source.** (empty)
+  - **Pass-through.** **Refused as required** by the browser
+  - **NFC only.** **Refused as required** by the browser
+  - **LF only.** **Refused as required** by the browser
+  - **label@1.** **Refused as required** by the browser
+  - **label@1 with at least 1 character.** **Refused as required** by the browser
+- **`name-three-spaces`**
+  - **Source.** `␠␠␠`
+  - **Pass-through.** **Fail**: blank entry, empty accessible name
+  - **NFC only.** **Fail**: blank entry, empty accessible name
+  - **LF only.** **Fail**: blank entry, empty accessible name
+  - **label@1.** **Fail**: blank entry, empty accessible name
+  - **label@1 with at least 1 character.** **Refused as required**
+- **`name-no-break-space`**
+  - **Source.** `\u{00A0}`
+  - **Pass-through.** **Fail**: blank entry, accessible name `\u{00A0}`
+  - **NFC only.** **Fail**: blank entry, accessible name `\u{00A0}`
+  - **LF only.** **Fail**: blank entry, accessible name `\u{00A0}`
+  - **label@1.** **Fail**: blank entry, empty accessible name
+  - **label@1 with at least 1 character.** **Refused as required**
+- **`name-zero-width-space`**
+  - **Source.** `\u{200B}`
+  - **Pass-through.** **Fail**: blank entry, accessible name `\u{200B}`
+  - **NFC only.** **Fail**: blank entry, accessible name `\u{200B}`
+  - **LF only.** **Fail**: blank entry, accessible name `\u{200B}`
+  - **label@1.** **Fail**: blank entry, empty accessible name
+  - **label@1 with at least 1 character.** **Refused as required**
+- **`name-hangul-filler`**
+  - **Source.** `\u{3164}`
+  - **Pass-through.** **Fail**: blank entry, accessible name `\u{3164}`
+  - **NFC only.** **Fail**: blank entry, accessible name `\u{3164}`
+  - **LF only.** **Fail**: blank entry, accessible name `\u{3164}`
+  - **label@1.** **Refused as required**
+  - **label@1 with at least 1 character.** **Refused as required**
+- **`name-braille-blank`**
+  - **Source.** `\u{2800}`
+  - **Pass-through.** **Fail**: blank entry, accessible name `\u{2800}`
+  - **NFC only.** **Fail**: blank entry, accessible name `\u{2800}`
+  - **LF only.** **Fail**: blank entry, accessible name `\u{2800}`
+  - **label@1.** **Refused as required**
+  - **label@1 with at least 1 character.** **Refused as required**
+- **`name-ordinary`**
+  - **Source.** `Ada Lovelace`
+  - **Pass-through.** **Pass**: `Ada Lovelace`
+  - **NFC only.** **Pass**: `Ada Lovelace`
+  - **LF only.** **Pass**: `Ada Lovelace`
+  - **label@1.** **Pass**: `Ada Lovelace`
+  - **label@1 with at least 1 character.** **Pass**: `Ada Lovelace`
+- **`name-one-character`**
+  - **Source.** `李`
+  - **Pass-through.** **Pass**: `李`
+  - **NFC only.** **Pass**: `李`
+  - **LF only.** **Pass**: `李`
+  - **label@1.** **Pass**: `李`
+  - **label@1 with at least 1 character.** **Pass**: `李`
+- **`name-padded`**
+  - **Source.** `␠␠Ada␠␠`
+  - **Pass-through.** **Pass**: `Ada`
+  - **NFC only.** **Pass**: `Ada`
+  - **LF only.** **Pass**: `Ada`
+  - **label@1.** **Pass**: `Ada`
+  - **label@1 with at least 1 character.** **Pass**: `Ada`
 
 <!-- END TABLE: results-label-form -->
 
@@ -158,17 +281,69 @@ When a program sends the name, no browser checks it, and `label@1` also publishe
 
 <!-- BEGIN TABLE: results-label-api -->
 
-| Result for each case | Source | Pass-through | NFC only | LF only | label@1 | label@1 with at least 1 character |
-| --- | --- | --- | --- | --- | --- | --- |
-| `name-empty` | (empty) | **Fail**: blank entry, empty accessible name | **Fail**: blank entry, empty accessible name | **Fail**: blank entry, empty accessible name | **Fail**: blank entry, empty accessible name | **Refused as required** |
-| `name-three-spaces` | `␠␠␠` | **Fail**: blank entry, empty accessible name | **Fail**: blank entry, empty accessible name | **Fail**: blank entry, empty accessible name | **Fail**: blank entry, empty accessible name | **Refused as required** |
-| `name-no-break-space` | `\u{00A0}` | **Fail**: blank entry, accessible name `\u{00A0}` | **Fail**: blank entry, accessible name `\u{00A0}` | **Fail**: blank entry, accessible name `\u{00A0}` | **Fail**: blank entry, empty accessible name | **Refused as required** |
-| `name-zero-width-space` | `\u{200B}` | **Fail**: blank entry, accessible name `\u{200B}` | **Fail**: blank entry, accessible name `\u{200B}` | **Fail**: blank entry, accessible name `\u{200B}` | **Fail**: blank entry, empty accessible name | **Refused as required** |
-| `name-hangul-filler` | `\u{3164}` | **Fail**: blank entry, accessible name `\u{3164}` | **Fail**: blank entry, accessible name `\u{3164}` | **Fail**: blank entry, accessible name `\u{3164}` | **Refused as required** | **Refused as required** |
-| `name-braille-blank` | `\u{2800}` | **Fail**: blank entry, accessible name `\u{2800}` | **Fail**: blank entry, accessible name `\u{2800}` | **Fail**: blank entry, accessible name `\u{2800}` | **Refused as required** | **Refused as required** |
-| `name-ordinary` | `Ada Lovelace` | **Pass**: `Ada Lovelace` | **Pass**: `Ada Lovelace` | **Pass**: `Ada Lovelace` | **Pass**: `Ada Lovelace` | **Pass**: `Ada Lovelace` |
-| `name-one-character` | `李` | **Pass**: `李` | **Pass**: `李` | **Pass**: `李` | **Pass**: `李` | **Pass**: `李` |
-| `name-padded` | `␠␠Ada␠␠` | **Pass**: `Ada` | **Pass**: `Ada` | **Pass**: `Ada` | **Pass**: `Ada` | **Pass**: `Ada` |
+- **`name-empty`**
+  - **Source.** (empty)
+  - **Pass-through.** **Fail**: blank entry, empty accessible name
+  - **NFC only.** **Fail**: blank entry, empty accessible name
+  - **LF only.** **Fail**: blank entry, empty accessible name
+  - **label@1.** **Fail**: blank entry, empty accessible name
+  - **label@1 with at least 1 character.** **Refused as required**
+- **`name-three-spaces`**
+  - **Source.** `␠␠␠`
+  - **Pass-through.** **Fail**: blank entry, empty accessible name
+  - **NFC only.** **Fail**: blank entry, empty accessible name
+  - **LF only.** **Fail**: blank entry, empty accessible name
+  - **label@1.** **Fail**: blank entry, empty accessible name
+  - **label@1 with at least 1 character.** **Refused as required**
+- **`name-no-break-space`**
+  - **Source.** `\u{00A0}`
+  - **Pass-through.** **Fail**: blank entry, accessible name `\u{00A0}`
+  - **NFC only.** **Fail**: blank entry, accessible name `\u{00A0}`
+  - **LF only.** **Fail**: blank entry, accessible name `\u{00A0}`
+  - **label@1.** **Fail**: blank entry, empty accessible name
+  - **label@1 with at least 1 character.** **Refused as required**
+- **`name-zero-width-space`**
+  - **Source.** `\u{200B}`
+  - **Pass-through.** **Fail**: blank entry, accessible name `\u{200B}`
+  - **NFC only.** **Fail**: blank entry, accessible name `\u{200B}`
+  - **LF only.** **Fail**: blank entry, accessible name `\u{200B}`
+  - **label@1.** **Fail**: blank entry, empty accessible name
+  - **label@1 with at least 1 character.** **Refused as required**
+- **`name-hangul-filler`**
+  - **Source.** `\u{3164}`
+  - **Pass-through.** **Fail**: blank entry, accessible name `\u{3164}`
+  - **NFC only.** **Fail**: blank entry, accessible name `\u{3164}`
+  - **LF only.** **Fail**: blank entry, accessible name `\u{3164}`
+  - **label@1.** **Refused as required**
+  - **label@1 with at least 1 character.** **Refused as required**
+- **`name-braille-blank`**
+  - **Source.** `\u{2800}`
+  - **Pass-through.** **Fail**: blank entry, accessible name `\u{2800}`
+  - **NFC only.** **Fail**: blank entry, accessible name `\u{2800}`
+  - **LF only.** **Fail**: blank entry, accessible name `\u{2800}`
+  - **label@1.** **Refused as required**
+  - **label@1 with at least 1 character.** **Refused as required**
+- **`name-ordinary`**
+  - **Source.** `Ada Lovelace`
+  - **Pass-through.** **Pass**: `Ada Lovelace`
+  - **NFC only.** **Pass**: `Ada Lovelace`
+  - **LF only.** **Pass**: `Ada Lovelace`
+  - **label@1.** **Pass**: `Ada Lovelace`
+  - **label@1 with at least 1 character.** **Pass**: `Ada Lovelace`
+- **`name-one-character`**
+  - **Source.** `李`
+  - **Pass-through.** **Pass**: `李`
+  - **NFC only.** **Pass**: `李`
+  - **LF only.** **Pass**: `李`
+  - **label@1.** **Pass**: `李`
+  - **label@1 with at least 1 character.** **Pass**: `李`
+- **`name-padded`**
+  - **Source.** `␠␠Ada␠␠`
+  - **Pass-through.** **Pass**: `Ada`
+  - **NFC only.** **Pass**: `Ada`
+  - **LF only.** **Pass**: `Ada`
+  - **label@1.** **Pass**: `Ada`
+  - **label@1 with at least 1 character.** **Pass**: `Ada`
 
 <!-- END TABLE: results-label-api -->
 
@@ -193,12 +368,38 @@ When the check runs on what the browser sent, every configuration delivers only 
 
 <!-- BEGIN TABLE: results-maxlength-server -->
 
-| Result for each case | Source | Pass-through | NFC only | LF only | label@1 | label@1 up to 5 characters | label@1 up to 5 UTF-16 units |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `length-decomposed-name` | `Rene\u{0301}e` | **Fail**: `Rene\u{0301}` | **Fail**: `René` | **Fail**: `Rene\u{0301}` | **Fail**: `René` | **Fail**: `René` | **Fail**: `René` |
-| `length-composed-name` | `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` |
-| `length-emoji-name` | `Li \u{1F469}\u{200D}\u{1F4BB}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` |
-| `length-long-name` | `Alexander` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` |
+- **`length-decomposed-name`**
+  - **Source.** `Rene\u{0301}e`
+  - **Pass-through.** **Fail**: `Rene\u{0301}`
+  - **NFC only.** **Fail**: `René`
+  - **LF only.** **Fail**: `Rene\u{0301}`
+  - **label@1.** **Fail**: `René`
+  - **label@1 up to 5 characters.** **Fail**: `René`
+  - **label@1 up to 5 UTF-16 units.** **Fail**: `René`
+- **`length-composed-name`**
+  - **Source.** `Renée`
+  - **Pass-through.** **Pass**: `Renée`
+  - **NFC only.** **Pass**: `Renée`
+  - **LF only.** **Pass**: `Renée`
+  - **label@1.** **Pass**: `Renée`
+  - **label@1 up to 5 characters.** **Pass**: `Renée`
+  - **label@1 up to 5 UTF-16 units.** **Pass**: `Renée`
+- **`length-emoji-name`**
+  - **Source.** `Li \u{1F469}\u{200D}\u{1F4BB}`
+  - **Pass-through.** **Fail**: `Li \u{1F469}`
+  - **NFC only.** **Fail**: `Li \u{1F469}`
+  - **LF only.** **Fail**: `Li \u{1F469}`
+  - **label@1.** **Fail**: `Li \u{1F469}`
+  - **label@1 up to 5 characters.** **Fail**: `Li \u{1F469}`
+  - **label@1 up to 5 UTF-16 units.** **Fail**: `Li \u{1F469}`
+- **`length-long-name`**
+  - **Source.** `Alexander`
+  - **Pass-through.** **Fail**: `Alexa`
+  - **NFC only.** **Fail**: `Alexa`
+  - **LF only.** **Fail**: `Alexa`
+  - **label@1.** **Fail**: `Alexa`
+  - **label@1 up to 5 characters.** **Fail**: `Alexa`
+  - **label@1 up to 5 UTF-16 units.** **Fail**: `Alexa`
 
 <!-- END TABLE: results-maxlength-server -->
 
@@ -219,12 +420,38 @@ When the check runs before the text enters the field, `label@1` with a limit of 
 
 <!-- BEGIN TABLE: results-maxlength-client -->
 
-| Result for each case | Source | Pass-through | NFC only | LF only | label@1 | label@1 up to 5 characters | label@1 up to 5 UTF-16 units |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `length-decomposed-name` | `Rene\u{0301}e` | **Fail**: `Rene\u{0301}` | **Pass**: `Renée` | **Fail**: `Rene\u{0301}` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` |
-| `length-composed-name` | `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` | **Pass**: `Renée` |
-| `length-emoji-name` | `Li \u{1F469}\u{200D}\u{1F4BB}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Fail**: `Li \u{1F469}` | **Refused as required** |
-| `length-long-name` | `Alexander` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Fail**: `Alexa` | **Refused as required** | **Refused as required** |
+- **`length-decomposed-name`**
+  - **Source.** `Rene\u{0301}e`
+  - **Pass-through.** **Fail**: `Rene\u{0301}`
+  - **NFC only.** **Pass**: `Renée`
+  - **LF only.** **Fail**: `Rene\u{0301}`
+  - **label@1.** **Pass**: `Renée`
+  - **label@1 up to 5 characters.** **Pass**: `Renée`
+  - **label@1 up to 5 UTF-16 units.** **Pass**: `Renée`
+- **`length-composed-name`**
+  - **Source.** `Renée`
+  - **Pass-through.** **Pass**: `Renée`
+  - **NFC only.** **Pass**: `Renée`
+  - **LF only.** **Pass**: `Renée`
+  - **label@1.** **Pass**: `Renée`
+  - **label@1 up to 5 characters.** **Pass**: `Renée`
+  - **label@1 up to 5 UTF-16 units.** **Pass**: `Renée`
+- **`length-emoji-name`**
+  - **Source.** `Li \u{1F469}\u{200D}\u{1F4BB}`
+  - **Pass-through.** **Fail**: `Li \u{1F469}`
+  - **NFC only.** **Fail**: `Li \u{1F469}`
+  - **LF only.** **Fail**: `Li \u{1F469}`
+  - **label@1.** **Fail**: `Li \u{1F469}`
+  - **label@1 up to 5 characters.** **Fail**: `Li \u{1F469}`
+  - **label@1 up to 5 UTF-16 units.** **Refused as required**
+- **`length-long-name`**
+  - **Source.** `Alexander`
+  - **Pass-through.** **Fail**: `Alexa`
+  - **NFC only.** **Fail**: `Alexa`
+  - **LF only.** **Fail**: `Alexa`
+  - **label@1.** **Fail**: `Alexa`
+  - **label@1 up to 5 characters.** **Refused as required**
+  - **label@1 up to 5 UTF-16 units.** **Refused as required**
 
 <!-- END TABLE: results-maxlength-client -->
 
@@ -310,53 +537,165 @@ Each case states what the reader needs, cites where that expectation comes from,
 
 <!-- BEGIN TABLE: cases-markdown -->
 
-| Case | Role | Intent | The reader needs | A refusal is | Sources |
-| --- | --- | --- | --- | --- | --- |
-| `markdown-two-space-break` | discriminating | The author ends the first line of a paragraph with two spaces, the CommonMark spelling of a line break. Readers should see two lines in one paragraph. | parsed as `paragraph("first", hard-break, "second")`; shown as `first` / `second` | unacceptable | [CommonMark 0.31.2, Hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks) · [HTML Living Standard, the br element](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-br-element) |
-| `markdown-backslash-break` | ordinary | The author ends the first line of a paragraph with a backslash, the other CommonMark spelling of a line break. Readers should see two lines in one paragraph. | parsed as `paragraph("first", hard-break, "second")`; shown as `first` / `second` | unacceptable | [CommonMark 0.31.2, Hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks) · [HTML Living Standard, the br element](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-br-element) |
-| `markdown-soft-break` | ordinary | The author wraps a paragraph's source onto two lines with no trailing spaces. Readers should see one paragraph whose words flow on one line. | parsed as `paragraph("first", soft-break, "second")`; shown as `first second` | unacceptable | [CommonMark 0.31.2, Soft line breaks](https://spec.commonmark.org/0.31.2/#soft-line-breaks) · [CSS Text Module Level 3, segment break transformation](https://www.w3.org/TR/css-text-3/#line-break-transform) |
-| `markdown-one-trailing-space` | neighbour | The author's first line ends with one stray space, which CommonMark ignores. Readers should see one paragraph whose words flow on one line, as without the space. | parsed as `paragraph("first", soft-break, "second")`; shown as `first second` | unacceptable | [CommonMark 0.31.2, Soft line breaks](https://spec.commonmark.org/0.31.2/#soft-line-breaks) · [CSS Text Module Level 3, segment break transformation](https://www.w3.org/TR/css-text-3/#line-break-transform) |
-| `plain-trailing-spaces` | neighbour | The same bytes as the two-space Markdown break, in a plain text field. Readers should see two lines; the trailing spaces show nothing. | shown as `first` / `second` | unacceptable | [CSS Text Module Level 3, the white-space property and phase II trimming](https://www.w3.org/TR/css-text-3/#white-space-phase-2) |
-| `plain-lines` | ordinary | Two lines of plain text. Readers should see two lines. | shown as `first` / `second` | unacceptable | [CSS Text Module Level 3, the white-space property](https://www.w3.org/TR/css-text-3/#white-space-property) |
+- **`markdown-two-space-break`**
+  - **Role.** discriminating
+  - **Intent.** The author ends the first line of a paragraph with two spaces, the CommonMark spelling of a line break. Readers should see two lines in one paragraph.
+  - **The reader needs.** parsed as `paragraph("first", hard-break, "second")`; shown as `first` / `second`
+  - **A refusal is.** unacceptable
+  - **Sources.** [CommonMark 0.31.2, Hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks) · [HTML Living Standard, the br element](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-br-element)
+- **`markdown-backslash-break`**
+  - **Role.** ordinary
+  - **Intent.** The author ends the first line of a paragraph with a backslash, the other CommonMark spelling of a line break. Readers should see two lines in one paragraph.
+  - **The reader needs.** parsed as `paragraph("first", hard-break, "second")`; shown as `first` / `second`
+  - **A refusal is.** unacceptable
+  - **Sources.** [CommonMark 0.31.2, Hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks) · [HTML Living Standard, the br element](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-br-element)
+- **`markdown-soft-break`**
+  - **Role.** ordinary
+  - **Intent.** The author wraps a paragraph's source onto two lines with no trailing spaces. Readers should see one paragraph whose words flow on one line.
+  - **The reader needs.** parsed as `paragraph("first", soft-break, "second")`; shown as `first second`
+  - **A refusal is.** unacceptable
+  - **Sources.** [CommonMark 0.31.2, Soft line breaks](https://spec.commonmark.org/0.31.2/#soft-line-breaks) · [CSS Text Module Level 3, segment break transformation](https://www.w3.org/TR/css-text-3/#line-break-transform)
+- **`markdown-one-trailing-space`**
+  - **Role.** neighbour
+  - **Intent.** The author's first line ends with one stray space, which CommonMark ignores. Readers should see one paragraph whose words flow on one line, as without the space.
+  - **The reader needs.** parsed as `paragraph("first", soft-break, "second")`; shown as `first second`
+  - **A refusal is.** unacceptable
+  - **Sources.** [CommonMark 0.31.2, Soft line breaks](https://spec.commonmark.org/0.31.2/#soft-line-breaks) · [CSS Text Module Level 3, segment break transformation](https://www.w3.org/TR/css-text-3/#line-break-transform)
+- **`plain-trailing-spaces`**
+  - **Role.** neighbour
+  - **Intent.** The same bytes as the two-space Markdown break, in a plain text field. Readers should see two lines; the trailing spaces show nothing.
+  - **The reader needs.** shown as `first` / `second`
+  - **A refusal is.** unacceptable
+  - **Sources.** [CSS Text Module Level 3, the white-space property and phase II trimming](https://www.w3.org/TR/css-text-3/#white-space-phase-2)
+- **`plain-lines`**
+  - **Role.** ordinary
+  - **Intent.** Two lines of plain text. Readers should see two lines.
+  - **The reader needs.** shown as `first` / `second`
+  - **A refusal is.** unacceptable
+  - **Sources.** [CSS Text Module Level 3, the white-space property](https://www.w3.org/TR/css-text-3/#white-space-property)
 
 <!-- END TABLE: cases-markdown -->
 
 <!-- BEGIN TABLE: cases-nonbreaking -->
 
-| Case | Role | Intent | The reader needs | A refusal is | Sources |
-| --- | --- | --- | --- | --- | --- |
-| `quantity-no-break-space` | discriminating | The author writes the thousands of a number after a no-break space (U+00A0), so 10 000 never splits across lines. Readers should see 10 000 on one line however narrow the column. | `10 000` on one line at every width; shown as `Total 10 000 EUR` | unacceptable | [Unicode 18.0.0 line-break classes, LineBreak.txt](https://www.unicode.org/Public/18.0.0/ucd/LineBreak.txt) · [Unicode Standard Annex #14, Line Breaking Algorithm, class GL](https://www.unicode.org/reports/tr14/#GL) · [CSS Text Module Level 3, white space processing](https://www.w3.org/TR/css-text-3/#white-space-processing) |
-| `quantity-ordinary-space` | ordinary | The same quantity written with an ordinary space, so the author lets it break. Readers should see the text unchanged. | shown as `Total 10 000 EUR` | unacceptable | [CSS Text Module Level 3, white space processing](https://www.w3.org/TR/css-text-3/#white-space-processing) |
-| `hyphenated-name-nonbreaking` | discriminating | The author writes a hyphenated given name with a nonbreaking hyphen (U+2011), so it never splits across lines. Readers should see Jean-Pierre on one line however narrow the column. | `Jean-Pierre` on one line at every width; shown as `Dear Jean-Pierre Martin` | unacceptable | [Unicode 18.0.0 line-break classes, LineBreak.txt](https://www.unicode.org/Public/18.0.0/ucd/LineBreak.txt) · [Unicode Standard Annex #14, Line Breaking Algorithm, class GL](https://www.unicode.org/reports/tr14/#GL) · [CSS Text Module Level 3, white space processing](https://www.w3.org/TR/css-text-3/#white-space-processing) |
-| `hyphenated-name-ascii` | ordinary | The same name with an ordinary hyphen, so the author lets it break after the hyphen. Readers should see the text unchanged. | shown as `Dear Jean-Pierre Martin` | unacceptable | [CSS Text Module Level 3, white space processing](https://www.w3.org/TR/css-text-3/#white-space-processing) |
-| `word-soft-hyphen` | discriminating | The author marks where a long German compound may break with a soft hyphen (U+00AD). In a column too narrow for the whole word, readers should see it break there, with a hyphen. | in a narrow column shown as `Donaudampfschiff-` / `fahrt`; shown as `Donaudampfschifffahrt` | unacceptable | [CSS Text Module Level 3, the hyphens property](https://www.w3.org/TR/css-text-3/#hyphens-property) |
+- **`quantity-no-break-space`**
+  - **Role.** discriminating
+  - **Intent.** The author writes the thousands of a number after a no-break space (U+00A0), so 10 000 never splits across lines. Readers should see 10 000 on one line however narrow the column.
+  - **The reader needs.** `10 000` on one line at every width; shown as `Total 10 000 EUR`
+  - **A refusal is.** unacceptable
+  - **Sources.** [Unicode 18.0.0 line-break classes, LineBreak.txt](https://www.unicode.org/Public/18.0.0/ucd/LineBreak.txt) · [Unicode Standard Annex #14, Line Breaking Algorithm, class GL](https://www.unicode.org/reports/tr14/#GL) · [CSS Text Module Level 3, white space processing](https://www.w3.org/TR/css-text-3/#white-space-processing)
+- **`quantity-ordinary-space`**
+  - **Role.** ordinary
+  - **Intent.** The same quantity written with an ordinary space, so the author lets it break. Readers should see the text unchanged.
+  - **The reader needs.** shown as `Total 10 000 EUR`
+  - **A refusal is.** unacceptable
+  - **Sources.** [CSS Text Module Level 3, white space processing](https://www.w3.org/TR/css-text-3/#white-space-processing)
+- **`hyphenated-name-nonbreaking`**
+  - **Role.** discriminating
+  - **Intent.** The author writes a hyphenated given name with a nonbreaking hyphen (U+2011), so it never splits across lines. Readers should see Jean-Pierre on one line however narrow the column.
+  - **The reader needs.** `Jean-Pierre` on one line at every width; shown as `Dear Jean-Pierre Martin`
+  - **A refusal is.** unacceptable
+  - **Sources.** [Unicode 18.0.0 line-break classes, LineBreak.txt](https://www.unicode.org/Public/18.0.0/ucd/LineBreak.txt) · [Unicode Standard Annex #14, Line Breaking Algorithm, class GL](https://www.unicode.org/reports/tr14/#GL) · [CSS Text Module Level 3, white space processing](https://www.w3.org/TR/css-text-3/#white-space-processing)
+- **`hyphenated-name-ascii`**
+  - **Role.** ordinary
+  - **Intent.** The same name with an ordinary hyphen, so the author lets it break after the hyphen. Readers should see the text unchanged.
+  - **The reader needs.** shown as `Dear Jean-Pierre Martin`
+  - **A refusal is.** unacceptable
+  - **Sources.** [CSS Text Module Level 3, white space processing](https://www.w3.org/TR/css-text-3/#white-space-processing)
+- **`word-soft-hyphen`**
+  - **Role.** discriminating
+  - **Intent.** The author marks where a long German compound may break with a soft hyphen (U+00AD). In a column too narrow for the whole word, readers should see it break there, with a hyphen.
+  - **The reader needs.** in a narrow column shown as `Donaudampfschiff-` / `fahrt`; shown as `Donaudampfschifffahrt`
+  - **A refusal is.** unacceptable
+  - **Sources.** [CSS Text Module Level 3, the hyphens property](https://www.w3.org/TR/css-text-3/#hyphens-property)
 
 <!-- END TABLE: cases-nonbreaking -->
 
 <!-- BEGIN TABLE: cases-labels -->
 
-| Case | Role | Intent | The reader needs | A refusal is | Sources |
-| --- | --- | --- | --- | --- | --- |
-| `name-empty` | discriminating | The member leaves the required name empty. No entry should be published, so the member is asked for a name. | no entry published | required | [WCAG 2.2, 4.1.2 Name, Role, Value](https://www.w3.org/TR/WCAG22/#name-role-value) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context) |
-| `name-three-spaces` | discriminating | The member types three spaces into the required name. No entry should be published, so the member is asked for a name. | no entry published | required | [WCAG 2.2, 4.1.2 Name, Role, Value](https://www.w3.org/TR/WCAG22/#name-role-value) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context) |
-| `name-no-break-space` | discriminating | The member types a single no-break space (U+00A0) into the required name. No entry should be published. | no entry published | required | [WCAG 2.2, 4.1.2 Name, Role, Value](https://www.w3.org/TR/WCAG22/#name-role-value) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context) |
-| `name-zero-width-space` | discriminating | The member pastes a single zero-width space (U+200B) into the required name. No entry should be published. | no entry published | required | [WCAG 2.2, 4.1.2 Name, Role, Value](https://www.w3.org/TR/WCAG22/#name-role-value) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context) |
-| `name-hangul-filler` | discriminating | The member enters a single Hangul filler (U+3164), a letter that displays as nothing and is used to make names look empty. No entry should be published. | no entry published | required | [Unicode 18.0.0 character data, DerivedCoreProperties.txt](https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context) |
-| `name-braille-blank` | discriminating | The member enters a single braille pattern blank (U+2800), a cell with no dots raised. No entry should be published. | no entry published | required | [Unicode code chart U+2800 Braille Patterns](https://www.unicode.org/charts/PDF/U2800.pdf) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context) |
-| `name-ordinary` | ordinary | The member enters an ordinary two-word name. The list should show it, and assistive technology should announce it. | shown and announced as `Ada Lovelace` | unacceptable | [Accessible Name and Description Computation 1.2, name from content](https://www.w3.org/TR/accname-1.2/#computation-steps) |
-| `name-one-character` | ordinary | The member's name is one Chinese character, the surname Li (U+674E). The list should show it, and assistive technology should announce it. | shown and announced as `李` | unacceptable | people use one-character names and handles, and a list should show them as entered (reader judgement, not yet reviewed) · [Accessible Name and Description Computation 1.2, name from content](https://www.w3.org/TR/accname-1.2/#computation-steps) |
-| `name-padded` | neighbour | The member types a name with two spaces before and after it. The list should show and announce the name without the spaces. | shown and announced as `Ada` | unacceptable | [CSS Text Module Level 3, phase II trimming](https://www.w3.org/TR/css-text-3/#white-space-phase-2) · spaces around a one-line name carry nothing for a listener, so the announced name should be the name alone (reader judgement, not yet reviewed) |
+- **`name-empty`**
+  - **Role.** discriminating
+  - **Intent.** The member leaves the required name empty. No entry should be published, so the member is asked for a name.
+  - **The reader needs.** no entry published
+  - **A refusal is.** required
+  - **Sources.** [WCAG 2.2, 4.1.2 Name, Role, Value](https://www.w3.org/TR/WCAG22/#name-role-value) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context)
+- **`name-three-spaces`**
+  - **Role.** discriminating
+  - **Intent.** The member types three spaces into the required name. No entry should be published, so the member is asked for a name.
+  - **The reader needs.** no entry published
+  - **A refusal is.** required
+  - **Sources.** [WCAG 2.2, 4.1.2 Name, Role, Value](https://www.w3.org/TR/WCAG22/#name-role-value) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context)
+- **`name-no-break-space`**
+  - **Role.** discriminating
+  - **Intent.** The member types a single no-break space (U+00A0) into the required name. No entry should be published.
+  - **The reader needs.** no entry published
+  - **A refusal is.** required
+  - **Sources.** [WCAG 2.2, 4.1.2 Name, Role, Value](https://www.w3.org/TR/WCAG22/#name-role-value) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context)
+- **`name-zero-width-space`**
+  - **Role.** discriminating
+  - **Intent.** The member pastes a single zero-width space (U+200B) into the required name. No entry should be published.
+  - **The reader needs.** no entry published
+  - **A refusal is.** required
+  - **Sources.** [WCAG 2.2, 4.1.2 Name, Role, Value](https://www.w3.org/TR/WCAG22/#name-role-value) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context)
+- **`name-hangul-filler`**
+  - **Role.** discriminating
+  - **Intent.** The member enters a single Hangul filler (U+3164), a letter that displays as nothing and is used to make names look empty. No entry should be published.
+  - **The reader needs.** no entry published
+  - **A refusal is.** required
+  - **Sources.** [Unicode 18.0.0 character data, DerivedCoreProperties.txt](https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context)
+- **`name-braille-blank`**
+  - **Role.** discriminating
+  - **Intent.** The member enters a single braille pattern blank (U+2800), a cell with no dots raised. No entry should be published.
+  - **The reader needs.** no entry published
+  - **A refusal is.** required
+  - **Sources.** [Unicode code chart U+2800 Braille Patterns](https://www.unicode.org/charts/PDF/U2800.pdf) · [WCAG 2.2, 2.4.4 Link Purpose (In Context)](https://www.w3.org/TR/WCAG22/#link-purpose-in-context)
+- **`name-ordinary`**
+  - **Role.** ordinary
+  - **Intent.** The member enters an ordinary two-word name. The list should show it, and assistive technology should announce it.
+  - **The reader needs.** shown and announced as `Ada Lovelace`
+  - **A refusal is.** unacceptable
+  - **Sources.** [Accessible Name and Description Computation 1.2, name from content](https://www.w3.org/TR/accname-1.2/#computation-steps)
+- **`name-one-character`**
+  - **Role.** ordinary
+  - **Intent.** The member's name is one Chinese character, the surname Li (U+674E). The list should show it, and assistive technology should announce it.
+  - **The reader needs.** shown and announced as `李`
+  - **A refusal is.** unacceptable
+  - **Sources.** people use one-character names and handles, and a list should show them as entered (reader judgement, not yet reviewed) · [Accessible Name and Description Computation 1.2, name from content](https://www.w3.org/TR/accname-1.2/#computation-steps)
+- **`name-padded`**
+  - **Role.** neighbour
+  - **Intent.** The member types a name with two spaces before and after it. The list should show and announce the name without the spaces.
+  - **The reader needs.** shown and announced as `Ada`
+  - **A refusal is.** unacceptable
+  - **Sources.** [CSS Text Module Level 3, phase II trimming](https://www.w3.org/TR/css-text-3/#white-space-phase-2) · spaces around a one-line name carry nothing for a listener, so the announced name should be the name alone (reader judgement, not yet reviewed)
 
 <!-- END TABLE: cases-labels -->
 
 <!-- BEGIN TABLE: cases-length -->
 
-| Case | Role | Intent | The reader needs | A refusal is | Sources |
-| --- | --- | --- | --- | --- | --- |
-| `length-decomposed-name` | discriminating | The member pastes the name Renée with its accent written as a separate combining mark (U+0301), as text copied from some PDFs and file names is. With the precomposed letter it is five UTF-16 units and fits the field. The list should show Renée. | shown and announced as `Renée` | unacceptable | [Unicode Standard Annex #15, canonical equivalence](https://www.unicode.org/reports/tr15/#Canon_Compat_Equivalence) · [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength) |
-| `length-composed-name` | ordinary | The member types Renée with the precomposed letter, five UTF-16 units. The list should show it. | shown and announced as `Renée` | unacceptable | [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength) |
-| `length-emoji-name` | discriminating | The member pastes Li, a space and the woman technologist emoji (U+1F469 U+200D U+1F4BB): four characters to a reader, eight UTF-16 units to the field. It does not fit, so the member should be told rather than have the name cut. | no entry published | required | [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength) · [Unicode Technical Standard #51, emoji ZWJ sequences](https://www.unicode.org/reports/tr51/#Emoji_ZWJ_Sequences) |
-| `length-long-name` | neighbour | The member types Alexander, nine letters, into the five-unit field. The member should be told it does not fit rather than have it saved as Alexa. | no entry published | required | [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength) · a shortened name is a different name, so the member must be told it does not fit rather than see it cut (reader judgement, not yet reviewed) |
+- **`length-decomposed-name`**
+  - **Role.** discriminating
+  - **Intent.** The member pastes the name Renée with its accent written as a separate combining mark (U+0301), as text copied from some PDFs and file names is. With the precomposed letter it is five UTF-16 units and fits the field. The list should show Renée.
+  - **The reader needs.** shown and announced as `Renée`
+  - **A refusal is.** unacceptable
+  - **Sources.** [Unicode Standard Annex #15, canonical equivalence](https://www.unicode.org/reports/tr15/#Canon_Compat_Equivalence) · [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength)
+- **`length-composed-name`**
+  - **Role.** ordinary
+  - **Intent.** The member types Renée with the precomposed letter, five UTF-16 units. The list should show it.
+  - **The reader needs.** shown and announced as `Renée`
+  - **A refusal is.** unacceptable
+  - **Sources.** [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength)
+- **`length-emoji-name`**
+  - **Role.** discriminating
+  - **Intent.** The member pastes Li, a space and the woman technologist emoji (U+1F469 U+200D U+1F4BB): four characters to a reader, eight UTF-16 units to the field. It does not fit, so the member should be told rather than have the name cut.
+  - **The reader needs.** no entry published
+  - **A refusal is.** required
+  - **Sources.** [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength) · [Unicode Technical Standard #51, emoji ZWJ sequences](https://www.unicode.org/reports/tr51/#Emoji_ZWJ_Sequences)
+- **`length-long-name`**
+  - **Role.** neighbour
+  - **Intent.** The member types Alexander, nine letters, into the five-unit field. The member should be told it does not fit rather than have it saved as Alexa.
+  - **The reader needs.** no entry published
+  - **A refusal is.** required
+  - **Sources.** [HTML Living Standard, the maxlength attribute](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fe-maxlength) · a shortened name is a different name, so the member must be told it does not fit rather than see it cut (reader judgement, not yet reviewed)
 
 <!-- END TABLE: cases-length -->
 

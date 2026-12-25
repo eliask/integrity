@@ -28,14 +28,24 @@ D1 strict uses S strict. "3+ letters, over 67% Latin" adds both conditions to D1
 
 FLORES-200 is a set of edited translations: its 409,836 dev and devtest sentences in 204 language varieties contain 500,968 target words. The Simple English Wikipedia set is the 2,842 paragraphs, out of 3,548,187, that contain a target word; together they have 7,828 target words.
 
-| Mechanism | What goes wrong | Evidence |
-| --- | --- | --- |
-| Skeleton alone (S) | Ordinary Cyrillic and Greek words have Latin skeletons | 29,047 of 500,968 FLORES-200 words (S strict: 26,826). By variety, from 365 of 33,582 words in Kyrgyz to 5,304 of 39,682 in Serbian. Chromium's letter list in place of the skeleton flags 52,489 |
-| Surrounding Latin majority (D1) | Quoted words, native names, abbreviations and Greek letters used as symbols all sit in Latin text | 932 of 7,828 Wikipedia words (D1 strict: 787), 791 of them a single letter. A field with no text around the word gives the rule nothing to go on: it flags 0 of 673 generated spoofs written alone |
-| Minimum word length | Drops the one-letter symbols and keeps the quoted words | With 3+ letters and over 67% Latin: 70 of 7,828 (strict: 53), all quoted words, names and abbreviations, such as `\u{041A}\u{0443}\u{0440}\u{0441}` in a Russian book title |
-| CLDR alphabet consistency (D2) | Real lookalikes fit a real alphabet, and gaps in the exemplar data flag ordinary text | 3 of 4 named spoofs fit an alphabet. Of 673 generated spellings, 185 fit one, and 0 of 40 spelled with Russian letters are flagged. 192 of 7,828 Wikipedia words are flagged: Church Slavonic, historic Cyrillic letters and polytonic Greek. CLDR 49's polytonic Greek set lacks U+1F40, U+1F41, U+1F45 and U+1FE5 |
-| Parsed host context (D1 in a host name) | Catches spoofs whose skeleton is plain Latin and misses the other kinds | 11 of 65 hosts that Chromium's tests treat as unsafe. It misses `\u{043C}\u{0435}\u{0445}\u{0441}`, "mexc", because `\u{043C}` maps to U+028D, which is not an identifier letter |
-| Restricted repertoire | Keeps other scripts out, but cannot tell a word from a lookalike inside the allowed script | A field limited to identifier-allowed Cyrillic letters admits 354 of the 673 generated spellings, all 40 spelled with Russian letters, and ordinary words such as `\u{0441}\u{043E}\u{0440}` |
+- **Skeleton alone (S)**
+  - **What goes wrong.** Ordinary Cyrillic and Greek words have Latin skeletons
+  - **Evidence.** 29,047 of 500,968 FLORES-200 words (S strict: 26,826). By variety, from 365 of 33,582 words in Kyrgyz to 5,304 of 39,682 in Serbian. Chromium's letter list in place of the skeleton flags 52,489
+- **Surrounding Latin majority (D1)**
+  - **What goes wrong.** Quoted words, native names, abbreviations and Greek letters used as symbols all sit in Latin text
+  - **Evidence.** 932 of 7,828 Wikipedia words (D1 strict: 787), 791 of them a single letter. A field with no text around the word gives the rule nothing to go on: it flags 0 of 673 generated spoofs written alone
+- **Minimum word length**
+  - **What goes wrong.** Drops the one-letter symbols and keeps the quoted words
+  - **Evidence.** With 3+ letters and over 67% Latin: 70 of 7,828 (strict: 53), all quoted words, names and abbreviations, such as `\u{041A}\u{0443}\u{0440}\u{0441}` in a Russian book title
+- **CLDR alphabet consistency (D2)**
+  - **What goes wrong.** Real lookalikes fit a real alphabet, and gaps in the exemplar data flag ordinary text
+  - **Evidence.** 3 of 4 named spoofs fit an alphabet. Of 673 generated spellings, 185 fit one, and 0 of 40 spelled with Russian letters are flagged. 192 of 7,828 Wikipedia words are flagged: Church Slavonic, historic Cyrillic letters and polytonic Greek. CLDR 49's polytonic Greek set lacks U+1F40, U+1F41, U+1F45 and U+1FE5
+- **Parsed host context (D1 in a host name)**
+  - **What goes wrong.** Catches spoofs whose skeleton is plain Latin and misses the other kinds
+  - **Evidence.** 11 of 65 hosts that Chromium's tests treat as unsafe. It misses `\u{043C}\u{0435}\u{0445}\u{0441}`, "mexc", because `\u{043C}` maps to U+028D, which is not an identifier letter
+- **Restricted repertoire**
+  - **What goes wrong.** Keeps other scripts out, but cannot tell a word from a lookalike inside the allowed script
+  - **Evidence.** A field limited to identifier-allowed Cyrillic letters admits 354 of the 673 generated spellings, all 40 spelled with Russian letters, and ordinary words such as `\u{0441}\u{043E}\u{0440}`
 
 The generated spellings are the 673 English words of 3+ letters from FLORES-200's English dev text that can be written entirely with Cyrillic letters whose `confusables.txt` prototype is the Latin letter. Russian letters were preferred where there was a choice. 40 of these words can be spelled with Russian letters alone, such as `\u{0440}\u{0430}\u{0443}` for "pay" and `\u{0441}\u{043E}\u{0440}\u{0443}` for "copy". The 185 spellings that D2 passes fit Macedonian most often (92), then Adyghe, Chechen and Kabardian (89 each) and Kazakh (82). For Greek there are 23 such words: D1 catches all 23 in a Latin sentence, and D2 catches 19.
 
@@ -96,15 +106,13 @@ uv run --offline --no-project --python 3.14 --with pyarrow==27.0.0 \
 
 `measure.py` writes [summary.json](evidence/lookalike/summary.json), which every count on this page comes from. It also writes [wikipedia-hits.tsv](evidence/lookalike/wikipedia-hits.tsv), which lists each Wikipedia word that D1 flags with two letters or more and each word that D2 flags, with an excerpt. The one-letter words are counted by letter in `summary.json`. The full hit records go to `target/lookalike/work/`. Python 3.14 is pinned because Python's `unicodedata`, which provides normalization and letter categories, is at Unicode 16.0.0 in that version. Scripts and identifier status come from the repository's Unicode 18.0.0 data. [measure.py](../tools/lookalike/measure.py) · [detectors.py](../tools/lookalike/detectors.py) · [lib.py](../tools/lookalike/lib.py) · [Pinned sources](../tools/lookalike/sources.toml)
 
-| Input | Pinned at | SHA-256 |
-| --- | --- | --- |
-| [FLORES-200](https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/flores200/README.md) dev and devtest archive | [corpus sources](../tools/corpus/sources.toml) | `b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6` |
-| [UTS #39 data 18.0.0](https://www.unicode.org/Public/security/latest/uts39-data-18.0.0.zip): `confusables.txt` | release 18.0.0, served from `latest/` | `57a61dc4cf2fcd01d88b23cbcfec9a610dffbeb0b8a750b58b68ce26a6618d48` |
-| [CLDR 49 common data](https://www.unicode.org/Public/cldr/49/cldr-common-49.zip): exemplar characters | release 49 | `78403d8d6fb1fed6e208bf9001bf5be00bb5abfd9f8110dae062bf49309d6a89` |
-| [Chromium `idn_spoof_checker_unittest.cc`](https://github.com/chromium/chromium/blob/5a9061c727e8ca1256eaf26e5eb5c5a04bbc5337/components/url_formatter/spoof_checks/idn_spoof_checker_unittest.cc) | `5a9061c727e8ca1256eaf26e5eb5c5a04bbc5337` | `c68c8d1c311a02fd527b1bce98b409d07358d5e69734f4a95f2004680b322292` |
-| [IDN_Testing `testcases.xlsx`](https://github.com/stevetkjan/IDN_Testing/tree/7619e49cf95cfc401e4dda9b9299ef622425ca92), Hu, Jan, Wang and Wang, [USENIX Security 2021](https://www.usenix.org/system/files/sec21-hu-hang.pdf) | `7619e49cf95cfc401e4dda9b9299ef622425ca92` | `55fb28c51b637e6f6ac3899f06fb228f20e022c64eb458536b3254f6cce4efb1` |
-| [Simple English Wikipedia 20231101](https://huggingface.co/datasets/wikimedia/wikipedia/tree/b04c8d1ceb2f5cd4588862100d08de323dccfbaa/20231101.simple), `train-00000-of-00001.parquet` | `b04c8d1ceb2f5cd4588862100d08de323dccfbaa` | `31bded16768a47c286becd292079122f5d7d4397a17b87d4250a00ccd581e6f0` |
-| Unicode 18.0.0 `Scripts.txt`, `ScriptExtensions.txt`, `PropertyValueAliases.txt`, `IdentifierStatus.txt` | [this repository](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS) | in `SHA256SUMS` |
+- [FLORES-200](https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/flores200/README.md) dev and devtest archive. Pinned at: [corpus sources](../tools/corpus/sources.toml). SHA-256: `b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6`.
+- [UTS #39 data 18.0.0](https://www.unicode.org/Public/security/latest/uts39-data-18.0.0.zip): `confusables.txt`. Pinned at: release 18.0.0, served from `latest/`. SHA-256: `57a61dc4cf2fcd01d88b23cbcfec9a610dffbeb0b8a750b58b68ce26a6618d48`.
+- [CLDR 49 common data](https://www.unicode.org/Public/cldr/49/cldr-common-49.zip): exemplar characters. Pinned at: release 49. SHA-256: `78403d8d6fb1fed6e208bf9001bf5be00bb5abfd9f8110dae062bf49309d6a89`.
+- [Chromium `idn_spoof_checker_unittest.cc`](https://github.com/chromium/chromium/blob/5a9061c727e8ca1256eaf26e5eb5c5a04bbc5337/components/url_formatter/spoof_checks/idn_spoof_checker_unittest.cc). Pinned at: `5a9061c727e8ca1256eaf26e5eb5c5a04bbc5337`. SHA-256: `c68c8d1c311a02fd527b1bce98b409d07358d5e69734f4a95f2004680b322292`.
+- [IDN_Testing `testcases.xlsx`](https://github.com/stevetkjan/IDN_Testing/tree/7619e49cf95cfc401e4dda9b9299ef622425ca92), Hu, Jan, Wang and Wang, [USENIX Security 2021](https://www.usenix.org/system/files/sec21-hu-hang.pdf). Pinned at: `7619e49cf95cfc401e4dda9b9299ef622425ca92`. SHA-256: `55fb28c51b637e6f6ac3899f06fb228f20e022c64eb458536b3254f6cce4efb1`.
+- [Simple English Wikipedia 20231101](https://huggingface.co/datasets/wikimedia/wikipedia/tree/b04c8d1ceb2f5cd4588862100d08de323dccfbaa/20231101.simple), `train-00000-of-00001.parquet`. Pinned at: `b04c8d1ceb2f5cd4588862100d08de323dccfbaa`. SHA-256: `31bded16768a47c286becd292079122f5d7d4397a17b87d4250a00ccd581e6f0`.
+- Unicode 18.0.0 `Scripts.txt`, `ScriptExtensions.txt`, `PropertyValueAliases.txt`, `IdentifierStatus.txt`. Pinned at: [this repository](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS). SHA-256: in `SHA256SUMS`.
 
 The named spoofs are:
 

@@ -1,15 +1,15 @@
 //! Every example of the policy string specification, read from the page itself and checked
 //! against the reader, so the page cannot drift from the code.
 //!
-//! - Each row of the two error tables, pinned strings under "Negative examples" and short forms
+//! - Each entry of the two error lists, pinned strings under "Negative examples" and short forms
 //!   under "Short forms", must give the stated error kind over the stated byte range, and the
-//!   range must select the bytes the row quotes, or the whole input where the row says so. A
-//!   pinned row whose last column does not mention the checksum must carry the correct checksum
+//!   range must select the bytes the entry quotes, or the whole input where it says so. A
+//!   pinned entry whose explanation does not mention the checksum must carry the correct checksum
 //!   of its body, so that the body error is the one that wins.
 //! - Every pinned string the page shows elsewhere must read back to itself.
 //! - The byte lengths the page gives for the presets spelled out must hold.
 //!
-//! A row that does not have the expected shape, or repeats another row's input, fails the test
+//! An entry that does not have the expected shape, or repeats another entry's input, fails the test
 //! rather than being skipped.
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
@@ -24,7 +24,7 @@ use text_policy::{Edition, Policy, PolicyBuilder, PolicyStringError, PresetId, R
 
 const PAGE: &str = include_str!("../spec/policy-string-1.md");
 
-/// One row of an error table.
+/// One entry of an error list.
 struct Row {
     line: usize,
     input: String,
@@ -70,45 +70,54 @@ fn range_cell(cell: &str, line: usize) -> (Range<usize>, Option<String>) {
     })
 }
 
-/// The rows of the table under `heading` whose header is `header`, up to the first line that is
-/// not a table row.
-fn table(heading: &str, header: &str) -> Vec<Row> {
+/// The entries of the list under `heading`, up to the first line that is not an entry. Each is
+/// ``- `INPUT`: `KIND` at `[S,E)` `BYTES`. WHY`` or ``- `INPUT`: `KIND` at `[S,E)`, the whole input.
+/// WHY``.
+fn table(heading: &str) -> Vec<Row> {
     let lines: Vec<&str> = PAGE.lines().collect();
     let at = lines
         .iter()
         .position(|line| *line == heading)
         .unwrap_or_else(|| panic!("no heading {heading:?}"));
     let start = (at..lines.len())
-        .find(|&i| lines[i].starts_with('|'))
-        .unwrap_or_else(|| panic!("no table under {heading:?}"));
-    assert_eq!(lines[start], header, "the table under {heading:?}");
-    assert_eq!(lines[start + 1], "| --- | --- | --- | --- |");
+        .find(|&i| lines[i].starts_with("- `"))
+        .unwrap_or_else(|| panic!("no list under {heading:?}"));
     let mut rows = Vec::new();
-    for (i, text) in lines.iter().enumerate().skip(start + 2) {
-        if !text.starts_with('|') {
+    for (i, text) in lines.iter().enumerate().skip(start) {
+        if !text.starts_with("- `") {
             break;
         }
         let line = i + 1;
-        let cells: Vec<&str> = text
-            .strip_prefix("| ")
-            .and_then(|rest| rest.strip_suffix(" |"))
-            .unwrap_or_else(|| panic!("line {line}: not a table row: {text:?}"))
-            .split(" | ")
-            .collect();
-        assert_eq!(cells.len(), 4, "line {line}: expected four cells: {text:?}");
-        let (range, selected) = range_cell(cells[2], line);
-        let why = cells[3].to_owned();
+        macro_rules! shape {
+            () => {
+                || panic!("line {line}: not an example entry: {text:?}")
+            };
+        }
+        let rest = text.strip_prefix("- ").unwrap_or_else(shape!());
+        let (input, rest) = rest.split_once(": `").unwrap_or_else(shape!());
+        let (kind, rest) = rest.split_once("` at ").unwrap_or_else(shape!());
+        // The range cell ends at ", the whole input" or at the closing backtick of the bytes.
+        let (pair, after) = rest.split_once(")`").unwrap_or_else(shape!());
+        let (cell, why) = if let Some(why) = after.strip_prefix(", the whole input. ") {
+            (format!("{pair})`, the whole input"), why)
+        } else {
+            let after = after.strip_prefix(" `").unwrap_or_else(shape!());
+            let (bytes, why) = after.split_once("`. ").unwrap_or_else(shape!());
+            (format!("{pair})` `{bytes}`"), why)
+        };
+        let (range, selected) = range_cell(&cell, line);
+        let why = why.to_owned();
         assert!(!why.is_empty(), "line {line}: no reason");
         rows.push(Row {
             line,
-            input: code(cells[0], line),
-            kind: code(cells[1], line),
+            input: code(input, line),
+            kind: kind.to_owned(),
             range,
             selected,
             why,
         });
     }
-    assert!(!rows.is_empty(), "the table under {heading:?} is empty");
+    assert!(!rows.is_empty(), "the list under {heading:?} is empty");
     let mut seen = HashSet::new();
     for row in &rows {
         assert!(
@@ -176,7 +185,7 @@ fn check(row: &Row, read: impl Fn(&str) -> Result<Policy, PolicyStringError>) {
 
 #[test]
 fn every_negative_pinned_example_gives_its_error_and_range() {
-    let rows = table("### Negative examples", "| String | Error | Range | Why |");
+    let rows = table("### Negative examples");
     for row in &rows {
         check(row, |input| Policy::parse(input));
         // The checksum is correct unless the reason says otherwise, so the body error shows.
@@ -197,7 +206,7 @@ fn every_negative_pinned_example_gives_its_error_and_range() {
 
 #[test]
 fn every_negative_short_form_example_gives_its_error_and_range() {
-    let rows = table("## Short forms", "| Short form | Error | Range | Why |");
+    let rows = table("## Short forms");
     for row in &rows {
         check(row, |input| {
             Policy::parse_or_expand(input, Edition::U18_0_2026)
@@ -206,7 +215,7 @@ fn every_negative_short_form_example_gives_its_error_and_range() {
     assert_eq!(rows.len(), 8);
 }
 
-/// Pinned strings outside the error tables: in code spans and fenced blocks, a `tp1:` string
+/// Pinned strings outside the error lists: in code spans and fenced blocks, a `tp1:` string
 /// that ends in a checksum.
 fn shown_pinned_strings() -> Vec<String> {
     let mut found = Vec::new();
@@ -216,7 +225,7 @@ fn shown_pinned_strings() -> Vec<String> {
             fenced = !fenced;
             continue;
         }
-        if line.starts_with('|') {
+        if line.contains("` at `[") {
             continue;
         }
         let candidates: Vec<&str> = if fenced {

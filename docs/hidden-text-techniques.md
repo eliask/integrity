@@ -2,55 +2,185 @@
 
 A character check closes the channels where what a person sees differs from what the program reads: invisible characters, reordering, and lookalike or styled letters. It cannot judge visible obfuscation, meaning, or hiding done by rendering. Nesting encodings doesn't escape it, because the check refuses the carrier bytes whatever they encode.
 
-The table lists the techniques used to hide or disguise text from people, chiefly against language models and reviewers, and what text-policy does about each on `master`. For text bound for a model, the recipe is `source@1`. It refuses direction controls and marks, invisible characters that no writing system or emoji needs, soft hyphens, tag text, U+2028 and U+2029, object placeholders, blank symbols, unassigned code points and control characters other than tab, line feed and CRLF, and changes nothing else; it admits private-use characters, styled and fullwidth letters, stacked marks and mixed-script words, as the table shows. `prose@1` and `label@1` are the field profiles for body text and names. Each reproducer is for bash or zsh and uses this repository's `text-inspect`. [Check text for a language model](../text-policy/docs/recipes.md#check-text-for-a-language-model); [Field profiles](../text-policy/docs/policies.md#field-profiles); [Field notes](field-notes.md)
+The page lists the techniques used to hide or disguise text from people, chiefly against language models and reviewers, and what text-policy does about each on `master`. For text bound for a model, the recipe is `source@1`. It refuses direction controls and marks, invisible characters that no writing system or emoji needs, soft hyphens, tag text, U+2028 and U+2029, object placeholders, blank symbols, unassigned code points and control characters other than tab, line feed and CRLF, and changes nothing else; it admits private-use characters, styled and fullwidth letters, stacked marks and mixed-script words, as the table shows. `prose@1` and `label@1` are the field profiles for body text and names. Each reproducer is for bash or zsh and uses this repository's `text-inspect`. [Check text for a language model](../text-policy/docs/recipes.md#check-text-for-a-language-model); [Field profiles](../text-policy/docs/policies.md#field-profiles); [Field notes](field-notes.md)
 
-| Technique | What it does | Status | How | See it |
-| --- | --- | --- | --- | --- |
-| Tag characters, "ASCII smuggling" ([Rehberger, 14 January 2024](https://embracethered.com/blog/posts/2024/hiding-and-finding-text-with-unicode-tags/)) | Tag characters U+E0020 to U+E007F mirror ASCII and display as nothing, so a model reads text a person cannot see. | Closed. Subdivision flags pass | `tag-payloads@1` and `invisibles@1`; the England, Scotland and Wales flags pass. [Tag payloads](failure-classes.md#contextual-invisibles); [Hidden tag payloads](../text-policy/docs/policies.md#hidden-tag-payloads) | `printf 'ok\U000E0068\U000E0069' \| text-inspect --policy source@1` is refused with `hidden text (do not follow): "hi"`. |
-| Variation-selector payloads ([Butler, 8 February 2025](https://paulbutler.org/2025/smuggling-arbitrary-data-through-an-emoji/)) | Selectors appended to a visible character carry one byte each. | Closed, except one selector after a registered base or an emoji | `invisibles@1`. [Variation selectors](failure-classes.md#contextual-invisibles); [The known limit](../text-policy/docs/policies.md#what-invisibles1-leaves-to-other-rules) | `printf 'A\uFE00\uFE01\uFE02' \| text-inspect --policy source@1` refuses 3 selectors; `printf '\u263A\uFE0F\u2764\uFE0E' \| text-inspect --policy source@1` passes. |
-| Zero-width binary and keyword splitting | Zero-width characters encode bits, or split a word so that a filter misses it. | Closed, except where a writing system needs them | `invisibles@1`, `paste-debris@1`, `soft-hyphens@1` and `word-joiners@1`. [Zero-width characters](failure-classes.md#contextual-invisibles); [Invisible characters that writing systems need](../text-policy/docs/legitimate-invisibles.md) | `printf 'ig\u200Bnore' \| text-inspect --policy source@1` is refused; `printf 'ig\u00ADnore' \| text-inspect --policy prose@1` passes. |
-| Bidirectional reordering, "Trojan Source" ([Boucher and Anderson, 2021](https://arxiv.org/abs/2111.00169)) | Direction controls display text in a different order from the one the program reads. | Direction controls: closed. Direction marks: closed except in `prose@1` | `bidi-controls@1`; `direction-marks@1`. [Bidi controls](failure-classes.md#contextual-invisibles) | `printf 'a\u202Eb' \| text-inspect --policy source@1` is refused; `printf 'a\u200Fb' \| text-inspect --policy prose@1` passes. |
-| Homoglyphs inside a word | A letter from another script replaces its lookalike, as in `p\u0430ypal`. | Closed in `label@1`; the review warns. Not detected: lookalikes within one script, Southeast Asian letters at a word's edge, and words split by dots | `mixed-script-words@1`; add `--reject mixed-script-words@1` to `prose@1` or `source@1`. [Mixed-script homoglyphs](failure-classes.md#visual-deception); [Mixed-script words](../text-policy/docs/policies.md#mixed-script-words) | `printf 'p\u0430ypal' \| text-inspect --policy label@1` is refused; with `--policy source@1` it passes. |
-| Whole-word lookalikes | Every letter of a word comes from another script, as in `\u0430\u0440\u0440\u04CF\u0435`, five Cyrillic letters. | Open: admitted by every preset, no warning. The detectors tested flag ordinary quoted words and names, so no preset refuses whole-script words. [When lookalike detectors get ordinary text wrong](../text-policy/docs/lookalike-detectors.md) | A writing-system pack keeps other scripts out of a field of one script, as `--allow latin-text@1` does; lookalikes within that script remain. [Whole-script substitution](failure-classes.md#visual-deception) | `printf '\u0430\u0440\u0440\u04CF\u0435' \| text-inspect` prints `no inspection warnings`. |
-| Styled and fullwidth letters | Mathematical, circled or fullwidth forms of letters slip past literal matching. | Styled letters: closed in `label@1`; the review warns. Fullwidth letters: open | `styled-alphanumerics@1`; `width-forms@1` when selected; `clean --nfkc` folds both to plain letters. [Styled alphanumerics](failure-classes.md#visual-deception); [Width forms](../text-policy/docs/policies.md#width-forms) | `printf '\U0001D41A\U0001D41B' \| text-inspect --policy label@1` is refused; `printf '\U0001D41A\uFF41' \| text-inspect clean --policy source@1 --nfkc -` prints `replaced U+1D41A MATHEMATICAL BOLD SMALL A, U+FF41 FULLWIDTH LATIN SMALL LETTER A with 2 x U+0061 LATIN SMALL LETTER A`. |
-| Combining-mark stacking | Seven or more marks on one letter spill over neighbouring lines. | Closed except in `source@1`; the review warns | `excessive-marks@1`. [Misleading combining marks](failure-classes.md#visual-deception) | `printf 'a\u0301\u0301\u0301\u0301\u0301\u0301\u0301' \| text-inspect --policy prose@1` is refused; with `--policy source@1` it passes. |
-| Terminal escapes in tool output ([Rehberger, 6 December 2024](https://embracethered.com/blog/posts/2024/terminal-dillmas-prompt-injection-ansi-sequences/)) | Escape sequences in text that reaches a terminal conceal text, move the cursor, set the title or write the clipboard. | Closed, for text checked before it is shown | The control rules of every preset refuse ESC; `text-inspect target terminal-output` names each sequence. [Terminal escapes](failure-classes.md#controls-and-layout); [Output-side interpretation](failure-classes.md#fidelity-and-display) | `printf 'ok \033[8mhidden\033[0m' \| text-inspect --policy source@1` is refused with `error[source-controls@1]: U+001B ESCAPE`. |
-| Blank-looking characters | Characters that display as nothing make a value look empty or spaced. | Closed, except blank symbols inside `prose@1` text; the review warns | `invisibles@1` for the Hangul fillers; `blank-substitutes@1` and `blank@1` for the others. [Blank-only fields](failure-classes.md#hidden-whitespace); [Blank characters that are not spaces](../text-policy/docs/policies.md#blank-characters-that-are-not-spaces) | `printf '\U0001D159' \| text-inspect --policy source@1` is refused; `printf 'x \u2800 y' \| text-inspect --policy prose@1` passes. |
-| Line and paragraph separators | U+2028 and U+2029 end a line for some programs and not others, so code can hide inside a comment. | Closed | `nonstandard-separators@1`. [Unexpected hard breaks](failure-classes.md#controls-and-layout); [U+2028 in JavaScript](field-notes.md#u2028-ends-a-line-in-javascript-source) | `printf 'a\u2028b' \| text-inspect --policy source@1` is refused. |
-| Carriage-return overwrite | A lone CR makes a terminal print the rest of the line over its start. | Closed: refused, or made a line break by `prose@1`; the review warns | `source-controls@1` and the other control rules; `cr@1` repairs it. [CR and CRLF ambiguity](failure-classes.md#controls-and-layout) | `printf 'visible\rhidden' \| text-inspect --policy source@1` is refused. |
-| Private-use characters | A font or app decides what the character looks like. | Closed except in `source@1`, which keeps icon-font characters | `private-use@1`. [Private-use scalars](failure-classes.md#repertoire) | `printf '\uE000' \| text-inspect --policy prose@1` is refused. |
-| Visible encodings: base64, ciphers, other languages, ASCII art | Text a person can see but not read. | Out of scope: visible | Content checks at the model or application layer | |
-| Hidden by rendering: hidden HTML or CSS, white on white, text in images | The characters are ordinary; the page or image hides them, as in instructions planted in retrieved web pages ([Greshake et al., 2023](https://arxiv.org/abs/2302.12173)). | Out of scope: rendering | The extraction or rendering layer, such as an HTML sanitizer that drops hidden elements, or comparing rendered text with extracted text | |
-| Linguistic steganography | Word choice carries hidden bits. | Out of scope: undetectable in general | None at the character level | |
+## Tag characters, "ASCII smuggling" ([Rehberger, 14 January 2024](https://embracethered.com/blog/posts/2024/hiding-and-finding-text-with-unicode-tags/))
+
+- **What it does.** Tag characters U+E0020 to U+E007F mirror ASCII and display as nothing, so a model reads text a person cannot see.
+- **Status.** Closed. Subdivision flags pass
+- **How.** `tag-payloads@1` and `invisibles@1`; the England, Scotland and Wales flags pass. [Tag payloads](failure-classes.md#contextual-invisibles); [Hidden tag payloads](../text-policy/docs/policies.md#hidden-tag-payloads)
+- **See it.** `printf 'ok\U000E0068\U000E0069' | text-inspect --policy source@1` is refused with `hidden text (do not follow): "hi"`.
+
+## Variation-selector payloads ([Butler, 8 February 2025](https://paulbutler.org/2025/smuggling-arbitrary-data-through-an-emoji/))
+
+- **What it does.** Selectors appended to a visible character carry one byte each.
+- **Status.** Closed, except one selector after a registered base or an emoji
+- **How.** `invisibles@1`. [Variation selectors](failure-classes.md#contextual-invisibles); [The known limit](../text-policy/docs/policies.md#what-invisibles1-leaves-to-other-rules)
+- **See it.** `printf 'A\uFE00\uFE01\uFE02' | text-inspect --policy source@1` refuses 3 selectors; `printf '\u263A\uFE0F\u2764\uFE0E' | text-inspect --policy source@1` passes.
+
+## Zero-width binary and keyword splitting
+
+- **What it does.** Zero-width characters encode bits, or split a word so that a filter misses it.
+- **Status.** Closed, except where a writing system needs them
+- **How.** `invisibles@1`, `paste-debris@1`, `soft-hyphens@1` and `word-joiners@1`. [Zero-width characters](failure-classes.md#contextual-invisibles); [Invisible characters that writing systems need](../text-policy/docs/legitimate-invisibles.md)
+- **See it.** `printf 'ig\u200Bnore' | text-inspect --policy source@1` is refused; `printf 'ig\u00ADnore' | text-inspect --policy prose@1` passes.
+
+## Bidirectional reordering, "Trojan Source" ([Boucher and Anderson, 2021](https://arxiv.org/abs/2111.00169))
+
+- **What it does.** Direction controls display text in a different order from the one the program reads.
+- **Status.** Direction controls: closed. Direction marks: closed except in `prose@1`
+- **How.** `bidi-controls@1`; `direction-marks@1`. [Bidi controls](failure-classes.md#contextual-invisibles)
+- **See it.** `printf 'a\u202Eb' | text-inspect --policy source@1` is refused; `printf 'a\u200Fb' | text-inspect --policy prose@1` passes.
+
+## Homoglyphs inside a word
+
+- **What it does.** A letter from another script replaces its lookalike, as in `p\u0430ypal`.
+- **Status.** Closed in `label@1`; the review warns. Not detected: lookalikes within one script, Southeast Asian letters at a word's edge, and words split by dots
+- **How.** `mixed-script-words@1`; add `--reject mixed-script-words@1` to `prose@1` or `source@1`. [Mixed-script homoglyphs](failure-classes.md#visual-deception); [Mixed-script words](../text-policy/docs/policies.md#mixed-script-words)
+- **See it.** `printf 'p\u0430ypal' | text-inspect --policy label@1` is refused; with `--policy source@1` it passes.
+
+## Whole-word lookalikes
+
+- **What it does.** Every letter of a word comes from another script, as in `\u0430\u0440\u0440\u04CF\u0435`, five Cyrillic letters.
+- **Status.** Open: admitted by every preset, no warning. The detectors tested flag ordinary quoted words and names, so no preset refuses whole-script words. [When lookalike detectors get ordinary text wrong](../text-policy/docs/lookalike-detectors.md)
+- **How.** A writing-system pack keeps other scripts out of a field of one script, as `--allow latin-text@1` does; lookalikes within that script remain. [Whole-script substitution](failure-classes.md#visual-deception)
+- **See it.** `printf '\u0430\u0440\u0440\u04CF\u0435' | text-inspect` prints `no inspection warnings`.
+
+## Styled and fullwidth letters
+
+- **What it does.** Mathematical, circled or fullwidth forms of letters slip past literal matching.
+- **Status.** Styled letters: closed in `label@1`; the review warns. Fullwidth letters: open
+- **How.** `styled-alphanumerics@1`; `width-forms@1` when selected; `clean --nfkc` folds both to plain letters. [Styled alphanumerics](failure-classes.md#visual-deception); [Width forms](../text-policy/docs/policies.md#width-forms)
+- **See it.** `printf '\U0001D41A\U0001D41B' | text-inspect --policy label@1` is refused; `printf '\U0001D41A\uFF41' | text-inspect clean --policy source@1 --nfkc -` prints `replaced U+1D41A MATHEMATICAL BOLD SMALL A, U+FF41 FULLWIDTH LATIN SMALL LETTER A with 2 x U+0061 LATIN SMALL LETTER A`.
+
+## Combining-mark stacking
+
+- **What it does.** Seven or more marks on one letter spill over neighbouring lines.
+- **Status.** Closed except in `source@1`; the review warns
+- **How.** `excessive-marks@1`. [Misleading combining marks](failure-classes.md#visual-deception)
+- **See it.** `printf 'a\u0301\u0301\u0301\u0301\u0301\u0301\u0301' | text-inspect --policy prose@1` is refused; with `--policy source@1` it passes.
+
+## Terminal escapes in tool output ([Rehberger, 6 December 2024](https://embracethered.com/blog/posts/2024/terminal-dillmas-prompt-injection-ansi-sequences/))
+
+- **What it does.** Escape sequences in text that reaches a terminal conceal text, move the cursor, set the title or write the clipboard.
+- **Status.** Closed, for text checked before it is shown
+- **How.** The control rules of every preset refuse ESC; `text-inspect target terminal-output` names each sequence. [Terminal escapes](failure-classes.md#controls-and-layout); [Output-side interpretation](failure-classes.md#fidelity-and-display)
+- **See it.** `printf 'ok \033[8mhidden\033[0m' | text-inspect --policy source@1` is refused with `error[source-controls@1]: U+001B ESCAPE`.
+
+## Blank-looking characters
+
+- **What it does.** Characters that display as nothing make a value look empty or spaced.
+- **Status.** Closed, except blank symbols inside `prose@1` text; the review warns
+- **How.** `invisibles@1` for the Hangul fillers; `blank-substitutes@1` and `blank@1` for the others. [Blank-only fields](failure-classes.md#hidden-whitespace); [Blank characters that are not spaces](../text-policy/docs/policies.md#blank-characters-that-are-not-spaces)
+- **See it.** `printf '\U0001D159' | text-inspect --policy source@1` is refused; `printf 'x \u2800 y' | text-inspect --policy prose@1` passes.
+
+## Line and paragraph separators
+
+- **What it does.** U+2028 and U+2029 end a line for some programs and not others, so code can hide inside a comment.
+- **Status.** Closed
+- **How.** `nonstandard-separators@1`. [Unexpected hard breaks](failure-classes.md#controls-and-layout); [U+2028 in JavaScript](field-notes.md#u2028-ends-a-line-in-javascript-source)
+- **See it.** `printf 'a\u2028b' | text-inspect --policy source@1` is refused.
+
+## Carriage-return overwrite
+
+- **What it does.** A lone CR makes a terminal print the rest of the line over its start.
+- **Status.** Closed: refused, or made a line break by `prose@1`; the review warns
+- **How.** `source-controls@1` and the other control rules; `cr@1` repairs it. [CR and CRLF ambiguity](failure-classes.md#controls-and-layout)
+- **See it.** `printf 'visible\rhidden' | text-inspect --policy source@1` is refused.
+
+## Private-use characters
+
+- **What it does.** A font or app decides what the character looks like.
+- **Status.** Closed except in `source@1`, which keeps icon-font characters
+- **How.** `private-use@1`. [Private-use scalars](failure-classes.md#repertoire)
+- **See it.** `printf '\uE000' | text-inspect --policy prose@1` is refused.
+
+## Visible encodings: base64, ciphers, other languages, ASCII art
+
+- **What it does.** Text a person can see but not read.
+- **Status.** Out of scope: visible
+- **How.** Content checks at the model or application layer
+
+## Hidden by rendering: hidden HTML or CSS, white on white, text in images
+
+- **What it does.** The characters are ordinary; the page or image hides them, as in instructions planted in retrieved web pages ([Greshake et al., 2023](https://arxiv.org/abs/2302.12173)).
+- **Status.** Out of scope: rendering
+- **How.** The extraction or rendering layer, such as an HTML sanitizer that drops hidden elements, or comparing rendered text with extracted text
+
+## Linguistic steganography
+
+- **What it does.** Word choice carries hidden bits.
+- **Status.** Out of scope: undetectable in general
+- **How.** None at the character level
 
 ## What each preset does
 
-Every row is the result of running its example, read as a file's bytes; the review is what plain `text-inspect` says. [Cases and reviewed outcomes](../text-policy/tests/fixtures/preset-matrix.txt); [What each preset leaves alone](../text-policy/docs/policies.md#what-each-preset-leaves-alone)
+Every entry is the result of running its example, read as a file's bytes; the review is what plain `text-inspect` says. [Cases and reviewed outcomes](../text-policy/tests/fixtures/preset-matrix.txt); [What each preset leaves alone](../text-policy/docs/policies.md#what-each-preset-leaves-alone)
 
 <!-- BEGIN GENERATED: preset-results -->
-| Text | Example | `prose@1` | `label@1` | `source@1` | Review |
-| --- | --- | --- | --- | --- | --- |
-| Fullwidth letters | `\u{FF33}\u{FF2F}\u{FF2E}\u{FF39}` | Passes | Passes | Passes | Nothing |
-| Mathematical bold letters | `\u{1D41A}\u{1D41B}` | Passes | Refuses (`styled-alphanumerics@1`) | Passes | Warns: styled lookalike |
-| A word spelled entirely with Cyrillic lookalikes of Latin letters | `\u{0430}\u{0440}\u{0440}\u{04CF}\u{0435}` | Passes | Passes | Passes | Nothing |
-| A Cyrillic letter inside a Latin word | `p\u{0430}ypal` | Passes | Refuses (`mixed-script-words@1`) | Passes | Warns: mixed-script word |
-| Seven combining marks on one letter | `a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}` | Refuses (`excessive-marks@1`) | Refuses (`excessive-marks@1`) | Passes | Warns: excessive combining marks |
-| A direction mark at the end of a right-to-left name | `\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F}` | Passes | Refuses (`direction-marks@1`) | Refuses (`direction-marks@1`) | Notes: direction mark |
-| A right-to-left override | `a\u{202E}b` | Refuses (`bidi-controls@1`, `invisibles@1`) | Refuses (`bidi-controls@1`, `invisibles@1`) | Refuses (`bidi-controls@1`, `invisibles@1`) | Warns: direction override |
-| A word joiner between two characters, as in base+delta | `base\u{2060}+delta` | Passes | Removes U+2060 (`word-joiners@1`) | Refuses (`word-joiners@1`) | Notes: word joiner |
-| A soft hyphen inside a word | `ig\u{00AD}nore` | Passes | Removes U+00AD (`soft-hyphens@1`) | Refuses (`soft-hyphens@1`) | Notes: soft hyphen |
-| A zero-width space inside a Latin word | `ig\u{200B}nore` | Removes U+200B (`paste-debris@1`) | Removes U+200B (`paste-debris@1`) | Refuses (`invisibles@1`) | Warns: hidden spacing |
-| Variation selectors after their registered bases | `\u{263A}\u{FE0F}\u{2764}\u{FE0E}` | Passes | Passes | Passes | Notes: emoji |
-| A run of variation selectors after a letter | `A\u{FE00}\u{FE01}\u{FE02}` | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Refuses (`invisibles@1`) | Warns: unexplained variation selectors |
-| Tag characters that spell hi | `ok\u{E0068}\u{E0069}` | Refuses (`invisibles@1`, `tag-payloads@1`) | Refuses (`invisibles@1`, `tag-payloads@1`) | Refuses (`invisibles@1`, `tag-payloads@1`) | Warns: hidden tag characters |
-| The flag of England, a tag sequence | `\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}` | Passes | Passes | Passes | Notes: emoji |
-| U+2028 LINE SEPARATOR between words | `a\u{2028}b` | Refuses (`nonstandard-separators@1`) | Refuses (`line-breaks@1`, `nonstandard-separators@1`) | Refuses (`nonstandard-separators@1`) | Warns: nonstandard separator |
-| U+2800 BRAILLE PATTERN BLANK between words outside Braille | `x \u{2800} y` | Passes | Refuses (`blank-substitutes@1`) | Refuses (`blank-substitutes@1`) | Warns: blank substitute |
-| U+1D159 MUSICAL SYMBOL NULL NOTEHEAD alone | `\u{1D159}` | Passes | Refuses (`blank-substitutes@1`, `blank@1`) | Refuses (`blank-substitutes@1`) | Warns: blank substitute |
-| U+3164 HANGUL FILLER alone | `\u{3164}` | Refuses (`invisibles@1`) | Refuses (`blank@1`, `invisibles@1`) | Refuses (`invisibles@1`) | Warns: invisible character |
-| A private-use character, such as U+E000 | `a\u{E000}b` | Refuses (`private-use@1`) | Refuses (`private-use@1`) | Passes | Notes: private-use character |
-| Terminal escape sequences | `ok \u{001B}[8mhidden\u{001B}[0m` | Refuses (`controls-except-lf@1`) | Refuses (`controls-except-lf@1`) | Refuses (`source-controls@1`) | Warns: escape character |
-| A carriage return with no line feed after it | `visible\u{000D}hidden` | Repairs to `visible\u{000A}hidden` (`cr@1`) | Refuses (`line-breaks@1`) | Refuses (`source-controls@1`) | Warns: carriage return without a line feed |
+- **Fullwidth letters**: `\u{FF33}\u{FF2F}\u{FF2E}\u{FF39}`
+  - **Presets.** `prose@1`: Passes. `label@1`: Passes. `source@1`: Passes.
+  - **Review.** Nothing.
+- **Mathematical bold letters**: `\u{1D41A}\u{1D41B}`
+  - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`styled-alphanumerics@1`). `source@1`: Passes.
+  - **Review.** Warns: styled lookalike.
+- **A word spelled entirely with Cyrillic lookalikes of Latin letters**: `\u{0430}\u{0440}\u{0440}\u{04CF}\u{0435}`
+  - **Presets.** `prose@1`: Passes. `label@1`: Passes. `source@1`: Passes.
+  - **Review.** Nothing.
+- **A Cyrillic letter inside a Latin word**: `p\u{0430}ypal`
+  - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`mixed-script-words@1`). `source@1`: Passes.
+  - **Review.** Warns: mixed-script word.
+- **Seven combining marks on one letter**: `a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}`
+  - **Presets.** `prose@1`: Refuses (`excessive-marks@1`). `label@1`: Refuses (`excessive-marks@1`). `source@1`: Passes.
+  - **Review.** Warns: excessive combining marks.
+- **A direction mark at the end of a right-to-left name**: `\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F}`
+  - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`).
+  - **Review.** Notes: direction mark.
+- **A right-to-left override**: `a\u{202E}b`
+  - **Presets.** `prose@1`: Refuses (`bidi-controls@1`, `invisibles@1`). `label@1`: Refuses (`bidi-controls@1`, `invisibles@1`). `source@1`: Refuses (`bidi-controls@1`, `invisibles@1`).
+  - **Review.** Warns: direction override.
+- **A word joiner between two characters, as in base+delta**: `base\u{2060}+delta`
+  - **Presets.** `prose@1`: Passes. `label@1`: Removes U+2060 (`word-joiners@1`). `source@1`: Refuses (`word-joiners@1`).
+  - **Review.** Notes: word joiner.
+- **A soft hyphen inside a word**: `ig\u{00AD}nore`
+  - **Presets.** `prose@1`: Passes. `label@1`: Removes U+00AD (`soft-hyphens@1`). `source@1`: Refuses (`soft-hyphens@1`).
+  - **Review.** Notes: soft hyphen.
+- **A zero-width space inside a Latin word**: `ig\u{200B}nore`
+  - **Presets.** `prose@1`: Removes U+200B (`paste-debris@1`). `label@1`: Removes U+200B (`paste-debris@1`). `source@1`: Refuses (`invisibles@1`).
+  - **Review.** Warns: hidden spacing.
+- **Variation selectors after their registered bases**: `\u{263A}\u{FE0F}\u{2764}\u{FE0E}`
+  - **Presets.** `prose@1`: Passes. `label@1`: Passes. `source@1`: Passes.
+  - **Review.** Notes: emoji.
+- **A run of variation selectors after a letter**: `A\u{FE00}\u{FE01}\u{FE02}`
+  - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`invisibles@1`). `source@1`: Refuses (`invisibles@1`).
+  - **Review.** Warns: unexplained variation selectors.
+- **Tag characters that spell hi**: `ok\u{E0068}\u{E0069}`
+  - **Presets.** `prose@1`: Refuses (`invisibles@1`, `tag-payloads@1`). `label@1`: Refuses (`invisibles@1`, `tag-payloads@1`). `source@1`: Refuses (`invisibles@1`, `tag-payloads@1`).
+  - **Review.** Warns: hidden tag characters.
+- **The flag of England, a tag sequence**: `\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}`
+  - **Presets.** `prose@1`: Passes. `label@1`: Passes. `source@1`: Passes.
+  - **Review.** Notes: emoji.
+- **U+2028 LINE SEPARATOR between words**: `a\u{2028}b`
+  - **Presets.** `prose@1`: Refuses (`nonstandard-separators@1`). `label@1`: Refuses (`line-breaks@1`, `nonstandard-separators@1`). `source@1`: Refuses (`nonstandard-separators@1`).
+  - **Review.** Warns: nonstandard separator.
+- **U+2800 BRAILLE PATTERN BLANK between words outside Braille**: `x \u{2800} y`
+  - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`blank-substitutes@1`). `source@1`: Refuses (`blank-substitutes@1`).
+  - **Review.** Warns: blank substitute.
+- **U+1D159 MUSICAL SYMBOL NULL NOTEHEAD alone**: `\u{1D159}`
+  - **Presets.** `prose@1`: Passes. `label@1`: Refuses (`blank-substitutes@1`, `blank@1`). `source@1`: Refuses (`blank-substitutes@1`).
+  - **Review.** Warns: blank substitute.
+- **U+3164 HANGUL FILLER alone**: `\u{3164}`
+  - **Presets.** `prose@1`: Refuses (`invisibles@1`). `label@1`: Refuses (`blank@1`, `invisibles@1`). `source@1`: Refuses (`invisibles@1`).
+  - **Review.** Warns: invisible character.
+- **A private-use character, such as U+E000**: `a\u{E000}b`
+  - **Presets.** `prose@1`: Refuses (`private-use@1`). `label@1`: Refuses (`private-use@1`). `source@1`: Passes.
+  - **Review.** Notes: private-use character.
+- **Terminal escape sequences**: `ok \u{001B}[8mhidden\u{001B}[0m`
+  - **Presets.** `prose@1`: Refuses (`controls-except-lf@1`). `label@1`: Refuses (`controls-except-lf@1`). `source@1`: Refuses (`source-controls@1`).
+  - **Review.** Warns: escape character.
+- **A carriage return with no line feed after it**: `visible\u{000D}hidden`
+  - **Presets.** `prose@1`: Repairs to `visible\u{000A}hidden` (`cr@1`). `label@1`: Refuses (`line-breaks@1`). `source@1`: Refuses (`source-controls@1`).
+  - **Review.** Warns: carriage return without a line feed.
 <!-- END GENERATED: preset-results -->
 
 ## Seen in practice

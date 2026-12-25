@@ -37,20 +37,54 @@ NewTX’s `txexs` in the paper and Computer Modern’s `CMEX10` use the same gly
 
 <!-- BEGIN TABLE: extraction-results -->
 
-| Engine, version and entry point | Ten delimiters, `cm.pdf` with no map | Ten delimiters, `cm.pdf` with a partial map | arXiv 2612.06276v1 |
-| --- | --- | --- | --- |
-| pdf.js pdfjs-dist 6.5.438 (`0a41533`), `getTextContent()` | — | — | 156 controls, including 62 NUL characters (U+0000). [Package extraction][js-issue] · [Release tag][js-release] |
-| pdf.js development revision `c1e4e22a`, `getTextContent()` | All ten delimiters via the built-in glyph names.† [Old lookup][js-old] | Ten raw font codes.† [Old lookup][js-old] | — |
-| pdf.js `6d3c154`, `getTextContent()` | — | All ten delimiters.† [Lookup][js-new] | All 156 delimiters, with explicit mappings preserved.† [Lookup][js-new] |
-| Poppler 26.01.0 and 26.12.90 (`9b76a825`), `pdftotext` | Both versions: nine controls. Code 0 is treated as an absent mapping, so the first parenthesis disappears. [Fallback][pop-src] · [Poppler #1892][poppler] | 26.01.0: nine controls. Code 0 is omitted. [Partial-map fixture][cm-partial] · [Poppler #1892][poppler] | Both versions: 94 controls. All 62 code-0 parentheses disappear. |
-| Ghostscript 10.08.1, `txtwrite` | Ten raw codes, including NUL, in formats 2 and 3. Formats 0 and 1 contain ten invalid XML references instead. [Patch test][gs-test] | — | 156 invalid control references in XML format 0 and 218 in format 1, which repeats part of the expression. Formats 2 and 3 contain 156 controls. Format 3 fails strict UTF-8 decoding. [Control counts][gs-test] |
-| Ghostscript 10.08.1, `txtwrite` with patches 29251 and 29250 | All ten delimiters and zero controls across formats 0–3. [Patch test][gs-test] | — | Zero controls and zero invalid XML references. Strict UTF-8 decoding passes for format 3, the default. |
-| MuPDF 1.27.0, `mutool` | `convert -F text` gives ten U+FFFD. With `-O use-cid-for-unknown-unicode`, it writes all ten font codes. Code 0 is written as `C0 80`, an invalid overlong UTF-8 encoding of U+0000. PyMuPDF returns U+0000 for code 0. [No-map output](#mupdf-and-pymupdf-output-for-the-no-map-fixture) | — | `draw -F txt` gives zero glyph-derived controls and 1,018 U+FFFD, including both brackets in (7). |
-| PyMuPDF 2.2 (MuPDF 1.28.6), `page.get_text()` | Ten controls, including U+0000, by default. Ten U+FFFD with the raw-code flag cleared. [No-map output](#mupdf-and-pymupdf-output-for-the-no-map-fixture) | Ten controls by default and ten U+FFFD with the raw-code flag cleared. [PyMuPDF #5350][pymu-issue] | 156 controls by default. Clearing the flag gives zero glyph-derived controls and 1,018 U+FFFD. |
-| PDFium 159.0.8149.0, `FPDFText_GetText` via pypdfium2 5.15.2 `get_text_range()` | — | Seven controls, U+0001 and U+0010–U+0015. Page text omits codes 0, 2 and 3. [PDFium report][pdfium-report] | 90 controls. Both brackets in (7) disappear. |
-| pypdf 7.3.0 and 7.3.1, `extract_text()` | 7.3.1: three pairs of parentheses and two pairs of brackets.† [Glyph list][pypdf] | — | 7.3.0: zero glyph-derived controls. Both brackets in (7) survive. |
-| Apache PDFBox 1.8.16, `ExtractText` | All ten delimiters. [Poppler #1892][poppler] · [Glyph list][pdfbox] | — | Zero glyph-derived controls. Both brackets in (7) survive. |
-| pdfminer.six 20260107, `extract_text()` | An unresolved-code marker such as `(cid:0)` for the first parenthesis.† [Undefined-character handler][miner] | — | Zero glyph-derived controls. Of 1,018 unresolved-code markers, 156 have delimiter codes, including `(cid:2)` and `(cid:3)` in equation (7). |
+- **pdf.js pdfjs-dist 6.5.438 (`0a41533`), `getTextContent()`**
+  - **Ten delimiters, `cm.pdf` with no map.** —
+  - **Ten delimiters, `cm.pdf` with a partial map.** —
+  - **arXiv 2612.06276v1.** 156 controls, including 62 NUL characters (U+0000). [Package extraction][js-issue] · [Release tag][js-release]
+- **pdf.js development revision `c1e4e22a`, `getTextContent()`**
+  - **Ten delimiters, `cm.pdf` with no map.** All ten delimiters via the built-in glyph names.† [Old lookup][js-old]
+  - **Ten delimiters, `cm.pdf` with a partial map.** Ten raw font codes.† [Old lookup][js-old]
+  - **arXiv 2612.06276v1.** —
+- **pdf.js `6d3c154`, `getTextContent()`**
+  - **Ten delimiters, `cm.pdf` with no map.** —
+  - **Ten delimiters, `cm.pdf` with a partial map.** All ten delimiters.† [Lookup][js-new]
+  - **arXiv 2612.06276v1.** All 156 delimiters, with explicit mappings preserved.† [Lookup][js-new]
+- **Poppler 26.01.0 and 26.12.90 (`9b76a825`), `pdftotext`**
+  - **Ten delimiters, `cm.pdf` with no map.** Both versions: nine controls. Code 0 is treated as an absent mapping, so the first parenthesis disappears. [Fallback][pop-src] · [Poppler #1892][poppler]
+  - **Ten delimiters, `cm.pdf` with a partial map.** 26.01.0: nine controls. Code 0 is omitted. [Partial-map fixture][cm-partial] · [Poppler #1892][poppler]
+  - **arXiv 2612.06276v1.** Both versions: 94 controls. All 62 code-0 parentheses disappear.
+- **Ghostscript 10.08.1, `txtwrite`**
+  - **Ten delimiters, `cm.pdf` with no map.** Ten raw codes, including NUL, in formats 2 and 3. Formats 0 and 1 contain ten invalid XML references instead. [Patch test][gs-test]
+  - **Ten delimiters, `cm.pdf` with a partial map.** —
+  - **arXiv 2612.06276v1.** 156 invalid control references in XML format 0 and 218 in format 1, which repeats part of the expression. Formats 2 and 3 contain 156 controls. Format 3 fails strict UTF-8 decoding. [Control counts][gs-test]
+- **Ghostscript 10.08.1, `txtwrite` with patches 29251 and 29250**
+  - **Ten delimiters, `cm.pdf` with no map.** All ten delimiters and zero controls across formats 0–3. [Patch test][gs-test]
+  - **Ten delimiters, `cm.pdf` with a partial map.** —
+  - **arXiv 2612.06276v1.** Zero controls and zero invalid XML references. Strict UTF-8 decoding passes for format 3, the default.
+- **MuPDF 1.27.0, `mutool`**
+  - **Ten delimiters, `cm.pdf` with no map.** `convert -F text` gives ten U+FFFD. With `-O use-cid-for-unknown-unicode`, it writes all ten font codes. Code 0 is written as `C0 80`, an invalid overlong UTF-8 encoding of U+0000. PyMuPDF returns U+0000 for code 0. [No-map output](#mupdf-and-pymupdf-output-for-the-no-map-fixture)
+  - **Ten delimiters, `cm.pdf` with a partial map.** —
+  - **arXiv 2612.06276v1.** `draw -F txt` gives zero glyph-derived controls and 1,018 U+FFFD, including both brackets in (7).
+- **PyMuPDF 2.2 (MuPDF 1.28.6), `page.get_text()`**
+  - **Ten delimiters, `cm.pdf` with no map.** Ten controls, including U+0000, by default. Ten U+FFFD with the raw-code flag cleared. [No-map output](#mupdf-and-pymupdf-output-for-the-no-map-fixture)
+  - **Ten delimiters, `cm.pdf` with a partial map.** Ten controls by default and ten U+FFFD with the raw-code flag cleared. [PyMuPDF #5350][pymu-issue]
+  - **arXiv 2612.06276v1.** 156 controls by default. Clearing the flag gives zero glyph-derived controls and 1,018 U+FFFD.
+- **PDFium 159.0.8149.0, `FPDFText_GetText` via pypdfium2 5.15.2 `get_text_range()`**
+  - **Ten delimiters, `cm.pdf` with no map.** —
+  - **Ten delimiters, `cm.pdf` with a partial map.** Seven controls, U+0001 and U+0010–U+0015. Page text omits codes 0, 2 and 3. [PDFium report][pdfium-report]
+  - **arXiv 2612.06276v1.** 90 controls. Both brackets in (7) disappear.
+- **pypdf 7.3.0 and 7.3.1, `extract_text()`**
+  - **Ten delimiters, `cm.pdf` with no map.** 7.3.1: three pairs of parentheses and two pairs of brackets.† [Glyph list][pypdf]
+  - **Ten delimiters, `cm.pdf` with a partial map.** —
+  - **arXiv 2612.06276v1.** 7.3.0: zero glyph-derived controls. Both brackets in (7) survive.
+- **Apache PDFBox 1.8.16, `ExtractText`**
+  - **Ten delimiters, `cm.pdf` with no map.** All ten delimiters. [Poppler #1892][poppler] · [Glyph list][pdfbox]
+  - **Ten delimiters, `cm.pdf` with a partial map.** —
+  - **arXiv 2612.06276v1.** Zero glyph-derived controls. Both brackets in (7) survive.
+- **pdfminer.six 20260107, `extract_text()`**
+  - **Ten delimiters, `cm.pdf` with no map.** An unresolved-code marker such as `(cid:0)` for the first parenthesis.† [Undefined-character handler][miner]
+  - **Ten delimiters, `cm.pdf` with a partial map.** —
+  - **arXiv 2612.06276v1.** Zero glyph-derived controls. Of 1,018 unresolved-code markers, 156 have delimiter codes, including `(cid:2)` and `(cid:3)` in equation (7).
 
 [Comparison and versions][survey]
 

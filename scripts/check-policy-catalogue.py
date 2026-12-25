@@ -470,10 +470,8 @@ def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -
             f"not in a field {sorted(set(FIELD_TABLE_ORDER) - selected - {'repertoire@1'})}"
         )
 
-    field_rows = [
-        "| Rule | Action | What it stops |",
-        "| --- | --- | --- |",
-    ]
+    # Prose per rule does not fit the cells of a GitHub table, so each rule is a list entry.
+    field_rows = []
     for rid in FIELD_TABLE_ORDER:
         if rid == "repertoire@1":
             entry = repertoire_doc
@@ -484,19 +482,18 @@ def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -
         stops = entry["summary"]
         if action.startswith("Repairs"):  # a rule some field repairs
             stops += f" Repair {entry['repair_effect']}."
-        field_rows.append(f"| `{rid}` | {action} | {stops} |")
+        field_rows.append(f"- **`{rid}`** ({action}): {stops}")
 
-    fp_rows = [
-        "| Rule | Matches | Location | Repair | Data |",
-        "| --- | --- | --- | --- | --- |",
-    ]
+    fp_rows = []
     for r in [*data["rules"], repertoire_doc]:
         effect = r.get("repair_effect", "")
         start, end = r["witness_span"]
         location = f"{r['location']}. For example, `\"{r['witness']}\"` at `[{start},{end})`."
-        fp_rows.append(
-            f"| `{r['id']}` | {r['description']} | {location} | {effect[:1].upper() + effect[1:]} | {r['docs_data']} |"
-        )
+        fp_rows.append(f"- **`{r['id']}`**: {r['description']}\n  - **Location.** {location}")
+        if effect:
+            fp_rows.append(f"  - **Repair.** {effect[:1].upper() + effect[1:]}")
+        if r["docs_data"]:
+            fp_rows.append(f"  - **Data.** {r['docs_data']}")
 
     return "\n".join(field_rows), "\n".join(fp_rows)
 

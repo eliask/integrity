@@ -6,39 +6,65 @@ The rest of the page gives three views of each choice: whether each preset admit
 
 ## What each preset keeps
 
-Each row is a plain spelling and a variant that can display the same. **Kept** means the preset accepts both unchanged, so a writer can choose either; a repair to the plain spelling closes the choice. Every row is run as a file's bytes by the ordinary tests, which fail if an outcome changes. [Pairs and expected outcomes](../tests/fixtures/residual-choices.txt) · [Test](../tests/residual_choices.rs)
+Each entry is a plain spelling and a variant that can display the same. **Kept** means the preset accepts both unchanged, so a writer can choose either; a repair to the plain spelling closes the choice. Every entry is run as a file's bytes by the ordinary tests, which fail if an outcome changes. [Pairs and expected outcomes](../tests/fixtures/residual-choices.txt) · [Test](../tests/residual_choices.rs)
 
 <!-- BEGIN GENERATED: admission -->
-| Choice | Plain | Variant | `prose@1` | `label@1` | `source@1` |
-| --- | --- | --- | --- | --- | --- |
-| U+00A0 NO-BREAK SPACE for a space | `20 %` | `20\u{00A0}%` | **Kept** | Repairs to the plain spelling (`space-variants@1`) | **Kept** |
-| U+202F NARROW NO-BREAK SPACE for a space | `20 %` | `20\u{202F}%` | **Kept** | Repairs to the plain spelling (`space-variants@1`) | **Kept** |
-| U+2009 THIN SPACE for a space | `a b` | `a\u{2009}b` | **Kept** | Repairs to the plain spelling (`space-variants@1`) | **Kept** |
-| Two spaces for one | `a b` | `a  b` | **Kept** | Refuses (`repeated-spaces@1`) | **Kept** |
-| A space at the end | `ab` | `ab ` | Repairs to the plain spelling (`line-end-whitespace@1`) | Repairs to the plain spelling (`outer-whitespace@1`) | **Kept** |
-| CRLF for LF | `a\u{000A}b` | `a\u{000D}\u{000A}b` | Repairs to the plain spelling (`cr@1`) | Refuses both | **Kept** |
-| U+2011 NON-BREAKING HYPHEN for a hyphen | `e-mail` | `e\u{2011}mail` | **Kept** | Repairs to the plain spelling (`hyphen-variants@1`) | **Kept** |
-| U+A78C LATIN SMALL LETTER SALTILLO for an apostrophe | `don't` | `don\u{A78C}t` | **Kept** | **Kept** | **Kept** |
-| A soft hyphen inside a word | `example` | `ex\u{00AD}ample` | **Kept** | Repairs to the plain spelling (`soft-hyphens@1`) | Refuses (`soft-hyphens@1`) |
-| Two soft hyphens for one | `ex\u{00AD}ample` | `ex\u{00AD}\u{00AD}ample` | **Kept** | Repairs to the plain spelling (`soft-hyphens@1`) | Refuses both |
-| U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text | `a b` | `a\u{200E} b` | **Kept** | Refuses (`direction-marks@1`) | Refuses (`direction-marks@1`) |
-| Two left-to-right marks for one | `a\u{200E} b` | `a\u{200E}\u{200E} b` | **Kept** | Refuses both | Refuses both |
-| U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right | `\u{06A9}\u{0627}\u{0631}\u{0647}\u{0627}` | `\u{06A9}\u{0627}\u{0631}\u{200C}\u{0647}\u{0627}` | **Kept** | **Kept** | **Kept** |
-| U+200D ZERO WIDTH JOINER between two joining Arabic letters, which asks for no ligature | `\u{0643}\u{062A}\u{0627}\u{0628}` | `\u{0643}\u{200D}\u{062A}\u{0627}\u{0628}` | **Kept** | **Kept** | **Kept** |
-| ZWJ ZWNJ ZWJ between two joining Arabic letters, the longer spelling of the same request | `\u{0643}\u{062A}\u{0627}\u{0628}` | `\u{0643}\u{200D}\u{200C}\u{200D}\u{062A}\u{0627}\u{0628}` | **Kept** | **Kept** | **Kept** |
-| U+200B ZERO WIDTH SPACE between Khmer syllables | `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{1787}\u{17B6}` | `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{200B}\u{1787}\u{17B6}` | **Kept** | **Kept** | **Kept** |
-| U+200B ZERO WIDTH SPACE between Thai words | `\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}` | `\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{200B}\u{0E14}\u{0E35}` | **Kept** | **Kept** | **Kept** |
-| U+FE00 after a right single quotation mark, a registered variant | `it\u{2019}s` | `it\u{2019}\u{FE00}s` | **Kept** | **Kept** | **Kept** |
-| U+FE0E, text style, after a digit | `12` | `1\u{FE0E}2` | **Kept** | **Kept** | **Kept** |
-| U+FE0F after an emoji shown as emoji anyway | `\u{1F99C}` | `\u{1F99C}\u{FE0F}` | **Kept** | **Kept** | **Kept** |
-| An ideographic variation selector after a Han character | `\u{845B}` | `\u{845B}\u{E0100}` | **Kept** | **Kept** | **Kept** |
-| A Cyrillic letter for its Latin lookalike inside a word | `paypal` | `p\u{0430}ypal` | **Kept** | Refuses (`mixed-script-words@1`) | **Kept** |
-| A whole word in Cyrillic lookalikes | `cop` | `\u{0441}\u{043E}\u{0440}` | **Kept** | **Kept** | **Kept** |
-| U+2167 ROMAN NUMERAL EIGHT for VIII | `VIII` | `\u{2167}` | **Kept** | Refuses (`styled-alphanumerics@1`) | **Kept** |
-| U+1D04 LATIN LETTER SMALL CAPITAL C for c | `ice` | `i\u{1D04}e` | **Kept** | **Kept** | **Kept** |
-| U+1D5BA MATHEMATICAL SANS-SERIF SMALL A for a | `data` | `d\u{1D5BA}ta` | **Kept** | Refuses (`styled-alphanumerics@1`) | **Kept** |
-| U+FB01 LATIN SMALL LIGATURE FI for fi | `file` | `\u{FB01}le` | **Kept** | Repairs to the plain spelling (`latin-ligatures@1`) | **Kept** |
-| A decomposed accent for a precomposed letter | `caf\u{00E9}` | `cafe\u{0301}` | Repairs to the plain spelling (`non-nfc@1`) | Repairs to the plain spelling (`non-nfc@1`) | **Kept** |
+- **U+00A0 NO-BREAK SPACE for a space**: plain `20 %`, variant `20\u{00A0}%`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`space-variants@1`). `source@1`: **Kept**.
+- **U+202F NARROW NO-BREAK SPACE for a space**: plain `20 %`, variant `20\u{202F}%`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`space-variants@1`). `source@1`: **Kept**.
+- **U+2009 THIN SPACE for a space**: plain `a b`, variant `a\u{2009}b`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`space-variants@1`). `source@1`: **Kept**.
+- **Two spaces for one**: plain `a b`, variant `a  b`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`repeated-spaces@1`). `source@1`: **Kept**.
+- **A space at the end**: plain `ab`, variant `ab `
+  - **Presets.** `prose@1`: Repairs to the plain spelling (`line-end-whitespace@1`). `label@1`: Repairs to the plain spelling (`outer-whitespace@1`). `source@1`: **Kept**.
+- **CRLF for LF**: plain `a\u{000A}b`, variant `a\u{000D}\u{000A}b`
+  - **Presets.** `prose@1`: Repairs to the plain spelling (`cr@1`). `label@1`: Refuses both. `source@1`: **Kept**.
+- **U+2011 NON-BREAKING HYPHEN for a hyphen**: plain `e-mail`, variant `e\u{2011}mail`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`hyphen-variants@1`). `source@1`: **Kept**.
+- **U+A78C LATIN SMALL LETTER SALTILLO for an apostrophe**: plain `don't`, variant `don\u{A78C}t`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **A soft hyphen inside a word**: plain `example`, variant `ex\u{00AD}ample`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`soft-hyphens@1`). `source@1`: Refuses (`soft-hyphens@1`).
+- **Two soft hyphens for one**: plain `ex\u{00AD}ample`, variant `ex\u{00AD}\u{00AD}ample`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`soft-hyphens@1`). `source@1`: Refuses both.
+- **U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text**: plain `a b`, variant `a\u{200E} b`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`).
+- **Two left-to-right marks for one**: plain `a\u{200E} b`, variant `a\u{200E}\u{200E} b`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses both. `source@1`: Refuses both.
+- **U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right**: plain `\u{06A9}\u{0627}\u{0631}\u{0647}\u{0627}`, variant `\u{06A9}\u{0627}\u{0631}\u{200C}\u{0647}\u{0627}`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **U+200D ZERO WIDTH JOINER between two joining Arabic letters, which asks for no ligature**: plain `\u{0643}\u{062A}\u{0627}\u{0628}`, variant `\u{0643}\u{200D}\u{062A}\u{0627}\u{0628}`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **ZWJ ZWNJ ZWJ between two joining Arabic letters, the longer spelling of the same request**: plain `\u{0643}\u{062A}\u{0627}\u{0628}`, variant `\u{0643}\u{200D}\u{200C}\u{200D}\u{062A}\u{0627}\u{0628}`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **U+200B ZERO WIDTH SPACE between Khmer syllables**: plain `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{1787}\u{17B6}`, variant `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{200B}\u{1787}\u{17B6}`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **U+200B ZERO WIDTH SPACE between Thai words**: plain `\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}`, variant `\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{200B}\u{0E14}\u{0E35}`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **U+FE00 after a right single quotation mark, a registered variant**: plain `it\u{2019}s`, variant `it\u{2019}\u{FE00}s`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **U+FE0E, text style, after a digit**: plain `12`, variant `1\u{FE0E}2`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **U+FE0F after an emoji shown as emoji anyway**: plain `\u{1F99C}`, variant `\u{1F99C}\u{FE0F}`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **An ideographic variation selector after a Han character**: plain `\u{845B}`, variant `\u{845B}\u{E0100}`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **A Cyrillic letter for its Latin lookalike inside a word**: plain `paypal`, variant `p\u{0430}ypal`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`mixed-script-words@1`). `source@1`: **Kept**.
+- **A whole word in Cyrillic lookalikes**: plain `cop`, variant `\u{0441}\u{043E}\u{0440}`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **U+2167 ROMAN NUMERAL EIGHT for VIII**: plain `VIII`, variant `\u{2167}`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`styled-alphanumerics@1`). `source@1`: **Kept**.
+- **U+1D04 LATIN LETTER SMALL CAPITAL C for c**: plain `ice`, variant `i\u{1D04}e`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+- **U+1D5BA MATHEMATICAL SANS-SERIF SMALL A for a**: plain `data`, variant `d\u{1D5BA}ta`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`styled-alphanumerics@1`). `source@1`: **Kept**.
+- **U+FB01 LATIN SMALL LIGATURE FI for fi**: plain `file`, variant `\u{FB01}le`
+  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`latin-ligatures@1`). `source@1`: **Kept**.
+- **A decomposed accent for a precomposed letter**: plain `caf\u{00E9}`, variant `cafe\u{0301}`
+  - **Presets.** `prose@1`: Repairs to the plain spelling (`non-nfc@1`). `label@1`: Repairs to the plain spelling (`non-nfc@1`). `source@1`: **Kept**.
 
 Of these 28 choices, `prose@1` keeps 25, `label@1` keeps 12 and `source@1` keeps 24.
 <!-- END GENERATED: admission -->
@@ -184,13 +210,22 @@ The three statistics answer different questions. Attempted bits are the sum, ove
 By language, identical variants of all variants:
 
 <!-- BEGIN GENERATED: sentence-languages -->
-| Choices under `prose@1` | English | French | German | Vietnamese | Russian | Greek | Thai | Khmer | Persian | Arabic | Hindi | Japanese | Chinese | Korean |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| U+200E beside a space, at most one | 40/40 | 40/40 | 40/40 | 40/40 | 40/40 | 33/33 | 31/31 | 24/24 | 0/39 | 0/40 | 34/34 | 1/1 | 17/17 | 40/40 |
-| U+200C after a right-joining Arabic letter |  |  |  |  |  |  |  |  | 1/39 | 12/40 |  |  |  |  |
-| variation selectors after registered bases | 15/17 | 21/24 | 16/17 | 16/20 | 14/16 | 10/11 | 17/19 | 7/8 | 15/17 | 11/13 | 13/15 | 17/40 | 16/40 | 19/20 |
-| soft hyphens between letters | 21/40 | 30/40 | 17/40 | 24/40 | 13/40 | 3/33 | 5/6 | 14/16 | 7/10 |  | 2/2 | 4/5 | 7/10 | 7/10 |
-| a Cyrillic or Greek letter for a Latin one | 35/40 | 34/40 | 27/40 | 39/40 | 5/6 | 7/7 | 5/6 | 14/14 | 7/9 | 0/1 | 2/2 | 4/5 | 6/7 | 7/8 |
+| Language, choices under `prose@1` | U+200E beside a space, at most one | U+200C after a right-joining Arabic letter | variation selectors after registered bases | soft hyphens between letters | a Cyrillic or Greek letter for a Latin one |
+| --- | --- | --- | --- | --- | --- |
+| English | 40/40 |  | 15/17 | 21/40 | 35/40 |
+| French | 40/40 |  | 21/24 | 30/40 | 34/40 |
+| German | 40/40 |  | 16/17 | 17/40 | 27/40 |
+| Vietnamese | 40/40 |  | 16/20 | 24/40 | 39/40 |
+| Russian | 40/40 |  | 14/16 | 13/40 | 5/6 |
+| Greek | 33/33 |  | 10/11 | 3/33 | 7/7 |
+| Thai | 31/31 |  | 17/19 | 5/6 | 5/6 |
+| Khmer | 24/24 |  | 7/8 | 14/16 | 14/14 |
+| Persian | 0/39 | 1/39 | 15/17 | 7/10 | 7/9 |
+| Arabic | 0/40 | 12/40 | 11/13 |  | 0/1 |
+| Hindi | 34/34 |  | 13/15 | 2/2 | 2/2 |
+| Japanese | 1/1 |  | 17/40 | 4/5 | 4/5 |
+| Chinese | 17/17 |  | 16/40 | 7/10 | 6/7 |
+| Korean | 40/40 |  | 19/20 | 7/10 | 7/8 |
 <!-- END GENERATED: sentence-languages -->
 
 What the whole sentences add to the isolated probes:
@@ -211,11 +246,18 @@ choice information = log2(number of distinct accepted, display-equivalent output
 Here display-equivalent means identical in all five configurations. Adding up log2 of the choices per place gives the same number only if the places are independent. On each cover below, every combination of the choices was admitted and drawn:
 
 <!-- BEGIN GENERATED: covers -->
-| Preset | Cover | Choice | Places | Distinct accepted variants | Identical in all five | Choice information |
-| --- | --- | --- | --- | --- | --- | --- |
-| `prose@1` | `The cat sat on the mat.` | U+200E beside a space, at most one | 10 | 1024 | 1024 | 10 bits |
-| `label@1` | `\u{06A9}\u{0627}\u{0631}\u{0647}\u{0627}\u{06CC}\u{0020}\u{062F}\u{0631}\u{0633}\u{06CC}` | U+200C after a right-joining Arabic letter | 5 | 32 | 8 | 3 bits |
-| `source@1` | `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{1787}\u{17B6}\u{1782}\u{17BA}\u{1787}\u{17B6}\u{1794}\u{17D2}\u{179A}\u{1791}\u{17C1}\u{179F}` | U+200B between Thai or Khmer letters | 7 | 128 | 128 | 7 bits |
+- **`prose@1`**
+  - **Cover.** `The cat sat on the mat.`
+  - **Choice.** U+200E beside a space, at most one
+  - **Places.** 10. **Distinct accepted variants.** 1024. **Identical in all five.** 1024. **Choice information.** 10 bits.
+- **`label@1`**
+  - **Cover.** `\u{06A9}\u{0627}\u{0631}\u{0647}\u{0627}\u{06CC}\u{0020}\u{062F}\u{0631}\u{0633}\u{06CC}`
+  - **Choice.** U+200C after a right-joining Arabic letter
+  - **Places.** 5. **Distinct accepted variants.** 32. **Identical in all five.** 8. **Choice information.** 3 bits.
+- **`source@1`**
+  - **Cover.** `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{1787}\u{17B6}\u{1782}\u{17BA}\u{1787}\u{17B6}\u{1794}\u{17D2}\u{179A}\u{1791}\u{17C1}\u{179F}`
+  - **Choice.** U+200B between Thai or Khmer letters
+  - **Places.** 7. **Distinct accepted variants.** 128. **Identical in all five.** 128. **Choice information.** 7 bits.
 <!-- END GENERATED: covers -->
 
 On the English cover, every one of the 1,024 combinations of left-to-right marks beside its five spaces was identical, so the ten places carry exactly 10 bits. On the Khmer cover all 128 combinations of zero-width spaces were identical: 7 bits. On the Persian cover only 8 of the 32 combinations of non-joiners were identical in all five configurations, so the five places carry 3 bits, not 5: some places move their neighbours in Noto Sans Arabic. A length limit on the field bounds the places, and with them the bits. [Covers](evidence/residual/covers.json)
@@ -281,7 +323,7 @@ Another font, size, browser or operating system can make an identical pair visib
 
 ## Reproduce
 
-The rendering results are measured outside the ordinary tests, with pinned inputs; the admission table above is checked by them. From the repository root, with Node.js, Chromium and a release build of `text-inspect`:
+The rendering results are measured outside the ordinary tests, with pinned inputs; the admission list above is checked by them. From the repository root, with Node.js, Chromium and a release build of `text-inspect`:
 
 ```sh
 uv run --no-project python -I text-policy/tools/corpus/fetch.py

@@ -82,45 +82,60 @@ fn example(cell: &str, line: usize) -> (String, Range<usize>) {
     (unescape(input, line), range)
 }
 
+type Open = (usize, Option<RuleId>, Option<(String, Range<usize>)>, bool);
+
+fn finish(open: &mut Option<Open>, rows: &mut Vec<Row>) {
+    if let Some((line, rule, location, repairs)) = open.take() {
+        let (input, range) =
+            location.unwrap_or_else(|| panic!("line {line}: the entry has no Location"));
+        rows.push(Row {
+            line,
+            rule,
+            input,
+            range,
+            repairs,
+        });
+    }
+}
+
 fn rows() -> Vec<Row> {
     let lines: Vec<&str> = PAGE.lines().collect();
     let begin = lines
         .iter()
         .position(|line| *line == "<!-- BEGIN TABLE: first-principles-rules -->")
         .unwrap();
-    assert_eq!(
-        lines[begin + 1],
-        "| Rule | Matches | Location | Repair | Data |"
-    );
-    assert_eq!(lines[begin + 2], "| --- | --- | --- | --- | --- |");
-    let mut rows = Vec::new();
-    for (i, text) in lines.iter().enumerate().skip(begin + 3) {
+    let mut rows: Vec<Row> = Vec::new();
+    // The entry being read: its line, rule, Location example and whether it has a Repair bullet.
+    let mut open: Option<Open> = None;
+    for (i, text) in lines.iter().enumerate().skip(begin + 1) {
+        let line = i + 1;
         if *text == "<!-- END TABLE: first-principles-rules -->" {
             break;
         }
-        let line = i + 1;
-        let cells: Vec<&str> = text
-            .strip_prefix("| ")
-            .and_then(|rest| rest.strip_suffix(" |"))
-            .unwrap_or_else(|| panic!("line {line}: not a table row: {text:?}"))
-            .split(" | ")
-            .collect();
-        assert_eq!(cells.len(), 5, "line {line}: expected five cells: {text:?}");
-        let id = cells[0]
-            .strip_prefix('`')
-            .and_then(|rest| rest.strip_suffix('`'))
-            .unwrap_or_else(|| panic!("line {line}: expected the rule ID as code: {text:?}"));
-        let rule = (id != "repertoire@1")
-            .then(|| RuleId::from_id(id).unwrap_or_else(|| panic!("line {line}: no rule {id}")));
-        let (input, range) = example(cells[2], line);
-        rows.push(Row {
-            line,
-            rule,
-            input,
-            range,
-            repairs: !cells[3].trim().is_empty(),
-        });
+        if let Some(rest) = text.strip_prefix("- **`") {
+            finish(&mut open, &mut rows);
+            let (id, _) = rest
+                .split_once("`**")
+                .unwrap_or_else(|| panic!("line {line}: expected the rule ID as code: {text:?}"));
+            let rule = (id != "repertoire@1").then(|| {
+                RuleId::from_id(id).unwrap_or_else(|| panic!("line {line}: no rule {id}"))
+            });
+            open = Some((line, rule, None, false));
+        } else if let Some(rest) = text.strip_prefix("  - **Location.** ") {
+            let entry = open
+                .as_mut()
+                .unwrap_or_else(|| panic!("line {line}: Location outside an entry"));
+            entry.2 = Some(example(rest, line));
+        } else if text.starts_with("  - **Repair.**") {
+            let entry = open
+                .as_mut()
+                .unwrap_or_else(|| panic!("line {line}: Repair outside an entry"));
+            entry.3 = true;
+        } else if !text.starts_with("  - **Data.**") && !text.is_empty() {
+            panic!("line {line}: not a rule entry: {text:?}");
+        }
     }
+    finish(&mut open, &mut rows);
     rows
 }
 
@@ -167,7 +182,7 @@ fn every_rule_has_a_location_whose_example_the_engine_reproduces() {
         assert_eq!(
             row.repairs,
             row.rule.is_some_and(|rule| rule.repair_impact().is_some()),
-            "{}: the Repair column",
+            "{}: the Repair bullet",
             at("repaired")
         );
         let Some(rule) = row.rule.filter(|_| row.repairs) else {

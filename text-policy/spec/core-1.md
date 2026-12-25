@@ -2,7 +2,7 @@
 
 `core@1` decides whether one field's text is admitted under a pinned `tp1:` policy: strict decoding, the policy's repair passes in a fixed order, a guard on the repaired candidate, NFC, and a check of the final output. A pass returns the accepted text with a complete repair ledger; a refusal returns every violation at the first stage that fails. To check an implementation, compare its decisions and ledgers with the semantic vectors; to check a ledger, replay each pass's records on that pass's input, which proves reconstruction, and evaluate the policy independently, which proves authorization. [Policy string 1](policy-string-1.md) · [Policy catalogue](../docs/policies.md) · [Semantic vectors](vectors/semantic-core-1.json)
 
-Take the Unicode data and algorithms from the edition the policy names, and the matcher definitions, match boundaries and selector behaviour from the policy catalogue, whose Location column gives each rule's match boundaries with an example. [Rule catalogue](../docs/policies.md#first-principles-rules)
+Take the Unicode data and algorithms from the edition the policy names, and the matcher definitions, match boundaries and selector behaviour from the policy catalogue, whose Location entry gives each rule's match boundaries with an example. [Rule catalogue](../docs/policies.md#first-principles-rules)
 
 ## Evaluation stages
 
@@ -51,36 +51,112 @@ A refusal carries the exact number of violations for each subject (each rule, th
 
 A `Rule` violation, and an `OutsideRepertoire` violation, carries a match object that says what was found. Its members are `kind` and `name`, always, and `classes`, `scalar` and `tag` for some kinds. `kind` is one of the identifiers below, which an implementation spells exactly. The `scalar` member is the scalar's code point as a number, and is separate from kind `scalar`: seven other kinds carry it too.
 
-| `kind` | Members besides `kind` and `name` | Produced by | `name`, as this release writes it |
-| --- | --- | --- | --- |
-| `scalar` | `classes`, `scalar` | `bidi-controls`, `direction-marks`, `invisibles`, `controls`, `controls-except-tab-lf`, `controls-except-lf`, `source-controls`, `width-forms`, `private-use`, `unassigned`, `object-replacements`, `soft-hyphens`, `paste-debris`, `word-joiners`, `space-variants`, `hyphen-variants`, `latin-ligatures`, `blank-substitutes`, and `nonstandard-separators` for U+2028, U+2029 and U+1680 | The scalar's Unicode name (a control's Unicode 1.0 name), or a label such as `PRIVATE USE` or `UNASSIGNED`, or `U+XXXX` where the build has no names. |
-| `styled_compatibility` | `scalar`, `tag` | `styled-alphanumerics` | The scalar's name. `tag` is `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`, or `<compat>` for a Roman numeral (U+2160 to U+217F) or a parenthesized, bracketed or punctuated letter or digit (U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A). |
-| `hard_break` | `scalar` | `line-breaks`, for LF, VT, FF, U+0085, U+2028 and U+2029 | The scalar's name. |
-| `cr` | `scalar` | `cr`, `line-breaks`, for a CR not followed by LF | The scalar's name. |
-| `crlf` | none | `cr`, `line-breaks`, for a CR LF pair | `CRLF` |
-| `ideographic_space_context` | `scalar` | `nonstandard-separators` for U+3000; the repertoire under `east-asian-text@1` | The scalar's name. |
-| `outside_repertoire` | `scalar` | the repertoire, for a character outside every selected pack, located with the marks attached to it | The scalar's name. |
-| `unsupported_spelling` | none | the repertoire, for a combining sequence whose base the packs admit but whose spelling no pack supports | `spelling not supported by the selected packs` |
-| `tag_payload` | none | `tag-payloads`; `invisibles` for a run of tag scalars inside one grapheme cluster | `tag payload` |
-| `emoji` | none | `emoji` | `emoji` |
-| `non_nfc` | none | `non-nfc` | `non-NFC segment` |
-| `line_end_whitespace` | none | `line-end-whitespace` | `line-end whitespace` |
-| `outer_whitespace` | none | `outer-whitespace` | `outer whitespace` |
-| `repeated_spaces` | none | `repeated-spaces` | `repeated spaces` |
-| `invalid_mark_sequence` | none | `detached-marks`; the repertoire, for a combining mark with no base | `invalid combining mark sequence` |
-| `excessive_marks` | none | `excessive-marks` | `excessive combining marks` |
-| `blank_field` | none | `blank` | `blank field` |
-| `mixed_script_word` | none | `mixed-script-words` | `word with incompatible scripts` |
-| `repeated_word_break` | `scalar` | `invisibles`, for each U+200B after the first of a run at a Southeast Asian word break, where one already marks the break | The scalar's name. |
-| `mark_after_joiner` | `scalar` | `invisibles`, for a U+200C or U+200D directly before an Arabic-script combining mark after a joining Arabic letter: the mark belongs before the joiner | The scalar's name. |
-| `final_virama_non_joiner` | `scalar` | `invisibles`, for a U+200C after a virama that follows a letter of its script, where the next scalar other than U+200C is white space or punctuation, or the text ends | The scalar's name. |
-| `virama_joiner_pair` | none | `invisibles`, for U+200D U+200C or U+200C U+200D directly after a virama, one match over both | `joiner and non-joiner together after a virama` |
-| `chillu_non_joiner` | `scalar` | `invisibles`, for a U+200C whose nearest scalar before it other than U+200C is a Malayalam chillu | The scalar's name. |
-| `virama_zero_width_space` | `scalar` | `invisibles`, for a U+200B whose run of U+200B and U+2060 stands between a virama and a letter of its script, outside a word break | The scalar's name. |
-| `ol_chiki_non_joiner` | `scalar` | `invisibles`, for a U+200C whose nearest scalar before it other than U+200C is an Ol Chiki letter | The scalar's name. |
-| `sinhala_vowel_sign_non_joiner` | `scalar` | `invisibles`, for a U+200C whose nearest scalar before it other than U+200C is a Sinhala vowel sign after a Sinhala letter | The scalar's name. |
+- **`scalar`**
+  - **Members besides `kind` and `name`.** `classes`, `scalar`
+  - **Produced by.** `bidi-controls`, `direction-marks`, `invisibles`, `controls`, `controls-except-tab-lf`, `controls-except-lf`, `source-controls`, `width-forms`, `private-use`, `unassigned`, `object-replacements`, `soft-hyphens`, `paste-debris`, `word-joiners`, `space-variants`, `hyphen-variants`, `latin-ligatures`, `blank-substitutes`, and `nonstandard-separators` for U+2028, U+2029 and U+1680
+  - **`name`, as this release writes it.** The scalar's Unicode name (a control's Unicode 1.0 name), or a label such as `PRIVATE USE` or `UNASSIGNED`, or `U+XXXX` where the build has no names.
+- **`styled_compatibility`**
+  - **Members besides `kind` and `name`.** `scalar`, `tag`
+  - **Produced by.** `styled-alphanumerics`
+  - **`name`, as this release writes it.** The scalar's name. `tag` is `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>`, or `<compat>` for a Roman numeral (U+2160 to U+217F) or a parenthesized, bracketed or punctuated letter or digit (U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A).
+- **`hard_break`**
+  - **Members besides `kind` and `name`.** `scalar`
+  - **Produced by.** `line-breaks`, for LF, VT, FF, U+0085, U+2028 and U+2029
+  - **`name`, as this release writes it.** The scalar's name.
+- **`cr`**
+  - **Members besides `kind` and `name`.** `scalar`
+  - **Produced by.** `cr`, `line-breaks`, for a CR not followed by LF
+  - **`name`, as this release writes it.** The scalar's name.
+- **`crlf`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `cr`, `line-breaks`, for a CR LF pair
+  - **`name`, as this release writes it.** `CRLF`
+- **`ideographic_space_context`**
+  - **Members besides `kind` and `name`.** `scalar`
+  - **Produced by.** `nonstandard-separators` for U+3000; the repertoire under `east-asian-text@1`
+  - **`name`, as this release writes it.** The scalar's name.
+- **`outside_repertoire`**
+  - **Members besides `kind` and `name`.** `scalar`
+  - **Produced by.** the repertoire, for a character outside every selected pack, located with the marks attached to it
+  - **`name`, as this release writes it.** The scalar's name.
+- **`unsupported_spelling`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** the repertoire, for a combining sequence whose base the packs admit but whose spelling no pack supports
+  - **`name`, as this release writes it.** `spelling not supported by the selected packs`
+- **`tag_payload`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `tag-payloads`; `invisibles` for a run of tag scalars inside one grapheme cluster
+  - **`name`, as this release writes it.** `tag payload`
+- **`emoji`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `emoji`
+  - **`name`, as this release writes it.** `emoji`
+- **`non_nfc`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `non-nfc`
+  - **`name`, as this release writes it.** `non-NFC segment`
+- **`line_end_whitespace`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `line-end-whitespace`
+  - **`name`, as this release writes it.** `line-end whitespace`
+- **`outer_whitespace`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `outer-whitespace`
+  - **`name`, as this release writes it.** `outer whitespace`
+- **`repeated_spaces`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `repeated-spaces`
+  - **`name`, as this release writes it.** `repeated spaces`
+- **`invalid_mark_sequence`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `detached-marks`; the repertoire, for a combining mark with no base
+  - **`name`, as this release writes it.** `invalid combining mark sequence`
+- **`excessive_marks`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `excessive-marks`
+  - **`name`, as this release writes it.** `excessive combining marks`
+- **`blank_field`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `blank`
+  - **`name`, as this release writes it.** `blank field`
+- **`mixed_script_word`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `mixed-script-words`
+  - **`name`, as this release writes it.** `word with incompatible scripts`
+- **`repeated_word_break`**
+  - **Members besides `kind` and `name`.** `scalar`
+  - **Produced by.** `invisibles`, for each U+200B after the first of a run at a Southeast Asian word break, where one already marks the break
+  - **`name`, as this release writes it.** The scalar's name.
+- **`mark_after_joiner`**
+  - **Members besides `kind` and `name`.** `scalar`
+  - **Produced by.** `invisibles`, for a U+200C or U+200D directly before an Arabic-script combining mark after a joining Arabic letter: the mark belongs before the joiner
+  - **`name`, as this release writes it.** The scalar's name.
+- **`final_virama_non_joiner`**
+  - **Members besides `kind` and `name`.** `scalar`
+  - **Produced by.** `invisibles`, for a U+200C after a virama that follows a letter of its script, where the next scalar other than U+200C is white space or punctuation, or the text ends
+  - **`name`, as this release writes it.** The scalar's name.
+- **`virama_joiner_pair`**
+  - **Members besides `kind` and `name`.** none
+  - **Produced by.** `invisibles`, for U+200D U+200C or U+200C U+200D directly after a virama, one match over both
+  - **`name`, as this release writes it.** `joiner and non-joiner together after a virama`
+- **`chillu_non_joiner`**
+  - **Members besides `kind` and `name`.** `scalar`
+  - **Produced by.** `invisibles`, for a U+200C whose nearest scalar before it other than U+200C is a Malayalam chillu
+  - **`name`, as this release writes it.** The scalar's name.
+- **`virama_zero_width_space`**
+  - **Members besides `kind` and `name`.** `scalar`
+  - **Produced by.** `invisibles`, for a U+200B whose run of U+200B and U+2060 stands between a virama and a letter of its script, outside a word break
+  - **`name`, as this release writes it.** The scalar's name.
+- **`ol_chiki_non_joiner`**
+  - **Members besides `kind` and `name`.** `scalar`
+  - **Produced by.** `invisibles`, for a U+200C whose nearest scalar before it other than U+200C is an Ol Chiki letter
+  - **`name`, as this release writes it.** The scalar's name.
+- **`sinhala_vowel_sign_non_joiner`**
+  - **Members besides `kind` and `name`.** `scalar`
+  - **Produced by.** `invisibles`, for a U+200C whose nearest scalar before it other than U+200C is a Sinhala vowel sign after a Sinhala letter
+  - **`name`, as this release writes it.** The scalar's name.
 
-The table leaves out the `@1` of each rule ID. A `RepairConflict` violation has no match object, only its rule and cause.
+The list leaves out the `@1` of each rule ID. A `RepairConflict` violation has no match object, only its rule and cause.
 
 A repertoire violation's kind says which of three things is wrong: a character the packs do not cover (`outside_repertoire`), an admitted letter spelled with marks no pack supports (`unsupported_spelling`), or a mark with nothing to attach to (`invalid_mark_sequence`).
 
@@ -90,7 +166,7 @@ The `name` strings are display text for people, not identifiers: decide on `kind
 
 ### Active matchers
 
-At the candidate, activate rejected rules and the repertoire. At the output, also activate the postconditions of repaired rules. Each active matcher reports every complete occurrence with its own frozen match boundaries, which the catalogue's Location column gives, and each occurrence is a violation.
+At the candidate, activate rejected rules and the repertoire. At the output, also activate the postconditions of repaired rules. Each active matcher reports every complete occurrence with its own frozen match boundaries, which the catalogue's Location entry gives, and each occurrence is a violation.
 
 For `nonstandard-separators@1`, contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation (U+3001, U+3002, U+300C, U+300D, U+300E, U+300F, U+3010, U+3011, U+30FB, U+301C, U+FF01, U+FF1F, U+FF08, U+FF09, U+FF0C, U+FF1A, U+FF1B), or U+3007 are admitted (while `east-asian-text@1` under the repertoire checks single-scalar U+3000 adjacency). For `invisibles@1` and `detached-marks@1`, registered two-scalar non-emoji variation sequences from `StandardizedVariants.txt` and `IVD_Sequences.txt` are admitted alongside emoji sequences (while restricted packs still admit only pack-defined spellings).
 
@@ -114,39 +190,37 @@ The ingress map projects decoded `x` back to the original input scalar by scalar
 
 ### Executed refusal examples
 
-Each row is what `text-inspect`, the inspector built from the source repository, reports with UTF-8 input, default caps and edition `u18.0.0-e18.0-cldr49-r1`. `P` is `--policy prose@1 --allow latin-text@1`. `L` is `--policy label@1 --allow latin-text@1`. In the options column `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`, and every rule or pack name has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. The last column gives the original byte ranges, half-open.
+Each numbered case is what `text-inspect`, the inspector built from the source repository, reports with UTF-8 input, default caps and edition `u18.0.0-e18.0-cldr49-r1`. `P` is `--policy prose@1 --allow latin-text@1`. `L` is `--policy label@1 --allow latin-text@1`. In the options, `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`, and every rule or pack name has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. The violations give the original byte ranges, half-open.
 
-The failing check is normative. Row 12 fails at the candidate check: `[0,3)` is the Kelvin sign in the original input, which NFC would turn into `K`. Row 17 fails at the output check, after NFC reorders the virama; row 18 at the candidate check, before NFC could put the virama last.
+The failing check is normative. Case 12 fails at the candidate check: `[0,3)` is the Kelvin sign in the original input, which NFC would turn into `K`. Case 17 fails at the output check, after NFC reorders the virama; case 18 at the candidate check, before NFC could put the virama last.
 
-| # | Input | Options | Failing check | Violations in order, with original byte ranges |
-| --- | --- | --- | --- | --- |
-| 1 | `\x03a\u202e` | `-R controls -R bidi-controls` | Candidate | `controls@1` `[0,1)`; `bidi-controls@1` `[2,5)` |
-| 2 | `\u202ea\U000e0061` | `-R bidi-controls -R tag-payloads` | Candidate | `bidi-controls@1` `[0,3)`; `tag-payloads@1` `[4,8)` |
-| 3 | `\u202ea\U0001f600` | `-R bidi-controls -R emoji` | Candidate | `bidi-controls@1` `[0,3)`; `emoji@1` `[4,8)` |
-| 4 | `x\u202e\u2066` | `-R bidi-controls` | Candidate | `bidi-controls@1` `[1,4)`; `bidi-controls@1` `[4,7)` |
-| 5 | `\u200ba\r` | `-R paste-debris -R cr` | Candidate | `paste-debris@1` `[0,3)`; `cr@1` `[4,5)` |
-| 6 | `\ta\r\n` | `-R controls-except-tab-lf -R line-breaks` | Candidate | `line-breaks@1` `[2,4)`, CRLF |
-| 7 | `\ue000a\U0001d400` | `-R private-use -R styled-alphanumerics` | Candidate | `private-use@1` `[0,3)`; `styled-alphanumerics@1` `[4,8)` |
-| 8 | `\ufdd0a\ue000` | `-R private-use -R unassigned` | Candidate | `unassigned@1` `[0,3)`; `private-use@1` `[4,7)` |
-| 9 | `p\u0430ypal` | `P` | Candidate | `repertoire@1` `[1,3)` |
-| 10 | `p\u0430ypal` | `L -A cyrillic-text` | Candidate | `mixed-script-words@1` `[0,7)` |
-| 11 | `\u0301a` | `P` | Candidate | `detached-marks@1` `[0,2)`; `repertoire@1` `[0,2)` |
-| 12 | `\u212a` | `P` | Candidate | `repertoire@1` `[0,3)` |
-| 13 | `a  b\nc` | `L` | Candidate | `repeated-spaces@1` `[1,3)`; `line-breaks@1` `[4,5)` |
-| 14 | `a \u0301` | `P` | Repair `line-end-whitespace@1` | `RepairConflict(ChangesGraphemeSegmentation)` of `line-end-whitespace@1` at `[0,1)` and `[2,4)` |
-| 15 | `\u0600\u200c\x20` | `-E paste-debris` | Repair `paste-debris@1` | `RepairConflict(ChangesGraphemeSegmentation)` of `paste-debris@1` at `[0,2)` and `[5,6)` |
-| 16 | `\u202ea\u200b\u0301` | `-R bidi-controls -E paste-debris` | Repair `paste-debris@1` | `RepairConflict(ChangesGraphemeSegmentation)` of `paste-debris@1` at `[3,4)` and `[7,9)` |
-| 17 | `\u0915\u0301\u094d\u200d` | `-R invisibles -E non-nfc` | Output | `invisibles@1` `[8,11)` |
-| 18 | `\u0915\u094d\u0334\u200d` | `-R invisibles -E non-nfc` | Candidate | `invisibles@1` `[8,11)` |
-| 19 | `\x03\xff\xfe` | `-R controls -M bytes=0` | Ingress | `InvalidEncoding` `[1,2)` |
-| 20 | `a\xe2\x82` | `-R controls` | Ingress | `InvalidEncoding` `[1,3)` |
-| 21 | `a\u202e` | `-R bidi-controls -M bytes=0` | Candidate | `bidi-controls@1` `[1,4)` |
-| 22 | `\u00e9` | `-M bytes=1` | Output | Byte maximum 1, actual 2, whole field |
-| 23 | `\U0001f600` | `-M utf16=1` | Output | UTF-16 maximum 1, actual 2, whole field |
-| 24 | `e\u0301` | `-M scalars=1` | Output | Scalar maximum 1, actual 2, whole field |
-| 25 | `ab` | `-M graphemes=1` | Output | Grapheme maximum 1, actual 2, whole field |
+1. Input `\x03a\u202e`; options `-R controls -R bidi-controls`; fails at the Candidate check; violations in order, with original byte ranges: `controls@1` `[0,1)`; `bidi-controls@1` `[2,5)`
+2. Input `\u202ea\U000e0061`; options `-R bidi-controls -R tag-payloads`; fails at the Candidate check; violations in order, with original byte ranges: `bidi-controls@1` `[0,3)`; `tag-payloads@1` `[4,8)`
+3. Input `\u202ea\U0001f600`; options `-R bidi-controls -R emoji`; fails at the Candidate check; violations in order, with original byte ranges: `bidi-controls@1` `[0,3)`; `emoji@1` `[4,8)`
+4. Input `x\u202e\u2066`; options `-R bidi-controls`; fails at the Candidate check; violations in order, with original byte ranges: `bidi-controls@1` `[1,4)`; `bidi-controls@1` `[4,7)`
+5. Input `\u200ba\r`; options `-R paste-debris -R cr`; fails at the Candidate check; violations in order, with original byte ranges: `paste-debris@1` `[0,3)`; `cr@1` `[4,5)`
+6. Input `\ta\r\n`; options `-R controls-except-tab-lf -R line-breaks`; fails at the Candidate check; violations in order, with original byte ranges: `line-breaks@1` `[2,4)`, CRLF
+7. Input `\ue000a\U0001d400`; options `-R private-use -R styled-alphanumerics`; fails at the Candidate check; violations in order, with original byte ranges: `private-use@1` `[0,3)`; `styled-alphanumerics@1` `[4,8)`
+8. Input `\ufdd0a\ue000`; options `-R private-use -R unassigned`; fails at the Candidate check; violations in order, with original byte ranges: `unassigned@1` `[0,3)`; `private-use@1` `[4,7)`
+9. Input `p\u0430ypal`; options `P`; fails at the Candidate check; violations in order, with original byte ranges: `repertoire@1` `[1,3)`
+10. Input `p\u0430ypal`; options `L -A cyrillic-text`; fails at the Candidate check; violations in order, with original byte ranges: `mixed-script-words@1` `[0,7)`
+11. Input `\u0301a`; options `P`; fails at the Candidate check; violations in order, with original byte ranges: `detached-marks@1` `[0,2)`; `repertoire@1` `[0,2)`
+12. Input `\u212a`; options `P`; fails at the Candidate check; violations in order, with original byte ranges: `repertoire@1` `[0,3)`
+13. Input `a  b\nc`; options `L`; fails at the Candidate check; violations in order, with original byte ranges: `repeated-spaces@1` `[1,3)`; `line-breaks@1` `[4,5)`
+14. Input `a \u0301`; options `P`; fails at the Repair `line-end-whitespace@1` check; violations in order, with original byte ranges: `RepairConflict(ChangesGraphemeSegmentation)` of `line-end-whitespace@1` at `[0,1)` and `[2,4)`
+15. Input `\u0600\u200c\x20`; options `-E paste-debris`; fails at the Repair `paste-debris@1` check; violations in order, with original byte ranges: `RepairConflict(ChangesGraphemeSegmentation)` of `paste-debris@1` at `[0,2)` and `[5,6)`
+16. Input `\u202ea\u200b\u0301`; options `-R bidi-controls -E paste-debris`; fails at the Repair `paste-debris@1` check; violations in order, with original byte ranges: `RepairConflict(ChangesGraphemeSegmentation)` of `paste-debris@1` at `[3,4)` and `[7,9)`
+17. Input `\u0915\u0301\u094d\u200d`; options `-R invisibles -E non-nfc`; fails at the Output check; violations in order, with original byte ranges: `invisibles@1` `[8,11)`
+18. Input `\u0915\u094d\u0334\u200d`; options `-R invisibles -E non-nfc`; fails at the Candidate check; violations in order, with original byte ranges: `invisibles@1` `[8,11)`
+19. Input `\x03\xff\xfe`; options `-R controls -M bytes=0`; fails at the Ingress check; violations in order, with original byte ranges: `InvalidEncoding` `[1,2)`
+20. Input `a\xe2\x82`; options `-R controls`; fails at the Ingress check; violations in order, with original byte ranges: `InvalidEncoding` `[1,3)`
+21. Input `a\u202e`; options `-R bidi-controls -M bytes=0`; fails at the Candidate check; violations in order, with original byte ranges: `bidi-controls@1` `[1,4)`
+22. Input `\u00e9`; options `-M bytes=1`; fails at the Output check; violations in order, with original byte ranges: Byte maximum 1, actual 2, whole field
+23. Input `\U0001f600`; options `-M utf16=1`; fails at the Output check; violations in order, with original byte ranges: UTF-16 maximum 1, actual 2, whole field
+24. Input `e\u0301`; options `-M scalars=1`; fails at the Output check; violations in order, with original byte ranges: Scalar maximum 1, actual 2, whole field
+25. Input `ab`; options `-M graphemes=1`; fails at the Output check; violations in order, with original byte ranges: Grapheme maximum 1, actual 2, whole field
 
-Row 15 refuses because U+0600 is a prepended concatenation mark: deleting the non-joiner would join it to the following space. The release packages do not include `text-inspect`; build it in a checkout of the source repository and run a row from its root by substituting the row's input and expanded options. This runs row 1. In the JSON report, `refusal.at` is the failing check, `refusal.counts` the exact count per subject and `refusal.violations.items` the violations in order, each with its reason and location.
+Case 15 refuses because U+0600 is a prepended concatenation mark: deleting the non-joiner would join it to the following space. The release packages do not include `text-inspect`; build it in a checkout of the source repository and run a row from its root by substituting the row's input and expanded options. This runs row 1. In the JSON report, `refusal.at` is the failing check, `refusal.counts` the exact count per subject and `refusal.violations.items` the violations in order, each with its reason and location.
 
 ```sh
 cargo build --locked --offline -p text-policy --bin text-inspect
@@ -160,17 +234,42 @@ With `paste-debris@1` and `non-nfc@1` repaired, U+200B in `"a\u{0303}\u{200B}\u{
 
 Every range into text the caller holds counts in that text's native unit: input locations (a violation's location, a repair's `source`, a consumed signature and inspection locations) count in the input as the caller passed it, and a repair's `surviving` counts in the accepted value the caller receives. Only a repair's `before` always counts UTF-8 bytes, because it points into an intermediate pass input that the caller never holds and replay runs over. Every range is half-open.
 
-| Caller passes | Input locations count | Accepted value | `surviving` counts |
-| --- | --- | --- | --- |
-| Rust `Input::str`, `Input::utf8_bytes`; C `tp_admit_bytes` with `TP_ENCODING_UTF8` | bytes of the input, a consumed signature included | UTF-8 (`&str`, C `tp_admission_accepted_utf8`) | UTF-8 bytes |
-| Rust `Input::utf16_le_bytes`, `Input::utf16_be_bytes`; C `tp_admit_bytes` with `TP_ENCODING_UTF16_LE` or `_BE` | bytes of the input | UTF-8 | UTF-8 bytes |
-| Rust `Input::utf16_units`; C `tp_admit_utf16` | UTF-16 code units | UTF-8 | UTF-8 bytes |
-| Python `str` | code points of the `str`; every surrogate code point in a `str` is unpaired, even a high one followed by a low one, and the first is refused at its code point | `str` | code points |
-| Python `bytes` as `utf-8`, `utf-16-le` or `utf-16-be` | bytes of the input | `str` | code points |
-| Python `bytes` as `utf-16-native` | UTF-16 code units | `str` | code points |
-| JavaScript string | UTF-16 code units | string | UTF-16 code units |
-| JavaScript `Uint8Array` as UTF-8, UTF-16LE or UTF-16BE | bytes of the input | string | UTF-16 code units |
-| JavaScript `Uint8Array` as native UTF-16 | UTF-16 code units | string | UTF-16 code units |
+- Rust `Input::str`, `Input::utf8_bytes`; C `tp_admit_bytes` with `TP_ENCODING_UTF8`
+  - **Input locations count.** bytes of the input, a consumed signature included
+  - **Accepted value.** UTF-8 (`&str`, C `tp_admission_accepted_utf8`)
+  - **`surviving` counts.** UTF-8 bytes
+- Rust `Input::utf16_le_bytes`, `Input::utf16_be_bytes`; C `tp_admit_bytes` with `TP_ENCODING_UTF16_LE` or `_BE`
+  - **Input locations count.** bytes of the input
+  - **Accepted value.** UTF-8
+  - **`surviving` counts.** UTF-8 bytes
+- Rust `Input::utf16_units`; C `tp_admit_utf16`
+  - **Input locations count.** UTF-16 code units
+  - **Accepted value.** UTF-8
+  - **`surviving` counts.** UTF-8 bytes
+- Python `str`
+  - **Input locations count.** code points of the `str`; every surrogate code point in a `str` is unpaired, even a high one followed by a low one, and the first is refused at its code point
+  - **Accepted value.** `str`
+  - **`surviving` counts.** code points
+- Python `bytes` as `utf-8`, `utf-16-le` or `utf-16-be`
+  - **Input locations count.** bytes of the input
+  - **Accepted value.** `str`
+  - **`surviving` counts.** code points
+- Python `bytes` as `utf-16-native`
+  - **Input locations count.** UTF-16 code units
+  - **Accepted value.** `str`
+  - **`surviving` counts.** code points
+- JavaScript string
+  - **Input locations count.** UTF-16 code units
+  - **Accepted value.** string
+  - **`surviving` counts.** UTF-16 code units
+- JavaScript `Uint8Array` as UTF-8, UTF-16LE or UTF-16BE
+  - **Input locations count.** bytes of the input
+  - **Accepted value.** string
+  - **`surviving` counts.** UTF-16 code units
+- JavaScript `Uint8Array` as native UTF-16
+  - **Input locations count.** UTF-16 code units
+  - **Accepted value.** string
+  - **`surviving` counts.** UTF-16 code units
 
 Compare results across bindings after converting ranges to one coordinate system: the same evaluation gives the same records up to units, so a Python and a Rust caller see different numbers for the same range. Every record names the input's form in `ingress`: its `encoding`, the `offset_unit` its original ranges count in, and the `consumed_signature`, so a stored pass or refusal reads alone. Every range is half-open, `[start,end)`, though JSON writes it as the array `[start,end]`.
 
@@ -218,25 +317,23 @@ For `repair(non-nfc@1)`, decoded `"e\u{0301}"` has the pass-input range `[0,3)` 
 
 ### Repair priority
 
-The catalogue fixes each repairable rule's repair priority. Read the table from first to last and run one pass for each rule the policy repairs. Run the candidate guards after the preliminary passes, and the NFC pass if the policy repairs `non-nfc@1` and the candidate passes its guards.
+The catalogue fixes each repairable rule's repair priority. Read the list from first to last and run one pass for each rule the policy repairs. Run the candidate guards after the preliminary passes, and the NFC pass if the policy repairs `non-nfc@1` and the candidate passes its guards.
 
-Each pass finds its elementary edits against its own immutable input, as the table defines them. These elementary edits, not the coalesced records, are the pass's correspondence between its input and output: a verifier that derives `source` or `surviving` re-derives them from the rule's definition, since the ledger does not carry them.
+Each pass finds its elementary edits against its own immutable input, as the list defines them. These elementary edits, not the coalesced records, are the pass's correspondence between its input and output: a verifier that derives `source` or `surviving` re-derives them from the rule's definition, since the ledger does not carry them.
 
 Hard-break scalars are U+000A–U+000D (LF through CR), U+0085, U+2028 and U+2029. Horizontal whitespace is `White_Space` in the selected edition excluding those scalars.
 
-| Priority | Rule | Impact | Elementary edits |
-| --- | --- | --- | --- |
-| 1 | `cr@1` | `spelling` | Each CRLF pair, and each lone CR, becomes one LF. |
-| 2 | `soft-hyphens@1` | `layout` | Delete each U+00AD. |
-| 3 | `direction-marks@1` | `layout` | Delete each U+200E, U+200F and U+061C. |
-| 4 | `paste-debris@1` | `layout` | Delete a U+FEFF that is the first scalar of the pass input, when the pass input starts at the decoded input's start (no earlier pass edited the input's first scalar) and ingress consumed no signature; any other U+FEFF is text. Delete each U+2060 that is neither in word-joining context nor directly between two Hangul compatibility jamo (U+3131 to U+318E): a U+2060 is in word-joining context when the scalars directly before and after it are neither `White_Space` nor `Default_Ignorable_Code_Point`, the one after it is no combining mark (`Mn`, `Mc`, `Me`), and they are not two Hangul compatibility jamo. For U+200B, take the maximal run of U+200B and U+2060 around it: when the scalar before the run and the scalar after it make a word break, a Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark before and a Southeast Asian letter after, or two letters of `Hani`, `Hira` or `Kana` of which at least one is `Hira` or `Kana`, or are two Hangul compatibility jamo, keep the run's first U+200B and delete every other; otherwise delete every U+200B of the run. A U+200B whose run stands between a virama (`Canonical_Combining_Class=9`) and a letter of a script the virama belongs to is neither kept as a break nor deleted: it stays, and `invisibles` refuses it. Delete each U+200C that no combining mark directly follows where, skipping combining marks, U+2060, U+200B and U+200C, the nearest scalar on either side is `White_Space` or punctuation (`P*`) or the pass input ends, except one whose nearest scalar before it other than U+200C is a virama after a letter of the virama's script, a U+200D directly after a virama, a Malayalam chillu (U+0D54 to U+0D56, U+0D7A to U+0D7F), an Ol Chiki letter, or a Sinhala vowel sign after a Sinhala letter: those spellings are unresolved, and `invisibles` refuses them. Both tests read the pass input without a U+FEFF the pass deletes. Any other scalar is a neighbour, including a U+FEFF the pass keeps, a U+00AD or a direction mark that no earlier pass removed. |
-| 5 | `word-joiners@1` | `layout` | Delete each U+2060 in word-joining context. |
-| 6 | `space-variants@1` | `layout` | Each matched scalar becomes one U+0020. |
-| 7 | `hyphen-variants@1` | `layout` | Each matched scalar becomes one U+002D. |
-| 8 | `line-end-whitespace@1` | `discarded_whitespace` | Delete each maximal horizontal whitespace run immediately before a hard-break scalar or the end of the pass input. |
-| 9 | `outer-whitespace@1` | `discarded_whitespace` | Delete the initial and the final `White_Space` run. An all-whitespace input is one run. |
-| 10 | `latin-ligatures@1` | `spelling` | Each matched scalar becomes the letters of its full compatibility decomposition: U+FB00 to U+FB06 become `ff`, `fi`, `fl`, `ffi`, `ffl`, `st` and `st`. |
-| 11 | `non-nfc@1` | `spelling` | Each changed normalization segment becomes its NFC. [NFC records](#nfc-records) |
+1. **`cr@1`** (impact `spelling`): Each CRLF pair, and each lone CR, becomes one LF.
+2. **`soft-hyphens@1`** (impact `layout`): Delete each U+00AD.
+3. **`direction-marks@1`** (impact `layout`): Delete each U+200E, U+200F and U+061C.
+4. **`paste-debris@1`** (impact `layout`): Delete a U+FEFF that is the first scalar of the pass input, when the pass input starts at the decoded input's start (no earlier pass edited the input's first scalar) and ingress consumed no signature; any other U+FEFF is text. Delete each U+2060 that is neither in word-joining context nor directly between two Hangul compatibility jamo (U+3131 to U+318E): a U+2060 is in word-joining context when the scalars directly before and after it are neither `White_Space` nor `Default_Ignorable_Code_Point`, the one after it is no combining mark (`Mn`, `Mc`, `Me`), and they are not two Hangul compatibility jamo. For U+200B, take the maximal run of U+200B and U+2060 around it: when the scalar before the run and the scalar after it make a word break, a Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark before and a Southeast Asian letter after, or two letters of `Hani`, `Hira` or `Kana` of which at least one is `Hira` or `Kana`, or are two Hangul compatibility jamo, keep the run's first U+200B and delete every other; otherwise delete every U+200B of the run. A U+200B whose run stands between a virama (`Canonical_Combining_Class=9`) and a letter of a script the virama belongs to is neither kept as a break nor deleted: it stays, and `invisibles` refuses it. Delete each U+200C that no combining mark directly follows where, skipping combining marks, U+2060, U+200B and U+200C, the nearest scalar on either side is `White_Space` or punctuation (`P*`) or the pass input ends, except one whose nearest scalar before it other than U+200C is a virama after a letter of the virama's script, a U+200D directly after a virama, a Malayalam chillu (U+0D54 to U+0D56, U+0D7A to U+0D7F), an Ol Chiki letter, or a Sinhala vowel sign after a Sinhala letter: those spellings are unresolved, and `invisibles` refuses them. Both tests read the pass input without a U+FEFF the pass deletes. Any other scalar is a neighbour, including a U+FEFF the pass keeps, a U+00AD or a direction mark that no earlier pass removed.
+5. **`word-joiners@1`** (impact `layout`): Delete each U+2060 in word-joining context.
+6. **`space-variants@1`** (impact `layout`): Each matched scalar becomes one U+0020.
+7. **`hyphen-variants@1`** (impact `layout`): Each matched scalar becomes one U+002D.
+8. **`line-end-whitespace@1`** (impact `discarded_whitespace`): Delete each maximal horizontal whitespace run immediately before a hard-break scalar or the end of the pass input.
+9. **`outer-whitespace@1`** (impact `discarded_whitespace`): Delete the initial and the final `White_Space` run. An all-whitespace input is one run.
+10. **`latin-ligatures@1`** (impact `spelling`): Each matched scalar becomes the letters of its full compatibility decomposition: U+FB00 to U+FB06 become `ff`, `fi`, `fl`, `ffi`, `ffl`, `st` and `st`.
+11. **`non-nfc@1`** (impact `spelling`): Each changed normalization segment becomes its NFC. [NFC records](#nfc-records)
 
 ### Boundaries and structural checks
 
@@ -281,7 +378,7 @@ None of this is part of the contract. Each pass streams its records into the led
 
 ## Worked ledgers
 
-Each table is the ledger `text-inspect --format json --detail` reports, and all but one are also semantic vectors, named after the table. `P` and `L` are as in the refusal table. All ranges count UTF-8 bytes. `before` counts from the start of that pass's input. In the source column `E` means `Exact` and `D` `Disjoint`; a dash means no `surviving` range.
+Each table is the ledger `text-inspect --format json --detail` reports, and all but one are also semantic vectors, named after the table. `P` and `L` are as in the refusal cases. All ranges count UTF-8 bytes. `before` counts from the start of that pass's input. In the source column `E` means `Exact` and `D` `Disjoint`; a dash means no `surviving` range.
 
 **`P`, `"a\u{200B}\r \n"` → `"a\n\n"`.** The line-end deletion measures its range after the paste deletion. Vector `ledger-1-prose-zwsp-cr-space-lf`.
 
@@ -398,35 +495,33 @@ In each body, first delete what the field's earlier passes delete: nothing for `
 - **`source@1`.** Equivalence is byte identity of the decoded text: the preset repairs nothing, so two accepted texts give the same output exactly when they are the same text.
 - **`label@1`.** A maximal initial or final run of `White_Space` in the whole structure is equivalent to empty. Every parsed break token counts as whitespace at an edge. An all-whitespace label is equivalent to the empty label. An interior break or run of two or more horizontal whitespace scalars is grounds for refusal. The equivalence has no interior space-collapse equation. One U+200B for each run at a word break or between two jamo, a U+2060 between two jamo, and U+200C that the rule above keeps, stay distinct from empty; every other U+2060 is empty.
 
-Each pair below gives the stated result with `text-inspect --write` under both `latin-text@1` and `any`, except where the last column names a refusal.
+Each pair below gives the stated result with `text-inspect --write` under both `latin-text@1` and `any`, except where the explanation names a refusal.
 
-| Field | Pair | Equivalent? |
-| --- | --- | --- |
-| Both | `"a\u{200B}b"` and `"ab"` | Yes. U+200B is declared paste debris. |
-| Both | `"a\u{200C} b"` and `"a b"` | Yes. U+200C beside a space is declared paste debris. |
-| Both | `"\u{1781}\u{200B}\u{200B}\u{1782}"` and `"\u{1781}\u{200B}\u{1782}"` | Yes. A run of U+200B at a Khmer word break is one break. Both pass with `any`; `latin-text@1` refuses both. |
-| Prose | `"base\u{2060}+delta"` and `"base+delta"` | No. Prose keeps a word joiner between two visible characters. |
-| Label | `"base\u{2060}+delta"` and `"base+delta"` | Yes. A label removes the word joiner. |
-| Both | `"a\u{2060} b"` and `"a b"` | Yes. A word joiner beside a space is declared paste debris. |
-| Both | `"\u{FEFF}ab"` and `"ab"` | Yes. A byte-order mark that starts the text is declared paste debris, a signature a paste brought along. |
-| Both | `"a\u{FEFF}b"` and `"ab"` | Both refuse `"a\u{FEFF}b"`. A byte-order mark inside the text is no paste debris: it can be an old no-break space or the signature of a joined file. |
-| Prose | `"a\u{2060}\u{2009}\u{2060}b"` and `"a\u{2009}b"` | No. Prose keeps the word joiners that bracket a thin space. |
-| Label | `"a\u{2060}\u{2009}\u{2060}b"` and `"a b"` | Yes. A label removes both joiners and spells the thin space as SPACE. |
-| Both | `"\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}"` and the same text without U+200C | No. Between two Arabic-script letters U+200C changes shaping. Both pass with `any`; `latin-text@1` refuses both. |
-| Both | `"caf\u{00E9}"` and `"cafe\u{0301}"` | Yes. Canonically equivalent. |
-| Label | `"a\u{2011}b"` and `"a-b"` | Yes. A label spells the listed hyphen as a hyphen-minus. |
-| Prose | `"a\u{2011}b"` and `"a-b"` | No. Prose keeps the nonbreaking hyphen. |
-| Prose | `"hand\u{00AD}book"` and `"handbook"` | No. Prose keeps the soft hyphen. |
-| Label | `"hand\u{00AD}book"` and `"handbook"` | Yes. A label removes the soft hyphen. |
-| Label | `"\u{FB02}ow"` and `"flow"` | Yes. A label spells a Latin ligature as its letters. |
-| Prose | `"\u{FB02}ow"` and `"flow"` | No. Prose keeps the ligature. |
-| Prose | `"a\r \nb"` and `"a\n\nb"` | Yes. The middle body loses its trailing SPACE and two breaks remain. |
-| Prose | `"a\r \nb"` and `"a\r\nb"` | No. The second spelling has one CRLF token. |
-| Prose | `"a\r\u{200B}\nb"` and `"a\n\nb"` | Yes. Deleting the body between two breaks leaves two breaks. |
-| Prose | `" a"` and `"a"` | No. Indentation stays significant. |
-| Prose | `"a  b"` and `"a b"` | No. Interior spacing stays significant. |
-| Label | `"\t a\u{00A0}b\r\n"` and `"a b"` | Yes. Edge whitespace is discarded and the interior spelling is SPACE. |
-| Label | `"a b"` and `"ab"` | No. Interior SPACE stays significant. |
-| Label | `"a  b"` and `"a b"` | No. `repeated-spaces@1` refuses the first. |
+- **Both**: `"a\u{200B}b"` and `"ab"`: Yes. U+200B is declared paste debris.
+- **Both**: `"a\u{200C} b"` and `"a b"`: Yes. U+200C beside a space is declared paste debris.
+- **Both**: `"\u{1781}\u{200B}\u{200B}\u{1782}"` and `"\u{1781}\u{200B}\u{1782}"`: Yes. A run of U+200B at a Khmer word break is one break. Both pass with `any`; `latin-text@1` refuses both.
+- **Prose**: `"base\u{2060}+delta"` and `"base+delta"`: No. Prose keeps a word joiner between two visible characters.
+- **Label**: `"base\u{2060}+delta"` and `"base+delta"`: Yes. A label removes the word joiner.
+- **Both**: `"a\u{2060} b"` and `"a b"`: Yes. A word joiner beside a space is declared paste debris.
+- **Both**: `"\u{FEFF}ab"` and `"ab"`: Yes. A byte-order mark that starts the text is declared paste debris, a signature a paste brought along.
+- **Both**: `"a\u{FEFF}b"` and `"ab"`: Both refuse `"a\u{FEFF}b"`. A byte-order mark inside the text is no paste debris: it can be an old no-break space or the signature of a joined file.
+- **Prose**: `"a\u{2060}\u{2009}\u{2060}b"` and `"a\u{2009}b"`: No. Prose keeps the word joiners that bracket a thin space.
+- **Label**: `"a\u{2060}\u{2009}\u{2060}b"` and `"a b"`: Yes. A label removes both joiners and spells the thin space as SPACE.
+- **Both**: `"\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}"` and the same text without U+200C: No. Between two Arabic-script letters U+200C changes shaping. Both pass with `any`; `latin-text@1` refuses both.
+- **Both**: `"caf\u{00E9}"` and `"cafe\u{0301}"`: Yes. Canonically equivalent.
+- **Label**: `"a\u{2011}b"` and `"a-b"`: Yes. A label spells the listed hyphen as a hyphen-minus.
+- **Prose**: `"a\u{2011}b"` and `"a-b"`: No. Prose keeps the nonbreaking hyphen.
+- **Prose**: `"hand\u{00AD}book"` and `"handbook"`: No. Prose keeps the soft hyphen.
+- **Label**: `"hand\u{00AD}book"` and `"handbook"`: Yes. A label removes the soft hyphen.
+- **Label**: `"\u{FB02}ow"` and `"flow"`: Yes. A label spells a Latin ligature as its letters.
+- **Prose**: `"\u{FB02}ow"` and `"flow"`: No. Prose keeps the ligature.
+- **Prose**: `"a\r \nb"` and `"a\n\nb"`: Yes. The middle body loses its trailing SPACE and two breaks remain.
+- **Prose**: `"a\r \nb"` and `"a\r\nb"`: No. The second spelling has one CRLF token.
+- **Prose**: `"a\r\u{200B}\nb"` and `"a\n\nb"`: Yes. Deleting the body between two breaks leaves two breaks.
+- **Prose**: `" a"` and `"a"`: No. Indentation stays significant.
+- **Prose**: `"a  b"` and `"a b"`: No. Interior spacing stays significant.
+- **Label**: `"\t a\u{00A0}b\r\n"` and `"a b"`: Yes. Edge whitespace is discarded and the interior spelling is SPACE.
+- **Label**: `"a b"` and `"ab"`: No. Interior SPACE stays significant.
+- **Label**: `"a  b"` and `"a b"`: No. `repeated-spaces@1` refuses the first.
 
 The accepted-domain restriction matters. For example `"\u{212A}"` and `"K"` are canonically equivalent, but the Latin source-spelling guard rejects the former. Structural conflicts can also exclude a spelling, as with `"a\u{200B}\u{0301}"` and `"a\u{0301}"`. [Field rendering assumptions and rules](../docs/policies.md)

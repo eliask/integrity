@@ -181,14 +181,12 @@ fn cell(outcome: &str) -> String {
 }
 
 fn render(pairs: &[Pair<'_>], ran: &[[String; 3]]) -> String {
-    let mut out = String::from(
-        "| Choice | Plain | Variant | `prose@1` | `label@1` | `source@1` |\n\
-         | --- | --- | --- | --- | --- | --- |\n",
-    );
+    // One entry per choice: a GitHub table would give its prose cells narrow strips.
+    let mut out = String::new();
     for (pair, outcomes) in pairs.iter().zip(ran) {
         writeln!(
             out,
-            "| {} | `{}` | `{}` | {} | {} | {} |",
+            "- **{}**: plain `{}`, variant `{}`\n  - **Presets.** `prose@1`: {}. `label@1`: {}. `source@1`: {}.",
             pair.choice,
             escaped(&pair.plain),
             escaped(&pair.variant),
