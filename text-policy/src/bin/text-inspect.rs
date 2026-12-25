@@ -481,9 +481,7 @@ impl Args {
         matches!(
             &self.operation,
             Operation::Batch(
-                Check::Measure(_)
-                    | Check::Inspect(_)
-                    | Check::Policy { recipe: None, .. }
+                Check::Measure(_) | Check::Inspect(_) | Check::Policy { recipe: None, .. }
             )
         )
     }
@@ -3382,7 +3380,10 @@ impl StreamLineStats {
 
     fn finish(self) -> (u64, bool) {
         let open = self.open_line || self.odd_byte.is_some();
-        (self.feeds.saturating_add(u64::from(open)), self.has_line_break)
+        (
+            self.feeds.saturating_add(u64::from(open)),
+            self.has_line_break,
+        )
     }
 }
 
@@ -3755,15 +3756,15 @@ fn run_admission_stream(
     let head = Head::labelled("admit", label, Status::Pass).with_display(&source.display);
     let input_limit = args.stream_input_limit(false);
     let output_limit = args.stream_output_limit();
-    let stream_opts = args
-        .stream_options()
-        .with_output_bytes(if args.crlf || args.encoding != InputEncoding::Utf8 {
+    let stream_opts = args.stream_options().with_output_bytes(
+        if args.crlf || args.encoding != InputEncoding::Utf8 {
             // Serialized output is bounded by StagedSerializer; avoid prematurely tripping on
             // unserialized UTF-8 when CRLF or UTF-16 expansion differs.
             u64::MAX
         } else {
             output_limit
-        });
+        },
+    );
     let head_len = opened.first_len.min(HEAD_PREFIX_BYTES);
     let head_bytes = read_buf.get(..head_len).unwrap_or(&[]).to_vec();
     let strip_bom = policy.bom() == BomMode::StripEncodedSignature;
@@ -4266,12 +4267,9 @@ fn run_admission_stream(
     {
         let emitted = ser.emitted_bytes();
         let writer = ser.into_writer().map_err(|err| match err {
-            write::StageError::Capacity(op) => {
-                Failure::Fatal(CliError::io(render::stop_reason_streaming(
-                    op,
-                    DEFAULT_STREAM_STORAGE_BYTES,
-                )))
-            }
+            write::StageError::Capacity(op) => Failure::Fatal(CliError::io(
+                render::stop_reason_streaming(op, DEFAULT_STREAM_STORAGE_BYTES),
+            )),
             write::StageError::Io(io_err) => Failure::Input(Problem::io(
                 format_args!("cannot write output for {}", quote(source.path)),
                 &io_err,
@@ -4292,8 +4290,7 @@ fn run_admission_stream(
                     return Err(Failure::Fatal(CliError::io("")));
                 }
                 if !args.quiet {
-                    let mut line =
-                        format!("{}: {}: ", source.display, render::shown_label(label));
+                    let mut line = format!("{}: {}: ", source.display, render::shown_label(label));
                     if file_finding {
                         line.push_str("final-newline check failed; ");
                         if repair_total == 0 {
@@ -4355,7 +4352,9 @@ fn run_admission_stream(
                 written = render::StreamWritten::File(path, bytes);
             }
             Writing::InPlace => {
-                let in_sha = input_hasher.map(sha256::Sha256::finalize).unwrap_or([0; 32]);
+                let in_sha = input_hasher
+                    .map(sha256::Sha256::finalize)
+                    .unwrap_or([0; 32]);
                 let replaced = writer
                     .finish_in_place(total_bytes, &in_sha, read_buf)
                     .map_err(Failure::Input)?;
@@ -4416,8 +4415,8 @@ fn run_admission_whole(
         Some(pair) => pair,
         None => match args.writing {
             Writing::InPlace => {
-                let (bytes, identity) =
-                    write::read_in_place(source.path, input_cap(args.caps)).map_err(Failure::Input)?;
+                let (bytes, identity) = write::read_in_place(source.path, input_cap(args.caps))
+                    .map_err(Failure::Input)?;
                 (bytes, Some(identity))
             }
             _ => (source.read(input_cap(args.caps))?, None),
@@ -5165,8 +5164,8 @@ fn run_review(
     let mut end_scanner = args
         .final_newline
         .map(|_| final_newline::FinalNewlineScanner::new(args.encoding));
-    let mut line_stats = (args.format == Format::Text && !args.quiet)
-        .then(|| StreamLineStats::new(args.encoding));
+    let mut line_stats =
+        (args.format == Format::Text && !args.quiet).then(|| StreamLineStats::new(args.encoding));
     let mut chunk_len = opened.first_len;
     let mut total = 0u64;
     let mut first = true;
@@ -6035,8 +6034,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         && args.writing != Writing::Stdout
         && !args.inputs.paths.iter().any(|p| p == "-")
         && (changed.as_ref().is_some_and(|c| c.len() > 1)
-            || (changed.is_none()
-                && (args.inputs.list.is_some() || args.inputs.paths.len() > 1)));
+            || (changed.is_none() && (args.inputs.list.is_some() || args.inputs.paths.len() > 1)));
 
     let mut stopped: Option<CliError> = None;
 
@@ -6238,14 +6236,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 (args.format, args.raw_unicode),
             );
             let mut out = render::Output::new(args.report_bytes);
-            let res = run_one(
-                &mut out,
-                args,
-                check,
-                &source,
-                Some(stdout),
-                &mut read_buf,
-            );
+            let res = run_one(&mut out, args, check, &source, Some(stdout), &mut read_buf);
             drop(source);
             let slot = finalize_slot(args, check, path, listed, file, out, res);
             match emit_batch_slot(

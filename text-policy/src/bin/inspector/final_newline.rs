@@ -219,9 +219,7 @@ impl FinalNewlineScanner {
     fn feed_utf8(&mut self, chunk_start: u64, bytes: &[u8], eof: bool) {
         // Fast path: any ASCII byte outside LF/CR/VT/FF is self-synchronizing in UTF-8 and
         // resets the trailing line-ending run, so we only scan the tail after the last such byte.
-        if !eof
-            && let Some(idx) = bytes.iter().rposition(|&b| is_non_ending_ascii(b))
-        {
+        if !eof && let Some(idx) = bytes.iter().rposition(|&b| is_non_ending_ascii(b)) {
             self.carry_len = 0;
             self.reset_run();
             let tail_start = chunk_start
@@ -338,8 +336,7 @@ impl FinalNewlineScanner {
             if let (Some(dst), Some(src)) = (local.get_mut(..c_len), self.carry.get(..c_len)) {
                 dst.copy_from_slice(src);
             }
-            if let (Some(dst), Some(src)) = (local.get_mut(c_len..c_len + take), rest.get(..take))
-            {
+            if let (Some(dst), Some(src)) = (local.get_mut(c_len..c_len + take), rest.get(..take)) {
                 dst.copy_from_slice(src);
             }
             let total = c_len + take;
@@ -445,9 +442,8 @@ impl FinalNewlineScanner {
                 );
                 let low = read_unit(c, d);
                 if (0xDC00..=0xDFFF).contains(&low) {
-                    let code = 0x10000
-                        + ((u32::from(unit) - 0xD800) << 10)
-                        + (u32::from(low) - 0xDC00);
+                    let code =
+                        0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
                     self.push_scalar(char::from_u32(code), 4);
                     i += 4;
                 } else {
@@ -476,7 +472,12 @@ mod tests {
         check(mode, InputEncoding::Utf8, input.as_bytes()).map(|f| (f.kind, f.span))
     }
 
-    fn streamed(mode: Mode, encoding: InputEncoding, input: &[u8], chunk: usize) -> Option<Finding> {
+    fn streamed(
+        mode: Mode,
+        encoding: InputEncoding,
+        input: &[u8],
+        chunk: usize,
+    ) -> Option<Finding> {
         let mut scanner = FinalNewlineScanner::new(encoding);
         for part in input.chunks(chunk) {
             scanner.feed(part);
@@ -548,11 +549,25 @@ mod tests {
             }
         }
 
-        let utf16_samples = ["", "a", "a\n", "a\r\n\r\n", "a\u{2028}", "\u{1F600}\n\n", "a\r"];
+        let utf16_samples = [
+            "",
+            "a",
+            "a\n",
+            "a\r\n\r\n",
+            "a\u{2028}",
+            "\u{1F600}\n\n",
+            "a\r",
+        ];
         for sample in utf16_samples {
             for (enc, to_bytes) in [
-                (InputEncoding::Utf16Le, u16::to_le_bytes as fn(u16) -> [u8; 2]),
-                (InputEncoding::Utf16Be, u16::to_be_bytes as fn(u16) -> [u8; 2]),
+                (
+                    InputEncoding::Utf16Le,
+                    u16::to_le_bytes as fn(u16) -> [u8; 2],
+                ),
+                (
+                    InputEncoding::Utf16Be,
+                    u16::to_be_bytes as fn(u16) -> [u8; 2],
+                ),
             ] {
                 let raw: Vec<u8> = sample.encode_utf16().flat_map(to_bytes).collect();
                 for mode in [Mode::One, Mode::Optional, Mode::None] {

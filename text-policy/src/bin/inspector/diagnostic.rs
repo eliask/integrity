@@ -419,194 +419,192 @@ pub(super) fn resolve_snippets(
         (s, pre_dropped)
     };
 
-    let mut process_item = |raw: &[u8],
-                            s_start: u64,
-                            s_end: u64,
-                            scalar: Option<char>,
-                            is_eof: bool|
-     -> bool {
-        let mut m = mark_idx;
-        let item_marked = is_marked(s_start, &mut m);
-        mark_idx = m;
-        let piece_shown = {
-            let mut text = String::new();
-            match scalar {
-                Some(ch) if item_marked => {
-                    let _ = shown::escaped(&mut text, ch);
-                }
-                Some(ch) => {
-                    let _ = shown.char(&mut text, ch);
-                }
-                None => {
-                    for &b in raw {
-                        let _ = write!(text, "\\x{b:02X}");
+    let mut process_item =
+        |raw: &[u8], s_start: u64, s_end: u64, scalar: Option<char>, is_eof: bool| -> bool {
+            let mut m = mark_idx;
+            let item_marked = is_marked(s_start, &mut m);
+            mark_idx = m;
+            let piece_shown = {
+                let mut text = String::new();
+                match scalar {
+                    Some(ch) if item_marked => {
+                        let _ = shown::escaped(&mut text, ch);
+                    }
+                    Some(ch) => {
+                        let _ = shown.char(&mut text, ch);
+                    }
+                    None => {
+                        for &b in raw {
+                            let _ = write!(text, "\\x{b:02X}");
+                        }
                     }
                 }
-            }
-            text
-        };
-        let piece_escaped = {
-            let mut text = String::new();
-            match scalar {
-                Some(ch) => {
-                    let _ = shown::escaped(&mut text, ch);
-                }
-                None => {
-                    for &b in raw {
-                        let _ = write!(text, "\\x{b:02X}");
+                text
+            };
+            let piece_escaped = {
+                let mut text = String::new();
+                match scalar {
+                    Some(ch) => {
+                        let _ = shown::escaped(&mut text, ch);
+                    }
+                    None => {
+                        for &b in raw {
+                            let _ = write!(text, "\\x{b:02X}");
+                        }
                     }
                 }
-            }
-            text
-        };
+                text
+            };
 
-        // Start any targets whose start offset lies within this scalar (or at EOF).
-        while let Some(t) = sorted.get(next_target) {
-            let hits = if is_eof {
-                t.start >= s_start
-            } else {
-                t.start < s_end
-            };
-            if !hits {
-                break;
-            }
-            let (before, before_cut) = if want_excerpt {
-                snapshot_pre(&pre, pre_dropped)
-            } else {
-                (String::new(), false)
-            };
-            let want_after = after_override_starts.contains(&t.start);
-            let a = ActiveSnippet {
-                start: t.start,
-                end: t.end,
-                want_excerpt,
-                want_after,
-                snippet: BoundedSnippet {
-                    start_pos: Position { line, column },
-                    end_line: line,
-                    span_bytes: Vec::new(),
-                    span_truncated: false,
-                    excerpt: None,
-                    after_override: None,
-                },
-                before,
-                before_cut,
-                inside: String::new(),
-                inside_cut: false,
-                after: String::new(),
-                after_cut: false,
-                after_done: !want_excerpt || is_eof,
-                override_buf: String::new(),
-                override_done: !want_after || is_eof,
-                override_scalars: 0,
-            };
-            active.push(a);
-            next_target += 1;
-        }
-
-        // Update all active targets.
-        let mut i = 0usize;
-        while i < active.len() {
-            let finished = if let Some(a) = active.get_mut(i) {
-                if is_eof {
-                    true
+            // Start any targets whose start offset lies within this scalar (or at EOF).
+            while let Some(t) = sorted.get(next_target) {
+                let hits = if is_eof {
+                    t.start >= s_start
                 } else {
-                    let in_span = s_start >= a.start && s_start < a.end;
-                    if in_span {
-                        a.snippet.end_line = line;
-                        let room = MAX_SNIPPET_SPAN_BYTES.saturating_sub(a.snippet.span_bytes.len());
-                        if raw.len() <= room {
-                            a.snippet.span_bytes.extend_from_slice(raw);
-                        } else {
-                            if let Some(head) = raw.get(..room) {
-                                a.snippet.span_bytes.extend_from_slice(head);
-                            }
-                            a.snippet.span_truncated = true;
-                        }
-                        if a.want_excerpt {
-                            if scalar == Some('\n') && a.inside.is_empty() {
-                                a.inside.push_str(&piece_escaped);
-                                a.after_done = true;
-                            } else if a.inside_cut
-                                || a.inside.len().saturating_add(piece_escaped.len()) > EXCERPT_SPAN
-                            {
-                                a.inside_cut = true;
+                    t.start < s_end
+                };
+                if !hits {
+                    break;
+                }
+                let (before, before_cut) = if want_excerpt {
+                    snapshot_pre(&pre, pre_dropped)
+                } else {
+                    (String::new(), false)
+                };
+                let want_after = after_override_starts.contains(&t.start);
+                let a = ActiveSnippet {
+                    start: t.start,
+                    end: t.end,
+                    want_excerpt,
+                    want_after,
+                    snippet: BoundedSnippet {
+                        start_pos: Position { line, column },
+                        end_line: line,
+                        span_bytes: Vec::new(),
+                        span_truncated: false,
+                        excerpt: None,
+                        after_override: None,
+                    },
+                    before,
+                    before_cut,
+                    inside: String::new(),
+                    inside_cut: false,
+                    after: String::new(),
+                    after_cut: false,
+                    after_done: !want_excerpt || is_eof,
+                    override_buf: String::new(),
+                    override_done: !want_after || is_eof,
+                    override_scalars: 0,
+                };
+                active.push(a);
+                next_target += 1;
+            }
+
+            // Update all active targets.
+            let mut i = 0usize;
+            while i < active.len() {
+                let finished = if let Some(a) = active.get_mut(i) {
+                    if is_eof {
+                        true
+                    } else {
+                        let in_span = s_start >= a.start && s_start < a.end;
+                        if in_span {
+                            a.snippet.end_line = line;
+                            let room =
+                                MAX_SNIPPET_SPAN_BYTES.saturating_sub(a.snippet.span_bytes.len());
+                            if raw.len() <= room {
+                                a.snippet.span_bytes.extend_from_slice(raw);
                             } else {
-                                a.inside.push_str(&piece_escaped);
-                            }
-                        }
-                    } else if a.finish_span_if_started(s_start) {
-                        if a.want_excerpt && !a.after_done {
-                            if scalar == Some('\n') {
-                                a.after_done = true;
-                            } else if a.after.len().saturating_add(piece_shown.len())
-                                <= EXCERPT_SIDE
-                            {
-                                a.after.push_str(&piece_shown);
-                            } else {
-                                a.after_cut = true;
-                                a.after_done = true;
-                            }
-                        }
-                        if a.want_after && !a.override_done {
-                            match scalar {
-                                Some('\n' | '\r') | None => {
-                                    a.override_done = true;
+                                if let Some(head) = raw.get(..room) {
+                                    a.snippet.span_bytes.extend_from_slice(head);
                                 }
-                                Some(ch) => {
-                                    a.override_buf.push(ch);
-                                    a.override_scalars += 1;
-                                    if a.override_scalars >= MAX_OVERRIDE_AFTER_SCALARS {
+                                a.snippet.span_truncated = true;
+                            }
+                            if a.want_excerpt {
+                                if scalar == Some('\n') && a.inside.is_empty() {
+                                    a.inside.push_str(&piece_escaped);
+                                    a.after_done = true;
+                                } else if a.inside_cut
+                                    || a.inside.len().saturating_add(piece_escaped.len())
+                                        > EXCERPT_SPAN
+                                {
+                                    a.inside_cut = true;
+                                } else {
+                                    a.inside.push_str(&piece_escaped);
+                                }
+                            }
+                        } else if a.finish_span_if_started(s_start) {
+                            if a.want_excerpt && !a.after_done {
+                                if scalar == Some('\n') {
+                                    a.after_done = true;
+                                } else if a.after.len().saturating_add(piece_shown.len())
+                                    <= EXCERPT_SIDE
+                                {
+                                    a.after.push_str(&piece_shown);
+                                } else {
+                                    a.after_cut = true;
+                                    a.after_done = true;
+                                }
+                            }
+                            if a.want_after && !a.override_done {
+                                match scalar {
+                                    Some('\n' | '\r') | None => {
                                         a.override_done = true;
+                                    }
+                                    Some(ch) => {
+                                        a.override_buf.push(ch);
+                                        a.override_scalars += 1;
+                                        if a.override_scalars >= MAX_OVERRIDE_AFTER_SCALARS {
+                                            a.override_done = true;
+                                        }
                                     }
                                 }
                             }
                         }
+                        a.is_done() && s_start >= a.end
                     }
-                    a.is_done() && s_start >= a.end
+                } else {
+                    false
+                };
+                if finished {
+                    let done = active.swap_remove(i);
+                    out.insert(done.start, done.finalize());
+                } else {
+                    i += 1;
                 }
-            } else {
-                false
-            };
-            if finished {
-                let done = active.swap_remove(i);
-                out.insert(done.start, done.finalize());
-            } else {
-                i += 1;
             }
-        }
 
-        if !is_eof {
-            if scalar == Some('\n') {
-                line = line.saturating_add(1);
-                column = 1;
-                pre.clear();
-                pre_shown_bytes = 0;
-                pre_dropped = false;
-            } else {
-                column = column.saturating_add(1);
-                if want_excerpt {
-                    let len = piece_shown.len();
-                    pre_shown_bytes = pre_shown_bytes.saturating_add(len);
-                    pre.push_back(PreEntry {
-                        raw_len: raw.len(),
-                        shown: piece_shown,
-                        is_marked: item_marked,
-                    });
-                    while pre_shown_bytes > EXCERPT_SIDE {
-                        if let Some(old) = pre.pop_front() {
-                            let _ = (old.raw_len, old.is_marked);
-                            pre_shown_bytes = pre_shown_bytes.saturating_sub(old.shown.len());
-                            pre_dropped = true;
-                        } else {
-                            break;
+            if !is_eof {
+                if scalar == Some('\n') {
+                    line = line.saturating_add(1);
+                    column = 1;
+                    pre.clear();
+                    pre_shown_bytes = 0;
+                    pre_dropped = false;
+                } else {
+                    column = column.saturating_add(1);
+                    if want_excerpt {
+                        let len = piece_shown.len();
+                        pre_shown_bytes = pre_shown_bytes.saturating_add(len);
+                        pre.push_back(PreEntry {
+                            raw_len: raw.len(),
+                            shown: piece_shown,
+                            is_marked: item_marked,
+                        });
+                        while pre_shown_bytes > EXCERPT_SIDE {
+                            if let Some(old) = pre.pop_front() {
+                                let _ = (old.raw_len, old.is_marked);
+                                pre_shown_bytes = pre_shown_bytes.saturating_sub(old.shown.len());
+                                pre_dropped = true;
+                            } else {
+                                break;
+                            }
                         }
                     }
                 }
             }
-        }
-        next_target >= sorted.len() && active.is_empty()
-    };
+            next_target >= sorted.len() && active.is_empty()
+        };
 
     loop {
         let n = match file.read(read_buf) {
@@ -767,7 +765,9 @@ impl StdinLineTracker {
             self.column = 1;
             let tail = bytes.get(last_lf + 1..).unwrap_or(&[]);
             for chunk in tail.utf8_chunks() {
-                self.column = self.column.saturating_add(chunk.valid().chars().count() as u64);
+                self.column = self
+                    .column
+                    .saturating_add(chunk.valid().chars().count() as u64);
                 self.column = self.column.saturating_add(chunk.invalid().len() as u64);
             }
             return;
@@ -793,8 +793,7 @@ impl StdinLineTracker {
                     };
                     if width > 0 && rest.len() < width {
                         let len = rest.len().min(self.carry.len());
-                        if let (Some(dst), Some(src)) =
-                            (self.carry.get_mut(..len), rest.get(..len))
+                        if let (Some(dst), Some(src)) = (self.carry.get_mut(..len), rest.get(..len))
                         {
                             dst.copy_from_slice(src);
                         }
@@ -828,8 +827,7 @@ impl StdinLineTracker {
                     let rest = buf.get(pos..).unwrap_or(&[]);
                     if rest.len() < 2 {
                         let len = rest.len().min(self.carry.len());
-                        if let (Some(dst), Some(src)) =
-                            (self.carry.get_mut(..len), rest.get(..len))
+                        if let (Some(dst), Some(src)) = (self.carry.get_mut(..len), rest.get(..len))
                         {
                             dst.copy_from_slice(src);
                         }
@@ -839,8 +837,7 @@ impl StdinLineTracker {
                     let u1 = unit(rest, 0).unwrap_or(0);
                     if (0xD800..=0xDBFF).contains(&u1) && rest.len() < 4 {
                         let len = rest.len().min(self.carry.len());
-                        if let (Some(dst), Some(src)) =
-                            (self.carry.get_mut(..len), rest.get(..len))
+                        if let (Some(dst), Some(src)) = (self.carry.get_mut(..len), rest.get(..len))
                         {
                             dst.copy_from_slice(src);
                         }

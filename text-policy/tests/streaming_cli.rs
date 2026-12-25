@@ -744,8 +744,9 @@ fn one_gib_ordinary_text_vmhwm() {
     ] {
         let (code, rss_kib, stdout, stderr) = run_with_peak_rss_kib(&args);
         println!(
-            "1GiB ordinary {label}: exit={code} ru_maxrss={rss_kib} KiB ({:.2} MiB)",
-            rss_kib as f64 / 1024.0
+            "1GiB ordinary {label}: exit={code} ru_maxrss={rss_kib} KiB ({}.{:02} MiB)",
+            rss_kib / 1024,
+            (rss_kib % 1024) * 100 / 1024
         );
         assert_eq!(code, 0, "{label}: stdout={stdout} stderr={stderr}");
         assert!(
@@ -771,8 +772,9 @@ fn one_gib_single_line_vmhwm() {
     ] {
         let (code, rss_kib, stdout, stderr) = run_with_peak_rss_kib(&args);
         println!(
-            "1GiB single-line {label}: exit={code} ru_maxrss={rss_kib} KiB ({:.2} MiB)",
-            rss_kib as f64 / 1024.0
+            "1GiB single-line {label}: exit={code} ru_maxrss={rss_kib} KiB ({}.{:02} MiB)",
+            rss_kib / 1024,
+            (rss_kib % 1024) * 100 / 1024
         );
         assert_eq!(code, 0, "{label}: stdout={stdout} stderr={stderr}");
         assert!(
@@ -820,7 +822,8 @@ fn invisibles_parity_against_rg() {
         .unwrap();
     assert_eq!(rg_count, expected_lines);
     println!(
-        "invisibles@1 parity vs rg: lines={expected_lines} text-inspect ru_maxrss={ti_rss} KiB ({:.2} MiB)",
-        ti_rss as f64 / 1024.0
+        "invisibles@1 parity vs rg: lines={expected_lines} text-inspect ru_maxrss={ti_rss} KiB ({}.{:02} MiB)",
+        ti_rss / 1024,
+        (ti_rss % 1024) * 100 / 1024
     );
 }

@@ -5272,7 +5272,11 @@ fn human_counts_u64(out: &mut impl Write, counts: &MeasureCounts) -> fmt::Result
     )
 }
 
-fn limited_counts_u64(out: &mut impl Write, policy: &Policy, counts: &MeasureCounts) -> fmt::Result {
+fn limited_counts_u64(
+    out: &mut impl Write,
+    policy: &Policy,
+    counts: &MeasureCounts,
+) -> fmt::Result {
     for (unit, bounds) in policy_limits(policy) {
         let (actual, word) = match unit {
             Unit::Bytes => (counts.bytes, "byte"),
@@ -5304,7 +5308,11 @@ fn stream_location_range(loc: &StreamLocation) -> Option<Range<u64>> {
 fn json_stream_location(out: &mut (impl Write + ?Sized), loc: &StreamLocation) -> fmt::Result {
     match loc {
         StreamLocation::Exact(r) => {
-            write!(out, "{{\"kind\":\"exact\",\"span\":[{},{}]}}", r.start, r.end)
+            write!(
+                out,
+                "{{\"kind\":\"exact\",\"span\":[{},{}]}}",
+                r.start, r.end
+            )
         }
         StreamLocation::Covering(r) => {
             write!(
@@ -5392,11 +5400,18 @@ fn stream_file_checks(
         let sn = snippets.get(&found.span.start);
         let pos = sn.map(|s| s.start_pos);
         let excerpt = sn.and_then(|s| s.excerpt.as_deref());
-        stream_finding_line(out, args, name, "warning", pos, excerpt, "final-newline", &message)?;
+        stream_finding_line(
+            out,
+            args,
+            name,
+            "warning",
+            pos,
+            excerpt,
+            "final-newline",
+            &message,
+        )?;
         if stdin_large && args.detail && text(args) && excerpt.is_none() {
-            out.write_str(
-                "    excerpt unavailable for streamed standard input\n",
-            )?;
+            out.write_str("    excerpt unavailable for streamed standard input\n")?;
         }
     }
     Ok(())
@@ -5412,7 +5427,14 @@ pub(super) fn measure_stream(
     source: &Source<'_>,
     input_len: u64,
     head_bytes: &[u8],
-    result: Result<&MeasureCounts, (&StreamEncodingFailure, Option<Position>, Option<&BoundedSnippet>)>,
+    result: Result<
+        &MeasureCounts,
+        (
+            &StreamEncodingFailure,
+            Option<Position>,
+            Option<&BoundedSnippet>,
+        ),
+    >,
 ) -> Result<Status, (u8, String)> {
     let style = Style {
         edition,
@@ -5498,10 +5520,13 @@ pub(super) fn measure_stream(
                     id,
                     &message,
                 )?;
-                if let Some(line) = encoding_hint(head_bytes, args.encoding, true).filter(|_| text(args)) {
+                if let Some(line) =
+                    encoding_hint(head_bytes, args.encoding, true).filter(|_| text(args))
+                {
                     writeln!(out, "  {line}")?;
                 }
-                if text(args) && args.encoding == super::InputEncoding::Utf8
+                if text(args)
+                    && args.encoding == super::InputEncoding::Utf8
                     && let Some(sn) = snippet
                     && let Some(&byte) = sn.span_bytes.iter().find(|&&b| (0x80..=0x9F).contains(&b))
                 {
@@ -5613,7 +5638,9 @@ pub(super) fn review_stream(
                     id,
                     &message,
                 )?;
-                if let Some(line) = encoding_hint(head_bytes, args.encoding, true).filter(|_| text(args)) {
+                if let Some(line) =
+                    encoding_hint(head_bytes, args.encoding, true).filter(|_| text(args))
+                {
                     writeln!(out, "  {line}")?;
                 }
                 stream_file_checks(
@@ -6074,8 +6101,8 @@ pub(super) fn admission_stream(
                         all_kept = all_kept.saturating_add(pass.kept.len());
                     }
                     let keep = cut.keep(repair_items.len(), args.findings_cap, 0);
-                    let truncated = any_truncated
-                        || u64::try_from(keep).map_or(true, |k| k < repair_total);
+                    let truncated =
+                        any_truncated || u64::try_from(keep).map_or(true, |k| k < repair_total);
                     out.write_str(",\"repairs\":[")?;
                     for (i, (rule, item)) in repair_items.iter().take(keep).enumerate() {
                         comma(out, i)?;
@@ -6107,15 +6134,19 @@ pub(super) fn admission_stream(
                     // Places list for streamed refusals.
                     let viols = refused.violations();
                     let p_kept = cut.keep(viols.len(), args.findings_cap, 0);
-                    let p_trunc =
-                        u64::try_from(p_kept).map_or(true, |k| k < refused.total());
+                    let p_trunc = u64::try_from(p_kept).map_or(true, |k| k < refused.total());
                     out.write_str(",\"places\":{\"items\":[")?;
                     for (i, item) in viols.iter().take(p_kept).enumerate() {
                         comma(out, i)?;
                         let range = stream_location_range(&item.location);
                         let sn = range.as_ref().and_then(|r| snippets.get(&r.start));
-                        let (msg, script) =
-                            describe_stream_violation(edition, args.encoding, item, sn, args.detail);
+                        let (msg, script) = describe_stream_violation(
+                            edition,
+                            args.encoding,
+                            item,
+                            sn,
+                            args.detail,
+                        );
                         out.write_char('{')?;
                         if let Some(sn) = sn {
                             write!(
@@ -6125,8 +6156,8 @@ pub(super) fn admission_stream(
                             )?;
                         }
                         if let Some(file) = source.changed {
-                            let touches = sn
-                                .is_none_or(|s| file.touches(s.start_pos.line, s.end_line));
+                            let touches =
+                                sn.is_none_or(|s| file.touches(s.start_pos.line, s.end_line));
                             write!(out, "\"changed\":{touches},")?;
                         }
                         out.write_str("\"location\":")?;
@@ -6142,11 +6173,7 @@ pub(super) fn admission_stream(
                         }
                         out.write_char('}')?;
                     }
-                    write!(
-                        out,
-                        "],\"total\":{},\"truncated\":{p_trunc}}}",
-                        viols.len()
-                    )?;
+                    write!(out, "],\"total\":{},\"truncated\":{p_trunc}}}", viols.len())?;
                 }
             }
             if let Some(ch) = changed {
@@ -6272,7 +6299,8 @@ pub(super) fn admission_stream(
                             )?;
                         }
                         let shown = keep;
-                        let omitted = repair_total.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
+                        let omitted =
+                            repair_total.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
                         if any_trunc || omitted > 0 {
                             writeln!(
                                 out,
@@ -6362,7 +6390,8 @@ pub(super) fn admission_stream(
                     refused.total()
                 };
                 if shown_total > u64::try_from(listed).unwrap_or(u64::MAX) {
-                    let rest = shown_total.saturating_sub(u64::try_from(listed).unwrap_or(u64::MAX));
+                    let rest =
+                        shown_total.saturating_sub(u64::try_from(listed).unwrap_or(u64::MAX));
                     if text(args) {
                         writeln!(out, "  {rest} further violation{} not listed", s(rest))?;
                     } else if args.format == Format::Github {

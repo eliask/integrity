@@ -349,8 +349,14 @@ impl From<io::Error> for StageError {
 }
 
 enum StageMode {
-    File { target: PathBuf, overwrite: bool },
-    InPlace { target: PathBuf, guard: InPlaceGuard },
+    File {
+        target: PathBuf,
+        overwrite: bool,
+    },
+    InPlace {
+        target: PathBuf,
+        guard: InPlaceGuard,
+    },
     Stdout,
 }
 
@@ -469,8 +475,7 @@ impl StagedWriter {
         };
         writer.flush().map_err(fail)?;
         let file = writer.into_inner().map_err(|e| fail(e.into_error()))?;
-        if overwrite
-            && let Some(permissions) = fs::metadata(&target).ok().map(|m| m.permissions())
+        if overwrite && let Some(permissions) = fs::metadata(&target).ok().map(|m| m.permissions())
         {
             file.set_permissions(permissions).map_err(fail)?;
         }
@@ -862,8 +867,8 @@ mod tests {
     impl TestDir {
         fn new(label: &str) -> Self {
             let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-            let path =
-                PathBuf::from("target").join(format!("write-unit-{label}-{}-{seq}", std::process::id()));
+            let path = PathBuf::from("target")
+                .join(format!("write-unit-{label}-{}-{seq}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
             Self(path)
@@ -877,9 +882,12 @@ mod tests {
     }
 
     fn has_temp(dir: &Path) -> bool {
-        fs::read_dir(dir)
-            .unwrap()
-            .any(|e| e.unwrap().file_name().to_string_lossy().contains(".text-inspect-"))
+        fs::read_dir(dir).unwrap().any(|e| {
+            e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".text-inspect-")
+        })
     }
 
     #[test]
