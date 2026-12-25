@@ -1,6 +1,8 @@
 //! `tag-payloads@1`: runs of tag letters outside an RGI flag tag sequence.
 
-use super::{Emit, Event};
+use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
+use super::Event;
+use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind};
 
 fn payload(c: char) -> Option<u8> {
@@ -10,48 +12,88 @@ fn payload(c: char) -> Option<u8> {
         .filter(|b| (0x20..=0x7E).contains(b))
 }
 
-/// Each run of tag payload scalars, unless a black flag starts it as an RGI flag tag sequence
-/// ended by U+E007F CANCEL TAG.
-pub(super) fn tags(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), Exhaustion> {
-    let mut previous = None;
-    let mut chars = text.char_indices();
-    while let Some((at, c)) = chars.next() {
-        let Some(mut byte) = payload(c) else {
-            previous = Some(c);
-            continue;
-        };
-        let mut ascii = [0; 30];
-        let mut len = 0;
-        loop {
-            if let Some(slot) = ascii.get_mut(len) {
+/// Trigger predicate for `tag-payloads@1`.
+#[inline]
+pub(crate) const fn tag_payloads_trigger(scalar: char) -> bool {
+    matches!(scalar, '\u{E0020}'..='\u{E007E}')
+}
+
+#[derive(Clone, Copy)]
+struct TagRun {
+    start: usize,
+    after_black_flag: bool,
+    ascii: [u8; 30],
+    len: usize,
+}
+
+/// Resumable state machine for `tag-payloads@1`: each run of tag payload scalars, unless a black
+/// flag starts it as an RGI flag tag sequence ended by `U+E007F` CANCEL TAG.
+#[derive(Clone, Copy)]
+pub(crate) struct TagPayloadsMachine {
+    edition: Edition,
+    run: Option<TagRun>,
+}
+
+impl TagPayloadsMachine {
+    pub(crate) const fn new(edition: Edition) -> Self {
+        Self { edition, run: None }
+    }
+}
+
+impl RuleMachine for TagPayloadsMachine {
+    fn push_scalar(
+        &mut self,
+        scalar: char,
+        _facts: ScalarFacts,
+        ctx: &SharedContext,
+        start: usize,
+        _end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        if let Some(byte) = payload(scalar) {
+            let run = self.run.get_or_insert_with(|| TagRun {
+                start,
+                after_black_flag: ctx.prev == Some('\u{1F3F4}'),
+                ascii: [0; 30],
+                len: 0,
+            });
+            if let Some(slot) = run.ascii.get_mut(run.len) {
                 *slot = byte;
             }
-            len += 1;
-            // UTF-8 byte order lets us recognize another payload scalar
-            // without advancing past the run's boundary.
-            let lookahead = chars.as_str().as_bytes().get(..4);
-            if !lookahead.is_some_and(|bytes| {
-                ("\u{E0020}".as_bytes()..="\u{E007E}".as_bytes()).contains(&bytes)
-            }) {
-                break;
+            run.len += 1;
+            return Ok(());
+        }
+
+        if let Some(run) = self.run.take() {
+            let flag = run.after_black_flag
+                && scalar == '\u{E007F}'
+                && run
+                    .ascii
+                    .get(..run.len)
+                    .and_then(|id| std::str::from_utf8(id).ok())
+                    .is_some_and(|id| self.edition.unicode().is_rgi_flag_id(id));
+            if !flag {
+                emit(Event::complete(run.start..start, MatchKind::TagPayload), acct)?;
             }
-            byte = chars
-                .next()
-                .and_then(|(_, c)| payload(c))
-                .ok_or(Exhaustion::Internal)?;
         }
-        let rest = chars.as_str();
-        let end = text.len() - rest.len();
-        let flag = previous == Some('🏴')
-            && rest.starts_with("\u{E007F}")
-            && ascii
-                .get(..len)
-                .and_then(|id| std::str::from_utf8(id).ok())
-                .is_some_and(|id| edition.unicode().is_rgi_flag_id(id));
-        if !flag {
-            emit(Event::complete(at..end, MatchKind::TagPayload))?;
-        }
-        previous = Some(c);
+        Ok(())
     }
-    Ok(())
+
+    fn finish(
+        &mut self,
+        end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        if let Some(run) = self.run.take() {
+            emit(Event::complete(run.start..end, MatchKind::TagPayload), acct)?;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn is_idle(&self) -> bool {
+        self.run.is_none()
+    }
 }

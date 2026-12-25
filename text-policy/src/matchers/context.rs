@@ -15,6 +15,7 @@ pub(crate) const fn is_direction_mark(scalar: char) -> bool {
     matches!(scalar, '\u{200E}' | '\u{200F}' | '\u{061C}')
 }
 
+#[cfg(test)]
 pub(crate) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
     edition.classes(scalar).contains(Class::WhiteSpace) && !is_line_break(scalar)
 }
@@ -33,6 +34,7 @@ pub(crate) fn is_line_end_space(edition: Edition, scalar: char) -> bool {
 /// Edge whitespace trimmed by `outer-whitespace@1`: [`is_line_end_space`] plus U+000A LINE FEED
 /// and U+000D CARRIAGE RETURN. Exotic controls and separators (U+000B, U+000C, U+0085, U+1680,
 /// U+2028, U+2029) are left for their own rules.
+#[cfg(test)]
 pub(crate) fn is_outer_whitespace(edition: Edition, scalar: char) -> bool {
     matches!(scalar, '\n' | '\r') || is_line_end_space(edition, scalar)
 }

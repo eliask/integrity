@@ -1137,7 +1137,19 @@ fn check(
     violations: &mut Violations,
     acct: &mut Accounting<'_>,
 ) -> Result<(), Exhaustion> {
+    let mut fused_mask = 0u64;
+    let mut postcondition_mask = 0u64;
     for entry in matchers {
+        if let PolicyMatcher::Rule(rule) = entry.matcher {
+            let bit = matchers::rule_bit(rule);
+            if (matchers::FUSED_RULES_MASK & bit) != 0 {
+                fused_mask |= bit;
+                if entry.is_repair_postcondition {
+                    postcondition_mask |= bit;
+                }
+                continue;
+            }
+        }
         let matcher = Matcher::of(entry.matcher, repertoire, delegated)?;
         matchers::run(edition, text, start, matcher, acct, |event, _| {
             let Event::Complete { span, kind, .. } = event else {
@@ -1145,6 +1157,26 @@ fn check(
             };
             let reason = match entry.matcher {
                 PolicyMatcher::Rule(id) if entry.is_repair_postcondition => {
+                    Reason::RepairConflict {
+                        id,
+                        cause: ConflictCause::StillMatches,
+                    }
+                }
+                PolicyMatcher::Rule(id) => Reason::Rule { id, kind },
+                PolicyMatcher::Repertoire => Reason::OutsideRepertoire { kind },
+            };
+            let location = attribute_pass_span(edit_map, pass_idx, &span)?;
+            violations.push(reason, location)?;
+            Ok(())
+        })?;
+    }
+    if fused_mask != 0 {
+        matchers::run_fused(edition, text, start, fused_mask, acct, |matcher, event, _| {
+            let Event::Complete { span, kind, .. } = event else {
+                return Ok(());
+            };
+            let reason = match matcher {
+                PolicyMatcher::Rule(id) if (postcondition_mask & matchers::rule_bit(id)) != 0 => {
                     Reason::RepairConflict {
                         id,
                         cause: ConflictCause::StillMatches,

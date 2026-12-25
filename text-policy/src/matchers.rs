@@ -13,8 +13,9 @@ use crate::{Edition, Exhaustion, MatchKind, PolicyMatcher, Repertoire, RuleId};
 
 mod blanks;
 pub(crate) mod context;
+pub(crate) mod core;
 mod debris;
-mod direction;
+pub(crate) mod dispatcher;
 mod emoji;
 mod invisibles;
 mod marks;
@@ -24,6 +25,8 @@ mod tags;
 mod whitespace;
 mod words;
 
+pub(crate) use core::rule_bit;
+pub(crate) use dispatcher::{FUSED_RULES_MASK, FusedDispatcher};
 pub use invisibles::InvisibleExemption;
 pub(crate) use words::{is_word_transparent, joins_word};
 
@@ -134,8 +137,14 @@ pub(crate) fn run(
     acct: &mut Accounting<'_>,
     mut sink: impl FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
 ) -> Result<(), Exhaustion> {
-    if matches!(matcher, Matcher::Rule(RuleId::NON_NFC_V1)) {
-        return non_nfc(edition, text, acct, &mut sink);
+    if let Matcher::Rule(rule) = matcher {
+        let bit = rule_bit(rule);
+        if (FUSED_RULES_MASK & bit) != 0 {
+            return dispatcher::run_single_step3_rule(edition, text, start, rule, acct, &mut sink);
+        }
+        if rule == RuleId::NON_NFC_V1 {
+            return non_nfc(edition, text, acct, &mut sink);
+        }
     }
     let mut emit = |event: Event<'_>| sink(event, acct);
     match matcher {
@@ -146,6 +155,23 @@ pub(crate) fn run(
     }
 }
 
+/// Run all rules selected by `rule_mask` (subset of [`FUSED_RULES_MASK`]) in a single fused pass.
+pub(crate) fn run_fused(
+    edition: Edition,
+    text: &str,
+    start: Start,
+    rule_mask: u64,
+    acct: &mut Accounting<'_>,
+    mut sink: impl FnMut(PolicyMatcher, Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+) -> Result<(), Exhaustion> {
+    if rule_mask == 0 {
+        return Ok(());
+    }
+    let mut fused = FusedDispatcher::new(edition, start, rule_mask);
+    fused.feed_str(text, acct, &mut sink)?;
+    fused.finish(acct, &mut sink)
+}
+
 fn rule_matches(
     edition: Edition,
     text: &str,
@@ -154,40 +180,16 @@ fn rule_matches(
     emit: &mut Emit<'_>,
 ) -> Result<(), Exhaustion> {
     match rule {
-        RuleId::TAG_PAYLOADS_V1 => tags::tags(edition, text, emit),
         RuleId::EMOJI_V1 => emoji::emoji(edition, text, emit),
         RuleId::INVISIBLES_V1 => invisibles::invisibles(edition, text, start, emit),
-        RuleId::DIRECTION_MARKS_V1 => direction::direction_marks(edition, text, emit),
         RuleId::BLANK_SUBSTITUTES_V1 => blanks::blank_substitutes(edition, text, emit),
-        RuleId::BIDI_CONTROLS_V1
-        | RuleId::CONTROLS_V1
-        | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
-        | RuleId::SOURCE_CONTROLS_V1
-        | RuleId::CONTROLS_EXCEPT_LF_V1
-        | RuleId::STYLED_ALPHANUMERICS_V1
-        | RuleId::WIDTH_FORMS_V1
-        | RuleId::PRIVATE_USE_V1
-        | RuleId::UNASSIGNED_V1
-        | RuleId::OBJECT_REPLACEMENTS_V1
-        | RuleId::REPLACEMENT_CHARACTERS_V1
-        | RuleId::HYPHEN_VARIANTS_V1
-        | RuleId::SOFT_HYPHENS_V1
-        | RuleId::LATIN_LIGATURES_V1 => scalars::scalar_rule(edition, text, rule, emit),
-        RuleId::CR_V1 | RuleId::LINE_BREAKS_V1 => whitespace::line_breaks(text, rule, emit),
         RuleId::PASTE_DEBRIS_V1 => debris::paste_debris(edition, text, start, emit),
         RuleId::WORD_JOINERS_V1 => debris::word_joiners(edition, text, emit),
         RuleId::NONSTANDARD_SEPARATORS_V1 => {
             separators::nonstandard_separators(edition, text, emit)
         }
         RuleId::SPACE_VARIANTS_V1 => separators::space_variants(edition, text, emit),
-        RuleId::LINE_END_WHITESPACE_V1 => whitespace::line_end_whitespace(edition, text, emit),
-        RuleId::OUTER_WHITESPACE_V1 => whitespace::outer_whitespace(edition, text, emit),
-        RuleId::REPEATED_SPACES_V1 => whitespace::repeated_spaces(edition, text, emit),
-        RuleId::DETACHED_MARKS_V1 => marks::detached_marks(edition, text, emit),
-        RuleId::EXCESSIVE_MARKS_V1 => marks::excessive_marks(edition, text, emit),
-        RuleId::BLANK_V1 => whitespace::blank(edition, text, emit),
         RuleId::MIXED_SCRIPT_WORDS_V1 => words::mixed_script_words(edition, text, emit),
-        // non-nfc@1 needs the storage account; `run` calls it directly.
         _ => Err(Exhaustion::Internal),
     }
 }

@@ -3,6 +3,7 @@
 //! `blank@1` reads.
 
 use super::context::resolve_script_set;
+use super::core::ScalarFacts;
 use super::{Emit, Event};
 use crate::{Class, Edition, Exhaustion, MatchKind};
 
@@ -39,10 +40,10 @@ const fn blank_glyph(scalar: char) -> Option<Writing> {
 
 /// Whether `scalar` displays blank: whitespace, a default ignorable code point, which displays
 /// as nothing (the Hangul fillers among them), or one of the blank glyphs above.
-pub(super) fn is_blank_rendering(edition: Edition, scalar: char) -> bool {
-    let classes = edition.classes(scalar);
-    classes.contains(Class::WhiteSpace)
-        || classes.contains(Class::DefaultIgnorable)
+#[inline]
+pub(super) const fn is_blank_rendering(scalar: char, facts: ScalarFacts) -> bool {
+    facts.classes.contains(Class::WhiteSpace)
+        || facts.classes.contains(Class::DefaultIgnorable)
         || blank_glyph(scalar).is_some()
 }
 

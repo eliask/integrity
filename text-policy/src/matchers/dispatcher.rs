@@ -1,0 +1,907 @@
+//! Fused single-pass dispatcher driving all `RuleMachine` implementations and the 14 stateless
+//! rules from one `ScalarFacts` lookup per scalar.
+
+use super::core::{
+    CTX_BASIC, CTX_NONE, CTX_PREV, CtxMode, RuleMachine, RuleSink, ScalarFacts, SharedContext,
+    rule_bit, run_single_char_machine, run_single_hybrid, run_single_machine, run_single_stateless,
+};
+use super::marks::{
+    DetachedMarksMachine, ExcessiveMarksMachine, detached_marks_trigger, excessive_marks_trigger,
+};
+use super::scalars::{
+    ControlsExceptTabLfCrMachine, STATELESS_RULES_MASK, SourceControlsMachine,
+    StyledExponentMachine, controls_except_tab_lf_cr_trigger, emit_stateless_hit,
+    source_controls_trigger, stateless_hits, styled_exponent_trigger,
+};
+use super::tags::{TagPayloadsMachine, tag_payloads_trigger};
+use super::whitespace::{
+    BlankMachine, LineBreaksMachine, LineEndWhitespaceMachine, OuterWhitespaceMachine,
+    RepeatedSpacesMachine, cr_trigger, line_breaks_trigger, line_end_whitespace_trigger,
+    outer_whitespace_trigger, repeated_spaces_trigger,
+};
+use super::{Event, Start};
+use crate::accounting::Accounting;
+use crate::editions::bmp_page_hit;
+use crate::{Edition, Exhaustion, PolicyMatcher, RuleId, range_value};
+
+// Confirm `RuleId::ALL[i].index() == i` so `trailing_zeros()` maps directly to `RuleId::ALL`.
+const _: () = {
+    let mut i = 0usize;
+    while i < RuleId::ALL.len() {
+        #[allow(clippy::indexing_slicing)]
+        {
+            assert!(RuleId::ALL[i].index() == i);
+        }
+        i += 1;
+    }
+};
+
+/// Mask of every stateful rule handled by the Step 3 fused dispatcher.
+pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
+    | rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
+    | rule_bit(RuleId::SOURCE_CONTROLS_V1)
+    | rule_bit(RuleId::CR_V1)
+    | rule_bit(RuleId::LINE_BREAKS_V1)
+    | rule_bit(RuleId::LINE_END_WHITESPACE_V1)
+    | rule_bit(RuleId::OUTER_WHITESPACE_V1)
+    | rule_bit(RuleId::REPEATED_SPACES_V1)
+    | rule_bit(RuleId::BLANK_V1)
+    | rule_bit(RuleId::TAG_PAYLOADS_V1)
+    | rule_bit(RuleId::DETACHED_MARKS_V1)
+    | rule_bit(RuleId::EXCESSIVE_MARKS_V1);
+
+/// Mask of every rule handled by the Step 3 fused dispatcher (stateless + simple stateful).
+pub(crate) const FUSED_RULES_MASK: u64 = STATELESS_RULES_MASK | STEP3_STATEFUL_MASK;
+
+/// Rules whose trigger or stateless check reads `ScalarFacts` (`common_props.lookup`).
+const NEEDS_FACTS_FOR_TRIGGER_MASK: u64 = rule_bit(RuleId::BIDI_CONTROLS_V1)
+    | rule_bit(RuleId::CONTROLS_V1)
+    | rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1)
+    | rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
+    | rule_bit(RuleId::PRIVATE_USE_V1)
+    | rule_bit(RuleId::UNASSIGNED_V1)
+    | rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
+    | rule_bit(RuleId::SOURCE_CONTROLS_V1)
+    | rule_bit(RuleId::LINE_END_WHITESPACE_V1)
+    | rule_bit(RuleId::OUTER_WHITESPACE_V1)
+    | rule_bit(RuleId::REPEATED_SPACES_V1)
+    | rule_bit(RuleId::BLANK_V1)
+    | rule_bit(RuleId::DETACHED_MARKS_V1)
+    | rule_bit(RuleId::EXCESSIVE_MARKS_V1);
+
+/// Rules that need `ctx.prev` only.
+const PREV_ONLY_CTX_RULES: u64 =
+    rule_bit(RuleId::SOURCE_CONTROLS_V1) | rule_bit(RuleId::TAG_PAYLOADS_V1);
+
+/// Rules that need `prev`, `prev_start`, `prev_non_mark`, `prev_before_non_mark`, and
+/// `prev_non_format_extender`.
+const BASIC_CTX_RULES: u64 =
+    rule_bit(RuleId::STYLED_ALPHANUMERICS_V1) | rule_bit(RuleId::DETACHED_MARKS_V1);
+
+/// Compute the conservative trigger mask for enabled stateful rules on `scalar`.
+///
+/// Every scalar that a stateful rule can start matching on MUST set its bit here.
+#[inline]
+pub(crate) fn stateful_trigger_mask(
+    edition: Edition,
+    scalar: char,
+    facts: ScalarFacts,
+    enabled_stateful: u64,
+) -> u64 {
+    let mut mask = 0u64;
+    if (enabled_stateful & rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)) != 0
+        && controls_except_tab_lf_cr_trigger(scalar)
+    {
+        mask |= rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)) != 0
+        && styled_exponent_trigger(scalar)
+    {
+        mask |= rule_bit(RuleId::STYLED_ALPHANUMERICS_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::SOURCE_CONTROLS_V1)) != 0
+        && source_controls_trigger(scalar, facts)
+    {
+        mask |= rule_bit(RuleId::SOURCE_CONTROLS_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::CR_V1)) != 0 && cr_trigger(scalar) {
+        mask |= rule_bit(RuleId::CR_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::LINE_BREAKS_V1)) != 0 && line_breaks_trigger(scalar) {
+        mask |= rule_bit(RuleId::LINE_BREAKS_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::LINE_END_WHITESPACE_V1)) != 0
+        && line_end_whitespace_trigger(scalar, facts)
+    {
+        mask |= rule_bit(RuleId::LINE_END_WHITESPACE_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::OUTER_WHITESPACE_V1)) != 0
+        && outer_whitespace_trigger(scalar, facts)
+    {
+        mask |= rule_bit(RuleId::OUTER_WHITESPACE_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::REPEATED_SPACES_V1)) != 0
+        && repeated_spaces_trigger(scalar, facts)
+    {
+        mask |= rule_bit(RuleId::REPEATED_SPACES_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0 && tag_payloads_trigger(scalar) {
+        mask |= rule_bit(RuleId::TAG_PAYLOADS_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::DETACHED_MARKS_V1)) != 0
+        && detached_marks_trigger(scalar, facts)
+    {
+        mask |= rule_bit(RuleId::DETACHED_MARKS_V1);
+    }
+    if (enabled_stateful & rule_bit(RuleId::EXCESSIVE_MARKS_V1)) != 0
+        && excessive_marks_trigger(edition, scalar, facts)
+    {
+        mask |= rule_bit(RuleId::EXCESSIVE_MARKS_V1);
+    }
+    mask
+}
+
+/// Fast char-only check for stateless rules outside `NEEDS_FACTS_FOR_TRIGGER_MASK`.
+#[inline(always)]
+pub(crate) fn char_only_stateless_hits(
+    edition: Edition,
+    scalar: char,
+    active_stateless: u64,
+) -> u64 {
+    if scalar < '\u{00AD}' {
+        return 0;
+    }
+    const SPECIFIC: u64 = rule_bit(RuleId::DIRECTION_MARKS_V1)
+        | rule_bit(RuleId::SOFT_HYPHENS_V1)
+        | rule_bit(RuleId::HYPHEN_VARIANTS_V1)
+        | rule_bit(RuleId::OBJECT_REPLACEMENTS_V1)
+        | rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1);
+    let mut hits = 0u64;
+    if (active_stateless & SPECIFIC) != 0 {
+        if (active_stateless & rule_bit(RuleId::DIRECTION_MARKS_V1)) != 0
+            && super::context::is_direction_mark(scalar)
+        {
+            hits |= rule_bit(RuleId::DIRECTION_MARKS_V1);
+        } else if (active_stateless & rule_bit(RuleId::SOFT_HYPHENS_V1)) != 0
+            && scalar == '\u{00AD}'
+        {
+            hits |= rule_bit(RuleId::SOFT_HYPHENS_V1);
+        } else if (active_stateless & rule_bit(RuleId::HYPHEN_VARIANTS_V1)) != 0
+            && matches!(scalar, '\u{2010}' | '\u{2011}')
+        {
+            hits |= rule_bit(RuleId::HYPHEN_VARIANTS_V1);
+        } else if (active_stateless & rule_bit(RuleId::OBJECT_REPLACEMENTS_V1)) != 0
+            && scalar == '\u{FFFC}'
+        {
+            hits |= rule_bit(RuleId::OBJECT_REPLACEMENTS_V1);
+        } else if (active_stateless & rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1)) != 0
+            && scalar == '\u{FFFD}'
+        {
+            hits |= rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1);
+        }
+    }
+    if (active_stateless & rule_bit(RuleId::WIDTH_FORMS_V1)) != 0
+        && scalar != '\u{3000}'
+        && bmp_page_hit(&edition.tables().width_bmp_pages, scalar)
+        && range_value(edition.tables().width_forms, scalar)
+    {
+        hits |= rule_bit(RuleId::WIDTH_FORMS_V1);
+    }
+    if (active_stateless & rule_bit(RuleId::LATIN_LIGATURES_V1)) != 0 {
+        let tables = edition.tables();
+        let cp = u32::from(scalar);
+        let (lo, hi) = tables.latin_ligatures_bounds;
+        if cp >= lo
+            && cp <= hi
+            && tables
+                .latin_ligatures
+                .iter()
+                .any(|&(ligature, _)| ligature == cp)
+        {
+            hits |= rule_bit(RuleId::LATIN_LIGATURES_V1);
+        }
+    }
+    hits & active_stateless
+}
+
+/// Dispatch one Step 3 rule through its monomorphized single-rule driver so single-rule
+/// `matchers::run` pays zero multi-rule bitmask overhead while reusing the exact same
+/// `RuleMachine` and `stateless_hits` implementations.
+pub(crate) fn run_single_step3_rule(
+    edition: Edition,
+    text: &str,
+    start: Start,
+    rule: RuleId,
+    acct: &mut Accounting<'_>,
+    emit: &mut RuleSink<'_>,
+) -> Result<(), Exhaustion> {
+    match rule {
+        RuleId::BIDI_CONTROLS_V1 => {
+            run_single_stateless::<{ RuleId::BIDI_CONTROLS_V1.index() }, true>(
+                edition, text, acct, emit,
+            )
+        }
+        RuleId::DIRECTION_MARKS_V1 => {
+            run_single_stateless::<{ RuleId::DIRECTION_MARKS_V1.index() }, false>(
+                edition, text, acct, emit,
+            )
+        }
+        RuleId::CONTROLS_V1 => {
+            run_single_stateless::<{ RuleId::CONTROLS_V1.index() }, true>(edition, text, acct, emit)
+        }
+        RuleId::CONTROLS_EXCEPT_LF_V1 => {
+            run_single_stateless::<{ RuleId::CONTROLS_EXCEPT_LF_V1.index() }, true>(
+                edition, text, acct, emit,
+            )
+        }
+        RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => {
+            run_single_hybrid::<{ RuleId::CONTROLS_EXCEPT_TAB_LF_V1.index() }, _, CTX_NONE>(
+                edition,
+                text,
+                start,
+                ControlsExceptTabLfCrMachine::new(),
+                |scalar, _| controls_except_tab_lf_cr_trigger(scalar),
+                acct,
+                emit,
+            )
+        }
+        RuleId::STYLED_ALPHANUMERICS_V1 => {
+            run_single_hybrid::<{ RuleId::STYLED_ALPHANUMERICS_V1.index() }, _, CTX_BASIC>(
+                edition,
+                text,
+                start,
+                StyledExponentMachine::new(edition),
+                |scalar, _| styled_exponent_trigger(scalar),
+                acct,
+                emit,
+            )
+        }
+        RuleId::WIDTH_FORMS_V1 => {
+            run_single_stateless::<{ RuleId::WIDTH_FORMS_V1.index() }, false>(
+                edition, text, acct, emit,
+            )
+        }
+        RuleId::PRIVATE_USE_V1 => {
+            run_single_stateless::<{ RuleId::PRIVATE_USE_V1.index() }, true>(
+                edition, text, acct, emit,
+            )
+        }
+        RuleId::UNASSIGNED_V1 => {
+            run_single_stateless::<{ RuleId::UNASSIGNED_V1.index() }, true>(
+                edition, text, acct, emit,
+            )
+        }
+        RuleId::OBJECT_REPLACEMENTS_V1 => {
+            run_single_stateless::<{ RuleId::OBJECT_REPLACEMENTS_V1.index() }, false>(
+                edition, text, acct, emit,
+            )
+        }
+        RuleId::REPLACEMENT_CHARACTERS_V1 => {
+            run_single_stateless::<{ RuleId::REPLACEMENT_CHARACTERS_V1.index() }, false>(
+                edition, text, acct, emit,
+            )
+        }
+        RuleId::SOFT_HYPHENS_V1 => {
+            run_single_stateless::<{ RuleId::SOFT_HYPHENS_V1.index() }, false>(
+                edition, text, acct, emit,
+            )
+        }
+        RuleId::HYPHEN_VARIANTS_V1 => {
+            run_single_stateless::<{ RuleId::HYPHEN_VARIANTS_V1.index() }, false>(
+                edition, text, acct, emit,
+            )
+        }
+        RuleId::LATIN_LIGATURES_V1 => {
+            run_single_stateless::<{ RuleId::LATIN_LIGATURES_V1.index() }, false>(
+                edition, text, acct, emit,
+            )
+        }
+        RuleId::SOURCE_CONTROLS_V1 => run_single_machine::<_, CTX_PREV>(
+            edition,
+            text,
+            start,
+            SourceControlsMachine::new(),
+            source_controls_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::CR_V1 => run_single_char_machine::<_, CTX_NONE>(
+            edition,
+            text,
+            start,
+            LineBreaksMachine::new(true),
+            cr_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::LINE_BREAKS_V1 => run_single_char_machine::<_, CTX_NONE>(
+            edition,
+            text,
+            start,
+            LineBreaksMachine::new(false),
+            line_breaks_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::LINE_END_WHITESPACE_V1 => run_single_machine::<_, CTX_NONE>(
+            edition,
+            text,
+            start,
+            LineEndWhitespaceMachine::new(),
+            line_end_whitespace_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::OUTER_WHITESPACE_V1 => run_single_machine::<_, CTX_NONE>(
+            edition,
+            text,
+            start,
+            OuterWhitespaceMachine::new(),
+            outer_whitespace_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::REPEATED_SPACES_V1 => run_single_machine::<_, CTX_NONE>(
+            edition,
+            text,
+            start,
+            RepeatedSpacesMachine::new(),
+            repeated_spaces_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::BLANK_V1 => run_single_machine::<_, CTX_NONE>(
+            edition,
+            text,
+            start,
+            BlankMachine::new(),
+            |_, _| true,
+            acct,
+            emit,
+        ),
+        RuleId::TAG_PAYLOADS_V1 => run_single_char_machine::<_, CTX_PREV>(
+            edition,
+            text,
+            start,
+            TagPayloadsMachine::new(edition),
+            tag_payloads_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::DETACHED_MARKS_V1 => run_single_machine::<_, CTX_BASIC>(
+            edition,
+            text,
+            start,
+            DetachedMarksMachine::new(edition),
+            detached_marks_trigger,
+            acct,
+            emit,
+        ),
+        RuleId::EXCESSIVE_MARKS_V1 => run_single_machine::<_, CTX_NONE>(
+            edition,
+            text,
+            start,
+            ExcessiveMarksMachine::new(edition),
+            |scalar, facts| excessive_marks_trigger(edition, scalar, facts),
+            acct,
+            emit,
+        ),
+        _ => Err(Exhaustion::Internal),
+    }
+}
+
+/// Fused single-pass matcher dispatcher.
+pub(crate) struct FusedDispatcher {
+    edition: Edition,
+    start: Start,
+    enabled_stateless: u64,
+    enabled_stateful: u64,
+    active_state_mask: u64,
+    ctx_mode: CtxMode,
+    offset: usize,
+    ctx: SharedContext,
+    ctrl_tab_lf_cr: ControlsExceptTabLfCrMachine,
+    styled_exp: StyledExponentMachine,
+    source_controls: SourceControlsMachine,
+    cr: LineBreaksMachine,
+    line_breaks: LineBreaksMachine,
+    line_end_ws: LineEndWhitespaceMachine,
+    outer_ws: OuterWhitespaceMachine,
+    repeated_spaces: RepeatedSpacesMachine,
+    blank: BlankMachine,
+    tags: TagPayloadsMachine,
+    detached_marks: DetachedMarksMachine,
+    excessive_marks: ExcessiveMarksMachine,
+}
+
+impl FusedDispatcher {
+    pub(crate) const fn new(edition: Edition, start: Start, rule_mask: u64) -> Self {
+        let enabled_stateless = rule_mask & STATELESS_RULES_MASK;
+        let enabled_stateful = rule_mask & STEP3_STATEFUL_MASK;
+        // `blank@1` starts awake so it inspects scalar 0 and deactivates permanently on the first
+        // non-blank scalar.
+        let active_state_mask = enabled_stateful & rule_bit(RuleId::BLANK_V1);
+        let ctx_mode = if (enabled_stateful & BASIC_CTX_RULES) != 0 {
+            CtxMode::Basic
+        } else if (enabled_stateful & PREV_ONLY_CTX_RULES) != 0 {
+            CtxMode::PrevOnly
+        } else {
+            CtxMode::None
+        };
+        Self {
+            edition,
+            start,
+            enabled_stateless,
+            enabled_stateful,
+            active_state_mask,
+            ctx_mode,
+            offset: 0,
+            ctx: SharedContext::new(),
+            ctrl_tab_lf_cr: ControlsExceptTabLfCrMachine::new(),
+            styled_exp: StyledExponentMachine::new(edition),
+            source_controls: SourceControlsMachine::new(),
+            cr: LineBreaksMachine::new(true),
+            line_breaks: LineBreaksMachine::new(false),
+            line_end_ws: LineEndWhitespaceMachine::new(),
+            outer_ws: OuterWhitespaceMachine::new(),
+            repeated_spaces: RepeatedSpacesMachine::new(),
+            blank: BlankMachine::new(),
+            tags: TagPayloadsMachine::new(edition),
+            detached_marks: DetachedMarksMachine::new(edition),
+            excessive_marks: ExcessiveMarksMachine::new(edition),
+        }
+    }
+
+    #[inline]
+    fn set_active(&mut self, rule: RuleId, active: bool) {
+        let bit = rule_bit(rule);
+        if active {
+            self.active_state_mask |= bit;
+        } else {
+            self.active_state_mask &= !bit;
+        }
+    }
+
+    pub(crate) fn feed_str(
+        &mut self,
+        chunk: &str,
+        acct: &mut Accounting<'_>,
+        emit: &mut dyn FnMut(PolicyMatcher, Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+    ) -> Result<(), Exhaustion> {
+        let enabled_all = self.enabled_stateless | self.enabled_stateful;
+        if enabled_all == 0 {
+            return Ok(());
+        }
+        let edition = self.edition;
+        let start_mode = self.start;
+        let ctx_mode = self.ctx_mode;
+        let has_stateful = self.enabled_stateful != 0;
+        let has_stateless = self.enabled_stateless != 0;
+
+        // Fast path 1: rules whose trigger/stateless check never reads `ScalarFacts`
+        // (avoids `common_props.lookup` completely on non-matching scalars).
+        if (enabled_all & NEEDS_FACTS_FOR_TRIGGER_MASK) == 0 {
+            if !has_stateful {
+                let active_stateless = self.enabled_stateless;
+                for scalar in chunk.chars() {
+                    let at = self.offset;
+                    let end = at + scalar.len_utf8();
+                    let mut hits = char_only_stateless_hits(edition, scalar, active_stateless);
+                    if hits != 0 {
+                        let facts = ScalarFacts::of(edition, scalar);
+                        while hits != 0 {
+                            let idx = hits.trailing_zeros() as usize;
+                            if let Some(&rule) = RuleId::ALL.get(idx) {
+                                let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                                    emit(PolicyMatcher::Rule(rule), ev, a)
+                                };
+                                emit_stateless_hit(
+                                    edition,
+                                    rule,
+                                    scalar,
+                                    facts,
+                                    at..end,
+                                    acct,
+                                    &mut rule_emit,
+                                )?;
+                            }
+                            hits &= hits - 1;
+                        }
+                    }
+                    self.offset = end;
+                }
+                return Ok(());
+            }
+
+            // Char-only stateful rules: `cr@1`, `line-breaks@1`, `tag-payloads@1`.
+            let enabled_stateful = self.enabled_stateful;
+            let active_stateless = self.enabled_stateless;
+            for scalar in chunk.chars() {
+                let at = self.offset;
+                let end = at + scalar.len_utf8();
+                let mut triggers = 0u64;
+                if (enabled_stateful & rule_bit(RuleId::CR_V1)) != 0 && cr_trigger(scalar) {
+                    triggers |= rule_bit(RuleId::CR_V1);
+                }
+                if (enabled_stateful & rule_bit(RuleId::LINE_BREAKS_V1)) != 0
+                    && line_breaks_trigger(scalar)
+                {
+                    triggers |= rule_bit(RuleId::LINE_BREAKS_V1);
+                }
+                if (enabled_stateful & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0
+                    && tag_payloads_trigger(scalar)
+                {
+                    triggers |= rule_bit(RuleId::TAG_PAYLOADS_V1);
+                }
+                let wake = (triggers | self.active_state_mask) & enabled_stateful;
+                let mut hits = if has_stateless {
+                    char_only_stateless_hits(edition, scalar, active_stateless)
+                } else {
+                    0
+                };
+                if wake != 0 || hits != 0 {
+                    let facts = ScalarFacts::of(edition, scalar);
+                    if wake != 0 {
+                        if (wake & rule_bit(RuleId::CR_V1)) != 0 {
+                            let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                                emit(PolicyMatcher::Rule(RuleId::CR_V1), ev, a)
+                            };
+                            self.cr.push_scalar(
+                                scalar,
+                                facts,
+                                &self.ctx,
+                                at,
+                                end,
+                                acct,
+                                &mut rule_emit,
+                            )?;
+                            self.set_active(RuleId::CR_V1, !self.cr.is_idle());
+                        }
+                        if (wake & rule_bit(RuleId::LINE_BREAKS_V1)) != 0 {
+                            let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                                emit(PolicyMatcher::Rule(RuleId::LINE_BREAKS_V1), ev, a)
+                            };
+                            self.line_breaks.push_scalar(
+                                scalar,
+                                facts,
+                                &self.ctx,
+                                at,
+                                end,
+                                acct,
+                                &mut rule_emit,
+                            )?;
+                            self.set_active(RuleId::LINE_BREAKS_V1, !self.line_breaks.is_idle());
+                        }
+                        if (wake & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0 {
+                            let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                                emit(PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1), ev, a)
+                            };
+                            self.tags.push_scalar(
+                                scalar,
+                                facts,
+                                &self.ctx,
+                                at,
+                                end,
+                                acct,
+                                &mut rule_emit,
+                            )?;
+                            self.set_active(RuleId::TAG_PAYLOADS_V1, !self.tags.is_idle());
+                        }
+                    }
+                    while hits != 0 {
+                        let idx = hits.trailing_zeros() as usize;
+                        if let Some(&rule) = RuleId::ALL.get(idx) {
+                            let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                                emit(PolicyMatcher::Rule(rule), ev, a)
+                            };
+                            emit_stateless_hit(
+                                edition,
+                                rule,
+                                scalar,
+                                facts,
+                                at..end,
+                                acct,
+                                &mut rule_emit,
+                            )?;
+                        }
+                        hits &= hits - 1;
+                    }
+                }
+                if ctx_mode == CtxMode::PrevOnly {
+                    self.ctx.advance_prev_only(scalar);
+                }
+                self.offset = end;
+            }
+            return Ok(());
+        }
+
+        // Fast path 2: stateless-only subset requiring `ScalarFacts`.
+        if !has_stateful && has_stateless {
+            let active_stateless = self.enabled_stateless;
+            for scalar in chunk.chars() {
+                let at = self.offset;
+                let end = at + scalar.len_utf8();
+                let facts = ScalarFacts::of(edition, scalar);
+                let mut hits = stateless_hits(edition, scalar, facts, active_stateless);
+                while hits != 0 {
+                    let idx = hits.trailing_zeros() as usize;
+                    if let Some(&rule) = RuleId::ALL.get(idx) {
+                        let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                            emit(PolicyMatcher::Rule(rule), ev, a)
+                        };
+                        emit_stateless_hit(
+                            edition,
+                            rule,
+                            scalar,
+                            facts,
+                            at..end,
+                            acct,
+                            &mut rule_emit,
+                        )?;
+                    }
+                    hits &= hits - 1;
+                }
+                self.offset = end;
+            }
+            return Ok(());
+        }
+
+        // Full Step 3 fused path.
+        for scalar in chunk.chars() {
+            let at = self.offset;
+            let end = at + scalar.len_utf8();
+            let facts = ScalarFacts::of(edition, scalar);
+
+            let triggers = stateful_trigger_mask(edition, scalar, facts, self.enabled_stateful);
+            let wake = (triggers | self.active_state_mask) & self.enabled_stateful;
+            if wake != 0 {
+                macro_rules! step_rule {
+                    ($rule:expr, $machine:ident) => {
+                        if (wake & rule_bit($rule)) != 0 {
+                            let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                                emit(PolicyMatcher::Rule($rule), ev, a)
+                            };
+                            self.$machine
+                                .push_scalar(scalar, facts, &self.ctx, at, end, acct, &mut rule_emit)?;
+                            if self.$machine.is_permanently_done() {
+                                self.enabled_stateful &= !rule_bit($rule);
+                                self.active_state_mask &= !rule_bit($rule);
+                                if self.enabled_stateful == 0 && self.enabled_stateless == 0 {
+                                    return Ok(());
+                                }
+                            } else {
+                                self.set_active($rule, !self.$machine.is_idle());
+                            }
+                        }
+                    };
+                }
+                step_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, ctrl_tab_lf_cr);
+                step_rule!(RuleId::STYLED_ALPHANUMERICS_V1, styled_exp);
+                step_rule!(RuleId::SOURCE_CONTROLS_V1, source_controls);
+                step_rule!(RuleId::CR_V1, cr);
+                step_rule!(RuleId::LINE_BREAKS_V1, line_breaks);
+                step_rule!(RuleId::LINE_END_WHITESPACE_V1, line_end_ws);
+                step_rule!(RuleId::OUTER_WHITESPACE_V1, outer_ws);
+                step_rule!(RuleId::REPEATED_SPACES_V1, repeated_spaces);
+                step_rule!(RuleId::BLANK_V1, blank);
+                step_rule!(RuleId::TAG_PAYLOADS_V1, tags);
+                step_rule!(RuleId::DETACHED_MARKS_V1, detached_marks);
+                step_rule!(RuleId::EXCESSIVE_MARKS_V1, excessive_marks);
+            }
+
+            if has_stateless {
+                let mut hits = stateless_hits(edition, scalar, facts, self.enabled_stateless);
+                while hits != 0 {
+                    let idx = hits.trailing_zeros() as usize;
+                    if let Some(&rule) = RuleId::ALL.get(idx) {
+                        let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                            emit(PolicyMatcher::Rule(rule), ev, a)
+                        };
+                        emit_stateless_hit(
+                            edition,
+                            rule,
+                            scalar,
+                            facts,
+                            at..end,
+                            acct,
+                            &mut rule_emit,
+                        )?;
+                    }
+                    hits &= hits - 1;
+                }
+            }
+
+            match ctx_mode {
+                CtxMode::None => {}
+                CtxMode::PrevOnly => self.ctx.advance_prev_only(scalar),
+                CtxMode::Basic => self.ctx.advance_basic(scalar, facts, at),
+                CtxMode::Full => self.ctx.advance(scalar, facts, at, start_mode),
+            }
+            self.offset = end;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(
+        &mut self,
+        acct: &mut Accounting<'_>,
+        emit: &mut dyn FnMut(PolicyMatcher, Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+    ) -> Result<(), Exhaustion> {
+        let end = self.offset;
+        let active = self.active_state_mask & self.enabled_stateful;
+        if active == 0 {
+            return Ok(());
+        }
+        macro_rules! finish_rule {
+            ($rule:expr, $machine:ident) => {
+                if (active & rule_bit($rule)) != 0 {
+                    let mut rule_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                        emit(PolicyMatcher::Rule($rule), ev, a)
+                    };
+                    self.$machine.finish(end, acct, &mut rule_emit)?;
+                }
+            };
+        }
+        finish_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, ctrl_tab_lf_cr);
+        finish_rule!(RuleId::STYLED_ALPHANUMERICS_V1, styled_exp);
+        finish_rule!(RuleId::SOURCE_CONTROLS_V1, source_controls);
+        finish_rule!(RuleId::CR_V1, cr);
+        finish_rule!(RuleId::LINE_BREAKS_V1, line_breaks);
+        finish_rule!(RuleId::LINE_END_WHITESPACE_V1, line_end_ws);
+        finish_rule!(RuleId::OUTER_WHITESPACE_V1, outer_ws);
+        finish_rule!(RuleId::REPEATED_SPACES_V1, repeated_spaces);
+        finish_rule!(RuleId::BLANK_V1, blank);
+        finish_rule!(RuleId::TAG_PAYLOADS_V1, tags);
+        finish_rule!(RuleId::DETACHED_MARKS_V1, detached_marks);
+        finish_rule!(RuleId::EXCESSIVE_MARKS_V1, excessive_marks);
+        self.active_state_mask = 0;
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "edition-u18"))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::{Class, range_value};
+
+    /// Verify that every scalar any Step 3 rule can match standalone (or in trigger position)
+    /// sets either its stateless hit bit or its stateful trigger bit.
+    #[test]
+    fn step3_trigger_tables_are_conservative_over_all_scalars() {
+        let edition = Edition::U18_0_2026;
+        let tables = edition.tables();
+        let unicode = edition.unicode();
+        let all_step3 = FUSED_RULES_MASK;
+        let all_stateless = STATELESS_RULES_MASK;
+        let all_stateful = STEP3_STATEFUL_MASK;
+
+        for ch in '\0'..=char::MAX {
+            let facts = ScalarFacts::of(edition, ch);
+            let classes = facts.classes;
+            let hits = stateless_hits(edition, ch, facts, all_stateless);
+            let trig = stateful_trigger_mask(edition, ch, facts, all_stateful);
+            let covered = hits | trig;
+
+            // Char-only stateless fast path must agree with `stateless_hits` on char-only rules.
+            let char_only_mask = all_stateless & !NEEDS_FACTS_FOR_TRIGGER_MASK;
+            assert_eq!(
+                char_only_stateless_hits(edition, ch, char_only_mask),
+                hits & char_only_mask,
+                "char-only stateless mismatch at U+{:04X}",
+                u32::from(ch)
+            );
+
+            // Stateless checks
+            if classes.contains(Class::BidiControl)
+                && !super::super::context::is_direction_mark(ch)
+            {
+                assert_ne!(
+                    covered & rule_bit(RuleId::BIDI_CONTROLS_V1),
+                    0,
+                    "bidi-controls@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if super::super::context::is_direction_mark(ch) {
+                assert_ne!(
+                    covered & rule_bit(RuleId::DIRECTION_MARKS_V1),
+                    0,
+                    "direction-marks@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if classes.contains(Class::Control) {
+                assert_ne!(covered & rule_bit(RuleId::CONTROLS_V1), 0);
+                if ch != '\n' {
+                    assert_ne!(covered & rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1), 0);
+                    if ch != '\t' {
+                        assert_ne!(covered & rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1), 0);
+                        assert_ne!(covered & rule_bit(RuleId::SOURCE_CONTROLS_V1), 0);
+                    }
+                }
+            }
+            if range_value(tables.styled_compatibility, ch).is_some() {
+                assert_ne!(
+                    covered & rule_bit(RuleId::STYLED_ALPHANUMERICS_V1),
+                    0,
+                    "styled-alphanumerics@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if ch != '\u{3000}' && range_value(tables.width_forms, ch) {
+                assert_ne!(
+                    covered & rule_bit(RuleId::WIDTH_FORMS_V1),
+                    0,
+                    "width-forms@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if classes.contains(Class::PrivateUse) {
+                assert_ne!(covered & rule_bit(RuleId::PRIVATE_USE_V1), 0);
+            }
+            if classes.contains(Class::Unassigned) || classes.contains(Class::Noncharacter) {
+                assert_ne!(covered & rule_bit(RuleId::UNASSIGNED_V1), 0);
+            }
+            if ch == '\u{FFFC}' {
+                assert_ne!(covered & rule_bit(RuleId::OBJECT_REPLACEMENTS_V1), 0);
+            }
+            if ch == '\u{FFFD}' {
+                assert_ne!(covered & rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1), 0);
+            }
+            if ch == '\u{00AD}' {
+                assert_ne!(covered & rule_bit(RuleId::SOFT_HYPHENS_V1), 0);
+            }
+            if matches!(ch, '\u{2010}' | '\u{2011}') {
+                assert_ne!(covered & rule_bit(RuleId::HYPHEN_VARIANTS_V1), 0);
+            }
+            if tables
+                .latin_ligatures
+                .iter()
+                .any(|&(lig, _)| lig == u32::from(ch))
+            {
+                assert_ne!(covered & rule_bit(RuleId::LATIN_LIGATURES_V1), 0);
+            }
+
+            // Stateful checks
+            if ch == '\r' {
+                assert_ne!(covered & rule_bit(RuleId::CR_V1), 0);
+            }
+            if super::super::context::is_line_break(ch) {
+                assert_ne!(covered & rule_bit(RuleId::LINE_BREAKS_V1), 0);
+            }
+            if super::super::context::is_line_end_space(edition, ch) {
+                assert_ne!(covered & rule_bit(RuleId::LINE_END_WHITESPACE_V1), 0);
+            }
+            if super::super::context::is_outer_whitespace(edition, ch) {
+                assert_ne!(covered & rule_bit(RuleId::OUTER_WHITESPACE_V1), 0);
+            }
+            if super::super::context::is_horizontal_whitespace(edition, ch) {
+                assert_ne!(covered & rule_bit(RuleId::REPEATED_SPACES_V1), 0);
+            }
+            if classes.contains(Class::TagPayload) {
+                assert_ne!(covered & rule_bit(RuleId::TAG_PAYLOADS_V1), 0);
+            }
+            let extender = unicode.is_grapheme_extender(ch);
+            if (extender || unicode.is_mark(ch))
+                && !(ch == '\u{200D}' || (extender && classes.contains(Class::Format)))
+            {
+                assert_ne!(
+                    covered & rule_bit(RuleId::DETACHED_MARKS_V1),
+                    0,
+                    "detached-marks@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if unicode.is_mark(ch) || unicode.decomposition_values(ch).unwrap().is_some() {
+                assert_ne!(
+                    covered & rule_bit(RuleId::EXCESSIVE_MARKS_V1),
+                    0,
+                    "excessive-marks@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            assert_eq!(covered & !all_step3, 0);
+        }
+    }
+}
