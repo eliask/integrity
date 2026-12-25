@@ -896,3 +896,40 @@ fn reading_repair_sources_allocates_nothing() {
         accepted.repairs()
     );
 }
+
+/// `MeasureStream` performs zero heap allocations on valid UTF-8 across chunk splits.
+#[test]
+fn measure_stream_allocates_nothing_on_valid_utf8() {
+    use text_policy::stream::{MeasureStream, StreamEncoding};
+
+    let ascii = "Hello, world! This is clean ASCII text.\n".repeat(64);
+    let c_tabs = "int main(void) {\n\treturn 0;\n}\n".repeat(64);
+    let unicode = "caf\u{00E9} \u{0915}\u{094D}\u{0937} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{0600}abc\n".repeat(32);
+
+    for (label, text) in [("ascii", ascii), ("c_tabs", c_tabs), ("unicode", unicode)] {
+        let bytes = text.as_bytes();
+        for split in [0usize, 1, 7, 65_536] {
+            let (measured, stats) = run_with_probe(None, || {
+                let mut stream = MeasureStream::new(
+                    Edition::U18_0_2026,
+                    StreamEncoding::Utf8,
+                    text_policy::BomMode::Text,
+                );
+                if split == 0 {
+                    stream.feed(bytes).unwrap();
+                } else {
+                    for chunk in bytes.chunks(split) {
+                        stream.feed(chunk).unwrap();
+                    }
+                }
+                stream.finish().unwrap()
+            });
+            assert_eq!(measured.bytes, bytes.len() as u64, "{label} split={split}");
+            assert_eq!(
+                (stats.alloc_calls, stats.total_requested),
+                (0, 0),
+                "{label} split={split}: allocated on valid UTF-8"
+            );
+        }
+    }
+}

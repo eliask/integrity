@@ -570,3 +570,47 @@ fn empty_and_bom_only_inputs() {
         );
     }
 }
+
+#[test]
+fn utf8_invalid_spans_match_maximal_subpart_after_single_pass_validation() {
+    let strip = BomMode::StripEncodedSignature;
+    let keep = BomMode::Text;
+    let err = |start, end| -> Failure { (start..end, EncodingErrorKind::InvalidUtf8) };
+
+    type Utf8Case<'a> = (&'a [u8], BomMode, Failure, Option<Range<usize>>);
+    let cases: &[Utf8Case<'_>] = &[
+        // Lone continuation and invalid starter bytes
+        (b"\x80", keep, err(0, 1), None),
+        (b"a\xFFb", keep, err(1, 2), None),
+        // Overlong 2-, 3-, and 4-byte sequences
+        (b"\xC0\xAF", keep, err(0, 1), None),
+        (b"\xC1\xBF", keep, err(0, 1), None),
+        (b"\xE0\x9F\x80", keep, err(0, 1), None),
+        (b"\xF0\x8F\x80\x80", keep, err(0, 1), None),
+        // UTF-16 surrogate encoded in UTF-8 and > U+10FFFF
+        (b"\xED\xA0\x80", keep, err(0, 1), None),
+        (b"\xF4\x90\x80\x80", keep, err(0, 1), None),
+        // Truncated 2-, 3-, and 4-byte valid prefixes at EOF
+        (b"x\xC2", keep, err(1, 2), None),
+        (b"x\xE2\x82", keep, err(1, 3), None),
+        (b"x\xF0\x9F\x98", keep, err(1, 4), None),
+        // Valid prefix stopped by non-continuation byte
+        (b"\xE2\x82x", keep, err(0, 2), None),
+        (b"\xF0\x9F\x98x", keep, err(0, 3), None),
+        // BOM followed by invalid byte: admission records the leading signature on invalid
+        // encoding when the failure starts past it, except before `#!`, where the mark stays
+        // text as it does on valid input.
+        (b"\xEF\xBB\xBF\xFF", strip, err(3, 4), Some(0..3)),
+        (b"\xEF\xBB\xBF\xFF", keep, err(3, 4), None),
+        (b"\xEF\xBB\xBF#!\xFF", strip, err(5, 6), None),
+        // Truncated BOM
+        (b"\xEF\xBB", strip, err(0, 2), None),
+    ];
+    for (bytes, bom, expected_failure, expected_sig) in cases {
+        assert_eq!(
+            invalid(Input::Utf8Bytes(bytes), *bom, OPTIONS),
+            (expected_failure.clone(), expected_sig.clone()),
+            "{bytes:?}, {bom:?}"
+        );
+    }
+}

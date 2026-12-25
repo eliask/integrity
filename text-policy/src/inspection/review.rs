@@ -53,7 +53,7 @@ use crate::{
 mod json;
 
 pub use crate::c1::CodePageReadings;
-pub use json::write_json;
+pub use json::{write_complete_json_in_position_order, write_json};
 
 /// The classification this module implements. A change to which findings warrant attention
 /// changes this ID.
@@ -1735,6 +1735,9 @@ type LineColumn = (u64, u64);
 
 /// The 1-based line and column, in scalars, of the start of each location, in one pass.
 fn line_columns(text: &str, shown: &[Loc]) -> Result<Vec<(u32, LineColumn)>, Exhaustion> {
+    if shown.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut starts: Vec<(u32, LineColumn)> = Vec::new();
     starts
         .try_reserve_exact(shown.len())
@@ -1748,6 +1751,9 @@ fn line_columns(text: &str, shown: &[Loc]) -> Result<Vec<(u32, LineColumn)>, Exh
         let at = u32::try_from(at).map_err(|_| Exhaustion::Internal)?;
         while let Some(entry) = pending.next_if(|entry| entry.0 <= at) {
             entry.1 = (line, column);
+        }
+        if pending.peek().is_none() {
+            break;
         }
         if scalar == '\n' {
             line += 1;

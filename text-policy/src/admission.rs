@@ -1178,25 +1178,20 @@ pub(crate) const fn is_contextual_trigger(scalar: char) -> bool {
 }
 
 /// The lengths of `text` in the four units, with `edition`'s grapheme clusters.
+///
+/// Routed through [`crate::stream::MeasureStream`] so whole-text and streaming measurement share
+/// one implementation.
 pub(crate) fn measure(edition: Edition, text: &str) -> Counts {
-    let mut boundaries = edition.unicode().grapheme_boundaries();
-    let mut graphemes = 0usize;
-    let mut utf16_units = 0usize;
-    let mut scalars = 0usize;
-    for scalar in text.chars() {
-        if boundaries.starts_cluster(scalar) {
-            graphemes += 1;
-        }
-        scalars += 1;
-        utf16_units += scalar.len_utf16();
-    }
-    Counts {
+    let mut stream = crate::stream::MeasureStream::utf8(edition);
+    stream.feed_str(text);
+    let measured = stream.finish_str();
+    measured.to_counts().unwrap_or(Counts {
         bytes: text.len(),
-        scalars,
-        utf16_units,
-        graphemes,
+        scalars: 0,
+        utf16_units: 0,
+        graphemes: 0,
         unicode_version: edition.unicode_version(),
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------------------------

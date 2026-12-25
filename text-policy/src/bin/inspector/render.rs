@@ -8,10 +8,9 @@ use std::io;
 use std::ops::Range;
 
 use text_policy::changes::Changes;
-use text_policy::inspection::Inspection;
 use text_policy::inspection::review::{
     Reason as ReviewReason, Review, ReviewClass, ReviewLocation, ReviewOutcome, ReviewRequest,
-    write_json,
+    write_complete_json_in_position_order, write_json,
 };
 use text_policy::transform::{Manual, Recipe, Transformed};
 use text_policy::{
@@ -3675,7 +3674,7 @@ pub(super) fn measure(
     edition: Edition,
     source: &Source<'_>,
     input: &[u8],
-    inspection: Result<&Inspection, &EncodingFailure>,
+    counts: Result<&Counts, &EncodingFailure>,
 ) -> Result<Status, (u8, String)> {
     let style = Style {
         edition,
@@ -3684,10 +3683,10 @@ pub(super) fn measure(
     report(out, args, head, &source.paths(), |out, args, cut| {
         if args.format.json() {
             json_edition(out, edition, cut)?;
-            match inspection {
-                Ok(inspection) => {
+            match counts {
+                Ok(counts) => {
                     out.write_str(",\"counts\":")?;
-                    records::counts(out, inspection.counts())?;
+                    records::counts(out, counts)?;
                 }
                 Err(failure) => {
                     out.write_str(",\"failure\":{\"location\":")?;
@@ -3707,22 +3706,22 @@ pub(super) fn measure(
             }
             return Ok(());
         }
-        match inspection {
-            Ok(inspection) => {
+        match counts {
+            Ok(measured) => {
                 if text(args) {
                     // The input's own bytes; the counts are of the decoded text, whose bytes are
                     // UTF-8, as a limit counts them.
-                    let mut counts = String::new();
-                    human_counts(&mut counts, inspection.counts())?;
+                    let mut text_counts = String::new();
+                    human_counts(&mut text_counts, measured)?;
                     if args.encoding == super::InputEncoding::Utf8 {
-                        write!(out, " | input {counts}")?;
+                        write!(out, " | input {text_counts}")?;
                     } else {
                         write!(
                             out,
                             " | input {} byte{}; decoded {}",
                             input.len(),
                             s(input.len()),
-                            counts.replacen(" byte", " UTF-8 byte", 1)
+                            text_counts.replacen(" byte", " UTF-8 byte", 1)
                         )?;
                     }
                     // measure checks the encoding alone, which a reader may take for more.
@@ -3851,18 +3850,18 @@ pub(super) fn review(
         }
         if args.format.json() {
             out.write_str(",\"review\":")?;
-            let record = match result {
+            match result {
                 // The review keeps its best-ranked locations; the report lists them in position
                 // order.
                 Ok(review) => {
                     let kept = cut.keep(review.locations().items().len(), usize::MAX, 0);
-                    Ok(ReviewOutcome::Complete(
-                        review.truncated(kept).in_position_order(),
-                    ))
+                    write_complete_json_in_position_order(out, review, kept, true)?;
                 }
-                Err((failure, ingress)) => Ok(ReviewOutcome::InvalidEncoding(*failure, ingress)),
-            };
-            write_json(out, request, &record, true)?;
+                Err((failure, ingress)) => {
+                    let record = Ok(ReviewOutcome::InvalidEncoding(*failure, ingress));
+                    write_json(out, request, &record, true)?;
+                }
+            }
             file_checks(out, args, edition, &source.display, &mut locator, checks)?;
             if args.full_source && cut.detail() {
                 json_source(out, "source", input)?;
