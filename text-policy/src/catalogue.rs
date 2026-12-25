@@ -228,6 +228,14 @@ pub fn attached_after_whitespace() -> &'static Explanation {
     &text::REASONS[text::REPAIR_CONFLICT_ATTACHED_AFTER_WHITESPACE]
 }
 
+/// The explanation of an emoji outside a repertoire of writing-system packs, none of which
+/// includes emoji: what [`Finding::explanation`](crate::Finding::explanation) gives instead of the
+/// repertoire's own, so the refusal names the repertoire that takes it.
+#[allow(clippy::indexing_slicing)] // The index is a generated name for an entry.
+pub fn emoji_outside_packs() -> &'static Explanation {
+    &text::REASONS[text::REPERTOIRE_EMOJI]
+}
+
 /// The explanation of a U+FEFF anywhere but at the very start of an input, which a rule matched:
 /// an old spelling of a word joiner, or the signature of a file joined onto another. What
 /// [`Finding::explanation`](crate::Finding::explanation) gives instead of the rule's own.

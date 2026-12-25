@@ -15,7 +15,7 @@ use text_policy::inspection::review::{
 };
 use text_policy::transform::{Manual, Recipe, Transformed};
 use text_policy::{
-    Accepted, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
+    Accepted, Action, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
     EncodingFailure, Finding, Input, LimitBounds, Location, MatchKind, OffsetUnit, OperationError,
     Options, PackId, PackSet, Policy, PolicyBuilder, Reason, Refused, Repertoire, Resource, RuleId,
     Subject, Unit, Violation, catalogue, escape,
@@ -2410,6 +2410,17 @@ fn repertoire_remedy(edition: Edition, scalar: char, script: &str) -> String {
         named => named,
     };
     match covering.as_slice() {
+        // No pack includes emoji: name the repertoire that takes them.
+        [] if PolicyBuilder::new(edition)
+            .action(RuleId::EMOJI_V1, Action::Reject)
+            .build()
+            .ok()
+            .and_then(|policy| policy.admit(Input::str(text), &Options::for_max_input(4)).ok())
+            .is_some_and(|admission| matches!(admission, Admission::Refuse(_))) =>
+        {
+            "; no pack includes emoji: a policy whose repertoire is any, such as label@1:any, takes it"
+                .to_owned()
+        }
         [] => format!(
             "; no pack covers {what}, so only a field that accepts any writing system takes it"
         ),

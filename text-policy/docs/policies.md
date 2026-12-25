@@ -341,6 +341,8 @@ Pass `Repertoire::packs(PackSet::new([PackId::LATIN_TEXT_V1, PackId::GREEK_TEXT_
 
 No pack covers Arabic, Persian, Hebrew, Devanagari, Thai or the many other writing systems whose spelling models nobody has reviewed here yet, and the Latin pack lacks the multi-scalar spellings of languages such as Yoruba. For those fields keep the unrestricted repertoire, the default, which every preset accepts: the rules still refuse hidden, direction-changing and control characters. A pack for a writing system arrives only with a reviewed spelling model, real positive and negative examples, a corpus comparison and a reviewer.
 
+No pack includes emoji either, on purpose: a pack is a writing system's spelling, and emoji, with their joiners, selectors, skin tones and flags, are none. A field restricted to packs therefore refuses every emoji, and a repertoire cannot add characters to a pack. To take emoji, a field accepts any writing system: the preset with no packs, as `label@1:any`, or a custom policy with the rules the field needs, whose pinned `tp1:` string has `any` as its repertoire. `mixed-script-words@1`, which `label@1` selects, still refuses a word that mixes writing systems. The refusal of an emoji under packs names both ways. [Policy strings](../spec/policy-string-1.md)
+
 - **Every pack**
   - **Scripts.** The shared characters, whatever the script
   - **Spelling model.** Single scalars

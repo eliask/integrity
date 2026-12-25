@@ -63,6 +63,8 @@ REPERTOIRE_DOC_KEYS = (RULE_KEYS - {"next_step", "noun", "found"}) | {"docs_fiel
 # reason, resource and check it reports to one of these, so a missing entry fails its build.
 REASON_IDS = [
     "repertoire:outside_repertoire",
+    # A finding's explanation for an emoji outside the packs.
+    "repertoire:emoji",
     "repertoire:unsupported_spelling",
     "repertoire:invalid_mark_sequence",
     "repertoire:ideographic_space_context",

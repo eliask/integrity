@@ -9,8 +9,8 @@
 
 use text_policy::{
     Action, Admission, BomMode, Check, Edition, Input, LimitBounds, Location, OperationError,
-    Options, PackId, Policy, PolicyBuilder, PresetId, Reason, Refused, Repertoire, Resource,
-    RuleId, Unit, catalogue,
+    Options, PackId, PackSet, Policy, PolicyBuilder, PresetId, Reason, Refused, Repertoire,
+    Resource, RuleId, Unit, catalogue,
 };
 
 fn edition() -> Edition {
@@ -416,4 +416,37 @@ fn a_line_end_trim_conflict_names_the_character_it_would_attach_and_its_place() 
     let findings = refused.findings(policy.edition());
     let (scalar, at) = findings.get(0).unwrap().edited().unwrap();
     assert_eq!((scalar, at), ('\u{0301}', Location::Exact(5..7)));
+}
+
+/// An emoji under writing-system packs, none of which includes emoji, is explained with the two
+/// ways a field can take it, both of the unrestricted repertoire; a letter of another writing
+/// system keeps the repertoire's own explanation.
+#[test]
+fn an_emoji_outside_the_packs_names_the_repertoire_that_takes_it() {
+    let latin = PolicyBuilder::new(edition())
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+        .build()
+        .unwrap();
+    let refused = refuse(&latin, "Ada \u{1F469}\u{200D}\u{1F4BB} \u{0434}");
+    let ids: Vec<&str> = refused
+        .findings(edition())
+        .iter()
+        .map(|finding| finding.explanation().unwrap().id)
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "repertoire:emoji",
+            "repertoire:outside_repertoire",
+            "repertoire:emoji",
+            "repertoire:outside_repertoire",
+        ]
+    );
+    let emoji = catalogue::emoji_outside_packs();
+    assert!(
+        emoji.next_step.contains("repertoire is any"),
+        "{}",
+        emoji.next_step
+    );
 }

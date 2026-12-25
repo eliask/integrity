@@ -414,13 +414,20 @@ pub(crate) static PACKS: [PackText; 4] = [
 ];
 
 /// The reasons that are not a rule; each index has a name below.
-pub(crate) static REASONS: [Explanation; 25] = [
+pub(crate) static REASONS: [Explanation; 26] = [
     Explanation {
         id: "repertoire:outside_repertoire",
         explanation: "A character from a writing system or symbol set this field does not accept.",
         next_step: "Remove the character, or replace it with one the field accepts.",
         noun: "a character this field does not accept",
         found: "contains a character this field does not accept",
+    },
+    Explanation {
+        id: "repertoire:emoji",
+        explanation: "An emoji, which no writing-system pack includes, so a field restricted to packs refuses it.",
+        next_step: "Remove the emoji, or let the field accept any writing system, the only repertoire that takes emoji: the same preset with no packs, or a custom policy whose repertoire is any. No policy adds emoji to a pack.",
+        noun: "an emoji this field does not accept",
+        found: "contains an emoji this field does not accept",
     },
     Explanation {
         id: "repertoire:unsupported_spelling",
@@ -593,30 +600,31 @@ pub(crate) static REASONS: [Explanation; 25] = [
 ];
 
 pub(crate) const REPERTOIRE_OUTSIDE_REPERTOIRE: usize = 0;
-pub(crate) const REPERTOIRE_UNSUPPORTED_SPELLING: usize = 1;
-pub(crate) const REPERTOIRE_INVALID_MARK_SEQUENCE: usize = 2;
-pub(crate) const REPERTOIRE_IDEOGRAPHIC_SPACE_CONTEXT: usize = 3;
-pub(crate) const REPAIR_CONFLICT_STILL_MATCHES: usize = 4;
-pub(crate) const REPAIR_CONFLICT_CHANGES_GRAPHEME_SEGMENTATION: usize = 5;
-pub(crate) const REPAIR_CONFLICT_ATTACHED_AFTER_WHITESPACE: usize = 6;
-pub(crate) const LIMIT_MAX: usize = 7;
-pub(crate) const LIMIT_MIN: usize = 8;
-pub(crate) const INVALID_ENCODING_INVALID_UTF8: usize = 9;
-pub(crate) const INVALID_ENCODING_UNPAIRED_HIGH_SURROGATE: usize = 10;
-pub(crate) const INVALID_ENCODING_UNPAIRED_LOW_SURROGATE: usize = 11;
-pub(crate) const INVALID_ENCODING_ODD_UTF16_BYTE_LENGTH: usize = 12;
-pub(crate) const RESOURCE_INPUT: usize = 13;
-pub(crate) const RESOURCE_OUTPUT: usize = 14;
-pub(crate) const RESOURCE_STORAGE: usize = 15;
-pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 16;
-pub(crate) const SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT: usize = 17;
-pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 18;
-pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 19;
-pub(crate) const MATCH_VIRAMA_JOINER_PAIR: usize = 20;
-pub(crate) const MATCH_CHILLU_NON_JOINER: usize = 21;
-pub(crate) const MATCH_VIRAMA_ZERO_WIDTH_SPACE: usize = 22;
-pub(crate) const MATCH_OL_CHIKI_NON_JOINER: usize = 23;
-pub(crate) const MATCH_SINHALA_VOWEL_SIGN_NON_JOINER: usize = 24;
+pub(crate) const REPERTOIRE_EMOJI: usize = 1;
+pub(crate) const REPERTOIRE_UNSUPPORTED_SPELLING: usize = 2;
+pub(crate) const REPERTOIRE_INVALID_MARK_SEQUENCE: usize = 3;
+pub(crate) const REPERTOIRE_IDEOGRAPHIC_SPACE_CONTEXT: usize = 4;
+pub(crate) const REPAIR_CONFLICT_STILL_MATCHES: usize = 5;
+pub(crate) const REPAIR_CONFLICT_CHANGES_GRAPHEME_SEGMENTATION: usize = 6;
+pub(crate) const REPAIR_CONFLICT_ATTACHED_AFTER_WHITESPACE: usize = 7;
+pub(crate) const LIMIT_MAX: usize = 8;
+pub(crate) const LIMIT_MIN: usize = 9;
+pub(crate) const INVALID_ENCODING_INVALID_UTF8: usize = 10;
+pub(crate) const INVALID_ENCODING_UNPAIRED_HIGH_SURROGATE: usize = 11;
+pub(crate) const INVALID_ENCODING_UNPAIRED_LOW_SURROGATE: usize = 12;
+pub(crate) const INVALID_ENCODING_ODD_UTF16_BYTE_LENGTH: usize = 13;
+pub(crate) const RESOURCE_INPUT: usize = 14;
+pub(crate) const RESOURCE_OUTPUT: usize = 15;
+pub(crate) const RESOURCE_STORAGE: usize = 16;
+pub(crate) const SIGNATURE_BYTE_ORDER_MARK: usize = 17;
+pub(crate) const SIGNATURE_BYTE_ORDER_MARK_INSIDE_TEXT: usize = 18;
+pub(crate) const MATCH_MARK_AFTER_JOINER: usize = 19;
+pub(crate) const MATCH_REPEATED_WORD_BREAK: usize = 20;
+pub(crate) const MATCH_VIRAMA_JOINER_PAIR: usize = 21;
+pub(crate) const MATCH_CHILLU_NON_JOINER: usize = 22;
+pub(crate) const MATCH_VIRAMA_ZERO_WIDTH_SPACE: usize = 23;
+pub(crate) const MATCH_OL_CHIKI_NON_JOINER: usize = 24;
+pub(crate) const MATCH_SINHALA_VOWEL_SIGN_NON_JOINER: usize = 25;
 
 /// In `review::Reason::ALL` order.
 pub(crate) static REVIEW_REASONS: [Explanation; 41] = [
