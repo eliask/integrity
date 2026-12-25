@@ -587,7 +587,7 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
         pack_label = f"{name.lower().replace('_', '-')}-text@1"
         print(f"{pack_label}  +{added} -{len(changes) - added}")
         for admitted, cp, unicode_name in changes:
-            print(f"  {'+' if admitted else '-'} U+{cp:04X} {chr(cp)} {unicode_name}")
+            print(f"  {'+' if admitted else '-'} U+{cp:04X} {unicode_name}")
 
     def decompose(cp):
         if cp not in canonical:

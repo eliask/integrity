@@ -105,6 +105,12 @@ fn generate_policy_tables(root: &Path, input: &Path, working: &Path) -> io::Resu
         .arg(input)
         .arg(working.join("generated_properties.rs"))
         .arg(working.join("transform_tables.rs")))?;
+    // The audit is printed to a console, whose encoding on Windows cannot show every character,
+    // so it names characters by code point and name only.
+    assert!(
+        properties.stdout.is_ascii(),
+        "the policy-table audit printed a non-ASCII byte"
+    );
     let audit = String::from_utf8_lossy(&properties.stdout);
     assert_eq!(
         audit
@@ -121,17 +127,17 @@ fn generate_policy_tables(root: &Path, input: &Path, working: &Path) -> io::Resu
     assert!(
         audit
             .lines()
-            .any(|line| line == "  + U+02BB ʻ MODIFIER LETTER TURNED COMMA")
+            .any(|line| line == "  + U+02BB MODIFIER LETTER TURNED COMMA")
     );
     assert!(
         audit
             .lines()
-            .any(|line| line == "  + U+02BC ʼ MODIFIER LETTER APOSTROPHE")
+            .any(|line| line == "  + U+02BC MODIFIER LETTER APOSTROPHE")
     );
     assert!(
         audit
             .lines()
-            .any(|line| line == "  + U+3007 〇 IDEOGRAPHIC NUMBER ZERO")
+            .any(|line| line == "  + U+3007 IDEOGRAPHIC NUMBER ZERO")
     );
     Ok(())
 }
