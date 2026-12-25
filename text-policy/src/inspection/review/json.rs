@@ -185,7 +185,11 @@ fn location(
     location: &ReviewLocation,
     ascii: bool,
 ) -> fmt::Result {
-    write!(out, "{{\"class\":{},\"code_page_readings\":", location.class().number())?;
+    write!(
+        out,
+        "{{\"class\":{},\"code_page_readings\":",
+        location.class().number()
+    )?;
     match location.code_page_readings() {
         Some(readings) => {
             out.write_str("{\"cp850\":")?;

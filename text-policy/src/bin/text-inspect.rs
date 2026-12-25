@@ -3508,9 +3508,7 @@ fn run_one(
             label,
             recipe,
         } => run_admission(out, args, label, policy, recipe.as_deref(), source, stdout),
-        Check::Target(direction, edition) => {
-            run_target(out, args, source, *direction, *edition)
-        }
+        Check::Target(direction, edition) => run_target(out, args, source, *direction, *edition),
     }
 }
 

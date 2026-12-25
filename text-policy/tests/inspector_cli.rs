@@ -3972,7 +3972,9 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
         "{report}"
     );
     assert!(
-        report.contains("    what to do: Remove the direction control so text displays in stored order."),
+        report.contains(
+            "    what to do: Remove the direction control so text displays in stored order."
+        ),
         "{report}"
     );
     // The excerpt is bounded; the rest is the headline, the advice and the clean preview line.
@@ -7473,11 +7475,15 @@ fn c1_controls_name_code_page_readings_and_manual_commands() {
     );
     let policy = text(&pipe(&["--policy", "prose@1", "-"], input.as_bytes())).to_owned();
     assert!(
-        policy.contains("text-inspect clean --policy prose@1 --replace U+0082=U+201A --replace U+008A=U+0160 -"),
+        policy.contains(
+            "text-inspect clean --policy prose@1 --replace U+0082=U+201A --replace U+008A=U+0160 -"
+        ),
         "{policy}"
     );
     assert!(
-        policy.contains("text-inspect clean --policy prose@1 --replace U+0082=U+00E9 --replace U+008A=U+00E8 -"),
+        policy.contains(
+            "text-inspect clean --policy prose@1 --replace U+0082=U+00E9 --replace U+008A=U+00E8 -"
+        ),
         "{policy}"
     );
     let detail = text(&pipe(&["--detail", "-"], "a\u{008D}b\n".as_bytes())).to_owned();
@@ -7502,7 +7508,10 @@ fn quiet_batch_text_omits_only_clean_inputs() {
 
     // Single clear input still says it is clear.
     let single = text(&run(&["clean1.txt"])).to_owned();
-    assert!(single.starts_with("clean1.txt: no inspection warnings\n"), "{single}");
+    assert!(
+        single.starts_with("clean1.txt: no inspection warnings\n"),
+        "{single}"
+    );
 
     // Multi-file all-clean batch prints only the summary line.
     let all_clean = run(&["clean1.txt", "clean2.txt"]);
@@ -7547,16 +7556,32 @@ fn quiet_batch_text_omits_only_clean_inputs() {
 
     // measure still prints every input.
     let measured = text(&run(&["measure", "clean1.txt", "clean2.txt"])).to_owned();
-    assert!(measured.contains("clean1.txt: measure: valid UTF-8"), "{measured}");
-    assert!(measured.contains("clean2.txt: measure: valid UTF-8"), "{measured}");
+    assert!(
+        measured.contains("clean1.txt: measure: valid UTF-8"),
+        "{measured}"
+    );
+    assert!(
+        measured.contains("clean2.txt: measure: valid UTF-8"),
+        "{measured}"
+    );
 
     // JSON, JSONL, GitHub and SARIF remain unchanged (clean inputs still present).
     let json = text(&run(&["--format", "json", "clean1.txt", "clean2.txt"])).to_owned();
-    assert!(json.contains("\"path\":\"clean1.txt\"") && json.contains("\"path\":\"clean2.txt\""), "{json}");
+    assert!(
+        json.contains("\"path\":\"clean1.txt\"") && json.contains("\"path\":\"clean2.txt\""),
+        "{json}"
+    );
     let jsonl = text(&run(&["--format", "jsonl", "clean1.txt", "clean2.txt"])).to_owned();
-    assert!(jsonl.contains("\"path\":\"clean1.txt\"") && jsonl.contains("\"path\":\"clean2.txt\""), "{jsonl}");
+    assert!(
+        jsonl.contains("\"path\":\"clean1.txt\"") && jsonl.contains("\"path\":\"clean2.txt\""),
+        "{jsonl}"
+    );
     let github = text(&run(&["--format", "github", "clean1.txt", "warn.txt"])).to_owned();
-    assert!(github.contains("checked 2 inputs (1 annotation): 1 flagged, 1 clear\n- flagged: `warn.txt`"), "{github}");
+    assert!(
+        github
+            .contains("checked 2 inputs (1 annotation): 1 flagged, 1 clear\n- flagged: `warn.txt`"),
+        "{github}"
+    );
     let sarif = text(&run(&["--format", "sarif", "clean1.txt", "warn.txt"])).to_owned();
     assert!(sarif.contains("\"uri\":\"warn.txt\""), "{sarif}");
 
@@ -7570,8 +7595,5 @@ fn replacement_character_warns_with_recovery_advice() {
         report.contains("warning[replacement-character]: U+FFFD REPLACEMENT CHARACTER"),
         "{report}"
     );
-    assert!(
-        report.contains("original character is lost"),
-        "{report}"
-    );
+    assert!(report.contains("original character is lost"), "{report}");
 }

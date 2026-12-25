@@ -1460,7 +1460,13 @@ impl Classifier<'_> {
                 .transpose()?;
             let scalars = kept_scalars(extent)?;
             let code_page_readings = (loc.reason == Reason::C1Control)
-                .then(|| scalars.items().first().copied().and_then(crate::c1::readings))
+                .then(|| {
+                    scalars
+                        .items()
+                        .first()
+                        .copied()
+                        .and_then(crate::c1::readings)
+                })
                 .flatten();
             locations.push(ReviewLocation {
                 reason: loc.reason,
