@@ -4215,10 +4215,11 @@ fn writing_to_a_file_never_loses_text() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// No pass headline reads as clean while the default review warns or the accepted text differs
-/// from the file: a pass says how many places the review warns about and the command that shows
-/// them, and a repaired pass that wrote nothing says how to write the accepted text. The policy
-/// alone decides the exit status.
+/// No pass headline reads as clean while the default review of the accepted text warns or did
+/// not finish, or the accepted text differs from the file: a pass says how many places the
+/// review warns about and the command that shows them, or that the review did not finish and
+/// why, and a repaired pass that wrote nothing says how to write the accepted text. What a repair
+/// removed is not warned about again. The policy alone decides the exit status.
 #[test]
 fn a_pass_says_when_the_review_warns_and_how_to_write_a_repaired_text() {
     let dir = scratch(
@@ -4226,6 +4227,8 @@ fn a_pass_says_when_the_review_warns_and_how_to_write_a_repaired_text() {
         &[
             ("paypal.txt", "Pay at p\u{0430}ypal.com\n".as_bytes()),
             ("crlf.txt", b"one\r\ntwo\r\n"),
+            ("ignore.txt", "ig\u{200B}nore\n".as_bytes()),
+            ("both.txt", "ig\u{200B}nore p\u{0430}ypal\n".as_bytes()),
         ],
     );
     let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
@@ -4235,6 +4238,36 @@ fn a_pass_says_when_the_review_warns_and_how_to_write_a_repaired_text() {
         text(&lookalike),
         "paypal.txt: prose@1: requirements met; the review warns about 1 place (run text-inspect \
          paypal.txt)\n"
+    );
+    // The repair removed the only place the review would warn about.
+    let removed = run(&["--policy", "prose@1", "ignore.txt"]);
+    assert_eq!(removed.status.code(), Some(0));
+    assert!(
+        text(&removed)
+            .starts_with("ignore.txt: prose@1: accepted with 1 repair (the output differs)\n"),
+        "{}",
+        text(&removed)
+    );
+    // The accepted text still holds a lookalike letter.
+    let left = run(&["--policy", "prose@1", "both.txt"]);
+    assert!(
+        text(&left).starts_with(
+            "both.txt: prose@1: accepted with 1 repair (the output differs); the review warns \
+             about 1 place (run text-inspect both.txt)\n"
+        ),
+        "{}",
+        text(&left)
+    );
+    // A review a cap stopped says so, with the stop's reason.
+    let capped = run(&["--policy", "prose@1", "--storage-bytes", "0", "paypal.txt"]);
+    assert_eq!(capped.status.code(), Some(0));
+    assert!(
+        text(&capped).starts_with(
+            "paypal.txt: prose@1: requirements met; the review did not finish: needs more working \
+             storage than the 0-byte storage cap; raise --storage-bytes"
+        ),
+        "{}",
+        text(&capped)
     );
     let repaired = run(&["--policy", "prose@1", "crlf.txt"]);
     assert_eq!(repaired.status.code(), Some(0));

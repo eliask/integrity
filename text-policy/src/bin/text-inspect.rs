@@ -2881,11 +2881,22 @@ fn run_admission(
         }
         Admission::Refuse(_) => Status::Refuse,
     };
-    // A policy decides alone, but a pass says when the default review would warn, as the
-    // debugger does, so no headline reads as clean while the review warns.
+    // A policy decides alone, but a pass says when the default review of the accepted text
+    // warns or did not finish, as the debugger does, so no headline reads as clean while the
+    // review warns. The accepted text's signature is consumed, so it is reviewed as a string: a
+    // U+FEFF left at its start is text.
     let review_note = match admission {
-        Admission::Pass(_) if recipe.is_none() && args.format == Format::Text && !args.quiet => {
-            review_warnings(args, policy.edition(), source, &input)
+        Admission::Pass(accepted)
+            if recipe.is_none() && args.format == Format::Text && !args.quiet =>
+        {
+            review_note(
+                args,
+                policy.edition(),
+                source,
+                Input::str(accepted.as_str()),
+                accepted.as_str().len(),
+                Medium::String,
+            )
         }
         _ => None,
     };
@@ -3055,19 +3066,33 @@ fn run_admission(
     })
 }
 
-/// How many places the default review of `input` warns about, and the command that shows them,
-/// when it warns.
-fn review_warnings(
+/// What the default review of `input`, `len` bytes long, says for a headline: how many places it
+/// warns about, with the command that shows them, or why it did not finish; nothing when it warns
+/// about none.
+fn review_note(
     args: &Args,
     edition: Edition,
     source: &Source<'_>,
-    input: &[u8],
-) -> Option<(u64, String)> {
-    let request = ReviewRequest::new(edition, Medium::File).ok()?;
-    let Ok(ReviewOutcome::Complete(found)) =
-        review(args.encoding.to_input(input), &request, &args.caps)
-    else {
-        return None;
+    input: Input<'_>,
+    len: usize,
+    medium: Medium,
+) -> Option<render::ReviewNote> {
+    let request = match ReviewRequest::new(edition, medium) {
+        Ok(request) => request,
+        Err(error) => return Some(render::ReviewNote::Unfinished(error.to_string())),
+    };
+    let found = match review(input, &request, &args.caps) {
+        Ok(ReviewOutcome::Complete(found)) => found,
+        Ok(ReviewOutcome::InvalidEncoding(_)) => {
+            return Some(render::ReviewNote::Unfinished(
+                "the text is not valid in its encoding".to_owned(),
+            ));
+        }
+        Err(error) => {
+            return Some(render::ReviewNote::Unfinished(render::stop_reason(
+                error, len,
+            )));
+        }
     };
     let warnings = found.warnings();
     if warnings == 0 {
@@ -3077,7 +3102,10 @@ fn review_warnings(
     words.extend(args.input_words());
     words.push(source.command_path());
     let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
-    Some((warnings, change_list::shell_line(&words)))
+    Some(render::ReviewNote::Warns(
+        warnings,
+        change_list::shell_line(&words),
+    ))
 }
 
 /// What `-o`, `--write` and `--in-place` write: the accepted `text` in the input's encoding,
@@ -3337,7 +3365,16 @@ fn run_target(
             let review = (direction.id() == "terminal-paste"
                 && check.status == Status::Pass
                 && args.format == Format::Text)
-                .then(|| review_warnings(args, edition, source, &bytes))
+                .then(|| {
+                    review_note(
+                        args,
+                        edition,
+                        source,
+                        Input::utf8_bytes(&bytes),
+                        bytes.len(),
+                        Medium::File,
+                    )
+                })
                 .flatten();
             Ok(render::terminal(
                 out,

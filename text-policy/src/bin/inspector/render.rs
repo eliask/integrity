@@ -808,13 +808,32 @@ pub(super) fn human_edition(out: &mut impl Write, args: &Args, edition: Edition)
 /// nothing, or `accepted with N repairs`, which says the output differs from the input.
 /// `; the review warns about 2 places (run text-inspect FILE)`: the policy alone decides, but a
 /// pass never reads as clean while the review warns.
-pub(super) fn review_note(out: &mut impl Write, review: Option<&(u64, String)>) -> fmt::Result {
+/// What the default review says beside a pass, when it is not all clear.
+#[derive(Clone)]
+pub(super) enum ReviewNote {
+    /// The review warns about this many places, which the command shows.
+    Warns(u64, String),
+    /// The review stopped, for this reason, so the text is not known to be clear.
+    Unfinished(String),
+}
+
+/// Why an operation on an input of `len` bytes stopped, in the words a stop gives.
+pub(super) fn stop_reason(error: OperationError, len: usize) -> String {
+    let mut words = String::new();
+    let _ = Stop::new(error, len).words(&mut words);
+    words
+}
+
+pub(super) fn review_note(out: &mut impl Write, review: Option<&ReviewNote>) -> fmt::Result {
     match review {
-        Some((warnings, command)) => write!(
+        Some(ReviewNote::Warns(warnings, command)) => write!(
             out,
             "; the review warns about {warnings} place{} (run {command})",
             s(*warnings)
         ),
+        Some(ReviewNote::Unfinished(reason)) => {
+            write!(out, "; the review did not finish: {reason}")
+        }
         None => Ok(()),
     }
 }
@@ -1896,7 +1915,7 @@ pub(super) struct AdmissionReport<'a> {
     pub(super) changed: Option<Changed>,
     /// For a policy check that passed, how many places the default review warns about and the
     /// command that shows them, when it warns.
-    pub(super) review: Option<(u64, String)>,
+    pub(super) review: Option<ReviewNote>,
 }
 
 /// With `--changed-lines`, how a refusal's places fall on `file`'s changed lines: the places on
@@ -3091,7 +3110,7 @@ fn human_pass(
     head: Head<'_>,
     accepted: &Accepted<'_>,
     cleaned: Option<Option<usize>>,
-    review: Option<&(u64, String)>,
+    review: Option<&ReviewNote>,
 ) -> fmt::Result {
     if !text(args) {
         return Ok(());
@@ -3971,7 +3990,7 @@ pub(super) fn terminal(
     source: &Source<'_>,
     bytes: &[u8],
     check: &Check,
-    review: Option<&(u64, String)>,
+    review: Option<&ReviewNote>,
 ) -> Result<Status, (u8, String)> {
     report(out, args, head, &source.paths(), |out, args, cut| {
         let kept = cut.keep(check.findings.len(), usize::MAX, 0);
@@ -4076,13 +4095,19 @@ pub(super) fn terminal(
             )?;
         }
         // A paste that runs nothing by itself can still carry hidden text the review warns of.
-        if let Some((warnings, command)) = review.filter(|_| head.status == Status::Pass) {
-            writeln!(
+        match review.filter(|_| head.status == Status::Pass) {
+            Some(ReviewNote::Warns(warnings, command)) => writeln!(
                 out,
                 "  terminal-paste checks what a paste does at a prompt, and the review warns \
                  about {warnings} place{} in the text: run {command}",
                 s(*warnings)
-            )?;
+            )?,
+            Some(ReviewNote::Unfinished(reason)) => writeln!(
+                out,
+                "  terminal-paste checks what a paste does at a prompt; the review of the text \
+                 did not finish: {reason}"
+            )?,
+            None => {}
         }
         if args.detail {
             further(out, kept, check.total, "finding")?;
