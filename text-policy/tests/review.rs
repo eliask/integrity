@@ -1166,6 +1166,7 @@ fn invisible_control_separator_and_direction_advice_has_intentional_use_branch()
         BlankSubstitute,
         ObjectPlaceholder,
         Unassigned,
+        ReplacementCharacter,
         Separator,
         DirectionMark,
         SpaceVariant,
@@ -1187,4 +1188,18 @@ fn invisible_control_separator_and_direction_advice_has_intentional_use_branch()
             "{reason:?}: expected two short sentences in {next_step:?}"
         );
     }
+}
+
+#[test]
+fn replacement_character_warns_as_unusual_text() {
+    let review = run(Medium::File, "caf\u{FFFD}\n");
+    assert_eq!(review.outcome(), Outcome::Attention);
+    assert_eq!(reasons(&review), [Reason::ReplacementCharacter]);
+    assert_eq!(
+        Reason::ReplacementCharacter.class(),
+        ReviewClass::UnusualText
+    );
+    let next_step = text_policy::catalogue::review_reason(Reason::ReplacementCharacter).next_step;
+    assert!(next_step.contains("lost"), "{next_step:?}");
+    assert!(next_step.contains("source"), "{next_step:?}");
 }

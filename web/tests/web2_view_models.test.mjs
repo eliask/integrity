@@ -70,6 +70,7 @@ const WARNING_TEXTS = {
   "detached-mark": "́a",
   "excessive-marks": `a${"́̂̃̄̅̆̇̈̉̊̋̌̍̎̏̐"}`,
   unassigned: "a͸b",
+  "replacement-character": "caf\uFFFD",
   separator: "a b",
 };
 

@@ -7562,3 +7562,16 @@ fn quiet_batch_text_omits_only_clean_inputs() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn replacement_character_warns_with_recovery_advice() {
+    let report = text(&pipe(&["-"], "caf\u{FFFD}\n".as_bytes())).to_owned();
+    assert!(
+        report.contains("warning[replacement-character]: U+FFFD REPLACEMENT CHARACTER"),
+        "{report}"
+    );
+    assert!(
+        report.contains("original character is lost"),
+        "{report}"
+    );
+}

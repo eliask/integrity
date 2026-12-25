@@ -2189,6 +2189,13 @@ noun = "a code point with no character"
 found = "contains a code point with no character"
 
 [[review_reasons]]
+id = "replacement-character"
+explanation = "A replacement character (U+FFFD), which means an earlier decoding step failed on some bytes and replaced them, so the original character is lost."
+next_step = "Recover the original text from its source with the right encoding, since the original character is lost. If it is meant in code or data, write it as an escape (such as \\ufffd) or name it so readers see it."
+noun = "a replacement character"
+found = "contains a replacement character"
+
+[[review_reasons]]
 id = "separator"
 explanation = "A line or paragraph separator, or a space outside the writing system it belongs to."
 next_step = "Replace it with an ordinary space or line break. If it is meant in code or data, write it as an escape (such as \\u2028) or name it so readers see it."

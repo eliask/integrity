@@ -240,10 +240,10 @@ assert_eq!(shown.items()[1].reason(), Reason::ZeroWidthSpace);
 
 Each location has one primary `Reason`, which gives its class, and secondary reasons. Classes 1 to 4 warn; 5 and 6 only describe:
 
-- **1, direction and controls**: `direction-override`, `direction-embedding`, `direction-isolate`, `direction-terminator`, `escape`, `lone-carriage-return` (a CR with no LF after it), `control` (any control but TAB, LF and CR)
+- **1, direction and controls**: `direction-override`, `direction-embedding`, `direction-isolate`, `direction-terminator`, `escape`, `lone-carriage-return` (a CR with no LF after it), `control` (any C0 control or DEL but TAB, LF and CR), `c1-control` (`U+0080` to `U+009F`, with Windows-1252 and code page 850 readings)
 - **2, hidden content**: `tag-payload`, `variation-selectors`, `joiner` (U+200C and U+200D, and U+2060 beside a space or another invisible character), `unresolved-spelling` (a joiner or U+200B in a spelling real text uses but no source documents, such as a non-joiner after a virama at the end of a word), `byte-order-mark-in-text` (U+FEFF anywhere but at the start), `zero-width-space` (U+200B), `invisible`
 - **3, deceptive spelling**: `mixed-script-word`, `direction-mark-in-word`, `styled-letter`, `blank-substitute` (U+2800), `object-placeholder` (U+FFFC)
-- **4, other unusual text**: `detached-mark`, `excessive-marks`, `unassigned`, `separator`, `bom-before-shebang` (a byte-order mark directly before the `#!` that starts a script)
+- **4, other unusual text**: `detached-mark`, `excessive-marks`, `unassigned`, `replacement-character` (U+FFFD), `separator`, `bom-before-shebang` (a byte-order mark directly before the `#!` that starts a script)
 - **5, typography, described**: `direction-mark` (U+200E, U+200F, U+061C), `typography` (compatibility characters), `emoji`, `boundary-non-joiner`, `not-nfc`, `private-use`, `space-variant`, `hyphen-variant`, `soft-hyphen`, `word-joiner` (U+2060 between two visible characters)
 - **6, layout, described**: `tab`, `line-ending` (CRLF), `repeated-spaces`, `outer-whitespace`, `line-end-whitespace`, `blank-text`, `file-signature`
 

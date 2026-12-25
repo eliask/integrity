@@ -261,6 +261,7 @@ reasons! {
     DetachedMark => UnusualText, "detached-mark", "Detached combining mark";
     ExcessiveMarks => UnusualText, "excessive-marks", "Excessive combining marks";
     Unassigned => UnusualText, "unassigned", "Unassigned character";
+    ReplacementCharacter => UnusualText, "replacement-character", "Replacement character";
     Separator => UnusualText, "separator", "Nonstandard separator";
     BomBeforeShebang => UnusualText, "bom-before-shebang", "Byte-order mark before #!";
     DirectionMark => Typography, "direction-mark", "Direction mark";
@@ -1153,6 +1154,7 @@ impl Classifier<'_> {
             '\u{1B}' => Reason::Escape,
             '\u{2800}' if !self.inside_braille(at) => Reason::BlankSubstitute,
             '\u{FFFC}' => Reason::ObjectPlaceholder,
+            '\u{FFFD}' => Reason::ReplacementCharacter,
             // A script's first two bytes must be #! for the system to run the interpreter it
             // names, so a signature before them stops the script from running as one.
             '\u{FEFF}'

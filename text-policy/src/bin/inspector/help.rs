@@ -83,8 +83,9 @@ Usage: text-inspect [inspect] [--detail] [--format FORMAT] [--final-newline[=MOD
 Say what in each file deserves attention, with no policy: review@1 classifies direction
 controls and other control characters, hidden content (tag characters, unexplained variation
 selectors, joiners, zero-width spaces), deceptive spelling (mixed-script words, styled
-lookalikes, blank substitutes, direction marks between letters) and other unusual text as
-warnings, and describes typography and layout without warning. Each kind of warning gets one
+lookalikes, blank substitutes, direction marks between letters) and other unusual text
+(including U+FFFD replacement characters) as warnings, and describes typography and layout
+without warning. Each kind of warning gets one
 line, PATH:LINE:COL: warning[KIND]: what is there (N locations), at its first location, in
 the order of the text; then come the described kinds. Counts are exact. --detail lists every
 location kept, in position order, up to --findings, with what else was found there, an

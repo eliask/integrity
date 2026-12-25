@@ -635,7 +635,7 @@ pub(crate) const MATCH_OL_CHIKI_NON_JOINER: usize = 25;
 pub(crate) const MATCH_SINHALA_VOWEL_SIGN_NON_JOINER: usize = 26;
 
 /// In `review::Reason::ALL` order.
-pub(crate) static REVIEW_REASONS: [Explanation; 42] = [
+pub(crate) static REVIEW_REASONS: [Explanation; 43] = [
     Explanation {
         id: "direction-override",
         explanation: "Reverses the order in which the text after it is displayed, so what you see is not what is stored.",
@@ -796,6 +796,13 @@ pub(crate) static REVIEW_REASONS: [Explanation; 42] = [
         next_step: "Remove it unless the text comes from a newer Unicode version. If it is meant as a sentinel in code or data, write it as an escape (such as \\ufffe) or name it so readers see it.",
         noun: "a code point with no character",
         found: "contains a code point with no character",
+    },
+    Explanation {
+        id: "replacement-character",
+        explanation: "A replacement character (U+FFFD), which means an earlier decoding step failed on some bytes and replaced them, so the original character is lost.",
+        next_step: "Recover the original text from its source with the right encoding, since the original character is lost. If it is meant in code or data, write it as an escape (such as \\ufffd) or name it so readers see it.",
+        noun: "a replacement character",
+        found: "contains a replacement character",
     },
     Explanation {
         id: "separator",
