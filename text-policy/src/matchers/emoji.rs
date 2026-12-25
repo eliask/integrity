@@ -80,7 +80,7 @@ impl ListedClusterTracker {
 
     /// Whether the cluster can no longer possibly be a listed cluster regardless of more scalars.
     pub(super) const fn is_definitely_not_listed(&self) -> bool {
-        !self.element_ok && !(self.len == 1 && self.first_is_tp_base)
+        !(self.element_ok || self.len == 1 && self.first_is_tp_base)
     }
 
     pub(super) const fn is_listed(&self) -> bool {
@@ -348,10 +348,8 @@ impl EmojiMachine {
             )
         } else {
             self.joined_ok = false;
-            let r = self
-                .flush_buffered_out(acct, emit)
-                .and_then(|()| self.drain_fb(true, acct, emit));
-            r
+            self.flush_buffered_out(acct, emit)
+                .and_then(|()| self.drain_fb(true, acct, emit))
         };
         if self.fb_overflow_cap > 0 {
             acct.release_tracked_vec(&mut self.fb_overflow, &mut self.fb_overflow_cap);

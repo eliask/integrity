@@ -5,7 +5,9 @@ use crate::Edition;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
 use crate::matchers::context::{CJK_PUNCTUATION, is_direction_mark};
-use crate::matchers::{Emit, Event};
+use crate::matchers::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
+use crate::matchers::Event;
+use crate::accounting::Accounting;
 use crate::policy::RuleTable;
 use crate::range_value;
 use crate::{Action, BuildError, Exhaustion, MatchKind, RuleId, UnknownId};
@@ -1028,19 +1030,15 @@ const fn is_space_variant_scalar(scalar: char) -> bool {
     )
 }
 
-/// Whether `scalar` is governed by an active rule in `delegated` rather than `repertoire@1`.
-///
-/// Classes are checked in strict precedence `Cc` -> non-PCM `Cf` -> `White_Space` so a scalar
-/// belonging to two classes (such as TAB/LF/CR/NEL in `Cc` + `White_Space`, or a `Cf` +
-/// `White_Space` scalar) is never delegated by a rule that does not govern its primary class.
-/// `Variation_Selector`, `Prepended_Concatenation_Mark`, `Co`, `Cn`, and combining marks
-/// (`Mn`/`Mc`/`Me`) remain under `repertoire@1`.
-pub(crate) fn is_delegated_to_rules(
+/// Whether `scalar` is governed by an active rule in `delegated` rather than `repertoire@1`,
+/// using already-fetched [`bounded_unicode::ScalarClasses`].
+#[inline]
+pub(crate) fn is_delegated_to_rules_classes(
     edition: Edition,
     scalar: char,
+    classes: ScalarClasses,
     delegated: DelegatedClasses,
 ) -> bool {
-    let classes = edition.unicode().scalar_classes(scalar);
     if classes.contains(ScalarClasses::CC) {
         return delegated.controls;
     }
@@ -1092,36 +1090,284 @@ fn admitted_hangul_pair(
     }
 }
 
-/// Each visible graphic scalar outside the repertoire with the marks attached to it, each combining
-/// sequence with an admitted base that no selected pack spells (from its base), and each mark
-/// without a base. Controls (`Cc`), non-PCM format characters (`Cf`) and `White_Space` are
-/// delegated only when `delegated` indicates that the policy contains a rule governing that class
-/// or subset.
-pub(crate) fn matches(
+#[derive(Clone, Copy)]
+struct HangulPending {
+    start: usize,
+    first: char,
+    first_end: usize,
+    composed: Option<(char, usize, bool)>,
+}
+
+#[derive(Clone, Copy)]
+struct MarkRunState {
+    start: usize,
+    last_end: usize,
+    detached: bool,
+    boundaries: bounded_unicode::grapheme::Boundaries,
+    arabic_marks_ok: bool,
+    base_key: Option<u32>,
+    mark_count: u32,
+    prefix_accepted: bool,
+    prefix_invalid: bool,
+}
+
+#[derive(Clone, Copy)]
+struct OutsideRunState {
+    start: usize,
+    last_end: usize,
+    scalar: char,
+    boundaries: bounded_unicode::grapheme::Boundaries,
+}
+
+#[derive(Clone, Copy)]
+enum RepState {
+    Idle,
+    Outside(OutsideRunState),
+    Mark(MarkRunState),
+    Hangul(HangulPending),
+}
+
+/// Resumable, chunk-invariant `RuleMachine` for `repertoire@1`.
+pub(crate) struct RepertoireMachine<'a> {
     edition: Edition,
-    repertoire: &Repertoire,
+    packs: Option<&'a PackSet>,
+    scalars: &'a ScalarSet,
+    tables: &'static PolicyTables,
     delegated: DelegatedClasses,
-    text: &str,
-    emit: &mut Emit<'_>,
-) -> Result<(), Exhaustion> {
-    let packs = repertoire.pack_set();
-    let scalars = repertoire.scalar_set();
-    let tables = edition.tables();
-    let cjk = packs.is_some_and(|p| p.contains(PackId::EAST_ASIAN_TEXT_V1));
-    let mut chars = text.char_indices();
-    let mut next = chars.next();
-    while let Some((start, scalar)) = next {
-        let outside = |scalar: char| {
-            Event::complete(
-                start..start + scalar.len_utf8(),
-                MatchKind::OutsideRepertoire { scalar },
-            )
+    cjk: bool,
+    arabic: bool,
+    ascii_ok: [u64; 2],
+    state: RepState,
+    /// Byte end of the latest scalar explicitly consumed by a run/voicing/hangul handler, used to
+    /// distinguish whether `ctx.prev` was skipped by the idle fast path (an admitted base) or
+    /// already consumed.
+    last_handled_end: usize,
+    seen_handled: bool,
+}
+
+impl<'a> RepertoireMachine<'a> {
+    pub(crate) fn new(
+        edition: Edition,
+        repertoire: &'a Repertoire,
+        delegated: DelegatedClasses,
+    ) -> Self {
+        let packs = repertoire.pack_set();
+        let scalars = repertoire.scalar_set();
+        let tables = edition.tables();
+        let cjk = packs.is_some_and(|p| p.contains(PackId::EAST_ASIAN_TEXT_V1));
+        let arabic = packs.is_some_and(|p| p.contains(PackId::ARABIC_SCRIPT_V1));
+        let mut ascii_ok = [0u64; 2];
+        for b in 0u8..=127u8 {
+            let ch = char::from(b);
+            let sc = edition.unicode().scalar_classes(ch);
+            let ok = !edition.unicode().is_mark(ch)
+                && (is_delegated_to_rules_classes(edition, ch, sc, delegated)
+                    || scalars.contains(ch)
+                    || packs.is_some_and(|p| p.iter().any(|id| id.as_pack().contains(tables, ch))));
+            if ok {
+                let word = usize::from(b >> 6);
+                if let Some(slot) = ascii_ok.get_mut(word) {
+                    *slot |= 1u64 << (b & 63);
+                }
+            }
+        }
+        Self {
+            edition,
+            packs,
+            scalars,
+            tables,
+            delegated,
+            cjk,
+            arabic,
+            ascii_ok,
+            state: RepState::Idle,
+            last_handled_end: 0,
+            seen_handled: false,
+        }
+    }
+
+    #[inline]
+    fn may_compose_hangul(&self, scalar: char) -> bool {
+        self.cjk
+            && (self.edition.unicode().modern_hangul_lead(scalar) || {
+                let cp = u32::from(scalar);
+                (0xAC00..=0xD7A3).contains(&cp) && (cp - 0xAC00).is_multiple_of(28)
+            })
+    }
+
+    #[inline]
+    fn is_admitted_base(&self, scalar: char, facts: ScalarFacts) -> bool {
+        if scalar.is_ascii() {
+            let b = scalar as u8;
+            let word = usize::from(b >> 6);
+            return self
+                .ascii_ok
+                .get(word)
+                .is_some_and(|&w| (w & (1u64 << (b & 63))) != 0);
+        }
+        is_delegated_to_rules_classes(self.edition, scalar, facts.scalar_classes(), self.delegated)
+            || self.scalars.contains(scalar)
+            || self
+                .packs
+                .is_some_and(|p| p.iter().any(|id| id.as_pack().contains(self.tables, scalar)))
+    }
+
+    /// Fast idle trigger predicate: `true` if `RepertoireMachine` must wake for `scalar`.
+    #[inline]
+    pub(crate) fn triggers(&self, scalar: char, facts: ScalarFacts) -> bool {
+        if facts.is_mark() {
+            return true;
+        }
+        if self.cjk && (is_halfwidth_voicing(scalar) || self.may_compose_hangul(scalar)) {
+            return true;
+        }
+        !self.is_admitted_base(scalar, facts)
+    }
+
+    fn mark_run_new(
+        &self,
+        start: usize,
+        end: usize,
+        detached: bool,
+        base_scalar: char,
+        last_base: char,
+    ) -> MarkRunState {
+        let mut boundaries = self.edition.unicode().grapheme_boundaries();
+        boundaries.starts_cluster(last_base);
+        let arabic_base =
+            !detached && self.arabic && is_arabic_script_letter(self.tables, base_scalar);
+        let base_key = (!detached && last_base == base_scalar && u32::from(base_scalar) < (1 << 14))
+            .then(|| u32::from(base_scalar) << 15);
+        MarkRunState {
+            start,
+            last_end: end,
+            detached,
+            boundaries,
+            arabic_marks_ok: arabic_base,
+            base_key,
+            mark_count: 0,
+            prefix_accepted: !detached,
+            prefix_invalid: detached,
+        }
+    }
+
+    fn feed_mark(&self, run: &mut MarkRunState, mark: char, end: usize) {
+        run.last_end = end;
+        if run.arabic_marks_ok && !is_arabic_script_mark(mark) {
+            run.arabic_marks_ok = false;
+        }
+        if !run.prefix_invalid {
+            run.mark_count += 1;
+            run.prefix_accepted = false;
+            run.prefix_invalid = true;
+            let mark_id = if run.mark_count <= 3 {
+                mark_to_id(self.tables, mark)
+            } else {
+                None
+            };
+            if let (Some(key), Some(id)) = (run.base_key.as_mut(), mark_id)
+                && let Some(packs) = self.packs
+            {
+                *key |= u32::from(id) << (15 - 5 * run.mark_count);
+                let pad = (3 - run.mark_count) * 5;
+                for pid in packs.iter() {
+                    let pack = pid.as_pack();
+                    let (can_extend, exact) = pack.marked_prefix_key(self.tables, *key, pad);
+                    if can_extend {
+                        run.prefix_invalid = false;
+                        if exact {
+                            run.prefix_accepted = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn flush_mark_run(
+        &mut self,
+        run: MarkRunState,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        self.last_handled_end = run.last_end;
+        self.seen_handled = true;
+        if !(run.prefix_accepted || run.arabic_marks_ok) {
+            let kind = if run.detached {
+                MatchKind::InvalidMarkSequence
+            } else {
+                MatchKind::UnsupportedSpelling
+            };
+            emit(Event::complete(run.start..run.last_end, kind), acct)?;
+        }
+        Ok(())
+    }
+
+    fn flush_hangul(
+        &mut self,
+        hp: HangulPending,
+        next_mark: Option<(char, ScalarFacts, usize, usize)>,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        let hangul_lead = self.edition.unicode().modern_hangul_lead(hp.first);
+        let (last_base, base_end) = match hp.composed {
+            Some((syllable, end, _)) => (syllable, end),
+            None if hangul_lead && !self.scalars.contains(hp.first) => {
+                self.last_handled_end = hp.first_end;
+                self.seen_handled = true;
+                emit(
+                    Event::complete(
+                        hp.start..hp.first_end,
+                        MatchKind::OutsideRepertoire { scalar: hp.first },
+                    ),
+                    acct,
+                )?;
+                if let Some((mark, _mark_facts, m_start, m_end)) = next_mark {
+                    let mut detached = self.mark_run_new(m_start, m_end, true, mark, mark);
+                    self.feed_mark(&mut detached, mark, m_end);
+                    self.state = RepState::Mark(detached);
+                }
+                return Ok(());
+            }
+            None => (hp.first, hp.first_end),
         };
-        let detached = edition.unicode().is_mark(scalar);
-        let hangul_lead = cjk && edition.unicode().modern_hangul_lead(scalar);
-        if cjk && is_halfwidth_voicing(scalar) {
-            // A voicing mark spells a voiced kana with the halfwidth kana before it.
-            let before = text.get(..start).and_then(|head| head.chars().next_back());
+        if let Some((mark, mark_facts, m_start, m_end)) = next_mark {
+            let mut run = self.mark_run_new(hp.start, base_end, false, hp.first, last_base);
+            if !run.boundaries.starts_cluster_props(mark_facts.props) {
+                self.feed_mark(&mut run, mark, m_end);
+                self.state = RepState::Mark(run);
+            } else {
+                // Break between composed syllable and following mark: syllable is fine, mark is
+                // detached.
+                self.last_handled_end = base_end;
+                self.seen_handled = true;
+                let mut detached = self.mark_run_new(m_start, m_end, true, mark, mark);
+                self.feed_mark(&mut detached, mark, m_end);
+                self.state = RepState::Mark(detached);
+            }
+        } else {
+            self.last_handled_end = base_end;
+            self.seen_handled = true;
+        }
+        Ok(())
+    }
+
+    fn handle_fresh(
+        &mut self,
+        scalar: char,
+        facts: ScalarFacts,
+        ctx: &SharedContext,
+        start: usize,
+        end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        let detached = facts.is_mark();
+        let hangul_lead = self.cjk && self.edition.unicode().modern_hangul_lead(scalar);
+
+        if self.cjk && is_halfwidth_voicing(scalar) {
+            let before = ctx.prev;
             if !before.is_some_and(|base| takes_halfwidth_voicing(base, scalar)) {
                 let base_start = before
                     .filter(|&base| !is_line_break(base))
@@ -1131,107 +1377,178 @@ pub(crate) fn matches(
                 } else {
                     MatchKind::UnsupportedSpelling
                 };
-                emit(Event::complete(base_start..start + scalar.len_utf8(), kind))?;
+                emit(Event::complete(base_start..end, kind), acct)?;
             }
-            next = chars.next();
-            continue;
-        }
-        let delegated_scalar = is_delegated_to_rules(edition, scalar, delegated);
-        let in_repertoire = delegated_scalar
-            || scalars.contains(scalar)
-            || packs.is_some_and(|p| p.iter().any(|id| id.as_pack().contains(tables, scalar)));
-        if !detached && !hangul_lead && !in_repertoire {
-            // The marks attached to a letter outside the packs belong to its violation.
-            let mut boundaries = edition.unicode().grapheme_boundaries();
-            boundaries.starts_cluster(scalar);
-            next = chars.next();
-            while next.is_some_and(|(_, ch)| {
-                edition.unicode().is_mark(ch) && !boundaries.starts_cluster(ch)
-            }) {
-                next = chars.next();
-            }
-            let end = next.map_or(text.len(), |(at, _)| at);
-            emit(Event::complete(
-                start..end,
-                MatchKind::OutsideRepertoire { scalar },
-            ))?;
-            continue;
-        }
-        next = chars.next();
-        let mut last_base = scalar;
-        if cjk && let Some(syllable) = admitted_hangul_pair(edition, scalar, next)? {
-            last_base = syllable;
-            next = chars.next();
-            if hangul_lead && let Some(syllable) = admitted_hangul_pair(edition, syllable, next)? {
-                last_base = syllable;
-                next = chars.next();
-            }
-        } else if hangul_lead && !scalars.contains(scalar) {
-            emit(outside(scalar))?;
-            continue;
-        }
-        if !detached && !next.is_some_and(|(_, ch)| edition.unicode().is_mark(ch)) {
-            continue;
+            self.last_handled_end = end;
+            self.seen_handled = true;
+            return Ok(());
         }
 
-        let arabic_base = !detached
-            && packs.is_some_and(|p| p.contains(PackId::ARABIC_SCRIPT_V1))
-            && is_arabic_script_letter(tables, scalar);
-        let mut arabic_marks_ok = arabic_base;
-        let mut base_key =
-            (last_base == scalar && u32::from(scalar) < (1 << 14)).then(|| u32::from(scalar) << 15);
-        let mut mark_count = 0u32;
-        let mut boundaries = edition.unicode().grapheme_boundaries();
-        boundaries.starts_cluster(last_base);
-        let mut prefix_accepted = !detached;
-        let mut prefix_invalid = detached;
-        while let Some((_, mark)) =
-            next.filter(|&(_, ch)| edition.unicode().is_mark(ch) && !boundaries.starts_cluster(ch))
-        {
-            if arabic_marks_ok && !is_arabic_script_mark(mark) {
-                arabic_marks_ok = false;
-            }
-            if !prefix_invalid {
-                mark_count += 1;
-                prefix_accepted = false;
-                prefix_invalid = true;
-                let mark_id = if mark_count <= 3 {
-                    mark_to_id(tables, mark)
-                } else {
-                    None
-                };
-                if let (Some(key), Some(id)) = (base_key.as_mut(), mark_id)
-                    && let Some(packs) = packs
-                {
-                    *key |= u32::from(id) << (15 - 5 * mark_count);
-                    let pad = (3 - mark_count) * 5;
-                    for id in packs.iter() {
-                        let pack = id.as_pack();
-                        let (can_extend, exact) = pack.marked_prefix_key(tables, *key, pad);
-                        if can_extend {
-                            prefix_invalid = false;
-                            if exact {
-                                prefix_accepted = true;
-                            }
-                        }
-                    }
+        if detached {
+            // Check whether the immediately preceding scalar was an admitted non-mark base that
+            // skipped `RepertoireMachine` (not already consumed by a run/voicing/hangul).
+            if let Some(prev) = ctx.prev
+                && !(self.seen_handled && self.last_handled_end == start)
+            {
+                let mut run = self.mark_run_new(ctx.prev_start, start, false, prev, prev);
+                if !run.boundaries.starts_cluster_props(facts.props) {
+                    self.feed_mark(&mut run, scalar, end);
+                    self.state = RepState::Mark(run);
+                    return Ok(());
                 }
             }
-            next = chars.next();
+            let mut run = self.mark_run_new(start, end, true, scalar, scalar);
+            self.feed_mark(&mut run, scalar, end);
+            self.state = RepState::Mark(run);
+            return Ok(());
         }
-        if !(prefix_accepted || arabic_marks_ok) {
-            let end = next.map_or(text.len(), |(at, _)| at);
-            // A mark with no base is an invalid sequence; an admitted base with marks that no
-            // pack spells is a spelling the packs do not support.
-            let kind = if detached {
-                MatchKind::InvalidMarkSequence
-            } else {
-                MatchKind::UnsupportedSpelling
-            };
-            emit(Event::complete(start..end, kind))?;
+
+        let in_repertoire = self.is_admitted_base(scalar, facts);
+        if !hangul_lead && !in_repertoire {
+            let mut boundaries = self.edition.unicode().grapheme_boundaries();
+            boundaries.starts_cluster_props(facts.props);
+            self.state = RepState::Outside(OutsideRunState {
+                start,
+                last_end: end,
+                scalar,
+                boundaries,
+            });
+            return Ok(());
+        }
+
+        if self.may_compose_hangul(scalar) {
+            self.state = RepState::Hangul(HangulPending {
+                start,
+                first: scalar,
+                first_end: end,
+                composed: None,
+            });
+            return Ok(());
+        }
+
+        // Admitted non-Hangul base: stay idle so if a combining mark follows it can attach via
+        // `ctx.prev` / `ctx.prev_start`.
+        Ok(())
+    }
+}
+
+impl RuleMachine for RepertoireMachine<'_> {
+    fn push_scalar(
+        &mut self,
+        scalar: char,
+        facts: ScalarFacts,
+        ctx: &SharedContext,
+        start: usize,
+        end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        let state = std::mem::replace(&mut self.state, RepState::Idle);
+        match state {
+            RepState::Idle => self.handle_fresh(scalar, facts, ctx, start, end, acct, emit),
+            RepState::Outside(mut out) => {
+                if facts.is_mark() && !out.boundaries.starts_cluster_props(facts.props) {
+                    out.last_end = end;
+                    self.state = RepState::Outside(out);
+                    return Ok(());
+                }
+                self.last_handled_end = out.last_end;
+                self.seen_handled = true;
+                emit(
+                    Event::complete(
+                        out.start..out.last_end,
+                        MatchKind::OutsideRepertoire { scalar: out.scalar },
+                    ),
+                    acct,
+                )?;
+                self.handle_fresh(scalar, facts, ctx, start, end, acct, emit)
+            }
+            RepState::Mark(mut run) => {
+                if facts.is_mark() && !run.boundaries.starts_cluster_props(facts.props) {
+                    self.feed_mark(&mut run, scalar, end);
+                    self.state = RepState::Mark(run);
+                    return Ok(());
+                }
+                self.flush_mark_run(run, acct, emit)?;
+                self.handle_fresh(scalar, facts, ctx, start, end, acct, emit)
+            }
+            RepState::Hangul(mut hp) => {
+                let (current, can_try_pair) = match hp.composed {
+                    None => (hp.first, true),
+                    Some((s, _, can_t)) => (s, can_t),
+                };
+                if can_try_pair
+                    && let Some(syllable) =
+                        admitted_hangul_pair(self.edition, current, Some((start, scalar)))?
+                {
+                    let can_t = hp.composed.is_none()
+                        && self.edition.unicode().modern_hangul_lead(hp.first);
+                    hp.composed = Some((syllable, end, can_t));
+                    self.state = RepState::Hangul(hp);
+                    return Ok(());
+                }
+                if facts.is_mark() {
+                    self.flush_hangul(hp, Some((scalar, facts, start, end)), acct, emit)
+                } else {
+                    self.flush_hangul(hp, None, acct, emit)?;
+                    self.handle_fresh(scalar, facts, ctx, start, end, acct, emit)
+                }
+            }
         }
     }
-    Ok(())
+
+    fn finish(
+        &mut self,
+        _end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        let state = std::mem::replace(&mut self.state, RepState::Idle);
+        match state {
+            RepState::Idle => Ok(()),
+            RepState::Outside(out) => {
+                self.last_handled_end = out.last_end;
+                self.seen_handled = true;
+                emit(
+                    Event::complete(
+                        out.start..out.last_end,
+                        MatchKind::OutsideRepertoire { scalar: out.scalar },
+                    ),
+                    acct,
+                )
+            }
+            RepState::Mark(run) => self.flush_mark_run(run, acct, emit),
+            RepState::Hangul(hp) => self.flush_hangul(hp, None, acct, emit),
+        }
+    }
+
+    #[inline]
+    fn is_idle(&self) -> bool {
+        matches!(self.state, RepState::Idle)
+    }
+}
+
+/// Run `repertoire@1` via [`RepertoireMachine`] over `text`.
+pub(crate) fn run_repertoire(
+    edition: Edition,
+    repertoire: &Repertoire,
+    delegated: DelegatedClasses,
+    text: &str,
+    acct: &mut Accounting<'_>,
+    emit: &mut RuleSink<'_>,
+) -> Result<(), Exhaustion> {
+    let mut machine = RepertoireMachine::new(edition, repertoire, delegated);
+    let mut ctx = SharedContext::new();
+    for (at, scalar) in text.char_indices() {
+        let end = at + scalar.len_utf8();
+        let facts = ScalarFacts::of(edition, scalar);
+        if !machine.is_idle() || machine.triggers(scalar, facts) {
+            machine.push_scalar(scalar, facts, &ctx, at, end, acct, emit)?;
+        }
+        ctx.advance_prev_only(scalar);
+        ctx.prev_start = at;
+    }
+    machine.finish(text.len(), acct, emit)
 }
 
 #[cfg(test)]

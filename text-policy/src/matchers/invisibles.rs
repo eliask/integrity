@@ -599,13 +599,7 @@ impl InvisiblesMachine {
             let ready = match front {
                 PendingInv::ReadySingle { .. } | PendingInv::ReadyExempt { .. } => true,
                 PendingInv::TagPayload { cluster_id, .. } => {
-                    if eof {
-                        true
-                    } else if self.inline_len >= 2 {
-                        true
-                    } else {
-                        cluster_id != self.drain_cluster_id
-                    }
+                    eof || self.inline_len >= 2 || cluster_id != self.drain_cluster_id
                 }
                 PendingInv::Zwsp {
                     resolved_after,

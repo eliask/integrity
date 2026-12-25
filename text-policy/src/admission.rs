@@ -18,7 +18,7 @@ use crate::coordinates::range_of;
 use crate::execution::{StorageAccount, TrackedString, TrackedVec, merge_spans_to_attribution};
 use crate::ingress::{IngressDecode, decode_ingress};
 use crate::location::{Attr, AttributedOutcome, EditMap, Loc};
-use crate::matchers::{self, Event, Matcher, Start};
+use crate::matchers::{self, Event, Start};
 use crate::profile::rewrite;
 use crate::{
     ConflictCause, Counts, Edition, EncodingErrorKind, EncodingFailure, Exhaustion, IngressConfig,
@@ -1139,39 +1139,35 @@ fn check(
 ) -> Result<(), Exhaustion> {
     let mut fused_mask = 0u64;
     let mut postcondition_mask = 0u64;
+    let mut rep_opt = None;
     for entry in matchers {
-        if let PolicyMatcher::Rule(rule) = entry.matcher {
-            let bit = matchers::rule_bit(rule);
-            if (matchers::FUSED_RULES_MASK & bit) != 0 {
+        match entry.matcher {
+            PolicyMatcher::Rule(rule) => {
+                let bit = matchers::rule_bit(rule);
                 fused_mask |= bit;
                 if entry.is_repair_postcondition {
                     postcondition_mask |= bit;
                 }
-                continue;
+            }
+            PolicyMatcher::Repertoire => {
+                if repertoire.is_unrestricted() {
+                    return Err(Exhaustion::Internal);
+                }
+                rep_opt = Some((repertoire, delegated));
             }
         }
-        let matcher = Matcher::of(entry.matcher, repertoire, delegated)?;
-        matchers::run(edition, text, start, matcher, acct, |event, _| {
-            let Event::Complete { span, kind, .. } = event else {
-                return Ok(());
-            };
-            let reason = match entry.matcher {
-                PolicyMatcher::Rule(id) if entry.is_repair_postcondition => {
-                    Reason::RepairConflict {
-                        id,
-                        cause: ConflictCause::StillMatches,
-                    }
-                }
-                PolicyMatcher::Rule(id) => Reason::Rule { id, kind },
-                PolicyMatcher::Repertoire => Reason::OutsideRepertoire { kind },
-            };
-            let location = attribute_pass_span(edit_map, pass_idx, &span)?;
-            violations.push(reason, location)?;
-            Ok(())
-        })?;
     }
-    if fused_mask != 0 {
-        matchers::run_fused(edition, text, start, fused_mask, acct, |matcher, event, _| {
+    if fused_mask == 0 && rep_opt.is_none() {
+        return Ok(());
+    }
+    matchers::run_fused_with_repertoire(
+        edition,
+        text,
+        start,
+        fused_mask,
+        rep_opt,
+        acct,
+        |matcher, event, _| {
             let Event::Complete { span, kind, .. } = event else {
                 return Ok(());
             };
@@ -1188,9 +1184,8 @@ fn check(
             let location = attribute_pass_span(edit_map, pass_idx, &span)?;
             violations.push(reason, location)?;
             Ok(())
-        })?;
-    }
-    Ok(())
+        },
+    )
 }
 
 /// Scalars whose context an exemption or a contextual rule reads: U+200B, the joiners, U+2060,

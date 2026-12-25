@@ -27,7 +27,7 @@ mod whitespace;
 mod words;
 
 pub(crate) use core::rule_bit;
-pub(crate) use dispatcher::{FUSED_RULES_MASK, FusedDispatcher};
+pub(crate) use dispatcher::FusedDispatcher;
 pub use invisibles::InvisibleExemption;
 pub(crate) use words::{is_word_transparent, joins_word};
 
@@ -104,25 +104,6 @@ pub(crate) enum Matcher<'a> {
     Repertoire(&'a Repertoire, crate::profile::repertoire::DelegatedClasses),
 }
 
-impl<'a> Matcher<'a> {
-    /// The matcher a policy with this repertoire runs for `matcher`.
-    pub(crate) fn of(
-        matcher: PolicyMatcher,
-        repertoire: &'a Repertoire,
-        delegated: crate::profile::repertoire::DelegatedClasses,
-    ) -> Result<Self, Exhaustion> {
-        Ok(match matcher {
-            PolicyMatcher::Rule(rule) => Self::Rule(rule),
-            PolicyMatcher::Repertoire => {
-                if repertoire.is_unrestricted() {
-                    return Err(Exhaustion::Internal);
-                }
-                Self::Repertoire(repertoire, delegated)
-            }
-        })
-    }
-}
-
 /// Where the text a matcher reads starts, which decides what a U+FEFF at its first byte is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Start {
@@ -133,9 +114,6 @@ pub(crate) enum Start {
     /// there is a second one, text that `invisibles@1` judges like any other.
     Later,
 }
-
-/// Where a matcher sends its events.
-pub(crate) type Emit<'s> = dyn FnMut(Event<'_>) -> Result<(), Exhaustion> + 's;
 
 /// Run `matcher` over all of `text`, which starts at `start`, giving `sink` each event and the
 /// account the matcher draws its scratch storage from.
@@ -155,25 +133,27 @@ pub(crate) fn run(
             dispatcher::run_single_step3_rule(edition, text, start, rule, acct, &mut sink)
         }
         Matcher::Repertoire(repertoire, delegated) => {
-            let mut emit = |event: Event<'_>| sink(event, acct);
-            crate::profile::repertoire::matches(edition, repertoire, delegated, text, &mut emit)
+            crate::profile::repertoire::run_repertoire(
+                edition, repertoire, delegated, text, acct, &mut sink,
+            )
         }
     }
 }
 
-/// Run all rules selected by `rule_mask` (subset of [`FUSED_RULES_MASK`]) in a single fused pass.
-pub(crate) fn run_fused(
+/// Run all rules selected by `rule_mask` plus optional `repertoire` in a single fused pass.
+pub(crate) fn run_fused_with_repertoire(
     edition: Edition,
     text: &str,
     start: Start,
     rule_mask: u64,
+    repertoire: Option<(&Repertoire, crate::profile::repertoire::DelegatedClasses)>,
     acct: &mut Accounting<'_>,
     mut sink: impl FnMut(PolicyMatcher, Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
 ) -> Result<(), Exhaustion> {
-    if rule_mask == 0 {
+    if rule_mask == 0 && repertoire.is_none() {
         return Ok(());
     }
-    let mut fused = FusedDispatcher::new(edition, start, rule_mask);
+    let mut fused = FusedDispatcher::with_repertoire(edition, start, rule_mask, repertoire);
     fused.feed_str(text, acct, &mut sink)?;
     fused.finish(acct, &mut sink)
 }

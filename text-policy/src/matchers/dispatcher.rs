@@ -3,8 +3,8 @@
 
 use super::blanks::{BlankSubstitutesMachine, blank_substitutes_trigger};
 use super::core::{
-    CTX_BASIC, CTX_FULL, CTX_NONE, CTX_PREV, CtxMode, RuleMachine, RuleSink, ScalarFacts,
-    SharedContext, rule_bit, run_single_char_machine, run_single_cluster_machine,
+    CTX_BASIC, CTX_FULL, CTX_NONE, CTX_PREV, CtxMode, REPERTOIRE_BIT, RuleMachine, RuleSink,
+    ScalarFacts, SharedContext, rule_bit, run_single_char_machine, run_single_cluster_machine,
     run_single_hybrid, run_single_machine, run_single_stateless,
 };
 use super::debris::{
@@ -34,7 +34,8 @@ use super::words::{MixedScriptWordsMachine, mixed_script_words_trigger};
 use super::{Event, Start};
 use crate::accounting::Accounting;
 use crate::editions::bmp_page_hit;
-use crate::{Edition, Exhaustion, PolicyMatcher, RuleId, range_value};
+use crate::profile::repertoire::{DelegatedClasses, RepertoireMachine};
+use crate::{Edition, Exhaustion, PolicyMatcher, Repertoire, RuleId, range_value};
 
 // Confirm `RuleId::ALL[i].index() == i` so `trailing_zeros()` maps directly to `RuleId::ALL`.
 const _: () = {
@@ -75,6 +76,7 @@ pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB
 const CLUSTER_RULES_MASK: u64 = rule_bit(RuleId::EMOJI_V1) | rule_bit(RuleId::INVISIBLES_V1);
 
 /// Mask of every rule handled by the fused dispatcher.
+#[cfg(test)]
 pub(crate) const FUSED_RULES_MASK: u64 = STATELESS_RULES_MASK | STEP3_STATEFUL_MASK;
 
 /// Rules whose trigger or stateless check reads `ScalarFacts` (`common_props.lookup`).
@@ -543,8 +545,8 @@ pub(crate) fn run_single_step3_rule(
     }
 }
 
-/// Fused single-pass matcher dispatcher.
-pub(crate) struct FusedDispatcher {
+/// Fused single-pass matcher dispatcher for all 33 rules and optional `repertoire@1`.
+pub(crate) struct FusedDispatcher<'r> {
     edition: Edition,
     start: Start,
     enabled_stateless: u64,
@@ -575,18 +577,26 @@ pub(crate) struct FusedDispatcher {
     invisibles: InvisiblesMachine,
     mixed_script: MixedScriptWordsMachine,
     non_nfc: NonNfcMachine,
+    repertoire: Option<RepertoireMachine<'r>>,
 }
 
-impl FusedDispatcher {
-    pub(crate) fn new(edition: Edition, start: Start, rule_mask: u64) -> Self {
+impl<'r> FusedDispatcher<'r> {
+    pub(crate) fn with_repertoire(
+        edition: Edition,
+        start: Start,
+        rule_mask: u64,
+        repertoire: Option<(&'r Repertoire, DelegatedClasses)>,
+    ) -> Self {
         let enabled_stateless = rule_mask & STATELESS_RULES_MASK;
         let enabled_stateful = rule_mask & STEP3_STATEFUL_MASK;
+        let rep_machine =
+            repertoire.map(|(rep, del)| RepertoireMachine::new(edition, rep, del));
         // `blank@1` starts awake so it inspects scalar 0 and deactivates permanently on the first
         // non-blank scalar.
         let active_state_mask = enabled_stateful & rule_bit(RuleId::BLANK_V1);
         let ctx_mode = if (enabled_stateful & FULL_CTX_RULES) != 0 {
             CtxMode::Full
-        } else if (enabled_stateful & BASIC_CTX_RULES) != 0 {
+        } else if (enabled_stateful & BASIC_CTX_RULES) != 0 || rep_machine.is_some() {
             CtxMode::Basic
         } else if (enabled_stateful & PREV_ONLY_CTX_RULES) != 0 {
             CtxMode::PrevOnly
@@ -626,6 +636,7 @@ impl FusedDispatcher {
             invisibles: InvisiblesMachine::new(edition, start),
             mixed_script: MixedScriptWordsMachine::new(edition),
             non_nfc: NonNfcMachine::new(edition),
+            repertoire: rep_machine,
         }
     }
 
@@ -645,8 +656,9 @@ impl FusedDispatcher {
         acct: &mut Accounting<'_>,
         emit: &mut dyn FnMut(PolicyMatcher, Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
     ) -> Result<(), Exhaustion> {
+        let has_rep = self.repertoire.is_some();
         let enabled_all = self.enabled_stateless | self.enabled_stateful;
-        if enabled_all == 0 {
+        if enabled_all == 0 && !has_rep {
             return Ok(());
         }
         let edition = self.edition;
@@ -660,7 +672,8 @@ impl FusedDispatcher {
         const FAST_CHAR_STATEFUL_MASK: u64 = rule_bit(RuleId::CR_V1)
             | rule_bit(RuleId::LINE_BREAKS_V1)
             | rule_bit(RuleId::TAG_PAYLOADS_V1);
-        if (enabled_all & NEEDS_FACTS_FOR_TRIGGER_MASK) == 0
+        if !has_rep
+            && (enabled_all & NEEDS_FACTS_FOR_TRIGGER_MASK) == 0
             && (self.enabled_stateful & !FAST_CHAR_STATEFUL_MASK) == 0
         {
             if !has_stateful {
@@ -798,7 +811,7 @@ impl FusedDispatcher {
         }
 
         // Fast path 2: stateless-only subset requiring `ScalarFacts`.
-        if !has_stateful && has_stateless {
+        if !has_rep && !has_stateful && has_stateless {
             let active_stateless = self.enabled_stateless;
             for scalar in chunk.chars() {
                 let at = self.offset;
@@ -851,7 +864,10 @@ impl FusedDispatcher {
                             if self.$machine.is_permanently_done() {
                                 self.enabled_stateful &= !rule_bit($rule);
                                 self.active_state_mask &= !rule_bit($rule);
-                                if self.enabled_stateful == 0 && self.enabled_stateless == 0 {
+                                if self.enabled_stateful == 0
+                                    && self.enabled_stateless == 0
+                                    && self.repertoire.is_none()
+                                {
                                     return Ok(());
                                 }
                             } else {
@@ -881,6 +897,20 @@ impl FusedDispatcher {
                 step_rule!(RuleId::INVISIBLES_V1, invisibles);
                 step_rule!(RuleId::MIXED_SCRIPT_WORDS_V1, mixed_script);
                 step_rule!(RuleId::NON_NFC_V1, non_nfc);
+            }
+
+            if let Some(rep) = &mut self.repertoire
+                && (!rep.is_idle() || rep.triggers(scalar, facts))
+            {
+                let mut rep_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                    emit(PolicyMatcher::Repertoire, ev, a)
+                };
+                rep.push_scalar(scalar, facts, &self.ctx, at, end, acct, &mut rep_emit)?;
+                if rep.is_idle() {
+                    self.active_state_mask &= !REPERTOIRE_BIT;
+                } else {
+                    self.active_state_mask |= REPERTOIRE_BIT;
+                }
             }
 
             if has_stateless {
@@ -922,6 +952,15 @@ impl FusedDispatcher {
         emit: &mut dyn FnMut(PolicyMatcher, Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
     ) -> Result<(), Exhaustion> {
         let end = self.offset;
+        if let Some(rep) = &mut self.repertoire
+            && !rep.is_idle()
+        {
+            let mut rep_emit = |ev: Event<'_>, a: &mut Accounting<'_>| {
+                emit(PolicyMatcher::Repertoire, ev, a)
+            };
+            rep.finish(end, acct, &mut rep_emit)?;
+            self.active_state_mask &= !REPERTOIRE_BIT;
+        }
         let active = self.active_state_mask & self.enabled_stateful;
         if active == 0 {
             return Ok(());
@@ -1104,7 +1143,95 @@ mod tests {
                     u32::from(ch)
                 );
             }
+            if matches!(ch, '\u{2800}' | '\u{1D159}' | '\u{13441}' | '\u{13442}') {
+                assert_ne!(
+                    covered & rule_bit(RuleId::BLANK_SUBSTITUTES_V1),
+                    0,
+                    "blank-substitutes@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if matches!(ch, '\u{2028}' | '\u{2029}' | '\u{1680}' | '\u{3000}') {
+                assert_ne!(
+                    covered & rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1),
+                    0,
+                    "nonstandard-separators@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if matches!(
+                ch,
+                '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+            ) {
+                assert_ne!(
+                    covered & rule_bit(RuleId::SPACE_VARIANTS_V1),
+                    0,
+                    "space-variants@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if ch == '\u{2060}' {
+                assert_ne!(
+                    covered & rule_bit(RuleId::WORD_JOINERS_V1),
+                    0,
+                    "word-joiners@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if matches!(
+                ch,
+                '\u{FEFF}'
+                    | '\u{200B}'
+                    | '\u{200C}'
+                    | '\u{2060}'
+                    | '\u{00AD}'
+                    | '\u{200E}'
+                    | '\u{200F}'
+                    | '\u{061C}'
+            ) {
+                assert_ne!(
+                    covered & rule_bit(RuleId::PASTE_DEBRIS_V1),
+                    0,
+                    "paste-debris@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if unicode.is_emoji_starter(ch) {
+                assert_ne!(
+                    covered & rule_bit(RuleId::EMOJI_V1),
+                    0,
+                    "emoji@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable) {
+                assert_ne!(
+                    covered & rule_bit(RuleId::INVISIBLES_V1),
+                    0,
+                    "invisibles@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if unicode.major_category(ch) == bounded_unicode::MajorCategory::Letter
+                || unicode.is_mark(ch)
+            {
+                assert_ne!(
+                    covered & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1),
+                    0,
+                    "mixed-script-words@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if unicode.combining_class(ch) != 0 || !unicode.is_nfc_quick_check_yes(ch) {
+                assert_ne!(
+                    covered & rule_bit(RuleId::NON_NFC_V1),
+                    0,
+                    "non-nfc@1 missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
             assert_eq!(covered & !all_step3, 0);
         }
+        assert_eq!(all_step3, super::super::core::ALL_RULES_MASK);
     }
 }
