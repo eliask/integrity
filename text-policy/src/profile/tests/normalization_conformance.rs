@@ -83,7 +83,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
 
     // Include raw decomposition spellings, including excluded pairs that
     // NFC never composes to the scalar listed in the decomposition table.
-    for &(cp, _, _) in decomposition::CANONICAL_DECOMPOSITION {
+    for &cp in decomposition::CANONICAL_DECOMPOSITION_KEYS {
         let input: String = Edition::U18_0_2026
             .unicode()
             .decomposition_values(scalar(cp))
@@ -105,7 +105,11 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     let mut pairs = 0;
     for (a, b) in composition::COMPOSITION
         .iter()
-        .map(|&(a, b, _)| (a, b))
+        .map(|&entry| {
+            let a = u32::try_from(entry >> 42).unwrap();
+            let b = u32::try_from((entry >> 21) & 0x1F_FFFF).unwrap();
+            (a, b)
+        })
         .chain(hangul)
     {
         let input: String = [scalar(a), scalar(b)].into_iter().collect();

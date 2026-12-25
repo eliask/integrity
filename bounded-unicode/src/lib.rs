@@ -312,10 +312,11 @@ pub(crate) struct EditionBackend {
     pub mark_scripts: &'static [(u32, u16, u16)],
     pub flag_ids_bytes: &'static [u8],
     pub flag_ids_offsets: &'static [u16],
-    pub canonical_combining_class: &'static [(u32, u8)],
-    pub canonical_decomposition: &'static [(u32, u32, u8)],
+    pub canonical_combining_class: &'static [u32],
+    pub canonical_decomposition_keys: &'static [u32],
+    pub canonical_decomposition_offsets: &'static [u16],
     pub canonical_decomposition_chars: &'static [u32],
-    pub composition: &'static [(u32, u32, u32)],
+    pub composition: &'static [u64],
     pub modern_hangul_lead: fn(char) -> bool,
     pub compose_hangul: fn(char, char) -> Result<Option<char>, normalization::NormalizationError>,
     pub decompose_hangul: fn(char) -> Option<([u32; 3], usize)>,
@@ -393,7 +394,9 @@ macro_rules! edition_backend {
             #[cfg(not(feature = "emoji"))]
             flag_ids_offsets: $properties::FLAG_IDS_OFFSETS,
             canonical_combining_class: $($normalization)::+::CANONICAL_COMBINING_CLASS,
-            canonical_decomposition: $($normalization)::+::CANONICAL_DECOMPOSITION,
+            canonical_decomposition_keys: $($normalization)::+::CANONICAL_DECOMPOSITION_KEYS,
+            canonical_decomposition_offsets:
+                $($normalization)::+::CANONICAL_DECOMPOSITION_OFFSETS,
             canonical_decomposition_chars:
                 $($normalization)::+::CANONICAL_DECOMPOSITION_CHARS,
             composition: $($normalization)::+::COMPOSITION,
@@ -1204,16 +1207,15 @@ mod tests {
         (0x43, 0x43, 1), // 'C'
         (0x4C, 0x4C, 1), // 'L'
     ];
-    static TEST_COMBINING_CLASS: &[(u32, u8)] = &[
-        (0x42, 220), // 'B'
-        (0x43, 230), // 'C'
+    static TEST_COMBINING_CLASS: &[u32] = &[
+        (0x42 << 8) | 220, // 'B'
+        (0x43 << 8) | 230, // 'C'
     ];
-    static TEST_DECOMPOSITION: &[(u32, u32, u8)] = &[
-        (0x41, 0, 3), // 'A' -> ['D', 'C', 'B']
-    ];
+    static TEST_DECOMPOSITION_KEYS: &[u32] = &[0x41]; // 'A' -> ['D', 'C', 'B']
+    static TEST_DECOMPOSITION_OFFSETS: &[u16] = &[0, 3];
     static TEST_DECOMPOSITION_CHARS: &[u32] = &[0x44, 0x43, 0x42];
-    static TEST_COMPOSITION: &[(u32, u32, u32)] = &[
-        (0x44, 0x42, 0x45), // 'D' + 'B' -> 'E'
+    static TEST_COMPOSITION: &[u64] = &[
+        (0x44 << 42) | (0x42 << 21) | 0x45, // 'D' + 'B' -> 'E'
     ];
     static TEST_STANDARDIZED_VARIANTS: &[u32] = &[((0x41u32) << 9) | 5]; // ('A', '\u{FE00}')
     static TEST_IVD_BLOCK_FIRST: &[u32] = &[((0x42u32) << 9) | 21]; // ('B', '\u{E0100}')
@@ -1269,7 +1271,8 @@ mod tests {
         flag_ids_bytes: TEST_FLAG_IDS_BYTES,
         flag_ids_offsets: TEST_FLAG_IDS_OFFSETS,
         canonical_combining_class: TEST_COMBINING_CLASS,
-        canonical_decomposition: TEST_DECOMPOSITION,
+        canonical_decomposition_keys: TEST_DECOMPOSITION_KEYS,
+        canonical_decomposition_offsets: TEST_DECOMPOSITION_OFFSETS,
         canonical_decomposition_chars: TEST_DECOMPOSITION_CHARS,
         composition: TEST_COMPOSITION,
         modern_hangul_lead: test_modern_hangul_lead,

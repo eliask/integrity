@@ -240,33 +240,41 @@ fn write_tables(
     let mut combining_class = String::from(
         "// Generated from Unicode 18.0.0 UnicodeData.txt; do not edit by hand.\n\
 #![allow(missing_docs)]\n\n\
+// Packed as (codepoint << 8) | combining_class.\n\
 #[rustfmt::skip]\n\
-pub(crate) static CANONICAL_COMBINING_CLASS: &[(u32, u8)] = &[\n",
+pub(crate) static CANONICAL_COMBINING_CLASS: &[u32] = &[\n",
     );
     for (&codepoint, &class) in &data.combining_classes {
-        writeln!(combining_class, "    (0x{codepoint:X}, {class}),").unwrap();
+        let packed = (codepoint << 8) | u32::from(class);
+        writeln!(combining_class, "    0x{packed:X},").unwrap();
     }
     combining_class.push_str("];\n");
 
-    let mut decomposition = String::from(
+    let mut decomposition_keys = String::from(
         "// Generated from Unicode 18.0.0 UnicodeData.txt; do not edit by hand.\n\
 #![allow(missing_docs)]\n\n\
 #[rustfmt::skip]\n\
-pub(crate) static CANONICAL_DECOMPOSITION: &[(u32, u32, u8)] = &[\n",
+pub(crate) static CANONICAL_DECOMPOSITION_KEYS: &[u32] = &[\n",
+    );
+    let mut decomposition_offsets = String::from(
+        "\n#[rustfmt::skip]\npub(crate) static CANONICAL_DECOMPOSITION_OFFSETS: &[u16] = &[\n",
     );
     let mut flattened = Vec::new();
     for &(codepoint, ref values) in &data.decompositions {
-        writeln!(
-            decomposition,
-            "    (0x{codepoint:X}, {}, {}),",
-            flattened.len(),
-            values.len()
-        )
-        .unwrap();
+        let offset = u16::try_from(flattened.len())
+            .map_err(|_| format!("decomposition char table exceeds u16::MAX: {}", flattened.len()))?;
+        writeln!(decomposition_keys, "    0x{codepoint:X},").unwrap();
+        writeln!(decomposition_offsets, "    {offset},").unwrap();
         flattened.extend(values.iter().copied());
     }
+    let end_offset = u16::try_from(flattened.len())
+        .map_err(|_| format!("decomposition char table exceeds u16::MAX: {}", flattened.len()))?;
+    writeln!(decomposition_offsets, "    {end_offset},\n];").unwrap();
+    let mut decomposition = decomposition_keys;
+    decomposition.push_str("];\n");
+    decomposition.push_str(&decomposition_offsets);
     decomposition.push_str(
-        "];\n\n#[rustfmt::skip]\npub(crate) static CANONICAL_DECOMPOSITION_CHARS: &[u32] = &[\n",
+        "\n#[rustfmt::skip]\npub(crate) static CANONICAL_DECOMPOSITION_CHARS: &[u32] = &[\n",
     );
     for value in flattened {
         writeln!(decomposition, "    0x{value:X},").unwrap();
@@ -301,15 +309,13 @@ pub(crate) static CANONICAL_DECOMPOSITION: &[(u32, u32, u8)] = &[\n",
         "// Generated from Unicode 18.0.0 UnicodeData.txt and\n\
 // DerivedNormalizationProps.txt (Full_Composition_Exclusion).\n\
 #![allow(missing_docs)]\n\n\
+// Packed as (first << 42) | (second << 21) | composite.\n\
 #[rustfmt::skip]\n\
-pub(crate) static COMPOSITION: &[(u32, u32, u32)] = &[\n",
+pub(crate) static COMPOSITION: &[u64] = &[\n",
     );
     for (first, second, composite) in composition_pairs {
-        writeln!(
-            composition,
-            "    (0x{first:X}, 0x{second:X}, 0x{composite:X}),"
-        )
-        .unwrap();
+        let packed = (u64::from(first) << 42) | (u64::from(second) << 21) | u64::from(composite);
+        writeln!(composition, "    0x{packed:X},").unwrap();
     }
     composition.push_str("];\n");
 
