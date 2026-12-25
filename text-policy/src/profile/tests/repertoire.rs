@@ -250,8 +250,9 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
             }
         }
     }
-    // The listed quotes, dashes and ordinary symbols, and the hyphens U+2010 and U+2011.
-    let listed = "‘’‚“”„«»‹›–—…¿¡·×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶\u{2010}\u{2011}";
+    // The listed quotes, dashes (including U+2015), ordinary symbols (including U+2264 and
+    // U+2265), and the hyphens U+2010 and U+2011.
+    let listed = "‘’‚“”„«»‹›–—\u{2015}…¿¡·×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶\u{2264}\u{2265}\u{2010}\u{2011}";
     for ch in listed.chars() {
         shared[ch as usize] = true;
     }
@@ -903,6 +904,23 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
             );
         }
         assert_eq!(additions, expected_additions);
+    }
+}
+
+#[test]
+fn shared_includes_horizontal_bar_and_inequalities_and_excludes_minus_sign() {
+    for pack in PACKS {
+        for ch in ['\u{2015}', '\u{2264}', '\u{2265}'] {
+            assert!(
+                pack.contains(Edition::U18_0_2026, ch),
+                "{pack:?} should admit U+{:04X}",
+                u32::from(ch)
+            );
+        }
+        assert!(
+            !pack.contains(Edition::U18_0_2026, '\u{2212}'),
+            "{pack:?} must keep U+2212 outside shared"
+        );
     }
 }
 

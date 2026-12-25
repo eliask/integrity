@@ -222,7 +222,7 @@ impl Pack {
     }
 
     fn contains(self, tables: &PolicyTables, scalar: char) -> bool {
-        shared(scalar)
+        shared(tables, scalar)
             || (self == Self::EastAsian
                 && (CJK_PUNCTUATION.contains(scalar)
                     || EAST_ASIAN_SYMBOLS.contains(scalar)
@@ -492,19 +492,17 @@ pub(crate) fn check_repertoire_features(repertoire: &Repertoire) -> Result<(), B
 }
 
 /// What every pack admits besides its own letters: LF, ASCII space, digits, punctuation and
-/// symbols, the listed quotes, dashes and ordinary symbols, and the typography `prose@1` keeps.
-fn shared(scalar: char) -> bool {
+/// symbols, the edition's `shared_symbols` list (sourced from `generate_policy.py` alongside the
+/// clean fast path), and the hyphens U+2010 and U+2011.
+///
+/// Visual confusables (such as U+2212 MINUS SIGN, a confusable of U+002D and U+2013) and
+/// compatibility forms that NFKC folds (the primes U+2032 and U+2033, U+00B5 MICRO SIGN and
+/// the superscript digits U+00B2, U+00B3 and U+00B9) stay out of every pack.
+fn shared(tables: &PolicyTables, scalar: char) -> bool {
     matches!(scalar, '\n' | ' '..='@' | '['..='`' | '{'..='~')
-        || "‘’‚“”„«»‹›–—…¿¡·".contains(scalar)
-        || ORDINARY_SYMBOLS.contains(scalar)
+        || tables.shared_symbols.contains(scalar)
         || is_kept_typography(scalar)
 }
-
-/// Ordinary symbols every text pack shares, each reviewed on its own: arithmetic, publishing,
-/// arrows, degrees and currency. Lookalikes and compatibility forms that NFKC folds to other
-/// characters stay out: U+2212 MINUS SIGN, the primes U+2032 and U+2033, U+00B5 MICRO SIGN and
-/// the superscript digits U+00B2, U+00B3 and U+00B9.
-const ORDINARY_SYMBOLS: &str = "×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶";
 
 /// Symbols the East Asian pack adds to the shared ones, reviewed for Japanese labels: U+3012
 /// POSTAL MARK, which starts a postal code, and U+266A EIGHTH NOTE, a common decoration.
