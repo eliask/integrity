@@ -14,6 +14,8 @@
  * - the same text with a supplementary scalar, admitted as UTF-8, as UTF-16LE bytes and as native
  *   UTF-16 code units, gives the same record once each location is converted to code points, and
  *   each record names its own encoding and units in `ingress`;
+ * - a batch admission gives each input the status, outcome and record of its own call, in any
+ *   mix of encodings, and a failure of what the inputs share is every input's status;
  * - a struct one byte below its first published size is refused and left unwritten;
  * - an empty accepted text is read by its length.
  *
@@ -594,6 +596,58 @@ int main(void) {
         check(where[0][0][0] == 3 && where[0][0][1] == 4 && where[0][1][0] == 3 && where[0][1][1] == 4
                   && where[0][2][0] == 5 && where[0][2][1] == 6,
               "U+202E is code point 3 and U+0001 code point 5, after the supplementary scalar");
+    }
+
+    /* A batch admits each input as one call admits it alone, whatever the others are: UTF-8,
+       UTF-16LE bytes and native code units, a pass, a repair, a refusal, malformed input, an
+       empty input with no pointer and an input over the input cap, with the same status, outcome
+       and record byte for byte. */
+    {
+        static const uint16_t units[] = {0x0048, 0x00E4, 0xD800};
+        static const uint8_t le[] = {'O', 0, 'k', 0};
+        static const char long_text[] = "this input is longer than the sixteen-byte input cap";
+        const tp_input_t inputs[] = {
+            {TP_ENCODING_UTF8, "Hyv\xc3\xa4\xc3\xa4", 7},
+            {TP_ENCODING_UTF8, "a\r\nb", 4},
+            {TP_ENCODING_UTF8, "a\xe2\x80\xae" "b", 5},
+            {TP_ENCODING_UTF8, "a\xff", 2},
+            {TP_ENCODING_UTF16_NATIVE, units, 3},
+            {TP_ENCODING_UTF16_LE, le, sizeof le},
+            {TP_ENCODING_UTF8, NULL, 0},
+            {TP_ENCODING_UTF8, long_text, sizeof long_text - 1},
+        };
+        enum { COUNT = sizeof inputs / sizeof inputs[0] };
+        tp_options_t options = TP_OPTIONS_INIT;
+        check(tp_options_for_max_input(16, &options) == TP_STATUS_OK, "batch options");
+        TpAdmission *batch[COUNT];
+        tp_status_t statuses[COUNT];
+        check(x->admit_many(prose, inputs, COUNT, &options, 1, batch, statuses) == TP_STATUS_OK, "admit_many");
+        for (size_t i = 0; i < COUNT; i++) {
+            TpAdmission *alone = NULL;
+            tp_status_t status = inputs[i].encoding == TP_ENCODING_UTF16_NATIVE
+                ? tp_admit_utf16(prose, inputs[i].ptr, inputs[i].len, &options, 1, &alone)
+                : tp_admit_bytes(prose, inputs[i].encoding, inputs[i].ptr, inputs[i].len, &options, 1, &alone);
+            check(statuses[i] == status, "each input's status is its own call's");
+            check((batch[i] == NULL) == (status != TP_STATUS_OK), "a handle exactly for an admission");
+            if (status == TP_STATUS_OK && batch[i] != NULL) {
+                check(tp_admission_outcome(batch[i]) == tp_admission_outcome(alone), "the same outcome");
+                uint8_t one[1024], other[1024];
+                size_t one_len = 0, other_len = 0;
+                check(tp_admission_json(batch[i], one, sizeof one, &one_len) == TP_STATUS_OK
+                          && tp_admission_json(alone, other, sizeof other, &other_len) == TP_STATUS_OK
+                          && one_len == other_len && memcmp(one, other, one_len) == 0,
+                      "the same record");
+            }
+            tp_admission_free(alone);
+            tp_admission_free(batch[i]);
+        }
+        check(statuses[COUNT - 1] == TP_STATUS_INPUT_TOO_LARGE, "the long input alone is too large");
+        check(statuses[COUNT - 2] == TP_STATUS_OK, "an empty input with no pointer is admitted");
+        /* What the inputs share fails every input, closed. */
+        check(x->admit_many(NULL, inputs, COUNT, &options, 1, batch, statuses) == TP_STATUS_INVALID_ARGUMENT
+                  && statuses[0] == TP_STATUS_INVALID_ARGUMENT && statuses[COUNT - 1] == TP_STATUS_INVALID_ARGUMENT
+                  && batch[0] == NULL && batch[COUNT - 1] == NULL,
+              "a NULL policy is every input's status");
     }
 
     /* A struct one byte below its first published size, which is this header's: refused, and

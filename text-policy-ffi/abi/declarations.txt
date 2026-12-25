@@ -179,6 +179,9 @@ experimental-7 member tp_inspection_request_t.rules_len size_t
 experimental-7 typedef tp_medium_t uint32_t
 experimental-7 typedef tp_review_outcome_t uint32_t
 experimental-7 typedef tp_cleaning_outcome_t uint32_t
+experimental-7 member tp_input_t.encoding tp_encoding_t
+experimental-7 member tp_input_t.ptr const void*
+experimental-7 member tp_input_t.len size_t
 experimental-7 member tp_experimental_v7_t.admission_checks_not_run(const TpAdmission*) -> tp_checks_t
 experimental-7 member tp_experimental_v7_t.admission_finding_count(const TpAdmission*, size_t*) -> tp_status_t
 experimental-7 member tp_experimental_v7_t.admission_finding(const TpAdmission*, size_t, tp_finding_t*) -> tp_status_t
@@ -209,4 +212,5 @@ experimental-7 member tp_experimental_v7_t.cleaning_free(TpCleaning*) -> void
 experimental-7 member tp_experimental_v7_t.check_bytes(const TpPolicy*, tp_encoding_t, const uint8_t*, size_t, const tp_options_t*, uint8_t*, size_t, size_t*) -> tp_status_t
 experimental-7 member tp_experimental_v7_t.check_utf16(const TpPolicy*, const uint16_t*, size_t, const tp_options_t*, uint8_t*, size_t, size_t*) -> tp_status_t
 experimental-7 member tp_experimental_v7_t.scalar_name(const uint8_t*, size_t, uint32_t, uint8_t*, size_t, size_t*) -> tp_status_t
+experimental-7 member tp_experimental_v7_t.admit_many(const TpPolicy*, const tp_input_t*, size_t, const tp_options_t*, uint8_t, TpAdmission**, tp_status_t*) -> tp_status_t
 1.0 function tp_experimental_api(uint32_t) -> const void*

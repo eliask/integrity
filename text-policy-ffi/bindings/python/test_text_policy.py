@@ -1797,6 +1797,104 @@ class TestCheck(unittest.TestCase):
             self.assertEqual(len(policy.check("abcdef", options).messages), 1)
 
 
+def admitted_alone(policy: tp.Policy, value: object, options: tp.Options, **args: object) -> object:
+    """What `admit` gives `value`: its result, or the `TextPolicyError` it raises."""
+    try:
+        return policy.admit(value, options, **args)  # type: ignore[arg-type]
+    except tp.TextPolicyError as error:
+        return error
+
+
+def same_error(one: object, other: object) -> bool:
+    """Whether two errors are the same `TextPolicyError`: status, words and every attribute."""
+    return (
+        isinstance(one, tp.TextPolicyError)
+        and isinstance(other, tp.TextPolicyError)
+        and (one.status, str(one), vars(one)) == (other.status, str(other), vars(other))
+    )
+
+
+class TestAdmitMany(unittest.TestCase):
+    """`Policy.admit_many` gives each value what `admit` gives it alone, in one library call."""
+
+    def assert_each_as_alone(self, policy: tp.Policy, values: list[object], options: tp.Options, **args: object) -> list[object]:
+        batch = policy.admit_many(values, options, **args)  # type: ignore[arg-type]
+        self.assertEqual(len(batch), len(values))
+        for value, result in zip(values, batch):
+            alone = admitted_alone(policy, value, options, **args)
+            with self.subTest(value=value, args=args):
+                if isinstance(alone, tp.TextPolicyError):
+                    self.assertTrue(same_error(result, alone), (result, alone))
+                else:
+                    self.assertEqual(result, alone)
+        return list(batch)
+
+    def test_a_batch_gives_each_value_what_admit_gives_it(self) -> None:
+        # Every field-trial text as a str and as UTF-8, malformed UTF-8, a lone surrogate, the
+        # same text as "utf-16" code units, and a value over each cap amid valid ones.
+        values: list[object] = [*CHECK_TEXTS, *(text.encode("utf-8") for text in CHECK_TEXTS)]
+        values += [b"a\xffb", "a\ud800b", "", b"", native_units([0x48, 0xE4]), "x" * 41]
+        output_capped = tp.Options(input_bytes=4096, output_bytes=12, storage_bytes=1 << 20)
+        for policy in [*check_policies(), tp.Policy.build(**PROSE_STRIP)]:
+            with policy:
+                for options in (policy.options_for_text(40), output_capped):
+                    for diagnostic in (False, True):
+                        batch = self.assert_each_as_alone(policy, values, options, diagnostic=diagnostic)
+                        kinds = {type(result).__name__ for result in batch}
+                        self.assertEqual(kinds, {"Accepted", "Refused", "TextPolicyError"})
+        # The batch reaches every stage, a pass with and without repairs, and both errors.
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", limits={"graphemes": {"max": 12}}) as policy:
+            batch = self.assert_each_as_alone(
+                policy, ["Hyvää päivää", "a\r\nb", "a \u0301", "a\u202eb", "kolmetoista merkkiä", b"a\xff", "x" * 41],
+                policy.options_for_text(40),
+            )
+            self.assertEqual(
+                [getattr(result, "at", {}).get("stage") for result in batch],
+                [None, None, "repair", "candidate", "output", "ingress", None],
+            )
+            first, second, *_, last = batch
+            assert isinstance(first, tp.Accepted) and isinstance(second, tp.Accepted)
+            self.assertEqual((first.repairs, len(second.repairs)), ([], 1))
+            self.assertTrue(isinstance(last, tp.TextPolicyError) and last.status == tp.STATUS_INPUT_TOO_LARGE)
+            self.assertEqual(last.unit, "code_points")  # type: ignore[union-attr]
+
+    def test_one_encoding_for_the_bytes_and_a_str_refused_as_admit_refuses_it(self) -> None:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+            options = policy.options_for_input(256)
+            values: list[object] = ["Hyvää".encode("utf-16-le"), "Ok".encode("utf-16-le"), b"a\x00b", "a str"]
+            batch = self.assert_each_as_alone(policy, values, options, encoding="utf-16le")
+            self.assertEqual([type(result).__name__ for result in batch], ["Accepted", "Accepted", "Refused", "TextPolicyError"])
+
+    def test_the_call_itself_raises_before_any_value_is_admitted(self) -> None:
+        lib = tp._get_library()
+        assert lib.experimental is not None
+
+        def never(*args: object) -> int:
+            raise AssertionError("the binding admitted values of a call it should have refused")
+
+        options = tp.Options.for_max_input(64)
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+            self.assertEqual(policy.admit_many([], options), [])
+            # Any iterable of values, a generator included.
+            self.assertEqual([result.text for result in policy.admit_many(iter(["a", b"b"]), options)], ["a", "b"])  # type: ignore[union-attr]
+            with mock.patch.object(lib, "experimental", _Table(lib.experimental, admit_many=never)):
+                for call, raised in (
+                    (lambda: policy.admit_many("abc", options), TypeError),
+                    (lambda: policy.admit_many(b"abc", options), TypeError),
+                    (lambda: policy.admit_many(["ok", 3], options), TypeError),
+                    (lambda: policy.admit_many(["ok"], 64), TypeError),
+                    (lambda: policy.admit_many(["ok"], options, encoding="latin-1"), tp.TextPolicyError),
+                ):
+                    with self.subTest(call=call), self.assertRaises(raised):
+                        call()
+                # Values the binding refuses before the library reads them need no call.
+                (too_long,) = policy.admit_many(["x" * 65], options)
+                self.assertTrue(isinstance(too_long, tp.TextPolicyError) and too_long.status == tp.STATUS_INPUT_TOO_LARGE)
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            policy.admit_many(["ok"], options)
+        self.assertEqual(ctx.exception.status, tp.STATUS_INVALID_ARGUMENT)
+
+
 REVIEW_TEXT = "p\u0430ypal \U0001f600 x\u200bx\U000e0041\U000e0042 \u202e"
 
 
@@ -1982,6 +2080,7 @@ class TestCompatibility(unittest.TestCase):
                 ("clean", lambda: policy.clean(REMOVE_ETX, b"a", options)),
                 ("check", lambda: policy.check("a", options)),
                 ("scalar_labels", lambda: tp.scalar_labels(EDITION_ID, "a")),
+                ("admit_many", lambda: policy.admit_many(["a"], options)),
             ):
                 with self.subTest(name), self.assertRaises(tp.TextPolicyError) as ctx:
                     call()

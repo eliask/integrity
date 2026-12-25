@@ -67,3 +67,4 @@ tp_experimental_v7_t.cleaning_free experimental-7
 tp_experimental_v7_t.check_bytes experimental-7
 tp_experimental_v7_t.check_utf16 experimental-7
 tp_experimental_v7_t.scalar_name experimental-7
+tp_experimental_v7_t.admit_many experimental-7

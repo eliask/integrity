@@ -96,6 +96,8 @@ export const POLICY_ERROR_INVALID_REPERTOIRE_SCALAR = 14;
 // The growable structs start with their `uint32_t size`, which the binding sets.
 const OPTIONS_STRUCT_SIZE = 32;
 const POLICY_ERROR_STRUCT_SIZE = 40;
+/** `tp_input_t` on wasm32: encoding @0, ptr @4, len @8. */
+const INPUT_STRUCT_SIZE = 12;
 /** `tp_diagnostic_t` on wasm32: size @0, status @4, buf @8, cap @12, len @16. */
 const DIAGNOSTIC_STRUCT_SIZE = 20;
 /** The room a diagnostic gets first; a longer one is asked for again with room for all of it. */
@@ -162,6 +164,7 @@ const EXPERIMENTAL_EXPORTS = [
   "tp_check_bytes",
   "tp_check_utf16",
   "tp_scalar_name",
+  "tp_admit_many",
 ];
 
 const SCALAR_HEX_RE = /^u([0-9a-f]{4}|[1-9a-f][0-9a-f]{4,5})$/;
@@ -330,12 +333,16 @@ function u64ToSafeJsNumber(big) {
 }
 
 function checkStatus(status, context, detail) {
-  if (status === STATUS_OK) {
-    return;
+  if (status !== STATUS_OK) {
+    throw statusError(status, context, detail);
   }
+}
+
+/** The error a failed `status` of the call `context` throws. */
+function statusError(status, context, detail) {
   const name = STATUS_NAMES[status] ?? `UNKNOWN(${status})`;
   const msg = detail ? `${context} failed with ${name}: ${detail}` : `${context} failed with ${name}`;
-  throw new TextPolicyError(status, msg);
+  return new TextPolicyError(status, msg);
 }
 
 function choice(table, value, kind) {
@@ -531,12 +538,20 @@ function inputForm(input, encoding, options) {
 
 /** Throw a module's output or storage cap failure with its resource and maximum. */
 function checkCapacity(status, options) {
+  const error = capacityError(status, options);
+  if (error !== null) {
+    throw error;
+  }
+}
+
+/** A module's output or storage cap failure with its resource and maximum, or null. */
+function capacityError(status, options) {
   const resource = { [STATUS_OUTPUT_CAPACITY]: "output", [STATUS_STORAGE_CAPACITY]: "storage" }[status];
   if (resource === undefined) {
-    return;
+    return null;
   }
   const limit = toU64BigInt(resource === "output" ? options.outputBytes : options.storageBytes, resource);
-  throw new TextPolicyError(status, `no decision: the call needs more ${resource} than its ${limit}-byte cap`, null, null, {
+  return new TextPolicyError(status, `no decision: the call needs more ${resource} than its ${limit}-byte cap`, null, null, {
     resource,
     limit: u64ToSafeJsNumber(limit),
     actual: u64ToSafeJsNumber(limit + 1n),
@@ -1232,6 +1247,103 @@ class WasmRuntime {
   }
 
   /**
+   * Admit each of `values` as `admit` admits it alone, in one call to the module: each item is
+   * the result, or the TextPolicyError `admit` throws for that value. What the call itself gets
+   * wrong throws before any value is admitted.
+   */
+  admitMany(policyPtr, values, options, args) {
+    this.checkExperimental();
+    requireOptions(options, "admitMany");
+    checkMembers(plainObject(args, "admitMany's third argument"), ADMIT_MEMBERS, "admitMany's third argument");
+    const { encoding, diagnostic = false } = args;
+    if (!Array.isArray(values)) {
+      throw new TypeError(`admitMany takes an array of values, got ${describe(values)}`);
+    }
+    if (encoding !== undefined) {
+      normalizeEncoding(encoding);
+    }
+    const inputs = values.map((value, index) => asInput(value, `value ${index}`));
+    const results = new Array(inputs.length);
+    // The values the module admits, each at an even offset of one block for UTF-16 code units.
+    const admitted = [];
+    let size = 0;
+    inputs.forEach((input, index) => {
+      let form;
+      try {
+        form = inputForm(input, encoding, options);
+      } catch (error) {
+        if (!(error instanceof TextPolicyError)) throw error;
+        results[index] = error;
+        return;
+      }
+      const bytes = typeof input === "string" ? input.length * 2 : input.byteLength;
+      admitted.push({ index, input, ...form, offset: size, bytes });
+      size += bytes + (bytes % 2);
+    });
+    if (admitted.length === 0) {
+      return results;
+    }
+    const count = admitted.length;
+    const blocks = [
+      [this.alloc(size), size],
+      [this.alloc(count * INPUT_STRUCT_SIZE), count * INPUT_STRUCT_SIZE],
+      [this.alloc(count * 4), count * 4],
+      [this.alloc(count * 4), count * 4],
+    ];
+    const [[data], [entries], [handles], [statuses]] = blocks;
+    try {
+      const dv = this.view();
+      const memory = new Uint8Array(this.memory.buffer);
+      admitted.forEach(({ input, units, enc, offset, bytes: length }, slot) => {
+        const at = data + offset;
+        if (typeof input === "string") {
+          for (let i = 0; i < input.length; i += 1) {
+            dv.setUint16(at + i * 2, input.charCodeAt(i), true);
+          }
+        } else {
+          memory.set(input, at);
+        }
+        const entry = entries + slot * INPUT_STRUCT_SIZE;
+        dv.setUint32(entry, enc, true);
+        dv.setUint32(entry + 4, length === 0 ? 0 : at, true);
+        dv.setUint32(entry + 8, units ? length / 2 : length, true);
+        dv.setUint32(handles + slot * 4, 0, true);
+      });
+      const keep = diagnostic ? 1 : 0;
+      const status = this.withOptions(options, (optionsPtr) =>
+        this.exports.tp_admit_many(policyPtr, entries, count, optionsPtr, keep, handles, statuses),
+      );
+      checkStatus(status >>> 0, "tp_admit_many");
+      admitted.forEach(({ index }, slot) => {
+        const view = this.view();
+        const failed = view.getUint32(statuses + slot * 4, true);
+        const handle = view.getUint32(handles + slot * 4, true);
+        if (failed !== STATUS_OK) {
+          results[index] = capacityError(failed, options) ?? statusError(failed, "tp_admit");
+          return;
+        }
+        try {
+          results[index] = this.readAdmission(handle, null);
+        } catch (error) {
+          if (!(error instanceof TextPolicyError)) throw error;
+          results[index] = error;
+        }
+      });
+    } finally {
+      for (let slot = 0; slot < count; slot += 1) {
+        const handle = this.view().getUint32(handles + slot * 4, true);
+        if (handle !== 0) {
+          this.exports.tp_admission_free(handle);
+        }
+      }
+      for (const [ptr, length] of blocks) {
+        this.dealloc(ptr, length);
+      }
+    }
+    return results;
+  }
+
+  /**
    * The result the admission `handle` holds. With `admitted`, the UTF-8 bytes of the text it
    * admitted, its ranges into that text, which the module counts in those bytes, become UTF-16
    * code units of the string they decode to, and its `ingress` says so.
@@ -1588,6 +1700,22 @@ class WasmPolicy {
    */
   admit(input, options, args = {}) {
     return this.#rt.admit(this.#requirePtr(), input, options, args);
+  }
+
+  /**
+   * Experimental: admit every value of `values`, an array of strings and bytes, in one call to the
+   * module, with one `options`, `encoding` and `diagnostic` for all: `admitMany(values, options,
+   * { encoding, diagnostic })`. Returns an array with one item per value, in order: what `admit`
+   * returns for it, or the TextPolicyError `admit` would throw for it, unthrown, so a value over a
+   * cap or refused changes no other value's result. Only an item whose `outcome` is "pass"
+   * carries accepted text; an error has no `outcome`. The caps apply to each value, not to their
+   * total. Throws before admitting anything when the call itself is wrong: TypeError for `values`
+   * that are not an array, a value that is neither a string nor bytes, `options` that are not
+   * `Options` or another member; STATUS_INVALID_ARGUMENT for an unknown encoding or a disposed
+   * policy; STATUS_UNSUPPORTED for a module without the experimental tier this binding uses.
+   */
+  admitMany(values, options, args = {}) {
+    return this.#rt.admitMany(this.#requirePtr(), values, options, args);
   }
 
   /**

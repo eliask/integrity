@@ -29,8 +29,8 @@ extern "C" {
  * - Experimental tier 7: a refusal's findings grouped by location with their
  *   names and descriptions, the checks a refusal left unrun, inspection (with
  *   its own result format tag), review, transforms and cleaning, the one-call
- *   check and scalar names. A native library exports none of these calls: a
- *   program reaches them only through the function table
+ *   check, scalar names and batch admission. A native library exports none of
+ *   these calls: a program reaches them only through the function table
  *   `tp_experimental_v7()` returns, which is `NULL` when the library has no
  *   tier 7. A later library can replace or drop the tier in any release, and
  *   a program built for tier 7 still starts and keeps stable admission.
@@ -965,7 +965,7 @@ tp_status_t tp_admission_json(
 
 /*
  * Experimental tier 7: findings, inspection, review, cleaning, the one-call
- * check and scalar names
+ * check, scalar names and batch admission
  *
  * Every call is a member of `tp_experimental_v7_t`, and a native library
  * exports none of them by name. Get the table once, after the stable check:
@@ -1084,6 +1084,20 @@ typedef uint32_t tp_cleaning_outcome_t;
 #define TP_CLEANING_INVALID_ENCODING UINT32_C(2)
 
 typedef struct TpCleaning TpCleaning;
+
+/*
+ * One input of `admit_many`: `len` units at `ptr` in `encoding`. A byte
+ * encoding (`TP_ENCODING_UTF8`, `TP_ENCODING_UTF16_LE` or
+ * `TP_ENCODING_UTF16_BE`) counts bytes, as `tp_admit_bytes()` takes them, and
+ * `TP_ENCODING_UTF16_NATIVE` native-endian code units at a 2-byte aligned
+ * `ptr`, as `tp_admit_utf16()` takes them. `ptr` may be `NULL` only when `len`
+ * is 0. Each input names its own encoding, so one batch can mix them.
+ */
+typedef struct tp_input_t {
+    tp_encoding_t encoding;
+    const void *ptr;
+    size_t len;
+} tp_input_t;
 
 /*
  * Tier 7's calls, in an exact layout. Every member is set.
@@ -1375,6 +1389,31 @@ typedef struct tp_experimental_v7_t {
     tp_status_t (*scalar_name)(
         const uint8_t *edition_ptr, size_t edition_len, uint32_t scalar, uint8_t *out_buf, size_t out_cap,
         size_t *out_len);
+
+    /*
+     * Admit each of the `count` inputs at `inputs` under `policy`, with one
+     * `options` and one `keep_refused_text` for all, as `tp_admit_bytes()` or
+     * `tp_admit_utf16()` admits it alone: input `i` gets the status that call
+     * returns in `out_statuses[i]`, and in `out_admissions[i]` its owned handle,
+     * `NULL` unless that status is `TP_STATUS_OK`. The caps apply to each input,
+     * not to their total, so an input that is over a cap or refused changes no
+     * other input's result. Free each handle with `tp_admission_free()`; the
+     * batch holds every result until then, so size `count` for that. The call
+     * is for bindings, each of whose calls into the library costs far more
+     * than a C call; from C, `tp_admit_bytes()` per input costs no more and
+     * need not hold every result at once.
+     *
+     * Returns `TP_STATUS_OK` once each input has its own status. A `NULL`
+     * policy, caps `tp_admit_bytes()` refuses, or a `NULL` or misaligned
+     * `inputs` returns that status, written as every input's with every handle
+     * `NULL`, so a caller that reads only `out_statuses` publishes nothing; a
+     * `NULL` or misaligned output array returns `TP_STATUS_INVALID_ARGUMENT`
+     * and writes nothing. The three arrays must not overlap; with `count` 0
+     * they may be `NULL`.
+     */
+    tp_status_t (*admit_many)(
+        const TpPolicy *policy, const tp_input_t *inputs, size_t count, const tp_options_t *options,
+        uint8_t keep_refused_text, TpAdmission **out_admissions, tp_status_t *out_statuses);
 } tp_experimental_v7_t;
 
 /*

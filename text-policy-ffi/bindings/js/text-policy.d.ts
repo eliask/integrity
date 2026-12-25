@@ -695,6 +695,12 @@ export interface Policy {
   /** The same settings under another installed edition, as a new policy. */
   withEdition(edition: string): Policy;
   admit(input: string | Bytes, options: Options, args?: { encoding?: EncodingName; diagnostic?: boolean }): Admission;
+  /** Experimental: admit each value as `admit` does, in one call: its result, or the error `admit` throws for it. */
+  admitMany(
+    values: ReadonlyArray<string | Bytes>,
+    options: Options,
+    args?: { encoding?: EncodingName; diagnostic?: boolean },
+  ): Array<Admission | TextPolicyError>;
   /** Experimental: admit, and give the decision, the accepted text, the words and the changes. */
   check(input: string | Bytes, options: Options, args?: { encoding?: EncodingName }): Checked;
   /** Experimental: run a recipe, given in its text form, then admit the proposed text. */
