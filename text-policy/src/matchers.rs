@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use crate::accounting::Accounting;
-use crate::{Edition, Exhaustion, MatchKind, PolicyMatcher, Repertoire, RuleId};
+use crate::{Edition, Exhaustion, MatchKind, Repertoire, RuleId};
 
 mod blanks;
 #[cfg(all(test, feature = "edition-u18"))]
@@ -126,22 +126,4 @@ pub(crate) fn run(
             edition, repertoire, delegated, text, acct, &mut sink,
         ),
     }
-}
-
-/// Run all rules selected by `rule_mask` plus optional `repertoire` in a single fused pass.
-pub(crate) fn run_fused_with_repertoire(
-    edition: Edition,
-    text: &str,
-    start: Start,
-    rule_mask: u64,
-    repertoire: Option<(&Repertoire, crate::profile::repertoire::DelegatedClasses)>,
-    acct: &mut Accounting<'_>,
-    mut sink: impl FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
-) -> Result<(), Exhaustion> {
-    if rule_mask == 0 && repertoire.is_none() {
-        return Ok(());
-    }
-    let mut fused = FusedDispatcher::with_repertoire(edition, start, rule_mask, repertoire);
-    fused.feed_str(text, acct, &mut sink)?;
-    fused.finish(acct, &mut sink)
 }

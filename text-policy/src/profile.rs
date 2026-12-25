@@ -6,7 +6,6 @@ use crate::policy::{Limits, RuleTable};
 use crate::{Action, BomMode, IngressConfig, PolicyMatcher, PresetId, RuleId, UnknownId};
 
 pub(crate) mod repertoire;
-pub(crate) mod rewrite;
 
 pub use repertoire::{
     MAX_REPERTOIRE_SPANS, PackId, PackSet, Repertoire, RepertoireWarning, RepertoireWarningKind,
@@ -36,15 +35,6 @@ impl Unit {
             Self::Scalars => "scalars",
             Self::Utf16Units => "utf16",
             Self::Graphemes => "graphemes",
-        }
-    }
-
-    pub(crate) const fn count(self, counts: crate::Counts) -> usize {
-        match self {
-            Self::Bytes => counts.bytes,
-            Self::Scalars => counts.scalars,
-            Self::Utf16Units => counts.utf16_units,
-            Self::Graphemes => counts.graphemes,
         }
     }
 }

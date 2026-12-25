@@ -462,18 +462,6 @@ pub(crate) struct EditBlock {
     after: Range<Offset>,
 }
 
-impl EditBlock {
-    /// Changed bytes in pass-input coordinates.
-    pub(crate) fn before(&self) -> Range<Offset> {
-        self.before.clone()
-    }
-
-    /// Changed bytes in pass-output coordinates.
-    pub(crate) fn after(&self) -> Range<Offset> {
-        self.after.clone()
-    }
-}
-
 /// `count` adjacent elementary edits of one shape inside one record, the first starting at
 /// `before` in the pass input and `after` in its output, each with `prefix` and `suffix`
 /// unchanged bytes at its edges.
@@ -619,6 +607,95 @@ impl Pass {
         acct.push_str_tracked(&mut self.text, &mut self.text_cap, replacement)
     }
 
+    /// Append a homogeneous deletion run of `count` copies of `scalar` (`len` UTF-8 bytes each)
+    /// starting at `before_start`, keeping `Entry`/`Run` coalescing exact in O(1).
+    pub(crate) fn push_delete_repeat(
+        &mut self,
+        before_start: usize,
+        scalar_len: usize,
+        count: u64,
+        after: usize,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        if count == 0 {
+            return Ok(());
+        }
+        let before_len = offset32(scalar_len)?;
+        let count32 = u32::try_from(count).map_err(|_| Exhaustion::Internal)?;
+        let total_before = before_len
+            .checked_mul(count32)
+            .ok_or(Exhaustion::Internal)?;
+        let start32 = offset32(before_start)?;
+        let after32 = offset32(after)?;
+        let text = offset32(self.text.len())?;
+        let run = Run {
+            before: start32,
+            after: after32,
+            count: count32,
+            before_len,
+            after_len: 0,
+            prefix: 0,
+            suffix: 0,
+        };
+        let joins = self
+            .records
+            .last()
+            .is_some_and(|last| last.before_end == run.before);
+        if joins {
+            let index = offset32(self.records.len() - 1)?;
+            let last = *self.records.last().ok_or(Exhaustion::Internal)?;
+            if self.detailed.last().map(|&(record, _)| record) != Some(index) {
+                let first = Run {
+                    before: last.before,
+                    after: last.after,
+                    count: 1,
+                    before_len: last.before_end - last.before,
+                    after_len: text - last.text,
+                    prefix: 0,
+                    suffix: 0,
+                };
+                self.push_detail(index, first, acct)?;
+            }
+            match self.runs.last_mut() {
+                Some(previous)
+                    if (
+                        previous.before_len,
+                        previous.after_len,
+                        previous.prefix,
+                        previous.suffix,
+                    ) == (run.before_len, 0, 0, 0) =>
+                {
+                    previous.count = previous
+                        .count
+                        .checked_add(count32)
+                        .ok_or(Exhaustion::Internal)?;
+                }
+                _ => acct.push_tracked_sublinear(&mut self.runs, &mut self.runs_cap, run)?,
+            }
+            if let Some(last) = self.records.last_mut() {
+                last.before_end = run
+                    .before
+                    .checked_add(total_before)
+                    .ok_or(Exhaustion::Internal)?;
+            }
+        } else {
+            let index = offset32(self.records.len())?;
+            let before_end = run
+                .before
+                .checked_add(total_before)
+                .ok_or(Exhaustion::Internal)?;
+            acct.push_tracked_sublinear(
+                &mut self.records,
+                &mut self.records_cap,
+                Entry::new(run.before, before_end, run.after, text),
+            )?;
+            if count32 > 1 {
+                self.push_detail(index, run, acct)?;
+            }
+        }
+        Ok(())
+    }
+
     fn push_detail(
         &mut self,
         record: u32,
@@ -669,11 +746,6 @@ impl Pass {
     fn release_runs(&mut self, acct: &mut Accounting<'_>) {
         acct.release_tracked_vec(&mut self.runs, &mut self.runs_cap);
         acct.release_tracked_vec(&mut self.detailed, &mut self.detailed_cap);
-    }
-
-    /// Whether this pass edits the first scalar of its input.
-    pub(crate) fn edits_start(&self) -> bool {
-        self.records.first().is_some_and(|entry| entry.before == 0)
     }
 
     /// The elementary edits of this pass.
@@ -745,6 +817,7 @@ impl Edits<'_> {
     }
 
     /// The position of the first edit, or past the end when there is none.
+    #[cfg(test)]
     pub(crate) fn first(&self) -> At {
         if self.records.is_empty() {
             self.end()
@@ -949,67 +1022,9 @@ impl EditMap {
         Ok(())
     }
 
-    /// Ingress correspondence between original and decoded sources.
-    pub(crate) const fn ingress(&self) -> &IngressMap {
-        &self.ingress
-    }
-
     /// Original source metadata.
     pub(crate) const fn original_source(&self) -> &SourceInfo {
         self.ingress.original()
-    }
-
-    /// Number of repair passes that changed the text.
-    pub(crate) fn pass_count(&self) -> usize {
-        self.passes.len()
-    }
-
-    /// Attribute a half-open UTF-8 byte range `[start, end)` in the input to `pass_index`
-    /// (`0` = decoded input, `pass_count()` = final output) back to the original source.
-    pub(crate) fn try_attribute_pass_range_tracked(
-        &self,
-        pass_index: usize,
-        start: Offset,
-        end: Offset,
-        mut storage: Option<&mut StorageAccount>,
-    ) -> Result<Attr, Exhaustion> {
-        match self.try_attribute_pass_range_raw_tracked(
-            pass_index,
-            start,
-            end,
-            storage.as_deref_mut(),
-        )? {
-            AttributedOutcome::Exact(span) => Ok(Attr::Exact(span)),
-            AttributedOutcome::Covering(span) => Ok(Attr::Covering(span)),
-            AttributedOutcome::Disjoint(mut spans) => {
-                if let Some(set) = SpanSet::new(std::mem::take(&mut spans.inner)) {
-                    Ok(Attr::Disjoint(set))
-                } else {
-                    spans.release(storage);
-                    Ok(Attr::Unavailable)
-                }
-            }
-            AttributedOutcome::Unavailable => Ok(Attr::Unavailable),
-        }
-    }
-
-    pub(crate) fn try_attribute_pass_range_raw_tracked(
-        &self,
-        pass_index: usize,
-        start: Offset,
-        end: Offset,
-        mut storage: Option<&mut StorageAccount>,
-    ) -> Result<AttributedOutcome, Exhaustion> {
-        let mut scratch = CoalescedScratch::new();
-        let res = self.try_attribute_pass_range_raw_with_scratch(
-            pass_index,
-            start,
-            end,
-            storage.as_deref_mut(),
-            &mut scratch,
-        );
-        scratch.release(storage);
-        res
     }
 
     fn try_attribute_pass_range_raw_with_scratch(
@@ -1079,6 +1094,112 @@ impl EditMap {
                 &mut scratch.spans,
             )
         }
+    }
+
+    /// Attribute a range `[start, end)` in stage `earlier_passes.len()` backwards through
+    /// live (possibly still in-progress) passes and `ingress` into original coordinates.
+    pub(crate) fn try_attribute_live_passes(
+        ingress: &IngressMap,
+        earlier_passes: &[&Pass],
+        start: Offset,
+        end: Offset,
+        mut storage: Option<&mut StorageAccount>,
+    ) -> Result<Attr, Exhaustion> {
+        if start == end {
+            return Err(Exhaustion::Internal);
+        }
+        if earlier_passes.is_empty() {
+            return Ok(match ingress.map_decoded_range_backward(start, end) {
+                Some((span, true)) => Attr::Covering(span),
+                Some((span, false)) => Attr::Exact(span),
+                None => Attr::Unavailable,
+            });
+        }
+        let mut scratch = CoalescedScratch::new();
+        let res = (|| -> Result<Attr, Exhaustion> {
+            scratch.ranges.inner.clear();
+            tracked_push(
+                &mut scratch.ranges,
+                Interval::new(start, end),
+                storage.as_deref_mut(),
+            )?;
+            let mut approximate = false;
+            for pass in earlier_passes.iter().rev() {
+                scratch.next_ranges.inner.clear();
+                for q in scratch.ranges.as_slice().iter().copied() {
+                    try_walk_range_backward_tracked(
+                        pass.edits(),
+                        q,
+                        &mut scratch.next_ranges,
+                        &mut approximate,
+                        storage.as_deref_mut(),
+                    )?;
+                }
+                merge_sorted_intervals(&mut scratch.next_ranges.inner);
+                std::mem::swap(&mut scratch.ranges, &mut scratch.next_ranges);
+            }
+            if scratch.ranges.as_slice().is_empty() {
+                return Err(Exhaustion::Internal);
+            }
+            if approximate {
+                let (Some(first), Some(last)) =
+                    (scratch.ranges.as_slice().first(), scratch.ranges.as_slice().last())
+                else {
+                    return Ok(Attr::Unavailable);
+                };
+                return Ok(
+                    match ingress.map_decoded_range_backward(first.start, last.end) {
+                        Some((span, _)) => Attr::Covering(span),
+                        None => Attr::Unavailable,
+                    },
+                );
+            }
+            if let [only] = scratch.ranges.as_slice() {
+                return Ok(match ingress.map_decoded_range_backward(only.start, only.end) {
+                    Some((span, true)) => Attr::Covering(span),
+                    Some((span, false)) => Attr::Exact(span),
+                    None => Attr::Unavailable,
+                });
+            }
+            scratch
+                .spans
+                .try_reserve_exact(scratch.ranges.as_slice().len(), storage.as_deref_mut())
+                .map_err(|sf| match sf {
+                    StorageFail::WorkingStorage => Exhaustion::WorkingStorage,
+                    StorageFail::AllocationFailed => Exhaustion::AllocationFailed,
+                })?;
+            let mut ingress_approx = false;
+            for range in scratch.ranges.as_slice() {
+                let Some((span, approx)) = ingress.map_decoded_range_backward(range.start, range.end)
+                else {
+                    return Ok(Attr::Unavailable);
+                };
+                if approx {
+                    ingress_approx = true;
+                }
+                scratch.spans.inner.push(span);
+            }
+            if ingress_approx {
+                let first = scratch.spans.as_slice().first().copied();
+                let last = scratch.spans.as_slice().last().copied();
+                let (Some(first), Some(last)) = (first, last) else {
+                    return Ok(Attr::Unavailable);
+                };
+                return Ok(
+                    match Span::new(ingress.original().id(), first.start(), last.end()) {
+                        Some(span) => Attr::Covering(span),
+                        None => Attr::Unavailable,
+                    },
+                );
+            }
+            if let Some(set) = SpanSet::new(std::mem::take(&mut scratch.spans.inner)) {
+                Ok(Attr::Disjoint(set))
+            } else {
+                Ok(Attr::Unavailable)
+            }
+        })();
+        scratch.release(storage);
+        res
     }
 
     /// Fill in the source and surviving span of every record and hand the records over as the

@@ -137,7 +137,7 @@ pub(crate) fn try_clean_fast_path(
     }))
 }
 
-fn reduce_pairs_source(prev: &[u8], curr: &[u8]) -> (bool, usize) {
+pub(crate) fn reduce_pairs_source(prev: &[u8], curr: &[u8]) -> (bool, usize) {
     let mut acc = [0u8; 32];
     let mut cr_acc = [0u8; 32];
     let (p_chunks, p_rem) = prev.as_chunks::<32>();
@@ -221,7 +221,7 @@ fn scan_ascii_source(bytes: &[u8]) -> Result<Option<usize>, Exhaustion> {
     Ok(Some(crlf_count))
 }
 
-fn reduce_pairs_prose(prev: &[u8], curr: &[u8]) -> bool {
+pub(crate) fn reduce_pairs_prose(prev: &[u8], curr: &[u8]) -> bool {
     let mut acc = [0u8; 32];
     let (p_chunks, p_rem) = prev.as_chunks::<32>();
     let (c_chunks, c_rem) = curr.as_chunks::<32>();
@@ -246,7 +246,7 @@ fn reduce_pairs_prose(prev: &[u8], curr: &[u8]) -> bool {
     bad != 0
 }
 
-fn reduce_pairs_label(prev: &[u8], curr: &[u8]) -> bool {
+pub(crate) fn reduce_pairs_label(prev: &[u8], curr: &[u8]) -> bool {
     let mut acc = [0u8; 32];
     let (p_chunks, p_rem) = prev.as_chunks::<32>();
     let (c_chunks, c_rem) = curr.as_chunks::<32>();

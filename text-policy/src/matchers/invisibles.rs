@@ -255,6 +255,10 @@ pub(crate) struct InvisiblesMachine {
 }
 
 impl InvisiblesMachine {
+    pub(crate) const fn set_start_mode(&mut self, start_mode: Start) {
+        self.start_mode = start_mode;
+    }
+
     pub(crate) fn new(edition: Edition, start_mode: Start) -> Self {
         Self {
             edition,

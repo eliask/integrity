@@ -29,7 +29,6 @@ pub(crate) enum RepairChunk<'a> {
     /// Unchanged bytes covering `in_start..in_end`.
     Keep {
         in_start: u64,
-        in_end: u64,
         text: &'a str,
     },
     /// Homogeneous unchanged run of `count` copies of `scalar` starting at `in_start`.
@@ -43,6 +42,7 @@ pub(crate) enum RepairChunk<'a> {
     Edit {
         in_start: u64,
         in_end: u64,
+        before_char: Option<char>,
         replacement: &'a str,
         prefix: usize,
         suffix: usize,
@@ -78,6 +78,10 @@ impl ConflictBuilder {
 
     pub(crate) const fn is_empty(&self) -> bool {
         self.len == 0 && self.covering.is_none()
+    }
+
+    pub(crate) const fn is_covering(&self) -> bool {
+        self.covering.is_some()
     }
 
     pub(crate) fn clear(&mut self) {
@@ -149,6 +153,7 @@ impl ConflictBuilder {
 pub(crate) struct RepairConflict {
     pub(crate) sources: ConflictBuilder,
     pub(crate) edited: Option<Range<u64>>,
+    pub(crate) edited_char: Option<char>,
 }
 
 /// Sink receiving structural conflicts. Returns `Ok(true)` to keep scanning or `Ok(false)` to
@@ -169,7 +174,6 @@ fn emit_keep_char(
     emit(
         RepairChunk::Keep {
             in_start,
-            in_end: in_start.saturating_add(text.len() as u64),
             text,
         },
         acct,
@@ -181,6 +185,7 @@ fn emit_keep_char(
 fn emit_edit(
     in_start: u64,
     in_end: u64,
+    before_char: Option<char>,
     replacement: &str,
     acct: &mut Accounting<'_>,
     emit: &mut RepairSink<'_>,
@@ -189,6 +194,7 @@ fn emit_edit(
         RepairChunk::Edit {
             in_start,
             in_end,
+            before_char,
             replacement,
             prefix: 0,
             suffix: 0,
@@ -239,6 +245,7 @@ fn emit_delete_repeat(
         emit_edit(
             in_start,
             in_start.saturating_add(scalar.len_utf8() as u64),
+            Some(scalar),
             "",
             acct,
             emit,
@@ -494,9 +501,9 @@ impl CrRepair {
     ) -> Result<(), Exhaustion> {
         if let Some(cr_start) = self.pending_cr.take() {
             if scalar == '\n' {
-                return emit_edit(cr_start, in_end, "\n", acct, emit);
+                return emit_edit(cr_start, in_end, Some('\r'), "\n", acct, emit);
             }
-            emit_edit(cr_start, cr_start.saturating_add(1), "\n", acct, emit)?;
+            emit_edit(cr_start, cr_start.saturating_add(1), Some('\r'), "\n", acct, emit)?;
         }
         if scalar == '\r' {
             self.pending_cr = Some(in_start);
@@ -512,7 +519,7 @@ impl CrRepair {
         emit: &mut RepairSink<'_>,
     ) -> Result<(), Exhaustion> {
         if let Some(cr_start) = self.pending_cr.take() {
-            emit_edit(cr_start, cr_start.saturating_add(1), "\n", acct, emit)?;
+            emit_edit(cr_start, cr_start.saturating_add(1), Some('\r'), "\n", acct, emit)?;
         }
         Ok(())
     }
@@ -1200,7 +1207,7 @@ impl WordJoinersRepair {
                     ahead2,
                     ahead3,
                 ) {
-                    emit_edit(start, end, "", acct, emit)?;
+                    emit_edit(start, end, Some(ch), "", acct, emit)?;
                 } else {
                     emit_keep_char(start, ch, acct, emit)?;
                 }
@@ -1292,7 +1299,7 @@ impl SpaceVariantsRepair {
         } else {
             for i in 0..count {
                 let at = start.saturating_add(i.saturating_mul(3));
-                emit_edit(at, at.saturating_add(3), " ", acct, emit)?;
+                emit_edit(at, at.saturating_add(3), Some('\u{3000}'), " ", acct, emit)?;
             }
             Ok(())
         }
@@ -1322,7 +1329,7 @@ impl SpaceVariantsRepair {
             scalar,
             '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
         ) {
-            emit_edit(in_start, in_end, " ", acct, emit)
+            emit_edit(in_start, in_end, Some(scalar), " ", acct, emit)
         } else {
             emit_keep_char(in_start, scalar, acct, emit)
         }
@@ -1417,51 +1424,6 @@ impl RleWsBuffer {
         }
     }
 
-    fn push_repeat(
-        &mut self,
-        scalar: char,
-        count: u64,
-        in_start: u64,
-        acct: &mut Accounting<'_>,
-    ) -> Result<(), Exhaustion> {
-        if count == 0 {
-            return Ok(());
-        }
-        let in_end = in_start.saturating_add(count.saturating_mul(scalar.len_utf8() as u64));
-        if self.inline_len == 0 {
-            self.start = in_start;
-            self.end = in_end;
-            if let Some(slot) = self.inline.get_mut(0) {
-                *slot = WsRun { scalar, count };
-                self.inline_len = 1;
-            }
-            return Ok(());
-        }
-        self.end = in_end;
-        if let Some(last) = self.overflow.last_mut() {
-            if last.scalar == scalar {
-                last.count = last.count.saturating_add(count);
-                return Ok(());
-            }
-            return acct.push_tracked(&mut self.overflow, &mut self.overflow_cap, WsRun { scalar, count });
-        }
-        if let Some(last) = self.inline.get_mut(self.inline_len - 1)
-            && last.scalar == scalar
-        {
-            last.count = last.count.saturating_add(count);
-            return Ok(());
-        }
-        if self.inline_len < self.inline.len() {
-            if let Some(slot) = self.inline.get_mut(self.inline_len) {
-                *slot = WsRun { scalar, count };
-                self.inline_len += 1;
-            }
-            Ok(())
-        } else {
-            acct.push_tracked(&mut self.overflow, &mut self.overflow_cap, WsRun { scalar, count })
-        }
-    }
-
     fn flush_keep(
         &mut self,
         acct: &mut Accounting<'_>,
@@ -1495,9 +1457,21 @@ impl RleWsBuffer {
         if self.inline_len == 0 {
             return Ok(());
         }
-        let (start, end) = (self.start, self.end);
+        let mut cursor = self.start;
+        for i in 0..self.inline_len {
+            if let Some(&run) = self.inline.get(i) {
+                emit_delete_repeat(cursor, run.scalar, run.count, acct, emit)?;
+                cursor = cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
+            }
+        }
+        for i in 0..self.overflow.len() {
+            if let Some(&run) = self.overflow.get(i) {
+                emit_delete_repeat(cursor, run.scalar, run.count, acct, emit)?;
+                cursor = cursor.saturating_add(run.count.saturating_mul(run.scalar.len_utf8() as u64));
+            }
+        }
         self.clear(acct);
-        emit_edit(start, end, "", acct, emit)
+        Ok(())
     }
 
     fn clear(&mut self, acct: &mut Accounting<'_>) {
@@ -1529,22 +1503,8 @@ impl LineEndWhitespaceRepair {
         self.buf.is_empty() && !self.marks_check.has_open_state()
     }
 
-    pub(crate) const fn has_marks_conflict(&self) -> bool {
-        self.marks_conflict
-    }
-
     pub(crate) fn seed_boundaries(&mut self, boundaries: grapheme::Boundaries, cluster_start: u64) {
         self.marks_check.seed(boundaries, cluster_start);
-    }
-
-    pub(crate) fn push_repeat_spaces(
-        &mut self,
-        scalar: char,
-        count: u64,
-        in_start: u64,
-        acct: &mut Accounting<'_>,
-    ) -> Result<(), Exhaustion> {
-        self.buf.push_repeat(scalar, count, in_start, acct)
     }
 
     pub(crate) fn push_scalar(
@@ -1598,12 +1558,20 @@ impl LineEndWhitespaceRepair {
     }
 }
 
-/// O(1) streaming port of `profile/rewrite.rs::check_line_end_marks`.
+/// Pending mark conflict recorded by [`LineEndMarksCheck`].
+struct PendingLineEndConflict {
+    preceding: Option<Range<u64>>,
+    start: u64,
+    attached: Range<u64>,
+    attached_char: char,
+}
+
+/// O(1) streaming check for grapheme-boundary changes on `line-end-whitespace@1`.
 pub(crate) struct LineEndMarksCheck {
     boundaries: grapheme::Boundaries,
     cluster_start: u64,
     whitespace: Option<(u64, u64, bool, grapheme::Boundaries)>,
-    conflict: Option<(Option<Range<u64>>, u64, Range<u64>)>,
+    conflict: Option<PendingLineEndConflict>,
     offset: u64,
 }
 
@@ -1633,6 +1601,7 @@ impl LineEndMarksCheck {
         start: u64,
         end: u64,
         attached: Range<u64>,
+        attached_char: char,
         acct: &mut Accounting<'_>,
         on_conflict: &mut ConflictCallback<'_>,
     ) -> Result<bool, Exhaustion> {
@@ -1645,6 +1614,7 @@ impl LineEndMarksCheck {
             RepairConflict {
                 sources,
                 edited: Some(attached),
+                edited_char: Some(attached_char),
             },
             acct,
         )?;
@@ -1662,8 +1632,16 @@ impl LineEndMarksCheck {
         on_conflict: &mut ConflictCallback<'_>,
     ) -> Result<bool, Exhaustion> {
         if is_line_break(scalar)
-            && let Some((preceding, start, attached)) = self.conflict.take()
-            && Self::emit_conflict(preceding, start, at, attached, acct, on_conflict)?
+            && let Some(c) = self.conflict.take()
+            && Self::emit_conflict(
+                c.preceding,
+                c.start,
+                at,
+                c.attached,
+                c.attached_char,
+                acct,
+                on_conflict,
+            )?
         {
             return Ok(true);
         }
@@ -1679,10 +1657,16 @@ impl LineEndMarksCheck {
             && !boundary
         {
             let attached = at..end;
-            self.conflict = Some(if before_run.starts_cluster_props(facts.props) {
-                (None, self.cluster_start, attached)
+            let (prec, start) = if before_run.starts_cluster_props(facts.props) {
+                (None, self.cluster_start)
             } else {
-                (Some(preceding..ws_start), at, attached)
+                (Some(preceding..ws_start), at)
+            };
+            self.conflict = Some(PendingLineEndConflict {
+                preceding: prec,
+                start,
+                attached,
+                attached_char: scalar,
             });
         }
         if boundary {
@@ -1697,8 +1681,16 @@ impl LineEndMarksCheck {
         acct: &mut Accounting<'_>,
         on_conflict: &mut ConflictCallback<'_>,
     ) -> Result<bool, Exhaustion> {
-        if let Some((preceding, start, attached)) = self.conflict.take() {
-            let _ = Self::emit_conflict(preceding, start, self.offset, attached, acct, on_conflict)?;
+        if let Some(c) = self.conflict.take() {
+            let _ = Self::emit_conflict(
+                c.preceding,
+                c.start,
+                self.offset,
+                c.attached,
+                c.attached_char,
+                acct,
+                on_conflict,
+            )?;
             return Ok(true);
         }
         Ok(false)
@@ -1709,6 +1701,7 @@ impl LineEndMarksCheck {
 pub(crate) struct OuterWhitespaceRepair {
     seen_non_ws: bool,
     leading_end: u64,
+    leading_last: Option<char>,
     buf: RleWsBuffer,
 }
 
@@ -1717,6 +1710,7 @@ impl OuterWhitespaceRepair {
         Self {
             seen_non_ws: false,
             leading_end: 0,
+            leading_last: None,
             buf: RleWsBuffer::new(),
         }
     }
@@ -1728,20 +1722,6 @@ impl OuterWhitespaceRepair {
 
     pub(crate) fn mark_seen_non_ws(&mut self) {
         self.seen_non_ws = true;
-    }
-
-    pub(crate) fn push_repeat_spaces(
-        &mut self,
-        scalar: char,
-        count: u64,
-        in_start: u64,
-        acct: &mut Accounting<'_>,
-    ) -> Result<(), Exhaustion> {
-        if !self.seen_non_ws {
-            self.leading_end = in_start.saturating_add(count.saturating_mul(scalar.len_utf8() as u64));
-            return Ok(());
-        }
-        self.buf.push_repeat(scalar, count, in_start, acct)
     }
 
     pub(crate) fn push_scalar(
@@ -1756,6 +1736,7 @@ impl OuterWhitespaceRepair {
         if facts.is_outer_whitespace(scalar) {
             if !self.seen_non_ws {
                 self.leading_end = in_end;
+                self.leading_last = Some(scalar);
                 Ok(())
             } else {
                 self.buf.push(scalar, in_start, in_end, acct)
@@ -1764,7 +1745,7 @@ impl OuterWhitespaceRepair {
             if !self.seen_non_ws {
                 self.seen_non_ws = true;
                 if self.leading_end > 0 {
-                    emit_edit(0, self.leading_end, "", acct, emit)?;
+                    emit_edit(0, self.leading_end, self.leading_last, "", acct, emit)?;
                 }
             } else {
                 self.buf.flush_keep(acct, emit)?;
@@ -1780,7 +1761,7 @@ impl OuterWhitespaceRepair {
     ) -> Result<(), Exhaustion> {
         if !self.seen_non_ws {
             if self.leading_end > 0 {
-                emit_edit(0, self.leading_end, "", acct, emit)?;
+                emit_edit(0, self.leading_end, self.leading_last, "", acct, emit)?;
             }
             return Ok(());
         }
@@ -1825,11 +1806,6 @@ impl NonNfcRepair {
         }
     }
 
-    #[inline]
-    pub(crate) fn is_idle(&self) -> bool {
-        self.pending_starter.is_none() && !self.in_seg
-    }
-
     pub(crate) fn release(&mut self, acct: &mut Accounting<'_>) {
         if self.seg_cap > 0 {
             acct.release_tracked_string(&mut self.seg_buf, &mut self.seg_cap);
@@ -1865,7 +1841,6 @@ impl NonNfcRepair {
             let res = emit(
                 RepairChunk::Keep {
                     in_start: seg_start,
-                    in_end: seg_end,
                     text: &self.seg_buf,
                 },
                 acct,
@@ -1892,6 +1867,7 @@ impl NonNfcRepair {
             RepairChunk::Edit {
                 in_start: seg_start,
                 in_end: seg_end,
+                before_char: None,
                 replacement: &self.nfc_buf,
                 prefix,
                 suffix,
@@ -2047,14 +2023,14 @@ impl PrelimRepair {
             Self::Cr(m) => m.push_scalar(scalar, in_start, in_end, acct, emit),
             Self::SoftHyphens => {
                 if scalar == '\u{00AD}' {
-                    emit_edit(in_start, in_end, "", acct, emit)
+                    emit_edit(in_start, in_end, Some(scalar), "", acct, emit)
                 } else {
                     emit_keep_char(in_start, scalar, acct, emit)
                 }
             }
             Self::DirectionMarks => {
                 if is_direction_mark_pub(scalar) {
-                    emit_edit(in_start, in_end, "", acct, emit)
+                    emit_edit(in_start, in_end, Some(scalar), "", acct, emit)
                 } else {
                     emit_keep_char(in_start, scalar, acct, emit)
                 }
@@ -2066,7 +2042,7 @@ impl PrelimRepair {
             }
             Self::HyphenVariants => {
                 if matches!(scalar, '\u{2010}' | '\u{2011}') {
-                    emit_edit(in_start, in_end, "-", acct, emit)
+                    emit_edit(in_start, in_end, Some(scalar), "-", acct, emit)
                 } else {
                     emit_keep_char(in_start, scalar, acct, emit)
                 }
@@ -2086,7 +2062,7 @@ impl PrelimRepair {
                         .iter()
                         .find(|&&(lig, _)| lig == cp)
                 {
-                    emit_edit(in_start, in_end, letters, acct, emit)
+                    emit_edit(in_start, in_end, Some(scalar), letters, acct, emit)
                 } else {
                     emit_keep_char(in_start, scalar, acct, emit)
                 }
@@ -2131,25 +2107,26 @@ impl PrelimRepair {
 struct PendingRightEdge {
     in_offset: u64,
     old_resolved: Option<bool>,
+    old_at_first_del: Option<bool>,
     new_resolved: Option<bool>,
     shortens_cluster: bool,
     before_cluster_start: u64,
     after_cluster_spans: ConflictBuilder,
-    after_cluster_edited: Option<Range<u64>>,
-    trigger_edit: Option<Range<u64>>,
+    after_cluster_edited: Option<(Range<u64>, Option<char>)>,
+    trigger_edit: Option<(Range<u64>, Option<char>)>,
 }
 
 #[derive(Clone)]
 struct PendingBeforeConflict {
     cluster_start: u64,
-    edited: Option<Range<u64>>,
+    edited: Option<(Range<u64>, Option<char>)>,
     trigger_offset: u64,
 }
 
 #[derive(Clone)]
 struct PendingAfterConflict {
     spans: ConflictBuilder,
-    edited: Option<Range<u64>>,
+    edited: Option<(Range<u64>, Option<char>)>,
     trigger_offset: u64,
 }
 
@@ -2167,9 +2144,9 @@ pub(crate) struct StreamingSegCheck {
     before_cluster_start: u64,
     /// Source ranges of the currently open `after` cluster.
     after_cluster_spans: ConflictBuilder,
-    after_cluster_edited: Option<Range<u64>>,
+    after_cluster_edited: Option<(Range<u64>, Option<char>)>,
     /// Most recent edit in input coords (for `touching_edits` when adjacent to a conflict).
-    last_edit: Option<Range<u64>>,
+    last_edit: Option<(Range<u64>, Option<char>)>,
     reported_until: u64,
     in_cursor: u64,
     pending_edge: Option<PendingRightEdge>,
@@ -2202,11 +2179,6 @@ impl StreamingSegCheck {
         self.active
     }
 
-    #[inline]
-    pub(crate) const fn is_stopped(&self) -> bool {
-        self.stopped
-    }
-
     /// Seed the unedited prefix state so `StreamingSegCheck` stays O(0) until the first edit.
     pub(crate) fn activate_from(
         &mut self,
@@ -2229,13 +2201,20 @@ impl StreamingSegCheck {
         }
     }
 
-    fn record_edit_in_conflict(slot: &mut Option<Range<u64>>, edit: &Range<u64>) {
+    fn record_edit_in_conflict(
+        slot: &mut Option<(Range<u64>, Option<char>)>,
+        edit: &Range<u64>,
+        ch: Option<char>,
+    ) {
         match slot {
-            Some(existing) => {
-                existing.start = existing.start.min(edit.start);
+            Some((existing, existing_ch)) => {
+                if edit.start < existing.start {
+                    existing.start = edit.start;
+                    *existing_ch = ch;
+                }
                 existing.end = existing.end.max(edit.end);
             }
-            None => *slot = Some(edit.clone()),
+            None => *slot = Some((edit.clone(), ch)),
         }
     }
 
@@ -2248,19 +2227,27 @@ impl StreamingSegCheck {
         let Some(mut pb) = self.pending_before.take() else {
             return Ok(());
         };
-        if let Some(last) = &self.last_edit
+        if let Some((last, last_ch)) = &self.last_edit
             && last.end >= pb.cluster_start
             && last.start <= cluster_end
         {
-            Self::record_edit_in_conflict(&mut pb.edited, last);
+            Self::record_edit_in_conflict(&mut pb.edited, last, *last_ch);
         }
         let mut sources = ConflictBuilder::new();
         sources.push(pb.cluster_start..cluster_end);
-        self.reported_until = self.reported_until.max(cluster_end).max(pb.trigger_offset.saturating_add(1));
+        self.reported_until = self
+            .reported_until
+            .max(cluster_end)
+            .max(pb.trigger_offset.saturating_add(1));
+        let (edited, edited_char) = match pb.edited {
+            Some((r, c)) => (Some(r), c),
+            None => (None, None),
+        };
         if !on_conflict(
             RepairConflict {
                 sources,
-                edited: pb.edited,
+                edited,
+                edited_char,
             },
             acct,
         )? {
@@ -2278,22 +2265,27 @@ impl StreamingSegCheck {
             return Ok(());
         };
         if let Some(bounds) = pa.spans.bounds() {
-            if let Some(last) = &self.last_edit
+            if let Some((last, last_ch)) = &self.last_edit
                 && last.end >= bounds.start
                 && last.start <= bounds.end
             {
-                Self::record_edit_in_conflict(&mut pa.edited, last);
+                Self::record_edit_in_conflict(&mut pa.edited, last, *last_ch);
             }
             self.reported_until = self
                 .reported_until
                 .max(bounds.end)
                 .max(pa.trigger_offset.saturating_add(1));
         }
+        let (edited, edited_char) = match pa.edited {
+            Some((r, c)) => (Some(r), c),
+            None => (None, None),
+        };
         if !pa.spans.is_empty()
             && !on_conflict(
                 RepairConflict {
                     sources: pa.spans,
-                    edited: pa.edited,
+                    edited,
+                    edited_char,
                 },
                 acct,
             )?
@@ -2322,8 +2314,8 @@ impl StreamingSegCheck {
                 edited: edge.after_cluster_edited,
                 trigger_offset: edge.in_offset,
             };
-            if let Some(te) = edge.trigger_edit {
-                Self::record_edit_in_conflict(&mut pa.edited, &te);
+            if let Some((te, tc)) = edge.trigger_edit {
+                Self::record_edit_in_conflict(&mut pa.edited, &te, tc);
             }
             self.pending_after = Some(pa);
         } else {
@@ -2333,11 +2325,11 @@ impl StreamingSegCheck {
                 edited: edge.trigger_edit,
                 trigger_offset: edge.in_offset,
             };
-            if let Some(last) = &self.last_edit
+            if let Some((last, last_ch)) = &self.last_edit
                 && last.end >= edge.before_cluster_start
                 && last.start <= edge.in_offset
             {
-                Self::record_edit_in_conflict(&mut pb.edited, last);
+                Self::record_edit_in_conflict(&mut pb.edited, last, *last_ch);
             }
             self.pending_before = Some(pb);
         }
@@ -2368,7 +2360,7 @@ impl StreamingSegCheck {
         &mut self,
         ch: char,
         src_span: Option<Range<u64>>,
-        edit_span: Option<&Range<u64>>,
+        edit_span: Option<(&Range<u64>, Option<char>)>,
         acct: &mut Accounting<'_>,
         on_conflict: &mut ConflictCallback<'_>,
     ) -> Result<bool, Exhaustion> {
@@ -2386,10 +2378,10 @@ impl StreamingSegCheck {
                 pa.spans.push(sp);
             }
         }
-        if let Some(ed) = edit_span {
-            Self::record_edit_in_conflict(&mut self.after_cluster_edited, ed);
+        if let Some((ed, ed_ch)) = edit_span {
+            Self::record_edit_in_conflict(&mut self.after_cluster_edited, ed, ed_ch);
             if let Some(pa) = &mut self.pending_after {
-                Self::record_edit_in_conflict(&mut pa.edited, ed);
+                Self::record_edit_in_conflict(&mut pa.edited, ed, ed_ch);
             }
         }
         Ok(boundary)
@@ -2417,6 +2409,7 @@ impl StreamingSegCheck {
             }
             // If a pending right edge existed before an edit, resolve it on this first post-edit
             // scalar before advancing `after_cluster_spans`.
+            let had_pending_edge = self.pending_edge.is_some();
             let new = if let Some(mut edge) = self.pending_edge.take() {
                 if edge.old_resolved.is_none() {
                     edge.old_resolved = Some(old);
@@ -2443,7 +2436,7 @@ impl StreamingSegCheck {
             if self.stopped {
                 return Ok(());
             }
-            if old != new && at >= self.reported_until {
+            if !had_pending_edge && old != new && at >= self.reported_until {
                 if old {
                     let mut spans = self.after_cluster_spans.clone();
                     spans.push(at..end);
@@ -2454,11 +2447,11 @@ impl StreamingSegCheck {
                     });
                 } else {
                     let mut edited = None;
-                    if let Some(last) = &self.last_edit
+                    if let Some((last, last_ch)) = &self.last_edit
                         && last.end >= self.before_cluster_start
                         && last.start <= at
                     {
-                        edited = Some(last.clone());
+                        edited = Some((last.clone(), *last_ch));
                     }
                     self.pending_before = Some(PendingBeforeConflict {
                         cluster_start: self.before_cluster_start,
@@ -2535,21 +2528,22 @@ impl StreamingSegCheck {
             self.pending_edge = Some(PendingRightEdge {
                 in_offset: in_start,
                 old_resolved: None,
+                old_at_first_del: None,
                 new_resolved: None,
                 shortens_cluster,
                 before_cluster_start: self.before_cluster_start,
                 after_cluster_spans: self.after_cluster_spans.clone(),
                 after_cluster_edited: self.after_cluster_edited.clone(),
-                trigger_edit: Some(edit_range.clone()),
+                trigger_edit: Some((edit_range.clone(), first_del)),
             });
         } else if let Some(edge) = &mut self.pending_edge {
-            Self::record_edit_in_conflict(&mut edge.trigger_edit, &edit_range);
+            Self::record_edit_in_conflict(&mut edge.trigger_edit, &edit_range, first_del);
         }
 
         if let Some(pb) = &mut self.pending_before
             && edit_range.start <= pb.trigger_offset.saturating_add(1)
         {
-            Self::record_edit_in_conflict(&mut pb.edited, &edit_range);
+            Self::record_edit_in_conflict(&mut pb.edited, &edit_range, first_del);
         }
 
         // Advance `before_b` across the deleted/replaced input text.
@@ -2561,9 +2555,13 @@ impl StreamingSegCheck {
             }
             if i == 0
                 && let Some(edge) = &mut self.pending_edge
-                && edge.old_resolved.is_none()
             {
-                edge.old_resolved = Some(old);
+                if edge.old_at_first_del.is_none() {
+                    edge.old_at_first_del = Some(old);
+                }
+                if !replacement.is_empty() && edge.old_resolved.is_none() {
+                    edge.old_resolved = Some(old);
+                }
             }
             at = at.saturating_add(ch.len_utf8() as u64);
         }
@@ -2585,16 +2583,20 @@ impl StreamingSegCheck {
                     self.after_cluster_edited = None;
                 }
                 self.after_cluster_spans.push(edit_range.clone());
-                Self::record_edit_in_conflict(&mut self.after_cluster_edited, &edit_range);
+                Self::record_edit_in_conflict(
+                    &mut self.after_cluster_edited,
+                    &edit_range,
+                    first_del,
+                );
                 if let Some(pa) = &mut self.pending_after {
                     pa.spans.push(edit_range.clone());
-                    Self::record_edit_in_conflict(&mut pa.edited, &edit_range);
+                    Self::record_edit_in_conflict(&mut pa.edited, &edit_range, first_del);
                 }
             } else {
                 self.step_after_scalar(
                     ch,
                     Some(edit_range.clone()),
-                    Some(&edit_range),
+                    Some((&edit_range, first_del)),
                     acct,
                     on_conflict,
                 )?;
@@ -2604,7 +2606,7 @@ impl StreamingSegCheck {
             }
         }
 
-        self.last_edit = Some(edit_range);
+        self.last_edit = Some((edit_range, first_del));
         self.in_cursor = in_end;
         Ok(())
     }
@@ -2640,21 +2642,22 @@ impl StreamingSegCheck {
             self.pending_edge = Some(PendingRightEdge {
                 in_offset: in_start,
                 old_resolved: None,
+                old_at_first_del: None,
                 new_resolved: None,
                 shortens_cluster,
                 before_cluster_start: self.before_cluster_start,
                 after_cluster_spans: self.after_cluster_spans.clone(),
                 after_cluster_edited: self.after_cluster_edited.clone(),
-                trigger_edit: Some(edit_range.clone()),
+                trigger_edit: Some((edit_range.clone(), Some(scalar))),
             });
         } else if let Some(edge) = &mut self.pending_edge {
-            Self::record_edit_in_conflict(&mut edge.trigger_edit, &edit_range);
+            Self::record_edit_in_conflict(&mut edge.trigger_edit, &edit_range, Some(scalar));
         }
         let old = self.step_before_scalar(scalar, in_start, acct, on_conflict)?;
         if let Some(edge) = &mut self.pending_edge
-            && edge.old_resolved.is_none()
+            && edge.old_at_first_del.is_none()
         {
-            edge.old_resolved = Some(old);
+            edge.old_at_first_del = Some(old);
         }
         if !self.stopped {
             let _ = self.before_b.starts_cluster(scalar);
@@ -2665,7 +2668,7 @@ impl StreamingSegCheck {
                 on_conflict,
             )?;
         }
-        self.last_edit = Some(edit_range);
+        self.last_edit = Some((edit_range, Some(scalar)));
         self.in_cursor = in_end;
         Ok(())
     }
@@ -2680,7 +2683,11 @@ impl StreamingSegCheck {
         }
         if let Some(mut edge) = self.pending_edge.take() {
             if edge.old_resolved.is_none() {
-                edge.old_resolved = Some(true);
+                edge.old_resolved = Some(if edge.shortens_cluster {
+                    true
+                } else {
+                    edge.old_at_first_del.unwrap_or(true)
+                });
             }
             edge.new_resolved = Some(true);
             self.check_resolved_edge(edge, acct, on_conflict)?;

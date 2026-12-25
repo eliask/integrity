@@ -375,6 +375,7 @@ impl StreamDecoder {
     /// Decode a complete UTF-8 slice through [`StreamDecoder`] as one chunk, returning a borrowed
     /// `&str` and any consumed signature range with a single UTF-8 validation pass on the fast
     /// path. On error, also returns any consumed signature determined before the failure.
+    #[allow(clippy::type_complexity)]
     pub(crate) fn decode_utf8_single(
         bytes: &[u8],
         bom: BomMode,

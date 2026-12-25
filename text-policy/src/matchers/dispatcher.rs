@@ -877,6 +877,45 @@ impl<'r> FusedDispatcher<'r> {
     }
 
     #[inline]
+    pub(crate) fn set_start(&mut self, start: Start) {
+        self.start = start;
+        self.paste_debris.set_start_mode(start);
+        self.invisibles.set_start_mode(start);
+    }
+
+    #[inline]
+    pub(crate) fn step_scalar_precomputed(
+        &mut self,
+        scalar: char,
+        mut facts: ScalarFacts,
+        at: usize,
+        end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut dyn FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+    ) -> Result<(), Exhaustion> {
+        let edition = self.edition;
+        let start_mode = self.start;
+        let ctx_mode = self.ctx_mode;
+        let has_stateless = self.enabled_stateless != 0;
+
+        if let Some(boundaries) = &mut self.boundaries {
+            facts.is_cluster_start = boundaries.starts_cluster_props(facts.props);
+        }
+        self.step_scalar_after_facts(
+            edition,
+            start_mode,
+            ctx_mode,
+            has_stateless,
+            scalar,
+            facts,
+            at,
+            end,
+            acct,
+            emit,
+        )
+    }
+
+    #[inline]
     pub(crate) fn step_scalar_with_facts(
         &mut self,
         scalar: char,
@@ -915,6 +954,35 @@ impl<'r> FusedDispatcher<'r> {
             facts.is_cluster_start = boundaries.starts_cluster_props(facts.props);
         }
 
+        self.step_scalar_after_facts(
+            edition,
+            start_mode,
+            ctx_mode,
+            has_stateless,
+            scalar,
+            facts,
+            at,
+            end,
+            acct,
+            emit,
+        )?;
+        Ok(facts)
+    }
+
+    #[inline]
+    fn step_scalar_after_facts(
+        &mut self,
+        edition: Edition,
+        start_mode: Start,
+        ctx_mode: CtxMode,
+        has_stateless: bool,
+        scalar: char,
+        facts: ScalarFacts,
+        at: usize,
+        end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut dyn FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+    ) -> Result<(), Exhaustion> {
         let triggers = stateful_trigger_mask(edition, scalar, facts, self.enabled_stateful);
         let wake = (triggers | self.active_state_mask) & self.enabled_stateful;
         if wake != 0 {
@@ -1007,7 +1075,7 @@ impl<'r> FusedDispatcher<'r> {
             CtxMode::Full => self.ctx.advance(scalar, facts, at, start_mode),
         }
         self.offset = end;
-        Ok(facts)
+        Ok(())
     }
 
     #[inline]

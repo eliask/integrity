@@ -13,17 +13,16 @@ use std::collections::BinaryHeap;
 use std::fmt;
 use std::ops::Range;
 
-use crate::accounting::{Accounting, require_output_bytes};
+use crate::accounting::Accounting;
 use crate::coordinates::range_of;
-use crate::execution::{StorageAccount, TrackedString, TrackedVec, merge_spans_to_attribution};
+use crate::execution::StorageAccount;
 use crate::ingress::{IngressDecode, decode_ingress};
-use crate::location::{Attr, AttributedOutcome, EditMap, Loc};
-use crate::matchers::{self, Event, Start};
-use crate::profile::rewrite;
+use crate::location::Loc;
+use crate::matchers::Start;
 use crate::{
     ConflictCause, Counts, Edition, EncodingErrorKind, Exhaustion, Input, Location, MatchKind,
-    Offset, OffsetUnit, OperationError, Options, Policy, PolicyMatcher, RepairLedger, RuleId,
-    SourceEncoding, SourceId, SourceInfo, Span, Spans, Unit,
+    Offset, OffsetUnit, OperationError, Options, Policy, RepairLedger, RuleId, SourceEncoding,
+    SourceId, SourceInfo, Span, Spans, Unit,
 };
 
 pub(crate) const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
@@ -57,6 +56,20 @@ pub struct Accepted<'a> {
 }
 
 impl<'a> Accepted<'a> {
+    pub(crate) const fn new(
+        text: Cow<'a, str>,
+        counts: Counts,
+        repairs: RepairLedger,
+        ingress: IngressInfo,
+    ) -> Self {
+        Self {
+            text,
+            counts,
+            repairs,
+            ingress,
+        }
+    }
+
     /// The accepted UTF-8 text.
     pub fn as_str(&self) -> &str {
         &self.text
@@ -447,7 +460,7 @@ pub enum Subject {
     Limit { unit: Unit, direction: Direction },
 }
 
-const SUBJECTS: usize = 1 + RuleId::ALL.len() + 1 + 2 * Unit::ALL.len();
+pub(crate) const SUBJECTS: usize = 1 + RuleId::ALL.len() + 1 + 2 * Unit::ALL.len();
 
 impl Subject {
     /// `encoding`, `rule`, `repertoire` or `limit`, as records name the kind of subject.
@@ -462,7 +475,7 @@ impl Subject {
 
     /// Every subject in the order a refusal counts them: the encoding, the catalogue's rules with
     /// the repertoire before `mixed-script-words@1`, then each maximum and each minimum by unit.
-    const ORDER: [Self; SUBJECTS] = {
+    pub(crate) const ORDER: [Self; SUBJECTS] = {
         let mut order = [Self::Encoding; SUBJECTS];
         let mut slot = 1;
         let mut rules = RuleId::ALL;
@@ -500,7 +513,7 @@ impl Subject {
     };
 
     /// Position in [`Subject::ORDER`].
-    const fn position(self) -> usize {
+    pub(crate) const fn position(self) -> usize {
         let mixed = RuleId::MIXED_SCRIPT_WORDS_V1.index();
         match self {
             Self::Encoding => 0,
@@ -581,6 +594,10 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    pub(crate) const fn new(at: CheckPoint, text: String) -> Self {
+        Self { at, text }
+    }
+
     /// The stage whose value this is: the candidate or the output.
     pub const fn at(&self) -> CheckPoint {
         self.at
@@ -775,423 +792,21 @@ fn run<'a>(
         Start::Input
     };
     let ingress = IngressInfo::of(input, signature);
-    let edit_map =
-        EditMap::with_ingress(ingress_map, output_info()).ok_or(OperationError::Internal)?;
-    let mut stages = Stages {
+    match crate::stream::admit::run_whole(
         policy,
-        options,
-        modes,
-        witnesses,
-        edit_map,
+        ingress,
+        decoded,
+        ingress_map,
         start,
-        output: TrackedString::new(),
-        temporary: TrackedString::new(),
-    };
-    let outcome = stages.run(&decoded, &mut acct);
-    match outcome {
-        Ok(StageOutcome::Pass {
-            changed,
-            repairs,
-            counts,
-        }) => {
-            let text = if changed {
-                Cow::Owned(std::mem::take(&mut stages.temporary.inner))
-            } else {
-                decoded
-            };
-            Ok((
-                Admission::Pass(Accepted {
-                    text,
-                    counts,
-                    repairs,
-                    ingress,
-                }),
-                Vec::new(),
-            ))
-        }
-        Ok(StageOutcome::Refuse {
-            violations,
-            diagnostic,
-        }) => {
-            let (refused, all) = violations
-                .finish(ingress, diagnostic)
-                .map_err(|ex| options.error(ex))?;
-            Ok((Admission::Refuse(refused), all))
-        }
+        options,
+        modes.fast_path,
+        modes.nfc_closure_skip,
+        witnesses,
+        &mut acct,
+    ) {
+        Ok(res) => Ok(res),
         Err(ex) => Err(options.error(ex)),
     }
-}
-
-#[allow(clippy::large_enum_variant)]
-enum StageOutcome {
-    Pass {
-        /// Whether a repair changed the text, which is then in `Stages::temporary`.
-        changed: bool,
-        repairs: RepairLedger,
-        counts: Counts,
-    },
-    Refuse {
-        violations: Violations,
-        diagnostic: Option<Diagnostic>,
-    },
-}
-
-struct Stages<'p> {
-    policy: &'p Policy,
-    options: &'p Options,
-    modes: Modes,
-    witnesses: usize,
-    /// The repair passes that changed the text, whose records become the ledger.
-    edit_map: EditMap,
-    /// Where the current text starts: at the input's first scalar until a consumed signature or
-    /// a repair's edit at its start moves it.
-    start: Start,
-    output: TrackedString,
-    /// The current text once a repair changed it.
-    temporary: TrackedString,
-}
-
-impl Stages<'_> {
-    fn run(
-        &mut self,
-        decoded: &str,
-        acct: &mut Accounting<'_>,
-    ) -> Result<StageOutcome, Exhaustion> {
-        let plan = self.policy.plan();
-        let edition = plan.edition;
-        let repertoire = self.policy.repertoire();
-        let output_limit = self.options.output_bytes();
-        if self.modes.fast_path
-            && plan.supports_clean_fast_path()
-            && let Some(cert) =
-                crate::fast_path::try_clean_fast_path(plan, repertoire, decoded, output_limit)?
-        {
-            return Ok(StageOutcome::Pass {
-                changed: false,
-                repairs: RepairLedger::default(),
-                counts: cert.counts,
-            });
-        }
-
-        let mut changed = false;
-        for rule in plan.prelim_repairs() {
-            let pass_idx = self.edit_map.pass_count();
-            let mut violations = Violations::new(CheckPoint::Repair(rule), self.witnesses);
-            let mut failed = None;
-            let candidate = if changed {
-                self.temporary.inner.as_str()
-            } else {
-                decoded
-            };
-            let edit_map = &self.edit_map;
-            let outcome = rewrite::apply_repair(
-                edition,
-                rule,
-                candidate,
-                self.start,
-                &mut self.output.inner,
-                &mut self.output.requested_cap,
-                output_limit,
-                acct,
-                &mut |mut sources, acct| {
-                    let location = attribute_pass_ranges(edit_map, pass_idx, &sources.vec, acct);
-                    let edited = sources.edited.take().map(|range| {
-                        let scalar = usize::try_from(range.start)
-                            .ok()
-                            .and_then(|start| candidate.get(start..))
-                            .and_then(|rest| rest.chars().next());
-                        let span = usize::try_from(range.start)
-                            .ok()
-                            .zip(usize::try_from(range.end).ok())
-                            .map(|(start, end)| start..end);
-                        (scalar, span)
-                    });
-                    sources.release(acct);
-                    let edited = match edited {
-                        Some((Some(scalar), Some(span))) => {
-                            match attribute_pass_span(edit_map, pass_idx, &span) {
-                                Ok(location) => Some(Edited { scalar, location }),
-                                Err(ex) => {
-                                    failed = Some(ex);
-                                    return Ok(false);
-                                }
-                            }
-                        }
-                        _ => None,
-                    };
-                    let pushed = location.and_then(|location| {
-                        violations.push_edited(
-                            Reason::RepairConflict {
-                                id: rule,
-                                cause: ConflictCause::ChangesGraphemeSegmentation,
-                            },
-                            location,
-                            edited,
-                        )
-                    });
-                    if let Err(ex) = pushed {
-                        failed = Some(ex);
-                        return Ok(false);
-                    }
-                    Ok(true)
-                },
-            )?;
-            if let Some(ex) = failed {
-                return Err(ex);
-            }
-            match outcome {
-                rewrite::PassOutcome::Unchanged => {}
-                rewrite::PassOutcome::Changed(pass) => {
-                    if pass.edits_start() {
-                        self.start = Start::Later;
-                    }
-                    self.edit_map.push_pass(pass, acct)?;
-                    std::mem::swap(&mut self.output, &mut self.temporary);
-                    changed = true;
-                }
-                rewrite::PassOutcome::Conflict => {
-                    return Ok(StageOutcome::Refuse {
-                        violations,
-                        diagnostic: None,
-                    });
-                }
-            }
-        }
-
-        // Candidate guards run before authorized NFC.
-        let candidate = if changed {
-            self.temporary.inner.as_str()
-        } else {
-            decoded
-        };
-        let pass_idx = self.edit_map.pass_count();
-        let mut violations = Violations::new(CheckPoint::Candidate, self.witnesses);
-        check(
-            edition,
-            plan.candidate_matchers(),
-            repertoire,
-            plan.delegated,
-            candidate,
-            self.start,
-            &self.edit_map,
-            pass_idx,
-            &mut violations,
-            acct,
-        )?;
-        if violations.found() {
-            let diagnostic = self.diagnostic(CheckPoint::Candidate, candidate)?;
-            return Ok(StageOutcome::Refuse {
-                violations,
-                diagnostic,
-            });
-        }
-
-        // Authorized NFC.
-        let mut nfc_changed = false;
-        if plan.repair_nfc {
-            match rewrite::apply_repair(
-                edition,
-                RuleId::NON_NFC_V1,
-                candidate,
-                self.start,
-                &mut self.output.inner,
-                &mut self.output.requested_cap,
-                output_limit,
-                acct,
-                &mut |mut sources, acct| {
-                    sources.release(acct);
-                    Ok(false)
-                },
-            )? {
-                rewrite::PassOutcome::Unchanged => {}
-                rewrite::PassOutcome::Changed(pass) => {
-                    if pass.edits_start() {
-                        self.start = Start::Later;
-                    }
-                    self.edit_map.push_pass(pass, acct)?;
-                    std::mem::swap(&mut self.output, &mut self.temporary);
-                    changed = true;
-                    nfc_changed = true;
-                }
-                rewrite::PassOutcome::Conflict => return Err(Exhaustion::Internal),
-            }
-        }
-        let output = if changed {
-            self.temporary.inner.as_str()
-        } else {
-            decoded
-        };
-
-        // Output guards, repair postconditions and limits. An output equal to the candidate has
-        // already passed the candidate guards, so only the postconditions run on it.
-        let pass_idx = self.edit_map.pass_count();
-        let mut violations = Violations::new(CheckPoint::Output, self.witnesses);
-        // NFC neither creates nor removes a contextual trigger, so the output has one exactly
-        // when the candidate did.
-        let skip_output_after_nfc = self.modes.nfc_closure_skip
-            && nfc_changed
-            && plan.can_skip_output_after_nfc
-            && !output.chars().any(is_contextual_trigger);
-        if !skip_output_after_nfc {
-            if nfc_changed {
-                check(
-                    edition,
-                    plan.output_matchers_after_nfc(),
-                    repertoire,
-                    plan.delegated,
-                    output,
-                    self.start,
-                    &self.edit_map,
-                    pass_idx,
-                    &mut violations,
-                    acct,
-                )?;
-            } else {
-                check(
-                    edition,
-                    plan.postcondition_matchers(),
-                    repertoire,
-                    plan.delegated,
-                    output,
-                    self.start,
-                    &self.edit_map,
-                    pass_idx,
-                    &mut violations,
-                    acct,
-                )?;
-            }
-        }
-        let counts = measure(edition, output);
-        for unit in Unit::ALL {
-            let bounds = self.policy.limit(unit);
-            let actual = u64::try_from(unit.count(counts)).unwrap_or(u64::MAX);
-            if let Some(max) = bounds.max
-                && actual > max
-            {
-                violations.push(
-                    Reason::Limit {
-                        unit,
-                        direction: Direction::Max,
-                        bound: max,
-                        actual,
-                    },
-                    Loc::WholeField,
-                )?;
-            }
-            if let Some(min) = bounds.min
-                && actual < min
-            {
-                violations.push(
-                    Reason::Limit {
-                        unit,
-                        direction: Direction::Min,
-                        bound: min,
-                        actual,
-                    },
-                    Loc::WholeField,
-                )?;
-            }
-        }
-        if violations.found() {
-            let diagnostic = self.diagnostic(CheckPoint::Output, output)?;
-            return Ok(StageOutcome::Refuse {
-                violations,
-                diagnostic,
-            });
-        }
-
-        let output_bytes = u64::try_from(output.len()).unwrap_or(u64::MAX);
-        require_output_bytes(output_bytes, output_limit)?;
-        // The text before the last pass is no longer needed.
-        self.output.release(acct.storage.as_deref_mut());
-        let repairs = self.edit_map.finish(acct)?;
-        Ok(StageOutcome::Pass {
-            changed,
-            repairs,
-            counts,
-        })
-    }
-
-    /// The refused text at `at`, if asked for and no longer than the output cap. It is optional
-    /// evidence: a longer one is left out rather than failing the refusal.
-    fn diagnostic(&self, at: CheckPoint, text: &str) -> Result<Option<Diagnostic>, Exhaustion> {
-        if !self.options.diagnostic()
-            || u64::try_from(text.len()).map_or(true, |len| len > self.options.output_bytes())
-        {
-            return Ok(None);
-        }
-        let mut copy = String::new();
-        copy.try_reserve_exact(text.len())
-            .map_err(|_| Exhaustion::AllocationFailed)?;
-        copy.push_str(text);
-        Ok(Some(Diagnostic { at, text: copy }))
-    }
-}
-
-/// Run each of `matchers` over `text`, the input to pass `pass_idx`, and collect every match as
-/// a violation.
-#[allow(clippy::too_many_arguments)]
-fn check(
-    edition: Edition,
-    matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
-    repertoire: &crate::Repertoire,
-    delegated: crate::profile::repertoire::DelegatedClasses,
-    text: &str,
-    start: Start,
-    edit_map: &EditMap,
-    pass_idx: usize,
-    violations: &mut Violations,
-    acct: &mut Accounting<'_>,
-) -> Result<(), Exhaustion> {
-    let mut fused_mask = 0u64;
-    let mut postcondition_mask = 0u64;
-    let mut rep_opt = None;
-    for entry in matchers {
-        match entry.matcher {
-            PolicyMatcher::Rule(rule) => {
-                let bit = matchers::rule_bit(rule);
-                fused_mask |= bit;
-                if entry.is_repair_postcondition {
-                    postcondition_mask |= bit;
-                }
-            }
-            PolicyMatcher::Repertoire => {
-                if repertoire.is_unrestricted() {
-                    return Err(Exhaustion::Internal);
-                }
-                rep_opt = Some((repertoire, delegated));
-            }
-        }
-    }
-    if fused_mask == 0 && rep_opt.is_none() {
-        return Ok(());
-    }
-    matchers::run_fused_with_repertoire(
-        edition,
-        text,
-        start,
-        fused_mask,
-        rep_opt,
-        acct,
-        |matcher, event, _| {
-            let Event::Complete { span, kind, .. } = event else {
-                return Ok(());
-            };
-            let reason = match matcher {
-                PolicyMatcher::Rule(id) if (postcondition_mask & matchers::rule_bit(id)) != 0 => {
-                    Reason::RepairConflict {
-                        id,
-                        cause: ConflictCause::StillMatches,
-                    }
-                }
-                PolicyMatcher::Rule(id) => Reason::Rule { id, kind },
-                PolicyMatcher::Repertoire => Reason::OutsideRepertoire { kind },
-            };
-            let location = attribute_pass_span(edit_map, pass_idx, &span)?;
-            violations.push(reason, location)?;
-            Ok(())
-        },
-    )
 }
 
 /// Scalars whose context an exemption or a contextual rule reads: U+200B, the joiners, U+2060,
@@ -1269,7 +884,7 @@ impl Ord for Keyed {
 
 /// The violations of one stage: exact counts per subject and the first `limit` in order. Detail
 /// draws on no storage cap: the limit bounds it.
-struct Violations {
+pub(crate) struct Violations {
     at: CheckPoint,
     limit: usize,
     /// The kept violations, the last in order on top.
@@ -1281,7 +896,7 @@ struct Violations {
 }
 
 impl Violations {
-    fn new(at: CheckPoint, limit: usize) -> Self {
+    pub(crate) fn new(at: CheckPoint, limit: usize) -> Self {
         Self {
             at,
             limit,
@@ -1292,15 +907,19 @@ impl Violations {
         }
     }
 
-    const fn found(&self) -> bool {
+    pub(crate) fn take_out(&mut self) -> Self {
+        std::mem::replace(self, Self::new(self.at, self.limit))
+    }
+
+    pub(crate) const fn found(&self) -> bool {
         self.found > 0
     }
 
-    fn push(&mut self, reason: Reason, location: Loc) -> Result<(), Exhaustion> {
+    pub(crate) fn push(&mut self, reason: Reason, location: Loc) -> Result<(), Exhaustion> {
         self.push_edited(reason, location, None)
     }
 
-    fn push_edited(
+    pub(crate) fn push_edited(
         &mut self,
         reason: Reason,
         location: Loc,
@@ -1352,7 +971,7 @@ impl Violations {
         Ok(())
     }
 
-    fn finish(
+    pub(crate) fn finish(
         self,
         ingress: IngressInfo,
         diagnostic: Option<Diagnostic>,
@@ -1385,111 +1004,6 @@ impl Violations {
 
 pub(crate) const fn output_info() -> SourceInfo {
     SourceInfo::new(OUTPUT_SOURCE, SourceEncoding::Utf8, OffsetUnit::Bytes)
-}
-
-/// The original location of `span` in the input to pass `pass_idx`.
-fn attribute_pass_span(
-    edit_map: &EditMap,
-    pass_idx: usize,
-    span: &Range<usize>,
-) -> Result<Loc, Exhaustion> {
-    let (Ok(start), Ok(end)) = (Offset::try_from(span.start), Offset::try_from(span.end)) else {
-        return Err(Exhaustion::Internal);
-    };
-    let attribution = edit_map.try_attribute_pass_range_tracked(pass_idx, start, end, None)?;
-    Ok(violation_location(edit_map, attribution))
-}
-
-/// The original location of `ranges`, one structural conflict in the input to pass `pass_idx`.
-fn attribute_pass_ranges(
-    edit_map: &EditMap,
-    pass_idx: usize,
-    ranges: &[Range<Offset>],
-    acct: &mut Accounting<'_>,
-) -> Result<Loc, Exhaustion> {
-    let attribution = attribute_ranges(edit_map, pass_idx, ranges, acct)?;
-    Ok(violation_location(edit_map, attribution))
-}
-
-/// A violation's location from its attribution. A location with more than
-/// [`MAX_LOCATION_SPANS`] spans becomes its covering span, and one the correspondence cannot
-/// establish covers the whole input.
-fn violation_location(edit_map: &EditMap, attribution: Attr) -> Loc {
-    match attribution {
-        Attr::Exact(span) => Loc::Exact(span),
-        Attr::Covering(span) => Loc::Covering(span),
-        Attr::Disjoint(set) if set.spans().len() > MAX_LOCATION_SPANS => {
-            Loc::Covering(set.covering_span())
-        }
-        Attr::Disjoint(set) => Loc::Disjoint(set),
-        Attr::Unavailable => Span::new(
-            edit_map.original_source().id(),
-            0,
-            edit_map.ingress().original_len(),
-        )
-        .map_or(Loc::WholeField, Loc::Covering),
-    }
-}
-
-pub(crate) fn attribute_ranges(
-    edit_map: &EditMap,
-    pass_idx: usize,
-    ranges: &[Range<Offset>],
-    acct: &mut Accounting<'_>,
-) -> Result<Attr, Exhaustion> {
-    if ranges.is_empty() {
-        return Ok(Attr::Unavailable);
-    }
-    let mut exact_spans = TrackedVec::<Span>::new();
-    let mut approximate = false;
-    for r in ranges {
-        let mapped = match edit_map.try_attribute_pass_range_raw_tracked(
-            pass_idx,
-            r.start,
-            r.end,
-            acct.storage.as_deref_mut(),
-        ) {
-            Ok(out) => out,
-            Err(err) => {
-                exact_spans.release(acct.storage.as_deref_mut());
-                return Err(err);
-            }
-        };
-        match mapped {
-            AttributedOutcome::Exact(span) => {
-                if let Err(sf) = exact_spans.try_push(span, acct.storage.as_deref_mut()) {
-                    exact_spans.release(acct.storage.as_deref_mut());
-                    return Err(Accounting::map_storage_fail(sf));
-                }
-            }
-            AttributedOutcome::Covering(span) => {
-                approximate = true;
-                if let Err(sf) = exact_spans.try_push(span, acct.storage.as_deref_mut()) {
-                    exact_spans.release(acct.storage.as_deref_mut());
-                    return Err(Accounting::map_storage_fail(sf));
-                }
-            }
-            AttributedOutcome::Disjoint(mut inner) => {
-                for &span in inner.as_slice() {
-                    if let Err(sf) = exact_spans.try_push(span, acct.storage.as_deref_mut()) {
-                        inner.release(acct.storage.as_deref_mut());
-                        exact_spans.release(acct.storage.as_deref_mut());
-                        return Err(Accounting::map_storage_fail(sf));
-                    }
-                }
-                inner.release(acct.storage.as_deref_mut());
-            }
-            AttributedOutcome::Unavailable => {
-                exact_spans.release(acct.storage.as_deref_mut());
-                return Ok(Attr::Unavailable);
-            }
-        }
-    }
-    if exact_spans.as_slice().is_empty() {
-        exact_spans.release(acct.storage.as_deref_mut());
-        return Ok(Attr::Unavailable);
-    }
-    merge_spans_to_attribution(&mut exact_spans, approximate, acct.storage.as_deref_mut())
 }
 
 #[cfg(all(

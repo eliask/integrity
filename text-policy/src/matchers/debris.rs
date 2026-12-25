@@ -223,6 +223,10 @@ pub(crate) struct PasteDebrisMachine {
 }
 
 impl PasteDebrisMachine {
+    pub(crate) const fn set_start_mode(&mut self, start_mode: Start) {
+        self.start_mode = start_mode;
+    }
+
     pub(crate) const fn new(edition: Edition, start_mode: Start) -> Self {
         Self {
             edition,

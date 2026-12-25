@@ -44,7 +44,7 @@ impl MeasureCounts {
 }
 
 #[derive(Clone, Copy)]
-struct MeasureCounter {
+pub(crate) struct MeasureCounter {
     boundaries: grapheme::Boundaries,
     fast_path_ready: bool,
     pending_sync_byte: Option<u8>,
@@ -63,7 +63,7 @@ const fn is_clean_ascii(b: u8) -> bool {
 }
 
 impl MeasureCounter {
-    const fn new(edition: Edition) -> Self {
+    pub(crate) const fn new(edition: Edition) -> Self {
         Self {
             boundaries: edition.unicode().grapheme_boundaries(),
             fast_path_ready: true,
@@ -78,7 +78,83 @@ impl MeasureCounter {
         }
     }
 
-    fn feed_str(&mut self, text: &str) {
+    #[inline]
+    pub(crate) fn feed_scalar(&mut self, ch: char) {
+        if let Some(prev_ascii) = self.pending_sync_byte.take() {
+            let _ = self.boundaries.starts_cluster(char::from(prev_ascii));
+        }
+        self.bytes = self.bytes.saturating_add(ch.len_utf8() as u64);
+        self.scalars = self.scalars.saturating_add(1);
+        self.utf16_units = self
+            .utf16_units
+            .saturating_add(u64::from(1u8 + u8::from(u32::from(ch) >= 0x10000)));
+        if self.boundaries.starts_cluster(ch) {
+            self.graphemes = self.graphemes.saturating_add(1);
+        }
+        if ch == '\n' {
+            self.lf_count = self.lf_count.saturating_add(1);
+            self.open_line = false;
+            self.has_line_break = true;
+        } else {
+            self.open_line = true;
+            if ch == '\r' {
+                self.has_line_break = true;
+            }
+        }
+        self.fast_path_ready = u8::try_from(u32::from(ch)).is_ok_and(is_clean_ascii);
+    }
+
+    #[inline]
+    pub(crate) fn feed_repeat(&mut self, ch: char, count: u64) {
+        if count == 0 {
+            return;
+        }
+        if count <= 3 || ('\u{1F1E6}'..='\u{1F1FF}').contains(&ch) {
+            for _ in 0..count {
+                self.feed_scalar(ch);
+            }
+            return;
+        }
+        self.feed_scalar(ch);
+        let mid_starts = self.boundaries.starts_cluster(ch);
+        let mid_count = count - 2;
+        let len_utf8 = ch.len_utf8() as u64;
+        let len_utf16 = u64::from(1u8 + u8::from(u32::from(ch) >= 0x10000));
+        self.bytes = self.bytes.saturating_add(mid_count.saturating_mul(len_utf8));
+        self.scalars = self.scalars.saturating_add(mid_count);
+        self.utf16_units = self
+            .utf16_units
+            .saturating_add(mid_count.saturating_mul(len_utf16));
+        if mid_starts {
+            self.graphemes = self.graphemes.saturating_add(mid_count);
+        }
+        if ch == '\n' {
+            self.lf_count = self.lf_count.saturating_add(mid_count);
+        }
+        self.feed_scalar(ch);
+    }
+
+    #[inline]
+    pub(crate) const fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    #[inline]
+    pub(crate) const fn scalars(&self) -> u64 {
+        self.scalars
+    }
+
+    #[inline]
+    pub(crate) const fn utf16_units(&self) -> u64 {
+        self.utf16_units
+    }
+
+    #[inline]
+    pub(crate) const fn graphemes(&self) -> u64 {
+        self.graphemes
+    }
+
+    pub(crate) fn feed_str(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
@@ -222,7 +298,7 @@ impl MeasureCounter {
         }
     }
 
-    fn finish(self, edition: Edition, consumed_signature: Option<Range<u64>>) -> MeasureCounts {
+    pub(crate) fn finish(self, edition: Edition, consumed_signature: Option<Range<u64>>) -> MeasureCounts {
         MeasureCounts {
             bytes: self.bytes,
             scalars: self.scalars,
