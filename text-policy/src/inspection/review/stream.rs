@@ -1629,7 +1629,7 @@ impl StreamLoc {
         (self.reason, self.start, self.end)
     }
 
-    fn patch_wide(&mut self, w_start: usize, w_end: usize, reason: Reason, source: u8) {
+    fn patch_wide(&mut self, w_start: usize, w_end: usize, reason: Reason, source: u8) -> bool {
         let quiet_non_joiner =
             self.reason == Reason::BoundaryNonJoiner && self.start == w_start && self.end == w_end;
         if self.start < w_end
@@ -1639,6 +1639,9 @@ impl StreamLoc {
             self.secondary |= reason.bit();
             self.secondary &= !self.reason.bit();
             self.rules |= source_bit(source);
+            true
+        } else {
+            false
         }
     }
 }
@@ -1755,24 +1758,32 @@ impl StreamTally {
         Ok(())
     }
 
-    fn patch_narrow_with_wide(&mut self, w_start: usize, w_end: usize, reason: Reason, source: u8) {
+    fn patch_narrow_with_wide(
+        &mut self,
+        w_start: usize,
+        w_end: usize,
+        reason: Reason,
+        source: u8,
+    ) -> bool {
         if w_start >= self.max_narrow_end_kept {
-            return;
+            return false;
         }
+        let mut patched = false;
         for slot in self.first.iter_mut().flatten() {
             if slot.is_narrow {
-                slot.patch_wide(w_start, w_end, reason, source);
+                patched |= slot.patch_wide(w_start, w_end, reason, source);
             }
         }
         if !self.best.is_empty() {
             let mut items = std::mem::take(&mut self.best).into_vec();
             for item in &mut items {
                 if item.is_narrow {
-                    item.patch_wide(w_start, w_end, reason, source);
+                    patched |= item.patch_wide(w_start, w_end, reason, source);
                 }
             }
             self.best = BinaryHeap::from(items);
         }
+        patched
     }
 
     fn reset(&mut self) {
@@ -2060,25 +2071,27 @@ impl PendingOuterWs {
 #[derive(Clone, Copy)]
 struct OpenWideTrack {
     start: usize,
-    last_end: usize,
     reason: Reason,
-    attached: bool,
+    min_qualifying_start: usize,
+    quiet_nj_end: Option<usize>,
 }
 
 impl OpenWideTrack {
     fn note_narrow(&mut self, loc: &StreamLoc) {
-        if self.attached {
-            return;
+        self.note_narrow_raw(loc.start, loc.end, loc.reason.class(), loc.reason);
+    }
+
+    fn note_narrow_raw(&mut self, ns: usize, ne: usize, nclass: ReviewClass, nreason: Reason) {
+        if ne > self.start && self.reason.class() >= nclass {
+            self.min_qualifying_start = self.min_qualifying_start.min(ns);
         }
-        let quiet_non_joiner = loc.reason == Reason::BoundaryNonJoiner
-            && loc.start == self.start
-            && loc.end == self.last_end;
-        if loc.start < self.last_end
-            && self.start < loc.end
-            && (self.reason.class() >= loc.reason.class() || quiet_non_joiner)
-        {
-            self.attached = true;
+        if nreason == Reason::BoundaryNonJoiner && ns == self.start {
+            self.quiet_nj_end = Some(ne);
         }
+    }
+
+    const fn is_attached(&self, dec_end: usize) -> bool {
+        self.min_qualifying_start < dec_end || matches!(self.quiet_nj_end, Some(e) if e == dec_end)
     }
 }
 
@@ -2162,9 +2175,12 @@ struct ReviewState {
     pending_blank: Option<(u8, usize, usize)>,
 
     // Open-wide attachment tracking for in-flight narrow flushes.
-    open_wide_tracks: [Option<OpenWideTrack>; 7],
+    open_wide_tracks: [Option<OpenWideTrack>; 8],
+    word_b_prev_track: Option<OpenWideTrack>,
     open_wide_any: bool,
-    last_narrow_loc: Option<(usize, usize, ReviewClass, Reason)>,
+    recent_narrow_locs: [(usize, usize, ReviewClass, Reason); 16],
+    recent_narrow_head: usize,
+    recent_narrow_len: usize,
     last_narrow_push_end: usize,
     pending_wide_patches: VecDeque<(StreamFinding, bool)>,
     pending_wide_patches_cap: usize,
@@ -2355,9 +2371,12 @@ impl ReviewStream {
                 outer_ws_only_crlf: false,
                 outer_ws_len: 0,
                 pending_blank: None,
-                open_wide_tracks: [None; 7],
+                open_wide_tracks: [None; 8],
+                word_b_prev_track: None,
                 open_wide_any: false,
-                last_narrow_loc: None,
+                recent_narrow_locs: [(0, 0, ReviewClass::Layout, Reason::Tab); 16],
+                recent_narrow_head: 0,
+                recent_narrow_len: 0,
                 last_narrow_push_end: 0,
                 pending_wide_patches: VecDeque::new(),
                 pending_wide_patches_cap: 0,
@@ -2951,7 +2970,7 @@ impl ReviewStream {
         }
 
         // Refresh open_wide_tracks and drain safe sweep-line items.
-        state.refresh_open_wide_tracks(post_open, end);
+        state.refresh_open_wide_tracks(prev_open, post_open);
         let wm = state.narrow_watermark(&self.dispatcher);
         state.flush_safe_narrow_wm(false, wm, &mut acct)?;
         state.drain_pending_wide_patches(false, wm, &mut acct)?;
@@ -3177,6 +3196,7 @@ impl ReviewState {
             && self.wide_group.is_none()
             && self.pending_wide_patches.is_empty()
             && !self.open_wide_any
+            && self.word_b_prev_track.is_none()
             && self.zwnj_runs.is_empty()
             && self.delayed.is_empty()
             && (self.dec_offset == 0 || self.last_byte.is_some_and(is_review_clean_ascii))
@@ -3787,58 +3807,80 @@ impl ReviewState {
         }
     }
 
-    fn refresh_open_wide_tracks(&mut self, post: OpenWideStarts, end: usize) {
-        let mut set_slot = |idx: usize, start: Option<usize>, reason: Reason, cur_end: usize| {
+    fn record_recent_narrow(
+        &mut self,
+        start: usize,
+        end: usize,
+        class: ReviewClass,
+        reason: Reason,
+    ) {
+        let cap = self.recent_narrow_locs.len();
+        let idx = (self.recent_narrow_head + self.recent_narrow_len) % cap;
+        if self.recent_narrow_len < cap {
+            self.recent_narrow_locs[idx] = (start, end, class, reason);
+            self.recent_narrow_len += 1;
+        } else {
+            self.recent_narrow_locs[self.recent_narrow_head] = (start, end, class, reason);
+            self.recent_narrow_head = (self.recent_narrow_head + 1) % cap;
+        }
+    }
+
+    fn note_narrow_on_open_tracks(&mut self, loc: &StreamLoc) {
+        if self.open_wide_any {
+            for tr in self.open_wide_tracks.iter_mut().flatten() {
+                tr.note_narrow(loc);
+            }
+        }
+        if let Some(tr) = &mut self.word_b_prev_track {
+            tr.note_narrow(loc);
+        }
+    }
+
+    fn refresh_open_wide_tracks(&mut self, prev: OpenWideStarts, post: OpenWideStarts) {
+        let cap = self.recent_narrow_locs.len();
+        let recent_head = self.recent_narrow_head;
+        let recent_len = self.recent_narrow_len;
+        let recent = &self.recent_narrow_locs;
+        let seed_track = |s: usize, reason: Reason| -> OpenWideTrack {
+            let mut tr = OpenWideTrack {
+                start: s,
+                reason,
+                min_qualifying_start: usize::MAX,
+                quiet_nj_end: None,
+            };
+            for off in 0..recent_len {
+                let (ns, ne, nclass, nreason) = recent[(recent_head + off) % cap];
+                tr.note_narrow_raw(ns, ne, nclass, nreason);
+            }
+            tr
+        };
+        if !prev.mixed_script_has_fork && post.mixed_script_has_fork {
+            self.word_b_prev_track = self.open_wide_tracks[6];
+        } else if !post.mixed_script_has_fork {
+            self.word_b_prev_track = None;
+        }
+        let mut set_slot = |idx: usize, start: Option<usize>, reason: Reason| {
             self.open_wide_tracks[idx] = match (self.open_wide_tracks[idx], start) {
-                (Some(mut tr), Some(s)) if tr.start == s => {
-                    tr.last_end = cur_end;
-                    Some(tr)
-                }
-                (_, Some(s)) => {
-                    let attached = self
-                        .last_narrow_loc
-                        .is_some_and(|(ns, ne, nclass, nreason)| {
-                            let quiet_non_joiner =
-                                nreason == Reason::BoundaryNonJoiner && ns == s && ne == cur_end;
-                            ns < cur_end && s < ne && (reason.class() >= nclass || quiet_non_joiner)
-                        });
-                    Some(OpenWideTrack {
-                        start: s,
-                        last_end: cur_end,
-                        reason,
-                        attached,
-                    })
-                }
+                (Some(tr), Some(s)) if tr.start == s => Some(tr),
+                (_, Some(s)) => Some(seed_track(s, reason)),
                 _ => None,
             };
         };
-        set_slot(0, post.line_end_ws, Reason::LineEndWhitespace, end);
-        set_slot(1, post.outer_ws, Reason::OuterWhitespace, end);
-        set_slot(
-            2,
-            post.repeated_spaces.map(|(s, _)| s),
-            Reason::RepeatedSpaces,
-            end,
-        );
-        set_slot(3, post.detached_marks, Reason::DetachedMark, end);
-        set_slot(
-            4,
-            post.excessive_marks.map(|(s, _)| s),
-            Reason::ExcessiveMarks,
-            end,
-        );
-        set_slot(5, post.non_nfc, Reason::NotNfc, end);
-        let word_start = post
+        set_slot(0, post.line_end_ws, Reason::LineEndWhitespace);
+        set_slot(1, post.outer_ws, Reason::OuterWhitespace);
+        set_slot(2, post.repeated_spaces.map(|(s, _)| s), Reason::RepeatedSpaces);
+        set_slot(3, post.detached_marks, Reason::DetachedMark);
+        set_slot(4, post.excessive_marks.map(|(s, _)| s), Reason::ExcessiveMarks);
+        set_slot(5, post.non_nfc, Reason::NotNfc);
+        let word_a_start = post
             .mixed_script_word
             .map(|(s, _)| s)
             .or_else(|| post.mixed_script_fork.map(|[a, _]| a.0));
-        let word_end = if post.mixed_script_has_fork {
-            end
-        } else {
-            post.mixed_script_word.map_or(end, |(_, e)| e)
-        };
-        set_slot(6, word_start, Reason::MixedScriptWord, word_end);
-        self.open_wide_any = self.open_wide_tracks.iter().any(Option::is_some);
+        let word_b_start = post.mixed_script_fork.map(|[_, b]| b.0);
+        set_slot(6, word_a_start, Reason::MixedScriptWord);
+        set_slot(7, word_b_start, Reason::MixedScriptWord);
+        self.open_wide_any =
+            self.open_wide_tracks.iter().any(Option::is_some) || self.word_b_prev_track.is_some();
     }
 
     #[inline]
@@ -4550,31 +4592,46 @@ impl ReviewState {
         let reason = wf.reason;
         let source = wf.source;
         let mut attached = false;
-        let track_idx = match rule {
-            RuleId::LINE_END_WHITESPACE_V1 => Some(0),
-            RuleId::OUTER_WHITESPACE_V1 => Some(1),
-            RuleId::REPEATED_SPACES_V1 => Some(2),
-            RuleId::DETACHED_MARKS_V1 => Some(3),
-            RuleId::EXCESSIVE_MARKS_V1 => Some(4),
-            RuleId::NON_NFC_V1 => Some(5),
-            RuleId::MIXED_SCRIPT_WORDS_V1 => Some(6),
-            _ => None,
-        };
-        if let Some(idx) = track_idx
-            && let Some(tr) = self.open_wide_tracks[idx].take()
-            && tr.start == dec_start
-        {
-            attached = tr.attached;
+        if rule == RuleId::MIXED_SCRIPT_WORDS_V1 {
+            if let Some(tr) = self.word_b_prev_track
+                && tr.start == dec_start
+            {
+                attached = tr.is_attached(dec_end);
+            } else if let Some(tr) = self.open_wide_tracks[6]
+                && tr.start == dec_start
+            {
+                attached = tr.is_attached(dec_end);
+            } else if let Some(tr) = self.open_wide_tracks[7]
+                && tr.start == dec_start
+            {
+                attached = tr.is_attached(dec_end);
+            }
+        } else {
+            let track_idx = match rule {
+                RuleId::LINE_END_WHITESPACE_V1 => Some(0),
+                RuleId::OUTER_WHITESPACE_V1 => Some(1),
+                RuleId::REPEATED_SPACES_V1 => Some(2),
+                RuleId::DETACHED_MARKS_V1 => Some(3),
+                RuleId::EXCESSIVE_MARKS_V1 => Some(4),
+                RuleId::NON_NFC_V1 => Some(5),
+                _ => None,
+            };
+            if let Some(idx) = track_idx
+                && let Some(tr) = self.open_wide_tracks[idx].take()
+                && tr.start == dec_start
+            {
+                attached = tr.is_attached(dec_end);
+            }
         }
 
         if let Some(t) = self.main_tally.as_mut() {
-            t.patch_narrow_with_wide(dec_start, dec_end, reason, source);
+            attached |= t.patch_narrow_with_wide(dec_start, dec_end, reason, source);
         }
         if self.pending_outer_ws.is_some()
             && self.pow_has_items
             && let Some(pt) = self.pow_tally.as_mut()
         {
-            pt.patch_narrow_with_wide(dec_start, dec_end, reason, source);
+            attached |= pt.patch_narrow_with_wide(dec_start, dec_end, reason, source);
         }
 
         if rule == RuleId::OUTER_WHITESPACE_V1 {
@@ -4856,8 +4913,15 @@ impl ReviewState {
         if run.tail_count > 0 {
             self.has_any_narrow = true;
             self.last_narrow_push_end = self.last_narrow_push_end.max(run.run_end_dec);
-            self.last_narrow_loc =
-                Some((run.tail_first_dec, run.run_end_dec, reason.class(), reason));
+            self.record_recent_narrow(run.tail_first_dec, run.run_end_dec, reason.class(), reason);
+            if self.open_wide_any {
+                for tr in self.open_wide_tracks.iter_mut().flatten() {
+                    tr.note_narrow_raw(run.tail_first_dec, run.run_end_dec, reason.class(), reason);
+                }
+                if let Some(tr) = &mut self.word_b_prev_track {
+                    tr.note_narrow_raw(run.tail_first_dec, run.run_end_dec, reason.class(), reason);
+                }
+            }
             if let Some(pow) = &mut self.pending_outer_ws
                 && !pow.narrow_seen
                 && run.tail_first_dec >= pow.start_dec
@@ -5268,12 +5332,8 @@ impl ReviewState {
     fn close_narrow_group(&mut self, group: StreamGroup) -> Result<(), Exhaustion> {
         let mut loc = group.finish()?;
         self.repair_incomplete_scalars(&mut loc);
-        self.last_narrow_loc = Some((loc.start, loc.end, loc.reason.class(), loc.reason));
-        if self.open_wide_any {
-            for tr in self.open_wide_tracks.iter_mut().flatten() {
-                tr.note_narrow(&loc);
-            }
-        }
+        self.record_recent_narrow(loc.start, loc.end, loc.reason.class(), loc.reason);
+        self.note_narrow_on_open_tracks(&loc);
         for (pw, p_att) in &mut self.pending_wide_patches {
             let pws = pw.dec_start_usize();
             let pwe = pw.dec_end_usize(&self.wide_extras);
@@ -5447,12 +5507,12 @@ impl ReviewState {
                             let template_loc = template_g.finish()?;
                             let bulk_start = f_start + ((1 + emit_n) as usize) * step;
                             let bulk_end = f_start + (shared_k as usize) * step;
-                            self.last_narrow_loc = Some((
+                            self.record_recent_narrow(
                                 bulk_start,
                                 bulk_end,
                                 template_loc.reason.class(),
                                 template_loc.reason,
-                            ));
+                            );
                             if self.open_wide_any {
                                 let dummy = StreamLoc {
                                     start: bulk_start,
@@ -5468,9 +5528,7 @@ impl ReviewState {
                                     extra: OptBox::none(),
                                     is_narrow: true,
                                 };
-                                for tr in self.open_wide_tracks.iter_mut().flatten() {
-                                    tr.note_narrow(&dummy);
-                                }
+                                self.note_narrow_on_open_tracks(&dummy);
                             }
                             let mt = self
                                 .main_tally
@@ -5537,9 +5595,10 @@ impl ReviewState {
         let mut wm = if eof { usize::MAX } else { self.dec_offset };
         if !eof {
             for tr in self.open_wide_tracks.iter().flatten() {
-                if !tr.attached {
-                    wm = wm.min(tr.start);
-                }
+                wm = wm.min(tr.start);
+            }
+            if let Some(tr) = self.word_b_prev_track {
+                wm = wm.min(tr.start);
             }
             if let Some(pow) = &self.pending_outer_ws
                 && !pow.narrow_seen

@@ -647,3 +647,65 @@ fn bridged_groups_preserve_intermediate_scalars() {
     );
     assert!(!dm.scalars().is_truncated());
 }
+
+#[test]
+fn open_wide_track_matches_interior_narrow_without_false_trailing_attach() {
+    for (label, text) in [
+        ("idna_1851", "\u{1851}\u{1F100}\u{0684}"),
+        ("idna_0845", "\u{0845}\u{1F107}\u{10F17}"),
+    ] {
+        let rev = review_checked(label, text, Medium::File);
+        assert_eq!(rev.reason_count(Reason::MixedScriptWord), 0, "{label}");
+        let styled = rev
+            .locations()
+            .items()
+            .iter()
+            .find(|l| l.reason() == Reason::StyledLetter)
+            .expect("styled-letter location");
+        assert!(
+            styled.secondary().contains(Reason::MixedScriptWord),
+            "{label}: mixed-script-word must attach to styled-letter"
+        );
+    }
+
+    let idna_1bf3 = review_checked(
+        "idna_1bf3",
+        "\u{1BF3}\u{0627}\u{0674}\u{1F106}\u{A841}",
+        Medium::File,
+    );
+    assert_eq!(idna_1bf3.reason_count(Reason::MixedScriptWord), 0);
+    assert_eq!(idna_1bf3.reason_count(Reason::DetachedMark), 1);
+    let dm = idna_1bf3
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::DetachedMark)
+        .expect("detached-mark location");
+    assert_eq!(dm.location(), 0..3);
+    let styled = idna_1bf3
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::StyledLetter)
+        .expect("styled-letter location");
+    assert!(styled.secondary().contains(Reason::MixedScriptWord));
+
+    // A trailing styled digit AFTER a mixed-script word must NOT suppress mixed-script-word.
+    let trailing = review_checked("trailing_styled_digit", "a\u{0430}\u{1F100} ", Medium::File);
+    assert_eq!(trailing.reason_count(Reason::MixedScriptWord), 1);
+    assert_eq!(trailing.reason_count(Reason::StyledLetter), 1);
+    let msw = trailing
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::MixedScriptWord)
+        .expect("mixed-script-word location");
+    assert_eq!(msw.location(), 0..3);
+    let sl = trailing
+        .locations()
+        .items()
+        .iter()
+        .find(|l| l.reason() == Reason::StyledLetter)
+        .expect("styled-letter location");
+    assert_eq!(sl.location(), 3..7);
+}
