@@ -1065,7 +1065,7 @@ fn a_refusal_lists_its_violations_in_order_and_names_their_characters() {
             "{{\"at\":{{\"stage\":\"candidate\"}},\"counts\":[{{\"count\":1,\"subject\":{{\"kind\":\
              \"rule\",\"rule\":\"bidi-controls@1\"}}}},{{\"count\":2,\"subject\":{{\"kind\":\"rule\",\
              \"rule\":\"space-variants@1\"}}}}],\"diagnostic\":{{\"at\":{{\"stage\":\"candidate\"}},\
-             \"text\":\"{text}\"}},\"ingress\":{{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"}},\"violations\":{{\"items\":[{},{},{}],\"total\":3,\
+             \"text\":\"a\\u00a0b\\u00a0c\\u202ed\"}},\"ingress\":{{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"}},\"violations\":{{\"items\":[{},{},{}],\"total\":3,\
              \"truncated\":false}}}}",
             nbsp([1, 3]),
             nbsp([4, 6]),
