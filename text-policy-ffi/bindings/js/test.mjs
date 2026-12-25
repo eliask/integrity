@@ -538,7 +538,7 @@ test("a policy reads back its settings, compares by its pin and migrates only to
 test("every options object refuses a member it does not take with a TypeError, as Python refuses a keyword", () => {
   const COMMONMARK = { edition: EDITION_ID, preset: "prose@1", repertoire: "any" };
   const invalid = (message) => (err) => err instanceof TypeError && err.message === message;
-  const buildMembers = "its members are edition, repertoire, preset, rejectRepairs, actions, limits, bom";
+  const buildMembers = "its members are edition, repertoire, preset, refuseHiddenDeletions, actions, limits, bom";
   // `rules` for `actions` used to build the plain prose policy without a word.
   assert.throws(
     () => tp.Policy.build({ ...COMMONMARK, rules: { "line-end-whitespace@1": "permit" } }),
@@ -795,15 +795,16 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
   assert.throws(() => policy.admit("a", tp.Options.forMaxInput(8)), TextPolicyError);
 });
 
-test("rejectRepairs turns preset repairs into rejections before actions", () => {
+test("refuseHiddenDeletions keeps substitutions and refuses hidden-character deletions", () => {
   assert.throws(
-    () => tp.Policy.build({ edition: EDITION_ID, preset: "prose@1", rejectRepairs: 1 }),
+    () => tp.Policy.build({ edition: EDITION_ID, preset: "prose@1", refuseHiddenDeletions: 1 }),
     TypeError,
   );
   for (const preset of ["prose@1", "label@1"]) {
-    withPolicy({ edition: EDITION_ID, preset, rejectRepairs: true }, (policy) => {
+    withPolicy({ edition: EDITION_ID, preset, refuseHiddenDeletions: true }, (policy) => {
       const pin = policy.policyString();
-      assert.ok(!pin.includes("=repair"), `${preset}: ${pin}`);
+      assert.ok(pin.includes("paste-debris@1=reject"), `${preset}: ${pin}`);
+      assert.ok(pin.includes("non-nfc@1=repair"), `${preset}: ${pin}`);
       const parsed = tp.Policy.parse(pin);
       try {
         assert.ok(parsed.equals(policy));
@@ -816,15 +817,26 @@ test("rejectRepairs turns preset repairs into rejections before actions", () => 
       );
     });
   }
+  withPolicy({ edition: EDITION_ID, preset: "label@1", refuseHiddenDeletions: true }, (policy) => {
+    const accepted = policy.admit("12\u2009b\u00A7", policy.optionsForText(16));
+    assert.equal(accepted.outcome, "pass");
+    assert.equal(accepted.text, "12 b\u00A7");
+    assert.equal(
+      policy.admit("hand\u00ADbook", policy.optionsForText(16)).outcome,
+      "refuse",
+    );
+    assert.equal(policy.settings().actions["soft-hyphens@1"], "reject");
+    assert.equal(policy.settings().actions["space-variants@1"], "repair");
+  });
   withPolicy(
     {
       edition: EDITION_ID,
-      preset: "prose@1",
-      rejectRepairs: true,
-      actions: { "non-nfc@1": "repair" },
+      preset: "label@1",
+      refuseHiddenDeletions: true,
+      actions: { "soft-hyphens@1": "repair" },
     },
     (policy) => {
-      assert.equal(policy.settings().actions["non-nfc@1"], "repair");
+      assert.equal(policy.settings().actions["soft-hyphens@1"], "repair");
       assert.equal(policy.settings().actions["paste-debris@1"], "reject");
     },
   );
@@ -1676,9 +1688,16 @@ test("review gives the review@1 document, located in the input's units", () => {
     [2, 151, true],
   );
   assert.deepEqual(capped.locations.items.map((item) => item.reason), ["direction-override", "zero-width-space"]);
-  // Malformed input is invalid, never clear.
+  // Malformed input is invalid, never clear, and carries ingress.
   const invalid = tp.review(EDITION_ID, "a\uDC00", caps);
   assert.deepEqual([invalid.outcome, invalid.error, invalid.location.span], ["invalid", "unpaired_low_surrogate", [1, 2]]);
+  assert.deepEqual(invalid.ingress, { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" });
+  const invalidBytes = tp.review(EDITION_ID, new Uint8Array([0x61, 0xff]), caps, { medium: "file" });
+  assert.deepEqual(
+    [invalidBytes.outcome, invalidBytes.error, invalidBytes.location.span],
+    ["invalid", "invalid_utf8", [1, 2]],
+  );
+  assert.deepEqual(invalidBytes.ingress, { consumed_signature: null, encoding: "utf-8", offset_unit: "bytes" });
   // A review that cannot finish throws.
   assert.throws(() => tp.review(EDITION_ID, "abcdef", tp.Options.forMaxInput(2)), tooLarge);
   const tight = new Options({ inputBytes: 1 << 16, outputBytes: 1 << 18, storageBytes: 1024 });

@@ -713,24 +713,33 @@ class TestTextPolicyBindings(unittest.TestCase):
         with self.assertRaises(tp.TextPolicyError):
             policy.admit("a", tp.Options.for_max_input(8))
 
-    def test_reject_repairs_turns_preset_repairs_into_rejections(self) -> None:
+    def test_refuse_hidden_deletions_keeps_substitutions_and_refuses_invisibles(self) -> None:
         with self.assertRaises(TypeError):
-            tp.Policy.build(edition=EDITION_ID, preset="prose@1", reject_repairs=1)  # type: ignore[arg-type]
+            tp.Policy.build(edition=EDITION_ID, preset="prose@1", refuse_hidden_deletions=1)  # type: ignore[arg-type]
         for preset in ("prose@1", "label@1"):
-            with tp.Policy.build(edition=EDITION_ID, preset=preset, reject_repairs=True) as policy:
+            with tp.Policy.build(edition=EDITION_ID, preset=preset, refuse_hidden_deletions=True) as policy:
                 pin = policy.policy_string
-                self.assertNotIn("=repair", pin)
+                self.assertIn("paste-debris@1=reject", pin)
+                self.assertIn("non-nfc@1=repair", pin)
                 with tp.Policy.parse(pin) as parsed:
                     self.assertEqual(parsed, policy)
                 refused = policy.admit("Jo\u200bhn", policy.options_for_text(16))
                 self.assertIsInstance(refused, tp.Refused)
+        with tp.Policy.build(edition=EDITION_ID, preset="label@1", refuse_hidden_deletions=True) as policy:
+            accepted = policy.admit("12\u2009b\u00a7", policy.options_for_text(16))
+            self.assertIsInstance(accepted, tp.Accepted)
+            self.assertEqual(accepted.text, "12 b\u00a7")
+            refused_shy = policy.admit("hand\u00adbook", policy.options_for_text(16))
+            self.assertIsInstance(refused_shy, tp.Refused)
+            self.assertEqual(policy.settings["actions"]["soft-hyphens@1"], "reject")
+            self.assertEqual(policy.settings["actions"]["space-variants@1"], "repair")
         with tp.Policy.build(
             edition=EDITION_ID,
-            preset="prose@1",
-            reject_repairs=True,
-            actions={"non-nfc@1": "repair"},
+            preset="label@1",
+            refuse_hidden_deletions=True,
+            actions={"soft-hyphens@1": "repair"},
         ) as policy:
-            self.assertEqual(policy.settings["actions"]["non-nfc@1"], "repair")
+            self.assertEqual(policy.settings["actions"]["soft-hyphens@1"], "repair")
             self.assertEqual(policy.settings["actions"]["paste-debris@1"], "reject")
 
     def test_policy_strings_parse_build_and_refuse_like_the_vectors(self) -> None:
@@ -1277,9 +1286,10 @@ class TestReference(unittest.TestCase):
         self.assertEqual(len(set(listed)), len(listed), "a parameter is listed twice")
         self.assertEqual(set(listed), named)
 
-    def test_the_tell_the_user_recipe_rejects_every_rule_its_preset_repairs(self) -> None:
-        # A rule the recipe leaves repairing still edits the value silently, as direction-marks@1
-        # did once label@1 began repairing it, so the listed rules must be the catalogue's.
+    def test_the_tell_the_user_recipe_refuses_hidden_deletions_and_keeps_substitutions(self) -> None:
+        # Verify the README lists the exact hidden-deleting rules flipped to reject and the
+        # substituting/trimming rules left repairing for label@1 and prose@1.
+        hidden_deleting = {"direction-marks@1", "paste-debris@1", "soft-hyphens@1", "word-joiners@1"}
         text = README.read_text(encoding="utf-8")
         start = text.index("\n### Tell the user instead of repairing\n")
         section = text[start : text.index("\n### ", start + 1)]
@@ -1287,21 +1297,45 @@ class TestReference(unittest.TestCase):
             preset["id"]: {rule for rule, action in preset["rules"].items() if action == "repair"}
             for preset in tp.catalogue()["presets"]
         }
-        listed = re.search(r"For `label@1` these are (.*?), and for `prose@1` (.*?)\.", section, re.S)
-        assert listed, "the recipe no longer lists each preset's repairing rules"
-        self.assertEqual(set(code_spans(listed[1])), repairing["label@1"])
-        self.assertEqual(set(code_spans(listed[2])), repairing["prose@1"])
+        label_match = re.search(
+            r"For `label@1` this turns (.*?) into `reject`, while leaving (.*?) repairing\.",
+            section,
+            re.S,
+        )
+        assert label_match, "the recipe no longer lists label@1's flipped and remaining rules"
+        self.assertEqual(set(code_spans(label_match[1])), repairing["label@1"] & hidden_deleting)
+        self.assertEqual(set(code_spans(label_match[2])), repairing["label@1"] - hidden_deleting)
+
+        prose_match = re.search(
+            r"For `prose@1` it turns (.*?) into `reject`, while leaving (.*?) repairing\.",
+            section,
+            re.S,
+        )
+        assert prose_match, "the recipe no longer lists prose@1's flipped and remaining rules"
+        self.assertEqual(set(code_spans(prose_match[1])), repairing["prose@1"] & hidden_deleting)
+        self.assertEqual(set(code_spans(prose_match[2])), repairing["prose@1"] - hidden_deleting)
 
         (snippet,) = re.findall(r"^```python\n(.*?)^```$", section, re.M | re.S)
         scope: dict[str, object] = {"tp": tp, "EDITION": EDITION_ID}
         exec(snippet, scope)
         with scope["policy"] as policy:  # type: ignore[attr-defined]
-            for value, rule, span in (("Jo\u200bhn", "paste-debris@1", [2, 3]), ("a\u00a0b", "space-variants@1", [1, 2])):
+            for value, rule, span in (
+                ("Jo\u200bhn", "paste-debris@1", [2, 3]),
+                ("hand\u00adbook", "soft-hyphens@1", [4, 5]),
+            ):
                 with self.subTest(value=value):
                     refused = policy.admit(value, policy.options_for_text(40))
                     self.assertIsInstance(refused, tp.Refused)
                     self.assertIn(rule, {v["reason"].get("rule") for v in refused.violations})
                     self.assertIn(span, [v["location"].get("span") for v in refused.violations])
+            for value, expected in (
+                ("12\u2009b\u00a7", "12 b\u00a7"),
+                ("a\u00a0b", "a b"),
+            ):
+                with self.subTest(value=value):
+                    accepted = policy.admit(value, policy.options_for_text(40))
+                    self.assertIsInstance(accepted, tp.Accepted)
+                    self.assertEqual(accepted.text, expected)
 
     def test_the_match_members_follow_the_specification(self) -> None:
         # The README's copy of core-1.md's match kinds went stale once; hold its kinds, the kinds
@@ -1823,8 +1857,34 @@ class TestReview(unittest.TestCase):
         result = tp.review(EDITION_ID, b"ab\xffcd", options, medium="file")
         assert isinstance(result, tp.InvalidReview)
         self.assertEqual(
-            (result.outcome, result.error, result.location, result.medium),
-            (tp.ReviewOutcome.INVALID_ENCODING, "invalid_utf8", {"kind": "exact", "span": [2, 3]}, "file"),
+            (result.outcome, result.error, result.ingress, result.location, result.medium),
+            (
+                tp.ReviewOutcome.INVALID_ENCODING,
+                "invalid_utf8",
+                {"consumed_signature": None, "encoding": "utf-8", "offset_unit": "bytes"},
+                {"kind": "exact", "span": [2, 3]},
+                "file",
+            ),
+        )
+        as_utf16le = tp.review(EDITION_ID, b"a\x00\x00\xd8", options, encoding="utf-16le", medium="file")
+        assert isinstance(as_utf16le, tp.InvalidReview)
+        self.assertEqual(
+            (as_utf16le.error, as_utf16le.ingress, as_utf16le.location),
+            (
+                "unpaired_high_surrogate",
+                {"consumed_signature": None, "encoding": "utf-16le", "offset_unit": "bytes"},
+                {"kind": "exact", "span": [2, 4]},
+            ),
+        )
+        as_str = tp.review(EDITION_ID, "\U0001F600\udc00", options)
+        assert isinstance(as_str, tp.InvalidReview)
+        self.assertEqual(
+            (as_str.error, as_str.ingress, as_str.location),
+            (
+                "unpaired_low_surrogate",
+                {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "code_points"},
+                {"kind": "exact", "span": [1, 2]},
+            ),
         )
 
     def test_a_review_that_cannot_finish_raises_and_never_reads_as_clear(self) -> None:
@@ -1873,6 +1933,24 @@ class TestReview(unittest.TestCase):
         )
         self.assertEqual(record_types.errors(record, shape), [])
         self.assertNotEqual(record_types.errors({**record, "extra": 1}, shape), [])
+        invalid = tp.review(EDITION_ID, b"a\xff", options)
+        assert isinstance(invalid, tp.InvalidReview)
+        invalid_record = {key: value for key, value in dataclasses.asdict(invalid).items() if key != "outcome"}
+        invalid_shape = typing.TypedDict(
+            "InvalidReviewed",
+            {
+                "classification": str,
+                "edition": dict[str, str],
+                "error": str,
+                "format": str,
+                "ingress": tp.Ingress,
+                "limit": None,
+                "location": tp.ExactLocation,
+                "medium": str,
+            },
+        )
+        self.assertEqual(record_types.errors(invalid_record, invalid_shape), [])
+        self.assertNotEqual(record_types.errors({k: v for k, v in invalid_record.items() if k != "ingress"}, invalid_shape), [])
 
 
 class TestCompatibility(unittest.TestCase):

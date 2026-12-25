@@ -848,9 +848,36 @@ fn malformed_input_to_inspect_keeps_the_escaped_source() {
     let review = report.field("review");
     assert_eq!(review.field("outcome").text(), "invalid");
     assert_eq!(review.field("error").text(), "invalid_utf8");
+    let ingress = review.field("ingress");
+    assert_eq!(ingress.field("encoding").text(), "utf-8");
+    assert_eq!(ingress.field("offset_unit").text(), "bytes");
+    assert!(matches!(ingress.field("consumed_signature"), Json::Null));
     assert_eq!(review.field("location").field("span").span(), 1..2);
     assert!(review.get("locations").is_none());
     assert_eq!(report.field("source").text(), "a\\xFFb\\u{001B}\\u{202E}");
+
+    let utf16 = pipe(
+        &["--encoding", "utf16le", "--format=json"],
+        b"a\x00\x00\xD8",
+    );
+    assert_eq!(utf16.status.code(), Some(1));
+    let utf16_report = Json::parse(&utf16.stdout);
+    let review16 = utf16_report.field("review");
+    assert_eq!(review16.field("outcome").text(), "invalid");
+    assert_eq!(review16.field("error").text(), "unpaired_high_surrogate");
+    assert_eq!(
+        review16.field("ingress").field("encoding").text(),
+        "utf-16le"
+    );
+    assert_eq!(
+        review16.field("ingress").field("offset_unit").text(),
+        "bytes"
+    );
+    assert!(matches!(
+        review16.field("ingress").field("consumed_signature"),
+        Json::Null
+    ));
+    assert_eq!(review16.field("location").field("span").span(), 2..4);
 }
 
 #[test]
@@ -6354,6 +6381,113 @@ fn changed_lines_fail_when_the_check_stopped_before_the_rules() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A refusal at the candidate check stops before authorized NFC, repair postconditions (for
+/// repairs other than cr@1) and length limits run, so --changed-lines fails as incomplete when
+/// the policy has any of those, while policies without them (such as source@1) still pass.
+#[test]
+fn changed_lines_fail_when_a_candidate_refusal_skips_output_checks_or_limits() {
+    let diff = b"--- a/f.txt\n+++ b/f.txt\n@@ -2 +2 @@\n-ok\n+new\n";
+    let dir = scratch(
+        "changed-lines-candidate",
+        &[
+            // Line 1 (unchanged) fails candidate via U+202E.
+            // Line 2 (added) holds a\u{0303}\u{200B}\u{0E01}, which passes candidate under
+            // prose@1 (U+0303 has Thai in Script_Extensions) and fails output after NFC.
+            (
+                "f.txt",
+                "bad \u{202E}\na\u{0303}\u{200B}\u{0E01}\n".as_bytes(),
+            ),
+            ("second.diff", diff),
+        ],
+    );
+    let run = |extra: &[&str]| {
+        command()
+            .current_dir(&dir)
+            .args(extra)
+            .args(["--changed-lines", "second.diff"])
+            .output()
+            .unwrap()
+    };
+
+    // prose@1 repairs non-nfc@1 and paste-debris@1, so output-stage checks were skipped.
+    let out = run(&["--policy", "prose@1"]);
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    assert!(
+        text(&out).starts_with(
+            "f.txt: prose@1: refused: no place on the changed lines, but the check stopped before \
+             the output-stage checks ran, so it is incomplete; 1 on other lines\n  the file fails, \
+             since the output-stage checks did not run; to see where the check stopped, check the \
+             whole file: text-inspect --policy prose@1 f.txt\n"
+        ),
+        "{}",
+        shown(&out)
+    );
+    let json = run(&["--policy", "prose@1", "--format", "json"]);
+    assert_eq!(json.status.code(), Some(1), "{}", shown(&json));
+    let doc = Json::parse(&json.stdout);
+    let result = &doc.field("results").list()[0];
+    let changed = result.field("changed_lines");
+    assert_eq!(changed.field("reported").num(), 0);
+    assert_eq!(changed.field("other").num(), 1);
+    assert!(matches!(changed.field("undecided"), Json::Bool(true)));
+    let github = run(&["--policy", "prose@1", "--format", "github"]);
+    assert_eq!(github.status.code(), Some(1), "{}", shown(&github));
+    assert!(
+        text(&github).contains(
+            "incomplete: the check stopped on another line at the candidate check, before the \
+             output-stage checks ran"
+        ),
+        "{}",
+        shown(&github)
+    );
+
+    // prose@1 with a length limit names both.
+    let both = run(&["--policy", "prose@1", "--limit", "graphemes=..20"]);
+    assert_eq!(both.status.code(), Some(1), "{}", shown(&both));
+    assert!(
+        text(&both).contains("before the output-stage checks and length limits ran"),
+        "{}",
+        shown(&both)
+    );
+
+    // source@1 with a length limit names only the length limits.
+    std::fs::write(
+        dir.join("f.txt"),
+        "bad \u{202E}\nadded line over limit\n".as_bytes(),
+    )
+    .unwrap();
+    let limited = run(&["--policy", "source@1", "--limit", "bytes=..10"]);
+    assert_eq!(limited.status.code(), Some(1), "{}", shown(&limited));
+    assert!(
+        text(&limited).contains("before the length limits ran, so it is incomplete"),
+        "{}",
+        shown(&limited)
+    );
+
+    // source@1 with a non-cr@1 repair (no NFC) still runs a repair postcondition at output.
+    let post = run(&["--policy", "source@1", "--repair", "paste-debris@1"]);
+    assert_eq!(post.status.code(), Some(1), "{}", shown(&post));
+    assert!(
+        text(&post).contains("before the output-stage checks ran, so it is incomplete"),
+        "{}",
+        shown(&post)
+    );
+
+    // Policies with no length limits and no repairs other than cr@1 run no output-stage check.
+    let source = run(&["--policy", "source@1", "--format", "json"]);
+    assert_eq!(source.status.code(), Some(0), "{}", shown(&source));
+    let doc = Json::parse(&source.stdout);
+    let result = &doc.field("results").list()[0];
+    assert_eq!(result.field("outcome").text(), "pass-on-changed-lines");
+    assert!(matches!(
+        result.field("changed_lines").field("undecided"),
+        Json::Bool(false)
+    ));
+    let source_cr = run(&["--policy", "source@1", "--repair", "cr@1"]);
+    assert_eq!(source_cr.status.code(), Some(0), "{}", shown(&source_cr));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[cfg(unix)]
 #[test]
 fn lists_take_crlf_and_blank_lines_and_skip_what_is_not_a_file() {
@@ -6505,7 +6639,7 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     let runs = log.field("runs").list();
     assert_eq!(runs[0].field("columnKind").text(), "unicodeCodePoints");
     let results = runs[0].field("results").list();
-    assert_eq!(results.len(), 1);
+    assert_eq!(results.len(), 2);
     assert_eq!(results[0].field("ruleId").text(), "bidi-controls@1");
     assert_eq!(results[0].field("level").text(), "error");
     assert_eq!(
@@ -6518,13 +6652,31 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
         "bidi.rs"
     );
     assert_eq!(location.field("region").field("startColumn").num(), 2);
+    assert_eq!(results[1].field("ruleId").text(), "review-warnings");
+    assert_eq!(results[1].field("level").text(), "note");
+    assert!(
+        results[1]
+            .field("message")
+            .field("text")
+            .text()
+            .contains("direction-override: 1")
+    );
+    assert_eq!(
+        results[1]
+            .field("properties")
+            .field("reasons")
+            .field("direction-override")
+            .num(),
+        1
+    );
     let invocation = &runs[0].field("invocations").list()[0];
     assert_eq!(invocation.field("exitCode").num(), 1);
     assert_eq!(invocation.field("executionSuccessful"), &Json::Bool(true));
     // A code-scanning viewer explains each rule the results name, in the catalogue's words.
     let rules = runs[0].field("tool").field("driver").field("rules").list();
-    assert_eq!(rules.len(), 1);
+    assert_eq!(rules.len(), 2);
     assert_eq!(rules[0].field("id").text(), "bidi-controls@1");
+    assert_eq!(rules[1].field("id").text(), "review-warnings");
     assert!(
         rules[0]
             .field("helpUri")
@@ -7622,94 +7774,243 @@ fn replacement_character_warns_with_recovery_advice() {
 }
 
 #[test]
-fn reject_repairs_refuses_what_prose_would_repair_and_allows_override() {
-    let strict_pin = text(&pipe(
+fn refuse_hidden_deletions_keeps_substitutions_and_refuses_invisibles() {
+    let prose_pin = text(&pipe(
         &[
             "--print-policy-string",
             "--policy",
             "prose@1",
-            "--reject-repairs",
+            "--refuse-hidden-deletions",
         ],
         b"",
     ))
     .trim()
     .to_owned();
-    assert!(strict_pin.starts_with("tp1:"), "{strict_pin}");
-    assert!(!strict_pin.contains("=repair"), "{strict_pin}");
-    assert!(strict_pin.contains("paste-debris@1=reject"), "{strict_pin}");
-    assert!(strict_pin.contains("non-nfc@1=reject"), "{strict_pin}");
+    assert!(prose_pin.starts_with("tp1:"), "{prose_pin}");
+    assert!(prose_pin.contains("paste-debris@1=reject"), "{prose_pin}");
+    assert!(prose_pin.contains("non-nfc@1=repair"), "{prose_pin}");
+    assert!(prose_pin.contains("cr@1=repair"), "{prose_pin}");
+    assert!(
+        prose_pin.contains("line-end-whitespace@1=repair"),
+        "{prose_pin}"
+    );
 
-    // Refuses a zero-width space and non-NFC text that prose@1 normally repairs.
+    // Refuses a zero-width space that prose@1 normally repairs, while still normalizing NFC.
     let zwsp = pipe(
-        &["--policy", "prose@1", "--reject-repairs", "-"],
+        &["--policy", "prose@1", "--refuse-hidden-deletions", "-"],
         "Jo\u{200B}hn\n".as_bytes(),
     );
     assert_eq!(zwsp.status.code(), Some(1), "{}", text(&zwsp));
     assert!(text(&zwsp).contains("paste-debris@1"), "{}", text(&zwsp));
 
-    // Explicit --repair after --reject-repairs re-enables that single repair.
     let nfc_ok = pipe(
-        &[
-            "--policy",
-            "prose@1",
-            "--reject-repairs",
-            "--repair",
-            "non-nfc@1",
-            "-",
-        ],
+        &["--policy", "prose@1", "--refuse-hidden-deletions", "-"],
         "e\u{0301}\n".as_bytes(),
     );
     assert_eq!(nfc_ok.status.code(), Some(0), "{}", text(&nfc_ok));
+
+    // Under label@1, thin space in a section number passes (repaired by space-variants@1),
+    // while a soft hyphen is refused (soft-hyphens@1).
+    let section = pipe(
+        &["--policy", "label@1", "--refuse-hidden-deletions", "-"],
+        "12\u{2009}b\u{00A7}".as_bytes(),
+    );
+    assert_eq!(section.status.code(), Some(0), "{}", text(&section));
+    assert!(
+        text(&section).contains("space-variants@1"),
+        "{}",
+        text(&section)
+    );
+
+    let shy = pipe(
+        &["--policy", "label@1", "--refuse-hidden-deletions", "-"],
+        "hand\u{00AD}book".as_bytes(),
+    );
+    assert_eq!(shy.status.code(), Some(1), "{}", text(&shy));
+    assert!(text(&shy).contains("soft-hyphens@1"), "{}", text(&shy));
+
+    // Explicit --repair after --refuse-hidden-deletions re-enables that single repair.
+    let shy_ok = pipe(
+        &[
+            "--policy",
+            "label@1",
+            "--refuse-hidden-deletions",
+            "--repair",
+            "soft-hyphens@1",
+            "-",
+        ],
+        "hand\u{00AD}book".as_bytes(),
+    );
+    assert_eq!(shy_ok.status.code(), Some(0), "{}", text(&shy_ok));
+
+    // Old option name is removed with no alias.
+    let old = pipe(&["--policy", "prose@1", "--reject-repairs", "-"], b"ok\n");
+    assert_eq!(old.status.code(), Some(2), "{}", text(&old));
 }
 
 #[test]
-fn policy_pass_carries_review_note_in_json_jsonl_and_sarif() {
+fn policy_pass_and_refusal_carry_review_note_with_reasons_in_json_jsonl_and_sarif() {
     let dir = scratch(
         "review-note-formats",
         &[
-            ("warn.txt", "p\u{0430}ypal\n".as_bytes()),
+            ("warn.txt", "p\u{0430}ypal \u{FFFD}\n".as_bytes()),
+            ("refuse.txt", "a\u{202E}b \u{FFFD}\n".as_bytes()),
+            ("refuse_clean.txt", b"a\nb\n"),
+            ("bad.txt", b"a\xffb"),
             ("clean.txt", b"plain text\n"),
         ],
     );
 
     let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
 
-    // Passing file with review warning carries review_note in JSON and JSONL, and note in SARIF.
+    // Passing file with review warnings carries review_note with reason counts in JSON, JSONL and SARIF.
     let json_warn = run(&["--policy", "source@1", "--format", "json", "warn.txt"]);
     assert_eq!(json_warn.status.code(), Some(0), "{}", text(&json_warn));
     let doc = Json::parse(&json_warn.stdout);
     assert_eq!(doc.field("outcome").text(), "pass");
-    assert_eq!(doc.field("review_note").field("warnings").num(), 1);
-    assert!(
-        doc.field("review_note")
-            .field("command")
-            .text()
-            .contains("warn.txt")
+    let note = doc.field("review_note");
+    assert_eq!(note.field("warnings").num(), 2);
+    assert_eq!(note.field("reasons").field("mixed-script-word").num(), 1);
+    assert_eq!(
+        note.field("reasons").field("replacement-character").num(),
+        1
     );
+    assert!(note.field("command").text().contains("warn.txt"));
     assert!(!text(&json_warn).contains("\"review\":"));
 
     let jsonl_warn = run(&["--policy", "source@1", "--format", "jsonl", "warn.txt"]);
     assert_eq!(jsonl_warn.status.code(), Some(0), "{}", text(&jsonl_warn));
     let line = Json::parse(jsonl_warn.stdout.trim_ascii());
     assert_eq!(line.field("outcome").text(), "pass");
-    assert_eq!(line.field("review_note").field("warnings").num(), 1);
+    let line_note = line.field("review_note");
+    assert_eq!(line_note.field("warnings").num(), 2);
+    assert_eq!(
+        line_note
+            .field("reasons")
+            .field("replacement-character")
+            .num(),
+        1
+    );
 
     let sarif_warn = run(&["--policy", "source@1", "--format", "sarif", "warn.txt"]);
     assert_eq!(sarif_warn.status.code(), Some(0), "{}", text(&sarif_warn));
-    let sarif_text = text(&sarif_warn);
+    let sarif_doc = Json::parse(&sarif_warn.stdout);
+    let sarif_res = &sarif_doc.field("runs").list()[0].field("results").list()[0];
+    assert_eq!(sarif_res.field("ruleId").text(), "review-warnings");
+    assert_eq!(sarif_res.field("level").text(), "note");
     assert!(
-        sarif_text.contains("\"ruleId\":\"review-warnings\""),
-        "{sarif_text}"
+        sarif_res.field("message").field("text").text().contains(
+            "the review warns about 2 places (mixed-script-word: 1, replacement-character: 1; \
+                 run text-inspect warn.txt)"
+        ),
+        "{}",
+        text(&sarif_warn)
     );
-    assert!(sarif_text.contains("\"level\":\"note\""), "{sarif_text}");
-    assert!(
-        sarif_text.contains("the review warns about 1 place (run text-inspect warn.txt)"),
-        "{sarif_text}"
+    assert_eq!(sarif_res.field("properties").field("warnings").num(), 2);
+    assert_eq!(
+        sarif_res
+            .field("properties")
+            .field("reasons")
+            .field("mixed-script-word")
+            .num(),
+        1
     );
-    assert!(
-        sarif_text.contains("\"id\":\"review-warnings\""),
-        "{sarif_text}"
+    assert_eq!(
+        sarif_res
+            .field("properties")
+            .field("reasons")
+            .field("replacement-character")
+            .num(),
+        1
     );
+    assert!(text(&sarif_warn).contains("\"id\":\"review-warnings\""));
+
+    // Refused file (non-ingress) also carries review_note in JSON, JSONL and SARIF, exposing U+FFFD.
+    let json_ref = run(&["--policy", "source@1", "--format", "json", "refuse.txt"]);
+    assert_eq!(json_ref.status.code(), Some(1), "{}", text(&json_ref));
+    let ref_doc = Json::parse(&json_ref.stdout);
+    assert_eq!(ref_doc.field("outcome").text(), "refuse");
+    let ref_note = ref_doc.field("review_note");
+    assert_eq!(ref_note.field("warnings").num(), 2);
+    assert_eq!(
+        ref_note.field("reasons").field("direction-override").num(),
+        1
+    );
+    assert_eq!(
+        ref_note
+            .field("reasons")
+            .field("replacement-character")
+            .num(),
+        1
+    );
+    assert!(ref_note.field("command").text().contains("refuse.txt"));
+
+    let jsonl_ref = run(&["--policy", "source@1", "--format", "jsonl", "refuse.txt"]);
+    assert_eq!(jsonl_ref.status.code(), Some(1), "{}", text(&jsonl_ref));
+    let ref_line = Json::parse(jsonl_ref.stdout.trim_ascii());
+    assert_eq!(ref_line.field("outcome").text(), "refuse");
+    assert_eq!(
+        ref_line
+            .field("review_note")
+            .field("reasons")
+            .field("replacement-character")
+            .num(),
+        1
+    );
+
+    let sarif_ref = run(&["--policy", "source@1", "--format", "sarif", "refuse.txt"]);
+    assert_eq!(sarif_ref.status.code(), Some(1), "{}", text(&sarif_ref));
+    let sarif_ref_doc = Json::parse(&sarif_ref.stdout);
+    let sarif_ref_results = sarif_ref_doc.field("runs").list()[0]
+        .field("results")
+        .list();
+    let Some(note_res) = sarif_ref_results
+        .iter()
+        .find(|r| r.field("ruleId").text() == "review-warnings")
+    else {
+        panic!(
+            "SARIF refusal should contain review-warnings note: {}",
+            text(&sarif_ref)
+        );
+    };
+    assert_eq!(note_res.field("level").text(), "note");
+    assert_eq!(
+        note_res
+            .field("properties")
+            .field("reasons")
+            .field("replacement-character")
+            .num(),
+        1
+    );
+    assert_eq!(
+        note_res
+            .field("properties")
+            .field("reasons")
+            .field("direction-override")
+            .num(),
+        1
+    );
+
+    // Refusal with no review warnings omits review_note and review-warnings.
+    let json_ref_clean = run(&[
+        "--policy",
+        "label@1",
+        "--format",
+        "json",
+        "refuse_clean.txt",
+    ]);
+    assert_eq!(
+        json_ref_clean.status.code(),
+        Some(1),
+        "{}",
+        text(&json_ref_clean)
+    );
+    assert!(!text(&json_ref_clean).contains("review_note"));
+
+    // Ingress refusal (invalid UTF-8) omits review_note.
+    let json_bad = run(&["--policy", "source@1", "--format", "json", "bad.txt"]);
+    assert_eq!(json_bad.status.code(), Some(1), "{}", text(&json_bad));
+    assert!(!text(&json_bad).contains("review_note"));
 
     // Clean passing file omits review_note and SARIF result.
     let json_clean = run(&["--policy", "source@1", "--format", "json", "clean.txt"]);
@@ -7741,6 +8042,63 @@ fn policy_pass_carries_review_note_in_json_jsonl_and_sarif() {
     );
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn archival_audit_policy_pin_refuses_shy_and_mixed_script_eu_and_passes_finnish() {
+    const PIN: &str = "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,\
+        controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,\
+        excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,\
+        mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,\
+        object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,\
+        replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,\
+        unassigned@1=reject,word-joiners@1=reject:9dd415c549f9d645";
+
+    let printed = text(&pipe(
+        &[
+            "--print-policy-string",
+            "--policy",
+            "prose@1",
+            "--refuse-hidden-deletions",
+            "--reject",
+            "soft-hyphens@1",
+            "--reject",
+            "direction-marks@1",
+            "--reject",
+            "word-joiners@1",
+            "--reject",
+            "mixed-script-words@1",
+            "--allow",
+            "latin-text@1",
+        ],
+        b"",
+    ))
+    .trim()
+    .to_owned();
+    assert_eq!(printed, PIN);
+
+    let shy = pipe(
+        &["--policy-string", PIN, "-"],
+        "hand\u{00AD}book\n".as_bytes(),
+    );
+    assert_eq!(shy.status.code(), Some(1), "{}", text(&shy));
+    assert!(text(&shy).contains("soft-hyphens@1"), "{}", text(&shy));
+
+    let eu = pipe(&["--policy-string", PIN, "-"], "\u{0415}U\n".as_bytes());
+    assert_eq!(eu.status.code(), Some(1), "{}", text(&eu));
+    assert!(text(&eu).contains("repertoire@1"), "{}", text(&eu));
+    assert!(text(&eu).contains("mixed-script-words@1"), "{}", text(&eu));
+
+    let finnish = pipe(
+        &["--policy-string", PIN, "-"],
+        "12\u{2009}b \u{00A7}: Hyv\u{00E4}ksytty p\u{00E4}\u{00E4}t\u{00F6}s.\n".as_bytes(),
+    );
+    assert_eq!(finnish.status.code(), Some(0), "{}", text(&finnish));
+    assert!(
+        text(&finnish).contains("requirements met"),
+        "{}",
+        text(&finnish)
+    );
 }
 
 #[test]

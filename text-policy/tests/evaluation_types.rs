@@ -456,7 +456,7 @@ fn inspect_complete(
 ) -> Inspection {
     match inspect(input, request, options).unwrap() {
         InspectionOutcome::Complete(inspection) => inspection,
-        other @ InspectionOutcome::InvalidEncoding(_) => panic!("{input:?}: {other:?}"),
+        other @ InspectionOutcome::InvalidEncoding(..) => panic!("{input:?}: {other:?}"),
     }
 }
 
@@ -522,11 +522,11 @@ fn inspection_counts_and_locates_characters_across_all_ingress_forms() {
     // Invalid encoding is an outcome, not an error.
     assert!(matches!(
         inspect(Input::utf8_bytes(b"\xFF"), &counts_only, &FULL).unwrap(),
-        InspectionOutcome::InvalidEncoding(f) if f.kind() == EncodingErrorKind::InvalidUtf8
+        InspectionOutcome::InvalidEncoding(f, _) if f.kind() == EncodingErrorKind::InvalidUtf8
     ));
     assert!(matches!(
         inspect(Input::utf16_units(&[0xD800]), &characters, &FULL).unwrap(),
-        InspectionOutcome::InvalidEncoding(f) if f.kind() == EncodingErrorKind::UnpairedHighSurrogate
+        InspectionOutcome::InvalidEncoding(f, _) if f.kind() == EncodingErrorKind::UnpairedHighSurrogate
     ));
 
     // The output cap bounds UTF-16 transcoding.

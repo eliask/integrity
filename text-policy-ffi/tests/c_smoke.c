@@ -184,8 +184,8 @@ int main(void) {
     );
     check(tp_policy_builder_preset(builder, TP_STR("prose@1")) == TP_STATUS_OK, "preset");
     check(
-        tp_policy_builder_reject_repairs(NULL) == TP_STATUS_INVALID_ARGUMENT,
-        "reject_repairs rejects null builder"
+        tp_policy_builder_refuse_hidden_deletions(NULL) == TP_STATUS_INVALID_ARGUMENT,
+        "refuse_hidden_deletions rejects null builder"
     );
     {
         TpPolicyBuilder *strict_builder = NULL;
@@ -196,13 +196,24 @@ int main(void) {
             tp_policy_builder_new((const uint8_t *)edition, strlen(edition), &strict_builder) == TP_STATUS_OK,
             "strict builder new"
         );
-        check(tp_policy_builder_preset(strict_builder, TP_STR("prose@1")) == TP_STATUS_OK, "strict preset");
-        check(tp_policy_builder_reject_repairs(strict_builder) == TP_STATUS_OK, "reject repairs");
+        check(tp_policy_builder_preset(strict_builder, TP_STR("label@1")) == TP_STATUS_OK, "strict preset");
+        check(tp_policy_builder_refuse_hidden_deletions(strict_builder) == TP_STATUS_OK, "refuse hidden deletions");
         check(tp_policy_builder_build(strict_builder, &strict_policy) == TP_STATUS_OK, "strict build");
         check(tp_policy_string(strict_policy, &pin_ptr, &pin_len) == TP_STATUS_OK, "strict policy string");
-        for (size_t i = 0; i + 7 <= pin_len; i++) {
-            check(memcmp(pin_ptr + i, "=repair", 7) != 0, "no =repair after reject_repairs");
+        int saw_shy_reject = 0;
+        int saw_space_repair = 0;
+        for (size_t i = 0; i + 21 <= pin_len; i++) {
+            if (memcmp(pin_ptr + i, "soft-hyphens@1=reject", 21) == 0) {
+                saw_shy_reject = 1;
+            }
         }
+        for (size_t i = 0; i + 23 <= pin_len; i++) {
+            if (memcmp(pin_ptr + i, "space-variants@1=repair", 23) == 0) {
+                saw_space_repair = 1;
+            }
+        }
+        check(saw_shy_reject, "soft-hyphens@1=reject after refuse_hidden_deletions");
+        check(saw_space_repair, "space-variants@1=repair after refuse_hidden_deletions");
         tp_policy_free(strict_policy);
         tp_policy_builder_free(strict_builder);
     }
@@ -458,6 +469,43 @@ int main(void) {
     check(strstr(reviewed, "\"classification\":\"review@1\"") != NULL, "review classification");
     free(reviewed);
     x->review_free(review);
+    TpReview *invalid_review = NULL;
+    check(
+        x->review_bytes(
+            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, malformed, 3, TP_MEDIUM_FILE,
+            64, &options, &invalid_review
+        ) == TP_STATUS_OK,
+        "malformed review bytes"
+    );
+    check(x->review_outcome(invalid_review) == TP_REVIEW_INVALID_ENCODING, "malformed review outcome");
+    reviewed = review_json(invalid_review);
+    check(
+        strstr(reviewed, "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"}")
+            != NULL,
+        "malformed review bytes ingress"
+    );
+    check(strstr(reviewed, "\"location\":{\"kind\":\"exact\",\"span\":[0,1]}") != NULL, "malformed review bytes span");
+    free(reviewed);
+    x->review_free(invalid_review);
+    const uint16_t lone_high[] = {'a', 0xD800};
+    invalid_review = NULL;
+    check(
+        x->review_utf16(
+            (const uint8_t *)edition, strlen(edition), lone_high, 2, TP_MEDIUM_STRING, 64, &options,
+            &invalid_review
+        ) == TP_STATUS_OK,
+        "malformed review utf16"
+    );
+    check(x->review_outcome(invalid_review) == TP_REVIEW_INVALID_ENCODING, "malformed review utf16 outcome");
+    reviewed = review_json(invalid_review);
+    check(
+        strstr(reviewed, "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-16\",\"offset_unit\":\"utf16_units\"}")
+            != NULL,
+        "malformed review utf16 ingress"
+    );
+    check(strstr(reviewed, "\"location\":{\"kind\":\"exact\",\"span\":[1,2]}") != NULL, "malformed review utf16 span");
+    free(reviewed);
+    x->review_free(invalid_review);
     TpReview *not_reviewed = NULL;
     check(
         x->review_bytes(

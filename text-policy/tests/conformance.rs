@@ -78,7 +78,7 @@ fn inspected(
 fn complete(input: Input<'_>, features: FeatureSelection) -> Inspection {
     match inspected(input, features, FULL).unwrap() {
         InspectionOutcome::Complete(inspection) => inspection,
-        other @ InspectionOutcome::InvalidEncoding(_) => panic!("{input:?}: {other:?}"),
+        other @ InspectionOutcome::InvalidEncoding(..) => panic!("{input:?}: {other:?}"),
     }
 }
 
@@ -1142,7 +1142,7 @@ fn a_single_cluster_passes_a_grapheme_limit_but_not_a_byte_limit() {
 #[test]
 fn surrogate_encodings_are_invalid_utf8() {
     for bytes in [b"\xED\xA0\x80", b"\xED\xBF\xBF"] {
-        let Ok(InspectionOutcome::InvalidEncoding(failure)) =
+        let Ok(InspectionOutcome::InvalidEncoding(failure, _)) =
             inspected(Input::utf8_bytes(bytes), FeatureSelection::PROPERTIES, FULL)
         else {
             panic!("expected an encoding failure for {bytes:?}");
@@ -1250,7 +1250,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
                         FeatureSelection::PROPERTIES,
                         FULL
                     ),
-                    Ok(InspectionOutcome::InvalidEncoding(_))
+                    Ok(InspectionOutcome::InvalidEncoding(..))
                 ));
             }
         }
@@ -1258,7 +1258,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     let overlong = b"\xC0\xAF";
     assert!(matches!(
         inspected(Input::utf8_bytes(overlong), FeatureSelection::PROPERTIES, FULL),
-        Ok(InspectionOutcome::InvalidEncoding(failure)) if failure.kind() == EncodingErrorKind::InvalidUtf8
+        Ok(InspectionOutcome::InvalidEncoding(failure, _)) if failure.kind() == EncodingErrorKind::InvalidUtf8
     ));
     assert_eq!(
         invalid_encoding(overlong, RuleId::CONTROLS_V1).0,
@@ -1269,7 +1269,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     assert_eq!(unescape(&escape(raw).to_string()), raw);
     assert!(matches!(
         inspected(Input::utf8_bytes(raw), FeatureSelection::PROPERTIES, FULL),
-        Ok(InspectionOutcome::InvalidEncoding(failure)) if failure.location() == (1..4)
+        Ok(InspectionOutcome::InvalidEncoding(failure, _)) if failure.location() == (1..4)
     ));
     let separated = format!("🇫{}🇮", char::REPLACEMENT_CHARACTER);
     let mut split = "🇫".as_bytes().to_vec();

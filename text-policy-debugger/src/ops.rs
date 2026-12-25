@@ -655,7 +655,7 @@ impl DemoEngine {
             .detail(detail);
         let inspection = match inspect(input, &request, options) {
             Ok(InspectionOutcome::Complete(inspection)) => Some(inspection),
-            Ok(InspectionOutcome::InvalidEncoding(_)) => None,
+            Ok(InspectionOutcome::InvalidEncoding(..)) => None,
             Err(err) => return Err(operation_error(req, err, input)),
         };
 

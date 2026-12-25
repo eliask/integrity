@@ -25,7 +25,7 @@ tp_policy_builder_limit 1.0
 tp_policy_builder_message 1.0
 tp_policy_builder_new 1.0
 tp_policy_builder_preset 1.0
-tp_policy_builder_reject_repairs 1.0
+tp_policy_builder_refuse_hidden_deletions 1.0
 tp_policy_builder_repertoire_any 1.0
 tp_policy_builder_repertoire_pack 1.0
 tp_policy_error_is_unavailable 1.0

@@ -106,13 +106,16 @@ fn input_constructors_metadata_and_from_impls() {
         use text_policy::inspection::{InspectionOutcome, InspectionRequest, inspect};
         let unpaired = [b'a', 0x00, 0x3D, 0xD8, b'b', 0x00];
         let request = InspectionRequest::new(Edition::U18_0_2026).unwrap();
-        let InspectionOutcome::InvalidEncoding(failure) =
+        let InspectionOutcome::InvalidEncoding(failure, ingress) =
             inspect(Input::utf16_le_bytes(&unpaired), &request, &OPTIONS).unwrap()
         else {
             panic!("an unpaired surrogate is an encoding failure");
         };
         assert_eq!(failure.location(), 2..4);
         assert_eq!(failure.kind(), EncodingErrorKind::UnpairedHighSurrogate);
+        assert_eq!(ingress.encoding(), SourceEncoding::Utf16Le);
+        assert_eq!(ingress.offset_unit(), OffsetUnit::Bytes);
+        assert_eq!(ingress.consumed_signature(), None);
     }
 }
 

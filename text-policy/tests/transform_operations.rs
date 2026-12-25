@@ -190,10 +190,79 @@ fn malformed_input_is_never_replaced() {
         &options(),
     )
     .unwrap_err();
-    let TransformError::InvalidEncoding(failure) = error else {
+    let TransformError::InvalidEncoding(failure, ingress) = error else {
         panic!("{error:?}");
     };
     assert_eq!(failure.location(), 1..2);
+    assert_eq!(ingress.encoding(), text_policy::SourceEncoding::Utf8);
+    assert_eq!(ingress.offset_unit(), text_policy::OffsetUnit::Bytes);
+    assert_eq!(ingress.consumed_signature(), None);
+
+    // `clean` records the byte-order mark its policy strips, while `transform` reads it as text.
+    let strip = text_policy::PolicyBuilder::new(Edition::U18_0_2026)
+        .bom(text_policy::BomMode::StripEncodedSignature)
+        .build()
+        .unwrap();
+    let keep = text_policy::PolicyBuilder::new(Edition::U18_0_2026)
+        .bom(text_policy::BomMode::Text)
+        .build()
+        .unwrap();
+    let utf8_bom_bad = b"\xEF\xBB\xBFa\xFF";
+    let utf16le_bom_bad = [0xFF, 0xFE, b'a', 0x00, 0x00, 0xD8];
+    let utf16be_bom_bad = [0xFE, 0xFF, 0x00, b'a', 0xD8, 0x00];
+    let utf16_units_bom_bad = [0xFEFFu16, 0x0061, 0xD800];
+    for (policy, input, expected_sig, expected_enc, expected_unit, expected_loc) in [
+        (
+            &strip,
+            Input::utf8_bytes(utf8_bom_bad),
+            Some(0..3),
+            text_policy::SourceEncoding::Utf8,
+            text_policy::OffsetUnit::Bytes,
+            4..5,
+        ),
+        (
+            &keep,
+            Input::utf8_bytes(utf8_bom_bad),
+            None,
+            text_policy::SourceEncoding::Utf8,
+            text_policy::OffsetUnit::Bytes,
+            4..5,
+        ),
+        (
+            &strip,
+            Input::utf16_le_bytes(&utf16le_bom_bad),
+            Some(0..2),
+            text_policy::SourceEncoding::Utf16Le,
+            text_policy::OffsetUnit::Bytes,
+            4..6,
+        ),
+        (
+            &strip,
+            Input::utf16_be_bytes(&utf16be_bom_bad),
+            Some(0..2),
+            text_policy::SourceEncoding::Utf16Be,
+            text_policy::OffsetUnit::Bytes,
+            4..6,
+        ),
+        (
+            &strip,
+            Input::utf16_units(&utf16_units_bom_bad),
+            None,
+            text_policy::SourceEncoding::Utf16Native,
+            text_policy::OffsetUnit::Utf16Units,
+            2..3,
+        ),
+    ] {
+        let err =
+            text_policy::transform::clean(&recipe(vec![]), policy, input, &options()).unwrap_err();
+        let TransformError::InvalidEncoding(failure, ingress) = err else {
+            panic!("{err:?}");
+        };
+        assert_eq!(failure.location(), expected_loc);
+        assert_eq!(ingress.consumed_signature(), expected_sig);
+        assert_eq!(ingress.encoding(), expected_enc);
+        assert_eq!(ingress.offset_unit(), expected_unit);
+    }
 }
 
 #[test]

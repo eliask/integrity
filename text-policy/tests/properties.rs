@@ -498,7 +498,7 @@ fn detail_kept_never_changes_the_result_or_causes_a_capacity_error() -> TestResu
         let base_counts =
             match inspect(input, &counts_only, &generous).map_err(|err| err.to_string())? {
                 InspectionOutcome::Complete(inspection) => inspection,
-                other @ InspectionOutcome::InvalidEncoding(_) => {
+                other @ InspectionOutcome::InvalidEncoding(..) => {
                     return Err(format!("{input:?}: {other:?}"));
                 }
             };
@@ -2622,7 +2622,7 @@ fn edition_stability_and_manifest_identity() -> TestResult {
         InspectionOutcome::Complete(inspection) => {
             assert_eq!(inspection.edition(), Edition::U18_0_2026);
         }
-        other @ InspectionOutcome::InvalidEncoding(_) => {
+        other @ InspectionOutcome::InvalidEncoding(..) => {
             return Err(format!("inspecting \"hello\": {other:?}"));
         }
     }

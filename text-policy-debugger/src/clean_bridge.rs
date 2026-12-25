@@ -58,7 +58,7 @@ pub(crate) fn clean_reply(
     let options = clean.options;
     let cleaned =
         transform::clean(&recipe, clean.policy, input, options).map_err(|err| match err {
-            TransformError::InvalidEncoding(_) => error(
+            TransformError::InvalidEncoding(..) => error(
                 RpcErrorCode::InvalidValue,
                 "Not checked: this text is not valid in its encoding, so nothing was cleaned."
                     .to_owned(),

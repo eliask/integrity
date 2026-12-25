@@ -221,3 +221,57 @@ xclip -o -selection clipboard | text-inspect target terminal-paste -
 ```
 
 On Wayland, use `wl-paste --no-newline`, since `wl-paste` adds a line feed of its own; on macOS, `pbpaste`. To see every unusual character in it, pipe it to `text-inspect --detail -` instead. Standard input is read as a file, so a leading U+FEFF counts as the file's signature, and the report says that a field would read it as an invisible character.
+
+## Audit archival text
+
+Default `prose@1` omits `soft-hyphens@1`, `direction-marks@1`, `word-joiners@1` and `mixed-script-words@1`, and silently deletes paste debris, so an archive cannot rely on `prose@1` alone to witness raw invisible characters or catch lookalike letters. Check archival text against the pinned policy below, which starts from `prose@1` with `--refuse-hidden-deletions`, rejects those four rules, and restricts the repertoire to `latin-text@1`. Store and run the pinned `tp1:` string rather than the preset flags so upgrades cannot change its meaning.
+
+```sh
+text-inspect --print-policy-string --policy prose@1 --refuse-hidden-deletions \
+  --reject soft-hyphens@1 --reject direction-marks@1 --reject word-joiners@1 \
+  --reject mixed-script-words@1 --allow latin-text@1
+```
+
+That prints this pinned policy string (19 rules, `latin-text@1`, under `u18.0.0-e18.0-cldr49-r1`):
+
+```text
+tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:9dd415c549f9d645
+```
+
+- **Refuses a soft hyphen (U+00AD):**
+
+  ```sh
+  PIN='tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:9dd415c549f9d645'
+  printf '%b' 'hand\u00ADbook\n' | text-inspect --policy-string "$PIN" -
+  ```
+
+  ```text
+  <stdin>: Selected checks (19 rules, latin-text@1): refused: 1 place
+  <stdin>:1:5: error[soft-hyphens@1]: U+00AD SOFT HYPHEN
+  ```
+
+- **Refuses Cyrillic U+0415 in `EU`:**
+
+  ```sh
+  printf '%b' '\u0415U\n' | text-inspect --policy-string "$PIN" -
+  ```
+
+  ```text
+  <stdin>: Selected checks (19 rules, latin-text@1): refused: 2 places (rule matches: repertoire@1 1; mixed-script-words@1 1)
+  <stdin>:1:1: error[repertoire@1]: U+0415 CYRILLIC CAPITAL LETTER IE outside the selected repertoire; --allow cyrillic-text@1 adds Cyrillic, or accept any writing system
+  <stdin>:1:1: error[mixed-script-words@1]: U+0055 LATIN CAPITAL LETTER U (Latin) in a Cyrillic word
+  ```
+
+- **Passes ordinary Finnish legal text (with thin-space U+2009 and section sign U+00A7):**
+
+  ```sh
+  printf '%b' '12\u2009b \u00A7: Hyv\u00E4ksytty p\u00E4\u00E4t\u00F6s.\n' | text-inspect --policy-string "$PIN" -
+  ```
+
+  ```text
+  <stdin>: Selected checks (19 rules, latin-text@1): requirements met
+  ```
+
+- **What stays repairing.** `--refuse-hidden-deletions` flips only the four repairs that delete default-ignorable or format (`Cf`) characters (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`, `word-joiners@1`). `cr@1`, `line-end-whitespace@1` and `non-nfc@1` stay repairing, and typographic spaces such as U+2009 THIN SPACE stay intact because `prose@1` does not enable `space-variants@1`. [Repair priority](../spec/core-1.md#repair-priority)
+- **Multilingual archives.** Repeat `--allow` for additional writing-system packs the archive actually holds (such as `greek-text@1` or `cyrillic-text@1`) and pin the resulting string; `mixed-script-words@1=reject` still refuses a Cyrillic U+0415 inside `EU` even when both packs are allowed.
+- **Machine-readable audit logs.** Under `--format json`, `--format jsonl` or `--format sarif`, `review_note` appears on non-ingress refusals as well as passes and carries sorted warning reason IDs and counts, so a CI wrapper sees `replacement-character` alongside any other refusal in a single run. [Machine-readable output](inspector.md#machine-readable-output)

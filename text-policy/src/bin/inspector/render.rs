@@ -16,9 +16,9 @@ use text_policy::inspection::review::{
 use text_policy::transform::{Manual, Recipe, Transformed};
 use text_policy::{
     Accepted, Action, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
-    EncodingFailure, Finding, Input, LimitBounds, Location, MatchKind, OffsetUnit, OperationError,
-    Options, PackId, PackSet, Policy, PolicyBuilder, Reason, Refused, Repertoire, Resource, RuleId,
-    Subject, Unit, Violation, catalogue, escape,
+    EncodingFailure, Finding, IngressInfo, Input, LimitBounds, Location, MatchKind, OffsetUnit,
+    OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, Reason, Refused, Repertoire,
+    Resource, RuleId, Subject, Unit, Violation, catalogue, escape,
 };
 
 use super::changed_lines::ChangedFile;
@@ -808,13 +808,45 @@ pub(super) fn human_edition(out: &mut impl Write, args: &Args, edition: Edition)
 /// nothing, or `accepted with N repairs`, which says the output differs from the input.
 /// `; the review warns about 2 places (run text-inspect FILE)`: the policy alone decides, but a
 /// pass never reads as clean while the review warns.
-/// What the default review says beside a pass, when it is not all clear.
+/// What the default review says beside a pass or refusal, when it is not all clear.
 #[derive(Clone)]
 pub(super) enum ReviewNote {
-    /// The review warns about this many places, which the command shows.
-    Warns(u64, String),
+    /// The review warns about this many places across these warning reason IDs, which the command
+    /// shows.
+    Warns {
+        warnings: u64,
+        reasons: Vec<(&'static str, u64)>,
+        command: String,
+    },
     /// The review stopped, for this reason, so the text is not known to be clear.
     Unfinished(String),
+}
+
+impl ReviewNote {
+    fn write_json(&self, out: &mut impl Write) -> fmt::Result {
+        match self {
+            Self::Warns {
+                warnings,
+                reasons,
+                command,
+            } => {
+                out.write_str("{\"command\":")?;
+                records::string(out, command, true)?;
+                out.write_str(",\"reasons\":{")?;
+                for (i, (id, count)) in reasons.iter().enumerate() {
+                    comma(out, i)?;
+                    records::string(out, id, true)?;
+                    write!(out, ":{count}")?;
+                }
+                write!(out, "}},\"warnings\":{warnings}}}")
+            }
+            Self::Unfinished(reason) => {
+                out.write_str("{\"unfinished\":")?;
+                records::string(out, reason, true)?;
+                out.write_char('}')
+            }
+        }
+    }
 }
 
 /// Why an operation on an input of `len` bytes stopped, in the words a stop gives.
@@ -826,7 +858,9 @@ pub(super) fn stop_reason(error: OperationError, len: usize) -> String {
 
 pub(super) fn review_note(out: &mut impl Write, review: Option<&ReviewNote>) -> fmt::Result {
     match review {
-        Some(ReviewNote::Warns(warnings, command)) => write!(
+        Some(ReviewNote::Warns {
+            warnings, command, ..
+        }) => write!(
             out,
             "; the review warns about {warnings} place{} (run {command})",
             s(*warnings)
@@ -1321,6 +1355,15 @@ fn refusal_places(
                 Undecided::Early => out.write_str(
                     ": no place on the changed lines, but the check stopped before the rules ran \
                      on them, so it is incomplete",
+                )?,
+                Undecided::Output {
+                    output_checks,
+                    limits,
+                } => write!(
+                    out,
+                    ": no place on the changed lines, but the check stopped before {} ran, so it \
+                     is incomplete",
+                    Undecided::unrun_label(output_checks, limits)
                 )?,
             }
         } else {
@@ -1927,7 +1970,7 @@ pub(super) struct AdmissionReport<'a> {
 /// which then fail the file.
 pub(super) fn changed_lines(
     args: &Args,
-    edition: Edition,
+    policy: &Policy,
     admission: &Admission<'_>,
     input: &[u8],
     file: &ChangedFile,
@@ -1940,7 +1983,7 @@ pub(super) fn changed_lines(
         };
     };
     let naming = Naming {
-        edition,
+        edition: policy.edition(),
         text: args.encoding.to_input(input),
         detail: false,
         annotation: false,
@@ -1949,22 +1992,52 @@ pub(super) fn changed_lines(
     let (groups, other) =
         grouped_violations(naming, refused, refused.violations().len(), Some(&lines));
     // A refusal at decoding or at a repair comes before the rules, which then ran on no line.
-    let undecided = if matches!(refused.at(), CheckPoint::Ingress | CheckPoint::Repair(_)) {
-        Some(Undecided::Early)
-    } else {
-        (refused.is_truncated()
-            && refused
-                .violations()
-                .last()
-                .and_then(|last| location_range(&last.location()))
-                .is_none_or(|range| file.adds_from(lines.line(range.start))))
-        .then_some(Undecided::Cut)
+    // A refusal at the candidate check skips output-stage checks (for repairs other than cr@1,
+    // including authorized NFC and repair postconditions) and length limits.
+    let undecided = match refused.at() {
+        CheckPoint::Ingress | CheckPoint::Repair(_) => Some(Undecided::Early),
+        CheckPoint::Candidate => {
+            let output_checks = policy
+                .rules()
+                .any(|(rule, action)| action == Action::Repair && rule != RuleId::CR_V1);
+            let limits = [
+                Unit::Bytes,
+                Unit::Scalars,
+                Unit::Utf16Units,
+                Unit::Graphemes,
+            ]
+            .into_iter()
+            .any(|unit| !policy.limit(unit).is_empty());
+            if output_checks || limits {
+                Some(Undecided::Output {
+                    output_checks,
+                    limits,
+                })
+            } else {
+                cut_undecided(refused, file, &lines)
+            }
+        }
+        _ => cut_undecided(refused, file, &lines),
     };
     Changed {
         reported: groups.iter().map(|group| group.places).sum(),
         other,
         undecided,
     }
+}
+
+fn cut_undecided(
+    refused: &Refused,
+    file: &ChangedFile,
+    lines: &LineFilter<'_>,
+) -> Option<Undecided> {
+    (refused.is_truncated()
+        && refused
+            .violations()
+            .last()
+            .and_then(|last| location_range(&last.location()))
+            .is_none_or(|range| file.adds_from(lines.line(range.start))))
+    .then_some(Undecided::Cut)
 }
 
 /// A refusal's next step, from the library's suggestion: a command to run as it stands, what a
@@ -2718,9 +2791,20 @@ pub(super) enum Undecided {
     Cut,
     /// It came at decoding or at a repair, before the rules, which then ran on no line.
     Early,
+    /// It came at the candidate check, before output-stage checks or length limits ran.
+    Output { output_checks: bool, limits: bool },
 }
 
 impl Undecided {
+    const fn unrun_label(output_checks: bool, limits: bool) -> &'static str {
+        match (output_checks, limits) {
+            (true, true) => "the output-stage checks and length limits",
+            (true, false) => "the output-stage checks",
+            (false, true) => "the length limits",
+            (false, false) => "the remaining checks",
+        }
+    }
+
     /// Why the file fails although no place it lists is on a changed line, as a summary says it.
     pub(super) const fn why(self) -> &'static str {
         match self {
@@ -2731,6 +2815,34 @@ impl Undecided {
             Self::Early => {
                 "incomplete: the check stopped on another line, at decoding or a repair, before \
                  the rules ran on the changed lines"
+            }
+            Self::Output {
+                output_checks: true,
+                limits: true,
+            } => {
+                "incomplete: the check stopped on another line at the candidate check, before \
+                 the output-stage checks and length limits ran"
+            }
+            Self::Output {
+                output_checks: true,
+                limits: false,
+            } => {
+                "incomplete: the check stopped on another line at the candidate check, before \
+                 the output-stage checks ran"
+            }
+            Self::Output {
+                output_checks: false,
+                limits: true,
+            } => {
+                "incomplete: the check stopped on another line at the candidate check, before \
+                 the length limits ran"
+            }
+            Self::Output {
+                output_checks: false,
+                limits: false,
+            } => {
+                "incomplete: the check stopped on another line at the candidate check, before \
+                 the remaining checks ran"
             }
         }
     }
@@ -2856,18 +2968,9 @@ pub(super) fn admission(
                 )?;
             }
             json_cleaning(out, args, cut, edition, report_of)?;
-            match report_of.review.as_ref() {
-                Some(ReviewNote::Warns(warnings, command)) => {
-                    out.write_str(",\"review_note\":{\"command\":")?;
-                    records::string(out, command, true)?;
-                    write!(out, ",\"warnings\":{warnings}}}")?;
-                }
-                Some(ReviewNote::Unfinished(reason)) => {
-                    out.write_str(",\"review_note\":{\"unfinished\":")?;
-                    records::string(out, reason, true)?;
-                    out.write_char('}')?;
-                }
-                None => {}
+            if let Some(review) = report_of.review.as_ref() {
+                out.write_str(",\"review_note\":")?;
+                review.write_json(out)?;
             }
             file_checks(out, args, edition, &source.display, &mut locator, checks)?;
             if writes {
@@ -2905,28 +3008,6 @@ pub(super) fn admission(
                     cleaned,
                     report_of.review.as_ref(),
                 )?;
-                if args.format == Format::Sarif
-                    && let Some(review) = report_of.review.as_ref()
-                {
-                    let message = match review {
-                        ReviewNote::Warns(warnings, command) => format!(
-                            "the review warns about {warnings} place{} (run {command})",
-                            s(*warnings)
-                        ),
-                        ReviewNote::Unfinished(reason) => {
-                            format!("the review did not finish: {reason}")
-                        }
-                    };
-                    diagnostic::line(
-                        out,
-                        diagnostic::Style::Sarif,
-                        &source.display,
-                        "note",
-                        None,
-                        "review-warnings",
-                        &message,
-                    )?;
-                }
                 if let Some(conflict) = bom_conflict(input, args.encoding).filter(|_| text(args)) {
                     writeln!(out, "  {conflict}")?;
                 }
@@ -3037,18 +3118,26 @@ pub(super) fn admission(
                     .and_then(|changed| changed.undecided)
                     .filter(|_| groups.is_empty());
                 if let Some(undecided) = undecided {
+                    let reason = match undecided {
+                        Undecided::Cut => {
+                            "a place past the kept matches may be on a changed line; to see them"
+                                .to_owned()
+                        }
+                        Undecided::Early => {
+                            "the rules did not run on its changed lines; to see where the check \
+                             stopped"
+                                .to_owned()
+                        }
+                        Undecided::Output {
+                            output_checks,
+                            limits,
+                        } => format!(
+                            "{} did not run; to see where the check stopped",
+                            Undecided::unrun_label(output_checks, limits)
+                        ),
+                    };
                     left_out.push(format!(
-                        "the file fails, since {}, check the whole file: {}",
-                        match undecided {
-                            Undecided::Cut => {
-                                "a place past the kept matches may be on a changed line; to see \
-                                 them"
-                            }
-                            Undecided::Early => {
-                                "the rules did not run on its changed lines; to see where the \
-                                 check stopped"
-                            }
-                        },
+                        "the file fails, since {reason}, check the whole file: {}",
                         super::whole_check(args, &[source.path.as_encoded_bytes()])
                     ));
                 }
@@ -3168,6 +3257,41 @@ pub(super) fn admission(
                     }
                 }
             }
+        }
+        if args.format == Format::Sarif
+            && let Some(review) = report_of.review.as_ref()
+        {
+            let message = match review {
+                ReviewNote::Warns {
+                    warnings,
+                    reasons,
+                    command,
+                } => {
+                    let breakdown = reasons
+                        .iter()
+                        .map(|(id, count)| format!("{id}: {count}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!(
+                        "the review warns about {warnings} place{} ({breakdown}; run {command})",
+                        s(*warnings)
+                    )
+                }
+                ReviewNote::Unfinished(reason) => {
+                    format!("the review did not finish: {reason}")
+                }
+            };
+            let mut properties = String::new();
+            review.write_json(&mut properties)?;
+            diagnostic::sarif_result_with_properties(
+                out,
+                &source.display,
+                "note",
+                None,
+                "review-warnings",
+                &message,
+                Some(&properties),
+            )?;
         }
         file_checks(out, args, edition, &source.display, &mut locator, checks)?;
         if !text(args) {
@@ -3671,7 +3795,7 @@ pub(super) struct ReviewReport<'a> {
     pub(super) source: &'a Source<'a>,
     pub(super) input: &'a [u8],
     pub(super) request: &'a ReviewRequest,
-    pub(super) result: Result<&'a Review, &'a EncodingFailure>,
+    pub(super) result: Result<&'a Review, (&'a EncodingFailure, IngressInfo)>,
     pub(super) checks: Option<&'a (EndMode, Option<EndFinding>)>,
 }
 
@@ -3718,7 +3842,7 @@ pub(super) fn review(
                         review.truncated(kept).in_position_order(),
                     ))
                 }
-                Err(failure) => Ok(ReviewOutcome::InvalidEncoding(*failure)),
+                Err((failure, ingress)) => Ok(ReviewOutcome::InvalidEncoding(*failure, ingress)),
             };
             write_json(out, request, &record, true)?;
             file_checks(out, args, edition, &source.display, &mut locator, checks)?;
@@ -3729,7 +3853,7 @@ pub(super) fn review(
         }
         let review = match result {
             Ok(review) => review,
-            Err(failure) => {
+            Err((failure, _)) => {
                 encoding_failure(out, args, edition, source, input, failure)?;
                 file_checks(out, args, edition, &source.display, &mut locator, checks)?;
                 if text(args) && args.full_source && cut.detail() {
@@ -4273,7 +4397,9 @@ pub(super) fn terminal(
         }
         // A paste that runs nothing by itself can still carry hidden text the review warns of.
         match review.filter(|_| head.status == Status::Pass) {
-            Some(ReviewNote::Warns(warnings, command)) => writeln!(
+            Some(ReviewNote::Warns {
+                warnings, command, ..
+            }) => writeln!(
                 out,
                 "  terminal-paste checks what a paste does at a prompt, and the review warns \
                  about {warnings} place{} in the text: run {command}",
@@ -4832,7 +4958,7 @@ fn rule_descriptor(out: &mut impl Write, id: &str) -> fmt::Result {
                 "Read the note; it names the option that lists more.",
             ),
             "review-warnings" => (
-                "The policy passed, but the default review@1 check warns or did not finish.",
+                "The default review@1 check warns or did not finish.",
                 "Run text-inspect on the file without --policy to inspect the review warnings.",
             ),
             _ => ("A finding of text-inspect.", "See the inspector guide."),

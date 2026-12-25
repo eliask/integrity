@@ -393,6 +393,19 @@ pub(super) fn sarif_result(
     id: &str,
     message: &str,
 ) -> fmt::Result {
+    sarif_result_with_properties(out, uri, severity, position, id, message, None)
+}
+
+/// Like [`sarif_result`], with an optional pre-serialized canonical JSON object for `properties`.
+pub(super) fn sarif_result_with_properties(
+    out: &mut impl Write,
+    uri: &str,
+    severity: &str,
+    position: Option<Position>,
+    id: &str,
+    message: &str,
+    properties_json: Option<&str>,
+) -> fmt::Result {
     write!(out, ",{{\"level\":\"{severity}\",")?;
     if !uri.is_empty() {
         out.write_str("\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":")?;
@@ -408,7 +421,12 @@ pub(super) fn sarif_result(
     }
     out.write_str("\"message\":{\"text\":")?;
     super::records::string(out, message, true)?;
-    out.write_str("},\"ruleId\":")?;
+    out.write_char('}')?;
+    if let Some(properties) = properties_json {
+        out.write_str(",\"properties\":")?;
+        out.write_str(properties)?;
+    }
+    out.write_str(",\"ruleId\":")?;
     super::records::string(out, id, true)?;
     out.write_str("}\n")
 }

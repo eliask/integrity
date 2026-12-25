@@ -26,7 +26,7 @@ const OPTIONS: Options = Options::for_max_input(1 << 16);
 fn inspect_text(request: &InspectionRequest, text: &str) -> Inspection {
     match inspect(text, request, &OPTIONS).unwrap() {
         InspectionOutcome::Complete(inspection) => inspection,
-        other @ InspectionOutcome::InvalidEncoding(_) => panic!("{text:?}: {other:?}"),
+        other @ InspectionOutcome::InvalidEncoding(..) => panic!("{text:?}: {other:?}"),
     }
 }
 
@@ -425,10 +425,15 @@ fn budgets_and_encoding_give_explicit_outcomes() {
             size: Some(5)
         })
     );
-    assert!(matches!(
-        inspect(&b"a\xFFb"[..], &plan, &OPTIONS),
-        Ok(InspectionOutcome::InvalidEncoding(_))
-    ));
+    let Ok(InspectionOutcome::InvalidEncoding(failure, ingress)) =
+        inspect(&b"a\xFFb"[..], &plan, &OPTIONS)
+    else {
+        panic!("expected InvalidEncoding");
+    };
+    assert_eq!(failure.location(), 1..2);
+    assert_eq!(ingress.encoding(), text_policy::SourceEncoding::Utf8);
+    assert_eq!(ingress.offset_unit(), text_policy::OffsetUnit::Bytes);
+    assert_eq!(ingress.consumed_signature(), None);
     // A byte-order mark is part of the original text.
     let bom = counts(&plan, "\u{FEFF}a");
     assert_eq!(count(&bom, "rule/paste-debris@1"), 1);

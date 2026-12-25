@@ -625,7 +625,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--edition", true),
     ("--allow", true),
     ("--reject", true),
-    ("--reject-repairs", false),
+    ("--refuse-hidden-deletions", false),
     ("--repair", true),
     ("--permit", true),
     ("--limit", true),
@@ -667,7 +667,7 @@ const POLICY_OPTIONS: &[&str] = &[
     "--policy-string",
     "--allow",
     "--reject",
-    "--reject-repairs",
+    "--refuse-hidden-deletions",
     "--repair",
     "--permit",
     "--limit",
@@ -994,7 +994,7 @@ enum Base {
 #[derive(Default)]
 struct PolicySelectors {
     base: Option<Base>,
-    reject_repairs: bool,
+    refuse_hidden_deletions: bool,
     actions: Vec<(RuleId, Action)>,
     packs: Option<PackSet>,
     limits: Vec<(Unit, LimitBounds)>,
@@ -1269,7 +1269,7 @@ fn looks_like_id(text: &str) -> bool {
 impl PolicySelectors {
     fn any(&self) -> bool {
         self.base.is_some()
-            || self.reject_repairs
+            || self.refuse_hidden_deletions
             || !self.actions.is_empty()
             || self.packs.is_some()
             || !self.limits.is_empty()
@@ -1292,7 +1292,7 @@ impl PolicySelectors {
         let edition = || select_edition(self.edition.as_deref());
         // A policy file is named by its file, which says more to its reader than a list of rules;
         // changed by modifiers, it is a policy of its own, labelled by what it checks.
-        let modified = self.reject_repairs
+        let modified = self.refuse_hidden_deletions
             || !self.actions.is_empty()
             || self.packs.is_some()
             || !self.limits.is_empty()
@@ -1320,8 +1320,8 @@ impl PolicySelectors {
             }
             Some(Base::File(path)) => read_policy_file(&path)?.into_builder(),
         };
-        if self.reject_repairs {
-            builder = builder.reject_repairs();
+        if self.refuse_hidden_deletions {
+            builder = builder.refuse_hidden_deletions();
         }
         if let Some(packs) = self.packs {
             builder = builder.repertoire(Repertoire::packs(packs));
@@ -1711,8 +1711,8 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                     }
                 });
             }
-            "--reject-repairs" => {
-                selectors.reject_repairs = true;
+            "--refuse-hidden-deletions" => {
+                selectors.refuse_hidden_deletions = true;
             }
             "--reject" | "--repair" | "--permit" => {
                 let rule = parse_rule(option, &value)?;
@@ -2872,7 +2872,7 @@ fn run_admission(
         }
         // Malformed input is refused at decoding, before any transform, as a policy check
         // refuses it.
-        Some(Err(TransformError::InvalidEncoding(_))) | None => {
+        Some(Err(TransformError::InvalidEncoding(..))) | None => {
             match policy.admit(args.encoding.to_input(&input), &options) {
                 Ok(admission) => {
                     plain_slot = admission;
@@ -2921,7 +2921,7 @@ fn run_admission(
     };
     let changed = source
         .changed
-        .map(|file| render::changed_lines(args, policy.edition(), admission, &input, file));
+        .map(|file| render::changed_lines(args, policy, admission, &input, file));
     let status = match admission {
         Admission::Pass(accepted) if args.require_unchanged && differs(accepted) => Status::Changed,
         Admission::Pass(_) => Status::Pass,
@@ -2933,17 +2933,18 @@ fn run_admission(
         }
         Admission::Refuse(_) => Status::Refuse,
     };
-    // A policy decides alone, but a pass says when the default review of the accepted text
-    // warns or did not finish, as the debugger does, so no headline reads as clean while the
-    // review warns. The accepted text's signature is consumed, so it is reviewed as a string: a
-    // U+FEFF left at its start is text.
+    // A policy decides alone, but reports say when the default review warns or did not finish,
+    // so no pass or refusal hides warnings (such as U+FFFD alongside another refusal). A pass's
+    // accepted text has its signature consumed, so it is reviewed as a string: a U+FEFF left at
+    // its start is text. A refusal other than an encoding failure reviews the raw input as a
+    // file, matching standalone `text-inspect FILE`.
     let review_note = match admission {
         Admission::Pass(accepted)
             if recipe.is_none()
-                && matches!(
+                && (matches!(
                     args.format,
                     Format::Text | Format::Json | Format::Jsonl | Format::Sarif
-                )
+                ) || args.report_bytes < render::MANDATORY_BOUND)
                 && !args.quiet =>
         {
             review_note(
@@ -2953,6 +2954,22 @@ fn run_admission(
                 Input::str(accepted.as_str()),
                 accepted.as_str().len(),
                 Medium::String,
+            )
+        }
+        Admission::Refuse(refused)
+            if recipe.is_none()
+                && refused.at() != text_policy::CheckPoint::Ingress
+                && (matches!(args.format, Format::Json | Format::Jsonl | Format::Sarif)
+                    || args.report_bytes < render::MANDATORY_BOUND)
+                && !args.quiet =>
+        {
+            review_note(
+                args,
+                policy.edition(),
+                source,
+                args.encoding.to_input(&input),
+                input.len(),
+                Medium::File,
             )
         }
         _ => None,
@@ -3145,7 +3162,7 @@ fn review_note(
     };
     let found = match review(input, &request, &args.caps) {
         Ok(ReviewOutcome::Complete(found)) => found,
-        Ok(ReviewOutcome::InvalidEncoding(_)) => {
+        Ok(ReviewOutcome::InvalidEncoding(..)) => {
             return Some(render::ReviewNote::Unfinished(
                 "the text is not valid in its encoding".to_owned(),
             ));
@@ -3160,14 +3177,21 @@ fn review_note(
     if warnings == 0 {
         return None;
     }
+    let mut reasons: Vec<(&'static str, u64)> = found
+        .reason_counts()
+        .filter(|(reason, _)| reason.class().is_warning())
+        .map(|(reason, count)| (reason.id(), count))
+        .collect();
+    reasons.sort_unstable_by_key(|&(id, _)| id);
     let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec()];
     words.extend(args.input_words());
     words.push(source.command_path());
     let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
-    Some(render::ReviewNote::Warns(
+    Some(render::ReviewNote::Warns {
         warnings,
-        change_list::shell_line(&words),
-    ))
+        reasons,
+        command: change_list::shell_line(&words),
+    })
 }
 
 /// What `-o`, `--write` and `--in-place` write: the accepted `text` in the input's encoding,
@@ -3391,12 +3415,12 @@ fn run_review(
             };
             render::review(out, args, head.with_status(status), &report)?
         }
-        Ok(ReviewOutcome::InvalidEncoding(failure)) => {
+        Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
             let report = render::ReviewReport {
                 source,
                 input: &input,
                 request: &request,
-                result: Err(&failure),
+                result: Err((&failure, ingress)),
                 checks: checks.as_ref(),
             };
             render::review(out, args, head.with_status(Status::Invalid), &report)?
@@ -3446,7 +3470,7 @@ fn run_measure(
         Ok(InspectionOutcome::Complete(inspection)) => {
             render::measure(out, args, head, edition, source, &input, Ok(&inspection))?
         }
-        Ok(InspectionOutcome::InvalidEncoding(failure)) => {
+        Ok(InspectionOutcome::InvalidEncoding(failure, _)) => {
             let head = head.with_status(Status::Invalid);
             render::measure(out, args, head, edition, source, &input, Err(&failure))?
         }

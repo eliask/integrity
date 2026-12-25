@@ -145,7 +145,9 @@ POLICY is one base, changed by any MODIFIER:
   (no base)             only what the modifiers select
 MODIFIER, applied after the base whatever the order, each subject once:
   --allow PACK...  the repertoire is these writing-system packs (repeat for a union)
-  --reject-repairs  turn every rule the base repairs into a refusal before --repair/--permit
+  --refuse-hidden-deletions
+                   turn repairs that delete invisible or format characters into refusals
+                   before --reject/--repair/--permit
   --reject RULE, --repair RULE, --permit RULE    set one rule's action; --permit removes it
   --limit UNIT=BOUND    UNIT=MAX, MIN..MAX, MIN.. or ..MAX in bytes, scalars, utf16 or
                         graphemes; limits count the accepted output
@@ -315,8 +317,9 @@ Usage:
   text-inspect target terminal-paste FILE...  what the text can do pasted at a prompt
   text-inspect facts --help                  experimental: count what texts contain, in JSON
   text-inspect help [OPERATION]              this page, or one operation's page with examples
-POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow, --reject-repairs,
---reject, --repair, --permit, --limit and --bom, or those modifiers alone (text-inspect help policy).
+POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow,
+--refuse-hidden-deletions, --reject, --repair, --permit, --limit and --bom, or those modifiers
+alone (text-inspect help policy).
 
 Inputs: each FILE in order, then each path --files-from PATH lists, one per line (LF or CRLF;
 blank lines are passed over), or ended by NUL with --null; - is standard input, also when
@@ -384,9 +387,11 @@ A policy is built in a fixed order: the edition, one base, the modifiers, then v
            installs. A pinned policy names its own edition.
 --allow PACK, repeated, makes the repertoire that union of writing-system packs; without it
            the repertoire is the base's, unrestricted for a preset.
---reject-repairs turns every rule the base currently repairs into a refusal before any explicit
-           --reject, --repair or --permit overrides; --print-policy-string spells out every
-           action explicitly.
+--refuse-hidden-deletions turns repairing rules that delete default-ignorable or format (Cf)
+           characters (direction-marks@1, paste-debris@1, soft-hyphens@1, word-joiners@1) into
+           refusals before any explicit --reject, --repair or --permit overrides, leaving
+           substituting and whitespace-trimming repairs intact; --print-policy-string spells out
+           every action explicitly.
 --reject, --repair and --permit set one rule's action; two different actions for one rule
            are an error. --limit sets a unit's bounds once; --bom sets BOM handling, which source@1
            sets to strip-encoded-signature.

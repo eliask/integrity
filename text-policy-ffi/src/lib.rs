@@ -41,8 +41,8 @@ use text_policy::transform::{
     self as cleaning, RECIPE_PREFIX, Recipe, RecipeError, TransformError,
 };
 use text_policy::{
-    Action, Admission, BomMode, BuildError, CheckPoint, Edition, EncodingFailure, Input,
-    LimitBounds, Location, OffsetUnit, OperationError, Options, PackId, PackSet, Policy,
+    Action, Admission, BomMode, BuildError, CheckPoint, Edition, EncodingFailure, IngressInfo,
+    Input, LimitBounds, Location, OffsetUnit, OperationError, Options, PackId, PackSet, Policy,
     PolicyBuilder, PolicyStringErrorKind, PresetId, Reason, Repertoire, Resource, RuleId,
     SourceEncoding, Unit, Violation, catalogue,
 };
@@ -495,9 +495,6 @@ pub struct TpAdmission {
 pub struct TpInspection {
     outcome: InspectionOutcome,
     edition: Edition,
-    /// The input's form, which a malformed input's record names; a complete inspection's record
-    /// takes it from the inspection.
-    ingress: json::Ingress,
 }
 
 /// Opaque single-owner `review@1` result, with the request that made it. The result is always
@@ -1617,19 +1614,21 @@ pub unsafe extern "C" fn tp_policy_builder_preset(
     }
 }
 
-/// Turn every rule currently set to `TP_ACTION_REPAIR` into `TP_ACTION_REJECT`, leaving
-/// permitted and rejected rules and BOM handling unchanged.
+/// Turn every repairing rule that deletes default-ignorable or format (`Cf`) characters
+/// (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`, `word-joiners@1`) currently set to
+/// `TP_ACTION_REPAIR` into `TP_ACTION_REJECT`, leaving substituting repairs,
+/// `White_Space`-trimming repairs, permitted and rejected rules, and BOM handling unchanged.
 ///
 /// # Safety
 /// - `builder` must be a live builder handle that no other call uses concurrently.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tp_policy_builder_reject_repairs(
+pub unsafe extern "C" fn tp_policy_builder_refuse_hidden_deletions(
     builder: *mut TpPolicyBuilder,
 ) -> TpStatus {
     // SAFETY: Upheld by the caller.
     unsafe {
         with_builder(builder, |builder| {
-            builder.set(PolicyBuilder::reject_repairs)
+            builder.set(PolicyBuilder::refuse_hidden_deletions)
         })
     }
 }
@@ -2548,12 +2547,7 @@ unsafe fn inspect(
                 .scalars(kept(request.scalars)),
         );
     let outcome = inspection::inspect(input, &request, &options).map_err(operation_status)?;
-    try_box(TpInspection {
-        outcome,
-        edition,
-        ingress: json::Ingress::of(&input),
-    })
-    .ok_or(TP_STATUS_ALLOCATION_FAILED)
+    try_box(TpInspection { outcome, edition }).ok_or(TP_STATUS_ALLOCATION_FAILED)
 }
 
 /// The rules and packs `request` asks an inspection to count: every rule, or the comma-separated
@@ -2668,7 +2662,7 @@ pub unsafe extern "C" fn tp_inspection_outcome(
     // SAFETY: Upheld by the caller.
     match unsafe { inspection.as_ref() }.map(|i| &i.outcome) {
         Some(InspectionOutcome::Complete(_)) => TP_INSPECTION_COMPLETE,
-        Some(InspectionOutcome::InvalidEncoding(_)) => TP_INSPECTION_INVALID_ENCODING,
+        Some(InspectionOutcome::InvalidEncoding(..)) => TP_INSPECTION_INVALID_ENCODING,
         None => TP_INSPECTION_INVALID,
     }
 }
@@ -2707,8 +2701,8 @@ pub unsafe extern "C" fn tp_inspection_json(
                     InspectionOutcome::Complete(counted) => {
                         records::inspection(sink, style, counted)
                     }
-                    InspectionOutcome::InvalidEncoding(failure) => {
-                        json::encoding_failure(sink, failure, &inspection.ingress)
+                    InspectionOutcome::InvalidEncoding(failure, ingress) => {
+                        json::encoding_failure(sink, failure, ingress)
                     }
                 }
             })
@@ -2838,7 +2832,7 @@ pub unsafe extern "C" fn tp_review_outcome(review: *const TpReview) -> TpReviewO
             review_tier::Outcome::Attention => TP_REVIEW_ATTENTION,
             _ => TP_REVIEW_CLEAR,
         },
-        Some(Ok(ReviewOutcome::InvalidEncoding(_))) => TP_REVIEW_INVALID_ENCODING,
+        Some(Ok(ReviewOutcome::InvalidEncoding(..))) => TP_REVIEW_INVALID_ENCODING,
         Some(Err(_)) | None => TP_REVIEW_INVALID,
     }
 }
@@ -3035,15 +3029,10 @@ fn cleaning_handle(
     Ok(try_box(handle).ok_or(TP_STATUS_ALLOCATION_FAILED)?)
 }
 
-/// The result of a transform that stopped: a handle for a malformed input, whose record names
-/// `ingress`, else why it stopped.
-fn transform_stop(
-    error: TransformError,
-    recipe: &Recipe,
-    ingress: &json::Ingress,
-) -> Result<*mut TpCleaning, Stop> {
+/// The result of a transform that stopped: a handle for a malformed input, else why it stopped.
+fn transform_stop(error: TransformError, recipe: &Recipe) -> Result<*mut TpCleaning, Stop> {
     match error {
-        TransformError::InvalidEncoding(failure) => malformed_handle(&failure, ingress),
+        TransformError::InvalidEncoding(failure, ingress) => malformed_handle(&failure, &ingress),
         TransformError::Unavailable { operation } => Err(Stop::Unavailable {
             index: operation,
             operation: recipe
@@ -3059,7 +3048,7 @@ fn transform_stop(
 
 fn malformed_handle(
     failure: &EncodingFailure,
-    ingress: &json::Ingress,
+    ingress: &IngressInfo,
 ) -> Result<*mut TpCleaning, Stop> {
     let handle = TpCleaning {
         proposed: None,
@@ -3102,7 +3091,7 @@ unsafe fn run_recipe(
                     .map_err(changes_status)?;
                 cleaning_handle(&transformed, Some(&changes), unit, &ingress, None)
             }
-            Err(error) => transform_stop(error, &recipe, &ingress),
+            Err(error) => transform_stop(error, &recipe),
         };
     };
     if policy.edition() != recipe.edition() {
@@ -3131,19 +3120,7 @@ unsafe fn run_recipe(
                 Some(admission),
             )
         }
-        Err(TransformError::InvalidEncoding(failure)) => {
-            // Decoding followed the policy's byte-order-mark handling, so the signature it
-            // consumed is the one admission records for the same input.
-            let Ok(Admission::Refuse(refused)) = policy.admit(input, &options) else {
-                return Err(TP_STATUS_INTERNAL_ERROR.into());
-            };
-            let ingress = json::Ingress {
-                signature: refused.ingress().consumed_signature(),
-                ..ingress
-            };
-            malformed_handle(&failure, &ingress)
-        }
-        Err(error) => transform_stop(error, &recipe, &ingress),
+        Err(error) => transform_stop(error, &recipe),
     }
 }
 

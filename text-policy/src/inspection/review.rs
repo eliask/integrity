@@ -402,7 +402,7 @@ impl Verdict {
                 Outcome::Clear => Self::Clear,
                 Outcome::Attention => Self::Attention,
             },
-            Ok(ReviewOutcome::InvalidEncoding(_)) => Self::Invalid,
+            Ok(ReviewOutcome::InvalidEncoding(..)) => Self::Invalid,
             Err(OperationError::InputTooLarge { .. }) => Self::NotEvaluated,
             Err(_) => Self::Stopped,
         }
@@ -792,7 +792,7 @@ pub enum ReviewOutcome {
     /// The review finished.
     Complete(Review),
     /// The input is not valid in its declared encoding; nothing was classified.
-    InvalidEncoding(EncodingFailure),
+    InvalidEncoding(EncodingFailure, IngressInfo),
 }
 
 /// Review `input` under `request`, within `options`.
@@ -821,7 +821,10 @@ pub fn review<'a>(
     ) {
         IngressDecode::Decoded(decoded) => decoded.into_parts(),
         IngressDecode::InvalidEncoding(failure) => {
-            return Ok(ReviewOutcome::InvalidEncoding(failure));
+            return Ok(ReviewOutcome::InvalidEncoding(
+                failure,
+                IngressInfo::of(input, None),
+            ));
         }
         IngressDecode::Failed(ex) => return Err(options.error(ex)),
     };

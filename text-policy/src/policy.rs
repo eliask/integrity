@@ -474,20 +474,24 @@ impl PolicyBuilder {
         self
     }
 
-    /// Turn every rule currently set to [`Action::Repair`] into [`Action::Reject`], leaving
-    /// permitted and rejected rules and BOM handling unchanged.
+    /// Turn every repairing rule that deletes default-ignorable or format (`Cf`) characters
+    /// (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`, `word-joiners@1`) currently set
+    /// to [`Action::Repair`] into [`Action::Reject`], leaving substituting repairs,
+    /// `White_Space`-trimming repairs, permitted and rejected rules, and BOM handling unchanged.
     ///
     /// Call this after [`Self::preset`] and before any explicit [`Self::action`] overrides (such
-    /// as keeping `non-nfc@1` repairing). The resulting [`Policy::as_str`] spells out every
+    /// as keeping `soft-hyphens@1` repairing). The resulting [`Policy::as_str`] spells out every
     /// action explicitly, so storing that pinned `tp1:` string—not a preset name—freezes the
     /// policy across releases.
     #[must_use]
-    pub const fn reject_repairs(mut self) -> Self {
+    pub const fn refuse_hidden_deletions(mut self) -> Self {
         let mut index = 0;
         while index < RULE_COUNT {
             // `index` is always below `RULE_COUNT`.
             #[allow(clippy::indexing_slicing)]
-            if matches!(self.rules[index], Action::Repair) {
+            if matches!(self.rules[index], Action::Repair)
+                && RuleId::ALL[index].descriptor().deletes_hidden()
+            {
                 self.rules[index] = Action::Reject;
             }
             index += 1;
