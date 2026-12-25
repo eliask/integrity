@@ -137,83 +137,8 @@ echo "== Edition manifest and policy string vectors =="
 node text-policy/spec/vectors/verify_vectors.mjs
 
 echo "== Dependency policy =="
-"${run_python[@]}" - <<'PY'
-import json
-import subprocess
-import tomllib
-from pathlib import Path
-
-CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
-with open("ALLOWED_DEPS.toml", "rb") as file:
-    allowed = tomllib.load(file)["allowed"]
-
-metadata = json.loads(subprocess.check_output([
-    "cargo", "metadata", "--locked", "--offline", "--all-features",
-    "--format-version", "1",
-]))
-members = set(metadata["workspace_members"])
-root = Path(metadata["workspace_root"])
-for package in metadata["packages"]:
-    if package["id"] not in members:
-        continue
-    for dependency in package["dependencies"]:
-        name = dependency["name"]
-        context = f"{package['name']}: {name}"
-        # text-policy delegates general Unicode processing to this workspace member.
-        if (
-            package["name"] == "text-policy"
-            and Path(package["manifest_path"]) == root / "text-policy/Cargo.toml"
-            and name == "bounded-unicode"
-            and dependency["kind"] is None
-            and dependency["source"] is None
-            and dependency.get("path") == str(root / "bounded-unicode")
-        ):
-            continue
-        # text-policy-ffi exposes the versioned C ABI and WebAssembly exports over text-policy.
-        if (
-            package["name"] == "text-policy-ffi"
-            and Path(package["manifest_path"]) == root / "text-policy-ffi/Cargo.toml"
-            and name == "text-policy"
-            and dependency["kind"] is None
-            and dependency["source"] is None
-            and dependency.get("path") == str(root / "text-policy")
-        ):
-            continue
-        # text-policy-debugger exposes the Protocol 0.5 debugger bridge over bounded-unicode and text-policy.
-        if (
-            package["name"] == "text-policy-debugger"
-            and Path(package["manifest_path"]) == root / "text-policy-debugger/Cargo.toml"
-            and name in {"bounded-unicode", "text-policy"}
-            and dependency["kind"] is None
-            and dependency["source"] is None
-            and dependency.get("path") == str(root / name)
-        ):
-            continue
-        if dependency["kind"] != "dev":
-            raise SystemExit(f"{context}: all direct dependencies must be test-only")
-        if not allowed.get(name, {}).get("direct"):
-            raise SystemExit(f"{context}: missing from ALLOWED_DEPS.toml as a direct dependency")
-        if dependency["source"] != CRATES_IO:
-            raise SystemExit(f"{context}: direct dependencies must come from crates.io")
-
-# Every package outside the workspace, transitive ones included, is listed at its locked version.
-with open("Cargo.lock", "rb") as file:
-    packages = tomllib.load(file)["package"]
-locked = {}
-for package in packages:
-    if "source" not in package:
-        continue  # a workspace path crate
-    name = package["name"]
-    if package["source"] != CRATES_IO or "checksum" not in package:
-        raise SystemExit(f"Cargo.lock: {name} must come from crates.io with a checksum")
-    if name in locked:
-        raise SystemExit(f"Cargo.lock: {name} is locked at two versions")
-    locked[name] = package["version"]
-listed = {name: spec["version"] for name, spec in allowed.items()}
-if locked != listed:
-    raise SystemExit(f"Cargo.lock has {sorted(locked.items())}, ALLOWED_DEPS.toml lists {sorted(listed.items())}")
-PY
-echo "Dependency allowlist passed."
+"${run_python[@]}" scripts/check-deps.py --self-test
+"${run_python[@]}" scripts/check-deps.py
 
 if $full; then
     echo "== cargo-deny =="
