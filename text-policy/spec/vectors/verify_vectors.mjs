@@ -205,13 +205,19 @@ const editionSha256 = domainSha256("text-policy-edition-manifest-v1", editionCan
 // ---------------------------------------------------------------------------
 // 2. Compare the edition manifest's canonical bytes and digest against vectors.json
 // ---------------------------------------------------------------------------
-const refVectors = JSON.parse(fs.readFileSync(VECTORS_PATH, "utf8"));
 const PINNED_EDITION_SHA256 = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded";
-assert.equal(refVectors.edition.sha256, PINNED_EDITION_SHA256, "pinned edition digest changed in vectors.json");
-assert.deepEqual(refVectors.edition.manifest, manifest, "edition manifest");
-const editionDiff = firstDiff(refVectors.edition.canonical, editionCanonical) ?? firstDiff(refVectors.edition.sha256, editionSha256);
-assert.equal(editionDiff, null, `edition vector mismatch: ${JSON.stringify(editionDiff)}`);
-assert.equal(serializeJcs(JSON.parse(editionCanonical)), editionCanonical);
+
+function verifyEditionVector(vectors, expectedManifest, expectedCanonical, expectedSha256) {
+    assert.equal(vectors.edition.sha256, PINNED_EDITION_SHA256, "pinned edition digest changed in vectors.json");
+    assert.deepEqual(vectors.edition.manifest, expectedManifest, "edition manifest");
+    const editionDiff = firstDiff(vectors.edition.canonical, expectedCanonical)
+        ?? firstDiff(vectors.edition.sha256, expectedSha256);
+    assert.equal(editionDiff, null, `edition vector mismatch: ${JSON.stringify(editionDiff)}`);
+    assert.equal(serializeJcs(JSON.parse(expectedCanonical)), expectedCanonical);
+}
+
+const refVectors = JSON.parse(fs.readFileSync(VECTORS_PATH, "utf8"));
+verifyEditionVector(refVectors, manifest, editionCanonical, editionSha256);
 console.log(`MATCH edition: canonical_bytes=${Buffer.byteLength(editionCanonical, "utf8")} sha256=${editionSha256}`);
 
 // ---------------------------------------------------------------------------
@@ -438,36 +444,72 @@ function components(entry) {
     };
 }
 
-const stringVectors = refVectors.policy_strings;
-for (const [name, entry] of Object.entries(stringVectors.valid)) {
-    const read = readPinned(entry.string);
-    assert.deepEqual(read, components(entry), `policy string ${name}: components`);
-    assert.equal(writePinned(components(entry)), entry.string, `policy string ${name}: writer`);
-    assert.equal(writePinned(read), entry.string, `policy string ${name}: round trip`);
-}
-const seenKinds = new Set();
-for (const [name, entry] of Object.entries(stringVectors.invalid)) {
-    assert.throws(
-        () => readPinned(entry.string),
-        (error) => error instanceof PolicyStringError && error.message === entry.error,
-        `policy string ${name}: expected ${entry.error}`,
-    );
-    seenKinds.add(entry.error);
-}
-for (const kind of [
-    "InvalidSyntax", "UnsupportedVersion", "UnsupportedEdition", "UnknownId", "Duplicate",
-    "RedundantSetting", "Noncanonical", "ChecksumMismatch", "NoRepair", "ConflictingLimits",
-    "IntegerOutOfRange",
-]) {
-    assert.ok(seenKinds.has(kind), `no invalid vector gives ${kind}`);
-}
-// A strict reader refuses every short form, and the pinned string each one expands to is valid.
-for (const [name, entry] of Object.entries({ ...stringVectors.short, ...stringVectors.short_invalid })) {
-    assert.throws(() => readPinned(entry.short), PolicyStringError, `short form ${name} read as pinned`);
-    if (entry.pinned !== undefined) {
-        assert.equal(writePinned(readPinned(entry.pinned)), entry.pinned, `short form ${name}: pinned`);
+function verifyPolicyStringVectors(stringVectors) {
+    for (const [name, entry] of Object.entries(stringVectors.valid)) {
+        const read = readPinned(entry.string);
+        assert.deepEqual(read, components(entry), `policy string ${name}: components`);
+        assert.equal(writePinned(components(entry)), entry.string, `policy string ${name}: writer`);
+        assert.equal(writePinned(read), entry.string, `policy string ${name}: round trip`);
+    }
+    const seenKinds = new Set();
+    for (const [name, entry] of Object.entries(stringVectors.invalid)) {
+        assert.throws(
+            () => readPinned(entry.string),
+            (error) => error instanceof PolicyStringError && error.message === entry.error,
+            `policy string ${name}: expected ${entry.error}`,
+        );
+        seenKinds.add(entry.error);
+    }
+    for (const kind of [
+        "InvalidSyntax", "UnsupportedVersion", "UnsupportedEdition", "UnknownId", "Duplicate",
+        "RedundantSetting", "Noncanonical", "ChecksumMismatch", "NoRepair", "ConflictingLimits",
+        "IntegerOutOfRange",
+    ]) {
+        assert.ok(seenKinds.has(kind), `no invalid vector gives ${kind}`);
+    }
+    // A strict reader refuses every short form, and the pinned string each one expands to is valid.
+    for (const [name, entry] of Object.entries({ ...stringVectors.short, ...stringVectors.short_invalid })) {
+        assert.throws(() => readPinned(entry.short), PolicyStringError, `short form ${name} read as pinned`);
+        if (entry.pinned !== undefined) {
+            assert.equal(writePinned(readPinned(entry.pinned)), entry.pinned, `short form ${name}: pinned`);
+        }
     }
 }
+
+const stringVectors = refVectors.policy_strings;
+if (process.argv.includes("--self-test")) {
+    const flippedSha = structuredClone(refVectors);
+    const last = flippedSha.edition.sha256.at(-1);
+    flippedSha.edition.sha256 = flippedSha.edition.sha256.slice(0, -1) + (last === "0" ? "1" : "0");
+    assert.throws(
+        () => verifyEditionVector(flippedSha, manifest, editionCanonical, editionSha256),
+        /pinned edition digest changed|edition vector mismatch/,
+    );
+
+    const badChecksum = structuredClone(stringVectors);
+    const firstValidKey = Object.keys(badChecksum.valid)[0];
+    const validStr = badChecksum.valid[firstValidKey].string;
+    badChecksum.valid[firstValidKey].string = validStr.slice(0, -1) + (validStr.at(-1) === "0" ? "1" : "0");
+    assert.throws(
+        () => verifyPolicyStringVectors(badChecksum),
+        (error) => error instanceof PolicyStringError && error.message === "ChecksumMismatch",
+    );
+
+    const missingKind = structuredClone(stringVectors);
+    for (const [k, v] of Object.entries(missingKind.invalid)) {
+        if (v.error === "NoRepair") delete missingKind.invalid[k];
+    }
+    assert.throws(() => verifyPolicyStringVectors(missingKind), /no invalid vector gives NoRepair/);
+
+    const wrongKind = structuredClone(stringVectors);
+    const firstInvalidKey = Object.keys(wrongKind.invalid)[0];
+    wrongKind.invalid[firstInvalidKey].error = "UnsupportedEdition";
+    assert.throws(() => verifyPolicyStringVectors(wrongKind));
+
+    console.log("verify_vectors.mjs self-test passed.");
+    process.exit(0);
+}
+verifyPolicyStringVectors(stringVectors);
 console.log(
     `POLICY_STRINGS: ${Object.keys(stringVectors.valid).length} valid strings read back to their ` +
         `components and write back to their bytes, ${Object.keys(stringVectors.invalid).length} invalid ` +

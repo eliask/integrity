@@ -56,9 +56,10 @@ def run(command: list[str], *, cwd: Path, env: dict[str, str] | None = None) -> 
     return done.stdout
 
 
-def readme_example() -> tuple[str, str, str]:
+def readme_example(text: str | None = None) -> tuple[str, str, str]:
     """The guide's C program, what it prints, and what it prints without tier 7."""
-    text = README.read_text(encoding="utf-8")
+    if text is None:
+        text = README.read_text(encoding="utf-8")
 
     def block_after(marker: str, language: str) -> str:
         if text.count(marker) != 1:
@@ -75,13 +76,55 @@ def readme_example() -> tuple[str, str, str]:
     return program, output, block_after("<!-- packaged example output without tier 7: c -->", "text")
 
 
+def check_eager_metadata(dynamic: str, imported: set[str], stable: set[str]) -> None:
+    if f"Shared library: [{SONAME}]" not in dynamic or not re.search(r"\(FLAGS(_1)?\).*\bNOW\b", dynamic):
+        sys.exit(f"c_eager must need {SONAME} and bind eagerly:\n{dynamic}")
+    if not imported or not imported <= stable:
+        sys.exit(f"c_eager imports functions that are not stable exports: {sorted(imported - stable)}")
+
+
 def expect(name: str, got: str, want: str) -> None:
     if got != want:
         sys.exit(f"{name} printed\n{got}\nbut should print\n{want}")
     print(f"ok: {name}", flush=True)
 
 
+def self_test() -> None:
+    def require_exit(fn, needle: str, case: str) -> None:
+        try:
+            fn()
+        except SystemExit as err:
+            if needle in str(err):
+                return
+            raise SystemExit(f"self-test: {case}: expected {needle!r}, got {err!r}") from None
+        raise SystemExit(f"self-test: {case}: expected SystemExit containing {needle!r}")
+
+    require_exit(lambda: expect("demo", "wrong\n", "right\n"), "but should print", "expect mismatch")
+    good_dyn = f" 0x0000000000000001 (NEEDED) Shared library: [{SONAME}]\n 0x000000006ffffffb (FLAGS_1) Flags: NOW\n"
+    check_eager_metadata(good_dyn, {"tp_admit_bytes"}, {"tp_admit_bytes"})
+    require_exit(
+        lambda: check_eager_metadata(f"Shared library: [{SONAME}]\n", {"tp_admit_bytes"}, {"tp_admit_bytes"}),
+        "bind eagerly",
+        "missing NOW flag",
+    )
+    require_exit(
+        lambda: check_eager_metadata("FLAGS_1 NOW\n", {"tp_admit_bytes"}, {"tp_admit_bytes"}),
+        SONAME,
+        "missing SONAME",
+    )
+    require_exit(
+        lambda: check_eager_metadata(good_dyn, {"tp_inspect_bytes"}, {"tp_admit_bytes"}),
+        "not stable exports",
+        "experimental import",
+    )
+    require_exit(lambda: readme_example("no markers"), "README needs exactly one", "missing README marker")
+    print("check_c.py self-test passed.")
+
+
 def main(argv: list[str]) -> int:
+    if argv == ["--self-test"]:
+        self_test()
+        return 0
     if len(argv) != 1:
         print(__doc__, file=sys.stderr)
         return 2
@@ -123,14 +166,11 @@ def check(library: Path, scratch: Path) -> None:
     eager = scratch / "eager"
     run(["gcc", *CFLAGS, str(TESTS / "c_eager.c"), *link, "-Wl,-z,now", "-o", str(eager)], cwd=scratch)
     dynamic = run(["readelf", "-d", str(eager)], cwd=scratch)
-    if f"Shared library: [{SONAME}]" not in dynamic or not re.search(r"\(FLAGS(_1)?\).*\bNOW\b", dynamic):
-        sys.exit(f"c_eager must need {SONAME} and bind eagerly:\n{dynamic}")
     imported = {line.split()[-1] for line in run(["nm", "-D", "--undefined-only", str(eager)], cwd=scratch).splitlines()}
     imported = {name.split("@")[0] for name in imported if name.startswith("tp_")}
     stable = {row.split()[0] for row in (FFI / "abi/symbols.txt").read_text(encoding="utf-8").splitlines()
               if row and not row.startswith("#") and not row.split()[1].startswith("experimental")}
-    if not imported or not imported <= stable:
-        sys.exit(f"c_eager imports functions that are not stable exports: {sorted(imported - stable)}")
+    check_eager_metadata(dynamic, imported, stable)
     print(f"ok: c_eager binds eagerly and imports {len(imported)} stable functions and nothing experimental")
     described = {"library": "the library", "replaced": "ABI 1.1 with tier 8 in place of tier 7",
                  "tierless": "ABI 1.1 with no experimental tier", "odd": "an unknown outcome"}

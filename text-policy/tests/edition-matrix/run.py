@@ -655,7 +655,87 @@ def check_mismatch() -> None:
     report("mismatch", before, "policy tables whose manifest digest differs from the Unicode tables' stop compilation")
 
 
+def self_test() -> None:
+    global failures
+    saved = failures
+    try:
+        cases = load_cases()
+        editions = cases["editions"]
+        real = editions["real"]
+        fixture = editions["fixture"]
+        real_digest = digest_of(ROOT / "bounded-unicode/src/generated_properties.rs")
+        pin_real = f"tp1:{real}:any:{'0' * 16}"
+        pin_real_alt = f"tp1:{real}:any:{'1' * 16}"
+        pin_fixture = f"tp1:{fixture}:any:{'2' * 16}"
+
+        small_cases = {
+            "editions": {"real": real, "fixture": fixture},
+            "specs": {"s1": {}},
+            "inputs": {"ascii": "hi"},
+            "installations": {
+                "r1": {"installed": ["real"], "unavailable": {"fixture": "unsupported_edition"}},
+                "fixture": {"installed": ["fixture"], "unavailable": {"real": "unsupported_edition"}},
+                "combined": {"installed": ["real", "fixture"], "unavailable": {}},
+                "half": {"installed": ["real"], "unavailable": {"fixture": "unsupported_edition"}},
+            },
+        }
+        # Stub producer replies: r1/c fails to refuse uninstalled fixture, and r1/js writes a conflicting pin.
+        real_ed = json.dumps({"editions": [{"digest": real_digest, "id": real}]})
+        fix_ed = json.dumps({"editions": [{"digest": "a" * 64, "id": fixture}]})
+        both_ed = json.dumps({"editions": [{"digest": real_digest, "id": real}, {"digest": "a" * 64, "id": fixture}]})
+        unavail = json.dumps({"error": {"status": "unsupported"}})
+        prod_replies = {
+            "r1": {
+                "rust": [real_ed, json.dumps({"pin": pin_real}), unavail],
+                "c": [real_ed, json.dumps({"pin": pin_real}), json.dumps({"pin": pin_fixture})],
+                "python": [real_ed, json.dumps({"pin": pin_real}), unavail],
+                "js": [real_ed, json.dumps({"pin": pin_real_alt}), unavail],
+            },
+            "fixture": {b: [fix_ed, unavail, json.dumps({"pin": pin_fixture})] for b in BINDINGS},
+            "combined": {b: [both_ed, json.dumps({"pin": pin_real}), json.dumps({"pin": pin_fixture})] for b in BINDINGS},
+            "half": {b: [real_ed, json.dumps({"pin": pin_real}), unavail] for b in BINDINGS},
+        }
+        # Only verify producer checks using a temporary fixture digest stub.
+        import contextlib
+        import io
+        import tempfile
+        from unittest import mock
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            with tempfile.TemporaryDirectory() as scratch:
+                fake_fix = Path(scratch) / "bounded-unicode/generated_properties.rs"
+                fake_fix.parent.mkdir(parents=True)
+                fake_fix.write_text(f'pub const EDITION_DIGEST: &str = "{"a" * 64}";\n', encoding="utf-8")
+                failures = []
+                with mock.patch.dict(globals(), {"FIXTURE": Path(scratch)}):
+                    check_producers(small_cases, prod_replies)
+                assert any(": refused" in f for f in failures), f"expected refusal failure, got {failures!r}"
+                assert any("one pinned string" in f for f in failures), f"expected pin conflict, got {failures!r}"
+
+            # Consumer checks: binding disagreement + installation drift between combined and r1.
+            req = [f"admit\t{pin_real}\t6869"]
+            ok_reply = json.dumps({"policy": pin_real, "accepted": "6869", "record": {"repairs": []}})
+            bad_reply = json.dumps({"policy": pin_real, "accepted": "6869", "record": {"repairs": [{"rule": "cr@1", "surviving": None}]}})
+            drift_reply = json.dumps({"policy": pin_real, "accepted": "6869", "record": {"repairs": [], "diagnostic": {"text": "x"}}})
+            cons_replies = {
+                "r1": {"rust": [ok_reply], "c": [ok_reply], "python": [bad_reply], "js": [ok_reply]},
+                "fixture": {b: [json.dumps({"error": {"kind": "unsupported_edition", "span": [4, 4 + len(real)], "stage": "parse"}})] for b in BINDINGS},
+                "combined": {b: [drift_reply] for b in BINDINGS},
+                "half": {b: [ok_reply] for b in BINDINGS},
+            }
+            failures = []
+            check_consumers(small_cases, req, cons_replies)
+            assert any("and c agree on" in f for f in failures), f"expected binding disagreement, got {failures!r}"
+            assert any("answers" in f for f in failures), f"expected installation drift, got {failures!r}"
+    finally:
+        failures = saved
+    print("edition-matrix/run.py self-test passed.")
+
+
 def main() -> None:
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        return
     cases = load_cases()
     run(["uv", "run", "--offline", "--no-project", "python", "-I", str(HERE / "fixture.py"), str(FIXTURE)])
     installs = {name: build(name) for name in cases["installations"]}

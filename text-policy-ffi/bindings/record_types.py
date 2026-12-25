@@ -316,8 +316,41 @@ def check_records(entries: list[dict[str, Any]]) -> list[str]:
     return [f"record {i} ({entry['shape']}): {error}" for i, entry in enumerate(entries) for error in errors(entry["record"], SHAPES[entry["shape"]])]
 
 
+def self_test() -> None:
+    def require_error(errs: list[str], needle: str, case: str) -> None:
+        if not any(needle in err for err in errs):
+            raise SystemExit(f"self-test: {case}: expected error containing {needle!r}, got {errs!r}")
+
+    ok = errors({"bytes": 1, "scalars": 1, "utf16_units": 1, "graphemes": 1}, tp.Counts)
+    if ok:
+        raise SystemExit(f"self-test: valid Counts failed: {ok!r}")
+    require_error(
+        errors({"bytes": True, "scalars": 1, "utf16_units": 1, "graphemes": 1}, tp.Counts),
+        "expected an integer",
+        "bool as int",
+    )
+    require_error(
+        errors({"bytes": 1, "scalars": 1, "utf16_units": 1}, tp.Counts),
+        "missing 'graphemes'",
+        "missing field",
+    )
+    require_error(
+        errors({"bytes": 1, "scalars": 1, "utf16_units": 1, "graphemes": 1, "extra": 0}, tp.Counts),
+        "unknown member 'extra'",
+        "unknown field",
+    )
+    current = DTS.read_text(encoding="utf-8")
+    tampered = current.replace(BEGIN, BEGIN + "export interface Bogus { x: number; }\n", 1)
+    if updated(tampered) == tampered:
+        raise SystemExit("self-test: updated() did not detect tampered declarations")
+    print("record_types.py self-test passed.")
+
+
 def main(argv: list[str]) -> int:
     match argv:
+        case ["--self-test"]:
+            self_test()
+            return 0
         case ["write"]:
             DTS.write_text(updated(DTS.read_text(encoding="utf-8")), encoding="utf-8")
             return 0

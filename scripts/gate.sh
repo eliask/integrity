@@ -127,6 +127,7 @@ echo "== Edition manifest and policy string vectors =="
 (
     generated=$(mktemp "$TMPDIR/policy-vectors.XXXXXX")
     trap 'rm -f -- "$generated"' EXIT
+    "${run_python[@]}" text-policy/spec/vectors/make_vectors.py --self-test
     "${run_python[@]}" text-policy/spec/vectors/make_vectors.py "$generated"
     if ! cmp -s -- text-policy/spec/vectors/vectors.json "$generated"; then
         echo "Edition manifest and policy string vectors differ. See text-policy/spec/README.md to regenerate them." >&2
@@ -134,6 +135,7 @@ echo "== Edition manifest and policy string vectors =="
     fi
 )
 # An independent Node.js reader and writer checks the edition digest and the policy string vectors.
+node text-policy/spec/vectors/verify_vectors.mjs --self-test
 node text-policy/spec/vectors/verify_vectors.mjs
 
 echo "== Dependency policy =="
@@ -170,6 +172,7 @@ cargo build -p text-policy-ffi --locked --offline
 "${run_python[@]}" text-policy-ffi/abi/check_abi.py --self-test
 # The per-target layout check that release.yml and ci.yml run on each runner, here on this host,
 # so a change to check_abi.py's comparison cannot break it unseen.
+"${run_python[@]}" packaging/check-layout.py --self-test
 "${run_python[@]}" packaging/check-layout.py x86_64-unknown-linux-gnu
 if [[ -f target/debug/libtext_policy_ffi.so ]]; then
     "${run_python[@]}" text-policy-ffi/abi/check_abi.py target/debug/libtext_policy_ffi.so
@@ -200,7 +203,9 @@ fi
 )
 # The C contract from C: the text writers, refusal enumeration, eager binding against stand-ins for
 # later compatible libraries, and the guide's C example under the sanitizers.
+"${run_python[@]}" text-policy-ffi/tests/check_c.py --self-test
 "${run_python[@]}" text-policy-ffi/tests/check_c.py target/debug/libtext_policy_ffi.so
+"${run_python[@]}" text-policy-ffi/bindings/record_types.py --self-test
 "${run_python[@]}" text-policy-ffi/bindings/python/test_text_policy.py -v
 
 echo "== WebAssembly build and JS/WASM bindings =="
@@ -232,6 +237,7 @@ if $full; then
     # Pinned strings from every binding load with the same meaning in every binding, and adding,
     # combining or half installing an edition changes no pinned string's results.
     echo "== Edition matrix =="
+    "${run_python[@]}" text-policy/tests/edition-matrix/run.py --self-test
     "${run_python[@]}" text-policy/tests/edition-matrix/run.py
 
     # The release packages build from this tree, install outside it and print what the FFI README's
@@ -251,6 +257,8 @@ cargo build -p text-policy --bin text-inspect --locked --offline
 # The command-line tool, the Python and JavaScript bindings and the debugger's engine reach the
 # reviewed decision on every case of the reference tables, each located in its own offset units.
 echo "== Reference cases in every client =="
+"${run_python[@]}" text-policy/tests/edition-matrix/run.py --self-test
+"${run_python[@]}" text-policy/tests/client-agreement/run.py --self-test
 "${run_python[@]}" text-policy/tests/client-agreement/run.py
 
 # The wheel and npm packages that ship the release binary hold it unchanged and run it.

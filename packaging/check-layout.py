@@ -48,6 +48,44 @@ def compilers(target: str) -> tuple[list[str], list[str]]:
     return ["cc"], ["c++"]
 
 
+def compare_layout(check_abi, observed: dict[str, tuple[int, int]]) -> list[str]:
+    tables = check_abi.load_tables()
+    header = (INCLUDE / "text_policy.h").read_text(encoding="utf-8")
+    version = check_abi.header_version(header)
+    # Only the layout is measured here: the exported symbols count as the recorded ones, and the
+    # declarations are the header's, as check_abi.py's self-test builds them.
+    declared, functions, members = check_abi.declarations(header)
+    exported = {name for name, since in tables.symbols.items() if not check_abi.is_tier(since)}
+    return check_abi.compare(
+        tables, check_abi.Observed(exported, declared, functions, members, observed), version
+    )
+
+
+def self_test() -> None:
+    check_abi = load_check_abi()
+    tables = check_abi.load_tables()
+    clean = {key: (offset, size) for key, (offset, size, _) in tables.layout.items() if " sizeof " not in key}
+    clean |= {f"{key.split()[0]} sizeof": (0, size) for key, (_, size, _) in tables.layout.items() if " sizeof " in key}
+    if errs := compare_layout(check_abi, clean):
+        raise SystemExit(f"self-test: clean layout failed: {errs!r}")
+
+    shifted = {**clean, "tp_options_t.input_bytes": (clean["tp_options_t.input_bytes"][0] + 8, 8)}
+    errs = compare_layout(check_abi, shifted)
+    if not any("layout.txt has" in e for e in errs):
+        raise SystemExit(f"self-test: shifted offset: expected 'layout.txt has', got {errs!r}")
+
+    dropped = {k: v for k, v in clean.items() if k != "tp_options_t.input_bytes"}
+    errs = compare_layout(check_abi, dropped)
+    if not any("is gone from the header" in e for e in errs):
+        raise SystemExit(f"self-test: missing member: expected 'is gone from the header', got {errs!r}")
+
+    assert compilers("x86_64-unknown-linux-gnu") == (["cc"], ["c++"])
+    assert compilers("x86_64-pc-windows-msvc") == (["clang"], ["clang++"])
+    assert compilers("x86_64-apple-darwin") == (["cc", "-arch", "x86_64"], ["c++", "-arch", "x86_64"])
+    assert compilers("aarch64-apple-darwin") == (["cc"], ["c++"])
+    print("check-layout.py self-test passed.")
+
+
 def main(target: str) -> None:
     check_abi = load_check_abi()
     cc, cxx = compilers(target)
@@ -64,15 +102,7 @@ def main(target: str) -> None:
             fields = line.split()
             observed[f"{fields[0]} sizeof" if fields[1] == "sizeof" else fields[0]] = (int(fields[-2]), int(fields[-1]))
     tables = check_abi.load_tables()
-    header = (INCLUDE / "text_policy.h").read_text(encoding="utf-8")
-    version = check_abi.header_version(header)
-    # Only the layout is measured here: the exported symbols count as the recorded ones, and the
-    # declarations are the header's, as check_abi.py's self-test builds them.
-    declared, functions, members = check_abi.declarations(header)
-    exported = {name for name, since in tables.symbols.items() if not check_abi.is_tier(since)}
-    errors = check_abi.compare(
-        tables, check_abi.Observed(exported, declared, functions, members, observed), version
-    )
+    errors = compare_layout(check_abi, observed)
     for error in errors:
         print(f"ABI on {target}: {error}", file=sys.stderr)
     if errors:
@@ -91,6 +121,9 @@ def main(target: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+    elif len(sys.argv) == 2:
+        main(sys.argv[1])
+    else:
         sys.exit(__doc__)
-    main(sys.argv[1])
