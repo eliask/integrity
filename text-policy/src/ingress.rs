@@ -226,6 +226,39 @@ pub(crate) enum IngressDecode<'a> {
     Failed(Exhaustion),
 }
 
+/// Where a leading byte-order mark that `bom` consumes is in `input`, if any. A signature
+/// directly before `#!` is never consumed: the system runs a script with the interpreter it names
+/// only when its first bytes are `#!`, so the policy judges such a U+FEFF as text.
+pub(crate) fn consumed_signature(
+    input: Input<'_>,
+    bom: BomMode,
+    original_id: SourceId,
+) -> Option<Span> {
+    if bom != BomMode::StripEncodedSignature {
+        return None;
+    }
+    match input {
+        Input::Utf8Bytes(bytes)
+            if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) && bytes.get(3..5) != Some(b"#!") =>
+        {
+            Span::new(original_id, 0, 3)
+        }
+        Input::Utf16LeBytes(bytes)
+            if bytes.starts_with(&[0xFF, 0xFE])
+                && !before_shebang(bytes.get(2..6), Utf16Endian::Little) =>
+        {
+            Span::new(original_id, 0, 2)
+        }
+        Input::Utf16BeBytes(bytes)
+            if bytes.starts_with(&[0xFE, 0xFF])
+                && !before_shebang(bytes.get(2..6), Utf16Endian::Big) =>
+        {
+            Span::new(original_id, 0, 2)
+        }
+        _ => None,
+    }
+}
+
 /// Decode `input`, which the caller has checked against its input cap.
 pub(crate) fn decode_ingress<'a>(
     input: Input<'a>,
@@ -241,14 +274,15 @@ pub(crate) fn decode_ingress<'a>(
 
     let orig_info = input.source_info(original_id);
     let dec_info = SourceInfo::new(decoded_id, SourceEncoding::Utf8, OffsetUnit::Bytes);
+    let signature = consumed_signature(input, config.bom, original_id);
 
     match input {
         Input::Str(text) => decode_str(text, orig_info, dec_info),
-        Input::Utf8Bytes(bytes) => decode_utf8_bytes(bytes, config.bom, orig_info, dec_info),
+        Input::Utf8Bytes(bytes) => decode_utf8_bytes(bytes, signature, orig_info, dec_info),
         Input::Utf16LeBytes(bytes) => decode_utf16_bytes(
             bytes,
             Utf16Endian::Little,
-            config.bom,
+            signature,
             orig_info,
             dec_info,
             output_limit,
@@ -257,7 +291,7 @@ pub(crate) fn decode_ingress<'a>(
         Input::Utf16BeBytes(bytes) => decode_utf16_bytes(
             bytes,
             Utf16Endian::Big,
-            config.bom,
+            signature,
             orig_info,
             dec_info,
             output_limit,
@@ -285,14 +319,13 @@ fn decode_str<'a>(text: &'a str, orig_info: SourceInfo, dec_info: SourceInfo) ->
 
 fn decode_utf8_bytes<'a>(
     bytes: &'a [u8],
-    bom: BomMode,
+    consumed_signature: Option<Span>,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
 ) -> IngressDecode<'a> {
     let original_id = orig_info.id();
-    let mut pos = 0usize;
-    let mut text_start = 0usize;
-    let mut consumed_signature: Option<Span> = None;
+    let text_start = if consumed_signature.is_some() { 3 } else { 0 };
+    let mut pos = text_start;
 
     while let Some(&b0) = bytes.get(pos) {
         let (expected_cont, second_range) = match b0 {
@@ -328,16 +361,7 @@ fn decode_utf8_bytes<'a>(
             }
         }
 
-        let next_pos = pos + 1 + expected_cont;
-        if pos == 0
-            && bom == BomMode::StripEncodedSignature
-            && bytes.get(0..3) == Some(&[0xEF, 0xBB, 0xBF])
-            && bytes.get(3..5) != Some(b"#!")
-        {
-            text_start = 3;
-            consumed_signature = Span::new(original_id, 0, 3);
-        }
-        pos = next_pos;
+        pos += 1 + expected_cont;
     }
 
     let Some(tail) = bytes.get(text_start..) else {
@@ -407,16 +431,18 @@ impl Utf16Endian {
 fn decode_utf16_bytes<'a>(
     bytes: &'a [u8],
     endian: Utf16Endian,
-    bom: BomMode,
+    consumed_signature: Option<Span>,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
     output_limit: u64,
     accounting: &mut Accounting<'_>,
 ) -> IngressDecode<'a> {
     let original_id = orig_info.id();
-    let mut pos = 0usize;
-    let mut signature_len: Offset = 0;
-    let mut consumed_signature: Option<Span> = None;
+    let (signature_len, mut pos): (Offset, usize) = if consumed_signature.is_some() {
+        (2, 2)
+    } else {
+        (0, 0)
+    };
     let mut out = String::new();
     let mut out_cap = 0usize;
     let mut map_builder: Option<IngressMapBuilder> = None;
@@ -435,17 +461,6 @@ fn decode_utf16_bytes<'a>(
         };
 
         let unit = endian.decode_unit([b0, b1]);
-        if pos == 0
-            && bom == BomMode::StripEncodedSignature
-            && unit == 0xFEFF
-            && !before_shebang(bytes.get(2..6), endian)
-        {
-            consumed_signature = Span::new(original_id, 0, 2);
-            signature_len = 2;
-            pos = 2;
-            continue;
-        }
-
         let builder = match map_builder.as_mut() {
             Some(builder) => builder,
             None => {

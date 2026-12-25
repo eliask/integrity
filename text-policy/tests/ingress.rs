@@ -325,6 +325,54 @@ fn a_signature_before_a_shebang_stays_text() {
             },
         }
     );
+
+    // Malformed inputs starting with a signature directly before `#!` also leave the signature
+    // unconsumed, matching decoding; a malformed input with a signature not before `#!` still
+    // consumes it.
+    let failure = |start, end, kind| -> Failure { (start..end, kind) };
+    for (input, expected) in [
+        (
+            Input::utf8_bytes(b"\xEF\xBB\xBF#!/bin/sh\n\xFF"),
+            failure(13, 14, EncodingErrorKind::InvalidUtf8),
+        ),
+        (
+            Input::utf16_le_bytes(b"\xFF\xFE#\x00!\x00\x00\xD8"),
+            failure(6, 8, EncodingErrorKind::UnpairedHighSurrogate),
+        ),
+        (
+            Input::utf16_le_bytes(b"\xFF\xFE#\x00!\x00\xFF"),
+            failure(6, 7, EncodingErrorKind::OddUtf16ByteLength),
+        ),
+        (
+            Input::utf16_be_bytes(b"\xFE\xFF\x00#\x00!\xD8\x00"),
+            failure(6, 8, EncodingErrorKind::UnpairedHighSurrogate),
+        ),
+    ] {
+        assert_eq!(
+            invalid(input, strip, OPTIONS),
+            (expected, None),
+            "{input:?}"
+        );
+    }
+    assert_eq!(
+        invalid(Input::utf8_bytes(b"\xEF\xBB\xBF# \xFF"), strip, OPTIONS),
+        (failure(5, 6, EncodingErrorKind::InvalidUtf8), Some(0..3))
+    );
+
+    // `transform::clean` uses the same invalid-encoding signature rule as `Policy::admit`.
+    let recipe = text_policy::transform::Recipe::new(Edition::U18_0_2026, vec![]).unwrap();
+    let Err(text_policy::transform::TransformError::InvalidEncoding(err, ingress)) =
+        text_policy::transform::clean(
+            &recipe,
+            &source,
+            Input::utf8_bytes(b"\xEF\xBB\xBF#!/bin/sh\n\xFF"),
+            &OPTIONS,
+        )
+    else {
+        panic!("expected InvalidEncoding from transform::clean");
+    };
+    assert_eq!(err.location(), 13..14);
+    assert_eq!(ingress.consumed_signature(), None);
 }
 
 #[test]

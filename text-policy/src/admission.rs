@@ -21,9 +21,9 @@ use crate::location::{Attr, AttributedOutcome, EditMap, Loc};
 use crate::matchers::{self, Event, Matcher, Start};
 use crate::profile::rewrite;
 use crate::{
-    BomMode, ConflictCause, Counts, Edition, EncodingErrorKind, EncodingFailure, Exhaustion,
-    IngressConfig, Input, Location, MatchKind, Offset, OffsetUnit, OperationError, Options, Policy,
-    PolicyMatcher, RepairLedger, RuleId, SourceEncoding, SourceId, SourceInfo, Span, Spans, Unit,
+    ConflictCause, Counts, Edition, EncodingErrorKind, EncodingFailure, Exhaustion, IngressConfig,
+    Input, Location, MatchKind, Offset, OffsetUnit, OperationError, Options, Policy, PolicyMatcher,
+    RepairLedger, RuleId, SourceEncoding, SourceId, SourceInfo, Span, Spans, Unit,
 };
 
 pub(crate) const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
@@ -1470,22 +1470,8 @@ pub(crate) fn consumed_signature_on_invalid_encoding(
     failure: EncodingFailure,
     orig_id: SourceId,
 ) -> Option<Span> {
-    if config.bom != BomMode::StripEncodedSignature {
-        return None;
-    }
-    let start = failure.span().start();
-    match input {
-        Input::Utf8Bytes(bytes) if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) && start >= 3 => {
-            Span::new(orig_id, 0, 3)
-        }
-        Input::Utf16LeBytes(bytes) if bytes.starts_with(&[0xFF, 0xFE]) && start >= 2 => {
-            Span::new(orig_id, 0, 2)
-        }
-        Input::Utf16BeBytes(bytes) if bytes.starts_with(&[0xFE, 0xFF]) && start >= 2 => {
-            Span::new(orig_id, 0, 2)
-        }
-        _ => None,
-    }
+    crate::ingress::consumed_signature(input, config.bom, orig_id)
+        .filter(|signature| failure.span().start() >= signature.end())
 }
 
 #[cfg(all(
