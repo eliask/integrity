@@ -14,6 +14,22 @@ use support::inspector::{Json, command, pipe};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/inspector");
 
+/// A path as the CLI shows it: each backslash escaped as `\\`, which introduces `\u{...}` escapes.
+fn shown_path(path: &std::path::Path) -> String {
+    path.to_str().unwrap().replace('\\', "\\\\")
+}
+
+/// The platform's message for a missing file, as the CLI passes it through: without the
+/// " (os error N)" the standard library appends.
+fn missing_message() -> String {
+    let error = std::fs::File::open(temp_file("no-such-file"))
+        .unwrap_err()
+        .to_string();
+    error
+        .rsplit_once(" (os error ")
+        .map_or(error.clone(), |(message, _)| message.to_owned())
+}
+
 fn temp_file(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("integrity-cli-{}-{name}", std::process::id()))
 }
@@ -270,7 +286,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("schema").num(), 10);
     // A policy file is named by its file.
-    assert_eq!(report.field("label").text(), path_str);
+    assert_eq!(report.field("label").text(), shown_path(&policy_path));
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("repair_count").num(), 2);
     assert_eq!(report.field("accepted").field("repairs").list().len(), 2);
@@ -944,6 +960,7 @@ fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
     let file = temp_file("over-cap");
     std::fs::write(&file, b"hello world\n").unwrap();
     let f = file.to_str().unwrap();
+    let shown = shown_path(&file);
     let cap = ["--input-bytes", "4", "--detail", "--format=json"];
 
     for (args, operation, label, name) in [
@@ -1009,11 +1026,11 @@ fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
         // The headline names the input over the cap, the cap and the option that raises it.
         let stdout = text(&human);
         let start = match name {
-            "compare" => format!("compare: not evaluated: before \"{f}\" is "),
-            "anatomy" => format!("anatomy: not evaluated: \"{f}\" is "),
-            "explain" => format!("explain: not evaluated: \"{f}\" is "),
-            _ if name == f => format!("{f}: not evaluated: "),
-            _ => format!("{f}: {name}: not evaluated: "),
+            "compare" => format!("compare: not evaluated: before \"{shown}\" is "),
+            "anatomy" => format!("anatomy: not evaluated: \"{shown}\" is "),
+            "explain" => format!("explain: not evaluated: \"{shown}\" is "),
+            _ if name == f => format!("{shown}: not evaluated: "),
+            _ => format!("{shown}: {name}: not evaluated: "),
         };
         assert_eq!(
             stdout.to_lowercase(),
@@ -2243,7 +2260,7 @@ fn compare_caps_each_input_and_names_the_one_that_ended() {
     let expected = format!(
         "compare: not evaluated: after \"{}\" is 6 bytes, longer than the 5-byte input cap; to \
          check it, raise --input-bytes to at least 6\n",
-        long.to_str().unwrap()
+        shown_path(&long)
     );
     assert_eq!(text(&output), expected);
 
@@ -3382,7 +3399,10 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     );
     assert_eq!(
         std::str::from_utf8(&output.stderr).unwrap(),
-        "text-inspect: cannot read \"missing.rs\" (No such file or directory)\n"
+        format!(
+            "text-inspect: cannot read \"missing.rs\" ({})\n",
+            missing_message()
+        )
     );
     let output = run(
         &[
@@ -3528,10 +3548,13 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output),
-        "::warning file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1 invisibles@1::U+202E \
+        format!(
+            "::warning file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls@1 invisibles@1::U+202E \
          RIGHT-TO-LEFT OVERRIDE\n\
-         ::error file=missing.rs::cannot read \"missing.rs\" (No such file or directory)\n\
-         checked 3 inputs: 1 refused, 1 passed, 1 unreadable\n"
+         ::error file=missing.rs::cannot read \"missing.rs\" ({})\n\
+             checked 3 inputs: 1 refused, 1 passed, 1 unreadable\n",
+            missing_message()
+        )
     );
     // A name with a control character is escaped, so it cannot act on a terminal or a log.
     let output = pipe(
@@ -3724,7 +3747,7 @@ fn every_error_is_a_json_document_under_json_formats() {
     assert_eq!(output.status.code(), Some(4));
     assert!(output.stdout.is_empty());
     // A message quoting a huge value is cut, so the document stays small.
-    let huge = "x".repeat(100_000);
+    let huge = "x".repeat(20_000);
     let output = pipe(&["--format=json", "--reject", &huge], b"");
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.len() < 4096, "{}", output.stdout.len());
@@ -4325,7 +4348,8 @@ fn skip_binary_skips_and_lists_inputs_that_are_not_text() {
         run(&["--policy", "source@1", "latin1.txt"]).status.code(),
         Some(1)
     );
-    let empty = run(&["--files-from", "/dev/null"]);
+    std::fs::write(dir.join("empty.list"), b"").unwrap();
+    let empty = run(&["--files-from", "empty.list"]);
     assert_eq!(empty.status.code(), Some(0));
     assert_eq!(
         text(&empty),
@@ -6290,7 +6314,10 @@ fn io_messages_leave_the_platform_number_to_json() {
     let text_run = run(&["ok.txt", "missing.txt"]);
     let errors = String::from_utf8(text_run.stderr).unwrap();
     assert!(
-        errors.contains("cannot read \"missing.txt\" (No such file or directory)\n"),
+        errors.contains(&format!(
+            "cannot read \"missing.txt\" ({})\n",
+            missing_message()
+        )),
         "{errors}"
     );
     assert!(!errors.contains("os error"), "{errors}");
@@ -6299,7 +6326,7 @@ fn io_messages_leave_the_platform_number_to_json() {
     let error = doc.field("results").list()[1].field("error");
     assert_eq!(
         error.field("message").text(),
-        "cannot read \"missing.txt\" (No such file or directory)"
+        format!("cannot read \"missing.txt\" ({})", missing_message())
     );
     assert!(error.field("os_error").num() > 0);
     let list = run(&["--format", "json", "--files-from", "nolist"]);
@@ -6374,9 +6401,10 @@ fn messages_name_what_they_mean_in_one_form() {
         "{}",
         String::from_utf8_lossy(&lower.stderr)
     );
-    assert!(error(&["notes"]).starts_with(
-        "text-inspect: cannot read \"notes\" (No such file or directory), and it is not an operation either"
-    ));
+    assert!(error(&["notes"]).starts_with(&format!(
+        "text-inspect: cannot read \"notes\" ({}), and it is not an operation either",
+        missing_message()
+    )));
     // A cleaning counts its changes as a check counts its repairs.
     assert!(text(&lower).contains(": accepted after cleaning: 1 change (the output differs)\n"));
     // Units have one name, and a limit says when repairs lengthened the text.
