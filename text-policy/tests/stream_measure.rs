@@ -93,7 +93,7 @@ fn check_invariant(bytes: &[u8], encoding: StreamEncoding, bom: BomMode, label: 
         StreamEncoding::Utf8 => Input::utf8_bytes(bytes),
         StreamEncoding::Utf16Le => Input::utf16_le_bytes(bytes),
         StreamEncoding::Utf16Be => Input::utf16_be_bytes(bytes),
-        _ => unreachable!(),
+        _ => panic!("unexpected encoding: {encoding:?}"),
     };
     let opts = Options::for_max_input(bytes.len().max(1) as u64);
     match (whole, policy.admit(input, &opts).unwrap()) {
