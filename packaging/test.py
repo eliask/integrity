@@ -36,6 +36,41 @@ def run(command, **kwargs) -> str:
     return done.stdout
 
 
+def check_builds(builds: list[dict[str, bytes]]) -> None:
+    if builds[0] != builds[1]:
+        sys.exit("two builds of the same archive differ")
+
+
+def check_command_output(name: str, output: str, expected: str) -> None:
+    if output != expected:
+        sys.exit(f"{name} printed {output!r}, the binary {expected!r}")
+
+
+def self_test() -> None:
+    def require_exit(fn, needle: str, case: str) -> None:
+        try:
+            fn()
+        except SystemExit as err:
+            if needle in str(err):
+                return
+            raise SystemExit(f"self-test: {case}: expected {needle!r}, got {err!r}") from None
+        raise SystemExit(f"self-test: {case}: expected SystemExit containing {needle!r}")
+
+    check_builds([{"a": b"1"}, {"a": b"1"}])
+    require_exit(
+        lambda: check_builds([{"a": b"1"}, {"a": b"2"}]),
+        "two builds of the same archive differ",
+        "reproducibility mismatch",
+    )
+    check_command_output("uvx", "ok\n", "ok\n")
+    require_exit(
+        lambda: check_command_output("uvx", "wrong\n", "right\n"),
+        "printed",
+        "output mismatch",
+    )
+    print("packaging/test.py self-test passed.")
+
+
 def main(binary: Path) -> None:
     for tool in ("uvx", "npx"):
         if shutil.which(tool) is None:
@@ -57,8 +92,7 @@ def main(binary: Path) -> None:
             run([sys.executable, "-I", str(BUILD), "platform", str(archive), str(out)])
             run([sys.executable, "-I", str(BUILD), "main", version, str(out)])
             builds.append({path.name: path.read_bytes() for path in out.iterdir()})
-        if builds[0] != builds[1]:
-            sys.exit("two builds of the same archive differ")
+        check_builds(builds)
         dist = work / "first"
         wheel = next(dist.glob("*.whl"))
         npm = sorted(str(path) for path in dist.glob("*.tgz"))
@@ -87,12 +121,14 @@ def main(binary: Path) -> None:
         }
         for name, command in checks.items():
             output = run(command, cwd=work / "npx", env=env)
-            if output != expected:
-                sys.exit(f"{name} printed {output!r}, the binary {expected!r}")
+            check_command_output(name, output, expected)
             print(f"{name}: {output.strip()}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+    elif len(sys.argv) == 2:
+        main(Path(sys.argv[1]).resolve())
+    else:
         sys.exit(__doc__)
-    main(Path(sys.argv[1]).resolve())

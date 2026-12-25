@@ -791,6 +791,37 @@ fn unexplained(digests: &[Digest]) -> Vec<String> {
         .collect()
 }
 
+fn diff_digests(fresh: &[Digest], expected: &[&Digest]) -> Vec<String> {
+    let mut differences = Vec::new();
+    for digest in fresh {
+        match expected
+            .iter()
+            .find(|e| e.subject == digest.subject && e.group == digest.group)
+        {
+            Some(old) if old.hex == digest.hex && old.lines == digest.lines => {}
+            Some(old) => differences.push(format!(
+                "{} {}: committed {} lines {}, now {} lines {}",
+                digest.subject,
+                digest.group.name(),
+                old.lines,
+                &old.hex[..12],
+                digest.lines,
+                &digest.hex[..12]
+            )),
+            None => differences.push(format!("{} not committed", digest.line())),
+        }
+    }
+    for old in expected {
+        if !fresh
+            .iter()
+            .any(|d| d.subject == old.subject && d.group == old.group)
+        {
+            differences.push(format!("{} committed but no longer computed", old.line()));
+        }
+    }
+    differences
+}
+
 /// Compare freshly computed digests of `groups` with the committed ones, or write them.
 fn check(groups: &[Group]) {
     let fresh = compute(groups);
@@ -818,33 +849,7 @@ fn check(groups: &[Group]) {
         .iter()
         .filter(|digest| groups.contains(&digest.group))
         .collect();
-    let mut differences = Vec::new();
-    for digest in &fresh {
-        match expected
-            .iter()
-            .find(|e| e.subject == digest.subject && e.group == digest.group)
-        {
-            Some(old) if old.hex == digest.hex && old.lines == digest.lines => {}
-            Some(old) => differences.push(format!(
-                "{} {}: committed {} lines {}, now {} lines {}",
-                digest.subject,
-                digest.group.name(),
-                old.lines,
-                &old.hex[..12],
-                digest.lines,
-                &digest.hex[..12]
-            )),
-            None => differences.push(format!("{} not committed", digest.line())),
-        }
-    }
-    for old in &expected {
-        if !fresh
-            .iter()
-            .any(|d| d.subject == old.subject && d.group == old.group)
-        {
-            differences.push(format!("{} committed but no longer computed", old.line()));
-        }
-    }
+    let differences = diff_digests(&fresh, &expected);
     assert!(
         differences.is_empty(),
         "behaviour digests differ from {DIGESTS_FILE}:\n{}\n\
@@ -860,6 +865,47 @@ fn check(groups: &[Group]) {
         "digests without a line in {LOG_FILE}; add each with its reason:\n{}",
         missing.join("\n")
     );
+}
+
+#[test]
+fn digest_comparison_rejects_drift_and_unexplained_entries() {
+    let base = Digest {
+        subject: "rule/synthetic@1".to_owned(),
+        group: Group::Scalars,
+        lines: 10,
+        hex: "0".repeat(64),
+    };
+    let changed = Digest {
+        hex: "1".repeat(64),
+        ..base.clone()
+    };
+    let extra = Digest {
+        subject: "rule/extra@1".to_owned(),
+        ..base.clone()
+    };
+    assert!(diff_digests(std::slice::from_ref(&base), &[&base]).is_empty());
+    let drift = diff_digests(std::slice::from_ref(&changed), &[&base]);
+    assert!(
+        drift
+            .iter()
+            .any(|line| line.contains("committed") && line.contains("now")),
+        "expected drift message, got {drift:?}"
+    );
+    let missing = diff_digests(std::slice::from_ref(&extra), &[&base]);
+    assert!(
+        missing.iter().any(|line| line.contains("not committed")),
+        "expected missing message, got {missing:?}"
+    );
+    let stale = diff_digests(&[], &[&base]);
+    assert!(
+        stale
+            .iter()
+            .any(|line| line.contains("committed but no longer computed")),
+        "expected stale message, got {stale:?}"
+    );
+    let unlogged = unexplained(&[base]);
+    assert_eq!(unlogged.len(), 1);
+    assert!(unlogged[0].contains("rule/synthetic@1"));
 }
 
 #[test]

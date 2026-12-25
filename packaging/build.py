@@ -241,8 +241,91 @@ def verify_npm(path: Path, entry: str, binary: bytes) -> None:
             sys.exit(f"{path.name}: {entry} is not the archive's binary with mode 755")
 
 
+def self_test() -> None:
+    import tempfile
+
+    def require_exit(fn, needle: str, case: str) -> None:
+        try:
+            fn()
+        except SystemExit as err:
+            if needle in str(err):
+                return
+            raise SystemExit(f"self-test: {case}: expected {needle!r}, got {err!r}") from None
+        raise SystemExit(f"self-test: {case}: expected SystemExit containing {needle!r}")
+
+    with tempfile.TemporaryDirectory() as scratch:
+        work = Path(scratch)
+
+        # 1. Path traversal in archive.
+        bad_trav = work / "trav.tar.gz"
+        with tarfile.open(bad_trav, "w:gz") as tar:
+            info = tarfile.TarInfo("../evil")
+            data = b"x"
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        require_exit(lambda: read_archive(bad_trav, "text-inspect"), "unexpected entry", "path traversal")
+
+        # 2. Missing LICENSE.
+        no_lic = work / "nolic.tar.gz"
+        with tarfile.open(no_lic, "w:gz") as tar:
+            info = tarfile.TarInfo("text-inspect")
+            data = b"#!/bin/sh\n"
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        require_exit(lambda: read_archive(no_lic, "text-inspect"), "must hold", "missing LICENSE")
+
+        # 3. Valid synthetic archive -> platform() and main() succeed; verify_wheel/verify_npm catch tampering.
+        good_bin = b"#!/bin/sh\necho ok\n"
+        good_arc = work / "text-inspect-v1.0.0-x86_64-unknown-linux-musl.tar.gz"
+        with tarfile.open(good_arc, "w:gz") as tar:
+            for name, data in (("text-inspect", good_bin), ("LICENSE", b"MIT\n")):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        out = work / "dist"
+        platform(good_arc, out)
+        main("1.0.0", out)
+        wheel = next(out.glob("*.whl"))
+        script_entry = "text_inspect-1.0.0.data/scripts/text-inspect"
+
+        # Tampered byte in wheel -> RECORD mismatch.
+        tampered = work / "tampered.whl"
+        with zipfile.ZipFile(wheel, "r") as src, zipfile.ZipFile(tampered, "w") as dst:
+            for info in src.infolist():
+                data = src.read(info)
+                if info.filename == script_entry:
+                    data = data + b"!"
+                dst.writestr(info, data)
+        require_exit(
+            lambda: verify_wheel(tampered, script_entry, good_bin),
+            "does not match its RECORD line",
+            "wheel RECORD mismatch",
+        )
+
+        # Valid RECORD for wrong binary -> binary mismatch.
+        wrong_bin = work / "wrongbin"
+        wrong_bin.mkdir()
+        wrong_whl = write_wheel(wrong_bin, "1.0.0", ["manylinux_2_17_x86_64"], "text-inspect", b"wrong", {"LICENSE": b"MIT\n"})
+        require_exit(
+            lambda: verify_wheel(wrong_whl, script_entry, good_bin),
+            "is not the archive's binary with mode 755",
+            "wheel binary mismatch",
+        )
+
+        # npm tarball with wrong file mode (0644 instead of 0755).
+        bad_npm = write_npm(wrong_bin, "bad-pkg", "1.0.0", [("bin/text-inspect", good_bin, 0o644)])
+        require_exit(
+            lambda: verify_npm(bad_npm, "package/bin/text-inspect", good_bin),
+            "is not the archive's binary with mode 755",
+            "npm mode mismatch",
+        )
+    print("packaging/build.py self-test passed.")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "platform":
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+    elif len(sys.argv) == 4 and sys.argv[1] == "platform":
         platform(Path(sys.argv[2]), Path(sys.argv[3]))
     elif len(sys.argv) == 4 and sys.argv[1] == "main":
         main(sys.argv[2], Path(sys.argv[3]))

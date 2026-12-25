@@ -127,6 +127,32 @@ class PolicyCatalogueTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "FIELD_TABLE_ORDER"):
                 MOD.validate_and_render(tmp_root)
 
+    def test_rejects_hardcoded_rule_titles_in_web_or_extension(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            for rel in [
+                "text-policy/catalogue.toml",
+                "text-policy/src/ids.rs",
+                "text-policy/src/policy.rs",
+                "text-policy/src/profile/repertoire.rs",
+                "text-policy/src/inspection/review.rs",
+                "text-policy/docs/policies.md",
+                "text-policy/src/generated_catalogue.rs",
+                "text-policy-debugger/src/generated_catalogue.rs",
+            ]:
+                src = ROOT / rel
+                dst = tmp_root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if src.is_file():
+                    shutil.copy2(src, dst)
+                else:
+                    dst.write_text("", encoding="utf-8")
+            ui = tmp_root / "web/debugger/ui.mjs"
+            ui.parent.mkdir(parents=True, exist_ok=True)
+            ui.write_text('const t = "Direction controls";\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Direction controls"):
+                MOD.validate_and_render(tmp_root)
+
 
 class CoverageTests(unittest.TestCase):
     FILES = [

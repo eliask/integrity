@@ -337,6 +337,23 @@ def local_build_note(glibc: tuple[int, ...], needs: set[str], target: str) -> st
     )
 
 
+def check_c_dependencies(
+    release_build: bool,
+    glibc: tuple[int, ...],
+    floor: tuple[int, ...],
+    needs: set[str],
+    target: str,
+) -> None:
+    if release_build:
+        if glibc > floor:
+            sys.exit(f"the release library needs glibc {dotted(glibc)}, newer than the {dotted(floor)} the README states")
+        if needs != release_needs(target):
+            sys.exit(f"the release library needs {sorted(needs)}, the README states {sorted(release_needs(target))}")
+    else:
+        if not needs <= c_runtime(target):
+            sys.exit(f"the local library needs {sorted(needs)}, more than the C runtime {sorted(c_runtime(target))}")
+
+
 def package_c(shared: Path, release_build: bool, commit: str, target: str) -> tuple[Path, str | None]:
     """The C package around `shared`, built for `target`, and the check that it needs no newer
     glibc than the README says: the release build must not, and a local build says what it needs in
@@ -353,16 +370,11 @@ def package_c(shared: Path, release_build: bool, commit: str, target: str) -> tu
     readme = released_readme(commit)
     glibc, floor, needs = glibc_needed(library), stated_glibc(), needed(library)
     local = None
+    check_c_dependencies(release_build, glibc, floor, needs, target)
     if release_build:
-        if glibc > floor:
-            sys.exit(f"the release library needs glibc {dotted(glibc)}, newer than the {dotted(floor)} the README states")
-        if needs != release_needs(target):
-            sys.exit(f"the release library needs {sorted(needs)}, the README states {sorted(release_needs(target))}")
         print(f"ok: the release library needs glibc {dotted(glibc)}, within the {dotted(floor)} the README states, "
               f"and only {sorted(needs)}", flush=True)
     else:
-        if not needs <= c_runtime(target):
-            sys.exit(f"the local library needs {sorted(needs)}, more than the C runtime {sorted(c_runtime(target))}")
         heading = "### Dependencies\n\n"
         if readme.count(heading) != 1:
             sys.exit("the FFI guide needs one Dependencies section for the local build's note")
@@ -464,17 +476,7 @@ def package_js(wasm: Path, commit: str) -> Path:
     return path
 
 
-def package_spec_and_guides(commit: str) -> Path:
-    """The release documentation at its repository paths, its links checked: each one stays inside
-    the package, leaves the repository, or names `commit`."""
-    tracked = run(["git", "ls-files", "-z", "--", *DOCS]).split("\0")
-    packaged = {path for path in tracked if path and (not path.startswith(VECTORS) or path.endswith(".json"))}
-    if not any(path.startswith(VECTORS) for path in packaged):
-        sys.exit("no vectors to package")
-    docs = RELEASE / "docs"
-    for path in sorted(packaged):
-        source = ROOT / path
-        write(docs / path, pin_links(source, commit, packaged) if path.endswith(".md") else source.read_bytes())
+def check_packaged_docs_links(docs: Path, commit: str) -> None:
     repository_links = re.compile(re.escape(SOURCE_URL) + r"/(?:blob|tree)/([^/)]+)/")
     for page in sorted(docs.rglob("*.md")):
         text = page.read_text(encoding="utf-8")
@@ -488,12 +490,37 @@ def package_spec_and_guides(commit: str) -> Path:
                 sys.exit(f"{page.relative_to(docs)} links {target} outside the package")
             if not (page.parent / target.partition("#")[0]).exists():
                 sys.exit(f"{page.relative_to(docs)} links {target}, which the package lacks")
+
+
+def package_spec_and_guides(commit: str) -> Path:
+    """The release documentation at its repository paths, its links checked: each one stays inside
+    the package, leaves the repository, or names `commit`."""
+    tracked = run(["git", "ls-files", "-z", "--", *DOCS]).split("\0")
+    packaged = {path for path in tracked if path and (not path.startswith(VECTORS) or path.endswith(".json"))}
+    if not any(path.startswith(VECTORS) for path in packaged):
+        sys.exit("no vectors to package")
+    docs = RELEASE / "docs"
+    for path in sorted(packaged):
+        source = ROOT / path
+        write(docs / path, pin_links(source, commit, packaged) if path.endswith(".md") else source.read_bytes())
+    check_packaged_docs_links(docs, commit)
     sha256sums(docs)
     print(f"ok: docs has {len(packaged)} files; links outside it name {commit}", flush=True)
     return docs
 
 
 SOURCE_LINK = re.compile(r'<a class="src(?: rightside)?" href="[^"]*">Source</a>')
+
+
+def check_no_rustdoc_source(docs: Path) -> None:
+    left = [
+        f"{path.relative_to(docs)}: {match.group(0)}"
+        for path in docs.rglob("*")
+        if path.is_file()
+        for match in re.finditer(rb".{0,40}(?:src/|src-files|src-script).{0,40}", path.read_bytes())
+    ]
+    if left or (docs / "src").exists():
+        sys.exit("links to source pages remain:\n" + "\n".join(left[:20]))
 
 
 def package_docs() -> Path:
@@ -511,14 +538,7 @@ def package_docs() -> Path:
         html, count = SOURCE_LINK.subn("", html)
         removed += count
         page.write_text(html, encoding="utf-8")
-    left = [
-        f"{path.relative_to(docs)}: {match.group(0)}"
-        for path in docs.rglob("*")
-        if path.is_file()
-        for match in re.finditer(rb".{0,40}(?:src/|src-files|src-script).{0,40}", path.read_bytes())
-    ]
-    if left or (docs / "src").exists():
-        sys.exit("links to source pages remain:\n" + "\n".join(left[:20]))
+    check_no_rustdoc_source(docs)
     print(f"ok: rust-docs has no source pages; {removed} source links removed", flush=True)
     sha256sums(docs)
     return docs
@@ -784,10 +804,71 @@ FORMS = {
 }
 
 
+def self_test() -> None:
+    def require_exit(fn, needle: str, case: str) -> None:
+        try:
+            fn()
+        except SystemExit as err:
+            if needle in str(err):
+                return
+            raise SystemExit(f"self-test: {case}: expected {needle!r}, got {err!r}") from None
+        raise SystemExit(f"self-test: {case}: expected SystemExit containing {needle!r}")
+
+    require_exit(lambda: strip_custom_sections(b"bad"), "not a version 1 WebAssembly module", "bad wasm header")
+    custom = bytes([0, 3, 1, ord("a"), 0])
+    type_sec = bytes([1, 1, 0])
+    minimal = b"\0asm\x01\0\0\0" + custom + type_sec
+    assert strip_custom_sections(minimal) == b"\0asm\x01\0\0\0" + type_sec
+
+    require_exit(lambda: expect_output("demo", "a", "b"), "but the README shows", "output mismatch")
+
+    target = "x86_64-unknown-linux-gnu"
+    rel_needs = release_needs(target)
+    check_c_dependencies(True, (2, 17), (2, 17), rel_needs, target)
+    require_exit(
+        lambda: check_c_dependencies(True, (2, 39), (2, 17), rel_needs, target),
+        "newer than the",
+        "release glibc too new",
+    )
+    require_exit(
+        lambda: check_c_dependencies(True, (2, 17), (2, 17), rel_needs | {"libextra.so.1"}, target),
+        "the README states",
+        "release extra DT_NEEDED",
+    )
+    require_exit(
+        lambda: check_c_dependencies(False, (2, 39), (2, 17), c_runtime(target) | {"libextra.so.1"}, target),
+        "more than the C runtime",
+        "local non-runtime DT_NEEDED",
+    )
+
+    commit = "a" * 40
+    with tempfile.TemporaryDirectory() as scratch:
+        docs = Path(scratch) / "docs"
+        docs.mkdir()
+        (docs / "page.md").write_text(f"[x]({SOURCE_URL}/blob/master/README.md)\n", encoding="utf-8")
+        require_exit(lambda: check_packaged_docs_links(docs, commit), f"not {commit}", "unpinned repo link")
+        (docs / "page.md").write_text("[x](../outside.md)\n", encoding="utf-8")
+        require_exit(lambda: check_packaged_docs_links(docs, commit), "outside the package", "link outside package")
+        (docs / "page.md").write_text("[x](missing.md)\n", encoding="utf-8")
+        require_exit(lambda: check_packaged_docs_links(docs, commit), "which the package lacks", "missing relative link")
+
+        rustdocs = Path(scratch) / "rust-docs"
+        rustdocs.mkdir()
+        (rustdocs / "index.html").write_text('<script src="src-files.js"></script>\n', encoding="utf-8")
+        require_exit(lambda: check_no_rustdoc_source(rustdocs), "links to source pages remain", "leftover src link")
+
+    print("package-release.py self-test passed.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--self-test", action="store_true", help="check failure paths without building packages")
     parser.add_argument("form", nargs="*", metavar="FORM ARGUMENTS")
-    arguments = parser.parse_args().form
+    parsed = parser.parse_args()
+    if parsed.self_test:
+        self_test()
+        return
+    arguments = parsed.form
     if arguments:
         usage, build = FORMS.get(arguments[0], ("", None))
         if build is None or len(arguments) != len(usage.split()):

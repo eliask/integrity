@@ -96,6 +96,8 @@ done
 
 echo "== Paste conformance self-test =="
 "${run_python[@]}" paste/tests/conformance.py --self-test
+"${run_python[@]}" paste/tests/test-paste-guard.py --self-test
+"${run_python[@]}" paste/tests/test-paste-guard.py checks bash --guard paste/mitigations/bash/paste-guard.bash
 
 echo "== Unicode input checksums =="
 if ! command -v sha256sum >/dev/null; then
@@ -127,6 +129,7 @@ echo "== Edition manifest and policy string vectors =="
 (
     generated=$(mktemp "$TMPDIR/policy-vectors.XXXXXX")
     trap 'rm -f -- "$generated"' EXIT
+    "${run_python[@]}" text-policy/spec/vectors/make_vectors.py --self-test
     "${run_python[@]}" text-policy/spec/vectors/make_vectors.py "$generated"
     if ! cmp -s -- text-policy/spec/vectors/vectors.json "$generated"; then
         echo "Edition manifest and policy string vectors differ. See text-policy/spec/README.md to regenerate them." >&2
@@ -134,86 +137,12 @@ echo "== Edition manifest and policy string vectors =="
     fi
 )
 # An independent Node.js reader and writer checks the edition digest and the policy string vectors.
+node text-policy/spec/vectors/verify_vectors.mjs --self-test
 node text-policy/spec/vectors/verify_vectors.mjs
 
 echo "== Dependency policy =="
-"${run_python[@]}" - <<'PY'
-import json
-import subprocess
-import tomllib
-from pathlib import Path
-
-CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
-with open("ALLOWED_DEPS.toml", "rb") as file:
-    allowed = tomllib.load(file)["allowed"]
-
-metadata = json.loads(subprocess.check_output([
-    "cargo", "metadata", "--locked", "--offline", "--all-features",
-    "--format-version", "1",
-]))
-members = set(metadata["workspace_members"])
-root = Path(metadata["workspace_root"])
-for package in metadata["packages"]:
-    if package["id"] not in members:
-        continue
-    for dependency in package["dependencies"]:
-        name = dependency["name"]
-        context = f"{package['name']}: {name}"
-        # text-policy delegates general Unicode processing to this workspace member.
-        if (
-            package["name"] == "text-policy"
-            and Path(package["manifest_path"]) == root / "text-policy/Cargo.toml"
-            and name == "bounded-unicode"
-            and dependency["kind"] is None
-            and dependency["source"] is None
-            and dependency.get("path") == str(root / "bounded-unicode")
-        ):
-            continue
-        # text-policy-ffi exposes the versioned C ABI and WebAssembly exports over text-policy.
-        if (
-            package["name"] == "text-policy-ffi"
-            and Path(package["manifest_path"]) == root / "text-policy-ffi/Cargo.toml"
-            and name == "text-policy"
-            and dependency["kind"] is None
-            and dependency["source"] is None
-            and dependency.get("path") == str(root / "text-policy")
-        ):
-            continue
-        # text-policy-debugger exposes the Protocol 0.5 debugger bridge over bounded-unicode and text-policy.
-        if (
-            package["name"] == "text-policy-debugger"
-            and Path(package["manifest_path"]) == root / "text-policy-debugger/Cargo.toml"
-            and name in {"bounded-unicode", "text-policy"}
-            and dependency["kind"] is None
-            and dependency["source"] is None
-            and dependency.get("path") == str(root / name)
-        ):
-            continue
-        if dependency["kind"] != "dev":
-            raise SystemExit(f"{context}: all direct dependencies must be test-only")
-        if not allowed.get(name, {}).get("direct"):
-            raise SystemExit(f"{context}: missing from ALLOWED_DEPS.toml as a direct dependency")
-        if dependency["source"] != CRATES_IO:
-            raise SystemExit(f"{context}: direct dependencies must come from crates.io")
-
-# Every package outside the workspace, transitive ones included, is listed at its locked version.
-with open("Cargo.lock", "rb") as file:
-    packages = tomllib.load(file)["package"]
-locked = {}
-for package in packages:
-    if "source" not in package:
-        continue  # a workspace path crate
-    name = package["name"]
-    if package["source"] != CRATES_IO or "checksum" not in package:
-        raise SystemExit(f"Cargo.lock: {name} must come from crates.io with a checksum")
-    if name in locked:
-        raise SystemExit(f"Cargo.lock: {name} is locked at two versions")
-    locked[name] = package["version"]
-listed = {name: spec["version"] for name, spec in allowed.items()}
-if locked != listed:
-    raise SystemExit(f"Cargo.lock has {sorted(locked.items())}, ALLOWED_DEPS.toml lists {sorted(listed.items())}")
-PY
-echo "Dependency allowlist passed."
+"${run_python[@]}" scripts/check-deps.py --self-test
+"${run_python[@]}" scripts/check-deps.py
 
 if $full; then
     echo "== cargo-deny =="
@@ -245,6 +174,7 @@ cargo build -p text-policy-ffi --locked --offline
 "${run_python[@]}" text-policy-ffi/abi/check_abi.py --self-test
 # The per-target layout check that release.yml and ci.yml run on each runner, here on this host,
 # so a change to check_abi.py's comparison cannot break it unseen.
+"${run_python[@]}" packaging/check-layout.py --self-test
 "${run_python[@]}" packaging/check-layout.py x86_64-unknown-linux-gnu
 if [[ -f target/debug/libtext_policy_ffi.so ]]; then
     "${run_python[@]}" text-policy-ffi/abi/check_abi.py target/debug/libtext_policy_ffi.so
@@ -275,7 +205,9 @@ fi
 )
 # The C contract from C: the text writers, refusal enumeration, eager binding against stand-ins for
 # later compatible libraries, and the guide's C example under the sanitizers.
+"${run_python[@]}" text-policy-ffi/tests/check_c.py --self-test
 "${run_python[@]}" text-policy-ffi/tests/check_c.py target/debug/libtext_policy_ffi.so
+"${run_python[@]}" text-policy-ffi/bindings/record_types.py --self-test
 "${run_python[@]}" text-policy-ffi/bindings/python/test_text_policy.py -v
 
 echo "== WebAssembly build and JS/WASM bindings =="
@@ -283,6 +215,7 @@ cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locke
 node --test text-policy-ffi/bindings/js/test.mjs
 
 echo "== Browser extension package and engine tests =="
+"${run_python[@]}" scripts/build-extension.py --self-test
 "${run_python[@]}" scripts/build-extension.py
 node --test browser-extension/tests/*.test.mjs
 
@@ -292,6 +225,16 @@ cargo build -p text-policy-debugger --target wasm32-unknown-unknown --release --
 for module in web/shared/*.mjs web/debugger/*.mjs web/debugger/parts/*.mjs web/tests/*.mjs; do
     node --check "$module"
 done
+"${run_python[@]}" scripts/build-debugger.py --self-test
+(
+    scratch=$(mktemp -d "$TMPDIR/debugger-site.XXXXXX")
+    trap 'rm -rf -- "$scratch"' EXIT
+    "${run_python[@]}" scripts/build-debugger.py --out "$scratch/site-a" --zip "$scratch/a.zip"
+    "${run_python[@]}" scripts/build-debugger.py --out "$scratch/site-b" --zip "$scratch/b.zip"
+    cmp -s -- "$scratch/site-a/manifest.json" "$scratch/site-b/manifest.json"
+    cmp -s -- "$scratch/site-a/text-policy/build-meta.json" "$scratch/site-b/text-policy/build-meta.json"
+    cmp -s -- "$scratch/a.zip" "$scratch/b.zip"
+)
 # Render with CI's fonts (DejaVu Sans) so local layout checks match GitHub's.
 FONTCONFIG_FILE="$PWD/web/tests/fonts.conf" node --test web/tests/*.test.mjs
 
@@ -319,6 +262,7 @@ echo "== Destination results =="
 # The components and the CommonMark parse are deterministic and local, so they run again against
 # the saved evidence. The pandoc and Chromium observations are checked as saved.
 cargo build -p text-policy --bin text-inspect --locked --offline
+"${run_python[@]}" destinations/run.py --self-test
 "${run_destinations[@]}" destinations/run.py --verify
 "${run_python[@]}" destinations/check.py
 "${run_python[@]}" destinations/tests/test_check.py
@@ -326,19 +270,29 @@ cargo build -p text-policy --bin text-inspect --locked --offline
 # The command-line tool, the Python and JavaScript bindings and the debugger's engine reach the
 # reviewed decision on every case of the reference tables, each located in its own offset units.
 echo "== Reference cases in every client =="
+"${run_python[@]}" text-policy/tests/edition-matrix/run.py --self-test
+"${run_python[@]}" text-policy/tests/client-agreement/run.py --self-test
 "${run_python[@]}" text-policy/tests/client-agreement/run.py
 
 # The wheel and npm packages that ship the release binary hold it unchanged and run it.
 echo "== text-inspect packages =="
+"${run_python[@]}" packaging/build.py --self-test
+"${run_python[@]}" packaging/test.py --self-test
+"${run_python[@]}" scripts/package-release.py --self-test
 "${run_python[@]}" packaging/test.py target/debug/text-inspect
 
 echo "== Markdown checks =="
 "${run_python[@]}" scripts/check-policy-catalogue.py
 "${run_python[@]}" scripts/check-paste-tables.py
+"${run_python[@]}" scripts/check-kernel-page.py --self-test
 "${run_python[@]}" scripts/check-kernel-page.py
+"${run_python[@]}" scripts/check-md-links.py --self-test
 "${run_python[@]}" scripts/check-md-links.py
 "${run_python[@]}" scripts/check-md-tables.py
+"${run_python[@]}" scripts/check-packaged-commands.py --self-test
 "${run_python[@]}" scripts/check-packaged-commands.py
+"${run_python[@]}" scripts/check-action-pins.py --self-test
+"${run_python[@]}" scripts/check-action-pins.py --offline
 for test_script in scripts/test-*.py; do
     printf '== %s ==\n' "$test_script" | tee -a "$catalogue_tests"
     "${run_python[@]}" "$test_script" -v 2>&1 | tee -a "$catalogue_tests"

@@ -42,14 +42,23 @@ FIXTURES = (
     ("text-policy/tests/fixtures/preset-matrix.txt", 8, 3, 4),
 )
 
-if (ROOT / "target/debug/libtext_policy_ffi.dylib").is_file():
-    LIBRARY = ROOT / "target/debug/libtext_policy_ffi.dylib"
-os.environ.setdefault("TEXT_POLICY_LIB", str(LIBRARY))
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(ROOT / "text-policy-ffi/bindings/python"))
-import text_policy as tp  # noqa: E402
+_TP = None
 
-OPTIONS = tp.Options.for_max_input(4096)
+
+def _python_binding():
+    global _TP
+    if _TP is None:
+        if (ROOT / "target/debug/libtext_policy_ffi.dylib").is_file():
+            library = ROOT / "target/debug/libtext_policy_ffi.dylib"
+        else:
+            library = LIBRARY
+        os.environ.setdefault("TEXT_POLICY_LIB", str(library))
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(ROOT / "text-policy-ffi/bindings/python"))
+        import text_policy as tp  # noqa: E402
+
+        _TP = (tp, tp.Options.for_max_input(4096))
+    return _TP
 
 
 def cases() -> list[tuple[str, str, tuple[str, str, str]]]:
@@ -181,8 +190,9 @@ def via_cli(pin: str, text: str, scratch: Path) -> dict:
 
 
 def via_python(pin: str, text: str) -> dict:
+    tp, options = _python_binding()
     policy = tp.Policy.parse(pin)
-    result = dataclasses.asdict(policy.admit(text.encode("utf-8") if as_file(text) else text, OPTIONS))
+    result = dataclasses.asdict(policy.admit(text.encode("utf-8") if as_file(text) else text, options))
     unit = result["ingress"]["offset_unit"]
     if "violations" in result:
         return {
@@ -206,7 +216,87 @@ def via_python(pin: str, text: str) -> dict:
     }
 
 
+def compare_case(case_id: str, text: str, preset: str, expected: str, raw_replies: dict[str, dict]) -> list[str]:
+    failures = []
+    decisions = {name: Decision.of(text, reply) for name, reply in raw_replies.items()}
+    where = f"{case_id} under {preset}"
+    reference = decisions["text-inspect"]
+    for client, decision in decisions.items():
+        outcome = decision.outcome
+        if client == "debugger" and outcome.startswith("repair:?="):
+            # The debugger names no repair rules; compare the accepted text.
+            outcome = expected.split("=")[0] + "=" + outcome.split("=", 1)[1]
+        if outcome != expected:
+            failures.append(f"{where}: {client} gives {decision.outcome}, reviewed {expected}")
+        if decision.violations != reference.violations:
+            failures.append(f"{where}: {client} locates {decision.violations}, text-inspect {reference.violations}")
+        if decision.repairs is not None and decision.repairs != reference.repairs:
+            failures.append(f"{where}: {client} repairs {decision.repairs}, text-inspect {reference.repairs}")
+    return failures
+
+
+def self_test() -> None:
+    def require_failure(errs: list[str], needle: str, case: str) -> None:
+        if not any(needle in e for e in errs):
+            raise SystemExit(f"self-test: {case}: expected failure containing {needle!r}, got {errs!r}")
+
+    text = "a\u202eb"
+    agreeing = {
+        "text-inspect": {"outcome": "refuse", "unit": "bytes", "violations": [{"subject": "bidi-controls@1", "spans": [[1, 4]]}]},
+        "Python": {"outcome": "refuse", "unit": "code_points", "violations": [{"subject": "bidi-controls@1", "spans": [[1, 2]]}]},
+        "JavaScript": {"outcome": "refuse", "unit": "utf16_units", "violations": [{"subject": "bidi-controls@1", "spans": [[1, 2]]}]},
+        "debugger": {"outcome": "refuse", "unit": "utf16_units", "violations": [{"subject": "bidi-controls@1", "spans": [[1, 2]]}]},
+    }
+    if errs := compare_case("bidi", text, "prose@1", "refuse:bidi-controls@1", agreeing):
+        raise SystemExit(f"self-test: agreeing refusal failed: {errs!r}")
+
+    wrong_outcome = {
+        **agreeing,
+        "JavaScript": {"outcome": "pass", "unit": "utf16_units", "surviving_unit": "utf16_units", "accepted": text.encode("utf-8").hex(), "signature": False, "repairs": []},
+    }
+    require_failure(
+        compare_case("bidi", text, "prose@1", "refuse:bidi-controls@1", wrong_outcome),
+        "gives pass, reviewed refuse:bidi-controls@1",
+        "wrong client outcome",
+    )
+
+    wrong_span = {
+        **agreeing,
+        "Python": {"outcome": "refuse", "unit": "code_points", "violations": [{"subject": "bidi-controls@1", "spans": [[0, 1]]}]},
+    }
+    require_failure(
+        compare_case("bidi", text, "prose@1", "refuse:bidi-controls@1", wrong_span),
+        "locates",
+        "shifted violation span",
+    )
+
+    repaired_hex = "a".encode("utf-8").hex()
+    repair_agree = {
+        "text-inspect": {
+            "outcome": "pass", "unit": "bytes", "surviving_unit": "bytes", "accepted": repaired_hex,
+            "signature": False, "repairs": [{"rule": "outer-whitespace@1", "source": [[1, 2]], "surviving": None}],
+        },
+        "Python": {
+            "outcome": "pass", "unit": "code_points", "surviving_unit": "code_points", "accepted": repaired_hex,
+            "signature": False, "repairs": [{"rule": "outer-whitespace@1", "source": [[1, 2]], "surviving": None}],
+        },
+    }
+    missing_repair = {
+        **repair_agree,
+        "Python": {**repair_agree["Python"], "repairs": []},
+    }
+    require_failure(
+        compare_case("trim", "a ", "label@1", "repair:outer-whitespace@1=0061", missing_repair),
+        "repairs",
+        "missing repair record",
+    )
+    print("client-agreement/run.py self-test passed.")
+
+
 def main() -> None:
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        return
     for artifact in (CLI, LIBRARY, BINDING_WASM, DEBUGGER_WASM):
         if not artifact.is_file():
             raise SystemExit(f"{artifact.relative_to(ROOT)} is missing; build the clients first")
@@ -238,25 +328,20 @@ def main() -> None:
             pin = pins[PRESETS[index]]
             for reply_part in (reply["js"], reply["debugger"]):
                 reply_part.setdefault("surviving_unit", "utf16_units")
-            decisions = {
-                "text-inspect": Decision.of(text, via_cli(pin, text, Path(scratch))),
-                "Python": Decision.of(text, via_python(pin, text)),
-                "JavaScript": Decision.of(text, reply["js"]),
-                "debugger": Decision.of(text, reply["debugger"]),
-            }
-            where = f"{case_id} under {PRESETS[index]}"
-            reference = decisions["text-inspect"]
-            for client, decision in decisions.items():
-                outcome = decision.outcome
-                if client == "debugger" and outcome.startswith("repair:?="):
-                    # The debugger names no repair rules; compare the accepted text.
-                    outcome = expected.split("=")[0] + "=" + outcome.split("=", 1)[1]
-                if outcome != expected:
-                    failures.append(f"{where}: {client} gives {decision.outcome}, reviewed {expected}")
-                if decision.violations != reference.violations:
-                    failures.append(f"{where}: {client} locates {decision.violations}, text-inspect {reference.violations}")
-                if decision.repairs is not None and decision.repairs != reference.repairs:
-                    failures.append(f"{where}: {client} repairs {decision.repairs}, text-inspect {reference.repairs}")
+            failures.extend(
+                compare_case(
+                    case_id,
+                    text,
+                    PRESETS[index],
+                    expected,
+                    {
+                        "text-inspect": via_cli(pin, text, Path(scratch)),
+                        "Python": via_python(pin, text),
+                        "JavaScript": reply["js"],
+                        "debugger": reply["debugger"],
+                    },
+                )
+            )
     print(
         f"{len(work) // 3} reference cases x 3 presets: text-inspect, the Python and JavaScript bindings and the "
         f"debugger's engine {'agree' if not failures else 'disagree'}"

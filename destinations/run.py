@@ -25,9 +25,12 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-import markdown_it
-import mdurl
-from markdown_it import MarkdownIt
+def _load_markdown_it():
+    import markdown_it
+    import mdurl
+    from markdown_it import MarkdownIt
+
+    return markdown_it, mdurl, MarkdownIt
 
 ROOT = Path(__file__).resolve().parent.parent
 SUITE = ROOT / "destinations"
@@ -240,11 +243,13 @@ def components_header():
 
 
 def markdown_it_header():
+    markdown_it, mdurl, _ = _load_markdown_it()
     return {"version": markdown_it.__version__, "files_sha256": package_digest(markdown_it),
             "mdurl_version": importlib.metadata.version("mdurl"), "mdurl_files_sha256": package_digest(mdurl)}
 
 
 def record(out):
+    _, _, MarkdownIt = _load_markdown_it()
     checker = load_checker()
     suite, experiments = checker.load_suite()
     cases = {case["id"]: case for case in checker.cases_of(experiments)}
@@ -340,31 +345,84 @@ def record(out):
     print(f"Wrote {len(rows)} attempts to {out}")
 
 
+def check_markdown_it_pin(installed, pins):
+    if any(installed[key] != pins[key] for key in installed):
+        sys.exit(f"markdown-it-py here differs from its pin: {installed}")
+
+
+def verify_attempt(suite, case, context, row, now, checker):
+    where = f"{case['id']} in {context} under {row['component']}"
+    differences = []
+    for field, value in now.items():
+        if row.get(field) != value:
+            differences.append(f"{where}: {field} was {json.dumps(row.get(field), ensure_ascii=True)}, "
+                               f"now {json.dumps(value, ensure_ascii=True)}")
+    # The pandoc, Chromium and form observations must be of the values recomputed here.
+    result = checker.adjudicate(suite, case, context, row, {})
+    if result["verdict"] == "invalid":
+        differences.append(f"{where}: {result['why']}")
+    return differences
+
+
+def self_test():
+    import copy
+
+    try:
+        check_markdown_it_pin({"version": "0.0.0"}, {"version": "4.3.0"})
+    except SystemExit as err:
+        if "differs from its pin" not in str(err):
+            raise SystemExit(f"self-test: pin mismatch: unexpected {err!r}") from None
+    else:
+        raise SystemExit("self-test: pin mismatch did not exit")
+
+    checker = load_checker()
+    suite, experiments = checker.load_suite()
+    cases = {case["id"]: case for case in checker.cases_of(experiments)}
+    _, attempts = checker.read_evidence(SUITE / suite["evidence"], checker.plan(suite, experiments))
+    key, row = next(
+        (k, r) for k, r in attempts.items()
+        if "run" in r and "markdown-it-py" in r and "chromium" in r
+    )
+    case_id, context, _ = key
+    now = {"run": copy.deepcopy(row["run"]), "resave": copy.deepcopy(row.get("resave")),
+           "markdown-it-py": copy.deepcopy(row["markdown-it-py"])}
+    ok = verify_attempt(suite, cases[case_id], context, row, now, checker)
+    if ok:
+        raise SystemExit(f"self-test: matching attempt failed: {ok!r}")
+
+    bad_run = {**now, "run": {"outcome": "refuse"}}
+    diffs = verify_attempt(suite, cases[case_id], context, row, bad_run, checker)
+    if not any(": run was" in d for d in diffs):
+        raise SystemExit(f"self-test: mutated run: expected ': run was', got {diffs!r}")
+
+    bad_md = {**now, "markdown-it-py": {"html": "<p>wrong</p>"}}
+    diffs = verify_attempt(suite, cases[case_id], context, row, bad_md, checker)
+    if not any(": markdown-it-py was" in d for d in diffs):
+        raise SystemExit(f"self-test: mutated markdown-it-py: expected ': markdown-it-py was', got {diffs!r}")
+
+    bad_row = {**copy.deepcopy(row), "chromium": "bad"}
+    diffs = verify_attempt(suite, cases[case_id], context, bad_row, now, checker)
+    if not any("malformed" in d for d in diffs):
+        raise SystemExit(f"self-test: corrupted chromium: expected 'malformed', got {diffs!r}")
+
+    print("destinations/run.py self-test passed.")
+
+
 def verify():
+    _, _, MarkdownIt = _load_markdown_it()
     checker = load_checker()
     suite, experiments = checker.load_suite()
     cases = {case["id"]: case for case in checker.cases_of(experiments)}
     header, attempts = checker.read_evidence(SUITE / suite["evidence"], checker.plan(suite, experiments))
-    pins = suite["observer"]["markdown-it-py"]
-    installed = markdown_it_header()
-    if any(installed[key] != pins[key] for key in installed):
-        sys.exit(f"markdown-it-py here differs from its pin: {installed}")
+    check_markdown_it_pin(markdown_it_header(), suite["observer"]["markdown-it-py"])
     md = MarkdownIt("commonmark")
     differences = []
     for (case_id, context, component), row in attempts.items():
-        where = f"{case_id} in {context} under {component}"
         run, resave, published = component_runs(suite, cases[case_id], context, component, row.get("form"))
         now = {"run": run, "resave": resave}
         if published is not None and "markdown-it-py" in suite["context"][context]["observers"]:
             now["markdown-it-py"] = markdown_it_observation(md, published)
-        for field, value in now.items():
-            if row.get(field) != value:
-                differences.append(f"{where}: {field} was {json.dumps(row.get(field), ensure_ascii=True)}, "
-                                   f"now {json.dumps(value, ensure_ascii=True)}")
-        # The pandoc, Chromium and form observations must be of the values recomputed here.
-        result = checker.adjudicate(suite, cases[case_id], context, row, {})
-        if result["verdict"] == "invalid":
-            differences.append(f"{where}: {result['why']}")
+        differences.extend(verify_attempt(suite, cases[case_id], context, row, now, checker))
     if differences:
         print("\n".join(differences), file=sys.stderr)
         sys.exit(f"{len(differences)} saved observations no longer hold. If the change is intended, record a new run "
@@ -378,7 +436,11 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--record", metavar="OUT", help="run every observer and write a new evidence file")
     mode.add_argument("--verify", action="store_true", help="rerun the deterministic local parts of the saved evidence")
+    mode.add_argument("--self-test", action="store_true", help="check failure paths without markdown-it-py or text-inspect")
     args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        return
     if not INSPECTOR.is_file():
         sys.exit("Build the inspector first: cargo build --locked --offline -p text-policy --bin text-inspect")
     if args.record:

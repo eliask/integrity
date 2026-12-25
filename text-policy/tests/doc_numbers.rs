@@ -61,6 +61,67 @@ fn numbers_after<'a>(text: &'a str, marker: &str) -> Vec<(usize, &'a str)> {
     found
 }
 
+fn check_page_numbers(
+    name: &str,
+    text: &str,
+    stable: &str,
+    experimental: &str,
+    format: &str,
+    counts: &str,
+) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let mut check = |marker: &str, expected: &str| {
+        for (line, number) in numbers_after(text, marker) {
+            if number != expected {
+                wrong.push(format!(
+                    "{name}:{line}: \"{marker}{number}\", not {expected}"
+                ));
+            }
+        }
+    };
+    check("experimental tier ", experimental);
+    check("inspection-experimental-", format);
+    // Any other ABI version is the stable one.
+    let lower = text.to_ascii_lowercase();
+    for marker in ["abi version ", "abi, version "] {
+        for (at, _) in lower.match_indices(marker) {
+            if lower[..at].ends_with("experimental ") {
+                let rest = &text[at + marker.len()..];
+                let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                if !number.is_empty() && number != experimental {
+                    let line = text[..at].lines().count();
+                    wrong.push(format!(
+                        "{name}:{line}: experimental ABI {number}, not tier {experimental}"
+                    ));
+                }
+                continue;
+            }
+            let rest = &text[at + marker.len()..];
+            let number: String = rest
+                .char_indices()
+                .take_while(|&(i, c)| {
+                    c.is_ascii_digit()
+                        || (c == '.' && rest[i + 1..].starts_with(|d: char| d.is_ascii_digit()))
+                })
+                .map(|(_, c)| c)
+                .collect();
+            if !number.is_empty() && number != stable {
+                let line = text[..at].lines().count();
+                wrong.push(format!("{name}:{line}: ABI version {number}, not {stable}"));
+            }
+        }
+    }
+    for (line, _) in numbers_after(text, " rules, ") {
+        let line_text = text.lines().nth(line - 1).unwrap();
+        if line_text.contains(" packs, ") && !line_text.contains(counts) {
+            wrong.push(format!(
+                "{name}:{line}: catalogue counts are not \"{counts}\""
+            ));
+        }
+    }
+    wrong
+}
+
 #[test]
 fn documented_versions_and_counts_match_their_sources() {
     let header =
@@ -95,57 +156,45 @@ fn documented_versions_and_counts_match_their_sources() {
             .unwrap_or(&page)
             .display()
             .to_string();
-        let mut check = |marker: &str, expected: &str| {
-            for (line, number) in numbers_after(&text, marker) {
-                if number != expected {
-                    wrong.push(format!(
-                        "{name}:{line}: \"{marker}{number}\", not {expected}"
-                    ));
-                }
-            }
-        };
-        check("experimental tier ", &experimental);
-        check("inspection-experimental-", format);
-        // Any other ABI version is the stable one.
-        let lower = text.to_ascii_lowercase();
-        for marker in ["abi version ", "abi, version "] {
-            for (at, _) in lower.match_indices(marker) {
-                if lower[..at].ends_with("experimental ") {
-                    let rest = &text[at + marker.len()..];
-                    let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
-                    if !number.is_empty() && number != experimental {
-                        let line = text[..at].lines().count();
-                        wrong.push(format!(
-                            "{name}:{line}: experimental ABI {number}, not tier {experimental}"
-                        ));
-                    }
-                    continue;
-                }
-                let rest = &text[at + marker.len()..];
-                let number: String = rest
-                    .char_indices()
-                    .take_while(|&(i, c)| {
-                        c.is_ascii_digit()
-                            || (c == '.' && rest[i + 1..].starts_with(|d: char| d.is_ascii_digit()))
-                    })
-                    .map(|(_, c)| c)
-                    .collect();
-                if !number.is_empty() && number != stable {
-                    let line = text[..at].lines().count();
-                    wrong.push(format!("{name}:{line}: ABI version {number}, not {stable}"));
-                }
-            }
-        }
-        for (line, _) in numbers_after(&text, " rules, ") {
-            let line_text = text.lines().nth(line - 1).unwrap();
-            if line_text.contains(" packs, ") && !line_text.contains(&counts) {
-                wrong.push(format!(
-                    "{name}:{line}: catalogue counts are not \"{counts}\""
-                ));
-            }
-        }
+        wrong.extend(check_page_numbers(
+            &name,
+            &text,
+            &stable,
+            &experimental,
+            format,
+            &counts,
+        ));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[cfg(feature = "edition-u18")]
+fn check_destination_pins(text: &str, edition: text_policy::Edition) -> Result<usize, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut pins = Vec::new();
+    for pair in lines.windows(2) {
+        let (short, pin) = (pair[0].trim(), pair[1].trim());
+        if pin.starts_with("tp1:") && !short.is_empty() && !short.starts_with("tp1:") {
+            let expanded = text_policy::Policy::parse_or_expand(short, edition)
+                .map_err(|error| format!("destinations.md: {short}: {error}"))?;
+            if expanded.as_str() != pin {
+                return Err(format!(
+                    "destinations.md: {short}: expected {pin}, got {}",
+                    expanded.as_str()
+                ));
+            }
+            pins.push(pin);
+        }
+    }
+    for (at, _) in text.match_indices(".ends_with(\"") {
+        let suffix = text[at + 12..].split('"').next().unwrap();
+        if !pins.iter().any(|pin| pin.ends_with(suffix)) {
+            return Err(format!(
+                "destinations.md asserts a pin ending {suffix:?} that no listed pin has"
+            ));
+        }
+    }
+    Ok(pins.len())
 }
 
 /// Each pinned string in destinations.md is what its short form expands to in this build, and
@@ -156,23 +205,52 @@ fn documented_versions_and_counts_match_their_sources() {
 fn the_destination_pins_are_this_builds_expansions() {
     let text =
         std::fs::read_to_string(Path::new(ROOT).join("text-policy/docs/destinations.md")).unwrap();
-    let edition = text_policy::Edition::U18_0_2026;
-    let lines: Vec<&str> = text.lines().collect();
-    let mut pins = Vec::new();
-    for pair in lines.windows(2) {
-        let (short, pin) = (pair[0].trim(), pair[1].trim());
-        if pin.starts_with("tp1:") && !short.is_empty() && !short.starts_with("tp1:") {
-            let expanded = text_policy::Policy::parse_or_expand(short, edition).unwrap();
-            assert_eq!(expanded.as_str(), pin, "destinations.md: {short}");
-            pins.push(pin);
-        }
-    }
-    assert_eq!(pins.len(), 6);
-    for (at, _) in text.match_indices(".ends_with(\"") {
-        let suffix = text[at + 12..].split('"').next().unwrap();
+    let count = check_destination_pins(&text, text_policy::Edition::U18_0_2026).unwrap();
+    assert_eq!(count, 6);
+}
+
+#[test]
+fn doc_number_checks_reject_stale_versions_counts_and_pins() {
+    let wrong = check_page_numbers(
+        "sample.md",
+        "ABI version 9.9\nexperimental tier 99\ninspection-experimental-99\n1 rules, 1 packs, 1 presets\n",
+        "1.0",
+        "7",
+        "3",
+        "32 rules, 4 packs, 3 presets",
+    );
+    assert_eq!(wrong.len(), 4, "{wrong:?}");
+    assert!(wrong.iter().any(|line| line.contains("ABI version 9.9")));
+    assert!(
+        wrong
+            .iter()
+            .any(|line| line.contains("experimental tier 99"))
+    );
+    assert!(
+        wrong
+            .iter()
+            .any(|line| line.contains("inspection-experimental-99"))
+    );
+    assert!(
+        wrong
+            .iter()
+            .any(|line| line.contains("catalogue counts are not"))
+    );
+
+    #[cfg(feature = "edition-u18")]
+    {
+        let edition = text_policy::Edition::U18_0_2026;
+        let bad_pin = "prose@1\ntp1:u18.0.0-e18.0-cldr49-r1:any:0000000000000000\n";
+        assert!(check_destination_pins(bad_pin, edition).is_err());
+        let good_pin = text_policy::Policy::parse_or_expand("prose@1", edition).unwrap();
+        let bad_suffix = format!(
+            "prose@1\n{}\nlet ok = pin.ends_with(\"00000000\");\n",
+            good_pin.as_str()
+        );
         assert!(
-            pins.iter().any(|pin| pin.ends_with(suffix)),
-            "destinations.md asserts a pin ending {suffix:?} that no listed pin has"
+            check_destination_pins(&bad_suffix, edition)
+                .unwrap_err()
+                .contains("no listed pin has")
         );
     }
 }

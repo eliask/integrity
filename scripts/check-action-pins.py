@@ -11,6 +11,7 @@ Usage: check-action-pins.py [FILE ...]   (default: the tracked workflow and exam
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,9 +38,8 @@ def tag_commits(repo: str, tag: str) -> set[str]:
     return peeled or {sha for sha, _ in lines}
 
 
-def main() -> int:
-    files = [Path(arg) for arg in sys.argv[1:]] or tracked_yaml()
-    failures = 0
+def check_files(files: list[Path], *, offline: bool = False, resolve_tag=tag_commits) -> list[str]:
+    errors: list[str] = []
     for path in files:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             where = f"{path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}:{number}"
@@ -47,21 +47,78 @@ def main() -> int:
                 continue  # commented examples, such as `@COMMIT` placeholders
             match = PINNED.match(line)
             if match:
-                repo, sha, tag = match.groups()
-                commits = tag_commits(repo, tag)
-                if sha not in commits:
-                    found = ", ".join(sorted(commits)) or "no such tag"
-                    print(f"{where}: {repo}@{sha} is not {tag} ({found})")
-                    failures += 1
+                if not offline:
+                    repo, sha, tag = match.groups()
+                    commits = resolve_tag(repo, tag)
+                    if sha not in commits:
+                        found = ", ".join(sorted(commits)) or "no such tag"
+                        errors.append(f"{where}: {repo}@{sha} is not {tag} ({found})")
                 continue
             uses = USES.match(line)
             if uses and not uses.group(1).startswith(("./", "docker://")):
-                print(f"{where}: {uses.group(1)} is not pinned as OWNER/REPO@SHA # TAG")
-                failures += 1
-    if failures:
-        print(f"{failures} action pin(s) wrong")
+                errors.append(f"{where}: {uses.group(1)} is not pinned as OWNER/REPO@SHA # TAG")
+    return errors
+
+
+def self_test() -> None:
+    sha_a = "a" * 40
+    sha_b = "b" * 40
+
+    def stub_resolve(repo: str, tag: str) -> set[str]:
+        return {sha_a} if (repo, tag) == ("actions/checkout", "v7.0.1") else set()
+
+    with tempfile.TemporaryDirectory() as scratch:
+        work = Path(scratch)
+        good = work / "good.yml"
+        good.write_text(f"      - uses: actions/checkout@{sha_a} # v7.0.1\n", encoding="utf-8")
+        if errs := check_files([good], resolve_tag=stub_resolve):
+            raise SystemExit(f"self-test: valid pin failed: {errs!r}")
+
+        wrong = work / "wrong.yml"
+        wrong.write_text(f"      - uses: actions/checkout@{sha_b} # v7.0.1\n", encoding="utf-8")
+        errs = check_files([wrong], resolve_tag=stub_resolve)
+        if not any("is not v7.0.1" in e for e in errs):
+            raise SystemExit(f"self-test: wrong SHA: expected 'is not v7.0.1', got {errs!r}")
+
+        unpinned = work / "unpinned.yml"
+        unpinned.write_text("      - uses: actions/checkout@v7\n", encoding="utf-8")
+        errs = check_files([unpinned], resolve_tag=stub_resolve)
+        if not any("is not pinned as OWNER/REPO@SHA # TAG" in e for e in errs):
+            raise SystemExit(f"self-test: unpinned action: expected pin error, got {errs!r}")
+
+        ignored = work / "ignored.yml"
+        ignored.write_text(
+            "      - uses: ./.github/workflows/ci.yml\n"
+            "      - uses: docker://alpine\n"
+            "      # uses: bad/unpinned@v1\n",
+            encoding="utf-8",
+        )
+        if errs := check_files([ignored], resolve_tag=stub_resolve):
+            raise SystemExit(f"self-test: local/docker/commented lines failed: {errs!r}")
+
+    print("check-action-pins.py self-test passed.")
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if args == ["--self-test"]:
+        self_test()
+        return 0
+    offline = False
+    if args[:1] == ["--offline"]:
+        offline = True
+        args = args[1:]
+    files = [Path(arg) for arg in args] or tracked_yaml()
+    errors = check_files(files, offline=offline)
+    for error in errors:
+        print(error)
+    if errors:
+        print(f"{len(errors)} action pin(s) wrong")
         return 1
-    print("every action pin is the commit its tag names")
+    if offline:
+        print("every action pin is formatted as OWNER/REPO@SHA # TAG (offline)")
+    else:
+        print("every action pin is the commit its tag names")
     return 0
 
 

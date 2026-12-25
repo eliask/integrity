@@ -202,6 +202,25 @@ fn pinned_unicode_18_inputs_reproduce_policy_tables() -> io::Result<()> {
 }
 
 #[test]
+fn same_bytes_rejects_differing_files() -> io::Result<()> {
+    let mut temp = TempDir::new()?;
+    let a = temp.path().join("a.rs");
+    let b = temp.path().join("b.rs");
+    fs::write(&a, b"one")?;
+    fs::write(&b, b"two")?;
+    same_bytes(&a, &a)?;
+    let err = match same_bytes(&a, &b) {
+        Ok(()) => return Err(io::Error::other("same_bytes accepted differing files")),
+        Err(err) => err,
+    };
+    assert!(
+        err.to_string().contains("generated output differs"),
+        "unexpected error: {err}"
+    );
+    temp.remove()
+}
+
+#[test]
 fn pinned_unicode_18_inputs_reproduce_unicode_tables() -> io::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bounded-unicode");
     let mut temp = TempDir::new()?;

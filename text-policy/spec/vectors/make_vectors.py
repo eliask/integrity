@@ -66,8 +66,9 @@ def jcs(value):
     raise TypeError(f"unsupported JSON value type: {type(value).__name__}")
 
 
-def edition_manifest():
-    inputs = REPO / "bounded-unicode" / "tools" / "ucd-18.0.0"
+def edition_manifest(inputs=None):
+    if inputs is None:
+        inputs = REPO / "bounded-unicode" / "tools" / "ucd-18.0.0"
     files = {}
     for line in (inputs / "SHA256SUMS").read_text(encoding="ascii").splitlines():
         match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9_-]+\.[A-Za-z0-9]+)", line)
@@ -429,10 +430,37 @@ def policy_string_examples():
     }
 
 
+def self_test():
+    import tempfile
+
+    def require_raises(fn, needle, case):
+        try:
+            fn()
+        except ValueError as err:
+            if needle in str(err):
+                return
+            raise SystemExit(f"self-test: {case}: expected ValueError containing {needle!r}, got {err!r}") from None
+        raise SystemExit(f"self-test: {case}: expected ValueError containing {needle!r}, did not raise")
+
+    with tempfile.TemporaryDirectory() as scratch:
+        tmp = Path(scratch)
+        (tmp / "a.txt").write_bytes(b"actual content\n")
+        (tmp / "SHA256SUMS").write_text(f"{'0' * 64}  a.txt\n", encoding="ascii")
+        require_raises(lambda: edition_manifest(tmp), "checksum mismatch", "bad SHA256SUMS digest")
+
+    require_raises(lambda: jcs(MAX_INTEGER + 1), "interoperable range", "integer past 2^53-1")
+    require_raises(lambda: quote("\ud800"), "Unicode scalar", "lone surrogate in JCS string")
+    print("make_vectors.py self-test passed.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true", help="check failure paths without regenerating vectors")
     parser.add_argument("output", nargs="?", type=Path, default=HERE / "vectors.json")
     args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        return
     manifest = edition_manifest()
     vectors = {
         "edition": {"manifest": manifest, **digest_vector(EDITION_DOMAIN, manifest)},

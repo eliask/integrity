@@ -122,10 +122,31 @@ def write_outputs(files: dict[str, bytes]) -> None:
     SUMS.write_text("".join(lines), encoding="utf-8")
 
 
+def self_test() -> None:
+    try:
+        strip_custom_sections(b"bad")
+    except SystemExit as err:
+        if "not a version 1 WebAssembly module" not in str(err):
+            raise SystemExit(f"self-test: unexpected error {err!r}") from None
+    else:
+        raise SystemExit("self-test: bad wasm header did not fail")
+    custom = bytes([0, 3, 1, ord("a"), 0])
+    type_sec = bytes([1, 1, 0])
+    minimal = b"\0asm\x01\0\0\0" + custom + type_sec
+    got = strip_custom_sections(minimal)
+    if got != b"\0asm\x01\0\0\0" + type_sec:
+        raise SystemExit(f"self-test: expected stripped wasm, got {got!r}")
+    print("build-extension.py self-test passed.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--self-test", action="store_true", help="check WASM header refusal and stripping")
     parser.add_argument("--skip-cargo", action="store_true", help="reuse the WebAssembly module from the last build")
     args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        return 0
     if not args.skip_cargo:
         build_wasm()
     files = assemble()

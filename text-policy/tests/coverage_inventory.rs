@@ -87,6 +87,41 @@ fn is_scalar(cp: u32) -> bool {
     !(0xD800..=0xDFFF).contains(&cp)
 }
 
+fn diff_inventory_counts(
+    actual: &BTreeMap<String, u64>,
+    expected: &BTreeMap<String, u64>,
+) -> Vec<String> {
+    let mut diffs = Vec::new();
+    for (id, count) in actual {
+        match expected.get(id) {
+            Some(want) if want == count => {}
+            Some(want) => diffs.push(format!("{id}: actual {count}, expected {want}")),
+            None => diffs.push(format!("{id}: unexpected count {count}")),
+        }
+    }
+    for (id, want) in expected {
+        if !actual.contains_key(id) {
+            diffs.push(format!("{id}: missing (expected {want})"));
+        }
+    }
+    diffs
+}
+
+#[test]
+fn inventory_count_comparison_rejects_mismatch() {
+    let expected = BTreeMap::from([("prop/gc/Lu@1".to_owned(), 10u64)]);
+    let mut actual = expected.clone();
+    assert!(diff_inventory_counts(&actual, &expected).is_empty());
+    actual.insert("prop/gc/Lu@1".to_owned(), 11);
+    let diffs = diff_inventory_counts(&actual, &expected);
+    assert!(
+        diffs
+            .iter()
+            .any(|line| line.contains("prop/gc/Lu@1") && line.contains("11")),
+        "unexpected diffs: {diffs:?}"
+    );
+}
+
 #[test]
 fn category_script_and_extension_counts_match_the_ucd_files() {
     let (scalars, counts) = inventory_counts();
@@ -167,7 +202,8 @@ fn category_script_and_extension_counts_match_the_ucd_files() {
         .filter(|&(id, &n)| (id.starts_with("prop/gc/") || id.starts_with("script/")) && n > 0)
         .map(|(id, &n)| (id.clone(), n))
         .collect();
-    assert_eq!(actual, expected);
+    let diffs = diff_inventory_counts(&actual, &expected);
+    assert!(diffs.is_empty(), "{}", diffs.join("\n"));
     let sum = |prefix: &str| -> u64 {
         counts
             .iter()
