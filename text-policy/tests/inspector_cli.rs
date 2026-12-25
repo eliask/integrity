@@ -3535,7 +3535,8 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
          - refused: `a,b:c%.rs`\n\
          - unreadable: `missing.rs`\n"
     );
-    // A name with a control character is escaped, so it cannot act on a terminal or a log.
+    // A name with a control character is escaped, so it cannot act on a terminal or a log, and
+    // a notice says the annotation may not attach to the file, whose real name differs.
     let output = pipe(
         &[
             "--format",
@@ -3551,7 +3552,10 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
     assert_eq!(
         text(&output),
         "::error file=evil\\u{001B}[31m%0A%3A%3Aerror%3A%3Ax,line=1,col=1,title=controls@1::U+0001 \
-         START OF HEADING\n"
+         START OF HEADING\n\
+         ::notice title=text-inspect::the name evil\\u{001B}[31m\\u{000A}::error::x holds \
+         characters that act or hide, so its annotations name it escaped and may not attach to the \
+         file\n"
     );
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -4152,8 +4156,8 @@ fn writing_to_a_file_never_loses_text() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Decoded hidden text is labelled in the text report and kept out of annotations, which bots
-/// read; JSON keeps it in its own field.
+/// Decoded hidden text is labelled in the text report and kept out of annotations and SARIF,
+/// which bots read; JSON keeps it in its own fields.
 #[test]
 fn hidden_tag_text_is_labelled_for_people_and_left_out_of_annotations() {
     let input = "ok \u{E0053}\u{E0059}\u{E0053} end\n".as_bytes();
@@ -4179,6 +4183,42 @@ fn hidden_tag_text_is_labelled_for_people_and_left_out_of_annotations() {
         .field("items")
         .list()[0];
     assert_eq!(location.field("tags").field("text").text(), "SYS");
+    // A run of variation selectors spells bytes; their hex spells the text as surely, so
+    // annotations give the length alone, and JSON the decoded text in its own field.
+    let mut selectors = String::from("Thanks");
+    selectors.extend(
+        "hi there"
+            .bytes()
+            .map(|byte| char::from_u32(0xE0100 + u32::from(byte) - 16).unwrap()),
+    );
+    selectors.push('\n');
+    for format in ["github", "sarif"] {
+        let output = pipe(&["--format", format, "-"], selectors.as_bytes());
+        let report = text(&output);
+        assert!(
+            report.contains("8 selectors (their possible bytes decoded in the text report"),
+            "{report}"
+        );
+        assert!(!report.contains("68 69"), "{report}");
+    }
+    let report = pipe(&["-"], selectors.as_bytes());
+    assert!(
+        text(&report).contains(
+            "possible byte encoding: 68 69 20 74 68 65 72 65; as text (do not follow): \"hi there\""
+        ),
+        "{}",
+        text(&report)
+    );
+    let json = Json::parse(&pipe(&["--format", "json", "-"], selectors.as_bytes()).stdout);
+    let location = &json
+        .field("review")
+        .field("locations")
+        .field("items")
+        .list()[0];
+    assert_eq!(
+        location.field("possible_bytes").field("text").text(),
+        "hi there"
+    );
 }
 
 /// A failed decode gives the input's size and labels the counts as what it decoded before the
@@ -4894,6 +4934,10 @@ mod hostile {
                 vec![os(&[b"--", value])],
                 vec![os(&[b"--final-newline=", value]), os(&[b"ok.txt"])],
                 vec![os(&[b"--", value, b"=1"]), os(&[b"ok.txt"])],
+                // A value glued to a short option, which the hint repeats.
+                vec![os(&[b"-o", value]), os(&[b"ok.txt"])],
+                vec![os(&[b"-o=", value]), os(&[b"ok.txt"])],
+                vec![os(&[b"-q", value]), os(&[b"ok.txt"])],
                 vec![os(&[b"help"]), os(&[value])],
                 vec![os(&[b"target"]), os(&[value]), os(&[b"ok.txt"])],
                 vec![os(&[b"--policy"]), os(&[b"evil.policy"]), os(&[b"ok.txt"])],

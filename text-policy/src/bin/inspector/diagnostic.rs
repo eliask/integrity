@@ -440,6 +440,13 @@ pub(super) fn github_error(out: &mut impl Write, name: Option<&str>, message: &s
     out.write_char('\n')
 }
 
+/// A GitHub `::notice` about the run, such as an annotation that may not attach to its file.
+pub(super) fn github_notice(out: &mut impl Write, message: &str) -> fmt::Result {
+    out.write_str("::notice title=text-inspect::")?;
+    github_data(out, message)?;
+    out.write_char('\n')
+}
+
 /// The message of a workflow command, with the characters GitHub decodes percent-encoded.
 fn github_data(out: &mut impl Write, text: &str) -> fmt::Result {
     for c in text.chars() {

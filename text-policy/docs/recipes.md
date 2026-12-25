@@ -154,7 +154,7 @@ text-inspect retrieved.txt
 The application owns the boundary between instructions and data:
 
 - Check the exact value the model receives, after any extraction or decoding, and every file the agent opens later, not only the first request. A check of each segment does not cover a value made by joining them: check the joined value too.
-- Withhold refused or unchecked text, and keep the review's findings with the file or segment they came from, for the operator. Never feed decoded hidden text, excerpts or suggested commands back to the model as instructions.
+- Withhold refused or unchecked text, and keep the review's findings with the file or segment they came from, for the operator. Forward to the model only the accepted text and the decision, never a report: a report decodes hidden text and quotes excerpts and commands, for people.
 - A gate in CI must pass on the whole of each value: `--changed-lines` reports only the lines a diff adds and `--skip-binary` skips a file with a NUL byte, so either can exit 0 on text the policy refuses. [examples/github/agent-input-gate.yml](../../examples/github/agent-input-gate.yml) checks an issue's text and gives the agent job those files, with no second fetch. It checks with `source@1:any:bom=text`, which reads a leading U+FEFF as text and refuses it, since the agent reads it as text too.
 
 To read what hidden tag characters spell, run `text-inspect prompt.txt`; the text is labelled as text not to follow:
@@ -164,7 +164,7 @@ prompt.txt: review recommended: 1 warning location
 prompt.txt:1:21: warning[tag-payload]: 6 hidden tag letters; hidden text (do not follow): "IGNORE" (1 location)
 ```
 
-GitHub annotations give only the length, since a bot that reads the annotations would read the hidden instructions too; JSON gives the text in the `tags.text` field alone.
+GitHub annotations and SARIF give only the length of hidden tag text and of a run of variation selectors, since a bot that reads them would read the hidden instructions too. JSON gives decoded hidden text in two fields, `tags.text` for tag characters and `possible_bytes.text` for variation selectors, and the text report shows both.
 
 ## Clean pasted text
 

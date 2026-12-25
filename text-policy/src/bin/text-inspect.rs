@@ -732,11 +732,24 @@ fn unknown_option(arg: &OsStr) -> String {
     {
         let first = format!("-{}", letters.chars().next().unwrap_or('-'));
         if SHORT.iter().any(|&(short, _)| short == first) && !Path::new(arg).exists() {
+            // The value is the user's, so it is quoted and escaped like any other.
+            let rest = letters.get(1..).unwrap_or_default();
             let advice = if first == "-o" {
-                format!("give the path after a space, as -o {}", &letters[1..])
+                let path = rest.strip_prefix('=').unwrap_or(rest);
+                format!(
+                    "give the path after a space, as -o {}",
+                    change_list::shell_line(&[path.as_bytes()])
+                )
             } else {
-                let each: Vec<String> = letters.chars().map(|c| format!("-{c}")).collect();
-                format!("give each on its own, as {}", each.join(" "))
+                let each: Vec<Vec<u8>> = letters
+                    .chars()
+                    .map(|c| format!("-{c}").into_bytes())
+                    .collect();
+                let each: Vec<&[u8]> = each.iter().map(Vec::as_slice).collect();
+                format!(
+                    "give each on its own, as {}",
+                    change_list::shell_line(&each)
+                )
             };
             return format!(
                 "unknown option {}: short options do not combine; {advice}",
@@ -3533,8 +3546,26 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             let annotated = out
                 .as_bytes()
                 .split(|&b| b == b'\n')
-                .filter(|line| line.starts_with(b"::error ") || line.starts_with(b"::warning "));
-            tally.annotations += u64::try_from(annotated.count()).unwrap_or(u64::MAX);
+                .filter(|line| line.starts_with(b"::error ") || line.starts_with(b"::warning "))
+                .count();
+            tally.annotations += u64::try_from(annotated).unwrap_or(u64::MAX);
+            // A name escaped for safety is not the file's real name, so GitHub may not place
+            // the annotations on the file; say so rather than let them float unexplained.
+            let bytes = source.name.as_encoded_bytes();
+            let escaped = source
+                .name
+                .to_str()
+                .is_none_or(|raw| raw != diagnostic::github_name(bytes));
+            if annotated > 0 && escaped {
+                let _ = diagnostic::github_notice(
+                    &mut out,
+                    &format!(
+                        "the name {} holds characters that act or hide, so its annotations name \
+                         it escaped and may not attach to the file",
+                        diagnostic::display_name(bytes, shown::Shown::BROWSER)
+                    ),
+                );
+            }
         }
         if deliver {
             let bytes = out.as_bytes();

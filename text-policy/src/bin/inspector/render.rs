@@ -3616,6 +3616,13 @@ fn location_sample(
     }
     if let Some(bytes) = location.possible_bytes() {
         write!(out, "{} selector{}", bytes.length(), s(bytes.length()))?;
+        // The bytes in hex spell the text as surely as the text does.
+        if !decoded && !bytes.bytes().is_empty() {
+            return out.write_str(
+                " (their possible bytes decoded in the text report and the JSON \
+                 possible_bytes field)",
+            );
+        }
         // A run that encodes no byte has no encoding to show.
         if !bytes.bytes().is_empty() {
             out.write_str("; possible byte encoding:")?;
