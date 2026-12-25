@@ -7121,3 +7121,112 @@ fn runs_are_listed_once_and_a_batch_ends_with_what_to_act_on() {
     .to_owned();
     assert_eq!(github.matches("::error ").count(), 1, "{github}");
 }
+
+/// Every write path refuses another name of its target, as --in-place does, and a directory by
+/// name; a named pipe under --skip-binary is not read; facts prints its help wherever --help
+/// stands; a usage error names the form that works; a checksum mismatch gives the checksum.
+#[cfg(unix)]
+#[test]
+fn messages_name_the_form_that_works_and_writes_never_follow_a_link() {
+    let dir = scratch(
+        "names-and-links",
+        &[("fix.txt", b"ok\n"), ("tgt.txt", b"OLD\n")],
+    );
+    std::os::unix::fs::symlink("tgt.txt", dir.join("lnk.txt")).unwrap();
+    std::fs::hard_link(dir.join("tgt.txt"), dir.join("hl.txt")).unwrap();
+    std::fs::create_dir(dir.join("nodir")).unwrap();
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+    let stderr = |output: &Output| String::from_utf8_lossy(&output.stderr).into_owned();
+    for (target, why) in [
+        (
+            "lnk.txt",
+            "-o \"lnk.txt\" is a symbolic link, which writing would replace rather than follow",
+        ),
+        ("hl.txt", "-o \"hl.txt\" has 2 hard links"),
+        ("nodir", "-o \"nodir\" is a directory"),
+    ] {
+        let output = run(&[
+            "--policy",
+            "prose@1",
+            "-o",
+            target,
+            "--overwrite",
+            "fix.txt",
+        ]);
+        assert_eq!(output.status.code(), Some(2), "{target}");
+        assert!(
+            stderr(&output).contains(why),
+            "{target}: {}",
+            stderr(&output)
+        );
+    }
+    let directory = run(&["--policy", "prose@1", "-o", "nodir", "fix.txt"]);
+    assert!(stderr(&directory).contains("-o \"nodir\" is a directory"));
+    assert_eq!(std::fs::read(dir.join("tgt.txt")).unwrap(), b"OLD\n");
+    let fifo = dir.join("ff");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|status| status.success())
+    );
+    // Nothing writes to the pipe: a run that read it would wait for ever.
+    let skipped = run(&["--skip-binary", "ff"]);
+    assert_eq!(skipped.status.code(), Some(0));
+    assert_eq!(
+        text(&skipped),
+        "ff: not checked: not a regular file (a named pipe)\n"
+    );
+    let help = run(&["facts", "--bogus", "--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    assert!(
+        text(&help).starts_with("Count what texts contain"),
+        "{}",
+        text(&help)
+    );
+    let print = run(&["--print-policy-string", "prose@1"]);
+    assert!(
+        stderr(&print).contains("as text-inspect --print-policy-string --policy prose@1"),
+        "{}",
+        stderr(&print)
+    );
+    let pinned = text(&run(&["--print-policy-string", "--policy", "prose@1"]))
+        .trim()
+        .to_owned();
+    let (body, real) = pinned.rsplit_once(':').unwrap();
+    let bad = format!("{body}:0000000000000000");
+    let mismatch = run(&["--policy-string", &bad, "fix.txt"]);
+    assert!(
+        stderr(&mismatch).contains(&format!("whose checksum is \"{real}\"")),
+        "{}",
+        stderr(&mismatch)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A suggested command reads the input as the check did: it repeats --encoding, and for
+/// standard input names the file --stdin-filename gave.
+#[test]
+fn a_suggested_command_repeats_the_input_options() {
+    let utf16: &[u8] = b"H\0i\0 \0\x0B\x20x\0\n\0";
+    let report = text(&pipe(
+        &["--policy", "source@1", "--encoding", "utf16le", "-"],
+        utf16,
+    ))
+    .to_owned();
+    assert!(
+        report.contains("text-inspect clean --policy source@1 --encoding utf16le --remove unexpected-invisibles -"),
+        "{report}"
+    );
+    let named = text(&pipe(
+        &["--policy", "source@1", "--stdin-filename", "src/b.py", "-"],
+        "x\u{202E}y\n".as_bytes(),
+    ))
+    .to_owned();
+    assert!(
+        named.contains("  to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls src/b.py\n"),
+        "{named}"
+    );
+    let json = Json::parse(&pipe(&["--format", "json", "-"], b"hi\n").stdout);
+    assert_eq!(json.field("path").text(), "<stdin>");
+}
