@@ -188,13 +188,51 @@ def _first_diff_detail(diffs: list[tuple[str, Any, Any]], old_doc: dict[str, Any
     if len(patterns) > 8:
         parts.append(f"+{len(patterns) - 8}more")
 
-    # Add location-level reason context when review locations differ.
+    # Add location-level reason context when review locations differ, or admission context otherwise.
     old_rev = old_doc.get("review") if isinstance(old_doc.get("review"), dict) else old_doc
     new_rev = new_doc.get("review") if isinstance(new_doc.get("review"), dict) else new_doc
+    has_review = isinstance(old_doc.get("review"), dict) or isinstance(new_doc.get("review"), dict) or isinstance(old_rev.get("reasons"), list) or isinstance(new_rev.get("reasons"), list)
     old_out = old_rev.get("outcome")
     new_out = new_rev.get("outcome")
     if old_out != new_out:
         parts.append(f"outcome:{old_out}->{new_out}")
+
+    if not has_review:
+        top_old_out = old_doc.get("outcome")
+        top_new_out = new_doc.get("outcome")
+        if top_old_out != top_new_out and f"outcome:{top_old_out}->{top_new_out}" not in parts:
+            parts.append(f"outcome:{top_old_out}->{top_new_out}")
+        old_ref = old_doc.get("refusal") if isinstance(old_doc.get("refusal"), dict) else {}
+        new_ref = new_doc.get("refusal") if isinstance(new_doc.get("refusal"), dict) else {}
+        old_at = old_ref.get("at")
+        new_at = new_ref.get("at")
+        if old_at != new_at:
+            parts.append(f"refusal.at:{old_at}->{new_at}")
+        old_viols = old_ref.get("violations", []) if isinstance(old_ref.get("violations"), list) else []
+        new_viols = new_ref.get("violations", []) if isinstance(new_ref.get("violations"), list) else []
+        for p, ov, nv in diffs:
+            if ".refusal.violations[" in p:
+                idx_s = p.split(".refusal.violations[", 1)[1].split("]", 1)[0]
+                if idx_s.isdigit():
+                    idx = int(idx_s)
+                    o_r = old_viols[idx].get("rule") or old_viols[idx].get("subject") if idx < len(old_viols) and isinstance(old_viols[idx], dict) else "?"
+                    n_r = new_viols[idx].get("rule") or new_viols[idx].get("subject") if idx < len(new_viols) and isinstance(new_viols[idx], dict) else "?"
+                    parts.append(f"viol_rule:{o_r}/{n_r}")
+                    break
+            elif ".accepted.repairs[" in p:
+                old_reps = old_doc.get("accepted", {}).get("repairs", []) if isinstance(old_doc.get("accepted"), dict) else []
+                new_reps = new_doc.get("accepted", {}).get("repairs", []) if isinstance(new_doc.get("accepted"), dict) else []
+                idx_s = p.split(".accepted.repairs[", 1)[1].split("]", 1)[0]
+                if idx_s.isdigit():
+                    idx = int(idx_s)
+                    o_r = old_reps[idx].get("rule") if idx < len(old_reps) and isinstance(old_reps[idx], dict) else "?"
+                    n_r = new_reps[idx].get("rule") if idx < len(new_reps) and isinstance(new_reps[idx], dict) else "?"
+                    parts.append(f"repair_rule:{o_r}/{n_r}")
+                    break
+            elif p.endswith(".error") or p.endswith(".exit") or p.endswith("._rc") or p.endswith(".stdout"):
+                parts.append(f"{p}:{ov}->{nv}")
+                break
+        return "|".join(parts)
 
     old_reasons = dict(
         (r.get("reason"), r.get("locations"))
@@ -1061,6 +1099,156 @@ def generate_synthetics() -> list[tuple[str, bytes]]:
     return samples
 
 
+def build_single_args(
+    inspect_args: list[str],
+    replace_inspect_args: bool,
+    findings: int,
+    max_bytes: int,
+    extra_args: list[str],
+) -> list[str]:
+    """Build single-file `--format json --detail` arguments preserving pass-through flags."""
+    if replace_inspect_args:
+        out: list[str] = []
+        i = 0
+        saw_format = False
+        while i < len(inspect_args):
+            tok = inspect_args[i]
+            if tok == "--format" and i + 1 < len(inspect_args):
+                fmt = inspect_args[i + 1]
+                out.extend(["--format", "json" if fmt == "jsonl" else fmt])
+                saw_format = True
+                i += 2
+                continue
+            if tok.startswith("--format="):
+                fmt = tok.split("=", 1)[1]
+                out.append("--format=json" if fmt == "jsonl" else tok)
+                saw_format = True
+                i += 1
+                continue
+            out.append(tok)
+            i += 1
+        if not saw_format:
+            out.extend(["--format", "json"])
+        return out
+    return [
+        "--format",
+        "json",
+        "--detail",
+        "--findings",
+        str(findings),
+        "--input-bytes",
+        str(max_bytes),
+        *extra_args,
+    ]
+
+
+def _write_args_from_inspect_args(inspect_args: list[str]) -> list[str]:
+    """Strip report-formatting/batch flags and append `--write -` for byte comparison."""
+    drop_with_val = {"--format", "--findings", "--files-from", "--report-bytes", "--github-level", "--color", "--changed-lines"}
+    drop_flag = {"--detail", "--full-source", "--null", "--quiet", "-q", "--write", "--in-place", "--overwrite"}
+    out: list[str] = []
+    i = 0
+    while i < len(inspect_args):
+        tok = inspect_args[i]
+        if tok == "--":
+            break
+        if tok in drop_with_val:
+            i += 2
+            continue
+        if any(tok.startswith(f"{flag}=") for flag in drop_with_val):
+            i += 1
+            continue
+        if tok in drop_flag:
+            i += 1
+            continue
+        out.append(tok)
+        i += 1
+    out.extend(["--write", "-"])
+    return out
+
+
+def _compare_one_write_stdin(
+    old_bin: str,
+    new_bin: str,
+    cmd_args: list[str],
+    data: bytes,
+    timeout: int,
+) -> tuple[str, Any]:
+    try:
+        po = _run_binary(old_bin, cmd_args, data, timeout)
+    except subprocess.TimeoutExpired:
+        return ("error", f"old binary timed out after {timeout}s")
+    try:
+        pn = _run_binary(new_bin, cmd_args, data, timeout)
+    except subprocess.TimeoutExpired:
+        return ("error", f"new binary timed out after {timeout}s")
+    if po.returncode == pn.returncode and po.stdout == pn.stdout:
+        return ("match", None)
+    diffs: list[tuple[str, Any, Any]] = []
+    if po.returncode != pn.returncode:
+        diffs.append(("$._rc", po.returncode, pn.returncode))
+    if po.stdout != pn.stdout:
+        # Find first differing byte offset for compact context.
+        min_len = min(len(po.stdout), len(pn.stdout))
+        first = min_len
+        for idx in range(min_len):
+            if po.stdout[idx] != pn.stdout[idx]:
+                first = idx
+                break
+        lo = max(0, first - 12)
+        hi_o = min(len(po.stdout), first + 24)
+        hi_n = min(len(pn.stdout), first + 24)
+        diffs.append(
+            (
+                "$.stdout",
+                f"len={len(po.stdout)} @{first}: {escape_bytes(po.stdout[lo:hi_o], limit=120)}",
+                f"len={len(pn.stdout)} @{first}: {escape_bytes(pn.stdout[lo:hi_n], limit=120)}",
+            )
+        )
+    parts: list[str] = ["write_stdin"]
+    if po.returncode != pn.returncode:
+        parts.append(f"rc:{po.returncode}->{pn.returncode}")
+    if po.stdout != pn.stdout:
+        parts.append(f"bytes:{len(po.stdout)}->{len(pn.stdout)}")
+    return ("diff", ("|".join(parts), diffs, {"old_stderr": escape_bytes(po.stderr, 160), "new_stderr": escape_bytes(pn.stderr, 160)}))
+
+
+def compare_write_stdin(
+    recorder: DiffRecorder,
+    corpus: str,
+    old_bin: str,
+    new_bin: str,
+    cmd_args: list[str],
+    entries: list[tuple[str, bytes]],
+    max_bytes: int,
+    timeout: int,
+    workers: int = 8,
+) -> None:
+    """Compare `[bin, *cmd_args]` exit codes and exact stdout bytes on stdin."""
+    filtered: list[tuple[str, bytes]] = []
+    for lid, data in entries:
+        if len(data) > max_bytes:
+            recorder.record_skip(corpus)
+        else:
+            filtered.append((lid, data))
+    if not filtered:
+        return
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        futures = [
+            (lid, data, pool.submit(_compare_one_write_stdin, old_bin, new_bin, cmd_args, data, timeout))
+            for lid, data in filtered
+        ]
+        for lid, data, fut in futures:
+            kind, payload = fut.result()
+            if kind == "match":
+                recorder.record_match(corpus)
+            elif kind == "error":
+                recorder.record_error(corpus, str(payload), lid)
+            else:
+                sig, diffs, extra = payload
+                recorder.record_diff(corpus, lid, sig, diffs, data, extra)
+
+
 def compare_ffi_reviews(
     recorder: DiffRecorder,
     corpus: str,
@@ -1279,6 +1467,62 @@ def run_self_test() -> int:
         rec_to = DiffRecorder()
         compare_batch_files(rec_to, "to", str(m_old), str(m_sleep), [], [("ok", f_ok)], timeout=1)
         assert rec_to.counts["to"]["errors"] == 1
+
+        # 3b. --write-stdin comparison (matching bytes, differing bytes, differing exit code).
+        w_ok = tmp / "w_ok.py"
+        w_ok.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "sys.stdout.buffer.write(sys.stdin.buffer.read())\n",
+            encoding="utf-8",
+        )
+        w_ok.chmod(0o755)
+        w_diff = tmp / "w_diff.py"
+        w_diff.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "b = sys.stdin.buffer.read()\n"
+            "if b == b'bad':\n"
+            "    sys.stdout.buffer.write(b'BAD')\n"
+            "elif b == b'rc':\n"
+            "    sys.exit(1)\n"
+            "else:\n"
+            "    sys.stdout.buffer.write(b)\n",
+            encoding="utf-8",
+        )
+        w_diff.chmod(0o755)
+        rec_w = DiffRecorder()
+        compare_write_stdin(
+            rec_w,
+            "write",
+            str(w_ok),
+            str(w_diff),
+            ["--policy", "prose@1", "--write", "-"],
+            [("ok", b"hello"), ("bad", b"bad"), ("rc", b"rc")],
+            max_bytes=16,
+            timeout=10,
+            workers=2,
+        )
+        assert rec_w.counts["write"]["compared"] == 3
+        assert rec_w.counts["write"]["matched"] == 1
+        assert rec_w.counts["write"]["diff"] == 2
+        assert _write_args_from_inspect_args(
+            ["--format", "jsonl", "--detail", "--findings", "100", "--input-bytes", "4096", "--policy", "prose@1", "--refuse-hidden-deletions"]
+        ) == ["--input-bytes", "4096", "--policy", "prose@1", "--refuse-hidden-deletions", "--write", "-"]
+        assert build_single_args(
+            ["--format", "jsonl", "--detail", "--policy", "label@1"],
+            replace_inspect_args=True,
+            findings=100,
+            max_bytes=4096,
+            extra_args=[],
+        ) == ["--format", "json", "--detail", "--policy", "label@1"]
+        assert build_single_args(
+            [],
+            replace_inspect_args=False,
+            findings=100,
+            max_bytes=4096,
+            extra_args=["--policy", "source@1"],
+        ) == ["--format", "json", "--detail", "--findings", "100", "--input-bytes", "4096", "--policy", "source@1"]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1313,6 +1557,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--inspect-arg", action="append", default=[], help="Extra argument passed to text-inspect.")
     parser.add_argument("--replace-inspect-args", action="store_true", help="Use only --inspect-arg / trailing args instead of default --format jsonl --detail ...")
     parser.add_argument("--json-single", action="store_true", help="Also run --format json --detail (single-file mode) on fixtures/synthetics.")
+    parser.add_argument("--write-stdin", action="store_true", help="Compare `--write -` exit codes and stdout bytes on stdin.")
+    parser.add_argument("--write-workers", type=int, default=8, help="Parallel worker pairs for --write-stdin.")
+    parser.add_argument("--write-max-records", type=int, default=2000, help="Max sampled FLORES lines and repo blobs for --write-stdin.")
     parser.add_argument("--old-ffi", help="Path to old libtext_policy_ffi.so for Medium::String/File review comparison.")
     parser.add_argument("--new-ffi", help="Path to new libtext_policy_ffi.so for Medium::String/File review comparison.")
     parser.add_argument("--ffi-binding-dir", default="text-policy-ffi/bindings/python")
@@ -1416,15 +1663,13 @@ def main(argv: list[str] | None = None) -> int:
 
     # 4. Single-file --format json --detail
     if args.json_single:
-        single_args = [
-            "--format",
-            "json",
-            "--detail",
-            "--findings",
-            str(args.findings),
-            "--input-bytes",
-            str(args.max_bytes),
-        ]
+        single_args = build_single_args(
+            inspect_args,
+            args.replace_inspect_args,
+            args.findings,
+            args.max_bytes,
+            [*args.inspect_arg, *extra],
+        )
         # Representative subset: all attention/audit/edge cases + 1 size per worst-case class.
         single_pool = [(lid, b) for lid, b in fix_utf8 if lid.startswith(("attention/", "audit/", "vector/"))][:120]
         single_pool.extend([(lid, b) for lid, b in syns if lid.startswith("het/")][:120])
@@ -1442,6 +1687,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # 5. FLORES-200 whole and lines
     flores_sample_lines: list[tuple[str, bytes]] = []
+    flores_whole_bytes: list[tuple[str, bytes]] = []
     if args.flores:
         whole_files, lines_iter = iter_flores(Path(args.flores), args.flores_mode)
         if whole_files:
@@ -1453,6 +1699,8 @@ def main(argv: list[str] | None = None) -> int:
                         recorder.record_skip("flores-whole")
                     else:
                         chunk.append((lid, p))
+                        if args.write_stdin:
+                            flores_whole_bytes.append((lid, p.read_bytes()))
                 compare_batch_files(recorder, "flores-whole", args.old, args.new, inspect_args, chunk, args.timeout)
         if args.flores_mode in ("lines", "both"):
             log("flores-lines: comparing all lines in batches")
@@ -1467,22 +1715,57 @@ def main(argv: list[str] | None = None) -> int:
             log(f"flores-lines done: {recorder.counts.get('flores-lines', {})}")
 
     # 6. Repo corpus deterministic sample
+    repo_sample_bytes: list[tuple[str, bytes]] = []
     if args.repo_corpus_clones:
         log(f"repo-corpus: sampling up to {args.repo_sample_size} blobs (max {args.max_bytes} B) from {args.repo_corpus_clones}")
         selected = sample_repo_corpus(Path(args.repo_corpus_clones), args.repo_sample_size, args.max_bytes)
         log(f"repo-corpus: selected {len(selected)} blobs across clones")
+
+        def tap_repo() -> Iterator[tuple[str, bytes]]:
+            step = max(1, len(selected) // max(1, args.write_max_records))
+            for idx, item in enumerate(iter_repo_blobs(selected, args.max_bytes)):
+                if args.write_stdin and idx % step == 0 and len(repo_sample_bytes) < args.write_max_records:
+                    repo_sample_bytes.append(item)
+                yield item
+
         compare_bytes_batches(
             recorder,
             "repo-corpus",
             args.old,
             args.new,
             inspect_args,
-            iter_repo_blobs(selected, args.max_bytes),
+            tap_repo(),
             args.max_bytes,
             args.batch_size,
             args.timeout,
         )
         log(f"repo-corpus done: {recorder.counts.get('repo-corpus', {})}")
+
+    # 6b. `--write -` exact stdout byte comparison
+    if args.write_stdin:
+        write_args = _write_args_from_inspect_args(inspect_args)
+        if fix_utf8:
+            log(f"write-stdin/fixtures: comparing {len(fix_utf8)} inputs")
+            compare_write_stdin(recorder, "write-stdin/fixtures", args.old, args.new, write_args, fix_utf8, args.max_bytes, args.timeout, args.write_workers)
+        for enc in ("utf16le", "utf16be"):
+            enc_items = [(lid, b) for lid, e, b in fix_utf16 if e == enc]
+            if enc_items:
+                enc_args = [*write_args, "--encoding", enc]
+                log(f"write-stdin/{enc}: comparing {len(enc_items)} inputs")
+                compare_write_stdin(recorder, f"write-stdin/{enc}", args.old, args.new, enc_args, enc_items, args.max_bytes, args.timeout, args.write_workers)
+        if syns:
+            log(f"write-stdin/synthetic: comparing {len(syns)} inputs")
+            compare_write_stdin(recorder, "write-stdin/synthetic", args.old, args.new, write_args, syns, args.max_bytes, args.timeout, args.write_workers)
+        if flores_whole_bytes:
+            log(f"write-stdin/flores-whole: comparing {len(flores_whole_bytes)} inputs")
+            compare_write_stdin(recorder, "write-stdin/flores-whole", args.old, args.new, write_args, flores_whole_bytes, args.max_bytes, args.timeout, args.write_workers)
+        if flores_sample_lines:
+            sample = flores_sample_lines[: args.write_max_records]
+            log(f"write-stdin/flores-lines: comparing {len(sample)} sampled lines")
+            compare_write_stdin(recorder, "write-stdin/flores-lines", args.old, args.new, write_args, sample, args.max_bytes, args.timeout, args.write_workers)
+        if repo_sample_bytes:
+            log(f"write-stdin/repo-corpus: comparing {len(repo_sample_bytes)} sampled blobs")
+            compare_write_stdin(recorder, "write-stdin/repo-corpus", args.old, args.new, write_args, repo_sample_bytes, args.max_bytes, args.timeout, args.write_workers)
 
     # 7. FFI Medium::String and Medium::File comparison
     if args.old_ffi and args.new_ffi:
