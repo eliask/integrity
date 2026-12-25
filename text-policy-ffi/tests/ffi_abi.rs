@@ -1266,7 +1266,21 @@ fn apply_vector(builder: *mut TpPolicyBuilder, entry: &JcsValue) {
         Some(JcsValue::Array(packs)) => {
             for pack in packs {
                 let pack = pack.as_str().unwrap_or_default();
-                assert_eq!(apply(builder, Set::Pack(pack)), TP_STATUS_OK, "{pack}");
+                if pack.contains('@') {
+                    assert_eq!(apply(builder, Set::Pack(pack)), TP_STATUS_OK, "{pack}");
+                } else {
+                    let (lo, hi) = match pack.split_once("..") {
+                        Some((a, b)) => (a, b),
+                        None => (pack, pack),
+                    };
+                    let start = u32::from_str_radix(&lo[1..], 16).unwrap();
+                    let end = u32::from_str_radix(&hi[1..], 16).unwrap();
+                    assert_eq!(
+                        unsafe { tp_policy_builder_repertoire_scalar_range(builder, start, end) },
+                        TP_STATUS_OK,
+                        "{pack}"
+                    );
+                }
             }
         }
         other => assert!(other.is_none(), "repertoire {other:?}"),
@@ -1330,6 +1344,7 @@ fn error_kind(name: &str) -> TpPolicyErrorKind {
         "ConflictingLimits" => TP_POLICY_ERROR_CONFLICTING_LIMITS,
         "IntegerOutOfRange" => TP_POLICY_ERROR_INTEGER_OUT_OF_RANGE,
         "FeatureDisabled" => TP_POLICY_ERROR_FEATURE_DISABLED,
+        "InvalidRepertoireScalar" => TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR,
         _ => 0,
     }
 }
@@ -1732,7 +1747,6 @@ fn each_violation_reads_without_json_as_the_record_gives_it() {
         [
             exact(TP_REASON_RULE, "invisibles@1"),
             exact(TP_REASON_RULE, "paste-debris@1"),
-            exact(TP_REASON_REPERTOIRE, ""),
         ],
         "{json}"
     );
@@ -3368,14 +3382,14 @@ fn findings_checks_and_explanations_need_no_json() {
                 finding.scalar,
                 finding.reasons
             ),
-            (TP_LOCATION_EXACT, 2, 5, 0x200B, 3)
+            (TP_LOCATION_EXACT, 2, 5, 0x200B, 2)
         );
         assert_eq!(finding.edited_location, 0);
         assert_eq!(
             tp_admission_finding(admission, 1, &raw mut finding),
             TP_STATUS_INVALID_ARGUMENT
         );
-        let ids: Vec<String> = (0..3)
+        let ids: Vec<String> = (0..2)
             .map(|reason| {
                 let mut violation = tp_violation_t::default();
                 assert_eq!(
@@ -3390,14 +3404,7 @@ fn findings_checks_and_explanations_need_no_json() {
                 .into_owned()
             })
             .collect();
-        assert_eq!(
-            ids,
-            [
-                "invisibles@1",
-                "paste-debris@1",
-                "repertoire:outside_repertoire"
-            ]
-        );
+        assert_eq!(ids, ["invisibles@1", "paste-debris@1"]);
         let mut name = [0u8; 64];
         let mut len = 0usize;
         assert_eq!(
@@ -4354,4 +4361,72 @@ fn the_admission_record_writes_the_safety_set_as_escapes() {
     );
     // SAFETY: Freed once.
     unsafe { tp_policy_free(policy) };
+}
+
+#[test]
+fn repertoire_scalar_ranges_preserve_packs_round_trip_and_report_ineligible() {
+    // Call scalar_range before pack, verifying neither clears the other.
+    let builder = new_builder(EDITION);
+    unsafe {
+        assert_eq!(
+            tp_policy_builder_repertoire_scalar_range(builder, 0x2212, 0x2212),
+            TP_STATUS_OK
+        );
+        assert_eq!(
+            tp_policy_builder_repertoire_scalar_range(builder, 0x00B2, 0x00B3),
+            TP_STATUS_OK
+        );
+        let pack = "latin-text@1";
+        assert_eq!(
+            tp_policy_builder_repertoire_pack(builder, pack.as_ptr(), pack.len()),
+            TP_STATUS_OK
+        );
+        // Gate 4 rejection leaves builder unchanged.
+        assert_eq!(
+            tp_policy_builder_repertoire_scalar_range(builder, 0x0009, 0x0009),
+            TP_STATUS_POLICY_ERROR
+        );
+        // Surrogate / reversed range rejected.
+        assert_eq!(
+            tp_policy_builder_repertoire_scalar_range(builder, 0x2213, 0x2212),
+            TP_STATUS_POLICY_ERROR
+        );
+        assert_eq!(
+            tp_policy_builder_repertoire_scalar_range(builder, 0xD800, 0xD800),
+            TP_STATUS_POLICY_ERROR
+        );
+    }
+    let (status, policy) = build_from(builder);
+    assert_eq!(status, TP_STATUS_OK);
+    let pin = pinned(policy);
+    assert!(pin.contains(":latin-text@1+u00b2..u00b3+u2212:"), "{pin}");
+
+    // tp_policy_settings_json lists packs then scalar spans.
+    let mut len = 0usize;
+    unsafe {
+        assert_eq!(
+            tp_policy_settings_json(policy, ptr::null_mut(), 0, &raw mut len),
+            TP_STATUS_BUFFER_TOO_SMALL
+        );
+        let mut buf = vec![0u8; len];
+        assert_eq!(
+            tp_policy_settings_json(policy, buf.as_mut_ptr(), buf.len(), &raw mut len),
+            TP_STATUS_OK
+        );
+        let json = std::str::from_utf8(&buf[..len]).unwrap();
+        assert!(
+            json.contains("\"repertoire\":[\"latin-text@1\",\"u00b2..u00b3\",\"u2212\"]"),
+            "{json}"
+        );
+        tp_policy_free(policy);
+        tp_policy_builder_free(builder);
+    }
+
+    // Parsing an ineligible scalar yields TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR.
+    let (pstatus, ppol, _msg, perr) =
+        parse("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u0009:95ed0308097cd673");
+    assert_eq!(pstatus, TP_STATUS_POLICY_ERROR);
+    assert!(ppol.is_null());
+    assert_eq!(perr.kind, TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR);
+    assert_eq!(tp_policy_error_is_unavailable(perr.kind), 0);
 }

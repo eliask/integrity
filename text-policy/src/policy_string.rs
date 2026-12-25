@@ -652,7 +652,7 @@ fn parse_scalar_span(token: Token<'_>, form: Form) -> Result<ScalarSpan, PolicyS
         let lo_u = lo as u32;
         let hi_u = hi as u32;
         if hi_u < lo_u {
-            return Err(token.error(PolicyStringErrorKind::ConflictingLimits));
+            return Err(token.syntax(EXPECTED));
         }
         if hi_u == lo_u && form == Form::Pinned {
             return Err(token.error(PolicyStringErrorKind::Noncanonical));
@@ -719,7 +719,7 @@ fn parse_repertoire(
         } else if item.text.starts_with('u') {
             saw_scalar = true;
             if form == Form::Pinned && raw_spans.len() >= MAX_REPERTOIRE_SPANS {
-                return Err(item.error(PolicyStringErrorKind::IntegerOutOfRange));
+                return Err(item.syntax("at most 64 scalar spans"));
             }
             let span = parse_scalar_span(item, form)?;
             match form {
@@ -1154,16 +1154,25 @@ mod tests {
         let repertoire = o.get("repertoire").unwrap();
         builder = builder.repertoire(match repertoire.as_str() {
             Some("any") => Repertoire::unrestricted(),
-            _ => Repertoire::packs(
-                PackSet::new(
-                    repertoire
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|pack| PackId::from_id(pack.as_str().unwrap()).unwrap()),
-                )
-                .unwrap(),
-            ),
+            _ => {
+                let mut packs = Vec::new();
+                let mut scalars = Vec::new();
+                for entry in repertoire.as_array().unwrap() {
+                    let s = entry.as_str().unwrap();
+                    if s.contains('@') {
+                        packs.push(PackId::from_id(s).unwrap());
+                    } else {
+                        let span = parse_scalar_span(Token { text: s, start: 0 }, Form::Pinned).unwrap();
+                        scalars.push(span);
+                    }
+                }
+                let scalar_set = ScalarSet::from_spans(scalars).unwrap();
+                if packs.is_empty() {
+                    Repertoire::scalars(scalar_set).unwrap()
+                } else {
+                    Repertoire::packs_and_scalars(PackSet::new(packs).unwrap(), scalar_set)
+                }
+            }
         });
         for (rule, action) in o.get("rules").unwrap().as_object().unwrap().iter() {
             builder = builder.action(
@@ -1482,7 +1491,7 @@ mod tests {
             ),
             (
                 format!("{head}latin-text@1+u2213..u2212"),
-                PolicyStringErrorKind::ConflictingLimits,
+                PolicyStringErrorKind::InvalidSyntax { expected: "" },
             ),
             (
                 format!("{head}latin-text@1+u2212+u2212"),
@@ -1531,10 +1540,10 @@ mod tests {
             .map(|i| format!("u{:04x}", 0x2200 + i * 2))
             .collect();
         let bad_65 = format!("{head}{}", spans_65.join("+"));
-        assert_eq!(
+        assert!(matches!(
             Policy::parse(seal(&bad_65)).unwrap_err().kind(),
-            PolicyStringErrorKind::IntegerOutOfRange
-        );
+            PolicyStringErrorKind::InvalidSyntax { .. }
+        ));
 
         // Gate 4 ineligibility: Cn, Co, Cc, White_Space, non-PCM Cf, Mn/Mc/Me, NFC_QC=No, NFC_QC=Maybe.
         for bad in [

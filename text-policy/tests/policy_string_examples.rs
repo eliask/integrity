@@ -201,7 +201,7 @@ fn every_negative_pinned_example_gives_its_error_and_range() {
             row.input
         );
     }
-    assert_eq!(rows.len(), 29);
+    assert_eq!(rows.len(), 38);
 }
 
 #[test]

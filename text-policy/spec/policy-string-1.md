@@ -18,7 +18,13 @@ A pinned string matches `policy` exactly, byte for byte, with case-sensitive lit
 policy      = body ":" check
 body        = %s"tp1:" edition ":" repertoire [":" settings]
 
-repertoire  = %s"any" / pack *("+" pack)
+repertoire  = %s"any" / pack-list ["+" scalar-list] / scalar-list
+pack-list   = pack *("+" pack)
+scalar-list = scalar-span *("+" scalar-span)
+scalar-span = scalar-hex [".." scalar-hex]
+scalar-hex  = %s"u" (4hex-lc / nzhex 4*5hex-lc)
+hex-lc      = DIGIT / %x61-66
+nzhex       = %x31-39 / %x61-66
 settings    = setting *("," setting)
 setting     = rule "=" action / unit "=" bounds / %s"bom=strip"
 action      = %s"reject" / %s"repair"
@@ -51,7 +57,7 @@ A policy file holds the pinned string, optionally followed by one LF (`0A`), and
 - **`tp1`:** Evaluation under `core@1` with strict decoding.
 - **Edition:** The installed edition with exactly this ID, which supplies the Unicode data. A reader never substitutes another edition. [Unavailable editions](edition-manifest-1.md#unavailable-editions)
 - **`any`:** An unrestricted repertoire: `repertoire@1` does not apply.
-- **Pack IDs:** `repertoire@1` refuses text outside the union of the packs.
+- **Pack IDs and scalar spans:** `repertoire@1` refuses text outside the union of the selected packs and explicit scalar spans (a bare scalar list admits only the listed spans, with no shared symbols). Each span is `uXXXX` (four lowercase hex digits for BMP scalars, five or six without a leading zero for supplementary scalars) or an inclusive range `uXXXX..uYYYY` that never crosses surrogates (`U+D800..=U+DFFF`). Spans are sorted, disjoint, non-adjacent (coalesced), capped at 64, and every scalar must pass Gate 4 eligibility (assigned, not a noncharacter, not Private Use `Co`, not `Cc`, not `White_Space`, not non-PCM `Cf`, not a combining mark, and `NFC_QC=Yes`). Additions never override any rule.
 - **`RULE=reject`:** The rule refuses what it matches.
 - **`RULE=repair`:** The rule repairs what it matches.
 - **A rule without a setting:** Permits. Adding a rule to the catalogue never changes an existing policy.
@@ -64,7 +70,7 @@ Every bound is an integer from 0 through 9,007,199,254,740,991 (2<sup>53</sup> â
 ## Write the pinned string
 
 1. Write `tp1:` and the edition ID.
-2. Write `:` and `any` for an unrestricted repertoire, or the pack IDs in ascending byte order joined by `+`.
+2. Write `:` and `any` for an unrestricted repertoire, or the pack IDs in ascending byte order followed by the canonical sorted and coalesced scalar spans (`uXXXX` or `uXXXX..uYYYY`, at most 64) in ascending code-point order, all joined by `+`.
 3. Collect one `RULE=reject` or `RULE=repair` setting for each rule that does not permit, one `UNIT=MIN..MAX` setting for each unit with at least one bound, and `bom=strip` when the policy strips the signature. Sort the settings by key, the part before `=`, in ascending byte order, and join them with `,`. When there is at least one setting, write `:` and the list.
 4. Write `:` and the checksum: the first 8 bytes of SHA-256 over the ASCII bytes written so far, as 16 lowercase hex digits.
 
@@ -84,12 +90,20 @@ Run these checks in order and stop at the first failure. Each failure has a kind
 4. **Shape.** With anything other than four or five sections, report `InvalidSyntax` over the whole input. The second section is the edition, the last the checksum, the third the repertoire, and with five sections the fourth holds the settings. If the checksum section is not 16 lowercase hex digits, report `InvalidSyntax` over it.
 5. **Checksum.** If the checksum of the body differs from the checksum section, report `ChecksumMismatch` over the checksum section. The checksum covers the body's bytes, so this needs no edition or ID: an edited or mistyped pin is invalid, and only an intact pin can be unavailable.
 6. **Edition.** If the second section does not match `edition`, report `InvalidSyntax` over it. If no installed edition has this ID, report `FeatureDisabled` over it when the build knows the edition but leaves out its feature, and `UnsupportedEdition` otherwise.
-7. **Repertoire.** If it is `any`, the repertoire is unrestricted. If it is a preset ID that the catalogue defines, such as `prose@1`, report `InvalidSyntax` over it. Otherwise split it at every `+` and check each pack in turn, finishing one before starting the next:
+7. **Repertoire.** If it is `any`, the repertoire is unrestricted. If it is a preset ID that the catalogue defines, such as `prose@1`, report `InvalidSyntax` over it. Otherwise split it at every `+` into packs (optional, first) followed by scalar spans (optional, after packs). Check each pack in turn, finishing one before starting the next:
    1. not a `definition`: `InvalidSyntax` over the pack;
    2. equal to the pack before it: `Duplicate` over the pack;
    3. before the pack before it in byte order: `Noncanonical` over the pack;
    4. not in the catalogue: `UnknownId` over the pack;
    5. in the catalogue but left out of the build: `FeatureDisabled` over the pack.
+   Then check each scalar span (a pack appearing after a scalar span is `Noncanonical` over that pack):
+   1. not matching `scalar-span`, out of Unicode range, surrogate, crossing `U+D7FF..U+E000`, or reversed (`start > end`): `InvalidSyntax` over the span;
+   2. singleton range (`start == end`): `Noncanonical` over the span;
+   3. before the previous span (`start < prev.start`): `Noncanonical` over the span;
+   4. equal to or overlapping the previous span (`start <= prev.end`): `Duplicate` over the span;
+   5. adjacent to the previous span (`prev.end != 0xD7FF && prev.end + 1 == start`): `Noncanonical` over the span;
+   6. more than 64 spans in total: `InvalidSyntax` over the 65th span;
+   7. any scalar failing Gate 4 eligibility: `InvalidRepertoireScalar` over the span.
 8. **Settings.** Split the settings section at every `,` and check each setting in turn, finishing one before starting the next. With no `=`, report `InvalidSyntax` over the setting. Otherwise the key is everything before the first `=` and the value everything after it. Compare the key with the previous setting's key: equal gives `Duplicate` over the setting, and earlier in byte order gives `Noncanonical` over the setting. Then by key:
    - `bom`: `strip` sets stripping; `text` gives `RedundantSetting` over the setting; anything else gives `InvalidSyntax` over the value.
    - A unit: split the value at its first `..`; without one, report `InvalidSyntax` over the value. Read the minimum, then the maximum, when present: not a `uint` gives `InvalidSyntax` over that number, and above 9,007,199,254,740,991 gives `IntegerOutOfRange` over it. If both are absent, report `InvalidSyntax` over the value; if the minimum exceeds the maximum, `ConflictingLimits` over the value.
@@ -132,6 +146,15 @@ Unless the explanation says otherwise, each string carries the correct checksum 
 - `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1::e3a7358b0a43a04c`: `InvalidSyntax` at `[40,41)` `:`. An empty settings section.
 - `tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=repair:0000000000000000`: `ChecksumMismatch` at `[47,63)` `0000000000000000`. With a wrong checksum as well, the checksum fails first.
 - `tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84058`: `ChecksumMismatch` at `[32,48)` `3babb8a0dbc84058`. Only the checksum is wrong.
+- `tp1:u18.0.0-e18.0-cldr49-r1:u2212+latin-text@1:f8c7ebd1e9cb2a7a`: `Noncanonical` at `[34,46)` `latin-text@1`. A pack after a scalar span.
+- `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+U2212:937fa1b25fdd5640`: `InvalidSyntax` at `[41,42)` `U`. An uppercase hex prefix.
+- `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u02212:46adce8335b9e444`: `InvalidSyntax` at `[41,47)` `u02212`. A leading zero on a BMP scalar.
+- `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u2212..u2212:1d9d5a354df68b09`: `Noncanonical` at `[41,53)` `u2212..u2212`. A singleton range.
+- `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u2213..u2212:2df2c3e37a97936a`: `InvalidSyntax` at `[41,53)` `u2213..u2212`. A reversed range.
+- `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u2212+u2212:1e4ffbf5e387ccae`: `Duplicate` at `[47,52)` `u2212`. A duplicate scalar span.
+- `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u2212+u2213:7e72b076376c54cf`: `Noncanonical` at `[47,52)` `u2213`. Adjacent spans that must coalesce.
+- `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u0009:95ed0308097cd673`: `InvalidRepertoireScalar` at `[41,46)` `u0009`. A control character fails Gate 4 eligibility.
+- `tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u212b:6c9f7ca02283b73d`: `InvalidRepertoireScalar` at `[41,46)` `u212b`. An `NFC_QC=No` scalar fails Gate 4 eligibility.
 
 ## Unavailable or invalid
 
@@ -147,7 +170,7 @@ A refused pinned string is one of two things, and its error kind alone says whic
   - **Cause.** The build's catalogue defines no rule, pack or preset with this ID, such as one from a later release or one retired.
   - **What to do.** Keep the pin. Use a release whose catalogue defines the ID, or migrate the pin.
 - **`FeatureDisabled`** (Unavailable)
-  - **Cause.** The build knows the edition, rule or pack but was compiled without its Cargo feature: `edition-u18`; `emoji-data`, which `emoji@1` and `invisibles@1`, and so all three presets, need; or one of `pack-latin-text`, `pack-greek-text`, `pack-cyrillic-text` and `pack-east-asian-text`.
+  - **Cause.** The build knows the edition, rule or pack but was compiled without its Cargo feature: `edition-u18`; `emoji-data`, which `emoji@1` and `invisibles@1`, and so all three presets, need; or one of `pack-arabic-script`, `pack-latin-text`, `pack-greek-text`, `pack-cyrillic-text` and `pack-east-asian-text`.
   - **What to do.** Keep the pin. Use a build with the named feature.
 - **Every other kind** (Invalid)
   - **Cause.** The bytes are not a pinned policy string: they break the grammar, the canonical spelling or the checksum.
@@ -171,6 +194,7 @@ An installed edition does not establish that a definition is available: the edit
 - **`IntegerOutOfRange`**: A bound above 9,007,199,254,740,991.
 - **`ChecksumMismatch`**: A pinned body whose checksum differs.
 - **`UnexpectedChecksum`**: A short form that ends in a checksum.
+- **`InvalidRepertoireScalar`**: An explicit scalar span in a repertoire contains a scalar that fails Gate 4 eligibility (unassigned `Cn`, noncharacter, Private Use `Co`, `Cc`, `White_Space`, non-PCM `Cf`, combining mark `Mn`/`Mc`/`Me`, or `NFC_QC != Yes`). Invalid, not unavailable.
 - **`FeatureDisabled`**: A known edition or definition that needs a Cargo feature the build leaves out.
 - **`AllocationFailed`**: The reader ran out of memory. It is not a verdict on the string.
 
@@ -215,7 +239,7 @@ Read a short form in this order:
 3. With two or more sections whose last is 16 lowercase hex digits, report `UnexpectedChecksum` over the last section.
 4. One section is a preset when it is a preset ID the catalogue defines, with the unrestricted repertoire, and a repertoire otherwise. Two sections are settings after a preset ID the catalogue defines, with the unrestricted repertoire, or after a repertoire, when the second contains `=`, and a preset and a repertoire otherwise. Three sections are a preset, a repertoire and settings. Anything else gives `InvalidSyntax` over the whole input.
 5. A preset that is not a `definition` gives `InvalidSyntax` over it, and an unknown one `UnknownId`. A preset whose rules need a feature the build leaves out gives `FeatureDisabled` over the preset.
-6. Read the repertoire as for a pinned string, except that packs can come in any order: a pack equal to any earlier one gives `Duplicate` over it, and none gives `Noncanonical`.
+6. Read the repertoire as for a pinned string, except that packs and scalar spans can come in any order: duplicate packs give `Duplicate` over the duplicate, and scalar spans are sorted and coalesced (adjacent or overlapping ranges merge; singleton ranges shorten to `uXXXX`) before checking the 64-span cap and Gate 4 eligibility.
 7. Read the settings as for a pinned string, with these differences. Settings can come in any order: a setting whose key equals any earlier setting's key gives `Duplicate` over it, so contradictory settings for one rule are refused, and none gives `Noncanonical`. The value can also be `permit`, and `bom` can also be `text`. After the rule ID resolves, a setting that gives the rule the action it already has gives `RedundantSetting` over the setting, before the `NoRepair` check; so does a `bom` setting that gives the handling the start already has. A `permit` setting needs no feature, so it never gives `FeatureDisabled`.
 
 There is no checksum and no spelling check: the expansion is written canonically, packs and settings sorted.
@@ -259,7 +283,7 @@ A valid entry's components are five members:
 | Member | Type | Meaning |
 | --- | --- | --- |
 | `edition` | String | The edition ID. |
-| `repertoire` | `"any"`, or an array of pack ID strings | An unrestricted repertoire, or the packs, which the vectors list in ascending byte order. |
+| `repertoire` | `"any"`, or an array of pack ID and/or scalar-span strings | An unrestricted repertoire, or the packs in ascending byte order followed by the canonical scalar spans (`uXXXX` or `uXXXX..uYYYY`) in ascending code-point order. |
 | `rules` | Object from rule ID to `"reject"` or `"repair"` | Each rule that does not permit. A rule left out permits. |
 | `limits` | Object from unit (`"bytes"`, `"scalars"`, `"utf16"`, `"graphemes"`) to `{"min": N, "max": N}`, each `N` an integer or `null` | Each unit with a bound; `null` leaves that side unbounded. |
 | `bom` | `"text"` or `"strip"` | Whether an initial signature is text or stripped. |

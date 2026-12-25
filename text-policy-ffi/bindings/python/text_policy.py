@@ -126,6 +126,7 @@ class PolicyErrorKind(_NamedIntEnum):
     CONFLICTING_LIMITS = 11
     INTEGER_OUT_OF_RANGE = 12
     FEATURE_DISABLED = 13
+    INVALID_REPERTOIRE_SCALAR = 14
 
 
 STATUS_OK = int(Status.OK)
@@ -165,6 +166,36 @@ _U32_MAX = (1 << 32) - 1
 _U64_MAX = (1 << 64) - 1
 # Input and output caps above this count as this: the most the library addresses.
 _CAP_CEILING = _U32_MAX
+
+_SCALAR_HEX_RE = re.compile(r"^u([0-9a-f]{4}|[1-9a-f][0-9a-f]{4,5})$")
+_SCALAR_LIKE_RE = re.compile(r"^u[0-9a-fA-F]")
+
+
+def _parse_scalar_span(item: str) -> tuple[int, int] | None:
+    """Parse `uXXXX` or `uXXXX..uYYYY` into `(start, end)` code points, or `None` for a pack ID.
+
+    Raises `TextPolicyError(STATUS_POLICY_ERROR, ...)` for a malformed scalar span.
+    """
+    if not isinstance(item, str) or "@" in item or (not _SCALAR_LIKE_RE.match(item) and ".." not in item):
+        return None
+    parts = item.split("..")
+    if len(parts) not in (1, 2):
+        raise TextPolicyError(STATUS_POLICY_ERROR, f"invalid scalar span {item!r}")
+    values = []
+    for part in parts:
+        match = _SCALAR_HEX_RE.match(part)
+        if not match:
+            raise TextPolicyError(STATUS_POLICY_ERROR, f"invalid scalar span {item!r}")
+        cp = int(match.group(1), 16)
+        if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+            raise TextPolicyError(STATUS_POLICY_ERROR, f"invalid scalar value in {item!r}")
+        values.append(cp)
+    start = values[0]
+    end = values[-1]
+    if start > end or (start <= 0xD7FF and end >= 0xE000):
+        raise TextPolicyError(STATUS_POLICY_ERROR, f"invalid scalar range {item!r}")
+    return (start, end)
+
 
 # Builder constants of the C ABI, by the names the policy string uses.
 _ACTIONS = {"permit": 1, "reject": 2, "repair": 3}
@@ -1399,6 +1430,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     declare("tp_policy_builder_preset", u32, _TpPolicyBuilderPtr, u8_ptr, size)
     declare("tp_policy_builder_refuse_hidden_deletions", u32, _TpPolicyBuilderPtr)
     declare("tp_policy_builder_repertoire_pack", u32, _TpPolicyBuilderPtr, u8_ptr, size)
+    declare("tp_policy_builder_repertoire_scalar_range", u32, _TpPolicyBuilderPtr, u32, u32)
     declare("tp_policy_builder_action", u32, _TpPolicyBuilderPtr, u8_ptr, size, u32)
     declare("tp_policy_builder_repertoire_any", u32, _TpPolicyBuilderPtr)
     declare(
@@ -1677,7 +1709,7 @@ class Policy:
     ) -> Policy:
         """Build a policy under the installed `edition`.
 
-        `repertoire` is `"any"`, the default, or pack IDs such as `["latin-text@1"]`. `preset`, such as `"prose@1"`,
+        `repertoire` is `"any"`, the default, or pack IDs such as `["latin-text@1"]` and/or explicit scalar spans such as `"u2212"` or `"u00b2..u00b3"`. `preset`, such as `"prose@1"`,
         gives the starting rules; `refuse_hidden_deletions=True` turns every repairing rule that deletes
         default-ignorable or format (`Cf`) characters (`direction-marks@1`, `paste-debris@1`,
         `soft-hyphens@1`, `word-joiners@1`) into `"reject"` before `actions` runs, leaving substituting
@@ -1740,11 +1772,19 @@ class Policy:
                 if not packs:
                     raise TextPolicyError(STATUS_POLICY_ERROR, "select at least one repertoire pack")
                 for pack in packs:
-                    check(
-                        lib.tp_policy_builder_repertoire_pack(builder, *_id_arg(pack, "pack")),
-                        "tp_policy_builder_repertoire_pack",
-                        f"pack {pack!r}",
-                    )
+                    span = _parse_scalar_span(pack)
+                    if span is not None:
+                        check(
+                            lib.tp_policy_builder_repertoire_scalar_range(builder, span[0], span[1]),
+                            "tp_policy_builder_repertoire_scalar_range",
+                            f"scalar span {pack!r}",
+                        )
+                    else:
+                        check(
+                            lib.tp_policy_builder_repertoire_pack(builder, *_id_arg(pack, "pack")),
+                            "tp_policy_builder_repertoire_pack",
+                            f"pack {pack!r}",
+                        )
             for unit, bounds in (limits or {}).items():
                 unknown = set(bounds) - {"min", "max"}
                 if unknown:

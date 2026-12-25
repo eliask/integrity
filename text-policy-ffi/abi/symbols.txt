@@ -28,6 +28,7 @@ tp_policy_builder_preset 1.0
 tp_policy_builder_refuse_hidden_deletions 1.0
 tp_policy_builder_repertoire_any 1.0
 tp_policy_builder_repertoire_pack 1.0
+tp_policy_builder_repertoire_scalar_range 1.0
 tp_policy_error_is_unavailable 1.0
 tp_policy_free 1.0
 tp_policy_options_for_input 1.0

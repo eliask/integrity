@@ -381,6 +381,8 @@ typedef uint32_t tp_policy_error_kind_t;
 #define TP_POLICY_ERROR_INTEGER_OUT_OF_RANGE UINT32_C(12)
 /* The definition needs a crate feature that this build leaves out. */
 #define TP_POLICY_ERROR_FEATURE_DISABLED UINT32_C(13)
+/* An explicit scalar added to a repertoire fails Gate 4 eligibility. */
+#define TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR UINT32_C(14)
 
 /*
  * Caps for one call, in bytes: the input (2 bytes per UTF-16 code unit), the
@@ -739,12 +741,25 @@ tp_status_t tp_policy_builder_repertoire_any(TpPolicyBuilder *builder);
 
 /*
  * Add a pack such as `latin-text@1` to the repertoire; the first pack replaces an
- * unrestricted repertoire.
+ * unrestricted repertoire while preserving any explicit scalar additions.
  */
 tp_status_t tp_policy_builder_repertoire_pack(
     TpPolicyBuilder *builder,
     const uint8_t *pack_ptr,
     size_t pack_len
+);
+
+/*
+ * Add an inclusive Unicode scalar range `[start, end]` to the repertoire; use
+ * `start == end` for a single scalar. The first call replaces an unrestricted
+ * repertoire while preserving any packs. Spans are sorted and coalesced (at most
+ * 64); scalars must pass Gate 4 eligibility (not Cn, noncharacter, Co, Cc,
+ * White_Space, non-PCM Cf, combining mark, or NFC_QC != Yes).
+ */
+tp_status_t tp_policy_builder_repertoire_scalar_range(
+    TpPolicyBuilder *builder,
+    uint32_t start,
+    uint32_t end
 );
 
 /*

@@ -312,16 +312,16 @@ class TestTextPolicyBindings(unittest.TestCase):
             limits={"graphemes": {"min": 3, "max": 20}},
         )
         with tp.Policy.build(**username) as policy:
-            # Three violations name one character: one finding, at code points [2, 3).
+            # Two violations name one character (repertoire@1 delegates Cf): one finding, at code points [2, 3).
             refused = policy.admit("Al\u200bice", policy.options_for_text(40))
             assert isinstance(refused, tp.Refused) and refused.findings is not None
-            self.assertEqual(refused.violations.total, 3)
+            self.assertEqual(refused.violations.total, 2)
             (finding,) = refused.findings["items"]
             self.assertEqual(finding["location"], {"kind": "exact", "span": [2, 3]})
             self.assertEqual((finding["scalar"], finding["name"]), (0x200B, "ZERO WIDTH SPACE"))
             self.assertEqual(
                 [reason["id"] for reason in finding["reasons"]],
-                ["invisibles@1", "paste-debris@1", "repertoire:outside_repertoire"],
+                ["invisibles@1", "paste-debris@1"],
             )
             # The candidate check failed, so normalization and the length limits never ran.
             self.assertEqual(refused.findings["checks_not_run"], ["normalization", "limits"])
@@ -2219,6 +2219,30 @@ class TestCaps(unittest.TestCase):
                     self.assertEqual(member, member.value)
         self.assertEqual(str(tp.Status.INPUT_TOO_LARGE), "Status.INPUT_TOO_LARGE")
         self.assertEqual(int(tp.Status.INPUT_TOO_LARGE), 7)
+
+    def test_scalar_spans_and_arabic_script_round_trip(self) -> None:
+        with tp.Policy.build(
+            edition=EDITION_ID,
+            preset="prose@1",
+            repertoire=["u2212", "latin-text@1", "u00b2..u00b3"],
+        ) as policy:
+            self.assertIn(":latin-text@1+u00b2..u00b3+u2212:", policy.policy_string)
+            self.assertEqual(
+                policy.settings["repertoire"], ["latin-text@1", "u00b2..u00b3", "u2212"]
+            )
+            self.assertIsInstance(policy.admit("\u22121 x\u00b2", policy.options_for_text(64)), tp.Accepted)
+        with tp.Policy.build(edition=EDITION_ID, repertoire=["u2212"]) as bare:
+            self.assertIn(":u2212:", bare.policy_string)
+            self.assertEqual(bare.settings["repertoire"], ["u2212"])
+            self.assertIsInstance(bare.admit("\u2212", bare.options_for_text(16)), tp.Accepted)
+            self.assertIsInstance(bare.admit("a", bare.options_for_text(16)), tp.Refused)
+        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", repertoire=["arabic-script@1"]) as arab:
+            self.assertIn(":arabic-script@1:", arab.policy_string)
+            self.assertIsInstance(arab.admit("\u0645\u064e\u0631\u0652\u062d\u064e\u0628\u064b\u0627", arab.options_for_text(64)), tp.Accepted)
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.Policy.parse("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u0009:95ed0308097cd673")
+        self.assertEqual(ctx.exception.kind, tp.PolicyErrorKind.INVALID_REPERTOIRE_SCALAR)
+        self.assertFalse(ctx.exception.is_unavailable())
 
 
 if __name__ == "__main__":

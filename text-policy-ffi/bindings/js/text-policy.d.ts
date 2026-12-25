@@ -49,11 +49,12 @@ export declare const POLICY_ERROR_NO_REPAIR: 10;
 export declare const POLICY_ERROR_CONFLICTING_LIMITS: 11;
 export declare const POLICY_ERROR_INTEGER_OUT_OF_RANGE: 12;
 export declare const POLICY_ERROR_FEATURE_DISABLED: 13;
+export declare const POLICY_ERROR_INVALID_REPERTOIRE_SCALAR: 14;
 
 /** One of the STATUS_ constants. */
 export type Status = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 /** One of the POLICY_ERROR_ constants. */
-export type PolicyErrorKind = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
+export type PolicyErrorKind = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
 
 // BEGIN RECORDS: written by record_types.py from text_policy.py; do not edit by hand.
 export type Unit = "bytes" | "scalars" | "utf16" | "graphemes";
@@ -748,6 +749,7 @@ export interface TextPolicy {
   POLICY_ERROR_CONFLICTING_LIMITS: typeof POLICY_ERROR_CONFLICTING_LIMITS;
   POLICY_ERROR_INTEGER_OUT_OF_RANGE: typeof POLICY_ERROR_INTEGER_OUT_OF_RANGE;
   POLICY_ERROR_FEATURE_DISABLED: typeof POLICY_ERROR_FEATURE_DISABLED;
+  POLICY_ERROR_INVALID_REPERTOIRE_SCALAR: typeof POLICY_ERROR_INVALID_REPERTOIRE_SCALAR;
   TextPolicyError: typeof TextPolicyError;
   Options: typeof Options & {
     /** The default caps for inputs up to `maxInputBytes` bytes. */

@@ -44,7 +44,7 @@ use text_policy::{
     Action, Admission, BomMode, BuildError, CheckPoint, Edition, EncodingFailure, IngressInfo,
     Input, LimitBounds, Location, OffsetUnit, OperationError, Options, PackId, PackSet, Policy,
     PolicyBuilder, PolicyStringErrorKind, PresetId, Reason, Repertoire, Resource, RuleId,
-    SourceEncoding, Unit, Violation, catalogue,
+    ScalarSet, SourceEncoding, Unit, Violation, catalogue,
 };
 
 use json::{InputOffsets, InputUnit, Sink};
@@ -147,6 +147,7 @@ pub const TP_POLICY_ERROR_NO_REPAIR: TpPolicyErrorKind = 10;
 pub const TP_POLICY_ERROR_CONFLICTING_LIMITS: TpPolicyErrorKind = 11;
 pub const TP_POLICY_ERROR_INTEGER_OUT_OF_RANGE: TpPolicyErrorKind = 12;
 pub const TP_POLICY_ERROR_FEATURE_DISABLED: TpPolicyErrorKind = 13;
+pub const TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR: TpPolicyErrorKind = 14;
 
 pub type TpLocationKind = u32;
 pub const TP_LOCATION_EXACT: TpLocationKind = 1;
@@ -426,8 +427,10 @@ pub struct TpPolicy {
 pub struct TpPolicyBuilder {
     edition: Edition,
     builder: PolicyBuilder,
-    /// The packs added so far while the repertoire is a set of packs.
+    /// The packs added so far while the repertoire is restricted.
     packs: Option<PackSet>,
+    /// The explicit scalar additions added so far while the repertoire is restricted.
+    scalars: ScalarSet,
     /// Why the most recent setter call was refused, if it was.
     refused: Option<Refusal>,
 }
@@ -1138,6 +1141,7 @@ const fn policy_error_kind(kind: PolicyStringErrorKind) -> Option<TpPolicyErrorK
         PolicyStringErrorKind::ConflictingLimits => TP_POLICY_ERROR_CONFLICTING_LIMITS,
         PolicyStringErrorKind::IntegerOutOfRange => TP_POLICY_ERROR_INTEGER_OUT_OF_RANGE,
         PolicyStringErrorKind::FeatureDisabled { .. } => TP_POLICY_ERROR_FEATURE_DISABLED,
+        PolicyStringErrorKind::InvalidRepertoireScalar => TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR,
         _ => return None,
     })
 }
@@ -1586,6 +1590,7 @@ pub unsafe extern "C" fn tp_policy_builder_new(
                 edition,
                 builder: PolicyBuilder::new(edition),
                 packs: None,
+                scalars: ScalarSet::empty(),
                 refused: None,
             })
             .ok_or(TP_STATUS_ALLOCATION_FAILED)
@@ -1673,13 +1678,14 @@ pub unsafe extern "C" fn tp_policy_builder_repertoire_any(
         with_builder(builder, |builder| {
             builder.set(|b| b.repertoire(Repertoire::unrestricted()))?;
             builder.packs = None;
+            builder.scalars = ScalarSet::empty();
             Ok(())
         })
     }
 }
 
 /// Add the pack named by `pack_ptr`/`pack_len` to the repertoire. The first pack replaces an
-/// unrestricted repertoire.
+/// unrestricted repertoire while preserving any explicit scalar additions.
 ///
 /// # Safety
 /// - `builder` must be a live builder handle that no other call uses concurrently.
@@ -1701,8 +1707,48 @@ pub unsafe extern "C" fn tp_policy_builder_repertoire_pack(
                 }
                 None => PackSet::single(pack),
             };
-            builder.set(|b| b.repertoire(Repertoire::packs(packs)))?;
+            let scalars = builder.scalars.clone();
+            let repertoire = Repertoire::packs_and_scalars(packs, scalars);
+            builder.set(|b| b.repertoire(repertoire.clone()))?;
             builder.packs = Some(packs);
+            Ok(())
+        })
+    }
+}
+
+/// Add the inclusive scalar range `[start, end]` to the repertoire (`start == end` for a single
+/// scalar). The first call replaces an unrestricted repertoire while preserving any packs.
+///
+/// # Safety
+/// `builder` must be a live builder handle that no other call uses concurrently.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_builder_repertoire_scalar_range(
+    builder: *mut TpPolicyBuilder,
+    start: u32,
+    end: u32,
+) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        with_builder(builder, |builder| {
+            let (Some(start_ch), Some(end_ch)) = (char::from_u32(start), char::from_u32(end))
+            else {
+                return Err(Refusal::Build(BuildError::InvalidScalarRange));
+            };
+            let next_repertoire = match builder.packs {
+                Some(packs) => Repertoire::packs_and_scalars(packs, builder.scalars.clone()),
+                None if !builder.scalars.is_empty() => {
+                    match Repertoire::scalars(builder.scalars.clone()) {
+                        Ok(rep) => rep,
+                        Err(err) => return Err(Refusal::Build(err)),
+                    }
+                }
+                None => Repertoire::unrestricted(),
+            }
+            .with_scalar_range(start_ch, end_ch)
+            .map_err(Refusal::Build)?;
+            let next_scalars = next_repertoire.scalar_set().clone();
+            builder.set(|b| b.repertoire(next_repertoire.clone()))?;
+            builder.scalars = next_scalars;
             Ok(())
         })
     }

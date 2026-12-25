@@ -306,10 +306,93 @@ const CATALOGUE_RULES = {
     "source-controls@1": false,
     "replacement-characters@1": false,
 };
-const CATALOGUE_PACKS = new Set(["cyrillic-text@1", "east-asian-text@1", "greek-text@1", "latin-text@1"]);
+const CATALOGUE_PACKS = new Set([
+    "arabic-script@1",
+    "cyrillic-text@1",
+    "east-asian-text@1",
+    "greek-text@1",
+    "latin-text@1",
+]);
 const PRESETS = new Set(["label@1", "prose@1", "source@1"]);
 const INSTALLED_EDITION = "u18.0.0-e18.0-cldr49-r1";
 const LIMIT_UNITS = ["bytes", "scalars", "utf16", "graphemes"];
+const MAX_REPERTOIRE_SPANS = 64;
+const SCALAR_HEX = /^u([0-9a-f]{4}|[1-9a-f][0-9a-f]{4,5})$/;
+
+// Load Gate 4 scalar eligibility properties independently from UCD_DIR.
+function loadRangeSet(filename, wantedProp) {
+    const set = new Set();
+    for (const raw of fs.readFileSync(path.join(UCD_DIR, filename), "utf8").split("\n")) {
+        const line = raw.split("#")[0].trim();
+        if (!line) continue;
+        const fields = line.split(";").map((s) => s.trim());
+        const prop = fields.slice(1).join("; ");
+        if (wantedProp !== null && fields[1] !== wantedProp && prop !== wantedProp) continue;
+        const range = fields[0].split("..");
+        const lo = Number.parseInt(range[0], 16);
+        const hi = range.length === 2 ? Number.parseInt(range[1], 16) : lo;
+        for (let cp = lo; cp <= hi; cp += 1) set.add(cp);
+    }
+    return set;
+}
+
+const WHITE_SPACE = loadRangeSet("PropList.txt", "White_Space");
+const NONCHARACTER = loadRangeSet("PropList.txt", "Noncharacter_Code_Point");
+const PCM = loadRangeSet("PropList.txt", "Prepended_Concatenation_Mark");
+const NFC_QC_NOT_YES = new Set();
+for (const raw of fs.readFileSync(path.join(UCD_DIR, "DerivedNormalizationProps.txt"), "utf8").split("\n")) {
+    const line = raw.split("#")[0].trim();
+    if (!line) continue;
+    const fields = line.split(";").map((s) => s.trim());
+    if (fields[1] === "NFC_QC" && (fields[2] === "N" || fields[2] === "M")) {
+        const range = fields[0].split("..");
+        const lo = Number.parseInt(range[0], 16);
+        const hi = range.length === 2 ? Number.parseInt(range[1], 16) : lo;
+        for (let cp = lo; cp <= hi; cp += 1) NFC_QC_NOT_YES.add(cp);
+    }
+}
+const GENERAL_CATEGORY = new Map();
+{
+    let rangeStart = null;
+    for (const line of fs.readFileSync(path.join(UCD_DIR, "UnicodeData.txt"), "utf8").split("\n")) {
+        if (!line) continue;
+        const cols = line.split(";");
+        const cp = Number.parseInt(cols[0], 16);
+        if (cols[1].endsWith(", First>")) {
+            rangeStart = cp;
+            continue;
+        }
+        const lo = rangeStart !== null ? rangeStart : cp;
+        rangeStart = null;
+        for (let v = lo; v <= cp; v += 1) GENERAL_CATEGORY.set(v, cols[2]);
+    }
+}
+
+function isEligibleScalar(cp) {
+    const gc = GENERAL_CATEGORY.get(cp) ?? "Cn";
+    if (gc === "Cn" || gc === "Co" || NONCHARACTER.has(cp)) return false;
+    if (gc === "Cc" || WHITE_SPACE.has(cp) || (gc === "Cf" && !PCM.has(cp))) return false;
+    if (gc === "Mn" || gc === "Mc" || gc === "Me") return false;
+    if (NFC_QC_NOT_YES.has(cp)) return false;
+    return true;
+}
+
+function parseScalarSpan(token) {
+    const parts = token.split("..");
+    if (parts.length !== 1 && parts.length !== 2) refuse("InvalidSyntax");
+    const cps = parts.map((part) => {
+        const m = SCALAR_HEX.exec(part);
+        if (!m) refuse("InvalidSyntax");
+        const cp = Number.parseInt(m[1], 16);
+        if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) refuse("InvalidSyntax");
+        return cp;
+    });
+    const lo = cps[0];
+    const hi = cps[cps.length - 1];
+    if (parts.length === 2 && lo === hi) refuse("Noncanonical");
+    if (lo > hi || (lo <= 0xd7ff && hi >= 0xe000)) refuse("InvalidSyntax");
+    return [lo, hi];
+}
 
 const UINT = "(?:0|[1-9][0-9]*)";
 const POSITIVE = "[1-9][0-9]*";
@@ -330,7 +413,14 @@ function checksum(body) {
 
 // The pinned string of a policy given as {edition, repertoire, rules, limits, bom}.
 function writePinned(policy) {
-    const packs = policy.repertoire === "any" ? "any" : [...policy.repertoire].sort(cmpAscii).join("+");
+    let packs;
+    if (policy.repertoire === "any") {
+        packs = "any";
+    } else {
+        const packIds = policy.repertoire.filter((x) => x.includes("@")).sort(cmpAscii);
+        const spans = policy.repertoire.filter((x) => !x.includes("@"));
+        packs = [...packIds, ...spans].join("+");
+    }
     const settings = [];
     for (const [rule, action] of Object.entries(policy.rules)) {
         settings.push([rule, action]);
@@ -378,14 +468,37 @@ function readPinned(text) {
     const repertoire = sections[2];
     if (repertoire !== "any") {
         if (PRESETS.has(repertoire)) refuse("InvalidSyntax");
-        const packs = repertoire.split("+");
-        for (let i = 0; i < packs.length; i += 1) {
-            if (!DEFINITION_ID.test(packs[i])) refuse("InvalidSyntax");
-            if (i > 0 && packs[i] === packs[i - 1]) refuse("Duplicate");
-            if (i > 0 && cmpAscii(packs[i], packs[i - 1]) < 0) refuse("Noncanonical");
-            if (!CATALOGUE_PACKS.has(packs[i])) refuse("UnknownId");
+        const items = repertoire.split("+");
+        let inScalars = false;
+        let prevPack = null;
+        let prevSpan = null;
+        let spanCount = 0;
+        for (let i = 0; i < items.length; i += 1) {
+            const item = items[i];
+            if (item.includes("@")) {
+                if (inScalars) refuse("Noncanonical");
+                if (!DEFINITION_ID.test(item)) refuse("InvalidSyntax");
+                if (prevPack !== null && item === prevPack) refuse("Duplicate");
+                if (prevPack !== null && cmpAscii(item, prevPack) < 0) refuse("Noncanonical");
+                if (!CATALOGUE_PACKS.has(item)) refuse("UnknownId");
+                prevPack = item;
+            } else {
+                inScalars = true;
+                const [lo, hi] = parseScalarSpan(item);
+                if (prevSpan !== null) {
+                    if (lo < prevSpan[0]) refuse("Noncanonical");
+                    if (lo <= prevSpan[1]) refuse("Duplicate");
+                    if (prevSpan[1] !== 0xd7ff && prevSpan[1] + 1 === lo) refuse("Noncanonical");
+                }
+                spanCount += 1;
+                if (spanCount > MAX_REPERTOIRE_SPANS) refuse("InvalidSyntax");
+                for (let cp = lo; cp <= hi; cp += 1) {
+                    if (!isEligibleScalar(cp)) refuse("InvalidRepertoireScalar");
+                }
+                prevSpan = [lo, hi];
+            }
         }
-        policy.repertoire = packs;
+        policy.repertoire = items;
     }
     if (sections.length === 5) {
         let previous = null;
@@ -463,7 +576,7 @@ function verifyPolicyStringVectors(stringVectors) {
     for (const kind of [
         "InvalidSyntax", "UnsupportedVersion", "UnsupportedEdition", "UnknownId", "Duplicate",
         "RedundantSetting", "Noncanonical", "ChecksumMismatch", "NoRepair", "ConflictingLimits",
-        "IntegerOutOfRange",
+        "IntegerOutOfRange", "InvalidRepertoireScalar",
     ]) {
         assert.ok(seenKinds.has(kind), `no invalid vector gives ${kind}`);
     }

@@ -330,27 +330,38 @@ pub(crate) fn settings(out: &mut Sink<'_>, policy: &Policy) -> fmt::Result {
         out.write_char('}')?;
     }
     out.write_str("},\"repertoire\":")?;
-    match policy.repertoire().pack_set() {
-        None => out.write_str("\"any\"")?,
-        Some(packs) => {
-            out.write_char('[')?;
+    let rep = policy.repertoire();
+    if rep.is_unrestricted() {
+        out.write_str("\"any\"")?;
+    } else {
+        out.write_char('[')?;
+        let mut first_item = true;
+        if let Some(packs) = rep.pack_set() {
             // Packs in ASCII order of their IDs, as the pinned string lists them.
             let mut last: Option<&str> = None;
-            for idx in 0..packs.iter().count() {
+            for _ in 0..packs.iter().count() {
                 let next = packs
                     .iter()
                     .map(|pack| pack.as_str())
                     .filter(|id| last.is_none_or(|last| *id > last))
                     .min()
                     .ok_or(fmt::Error)?;
-                if idx > 0 {
+                if !first_item {
                     out.write_char(',')?;
                 }
+                first_item = false;
                 records::string(out, next, false)?;
                 last = Some(next);
             }
-            out.write_char(']')?;
         }
+        for span in rep.scalar_set().iter() {
+            if !first_item {
+                out.write_char(',')?;
+            }
+            first_item = false;
+            write!(out, "\"{span}\"")?;
+        }
+        out.write_char(']')?;
     }
     out.write_char('}')
 }
