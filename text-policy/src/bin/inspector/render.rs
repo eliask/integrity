@@ -1356,6 +1356,15 @@ fn refusal_places(
                     ": no place on the changed lines, but the check stopped before the rules ran \
                      on them, so it is incomplete",
                 )?,
+                Undecided::Output {
+                    output_checks,
+                    limits,
+                } => write!(
+                    out,
+                    ": no place on the changed lines, but the check stopped before {} ran, so it \
+                     is incomplete",
+                    Undecided::unrun_label(output_checks, limits)
+                )?,
             }
         } else {
             let at_least = if refused.is_truncated() {
@@ -1961,7 +1970,7 @@ pub(super) struct AdmissionReport<'a> {
 /// which then fail the file.
 pub(super) fn changed_lines(
     args: &Args,
-    edition: Edition,
+    policy: &Policy,
     admission: &Admission<'_>,
     input: &[u8],
     file: &ChangedFile,
@@ -1974,7 +1983,7 @@ pub(super) fn changed_lines(
         };
     };
     let naming = Naming {
-        edition,
+        edition: policy.edition(),
         text: args.encoding.to_input(input),
         detail: false,
         annotation: false,
@@ -1983,22 +1992,48 @@ pub(super) fn changed_lines(
     let (groups, other) =
         grouped_violations(naming, refused, refused.violations().len(), Some(&lines));
     // A refusal at decoding or at a repair comes before the rules, which then ran on no line.
-    let undecided = if matches!(refused.at(), CheckPoint::Ingress | CheckPoint::Repair(_)) {
-        Some(Undecided::Early)
-    } else {
-        (refused.is_truncated()
-            && refused
-                .violations()
-                .last()
-                .and_then(|last| location_range(&last.location()))
-                .is_none_or(|range| file.adds_from(lines.line(range.start))))
-        .then_some(Undecided::Cut)
+    // A refusal at the candidate check skips output-stage checks (for repairs other than cr@1,
+    // including authorized NFC and repair postconditions) and length limits.
+    let undecided = match refused.at() {
+        CheckPoint::Ingress | CheckPoint::Repair(_) => Some(Undecided::Early),
+        CheckPoint::Candidate => {
+            let output_checks = policy
+                .rules()
+                .any(|(rule, action)| action == Action::Repair && rule != RuleId::CR_V1);
+            let limits = [
+                Unit::Bytes,
+                Unit::Scalars,
+                Unit::Utf16Units,
+                Unit::Graphemes,
+            ]
+            .into_iter()
+            .any(|unit| !policy.limit(unit).is_empty());
+            if output_checks || limits {
+                Some(Undecided::Output {
+                    output_checks,
+                    limits,
+                })
+            } else {
+                cut_undecided(refused, file, &lines)
+            }
+        }
+        _ => cut_undecided(refused, file, &lines),
     };
     Changed {
         reported: groups.iter().map(|group| group.places).sum(),
         other,
         undecided,
     }
+}
+
+fn cut_undecided(refused: &Refused, file: &ChangedFile, lines: &LineFilter<'_>) -> Option<Undecided> {
+    (refused.is_truncated()
+        && refused
+            .violations()
+            .last()
+            .and_then(|last| location_range(&last.location()))
+            .is_none_or(|range| file.adds_from(lines.line(range.start))))
+    .then_some(Undecided::Cut)
 }
 
 /// A refusal's next step, from the library's suggestion: a command to run as it stands, what a
@@ -2752,9 +2787,20 @@ pub(super) enum Undecided {
     Cut,
     /// It came at decoding or at a repair, before the rules, which then ran on no line.
     Early,
+    /// It came at the candidate check, before output-stage checks or length limits ran.
+    Output { output_checks: bool, limits: bool },
 }
 
 impl Undecided {
+    const fn unrun_label(output_checks: bool, limits: bool) -> &'static str {
+        match (output_checks, limits) {
+            (true, true) => "the output-stage checks and length limits",
+            (true, false) => "the output-stage checks",
+            (false, true) => "the length limits",
+            (false, false) => "the remaining checks",
+        }
+    }
+
     /// Why the file fails although no place it lists is on a changed line, as a summary says it.
     pub(super) const fn why(self) -> &'static str {
         match self {
@@ -2765,6 +2811,34 @@ impl Undecided {
             Self::Early => {
                 "incomplete: the check stopped on another line, at decoding or a repair, before \
                  the rules ran on the changed lines"
+            }
+            Self::Output {
+                output_checks: true,
+                limits: true,
+            } => {
+                "incomplete: the check stopped on another line at the candidate check, before \
+                 the output-stage checks and length limits ran"
+            }
+            Self::Output {
+                output_checks: true,
+                limits: false,
+            } => {
+                "incomplete: the check stopped on another line at the candidate check, before \
+                 the output-stage checks ran"
+            }
+            Self::Output {
+                output_checks: false,
+                limits: true,
+            } => {
+                "incomplete: the check stopped on another line at the candidate check, before \
+                 the length limits ran"
+            }
+            Self::Output {
+                output_checks: false,
+                limits: false,
+            } => {
+                "incomplete: the check stopped on another line at the candidate check, before \
+                 the remaining checks ran"
             }
         }
     }
@@ -3040,18 +3114,26 @@ pub(super) fn admission(
                     .and_then(|changed| changed.undecided)
                     .filter(|_| groups.is_empty());
                 if let Some(undecided) = undecided {
+                    let reason = match undecided {
+                        Undecided::Cut => {
+                            "a place past the kept matches may be on a changed line; to see them"
+                                .to_owned()
+                        }
+                        Undecided::Early => {
+                            "the rules did not run on its changed lines; to see where the check \
+                             stopped"
+                                .to_owned()
+                        }
+                        Undecided::Output {
+                            output_checks,
+                            limits,
+                        } => format!(
+                            "{} did not run; to see where the check stopped",
+                            Undecided::unrun_label(output_checks, limits)
+                        ),
+                    };
                     left_out.push(format!(
-                        "the file fails, since {}, check the whole file: {}",
-                        match undecided {
-                            Undecided::Cut => {
-                                "a place past the kept matches may be on a changed line; to see \
-                                 them"
-                            }
-                            Undecided::Early => {
-                                "the rules did not run on its changed lines; to see where the \
-                                 check stopped"
-                            }
-                        },
+                        "the file fails, since {reason}, check the whole file: {}",
                         super::whole_check(args, &[source.path.as_encoded_bytes()])
                     ));
                 }

@@ -2921,7 +2921,7 @@ fn run_admission(
     };
     let changed = source
         .changed
-        .map(|file| render::changed_lines(args, policy.edition(), admission, &input, file));
+        .map(|file| render::changed_lines(args, policy, admission, &input, file));
     let status = match admission {
         Admission::Pass(accepted) if args.require_unchanged && differs(accepted) => Status::Changed,
         Admission::Pass(_) => Status::Pass,

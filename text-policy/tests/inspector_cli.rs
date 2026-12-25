@@ -6372,6 +6372,106 @@ fn changed_lines_fail_when_the_check_stopped_before_the_rules() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A refusal at the candidate check stops before authorized NFC, repair postconditions (for
+/// repairs other than cr@1) and length limits run, so --changed-lines fails as incomplete when
+/// the policy has any of those, while policies without them (such as source@1) still pass.
+#[test]
+fn changed_lines_fail_when_a_candidate_refusal_skips_output_checks_or_limits() {
+    let diff = b"--- a/f.txt\n+++ b/f.txt\n@@ -2 +2 @@\n-ok\n+new\n";
+    let dir = scratch(
+        "changed-lines-candidate",
+        &[
+            // Line 1 (unchanged) fails candidate via U+202E.
+            // Line 2 (added) holds a\u{0303}\u{200B}\u{0E01}, which passes candidate under
+            // prose@1 (U+0303 has Thai in Script_Extensions) and fails output after NFC.
+            ("f.txt", "bad \u{202E}\na\u{0303}\u{200B}\u{0E01}\n".as_bytes()),
+            ("second.diff", diff),
+        ],
+    );
+    let run = |extra: &[&str]| {
+        command()
+            .current_dir(&dir)
+            .args(extra)
+            .args(["--changed-lines", "second.diff"])
+            .output()
+            .unwrap()
+    };
+
+    // prose@1 repairs non-nfc@1 and paste-debris@1, so output-stage checks were skipped.
+    let out = run(&["--policy", "prose@1"]);
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    assert!(
+        text(&out).starts_with(
+            "f.txt: prose@1: refused: no place on the changed lines, but the check stopped before \
+             the output-stage checks ran, so it is incomplete; 1 on other lines\n  the file fails, \
+             since the output-stage checks did not run; to see where the check stopped, check the \
+             whole file: text-inspect --policy prose@1 f.txt\n"
+        ),
+        "{}",
+        shown(&out)
+    );
+    let json = run(&["--policy", "prose@1", "--format", "json"]);
+    assert_eq!(json.status.code(), Some(1), "{}", shown(&json));
+    let doc = Json::parse(&json.stdout);
+    let result = &doc.field("results").list()[0];
+    let changed = result.field("changed_lines");
+    assert_eq!(changed.field("reported").num(), 0);
+    assert_eq!(changed.field("other").num(), 1);
+    assert!(matches!(changed.field("undecided"), Json::Bool(true)));
+    let github = run(&["--policy", "prose@1", "--format", "github"]);
+    assert_eq!(github.status.code(), Some(1), "{}", shown(&github));
+    assert!(
+        text(&github).contains(
+            "incomplete: the check stopped on another line at the candidate check, before the \
+             output-stage checks ran"
+        ),
+        "{}",
+        shown(&github)
+    );
+
+    // prose@1 with a length limit names both.
+    let both = run(&["--policy", "prose@1", "--limit", "graphemes=..20"]);
+    assert_eq!(both.status.code(), Some(1), "{}", shown(&both));
+    assert!(
+        text(&both).contains("before the output-stage checks and length limits ran"),
+        "{}",
+        shown(&both)
+    );
+
+    // source@1 with a length limit names only the length limits.
+    std::fs::write(dir.join("f.txt"), "bad \u{202E}\nadded line over limit\n".as_bytes()).unwrap();
+    let limited = run(&["--policy", "source@1", "--limit", "bytes=..10"]);
+    assert_eq!(limited.status.code(), Some(1), "{}", shown(&limited));
+    assert!(
+        text(&limited).contains("before the length limits ran, so it is incomplete"),
+        "{}",
+        shown(&limited)
+    );
+
+    // source@1 with a non-cr@1 repair (no NFC) still runs a repair postcondition at output.
+    let post = run(&["--policy", "source@1", "--repair", "paste-debris@1"]);
+    assert_eq!(post.status.code(), Some(1), "{}", shown(&post));
+    assert!(
+        text(&post).contains("before the output-stage checks ran, so it is incomplete"),
+        "{}",
+        shown(&post)
+    );
+
+    // Policies with no length limits and no repairs other than cr@1 run no output-stage check.
+    let source = run(&["--policy", "source@1", "--format", "json"]);
+    assert_eq!(source.status.code(), Some(0), "{}", shown(&source));
+    let doc = Json::parse(&source.stdout);
+    let result = &doc.field("results").list()[0];
+    assert_eq!(result.field("outcome").text(), "pass-on-changed-lines");
+    assert!(matches!(
+        result.field("changed_lines").field("undecided"),
+        Json::Bool(false)
+    ));
+    let source_cr = run(&["--policy", "source@1", "--repair", "cr@1"]);
+    assert_eq!(source_cr.status.code(), Some(0), "{}", shown(&source_cr));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[cfg(unix)]
 #[test]
 fn lists_take_crlf_and_blank_lines_and_skip_what_is_not_a_file() {
