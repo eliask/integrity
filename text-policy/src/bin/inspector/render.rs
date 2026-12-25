@@ -2,6 +2,7 @@
 //! report longer than the cap is cut, and the reports of inspect, measure, a policy check, the
 //! terminal targets and compare, in each format.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt::{self, Write};
 use std::io;
@@ -11,6 +12,10 @@ use text_policy::changes::Changes;
 use text_policy::inspection::review::{
     Reason as ReviewReason, Review, ReviewClass, ReviewLocation, ReviewOutcome, ReviewRequest,
     write_complete_json_in_position_order, write_json,
+};
+use text_policy::stream::{
+    MeasureCounts, StreamAccepted, StreamAdmission, StreamEncodingFailure, StreamLocation,
+    StreamRefused, StreamViolation,
 };
 use text_policy::transform::{Manual, Recipe, Transformed};
 use text_policy::{
@@ -23,7 +28,7 @@ use text_policy::{
 use super::changed_lines::ChangedFile;
 use text_policy::describe::{odd_letter_label, scalar_label};
 
-use super::diagnostic::{self, Locator, Position};
+use super::diagnostic::{self, BoundedSnippet, Locator, Position};
 use super::diff::{Diff, Hunk};
 use super::final_newline::{Finding as EndFinding, Mode as EndMode};
 use super::policy_label::{Detail, policy_label as shared_label};
@@ -62,6 +67,21 @@ impl Stop {
                 limit,
                 enough: Options::for_max_input(u64::try_from(len).unwrap_or(u64::MAX))
                     .storage_bytes(),
+            },
+            other => Self::Op(other),
+        }
+    }
+
+    /// Why a streaming operation stopped (storage cap suggests the fixed streaming default when
+    /// the configured limit is below it).
+    pub(super) fn new_streaming(error: OperationError, default_storage: u64) -> Self {
+        match error {
+            OperationError::Capacity {
+                resource: Resource::Storage,
+                limit,
+            } if limit < default_storage => Self::Storage {
+                limit,
+                enough: default_storage,
             },
             other => Self::Op(other),
         }
@@ -846,6 +866,13 @@ impl ReviewNote {
             }
         }
     }
+}
+
+/// Why a streaming operation stopped, in the words a stop gives.
+pub(super) fn stop_reason_streaming(error: OperationError, default_storage: u64) -> String {
+    let mut words = String::new();
+    let _ = Stop::new_streaming(error, default_storage).words(&mut words);
+    words
 }
 
 /// Why an operation on an input of `len` bytes stopped, in the words a stop gives.
@@ -5213,4 +5240,1254 @@ pub(super) fn error_document(out: &mut impl Write, error: &CliError) -> fmt::Res
     )?;
     error_field(out, error)?;
     out.write_str("}\n")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Streaming report renderers (used for inputs > 64 KiB; constant memory)
+// ---------------------------------------------------------------------------------------------
+
+pub(super) fn json_counts_u64(
+    out: &mut (impl Write + ?Sized),
+    counts: &MeasureCounts,
+) -> fmt::Result {
+    write!(
+        out,
+        "{{\"bytes\":{},\"graphemes\":{},\"scalars\":{},\"utf16_units\":{}}}",
+        counts.bytes, counts.graphemes, counts.scalars, counts.utf16_units
+    )
+}
+
+fn human_counts_u64(out: &mut impl Write, counts: &MeasureCounts) -> fmt::Result {
+    write!(
+        out,
+        "{} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme{}",
+        counts.bytes,
+        s(counts.bytes),
+        counts.scalars,
+        s(counts.scalars),
+        counts.utf16_units,
+        s(counts.utf16_units),
+        counts.graphemes,
+        s(counts.graphemes),
+    )
+}
+
+fn limited_counts_u64(out: &mut impl Write, policy: &Policy, counts: &MeasureCounts) -> fmt::Result {
+    for (unit, bounds) in policy_limits(policy) {
+        let (actual, word) = match unit {
+            Unit::Bytes => (counts.bytes, "byte"),
+            Unit::Scalars => (counts.scalars, "scalar"),
+            Unit::Utf16Units => (counts.utf16_units, "UTF-16 unit"),
+            _ => (counts.graphemes, "grapheme"),
+        };
+        match (bounds.min, bounds.max) {
+            (_, Some(max)) => write!(out, " | {actual} of {max} {word}{}", s(max))?,
+            (Some(_), None) => write!(out, " | {actual} {word}{}", s(actual))?,
+            (None, None) => {}
+        }
+    }
+    Ok(())
+}
+
+fn stream_location_range(loc: &StreamLocation) -> Option<Range<u64>> {
+    match loc {
+        StreamLocation::Exact(r) | StreamLocation::Covering(r) => Some(r.clone()),
+        StreamLocation::Disjoint(rs) => {
+            let first = rs.first()?;
+            let last = rs.last()?;
+            Some(first.start..last.end)
+        }
+        StreamLocation::WholeField | _ => None,
+    }
+}
+
+fn json_stream_location(out: &mut (impl Write + ?Sized), loc: &StreamLocation) -> fmt::Result {
+    match loc {
+        StreamLocation::Exact(r) => {
+            write!(out, "{{\"kind\":\"exact\",\"span\":[{},{}]}}", r.start, r.end)
+        }
+        StreamLocation::Covering(r) => {
+            write!(
+                out,
+                "{{\"kind\":\"covering\",\"span\":[{},{}]}}",
+                r.start, r.end
+            )
+        }
+        StreamLocation::Disjoint(rs) => {
+            out.write_str("{\"kind\":\"disjoint\",\"spans\":[")?;
+            for (i, r) in rs.iter().enumerate() {
+                comma(out, i)?;
+                write!(out, "[{},{}]", r.start, r.end)?;
+            }
+            out.write_str("]}")
+        }
+        StreamLocation::WholeField | _ => out.write_str("{\"kind\":\"whole_field\"}"),
+    }
+}
+
+fn stream_finding_line(
+    out: &mut impl Write,
+    args: &Args,
+    name: &str,
+    severity: &str,
+    pos: Option<Position>,
+    excerpt: Option<&str>,
+    id: &str,
+    message: &str,
+) -> fmt::Result {
+    let (style, severity) = match args.format {
+        Format::Github | Format::Sarif if !matches!(severity, "warning" | "error") => {
+            return Ok(());
+        }
+        Format::Github => (diagnostic::Style::Github, args.github_severity(severity)),
+        Format::Sarif => (diagnostic::Style::Sarif, severity),
+        _ => (text_style(args), severity),
+    };
+    diagnostic::line(out, style, name, severity, pos, id, message)?;
+    if args.detail
+        && text(args)
+        && let Some(excerpt) = excerpt
+    {
+        writeln!(out, "    {excerpt}")?;
+    }
+    Ok(())
+}
+
+fn stream_file_checks(
+    out: &mut impl Write,
+    args: &Args,
+    edition: Edition,
+    name: &str,
+    checks: Option<&(EndMode, Option<EndFinding>)>,
+    snippets: &BTreeMap<u64, BoundedSnippet>,
+    stdin_large: bool,
+) -> fmt::Result {
+    let Some((mode, found)) = checks else {
+        return Ok(());
+    };
+    if args.format.json() {
+        write!(
+            out,
+            ",\"final_newline\":{{\"mode\":\"{}\",\"finding\":",
+            mode.id()
+        )?;
+        match found {
+            None => out.write_str("null")?,
+            Some(found) => {
+                write!(out, "\"{}\"", found.id())?;
+                if let Some(sn) = snippets.get(&found.span.start) {
+                    write!(
+                        out,
+                        ",\"line\":{},\"column\":{}",
+                        sn.start_pos.line, sn.start_pos.column
+                    )?;
+                }
+                write!(out, ",\"span\":[{},{}]", found.span.start, found.span.end)?;
+            }
+        }
+        return out.write_char('}');
+    }
+    if let Some(found) = found {
+        let message = found.message(*mode, edition);
+        let sn = snippets.get(&found.span.start);
+        let pos = sn.map(|s| s.start_pos);
+        let excerpt = sn.and_then(|s| s.excerpt.as_deref());
+        stream_finding_line(out, args, name, "warning", pos, excerpt, "final-newline", &message)?;
+        if stdin_large && args.detail && text(args) && excerpt.is_none() {
+            out.write_str(
+                "    excerpt unavailable for streamed standard input\n",
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Report of a streamed `measure` (> 64 KiB).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn measure_stream(
+    out: &mut Output,
+    args: &Args,
+    head: Head<'_>,
+    edition: Edition,
+    source: &Source<'_>,
+    input_len: u64,
+    head_bytes: &[u8],
+    result: Result<&MeasureCounts, (&StreamEncodingFailure, Option<Position>, Option<&BoundedSnippet>)>,
+) -> Result<Status, (u8, String)> {
+    let style = Style {
+        edition,
+        ascii: true,
+    };
+    report(out, args, head, &source.paths(), |out, args, cut| {
+        if args.format.json() {
+            json_edition(out, edition, cut)?;
+            match result {
+                Ok(counts) => {
+                    out.write_str(",\"counts\":")?;
+                    json_counts_u64(out, counts)?;
+                }
+                Err((failure, pos, snippet)) => {
+                    out.write_str(",\"failure\":{\"location\":")?;
+                    write!(
+                        out,
+                        "{{\"kind\":\"exact\",\"span\":[{},{}]}}",
+                        failure.start(),
+                        failure.end()
+                    )?;
+                    if let Some(p) = pos.or_else(|| snippet.map(|s| s.start_pos)) {
+                        write!(out, ",\"line\":{},\"column\":{}", p.line, p.column)?;
+                    }
+                    out.write_str(",\"reason\":")?;
+                    records::reason(out, style, &Reason::InvalidEncoding(failure.kind()))?;
+                    out.write_char('}')?;
+                }
+            }
+            return Ok(());
+        }
+        match result {
+            Ok(measured) => {
+                if text(args) {
+                    let mut text_counts = String::new();
+                    human_counts_u64(&mut text_counts, measured)?;
+                    if args.encoding == super::InputEncoding::Utf8 {
+                        write!(out, " | input {text_counts}")?;
+                    } else {
+                        write!(
+                            out,
+                            " | input {input_len} byte{}; decoded {}",
+                            s(input_len),
+                            text_counts.replacen(" byte", " UTF-8 byte", 1)
+                        )?;
+                    }
+                    out.write_str(
+                        " (the units a --limit counts; measure checks nothing but the encoding)",
+                    )?;
+                    human_edition(out, args, edition)?;
+                    out.write_char('\n')?;
+                    if let Some(conflict) = bom_conflict(head_bytes, args.encoding) {
+                        writeln!(out, "  {conflict}")?;
+                    }
+                }
+            }
+            Err((failure, pos, snippet)) => {
+                if text(args) {
+                    write!(
+                        out,
+                        " ({} at bytes {}..{})",
+                        failure.kind(),
+                        failure.start(),
+                        failure.end()
+                    )?;
+                    human_edition(out, args, edition)?;
+                    out.write_char('\n')?;
+                }
+                let message = format!("{} at byte {}", failure.kind(), failure.start());
+                let id = match args.format {
+                    Format::Sarif => machine_id(&Reason::InvalidEncoding(failure.kind())),
+                    _ => "encoding",
+                };
+                let p = pos.or_else(|| snippet.map(|s| s.start_pos));
+                let excerpt = snippet.and_then(|s| s.excerpt.as_deref());
+                stream_finding_line(
+                    out,
+                    args,
+                    &source.display,
+                    "warning",
+                    p,
+                    excerpt,
+                    id,
+                    &message,
+                )?;
+                if let Some(line) = encoding_hint(head_bytes, args.encoding, true).filter(|_| text(args)) {
+                    writeln!(out, "  {line}")?;
+                }
+                if text(args) && args.encoding == super::InputEncoding::Utf8
+                    && let Some(sn) = snippet
+                    && let Some(&byte) = sn.span_bytes.iter().find(|&&b| (0x80..=0x9F).contains(&b))
+                {
+                    writeln!(
+                        out,
+                        "  a raw byte from 0x80 to 0x9F, such as 0x{byte:02X} here, is a C1 \
+                         control to a terminal in 8-bit mode: run text-inspect target \
+                         terminal-output {}",
+                        change_list::shell_line(&[source.path.as_encoded_bytes()])
+                    )?;
+                }
+            }
+        }
+        if text(args) && args.full_source && cut.detail() {
+            out.write_str("  note: full source omitted for streamed input (> 64 KiB)\n")?;
+        }
+        Ok(())
+    })
+}
+
+/// Everything a streamed `inspect` (> 64 KiB) report shows.
+pub(super) struct StreamReviewReport<'a> {
+    pub(super) source: &'a Source<'a>,
+    pub(super) head_bytes: &'a [u8],
+    pub(super) lines: u64,
+    pub(super) has_line_break: bool,
+    pub(super) request: &'a ReviewRequest,
+    pub(super) result: Result<&'a Review, (&'a EncodingFailure, IngressInfo)>,
+    pub(super) checks: Option<&'a (EndMode, Option<EndFinding>)>,
+    pub(super) snippets: &'a BTreeMap<u64, BoundedSnippet>,
+    pub(super) stdin_large: bool,
+}
+
+/// Report of a streamed `inspect` (> 64 KiB).
+pub(super) fn review_stream(
+    out: &mut Output,
+    args: &Args,
+    head: Head<'_>,
+    report_of: &StreamReviewReport<'_>,
+) -> Result<Status, (u8, String)> {
+    let StreamReviewReport {
+        source,
+        head_bytes,
+        lines,
+        has_line_break,
+        request,
+        result,
+        checks,
+        snippets,
+        stdin_large,
+    } = *report_of;
+    let file_finding = checks.is_some_and(|(_, found)| found.is_some());
+    let head = head.with_file_finding(file_finding);
+    let edition = request.edition();
+    report(out, args, head, &source.paths(), |out, args, cut| {
+        if args.format.json() {
+            out.write_str(",\"review\":")?;
+            match result {
+                Ok(review) => {
+                    let kept = cut.keep(review.locations().items().len(), usize::MAX, 0);
+                    write_complete_json_in_position_order(out, review, kept, true)?;
+                }
+                Err((failure, ingress)) => {
+                    let record = Ok(ReviewOutcome::InvalidEncoding(*failure, ingress));
+                    write_json(out, request, &record, true)?;
+                }
+            }
+            stream_file_checks(
+                out,
+                args,
+                edition,
+                &source.display,
+                checks,
+                snippets,
+                stdin_large,
+            )?;
+            return Ok(());
+        }
+        let review = match result {
+            Ok(review) => review,
+            Err((failure, _)) => {
+                let span = failure.location();
+                if text(args) {
+                    write!(
+                        out,
+                        " ({} at bytes {}..{})",
+                        failure.kind(),
+                        span.start,
+                        span.end
+                    )?;
+                    human_edition(out, args, edition)?;
+                    out.write_char('\n')?;
+                }
+                let message = format!("{} at byte {}", failure.kind(), span.start);
+                let id = match args.format {
+                    Format::Sarif => machine_id(&Reason::InvalidEncoding(failure.kind())),
+                    _ => "encoding",
+                };
+                let sn = snippets.get(&(span.start as u64));
+                let pos = sn.map(|s| s.start_pos);
+                let excerpt = sn.and_then(|s| s.excerpt.as_deref());
+                stream_finding_line(
+                    out,
+                    args,
+                    &source.display,
+                    "warning",
+                    pos,
+                    excerpt,
+                    id,
+                    &message,
+                )?;
+                if let Some(line) = encoding_hint(head_bytes, args.encoding, true).filter(|_| text(args)) {
+                    writeln!(out, "  {line}")?;
+                }
+                stream_file_checks(
+                    out,
+                    args,
+                    edition,
+                    &source.display,
+                    checks,
+                    snippets,
+                    stdin_large,
+                )?;
+                if text(args) && args.full_source && cut.detail() {
+                    out.write_str("  note: full source omitted for streamed input (> 64 KiB)\n")?;
+                }
+                return Ok(());
+            }
+        };
+        let warnings = review.warnings();
+        if text(args) {
+            if warnings > 0 {
+                writeln!(out, ": {warnings} warning location{}", s(warnings))?;
+            } else {
+                out.write_char('\n')?;
+                let counts = review.counts();
+                write!(
+                    out,
+                    "  {}, {} grapheme{}, {lines} line{}",
+                    args.encoding.name(),
+                    counts.graphemes,
+                    s(counts.graphemes),
+                    s(lines)
+                )?;
+                if source.stdin && !args.inputs.is_batch() && has_line_break {
+                    out.write_str(
+                        "; pasted at a shell prompt, each line break runs a line (text-inspect \
+                         target terminal-paste says what a paste would do)",
+                    )?;
+                }
+                out.write_char('\n')?;
+            }
+        }
+        let items = review.locations().items();
+        let kept = cut.keep(items.len(), usize::MAX, 0);
+        let items = items.get(..kept).unwrap_or(items);
+        let mut excerpt_omitted = false;
+        let shown = if args.detail || args.format.annotates() {
+            let listed = items.iter().filter(|l| l.class().is_warning()).count();
+            let mut ordered: Vec<&ReviewLocation> = items.iter().collect();
+            ordered.sort_by_key(|location| {
+                let range = location.location();
+                (range.start, range.end)
+            });
+            for location in ordered {
+                let mut message = String::new();
+                location_sample(&mut message, edition, location, !args.format.annotates())?;
+                let secondary: Vec<&str> =
+                    location.secondary().iter().map(ReviewReason::id).collect();
+                if !secondary.is_empty() {
+                    write!(message, " (also: {})", secondary.join(", "))?;
+                }
+                let severity = if location.class().is_warning() {
+                    "warning"
+                } else {
+                    "note"
+                };
+                let pos = Position {
+                    line: location.line(),
+                    column: location.column(),
+                };
+                let sn = snippets.get(&(location.location().start as u64));
+                let excerpt = sn.and_then(|s| s.excerpt.as_deref());
+                stream_finding_line(
+                    out,
+                    args,
+                    &source.display,
+                    severity,
+                    Some(pos),
+                    excerpt,
+                    location.reason().id(),
+                    &message,
+                )?;
+                if args.detail && text(args) && excerpt.is_none() && stdin_large {
+                    excerpt_omitted = true;
+                }
+                if args.detail && text(args) && location.class().is_warning() {
+                    if location.reason() == ReviewReason::DirectionOverride
+                        && let Some(after) = sn.and_then(|s| s.after_override.as_deref())
+                    {
+                        let trimmed = after.trim();
+                        let shown_chars: Vec<char> =
+                            trimmed.chars().take(DISPLAYS_AS_SHOWN).collect();
+                        let stored: String = shown_chars.iter().collect();
+                        let displayed: String = shown_chars.iter().rev().collect();
+                        if stored != displayed {
+                            let more = if trimmed.chars().count() > shown_chars.len() {
+                                "..."
+                            } else {
+                                ""
+                            };
+                            writeln!(
+                                out,
+                                "    stored as \"{}{more}\", displays as \"{more}{}\"",
+                                reader_shown(args).bytes(stored.as_bytes()),
+                                reader_shown(args).bytes(displayed.as_bytes())
+                            )?;
+                        }
+                    }
+                    if location.reason() == ReviewReason::C1Control
+                        && let Some(&scalar) = location.scalars().items().first()
+                        && let Some(readings) = text_policy::c1::format_reading(edition, scalar)
+                    {
+                        writeln!(out, "    {readings}")?;
+                    }
+                    writeln!(
+                        out,
+                        "    what to do: {}",
+                        catalogue::review_reason(location.reason()).next_step
+                    )?;
+                }
+            }
+            listed
+        } else {
+            review_rows(out, args, source, edition, review, items)?
+        };
+        stream_file_checks(
+            out,
+            args,
+            edition,
+            &source.display,
+            checks,
+            snippets,
+            stdin_large,
+        )?;
+        github_further(
+            out,
+            args,
+            &source.display,
+            shown,
+            warnings,
+            "warning location",
+            list_more(kept, review.locations().items().len()),
+        )?;
+        if !text(args) {
+            return Ok(());
+        }
+        for (class, title) in [
+            (ReviewClass::Typography, "Typography"),
+            (ReviewClass::Layout, "Layout"),
+        ] {
+            let described: Vec<String> = review
+                .reason_counts()
+                .filter(|(reason, _)| reason.class() == class)
+                .map(|(reason, count)| {
+                    let first = items
+                        .iter()
+                        .filter(|location| location.reason() == reason)
+                        .min_by_key(|location| location.location().start)
+                        .and_then(|location| {
+                            let scalars = location.scalars();
+                            let c = scalars.items().first().copied()?;
+                            let (what, after) =
+                                if reason == ReviewReason::NotNfc && !scalars.is_truncated() {
+                                    (
+                                        sequence_words(edition, scalars.items()),
+                                        nfc_form(edition, scalars.items()),
+                                    )
+                                } else {
+                                    (scalar_label(edition, c).to_string(), String::new())
+                                };
+                            Some((what, location.line(), location.column(), after))
+                        });
+                    match first {
+                        Some((what, line, column, after)) => format!(
+                            "{} ({count}, first {what} at {line}:{column}{after})",
+                            reason.label()
+                        ),
+                        None => format!("{} ({count})", reason.label()),
+                    }
+                })
+                .collect();
+            if !described.is_empty() {
+                writeln!(out, "  {title}: {}", described.join(", "))?;
+            }
+        }
+        if let Some(line) = encoding_hint(head_bytes, args.encoding, false) {
+            writeln!(out, "  {line}")?;
+        }
+        if source.stdin && head_bytes.starts_with("\u{FEFF}".as_bytes()) {
+            out.write_str(
+                "  standard input is read as a file: its leading U+FEFF is the file's signature, \
+                 which a field that takes pasted text reads as an invisible character\n",
+            )?;
+        }
+        let rest = warnings.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
+        if args.detail && rest > 0 {
+            writeln!(
+                out,
+                "  {rest} further warning location{} not listed; {}",
+                s(rest),
+                list_more(kept, review.locations().items().len())
+            )?;
+        }
+        if excerpt_omitted {
+            out.write_str("  note: excerpts unavailable for streamed standard input (> 64 KiB)\n")?;
+        }
+        if args.full_source && cut.detail() {
+            out.write_str("  note: full source omitted for streamed input (> 64 KiB)\n")?;
+        }
+        Ok(())
+    })
+}
+
+/// Written outcome for streaming policy checks (uses `u64` byte counts).
+#[derive(Clone, Copy)]
+pub(super) enum StreamWritten<'a> {
+    Nothing,
+    Unchanged,
+    File(&'a OsStr, u64),
+    Replaced(&'a OsStr, u64, bool),
+}
+
+/// Everything a streamed policy check's (> 64 KiB) report shows.
+pub(super) struct StreamAdmissionReport<'a> {
+    pub(super) source: &'a Source<'a>,
+    pub(super) head_bytes: &'a [u8],
+    pub(super) policy: &'a Policy,
+    pub(super) admission: &'a StreamAdmission,
+    pub(super) checks: Option<&'a (EndMode, Option<EndFinding>)>,
+    pub(super) written: StreamWritten<'a>,
+    pub(super) snippets: &'a BTreeMap<u64, BoundedSnippet>,
+    pub(super) stdin_large: bool,
+    pub(super) changed: Option<Changed>,
+    pub(super) review: Option<ReviewNote>,
+}
+
+fn stream_total_repairs(accepted: &StreamAccepted) -> u64 {
+    accepted
+        .repairs()
+        .iter()
+        .fold(0u64, |acc, p| acc.saturating_add(p.total))
+}
+
+fn json_stream_refusal(
+    out: &mut impl Write,
+    style: Style,
+    refused: &StreamRefused,
+    kept: usize,
+    snippets: &BTreeMap<u64, BoundedSnippet>,
+) -> fmt::Result {
+    let violations = refused.violations();
+    let violations = violations.get(..kept).unwrap_or(violations);
+    out.write_str("{\"at\":")?;
+    records::checkpoint(out, refused.at())?;
+    out.write_str(",\"counts\":[")?;
+    for (i, (which, count)) in refused.counts().enumerate() {
+        comma(out, i)?;
+        write!(out, "{{\"count\":{count},\"subject\":")?;
+        records::subject(out, which)?;
+        out.write_char('}')?;
+    }
+    out.write_char(']')?;
+    out.write_str(",\"ingress\":")?;
+    records::ingress(out, refused.ingress())?;
+    out.write_str(",\"violations\":")?;
+    let truncated = u64::try_from(violations.len()).map_or(true, |len| len < refused.total());
+    records::detail(out, violations, refused.total(), truncated, |out, item| {
+        out.write_str("{\"at\":")?;
+        records::checkpoint(out, item.at)?;
+        if let Some(range) = stream_location_range(&item.location)
+            && let Some(sn) = snippets.get(&range.start)
+        {
+            write!(
+                out,
+                ",\"column\":{},\"line\":{}",
+                sn.start_pos.column, sn.start_pos.line
+            )?;
+        }
+        out.write_str(",\"location\":")?;
+        json_stream_location(out, &item.location)?;
+        out.write_str(",\"reason\":")?;
+        records::reason(out, style, &item.reason)?;
+        out.write_char('}')
+    })?;
+    out.write_char('}')
+}
+
+fn describe_stream_violation(
+    edition: Edition,
+    encoding: super::InputEncoding,
+    item: &StreamViolation,
+    snippet: Option<&BoundedSnippet>,
+    detail: bool,
+) -> (String, Option<&'static str>) {
+    let (id, mut message) = match &item.reason {
+        Reason::Rule { id: rule, .. } => (rule.as_str(), String::new()),
+        Reason::Limit {
+            unit,
+            direction,
+            bound,
+            actual,
+        } => {
+            let dir = match direction {
+                Direction::Min => "min",
+                Direction::Max => "max",
+                _ => "bound",
+            };
+            (
+                unit.id(),
+                format!("{} {actual} violates {dir} {bound}", unit.id()),
+            )
+        }
+        Reason::OutsideRepertoire { .. } => ("repertoire@1", String::new()),
+        Reason::InvalidEncoding(kind) => ("encoding", format!("{kind}")),
+        Reason::RepairConflict { id: rule, .. } => (rule.as_str(), "repair conflict".to_owned()),
+        _ => ("policy", "policy violation".to_owned()),
+    };
+    let mut script = None;
+    if let Some(sn) = snippet
+        && !sn.span_bytes.is_empty()
+    {
+        match encoding {
+            super::InputEncoding::Utf8 => {
+                if let Ok(text) = std::str::from_utf8(&sn.span_bytes)
+                    && let Some(ch) = text.chars().next()
+                {
+                    if message.is_empty() {
+                        message = scalar_label(edition, ch).to_string();
+                        if detail && text.chars().count() > 1 {
+                            let more = text.chars().count() - 1;
+                            let _ = write!(message, " (+{more} scalar{})", s(more));
+                        }
+                    }
+                    script = edition.unicode().raw_script(ch).map(|sc| sc.name());
+                } else if message.is_empty() {
+                    message = format!(
+                        "invalid UTF-8 bytes ({})",
+                        sn.span_bytes
+                            .iter()
+                            .take(4)
+                            .map(|b| format!("0x{b:02X}"))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    );
+                }
+            }
+            super::InputEncoding::Utf16Le | super::InputEncoding::Utf16Be => {
+                if sn.span_bytes.len() >= 2 {
+                    let units = sn.span_bytes.chunks_exact(2).map(|p| match *p {
+                        [a, b] if encoding == super::InputEncoding::Utf16Le => {
+                            u16::from_le_bytes([a, b])
+                        }
+                        [a, b] => u16::from_be_bytes([a, b]),
+                        _ => 0,
+                    });
+                    if let Some(Ok(ch)) = char::decode_utf16(units).next() {
+                        if message.is_empty() {
+                            message = scalar_label(edition, ch).to_string();
+                        }
+                        script = edition.unicode().raw_script(ch).map(|sc| sc.name());
+                    }
+                }
+            }
+        }
+    }
+    if message.is_empty() {
+        message = id.to_owned();
+    }
+    (message, script)
+}
+
+fn stream_violation_rule_id(reason: &Reason) -> String {
+    machine_id(reason).to_owned()
+}
+
+fn stream_violation_display_id(reason: &Reason) -> &'static str {
+    match reason {
+        Reason::Rule { id: rule, .. } => rule.as_str(),
+        Reason::InvalidEncoding(_) => "encoding",
+        Reason::Limit { .. } => "limit",
+        Reason::OutsideRepertoire { .. } => "repertoire@1",
+        Reason::RepairConflict { id: rule, .. } => rule.as_str(),
+        _ => "policy",
+    }
+}
+
+/// Summary printed to stderr when `--write` runs on a streamed policy check (> 64 KiB).
+pub(super) fn write_summary_stream(
+    args: &Args,
+    head: &str,
+    report_of: &StreamAdmissionReport<'_>,
+) -> String {
+    let mut out = Output::new(args.report_bytes);
+    let _ = writeln!(out, "{head}");
+    if text(args) {
+        let edition = report_of.policy.edition();
+        let name = &report_of.source.display;
+        let _ = stream_file_checks(
+            &mut out,
+            args,
+            edition,
+            name,
+            report_of.checks,
+            report_of.snippets,
+            report_of.stdin_large,
+        );
+    }
+    out.text
+}
+
+/// Report of a streamed policy check (> 64 KiB) across all 5 output formats.
+pub(super) fn admission_stream(
+    out: &mut Output,
+    args: &Args,
+    head: Head<'_>,
+    report_of: &StreamAdmissionReport<'_>,
+) -> Result<Status, (u8, String)> {
+    let StreamAdmissionReport {
+        source,
+        head_bytes,
+        policy,
+        admission,
+        checks,
+        written,
+        snippets,
+        stdin_large,
+        changed,
+        review,
+    } = report_of;
+    let file_finding = checks.is_some_and(|(_, found)| found.is_some());
+    let head = head.with_file_finding(file_finding);
+    let edition = policy.edition();
+    let writes = matches!(args.writing, Writing::File { .. } | Writing::InPlace);
+    let style = Style {
+        edition,
+        ascii: true,
+    };
+    report(out, args, head, &source.paths(), |out, args, cut| {
+        if args.format.json() {
+            json_policy(out, policy, cut)?;
+            match admission {
+                StreamAdmission::Pass(accepted) => {
+                    let repair_total = stream_total_repairs(accepted);
+                    write!(out, ",\"repair_count\":{repair_total},\"accepted\":")?;
+                    out.write_str("{\"counts\":")?;
+                    json_counts_u64(out, accepted.counts())?;
+                    out.write_str(",\"ingress\":")?;
+                    records::ingress(out, accepted.ingress())?;
+                    let mut all_kept = 0usize;
+                    let mut any_truncated = false;
+                    let mut repair_items = Vec::new();
+                    for pass in accepted.repairs() {
+                        if pass.truncated {
+                            any_truncated = true;
+                        }
+                        for r in &pass.kept {
+                            repair_items.push((pass.rule, r));
+                        }
+                        all_kept = all_kept.saturating_add(pass.kept.len());
+                    }
+                    let keep = cut.keep(repair_items.len(), args.findings_cap, 0);
+                    let truncated = any_truncated
+                        || u64::try_from(keep).map_or(true, |k| k < repair_total);
+                    out.write_str(",\"repairs\":[")?;
+                    for (i, (rule, item)) in repair_items.iter().take(keep).enumerate() {
+                        comma(out, i)?;
+                        out.write_str("{\"before\":[")?;
+                        write!(out, "{},{}],", item.before.start, item.before.end)?;
+                        if let Some(range) = stream_location_range(&item.source)
+                            && let Some(sn) = snippets.get(&range.start)
+                        {
+                            write!(
+                                out,
+                                "\"column\":{},\"line\":{},",
+                                sn.start_pos.column, sn.start_pos.line
+                            )?;
+                        }
+                        out.write_str("\"replacement\":")?;
+                        records::string(out, &item.replacement, true)?;
+                        write!(out, ",\"rule\":\"{}\",\"source\":", rule.as_str())?;
+                        json_stream_location(out, &item.source)?;
+                        out.write_str(",\"surviving\":null}")?;
+                    }
+                    write!(out, "],\"repairs_truncated\":{truncated}}}")?;
+                }
+                StreamAdmission::Refuse(refused) => {
+                    out.write_str(",\"ingress\":")?;
+                    records::ingress(out, refused.ingress())?;
+                    out.write_str(",\"refusal\":")?;
+                    let kept = cut.keep(refused.violations().len(), args.findings_cap, 1);
+                    json_stream_refusal(out, style, refused, kept, snippets)?;
+                    // Places list for streamed refusals.
+                    let viols = refused.violations();
+                    let p_kept = cut.keep(viols.len(), args.findings_cap, 0);
+                    let p_trunc =
+                        u64::try_from(p_kept).map_or(true, |k| k < refused.total());
+                    out.write_str(",\"places\":{\"items\":[")?;
+                    for (i, item) in viols.iter().take(p_kept).enumerate() {
+                        comma(out, i)?;
+                        let range = stream_location_range(&item.location);
+                        let sn = range.as_ref().and_then(|r| snippets.get(&r.start));
+                        let (msg, script) =
+                            describe_stream_violation(edition, args.encoding, item, sn, args.detail);
+                        out.write_char('{')?;
+                        if let Some(sn) = sn {
+                            write!(
+                                out,
+                                "\"column\":{},\"line\":{},",
+                                sn.start_pos.column, sn.start_pos.line
+                            )?;
+                        }
+                        if let Some(file) = source.changed {
+                            let touches = sn
+                                .is_none_or(|s| file.touches(s.start_pos.line, s.end_line));
+                            write!(out, "\"changed\":{touches},")?;
+                        }
+                        out.write_str("\"location\":")?;
+                        json_stream_location(out, &item.location)?;
+                        out.write_str(",\"message\":")?;
+                        records::string(out, &msg, true)?;
+                        out.write_str(",\"rules\":[")?;
+                        records::string(out, &stream_violation_rule_id(&item.reason), true)?;
+                        out.write_str("],\"script\":")?;
+                        match script {
+                            Some(sc) => records::string(out, sc, true)?,
+                            None => out.write_str("null")?,
+                        }
+                        out.write_char('}')?;
+                    }
+                    write!(
+                        out,
+                        "],\"total\":{},\"truncated\":{p_trunc}}}",
+                        viols.len()
+                    )?;
+                }
+            }
+            if let Some(ch) = changed {
+                write!(
+                    out,
+                    ",\"changed_lines\":{{\"reported\":{},\"other\":{},\"undecided\":{}}}",
+                    ch.reported,
+                    ch.other,
+                    ch.undecided.is_some()
+                )?;
+            }
+            if let Some(rev) = review.as_ref() {
+                out.write_str(",\"review_note\":")?;
+                rev.write_json(out)?;
+            }
+            stream_file_checks(
+                out,
+                args,
+                edition,
+                &source.display,
+                *checks,
+                snippets,
+                *stdin_large,
+            )?;
+            if writes {
+                out.write_str(",\"written\":")?;
+                match *written {
+                    StreamWritten::File(path, bytes) | StreamWritten::Replaced(path, bytes, _) => {
+                        write!(
+                            out,
+                            "{{\"bytes\":{bytes},\"line_endings\":\"{}\",\"path\":",
+                            if args.crlf { "crlf" } else { "lf" }
+                        )?;
+                        records::string(out, &path.to_string_lossy(), true)?;
+                        if let StreamWritten::Replaced(_, _, read_only) = *written {
+                            write!(out, ",\"read_only\":{read_only}")?;
+                        }
+                        out.write_char('}')?;
+                    }
+                    _ => out.write_str("null")?,
+                }
+            }
+            return Ok(());
+        }
+
+        match admission {
+            StreamAdmission::Pass(accepted) => {
+                let repair_total = stream_total_repairs(accepted);
+                if text(args) {
+                    if head.file_finding {
+                        match repair_total {
+                            0 => out.write_str("nothing else to fix")?,
+                            n => write!(
+                                out,
+                                "the policy repairs {n} place{} (the output differs)",
+                                s(n)
+                            )?,
+                        }
+                    } else if head.status == Status::Changed {
+                        write!(
+                            out,
+                            ": the policy repairs {repair_total} place{}",
+                            s(repair_total)
+                        )?;
+                    } else {
+                        match repair_total {
+                            0 if head.label.unwrap_or_default() == "No field restrictions" => {
+                                out.write_str("valid UTF-8")?
+                            }
+                            0 => out.write_str("requirements met")?,
+                            n => write!(
+                                out,
+                                "accepted with {n} repair{} (the output differs)",
+                                s(n)
+                            )?,
+                        }
+                    }
+                    review_note(out, review.as_ref())?;
+                    if args.detail {
+                        out.write_str(" | output ")?;
+                        human_counts_u64(out, accepted.counts())?;
+                    } else {
+                        limited_counts_u64(out, policy, accepted.counts())?;
+                    }
+                    human_edition(out, args, edition)?;
+                    out.write_char('\n')?;
+                    if let Some(conflict) = bom_conflict(head_bytes, args.encoding) {
+                        writeln!(out, "  {conflict}")?;
+                    }
+                    if repair_total > 0 {
+                        let mut items = Vec::new();
+                        let mut any_trunc = false;
+                        for pass in accepted.repairs() {
+                            if pass.truncated {
+                                any_trunc = true;
+                            }
+                            for r in &pass.kept {
+                                items.push((pass.rule, r));
+                            }
+                        }
+                        let keep = cut.keep(items.len(), args.findings_cap, 0);
+                        for (rule, item) in items.iter().take(keep) {
+                            let range = stream_location_range(&item.source);
+                            let sn = range.as_ref().and_then(|r| snippets.get(&r.start));
+                            let pos = sn.map(|s| s.start_pos);
+                            let what = if item.replacement.is_empty() {
+                                "removed text".to_owned()
+                            } else {
+                                format!(
+                                    "replaced with {}",
+                                    reader_shown(args).bytes(item.replacement.as_bytes())
+                                )
+                            };
+                            stream_finding_line(
+                                out,
+                                args,
+                                &source.display,
+                                "change",
+                                pos,
+                                None,
+                                rule.as_str(),
+                                &what,
+                            )?;
+                        }
+                        let shown = keep;
+                        let omitted = repair_total.saturating_sub(u64::try_from(shown).unwrap_or(u64::MAX));
+                        if any_trunc || omitted > 0 {
+                            writeln!(
+                                out,
+                                "  {omitted} further repair{} not listed (streaming keeps bounded per-pass summaries)",
+                                s(omitted)
+                            )?;
+                        }
+                    }
+                    let no_minimum = policy_limits(policy)
+                        .all(|(_, bounds)| bounds.min.is_none_or(|min| min == 0));
+                    if accepted.counts().bytes == 0 && no_minimum {
+                        out.write_str(
+                            "  the accepted text is empty; add --limit graphemes=1.. to require a \
+                             value\n",
+                        )?;
+                    }
+                }
+            }
+            StreamAdmission::Refuse(_) if head.status == Status::ChangedLinesPass => {
+                let other = changed.map_or(0, |c| c.other);
+                if text(args) {
+                    writeln!(out, "; {other} place{} refused on other lines", s(other))?;
+                }
+            }
+            StreamAdmission::Refuse(refused) => {
+                let viols = refused.violations();
+                if text(args) {
+                    if refused.at() != CheckPoint::Candidate {
+                        out.write_str(" at ")?;
+                        stage_words(out, refused.at())?;
+                    }
+                    let count_str: Vec<String> = refused
+                        .counts()
+                        .map(|(subject, count)| {
+                            let mut name = String::new();
+                            let _ = subject_words(&mut name, subject);
+                            format!("{name} {count}")
+                        })
+                        .collect();
+                    if !count_str.is_empty() {
+                        write!(out, " ({})", count_str.join(", "))?;
+                    }
+                    human_edition(out, args, edition)?;
+                    out.write_char('\n')?;
+                }
+                let keep = cut.keep(viols.len(), args.findings_cap, 1);
+                let mut excerpt_omitted = false;
+                let mut listed = 0usize;
+                for item in viols {
+                    let range = stream_location_range(&item.location);
+                    let sn = range.as_ref().and_then(|r| snippets.get(&r.start));
+                    if let Some(file) = source.changed
+                        && let Some(s) = sn
+                        && !file.touches(s.start_pos.line, s.end_line)
+                    {
+                        continue;
+                    }
+                    if listed >= keep {
+                        break;
+                    }
+                    listed += 1;
+                    let pos = sn.map(|s| s.start_pos);
+                    let excerpt = sn.and_then(|s| s.excerpt.as_deref());
+                    let (msg, _) =
+                        describe_stream_violation(edition, args.encoding, item, sn, args.detail);
+                    let id = match args.format {
+                        Format::Sarif => stream_violation_rule_id(&item.reason),
+                        _ => stream_violation_display_id(&item.reason).to_owned(),
+                    };
+                    stream_finding_line(
+                        out,
+                        args,
+                        &source.display,
+                        "error",
+                        pos,
+                        excerpt,
+                        &id,
+                        &msg,
+                    )?;
+                    if args.detail && text(args) && excerpt.is_none() && *stdin_large {
+                        excerpt_omitted = true;
+                    }
+                }
+                let shown_total = if source.changed.is_some() {
+                    changed.map_or(listed, |c| c.reported) as u64
+                } else {
+                    refused.total()
+                };
+                if shown_total > u64::try_from(listed).unwrap_or(u64::MAX) {
+                    let rest = shown_total.saturating_sub(u64::try_from(listed).unwrap_or(u64::MAX));
+                    if text(args) {
+                        writeln!(out, "  {rest} further violation{} not listed", s(rest))?;
+                    } else if args.format == Format::Github {
+                        let _ = diagnostic::github_error(
+                            out,
+                            Some(&source.display),
+                            &format!("{rest} further violation{} not listed", s(rest)),
+                        );
+                    }
+                }
+                if excerpt_omitted {
+                    out.write_str(
+                        "  note: excerpts unavailable for streamed standard input (> 64 KiB)\n",
+                    )?;
+                }
+                if text(args) {
+                    out.write_str(
+                        "  note: automatic cleaning suggestion omitted for streamed input (> 64 KiB)\n",
+                    )?;
+                }
+            }
+        }
+        if args.format == Format::Sarif
+            && let Some(rev) = review.as_ref()
+        {
+            let message = match rev {
+                ReviewNote::Warns {
+                    warnings,
+                    reasons,
+                    command,
+                } => {
+                    let breakdown = reasons
+                        .iter()
+                        .map(|(id, count)| format!("{id}: {count}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!(
+                        "the review warns about {warnings} place{} ({breakdown}; run {command})",
+                        s(*warnings)
+                    )
+                }
+                ReviewNote::Unfinished(reason) => {
+                    format!("the review did not finish: {reason}")
+                }
+            };
+            let mut properties = String::new();
+            rev.write_json(&mut properties)?;
+            diagnostic::sarif_result_with_properties(
+                out,
+                &source.display,
+                "note",
+                None,
+                "review-warnings",
+                &message,
+                Some(&properties),
+            )?;
+        }
+        stream_file_checks(
+            out,
+            args,
+            edition,
+            &source.display,
+            *checks,
+            snippets,
+            *stdin_large,
+        )?;
+        if !text(args) {
+            return Ok(());
+        }
+        match *written {
+            StreamWritten::File(path, bytes) | StreamWritten::Replaced(path, bytes, _) => {
+                let read_only = matches!(*written, StreamWritten::Replaced(_, _, true));
+                writeln!(
+                    out,
+                    "  wrote {bytes} byte{} to {}{}{}",
+                    s(bytes),
+                    super::quote(path),
+                    if read_only {
+                        ", which is read-only: it was replaced and stays read-only"
+                    } else {
+                        ""
+                    },
+                    if args.crlf {
+                        ", the accepted text with each line ending written as CR LF"
+                    } else {
+                        ""
+                    }
+                )?;
+            }
+            StreamWritten::Unchanged => out.write_str("  unchanged: nothing to write\n")?,
+            StreamWritten::Nothing if writes => out.write_str("  nothing written\n")?,
+            StreamWritten::Nothing
+                if head.status == Status::Pass
+                    && matches!(admission, StreamAdmission::Pass(accepted) if stream_total_repairs(accepted) > 0) =>
+            {
+                writeln!(
+                    out,
+                    "  the accepted text differs from the {}: write it with -o PATH or {}",
+                    if source.stdin { "input" } else { "file" },
+                    if source.stdin {
+                        "--write"
+                    } else {
+                        "--in-place"
+                    }
+                )?;
+            }
+            StreamWritten::Nothing => {}
+        }
+        if args.detail && text(args) && cut.detail() {
+            match admission {
+                StreamAdmission::Pass(_) => {
+                    out.write_str(
+                        "  note: full accepted output omitted for streamed input (> 64 KiB)\n",
+                    )?;
+                }
+                StreamAdmission::Refuse(_) => {
+                    out.write_str(
+                        "  note: full refused diagnostic omitted for streamed input (> 64 KiB)\n",
+                    )?;
+                }
+            }
+        }
+        if args.full_source && cut.detail() {
+            out.write_str("  note: full source omitted for streamed input (> 64 KiB)\n")?;
+        }
+        Ok(())
+    })
 }

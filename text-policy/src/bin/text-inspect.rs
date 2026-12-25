@@ -10,8 +10,10 @@ use std::process::ExitCode;
 
 use bounded_unicode::anatomy::RawSource;
 use text_policy::changes::{Changes, changes, cleaned_changes, proposed_changes};
-use text_policy::inspection::review::{Medium, ReviewOutcome, ReviewRequest, review};
-use text_policy::stream::{MeasureStream, StreamEncoding};
+use text_policy::inspection::review::{Medium, ReviewOutcome, ReviewRequest, ReviewStream, review};
+use text_policy::stream::{
+    AdmitStream, MeasureStream, StreamAdmission, StreamEncoding, StreamLocation, StreamOptions,
+};
 use text_policy::transform::{self, Recipe, TransformError, Trial};
 use text_policy::{
     Action, Admission, BomMode, Edition, Input, LimitBounds, OperationError, Options, PackId,
@@ -82,6 +84,14 @@ const DEFAULT_INPUT_BYTES: u64 = 8_388_608;
 const REPORT_BYTES_PER_INPUT_BYTE: u64 = 16;
 /// The smallest default report cap, whatever the input cap.
 const REPORT_BYTES_FLOOR: u64 = 2_097_152;
+/// Fixed default working-storage cap (4 MiB) for streaming operations regardless of input size.
+const DEFAULT_STREAM_STORAGE_BYTES: u64 = 4 * 1024 * 1024;
+/// Fixed default report cap (128 MiB) for streaming operations when `--input-bytes` is unset.
+const DEFAULT_STREAM_REPORT_BYTES: u64 = 128 * 1024 * 1024;
+/// Reused per-worker streaming read chunk size (64 KiB).
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+/// Bounded prefix kept from chunk 0 on streamed inputs for encoding/BOM hints.
+const HEAD_PREFIX_BYTES: usize = 8_000;
 
 /// The longest entry a `--files-from` list may hold, far beyond any path a system accepts.
 const LIST_ENTRY_BYTES: usize = 65_536;
@@ -138,6 +148,14 @@ impl InputEncoding {
             Self::Utf8 => RawSource::utf8(bytes),
             Self::Utf16Le => RawSource::utf16_le(bytes),
             Self::Utf16Be => RawSource::utf16_be(bytes),
+        }
+    }
+
+    const fn to_stream_encoding(self) -> StreamEncoding {
+        match self {
+            Self::Utf8 => StreamEncoding::Utf8,
+            Self::Utf16Le => StreamEncoding::Utf16Le,
+            Self::Utf16Be => StreamEncoding::Utf16Be,
         }
     }
 
@@ -358,6 +376,11 @@ struct Args {
     /// The inputs of a batch operation.
     inputs: Inputs,
     caps: Options,
+    /// Explicit cap flags when given on the command line (streaming operations choose different
+    /// defaults from whole-input operations when omitted).
+    explicit_input_bytes: Option<u64>,
+    explicit_storage_bytes: Option<u64>,
+    explicit_output_bytes: Option<u64>,
     /// The cap on each report.
     report_bytes: usize,
     findings_cap: usize,
@@ -394,6 +417,72 @@ struct Args {
     color: bool,
     /// `--line-endings crlf`: the written text ends each line in CR LF.
     crlf: bool,
+}
+
+impl Args {
+    /// Input cap for streaming operations: explicit `--input-bytes` when set; otherwise
+    /// `u32::MAX` for `inspect` (`review@1` uses 32-bit spans) and unbounded for `measure` and
+    /// policy checks.
+    const fn stream_input_limit(&self, is_inspect: bool) -> u64 {
+        match self.explicit_input_bytes {
+            Some(limit) => limit,
+            None if is_inspect => u32::MAX as u64,
+            None => u64::MAX,
+        }
+    }
+
+    /// Working-storage cap for streaming operations: 4 MiB unless `--storage-bytes` is given.
+    const fn stream_storage_bytes(&self) -> u64 {
+        match self.explicit_storage_bytes {
+            Some(limit) => limit,
+            None => DEFAULT_STREAM_STORAGE_BYTES,
+        }
+    }
+
+    /// Output cap for streaming policy checks: unbounded when not writing or when neither
+    /// `--input-bytes` nor `--output-bytes` is given; `4 * input_bytes` when `--input-bytes` is
+    /// given without `--output-bytes`.
+    const fn stream_output_limit(&self) -> u64 {
+        if matches!(self.writing, Writing::None) {
+            return u64::MAX;
+        }
+        if let Some(limit) = self.explicit_output_bytes {
+            return limit;
+        }
+        match self.explicit_input_bytes {
+            Some(input) => input.saturating_mul(4),
+            None => u64::MAX,
+        }
+    }
+
+    /// `StreamOptions` for streaming `AdmitStream`.
+    fn stream_options(&self) -> StreamOptions {
+        let kept = self.findings_cap.clamp(100, 10_000);
+        StreamOptions::new()
+            .with_storage_bytes(self.stream_storage_bytes())
+            .with_input_bytes(self.stream_input_limit(false))
+            .with_output_bytes(self.stream_output_limit())
+            .with_kept_repairs_cap(kept)
+    }
+
+    /// `Options` for streaming `ReviewStream`.
+    const fn review_stream_options(&self) -> Options {
+        Options::for_max_input(self.stream_input_limit(true))
+            .with_storage_bytes(self.stream_storage_bytes())
+            .with_output_bytes(u32::MAX as u64)
+    }
+
+    /// Whether the current operation uses streaming evaluation on inputs over 64 KiB.
+    const fn is_streaming_op(&self) -> bool {
+        matches!(
+            &self.operation,
+            Operation::Batch(
+                Check::Measure(_)
+                    | Check::Inspect(_)
+                    | Check::Policy { recipe: None, .. }
+            )
+        )
+    }
 }
 
 /// What each input is checked by.
@@ -1478,6 +1567,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         operation: Operation::Help(Topic::Reference),
         inputs: Inputs::default(),
         caps: Options::for_max_input(DEFAULT_INPUT_BYTES),
+        explicit_input_bytes: None,
+        explicit_storage_bytes: None,
+        explicit_output_bytes: None,
         report_bytes: 0,
         findings_cap: DEFAULT_FINDINGS,
         format: Format::Text,
@@ -1824,6 +1916,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         }
     }
     options.format = format.unwrap_or(Format::Text);
+    options.explicit_input_bytes = input_bytes;
+    options.explicit_storage_bytes = storage_bytes;
+    options.explicit_output_bytes = output_bytes;
     let input_bytes = input_bytes.unwrap_or(DEFAULT_INPUT_BYTES);
     if let Some(count) = findings {
         options.findings_cap = usize::try_from(count).unwrap_or(usize::MAX);
@@ -1866,6 +1961,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         Some(bytes) => caps.with_storage_bytes(bytes),
         None => caps,
     };
+    let explicit_report_bytes = report_bytes;
     options.report_bytes =
         usize::try_from(report_bytes.unwrap_or_else(|| default_report_bytes(input_bytes)))
             .unwrap_or(usize::MAX);
@@ -2242,6 +2338,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         }
     };
     if let Operation::Batch(_) = options.operation {
+        if explicit_report_bytes.is_none()
+            && options.explicit_input_bytes.is_none()
+            && options.is_streaming_op()
+        {
+            options.report_bytes =
+                usize::try_from(DEFAULT_STREAM_REPORT_BYTES).unwrap_or(usize::MAX);
+        }
         if paths.is_empty() && files_from.is_none() && options.changed_lines.is_none() {
             paths.push(OsString::from("-"));
         }
@@ -3045,8 +3148,461 @@ fn file_check(
     Some((mode, final_newline::check(mode, args.encoding, input)))
 }
 
+/// Stop a streaming operation, suggesting the fixed streaming storage default when applicable.
+fn stop_streaming(
+    out: &mut render::Output,
+    args: &Args,
+    head: Head<'_>,
+    paths: &[(&str, &OsStr)],
+    error: OperationError,
+) -> Result<Status, Failure> {
+    let head = match (head.subject, paths.first()) {
+        (None, Some(&first)) if !head.has_display() || paths.len() > 1 => head.with_subject(first),
+        _ => head,
+    };
+    let status = render::stopped(
+        out,
+        args,
+        head.with_status(Status::Stopped(Stop::new_streaming(
+            error,
+            DEFAULT_STREAM_STORAGE_BYTES,
+        ))),
+        paths,
+    )?;
+    Ok(status)
+}
+
+/// Small state machine matching `StreamDecoder`'s BOM-before-`#!` rule so streaming writers know
+/// whether a leading BOM was consumed as an encoding signature before emitting output bytes.
+struct BomDetector {
+    prefix: &'static [u8],
+    sig_len: usize,
+    buf: [u8; 6],
+    len: usize,
+    done: bool,
+    stripped: bool,
+}
+
+impl BomDetector {
+    const fn new(encoding: InputEncoding, strip: bool) -> Self {
+        let (prefix, sig_len): (&'static [u8], usize) = match encoding {
+            InputEncoding::Utf8 => (&[0xEF, 0xBB, 0xBF, b'#', b'!'], 3),
+            InputEncoding::Utf16Le => (&[0xFF, 0xFE, 0x23, 0x00, 0x21, 0x00], 2),
+            InputEncoding::Utf16Be => (&[0xFE, 0xFF, 0x00, 0x23, 0x00, 0x21], 2),
+        };
+        Self {
+            prefix,
+            sig_len,
+            buf: [0; 6],
+            len: 0,
+            done: !strip,
+            stripped: false,
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        if self.done {
+            return;
+        }
+        for &b in bytes {
+            if self.prefix.get(self.len).copied() == Some(b) {
+                if let Some(slot) = self.buf.get_mut(self.len) {
+                    *slot = b;
+                }
+                self.len += 1;
+                if self.len == self.prefix.len() {
+                    // Full BOM + "#!": keep BOM as text.
+                    self.done = true;
+                    self.stripped = false;
+                    return;
+                }
+            } else {
+                self.done = true;
+                self.stripped = self.len >= self.sig_len;
+                return;
+            }
+        }
+    }
+
+    fn finish(&mut self) -> bool {
+        if !self.done {
+            self.done = true;
+            self.stripped = self.len >= self.sig_len;
+        }
+        self.stripped
+    }
+}
+
+/// Fast byte-level line count & line-break tracker for `inspect` text reports on streamed inputs.
+struct StreamLineStats {
+    encoding: InputEncoding,
+    feeds: u64,
+    open_line: bool,
+    has_line_break: bool,
+    odd_byte: Option<u8>,
+}
+
+impl StreamLineStats {
+    const fn new(encoding: InputEncoding) -> Self {
+        Self {
+            encoding,
+            feeds: 0,
+            open_line: false,
+            has_line_break: false,
+            odd_byte: None,
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        match self.encoding {
+            InputEncoding::Utf8 => {
+                for &b in bytes {
+                    if b == b'\n' {
+                        self.feeds = self.feeds.saturating_add(1);
+                        self.open_line = false;
+                        self.has_line_break = true;
+                    } else {
+                        self.open_line = true;
+                        if b == b'\r' {
+                            self.has_line_break = true;
+                        }
+                    }
+                }
+            }
+            InputEncoding::Utf16Le | InputEncoding::Utf16Be => {
+                let le = self.encoding == InputEncoding::Utf16Le;
+                let mut i = 0usize;
+                if let Some(prev) = self.odd_byte.take()
+                    && let Some(&next) = bytes.first()
+                {
+                    let unit = if le {
+                        u16::from_le_bytes([prev, next])
+                    } else {
+                        u16::from_be_bytes([prev, next])
+                    };
+                    self.push_unit(unit);
+                    i = 1;
+                }
+                while i + 1 < bytes.len() {
+                    let a = bytes.get(i).copied().unwrap_or(0);
+                    let b = bytes.get(i + 1).copied().unwrap_or(0);
+                    let unit = if le {
+                        u16::from_le_bytes([a, b])
+                    } else {
+                        u16::from_be_bytes([a, b])
+                    };
+                    self.push_unit(unit);
+                    i += 2;
+                }
+                if i < bytes.len() {
+                    self.odd_byte = bytes.get(i).copied();
+                }
+            }
+        }
+    }
+
+    fn push_unit(&mut self, unit: u16) {
+        if unit == 0x000A {
+            self.feeds = self.feeds.saturating_add(1);
+            self.open_line = false;
+            self.has_line_break = true;
+        } else {
+            self.open_line = true;
+            if unit == 0x000D {
+                self.has_line_break = true;
+            }
+        }
+    }
+
+    fn finish(self) -> (u64, bool) {
+        let open = self.open_line || self.odd_byte.is_some();
+        (self.feeds.saturating_add(u64::from(open)), self.has_line_break)
+    }
+}
+
+/// First chunk opened for a streaming-capable batch operation.
+enum StreamSource {
+    Stdin(io::StdinLock<'static>),
+    File(File),
+}
+
+impl Read for StreamSource {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Stdin(stdin) => stdin.read(buf),
+            Self::File(file) => file.read(buf),
+        }
+    }
+}
+
+struct OpenedStream {
+    reader: StreamSource,
+    first_len: usize,
+    hit_eof: bool,
+    over_limit: bool,
+    guard: Option<write::InPlaceGuard>,
+}
+
+/// Open `source` once, validate directory/`--skip-binary`/`--in-place`, read up to
+/// `min(STREAM_CHUNK_BYTES + 1, input_limit + 1)` bytes into the reused `read_buf`, and probe
+/// the first `BINARY_PROBE_BYTES` for NUL when `--skip-binary` is set.
+fn open_and_read_first(
+    source: &Source<'_>,
+    input_limit: u64,
+    in_place: bool,
+    read_buf: &mut Vec<u8>,
+) -> Result<OpenedStream, Failure> {
+    if read_buf.len() < STREAM_CHUNK_BYTES + 1 {
+        read_buf.resize(STREAM_CHUNK_BYTES + 1, 0);
+    }
+    let path: &OsStr = if !source.stdin && source.path == "-" {
+        OsStr::new("./-")
+    } else {
+        source.path
+    };
+    if let Some(why) = source.changed.and_then(|file| file.left_out) {
+        return Err(Failure::Skipped(why.to_owned()));
+    }
+    if source.changed.is_some()
+        && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return Err(Failure::Skipped(changed_lines::SYMLINK.to_owned()));
+    }
+
+    let (mut reader, guard) = if source.stdin {
+        if io::IsTerminal::is_terminal(&io::stdin()) {
+            warn(
+                "text-inspect: reading the text from the terminal: type or paste it, then \
+                 press Ctrl+D at the start of a line; to check a file, give its name",
+            );
+        }
+        (StreamSource::Stdin(io::stdin().lock()), None)
+    } else if in_place {
+        let (file, guard) = write::open_in_place(source.path).map_err(Failure::Input)?;
+        (StreamSource::File(file), Some(guard))
+    } else {
+        if OPEN_NONBLOCK_FLAG.is_none()
+            && source.skip_binary
+            && let Some(what) = not_a_regular_file(path)
+        {
+            return Err(Failure::Skipped(format!("not a regular file ({what})")));
+        }
+        let file = match open_for_read(path, source.skip_binary) {
+            Ok(file) => file,
+            Err(error) => {
+                if let Some(what) = not_a_file(path) {
+                    if source.skip_binary {
+                        return Err(Failure::Skipped(format!("not a file ({what})")));
+                    }
+                    let advice = if what.ends_with("directory") {
+                        "text-inspect reads files and does not search directories: list the files \
+                         with git ls-files -z or find -type f -print0 and give the list to \
+                         --files-from - --null, or add --skip-binary to skip what is not a file"
+                    } else {
+                        "add --skip-binary to skip what is not a file"
+                    };
+                    return Err(Failure::Input(Problem::plain(format!(
+                        "cannot read {} ({what}); {advice}",
+                        quote(path)
+                    ))));
+                }
+                if source.skip_binary
+                    && let Some(what) = not_a_regular_file(path)
+                {
+                    return Err(Failure::Skipped(format!("not a regular file ({what})")));
+                }
+                return Err(Failure::Input(Problem::io(
+                    format_args!("cannot read {}", quote(path)),
+                    &error,
+                )));
+            }
+        };
+        let meta = file.metadata().map_err(|error| {
+            Failure::Input(Problem::io(
+                format_args!("cannot read {}", quote(path)),
+                &error,
+            ))
+        })?;
+        if meta.is_dir() {
+            return Err(dir_failure(path, source.skip_binary));
+        }
+        if source.skip_binary
+            && let Some(what) = file_type_non_regular(meta.file_type())
+        {
+            return Err(Failure::Skipped(format!("not a regular file ({what})")));
+        }
+        (StreamSource::File(file), None)
+    };
+
+    let cap_plus_one = usize::try_from(input_limit.saturating_add(1)).unwrap_or(usize::MAX);
+    let target = if source.skip_binary {
+        cap_plus_one.clamp(BINARY_PROBE_BYTES, STREAM_CHUNK_BYTES + 1)
+    } else {
+        cap_plus_one.min(STREAM_CHUNK_BYTES + 1)
+    };
+    let mut filled = 0usize;
+    let mut checked = 0usize;
+    let mut hit_eof = false;
+    while filled < target {
+        let Some(dst) = read_buf.get_mut(filled..target) else {
+            break;
+        };
+        match reader.read(dst) {
+            Ok(0) => {
+                hit_eof = true;
+                break;
+            }
+            Ok(n) => {
+                filled += n;
+                if source.skip_binary {
+                    let probe_end = filled.min(BINARY_PROBE_BYTES);
+                    if checked < probe_end {
+                        if let Some(rel) = read_buf
+                            .get(checked..probe_end)
+                            .and_then(|slice| slice.iter().position(|&b| b == 0))
+                        {
+                            let at = checked + rel;
+                            let probe = read_buf.get(..probe_end).unwrap_or(&[]);
+                            let hint = render::encoding_hint(probe, InputEncoding::Utf8, false)
+                                .map_or_else(String::new, |hint| format!("; {hint}"));
+                            return Err(Failure::Skipped(format!(
+                                "not text (a NUL byte at byte {at}){hint}"
+                            )));
+                        }
+                        checked = probe_end;
+                    }
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => {
+                return Err(Failure::Input(Problem::io(
+                    format_args!("cannot read {}", quote(path)),
+                    &error,
+                )));
+            }
+        }
+    }
+    let over_limit = u64::try_from(filled).map_or(true, |len| len > input_limit);
+    Ok(OpenedStream {
+        reader,
+        first_len: filled,
+        hit_eof,
+        over_limit,
+        guard,
+    })
+}
+
+fn read_next_chunk(
+    reader: &mut StreamSource,
+    source: &Source<'_>,
+    buf: &mut [u8],
+) -> Result<usize, Failure> {
+    let path: &OsStr = if !source.stdin && source.path == "-" {
+        OsStr::new("./-")
+    } else {
+        source.path
+    };
+    let target = if buf.len() > STREAM_CHUNK_BYTES {
+        buf.get_mut(..STREAM_CHUNK_BYTES).unwrap_or_default()
+    } else {
+        buf
+    };
+    loop {
+        match reader.read(target) {
+            Ok(n) => return Ok(n),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => {
+                return Err(Failure::Input(Problem::io(
+                    format_args!("cannot read {}", quote(path)),
+                    &error,
+                )));
+            }
+        }
+    }
+}
+
+/// Format a completed `ReviewStream` outcome into a `render::ReviewNote`.
+fn review_note_from_outcome(
+    args: &Args,
+    source: &Source<'_>,
+    outcome: Result<ReviewOutcome, OperationError>,
+    default_storage: u64,
+) -> Option<render::ReviewNote> {
+    let found = match outcome {
+        Ok(ReviewOutcome::Complete(found)) => found,
+        Ok(ReviewOutcome::InvalidEncoding(..)) => {
+            return Some(render::ReviewNote::Unfinished(
+                "the text is not valid in its encoding".to_owned(),
+            ));
+        }
+        Err(error) => {
+            return Some(render::ReviewNote::Unfinished(
+                render::stop_reason_streaming(error, default_storage),
+            ));
+        }
+    };
+    let warnings = found.warnings();
+    if warnings == 0 {
+        return None;
+    }
+    let mut reasons: Vec<(&'static str, u64)> = found
+        .reason_counts()
+        .filter(|(reason, _)| reason.class().is_warning())
+        .map(|(reason, count)| (reason.id(), count))
+        .collect();
+    reasons.sort_unstable_by_key(|&(id, _)| id);
+    let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec()];
+    words.extend(args.input_words());
+    words.push(source.command_path());
+    let words: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
+    Some(render::ReviewNote::Warns {
+        warnings,
+        reasons,
+        command: change_list::shell_line(&words),
+    })
+}
+
+/// Stream a regular file on disk through `ReviewStream` to produce a `render::ReviewNote`.
+fn review_note_stream_file(
+    args: &Args,
+    edition: Edition,
+    source: &Source<'_>,
+    read_buf: &mut [u8],
+) -> Option<render::ReviewNote> {
+    let path = if !source.stdin && source.path == "-" {
+        OsStr::new("./-")
+    } else {
+        source.path
+    };
+    let mut file = File::open(Path::new(path)).ok()?;
+    let request = match ReviewRequest::new(edition, Medium::File) {
+        Ok(req) => req.shown(0),
+        Err(err) => return Some(render::ReviewNote::Unfinished(err.to_string())),
+    };
+    let opts = args.review_stream_options();
+    let mut rev = ReviewStream::new(request, args.encoding.to_stream_encoding(), opts);
+    loop {
+        let n = match file.read(read_buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Some(render::ReviewNote::Unfinished(io_words(&err))),
+        };
+        if let Some(chunk) = read_buf.get(..n)
+            && let Err(err) = rev.feed(chunk)
+        {
+            return review_note_from_outcome(args, source, Err(err), DEFAULT_STREAM_STORAGE_BYTES);
+        }
+    }
+    review_note_from_outcome(args, source, rev.finish(), DEFAULT_STREAM_STORAGE_BYTES)
+}
+
 /// Check `file` against `policy`, after `recipe`'s transforms for a cleaning: write the accepted
 /// bytes where asked, and report.
+#[allow(clippy::too_many_arguments)]
 fn run_admission(
     out: &mut render::Output,
     args: &Args,
@@ -3055,16 +3611,749 @@ fn run_admission(
     recipe: Option<&Recipe>,
     source: &Source<'_>,
     stdout: &mut Stdout,
+    read_buf: &mut Vec<u8>,
+) -> Result<Checked, Failure> {
+    if recipe.is_none() {
+        return run_admission_maybe_stream(out, args, label, policy, source, stdout, read_buf);
+    }
+    run_admission_whole(out, args, label, policy, recipe, source, stdout, None)
+}
+
+/// Open once in the reused 64 KiB buffer: files <= 64 KiB use the whole-slice `AdmitEngine`
+/// (`Policy::admit`) for full diagnostic fidelity (`changes`, `surviving`, `output`, `diagnostic`,
+/// `suggest_cleaning`, `--full-source`); files > 64 KiB stream in constant memory via
+/// `AdmitStream` and `StagedWriter`.
+#[allow(clippy::too_many_arguments)]
+fn run_admission_maybe_stream(
+    out: &mut render::Output,
+    args: &Args,
+    label: &str,
+    policy: &Policy,
+    source: &Source<'_>,
+    stdout: &mut Stdout,
+    read_buf: &mut Vec<u8>,
+) -> Result<Checked, Failure> {
+    let head = Head::labelled("admit", label, Status::Pass).with_display(&source.display);
+    let input_limit = args.stream_input_limit(false);
+    let opened = open_and_read_first(
+        source,
+        input_limit,
+        args.writing == Writing::InPlace,
+        read_buf,
+    )?;
+    if opened.over_limit {
+        let status = stop_streaming(
+            out,
+            args,
+            head,
+            &source.paths(),
+            source.measured(OperationError::InputTooLarge {
+                limit: input_limit,
+                size: None,
+            }),
+        )?;
+        return Ok(Checked {
+            status,
+            file_finding: false,
+            other: 0,
+            undecided: None,
+            repaired: false,
+            has_review_note: false,
+        });
+    }
+    if opened.hit_eof {
+        let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
+        let identity = opened.guard.as_ref().map(|g| g.identity);
+        return run_admission_whole(
+            out,
+            args,
+            label,
+            policy,
+            None,
+            source,
+            stdout,
+            Some((input, identity)),
+        );
+    }
+    run_admission_stream(out, args, label, policy, source, stdout, opened, read_buf)
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn run_admission_stream(
+    out: &mut render::Output,
+    args: &Args,
+    label: &str,
+    policy: &Policy,
+    source: &Source<'_>,
+    stdout: &mut Stdout,
+    mut opened: OpenedStream,
+    read_buf: &mut [u8],
+) -> Result<Checked, Failure> {
+    let head = Head::labelled("admit", label, Status::Pass).with_display(&source.display);
+    let input_limit = args.stream_input_limit(false);
+    let output_limit = args.stream_output_limit();
+    let stream_opts = args
+        .stream_options()
+        .with_output_bytes(if args.crlf || args.encoding != InputEncoding::Utf8 {
+            // Serialized output is bounded by StagedSerializer; avoid prematurely tripping on
+            // unserialized UTF-8 when CRLF or UTF-16 expansion differs.
+            u64::MAX
+        } else {
+            output_limit
+        });
+    let head_len = opened.first_len.min(HEAD_PREFIX_BYTES);
+    let head_bytes = read_buf.get(..head_len).unwrap_or(&[]).to_vec();
+    let strip_bom = policy.bom() == BomMode::StripEncodedSignature;
+    let mut bom_detector = BomDetector::new(args.encoding, strip_bom);
+    let mut end_scanner = args
+        .final_newline
+        .map(|_| final_newline::FinalNewlineScanner::new(args.encoding));
+    let mut input_hasher = matches!(args.writing, Writing::InPlace).then(sha256::Sha256::new);
+    let want_pass_review = !args.quiet
+        && (matches!(
+            args.format,
+            Format::Text | Format::Json | Format::Jsonl | Format::Sarif
+        ) || args.report_bytes < render::MANDATORY_BOUND);
+    let mut pass_review = want_pass_review
+        .then(|| {
+            ReviewRequest::new(policy.edition(), Medium::String)
+                .ok()
+                .map(|req| ReviewStream::utf8(req.shown(0), args.review_stream_options()))
+        })
+        .flatten();
+    let mut pass_review_err: Option<OperationError> = None;
+
+    let want_refuse_review_stdin = source.stdin
+        && !args.quiet
+        && (matches!(args.format, Format::Json | Format::Jsonl | Format::Sarif)
+            || args.report_bytes < render::MANDATORY_BOUND);
+    let mut refuse_review_stdin = want_refuse_review_stdin
+        .then(|| {
+            ReviewRequest::new(policy.edition(), Medium::File)
+                .ok()
+                .map(|req| {
+                    ReviewStream::new(
+                        req.shown(0),
+                        args.encoding.to_stream_encoding(),
+                        args.review_stream_options(),
+                    )
+                })
+        })
+        .flatten();
+    let mut refuse_review_stdin_err: Option<OperationError> = None;
+
+    let mut in_place_read_only = false;
+    let mut stage_writer_init = match &args.writing {
+        Writing::None => None,
+        Writing::Stdout => Some(write::StagedWriter::new_stdout()),
+        Writing::File { path, overwrite } => Some(write::StagedWriter::new_file(path, *overwrite)),
+        Writing::InPlace => {
+            let guard = opened
+                .guard
+                .take()
+                .ok_or_else(|| CliError::io("lost the input's identity"))?;
+            in_place_read_only = guard.read_only;
+            Some(write::StagedWriter::new_in_place(source.path, guard))
+        }
+    };
+    let mut serializer: Option<write::StagedSerializer> = None;
+    let mut stage_io_err: Option<io::Error> = None;
+    let mut stage_cap_err: Option<OperationError> = None;
+    let mut total_bytes = 0u64;
+    let crlf = args.crlf;
+    let enc = args.encoding;
+
+    let has_bom_cell = std::cell::Cell::new(false);
+    let mut feed_cb = |chunk: &[u8]| -> Result<(), OperationError> {
+        if let Ok(text) = std::str::from_utf8(chunk) {
+            if let Some(rev) = pass_review.as_mut()
+                && pass_review_err.is_none()
+                && let Err(err) = rev.feed_str(text)
+            {
+                pass_review_err = Some(err);
+            }
+            if let Some(ser) = serializer.as_mut() {
+                if let Err(err) = ser.write_utf8(text) {
+                    match err {
+                        write::StageError::Capacity(op) => {
+                            stage_cap_err = Some(op);
+                            return Err(op);
+                        }
+                        write::StageError::Io(io_err) => {
+                            stage_io_err = Some(io_err);
+                            return Err(OperationError::Internal);
+                        }
+                    }
+                }
+            } else if let Some(w) = stage_writer_init.take() {
+                let mut ser =
+                    write::StagedSerializer::new(w, enc, crlf, output_limit, has_bom_cell.get());
+                if let Err(err) = ser.write_utf8(text) {
+                    match err {
+                        write::StageError::Capacity(op) => {
+                            stage_cap_err = Some(op);
+                            return Err(op);
+                        }
+                        write::StageError::Io(io_err) => {
+                            stage_io_err = Some(io_err);
+                            return Err(OperationError::Internal);
+                        }
+                    }
+                }
+                serializer = Some(ser);
+            }
+        }
+        Ok(())
+    };
+
+    let mut stream = AdmitStream::new(policy, enc.to_stream_encoding(), stream_opts, &mut feed_cb);
+    let mut feed_error: Option<OperationError> = None;
+    let mut chunk_len = opened.first_len;
+    let mut first = true;
+    loop {
+        if !first {
+            chunk_len = read_next_chunk(&mut opened.reader, source, read_buf)?;
+            if chunk_len == 0 {
+                break;
+            }
+        }
+        first = false;
+        let chunk = read_buf.get(..chunk_len).unwrap_or(&[]);
+        let next_total = total_bytes.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+        if next_total > input_limit {
+            feed_error = Some(OperationError::InputTooLarge {
+                limit: input_limit,
+                size: None,
+            });
+            break;
+        }
+        total_bytes = next_total;
+        bom_detector.feed(chunk);
+        if bom_detector.done {
+            has_bom_cell.set(bom_detector.stripped);
+        }
+        if let Some(scanner) = end_scanner.as_mut() {
+            scanner.feed(chunk);
+        }
+        if let Some(hasher) = input_hasher.as_mut() {
+            hasher.update(chunk);
+        }
+        if let Some(rev) = refuse_review_stdin.as_mut()
+            && refuse_review_stdin_err.is_none()
+            && let Err(err) = rev.feed(chunk)
+        {
+            refuse_review_stdin_err = Some(err);
+        }
+        if let Err(err) = stream.feed(chunk) {
+            feed_error = Some(err);
+            break;
+        }
+    }
+
+    let admission = match feed_error {
+        Some(err) => {
+            drop(stream);
+            if let Some(io_err) = stage_io_err {
+                return Err(Failure::Input(Problem::io(
+                    format_args!("cannot write output for {}", quote(source.path)),
+                    &io_err,
+                )));
+            }
+            let op_err = stage_cap_err.unwrap_or(err);
+            let status = stop_streaming(out, args, head, &source.paths(), source.measured(op_err))?;
+            return Ok(Checked {
+                status,
+                file_finding: false,
+                other: 0,
+                undecided: None,
+                repaired: false,
+                has_review_note: false,
+            });
+        }
+        None => match stream.finish() {
+            Ok(adm) => adm,
+            Err(err) => {
+                if let Some(io_err) = stage_io_err {
+                    return Err(Failure::Input(Problem::io(
+                        format_args!("cannot write output for {}", quote(source.path)),
+                        &io_err,
+                    )));
+                }
+                let op_err = stage_cap_err.unwrap_or(err);
+                let status =
+                    stop_streaming(out, args, head, &source.paths(), source.measured(op_err))?;
+                return Ok(Checked {
+                    status,
+                    file_finding: false,
+                    other: 0,
+                    undecided: None,
+                    repaired: false,
+                    has_review_note: false,
+                });
+            }
+        },
+    };
+
+    // Ensure BOM-only files still emit their BOM when accepted.
+    if let StreamAdmission::Pass(_) = &admission
+        && args.writing != Writing::None
+    {
+        if let Some(w) = stage_writer_init.take() {
+            let has_bom = bom_detector.finish();
+            serializer = Some(write::StagedSerializer::new(
+                w,
+                enc,
+                crlf,
+                output_limit,
+                has_bom,
+            ));
+        }
+        if let Some(ser) = serializer.as_mut()
+            && let Err(err) = ser.flush_bom()
+        {
+            match err {
+                write::StageError::Capacity(op) => {
+                    let status =
+                        stop_streaming(out, args, head, &source.paths(), source.measured(op))?;
+                    return Ok(Checked {
+                        status,
+                        file_finding: false,
+                        other: 0,
+                        undecided: None,
+                        repaired: false,
+                        has_review_note: false,
+                    });
+                }
+                write::StageError::Io(io_err) => {
+                    return Err(Failure::Input(Problem::io(
+                        format_args!("cannot write output for {}", quote(source.path)),
+                        &io_err,
+                    )));
+                }
+            }
+        }
+    }
+
+    let mut checks = args
+        .final_newline
+        .zip(end_scanner)
+        .map(|(mode, scanner)| (mode, scanner.finish(mode)));
+    let mut repair_total = 0u64;
+    let mut targets: Vec<std::ops::Range<u64>> = Vec::new();
+    let mut marked: Vec<std::ops::Range<u64>> = Vec::new();
+    let mut want_excerpt = false;
+
+    match &admission {
+        StreamAdmission::Pass(accepted) => {
+            repair_total = accepted
+                .repairs()
+                .iter()
+                .fold(0u64, |acc, p| acc.saturating_add(p.total));
+            if repair_total > 0 && !args.quiet {
+                for pass in accepted.repairs() {
+                    for r in &pass.kept {
+                        if let Some(range) = match &r.source {
+                            StreamLocation::Exact(x) | StreamLocation::Covering(x) => {
+                                Some(x.clone())
+                            }
+                            StreamLocation::Disjoint(xs) => {
+                                xs.first().zip(xs.last()).map(|(a, b)| a.start..b.end)
+                            }
+                            _ => None,
+                        } {
+                            targets.push(range);
+                        }
+                    }
+                }
+            }
+        }
+        StreamAdmission::Refuse(refused) => {
+            want_excerpt = args.detail && args.format == Format::Text;
+            for item in refused.violations() {
+                if let Some(range) = match &item.location {
+                    StreamLocation::Exact(x) | StreamLocation::Covering(x) => Some(x.clone()),
+                    StreamLocation::Disjoint(xs) => {
+                        xs.first().zip(xs.last()).map(|(a, b)| a.start..b.end)
+                    }
+                    _ => None,
+                } {
+                    marked.push(range.clone());
+                    targets.push(range);
+                }
+            }
+        }
+    }
+    if let Some((_, Some(found))) = &checks {
+        targets.push(found.span.clone());
+        if !found.span.is_empty() {
+            marked.push(found.span.clone());
+        }
+        if args.detail && args.format == Format::Text {
+            want_excerpt = true;
+        }
+    }
+
+    let snippets = if !source.stdin && !targets.is_empty() {
+        let shown_mode = match args.format {
+            Format::Github | Format::Sarif => shown::Shown::BROWSER,
+            _ => shown::Shown {
+                raw: args.raw_unicode,
+            },
+        };
+        diagnostic::resolve_snippets(
+            source.path,
+            args.encoding,
+            &targets,
+            &marked,
+            want_excerpt,
+            &[],
+            shown_mode,
+            read_buf,
+        )
+    } else {
+        std::collections::BTreeMap::new()
+    };
+
+    // Apply --changed-lines filtering on streamed refusals and final-newline findings.
+    let changed = match (&admission, source.changed) {
+        (StreamAdmission::Refuse(refused), Some(file)) => {
+            let mut reported = 0usize;
+            let mut other = 0usize;
+            for item in refused.violations() {
+                let touches = match &item.location {
+                    StreamLocation::Exact(r) | StreamLocation::Covering(r) => {
+                        if let Some(sn) = snippets.get(&r.start) {
+                            file.touches(sn.start_pos.line, sn.end_line)
+                        } else {
+                            true
+                        }
+                    }
+                    StreamLocation::Disjoint(rs) => rs
+                        .first()
+                        .zip(rs.last())
+                        .and_then(|(a, b)| snippets.get(&a.start).map(|sn| (sn, b.end)))
+                        .is_none_or(|(sn, _)| file.touches(sn.start_pos.line, sn.end_line)),
+                    _ => true,
+                };
+                if touches {
+                    reported += 1;
+                } else {
+                    other += 1;
+                }
+            }
+            let undecided = match refused.at() {
+                text_policy::CheckPoint::Ingress | text_policy::CheckPoint::Repair(_) => {
+                    Some(render::Undecided::Early)
+                }
+                text_policy::CheckPoint::Candidate => {
+                    let output_checks = policy
+                        .rules()
+                        .any(|(rule, action)| action == Action::Repair && rule != RuleId::CR_V1);
+                    let limits = [
+                        Unit::Bytes,
+                        Unit::Scalars,
+                        Unit::Utf16Units,
+                        Unit::Graphemes,
+                    ]
+                    .into_iter()
+                    .any(|unit| !policy.limit(unit).is_empty());
+                    if output_checks || limits {
+                        Some(render::Undecided::Output {
+                            output_checks,
+                            limits,
+                        })
+                    } else if refused.is_truncated() {
+                        Some(render::Undecided::Cut)
+                    } else {
+                        None
+                    }
+                }
+                _ if refused.is_truncated() => Some(render::Undecided::Cut),
+                _ => None,
+            };
+            Some(render::Changed {
+                reported,
+                other,
+                undecided,
+            })
+        }
+        _ => None,
+    };
+    let mut other_count = changed.map_or(0, |c| c.other);
+    if let (Some(file), Some((mode, Some(found)))) = (source.changed, &checks) {
+        let touches = snippets
+            .get(&found.span.start)
+            .is_none_or(|sn| file.touches(sn.start_pos.line, sn.end_line));
+        if !touches {
+            checks = Some((*mode, None));
+            other_count += 1;
+        }
+    }
+    let file_finding = checks.as_ref().is_some_and(|(_, f)| f.is_some());
+
+    // CRLF expansion check against policy Unit::Bytes max before publishing output.
+    let mut crlf_over_max = false;
+    if let (StreamAdmission::Pass(_), Some(ser)) = (&admission, serializer.as_ref())
+        && args.crlf
+        && let Some(max) = policy.limit(Unit::Bytes).max
+        && ser.utf8_crlf_len() > max
+    {
+        crlf_over_max = true;
+    }
+
+    let mut status = match &admission {
+        StreamAdmission::Pass(_) if args.require_unchanged && repair_total > 0 => Status::Changed,
+        StreamAdmission::Pass(_) if crlf_over_max => Status::Refuse,
+        StreamAdmission::Pass(_) => Status::Pass,
+        StreamAdmission::Refuse(_)
+            if changed.is_some_and(|c| c.reported == 0 && c.undecided.is_none()) =>
+        {
+            Status::ChangedLinesPass
+        }
+        StreamAdmission::Refuse(_) => Status::Refuse,
+    };
+
+    // Resolve review_note without extra work on clean files.
+    let review_note = match &admission {
+        StreamAdmission::Pass(_) if !crlf_over_max && want_pass_review => {
+            if let Some(err) = pass_review_err {
+                review_note_from_outcome(args, source, Err(err), DEFAULT_STREAM_STORAGE_BYTES)
+            } else if let Some(rev) = pass_review.take() {
+                review_note_from_outcome(args, source, rev.finish(), DEFAULT_STREAM_STORAGE_BYTES)
+            } else {
+                None
+            }
+        }
+        StreamAdmission::Refuse(refused)
+            if refused.at() != text_policy::CheckPoint::Ingress
+                && !args.quiet
+                && (matches!(args.format, Format::Json | Format::Jsonl | Format::Sarif)
+                    || args.report_bytes < render::MANDATORY_BOUND) =>
+        {
+            if source.stdin {
+                if let Some(err) = refuse_review_stdin_err {
+                    review_note_from_outcome(args, source, Err(err), DEFAULT_STREAM_STORAGE_BYTES)
+                } else if let Some(rev) = refuse_review_stdin.take() {
+                    review_note_from_outcome(
+                        args,
+                        source,
+                        rev.finish(),
+                        DEFAULT_STREAM_STORAGE_BYTES,
+                    )
+                } else {
+                    None
+                }
+            } else {
+                review_note_stream_file(args, policy.edition(), source, read_buf)
+            }
+        }
+        _ => None,
+    };
+
+    if crlf_over_max {
+        drop(serializer);
+        status = Status::Refuse;
+        // Report refusal clearly via text or JSON stop? Fall through with Refuse headline.
+        let mut msg = format!(
+            "CRLF line endings expand output past the {} byte limit",
+            policy.limit(Unit::Bytes).max.unwrap_or(0)
+        );
+        if args.format == Format::Text {
+            let line = format!(
+                "{}: {}: refused ({msg})\n  nothing written\n",
+                source.display,
+                render::shown_label(label)
+            );
+            std::fmt::Write::write_str(out, &line).unwrap_or(());
+        } else if args.format.json() {
+            let line = format!(
+                "{{\"schema\":{SCHEMA},\"operation\":\"admit\",\"outcome\":\"refuse\",\"exit\":1,\"error\":{{\"kind\":\"policy\",\"message\":\"{msg}\"}}}}\n"
+            );
+            std::fmt::Write::write_str(out, &line).unwrap_or(());
+            msg.clear();
+        } else {
+            let _ = diagnostic::line(
+                out,
+                match args.format {
+                    Format::Github => diagnostic::Style::Github,
+                    Format::Sarif => diagnostic::Style::Sarif,
+                    _ => diagnostic::Style::Text,
+                },
+                &source.display,
+                "error",
+                None,
+                "limit:max",
+                &msg,
+            );
+        }
+        return Ok(Checked {
+            status,
+            file_finding,
+            other: other_count,
+            undecided: None,
+            repaired: false,
+            has_review_note: false,
+        });
+    }
+
+    let mut written = render::StreamWritten::Nothing;
+    if status == Status::Pass
+        && args.writing != Writing::None
+        && let Some(ser) = serializer.take()
+    {
+        let emitted = ser.emitted_bytes();
+        let writer = ser.into_writer().map_err(|err| match err {
+            write::StageError::Capacity(op) => {
+                Failure::Fatal(CliError::io(render::stop_reason_streaming(
+                    op,
+                    DEFAULT_STREAM_STORAGE_BYTES,
+                )))
+            }
+            write::StageError::Io(io_err) => Failure::Input(Problem::io(
+                format_args!("cannot write output for {}", quote(source.path)),
+                &io_err,
+            )),
+        })?;
+        match &args.writing {
+            Writing::None => {}
+            Writing::Stdout => {
+                let left = writer
+                    .finish_stdout(stdout, read_buf)
+                    .map_err(|problem| Failure::Fatal(problem.into()))?;
+                if left {
+                    return Err(Failure::Fatal(CliError::io("")));
+                }
+                if !args.quiet {
+                    let mut line =
+                        format!("{}: {}: ", source.display, render::shown_label(label));
+                    if file_finding {
+                        line.push_str("final-newline check failed; ");
+                        if repair_total == 0 {
+                            line.push_str("nothing else to fix");
+                        } else {
+                            line.push_str(&format!(
+                                "the policy repairs {repair_total} place{} (the output differs)",
+                                render::s(repair_total)
+                            ));
+                        }
+                    } else {
+                        match repair_total {
+                            0 if label == "No field restrictions" => line.push_str("valid UTF-8"),
+                            0 => line.push_str("requirements met"),
+                            n => line.push_str(&format!(
+                                "accepted with {n} repair{} (the output differs)",
+                                render::s(n)
+                            )),
+                        }
+                        let _ = render::review_note(&mut line, review_note.as_ref());
+                    }
+                    let line = format!(
+                        "{line} | wrote {emitted} byte{} to standard output{}",
+                        render::s(emitted),
+                        if args.crlf {
+                            ", with each line ending written as CR LF"
+                        } else {
+                            ""
+                        }
+                    );
+                    let rep = render::StreamAdmissionReport {
+                        source,
+                        head_bytes: &head_bytes,
+                        policy,
+                        admission: &admission,
+                        checks: checks.as_ref(),
+                        written: render::StreamWritten::Nothing,
+                        snippets: &snippets,
+                        stdin_large: source.stdin,
+                        changed,
+                        review: review_note.clone(),
+                    };
+                    let summary = render::write_summary_stream(args, &line, &rep);
+                    let _ = io::stderr().lock().write_all(summary.as_bytes());
+                }
+                return Ok(Checked {
+                    status,
+                    file_finding,
+                    other: 0,
+                    undecided: None,
+                    repaired: false,
+                    has_review_note: review_note.is_some(),
+                });
+            }
+            Writing::File { path, .. } => {
+                let bytes = writer
+                    .finish_file()
+                    .map_err(|problem| Failure::Fatal(problem.into()))?;
+                written = render::StreamWritten::File(path, bytes);
+            }
+            Writing::InPlace => {
+                let in_sha = input_hasher.map(sha256::Sha256::finalize).unwrap_or([0; 32]);
+                let replaced = writer
+                    .finish_in_place(total_bytes, &in_sha, read_buf)
+                    .map_err(Failure::Input)?;
+                written = if replaced {
+                    render::StreamWritten::Replaced(source.name, emitted, in_place_read_only)
+                } else {
+                    render::StreamWritten::Unchanged
+                };
+            }
+        }
+    } else {
+        // Explicit drop guarantees no staged temp file survives a refusal or --require-unchanged.
+        drop(serializer);
+    }
+
+    let has_review_note = review_note.is_some();
+    let head = head.with_status(status);
+    let rep = render::StreamAdmissionReport {
+        source,
+        head_bytes: &head_bytes,
+        policy,
+        admission: &admission,
+        checks: checks.as_ref(),
+        written,
+        snippets: &snippets,
+        stdin_large: source.stdin,
+        changed,
+        review: review_note,
+    };
+    let status = render::admission_stream(out, args, head, &rep)?;
+    Ok(Checked {
+        status,
+        file_finding,
+        other: other_count,
+        undecided: changed
+            .filter(|c| c.reported == 0)
+            .and_then(|c| c.undecided),
+        repaired: status == Status::Pass && repair_total > 0,
+        has_review_note,
+    })
+}
+
+/// Whole-buffer admission path (used for `clean` and for policy checks on inputs <= 64 KiB).
+#[allow(clippy::too_many_arguments)]
+fn run_admission_whole(
+    out: &mut render::Output,
+    args: &Args,
+    label: &str,
+    policy: &Policy,
+    recipe: Option<&Recipe>,
+    source: &Source<'_>,
+    stdout: &mut Stdout,
+    preloaded: Option<(Vec<u8>, Option<write::Identity>)>,
 ) -> Result<Checked, Failure> {
     let operation = if recipe.is_some() { "clean" } else { "admit" };
     let head = Head::labelled(operation, label, Status::Pass).with_display(&source.display);
-    let (input, identity) = match args.writing {
-        Writing::InPlace => {
-            let (bytes, identity) =
-                write::read_in_place(source.path, input_cap(args.caps)).map_err(Failure::Input)?;
-            (bytes, Some(identity))
-        }
-        _ => (source.read(input_cap(args.caps))?, None),
+    let (input, identity) = match preloaded {
+        Some(pair) => pair,
+        None => match args.writing {
+            Writing::InPlace => {
+                let (bytes, identity) =
+                    write::read_in_place(source.path, input_cap(args.caps)).map_err(Failure::Input)?;
+                (bytes, Some(identity))
+            }
+            _ => (source.read(input_cap(args.caps))?, None),
+        },
     };
     let options = args.caps.with_diagnostic(args.detail || args.full_source);
     let stopped = |out: &mut render::Output, error: OperationError| {
@@ -3704,54 +4993,251 @@ fn suggest(
 }
 
 /// Review what in `file` deserves attention: `review@1` over the file as it is.
+/// Inputs <= 64 KiB use the whole-buffer report; inputs > 64 KiB stream in constant memory.
 fn run_review(
     out: &mut render::Output,
     args: &Args,
     source: &Source<'_>,
     edition: Edition,
+    read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
     let head = Head::file("inspect", Status::Clear).with_display(&source.display);
-    let input = source.read(input_cap(args.caps))?;
+    let input_limit = args.stream_input_limit(true);
+    let mut opened = open_and_read_first(source, input_limit, false, read_buf)?;
+    if opened.over_limit {
+        let status = stop_streaming(
+            out,
+            args,
+            head,
+            &source.paths(),
+            source.measured(OperationError::InputTooLarge {
+                limit: input_limit,
+                size: None,
+            }),
+        )?;
+        return Ok(Checked {
+            status,
+            file_finding: false,
+            other: 0,
+            undecided: None,
+            repaired: false,
+            has_review_note: false,
+        });
+    }
     let request = ReviewRequest::new(edition, Medium::File)
         .map_err(|error| CliError::usage(error.to_string()))?
         .shown(args.findings_cap);
-    let checks = file_check(args, &input);
-    let file_finding = checks.as_ref().is_some_and(|(_, found)| found.is_some());
-    let status = match review(args.encoding.to_input(&input), &request, &args.caps) {
+    if opened.hit_eof {
+        let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
+        let checks = file_check(args, &input);
+        let file_finding = checks.as_ref().is_some_and(|(_, found)| found.is_some());
+        let opts = args.review_stream_options();
+        let status = match review(args.encoding.to_input(&input), &request, &opts) {
+            Ok(ReviewOutcome::Complete(review)) => {
+                let status = match review.outcome() {
+                    text_policy::inspection::review::Outcome::Clear => Status::Clear,
+                    _ => Status::Attention,
+                };
+                let report = render::ReviewReport {
+                    source,
+                    input: &input,
+                    request: &request,
+                    result: Ok(&review),
+                    checks: checks.as_ref(),
+                };
+                render::review(out, args, head.with_status(status), &report)?
+            }
+            Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
+                let report = render::ReviewReport {
+                    source,
+                    input: &input,
+                    request: &request,
+                    result: Err((&failure, ingress)),
+                    checks: checks.as_ref(),
+                };
+                render::review(out, args, head.with_status(Status::Invalid), &report)?
+            }
+            Err(error) => {
+                return Ok(Checked {
+                    status: stop_streaming(
+                        out,
+                        args,
+                        head,
+                        &source.paths(),
+                        source.measured(error),
+                    )?,
+                    file_finding: false,
+                    other: 0,
+                    undecided: None,
+                    repaired: false,
+                    has_review_note: false,
+                });
+            }
+        };
+        return Ok(Checked {
+            status,
+            file_finding,
+            other: 0,
+            undecided: None,
+            repaired: false,
+            has_review_note: false,
+        });
+    }
+
+    // Streaming path (> 64 KiB).
+    let head_len = opened.first_len.min(HEAD_PREFIX_BYTES);
+    let head_bytes = read_buf.get(..head_len).unwrap_or(&[]).to_vec();
+    let opts = args.review_stream_options();
+    let mut rev = ReviewStream::new(request, args.encoding.to_stream_encoding(), opts);
+    let mut end_scanner = args
+        .final_newline
+        .map(|_| final_newline::FinalNewlineScanner::new(args.encoding));
+    let mut line_stats = (args.format == Format::Text && !args.quiet)
+        .then(|| StreamLineStats::new(args.encoding));
+    let mut chunk_len = opened.first_len;
+    let mut total = 0u64;
+    let mut first = true;
+    let mut feed_err: Option<OperationError> = None;
+    loop {
+        if !first {
+            chunk_len = read_next_chunk(&mut opened.reader, source, read_buf)?;
+            if chunk_len == 0 {
+                break;
+            }
+        }
+        first = false;
+        let chunk = read_buf.get(..chunk_len).unwrap_or(&[]);
+        let next = total.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+        if next > input_limit {
+            feed_err = Some(OperationError::InputTooLarge {
+                limit: input_limit,
+                size: None,
+            });
+            break;
+        }
+        total = next;
+        if let Some(scanner) = end_scanner.as_mut() {
+            scanner.feed(chunk);
+        }
+        if let Some(stats) = line_stats.as_mut() {
+            stats.feed(chunk);
+        }
+        if let Err(err) = rev.feed(chunk) {
+            feed_err = Some(err);
+            break;
+        }
+    }
+    let outcome = match feed_err {
+        Some(err) => Err(err),
+        None => rev.finish(),
+    };
+    let checks = args
+        .final_newline
+        .zip(end_scanner)
+        .map(|(mode, scanner)| (mode, scanner.finish(mode)));
+    let file_finding = checks.as_ref().is_some_and(|(_, f)| f.is_some());
+    let (lines, has_line_break) = line_stats.map_or((0, false), StreamLineStats::finish);
+    let status = match outcome {
         Ok(ReviewOutcome::Complete(review)) => {
             let status = match review.outcome() {
                 text_policy::inspection::review::Outcome::Clear => Status::Clear,
                 _ => Status::Attention,
             };
-            let report = render::ReviewReport {
+            let mut targets = Vec::new();
+            let mut marked = Vec::new();
+            let mut after_starts = Vec::new();
+            let want_excerpt = args.detail && args.format == Format::Text;
+            if want_excerpt {
+                for loc in review.locations().items() {
+                    let r = loc.location();
+                    let range = (r.start as u64)..(r.end as u64);
+                    if loc.reason() == text_policy::inspection::review::Reason::DirectionOverride {
+                        after_starts.push(range.start);
+                    }
+                    marked.push(range.clone());
+                    targets.push(range);
+                }
+            }
+            if let Some((_, Some(found))) = &checks {
+                targets.push(found.span.clone());
+                if !found.span.is_empty() {
+                    marked.push(found.span.clone());
+                }
+            }
+            let snippets = if !source.stdin && !targets.is_empty() {
+                let shown_mode = match args.format {
+                    Format::Github | Format::Sarif => shown::Shown::BROWSER,
+                    _ => shown::Shown {
+                        raw: args.raw_unicode,
+                    },
+                };
+                diagnostic::resolve_snippets(
+                    source.path,
+                    args.encoding,
+                    &targets,
+                    &marked,
+                    want_excerpt,
+                    &after_starts,
+                    shown_mode,
+                    read_buf,
+                )
+            } else {
+                std::collections::BTreeMap::new()
+            };
+            let rep = render::StreamReviewReport {
                 source,
-                input: &input,
+                head_bytes: &head_bytes,
+                lines,
+                has_line_break,
                 request: &request,
                 result: Ok(&review),
                 checks: checks.as_ref(),
+                snippets: &snippets,
+                stdin_large: source.stdin,
             };
-            render::review(out, args, head.with_status(status), &report)?
+            render::review_stream(out, args, head.with_status(status), &rep)?
         }
         Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
-            let report = render::ReviewReport {
+            let mut targets = Vec::new();
+            let mut marked = Vec::new();
+            let fail_range = (failure.location().start as u64)..(failure.location().end as u64);
+            targets.push(fail_range.clone());
+            marked.push(fail_range);
+            if let Some((_, Some(found))) = &checks {
+                targets.push(found.span.clone());
+            }
+            let snippets = if !source.stdin {
+                diagnostic::resolve_snippets(
+                    source.path,
+                    args.encoding,
+                    &targets,
+                    &marked,
+                    args.detail && args.format == Format::Text,
+                    &[],
+                    shown::Shown {
+                        raw: args.raw_unicode,
+                    },
+                    read_buf,
+                )
+            } else {
+                std::collections::BTreeMap::new()
+            };
+            let rep = render::StreamReviewReport {
                 source,
-                input: &input,
+                head_bytes: &head_bytes,
+                lines,
+                has_line_break,
                 request: &request,
                 result: Err((&failure, ingress)),
                 checks: checks.as_ref(),
+                snippets: &snippets,
+                stdin_large: source.stdin,
             };
-            render::review(out, args, head.with_status(Status::Invalid), &report)?
+            render::review_stream(out, args, head.with_status(Status::Invalid), &rep)?
         }
         Err(error) => {
             return Ok(Checked {
-                status: stop(
-                    out,
-                    args,
-                    head,
-                    &source.paths(),
-                    source.measured(error),
-                    input.len(),
-                )?,
+                status: stop_streaming(out, args, head, &source.paths(), source.measured(error))?,
                 file_finding: false,
                 other: 0,
                 undecided: None,
@@ -3770,64 +5256,164 @@ fn run_review(
     })
 }
 
-/// Check that `file` is valid in its encoding and count it via [`MeasureStream`].
+/// Check that `file` is valid in its encoding and count it via [`MeasureStream`] in reused 64 KiB
+/// buffers.
 fn run_measure(
     out: &mut render::Output,
     args: &Args,
     source: &Source<'_>,
     edition: Edition,
+    read_buf: &mut Vec<u8>,
 ) -> Result<Status, Failure> {
     let head = Head::plain("measure", Status::Pass).with_display(&source.display);
-    let input = source.read(input_cap(args.caps))?;
-    if let Err(error) = admit(input.len(), args.caps) {
-        return stop(
+    let input_limit = args.stream_input_limit(false);
+    let mut opened = open_and_read_first(source, input_limit, false, read_buf)?;
+    if opened.over_limit {
+        return stop_streaming(
             out,
             args,
             head,
             &source.paths(),
-            source.measured(error),
-            input.len(),
+            source.measured(OperationError::InputTooLarge {
+                limit: input_limit,
+                size: None,
+            }),
         );
     }
-    let encoding = match args.encoding {
-        InputEncoding::Utf8 => StreamEncoding::Utf8,
-        InputEncoding::Utf16Le => StreamEncoding::Utf16Le,
-        InputEncoding::Utf16Be => StreamEncoding::Utf16Be,
-    };
+    let encoding = args.encoding.to_stream_encoding();
+    if opened.hit_eof {
+        let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
+        let mut measurer = MeasureStream::new(edition, encoding, BomMode::Text);
+        let result = measurer.feed(&input).and_then(|()| measurer.finish());
+        return match result {
+            Ok(counts) => match counts.to_counts() {
+                Some(counts) => Ok(render::measure(
+                    out,
+                    args,
+                    head,
+                    edition,
+                    source,
+                    &input,
+                    Ok(&counts),
+                )?),
+                None => stop_streaming(out, args, head, &source.paths(), OperationError::Internal),
+            },
+            Err(failure) => match failure.to_encoding_failure() {
+                Some(failure) => {
+                    let head = head.with_status(Status::Invalid);
+                    Ok(render::measure(
+                        out,
+                        args,
+                        head,
+                        edition,
+                        source,
+                        &input,
+                        Err(&failure),
+                    )?)
+                }
+                None => stop_streaming(out, args, head, &source.paths(), OperationError::Internal),
+            },
+        };
+    }
+
+    // Streaming path (> 64 KiB).
+    let head_len = opened.first_len.min(HEAD_PREFIX_BYTES);
+    let head_bytes = read_buf.get(..head_len).unwrap_or(&[]).to_vec();
     let mut measurer = MeasureStream::new(edition, encoding, BomMode::Text);
-    let result = measurer.feed(&input).and_then(|()| measurer.finish());
-    let status = match result {
-        Ok(counts) => match counts.to_counts() {
-            Some(counts) => render::measure(out, args, head, edition, source, &input, Ok(&counts))?,
-            None => {
-                return stop(
-                    out,
-                    args,
-                    head,
-                    &source.paths(),
-                    OperationError::Internal,
-                    input.len(),
-                );
+    let mut stdin_tracker = source
+        .stdin
+        .then(|| diagnostic::StdinLineTracker::new(args.encoding));
+    let mut chunk_len = opened.first_len;
+    let mut total = 0u64;
+    let mut first = true;
+    let mut enc_err = None;
+    loop {
+        if !first {
+            chunk_len = read_next_chunk(&mut opened.reader, source, read_buf)?;
+            if chunk_len == 0 {
+                break;
             }
-        },
-        Err(failure) => match failure.to_encoding_failure() {
-            Some(failure) => {
-                let head = head.with_status(Status::Invalid);
-                render::measure(out, args, head, edition, source, &input, Err(&failure))?
+        }
+        first = false;
+        let chunk = read_buf.get(..chunk_len).unwrap_or(&[]);
+        let next = total.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+        if next > input_limit {
+            return stop_streaming(
+                out,
+                args,
+                head,
+                &source.paths(),
+                source.measured(OperationError::InputTooLarge {
+                    limit: input_limit,
+                    size: None,
+                }),
+            );
+        }
+        match measurer.feed(chunk) {
+            Ok(()) => {
+                if let Some(tracker) = stdin_tracker.as_mut() {
+                    tracker.feed_up_to(chunk);
+                }
+                total = next;
             }
-            None => {
-                return stop(
-                    out,
-                    args,
-                    head,
-                    &source.paths(),
-                    OperationError::Internal,
-                    input.len(),
-                );
+            Err(failure) => {
+                if let Some(tracker) = stdin_tracker.as_mut() {
+                    let rel = usize::try_from(failure.start().saturating_sub(total)).unwrap_or(0);
+                    tracker.feed_up_to(chunk.get(..rel).unwrap_or(&[]));
+                }
+                enc_err = Some(failure);
+                break;
             }
-        },
+        }
+    }
+    let result = match enc_err {
+        Some(failure) => Err(failure),
+        None => measurer.finish(),
     };
-    Ok(status)
+    match result {
+        Ok(counts) => Ok(render::measure_stream(
+            out,
+            args,
+            head,
+            edition,
+            source,
+            total,
+            &head_bytes,
+            Ok(&counts),
+        )?),
+        Err(failure) => {
+            let range = failure.range();
+            let snippets = if !source.stdin {
+                diagnostic::resolve_snippets(
+                    source.path,
+                    args.encoding,
+                    std::slice::from_ref(&range),
+                    std::slice::from_ref(&range),
+                    args.detail && args.format == Format::Text,
+                    &[],
+                    shown::Shown {
+                        raw: args.raw_unicode,
+                    },
+                    read_buf,
+                )
+            } else {
+                std::collections::BTreeMap::new()
+            };
+            let sn = snippets.get(&failure.start());
+            let pos = stdin_tracker.map(|t| t.position());
+            let head = head.with_status(Status::Invalid);
+            Ok(render::measure_stream(
+                out,
+                args,
+                head,
+                edition,
+                source,
+                total,
+                &head_bytes,
+                Err((&failure, pos, sn)),
+            )?)
+        }
+    }
 }
 
 /// Check what `file` can do to a terminal.
@@ -3906,6 +5492,7 @@ fn run_one(
     check: &Check,
     source: &Source<'_>,
     stdout: &mut Stdout,
+    read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
     let plain = |status| Checked {
         status,
@@ -3920,13 +5507,22 @@ fn run_one(
         Check::Policy { policy, .. } => policy.edition(),
     });
     match check {
-        Check::Inspect(edition) => run_review(out, args, source, *edition),
-        Check::Measure(edition) => run_measure(out, args, source, *edition).map(plain),
+        Check::Inspect(edition) => run_review(out, args, source, *edition, read_buf),
+        Check::Measure(edition) => run_measure(out, args, source, *edition, read_buf).map(plain),
         Check::Policy {
             policy,
             label,
             recipe,
-        } => run_admission(out, args, label, policy, recipe.as_deref(), source, stdout),
+        } => run_admission(
+            out,
+            args,
+            label,
+            policy,
+            recipe.as_deref(),
+            source,
+            stdout,
+            read_buf,
+        ),
         Check::Target(direction, edition) => run_target(out, args, source, *direction, *edition),
     }
 }
@@ -4110,6 +5706,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         tally.sarif_bytes += head.len();
         stdout.send(head.as_bytes()).map_err(fatal)?;
     }
+    let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
     let mut stopped: Option<CliError> = None;
     loop {
         let (entry, file) = match &changed {
@@ -4141,7 +5738,8 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let mut why = None;
         let mut repaired = false;
         let mut has_review_note = false;
-        let (outcome, exit, file_finding) = match run_one(&mut out, args, check, &source, stdout) {
+        let (outcome, exit, file_finding) =
+            match run_one(&mut out, args, check, &source, stdout, &mut read_buf) {
             Ok(checked) => {
                 let other = u64::try_from(checked.other).unwrap_or(u64::MAX);
                 tally.other_places = tally.other_places.saturating_add(other);
