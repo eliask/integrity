@@ -55,7 +55,7 @@ pub enum Manual {
     /// decides which; the recipe leaves it, and the scalar selector U+FEFF removes it on request.
     ByteOrderMarkInText,
     /// A joiner or zero-width space stands in a spelling that real text uses but no source
-    /// documents, such as a non-joiner after a virama at the end of a word: check the word with
+    /// documents, such as a non-joiner after a Malayalam chillu: check the word with
     /// someone who writes the language. The recipe leaves it; a scalar selector removes it on
     /// request.
     UnresolvedSpelling,

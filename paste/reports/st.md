@@ -2,7 +2,7 @@
 
 st passes pasted `^C`, `^\` and `^Z` through to the kernel terminal device, which can act on them as interrupt, quit and suspend signals. Filter those three characters and ESC in `selnotify()` in `x.c` with bracketed paste on or off. [Selection handler][st-selection]
 
-The selection handler in st 0.9.3 converts line feeds to carriage returns and writes the four controls unchanged. ESC can begin a closing marker inside the pasted text. Stripping it preserves the boundary in bracketed paste, the mode that wraps the text in markers for the receiving application. [0.9.3 source archive][st-release] · [Paste interface model][model]
+The selection handler in st 0.9.3 converts line feeds to carriage returns and writes the four controls unchanged. ESC can begin a closing marker inside the pasted text. Stripping it preserves the boundary in bracketed paste, the mode that wraps the text in markers for the receiving application. [0.9.3 source archive][st-release] · [What terminal paste must guarantee][model]
 
 The 2017 proposal strips ESC from bracketed pastes and went unmerged. The 2025 discussion covers why the kernel can act on pasted signal characters in either mode. [2017 patch][st-2017] · [2025 reply][st-2025]
 

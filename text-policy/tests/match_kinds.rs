@@ -57,11 +57,6 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "any:invisibles@1=reject",
-        "\u{0C86}\u{0CAB}\u{0CCD}\u{200C}",
-        &["final_virama_non_joiner"],
-    ),
-    (
-        "any:invisibles@1=reject",
         "\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97}",
         &["virama_joiner_pair"],
     ),

@@ -38,11 +38,11 @@ pub(crate) enum NonJoinerContext {
     Other,
 }
 
-/// The unresolved spellings of a U+200C, each read past the earlier U+200C of its run.
+/// The unresolved spellings of a U+200C, each read past the earlier U+200C of its run. One after
+/// a virama at the end of a word is not among them: keyboards for the Indic scripts delete it
+/// before a space or punctuation, and no source gives it a job, so it is paste debris.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Unresolved {
-    /// After a virama that follows a letter of its script, at the end of a word.
-    FinalVirama,
     /// After U+200D after a virama: the second of a joiner pair.
     ViramaJoinerPair,
     /// After a Malayalam chillu, U+0D54 to U+0D56 or U+0D7A to U+0D7F.
@@ -108,7 +108,7 @@ pub(crate) struct NonJoinerScan {
     /// The latest scalar that is neither a combining mark nor U+200C.
     base: Option<char>,
     /// The latest scalar that is neither a combining mark nor U+200C before `recent[0]`, when
-    /// that is a mark: the letter a virama follows.
+    /// that is a mark: the letter a vowel sign follows.
     mark_base: Option<char>,
     /// The latest scalar the debris test does not look past.
     debris_side: Option<char>,
@@ -162,7 +162,7 @@ impl NonJoinerScan {
         {
             return Ok(NonJoinerContext::BeforeMark);
         }
-        if let Some(unresolved) = self.unresolved(edition, rest) {
+        if let Some(unresolved) = self.unresolved(edition) {
             return Ok(NonJoinerContext::Unresolved(unresolved));
         }
         if self
@@ -213,23 +213,11 @@ impl NonJoinerScan {
 }
 
 impl NonJoinerScan {
-    /// The unresolved spelling a U+200C before `rest` belongs to, if any.
-    fn unresolved(&self, edition: Edition, rest: &str) -> Option<Unresolved> {
+    /// The unresolved spelling a U+200C belongs to, if any.
+    fn unresolved(&self, edition: Edition) -> Option<Unresolved> {
         let unicode = edition.unicode();
         let [previous, before] = self.recent;
         let previous = previous?;
-        if is_virama(edition, previous) {
-            // A virama after a letter of its script, then the end of a word: past further
-            // non-joiners, a space, punctuation or the end of the text.
-            let word_end = rest
-                .chars()
-                .find(|&c| c != '\u{200C}')
-                .is_none_or(|c| opens_text(edition, c));
-            let after_letter = self
-                .mark_base
-                .is_some_and(|letter| shares_virama_script(edition, previous, letter));
-            return (word_end && after_letter).then_some(Unresolved::FinalVirama);
-        }
         if previous == '\u{200D}' && before.is_some_and(|c| is_virama(edition, c)) {
             return Some(Unresolved::ViramaJoinerPair);
         }
@@ -480,6 +468,35 @@ pub(crate) fn is_mark_after_joiner(
             && unicode
                 .mark_scripts(next)
                 .is_some_and(|scripts| scripts.intersects(arabic))
+    })
+}
+
+/// Whether the U+00B2 SUPERSCRIPT TWO or U+00B3 SUPERSCRIPT THREE between `before` and `after`
+/// is the exponent of a unit symbol, as in m U+00B2 or km U+00B3: the nearest scalar before it
+/// other than a combining mark is a letter, or a full stop directly after one, as an abbreviated
+/// unit ends, and the scalar after it is no digit, no combining mark and no letter of a script
+/// that letter belongs to, so the exponent ends the symbol. The Unicode Standard: "The use of
+/// superscript two and superscript three is common legacy practice when referring to units of
+/// area and volume in general texts" (section 22.4); CLDR spells its unit symbols so.
+pub(crate) fn is_unit_exponent(edition: Edition, before: &str, after: &str) -> bool {
+    let unicode = edition.unicode();
+    let letter = |c: char| unicode.major_category(c) == MajorCategory::Letter;
+    let mut back = before.chars().rev().skip_while(|&c| unicode.is_mark(c));
+    let unit = match back.next() {
+        Some('.') => back.next().filter(|&c| letter(c)),
+        other => other.filter(|&c| letter(c)),
+    };
+    let Some(unit) = unit else {
+        return false;
+    };
+    after.chars().next().is_none_or(|next| {
+        let same_script = unicode
+            .letter_scripts(unit)
+            .zip(unicode.letter_scripts(next))
+            .is_some_and(|(unit, next)| unit.intersects(next));
+        !(unicode.major_category(next) == MajorCategory::Number
+            || unicode.is_mark(next)
+            || (letter(next) && same_script))
     })
 }
 

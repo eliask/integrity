@@ -92,9 +92,9 @@ The `ascii-punctuation` table is `ASCII_PUNCTUATION` in the transform module: U+
 - **`controls-except-line-endings`**: Every control character except LF and CR
 - **`controls-except-tab-line-endings`**: Every control character except TAB, LF and CR
 - **`direction-controls`**: Embeddings, overrides, isolates and their terminators (U+202A..U+202E, U+2066..U+2069)
-- **`direction-marks`**: U+200E, U+200F and U+061C, wherever they are, including the marks at the start or end of the text that `direction-marks@1` permits
+- **`direction-marks`**: U+200E, U+200F and U+061C, wherever they are
 - **`invalid-tags`**: Each run of tag characters that is not a valid flag tag sequence, as one unit, so hidden tag text goes whole
-- **`unexpected-invisibles`**: What `invisibles@1` matches: joiners in their scripts, emoji sequences and registered variation sequences are kept, and so are a U+FEFF inside the text and a joiner or zero-width space in a spelling whose purpose is unresolved, such as a non-joiner after a virama at the end of a word, which a person must judge; a scalar selector such as `U+FEFF` removes them
+- **`unexpected-invisibles`**: What `invisibles@1` matches: joiners in their scripts, emoji sequences and registered variation sequences are kept, and so are a U+FEFF inside the text and a joiner or zero-width space in a spelling whose purpose is unresolved, such as a non-joiner after a Malayalam chillu, which a person must judge; a scalar selector such as `U+FEFF` removes them
 
 There is no operation that removes everything a policy refuses, because a refusal can name a whole word, a length or a repertoire that no deletion fixes. There is no dehyphenation of line-end hyphens, which needs a dictionary and a language; no lossy decoding; and no emoji removal.
 
@@ -112,16 +112,26 @@ A refusal keeps its first 64 violations, but a selector takes every occurrence o
 
 ## Recipes for copied text
 
-Check copied text against the field's policy first, and run what its refusal suggests: the suggestion covers what the policy refuses, and only that. Ligatures, curly quotes, dashes and the ellipsis are the writer's choice, not the policy's, so add `--nfkc` or `--ascii-punctuation` yourself where you want them. The Markdown policy is `prose@1` allowing TAB and keeping line-end spaces (which CommonMark reads as a hard break) and repairing soft hyphens and hyphen variants: `--policy prose@1 --permit controls-except-lf@1 --reject controls-except-tab-lf@1 --repair soft-hyphens@1 --repair hyphen-variants@1 --permit line-end-whitespace@1`. It leaves NO-BREAK SPACE and NARROW NO-BREAK SPACE as they are, since French puts them before `:`, `;`, `?` and `!` and inside quotation marks, where an ordinary space would let a line break. The commit policy is the same without the last `--permit`, so it trims line-end spaces. [The cases with every change in transform_cleanup.rs](../tests/transform_cleanup.rs) · [The same cases through the command in transform_cli.rs](../tests/transform_cli.rs)
+Check copied text against the field's policy first, and run what its refusal suggests: the suggestion covers what the policy refuses, and only that. Ligatures, curly quotes, dashes and the ellipsis are the writer's choice, not the policy's, so add `--nfkc` or `--ascii-punctuation` yourself where you want them. The Markdown policy here is `prose@1` allowing TAB, keeping line-end spaces (which CommonMark reads as a hard break) and repairing soft hyphens and hyphen variants: `--policy prose@1 --permit controls-except-lf@1 --reject controls-except-tab-lf@1 --repair soft-hyphens@1 --repair hyphen-variants@1 --permit line-end-whitespace@1`. It leaves NO-BREAK SPACE and NARROW NO-BREAK SPACE as they are, since French puts them before `:`, `;`, `?` and `!` and inside quotation marks, where an ordinary space would let a line break. The commit policy is the same without the last `--permit`, so it trims line-end spaces. The plain CommonMark body policy in [Destination configurations](destinations.md) changes only `line-end-whitespace@1` from `prose@1`. The label entries check the first line, as a label field receives it: `label@1` refuses a multiline text for its line breaks, and its suggestion then joins the lines with `--replace U+000A=SPACE --collapse-spaces`. [The cases with every change in transform_cleanup.rs](../tests/transform_cleanup.rs) · [The same cases through the command in transform_cli.rs](../tests/transform_cli.rs)
 
-| Source | Markdown or commit message: suggested, then by choice | Label (`label@1`) |
-| --- | --- | --- |
-| PDF: U+0003 for a `]` inside a line, FORM FEED, ligatures, doubled spaces | `--remove U+000C --replace U+0003=SPACE`, with `=U+005D` for the `]`; add `--nfkc --collapse-spaces` | Nothing refused: the policy repairs the ligatures |
-| Word: U+2028, curly quotes, dashes | `--replace U+2028=LF`; add `--ascii-punctuation` for a commit message | Nothing refused; add `--ascii-punctuation` |
-| Word line break and table cells: VERTICAL TAB, BELL | `--replace U+0007=SPACE --replace U+000B=LF` | `--replace U+0007=SPACE --replace U+000B=LF --replace U+000A=SPACE --collapse-spaces` |
-| Web: TAB, en dash, ellipsis | Nothing refused, since both policies allow TAB; under plain `prose@1`, `--replace U+0009=SPACE`; add `--ascii-punctuation` for a commit message | Nothing refused; add `--ascii-punctuation` |
-| Email: em dash | Nothing refused; add `--ascii-punctuation` for a commit message | Nothing refused |
-| Spreadsheet row: TAB between cells | Nothing refused; under plain `prose@1`, `--replace U+0009=SPACE` | `--replace U+0009=SPACE` |
+- **PDF (U+0003 for `]` inside a line, FORM FEED, ligatures, doubled spaces):**
+  - **Markdown or commit message:** `--remove U+000C --replace U+0003=SPACE` (use `=U+005D` for `]`); add `--nfkc --collapse-spaces`.
+  - **Label, first line:** nothing refused; the policy repairs the ligatures.
+- **Word (U+2028, curly quotes, dashes):**
+  - **Markdown or commit message:** `--replace U+2028=LF`; add `--ascii-punctuation` for a commit message.
+  - **Label, first line:** nothing refused; add `--ascii-punctuation`.
+- **Word line break and table cells (VERTICAL TAB, BELL):**
+  - **Markdown or commit message:** `--replace U+0007=SPACE --replace U+000B=LF`.
+  - **Label:** `--replace U+0007=SPACE --replace U+000B=LF --replace U+000A=SPACE --collapse-spaces`.
+- **Web (TAB, en dash, ellipsis):**
+  - **Markdown or commit message:** nothing refused (both allow TAB; under plain `prose@1`, `--replace U+0009=SPACE`); add `--ascii-punctuation` for a commit message.
+  - **Label, first line:** nothing refused; add `--ascii-punctuation`.
+- **Email (em dash):**
+  - **Markdown or commit message:** nothing refused; add `--ascii-punctuation` for a commit message.
+  - **Label, first line:** nothing refused.
+- **Spreadsheet row (TAB between cells):**
+  - **Markdown or commit message:** nothing refused (under plain `prose@1`, `--replace U+0009=SPACE`).
+  - **Label:** `--replace U+0009=SPACE`.
 
 A tab or BELL between cells becomes a space, so the cells stay apart; removing it would glue them, and the change list would say the control may have stood for a character. A control at the end of a cell or line stood for nothing, and the suggestion removes it. The line-end hyphen in `con-` + LF + `trol` stays: no operation joins words. A spreadsheet cell keeps its leading space under the Markdown and commit policies, which keep indentation; `label@1` trims it.
 
@@ -135,7 +145,7 @@ A tab or BELL between cells becomes a space, so the cells stay apart; removing i
 
 A change that removed control characters inside a line, touching a character other than a space, says it may have stood for a character, and quotes the text around it, with the control marked `[[...]]`, so you can tell what it stood for (`Change::may_stand_for_character` in Rust, `"may_stand_for_character": true` in the JSON record): the U+0003 in `[3` END OF TEXT ` on` stood for `]`, and a removed tab or BELL glues the cells it separated. A control beside a line break or an end of the text, or replaced rather than removed, is not marked.
 
-Changes are in position order and their original ranges do not overlap. Applying them in order to the original gives the result exactly; the view is neither unique nor minimal. The view is derived from the records, and the transform history and the repair ledger, which keep each step in the order it ran, stay authoritative. In Rust, original ranges are UTF-8 bytes of the decoded input. The bindings give them in their own string's units: code points in Python and UTF-16 code units in JavaScript. [Where ranges point](../../text-policy-ffi/README.md#where-ranges-point) A test applies the view to 20,000 seeded strings of up to nine characters drawn from 20 that copied text often carries, such as NO-BREAK SPACE, ZERO WIDTH SPACE, CR, a byte-order mark and a combining accent, under each of `label@1` and `prose@1`; 2,590 of the 7,756 `label@1` inputs it repaired have repairs whose ledger sources overlap. It also applies the view to 20,000 random recipes followed by admission. [changes_invariant.rs](../tests/changes_invariant.rs)
+Changes are in position order and their original ranges do not overlap. Applying them in order to the original gives the result exactly; the view is neither unique nor minimal. The view is derived from the records, and the transform history and the repair ledger, which keep each step in the order it ran, stay authoritative. In Rust, original ranges are UTF-8 bytes of the decoded input. The bindings give them in their own string's units: code points in Python and UTF-16 code units in JavaScript. [Where ranges point](../../text-policy-ffi/README.md#where-ranges-point) · [changes_invariant.rs](../tests/changes_invariant.rs)
 
 ## Recipe text
 

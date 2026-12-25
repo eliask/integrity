@@ -159,6 +159,78 @@ impl RuleId {
         with self.assertRaisesRegex(ValueError, "do not match|missing RuleDescriptor"):
             catalogue.parse_rule_id_constants(broken_ids)
 
+    def test_handling_does_not_nest_backticks_around_policy_ids(self):
+        row = dict.fromkeys(catalogue.FIELDS, "word") | {
+            "incidents": [],
+            "status": "unsupported",
+            "handling": "Run `text-inspect --policy source@1 FILE` or reject bidi-controls@1.",
+        }
+        rendered = catalogue.render_row(row, {}, None)
+        self.assertIn("`text-inspect --policy source@1 FILE`", rendered)
+        self.assertIn("`bidi-controls@1`", rendered)
+        self.assertNotIn("`source@1`", rendered)
+
+    def test_duplicate_test_links_are_deduplicated_after_checking_expectations(self):
+        row = dict.fromkeys(catalogue.FIELDS, "word") | {
+            "incidents": [],
+            "status": "gate-tested",
+            "tests": [
+                {
+                    "test": "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges",
+                    "rule": "paste-debris@1",
+                    "scalar": "U+2060",
+                },
+                {
+                    "test": "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges",
+                    "rule": "soft-hyphens@1",
+                    "scalar": "U+00AD",
+                },
+            ],
+        }
+        rendered = catalogue.render_row(row, {}, None)
+        self.assertEqual(rendered.count("copy_<wbr>paste_<wbr>repairs"), 1)
+        row["tests"].append({
+            "test": "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges",
+            "rule": "nonexistent@1",
+        })
+        with self.assertRaisesRegex(ValueError, "invalid test expectation"):
+            catalogue.render_row(row, {}, None)
+
+    def test_verify_cli_checks_catches_claims_that_contradict_text_inspect(self):
+        binary = catalogue.default_text_inspect()
+        if binary is None:
+            self.skipTest("text-inspect binary not built")
+        good = {
+            "classes": [{
+                "family": "Contextual invisibles",
+                "class": "Bidi controls",
+                "checks": [
+                    {
+                        "args": ["--policy", "source@1"],
+                        "input": r"a\u{200F}b",
+                        "outcome": "refuse",
+                        "rule": "direction-marks@1",
+                    },
+                ],
+            }],
+        }
+        catalogue.verify_cli_checks(good, binary)
+        bad = {
+            "classes": [{
+                "family": "Contextual invisibles",
+                "class": "Bidi controls",
+                "checks": [
+                    {
+                        "args": ["--policy", "source@1"],
+                        "input": r"a\u{200F}b",
+                        "outcome": "pass",
+                    },
+                ],
+            }],
+        }
+        with self.assertRaisesRegex(ValueError, "expected outcome='pass', got outcome='refuse'"):
+            catalogue.verify_cli_checks(bad, binary)
+
 
 if __name__ == "__main__":
     unittest.main()

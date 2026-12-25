@@ -79,8 +79,8 @@
     },
     "label@1": {
      "kept": 0,
-     "refused": 63,
-     "removed": 1429
+     "refused": 48,
+     "removed": 1444
     },
     "source@1": {
      "kept": 1491,
@@ -166,8 +166,8 @@
      "removed": 4
     },
     "label@1": {
-     "kept": 1323,
-     "refused": 12,
+     "kept": 1325,
+     "refused": 10,
      "removed": 4
     },
     "source@1": {
@@ -287,8 +287,8 @@
     },
     "label@1": {
      "kept": 0,
-     "refused": 4,
-     "removed": 35
+     "refused": 1,
+     "removed": 38
     },
     "source@1": {
      "kept": 39,
@@ -407,8 +407,8 @@
     },
     "label@1": {
      "kept": 0,
-     "refused": 414,
-     "removed": 10860
+     "refused": 411,
+     "removed": 10863
     },
     "source@1": {
      "kept": 11234,
@@ -468,9 +468,9 @@
    ],
    "presets": {
     "prose@1": {
-     "kept": 2,
+     "kept": 0,
      "refused": 0,
-     "removed": 0
+     "removed": 2
     },
     "label@1": {
      "kept": 0,
@@ -522,8 +522,8 @@
      "removed": 583
     },
     "source@1": {
-     "kept": 6022,
-     "refused": 114,
+     "kept": 6025,
+     "refused": 111,
      "removed": 0
     }
    }

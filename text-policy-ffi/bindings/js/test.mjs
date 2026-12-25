@@ -1799,13 +1799,13 @@ test("a refusal groups its findings in UTF-16 units and says what it did not che
     const { rules, reasons } = tp.catalogue();
     const found = (id) => [...rules, ...reasons].find((entry) => entry.id === id).found;
     assert.deepEqual(refused.descriptions, [
-      `${found("repertoire:outside_repertoire")} (U+1F600 GRINNING FACE)`,
+      `${found("repertoire:emoji")} (U+1F600 GRINNING FACE)`,
       `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE)`,
     ]);
     // A check, which has the input, quotes the text before each finding.
     const texts = (input) => username.check(input, username.optionsForText(40)).messages.map((message) => message.text);
     assert.deepEqual(texts("A\u{1F600}\u{200B}ice"), [
-      `${found("repertoire:outside_repertoire")} (U+1F600 GRINNING FACE) after 'A'`,
+      `${found("repertoire:emoji")} (U+1F600 GRINNING FACE) after 'A'`,
       `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE) after 'A\u{1F600}'`,
     ]);
     // The quoted text is cut between graphemes, never inside an emoji's two UTF-16 units.

@@ -2,11 +2,11 @@
 
 # Text integrity failure classes
 
-Choose a configuration for your field and renderer, then use the failure classes to find the failure you need to prevent or reproduce. [Paste model](../paste/docs/model.md)
+Choose a configuration for your field and renderer, then use the failure classes to find the failure you need to prevent or reproduce. [What terminal paste must guarantee](../paste/docs/model.md)
 
 ## Choose a configuration
 
-1. Use `prose@1` for multiline body text and `label@1` for compact single-line labels and display names.
+1. Use `prose@1` for multiline body text, `label@1` for compact single-line labels and display names, and `source@1` for literal source code and configuration files.
 2. Choose a repertoire. A policy allows any writing system unless it selects writing-system packs (`PackSet`, such as `latin-text@1`, which includes the Hawaiian ʻokina). Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling.
 3. Match the renderer. Use plain `prose@1` for multiline text shown as plain text, where LF makes a line break and interior spacing is visible, and permit `line-end-whitespace@1` for CommonMark bodies. `label@1` assumes trimmed edges and one visible space between words; for a required name, add a minimum of one grapheme.
 4. When the receiving platform counts length its own way, set limits in its `Unit` (`bytes`, `scalars`, `utf16`, or `graphemes`) and check the accepted text before anything shortens it. [Adapter guidance](../text-policy/docs/destinations.md) · [Destination results](../destinations/README.md)
@@ -67,12 +67,12 @@ Comparison candidates include PRECIS implementations such as Go `x/text/secure/p
 Overrides, embeddings, isolates and marks modify display order. Example: `\u{202E}, \u{202B}, \u{2067}, \u{200F}`
 
 - **Consequence.** Readers can see a different order from the underlying text. [Trojan Source (CVE-2021-42574)](<https://www.usenix.org/conference/usenixsecurity23/presentation/boucher>)
-- **Configuration.** `text-inspect FILE` warns on an override, embedding or isolate, and on a direction mark between two letters or digits. For source text, run `text-inspect --policy `source@1` FILE`, which also refuses hidden characters and terminal controls, or `text-inspect --reject `bidi-controls@1` FILE` for direction controls alone.
+- **Configuration.** `text-inspect FILE` warns on an override, embedding or isolate, and on a direction mark between two letters or digits. For source text, run `text-inspect --policy source@1 FILE`, which also refuses hidden characters and terminal controls, or `text-inspect --reject bidi-controls@1 FILE` for direction controls alone.
 - **Reproducer.** Gate-tested
   - [rejecting_<wbr>bidi_<wbr>controls_<wbr>refuses_<wbr>literal_<wbr>controls_<wbr>including_<wbr>balanced_<wbr>isolates in inspector_cli.rs](../text-policy/tests/inspector_cli.rs)
   - [class_<wbr>1_<wbr>direction_<wbr>formatting_<wbr>escape_<wbr>and_<wbr>controls in review.rs](../text-policy/tests/review.rs)
   - [a_<wbr>direction_<wbr>mark_<wbr>between_<wbr>letters_<wbr>or_<wbr>digits_<wbr>warns in review.rs](../text-policy/tests/review.rs)
-- **Limits.** Legitimate isolates are refused; direction marks pass source@1 and the reject check. Renderers still own bidi isolation.
+- **Limits.** Legitimate isolates are refused; direction marks pass --reject bidi-controls@1, while source@1 refuses them under direction-marks@1. Renderers still own bidi isolation.
 
 ### Default ignorables
 
@@ -81,18 +81,18 @@ Some scalars can remain in text while displaying nothing. Example: `\u{3164}`
 - **Consequence.** A visually blank field may contain data. [JavaScript blank-identifier demonstration](<https://certitude.consulting/blog/en/invisible-backdoor/>)
 - **Configuration.** With text-policy, reject `invisibles@1` for format and default-ignorable characters outside its exceptions.
 - **Reproducer.** Gate-tested: [invisibles_<wbr>respect_<wbr>complete_<wbr>emoji_<wbr>and_<wbr>joining_<wbr>context in core_rules.rs](../text-policy/tests/core_rules.rs)
-- **Limits.** The rule checks Unicode properties and contexts. Some format characters, such as Arabic number signs, are visible and still refused.
+- **Limits.** The rule checks Unicode properties and contexts. Visible prepended concatenation marks such as Arabic number signs (U+0600) pass invisibles@1 and all presets; specialist format controls such as interlinear annotation anchors (U+FFF9–U+FFFB) remain refused.
 
 ### Zero-width characters
 
 Break hints and byte-order marks may survive copying. Example: `a\u{200B}b`
 
 - **Consequence.** Identical-looking values can compare unequal.
-- **Configuration.** With text-policy, reject `invisibles@1` or use `paste-debris@1` repair; both preserve U+200B in Southeast Asian word-break contexts.
+- **Configuration.** With text-policy, reject `invisibles@1` or use `paste-debris@1` repair; both preserve a single U+200B in Southeast Asian and Japanese kana word-break contexts and between two Hangul compatibility jamo.
 - **Reproducer.** Gate-tested
   - [copy_<wbr>paste_<wbr>repairs_<wbr>are_<wbr>opt_<wbr>in_<wbr>and_<wbr>keep_<wbr>original_<wbr>ranges in core_rules.rs](../text-policy/tests/core_rules.rs)
   - [multilingual_<wbr>display_<wbr>name_<wbr>and_<wbr>prose_<wbr>corpus in field_profiles.rs](../text-policy/tests/field_profiles.rs)
-- **Limits.** Thai, Khmer, Lao and Myanmar use zero-width spaces for word breaks and are preserved in word-break contexts.
+- **Limits.** Thai, Khmer, Lao, Myanmar and Japanese kana word breaks, and Hangul compatibility jamo separation, keep one U+200B in context.
 
 ### Tag payloads
 
@@ -110,9 +110,9 @@ Unicode tags can carry normally invisible text. Example: `Tag-encoded “secret�
 A selector can be attached without a registered presentation pair. Example: `A\u{FE0E}`
 
 - **Consequence.** The extra scalar can stay invisible through copying. [Butler’s variation-selector demonstration](<https://paulbutler.org/2025/smuggling-arbitrary-data-through-an-emoji/>) (The demonstration establishes survival through copying on the tested path. Wider tokenizer and UI coverage is unverified.)
-- **Configuration.** With text-policy, reject `invisibles@1`. Registered emoji presentation pairs qualify when they cover the whole cluster.
+- **Configuration.** With text-policy, reject `invisibles@1`. Registered emoji presentation pairs, one U+FE0E or U+FE0F ending a cluster after any Emoji character, and registered standardized and ideographic variation sequences pass.
 - **Reproducer.** Gate-tested: [invisibles_<wbr>respect_<wbr>complete_<wbr>emoji_<wbr>and_<wbr>joining_<wbr>context in core_rules.rs](../text-policy/tests/core_rules.rs)
-- **Limits.** Legitimate non-emoji variation sequences, including ideographic variants, may be refused.
+- **Limits.** Unregistered variation selectors and selector runs are refused. Writing-system packs still admit only pack-defined spellings, so a pack can refuse a registered non-emoji variation sequence.
 
 ### Unexplained joiners
 
@@ -519,9 +519,8 @@ Hyphen spellings can differ in line-breaking behavior. Example: `a\u{2011}b vers
 Formatting hints remain when text is copied into a plain field. Example: `\u{FEFF}word, a\u{2060}b or a\u{200B}b`
 
 - **Consequence.** A hidden scalar can propagate into storage or comparison.
-- **Configuration.** With text-policy, repair `paste-debris@1` to delete BOMs, word joiners beside a space or another invisible character, U+200B outside Southeast Asian and Japanese word breaks (a run there keeps one), and U+200C beside a space or punctuation with no combining mark after it. Select `word-joiners@1` and `soft-hyphens@1` separately where a word joiner between two characters or a discretionary break is unwanted.
+- **Configuration.** With text-policy, repair `paste-debris@1` to delete a leading BOM (U+FEFF at the start of the text), word joiners outside word-joining context (which includes the thin-space bracket U+2060 U+2009 U+2060) and not between two Hangul compatibility jamo, U+200B outside Southeast Asian and Japanese kana word breaks, Hangul compatibility jamo separation, or a virama-to-letter boundary (a run in a word-break or jamo context keeps one), and U+200C beside a space, punctuation or text end with no combining mark after it (except unresolved spellings). Select `word-joiners@1` and `soft-hyphens@1` separately where a word joiner between two characters or a discretionary break is unwanted.
 - **Reproducer.** Gate-tested
-  - [copy_<wbr>paste_<wbr>repairs_<wbr>are_<wbr>opt_<wbr>in_<wbr>and_<wbr>keep_<wbr>original_<wbr>ranges in core_rules.rs](../text-policy/tests/core_rules.rs)
   - [copy_<wbr>paste_<wbr>repairs_<wbr>are_<wbr>opt_<wbr>in_<wbr>and_<wbr>keep_<wbr>original_<wbr>ranges in core_rules.rs](../text-policy/tests/core_rules.rs)
   - [a_<wbr>non_<wbr>joiner_<wbr>beside_<wbr>a_<wbr>space_<wbr>punctuation_<wbr>or_<wbr>text_<wbr>end_<wbr>is_<wbr>paste_<wbr>debris in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Deletion can remove deliberate break hints or word-joining behavior.
@@ -584,7 +583,7 @@ Rendering can collapse spaces, tabs or line breaks. Example: `a\u{0020}\u{0020}b
 A full-width space appears without its required CJK context. Example: `Latin\u{3000}text`
 
 - **Consequence.** A field can retain an unexpected alternate space spelling.
-- **Configuration.** With text-policy, `east-asian-text@1` requires an immediate CJK pack letter or listed punctuation next to U+3000, and `prose@1` and `label@1` enforce `nonstandard-separators@1` (for U+3000, U+1680, U+2028, and U+2029) even when Unrestricted.
+- **Configuration.** With text-policy, `east-asian-text@1` requires an immediate CJK pack letter or listed punctuation next to U+3000; `prose@1` and `source@1` refuse U+3000 outside CJK context under `nonstandard-separators@1` even when Unrestricted, while `label@1` replaces it with U+0020 via `space-variants@1` and still refuses U+1680, U+2028 and U+2029.
 - **Reproducer.** Gate-tested
   - [packs_<wbr>refuse_<wbr>characters_<wbr>outside_<wbr>their_<wbr>spelling_<wbr>and_<wbr>space_<wbr>rules in field_profiles.rs](../text-policy/tests/field_profiles.rs)
   - [cjk_<wbr>labels_<wbr>accept_<wbr>japanese_<wbr>marks_<wbr>and_<wbr>name_<wbr>spellings in field_profiles.rs](../text-policy/tests/field_profiles.rs)

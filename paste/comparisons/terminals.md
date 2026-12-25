@@ -9,17 +9,17 @@ Results at default settings cover the three usual Linux signal characters. **Vis
 <!-- BEGIN TABLE: terminal-defaults -->
 
 - **xterm 398-1**. Clipboard and middle-click: [Spaces][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [Yes, clipboard and middle-click](../mitigations/terminals.md#xterm).
-- **GNOME Terminal 3.56.2-2**. Clipboard, middle-click and text drop: [Visible symbols][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available).
+- **GNOME Terminal 3.56.2-2**. Clipboard, middle-click and text drop: [Visible symbols][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#built-in-filter-no-change-needed).
 - **Xfce Terminal 1.1.4-1**. Clipboard and middle-click: [Visible symbols][gui-terminals]. Text drop: [Passed through][gui-terminals]. Filtering setting: [No setting for drops](../mitigations/terminals.md#xfce-terminal).
 - **Konsole 4:25.04.2-1**. Clipboard, middle-click and text drop: [Prompt, default Cancel; removed or kept by choice][gui-terminals]. Filtering setting: [Yes, all three gestures](../mitigations/terminals.md#konsole).
-- **Alacritty 0.15.1-3**. Clipboard and middle-click: [Off: passed through. On: Ctrl+C removed, Ctrl+backslash and Ctrl+Z passed through.][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [No setting](../mitigations/terminals.md#terminals-with-no-setting-available).
+- **Alacritty 0.15.1-3**. Clipboard and middle-click: [Off: passed through. On: Ctrl+C removed, Ctrl+backslash and Ctrl+Z passed through.][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [No setting](../mitigations/terminals.md#no-filtering-setting).
 - **kitty 0.41.1-2+deb13u2**. Clipboard and middle-click: [Prompt, default visible symbols; **Paste anyway** keeps them][gui-terminals]. Text drop: [Passed through][gui-terminals]. Filtering setting: [Yes, clipboard and middle-click](../mitigations/terminals.md#kitty).
-- **foot 1.21.0-2**. Clipboard, middle-click and text drop: [Removed][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available).
-- **st 0.9.2-1**. Clipboard and middle-click: [Passed through][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [No setting](../mitigations/terminals.md#terminals-with-no-setting-available).
+- **foot 1.21.0-2**. Clipboard, middle-click and text drop: [Removed][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#built-in-filter-no-change-needed).
+- **st 0.9.2-1**. Clipboard and middle-click: [Passed through][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [No setting](../mitigations/terminals.md#no-filtering-setting).
 - **rxvt-unicode 9.31-3+b2**. Clipboard and middle-click: [Prompt, no default; `y` spaces, `p` kept][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [Choose `y`, clipboard and middle-click](../mitigations/terminals.md#rxvt-unicode).
-- **Sakura 3.8.9-1**. Clipboard and middle-click: [Visible symbols][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available).
-- **LXTerminal 0.4.1-1**. Clipboard and middle-click: [Visible symbols][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#terminals-with-no-setting-available).
-- **WezTerm 20240203-110809-5046fc22**. Clipboard and middle-click: [Passed through][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [No setting](../mitigations/terminals.md#terminals-with-no-setting-available).
+- **Sakura 3.8.9-1**. Clipboard and middle-click: [Visible symbols][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#built-in-filter-no-change-needed).
+- **LXTerminal 0.4.1-1**. Clipboard and middle-click: [Visible symbols][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [Built-in filter](../mitigations/terminals.md#built-in-filter-no-change-needed).
+- **WezTerm 20240203-110809-5046fc22**. Clipboard and middle-click: [Passed through][gui-terminals]. Text drop: [No text delivered][gui-terminals]. Filtering setting: [No setting](../mitigations/terminals.md#no-filtering-setting).
 - **Ghostty 1.3.0 (advisory and source, unmeasured)**. Clipboard, middle-click and text drop: [Spaces][ghostty]. Filtering setting: [Built-in since 1.3.0][ghostty-advisory].
 
 <!-- END TABLE: terminal-defaults -->
@@ -67,7 +67,7 @@ For xterm.js and ghostty-web, the embedding application can filter paste output 
 
 ## Paste markers in multiplexer panes
 
-A multiplexer forwards terminal input into panes. Host terminal markers let it recognize an incoming paste. The pane’s own setting determines whether the multiplexer forwards the text with markers. [Pane framing at job handoff][sender-framing]
+A multiplexer forwards terminal input into panes. Host terminal markers let it recognize an incoming paste, and the pane’s own setting determines whether the multiplexer forwards the text with markers. For the full conformance matrix across routes, see [conformance results][conformance-routes] and [Zellij before and after #6155][conformance-zellij]. [Pane framing at job handoff][sender-framing]
 
 <!-- BEGIN TABLE: multiplexers -->
 
@@ -75,14 +75,22 @@ A multiplexer forwards terminal input into panes. Host terminal markers let it r
   - **Pane bracketed on.** Forwards the body with all three controls and sends the markers.
   - **Pane bracketed off.** Forwards the body and drops the markers.
   - **Sources.** [3.6 forwarding][tmux-pane] · [3.8a forwarding][tmux-38a] · [tmux report](../reports/tmux.md)
-- **Zellij upstream main (`34193e275`, reports 0.47.0), recognized host paste**
+- **tmux master (`b0b0698d`), host terminal paste**
+  - **Pane bracketed on.** Escapes all three controls (as caret notation) and sends the markers. Remapped tty settings such as `stty intr %` or `stty istrip` still pass through.
+  - **Pane bracketed off.** Escapes all three controls and drops the markers. Remapped tty settings still pass through.
+  - **Sources.** [nicm’s change `44854257`][tmux-nicm] · [tmux report](../reports/tmux.md) · [Conformance by stage][conformance-tmux]
+- **Zellij 0.45.1 and pre-#6155 upstream main (`34193e275`), recognized host paste**
   - **Pane bracketed on.** Forwards all three and sends the markers.
   - **Pane bracketed off.** Forwards all three and drops the markers.
   - **Sources.** [Interactive dispatch][zellij-input] · [Pane write][zellij-pane]
+- **Zellij upstream main (`f5cd002b5`, after #6155), recognized host paste**
+  - **Pane bracketed on.** Removes all three controls before framing and sends both markers. Remapped tty settings such as `stty intr %` or `stty istrip` still pass through.
+  - **Pane bracketed off.** Removes all three controls and drops the markers. Remapped tty settings still pass through.
+  - **Sources.** [#6155][zellij-6155] · [Pane write after #6155][zellij-adjust-paste] · [Zellij report](../reports/zellij.md) · [Before and after #6155][conformance-zellij]
 - **Zellij (eliask/zellij `c4b878f1f`), recognized host paste**
   - **Pane bracketed on.** Removes all three and sends both markers. Refuses the paste on Linux and macOS when the pane’s current settings put an interrupt, quit or suspend key on a byte the paste can send, including the ESC in the markers, or strip input to seven bits.
   - **Pane bracketed off.** Same filter and refusal check. No markers are sent, so their ESC is not counted.
-  - **Sources.** [Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt)
+  - **Sources.** [Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt) · [Zellij report](../reports/zellij.md) · [Before and after #6155][conformance-zellij]
 
 <!-- END TABLE: multiplexers -->
 
@@ -95,7 +103,9 @@ The counts show pastes in which a later line ran without a separate press of Ent
 <!-- BEGIN TABLE: terminal-tests -->
 
 - **xterm.js 6.0.0 npm package, bracketed browser paste into Bash 5.3.9**: A later line ran in 5/5 valid attempts with Ctrl+C and 0/5 without it. Each case had zero invalid attempts. [Browser-to-Bash results](../evidence/xtermjs-e2e/README.md#bash-behind-xtermjs)
-- **Zellij upstream main and eliask/zellij, pastes into unguarded `cat` in Bash and zsh**: With interrupt reassigned to `%`, a later line ran in 40/40 marked pastes on upstream main and 0/40 on eliask/zellij, which refused every paste in that case. A later line ran in 40/40 unmarked pastes carrying Ctrl+C on each build. Each total includes 20 pastes per shell. [Zellij results by case](../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line)
+- **Zellij pre-#6155 upstream main (`34193e275`) and eliask/zellij, pastes into unguarded `cat` in Bash and zsh**: With interrupt reassigned to `%`, a later line ran in 40/40 marked pastes on upstream main and 0/40 on eliask/zellij, which refused every paste in that case. A later line ran in 40/40 unmarked pastes carrying Ctrl+C on each build. Each total includes 20 pastes per shell. [Zellij results by case](../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line)
+- **tmux master (`b0b0698d`), host and native pastes in the December 2026 conformance run**: With the default `^C`, `^\` and `^Z`, a later line ran in 0/480 trials in Bash and zsh, host and native pastes alike. With the reader's tty set to `stty intr %` or `stty istrip`, a later line ran in 80/80 trials into `cat`. [tmux conformance by stage][conformance-tmux]
+- **Zellij upstream main (`f5cd002b5`, after #6155), host and native pastes in the December 2026 conformance run**: With the default `^C`, `^\` and `^Z`, a later line ran in 0/480 trials in Bash and zsh, host and native pastes alike. With the reader's tty set to `stty intr %` or `stty istrip`, a later line ran in 80/80 trials into `cat`. [Zellij before and after #6155][conformance-zellij]
 
 <!-- END TABLE: terminal-tests -->
 
@@ -128,7 +138,10 @@ The counts show pastes in which a later line ran without a separate press of Ent
 [conformance-tmux]: ../evidence/2026-12-14-conformance.md#tmux-stage-by-stage
 [tmux-pane]: https://github.com/tmux/tmux/blob/0dac7fe434d029a4f0b819cba8eb7963df291990/window.c#L1215-L1232
 [tmux-38a]: https://github.com/tmux/tmux/blob/f07aba2f99e150d262f28844c2ccd6a8a34fb809/window.c#L2052-L2069
+[tmux-nicm]: https://github.com/tmux/tmux/commit/44854257
 [zellij-input]: https://github.com/zellij-org/zellij/blob/34193e2753feaa30971fa67b1953683d7bf83788/zellij-client/src/input_handler.rs#L199-L224
+[zellij-6155]: https://github.com/zellij-org/zellij/pull/6155
+[zellij-adjust-paste]: https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-server/src/panes/terminal_pane.rs#L372-L391
 [zellij-server]: https://github.com/zellij-org/zellij/blob/34193e2753feaa30971fa67b1953683d7bf83788/zellij-server/src/tab/mod.rs#L5531-L5555
 [zellij-pane]: https://github.com/zellij-org/zellij/blob/34193e2753feaa30971fa67b1953683d7bf83788/zellij-server/src/panes/terminal_pane.rs#L372-L399
 [zellij-fork]: https://github.com/eliask/zellij/commit/0c60b55fb604be858ddb32cda37b81dfa288546c

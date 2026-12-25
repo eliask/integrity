@@ -72,6 +72,18 @@ impl Event<'_> {
     }
 }
 
+/// Whether `scalar` alone is an emoji that `emoji@1` matches.
+pub(crate) fn is_emoji(edition: Edition, scalar: char) -> bool {
+    let mut buffer = [0; 4];
+    let mut found = false;
+    emoji::emoji(edition, scalar.encode_utf8(&mut buffer), &mut |_| {
+        found = true;
+        Ok(())
+    })
+    .is_ok()
+        && found
+}
+
 /// The matcher to run: one rule, or the repertoire of these packs.
 #[derive(Clone, Copy)]
 pub(crate) enum Matcher<'a> {

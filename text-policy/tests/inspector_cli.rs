@@ -2392,14 +2392,14 @@ fn json_reports_custom_actions_with_original_ranges() {
 #[test]
 fn unsafe_path_names_are_escaped_in_errors() {
     // facts names inputs in the same quoted escapes as every other operation.
-    for args in [
-        &["bad\x1Bname"][..],
-        &["facts", "bad\x1Bname"][..],
-        &["facts", "--samples", "bad\x1Bname"][..],
-        &["facts", "--edition", "bad\x1Bname"][..],
+    for (args, exit) in [
+        (&["bad\x1Bname"][..], 2),
+        (&["facts", "bad\x1Bname"][..], 2),
+        (&["facts", "--samples", "bad\x1Bname"][..], 2),
+        (&["facts", "--edition", "bad\x1Bname"][..], 4),
     ] {
         let output = pipe(args, b"");
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(output.status.code(), Some(exit), "{args:?}");
         let stderr = std::str::from_utf8(&output.stderr).unwrap();
         assert!(
             stderr.contains(r#""bad\u{001B}name""#),
@@ -2407,6 +2407,31 @@ fn unsafe_path_names_are_escaped_in_errors() {
         );
         assert!(!stderr.contains('\x1B'));
     }
+}
+
+#[test]
+fn facts_uninstalled_edition_exits_4_and_help_documents_it() {
+    let output = pipe(
+        &["facts", "--edition", "u99.0.0-e99.0-cldr99-r1", "-"],
+        b"hi\n",
+    );
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    let stderr = std::str::from_utf8(&output.stderr).unwrap();
+    assert!(
+        stderr.contains(
+            r#"edition "u99.0.0-e99.0-cldr99-r1" is not installed in this build (installed: "#
+        ),
+        "{stderr}"
+    );
+
+    let help = pipe(&["facts", "--help"], b"");
+    assert_eq!(help.status.code(), Some(0));
+    let stdout = std::str::from_utf8(&help.stdout).unwrap();
+    assert!(
+        stdout.contains("4 an edition this build does not install"),
+        "{stdout}"
+    );
 }
 
 // Linux file systems take any bytes in a name; some others refuse a name that is not UTF-8.

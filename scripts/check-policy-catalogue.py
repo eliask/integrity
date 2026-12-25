@@ -63,6 +63,8 @@ REPERTOIRE_DOC_KEYS = (RULE_KEYS - {"next_step", "noun", "found"}) | {"docs_fiel
 # reason, resource and check it reports to one of these, so a missing entry fails its build.
 REASON_IDS = [
     "repertoire:outside_repertoire",
+    # A finding's explanation for an emoji outside the packs.
+    "repertoire:emoji",
     "repertoire:unsupported_spelling",
     "repertoire:invalid_mark_sequence",
     "repertoire:ideographic_space_context",
@@ -89,7 +91,6 @@ REASON_IDS = [
     "match:mark_after_joiner",
     "match:repeated_word_break",
     # And for the joiners and zero-width spaces of spellings whose purpose is unresolved.
-    "match:final_virama_non_joiner",
     "match:virama_joiner_pair",
     "match:chillu_non_joiner",
     "match:virama_zero_width_space",

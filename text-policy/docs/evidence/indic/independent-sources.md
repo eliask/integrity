@@ -1,6 +1,8 @@
 # Independent sources for contested Indic and Ol Chiki joiner spellings
 
-Each row counts, per source, the distinct word spellings of one construction and how many of them FLORES-200 dev and devtest also spell the same way: the same word, the same invisible characters, in NFC. Counts are leads, not verdicts. A same-word match in two lineages does not make a spelling established practice: its function must be shown too, and a contested spelling needs a reader of the language. [Generator](../../../tools/corpus/indic_sources.py) · [Written sources](written-sources.md)
+Outside FLORES-200, the same words with the same joiners recur in the most lineages for the Malayalam virama + ZWJ at the end of a word (10 lineages), the Kannada virama + ZWNJ at the end of a word (5, three of which may share a translator), the Malayalam virama + ZWNJ there (4) and the Marathi A ZWJ CANDRA E (3). The Telugu virama + ZWSP and the Sinhala ZWNJ spellings recur in none. Counts are leads, not verdicts: a same-word match in two lineages does not make a spelling established practice, since its function must be shown too, and a contested spelling needs a reader of the language.
+
+Each row counts, per source, the distinct word spellings of one construction and how many of them FLORES-200 dev and devtest also spell the same way (the same word and invisible characters, in NFC). [Generator](../../../tools/corpus/indic_sources.py) · [Written sources](written-sources.md)
 
 ## Sources read
 
@@ -435,7 +437,7 @@ Per source: distinct spellings / spellings also in FLORES-200 (same word, same i
 - 1C60 1C5A 200C: FLORES dev/sat_Olck/0340, devtest/sat_Olck/0372, devtest/sat_Olck/0372; firefox-l10n 10e318a3a5ae sat/browser/browser/appmenu.ftl:136
 - 1C6B 1C5A 200C: FLORES dev/sat_Olck/0065; firefox-l10n 10e318a3a5ae sat/browser/browser/newtab/asrouter.ftl:21
 
-## Provenance notes (checked by hand)
+## Provenance notes
 
 - **Wikipedia article text** is HarfBuzz's test copy (harfbuzz-testing-wikipedia, commit 6accbb2db8e8, dated 2015-06-15), files `bz2/<lang>.txt.bz2` for as, bn, gu, hi, kn, ml, mr, or, pa, si, ta, te; there is no Nepali, Sanskrit or Santali file. It predates FLORES-200, so it cannot copy FLORES; a FLORES translator copying from Wikipedia is not excluded. The Devanagari same-word matches come from the Hindi and Marathi files, so they are not same-language evidence for the Nepali and Sanskrit FLORES words. `harfbuzz/perf/texts/hi-words.txt` shares line numbers with `hi.txt` and derives from it (not counted).
 - **Kannada translators:** Shankar Prasad is credited in GNOME `gnome-shell` po/kn.po (2011-2014) and GIMP po/kn.po (2009), in Firefox `kn/browser/langpack-metadata.ftl` (langpack-contributors) and as Last-Translator of one LibreOffice kn file (`source/kn/dictionaries/pt_BR/dialog/registry/data/org/openoffice/Office.po`); most LibreOffice kn files say "Anonymous Pootle User". LibreOffice, GNOME and Firefox Kannada may share a translator, so their matches are not shown to be independent of each other.

@@ -12,7 +12,7 @@ The printed `]` in equation (7) has glyph name `bracketrightbig` and font code 3
 
 ## Extracted text
 
-Both `cm.pdf` fixtures contain the same ten delimiters. One has no `/ToUnicode` map and one has a map that omits those codes. Control counts exclude tabs, line breaks and page separators used for layout. The † symbol marks a prediction from the linked code. A dash means no result. [No-map fixture][gs-cm] · [Partial-map fixture][cm-partial]
+Both `cm.pdf` Computer Modern fixtures contain the same ten delimiters. One has no `/ToUnicode` map and one has a map that omits those codes. Control counts exclude tabs, line breaks and page separators used for layout. The † symbol marks a prediction from the linked code. A dash means no result. [No-map fixture][gs-cm] · [Partial-map fixture][cm-partial]
 
 <details>
 <summary>Font codes for the ten delimiters</summary>
@@ -94,6 +94,9 @@ Firefox Developer Edition 162.0b5, with pdf.js 7.0.182, copied the 94 non-NUL co
 
 ### MuPDF and PyMuPDF output for the no-map fixture
 
+<details>
+<summary>Raw output and SHA-256 for Ghostscript attachment 29245</summary>
+
 In [Ghostscript attachment 29245][gs-cm], the CMEX10 font has no `/ToUnicode` map. The PDF’s SHA-256 is `3b96843ac66d3545aa54a37f3cd37a19c987384c216ddefe1300533688dcc7d3`.
 
 MuPDF 1.27.0 uses `mutool`’s `convert` entry point with `-F text`. With the raw-code option, font code 0 is written as bytes `C0 80`.
@@ -115,6 +118,8 @@ Default
 With TEXT_USE_CID_FOR_UNKNOWN_UNICODE cleared
 'exp\n�\nq, k\n�\n�\nx\n�\n�\ny\n�\n�\nz\n�\n�\nw\n�\n1\n'
 ```
+
+</details>
 
 [paper]: https://arxiv.org/pdf/2612.06276v1#page=5
 [survey]: https://github.com/mozilla/pdf.js/issues/22718#issuecomment-7547780020

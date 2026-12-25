@@ -134,10 +134,15 @@ fn joiners_in_their_contexts_are_counted_by_exemption() {
 }
 
 #[test]
-fn superscript_in_a_unit_matches_styled_alphanumerics_only() {
+fn superscript_in_a_unit_matches_no_rule_but_the_pack() {
     let plan = plan(8);
     let unit = counts(&plan, "5 m\u{00B2}");
-    assert_eq!(count(&unit, "rule/styled-alphanumerics@1"), 1);
+    assert_eq!(count(&unit, "rule/styled-alphanumerics@1"), 0);
+    // Squared, after a digit, it is a styled digit.
+    assert_eq!(
+        count(&counts(&plan, "5\u{00B2}"), "rule/styled-alphanumerics@1"),
+        1
+    );
     assert_eq!(count(&unit, "prop/gc/No@1"), 1);
     assert_eq!(count(&unit, "rule/non-nfc@1"), 0);
     assert_eq!(count(&unit, "repertoire/latin-text@1"), 1);

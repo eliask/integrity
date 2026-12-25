@@ -1,10 +1,8 @@
 # Field notes: what text does in practice
 
-These are facts about real text that surprised us while building and field-testing text-policy, each with a way to see it for yourself and what to do about it. Read the titles and open the entries that match what you build: a form, a linter, a CI check or a command-line tool. Where a fact is already a class in the [failure-class catalogue](failure-classes.md), the entry links there instead of repeating it, and [hidden-text techniques](hidden-text-techniques.md) lists the ways text is hidden from language models and reviewers, with what a character check closes.
+These are facts about real text that would surprise a careful developer, in its characters, encodings, normalization, rendering and terminals, each with a one-line way to see it and what to do about it. Read the titles and open the entries that match what you build: a form, a linter, a CI check or a command-line tool. Where a fact is already a class in the [failure-class catalogue](failure-classes.md), the entry links there instead of repeating it, and [hidden-text techniques](hidden-text-techniques.md) lists the ways text is hidden from language models and reviewers, with what a character check closes.
 
-An entry belongs here if it is about how text behaves in practice, in its characters, encodings, normalization, rendering, input or what it does at a destination, and would surprise a careful developer. Facts about one tool's defaults, repository statistics, general git, CI or runtime gotchas and packaging belong elsewhere.
-
-The commands are for bash or zsh, whose `printf` understands `\uXXXX` and `\UXXXXXXXX`. `text-inspect` is this repository's inspector; build it with `cargo build --release --locked -p text-policy --bin text-inspect` and put `target/release` on your `PATH`. Characters are written as U+XXXX and their Unicode name, so this page itself holds only ASCII.
+The commands are for bash or zsh, whose `printf` understands `\uXXXX` and `\UXXXXXXXX`. `text-inspect` is this repository's inspector; build it with `cargo build --release --locked -p text-policy --bin text-inspect` and put `target/release` on your `PATH`. Characters are written as U+XXXX and their Unicode name, so this page itself holds only ASCII. Terms used below: a **scalar** is one Unicode code point other than a surrogate; a **grapheme** is what a reader sees as one character; **NFC** and **NFKC** are Unicode canonical and compatibility normalization forms; a **virama** is the Indic mark that suppresses a consonant's inherent vowel; and **FLORES-200** is a corpus of the same sentences professionally translated into each of about 200 languages: 997 in its dev split and 2,009 with devtest.
 
 ## Text from people
 
@@ -20,14 +18,14 @@ U+FE0F VARIATION SELECTOR-16 asks for the emoji form of a character that also ha
 U+200C ZERO WIDTH NON-JOINER is part of everyday Persian spelling: 713 of 997 Persian sentences in the FLORES-200 corpus contain one between two letters. Bengali writes RA with a ya-phala as U+09B0 U+200D U+09CD U+09AF: U+200D ZERO WIDTH JOINER before the virama keeps the RA from turning into a reph. A rule that removes every invisible character changes these words.
 
 - **See it:** `printf '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645\n' | text-inspect` and `printf '\u09B0\u200D\u09CD\u09AF\n' | text-inspect` both print `no inspection warnings`, while `printf 'a\u200Db\n' | text-inspect` prints `warning[joiner]: U+200D ZERO WIDTH JOINER`. [Corpus counts](../text-policy/docs/evidence/corpus/incidence.md#findings); [The Unicode Standard 18.0, section 12.2, "Interaction of Repha and Ya-phalaa"](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/)
-- **Do:** judge a joiner by its neighbours, as text-policy's `invisibles@1` does, citing the Unicode chapters for each context. [Contextual invisibles](failure-classes.md#contextual-invisibles); [Invisibles and format characters](../text-policy/docs/policies.md#invisibles-and-format-characters)
+- **Do:** judge a joiner by its neighbours, as text-policy's `invisibles@1` does, citing the Unicode chapters for each context. [Unexplained joiners](failure-classes.md#unexplained-joiners); [Invisibles and format characters](../text-policy/docs/policies.md#invisibles-and-format-characters)
 
 ### Indic text puts invisible characters where no standard explains them
 
-FLORES-200 Telugu writes a zero-width space between an English loanword that ends in a virama and the Telugu suffix after it, as in U+0C38 U+0C46 U+0C1F U+0C4D U+200B U+0C32 U+0C4B ("in the set"), in 33 sentences: deleting the space as debris would join the loanword's last consonant and the suffix into one conjunct. Kannada, Malayalam and Oriya text, in Wikipedia, localization files and CLDR as well as FLORES-200, ends words with a virama and U+200C ZERO WIDTH NON-JOINER, as in U+0C86 U+0CAB U+0CCD U+200C ("off"), where the virama already shows and no source says what the non-joiner does. Neither is in The Unicode Standard, and keyboards differ: some type the non-joiner, others delete it when a space follows.
+FLORES-200 Telugu writes a zero-width space between an English loanword that ends in a virama and the Telugu suffix after it, as in U+0C38 U+0C46 U+0C1F U+0C4D U+200B U+0C32 U+0C4B ("in the set"), in 33 of 2,009 Telugu sentences (dev and devtest): deleting the space as debris would join the loanword's last consonant and the suffix into one conjunct. Kannada, Malayalam and Oriya text, in Wikipedia, localization files and CLDR as well as FLORES-200, ends words with a virama and U+200C ZERO WIDTH NON-JOINER, as in U+0C86 U+0CAB U+0CCD U+200C ("off"), where the virama already shows and no source says what the non-joiner does. Neither is in The Unicode Standard, and keyboards differ: some type the non-joiner, others delete it when a space follows. The final non-joiner changes nothing on screen: every such word in FLORES-200 and in the localization data of the repository corpus shapes to the same glyphs with or without it, in at least two fonts per script.
 
-- **See it:** `printf '\u0c38\u0c4d\u200b\u0c32\u0c4b\n' | text-inspect --policy prose@1` refuses `U+200B ZERO WIDTH SPACE between a virama and a letter`, and `printf '\u0c86\u0cab\u0ccd\u200c\n' | text-inspect` warns `unresolved-spelling`. [Evidence for the observed spellings](../text-policy/docs/legitimate-invisibles.md#evidence-for-the-observed-spellings)
-- **Do:** refuse such a spelling with its name rather than deleting the character, and ask a reader of the language; deleting it can change the written word.
+- **See it:** `printf '\u0c38\u0c4d\u200b\u0c32\u0c4b\n' | text-inspect --policy prose@1` refuses `U+200B ZERO WIDTH SPACE between a virama and a letter`, and `printf '\u0c86\u0cab\u0ccd\u200c\n' | text-inspect --policy prose@1` removes the non-joiner. [Evidence for the observed spellings](../text-policy/docs/legitimate-invisibles.md#evidence-for-the-observed-spellings) · [Written sources](../text-policy/docs/evidence/indic/written-sources.md)
+- **Do:** refuse a spelling whose effect you cannot show, such as the Telugu zero-width space, with its name rather than deleting the character, and ask a reader of the language: deleting that one joins two consonants. Remove a non-joiner after a word-final virama, as the keyboards do.
 
 ### Greek letters in technical text are not lookalikes, but Greek omicron is
 
@@ -41,21 +39,21 @@ A rule that flags any word mixing scripts flags `5\u03BCs`, with U+03BC GREEK SM
 A mixed-script check looks for one word that mixes scripts. `\u0430\u0440\u0440\u04CF\u0435` is five Cyrillic letters (U+0430, U+0440 twice, U+04CF and U+0435) that read as "apple", so it mixes nothing. A dot ends a word, so `a.\u0430.b`, with U+0430 CYRILLIC SMALL LETTER A between dots, is three single-script words.
 
 - **See it:** `printf '\u0430\u0440\u0440\u04CF\u0435.com\n' | text-inspect` and `printf 'a.\u0430.b\n' | text-inspect` both print `no inspection warnings`, while `printf 'a\u0430b\n' | text-inspect` warns.
-- **Do:** for names that must not collide, compare UTS #39 confusable skeletons, or restrict the field to one writing system with a pack. text-policy catches neither case today. [Visual deception](failure-classes.md#visual-deception); [Account names and identifiers](../text-policy/docs/policies.md#account-names-and-identifiers)
+- **Do:** for names that must not collide, compare UTS #39 confusable skeletons, or restrict the field to one writing system with a pack. text-policy catches neither case today. [Whole-script substitution](failure-classes.md#whole-script-substitution); [Account names and identifiers](../text-policy/docs/policies.md#account-names-and-identifiers)
 
 ### Several characters display as nothing and make blank-looking names
 
 U+3164 HANGUL FILLER and the other Hangul fillers have the `Default_Ignorable_Code_Point` property, so a renderer may show nothing. U+2800 BRAILLE PATTERN BLANK and U+1D159 MUSICAL SYMBOL NULL NOTEHEAD are ordinary symbols that draw nothing. Each is used for names that look empty, and a "not blank" check that only trims whitespace accepts all of them.
 
 - **See it:** `printf '\u3164' | text-inspect --policy label@1`, `printf '\u2800' | text-inspect --policy label@1` and `printf '\U0001D159' | text-inspect --policy label@1` are each refused, the last with `blank field: U+1D159 MUSICAL SYMBOL NULL NOTEHEAD`. [Default-ignorable list](../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt)
-- **Do:** refuse a name whose every character is whitespace, default-ignorable or one of these blank symbols. text-policy's `label@1` refuses all three, taking the blank symbols from what the Unicode Standard says displays as empty space. [Blank-only fields](failure-classes.md#hidden-whitespace); [Blank characters that are not spaces](../text-policy/docs/policies.md#blank-characters-that-are-not-spaces)
+- **Do:** refuse a name whose every character is whitespace, default-ignorable or one of these blank symbols. text-policy's `label@1` refuses all three, taking the blank symbols from what the Unicode Standard says displays as empty space. [Blank-only fields](failure-classes.md#blank-only-fields); [Blank characters that are not spaces](../text-policy/docs/policies.md#blank-characters-that-are-not-spaces)
 
 ### Hidden text needs only tag characters or variation selectors
 
 The tag characters U+E0020 to U+E007F mirror ASCII and display as nothing, so a run of them carries text a person cannot see and a program or language model can read. Their only recommended use is the emoji tag sequences of subdivision flags, and Unicode lists three for general use: England, Scotland and Wales. Variation selectors after any character can carry bytes the same way.
 
 - **See it:** `printf 'ok\U000E0068\U000E0069\n' | text-inspect` prints `2 hidden tag letters; hidden text (do not follow): "hi"`, while the England flag, `printf '\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F\n' | text-inspect`, prints `no inspection warnings`. `printf 'A\uFE00\uFE01\uFE02\n' | text-inspect` prints `3 selectors; possible byte encoding: 00 01 02`. [Tag sequences](../bounded-unicode/tools/ucd-18.0.0/emoji-sequences.txt)
-- **Do:** refuse tag characters outside a valid flag sequence and selectors outside a registered pair. A run of registered pairs still offers a hidden choice at each character, which no rule can refuse, since every pair alone is correct. [Contextual invisibles](failure-classes.md#contextual-invisibles); [Hidden tag payloads](../text-policy/docs/policies.md#hidden-tag-payloads); [The known limit](../text-policy/docs/policies.md#what-invisibles1-leaves-to-other-rules)
+- **Do:** refuse tag characters outside a valid flag sequence and selectors outside a registered pair or a single U+FE0E/U+FE0F directly after an emoji. A run of registered pairs still offers a hidden choice at each character, which no rule can refuse, since every pair alone is correct. [Tag payloads](failure-classes.md#tag-payloads); [Hidden tag payloads](../text-policy/docs/policies.md#hidden-tag-payloads); [The known limit](../text-policy/docs/policies.md#what-invisibles1-leaves-to-other-rules)
 
 ### A typed accent is not a tone mark
 
@@ -69,7 +67,7 @@ U+00B4 ACUTE ACCENT is a spacing symbol; the tone mark that belongs on a letter 
 When UTF-8 bytes are decoded as Windows-1252 and saved again, bytes 0x81, 0x8D, 0x8F, 0x90 and 0x9D become the C1 controls of the same number: Windows-1252 assigns them no character, and the decoder browsers use maps them to those controls. An example data file in a large open-source project reads `Grace ` followed by U+00F0, U+0178, U+008D and U+2019, which are the UTF-8 bytes F0 9F 8D 92 of U+1F352 CHERRIES decoded that way. A C1 control in UTF-8 text usually points at such a decoding error upstream.
 
 - **See it:** `printf 'Grace \u00F0\u0178\u008D\u2019\n' | text-inspect` prints `warning[c1-control]: U+008D REVERSE LINE FEED`. [WHATWG windows-1252 index](https://encoding.spec.whatwg.org/index-windows-1252.txt)
-- **Do:** fix the decoding where the text entered the system instead of deleting the control, which leaves the rest of the garbled text in place. [Encoding](failure-classes.md#encoding)
+- **Do:** fix the decoding where the text entered the system instead of deleting the control, which leaves the rest of the garbled text in place. [Malformed UTF-8](failure-classes.md#malformed-utf-8)
 
 ## Text in repositories
 
@@ -112,15 +110,15 @@ A file opened with `encoding="utf-8"` keeps a leading U+FEFF as a character. `js
 
 Snapshot tests of terminal programs store their output, and in two large projects those files hold `ESC ] 8` hyperlink sequences and colour codes; captured logs hold colour codes and carriage returns. `cat` on such a file sends the sequences to your terminal, which acts on them: it can set the window title, change colours or move the cursor.
 
-- **See it:** `printf 'ok \033]0;owned\007 done\n' > t.log && text-inspect target terminal-output t.log` prints `warning[title]: Changes the terminal window's title when it reaches a terminal.` `cat -v t.log` shows the sequence as `^[]0;owned^G`.
-- **Do:** view such files with `cat -v` or `less`, and exclude them from text checks by pathspec. [Output-side interpretation](failure-classes.md#fidelity-and-display); [Leave out files that hold such characters on purpose](../text-policy/docs/recipes.md#leave-out-files-that-hold-such-characters-on-purpose)
+- **See it:** `printf 'ok \033]0;owned\007 done\n' | text-inspect target terminal-output -` prints `warning[title]: Changes the terminal window's title when it reaches a terminal.` `printf 'ok \033]0;owned\007 done\n' | cat -v` shows the sequence as `^[]0;owned^G`.
+- **Do:** view such files with `cat -v` or `less`, and exclude them from text checks by pathspec. [Output-side interpretation](failure-classes.md#output-side-interpretation); [Leave out files that hold such characters on purpose](../text-policy/docs/recipes.md#leave-out-files-that-hold-such-characters-on-purpose)
 
 ### U+2028 ends a line in JavaScript source
 
 JavaScript counts U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR as line terminators, so one inside a `//` comment ends the comment, and the rest of that visual line runs as code. Editors and review tools that do not break the line there show it as part of the comment.
 
 - **See it:** `printf 'let x = "safe"; // note\u2028x = "ran";\nconsole.log(x);\n' > ls.js && node ls.js` prints `ran`. [ECMA-262 2025, section 12.3, Line Terminators](https://tc39.es/ecma262/2025/#sec-line-terminators)
-- **Do:** refuse U+2028 and U+2029 in source files, as `source@1` does with `nonstandard-separators@1`. [Unexpected hard breaks](failure-classes.md#controls-and-layout)
+- **Do:** refuse U+2028 and U+2029 in source files, as `source@1` does with `nonstandard-separators@1`. [Unexpected hard breaks](failure-classes.md#unexpected-hard-breaks)
 
 ## Terminals and pastes
 
@@ -129,21 +127,21 @@ JavaScript counts U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR as line t
 A carriage return not followed by LF moves a terminal's cursor to the start of the line, and what follows overwrites what was there. CRLF does not hide anything, because the LF moves to the next line first. So a file can show one thing with `cat` and hold another.
 
 - **See it:** `printf 'visible text\rhidden\n'` shows `hiddene text` on a terminal. `printf 'visible text\rhidden\n' | text-inspect` prints `warning[lone-carriage-return]: U+000D CARRIAGE RETURN (CR)`, and `text-inspect --policy source@1` refuses it.
-- **Do:** refuse a lone CR in source and in single-line fields, as `controls-except-tab-lf@1` does. [CR and CRLF ambiguity](failure-classes.md#controls-and-layout); [Control characters](../text-policy/docs/policies.md#control-characters)
+- **Do:** refuse a lone CR in source and in single-line fields, as `controls-except-tab-lf@1` does. [CR and CRLF ambiguity](failure-classes.md#cr-and-crlf-ambiguity); [Control characters](../text-policy/docs/policies.md#control-characters)
 
 ### A control character inside a line may stand for a printed character
 
 Text copied from a PDF can carry U+0003 END OF TEXT where the page shows `]`, because the extractor used a font's drawing code as a character. Deleting the control loses the bracket, and deleting a TAB between spreadsheet cells joins two values into one.
 
 - **See it:** `printf 'see [12\u0003 and more\n' | text-inspect --policy prose@1` suggests `--replace U+0003=SPACE` and says `for ], write --replace U+0003=U+005D`. [The incident](from-a-pdf-to-the-kernel.md)
-- **Do:** replace an in-line control with a space or with the character it stood for, never with nothing. [Font codes mistaken for characters](failure-classes.md#extraction); [Clean pasted text](../text-policy/docs/recipes.md#clean-pasted-text)
+- **Do:** replace an in-line control with a space or with the character it stood for, never with nothing. [Font codes mistaken for characters](failure-classes.md#font-codes-mistaken-for-characters); [Clean pasted text](../text-policy/docs/recipes.md#clean-pasted-text)
 
 ### A paste can contain its own bracketed-paste end marker
 
 Bracketed paste lets a program tell a paste from typing by wrapping it in start and end markers. A paste that itself contains the end marker ends the bracket early, and the rest arrives as typed input.
 
-- **See it:** `printf 'echo hi\033[201~date\n' > p.txt && text-inspect target terminal-paste p.txt` prints `warning[paste-end-marker]: Ends a bracketed paste early, so the shell treats the rest as typed input.`
-- **Do:** check text before you paste it at a prompt, and paste multi-line text into an editor instead. [Framing injection](failure-classes.md#paste-delivery)
+- **See it:** `printf 'echo hi\033[201~date\n' | text-inspect target terminal-paste -` prints `warning[paste-end-marker]: Ends a bracketed paste early, so the shell treats the rest as typed input.`
+- **Do:** check text before you paste it at a prompt, and paste multi-line text into an editor instead. [Framing injection](failure-classes.md#framing-injection)
 
 ### The shell and the multiplexer count character widths separately
 
@@ -158,15 +156,15 @@ A shell's line editor places its cursor by its own count of the columns each cha
 
 NFC is usually described as composing, but it also decomposes: U+0958 to U+095F, the precomposed Devanagari nukta letters, become a letter and U+093C DEVANAGARI SIGN NUKTA. 88 of 997 Hindi sentences in FLORES-200 grow under NFC. A length limit checked before normalization passes text that is too long after it.
 
-- **See it:** `printf '\u0958' | text-inspect measure` prints `1 scalar`; `printf '\u0958' | text-inspect --policy prose@1 --limit scalars=..1` prints `refused: 1 place (scalars: 2, maximum 1)` and `the repairs made the text longer, from 1 scalar`, because the limit counts the NFC output.
-- **Do:** check limits on the text you store, after normalization. [NFC output expansion](failure-classes.md#normalization); [Choose a count](../text-policy/docs/design.md#choose-a-count)
+- **See it:** `printf '\u0958' | text-inspect measure` prints `1 scalar`; `printf '\u0958' | text-inspect --policy prose@1 --limit scalars=..1` prints `refused: 1 place (scalars: 2, maximum 1, 1 over)` and `the repairs made the text longer, from 1 scalar`, because the limit counts the NFC output.
+- **Do:** check limits on the text you store, after normalization. [NFC output expansion](failure-classes.md#nfc-output-expansion); [Choose a count](../text-policy/docs/design.md#choose-a-count)
 
 ### NFKC changes ordinary Thai, Korean and Japanese text
 
 NFKC folds compatibility characters, and some of them are everyday spelling. U+0E33 THAI CHARACTER SARA AM becomes two characters; 545 of 997 Thai sentences in FLORES-200 contain it. Korean U+314B HANGUL LETTER KHIEUKH, typed twice as laughter, becomes conjoining jamo; U+FF5E FULLWIDTH TILDE, the range mark in 16 of 997 Japanese sentences, becomes `~`; U+00B2 SUPERSCRIPT TWO becomes `2` and U+2122 TRADE MARK SIGN becomes `TM`.
 
 - **See it:** `printf '\u0E19\u0E49\u0E33 \u314B\u314B 1\uFF5E3 m\u00B2\u2122\n' | text-inspect clean --policy prose@1 --nfkc -` lists `replaced U+0E33 THAI CHARACTER SARA AM with U+0E4D THAI CHARACTER NIKHAHIT, U+0E32 THAI CHARACTER SARA AA`, `replaced 2 x U+314B HANGUL LETTER KHIEUKH with 2 x U+110F HANGUL CHOSEONG KHIEUKH`, `replaced U+FF5E FULLWIDTH TILDE with U+007E TILDE` and `replaced U+00B2 SUPERSCRIPT TWO, U+2122 TRADE MARK SIGN with "2TM"`.
-- **Do:** store text in NFC, and keep NFKC for comparison keys and identifiers. text-policy applies only NFC; `--nfkc` is an explicit cleaning step. [Compatibility folding](failure-classes.md#normalization); [Compatibility tables](../text-policy/docs/cleaning.md#compatibility-tables)
+- **Do:** store text in NFC, and keep NFKC for comparison keys and identifiers. text-policy applies only NFC; `--nfkc` is an explicit cleaning step. [Compatibility folding](failure-classes.md#compatibility-folding); [Compatibility tables](../text-policy/docs/cleaning.md#compatibility-tables)
 
 ### A textarea counts a line break once, and the form sends two characters
 

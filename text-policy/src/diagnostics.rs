@@ -10,8 +10,8 @@ use std::borrow::Cow;
 use crate::admission::{Edited, location_of};
 use crate::catalogue::{self, Explanation};
 use crate::{
-    CheckPoint, Class, ConflictCause, Edition, Location, Policy, Reason, Refused, RuleId, Unit,
-    Violation, WITNESSES,
+    CheckPoint, Class, ConflictCause, Edition, Location, MatchKind, Policy, Reason, Refused,
+    RuleId, Unit, Violation, WITNESSES,
 };
 
 /// A check of admission, in the order admission runs them. A refusal stops at the first stage
@@ -345,6 +345,15 @@ impl<'a> Finding<'a> {
             } else {
                 *catalogue::byte_order_mark_inside_text()
             });
+        }
+        // An emoji outside the packs: no pack includes one, so only the unrestricted
+        // repertoire takes it.
+        if let Reason::OutsideRepertoire {
+            kind: MatchKind::OutsideRepertoire { scalar },
+        } = primary
+            && crate::matchers::is_emoji(self.edition, *scalar)
+        {
+            return Some(*catalogue::emoji_outside_packs());
         }
         if let Some(explanation) = primary.kind().and_then(catalogue::match_kind) {
             return Some(*explanation);

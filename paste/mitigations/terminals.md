@@ -42,21 +42,26 @@ Add this line to `~/.Xresources` with `allowPasteControls` at its default of `fa
 XTerm*disallowedPasteControls: BS,DEL,ENQ,EOT,ESC,NUL,STTY,ETX,SUB,FS
 ```
 
-Clipboard and middle-click paste replace all four controls with spaces. The tested text drops found no target. [Captures][captures]
+`STTY` in the shipped list filters the characters the tty currently assigns to signals; adding `ETX,SUB,FS` (Ctrl+C, Ctrl+Z, Ctrl+backslash) filters those three whatever it assigns. Clipboard and middle-click paste replace all four controls with spaces. The tested text drops found no target. [Captures][captures]
 
 ## Terminals with no setting available
 
-These versions have no setting to add filtering. [Settings in the installed versions][settings]
+These versions have no setting to add filtering. Ghostty, Windows Terminal and iTerm2 filter by default, from their sources: see [How terminals and multiplexers handle paste](../comparisons/terminals.md). [Settings in the installed versions][settings]
 
-| Terminal | Clipboard and middle-click paste | Text drops | Evidence |
-| --- | --- | --- | --- |
-| Alacritty | With bracketed paste on, removes Ctrl+C and Escape and keeps Ctrl+backslash and Ctrl+Z. With it off, keeps all four. | No text delivered. | [Captures][captures] · [Upstream discussion](https://github.com/alacritty/alacritty/issues/7328) |
-| foot | Removes all four. | Removes all four. | [Captures][captures] · [Upstream changelog](https://sources.debian.org/src/foot/1.6.4-1/CHANGELOG.md#L931) |
-| GNOME Terminal | Replaces all four with visible symbols. | Replaces all four with visible symbols. | [Captures][captures] · [VTE filter report][vte] |
-| LXTerminal | Replaces all four with visible symbols. | No text delivered. | [Captures][captures] · [VTE filter report][vte] |
-| Sakura | Replaces all four with visible symbols. | No text delivered. | [Captures][captures] · [VTE filter report][vte] |
-| st (stterm) | Keeps all four. | No drop target. | [Captures][captures] · [Upstream discussion](https://lists.suckless.org/dev/2505/35859.html) |
-| WezTerm | Keeps all four. | No text delivered. | [Captures][captures] · [Upstream report #8455](https://github.com/wezterm/wezterm/issues/8455) |
+### Built-in filter (no change needed)
+
+- **foot.** Removes all four controls on clipboard, middle-click and text drops. [Captures][captures] · [Upstream changelog](https://sources.debian.org/src/foot/1.6.4-1/CHANGELOG.md#L931)
+- **GNOME Terminal.** Replaces all four with visible symbols on clipboard, middle-click and text drops. [Captures][captures] · [VTE filter report][vte]
+- **LXTerminal.** Replaces all four with visible symbols on clipboard and middle-click; text drops delivered nothing. [Captures][captures] · [VTE filter report][vte]
+- **Sakura.** Replaces all four with visible symbols on clipboard and middle-click; text drops delivered nothing. [Captures][captures] · [VTE filter report][vte]
+
+### No filtering setting
+
+In these terminals, paste multi-line text into an editor, or add the [Bash](bash/README.md) or [zsh](zsh/README.md) guard:
+
+- **Alacritty.** With bracketed paste on, removes Ctrl+C and Escape and keeps Ctrl+backslash and Ctrl+Z. With it off, keeps all four. Text drops delivered nothing. [Captures][captures] · [Upstream discussion](https://github.com/alacritty/alacritty/issues/7328)
+- **st (stterm).** Keeps all four on clipboard and middle-click; no drop target. [Captures][captures] · [Upstream discussion](https://lists.suckless.org/dev/2505/35859.html)
+- **WezTerm.** Keeps all four on clipboard and middle-click; text drops delivered nothing. [Captures][captures] · [Upstream report #8455](https://github.com/wezterm/wezterm/issues/8455)
 
 [captures]: ../evidence/gui-terminals/results/settings-2026-12-11/summary.md#raw-mode-captures
 [matrix]: ../evidence/gui-terminals/results/matrix-2026-12-11/summary.md

@@ -408,18 +408,17 @@ fn a_byte_order_mark_inside_the_text_is_a_manual_case_that_no_selector_removes()
 }
 
 /// A joiner or zero-width space in a spelling whose purpose is unresolved, such as a non-joiner
-/// after a virama at the end of a word, is refused and never removed: not by the preset's repairs
-/// and not by the suggestion's recipe, even when the recipe removes another invisible character
-/// and the spellings are past the violations a refusal keeps.
+/// after a Malayalam chillu, is refused and never removed: not by the preset's repairs and not by
+/// the suggestion's recipe, even when the recipe removes another invisible character and the
+/// spellings are past the violations a refusal keeps.
 #[test]
 fn unresolved_spellings_are_manual_cases_that_no_selector_removes() {
-    let kannada = "\u{0C86}\u{0CAB}\u{0CCD}\u{200C} ";
     let pair = "\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97} ";
     let telugu = "\u{0C38}\u{0C4D}\u{200B}\u{0C32}\u{0C4B} ";
     let chillu = "\u{0D2E}\u{0D41}\u{0D24}\u{0D7D}\u{200C} ";
     let olck = "\u{1C60}\u{1C5A}\u{200C} ";
     let sinhala = "\u{0DB1}\u{0DD0}\u{200C}\u{200C}\u{0D9F}\u{0DD9} ";
-    let all = [kannada, pair, telugu, chillu, olck, sinhala].concat();
+    let all = [pair, telugu, chillu, olck, sinhala].concat();
     for policy in [
         preset(PresetId::PROSE_V1),
         preset(PresetId::LABEL_V1),
@@ -428,7 +427,7 @@ fn unresolved_spellings_are_manual_cases_that_no_selector_removes() {
         for text in [
             all.clone(),
             // With an unrelated invisible the recipe removes, and 70 copies, past the 64 kept.
-            format!("pay\u{200B}pal {}", kannada.repeat(70)),
+            format!("pay\u{200B}pal {}", chillu.repeat(70)),
             format!("{}pay\u{2063}pal", all.repeat(12)),
         ] {
             let refused = refusal(&policy, &text);
@@ -464,6 +463,59 @@ fn unresolved_spellings_are_manual_cases_that_no_selector_removes() {
             }
         }
     }
+}
+
+/// Under `source@1`, which repairs nothing, suggested cleaning removes a non-joiner after a virama
+/// at the end of a word, as `prose@1` and `label@1` do, through the selector that leaves the
+/// unresolved spellings: beside all five of them it takes only the word-final ones, also past the
+/// 64 places a refusal keeps, and the five stay for a person.
+#[test]
+fn suggested_cleaning_removes_a_word_final_virama_non_joiner_and_nothing_unresolved() {
+    let source = preset(PresetId::SOURCE_V1);
+    let options = Options::for_max_input(1 << 20);
+    let kannada = "\u{0C86}\u{0CAB}\u{0CCD}\u{200C} ";
+    let plain = "\u{0C86}\u{0CAB}\u{0CCD} ";
+    // Alone, the recipe removes it and the cleaned text passes.
+    let text = kannada.repeat(70);
+    let suggestion = suggest(&source, &text);
+    assert_eq!(
+        suggestion.added(),
+        [Operation::Remove(Selector::UnexpectedInvisibles)]
+    );
+    assert!(suggestion.manual().is_empty(), "{:?}", suggestion.manual());
+    let cleaned = clean(
+        suggestion.recipe().unwrap(),
+        &source,
+        text.as_str(),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(cleaned.transformed().as_str(), plain.repeat(70));
+    assert!(matches!(suggestion.trial(), Trial::Accepted));
+    // Beside the five unresolved spellings, only the word-final ones go.
+    let unresolved = [
+        "\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97} ",
+        "\u{0C38}\u{0C4D}\u{200B}\u{0C32}\u{0C4B} ",
+        "\u{0D2E}\u{0D41}\u{0D24}\u{0D7D}\u{200C} ",
+        "\u{1C60}\u{1C5A}\u{200C} ",
+        "\u{0DB1}\u{0DD0}\u{200C}\u{200C}\u{0D9F}\u{0DD9} ",
+    ]
+    .concat();
+    let text = format!("{}{unresolved}", kannada.repeat(70));
+    let suggestion = suggest(&source, &text);
+    assert!(suggestion.manual().contains(&Manual::UnresolvedSpelling));
+    let cleaned = clean(
+        suggestion.recipe().unwrap(),
+        &source,
+        text.as_str(),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(
+        cleaned.transformed().as_str(),
+        format!("{}{unresolved}", plain.repeat(70))
+    );
+    assert!(matches!(suggestion.trial(), Trial::Refused(_)));
 }
 
 /// A documented joiner survives suggested cleaning: the recipe for another invisible character
