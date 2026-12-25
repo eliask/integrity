@@ -310,6 +310,6 @@ assert_eq!(scalars.items()[0].scalar(), 'a');
 
 ## Why the crate builds its own Unicode tables
 
-An NFC iterator can consume and sort a long run of non-starters (scalars with a nonzero combining class) before it yields a scalar. text-policy checks each repair's UTF-8 length before writing it, and charges scalar scratch storage to `storage_bytes`. [`ordered_decomposition_with_scratch` in mod.rs](../../bounded-unicode/src/normalization/mod.rs) · [`replace` in rewrite.rs](../src/profile/rewrite.rs)
+An NFC iterator can consume and sort a long run of non-starters (scalars with a nonzero combining class) before it yields a scalar. text-policy checks each repair's UTF-8 length before writing it, and charges scalar scratch storage to `storage_bytes`. [`ordered_decomposition_with_scratch` in mod.rs](../../bounded-unicode/src/normalization/mod.rs) · [`NonNfcRepair::push_scalar` in repairs.rs](../src/stream/repairs.rs)
 
 Pinned Unicode, Emoji and CLDR inputs control table versions and property coverage. Both crates forbid unsafe code and have no external runtime dependencies. The gate verifies checksums, regenerates tables byte for byte and checks Unicode normalization and grapheme conformance. It compares four categories and six binary properties per scalar against ICU4X when the cache is prepared and checks selected NFC repairs against `unicode-normalization` in workspace tests. [Unicode inputs and verification](../tools/README.md) · [`nfc_lines_and_count_units` in conformance.rs](../tests/conformance.rs)
