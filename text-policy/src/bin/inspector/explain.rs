@@ -13,9 +13,9 @@ use text_policy::{
 
 use super::anatomy::{format_hex, write_hex};
 use super::render::{
-    Cut, Head, Output, ReasonText, encoding_hint, further, further_violations, human_counts,
-    human_diagnostic, human_first_violation, human_refusal_counts, json_admission, json_escaped,
-    json_source, report, s, write_policy_human,
+    AdmissionData, Context, Cut, Head, Output, ReasonText, encoding_hint, further,
+    further_violations, human_counts, human_diagnostic, human_first_violation,
+    human_refusal_counts, json_admission, json_escaped, json_source, report, s, write_policy_human,
 };
 use super::{Args, ByteSpan, CliError, Failure, InputEncoding, Status};
 
@@ -262,15 +262,22 @@ impl Explained<'_> {
             Some(range) => write!(out, "[{},{}]", range.start, range.end)?,
             None => out.write_str("null")?,
         }
+        let empty_snippets = std::collections::BTreeMap::new();
+        let mut ctx = Context::Window(super::diagnostic::Locator::new(
+            self.args.encoding,
+            self.input,
+        ));
         json_admission(
             out,
             self.args,
             cut,
             self.policy,
-            self.admission,
-            self.input,
+            AdmissionData::Whole(self.admission),
+            Some(self.input),
+            &empty_snippets,
             true,
             Some(None),
+            &mut ctx,
         )?;
         if let Some(range) = self.range
             && let Some(slice) = self.input.get(range.clone())

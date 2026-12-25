@@ -4079,70 +4079,9 @@ fn run_admission_stream(
     };
 
     // Apply --changed-lines filtering on streamed refusals and final-newline findings.
-    let changed = match (&admission, source.changed) {
-        (StreamAdmission::Refuse(refused), Some(file)) => {
-            let mut reported = 0usize;
-            let mut other = 0usize;
-            for item in refused.violations() {
-                let touches = match &item.location {
-                    StreamLocation::Exact(r) | StreamLocation::Covering(r) => {
-                        if let Some(sn) = snippets.get(&r.start) {
-                            file.touches(sn.start_pos.line, sn.end_line)
-                        } else {
-                            true
-                        }
-                    }
-                    StreamLocation::Disjoint(rs) => rs
-                        .first()
-                        .zip(rs.last())
-                        .and_then(|(a, b)| snippets.get(&a.start).map(|sn| (sn, b.end)))
-                        .is_none_or(|(sn, _)| file.touches(sn.start_pos.line, sn.end_line)),
-                    _ => true,
-                };
-                if touches {
-                    reported += 1;
-                } else {
-                    other += 1;
-                }
-            }
-            let undecided = match refused.at() {
-                text_policy::CheckPoint::Ingress | text_policy::CheckPoint::Repair(_) => {
-                    Some(render::Undecided::Early)
-                }
-                text_policy::CheckPoint::Candidate => {
-                    let output_checks = policy
-                        .rules()
-                        .any(|(rule, action)| action == Action::Repair && rule != RuleId::CR_V1);
-                    let limits = [
-                        Unit::Bytes,
-                        Unit::Scalars,
-                        Unit::Utf16Units,
-                        Unit::Graphemes,
-                    ]
-                    .into_iter()
-                    .any(|unit| !policy.limit(unit).is_empty());
-                    if output_checks || limits {
-                        Some(render::Undecided::Output {
-                            output_checks,
-                            limits,
-                        })
-                    } else if refused.is_truncated() {
-                        Some(render::Undecided::Cut)
-                    } else {
-                        None
-                    }
-                }
-                _ if refused.is_truncated() => Some(render::Undecided::Cut),
-                _ => None,
-            };
-            Some(render::Changed {
-                reported,
-                other,
-                undecided,
-            })
-        }
-        _ => None,
-    };
+    let changed = source
+        .changed
+        .map(|file| render::changed_lines_stream(args, policy, &admission, &snippets, file));
     let mut other_count = changed.map_or(0, |c| c.other);
     if let (Some(file), Some((mode, Some(found)))) = (source.changed, &checks) {
         let touches = snippets
@@ -4260,7 +4199,7 @@ fn run_admission_stream(
         });
     }
 
-    let mut written = render::StreamWritten::Nothing;
+    let mut written = render::Written::Nothing;
     if status == Status::Pass
         && args.writing != Writing::None
         && let Some(ser) = serializer.take()
@@ -4321,19 +4260,20 @@ fn run_admission_stream(
                             ""
                         }
                     );
-                    let rep = render::StreamAdmissionReport {
+                    let rep = render::AdmissionReport {
                         source,
                         head_bytes: &head_bytes,
                         policy,
-                        admission: &admission,
+                        admission: render::AdmissionData::Stream(&admission),
                         checks: checks.as_ref(),
-                        written: render::StreamWritten::Nothing,
+                        written: render::Written::Nothing,
                         snippets: &snippets,
                         stdin_large: source.stdin,
                         changed,
                         review: review_note.clone(),
+                        whole: None,
                     };
-                    let summary = render::write_summary_stream(args, &line, &rep);
+                    let summary = render::write_summary(args, &line, &rep);
                     let _ = io::stderr().lock().write_all(summary.as_bytes());
                 }
                 return Ok(Checked {
@@ -4349,7 +4289,7 @@ fn run_admission_stream(
                 let bytes = writer
                     .finish_file()
                     .map_err(|problem| Failure::Fatal(problem.into()))?;
-                written = render::StreamWritten::File(path, bytes);
+                written = render::Written::File(path, bytes);
             }
             Writing::InPlace => {
                 let in_sha = input_hasher
@@ -4359,9 +4299,9 @@ fn run_admission_stream(
                     .finish_in_place(total_bytes, &in_sha, read_buf)
                     .map_err(Failure::Input)?;
                 written = if replaced {
-                    render::StreamWritten::Replaced(source.name, emitted, in_place_read_only)
+                    render::Written::Replaced(source.name, emitted, in_place_read_only)
                 } else {
-                    render::StreamWritten::Unchanged
+                    render::Written::Unchanged
                 };
             }
         }
@@ -4372,19 +4312,20 @@ fn run_admission_stream(
 
     let has_review_note = review_note.is_some();
     let head = head.with_status(status);
-    let rep = render::StreamAdmissionReport {
+    let rep = render::AdmissionReport {
         source,
         head_bytes: &head_bytes,
         policy,
-        admission: &admission,
+        admission: render::AdmissionData::Stream(&admission),
         checks: checks.as_ref(),
         written,
         snippets: &snippets,
         stdin_large: source.stdin,
         changed,
         review: review_note,
+        whole: None,
     };
-    let status = render::admission_stream(out, args, head, &rep)?;
+    let status = render::admission(out, args, head, &rep)?;
     Ok(Checked {
         status,
         file_finding,
@@ -4702,7 +4643,11 @@ fn run_admission_whole(
                                 render::s(repairs)
                             )),
                             (false, false) => {
-                                let _ = render::pass_words(&mut line, label, repairs);
+                                let _ = render::pass_words(
+                                    &mut line,
+                                    label,
+                                    u64::try_from(repairs).unwrap_or(u64::MAX),
+                                );
                                 let _ = render::review_note(&mut line, review_note.as_ref());
                             }
                         }
@@ -4718,21 +4663,27 @@ fn run_admission_whole(
                         );
                         // Standard output carries the accepted bytes, so the change lines that -o
                         // prints go to standard error with the headline.
+                        let empty_snippets = std::collections::BTreeMap::new();
                         let report = render::AdmissionReport {
                             source,
-                            input: &input,
+                            head_bytes: &input,
                             policy,
-                            admission,
+                            admission: render::AdmissionData::Whole(admission),
                             checks: checks.as_ref(),
                             written: render::Written::Nothing,
-                            recipe,
-                            proposed: cleaned.map(|cleaned| cleaned.transformed()),
-                            original,
-                            signature,
-                            changes: net.as_ref(),
-                            hint: None,
+                            snippets: &empty_snippets,
+                            stdin_large: false,
                             changed: None,
                             review: review_note.clone(),
+                            whole: Some(render::WholeContext {
+                                input: &input,
+                                recipe,
+                                proposed: cleaned.map(|cleaned| cleaned.transformed()),
+                                original,
+                                signature,
+                                changes: net.as_ref(),
+                                hint: None,
+                            }),
                         };
                         let summary = render::write_summary(args, &line, &report);
                         let _ = io::stderr().lock().write_all(summary.as_bytes());
@@ -4749,7 +4700,8 @@ fn run_admission_whole(
                 Writing::File { path, overwrite } => {
                     write::to_file(path, bytes, *overwrite)
                         .map_err(|problem| Failure::Fatal(problem.into()))?;
-                    written = render::Written::File(path, bytes.len());
+                    written =
+                        render::Written::File(path, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
                 }
                 Writing::InPlace if bytes == input.as_slice() => {
                     written = render::Written::Unchanged;
@@ -4763,7 +4715,11 @@ fn run_admission_whole(
                     // Each input is replaced on its own: one that cannot be leaves the others.
                     write::in_place(source.path, &input, identity, bytes)
                         .map_err(Failure::Input)?;
-                    written = render::Written::Replaced(source.name, bytes.len(), read_only);
+                    written = render::Written::Replaced(
+                        source.name,
+                        u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                        read_only,
+                    );
                 }
             }
         }
@@ -4780,21 +4736,27 @@ fn run_admission_whole(
         _ => None,
     };
     let has_review_note = review_note.is_some();
+    let empty_snippets = std::collections::BTreeMap::new();
     let report = render::AdmissionReport {
         source,
-        input: &input,
+        head_bytes: &input,
         policy,
-        admission,
+        admission: render::AdmissionData::Whole(admission),
         checks: checks.as_ref(),
         written,
-        recipe,
-        proposed: cleaned.map(|cleaned| cleaned.transformed()),
-        original,
-        signature,
-        changes: net.as_ref(),
-        hint: hint.as_ref(),
+        snippets: &empty_snippets,
+        stdin_large: false,
         changed,
         review: review_note,
+        whole: Some(render::WholeContext {
+            input: &input,
+            recipe,
+            proposed: cleaned.map(|cleaned| cleaned.transformed()),
+            original,
+            signature,
+            changes: net.as_ref(),
+            hint: hint.as_ref(),
+        }),
     };
     let status = render::admission(out, args, head, &report)?;
     Ok(Checked {
@@ -5103,6 +5065,10 @@ fn run_review(
         let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
         let checks = file_check(args, &input);
         let file_finding = checks.as_ref().is_some_and(|(_, found)| found.is_some());
+        let mut line_stats = StreamLineStats::new(args.encoding);
+        line_stats.feed(&input);
+        let (lines, has_line_break) = line_stats.finish();
+        let empty_snippets = std::collections::BTreeMap::new();
         let opts = args.review_stream_options();
         let status = match review(args.encoding.to_input(&input), &request, &opts) {
             Ok(ReviewOutcome::Complete(review)) => {
@@ -5112,20 +5078,30 @@ fn run_review(
                 };
                 let report = render::ReviewReport {
                     source,
-                    input: &input,
+                    full_input: Some(&input),
+                    head_bytes: &input,
+                    lines,
+                    has_line_break,
                     request: &request,
                     result: Ok(&review),
                     checks: checks.as_ref(),
+                    snippets: &empty_snippets,
+                    stdin_large: false,
                 };
                 render::review(out, args, head.with_status(status), &report)?
             }
             Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
                 let report = render::ReviewReport {
                     source,
-                    input: &input,
+                    full_input: Some(&input),
+                    head_bytes: &input,
+                    lines,
+                    has_line_break,
                     request: &request,
                     result: Err((&failure, ingress)),
                     checks: checks.as_ref(),
+                    snippets: &empty_snippets,
+                    stdin_large: false,
                 };
                 render::review(out, args, head.with_status(Status::Invalid), &report)?
             }
@@ -5256,8 +5232,9 @@ fn run_review(
             } else {
                 std::collections::BTreeMap::new()
             };
-            let rep = render::StreamReviewReport {
+            let rep = render::ReviewReport {
                 source,
+                full_input: None,
                 head_bytes: &head_bytes,
                 lines,
                 has_line_break,
@@ -5267,7 +5244,7 @@ fn run_review(
                 snippets: &snippets,
                 stdin_large: source.stdin,
             };
-            render::review_stream(out, args, head.with_status(status), &rep)?
+            render::review(out, args, head.with_status(status), &rep)?
         }
         Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
             let mut targets = Vec::new();
@@ -5294,8 +5271,9 @@ fn run_review(
             } else {
                 std::collections::BTreeMap::new()
             };
-            let rep = render::StreamReviewReport {
+            let rep = render::ReviewReport {
                 source,
+                full_input: None,
                 head_bytes: &head_bytes,
                 lines,
                 has_line_break,
@@ -5305,7 +5283,7 @@ fn run_review(
                 snippets: &snippets,
                 stdin_large: source.stdin,
             };
-            render::review_stream(out, args, head.with_status(Status::Invalid), &rep)?
+            render::review(out, args, head.with_status(Status::Invalid), &rep)?
         }
         Err(error) => {
             return Ok(Checked {
@@ -5357,34 +5335,33 @@ fn run_measure(
         let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
         let mut measurer = MeasureStream::new(edition, encoding, BomMode::Text);
         let result = measurer.feed(&input).and_then(|()| measurer.finish());
+        let empty_snippets = std::collections::BTreeMap::new();
         return match result {
-            Ok(counts) => match counts.to_counts() {
-                Some(counts) => Ok(render::measure(
-                    out,
-                    args,
-                    head,
+            Ok(counts) => {
+                let rep = render::MeasureReport {
                     edition,
                     source,
-                    &input,
-                    Ok(&counts),
-                )?),
-                None => stop_streaming(out, args, head, &source.paths(), OperationError::Internal),
-            },
-            Err(failure) => match failure.to_encoding_failure() {
-                Some(failure) => {
-                    let head = head.with_status(Status::Invalid);
-                    Ok(render::measure(
-                        out,
-                        args,
-                        head,
-                        edition,
-                        source,
-                        &input,
-                        Err(&failure),
-                    )?)
-                }
-                None => stop_streaming(out, args, head, &source.paths(), OperationError::Internal),
-            },
+                    input_len: u64::try_from(input.len()).unwrap_or(u64::MAX),
+                    full_input: Some(&input),
+                    head_bytes: &input,
+                    result: Ok(&counts),
+                    snippets: &empty_snippets,
+                };
+                Ok(render::measure(out, args, head, &rep)?)
+            }
+            Err(failure) => {
+                let head = head.with_status(Status::Invalid);
+                let rep = render::MeasureReport {
+                    edition,
+                    source,
+                    input_len: u64::try_from(input.len()).unwrap_or(u64::MAX),
+                    full_input: Some(&input),
+                    head_bytes: &input,
+                    result: Err((&failure, None)),
+                    snippets: &empty_snippets,
+                };
+                Ok(render::measure(out, args, head, &rep)?)
+            }
         };
     }
 
@@ -5443,16 +5420,19 @@ fn run_measure(
         None => measurer.finish(),
     };
     match result {
-        Ok(counts) => Ok(render::measure_stream(
-            out,
-            args,
-            head,
-            edition,
-            source,
-            total,
-            &head_bytes,
-            Ok(&counts),
-        )?),
+        Ok(counts) => {
+            let empty_snippets = std::collections::BTreeMap::new();
+            let rep = render::MeasureReport {
+                edition,
+                source,
+                input_len: total,
+                full_input: None,
+                head_bytes: &head_bytes,
+                result: Ok(&counts),
+                snippets: &empty_snippets,
+            };
+            Ok(render::measure(out, args, head, &rep)?)
+        }
         Err(failure) => {
             let range = failure.range();
             let snippets = if !source.stdin {
@@ -5471,19 +5451,18 @@ fn run_measure(
             } else {
                 std::collections::BTreeMap::new()
             };
-            let sn = snippets.get(&failure.start());
             let pos = stdin_tracker.map(|t| t.position());
             let head = head.with_status(Status::Invalid);
-            Ok(render::measure_stream(
-                out,
-                args,
-                head,
+            let rep = render::MeasureReport {
                 edition,
                 source,
-                total,
-                &head_bytes,
-                Err((&failure, pos, sn)),
-            )?)
+                input_len: total,
+                full_input: None,
+                head_bytes: &head_bytes,
+                result: Err((&failure, pos)),
+                snippets: &snippets,
+            };
+            Ok(render::measure(out, args, head, &rep)?)
         }
     }
 }
