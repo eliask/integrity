@@ -1,5 +1,7 @@
 # Check text before you trust it
 
+Almost no text is unconstrained, so we can constrain it: every field ends up somewhere, and where it ends up decides which characters belong in it and which hide, mislead or break what reads them. Give each field a policy (a preset, a writing-system repertoire and the field's limits, pinned as a `tp1:` string), and admit, repair or refuse its text the same way in every language and layer.
+
 To check files, run the command-line inspector, `text-inspect`: `text-inspect FILE...` says what deserves attention in each file, and `text-inspect --policy source@1 FILE...` refuses direction controls, hidden characters and terminal controls in source code, with one `PATH:LINE:COL` line per finding. To check a text field in an application, give the field a policy built from a preset, a repertoire and the field's limits, store the policy's pinned `tp1:` string, and publish only the text that `Policy::admit` accepts. [Inspector guide](docs/inspector.md) · [Configurations for common destinations](docs/destinations.md)
 
 ## Check files from the command line
