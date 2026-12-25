@@ -2,7 +2,9 @@ use std::fmt;
 
 use crate::Edition;
 
+use crate::matchers::core::ScalarFacts;
 use crate::policy::{Limits, RuleTable};
+use crate::stream::repairs::{prelim_bit, prelim_trigger_mask};
 use crate::{Action, BomMode, IngressConfig, PolicyMatcher, PresetId, RuleId, UnknownId};
 
 pub(crate) mod repertoire;
@@ -224,7 +226,9 @@ pub(crate) struct CompiledPlan {
     pub(crate) max_limits: [Option<u64>; 4],
     pub(crate) min_limits: [Option<u64>; 4],
     pub(crate) clean_field_kind: Option<PresetId>,
-    pub(crate) can_skip_output_after_nfc: bool,
+    /// `prelim_trigger_mask` of each ASCII scalar under these preliminary repairs, so admission
+    /// looks it up instead of testing every repair's triggers per scalar.
+    pub(crate) prelim_ascii_triggers: [u16; 128],
 }
 
 impl CompiledPlan {
@@ -306,12 +310,16 @@ impl CompiledPlan {
             .iter()
             .copied()
             .find(|preset| preset.table() == *rules);
-        // differential_nfc_closure_skip_and_zwsp_witness checks every installed edition's packs for
-        // closure under NFC. Explicit scalar additions disable the skip until proven closed for
-        // arbitrary spans (Gate 4 already guarantees NFC_QC=Yes).
-        let can_skip_output_after_nfc = !repertoire.is_unrestricted()
-            && repertoire.scalar_set().is_empty()
-            && clean_field_kind.is_some();
+        let enabled_prelim = prelim_repairs
+            .iter()
+            .flatten()
+            .fold(0u16, |mask, &rule| mask | prelim_bit(rule));
+        let mut prelim_ascii_triggers = [0u16; 128];
+        for (byte, slot) in (0u8..).zip(prelim_ascii_triggers.iter_mut()) {
+            let scalar = char::from(byte);
+            let facts = ScalarFacts::of(edition, scalar);
+            *slot = prelim_trigger_mask(edition, scalar, facts, enabled_prelim);
+        }
 
         Self {
             edition,
@@ -329,7 +337,7 @@ impl CompiledPlan {
             max_limits,
             min_limits,
             clean_field_kind,
-            can_skip_output_after_nfc,
+            prelim_ascii_triggers,
         }
     }
 

@@ -519,19 +519,13 @@ mod tests {
                 &policy,
                 Input::utf8_bytes(bytes),
                 &opts,
-                Modes {
-                    fast_path: true,
-                    nfc_closure_skip: true,
-                },
+                Modes { fast_path: true },
             );
             let full = admit_with_modes(
                 &policy,
                 Input::utf8_bytes(bytes),
                 &opts,
-                Modes {
-                    fast_path: false,
-                    nfc_closure_skip: true,
-                },
+                Modes { fast_path: false },
             );
             assert_eq!(fast, full, "mismatch for rep={rep:?} bom={bom:?}");
         }
@@ -610,19 +604,13 @@ mod tests {
                         &policy,
                         Input::str(crlf_text),
                         &opts,
-                        Modes {
-                            fast_path: true,
-                            nfc_closure_skip: true,
-                        },
+                        Modes { fast_path: true },
                     );
                     let full = admit_with_modes(
                         &policy,
                         Input::str(crlf_text),
                         &opts,
-                        Modes {
-                            fast_path: false,
-                            nfc_closure_skip: true,
-                        },
+                        Modes { fast_path: false },
                     );
                     assert_eq!(fast, full, "limit mismatch {unit:?} {limits:?}");
                 }

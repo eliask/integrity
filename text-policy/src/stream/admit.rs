@@ -2031,8 +2031,6 @@ struct PipelineTail<'p, S: AdmitSink> {
     cand_offset: u64,
     out_offset: u64,
     nfc_changed: bool,
-    can_skip_out_after_nfc: bool,
-    saw_ctx_trigger: bool,
     counter: MeasureCounter,
     /// With a sink that keeps the output, `counter` counts it once at the end instead of piece
     /// by piece.
@@ -2116,6 +2114,15 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
     fn set_start(&mut self, start: Start) {
         self.cand_dispatcher.set_start(start);
         self.set_out_start(start);
+    }
+
+    /// The preliminary repairs `ch` triggers.
+    #[inline]
+    fn prelim_triggers(&self, ch: char, facts: ScalarFacts) -> u16 {
+        match self.policy.plan().prelim_ascii_triggers.get(ch as usize) {
+            Some(&mask) => mask,
+            None => prelim_trigger_mask(self.edition, ch, facts, self.enabled_prelim_mask),
+        }
     }
 
     /// Every such call comes before the output guards read a byte: it follows an edit at the
@@ -2340,9 +2347,6 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         let s = ch.encode_utf8(&mut buf);
         let at = usize::try_from(self.cand_offset).unwrap_or(0);
         let end = at.wrapping_add(s.len());
-        if self.can_skip_out_after_nfc && crate::admission::is_contextual_trigger(ch) {
-            self.saw_ctx_trigger = true;
-        }
         let cand_post_mask = self.cand_post_mask;
         let stages_len = self.stages_len;
         let sink = &mut self.sink;
@@ -2398,9 +2402,6 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
     ) -> Result<(), Exhaustion> {
         if count == 0 {
             return Ok(());
-        }
-        if self.can_skip_out_after_nfc && crate::admission::is_contextual_trigger(scalar) {
-            self.saw_ctx_trigger = true;
         }
         let mut buf = [0u8; 4];
         let s = scalar.encode_utf8(&mut buf);
@@ -2623,7 +2624,7 @@ fn forward_scalar_from<S: AdmitSink>(
     if stages.is_empty() {
         return tail.push_cand_scalar_precomputed(ch, facts, acct);
     }
-    let trig = prelim_trigger_mask(edition, ch, facts, tail.enabled_prelim_mask);
+    let trig = tail.prelim_triggers(ch, facts);
     for rel in 0..stages.len() {
         let stage_idx = base_idx + rel;
         let stage_start = if stage_idx == 0 {
@@ -2669,7 +2670,7 @@ fn forward_input_scalar<S: AdmitSink>(
     if stages.is_empty() {
         return tail.push_cand_scalar_precomputed(ch, facts, acct);
     }
-    let trig = prelim_trigger_mask(edition, ch, facts, tail.enabled_prelim_mask);
+    let trig = tail.prelim_triggers(ch, facts);
     let step = ch.len_utf8() as u64;
     let is_mark = facts.is_mark();
     if *synced & 1 != 0 && !lead.ctx.seen_any && tail.start_mode == Start::Input && ch == '\u{FEFF}'
@@ -2910,7 +2911,6 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         policy: &'p Policy,
         start_mode: Start,
         fast_path_enabled: bool,
-        nfc_closure_skip: bool,
         sink: S,
     ) -> Result<Self, Exhaustion> {
         let plan = policy.plan();
@@ -3000,7 +3000,6 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         // deferred run could not replay it.
         let out_deferred = S::KEEPS_OUTPUT && out_dispatcher.is_some() && fast_mode.is_none();
         let count_deferred = S::KEEPS_OUTPUT && fast_mode.is_none();
-        let can_skip_out_after_nfc = nfc_closure_skip && plan.can_skip_output_after_nfc;
 
         Ok(Self {
             edition,
@@ -3025,8 +3024,6 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 cand_offset: 0,
                 out_offset: 0,
                 nfc_changed: false,
-                can_skip_out_after_nfc,
-                saw_ctx_trigger: false,
                 counter: MeasureCounter::new(edition),
                 count_deferred,
                 sink,
@@ -3382,7 +3379,6 @@ pub(crate) fn run_whole<'a>(
     start: Start,
     options: &Options,
     fast_path: bool,
-    nfc_closure_skip: bool,
     witnesses: usize,
     acct: &mut Accounting<'_>,
 ) -> Result<(Admission<'a>, Vec<Violation>), Exhaustion> {
@@ -3420,7 +3416,7 @@ pub(crate) fn run_whole<'a>(
             plan.repair_nfc,
         )?;
         // `try_clean_fast_path` already checked the whole-text fast path above; run Tier 2/3 directly.
-        let mut engine = AdmitEngine::new(policy, start, false, nfc_closure_skip, sink)?;
+        let mut engine = AdmitEngine::new(policy, start, false, sink)?;
         engine.feed_str(&decoded, acct)?;
         let (sink, measured) = engine.finish(acct)?;
         let counts = measured.to_counts().ok_or(Exhaustion::Internal)?;
@@ -3519,7 +3515,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                 cb,
             );
             sink.sig_bytes = sig_len;
-            let engine = AdmitEngine::new(self.policy, start, true, true, sink)
+            let engine = AdmitEngine::new(self.policy, start, true, sink)
                 .map_err(|ex| self.map_error(ex))?;
             self.engine = Some(engine);
         }
@@ -3609,7 +3605,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                         cb,
                     );
                     sink.sig_bytes = sig_len;
-                    let created = AdmitEngine::new(policy, start, true, true, sink)?;
+                    let created = AdmitEngine::new(policy, start, true, sink)?;
                     engine_opt.insert(created)
                 }
             };
@@ -3725,7 +3721,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                         cb,
                     );
                     sink.sig_bytes = sig_len;
-                    let created = AdmitEngine::new(policy, start, true, true, sink)?;
+                    let created = AdmitEngine::new(policy, start, true, sink)?;
                     engine_opt.insert(created)
                 }
             };
