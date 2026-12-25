@@ -6400,6 +6400,23 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     let invocation = &runs[0].field("invocations").list()[0];
     assert_eq!(invocation.field("exitCode").num(), 1);
     assert_eq!(invocation.field("executionSuccessful"), &Json::Bool(true));
+    // A code-scanning viewer explains each rule the results name, in the catalogue's words.
+    let rules = runs[0].field("tool").field("driver").field("rules").list();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].field("id").text(), "bidi-controls@1");
+    assert!(
+        rules[0]
+            .field("helpUri")
+            .text()
+            .ends_with("/text-policy/docs/policies.md#first-principles-rules")
+    );
+    assert!(
+        !rules[0]
+            .field("shortDescription")
+            .field("text")
+            .text()
+            .is_empty()
+    );
     let usage = run(&["--format", "sarif", "--bogus"]);
     assert_eq!(usage.status.code(), Some(2));
     let log = Json::parse(&usage.stdout);

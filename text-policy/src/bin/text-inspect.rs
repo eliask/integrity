@@ -3420,6 +3420,9 @@ struct Tally {
     annotations: u64,
     /// The inputs a list or a diff named that do not exist.
     missing: u64,
+    /// The rule IDs a SARIF log's results name, and the bytes the log has written.
+    sarif_rules: Vec<String>,
+    sarif_bytes: usize,
     /// Each input that did not pass, with its outcome in words and, for an input not checked or
     /// a check that may be incomplete, why: what the summary of `--format github` names.
     named: Vec<(&'static str, String, Option<String>)>,
@@ -3573,6 +3576,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     if sarif {
         let mut head = String::new();
         let _ = render::sarif_head(&mut head);
+        tally.sarif_bytes += head.len();
         stdout.send(head.as_bytes()).map_err(fatal)?;
     }
     let mut stopped: Option<CliError> = None;
@@ -3701,6 +3705,10 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 );
             }
         }
+        if sarif {
+            render::sarif_rule_ids(out.as_bytes(), &mut tally.sarif_rules);
+            tally.sarif_bytes += out.as_bytes().len();
+        }
         if deliver {
             let bytes = out.as_bytes();
             let bytes = if envelope {
@@ -3751,11 +3759,25 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let exit = stopped
             .as_ref()
             .map_or_else(|| tally.exit(), |error| error.exit);
+        // The rules the results name, described, when they fit the cap a one-input log has.
+        render::sarif_rule_ids(end.as_bytes(), &mut tally.sarif_rules);
+        let mut ended = String::new();
         let _ = render::sarif_end(
-            &mut end,
+            &mut ended,
             exit,
             stopped.as_ref().map(|error| error.message.as_str()),
+            &tally.sarif_rules,
         );
+        let mut plain = String::new();
+        let _ = render::sarif_end(
+            &mut plain,
+            exit,
+            stopped.as_ref().map(|error| error.message.as_str()),
+            &[],
+        );
+        let fits =
+            args.is_batch() || tally.sarif_bytes + end.len() + ended.len() <= args.report_bytes;
+        end.push_str(if fits { &ended } else { &plain });
         stdout.send(end.as_bytes()).map_err(fatal)?;
         if let Some(error) = stopped {
             return Err(CliError {
@@ -4022,7 +4044,7 @@ fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
             render::error_document(&mut doc, error)
         } else if format == Format::Sarif {
             render::sarif_head(&mut doc)
-                .and_then(|()| render::sarif_end(&mut doc, error.exit, Some(&error.message)))
+                .and_then(|()| render::sarif_end(&mut doc, error.exit, Some(&error.message), &[]))
         } else {
             diagnostic::github_error(&mut doc, None, &format!("text-inspect: {message}"))
         };

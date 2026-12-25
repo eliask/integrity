@@ -485,7 +485,7 @@ fn format_cap(cap: usize, format: Format) -> usize {
         return cap;
     }
     let mut frame = String::new();
-    let _ = sarif_head(&mut frame).and_then(|()| sarif_end(&mut frame, 1, None));
+    let _ = sarif_head(&mut frame).and_then(|()| sarif_end(&mut frame, 1, None, &[]));
     cap.saturating_sub(frame.len())
 }
 
@@ -4592,25 +4592,91 @@ pub(super) fn changed_lines_tally(out: &mut impl Write, args: &Args, tally: &Tal
     }
 }
 
-/// The start of a SARIF log, up to its results: one run of text-inspect, whose columns count
-/// Unicode scalars.
+/// The start of a SARIF log, up to its results: one run, whose columns count Unicode scalars.
+/// The driver comes after the results, with a descriptor of each rule they name.
 pub(super) fn sarif_head(out: &mut impl Write) -> fmt::Result {
-    write!(
-        out,
-        "{{\"$schema\":\"https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json\",\
-         \"version\":\"2.1.0\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"text-inspect\",\
-         \"informationUri\":\"https://github.com/eliask/integrity\",\"version\":\"{}\"}}}},\
-         \"columnKind\":\"unicodeCodePoints\",\"results\":[",
-        env!("CARGO_PKG_VERSION")
+    out.write_str(
+        "{\"$schema\":\"https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json\",\
+         \"version\":\"2.1.0\",\"runs\":[{\"columnKind\":\"unicodeCodePoints\",\"results\":[",
     )
 }
 
-/// The end of a SARIF log: the invocation, with the run's exit status and, for a run that ended
-/// in an error, its message. A run that only found something succeeded.
-pub(super) fn sarif_end(out: &mut impl Write, exit: u8, error: Option<&str>) -> fmt::Result {
+/// Each `ruleId` the SARIF results in `report` name, added to `ids` once each.
+pub(super) fn sarif_rule_ids(report: &[u8], ids: &mut Vec<String>) {
+    let Ok(text) = std::str::from_utf8(report) else {
+        return;
+    };
+    const KEY: &str = "\"ruleId\":\"";
+    for (at, _) in text.match_indices(KEY) {
+        if let Some((id, _)) = text
+            .get(at + KEY.len()..)
+            .and_then(|rest| rest.split_once('"'))
+            && !ids.iter().any(|known| known == id)
+        {
+            ids.push(id.to_owned());
+        }
+    }
+}
+
+/// The guide that explains a rule ID, a review reason or another ID a SARIF result names.
+fn rule_help(id: &str) -> &'static str {
+    if id.contains('@') {
+        "https://github.com/eliask/integrity/blob/master/text-policy/docs/policies.md#first-principles-rules"
+    } else {
+        "https://github.com/eliask/integrity/blob/master/text-policy/docs/inspector.md"
+    }
+}
+
+/// `{"id":...,"shortDescription":...,"help":...,"helpUri":...}`: what a rule ID means, from the
+/// shared catalogue the debugger and the extension show, so a code-scanning viewer explains it.
+fn rule_descriptor(out: &mut impl Write, id: &str) -> fmt::Result {
+    let (short, help) = match catalogue::explain(id) {
+        Some(explanation) => (explanation.explanation, explanation.next_step),
+        None => match id {
+            "not-checked" => (
+                "An input the check did not check, such as a binary file.",
+                "Check it another way, or leave it out of the check on purpose.",
+            ),
+            "text-inspect" => (
+                "A note about the run, such as a list a cap cut short.",
+                "Read the note; it names the option that lists more.",
+            ),
+            _ => ("A finding of text-inspect.", "See the inspector guide."),
+        },
+    };
+    out.write_str("{\"help\":{\"text\":")?;
+    records::string(out, help, true)?;
+    out.write_str("},\"helpUri\":")?;
+    records::string(out, rule_help(id), true)?;
+    out.write_str(",\"id\":")?;
+    records::string(out, id, true)?;
+    out.write_str(",\"shortDescription\":{\"text\":")?;
+    records::string(out, short, true)?;
+    out.write_str("}}")
+}
+
+/// The end of a SARIF log: the driver, with a descriptor of each rule in `rules`, and the
+/// invocation, with the run's exit status and, for a run that ended in an error, its message.
+/// A run that only found something succeeded; exits 2, 3 and 4 did not.
+pub(super) fn sarif_end(
+    out: &mut impl Write,
+    exit: u8,
+    error: Option<&str>,
+    rules: &[String],
+) -> fmt::Result {
     write!(
         out,
-        "],\"invocations\":[{{\"executionSuccessful\":{},\"exitCode\":{exit}",
+        "],\"tool\":{{\"driver\":{{\"informationUri\":\"https://github.com/eliask/integrity\",\
+         \"name\":\"text-inspect\",\"rules\":[",
+    )?;
+    for (i, id) in rules.iter().enumerate() {
+        comma(out, i)?;
+        rule_descriptor(out, id)?;
+    }
+    write!(
+        out,
+        "],\"version\":\"{}\"}}}},\"invocations\":[{{\"executionSuccessful\":{},\"exitCode\":{exit}",
+        env!("CARGO_PKG_VERSION"),
         exit <= 1
     )?;
     if let Some(message) = error.filter(|message| !message.is_empty()) {
