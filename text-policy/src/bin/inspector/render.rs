@@ -16,9 +16,9 @@ use text_policy::inspection::review::{
 use text_policy::transform::{Manual, Recipe, Transformed};
 use text_policy::{
     Accepted, Action, Admission, Attribution, BomMode, CheckPoint, Counts, Direction, Edition,
-    EncodingFailure, Finding, Input, LimitBounds, Location, MatchKind, OffsetUnit, OperationError,
-    Options, PackId, PackSet, Policy, PolicyBuilder, Reason, Refused, Repertoire, Resource, RuleId,
-    Subject, Unit, Violation, catalogue, escape,
+    EncodingFailure, Finding, IngressInfo, Input, LimitBounds, Location, MatchKind, OffsetUnit,
+    OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, Reason, Refused, Repertoire,
+    Resource, RuleId, Subject, Unit, Violation, catalogue, escape,
 };
 
 use super::changed_lines::ChangedFile;
@@ -3709,7 +3709,7 @@ pub(super) struct ReviewReport<'a> {
     pub(super) source: &'a Source<'a>,
     pub(super) input: &'a [u8],
     pub(super) request: &'a ReviewRequest,
-    pub(super) result: Result<&'a Review, &'a EncodingFailure>,
+    pub(super) result: Result<&'a Review, (&'a EncodingFailure, IngressInfo)>,
     pub(super) checks: Option<&'a (EndMode, Option<EndFinding>)>,
 }
 
@@ -3756,7 +3756,7 @@ pub(super) fn review(
                         review.truncated(kept).in_position_order(),
                     ))
                 }
-                Err(failure) => Ok(ReviewOutcome::InvalidEncoding(*failure)),
+                Err((failure, ingress)) => Ok(ReviewOutcome::InvalidEncoding(*failure, ingress)),
             };
             write_json(out, request, &record, true)?;
             file_checks(out, args, edition, &source.display, &mut locator, checks)?;
@@ -3767,7 +3767,7 @@ pub(super) fn review(
         }
         let review = match result {
             Ok(review) => review,
-            Err(failure) => {
+            Err((failure, _)) => {
                 encoding_failure(out, args, edition, source, input, failure)?;
                 file_checks(out, args, edition, &source.display, &mut locator, checks)?;
                 if text(args) && args.full_source && cut.detail() {

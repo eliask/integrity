@@ -28,7 +28,7 @@ fn request(medium: Medium) -> ReviewRequest {
 fn run(medium: Medium, text: &str) -> Review {
     match review(text, &request(medium), &OPTIONS).unwrap() {
         ReviewOutcome::Complete(review) => review,
-        other @ ReviewOutcome::InvalidEncoding(_) => panic!("{text:?}: {other:?}"),
+        other @ ReviewOutcome::InvalidEncoding(..) => panic!("{text:?}: {other:?}"),
     }
 }
 

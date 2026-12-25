@@ -190,13 +190,15 @@ fn inspect(edition: &str, input: &[u8]) -> Option<String> {
         InspectionOutcome::Complete(counted) => {
             records::inspection(&mut record, style, &counted).ok()?;
         }
-        InspectionOutcome::InvalidEncoding(failure) => {
+        InspectionOutcome::InvalidEncoding(failure, ingress) => {
             write!(
                 record,
-                r#"{{"error":"{}","format":"{INSPECTION_FORMAT}","location":"#,
+                r#"{{"error":"{}","format":"{INSPECTION_FORMAT}","ingress":"#,
                 failure.kind().id()
             )
             .ok()?;
+            records::ingress(&mut record, &ingress).ok()?;
+            record.push_str(r#","location":"#);
             records::location(&mut record, &Location::Exact(failure.location())).ok()?;
             record.push('}');
         }

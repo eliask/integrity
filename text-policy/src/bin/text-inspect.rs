@@ -2872,7 +2872,7 @@ fn run_admission(
         }
         // Malformed input is refused at decoding, before any transform, as a policy check
         // refuses it.
-        Some(Err(TransformError::InvalidEncoding(_))) | None => {
+        Some(Err(TransformError::InvalidEncoding(..))) | None => {
             match policy.admit(args.encoding.to_input(&input), &options) {
                 Ok(admission) => {
                     plain_slot = admission;
@@ -3162,7 +3162,7 @@ fn review_note(
     };
     let found = match review(input, &request, &args.caps) {
         Ok(ReviewOutcome::Complete(found)) => found,
-        Ok(ReviewOutcome::InvalidEncoding(_)) => {
+        Ok(ReviewOutcome::InvalidEncoding(..)) => {
             return Some(render::ReviewNote::Unfinished(
                 "the text is not valid in its encoding".to_owned(),
             ));
@@ -3415,12 +3415,12 @@ fn run_review(
             };
             render::review(out, args, head.with_status(status), &report)?
         }
-        Ok(ReviewOutcome::InvalidEncoding(failure)) => {
+        Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
             let report = render::ReviewReport {
                 source,
                 input: &input,
                 request: &request,
-                result: Err(&failure),
+                result: Err((&failure, ingress)),
                 checks: checks.as_ref(),
             };
             render::review(out, args, head.with_status(Status::Invalid), &report)?
@@ -3470,7 +3470,7 @@ fn run_measure(
         Ok(InspectionOutcome::Complete(inspection)) => {
             render::measure(out, args, head, edition, source, &input, Ok(&inspection))?
         }
-        Ok(InspectionOutcome::InvalidEncoding(failure)) => {
+        Ok(InspectionOutcome::InvalidEncoding(failure, _)) => {
             let head = head.with_status(Status::Invalid);
             render::measure(out, args, head, edition, source, &input, Err(&failure))?
         }

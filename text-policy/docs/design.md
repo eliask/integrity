@@ -219,7 +219,7 @@ To learn what in a text deserves a reader's attention, call `inspection::review:
 | --- | --- | --- |
 | `Ok(ReviewOutcome::Complete(review))`, no warning | `clear`, 0 | Nothing needs attention; describe the text if you like |
 | `Ok(ReviewOutcome::Complete(review))`, a warning | `attention`, 1 | Show the locations in the order given, with the exact counts |
-| `Ok(ReviewOutcome::InvalidEncoding(failure))` | `invalid`, 1 | Show where decoding failed |
+| `Ok(ReviewOutcome::InvalidEncoding(failure, ingress))` | `invalid`, 1 | Show where decoding failed |
 | `Err(OperationError::InputTooLarge { .. })` | `not-evaluated`, 3 | Say the text was not read; never treat it as clear |
 | Any other `Err(OperationError)` | `stopped`, 3 | Say the review could not finish; never treat it as clear |
 

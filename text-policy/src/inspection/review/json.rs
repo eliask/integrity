@@ -33,7 +33,7 @@ pub fn write_json(
     let verdict = Verdict::of(result);
     match result {
         Ok(ReviewOutcome::Complete(review)) => complete(out, review, ascii),
-        Ok(ReviewOutcome::InvalidEncoding(failure)) => {
+        Ok(ReviewOutcome::InvalidEncoding(failure, _)) => {
             header(out, edition)?;
             write!(
                 out,

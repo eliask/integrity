@@ -701,7 +701,7 @@ pub enum InspectionOutcome {
     /// Every selected feature was counted.
     Complete(Inspection),
     /// The input is not valid in its declared encoding; nothing was counted.
-    InvalidEncoding(EncodingFailure),
+    InvalidEncoding(EncodingFailure, IngressInfo),
 }
 
 /// Count what `input` contains under `request.edition`, within `options`.
@@ -735,7 +735,10 @@ pub fn inspect<'a>(
     ) {
         IngressDecode::Decoded(decoded) => decoded.into_parts(),
         IngressDecode::InvalidEncoding(failure) => {
-            return Ok(InspectionOutcome::InvalidEncoding(failure));
+            return Ok(InspectionOutcome::InvalidEncoding(
+                failure,
+                IngressInfo::of(input, None),
+            ));
         }
         IngressDecode::Failed(ex) => return Err(options.error(ex)),
     };

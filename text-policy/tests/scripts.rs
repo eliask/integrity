@@ -24,7 +24,7 @@ fn request() -> InspectionRequest {
 fn inspection(input: &str) -> Inspection {
     match inspect(input, &request(), &OPTIONS).unwrap() {
         InspectionOutcome::Complete(inspection) => inspection,
-        other @ InspectionOutcome::InvalidEncoding(_) => panic!("{input:?}: {other:?}"),
+        other @ InspectionOutcome::InvalidEncoding(..) => panic!("{input:?}: {other:?}"),
     }
 }
 
@@ -167,7 +167,7 @@ fn utf16_and_utf8_inputs_agree_and_malformed_input_is_refused() {
     };
     assert_eq!(from_units.scripts(), inspection(text).scripts());
 
-    let InspectionOutcome::InvalidEncoding(failure) =
+    let InspectionOutcome::InvalidEncoding(failure, _) =
         inspect(Input::utf8_bytes(b"ab\xFFc"), &request(), &OPTIONS).unwrap()
     else {
         panic!("malformed UTF-8 was not refused");
@@ -175,7 +175,7 @@ fn utf16_and_utf8_inputs_agree_and_malformed_input_is_refused() {
     assert_eq!(failure.kind(), EncodingErrorKind::InvalidUtf8);
     assert!(matches!(
         inspect(Input::utf16_units(&[0x61, 0xD800]), &request(), &OPTIONS),
-        Ok(InspectionOutcome::InvalidEncoding(_))
+        Ok(InspectionOutcome::InvalidEncoding(..))
     ));
 }
 

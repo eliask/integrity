@@ -14,6 +14,7 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::accounting::Accounting;
+use crate::admission::{IngressInfo, consumed_signature_on_invalid_encoding};
 use crate::changes::{Contributor, NetItem, PassEdit, compose};
 use crate::coordinates::range_of;
 use crate::execution::{StorageAccount, TrackedString, TrackedVec, grow_tracked_string};
@@ -62,8 +63,10 @@ const DECODED: SourceId = SourceId::new(2);
 #[non_exhaustive]
 pub enum TransformError {
     /// The input is malformed in its encoding. Nothing was transformed: a correct decoder must
-    /// come first, and nothing is replaced with U+FFFD.
-    InvalidEncoding(EncodingFailure),
+    /// come first, and nothing is replaced with U+FFFD. Carries the input's [`IngressInfo`],
+    /// including any byte-order mark consumed when cleaning under a policy that strips
+    /// signatures.
+    InvalidEncoding(EncodingFailure, IngressInfo),
     /// The operation at this position in the recipe needs Unicode data that this build lacks
     /// for the recipe's edition.
     Unavailable { operation: usize },
@@ -76,7 +79,7 @@ pub enum TransformError {
 impl fmt::Display for TransformError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidEncoding(failure) => write!(out, "input not transformed: {failure}"),
+            Self::InvalidEncoding(failure, _) => write!(out, "input not transformed: {failure}"),
             Self::Unavailable { operation } => write!(
                 out,
                 "operation {} needs Unicode data this build lacks for the edition",
@@ -356,7 +359,16 @@ fn run<'a>(
     ) {
         IngressDecode::Decoded(decoded) => decoded.into_parts(),
         IngressDecode::InvalidEncoding(failure) => {
-            return Err(TransformError::InvalidEncoding(failure));
+            let signature = consumed_signature_on_invalid_encoding(
+                input,
+                IngressConfig { bom },
+                failure,
+                ORIGINAL,
+            );
+            return Err(TransformError::InvalidEncoding(
+                failure,
+                IngressInfo::of(input, signature),
+            ));
         }
         IngressDecode::Failed(ex) => return Err(fail(ex)),
     };

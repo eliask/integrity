@@ -9,8 +9,8 @@ use text_policy::check::Checked;
 use text_policy::inspection::INSPECTION_FORMAT;
 use text_policy::transform::TransformHistory;
 use text_policy::{
-    BomMode, Edition, EncodingFailure, Input, LimitBounds, Location, OffsetUnit, Policy,
-    SourceEncoding, Unit,
+    BomMode, Edition, EncodingFailure, IngressInfo, Input, LimitBounds, Location, OffsetUnit,
+    Policy, SourceEncoding, Unit,
 };
 
 use crate::records::{self, Style};
@@ -73,14 +73,14 @@ pub(crate) fn editions(out: &mut Sink<'_>) -> fmt::Result {
 pub(crate) fn encoding_failure(
     out: &mut Sink<'_>,
     failure: &EncodingFailure,
-    ingress: &Ingress,
+    ingress: &IngressInfo,
 ) -> fmt::Result {
     write!(
         out,
         "{{\"error\":\"{}\",\"format\":\"{INSPECTION_FORMAT}\",\"ingress\":",
         failure.kind().id()
     )?;
-    ingress.write(out)?;
+    records::ingress(out, ingress)?;
     out.write_str(",\"location\":")?;
     records::location(out, &Location::Exact(failure.location()))?;
     out.write_char('}')
@@ -91,10 +91,10 @@ pub(crate) fn encoding_failure(
 pub(crate) fn malformed_input(
     out: &mut Sink<'_>,
     failure: &EncodingFailure,
-    ingress: &Ingress,
+    ingress: &IngressInfo,
 ) -> fmt::Result {
     write!(out, "{{\"error\":\"{}\",\"ingress\":", failure.kind().id())?;
-    ingress.write(out)?;
+    records::ingress(out, ingress)?;
     out.write_str(",\"location\":")?;
     records::location(out, &Location::Exact(failure.location()))?;
     out.write_char('}')

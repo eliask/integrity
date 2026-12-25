@@ -450,7 +450,7 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>, stdout: &mut Stdout) -> 
                 .map_err(output_error)?;
             match outcome {
                 Ok(InspectionOutcome::Complete(_)) => 0,
-                Ok(InspectionOutcome::InvalidEncoding(_)) => 1,
+                Ok(InspectionOutcome::InvalidEncoding(..)) => 1,
                 Err(_) => 3,
             }
         }
@@ -748,7 +748,7 @@ fn write_result(
                 !inspection.occurrences().is_truncated()
             )?;
         }
-        Ok(InspectionOutcome::InvalidEncoding(failure)) => {
+        Ok(InspectionOutcome::InvalidEncoding(failure, _)) => {
             write!(out, ",\"outcome\":\"invalid-encoding\",\"reason\":")?;
             json_string(out, &failure.to_string())?;
             write!(out, ",\"counts_complete\":false}}")?;
@@ -903,7 +903,7 @@ impl Summary {
                     .or_default() += 1;
                 return;
             }
-            Ok(InspectionOutcome::InvalidEncoding(_)) => {
+            Ok(InspectionOutcome::InvalidEncoding(..)) => {
                 *entry
                     .incomplete
                     .entry("invalid_encoding".to_owned())
