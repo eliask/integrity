@@ -1,0 +1,5 @@
+The Linux text-inspect binary is statically linked with the GNU C Library (glibc), which is
+licensed under the GNU Lesser General Public License, version 2.1 or later
+(https://www.gnu.org/licenses/lgpl-2.1.html). The complete source of text-inspect is public
+under the MIT license at https://github.com/eliask/integrity, so you can relink the binary
+against a different version of glibc.

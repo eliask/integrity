@@ -5,7 +5,7 @@
 #
 #   packaging/library-packages.sh TARGET OUT_DIR
 #
-# - Linux jobs (TARGET *-unknown-linux-musl, the CLI's target) make two wheels for their CPU:
+# - Linux jobs (TARGET *-unknown-linux-gnu, the CLI's target) make two wheels for their CPU:
 #   manylinux2014, linking glibc 2.17 through cargo-zigbuild, and musllinux_1_2, built natively
 #   in the pinned pypa musllinux image, where auditwheel bundles libgcc_s, the unwinder the musl
 #   build links. auditwheel confirms both tags. The glibc 2.17 library carries the SONAME
@@ -45,9 +45,9 @@ smoke() {
 }
 
 case "$target" in
-    *-unknown-linux-musl)
+    *-unknown-linux-gnu)
         arch=${target%%-*}
-        gnu="$arch-unknown-linux-gnu"
+        gnu=$target
         tools="$RUNNER_TEMP/wheel-tools"
         "$PYTHON" -m venv "$tools"
         "$tools/bin/pip" install --quiet --require-hashes -r packaging/wheel-tools.txt
