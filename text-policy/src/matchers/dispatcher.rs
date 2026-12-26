@@ -1133,7 +1133,9 @@ impl<'r> FusedDispatcher<'r> {
         {
             let _ = boundaries.starts_cluster(last);
         }
-        if let Some((word_start, last_letter_end)) = trailing_ascii_word {
+        if let Some((word_start, last_letter_end)) = trailing_ascii_word
+            && (self.enabled_stateful & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0
+        {
             self.mixed_script
                 .seed_ascii_latin_word(word_start, last_letter_end);
             self.active_state_mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
@@ -1286,6 +1288,8 @@ impl<'r> FusedDispatcher<'r> {
 #[cfg(all(test, feature = "edition-u18"))]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use bounded_unicode::MajorCategory;
+
     use super::*;
     use crate::{Class, range_value};
 
@@ -1303,6 +1307,24 @@ mod tests {
         for ch in '\0'..=char::MAX {
             let facts = ScalarFacts::of(edition, ch);
             let classes = facts.classes;
+            if classes.is_empty() {
+                assert!(
+                    !matches!(
+                        ch,
+                        '\u{FEFF}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}'
+                    ),
+                    "special scalar U+{:04X} has empty classes",
+                    u32::from(ch)
+                );
+            }
+            if unicode.letter_scripts(ch).is_some() {
+                assert_eq!(
+                    unicode.major_category(ch),
+                    MajorCategory::Letter,
+                    "non-letter U+{:04X} has letter_scripts",
+                    u32::from(ch)
+                );
+            }
             let hits = stateless_hits(edition, ch, facts, all_stateless);
             let trig = stateful_trigger_mask(edition, ch, facts, all_stateful);
             let covered = hits | trig;

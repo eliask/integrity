@@ -882,6 +882,26 @@ impl Edition {
         )
     }
 
+    /// Effective scripts for a letter together with its inclusive code-point range `(start, end)`.
+    #[inline]
+    pub fn letter_scripts_range(&self, scalar: char) -> Option<(u32, u32, ScriptSet)> {
+        let table = self.backend.letter_scripts;
+        let cp = u32::from(scalar);
+        let next = table.partition_point(|&(start, _, _)| start <= cp);
+        let &(start, len_minus_1, set_idx) = next.checked_sub(1).and_then(|i| table.get(i))?;
+        let end = start.checked_add(u32::from(len_minus_1))?;
+        if cp <= end {
+            let set = self
+                .backend
+                .script_sets
+                .get(usize::from(set_idx))
+                .copied()?;
+            Some((start, end, set))
+        } else {
+            None
+        }
+    }
+
     /// Effective scripts for a combining mark, excluding Common and Inherited, under this edition.
     pub fn mark_scripts(&self, scalar: char) -> Option<ScriptSet> {
         script_range_value(self.backend.mark_scripts, self.backend.script_sets, scalar)
@@ -2418,6 +2438,7 @@ mod tests {
         );
         assert_eq!(edition.compose_pair('a', 'b').unwrap(), None);
         assert!(!edition.has_non_mark_ccc());
+        let mut letter_range = None;
         for ch in '\0'..=char::MAX {
             if edition.combining_class(ch) != 0 {
                 assert!(edition.is_mark(ch));
@@ -2429,6 +2450,22 @@ mod tests {
                 "U+{:04X}",
                 u32::from(ch)
             );
+            // Every scalar of a letter's range has the range and the letter's scripts, so a
+            // cache may keep the range.
+            let range = edition.letter_scripts_range(ch);
+            let cp = u32::from(ch);
+            if let Some((start, end, _)) = letter_range
+                && (start..=end).contains(&cp)
+            {
+                assert_eq!(range, letter_range, "U+{cp:04X}");
+            }
+            if let Some((start, end, set)) = range {
+                assert!(start <= cp && cp <= end);
+                assert_eq!(edition.letter_scripts(ch), Some(set));
+                letter_range = range;
+            } else {
+                assert_eq!(edition.letter_scripts(ch), None);
+            }
         }
         // Hangul syllables decompose solely into Jamo letters (never marks) via `decompose_hangul`.
         for cp in 0xAC00..=0xD7A3u32 {

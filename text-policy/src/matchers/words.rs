@@ -40,15 +40,29 @@ pub(crate) const GREEK_WITHOUT_LATIN_LOOKALIKE: &[char] = &[
     '\u{03C8}', // ψ GREEK SMALL LETTER PSI
 ];
 
+const GREEK_MASK_BASE: u32 = 0x0393;
+const GREEK_WITHOUT_LATIN_LOOKALIKE_MASK: u64 = {
+    let mut mask = 0u64;
+    let mut i = 0usize;
+    while i < GREEK_WITHOUT_LATIN_LOOKALIKE.len() {
+        #[allow(clippy::indexing_slicing)]
+        let bit = GREEK_WITHOUT_LATIN_LOOKALIKE[i] as u32 - GREEK_MASK_BASE;
+        assert!(bit < 64);
+        mask |= 1u64 << bit;
+        i += 1;
+    }
+    mask
+};
+
 /// The scripts a letter counts for in a word: its own, with Latin added for a Greek letter that
 /// looks like no Latin letter.
-fn word_scripts(edition: Edition, latin: ScriptSet, scalar: char) -> Option<ScriptSet> {
-    let scripts = edition.unicode().letter_scripts(scalar)?;
-    Some(if GREEK_WITHOUT_LATIN_LOOKALIKE.contains(&scalar) {
+fn adjust_greek_scripts(latin: ScriptSet, scalar: char, scripts: ScriptSet) -> ScriptSet {
+    let off = u32::from(scalar).wrapping_sub(GREEK_MASK_BASE);
+    if off < 64 && ((GREEK_WITHOUT_LATIN_LOOKALIKE_MASK >> off) & 1) != 0 {
         scripts.union(latin)
     } else {
         scripts
-    })
+    }
 }
 
 /// Transparent format characters that do not end a word for `mixed-script-words@1` or the
@@ -222,6 +236,7 @@ pub(crate) struct MixedScriptWordsMachine {
     unspaced: ScriptSet,
     cursive: ScriptSet,
     latin: ScriptSet,
+    last_letter_range: (u32, u32, ScriptSet),
     word: Option<WordState>,
     fork: Option<UnspacedFork>,
 }
@@ -242,9 +257,27 @@ impl MixedScriptWordsMachine {
             unspaced: tables.unspaced_scripts,
             cursive: tables.joining_scripts,
             latin: tables.scripts.latin,
+            last_letter_range: (u32::MAX, 0, ScriptSet::EMPTY),
             word: None,
             fork: None,
         }
+    }
+
+    fn cached_letter_scripts(&mut self, scalar: char) -> Option<ScriptSet> {
+        let cp = u32::from(scalar);
+        let (lo, hi, cached) = self.last_letter_range;
+        if cp >= lo && cp <= hi {
+            return Some(cached);
+        }
+        let (nlo, nhi, scripts) = self.edition.unicode().letter_scripts_range(scalar)?;
+        self.last_letter_range = (nlo, nhi, scripts);
+        Some(scripts)
+    }
+
+    #[inline]
+    fn cached_word_scripts(&mut self, scalar: char) -> Option<ScriptSet> {
+        let scripts = self.cached_letter_scripts(scalar)?;
+        Some(adjust_greek_scripts(self.latin, scalar, scripts))
     }
 
     fn emit_word(
@@ -350,8 +383,27 @@ impl RuleMachine for MixedScriptWordsMachine {
         }
 
         let edition = self.edition;
-        let scripts = word_scripts(edition, self.latin, scalar);
+        let scripts = if facts.major_category() == MajorCategory::Letter {
+            self.cached_word_scripts(scalar)
+        } else {
+            None
+        };
         let is_mark = facts.is_mark();
+
+        // Fast path: non-forked continuation of the exact same script.
+        if self.fork.is_none()
+            && !is_mark
+            && let Some(s) = scripts
+            && !s.is_empty()
+            && facts.joining_type() != JoiningType::JoinCausing
+            && let Some(word) = &mut self.word
+            && !word.failed
+            && word.possible_scripts == Some(s)
+            && word.latest == Some(s)
+        {
+            word.last_end = end;
+            return Ok(());
+        }
 
         if let Some(fork) = self.fork.as_mut() {
             if scripts.is_none() && !is_mark {
