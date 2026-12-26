@@ -1943,6 +1943,14 @@ enum ZwnjSideKind {
     Blocker,
 }
 
+/// One of the latest scalars as the non-joiner test reads it: its side kind, or the scalar, whose
+/// kind is worked out only if a U+200C comes within reach.
+#[derive(Clone, Copy)]
+enum ZwnjLeft {
+    Kind(ZwnjSideKind),
+    Scalar(char),
+}
+
 /// RLE-compressed contiguous run of `U+200C` scalars tracking `non_joiner_after_virama` and
 /// `non_joiner_in_arabic` context chunk-invariantly in O(1) memory.
 #[derive(Clone, Copy)]
@@ -2139,8 +2147,11 @@ struct ReviewState {
     pending_ascii_word: Option<PendingAsciiWord>,
 
     // ZWNJ boundary tracker.
-    prev_non_zwnj_is_virama: bool,
-    zwnj_left_win: [ZwnjSideKind; NON_JOINER_REACH + 1],
+    /// The latest scalar other than U+200C, whose being a virama a U+200C after it reads.
+    prev_non_zwnj: Option<char>,
+    /// A ring of the latest scalars, oldest at `zwnj_left_head`.
+    zwnj_left_win: [ZwnjLeft; NON_JOINER_REACH + 1],
+    zwnj_left_head: usize,
     zwnj_left_len: usize,
     zwnj_runs: VecDeque<ZwnjBoundaryRun>,
     zwnj_runs_cap: usize,
@@ -2348,8 +2359,9 @@ impl ReviewStream {
                 dir_mark_head_cap: 0,
                 last_dir_run: None,
                 pending_ascii_word: None,
-                prev_non_zwnj_is_virama: false,
-                zwnj_left_win: [ZwnjSideKind::Blocker; NON_JOINER_REACH + 1],
+                prev_non_zwnj: None,
+                zwnj_left_win: [ZwnjLeft::Kind(ZwnjSideKind::Blocker); NON_JOINER_REACH + 1],
+                zwnj_left_head: 0,
                 zwnj_left_len: 0,
                 zwnj_runs: VecDeque::new(),
                 zwnj_runs_cap: 0,
@@ -2636,8 +2648,10 @@ impl ReviewStream {
 
             let mut chars = rest.chars();
             let mut reenter: Option<&str> = None;
+            // Only a step changes the dispatcher here, so each step's closing starts open the next.
+            let mut open = self.dispatcher.open_wide_starts();
             while let Some(scalar) = chars.next() {
-                self.step_scalar_tier2(scalar)?;
+                open = self.step_scalar_tier2(scalar, open)?;
                 let rem = chars.as_str();
                 if rem.len() >= TIER1_REENTER_MIN
                     && self.can_enter_tier1()
@@ -2658,7 +2672,13 @@ impl ReviewStream {
         Ok(())
     }
 
-    fn step_scalar_tier2(&mut self, scalar: char) -> Result<(), Exhaustion> {
+    /// Review one scalar. `prev_open` is the dispatcher's open wide starts before it; the result
+    /// is the starts after it.
+    fn step_scalar_tier2(
+        &mut self,
+        scalar: char,
+        prev_open: OpenWideStarts,
+    ) -> Result<OpenWideStarts, Exhaustion> {
         let state = &mut self.state;
         let at = state.dec_offset;
         let len_utf8 = scalar.len_utf8();
@@ -2719,14 +2739,11 @@ impl ReviewStream {
         }
 
         // Save pre-step state.
-        let prev_open = self.dispatcher.open_wide_starts();
         let prev_outer_ws_open = prev_open.outer_ws.is_some();
         let prev_non_mark = state.prev_non_mark;
         let prev_non_mark_is_ld = state.prev_non_mark_is_ld;
         let prev_non_mark_is_letter = state.prev_non_mark_is_letter;
         let prev_non_mark_is_non_cjk_ld = state.prev_non_mark_is_non_cjk_ld;
-        let prev_non_zwnj_is_virama = state.prev_non_zwnj_is_virama;
-        let (zwnj_left_arabic, zwnj_left_dist) = state.current_zwnj_left();
 
         // Update outer_ws line-ending tracker.
         if !prev_outer_ws_open && matches!(scalar, '\n' | '\r') {
@@ -2884,30 +2901,39 @@ impl ReviewStream {
         // Update active wide start infos and word buffers.
         state.update_wide_starts_after_scalar(scalar, facts, snap, tag_ascii, prev_open, post_open);
 
-        // Update ZWNJ boundary tracker.
-        let side_kind = state.zwnj_side_kind(scalar, facts);
+        // Update ZWNJ boundary tracker. Neither the window nor the latest non-joiner has changed
+        // since the step began.
         if scalar == '\u{200C}' {
             if let Some(last) = state.zwnj_runs.back_mut()
                 && last.dec_end == at
             {
                 last.dec_end = end;
             } else {
+                let (left_arabic, left_dist) = state.current_zwnj_left();
                 let run = ZwnjBoundaryRun {
                     dec_start: at,
                     dec_end: end,
-                    after_virama: prev_non_zwnj_is_virama,
-                    left_arabic: zwnj_left_arabic,
-                    left_dist: zwnj_left_dist,
+                    after_virama: state.prev_non_zwnj_is_virama(),
+                    left_arabic,
+                    left_dist,
                     right_arabic: None,
                     right_dist: 0,
                 };
                 acct.push_tracked_deque(&mut state.zwnj_runs, &mut state.zwnj_runs_cap, run)?;
             }
         } else {
+            let side_kind = state
+                .zwnj_runs
+                .iter()
+                .any(|run| run.right_arabic.is_none())
+                .then(|| state.zwnj_side_kind(scalar, facts));
             for run in &mut state.zwnj_runs {
                 if run.right_arabic.is_some() {
                     continue;
                 }
+                let Some(side_kind) = side_kind else {
+                    break;
+                };
                 match side_kind {
                     ZwnjSideKind::ArabicLetter => {
                         run.right_arabic = Some(Some(true));
@@ -2926,9 +2952,9 @@ impl ReviewStream {
                     }
                 }
             }
-            state.prev_non_zwnj_is_virama = matchers::context::is_virama(state.edition, scalar);
+            state.prev_non_zwnj = Some(scalar);
         }
-        state.push_zwnj_left(side_kind);
+        state.push_zwnj_left(ZwnjLeft::Scalar(scalar));
         state.drain_pending_zwnj_debris(false, &mut acct)?;
 
         // Update prev_non_mark.
@@ -2987,7 +3013,7 @@ impl ReviewStream {
         state.drain_pending_wide_patches(false, wm, &mut acct)?;
         state.flush_safe_wide(false, &mut acct)?;
         state.prune_zwnj_and_extras(&mut acct);
-        Ok(())
+        Ok(post_open)
     }
 
     fn finish_inner(&mut self, ingress: IngressInfo) -> Result<Review, Exhaustion> {
@@ -3505,7 +3531,7 @@ impl ReviewState {
             } else {
                 ZwnjSideKind::Blocker
             };
-            self.push_zwnj_left(kind);
+            self.push_zwnj_left(ZwnjLeft::Kind(kind));
             self.last3_ascii = [self.last3_ascii[1], self.last3_ascii[2], Some(ch)];
             if b == b'\n' {
                 t_line += 1;
@@ -3528,7 +3554,7 @@ impl ReviewState {
         self.prev_non_mark_is_ld = last_ch.is_ascii_alphanumeric();
         self.prev_non_mark_is_letter = last_ch.is_ascii_alphabetic();
         self.prev_non_mark_is_non_cjk_ld = last_ch.is_ascii_alphanumeric();
-        self.prev_non_zwnj_is_virama = false;
+        self.prev_non_zwnj = Some(last_ch);
 
         let trailing_word = if consumed < len {
             self.materialize_pending_ascii_word()
@@ -3569,20 +3595,34 @@ impl ReviewState {
         }
     }
 
-    fn push_zwnj_left(&mut self, kind: ZwnjSideKind) {
-        if self.zwnj_left_len < self.zwnj_left_win.len() {
-            self.zwnj_left_win[self.zwnj_left_len] = kind;
+    fn push_zwnj_left(&mut self, entry: ZwnjLeft) {
+        let cap = self.zwnj_left_win.len();
+        if self.zwnj_left_len < cap {
+            self.zwnj_left_win[(self.zwnj_left_head + self.zwnj_left_len) % cap] = entry;
             self.zwnj_left_len += 1;
         } else {
-            self.zwnj_left_win.rotate_left(1);
-            self.zwnj_left_win[self.zwnj_left_win.len() - 1] = kind;
+            self.zwnj_left_win[self.zwnj_left_head] = entry;
+            self.zwnj_left_head = (self.zwnj_left_head + 1) % cap;
         }
     }
 
+    fn prev_non_zwnj_is_virama(&self) -> bool {
+        self.prev_non_zwnj
+            .is_some_and(|scalar| matchers::context::is_virama(self.edition, scalar))
+    }
+
     fn current_zwnj_left(&self) -> (Option<bool>, u8) {
+        let cap = self.zwnj_left_win.len();
         let mut dist = 0u8;
-        for i in (0..self.zwnj_left_len).rev() {
-            match self.zwnj_left_win[i] {
+        for back in 1..=self.zwnj_left_len {
+            let entry = self.zwnj_left_win[(self.zwnj_left_head + self.zwnj_left_len - back) % cap];
+            let kind = match entry {
+                ZwnjLeft::Kind(kind) => kind,
+                ZwnjLeft::Scalar(scalar) => {
+                    self.zwnj_side_kind(scalar, ScalarFacts::of(self.edition, scalar))
+                }
+            };
+            match kind {
                 ZwnjSideKind::ArabicLetter => return (Some(true), dist),
                 ZwnjSideKind::OtherLetter => return (Some(false), dist),
                 ZwnjSideKind::Passed => dist = dist.saturating_add(1),
@@ -3882,11 +3922,15 @@ impl ReviewState {
             self.word_b_prev_track = None;
         }
         let mut set_slot = |idx: usize, start: Option<usize>, reason: Reason| {
-            self.open_wide_tracks[idx] = match (self.open_wide_tracks[idx], start) {
-                (Some(tr), Some(s)) if tr.start == s => Some(tr),
-                (_, Some(s)) => Some(seed_track(s, reason)),
-                _ => None,
+            let Some(slot) = self.open_wide_tracks.get_mut(idx) else {
+                return;
             };
+            match (slot.as_ref().map(|tr| tr.start), start) {
+                (Some(open), Some(s)) if open == s => {}
+                (_, Some(s)) => *slot = Some(seed_track(s, reason)),
+                (Some(_), None) => *slot = None,
+                (None, None) => {}
+            }
         };
         set_slot(0, post.line_end_ws, Reason::LineEndWhitespace);
         set_slot(1, post.outer_ws, Reason::OuterWhitespace);
@@ -3933,7 +3977,9 @@ impl ReviewState {
             });
             !is_cjk
         } else {
-            unicode.general_category(scalar) == Some(GeneralCategory::Nd)
+            // Nd is a Number category, so only a number needs the full category.
+            facts.major_category() == MajorCategory::Number
+                && unicode.general_category(scalar) == Some(GeneralCategory::Nd)
         }
     }
 
@@ -5075,7 +5121,7 @@ impl ReviewState {
                 }
             }
         } else {
-            Some(self.prev_non_zwnj_is_virama)
+            Some(self.prev_non_zwnj_is_virama())
         }
     }
 
