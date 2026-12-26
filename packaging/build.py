@@ -30,6 +30,13 @@ SHIM = ROOT / "packaging/npm/text-inspect.js"
 SOURCE_URL = "https://github.com/eliask/integrity"
 SUMMARY = "Inspect text for characters that deserve attention, check it against a text policy, or compare two texts."
 LICENSE_EXPRESSION = "MIT AND Unicode-3.0"
+
+
+def platform_license(target: str) -> str:
+    """The license of a platform package: the Linux binary also holds statically linked glibc."""
+    return f"{LICENSE_EXPRESSION} AND LGPL-2.1-or-later" if "-linux-" in target else LICENSE_EXPRESSION
+
+
 # The package page on PyPI and npm.
 DESCRIPTION = f"""# text-inspect
 
@@ -111,7 +118,7 @@ def record_hash(data: bytes) -> str:
 
 
 def write_wheel(out: Path, version: str, tags: list[str], program: str, binary: bytes,
-                notices: dict[str, bytes]) -> Path:
+                notices: dict[str, bytes], license_expression: str) -> Path:
     # The binary goes in the wheel's scripts directory, which installers put on PATH as is.
     dist = f"text_inspect-{version}.dist-info"
     metadata = "".join(
@@ -121,7 +128,7 @@ def write_wheel(out: Path, version: str, tags: list[str], program: str, binary: 
             "Name: text-inspect",
             f"Version: {version}",
             f"Summary: {SUMMARY}",
-            f"License-Expression: {LICENSE_EXPRESSION}",
+            f"License-Expression: {license_expression}",
             *[f"License-File: {name}" for name in notices],
             f"Project-URL: Source, {SOURCE_URL}",
             "Description-Content-Type: text/markdown",
@@ -179,14 +186,14 @@ def platform(archive: Path, out: Path) -> None:
         "name": name,
         "version": version,
         "description": f"The text-inspect {version} binary for {target}, used by the text-inspect package.",
-        "license": LICENSE_EXPRESSION,
+        "license": platform_license(target),
         "repository": repository(),
         "os": [os_name],
         "cpu": [cpu],
         "preferUnplugged": True,
     }
     out.mkdir(parents=True, exist_ok=True)
-    wheel = write_wheel(out, version, tags, program, binary, notices)
+    wheel = write_wheel(out, version, tags, program, binary, notices, platform_license(target))
     npm = write_npm(out, name, version, [
         ("package.json", manifest(package), 0o644),
         (f"bin/{program}", binary, 0o755),
@@ -286,6 +293,20 @@ def self_test() -> None:
         out = work / "dist"
         platform(good_arc, out)
         main("1.0.0", out)
+
+        # Only the Linux archive's packages declare the glibc license.
+        for target, lgpl in (("x86_64-unknown-linux-gnu", True), ("aarch64-unknown-linux-gnu", True),
+                             ("aarch64-apple-darwin", False), ("x86_64-pc-windows-msvc", False)):
+            if ("LGPL-2.1-or-later" in platform_license(target)) != lgpl:
+                raise SystemExit(f"self-test: wrong license for {target}: {platform_license(target)}")
+        linux_wheel = next(out.glob("*.whl"))
+        with zipfile.ZipFile(linux_wheel) as z:
+            metadata = z.read("text_inspect-1.0.0.dist-info/METADATA").decode()
+        if "License-Expression: MIT AND Unicode-3.0 AND LGPL-2.1-or-later\n" not in metadata:
+            raise SystemExit("self-test: the Linux wheel lacks the LGPL term")
+        with tarfile.open(next(out.glob("*-text-inspect-linux-*.tgz"))) as npm:
+            if json.load(npm.extractfile("package/package.json"))["license"] != "MIT AND Unicode-3.0 AND LGPL-2.1-or-later":
+                raise SystemExit("self-test: the Linux npm package lacks the LGPL term")
         wheel = next(out.glob("*.whl"))
         script_entry = "text_inspect-1.0.0.data/scripts/text-inspect"
 
@@ -306,7 +327,7 @@ def self_test() -> None:
         # Valid RECORD for wrong binary -> binary mismatch.
         wrong_bin = work / "wrongbin"
         wrong_bin.mkdir()
-        wrong_whl = write_wheel(wrong_bin, "1.0.0", ["manylinux_2_17_x86_64"], "text-inspect", b"wrong", {"LICENSE": b"MIT\n"})
+        wrong_whl = write_wheel(wrong_bin, "1.0.0", ["manylinux_2_17_x86_64"], "text-inspect", b"wrong", {"LICENSE": b"MIT\n"}, LICENSE_EXPRESSION)
         require_exit(
             lambda: verify_wheel(wrong_whl, script_entry, good_bin),
             "is not the archive's binary with mode 755",
