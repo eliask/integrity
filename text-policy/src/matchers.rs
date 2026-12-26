@@ -26,7 +26,7 @@ mod scalars;
 mod separators;
 mod tags;
 mod whitespace;
-mod words;
+pub(crate) mod words;
 
 pub(crate) use context::is_direction_mark as is_direction_mark_pub;
 pub(crate) use core::rule_bit;

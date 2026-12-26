@@ -10,6 +10,7 @@ pub mod c1;
 pub mod catalogue;
 pub mod changes;
 pub mod check;
+mod compiled_skim;
 mod coordinates;
 pub mod describe;
 mod diagnostics;

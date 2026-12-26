@@ -229,6 +229,8 @@ pub(crate) struct CompiledPlan {
     /// `prelim_trigger_mask` of each ASCII scalar under these preliminary repairs, so admission
     /// looks it up instead of testing every repair's triggers per scalar.
     pub(crate) prelim_ascii_triggers: [u16; 128],
+    #[allow(dead_code)]
+    pub(crate) skim: std::sync::Arc<crate::compiled_skim::CompiledSkim>,
 }
 
 impl CompiledPlan {
@@ -321,6 +323,10 @@ impl CompiledPlan {
             *slot = prelim_trigger_mask(edition, scalar, facts, enabled_prelim);
         }
 
+        let skim = std::sync::Arc::new(crate::compiled_skim::CompiledSkim::for_policy(
+            edition, repertoire, rules,
+        ));
+
         Self {
             edition,
             ingress: IngressConfig { bom },
@@ -338,6 +344,7 @@ impl CompiledPlan {
             min_limits,
             clean_field_kind,
             prelim_ascii_triggers,
+            skim,
         }
     }
 

@@ -779,6 +779,293 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
     )
 
 
+def _emoji_bmp_starters(data):
+    """Exact BMP set matching bounded_unicode::Edition::is_emoji_starter."""
+    from generate_properties import points
+    starters = set()
+    for fname in ("emoji-sequences.txt", "emoji-zwj-sequences.txt"):
+        for field, *_ in rows(data, fname):
+            for seq in points(field):
+                cp = ord(seq[0])
+                if cp < 0x10000:
+                    starters.add(cp)
+    for field, style, *_ in rows(data, "emoji-variation-sequences.txt"):
+        (seq,) = points(field)
+        cp = ord(seq[0])
+        if cp < 0x10000:
+            starters.add(cp)
+    for field, _status in rows(data, "emoji-test.txt"):
+        (seq,) = points(field)
+        cp = ord(seq[0])
+        if cp < 0x10000:
+            starters.add(cp)
+    return starters
+
+
+def compiled_skim_tables(data, out, unicode_data, masks, styled):
+    """Emit shared 64-byte leaf pages and 1024-entry top maps for prose@1, label@1, source@1,
+    and review@1, gated on emoji-data + ivd-data."""
+    from generate_properties import joining_values, normalization_row_fields, scripts as gp_scripts
+
+    aliases, primary, extensions = gp_scripts(data)
+    joining = joining_values(data)
+    major = bytearray(LIMIT)
+    marks = bytearray(LIMIT)
+    width = bytearray(LIMIT)
+    for start, end, _, category, fields in unicode_data:
+        g = {"L": 1, "M": 2, "N": 3, "P": 4, "S": 5, "Z": 6}.get(category[0], 0)
+        if g:
+            major[start:end + 1] = bytes([g]) * (end + 1 - start)
+        if category.startswith("M"):
+            marks[start:end + 1] = b"\1" * (end + 1 - start)
+        if start == end and fields[2].partition(" ")[0] in ("<wide>", "<narrow>"):
+            width[start] = 1
+    _, ccc_idx, nfd_resets, nfd_marks, _, _, can_compose_second = normalization_row_fields(
+        data, unicode_data, marks
+    )
+    gb = property_values([
+        (*span(field), prop) for field, prop, *_ in rows(data, "GraphemeBreakProperty.txt")
+    ], ("CR", "LF", "Control", "L", "V", "LV", "LVT", "T", "Extend", "ZWJ",
+        "SpacingMark", "Prepend", "Regional_Indicator"))
+    incb = property_values([
+        (*span(field), value)
+        for field, prop, *values in rows(data, "DerivedCoreProperties.txt")
+        if prop == "InCB" for value in values
+    ], ("Linker", "Extend", "Consonant"))
+    ep = property_values([
+        (*span(field), key)
+        for field, key, *_ in rows(data, "emoji-data.txt")
+        if key == "Extended_Pictographic"
+    ])
+    ny = property_values([
+        (*span(field), key)
+        for field, key, *_ in rows(data, "DerivedNormalizationProps.txt")
+        if key == "NFC_QC"
+    ])
+    emoji_starters = _emoji_bmp_starters(data)
+    compat_notes = bytearray(LIMIT)
+    white_space = CLASSES["White_Space"]
+    emoji_prop = property_values([
+        (*span(field), key) for field, key, *_ in rows(data, "emoji-data.txt") if key == "Emoji"
+    ])
+    for _, cp, _, _, fields in unicode_data:
+        tag = fields[2].partition(" ")[0]
+        if not tag.startswith("<") or tag in ("<wide>", "<narrow>", "<noBreak>"):
+            continue
+        if styled[cp] or cp in STYLED_ALLOWED or cp in ORDINARY_COMPATIBILITY:
+            continue
+        if masks[cp] & white_space or emoji_prop[cp]:
+            continue
+        compat_notes[cp] = 1
+
+    greek_no_lookalike = {
+        0x0393, 0x0394, 0x0398, 0x039B, 0x039E, 0x03A0, 0x03A3, 0x03A6, 0x03A8, 0x03A9,
+        0x03B4, 0x03B6, 0x03B8, 0x03BB, 0x03BC, 0x03BE, 0x03C0, 0x03C6, 0x03C8,
+    }
+    sg_map = {
+        "Latn": 0, "Cyrl": 1, "Grek": 2, "Hani": 5, "Hira": 6, "Kana": 6,
+        "Deva": 7, "Beng": 8, "Thai": 9, "Khmr": 10, "Hebr": 11, "Tibt": 12,
+        "Ethi": 13, "Mymr": 14,
+    }
+    cc_bit = CLASSES["Cc"]
+    cf_bit = CLASSES["Cf"]
+    co_bit = CLASSES["Co"]
+    cn_bit = CLASSES["Cn"]
+    nc_bit = CLASSES["Noncharacter_Code_Point"]
+    bidi_bit = CLASSES["Bidi_Control"]
+    di_bit = CLASSES["Default_Ignorable_Code_Point"]
+    ws_bit = CLASSES["White_Space"]
+    tag_bit = CLASSES["Tag_Payload"]
+
+    pages = []
+    page_map = {}
+
+    def intern(raw):
+        top = []
+        for p in range(1024):
+            blk = bytes(raw[p * 64:(p + 1) * 64])
+            pid = page_map.get(blk)
+            if pid is None:
+                pid = len(pages)
+                page_map[blk] = pid
+                pages.append(blk)
+            top.append(pid)
+        return top
+
+    def build(
+        check_ms, check_exc_marks, check_det_marks, check_nfc, check_styled,
+        check_ligs, check_ctrl_no_lf, check_src_ctrl, check_cr, check_lf,
+        check_ws_rules, check_inv, check_debris, check_dir, check_soft,
+        check_hyph, check_wj, check_sp_var, check_nonstd, check_blank_sub,
+        check_emoji, check_repl, check_pua, review_mode,
+    ):
+        raw = bytearray(65536)
+        for cp in range(65536):
+            if 0xD800 <= cp <= 0xDFFF:
+                continue
+            if cp == 0x20:
+                raw[cp] = 1
+                continue
+            if cp == 0x0A:
+                if not check_lf:
+                    raw[cp] = 2
+                continue
+            if cp == 0x09:
+                tab_ok = not review_mode and not check_ctrl_no_lf and not check_ws_rules
+                if tab_ok:
+                    raw[cp] = 3
+                continue
+            m = masks[cp]
+            mc = major[cp]
+            if (
+                ((check_pua and (m & co_bit)) or (m & (cn_bit | nc_bit | bidi_bit | tag_bit)))
+                or ((review_mode or check_ctrl_no_lf or check_src_ctrl) and (m & cc_bit))
+                or (check_cr and cp == 0x0D)
+                or ((check_lf or review_mode) and cp in (0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029))
+                or ((check_inv or check_debris) and (m & (cf_bit | di_bit)))
+                or (check_dir and cp in (0x200E, 0x200F, 0x061C))
+                or (check_soft and cp == 0xAD)
+                or (check_hyph and cp in (0x2010, 0x2011))
+                or (check_wj and cp == 0x2060)
+                or cp == 0xFFFC
+                or (check_repl and cp == 0xFFFD)
+                or (check_blank_sub and cp == 0x2800)
+                or (check_nonstd and cp in (0x2028, 0x2029, 0x1680, 0x3000))
+                or (check_sp_var and (cp in (0x00A0, 0x202F, 0x205F, 0x3000) or 0x2000 <= cp <= 0x200A))
+                or (check_ws_rules and ((m & ws_bit) or mc == 6))
+            ):
+                continue
+            if (check_styled or review_mode) and cp in (0xB2, 0xB3):
+                continue
+            if check_styled and styled[cp]:
+                continue
+            if check_ligs and 0xFB00 <= cp <= 0xFB06:
+                continue
+            if review_mode and compat_notes[cp]:
+                continue
+            is_ascii_emoji_base = cp in (0x23, 0x2A, *range(0x30, 0x3A))
+            if check_emoji and not is_ascii_emoji_base and cp in emoji_starters:
+                continue
+            if check_emoji and is_ascii_emoji_base and not review_mode:
+                continue
+            if not is_ascii_emoji_base and (check_inv or check_det_marks) and cp in emoji_starters:
+                continue
+            if check_nfc and (ny[cp] or ccc_idx[cp] or can_compose_second[cp]):
+                continue
+            if not check_nfc and ccc_idx[cp]:
+                continue
+            if check_exc_marks and not marks[cp] and nfd_marks[cp] > 3:
+                continue
+            is_ext = gb[cp] in (9, 11)
+            is_neutral = (gb[cp] == 0 and ep[cp] == 0 and incb[cp] == 0)
+            if marks[cp]:
+                if (
+                    ccc_idx[cp] == 0 and ny[cp] == 0 and can_compose_second[cp] == 0
+                    and nfd_resets[cp] == 0 and nfd_marks[cp] == 1 and is_ext
+                    and not (m & (cf_bit | di_bit)) and not is_neutral
+                ):
+                    opts = extensions.get(cp, frozenset((primary[cp],)))
+                    if len(opts) == 1:
+                        s = next(iter(opts))
+                        if s in sg_map:
+                            raw[cp] = 64 + sg_map[s]
+                continue
+            if is_ext:
+                continue
+            if 0xAC00 <= cp <= 0xD7A3:
+                raw[cp] = 6
+                continue
+            if not is_neutral:
+                if mc != 1 or not (gb[cp] == 0 and ep[cp] == 0 and incb[cp] == 3):
+                    continue
+            if mc == 1:
+                if joining[cp] == 1:
+                    continue
+                opts = extensions.get(cp, frozenset((primary[cp],)))
+                concrete = opts - {"Zyyy", "Zinh"}
+                if not concrete:
+                    continue
+                if check_ms and cp in greek_no_lookalike:
+                    continue
+                if concrete == {"Arab"}:
+                    sg = 3 if joining[cp] in (2, 3) else 4
+                elif len(concrete) == 1 and next(iter(concrete)) in sg_map:
+                    sg = sg_map[next(iter(concrete))]
+                elif concrete == {"Hira", "Kana"}:
+                    sg = 6
+                elif not check_ms:
+                    sg = 15
+                else:
+                    continue
+                if nfd_marks[cp] > 0:
+                    raw[cp] = 48 + sg
+                elif not is_neutral:
+                    raw[cp] = 32 + sg
+                else:
+                    raw[cp] = 16 + sg
+                continue
+            if not is_neutral:
+                continue
+            if mc == 3 or cp in (0x5F, 0xFF3F):
+                raw[cp] = 5
+            else:
+                raw[cp] = 4
+        return intern(raw)
+
+    # prose@1
+    prose_top = build(
+        check_ms=False, check_exc_marks=True, check_det_marks=True, check_nfc=True,
+        check_styled=False, check_ligs=False, check_ctrl_no_lf=True, check_src_ctrl=False,
+        check_cr=True, check_lf=False, check_ws_rules=True, check_inv=True, check_debris=True,
+        check_dir=False, check_soft=False, check_hyph=False, check_wj=False, check_sp_var=False,
+        check_nonstd=True, check_blank_sub=False, check_emoji=False, check_repl=True,
+        check_pua=True, review_mode=False,
+    )
+    # label@1
+    label_top = build(
+        check_ms=True, check_exc_marks=True, check_det_marks=True, check_nfc=True,
+        check_styled=True, check_ligs=True, check_ctrl_no_lf=True, check_src_ctrl=False,
+        check_cr=True, check_lf=True, check_ws_rules=True, check_inv=True, check_debris=True,
+        check_dir=True, check_soft=True, check_hyph=True, check_wj=True, check_sp_var=True,
+        check_nonstd=True, check_blank_sub=True, check_emoji=False, check_repl=True,
+        check_pua=True, review_mode=False,
+    )
+    # source@1
+    source_top = build(
+        check_ms=False, check_exc_marks=False, check_det_marks=False, check_nfc=False,
+        check_styled=False, check_ligs=False, check_ctrl_no_lf=False, check_src_ctrl=True,
+        check_cr=False, check_lf=False, check_ws_rules=False, check_inv=True, check_debris=False,
+        check_dir=True, check_soft=True, check_hyph=False, check_wj=True, check_sp_var=False,
+        check_nonstd=True, check_blank_sub=True, check_emoji=False, check_repl=False,
+        check_pua=False, review_mode=False,
+    )
+    # review@1
+    review_top = build(
+        check_ms=True, check_exc_marks=True, check_det_marks=True, check_nfc=True,
+        check_styled=True, check_ligs=False, check_ctrl_no_lf=False, check_src_ctrl=False,
+        check_cr=True, check_lf=False, check_ws_rules=True, check_inv=True, check_debris=True,
+        check_dir=True, check_soft=True, check_hyph=True, check_wj=True, check_sp_var=True,
+        check_nonstd=True, check_blank_sub=True, check_emoji=True, check_repl=True,
+        check_pua=True, review_mode=True,
+    )
+    assert len(pages) <= 65536
+    cfg = 'all(feature = "emoji-data", feature = "ivd-data")'
+    out.write(f"\n#[cfg({cfg})]\n#[rustfmt::skip]\npub(super) static SKIM_PAGES: &[[u8; 64]] = &[\n")
+    for leaf in pages:
+        out.write("    [\n")
+        for off in range(0, 64, 16):
+            out.write("        " + ", ".join(f"{b}" for b in leaf[off:off + 16]) + ",\n")
+        out.write("    ],\n")
+    out.write("];\n")
+    for name, top in (
+        ("SKIM_PROSE_TOP", prose_top),
+        ("SKIM_LABEL_TOP", label_top),
+        ("SKIM_SOURCE_TOP", source_top),
+        ("SKIM_REVIEW_TOP", review_top),
+    ):
+        chunked_table(out, name, "u16", (f"{v}" for v in top), 16, cfg=cfg)
+
+
 def generate(data, out):
     out.write("// Generated by text-policy/tools/generate_policy.py.\n")
     out.write("\nuse crate::DecompositionTag;\n\n")
@@ -793,6 +1080,7 @@ def generate(data, out):
     ligature_table(out, unicode_data)
     compatibility_table(out, unicode_data, masks, styled, emoji)
     repertoire_tables(data, out, unicode_data, masks, styled)
+    compiled_skim_tables(data, out, unicode_data, masks, styled)
 
 
 def write_edition(out, data):

@@ -76,6 +76,16 @@ pub(crate) struct PolicyTables {
     pub(crate) singleton_clean_mid: &'static [u16],
     pub(crate) singleton_clean_pages: &'static [u8],
     pub(crate) singleton_clean_values: &'static [u16],
+    #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+    pub(crate) skim_pages: &'static [[u8; 64]],
+    #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+    pub(crate) skim_prose_top: Option<&'static [u16]>,
+    #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+    pub(crate) skim_label_top: Option<&'static [u16]>,
+    #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+    pub(crate) skim_source_top: Option<&'static [u16]>,
+    #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+    pub(crate) skim_review_top: Option<&'static [u16]>,
 }
 
 /// One installed edition: its Unicode backend and its policy tables.
@@ -340,6 +350,16 @@ macro_rules! install {
                 singleton_clean_mid: crate::$tables::SINGLETON_CLEAN_MID,
                 singleton_clean_pages: crate::$tables::SINGLETON_CLEAN_PAGES,
                 singleton_clean_values: crate::$tables::SINGLETON_CLEAN_VALUES,
+                #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+                skim_pages: crate::$tables::SKIM_PAGES,
+                #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+                skim_prose_top: Some(crate::$tables::SKIM_PROSE_TOP),
+                #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+                skim_label_top: Some(crate::$tables::SKIM_LABEL_TOP),
+                #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+                skim_source_top: Some(crate::$tables::SKIM_SOURCE_TOP),
+                #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+                skim_review_top: Some(crate::$tables::SKIM_REVIEW_TOP),
             },
         );
     };
