@@ -401,7 +401,7 @@ where
         return Ok(());
     };
     for (offset, c) in chars {
-        if tables::combining_class_in(backend, c) == 0 && !backend.is_nfc_not_yes(c) {
+        if crate::ScalarProps(backend.common_props.lookup(c)).is_nfc_starter_yes() {
             visit_segment(
                 backend,
                 text.get(start..offset)

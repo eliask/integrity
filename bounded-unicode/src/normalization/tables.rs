@@ -8,17 +8,12 @@ use super::NormalizationError;
 use crate::EditionBackend;
 
 #[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
-#[path = "combining_class.rs"]
-mod combining_class;
-#[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
 #[path = "composition.rs"]
 mod composition;
 #[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
 #[path = "decomposition.rs"]
 mod decomposition;
 
-#[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
-pub(crate) use combining_class::CANONICAL_COMBINING_CLASS;
 #[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
 pub(crate) use composition::COMPOSITION;
 #[cfg(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only))]
@@ -39,14 +34,8 @@ fn checked_scalar(table: &'static str, index: usize, value: u32) -> Result<(), N
 
 #[inline]
 pub(crate) fn combining_class_in(backend: &EditionBackend, ch: char) -> u8 {
-    let codepoint = ch as u32;
-    backend
-        .canonical_combining_class
-        .binary_search_by_key(&codepoint, |&entry| entry >> 8)
-        .ok()
-        .and_then(|index| backend.canonical_combining_class.get(index))
-        .and_then(|&entry| u8::try_from(entry & 0xFF).ok())
-        .unwrap_or(0)
+    let props = crate::ScalarProps(backend.common_props.lookup(ch));
+    backend.common_props.ccc_value(props)
 }
 
 #[inline]

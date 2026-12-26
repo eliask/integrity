@@ -13,13 +13,8 @@ const NON_NFC_SMALL_CAP: usize = 64;
 
 /// Conservative trigger predicate for `non-nfc@1`.
 #[inline]
-pub(crate) fn non_nfc_trigger(edition: Edition, scalar: char, facts: ScalarFacts) -> bool {
-    let unicode = edition.unicode();
-    !facts.is_nfc_quick_check_yes()
-        || facts.is_mark()
-        || (unicode.has_non_mark_ccc()
-            && !scalar.is_ascii()
-            && unicode.combining_class(scalar) != 0)
+pub(crate) fn non_nfc_trigger(_edition: Edition, _scalar: char, facts: ScalarFacts) -> bool {
+    !facts.props.is_nfc_starter_yes() || facts.props.can_compose_second()
 }
 
 /// Resumable match-only `RuleMachine` for `non-nfc@1`.
@@ -226,16 +221,18 @@ impl RuleMachine for NonNfcMachine {
         acct: &mut Accounting<'_>,
         emit: &mut RuleSink<'_>,
     ) -> Result<(), Exhaustion> {
-        let is_starter_yes =
-            facts.is_nfc_quick_check_yes() && self.edition.unicode().combining_class(scalar) == 0;
+        let is_starter_yes = facts.props.is_nfc_starter_yes();
         if is_starter_yes {
             self.flush_segment(acct, emit)?;
             return Ok(());
         }
         if !self.in_segment
             && let Some(prev) = ctx.prev
-            && self.edition.unicode().is_nfc_quick_check_yes(prev)
-            && self.edition.unicode().combining_class(prev) == 0
+            && self
+                .edition
+                .unicode()
+                .scalar_props(prev)
+                .is_nfc_starter_yes()
         {
             // Seed the segment with the preceding NFC_QC=Yes starter (which was skipped while idle).
             self.push_seg_char(prev, ctx.prev_start, start, acct)?;

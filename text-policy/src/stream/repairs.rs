@@ -1954,8 +1954,7 @@ impl NonNfcRepair {
         acct: &mut Accounting<'_>,
         emit: &mut RepairSink<'_>,
     ) -> Result<(), Exhaustion> {
-        let is_starter_yes =
-            facts.is_nfc_quick_check_yes() && self.edition.unicode().combining_class(scalar) == 0;
+        let is_starter_yes = facts.props.is_nfc_starter_yes();
         if is_starter_yes {
             if let Some((prev, _, prev_start)) = self.pending_starter.take() {
                 emit_keep_char(prev_start, prev, acct, emit)?;

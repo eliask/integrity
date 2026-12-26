@@ -595,30 +595,63 @@ const MEMO_SLOTS: usize = 64;
 /// compatibility character.
 #[derive(Clone, Copy)]
 struct ScalarMemo {
-    /// The scalar. Every slot starts with the memo of U+0000, which only slot 0 can be asked for.
-    key: u32,
-    facts: ScalarFacts,
     triggers: u64,
     hits: u64,
-    emoji_starter: bool,
-    compatibility_note: bool,
+    props: bounded_unicode::ScalarProps,
+    /// The scalar. Every slot starts with the memo of U+0000, which only slot 0 can be asked for.
+    key: u32,
+    flags: u8,
 }
+
+const MEMO_GRAPHEME_EXTENDER: u8 = 1 << 0;
+const MEMO_EMOJI_STARTER: u8 = 1 << 1;
+const MEMO_COMPAT_NOTE: u8 = 1 << 2;
 
 const _: () = assert!(std::mem::size_of::<ScalarMemo>() <= 32);
 
 impl ScalarMemo {
     fn of(edition: Edition, scalar: char) -> Self {
         let facts = ScalarFacts::of(edition, scalar);
+        let mut flags = 0u8;
+        if facts.grapheme_extender {
+            flags |= MEMO_GRAPHEME_EXTENDER;
+        }
+        if edition.unicode().is_emoji_starter(scalar) {
+            flags |= MEMO_EMOJI_STARTER;
+        }
+        if !scalar.is_ascii()
+            && (range_value(edition.tables().compatibility_notes, scalar)
+                || matches!(scalar, '\u{00B2}' | '\u{00B3}'))
+        {
+            flags |= MEMO_COMPAT_NOTE;
+        }
         Self {
-            key: u32::from(scalar),
-            facts,
             triggers: stateful_trigger_mask(edition, scalar, facts, STEP3_STATEFUL_MASK),
             hits: stateless_hits(edition, scalar, facts, STATELESS_RULES_MASK),
-            emoji_starter: edition.unicode().is_emoji_starter(scalar),
-            compatibility_note: !scalar.is_ascii()
-                && (range_value(edition.tables().compatibility_notes, scalar)
-                    || matches!(scalar, '\u{00B2}' | '\u{00B3}')),
+            props: facts.props,
+            key: u32::from(scalar),
+            flags,
         }
+    }
+
+    #[inline]
+    const fn facts(self) -> ScalarFacts {
+        ScalarFacts {
+            props: self.props,
+            classes: crate::Classes::from_scalar_classes(self.props.scalar_classes()),
+            grapheme_extender: (self.flags & MEMO_GRAPHEME_EXTENDER) != 0,
+            is_cluster_start: false,
+        }
+    }
+
+    #[inline]
+    const fn emoji_starter(self) -> bool {
+        (self.flags & MEMO_EMOJI_STARTER) != 0
+    }
+
+    #[inline]
+    const fn compatibility_note(self) -> bool {
+        (self.flags & MEMO_COMPAT_NOTE) != 0
     }
 }
 
@@ -724,8 +757,8 @@ impl<'r> FusedDispatcher<'r> {
     pub(crate) fn is_compatibility_note(&self, scalar: char) -> bool {
         let key = u32::from(scalar);
         match self.memo.get(key as usize % MEMO_SLOTS) {
-            Some(slot) if slot.key == key => slot.compatibility_note,
-            _ => ScalarMemo::of(self.edition, scalar).compatibility_note,
+            Some(slot) if slot.key == key => slot.compatibility_note(),
+            _ => ScalarMemo::of(self.edition, scalar).compatibility_note(),
         }
     }
 
@@ -977,7 +1010,7 @@ impl<'r> FusedDispatcher<'r> {
         let has_stateless = self.enabled_stateless != 0;
 
         let memo = self.memo(scalar);
-        let mut facts = memo.facts;
+        let mut facts = memo.facts();
         if let Some(boundaries) = &mut self.boundaries {
             facts.is_cluster_start = boundaries.starts_cluster_props(facts.props);
         }
@@ -1072,7 +1105,7 @@ impl<'r> FusedDispatcher<'r> {
         // `stateful_trigger_mask` for this scalar and its `facts`: the memo's scalar-only part,
         // and `invisibles@1`'s trigger on an emoji starter that starts a cluster.
         let mut triggers = memo.triggers;
-        if facts.is_cluster_start && memo.emoji_starter {
+        if facts.is_cluster_start && memo.emoji_starter() {
             triggers |= rule_bit(RuleId::INVISIBLES_V1);
         }
         let wake = (triggers | self.active_state_mask) & self.enabled_stateful;
@@ -1456,10 +1489,7 @@ mod tests {
                 );
             }
             // Hangul syllables decompose solely into Jamo letters (never combining marks).
-            if unicode.is_mark(ch)
-                || (!('\u{AC00}'..='\u{D7A3}').contains(&ch)
-                    && unicode.decomposition_values(ch).unwrap().is_some())
-            {
+            if unicode.scalar_props(ch).nfd_mark_count() > 0 {
                 assert_ne!(
                     covered & rule_bit(RuleId::EXCESSIVE_MARKS_V1),
                     0,

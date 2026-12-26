@@ -262,6 +262,7 @@ def property_values(entries, values=None):
 def grapheme_dfa_and_classes(data, out, gb, ep, incb):
     triples = sorted(set(zip(gb, ep, incb)))
     assert len(triples) <= 32, len(triples)
+    assert triples[0] == (0, 0, 0), triples[0]
     triple_to_class = {triple: i for i, triple in enumerate(triples)}
     gclass = bytearray(triple_to_class[t] for t in zip(gb, ep, incb))
 
@@ -362,27 +363,129 @@ def grapheme_dfa_and_classes(data, out, gb, ep, incb):
     return gclass
 
 
-def common_props_tables(out, masks, major_cat, joining, marks, gclass, nfc_not_yes):
+def normalization_row_fields(data, unicode_data, marks):
+    ccc = bytearray(LIMIT)
+    decomp = {}
+    for start, end, _, _, fields in unicode_data:
+        cval = int(fields[0])
+        if start != end:
+            assert cval == 0, (hex(start), hex(end), cval)
+            assert not fields[2] or fields[2].startswith("<"), (hex(start), hex(end), fields[2])
+            continue
+        if cval:
+            ccc[start] = cval
+        if fields[2] and not fields[2].startswith("<"):
+            decomp[start] = [int(x, 16) for x in fields[2].split()]
+
+    exclusions = set()
+    for field, prop, *_ in rows(data, "DerivedNormalizationProps.txt"):
+        if prop == "Full_Composition_Exclusion":
+            start, end = span(field)
+            exclusions.update(range(start, end + 1))
+
+    can_compose_first = bytearray(LIMIT)
+    can_compose_second = bytearray(LIMIT)
+    for cp, parts in decomp.items():
+        if len(parts) == 2 and cp not in exclusions and ccc[parts[0]] == 0:
+            can_compose_first[parts[0]] = 1
+            can_compose_second[parts[1]] = 1
+    # Algorithmic Hangul L+V and LV+T composition.
+    for cp in range(0x1100, 0x1113):
+        can_compose_first[cp] = 1
+    for cp in range(0x1161, 0x1176):
+        can_compose_second[cp] = 1
+    for cp in range(0xAC00, 0xD7A4, 28):
+        can_compose_first[cp] = 1
+    for cp in range(0x11A8, 0x11C3):
+        can_compose_second[cp] = 1
+
+    # Memoize recursive NFD B/M pattern per code point.
+    pat_cache = {}
+
+    def nfd_pat(cp):
+        cached = pat_cache.get(cp)
+        if cached is not None:
+            return cached
+        parts = decomp.get(cp)
+        if parts is None:
+            pat = "M" if marks[cp] else "B"
+        else:
+            pat = "".join(nfd_pat(p) for p in parts)
+        assert "B" not in pat.lstrip("B"), (hex(cp), pat)
+        assert pat.count("M") <= 3, (hex(cp), pat)
+        pat_cache[cp] = pat
+        return pat
+
+    distinct_ccc = sorted(set(ccc))
+    assert distinct_ccc[0] == 0 and len(distinct_ccc) <= 64, distinct_ccc
+    ccc_map = {val: i for i, val in enumerate(distinct_ccc)}
+    ccc_idx = bytearray(ccc_map[val] for val in ccc)
+
+    nfd_resets = bytearray(LIMIT)
+    nfd_marks = bytearray(LIMIT)
+    has_decomp = bytearray(LIMIT)
+    for cp in range(LIMIT):
+        if cp in decomp:
+            has_decomp[cp] = 1
+            pat = nfd_pat(cp)
+            nfd_resets[cp] = 1 if pat[0] == "B" else 0
+            nfd_marks[cp] = pat.count("M")
+        elif marks[cp]:
+            nfd_marks[cp] = 1
+        else:
+            nfd_resets[cp] = 1
+
+    return distinct_ccc, ccc_idx, nfd_resets, nfd_marks, has_decomp, can_compose_first, can_compose_second
+
+
+def common_props_tables(
+    out,
+    masks,
+    major_cat,
+    joining,
+    marks,
+    gclass,
+    nfc_not_yes,
+    distinct_ccc,
+    ccc_idx,
+    nfd_resets,
+    nfd_marks,
+    has_decomp,
+    can_compose_first,
+    can_compose_second,
+):
     assert max(masks) < (1 << 13)
     assert max(major_cat) < (1 << 3)
     assert max(joining) < (1 << 3)
     assert max(marks) <= 1
     assert max(gclass) < (1 << 5)
     assert max(nfc_not_yes) <= 1
+    assert max(ccc_idx) < (1 << 6)
+    assert max(nfd_resets) <= 1
+    assert max(nfd_marks) < (1 << 2)
+    assert max(has_decomp) <= 1
+    assert max(can_compose_first) <= 1
+    assert max(can_compose_second) <= 1
 
-    basic = array("I", (
+    basic = array("Q", (
         masks[cp]
         | (major_cat[cp] << 13)
         | (joining[cp] << 16)
         | (marks[cp] << 19)
         | (gclass[cp] << 20)
         | (nfc_not_yes[cp] << 25)
+        | (ccc_idx[cp] << 26)
+        | (nfd_resets[cp] << 32)
+        | (nfd_marks[cp] << 33)
+        | (has_decomp[cp] << 35)
+        | (can_compose_first[cp] << 36)
+        | (can_compose_second[cp] << 37)
         for cp in range(LIMIT)
     ))
     leaf_map = {}
     row_ids = array("B", (leaf_map.setdefault(v, len(leaf_map)) for v in basic))
     leaf_values = list(leaf_map)
-    assert len(leaf_values) <= 256
+    assert len(leaf_values) <= 256, len(leaf_values)
 
     page_size = 16
     group_size = 32
@@ -419,10 +522,11 @@ def common_props_tables(out, masks, major_cat, joining, marks, gclass, nfc_not_y
         r = leaf_pages[(p << 4) | (cp & 15)]
         assert leaf_values[r] == basic[cp]
 
+    chunked_table(out, "CCC_VALUES", "u8", (f"{v}" for v in distinct_ccc), 16)
     chunked_table(out, "COMMON_PROPS_TOP", "u8", (f"{v}" for v in top), 16)
     chunked_table(out, "COMMON_PROPS_MID", "u16", (f"{v}" for v in mid_groups), 12)
     chunked_table(out, "COMMON_PROPS_PAGES", "u8", (f"{v}" for v in leaf_pages), 16)
-    chunked_table(out, "COMMON_PROPS_LEAF", "u32", (f"0x{v:08X}" for v in leaf_values), 8)
+    chunked_table(out, "COMMON_PROPS_LEAF", "u64", (f"0x{v:010X}" for v in leaf_values), 4)
 
 
 def annex_c(data):
@@ -842,7 +946,10 @@ def generate(data, out):
     gclass = grapheme_dfa_and_classes(
         data, out, grapheme_break, extended_pictographic, indic_conjunct_break
     )
-    common_props_tables(out, masks, major_categories, joining, marks, gclass, nfc_not_yes)
+    norm_fields = normalization_row_fields(data, unicode_data, marks)
+    common_props_tables(
+        out, masks, major_categories, joining, marks, gclass, nfc_not_yes, *norm_fields
+    )
     variation_tables(data, out)
     emoji_tables(data, out)
 

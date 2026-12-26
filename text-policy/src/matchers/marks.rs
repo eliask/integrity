@@ -37,12 +37,12 @@ pub(super) fn visit_nfd_leaves(
 
 /// Trigger predicate for `excessive-marks@1`.
 #[inline]
-pub(crate) fn excessive_marks_trigger(edition: Edition, scalar: char, facts: ScalarFacts) -> bool {
-    facts.is_mark()
-        || (!scalar.is_ascii()
-            && edition
-                .unicode()
-                .has_non_hangul_canonical_decomposition(scalar))
+pub(crate) fn excessive_marks_trigger(
+    _edition: Edition,
+    _scalar: char,
+    facts: ScalarFacts,
+) -> bool {
+    facts.props.nfd_mark_count() != 0
 }
 
 /// Seven or more consecutive combining marks after canonical decomposition, spanning the scalars
@@ -75,33 +75,37 @@ impl ExcessiveMarksMachine {
 impl RuleMachine for ExcessiveMarksMachine {
     fn push_scalar(
         &mut self,
-        scalar: char,
-        _facts: ScalarFacts,
+        _scalar: char,
+        facts: ScalarFacts,
         _ctx: &SharedContext,
         start: usize,
         _end: usize,
         acct: &mut Accounting<'_>,
         emit: &mut RuleSink<'_>,
     ) -> Result<(), Exhaustion> {
-        let edition = self.edition;
-        let unicode = edition.unicode();
-        visit_nfd_leaves(edition, scalar, 0, &mut |leaf| {
-            if unicode.is_mark(leaf) {
-                self.run_start.get_or_insert(start);
-                self.mark_count += 1;
+        let _ = self.edition;
+        let resets = facts.props.nfd_resets_mark_run();
+        let marks = usize::from(facts.props.nfd_mark_count());
+        if resets {
+            if self.mark_count > MAX_CONSECUTIVE_NFD_MARKS {
+                let run_start = self.run_start.ok_or(Exhaustion::Internal)?;
+                emit(
+                    Event::complete(run_start..start, MatchKind::ExcessiveMarks),
+                    acct,
+                )?;
+            }
+            if marks > 0 {
+                self.run_start = Some(start);
+                self.mark_count = marks;
             } else {
-                if self.mark_count > MAX_CONSECUTIVE_NFD_MARKS {
-                    let run_start = self.run_start.ok_or(Exhaustion::Internal)?;
-                    emit(
-                        Event::complete(run_start..start, MatchKind::ExcessiveMarks),
-                        acct,
-                    )?;
-                }
                 self.mark_count = 0;
                 self.run_start = None;
             }
-            Ok(())
-        })
+        } else if marks > 0 {
+            self.run_start.get_or_insert(start);
+            self.mark_count += marks;
+        }
+        Ok(())
     }
 
     fn finish(

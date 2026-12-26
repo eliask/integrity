@@ -162,7 +162,7 @@ def check_shared_normalization(ucd: Path, scratch: Path) -> None:
         check=True,
     )
     subprocess.run([str(generator), str(ucd), str(scratch / "normalization-out")], check=True)
-    for name in ("combining_class.rs", "decomposition.rs", "composition.rs"):
+    for name in ("decomposition.rs", "composition.rs"):
         committed = ROOT / "bounded-unicode/src/normalization" / name
         if (scratch / "normalization-out" / name).read_bytes() != committed.read_bytes():
             raise SystemExit(f"the fixture's {name} differs from edition 1's, which it shares")

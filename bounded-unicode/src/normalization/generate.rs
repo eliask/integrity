@@ -237,19 +237,6 @@ fn write_tables(
 ) -> Result<(), String> {
     fs::create_dir_all(output_dir).map_err(|error| format!("{}: {error}", output_dir.display()))?;
 
-    let mut combining_class = String::from(
-        "// Generated from Unicode 18.0.0 UnicodeData.txt; do not edit by hand.\n\
-#![allow(missing_docs)]\n\n\
-// Packed as (codepoint << 8) | combining_class.\n\
-#[rustfmt::skip]\n\
-pub(crate) static CANONICAL_COMBINING_CLASS: &[u32] = &[\n",
-    );
-    for (&codepoint, &class) in &data.combining_classes {
-        let packed = (codepoint << 8) | u32::from(class);
-        writeln!(combining_class, "    0x{packed:X},").unwrap();
-    }
-    combining_class.push_str("];\n");
-
     let mut decomposition_keys = String::from(
         "// Generated from Unicode 18.0.0 UnicodeData.txt; do not edit by hand.\n\
 #![allow(missing_docs)]\n\n\
@@ -261,14 +248,22 @@ pub(crate) static CANONICAL_DECOMPOSITION_KEYS: &[u32] = &[\n",
     );
     let mut flattened = Vec::new();
     for &(codepoint, ref values) in &data.decompositions {
-        let offset = u16::try_from(flattened.len())
-            .map_err(|_| format!("decomposition char table exceeds u16::MAX: {}", flattened.len()))?;
+        let offset = u16::try_from(flattened.len()).map_err(|_| {
+            format!(
+                "decomposition char table exceeds u16::MAX: {}",
+                flattened.len()
+            )
+        })?;
         writeln!(decomposition_keys, "    0x{codepoint:X},").unwrap();
         writeln!(decomposition_offsets, "    {offset},").unwrap();
         flattened.extend(values.iter().copied());
     }
-    let end_offset = u16::try_from(flattened.len())
-        .map_err(|_| format!("decomposition char table exceeds u16::MAX: {}", flattened.len()))?;
+    let end_offset = u16::try_from(flattened.len()).map_err(|_| {
+        format!(
+            "decomposition char table exceeds u16::MAX: {}",
+            flattened.len()
+        )
+    })?;
     writeln!(decomposition_offsets, "    {end_offset},\n];").unwrap();
     let mut decomposition = decomposition_keys;
     decomposition.push_str("];\n");
@@ -319,7 +314,6 @@ pub(crate) static COMPOSITION: &[u64] = &[\n",
     }
     composition.push_str("];\n");
 
-    write(output_dir.join("combining_class.rs"), combining_class)?;
     write(output_dir.join("decomposition.rs"), decomposition)?;
     write(output_dir.join("composition.rs"), composition)?;
     Ok(())
