@@ -14,9 +14,12 @@ const NON_NFC_SMALL_CAP: usize = 64;
 /// Conservative trigger predicate for `non-nfc@1`.
 #[inline]
 pub(crate) fn non_nfc_trigger(edition: Edition, scalar: char, facts: ScalarFacts) -> bool {
+    let unicode = edition.unicode();
     !facts.is_nfc_quick_check_yes()
         || facts.is_mark()
-        || (!scalar.is_ascii() && edition.unicode().combining_class(scalar) != 0)
+        || (unicode.has_non_mark_ccc()
+            && !scalar.is_ascii()
+            && unicode.combining_class(scalar) != 0)
 }
 
 /// Resumable match-only `RuleMachine` for `non-nfc@1`.

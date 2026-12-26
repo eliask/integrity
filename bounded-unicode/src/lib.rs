@@ -380,6 +380,8 @@ pub(crate) struct EditionBackend {
     pub canonical_decomposition_keys: &'static [u32],
     pub canonical_decomposition_offsets: &'static [u16],
     pub canonical_decomposition_chars: &'static [u32],
+    pub decomp_bmp_pages: [u64; 4],
+    pub has_non_mark_ccc: bool,
     pub composition: &'static [u64],
     pub modern_hangul_lead: fn(char) -> bool,
     pub compose_hangul: fn(char, char) -> Result<Option<char>, normalization::NormalizationError>,
@@ -459,6 +461,64 @@ const fn build_emoji_bmp_pages(
     pages
 }
 
+#[cfg_attr(
+    not(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only)),
+    allow(dead_code)
+)]
+#[allow(clippy::indexing_slicing)] // All indices are explicitly bounds-checked below.
+const fn build_decomp_bmp_pages(keys: &[u32]) -> [u64; 4] {
+    let mut pages = [0u64; 4];
+    let mut i = 0usize;
+    while i < keys.len() {
+        let cp = keys[i];
+        if cp < 0x10000 {
+            let page = (cp >> 8) as usize;
+            pages[page / 64] |= 1u64 << (page % 64);
+        }
+        i += 1;
+    }
+    pages
+}
+
+#[cfg_attr(
+    not(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only)),
+    allow(dead_code)
+)]
+#[allow(clippy::indexing_slicing)] // All indices are bounds-checked via table lengths.
+const fn has_non_mark_ccc_paged(
+    top: &[u8],
+    mid: &[u16],
+    pages: &[u8],
+    leaf: &[u32],
+    ccc: &[u32],
+) -> bool {
+    let mut i = 0usize;
+    while i < ccc.len() {
+        let entry = ccc[i];
+        if (entry & 0xFF) != 0 {
+            let cp = (entry >> 8) as usize;
+            let top_idx = cp >> 9;
+            if top_idx >= top.len() {
+                return true;
+            }
+            let mid_idx = ((top[top_idx] as usize) << 5) | ((cp >> 4) & 0x1F);
+            if mid_idx >= mid.len() {
+                return true;
+            }
+            let page_idx = ((mid[mid_idx] as usize) << 4) | (cp & 0x0F);
+            if page_idx >= pages.len() {
+                return true;
+            }
+            let leaf_idx = pages[page_idx] as usize;
+            if leaf_idx >= leaf.len() || (leaf[leaf_idx] & (1 << 19)) == 0 {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// The backend of an edition whose generated tables are in modules `$properties` and `$names`
 /// in scope and whose normalization tables are in `$normalization`, with its name and anatomy
 /// table statics. Every edition uses this one definition, so editions differ only in their tables.
@@ -516,6 +576,16 @@ macro_rules! edition_backend {
                 $($normalization)::+::CANONICAL_DECOMPOSITION_OFFSETS,
             canonical_decomposition_chars:
                 $($normalization)::+::CANONICAL_DECOMPOSITION_CHARS,
+            decomp_bmp_pages: crate::build_decomp_bmp_pages(
+                $($normalization)::+::CANONICAL_DECOMPOSITION_KEYS,
+            ),
+            has_non_mark_ccc: crate::has_non_mark_ccc_paged(
+                $properties::COMMON_PROPS_TOP,
+                $properties::COMMON_PROPS_MID,
+                $properties::COMMON_PROPS_PAGES,
+                $properties::COMMON_PROPS_LEAF,
+                $($normalization)::+::CANONICAL_COMBINING_CLASS,
+            ),
             composition: $($normalization)::+::COMPOSITION,
             modern_hangul_lead: $($normalization)::+::unicode_modern_hangul_lead,
             compose_hangul: $($normalization)::+::unicode_compose_hangul,
@@ -1046,12 +1116,38 @@ impl Edition {
         emoji::text_presentation_base_in(self.backend, scalar)
     }
 
+    /// Whether this edition has any non-mark scalar with nonzero `Canonical_Combining_Class`.
+    #[inline]
+    pub fn has_non_mark_ccc(&self) -> bool {
+        self.backend.has_non_mark_ccc
+    }
+
+    /// Whether `scalar` has a non-Hangul canonical decomposition in this edition.
+    pub fn has_non_hangul_canonical_decomposition(&self, scalar: char) -> bool {
+        let cp = u32::from(scalar);
+        if cp < 0x10000 {
+            let page = (cp >> 8) as usize;
+            if let Some(&word) = self.backend.decomp_bmp_pages.get(page >> 6)
+                && (word & (1u64 << (page & 63))) == 0
+            {
+                return false;
+            }
+        }
+        self.backend
+            .canonical_decomposition_keys
+            .binary_search(&cp)
+            .is_ok()
+    }
+
     /// Whether `scalar` can start a listed emoji sequence or registered text-presentation pair.
     #[inline]
     pub fn is_emoji_starter(&self, scalar: char) -> bool {
         #[cfg(feature = "emoji")]
         {
             let cp = u32::from(scalar);
+            if cp < 0x00A9 && !matches!(cp, 0x23 | 0x2A | 0x30..=0x39) {
+                return false;
+            }
             if cp < 0x10000 {
                 let page = (cp >> 8) as usize;
                 let word = match page / 64 {
@@ -1513,6 +1609,8 @@ mod tests {
         canonical_decomposition_keys: TEST_DECOMPOSITION_KEYS,
         canonical_decomposition_offsets: TEST_DECOMPOSITION_OFFSETS,
         canonical_decomposition_chars: TEST_DECOMPOSITION_CHARS,
+        decomp_bmp_pages: [u64::MAX; 4],
+        has_non_mark_ccc: true,
         composition: TEST_COMPOSITION,
         modern_hangul_lead: test_modern_hangul_lead,
         compose_hangul: test_compose_hangul,
@@ -2319,5 +2417,28 @@ mod tests {
             Some('\u{AC00}')
         );
         assert_eq!(edition.compose_pair('a', 'b').unwrap(), None);
+        assert!(!edition.has_non_mark_ccc());
+        for ch in '\0'..=char::MAX {
+            if edition.combining_class(ch) != 0 {
+                assert!(edition.is_mark(ch));
+            }
+            assert_eq!(
+                edition.has_non_hangul_canonical_decomposition(ch),
+                !('\u{AC00}'..='\u{D7A3}').contains(&ch)
+                    && edition.decomposition_values(ch).unwrap().is_some(),
+                "U+{:04X}",
+                u32::from(ch)
+            );
+        }
+        // Hangul syllables decompose solely into Jamo letters (never marks) via `decompose_hangul`.
+        for cp in 0xAC00..=0xD7A3u32 {
+            let ch = char::from_u32(cp).unwrap();
+            let (vals, len) = (edition.backend.decompose_hangul)(ch).unwrap();
+            for &v in vals.iter().take(len) {
+                let sub = char::from_u32(v).unwrap();
+                assert!(!edition.is_mark(sub));
+                assert!(edition.decomposition_values(sub).unwrap().is_none());
+            }
+        }
     }
 }
