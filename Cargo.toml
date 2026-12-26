@@ -5,6 +5,10 @@ resolver = "2"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "warn"
+meta_variable_misuse = "warn"
+unused_lifetimes = "warn"
+explicit_outlives_requirements = "warn"
 # The edition matrix compiles a test-only fixture edition with these (text-policy/tests/edition-matrix).
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(edition_fixture)", "cfg(edition_fixture_unicode_only)"] }
 
@@ -31,6 +35,28 @@ dbg_macro = "warn"
 mem_forget = "warn"
 exit = "warn"
 indexing_slicing = "warn"
+# Pointer hygiene for FFI and future unsafe SIMD modules (all 0 findings today).
+as_ptr_cast_mut = "warn"
+ptr_as_ptr = "warn"
+transmute_ptr_to_ptr = "warn"
+fn_to_numeric_cast_any = "warn"
+# Correctness guards with 0 findings today.
+debug_assert_with_mut_call = "warn"
+empty_drop = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+lossy_float_literal = "warn"
+float_cmp_const = "warn"
+# Allocation and copy hygiene beyond clippy::perf (all 0 findings today).
+cloned_instead_of_copied = "warn"
+inefficient_to_string = "warn"
+implicit_clone = "warn"
+flat_map_option = "warn"
+collection_is_never_read = "warn"
+large_types_passed_by_value = "warn"
+manual_memcpy = "warn"
+unnecessary_box_returns = "warn"
+zero_sized_map_values = "warn"
+clone_on_ref_ptr = "warn"
 
 [profile.dev]
 incremental = true
