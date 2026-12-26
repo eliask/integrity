@@ -5,7 +5,6 @@
 use bounded_unicode::ScriptSet;
 
 use super::Event;
-use super::context::resolve_script_set;
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use crate::accounting::Accounting;
 use crate::{Class, Edition, Exhaustion, MatchKind};
@@ -94,7 +93,7 @@ impl BlankSubstitutesMachine {
     pub(crate) fn new(edition: Edition) -> Self {
         Self {
             edition,
-            egyptian: resolve_script_set(edition, &["Egyp"]),
+            egyptian: edition.tables().scripts.egyptian,
             run: BlankRun::Idle,
         }
     }

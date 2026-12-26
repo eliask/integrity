@@ -995,6 +995,18 @@ pub(crate) const fn output_info() -> SourceInfo {
     feature = "pack-cyrillic-text",
     feature = "pack-east-asian-text"
 ))]
+mod surface_parity;
+
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "emoji-data",
+    feature = "pack-arabic-script",
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
+))]
 mod tests {
     #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 

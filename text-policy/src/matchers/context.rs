@@ -118,19 +118,18 @@ pub(crate) fn non_joiner_unresolved(
     if is_chillu(previous) {
         return Some(Unresolved::Chillu);
     }
-    let olck = resolve_script_set(edition, &["Olck"]);
+    let named = &edition.tables().scripts;
     if unicode
         .letter_scripts(previous)
-        .is_some_and(|scripts| scripts.intersects(olck))
+        .is_some_and(|scripts| scripts.intersects(named.ol_chiki))
     {
         return Some(Unresolved::OlChiki);
     }
-    let sinh = resolve_script_set(edition, &["Sinh"]);
     if is_sinhala_vowel_sign(previous)
         && mark_base.is_some_and(|letter| {
             unicode
                 .letter_scripts(letter)
-                .is_some_and(|scripts| scripts.intersects(sinh))
+                .is_some_and(|scripts| scripts.intersects(named.sinhala))
         })
     {
         return Some(Unresolved::SinhalaVowelSign);
@@ -194,19 +193,9 @@ pub(crate) fn zwsp_classify_with_after(
 /// Whether the U+200C is orthographic; helper definitions kept after removing `NonJoinerScan`.
 fn joining_side_scripts(edition: Edition, before: char) -> Option<ScriptSet> {
     if matches!(before, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}') {
-        return Some(resolve_script_set(edition, &["Arab"]));
+        return Some(edition.tables().scripts.arabic);
     }
     edition.unicode().letter_scripts(before)
-}
-
-pub(crate) fn resolve_script_set(edition: Edition, names: &[&str]) -> ScriptSet {
-    let mut set = ScriptSet::EMPTY;
-    for &name in names {
-        if let Some(script) = edition.unicode().script_from_name(name) {
-            set = set.insert(script);
-        }
-    }
-    set
 }
 
 const fn in_zero_width_run(scalar: char) -> bool {
@@ -223,13 +212,11 @@ pub(crate) enum ZeroWidthSpaceContext {
 }
 
 fn is_word_break(edition: Edition, before: Option<char>, after: Option<char>) -> bool {
-    let unicode = edition.unicode();
-    let se_asian = resolve_script_set(edition, &["Thai", "Khmr", "Laoo", "Mymr"]);
-    let japanese = resolve_script_set(edition, &["Hani", "Hira", "Kana"]);
-    let kana = resolve_script_set(edition, &["Hira", "Kana"]);
     let (Some(before), Some(after)) = (before, after) else {
         return false;
     };
+    let unicode = edition.unicode();
+    let named = &edition.tables().scripts;
     let before_scripts = unicode
         .letter_scripts(before)
         .or_else(|| unicode.mark_scripts(before));
@@ -237,10 +224,11 @@ fn is_word_break(edition: Edition, before: Option<char>, after: Option<char>) ->
     let (Some(before_scripts), Some(after_scripts)) = (before_scripts, after_scripts) else {
         return false;
     };
-    (before_scripts.intersects(se_asian) && after_scripts.intersects(se_asian))
-        || (before_scripts.intersects(japanese)
-            && after_scripts.intersects(japanese)
-            && (before_scripts.intersects(kana) || after_scripts.intersects(kana)))
+    (before_scripts.intersects(named.southeast_asian)
+        && after_scripts.intersects(named.southeast_asian))
+        || (before_scripts.intersects(named.japanese)
+            && after_scripts.intersects(named.japanese)
+            && (before_scripts.intersects(named.kana) || after_scripts.intersects(named.kana)))
 }
 
 pub(crate) const fn is_jamo_separation(before: Option<char>, after: Option<char>) -> bool {
@@ -288,7 +276,7 @@ pub(crate) fn is_mark_after_joiner(
     next: Option<char>,
 ) -> bool {
     let unicode = edition.unicode();
-    let arabic = resolve_script_set(edition, &["Arab"]);
+    let arabic = edition.tables().scripts.arabic;
     base.is_some_and(|base| {
         unicode
             .letter_scripts(base)
@@ -306,14 +294,6 @@ pub(crate) fn is_mark_after_joiner(
                 .mark_scripts(next)
                 .is_some_and(|scripts| scripts.intersects(arabic))
     })
-}
-
-/// The CJK scripts: Han, Hiragana, Katakana, Hangul and Bopomofo.
-pub(crate) const CJK_SCRIPTS: [&str; 5] = ["Hani", "Hira", "Kana", "Hang", "Bopo"];
-
-/// The CJK scripts resolved for `edition`.
-pub(crate) fn cjk_scripts(edition: Edition) -> ScriptSet {
-    resolve_script_set(edition, &CJK_SCRIPTS)
 }
 
 /// CJK punctuation that counts as CJK context for U+3000.

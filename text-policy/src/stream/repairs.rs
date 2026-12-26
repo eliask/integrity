@@ -15,7 +15,7 @@ use bounded_unicode::{NormalizationScratch, ScriptSet, grapheme};
 use crate::accounting::{Accounting, AccountingMatchMeter};
 use crate::admission::MAX_LOCATION_SPANS;
 use crate::matchers::context::{
-    CJK_PUNCTUATION, ZeroWidthSpaceContext, cjk_scripts, in_zero_width_run_pub, is_fullwidth_ascii,
+    CJK_PUNCTUATION, ZeroWidthSpaceContext, in_zero_width_run_pub, is_fullwidth_ascii,
     is_jamo_separation, is_line_break, is_word_joining_window, non_joiner_unresolved,
     opens_text_pub, passed_by_debris_test_pub, zwsp_classify_with_after,
 };
@@ -1278,7 +1278,7 @@ impl SpaceVariantsRepair {
     pub(crate) fn new(edition: Edition) -> Self {
         Self {
             edition,
-            cjk_scripts: cjk_scripts(edition),
+            cjk_scripts: edition.tables().scripts.cjk,
             pending: None,
         }
     }
