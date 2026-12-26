@@ -3663,11 +3663,121 @@ fn review_note_from_outcome(
     })
 }
 
+/// Returns `true` iff every byte in `bytes` belongs to `{TAB, LF, 0x20..=0x7E}` or forms a
+/// complete `CR LF` pair (carrying a trailing `CR` in `prev_cr`). On such text, `review@1`
+/// guarantees zero class 1..=4 warnings (only typography/layout classes 5..=6 can match).
+fn is_review_warning_free_ascii(bytes: &[u8], prev_cr: &mut bool) -> bool {
+    let mut start = 0usize;
+    if *prev_cr {
+        if bytes.is_empty() {
+            return true;
+        }
+        if bytes.first() != Some(&b'\n') {
+            return false;
+        }
+        *prev_cr = false;
+        start = 1;
+    }
+    let rest = bytes.get(start..).unwrap_or(&[]);
+    let (blocks, tail) = rest.as_chunks::<32>();
+    for block in blocks {
+        let mut ok = !*prev_cr;
+        for &b in block {
+            ok &= (0x20..=0x7E).contains(&b) | (b == b'\n') | (b == b'\t');
+        }
+        if !ok {
+            for &b in block {
+                if *prev_cr {
+                    if b != b'\n' {
+                        return false;
+                    }
+                    *prev_cr = false;
+                } else if b == b'\r' {
+                    *prev_cr = true;
+                } else if !((0x20..=0x7E).contains(&b) || b == b'\n' || b == b'\t') {
+                    return false;
+                }
+            }
+        }
+    }
+    for &b in tail {
+        if *prev_cr {
+            if b != b'\n' {
+                return false;
+            }
+            *prev_cr = false;
+        } else if b == b'\r' {
+            *prev_cr = true;
+        } else if !((0x20..=0x7E).contains(&b) || b == b'\n' || b == b'\t') {
+            return false;
+        }
+    }
+    true
+}
+
 /// Stream a regular file on disk through `ReviewStream` to produce a `render::ReviewNote`.
 fn review_note_stream_file(
     args: &Args,
     edition: Edition,
     source: &Source<'_>,
+    read_buf: &mut [u8],
+) -> Option<render::ReviewNote> {
+    review_note_stream_file_mode(args, edition, source, read_buf, Medium::File, 0)
+}
+
+fn review_note_stream_file_mode(
+    args: &Args,
+    edition: Edition,
+    source: &Source<'_>,
+    read_buf: &mut [u8],
+    medium: Medium,
+    skip_bytes: usize,
+) -> Option<render::ReviewNote> {
+    let path = if !source.stdin && source.path == "-" {
+        OsStr::new("./-")
+    } else {
+        source.path
+    };
+    let mut file = File::open(Path::new(path)).ok()?;
+    let request = match ReviewRequest::new(edition, medium) {
+        Ok(req) => req.shown(0),
+        Err(err) => return Some(render::ReviewNote::Unfinished(err.to_string())),
+    };
+    let opts = args.review_stream_options();
+    let mut rev = ReviewStream::new(request, args.encoding.to_stream_encoding(), opts);
+    let mut to_skip = skip_bytes;
+    loop {
+        let n = match file.read(read_buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Some(render::ReviewNote::Unfinished(io_words(&err))),
+        };
+        let Some(mut chunk) = read_buf.get(..n) else {
+            continue;
+        };
+        if to_skip > 0 {
+            let cut = to_skip.min(chunk.len());
+            to_skip -= cut;
+            chunk = chunk.get(cut..).unwrap_or(&[]);
+            if chunk.is_empty() {
+                continue;
+            }
+        }
+        if let Err(err) = rev.feed(chunk) {
+            return review_note_from_outcome(args, source, Err(err), DEFAULT_STREAM_STORAGE_BYTES);
+        }
+    }
+    review_note_from_outcome(args, source, rev.finish(), DEFAULT_STREAM_STORAGE_BYTES)
+}
+
+/// Replay `AdmitStream::new_str` over a regular file strictly to compute `pass_review` when a
+/// repaired stream turned out to contain non-safe ASCII after chunk 0.
+fn review_note_replay_admitted(
+    args: &Args,
+    policy: &Policy,
+    source: &Source<'_>,
+    stream_opts: StreamOptions,
     read_buf: &mut [u8],
 ) -> Option<render::ReviewNote> {
     let path = if !source.stdin && source.path == "-" {
@@ -3676,12 +3786,26 @@ fn review_note_stream_file(
         source.path
     };
     let mut file = File::open(Path::new(path)).ok()?;
-    let request = match ReviewRequest::new(edition, Medium::File) {
+    let request = match ReviewRequest::new(policy.edition(), Medium::String) {
         Ok(req) => req.shown(0),
         Err(err) => return Some(render::ReviewNote::Unfinished(err.to_string())),
     };
-    let opts = args.review_stream_options();
-    let mut rev = ReviewStream::new(request, args.encoding.to_stream_encoding(), opts);
+    let mut rev = ReviewStream::utf8(request, args.review_stream_options());
+    let mut rev_err: Option<OperationError> = None;
+    let mut cb = |text: &str| -> Result<(), OperationError> {
+        if rev_err.is_none()
+            && let Err(err) = rev.feed_str(text)
+        {
+            rev_err = Some(err);
+        }
+        Ok(())
+    };
+    let mut stream = AdmitStream::new_str(
+        policy,
+        args.encoding.to_stream_encoding(),
+        stream_opts.with_output_bytes(u64::MAX),
+        &mut cb,
+    );
     loop {
         let n = match file.read(read_buf) {
             Ok(0) => break,
@@ -3690,12 +3814,19 @@ fn review_note_stream_file(
             Err(err) => return Some(render::ReviewNote::Unfinished(io_words(&err))),
         };
         if let Some(chunk) = read_buf.get(..n)
-            && let Err(err) = rev.feed(chunk)
+            && let Err(err) = stream.feed(chunk)
         {
             return review_note_from_outcome(args, source, Err(err), DEFAULT_STREAM_STORAGE_BYTES);
         }
     }
-    review_note_from_outcome(args, source, rev.finish(), DEFAULT_STREAM_STORAGE_BYTES)
+    if let Err(err) = stream.finish() {
+        return review_note_from_outcome(args, source, Err(err), DEFAULT_STREAM_STORAGE_BYTES);
+    }
+    let outcome = match rev_err {
+        Some(err) => Err(err),
+        None => rev.finish(),
+    };
+    review_note_from_outcome(args, source, outcome, DEFAULT_STREAM_STORAGE_BYTES)
 }
 
 /// Check `file` against `policy`, after `recipe`'s transforms for a cleaning: write the accepted
@@ -3858,7 +3989,11 @@ fn run_admission_stream(
             args.format,
             Format::Text | Format::Json | Format::Jsonl | Format::Sarif
         ) || args.report_bytes < render::MANDATORY_BOUND);
-    let mut pass_review = want_pass_review
+    let defer_pass_review = want_pass_review
+        && !source.stdin
+        && args.encoding == InputEncoding::Utf8
+        && args.explicit_storage_bytes.is_none();
+    let mut pass_review = (want_pass_review && !defer_pass_review)
         .then(|| {
             ReviewRequest::new(policy.edition(), Medium::String)
                 .ok()
@@ -3866,6 +4001,10 @@ fn run_admission_stream(
         })
         .flatten();
     let mut pass_review_err: Option<OperationError> = None;
+    let mut pass_ascii_safe = true;
+    let mut pass_prev_cr = false;
+    let mut pass_emitted_bytes = 0u64;
+    let mut need_late_pass_review = false;
 
     let want_refuse_review_stdin = source.stdin
         && !args.quiet
@@ -3908,49 +4047,63 @@ fn run_admission_stream(
     let enc = args.encoding;
 
     let has_bom_cell = std::cell::Cell::new(false);
-    let mut feed_cb = |chunk: &[u8]| -> Result<(), OperationError> {
-        if let Ok(text) = std::str::from_utf8(chunk) {
-            if let Some(rev) = pass_review.as_mut()
-                && pass_review_err.is_none()
-                && let Err(err) = rev.feed_str(text)
-            {
-                pass_review_err = Some(err);
+    let review_edition = policy.edition();
+    let review_opts = args.review_stream_options();
+    let mut feed_cb = |text: &str| -> Result<(), OperationError> {
+        if defer_pass_review && pass_review.is_none() && pass_ascii_safe {
+            if !is_review_warning_free_ascii(text.as_bytes(), &mut pass_prev_cr) {
+                pass_ascii_safe = false;
+                if pass_emitted_bytes == 0 {
+                    if let Ok(req) = ReviewRequest::new(review_edition, Medium::String) {
+                        pass_review = Some(ReviewStream::utf8(req.shown(0), review_opts));
+                    }
+                } else {
+                    need_late_pass_review = true;
+                }
             }
-            if let Some(ser) = serializer.as_mut() {
-                if let Err(err) = ser.write_utf8(text) {
-                    match err {
-                        write::StageError::Capacity(op) => {
-                            stage_cap_err = Some(op);
-                            return Err(op);
-                        }
-                        write::StageError::Io(io_err) => {
-                            stage_io_err = Some(io_err);
-                            return Err(OperationError::Internal);
-                        }
+        }
+        pass_emitted_bytes = pass_emitted_bytes.saturating_add(text.len() as u64);
+        if let Some(rev) = pass_review.as_mut()
+            && pass_review_err.is_none()
+            && let Err(err) = rev.feed_str(text)
+        {
+            pass_review_err = Some(err);
+        }
+        if let Some(ser) = serializer.as_mut() {
+            if let Err(err) = ser.write_utf8(text) {
+                match err {
+                    write::StageError::Capacity(op) => {
+                        stage_cap_err = Some(op);
+                        return Err(op);
+                    }
+                    write::StageError::Io(io_err) => {
+                        stage_io_err = Some(io_err);
+                        return Err(OperationError::Internal);
                     }
                 }
-            } else if let Some(w) = stage_writer_init.take() {
-                let mut ser =
-                    write::StagedSerializer::new(w, enc, crlf, output_limit, has_bom_cell.get());
-                if let Err(err) = ser.write_utf8(text) {
-                    match err {
-                        write::StageError::Capacity(op) => {
-                            stage_cap_err = Some(op);
-                            return Err(op);
-                        }
-                        write::StageError::Io(io_err) => {
-                            stage_io_err = Some(io_err);
-                            return Err(OperationError::Internal);
-                        }
+            }
+        } else if let Some(w) = stage_writer_init.take() {
+            let mut ser =
+                write::StagedSerializer::new(w, enc, crlf, output_limit, has_bom_cell.get());
+            if let Err(err) = ser.write_utf8(text) {
+                match err {
+                    write::StageError::Capacity(op) => {
+                        stage_cap_err = Some(op);
+                        return Err(op);
+                    }
+                    write::StageError::Io(io_err) => {
+                        stage_io_err = Some(io_err);
+                        return Err(OperationError::Internal);
                     }
                 }
-                serializer = Some(ser);
             }
+            serializer = Some(ser);
         }
         Ok(())
     };
 
-    let mut stream = AdmitStream::new(policy, enc.to_stream_encoding(), stream_opts, &mut feed_cb);
+    let mut stream =
+        AdmitStream::new_str(policy, enc.to_stream_encoding(), stream_opts, &mut feed_cb);
     let mut feed_error: Option<OperationError> = None;
     let mut chunk_len = opened.first_len;
     let mut first = true;
@@ -4206,6 +4359,29 @@ fn run_admission_stream(
                 review_note_from_outcome(args, source, Err(err), DEFAULT_STREAM_STORAGE_BYTES)
             } else if let Some(rev) = pass_review.take() {
                 review_note_from_outcome(args, source, rev.finish(), DEFAULT_STREAM_STORAGE_BYTES)
+            } else if defer_pass_review {
+                if pass_ascii_safe
+                    && !pass_prev_cr
+                    && pass_emitted_bytes <= args.stream_input_limit(true)
+                {
+                    None
+                } else if need_late_pass_review || pass_prev_cr {
+                    if repair_total == 0 {
+                        let skip = if bom_detector.stripped { 3 } else { 0 };
+                        review_note_stream_file_mode(
+                            args,
+                            policy.edition(),
+                            source,
+                            read_buf,
+                            Medium::String,
+                            skip,
+                        )
+                    } else {
+                        review_note_replay_admitted(args, policy, source, stream_opts, read_buf)
+                    }
+                } else {
+                    review_note_replay_admitted(args, policy, source, stream_opts, read_buf)
+                }
             } else {
                 None
             }
@@ -4604,14 +4780,24 @@ fn run_admission_whole(
                 ) || args.report_bytes < render::MANDATORY_BOUND)
                 && !args.quiet =>
         {
-            review_note(
-                args,
-                policy.edition(),
-                source,
-                Input::str(accepted.as_str()),
-                accepted.as_str().len(),
-                Medium::String,
-            )
+            let mut prev_cr = false;
+            let safe_ascii = args.explicit_storage_bytes.is_none()
+                && u64::try_from(accepted.as_str().len())
+                    .is_ok_and(|n| n <= args.caps.input_bytes())
+                && is_review_warning_free_ascii(accepted.as_str().as_bytes(), &mut prev_cr)
+                && !prev_cr;
+            if safe_ascii {
+                None
+            } else {
+                review_note(
+                    args,
+                    policy.edition(),
+                    source,
+                    Input::str(accepted.as_str()),
+                    accepted.as_str().len(),
+                    Medium::String,
+                )
+            }
         }
         Admission::Refuse(refused)
             if recipe.is_none()
@@ -6897,5 +7083,26 @@ mod tests {
             mixed.feed(chunk);
         }
         assert_eq!(mixed.finish(), (4, true));
+    }
+
+    #[test]
+    fn review_warning_free_ascii_tracks_crlf_and_rejects_controls() {
+        use super::is_review_warning_free_ascii;
+        let check = |parts: &[&[u8]]| {
+            let mut prev_cr = false;
+            for part in parts {
+                if !is_review_warning_free_ascii(part, &mut prev_cr) {
+                    return false;
+                }
+            }
+            !prev_cr
+        };
+        assert!(check(&[b"hello\tworld\nline2\r\n"]));
+        assert!(check(&[b"a".repeat(31).as_slice(), b"\r", b"\nb"]));
+        assert!(!check(&[b"hello\r"]));
+        assert!(!check(&[b"hello\rworld"]));
+        assert!(!check(&[b"hello\x00world"]));
+        assert!(!check(&[b"hello\x7fworld"]));
+        assert!(!check(&["hello\u{00A0}world".as_bytes()]));
     }
 }

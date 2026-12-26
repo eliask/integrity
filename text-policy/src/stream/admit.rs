@@ -1223,6 +1223,20 @@ impl StreamPassState {
     }
 }
 
+enum StreamCallback<'w> {
+    Bytes(&'w mut StreamOutputCallback<'w>),
+    Str(&'w mut StreamStrOutputCallback<'w>),
+}
+
+impl StreamCallback<'_> {
+    fn call_str(&mut self, text: &str) -> Result<(), OperationError> {
+        match self {
+            Self::Bytes(cb) => cb(text.as_bytes()),
+            Self::Str(cb) => cb(text),
+        }
+    }
+}
+
 struct StreamSink<'w> {
     options: StreamOptions,
     encoding: SourceEncoding,
@@ -1236,7 +1250,7 @@ struct StreamSink<'w> {
     kept_violations: Vec<StreamViolation>,
     total_violations: u64,
     out_bytes: u64,
-    callback: &'w mut dyn FnMut(&[u8]) -> Result<(), OperationError>,
+    callback: StreamCallback<'w>,
     callback_err: Option<OperationError>,
     stopped_output: bool,
 }
@@ -1247,7 +1261,7 @@ impl<'w> StreamSink<'w> {
         encoding: SourceEncoding,
         prelim_rules: &[RuleId],
         repair_nfc: bool,
-        callback: &'w mut dyn FnMut(&[u8]) -> Result<(), OperationError>,
+        callback: StreamCallback<'w>,
     ) -> Self {
         let mut passes: [Option<StreamPassState>; MAX_PASSES] = [const { None }; MAX_PASSES];
         let mut len = 0usize;
@@ -1387,15 +1401,15 @@ impl<'w> StreamSink<'w> {
         }
     }
 
-    fn emit_bytes(&mut self, bytes: &[u8]) -> Result<(), Exhaustion> {
-        if self.stopped_output || self.callback_err.is_some() || bytes.is_empty() {
+    fn emit_str(&mut self, text: &str) -> Result<(), Exhaustion> {
+        if self.stopped_output || self.callback_err.is_some() || text.is_empty() {
             return Ok(());
         }
-        let next = self.out_bytes.saturating_add(bytes.len() as u64);
+        let next = self.out_bytes.saturating_add(text.len() as u64);
         if next > self.options.output_bytes {
             return Err(Exhaustion::OutputBytes);
         }
-        if let Err(err) = (self.callback)(bytes) {
+        if let Err(err) = self.callback.call_str(text) {
             self.callback_err = Some(err);
             return Err(Exhaustion::Internal);
         }
@@ -1560,7 +1574,7 @@ impl AdmitSink for StreamSink<'_> {
         _from_edit: bool,
         _acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        self.emit_bytes(text.as_bytes())
+        self.emit_str(text)
     }
 
     fn on_output_keep_repeat(
@@ -1585,12 +1599,18 @@ impl AdmitSink for StreamSink<'_> {
             return Ok(());
         }
         while count >= per_batch {
-            self.emit_bytes(batch.get(..filled).unwrap_or(&[]))?;
+            let chunk = batch.get(..filled).unwrap_or(&[]);
+            if let Ok(text) = std::str::from_utf8(chunk) {
+                self.emit_str(text)?;
+            }
             count -= per_batch;
         }
         if count > 0 {
             let rem = usize::try_from(count).unwrap_or(0).saturating_mul(s.len());
-            self.emit_bytes(batch.get(..rem).unwrap_or(&[]))?;
+            let chunk = batch.get(..rem).unwrap_or(&[]);
+            if let Ok(text) = std::str::from_utf8(chunk) {
+                self.emit_str(text)?;
+            }
         }
         Ok(())
     }
@@ -1600,7 +1620,7 @@ impl AdmitSink for StreamSink<'_> {
         replacement: &str,
         _acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        self.emit_bytes(replacement.as_bytes())
+        self.emit_str(replacement)
     }
 
     fn on_violation(
@@ -3497,6 +3517,7 @@ pub(crate) fn run_whole<'a>(
 // ---------------------------------------------------------------------------------------------
 
 type StreamOutputCallback<'w> = dyn FnMut(&[u8]) -> Result<(), OperationError> + 'w;
+type StreamStrOutputCallback<'w> = dyn FnMut(&str) -> Result<(), OperationError> + 'w;
 
 /// Streaming single-pass admission on the shared [`AdmitEngine`] and [`StreamDecoder`].
 pub struct AdmitStream<'p, 'w> {
@@ -3507,7 +3528,7 @@ pub struct AdmitStream<'p, 'w> {
     input_bytes: u64,
     storage: StorageAccount,
     engine: Option<AdmitEngine<'p, StreamSink<'w>>>,
-    callback_slot: Option<&'w mut StreamOutputCallback<'w>>,
+    callback_slot: Option<StreamCallback<'w>>,
     latched_enc_err: Option<(crate::EncodingFailure, Option<Span>)>,
     latched_op_err: Option<OperationError>,
 }
@@ -3530,7 +3551,30 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
             input_bytes: 0,
             storage: StorageAccount::new(options.storage_bytes),
             engine: None,
-            callback_slot: Some(output),
+            callback_slot: Some(StreamCallback::Bytes(output)),
+            latched_enc_err: None,
+            latched_op_err: None,
+        }
+    }
+
+    /// Construct a streaming admission engine emitting validated UTF-8 `&str` chunks directly,
+    /// avoiding caller-side `std::str::from_utf8` re-validation.
+    pub fn new_str(
+        policy: &'p Policy,
+        encoding: StreamEncoding,
+        options: StreamOptions,
+        output: &'w mut dyn FnMut(&str) -> Result<(), OperationError>,
+    ) -> Self {
+        let bom = policy.plan().ingress.bom;
+        Self {
+            policy,
+            options,
+            encoding,
+            decoder: StreamDecoder::new(encoding, bom),
+            input_bytes: 0,
+            storage: StorageAccount::new(options.storage_bytes),
+            engine: None,
+            callback_slot: Some(StreamCallback::Str(output)),
             latched_enc_err: None,
             latched_op_err: None,
         }
