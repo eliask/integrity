@@ -4073,16 +4073,18 @@ fn run_admission_stream(
     let review_edition = policy.edition();
     let review_opts = args.review_stream_options();
     let mut feed_cb = |text: &str| -> Result<(), OperationError> {
-        if defer_pass_review && pass_review.is_none() && pass_ascii_safe {
-            if !is_review_warning_free_ascii(text.as_bytes(), &mut pass_prev_cr) {
-                pass_ascii_safe = false;
-                if pass_emitted_bytes == 0 {
-                    if let Ok(req) = ReviewRequest::new(review_edition, Medium::String) {
-                        pass_review = Some(ReviewStream::utf8(req.shown(0), review_opts));
-                    }
-                } else {
-                    need_late_pass_review = true;
+        if defer_pass_review
+            && pass_review.is_none()
+            && pass_ascii_safe
+            && !is_review_warning_free_ascii(text.as_bytes(), &mut pass_prev_cr)
+        {
+            pass_ascii_safe = false;
+            if pass_emitted_bytes == 0 {
+                if let Ok(req) = ReviewRequest::new(review_edition, Medium::String) {
+                    pass_review = Some(ReviewStream::utf8(req.shown(0), review_opts));
                 }
+            } else {
+                need_late_pass_review = true;
             }
         }
         pass_emitted_bytes = pass_emitted_bytes.saturating_add(text.len() as u64);
@@ -6252,29 +6254,14 @@ fn finalize_slot(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn emit_batch_slot(
-    args: &Args,
-    check: &Check,
-    stdout: &mut Stdout,
-    tally: &mut Tally,
-    envelope: bool,
-    sarif: bool,
-    results_written: &mut bool,
-    slot: SlotResult,
-) -> Result<bool, CliError> {
-    let mut unused = None;
-    emit_batch_slot_reuse(
-        args,
-        check,
-        stdout,
-        tally,
-        envelope,
-        sarif,
-        results_written,
-        slot,
-        &mut unused,
-    )
+fn slot_bytes(slot: &SlotResult) -> usize {
+    slot.out
+        .as_bytes()
+        .len()
+        .saturating_add(slot.path.as_encoded_bytes().len())
+        .saturating_add(slot.source_name.as_encoded_bytes().len())
+        .saturating_add(slot.why.as_deref().map_or(0, str::len))
+        .saturating_add(slot.stderr_line.as_deref().map_or(0, str::len))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6439,31 +6426,64 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
 
     if can_parallel {
         use std::collections::BTreeMap;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Condvar, Mutex};
 
-        struct Shared<'a> {
+        const MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
+        const MAX_PENDING_SLOTS: usize = 8_192;
+        const WRITER_DRAIN_MAX: usize = 64;
+
+        struct Intake<'a> {
             paths: Option<Paths<'a>>,
             changed: Option<&'a [changed_lines::ChangedFile]>,
             changed_idx: usize,
             next_seq: u64,
-            emit_seq: u64,
             eof: bool,
-            stop: bool,
             path_err: Option<CliError>,
-            pending: BTreeMap<u64, SlotResult>,
         }
 
-        let max_inflight = u64::try_from(args.jobs.saturating_mul(4).max(8)).unwrap_or(64);
-        let shared = Mutex::new(Shared {
+        struct Results {
+            pending: BTreeMap<u64, SlotResult>,
+            pending_bytes: usize,
+            emit_seq: u64,
+            total_seq: Option<u64>,
+            path_err: Option<CliError>,
+            space_waiters: usize,
+            stop: bool,
+            free_outputs: Vec<render::Output>,
+        }
+
+        let batch_max = if changed
+            .as_ref()
+            .is_some_and(|c| c.len() <= args.jobs.saturating_mul(4))
+            || (changed.is_none()
+                && args.inputs.list.is_none()
+                && args.inputs.paths.len() <= args.jobs.saturating_mul(4))
+        {
+            1usize
+        } else {
+            8usize
+        };
+        let free_outputs_cap = args.jobs.saturating_mul(16).max(32);
+
+        let stop_flag = AtomicBool::new(false);
+        let intake = Mutex::new(Intake {
             paths,
             changed: changed.as_deref(),
             changed_idx: 0,
             next_seq: 0,
-            emit_seq: 0,
             eof: false,
-            stop: false,
             path_err: None,
+        });
+        let results = Mutex::new(Results {
             pending: BTreeMap::new(),
+            pending_bytes: 0,
+            emit_seq: 0,
+            total_seq: None,
+            path_err: None,
+            space_waiters: 0,
+            stop: false,
+            free_outputs: Vec::new(),
         });
         let space_ready = Condvar::new();
         let result_ready = Condvar::new();
@@ -6473,137 +6493,273 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 scope.spawn(|| {
                     shown::use_edition(edition);
                     let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
+                    let mut local_outs: Vec<render::Output> = Vec::with_capacity(batch_max);
+                    let mut local_batch: Vec<(
+                        u64,
+                        OsString,
+                        bool,
+                        Option<&changed_lines::ChangedFile>,
+                    )> = Vec::with_capacity(batch_max);
+                    let mut local_done: Vec<(u64, SlotResult)> = Vec::with_capacity(batch_max);
+
                     loop {
-                        let work = {
-                            let Ok(mut state) = shared.lock() else {
+                        // 1. Back-pressure on reorder buffer + grab recycled Output buffers.
+                        {
+                            let Ok(mut r) = results.lock() else {
                                 break;
                             };
-                            loop {
-                                if state.stop || state.eof {
-                                    break None;
+                            while !r.stop
+                                && (r.pending.len() >= MAX_PENDING_SLOTS
+                                    || r.pending_bytes >= MAX_PENDING_BYTES)
+                            {
+                                r.space_waiters += 1;
+                                r = match space_ready.wait(r) {
+                                    Ok(guard) => guard,
+                                    Err(_) => return,
+                                };
+                                r.space_waiters = r.space_waiters.saturating_sub(1);
+                            }
+                            if r.stop {
+                                break;
+                            }
+                            while local_outs.len() < batch_max {
+                                if let Some(out) = r.free_outputs.pop() {
+                                    local_outs.push(out);
+                                } else {
+                                    break;
                                 }
-                                if state.next_seq.saturating_sub(state.emit_seq) >= max_inflight {
-                                    state = match space_ready.wait(state) {
-                                        Ok(s) => s,
-                                        Err(_) => return,
-                                    };
-                                    continue;
-                                }
+                            }
+                        }
+
+                        // 2. Pull up to `batch_max` inputs from the decoupled intake mutex.
+                        local_batch.clear();
+                        let mut eof_info: Option<(u64, Option<CliError>)> = None;
+                        {
+                            let Ok(mut state) = intake.lock() else {
+                                break;
+                            };
+                            if stop_flag.load(Ordering::Acquire) || state.eof {
+                                break;
+                            }
+                            for _ in 0..batch_max {
                                 if let Some(files) = state.changed {
                                     if let Some(file) = files.get(state.changed_idx) {
                                         let seq = state.next_seq;
                                         state.next_seq += 1;
                                         state.changed_idx += 1;
-                                        break Some((seq, file.path.clone(), true, Some(file)));
-                                    }
-                                    state.eof = true;
-                                    result_ready.notify_all();
-                                    break None;
-                                }
-                                let next = state.paths.as_mut().and_then(Paths::next);
-                                match next {
-                                    Some(Ok((path, listed))) => {
-                                        let seq = state.next_seq;
-                                        state.next_seq += 1;
-                                        break Some((seq, path, listed, None));
-                                    }
-                                    Some(Err(err)) => {
-                                        state.path_err = Some(err);
+                                        local_batch.push((
+                                            seq,
+                                            file.path.clone(),
+                                            true,
+                                            Some(file),
+                                        ));
+                                    } else {
                                         state.eof = true;
-                                        result_ready.notify_all();
-                                        break None;
+                                        eof_info = Some((state.next_seq, state.path_err.take()));
+                                        break;
                                     }
-                                    None => {
-                                        state.eof = true;
-                                        result_ready.notify_all();
-                                        break None;
+                                } else {
+                                    let next = state.paths.as_mut().and_then(Paths::next);
+                                    match next {
+                                        Some(Ok((path, listed))) => {
+                                            let seq = state.next_seq;
+                                            state.next_seq += 1;
+                                            local_batch.push((seq, path, listed, None));
+                                        }
+                                        Some(Err(err)) => {
+                                            state.path_err = Some(err);
+                                            state.eof = true;
+                                            eof_info =
+                                                Some((state.next_seq, state.path_err.take()));
+                                            break;
+                                        }
+                                        None => {
+                                            state.eof = true;
+                                            eof_info =
+                                                Some((state.next_seq, state.path_err.take()));
+                                            break;
+                                        }
                                     }
                                 }
                             }
-                        };
-                        let Some((seq, path, listed, file)) = work else {
+                        }
+
+                        // 3. Publish EOF immediately when nothing was pulled.
+                        if local_batch.is_empty() {
+                            if let Some((total, perr)) = eof_info
+                                && let Ok(mut r) = results.lock()
+                            {
+                                r.total_seq = Some(total);
+                                if perr.is_some() {
+                                    r.path_err = perr;
+                                }
+                                result_ready.notify_one();
+                            }
                             break;
-                        };
-                        let source = Source::new(
-                            &path,
-                            listed,
-                            args.stdin_name.as_deref(),
-                            args.skip_binary,
-                            file,
-                            (args.format, args.raw_unicode),
-                        );
-                        let mut out = render::Output::new(args.report_bytes);
-                        let res = run_one(&mut out, args, check, &source, None, &mut read_buf);
-                        let mut slot =
-                            finalize_slot(args, check, &source, OsString::new(), listed, out, res);
-                        drop(source);
-                        slot.path = path;
-                        if let Ok(mut state) = shared.lock() {
-                            state.pending.insert(seq, slot);
-                            result_ready.notify_all();
+                        }
+
+                        // 4. Process batch lock-free.
+                        local_done.clear();
+                        let mut stopped_early = false;
+                        for (seq, path, listed, file) in local_batch.drain(..) {
+                            if stop_flag.load(Ordering::Acquire) {
+                                stopped_early = true;
+                                break;
+                            }
+                            let source = Source::new(
+                                &path,
+                                listed,
+                                args.stdin_name.as_deref(),
+                                args.skip_binary,
+                                file,
+                                (args.format, args.raw_unicode),
+                            );
+                            let mut out = match local_outs.pop() {
+                                Some(mut recycled) => {
+                                    recycled.reset(args.report_bytes);
+                                    recycled
+                                }
+                                None => render::Output::new(args.report_bytes),
+                            };
+                            let res = run_one(&mut out, args, check, &source, None, &mut read_buf);
+                            let mut slot = finalize_slot(
+                                args,
+                                check,
+                                &source,
+                                OsString::new(),
+                                listed,
+                                out,
+                                res,
+                            );
+                            drop(source);
+                            slot.path = path;
+                            local_done.push((seq, slot));
+                        }
+                        if stopped_early {
+                            break;
+                        }
+
+                        // 5. Commit the entire batch under a single results lock acquisition.
+                        let saw_eof = eof_info.is_some();
+                        if let Ok(mut r) = results.lock() {
+                            let mut hit_emit = false;
+                            for (seq, slot) in local_done.drain(..) {
+                                r.pending_bytes = r.pending_bytes.saturating_add(slot_bytes(&slot));
+                                if seq == r.emit_seq {
+                                    hit_emit = true;
+                                }
+                                r.pending.insert(seq, slot);
+                            }
+                            if let Some((total, perr)) = eof_info {
+                                r.total_seq = Some(total);
+                                if perr.is_some() {
+                                    r.path_err = perr;
+                                }
+                                hit_emit = true;
+                            }
+                            if hit_emit {
+                                result_ready.notify_one();
+                            }
+                        }
+                        if saw_eof {
+                            break;
                         }
                     }
                 });
             }
 
+            let mut ready: Vec<SlotResult> = Vec::with_capacity(WRITER_DRAIN_MAX);
+            let mut recycled: Vec<render::Output> = Vec::with_capacity(WRITER_DRAIN_MAX);
             loop {
-                let next_slot = {
-                    let Ok(mut state) = shared.lock() else {
+                ready.clear();
+                {
+                    let Ok(mut r) = results.lock() else {
                         break;
                     };
-                    loop {
-                        let emit = state.emit_seq;
-                        if let Some(slot) = state.pending.remove(&emit) {
-                            state.emit_seq += 1;
-                            space_ready.notify_all();
-                            break Some(slot);
+                    for out in recycled.drain(..) {
+                        if r.free_outputs.len() < free_outputs_cap {
+                            r.free_outputs.push(out);
                         }
-                        if state.eof && state.emit_seq >= state.next_seq {
-                            if let Some(err) = state.path_err.take() {
+                    }
+                    loop {
+                        while ready.len() < WRITER_DRAIN_MAX {
+                            let emit = r.emit_seq;
+                            if let Some(slot) = r.pending.remove(&emit) {
+                                r.pending_bytes = r.pending_bytes.saturating_sub(slot_bytes(&slot));
+                                r.emit_seq += 1;
+                                ready.push(slot);
+                            } else {
+                                break;
+                            }
+                        }
+                        if !ready.is_empty() {
+                            if r.space_waiters > 0 {
+                                space_ready.notify_all();
+                            }
+                            break;
+                        }
+                        if r.stop {
+                            break;
+                        }
+                        if r.total_seq.is_some_and(|total| r.emit_seq >= total) {
+                            if let Some(err) = r.path_err.take() {
                                 stopped = Some(err);
                             }
-                            break None;
+                            break;
                         }
-                        if state.stop {
-                            break None;
-                        }
-                        state = match result_ready.wait(state) {
-                            Ok(s) => s,
-                            Err(_) => break None,
+                        r = match result_ready.wait(r) {
+                            Ok(guard) => guard,
+                            Err(_) => break,
                         };
                     }
-                };
-                let Some(slot) = next_slot else {
+                }
+                if ready.is_empty() {
                     break;
-                };
-                match emit_batch_slot(
-                    args,
-                    check,
-                    stdout,
-                    &mut tally,
-                    envelope,
-                    sarif,
-                    &mut results_written,
-                    slot,
-                ) {
-                    Ok(true) => {
-                        if let Ok(mut state) = shared.lock() {
-                            state.stop = true;
-                            space_ready.notify_all();
-                            result_ready.notify_all();
+                }
+                let mut abort = false;
+                for slot in ready.drain(..) {
+                    let mut back = None;
+                    match emit_batch_slot_reuse(
+                        args,
+                        check,
+                        stdout,
+                        &mut tally,
+                        envelope,
+                        sarif,
+                        &mut results_written,
+                        slot,
+                        &mut back,
+                    ) {
+                        Ok(true) => {
+                            if let Some(out) = back {
+                                recycled.push(out);
+                            }
+                            abort = true;
+                            break;
                         }
-                        break;
-                    }
-                    Ok(false) => {}
-                    Err(err) => {
-                        stopped = Some(err);
-                        if let Ok(mut state) = shared.lock() {
-                            state.stop = true;
-                            space_ready.notify_all();
-                            result_ready.notify_all();
+                        Ok(false) => {
+                            if let Some(out) = back {
+                                recycled.push(out);
+                            }
                         }
-                        break;
+                        Err(err) => {
+                            stopped = Some(err);
+                            if let Some(out) = back {
+                                recycled.push(out);
+                            }
+                            abort = true;
+                            break;
+                        }
                     }
+                }
+                if abort {
+                    stop_flag.store(true, Ordering::Release);
+                    if let Ok(mut r) = results.lock() {
+                        r.stop = true;
+                        space_ready.notify_all();
+                        result_ready.notify_one();
+                    }
+                    break;
                 }
             }
         });
@@ -7137,10 +7293,12 @@ mod tests {
             assert_eq!(find_nul_byte(&clean), None, "len={len}");
             for pos in 0..len {
                 let mut buf = vec![b'a'; len];
-                buf[pos] = 0;
+                if let Some(slot) = buf.get_mut(pos) {
+                    *slot = 0;
+                }
                 assert_eq!(find_nul_byte(&buf), Some(pos), "len={len}, pos={pos}");
-                if pos + 1 < len {
-                    buf[pos + 1] = 0;
+                if let Some(next) = buf.get_mut(pos + 1) {
+                    *next = 0;
                     assert_eq!(
                         find_nul_byte(&buf),
                         Some(pos),
