@@ -209,7 +209,7 @@ impl MeasureCounter {
             if self.fast_path_ready {
                 let bytes = rest.as_bytes();
                 let sp =
-                    crate::compiled_skim::scan_ascii_span(bytes, true, true, false, false, false);
+                    crate::simd::scan_ascii_span(bytes, true, true, false, false, false, false);
                 if sp.consumed > 0 {
                     let count = u64::try_from(sp.consumed).unwrap_or(u64::MAX);
                     self.scalars = self.scalars.saturating_add(count);

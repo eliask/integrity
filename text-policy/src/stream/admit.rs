@@ -2345,9 +2345,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 }
                 let mut pos = at;
                 while pos < end {
-                    let can_skim = pos >= skim_from
-                        && (out_d.boring_skim_word_state().is_some()
-                            || (pos == 0 && out_d.is_idle_for_review_skim()));
+                    let can_skim = pos >= skim_from && out_d.can_enter_boring_skim();
                     if can_skim && let Some(rem) = text.get(pos..end) {
                         let prior_word = out_d.boring_skim_word_state().flatten();
                         let res = skim.skim_boring_run(

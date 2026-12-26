@@ -15,10 +15,12 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["edition-u18", "describe", "experimental", "scalar-names"]
+default = ["edition-u18", "simd", "describe", "experimental", "scalar-names"]
 # One feature per Unicode edition the library can install. A build that pins one edition
 # enables only that edition's feature and compiles no other edition's data.
 edition-u18 = ["text-policy/edition-u18"]
+# Enable architecture-specific SIMD span classification in the single isolated `simd` module.
+simd = ["text-policy/simd"]
 # English rule and reason explanations (`tp_catalogue_json` and `tp_explain`).
 describe = []
 # Experimental tier 7: refusal findings, inspection, review, transform, cleaning, the one-call
