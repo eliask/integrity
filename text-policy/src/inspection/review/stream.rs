@@ -2074,6 +2074,43 @@ impl PendingOuterWs {
     }
 }
 
+/// The finding the latest standard narrow event of one rule on one scalar made, so the next event
+/// of that rule on the next copy of the scalar makes its finding from it: a scalar's coordinates
+/// after an identical scalar other than LF follow from the earlier one's.
+#[derive(Clone, Copy)]
+struct EventRunTail {
+    rule: RuleId,
+    kind: MatchKind,
+    finding: StreamFinding,
+}
+
+impl EventRunTail {
+    /// The finding the event of `rule` and `kind` at `dec_start..dec_end` makes, if it is the next
+    /// of this run.
+    fn next(
+        &self,
+        rule: RuleId,
+        kind: MatchKind,
+        dec_start: usize,
+        dec_end: usize,
+    ) -> Option<StreamFinding> {
+        let f = self.finding;
+        let step = usize::from(f.dec_len);
+        (rule == self.rule
+            && kind == self.kind
+            && dec_start == f.dec_start_usize() + step
+            && dec_end == dec_start + step)
+            .then(|| {
+                let mut next = f;
+                next.dec_start = f.dec_start.saturating_add(u32::from(f.dec_len));
+                next.orig_start = f.orig_start.saturating_add(u32::from(f.orig_len));
+                next.column = f.column.saturating_add(1);
+                next.scalar_idx = f.scalar_idx.saturating_add(1);
+                next
+            })
+    }
+}
+
 /// Wide-rule open-interval attachment tracker.
 #[derive(Clone, Copy)]
 struct OpenWideTrack {
@@ -2197,6 +2234,7 @@ struct ReviewState {
     /// track that opens after them skips the scan.
     recent_narrow_max: (usize, usize),
     last_narrow_push_end: usize,
+    event_run_tail: Option<EventRunTail>,
     pending_wide_patches: VecDeque<(StreamFinding, bool)>,
     pending_wide_patches_cap: usize,
     pending_eof_wide: VecDeque<(RuleId, StreamFinding)>,
@@ -2400,6 +2438,7 @@ impl ReviewStream {
                 recent_narrow_len: 0,
                 recent_narrow_max: (0, 0),
                 last_narrow_push_end: 0,
+                event_run_tail: None,
                 pending_wide_patches: VecDeque::new(),
                 pending_wide_patches_cap: 0,
                 pending_eof_wide: VecDeque::new(),
@@ -4097,6 +4136,20 @@ impl ReviewState {
             self.rule_counts[source as usize] = self.rule_counts[source as usize].saturating_add(1);
         }
 
+        // The next event of a run of one rule on copies of one scalar makes its finding from the
+        // previous one's, as the standard classification below would.
+        if let Some(f) = self
+            .event_run_tail
+            .and_then(|tail| tail.next(rule, kind, dec_start, dec_end))
+        {
+            self.event_run_tail = Some(EventRunTail {
+                rule,
+                kind,
+                finding: f,
+            });
+            return self.push_narrow_finding(f, acct);
+        }
+
         // Suppress final LF / CRLF from OUTER_WHITESPACE_V1 (after counting raw rule match!).
         if rule == RuleId::OUTER_WHITESPACE_V1 && eof && dec_end == self.dec_offset {
             let is_final_eol = (self.outer_ws_len == 1 && self.outer_ws_only_lf)
@@ -4338,6 +4391,24 @@ impl ReviewState {
         };
 
         let f = self.build_narrow_finding(rule, source, reason, dec_start, dec_end, kind, acct)?;
+        if let MatchKind::Scalar { scalar, .. } = kind
+            && dec_start != 0
+            && dec_end - dec_start == scalar.len_utf8()
+            && scalar != '\n'
+            && f.extra_idx == NO_EXTRA
+            && f.first_scalar == scalar
+            && !matches!(
+                rule,
+                RuleId::TAG_PAYLOADS_V1 | RuleId::EMOJI_V1 | RuleId::STYLED_ALPHANUMERICS_V1
+            )
+            && !matches!(reason, Reason::VariationSelectors | Reason::TagPayload)
+        {
+            self.event_run_tail = Some(EventRunTail {
+                rule,
+                kind,
+                finding: f,
+            });
+        }
         self.push_narrow_finding(f, acct)
     }
 
