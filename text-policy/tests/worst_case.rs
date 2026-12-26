@@ -139,7 +139,7 @@ const fn class(name: &'static str, prefix: &'static str, unit: &'static str) -> 
     }
 }
 
-const CLASSES: [Class; 17] = [
+const CLASSES: [Class; 23] = [
     class("mark-run", "a", "\u{301}"),
     class("unsorted-marks", "a", "\u{301}\u{316}"),
     class("zwsp-every-char", "", "\u{200B}"),
@@ -174,6 +174,44 @@ const CLASSES: [Class; 17] = [
         name: "precomposed-before-zwsp",
         prefix: "",
         unit: "\u{E9}",
+        suffix: "\u{200B}",
+    },
+    // Adversarial skim/handover classes added by HARDEN-FUZZ: spaces and non-ASCII boring runs
+    // across Cyrillic, Arabic, Han, Hangul, and Devanagari ending in a cold U+200B.
+    Class {
+        name: "spaces-before-zwsp",
+        prefix: "a",
+        unit: " ",
+        suffix: "\u{200B}",
+    },
+    Class {
+        name: "cyrillic-before-zwsp",
+        prefix: "",
+        unit: "\u{0430}",
+        suffix: "\u{200B}",
+    },
+    Class {
+        name: "arabic-before-zwsp",
+        prefix: "",
+        unit: "\u{0628}",
+        suffix: "\u{200B}",
+    },
+    Class {
+        name: "cjk-before-zwsp",
+        prefix: "",
+        unit: "\u{4E2D}",
+        suffix: "\u{200B}",
+    },
+    Class {
+        name: "hangul-before-zwsp",
+        prefix: "",
+        unit: "\u{AC00}",
+        suffix: "\u{200B}",
+    },
+    Class {
+        name: "devanagari-before-zwsp",
+        prefix: "",
+        unit: "\u{0915}\u{093E}",
         suffix: "\u{200B}",
     },
 ];
@@ -295,7 +333,7 @@ use Entry::{Admission, Facts, Label, Prose};
 
 /// The results the engine gave when each class was added. Each count is linear in the units, so
 /// a run that stops early cannot match it.
-const EXPECTED: [Expected; 68] = [
+const EXPECTED: [Expected; 92] = [
     expect("mark-run", Admission, "refuse non-nfc@1", 0, 2),
     expect("mark-run", Prose, "refuse excessive-marks@1", 0, 1),
     expect("mark-run", Label, "refuse repertoire@1", 0, 2),
@@ -403,6 +441,48 @@ const EXPECTED: [Expected; 68] = [
     expect("precomposed-before-zwsp", Prose, "pass", 0, 1),
     expect("precomposed-before-zwsp", Label, "pass", 0, 1),
     expect("precomposed-before-zwsp", Facts, "complete", 0, 2),
+    expect(
+        "spaces-before-zwsp",
+        Admission,
+        "refuse repeated-spaces@1",
+        0,
+        3,
+    ),
+    expect("spaces-before-zwsp", Prose, "pass", 0, 2),
+    expect("spaces-before-zwsp", Label, "pass", 0, 2),
+    expect("spaces-before-zwsp", Facts, "complete", 0, 3),
+    expect(
+        "cyrillic-before-zwsp",
+        Admission,
+        "refuse invisibles@1",
+        0,
+        2,
+    ),
+    expect("cyrillic-before-zwsp", Prose, "pass", 0, 1),
+    expect("cyrillic-before-zwsp", Label, "refuse repertoire@1", 1, 0),
+    expect("cyrillic-before-zwsp", Facts, "complete", 0, 2),
+    expect("arabic-before-zwsp", Admission, "refuse invisibles@1", 0, 2),
+    expect("arabic-before-zwsp", Prose, "pass", 0, 1),
+    expect("arabic-before-zwsp", Label, "refuse repertoire@1", 1, 0),
+    expect("arabic-before-zwsp", Facts, "complete", 0, 2),
+    expect("cjk-before-zwsp", Admission, "refuse invisibles@1", 0, 2),
+    expect("cjk-before-zwsp", Prose, "pass", 0, 1),
+    expect("cjk-before-zwsp", Label, "refuse repertoire@1", 1, 0),
+    expect("cjk-before-zwsp", Facts, "complete", 0, 2),
+    expect("hangul-before-zwsp", Admission, "refuse invisibles@1", 0, 2),
+    expect("hangul-before-zwsp", Prose, "pass", 0, 1),
+    expect("hangul-before-zwsp", Label, "refuse repertoire@1", 1, 0),
+    expect("hangul-before-zwsp", Facts, "complete", 0, 2),
+    expect(
+        "devanagari-before-zwsp",
+        Admission,
+        "refuse invisibles@1",
+        0,
+        2,
+    ),
+    expect("devanagari-before-zwsp", Prose, "pass", 0, 1),
+    expect("devanagari-before-zwsp", Label, "refuse repertoire@1", 1, 0),
+    expect("devanagari-before-zwsp", Facts, "complete", 0, 2),
 ];
 
 /// The compiled entry points.
@@ -705,6 +785,112 @@ fn check_growth(sizes: &[usize], runs: usize) -> Vec<(Entry, String, Series)> {
 #[test]
 fn worst_case_growth() {
     check_growth(&[4_096, 8_192, 16_384, 32_768], 3);
+}
+
+/// Guard chunked `AdmitStream` and `ReviewStream` against super-linear mid-word re-entry when a
+/// single long ASCII word (`"d"*N + "u"`) spans multiple 1 KiB chunks.
+#[test]
+fn chunked_stream_long_word_growth() {
+    use text_policy::inspection::review::{Medium, ReviewOutcome, ReviewRequest, ReviewStream};
+    use text_policy::stream::{AdmitStream, StreamAdmission, StreamEncoding, StreamOptions};
+
+    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .build()
+        .unwrap();
+    let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File).unwrap();
+    let sizes = [4_096usize, 8_192, 16_384, 32_768];
+    let chunk_bytes = 1_024usize;
+    let runs = 3usize;
+
+    for target in ["admit_stream", "review_stream"] {
+        let mut samples: Vec<Option<Sample>> = vec![None; sizes.len()];
+        let texts: Vec<String> = sizes
+            .iter()
+            .map(|&n| {
+                let mut s = "d".repeat(n - 1);
+                s.push('u');
+                s
+            })
+            .collect();
+        for _ in 0..runs {
+            for ((slot, &n), text) in samples.iter_mut().zip(&sizes).zip(&texts) {
+                let start = thread_cpu();
+                HEAP.with(|cell| {
+                    cell.set(Heap {
+                        active: true,
+                        ..Heap::default()
+                    });
+                });
+                match target {
+                    "admit_stream" => {
+                        let mut out_len = 0usize;
+                        let mut sink = |chunk: &str| -> Result<(), text_policy::OperationError> {
+                            out_len += chunk.len();
+                            Ok(())
+                        };
+                        let mut stream = AdmitStream::new(
+                            &policy,
+                            StreamEncoding::Utf8,
+                            StreamOptions::new(),
+                            &mut sink,
+                        );
+                        for chunk in text.as_bytes().chunks(chunk_bytes) {
+                            stream.feed(chunk).unwrap();
+                        }
+                        assert!(matches!(stream.finish().unwrap(), StreamAdmission::Pass(_)));
+                        assert_eq!(out_len, n);
+                    }
+                    _ => {
+                        let opts = Options::for_max_input(n as u64);
+                        let mut stream = ReviewStream::new(req, StreamEncoding::Utf8, opts);
+                        for chunk in text.as_bytes().chunks(chunk_bytes) {
+                            stream.feed(chunk).unwrap();
+                        }
+                        match stream.finish().unwrap() {
+                            ReviewOutcome::Complete(review) => {
+                                assert_eq!(review.counts().bytes, n);
+                            }
+                            other @ ReviewOutcome::InvalidEncoding(..) => {
+                                panic!("unexpected review outcome: {other:?}")
+                            }
+                        }
+                    }
+                }
+                let heap = HEAP.with(|cell| {
+                    let h = cell.get();
+                    cell.set(Heap::default());
+                    h
+                });
+                let cpu = thread_cpu()
+                    .zip(start)
+                    .map(|(end, start)| end.saturating_sub(start));
+                let sample = Sample {
+                    cpu,
+                    peak: heap.peak,
+                    total: heap.total,
+                };
+                *slot = Some(match *slot {
+                    Some(best) => Sample {
+                        cpu: best.cpu.zip(sample.cpu).map(|(a, b)| a.min(b)),
+                        ..sample
+                    },
+                    None => sample,
+                });
+            }
+        }
+        let series = Series {
+            sizes: sizes.to_vec(),
+            samples: samples.into_iter().map(Option::unwrap).collect(),
+        };
+        let violations = series.violations();
+        assert!(
+            violations.is_empty(),
+            "chunked {target} long-word growth beyond n log n:\n{}\n{}",
+            violations.join("\n"),
+            series.describe()
+        );
+    }
 }
 
 /// CPU and peak heap ceilings at 512 KiB: about four times the CPU time measured in release at
