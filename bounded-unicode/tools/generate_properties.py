@@ -847,11 +847,14 @@ def generate(data, out):
     emoji_tables(data, out)
 
 
-NAME_GROUP_SIZE = 256
+# A name is decoded from the start of its block, so the block size trades table size for lookup
+# cost: blocks of 64 names take 16 KB more than blocks of 256, and a lookup decodes a quarter of
+# the bytes.
+NAME_GROUP_SIZE = 64
 # The most names and front-coded bytes a block may have: the decoder's buffers in
 # bounded-unicode/src/names.rs (NAME_MAX_GROUP, NAME_MAX_BLOCK_BYTES).
-NAME_MAX_GROUP = 256
-NAME_MAX_BLOCK_BYTES = 9216
+NAME_MAX_GROUP = 64
+NAME_MAX_BLOCK_BYTES = 3072
 NAME_MAX_DIST = 2048
 NAME_MIN_MATCH = 3
 NAME_MAX_MATCH = 34

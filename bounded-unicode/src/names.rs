@@ -247,11 +247,11 @@ const NAME_MATCH_BASE: u8 = 53;
 const NAME_LIT_BYTES: &[u8; 40] = b" ()-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 /// The most names in a block of any edition's table, which `generate_properties.py` checks.
 #[cfg(feature = "scalar-names")]
-const NAME_MAX_GROUP: usize = 256;
+const NAME_MAX_GROUP: usize = 64;
 /// The most bytes a block's front-coded names take in any edition's table, which
 /// `generate_properties.py` checks.
 #[cfg(feature = "scalar-names")]
-const NAME_MAX_BLOCK_BYTES: usize = 9216;
+const NAME_MAX_BLOCK_BYTES: usize = 3072;
 /// Bits of the stream one table lookup decodes: a code no longer is found at once.
 #[cfg(feature = "scalar-names")]
 const NAME_LUT_BITS: u32 = 10;
