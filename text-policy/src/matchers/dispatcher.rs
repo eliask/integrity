@@ -563,6 +563,37 @@ pub(crate) fn run_single_step3_rule(
     }
 }
 
+/// Slots of [`FusedDispatcher`]'s memo, indexed by the low bits of the scalar, so ASCII and any
+/// one 128-scalar block never evict each other.
+const MEMO_SLOTS: usize = 128;
+
+/// What a step works out from its scalar alone, for every rule at once, so text that repeats its
+/// characters works it out once per character: the facts before grapheme tracking, the stateful
+/// triggers apart from the cluster-start part of `invisibles@1`'s, the stateless hits, and whether
+/// the scalar can start an emoji, which that part needs.
+#[derive(Clone, Copy)]
+struct ScalarMemo {
+    /// The scalar. Every slot starts with the memo of U+0000, which only slot 0 can be asked for.
+    key: u32,
+    facts: ScalarFacts,
+    triggers: u64,
+    hits: u64,
+    emoji_starter: bool,
+}
+
+impl ScalarMemo {
+    fn of(edition: Edition, scalar: char) -> Self {
+        let facts = ScalarFacts::of(edition, scalar);
+        Self {
+            key: u32::from(scalar),
+            facts,
+            triggers: stateful_trigger_mask(edition, scalar, facts, STEP3_STATEFUL_MASK),
+            hits: stateless_hits(edition, scalar, facts, STATELESS_RULES_MASK),
+            emoji_starter: edition.unicode().is_emoji_starter(scalar),
+        }
+    }
+}
+
 /// Fused single-pass matcher dispatcher for all 33 rules and optional `repertoire@1`.
 pub(crate) struct FusedDispatcher<'r> {
     edition: Edition,
@@ -596,6 +627,7 @@ pub(crate) struct FusedDispatcher<'r> {
     mixed_script: MixedScriptWordsMachine,
     non_nfc: NonNfcMachine,
     repertoire: Option<RepertoireMachine<'r>>,
+    memo: [ScalarMemo; MEMO_SLOTS],
 }
 
 impl<'r> FusedDispatcher<'r> {
@@ -654,7 +686,21 @@ impl<'r> FusedDispatcher<'r> {
             mixed_script: MixedScriptWordsMachine::new(edition),
             non_nfc: NonNfcMachine::new(edition),
             repertoire: rep_machine,
+            memo: [ScalarMemo::of(edition, '\0'); MEMO_SLOTS],
         }
+    }
+
+    /// The memo of `scalar`, worked out and kept if its slot holds another scalar.
+    #[inline]
+    fn memo(&mut self, scalar: char) -> ScalarMemo {
+        let key = u32::from(scalar);
+        let Some(slot) = self.memo.get_mut(key as usize % MEMO_SLOTS) else {
+            return ScalarMemo::of(self.edition, scalar);
+        };
+        if slot.key != key {
+            *slot = ScalarMemo::of(self.edition, scalar);
+        }
+        *slot
     }
 
     #[inline]
@@ -894,6 +940,7 @@ impl<'r> FusedDispatcher<'r> {
         let ctx_mode = self.ctx_mode;
         let has_stateless = self.enabled_stateless != 0;
 
+        let memo = self.memo(scalar);
         if let Some(boundaries) = &mut self.boundaries {
             facts.is_cluster_start = boundaries.starts_cluster_props(facts.props);
         }
@@ -904,6 +951,7 @@ impl<'r> FusedDispatcher<'r> {
             has_stateless,
             scalar,
             facts,
+            memo,
             at,
             end,
             acct,
@@ -937,7 +985,8 @@ impl<'r> FusedDispatcher<'r> {
         let ctx_mode = self.ctx_mode;
         let has_stateless = self.enabled_stateless != 0;
 
-        let mut facts = ScalarFacts::of(edition, scalar);
+        let memo = self.memo(scalar);
+        let mut facts = memo.facts;
         if let Some(boundaries) = &mut self.boundaries {
             facts.is_cluster_start = boundaries.starts_cluster_props(facts.props);
         }
@@ -949,6 +998,7 @@ impl<'r> FusedDispatcher<'r> {
             has_stateless,
             scalar,
             facts,
+            memo,
             at,
             end,
             acct,
@@ -966,12 +1016,18 @@ impl<'r> FusedDispatcher<'r> {
         has_stateless: bool,
         scalar: char,
         facts: ScalarFacts,
+        memo: ScalarMemo,
         at: usize,
         end: usize,
         acct: &mut Accounting<'_>,
         emit: &mut dyn FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
     ) -> Result<(), Exhaustion> {
-        let triggers = stateful_trigger_mask(edition, scalar, facts, self.enabled_stateful);
+        // `stateful_trigger_mask` for this scalar and its `facts`: the memo's scalar-only part,
+        // and `invisibles@1`'s trigger on an emoji starter that starts a cluster.
+        let mut triggers = memo.triggers;
+        if facts.is_cluster_start && memo.emoji_starter {
+            triggers |= rule_bit(RuleId::INVISIBLES_V1);
+        }
         let wake = (triggers | self.active_state_mask) & self.enabled_stateful;
         if wake != 0 {
             macro_rules! step_rule {
@@ -1035,7 +1091,7 @@ impl<'r> FusedDispatcher<'r> {
         }
 
         if has_stateless {
-            let mut hits = stateless_hits(edition, scalar, facts, self.enabled_stateless);
+            let mut hits = memo.hits & self.enabled_stateless;
             while hits != 0 {
                 let idx = hits.trailing_zeros() as usize;
                 if let Some(&rule) = RuleId::ALL.get(idx) {
