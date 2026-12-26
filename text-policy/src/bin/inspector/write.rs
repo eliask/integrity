@@ -919,6 +919,24 @@ mod tests {
         assert!(!has_temp(&dir.0));
     }
 
+    /// Off Unix the build cannot see a file's other names, so --in-place refuses before reading.
+    #[cfg(not(unix))]
+    #[test]
+    fn in_place_refuses_off_unix() {
+        let dir = TestDir::new("in-place-refused");
+        let path = dir.0.join("data.txt");
+        fs::write(&path, b"x").unwrap();
+        let refusal = open_in_place(path.as_os_str()).err().map(|err| err.message);
+        assert!(
+            refusal
+                .as_deref()
+                .is_some_and(|message| message.contains("cannot see a file's other names")),
+            "{refusal:?}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"x");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn staged_in_place_preserves_unchanged_and_detects_concurrent_edit() {
         let dir = TestDir::new("in-place");
@@ -931,7 +949,6 @@ mod tests {
         let mut verify_buf = vec![0u8; 64 * 1024];
 
         // Unchanged output preserves inode and mtime.
-        #[cfg(unix)]
         let before_id = Identity::of(&fs::metadata(&path).unwrap());
         let (_, guard) = open_in_place(path.as_os_str()).unwrap();
         let mut w = StagedWriter::new_in_place(path.as_os_str(), guard);
@@ -941,7 +958,6 @@ mod tests {
                 .ok(),
             Some(false)
         );
-        #[cfg(unix)]
         assert_eq!(Identity::of(&fs::metadata(&path).unwrap()), before_id);
         assert!(!has_temp(&dir.0));
 
