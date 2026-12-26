@@ -1294,6 +1294,7 @@ impl ProvWindow {
 struct StreamPassState {
     rule: RuleId,
     total: u64,
+    last_before_end: Option<u64>,
     kept: Vec<StreamRepair>,
     kept_bytes: usize,
     kept_cap: usize,
@@ -1306,6 +1307,7 @@ impl StreamPassState {
         Self {
             rule,
             total: 0,
+            last_before_end: None,
             kept: Vec::new(),
             kept_bytes: 0,
             kept_cap,
@@ -1526,36 +1528,47 @@ impl<'w> StreamSink<'w> {
             },
             acct,
         )?;
-        // Coalesce adjacent records in kept (only before truncation so kept order stays contiguous).
-        if !pass.truncated
-            && let Some(last) = pass.kept.last_mut()
-            && last.before.end == in_start
-            && pass.kept_bytes.saturating_add(replacement.len()) <= MAX_KEPT_REPLACEMENT_BYTES
-        {
-            last.before.end = in_end;
-            last.source = match (&last.source, &source) {
-                (StreamLocation::Exact(a), StreamLocation::Exact(b)) if a.end == b.start => {
-                    StreamLocation::Exact(a.start..b.end)
+        // Coalesce adjacent edits into the same logical repair regardless of whether `kept` is
+        // capped or truncated so `pass.total` always matches the whole-text ledger.
+        let adjacent = pass.last_before_end == Some(in_start);
+        pass.last_before_end = Some(in_end);
+        if adjacent {
+            if !pass.truncated {
+                if let Some(last) = pass.kept.last_mut()
+                    && pass.kept_bytes.saturating_add(replacement.len())
+                        <= MAX_KEPT_REPLACEMENT_BYTES
+                {
+                    last.before.end = in_end;
+                    last.source = match (&last.source, &source) {
+                        (StreamLocation::Exact(a), StreamLocation::Exact(b))
+                            if a.end == b.start =>
+                        {
+                            StreamLocation::Exact(a.start..b.end)
+                        }
+                        (
+                            StreamLocation::Exact(a) | StreamLocation::Covering(a),
+                            StreamLocation::Exact(b) | StreamLocation::Covering(b),
+                        ) => StreamLocation::Covering(a.start.min(b.start)..a.end.max(b.end)),
+                        (StreamLocation::WholeField, _) | (_, StreamLocation::WholeField) => {
+                            StreamLocation::WholeField
+                        }
+                        _ => {
+                            let s = last.source.start().min(source.start());
+                            let e = last.source.end().max(source.end());
+                            StreamLocation::Covering(s..e)
+                        }
+                    };
+                    last.replacement.push_str(replacement);
+                    pass.kept_bytes = pass.kept_bytes.saturating_add(replacement.len());
+                } else {
+                    pass.truncated = true;
                 }
-                (
-                    StreamLocation::Exact(a) | StreamLocation::Covering(a),
-                    StreamLocation::Exact(b) | StreamLocation::Covering(b),
-                ) => StreamLocation::Covering(a.start.min(b.start)..a.end.max(b.end)),
-                (StreamLocation::WholeField, _) | (_, StreamLocation::WholeField) => {
-                    StreamLocation::WholeField
-                }
-                _ => {
-                    let s = last.source.start().min(source.start());
-                    let e = last.source.end().max(source.end());
-                    StreamLocation::Covering(s..e)
-                }
-            };
-            last.replacement.push_str(replacement);
-            pass.kept_bytes = pass.kept_bytes.saturating_add(replacement.len());
+            }
             return Ok(());
         }
         pass.total = pass.total.saturating_add(1);
-        if pass.kept.len() < pass.kept_cap
+        if !pass.truncated
+            && pass.kept.len() < pass.kept_cap
             && pass.kept_bytes.saturating_add(replacement.len()) <= MAX_KEPT_REPLACEMENT_BYTES
         {
             let mut rep = String::new();

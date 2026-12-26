@@ -687,3 +687,115 @@ fn streaming_seg_check_matches_check_segmentation_edge_cases() {
         ],
     );
 }
+
+/// Regression test: `AdmitStream` must keep coalescing adjacent repairs into the exact same pass
+/// `total` even when `kept_repairs_cap` is 0 or after `truncated` becomes true.
+#[test]
+fn adjacent_repairs_keep_exact_total_when_kept_is_truncated() {
+    let cases: &[(Policy, &str)] = &[
+        (
+            PolicyBuilder::new(Edition::U18_0_2026)
+                .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+                .build()
+                .expect("policy builds"),
+            "  \n",
+        ),
+        (
+            PolicyBuilder::new(Edition::U18_0_2026)
+                .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
+                .build()
+                .expect("policy builds"),
+            "a\u{00AD}\u{00AD}b",
+        ),
+        (
+            PolicyBuilder::new(Edition::U18_0_2026)
+                .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
+                .build()
+                .expect("policy builds"),
+            "a\u{00AD}b\u{00AD}\u{00AD}c\u{00AD}\u{00AD}\u{00AD}d",
+        ),
+    ];
+    let opts = Options::for_max_input(128);
+    for (policy, text) in cases {
+        let mut whole_totals: Vec<(RuleId, u64)> = Vec::new();
+        let whole = match policy.admit(Input::Str(text), &opts).expect("admit") {
+            Admission::Pass(a) => a,
+            Admission::Refuse(r) => panic!("expected pass for {text:?}, got {r:?}"),
+        };
+        for repair in whole.repairs() {
+            match whole_totals.last_mut() {
+                Some((rule, count)) if *rule == repair.rule() => *count += 1,
+                _ => whole_totals.push((repair.rule(), 1)),
+            }
+        }
+        for cap in [0usize, 1, 100] {
+            let mut out = Vec::new();
+            let mut sink = |chunk: &str| -> Result<(), OperationError> {
+                out.extend_from_slice(chunk.as_bytes());
+                Ok(())
+            };
+            let mut stream = AdmitStream::new(
+                policy,
+                StreamEncoding::Utf8,
+                StreamOptions::new().with_kept_repairs_cap(cap),
+                &mut sink,
+            );
+            stream.feed(text.as_bytes()).expect("feed");
+            let accepted = match stream.finish().expect("finish") {
+                StreamAdmission::Pass(a) => a,
+                StreamAdmission::Refuse(r) => panic!("expected pass for {text:?}, got {r:?}"),
+            };
+            assert_eq!(out, whole.as_str().as_bytes(), "cap={cap} text={text:?}");
+            let stream_totals: Vec<(RuleId, u64)> = accepted
+                .repairs()
+                .iter()
+                .map(|p| (p.rule, p.total))
+                .collect();
+            assert_eq!(
+                stream_totals, whole_totals,
+                "cap={cap} text={text:?}: repair totals differ"
+            );
+            for pass in accepted.repairs() {
+                assert!(
+                    pass.kept.len() <= cap,
+                    "cap={cap} text={text:?}: kept {} > cap",
+                    pass.kept.len()
+                );
+            }
+        }
+    }
+}
+
+/// Verify `StreamSink::record_repair` stays truncated once `MAX_KEPT_REPLACEMENT_BYTES` (4 KiB)
+/// is exceeded while preserving exact repair `total` and accepted output bytes.
+#[test]
+fn stream_repair_truncates_cleanly_past_kept_replacement_cap() {
+    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+        .build()
+        .expect("policy builds");
+    // Each U+00A0 is replaced by ' ' (1 byte); 4,200 separated occurrences exceed 4,096 kept bytes.
+    let text = "\u{00A0}x".repeat(4_200);
+    let mut out = Vec::new();
+    let mut sink = |chunk: &str| -> Result<(), OperationError> {
+        out.extend_from_slice(chunk.as_bytes());
+        Ok(())
+    };
+    let mut stream = AdmitStream::new(
+        &policy,
+        StreamEncoding::Utf8,
+        StreamOptions::new().with_kept_repairs_cap(10_000),
+        &mut sink,
+    );
+    stream.feed(text.as_bytes()).expect("feed");
+    let accepted = match stream.finish().expect("finish") {
+        StreamAdmission::Pass(a) => a,
+        StreamAdmission::Refuse(r) => panic!("expected pass, got {r:?}"),
+    };
+    assert_eq!(out, " x".repeat(4_200).as_bytes());
+    let pass = &accepted.repairs()[0];
+    assert_eq!(pass.rule, RuleId::SPACE_VARIANTS_V1);
+    assert_eq!(pass.total, 4_200);
+    assert!(pass.truncated);
+    assert!(pass.kept.len() <= 4_096);
+}
