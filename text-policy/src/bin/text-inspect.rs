@@ -88,8 +88,10 @@ const REPORT_BYTES_FLOOR: u64 = 2_097_152;
 const DEFAULT_STREAM_STORAGE_BYTES: u64 = 4 * 1024 * 1024;
 /// Fixed default report cap (128 MiB) for streaming operations when `--input-bytes` is unset.
 const DEFAULT_STREAM_REPORT_BYTES: u64 = 128 * 1024 * 1024;
-/// Reused per-worker streaming read chunk size (64 KiB).
+/// Reused per-worker streaming read chunk size (64 KiB) for the first read.
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+/// Grown per-worker read chunk size (256 KiB) after the first chunk on larger streams.
+const LARGE_STREAM_CHUNK_BYTES: usize = 256 * 1024;
 /// Standard output buffer size for batch report emission.
 const STDOUT_BUF_BYTES: usize = 64 * 1024;
 /// Bounded prefix kept from chunk 0 on streamed inputs for encoding/BOM hints.
@@ -2489,6 +2491,29 @@ enum Probed {
     Binary { at: usize, probe: Vec<u8> },
 }
 
+/// Find the first NUL byte in `bytes` using endian-safe SWAR `u64` probing.
+fn find_nul_byte(bytes: &[u8]) -> Option<usize> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let mut offset = 0usize;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            let w = u64::from_le_bytes(arr);
+            let m = w.wrapping_sub(LO) & !w & HI;
+            if m != 0 {
+                return Some(offset + (m.trailing_zeros() as usize / 8));
+            }
+        }
+        offset += 8;
+    }
+    chunks
+        .remainder()
+        .iter()
+        .position(|&b| b == 0)
+        .map(|i| offset + i)
+}
+
 /// Read the first chunk (at least `BINARY_PROBE_BYTES`, up to `FIRST_READ_BYTES`) in one buffer;
 /// if a NUL byte appears in the first `BINARY_PROBE_BYTES` bytes, return immediately without
 /// reading the rest. Otherwise continue reading up to `limit + 1` bytes total.
@@ -2523,10 +2548,7 @@ fn probe_and_read(
                 filled += n;
                 let probe_end = filled.min(BINARY_PROBE_BYTES);
                 if checked < probe_end {
-                    if let Some(rel) = bytes
-                        .get(checked..probe_end)
-                        .and_then(|slice| slice.iter().position(|&b| b == 0))
-                    {
+                    if let Some(rel) = bytes.get(checked..probe_end).and_then(find_nul_byte) {
                         let at = checked + rel;
                         bytes.truncate(probe_end);
                         return Ok(Probed::Binary { at, probe: bytes });
@@ -3558,9 +3580,7 @@ fn open_and_read_first(
                 if source.skip_binary {
                     let probe_end = filled.min(BINARY_PROBE_BYTES);
                     if checked < probe_end {
-                        if let Some(rel) = read_buf
-                            .get(checked..probe_end)
-                            .and_then(|slice| slice.iter().position(|&b| b == 0))
+                        if let Some(rel) = read_buf.get(checked..probe_end).and_then(find_nul_byte)
                         {
                             let at = checked + rel;
                             let probe = read_buf.get(..probe_end).unwrap_or(&[]);
@@ -3596,17 +3616,20 @@ fn open_and_read_first(
 fn read_next_chunk(
     reader: &mut StreamSource,
     source: &Source<'_>,
-    buf: &mut [u8],
+    buf: &mut Vec<u8>,
 ) -> Result<usize, Failure> {
     let path: &OsStr = if !source.stdin && source.path == "-" {
         OsStr::new("./-")
     } else {
         source.path
     };
-    let target = if buf.len() > STREAM_CHUNK_BYTES {
-        buf.get_mut(..STREAM_CHUNK_BYTES).unwrap_or_default()
+    if buf.len() < LARGE_STREAM_CHUNK_BYTES {
+        buf.resize(LARGE_STREAM_CHUNK_BYTES, 0);
+    }
+    let target = if buf.len() > LARGE_STREAM_CHUNK_BYTES {
+        buf.get_mut(..LARGE_STREAM_CHUNK_BYTES).unwrap_or_default()
     } else {
-        buf
+        buf.as_mut_slice()
     };
     loop {
         match reader.read(target) {
@@ -3962,7 +3985,7 @@ fn run_admission_stream(
     source: &Source<'_>,
     stdout: Option<&mut Stdout>,
     mut opened: OpenedStream,
-    read_buf: &mut [u8],
+    read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
     let head = Head::labelled("admit", label, Status::Pass).with_display(&source.display);
     let input_limit = args.stream_input_limit(false);
@@ -7104,5 +7127,27 @@ mod tests {
         assert!(!check(&[b"hello\x00world"]));
         assert!(!check(&[b"hello\x7fworld"]));
         assert!(!check(&["hello\u{00A0}world".as_bytes()]));
+    }
+
+    #[test]
+    fn find_nul_byte_checks_every_offset_and_absence() {
+        use super::find_nul_byte;
+        for len in 0..=33 {
+            let clean = vec![b'a'; len];
+            assert_eq!(find_nul_byte(&clean), None, "len={len}");
+            for pos in 0..len {
+                let mut buf = vec![b'a'; len];
+                buf[pos] = 0;
+                assert_eq!(find_nul_byte(&buf), Some(pos), "len={len}, pos={pos}");
+                if pos + 1 < len {
+                    buf[pos + 1] = 0;
+                    assert_eq!(
+                        find_nul_byte(&buf),
+                        Some(pos),
+                        "first nul len={len}, pos={pos}"
+                    );
+                }
+            }
+        }
     }
 }
