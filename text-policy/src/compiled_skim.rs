@@ -2876,7 +2876,10 @@ impl CompiledSkim {
 
         let bytes = decoded.as_bytes();
         let certs = &self.certs;
+        // The source scan passes CR before LF, where CR is cold in the table, so it runs only
+        // where `cr@1` is off.
         let (scalars, utf16_units, graphemes) = if certs.ascii_source
+            && !certs.check_cr
             && !certs.reject_outer_ws
             && !certs.reject_double_space
             && !certs.reject_space_lf
