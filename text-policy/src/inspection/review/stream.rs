@@ -1125,6 +1125,8 @@ struct FindingExtra {
     repeat_count: u32,
     rle_dec_step: u8,
     rle_orig_step: u8,
+    /// Scalars from one wide run element to the next; narrow runs advance one scalar.
+    rle_scalar_step: u8,
     tail_len: u8,
     extra_reasons: u64,
     extra_rules: u32,
@@ -2111,6 +2113,211 @@ impl EventRunTail {
     }
 }
 
+/// The start and end of the last finding of `f`, a finding or a run of them.
+fn wide_last_key(f: &StreamFinding, extras: &[FindingExtra]) -> (u32, u32) {
+    match (f.extra_idx != NO_EXTRA)
+        .then(|| extras.get(f.extra_idx as usize))
+        .flatten()
+    {
+        Some(ex) if ex.repeat_count > 1 => {
+            let back = (ex.repeat_count - 1).saturating_mul(u32::from(ex.rle_dec_step));
+            (
+                f.dec_start.saturating_add(back),
+                ex.dec_end.saturating_add(back),
+            )
+        }
+        _ => (f.dec_start, f.dec_end_u32(extras)),
+    }
+}
+
+/// Extend `back`, a queued wide finding or run, by `next` if `next` repeats its last finding at
+/// the run's stride: the same rule, reason, length, scalars and extra detail, on the same line,
+/// later by at most 255 bytes, original units and scalars. A lone finding becomes a run of two.
+fn extend_wide_run(
+    back: &mut StreamFinding,
+    next: &StreamFinding,
+    extras: &mut Vec<FindingExtra>,
+    extras_cap: &mut usize,
+    acct: &mut Accounting<'_>,
+) -> Result<bool, Exhaustion> {
+    if back.source != next.source
+        || back.reason != next.reason
+        || back.first_scalar != next.first_scalar
+        || back.line != next.line
+    {
+        return Ok(false);
+    }
+    let back_ex = (back.extra_idx != NO_EXTRA)
+        .then(|| extras.get(back.extra_idx as usize))
+        .flatten();
+    let next_ex = (next.extra_idx != NO_EXTRA)
+        .then(|| extras.get(next.extra_idx as usize))
+        .flatten();
+    let repeat = back_ex.map_or(1, |ex| ex.repeat_count);
+    // The shape of an element: its lengths, scalar count, later scalars and extra detail.
+    let shape = |f: &StreamFinding, ex: Option<&FindingExtra>| {
+        let dec_end = ex.map_or(f.dec_start.saturating_add(u32::from(f.dec_len)), |e| {
+            e.dec_end
+        });
+        let orig_end = ex.map_or(f.orig_start.saturating_add(u32::from(f.orig_len)), |e| {
+            e.orig_end
+        });
+        let (scalar_count, tail_len, tail, reasons, rules, loc_empty) =
+            ex.map_or((1, 0, ['\0'; SCALARS_CAP - 1], 0, 0, true), |e| {
+                (
+                    e.scalar_count,
+                    e.tail_len,
+                    e.tail_scalars,
+                    e.extra_reasons,
+                    e.extra_rules,
+                    e.loc.0.is_empty(),
+                )
+            });
+        (
+            dec_end.wrapping_sub(f.dec_start),
+            orig_end.wrapping_sub(f.orig_start),
+            scalar_count,
+            tail_len,
+            tail,
+            reasons,
+            rules,
+            loc_empty,
+        )
+    };
+    let back_shape = shape(back, back_ex);
+    let next_shape = shape(next, next_ex);
+    if back_shape != next_shape || !back_shape.7 {
+        return Ok(false);
+    }
+    // Where the last element of `back` starts.
+    let (steps, last) = match back_ex {
+        Some(ex) if repeat > 1 => {
+            let k = repeat - 1;
+            let (ds, os, ss) = (
+                u32::from(ex.rle_dec_step),
+                u32::from(ex.rle_orig_step),
+                u32::from(ex.rle_scalar_step),
+            );
+            (
+                Some((ds, os, ss)),
+                (
+                    back.dec_start.saturating_add(k.saturating_mul(ds)),
+                    back.orig_start.saturating_add(k.saturating_mul(os)),
+                    back.scalar_idx.saturating_add(k.saturating_mul(ss)),
+                    back.column.saturating_add(k.saturating_mul(ss)),
+                ),
+            )
+        }
+        _ => (
+            None,
+            (
+                back.dec_start,
+                back.orig_start,
+                back.scalar_idx,
+                back.column,
+            ),
+        ),
+    };
+    if next.dec_start <= last.0
+        || next.orig_start < last.1
+        || next.scalar_idx <= last.2
+        || next.column < last.3
+    {
+        return Ok(false);
+    }
+    let ds = next.dec_start - last.0;
+    let os = next.orig_start - last.1;
+    let ss = next.scalar_idx - last.2;
+    if next.column - last.3 != ss {
+        return Ok(false);
+    }
+    match steps {
+        Some(run_steps) => {
+            if run_steps != (ds, os, ss) || repeat == u32::MAX {
+                return Ok(false);
+            }
+            if let Some(ex) = extras.get_mut(back.extra_idx as usize) {
+                ex.repeat_count += 1;
+            }
+        }
+        None => {
+            let (Ok(ds8), Ok(os8), Ok(ss8)) =
+                (u8::try_from(ds), u8::try_from(os), u8::try_from(ss))
+            else {
+                return Ok(false);
+            };
+            if back.extra_idx == NO_EXTRA {
+                let idx = u32::try_from(extras.len()).map_err(|_| Exhaustion::Internal)?;
+                if idx == NO_EXTRA {
+                    return Err(Exhaustion::Internal);
+                }
+                acct.push_tracked(
+                    extras,
+                    extras_cap,
+                    FindingExtra {
+                        dec_end: back.dec_start.saturating_add(u32::from(back.dec_len)),
+                        orig_end: back.orig_start.saturating_add(u32::from(back.orig_len)),
+                        scalar_count: 1,
+                        repeat_count: 1,
+                        rle_dec_step: 0,
+                        rle_orig_step: 0,
+                        rle_scalar_step: 0,
+                        tail_len: 0,
+                        extra_reasons: 0,
+                        extra_rules: 0,
+                        tail_scalars: ['\0'; SCALARS_CAP - 1],
+                        loc: OptBox::none(),
+                    },
+                )?;
+                back.extra_idx = idx;
+            }
+            let Some(ex) = extras.get_mut(back.extra_idx as usize) else {
+                return Err(Exhaustion::Internal);
+            };
+            ex.repeat_count = 2;
+            ex.rle_dec_step = ds8;
+            ex.rle_orig_step = os8;
+            ex.rle_scalar_step = ss8;
+        }
+    }
+    Ok(true)
+}
+
+/// Split the first finding off the wide run `run`, returning it with its own copy of the
+/// run's extra; `run` moves on to its next finding.
+fn take_first_wide(
+    run: &mut StreamFinding,
+    extras: &mut [FindingExtra],
+) -> Result<(StreamFinding, FindingExtra), Exhaustion> {
+    let ex = extras
+        .get_mut(run.extra_idx as usize)
+        .ok_or(Exhaustion::Internal)?;
+    let mut own = ex.clone();
+    own.repeat_count = 1;
+    own.rle_dec_step = 0;
+    own.rle_orig_step = 0;
+    own.rle_scalar_step = 0;
+    let first = *run;
+    let (ds, os, ss) = (
+        u32::from(ex.rle_dec_step),
+        u32::from(ex.rle_orig_step),
+        u32::from(ex.rle_scalar_step),
+    );
+    run.dec_start = run.dec_start.saturating_add(ds);
+    run.orig_start = run.orig_start.saturating_add(os);
+    run.scalar_idx = run.scalar_idx.saturating_add(ss);
+    run.column = run.column.saturating_add(ss);
+    ex.dec_end = ex.dec_end.saturating_add(ds);
+    ex.orig_end = ex.orig_end.saturating_add(os);
+    ex.repeat_count -= 1;
+    if ex.repeat_count == 1 {
+        ex.rle_dec_step = 0;
+        ex.rle_orig_step = 0;
+        ex.rle_scalar_step = 0;
+    }
+    Ok((first, own))
+}
+
 /// Wide-rule open-interval attachment tracker.
 #[derive(Clone, Copy)]
 struct OpenWideTrack {
@@ -2250,8 +2457,12 @@ struct ReviewState {
     narrow_queue_unsorted: bool,
     narrow_queue_min_start: usize,
     narrow_group: Option<StreamGroup>,
+    /// Wide findings in queue order. A run of findings alike but for their place, at a fixed
+    /// stride, is one entry (see [`ReviewState::push_wide_queue`]).
     wide_queue: VecDeque<StreamFinding>,
     wide_queue_cap: usize,
+    /// The findings `wide_queue` holds, counting each of a run.
+    wide_queue_items: usize,
     wide_queue_unsorted: bool,
     wide_group: Option<StreamGroup>,
     pending_outer_ws: Option<PendingOuterWs>,
@@ -2454,6 +2665,7 @@ impl ReviewStream {
                 narrow_group: None,
                 wide_queue: VecDeque::new(),
                 wide_queue_cap: 0,
+                wide_queue_items: 0,
                 wide_queue_unsorted: false,
                 wide_group: None,
                 pending_outer_ws: None,
@@ -3253,6 +3465,7 @@ impl ReviewStream {
         );
         acct.release_tracked_deque(&mut state.narrow_queue, &mut state.narrow_queue_cap);
         acct.release_tracked_deque(&mut state.wide_queue, &mut state.wide_queue_cap);
+        state.wide_queue_items = 0;
         acct.release_tracked_deque(
             &mut state.pending_wide_patches,
             &mut state.pending_wide_patches_cap,
@@ -4886,19 +5099,71 @@ impl ReviewState {
         self.push_wide_queue(wf, acct)
     }
 
+    /// Queue a wide finding. While the queue is in order, a finding that repeats the last one,
+    /// or the last of a run, at the run's stride joins it as one more element, so a long run held
+    /// behind an open wide rule takes one entry. A finding out of order expands every run first,
+    /// so the sort sees each finding as queued.
     fn push_wide_queue(
         &mut self,
         wf: StreamFinding,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
+        if !self.wide_queue_unsorted
+            && let Some(back) = self.wide_queue.back_mut()
+            && extend_wide_run(
+                back,
+                &wf,
+                &mut self.wide_extras,
+                &mut self.wide_extras_cap,
+                acct,
+            )?
+        {
+            // The joined finding's own extra, made for it last, is no longer referenced.
+            if wf.extra_idx != NO_EXTRA && wf.extra_idx as usize + 1 == self.wide_extras.len() {
+                self.wide_extras.pop();
+            }
+            self.wide_queue_items += 1;
+            return Ok(());
+        }
         if let Some(back) = self.wide_queue.back() {
             let f_end = wf.dec_end_u32(&self.wide_extras);
-            let b_end = back.dec_end_u32(&self.wide_extras);
-            if (wf.dec_start, f_end) < (back.dec_start, b_end) {
+            if (wf.dec_start, f_end) < wide_last_key(back, &self.wide_extras) {
                 self.wide_queue_unsorted = true;
+                self.expand_wide_runs(acct)?;
             }
         }
-        acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)
+        acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, wf)?;
+        self.wide_queue_items += 1;
+        Ok(())
+    }
+
+    /// Replace each run in the wide queue by its findings, each with its own extra.
+    fn expand_wide_runs(&mut self, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
+        let has_run = self
+            .wide_queue
+            .iter()
+            .any(|f| f.repeat_count(&self.wide_extras) > 1);
+        if !has_run {
+            return Ok(());
+        }
+        let entries = self.wide_queue.len();
+        for _ in 0..entries {
+            let Some(mut entry) = self.wide_queue.pop_front() else {
+                return Err(Exhaustion::Internal);
+            };
+            while entry.repeat_count(&self.wide_extras) > 1 {
+                let (mut elem, ex) = take_first_wide(&mut entry, &mut self.wide_extras)?;
+                elem.extra_idx =
+                    u32::try_from(self.wide_extras.len()).map_err(|_| Exhaustion::Internal)?;
+                if elem.extra_idx == NO_EXTRA {
+                    return Err(Exhaustion::Internal);
+                }
+                acct.push_tracked(&mut self.wide_extras, &mut self.wide_extras_cap, ex)?;
+                acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, elem)?;
+            }
+            acct.push_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap, entry)?;
+        }
+        Ok(())
     }
 
     fn drain_pending_wide_patches(
@@ -5364,6 +5629,7 @@ impl ReviewState {
                     repeat_count: 1,
                     rle_dec_step: 0,
                     rle_orig_step: 0,
+                    rle_scalar_step: 0,
                     tail_len: tail_len as u8,
                     extra_reasons: 0,
                     extra_rules: 0,
@@ -5420,6 +5686,7 @@ impl ReviewState {
                 repeat_count: 1,
                 rle_dec_step: 0,
                 rle_orig_step: 0,
+                rle_scalar_step: 0,
                 tail_len: 0,
                 extra_reasons,
                 extra_rules,
@@ -5503,6 +5770,7 @@ impl ReviewState {
                         repeat_count: 2,
                         rle_dec_step: step,
                         rle_orig_step: ostep,
+                        rle_scalar_step: 1,
                         tail_len: 0,
                         extra_reasons: 0,
                         extra_rules: 0,
@@ -5870,7 +6138,7 @@ impl ReviewState {
                 wm = wm.min(wf.dec_start_usize());
             }
         }
-        if !eof && self.wide_queue.len() < 32 {
+        if !eof && self.wide_queue_items < 32 {
             return Ok(());
         }
         if self.wide_queue_unsorted && !self.wide_queue.is_empty() {
@@ -5880,19 +6148,36 @@ impl ReviewState {
                 .sort_unstable_by_key(|f| (f.dec_start, f.dec_end_u32(extras)));
             self.wide_queue_unsorted = false;
         }
-        while let Some(front) = self.wide_queue.front() {
+        while let Some(front) = self.wide_queue.front_mut() {
             if !eof && front.dec_start_usize() >= wm {
                 break;
             }
-            let item = self.wide_queue.pop_front().ok_or(Exhaustion::Internal)?;
+            // The first finding of a run comes with its extra on its own.
+            let run_first = if front.repeat_count(&self.wide_extras) > 1 {
+                Some(take_first_wide(front, &mut self.wide_extras)?)
+            } else {
+                None
+            };
+            let (item, own_extra) = match run_first {
+                Some((mut elem, ex)) => {
+                    elem.extra_idx = 0;
+                    (elem, Some(ex))
+                }
+                None => (
+                    self.wide_queue.pop_front().ok_or(Exhaustion::Internal)?,
+                    None,
+                ),
+            };
+            self.wide_queue_items = self.wide_queue_items.saturating_sub(1);
+            let extras: &[FindingExtra] = match &own_extra {
+                Some(ex) => std::slice::from_ref(ex),
+                None => &self.wide_extras,
+            };
             if let Some(current) = self.wide_group.as_mut()
-                && current.takes(&item, &self.wide_extras)
+                && current.takes(&item, extras)
             {
-                current.add(&item, &self.wide_extras)?;
-            } else if let Some(done) = self
-                .wide_group
-                .replace(StreamGroup::new(&item, &self.wide_extras))
-            {
+                current.add(&item, extras)?;
+            } else if let Some(done) = self.wide_group.replace(StreamGroup::new(&item, extras)) {
                 let mut loc = done.finish()?;
                 self.repair_incomplete_scalars(&mut loc);
                 let mt = self
@@ -5914,6 +6199,9 @@ impl ReviewState {
         }
         if self.wide_queue.is_empty() && self.wide_queue_cap > 16 {
             acct.release_tracked_deque(&mut self.wide_queue, &mut self.wide_queue_cap);
+        }
+        if self.wide_queue.is_empty() {
+            self.wide_queue_items = 0;
         }
         Ok(())
     }
