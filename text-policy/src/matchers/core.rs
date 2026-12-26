@@ -194,22 +194,33 @@ impl SharedContext {
         }
     }
 
-    #[inline]
     pub(crate) fn advance(&mut self, scalar: char, facts: ScalarFacts, at: usize, start: Start) {
-        let signature = !self.seen_any && start == Start::Input && scalar == '\u{FEFF}';
         let is_mark = facts.is_mark();
-
+        let fast = self.seen_any && !is_mark && facts.classes.is_empty();
         self.prev3 = self.prev2;
         self.prev2 = self.prev;
         self.prev = Some(scalar);
         self.prev_start = at;
         self.prev_is_mark = is_mark;
-        self.seen_any = true;
-
         if !is_mark {
             self.prev_before_non_mark = self.prev_non_mark;
             self.prev_non_mark = Some(scalar);
         }
+        if fast {
+            self.prev_non_format_extender = Some(scalar);
+            self.prev_non_zwsp_wj = Some(scalar);
+            self.prev_non_sig = Some(scalar);
+            self.prev2_non_zwnj = self.prev_non_zwnj;
+            self.prev_non_zwnj = Some(scalar);
+            self.prev_non_zwnj_is_mark = false;
+            self.prev_non_mark_non_zwnj = Some(scalar);
+            self.prev_non_mark_non_sig = Some(scalar);
+            self.prev_debris_side = Some(scalar);
+            self.prev_zwsp_side = Some(scalar);
+            return;
+        }
+        let signature = !self.seen_any && start == Start::Input && scalar == '\u{FEFF}';
+        self.seen_any = true;
 
         if !(scalar == '\u{200D}'
             || (facts.grapheme_extender && facts.classes.contains(Class::Format)))

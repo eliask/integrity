@@ -414,42 +414,47 @@ pub(super) fn resolve_snippets(
         (s, pre_dropped)
     };
 
+    let format_shown = |raw: &[u8], scalar: Option<char>, item_marked: bool| -> String {
+        let mut text = String::new();
+        match scalar {
+            Some(ch) if item_marked => {
+                let _ = shown::escaped(&mut text, ch);
+            }
+            Some(ch) => {
+                let _ = shown.char(&mut text, ch);
+            }
+            None => {
+                for &b in raw {
+                    let _ = write!(text, "\\x{b:02X}");
+                }
+            }
+        }
+        text
+    };
+    let format_escaped = |raw: &[u8], scalar: Option<char>| -> String {
+        let mut text = String::new();
+        match scalar {
+            Some(ch) => {
+                let _ = shown::escaped(&mut text, ch);
+            }
+            None => {
+                for &b in raw {
+                    let _ = write!(text, "\\x{b:02X}");
+                }
+            }
+        }
+        text
+    };
+
     let mut process_item =
         |raw: &[u8], s_start: u64, s_end: u64, scalar: Option<char>, is_eof: bool| -> bool {
             let mut m = mark_idx;
             let item_marked = is_marked(s_start, &mut m);
             mark_idx = m;
-            let piece_shown = {
-                let mut text = String::new();
-                match scalar {
-                    Some(ch) if item_marked => {
-                        let _ = shown::escaped(&mut text, ch);
-                    }
-                    Some(ch) => {
-                        let _ = shown.char(&mut text, ch);
-                    }
-                    None => {
-                        for &b in raw {
-                            let _ = write!(text, "\\x{b:02X}");
-                        }
-                    }
-                }
-                text
-            };
-            let piece_escaped = {
-                let mut text = String::new();
-                match scalar {
-                    Some(ch) => {
-                        let _ = shown::escaped(&mut text, ch);
-                    }
-                    None => {
-                        for &b in raw {
-                            let _ = write!(text, "\\x{b:02X}");
-                        }
-                    }
-                }
-                text
-            };
+            // Format escaped/shown pieces lazily: when `want_excerpt` is false (the common case
+            // without `--detail`), zero per-scalar Strings are allocated.
+            let mut piece_shown_cache: Option<String> = None;
+            let mut piece_escaped_cache: Option<String> = None;
 
             // Start any targets whose start offset lies within this scalar (or at EOF).
             while let Some(t) = sorted.get(next_target) {
@@ -517,28 +522,34 @@ pub(super) fn resolve_snippets(
                             }
                             if a.want_excerpt {
                                 if scalar == Some('\n') && a.inside.is_empty() {
-                                    a.inside.push_str(&piece_escaped);
+                                    let esc = piece_escaped_cache
+                                        .get_or_insert_with(|| format_escaped(raw, scalar));
+                                    a.inside.push_str(esc);
                                     a.after_done = true;
-                                } else if a.inside_cut
-                                    || a.inside.len().saturating_add(piece_escaped.len())
-                                        > EXCERPT_SPAN
-                                {
-                                    a.inside_cut = true;
-                                } else {
-                                    a.inside.push_str(&piece_escaped);
+                                } else if !a.inside_cut {
+                                    let esc = piece_escaped_cache
+                                        .get_or_insert_with(|| format_escaped(raw, scalar));
+                                    if a.inside.len().saturating_add(esc.len()) > EXCERPT_SPAN {
+                                        a.inside_cut = true;
+                                    } else {
+                                        a.inside.push_str(esc);
+                                    }
                                 }
                             }
                         } else if a.finish_span_if_started(s_start) {
                             if a.want_excerpt && !a.after_done {
                                 if scalar == Some('\n') {
                                     a.after_done = true;
-                                } else if a.after.len().saturating_add(piece_shown.len())
-                                    <= EXCERPT_SIDE
-                                {
-                                    a.after.push_str(&piece_shown);
                                 } else {
-                                    a.after_cut = true;
-                                    a.after_done = true;
+                                    let sh = piece_shown_cache.get_or_insert_with(|| {
+                                        format_shown(raw, scalar, item_marked)
+                                    });
+                                    if a.after.len().saturating_add(sh.len()) <= EXCERPT_SIDE {
+                                        a.after.push_str(sh);
+                                    } else {
+                                        a.after_cut = true;
+                                        a.after_done = true;
+                                    }
                                 }
                             }
                             if a.want_after && !a.override_done {
@@ -579,11 +590,14 @@ pub(super) fn resolve_snippets(
                 } else {
                     column = column.saturating_add(1);
                     if want_excerpt {
-                        let len = piece_shown.len();
+                        let sh = piece_shown_cache
+                            .take()
+                            .unwrap_or_else(|| format_shown(raw, scalar, item_marked));
+                        let len = sh.len();
                         pre_shown_bytes = pre_shown_bytes.saturating_add(len);
                         pre.push_back(PreEntry {
                             raw_len: raw.len(),
-                            shown: piece_shown,
+                            shown: sh,
                             is_marked: item_marked,
                         });
                         while pre_shown_bytes > EXCERPT_SIDE {
@@ -872,6 +886,14 @@ impl StdinLineTracker {
 /// reader, and in the escaped notation otherwise, so a name can never act on a terminal or hide
 /// what it is. A space other than U+0020 in a name counts as hiding, but U+0020 is itself.
 pub(super) fn display_name(name: &[u8], shown: Shown) -> String {
+    if !name.is_empty()
+        && name
+            .iter()
+            .all(|&b| (0x20..=0x7E).contains(&b) && b != b'\\')
+        && let Ok(text) = std::str::from_utf8(name)
+    {
+        return text.to_owned();
+    }
     match std::str::from_utf8(name) {
         Ok(text) if !text.is_empty() && text.chars().all(|c| c != '\\' && shown.shows(c)) => {
             text.to_owned()

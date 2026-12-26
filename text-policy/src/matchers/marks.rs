@@ -42,10 +42,7 @@ pub(crate) fn excessive_marks_trigger(edition: Edition, scalar: char, facts: Sca
         || (!scalar.is_ascii()
             && edition
                 .unicode()
-                .decomposition_values(scalar)
-                .ok()
-                .flatten()
-                .is_some())
+                .has_non_hangul_canonical_decomposition(scalar))
 }
 
 /// Seven or more consecutive combining marks after canonical decomposition, spanning the scalars

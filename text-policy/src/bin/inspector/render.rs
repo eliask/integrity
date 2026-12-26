@@ -201,6 +201,12 @@ impl Output {
         self.text.as_bytes()
     }
 
+    pub(super) fn reset(&mut self, cap: usize) {
+        self.text.clear();
+        self.cap = cap;
+        self.exhausted = false;
+    }
+
     fn clear(&mut self) {
         self.text.clear();
         self.exhausted = false;
@@ -529,9 +535,13 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
             if let Some(name) = head.name {
                 write!(out, "{}: ", shown_label(name))?;
             }
-            let mut words = String::new();
-            verdict(&mut words, head, args.encoding)?;
-            diagnostic::paint(out, args.color, diagnostic::colour(&words), &words)
+            if args.color {
+                let mut words = String::new();
+                verdict(&mut words, head, args.encoding)?;
+                diagnostic::paint(out, true, diagnostic::colour(&words), &words)
+            } else {
+                verdict(out, head, args.encoding)
+            }
         }
         Format::Github => {
             if let Status::Stopped(_) = head.status {
@@ -619,13 +629,16 @@ fn write_paths(
         for (key, path) in paths {
             write!(out, ",\"{key}\":")?;
             let bytes = path.as_encoded_bytes();
-            records::string(out, &String::from_utf8_lossy(bytes), true)?;
-            if std::str::from_utf8(bytes).is_err() {
-                write!(out, ",\"{key}_bytes_hex\":\"")?;
-                for byte in bytes {
-                    write!(out, "{byte:02x}")?;
+            match std::str::from_utf8(bytes) {
+                Ok(text) => records::string(out, text, true)?,
+                Err(_) => {
+                    records::string(out, &String::from_utf8_lossy(bytes), true)?;
+                    write!(out, ",\"{key}_bytes_hex\":\"")?;
+                    for byte in bytes {
+                        write!(out, "{byte:02x}")?;
+                    }
+                    out.write_char('"')?;
                 }
-                out.write_char('"')?;
             }
         }
     }
@@ -936,6 +949,35 @@ pub(super) fn pass_words(out: &mut impl Write, label: &str, repairs: u64) -> fmt
         0 if label == "No field restrictions" => out.write_str("valid UTF-8"),
         0 => out.write_str("requirements met"),
         n => write!(out, "accepted with {n} repair{} (the output differs)", s(n)),
+    }
+}
+
+/// Pre-rendered JSON fragments for `json_policy` (`detail = true` and `detail = false`), built
+/// once per process and shared read-only across all worker threads.
+#[derive(Clone)]
+pub(super) struct PolicyJsonCache {
+    full: String,
+    brief: String,
+}
+
+impl PolicyJsonCache {
+    pub(super) fn new(policy: &Policy) -> Self {
+        let mut full = String::new();
+        let _ = json_policy(&mut full, policy, Cut::FULL);
+        let mut brief = String::new();
+        let _ = json_policy(
+            &mut brief,
+            policy,
+            Cut {
+                detail: false,
+                items: 0,
+            },
+        );
+        Self { full, brief }
+    }
+
+    fn get(&self, detail: bool) -> &str {
+        if detail { &self.full } else { &self.brief }
     }
 }
 
@@ -2318,11 +2360,43 @@ pub(super) fn json_admission(
     places: Option<Option<&ChangedFile>>,
     ctx: &mut Context<'_>,
 ) -> fmt::Result {
+    json_admission_cached(
+        out,
+        args,
+        cut,
+        policy,
+        None,
+        admission,
+        whole_input,
+        snippets,
+        output,
+        places,
+        ctx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn json_admission_cached(
+    out: &mut impl Write,
+    args: &Args,
+    cut: Cut,
+    policy: &Policy,
+    policy_json: Option<&PolicyJsonCache>,
+    admission: AdmissionData<'_>,
+    whole_input: Option<&[u8]>,
+    snippets: &BTreeMap<u64, BoundedSnippet>,
+    output: bool,
+    places: Option<Option<&ChangedFile>>,
+    ctx: &mut Context<'_>,
+) -> fmt::Result {
     let style = Style {
         edition: policy.edition(),
         ascii: true,
     };
-    json_policy(out, policy, cut)?;
+    match policy_json {
+        Some(cache) => out.write_str(cache.get(cut.detail()))?,
+        None => json_policy(out, policy, cut)?,
+    }
     match admission {
         AdmissionData::Whole(Admission::Pass(a)) => {
             let pass = PassView::from_whole(a);
@@ -2414,6 +2488,8 @@ pub(super) struct WholeContext<'a> {
     /// The net changes: from the original to the accepted text, or for a refused cleaning to the
     /// proposed text.
     pub(super) changes: Option<&'a Changes<'a>>,
+    /// True when `changes` was skipped because a clean pass had zero repairs.
+    pub(super) empty_changes: bool,
     /// A refusal's next step.
     pub(super) hint: Option<&'a Hint>,
 }
@@ -2424,6 +2500,7 @@ pub(super) struct AdmissionReport<'a> {
     pub(super) source: &'a Source<'a>,
     pub(super) head_bytes: &'a [u8],
     pub(super) policy: &'a Policy,
+    pub(super) policy_json: Option<&'a PolicyJsonCache>,
     pub(super) admission: AdmissionData<'a>,
     pub(super) checks: Option<&'a (EndMode, Option<EndFinding>)>,
     pub(super) written: Written<'a>,
@@ -3641,11 +3718,12 @@ pub(super) fn admission(
     report(out, args, head, &source.paths(), |out, args, cut| {
         let mut ctx = report_of.make_context(args, true);
         if args.format.json() {
-            json_admission(
+            json_admission_cached(
                 out,
                 args,
                 cut,
                 policy,
+                report_of.policy_json,
                 *admission,
                 whole.map(|w| w.input),
                 snippets,
@@ -4448,6 +4526,9 @@ fn json_cleaning(
                 let kept = cut.keep(changes.len(), args.findings_cap, 0);
                 records::changes_kept(out, style, changes, kept)?;
             }
+            None if whole.empty_changes => {
+                out.write_str("{\"items\":[],\"total\":0,\"truncated\":false}")?;
+            }
             None => out.write_str("null")?,
         }
     }
@@ -4704,7 +4785,9 @@ pub(super) fn review(
         let mut ctx = match full_input {
             Some(input) => {
                 let mut locator = Locator::new(args.encoding, input);
-                if let Ok(review) = result {
+                if !args.format.json()
+                    && let Ok(review) = result
+                {
                     locator.mark(
                         review
                             .locations()

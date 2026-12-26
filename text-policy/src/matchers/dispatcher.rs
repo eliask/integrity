@@ -145,7 +145,6 @@ const FULL_CTX_RULES: u64 = rule_bit(RuleId::WORD_JOINERS_V1)
 /// Compute the conservative trigger mask for enabled stateful rules on `scalar`.
 ///
 /// Every scalar that a stateful rule can start matching on MUST set its bit here.
-#[inline]
 pub(crate) fn stateful_trigger_mask(
     edition: Edition,
     scalar: char,
@@ -243,6 +242,28 @@ pub(crate) fn stateful_trigger_mask(
         mask |= rule_bit(RuleId::NON_NFC_V1);
     }
     mask
+}
+
+fn emit_stateless_hits(
+    edition: Edition,
+    mut hits: u64,
+    scalar: char,
+    facts: ScalarFacts,
+    at: usize,
+    end: usize,
+    acct: &mut Accounting<'_>,
+    emit: &mut dyn FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+) -> Result<(), Exhaustion> {
+    while hits != 0 {
+        let idx = hits.trailing_zeros() as usize;
+        if let Some(&rule) = RuleId::ALL.get(idx) {
+            let mut rule_emit =
+                |ev: Event, a: &mut Accounting<'_>| emit(PolicyMatcher::Rule(rule), ev, a);
+            emit_stateless_hit(edition, rule, scalar, facts, at..end, acct, &mut rule_emit)?;
+        }
+        hits &= hits - 1;
+    }
+    Ok(())
 }
 
 /// Fast char-only check for stateless rules outside `NEEDS_FACTS_FOR_TRIGGER_MASK`.
@@ -761,27 +782,10 @@ impl<'r> FusedDispatcher<'r> {
                 for scalar in chunk.chars() {
                     let at = self.offset;
                     let end = at + scalar.len_utf8();
-                    let mut hits = char_only_stateless_hits(edition, scalar, active_stateless);
+                    let hits = char_only_stateless_hits(edition, scalar, active_stateless);
                     if hits != 0 {
                         let facts = ScalarFacts::of(edition, scalar);
-                        while hits != 0 {
-                            let idx = hits.trailing_zeros() as usize;
-                            if let Some(&rule) = RuleId::ALL.get(idx) {
-                                let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
-                                    emit(PolicyMatcher::Rule(rule), ev, a)
-                                };
-                                emit_stateless_hit(
-                                    edition,
-                                    rule,
-                                    scalar,
-                                    facts,
-                                    at..end,
-                                    acct,
-                                    &mut rule_emit,
-                                )?;
-                            }
-                            hits &= hits - 1;
-                        }
+                        emit_stateless_hits(edition, hits, scalar, facts, at, end, acct, emit)?;
                     }
                     self.offset = end;
                 }
@@ -809,7 +813,7 @@ impl<'r> FusedDispatcher<'r> {
                     triggers |= rule_bit(RuleId::TAG_PAYLOADS_V1);
                 }
                 let wake = (triggers | self.active_state_mask) & enabled_stateful;
-                let mut hits = if has_stateless {
+                let hits = if has_stateless {
                     char_only_stateless_hits(edition, scalar, active_stateless)
                 } else {
                     0
@@ -863,23 +867,8 @@ impl<'r> FusedDispatcher<'r> {
                             self.set_active(RuleId::TAG_PAYLOADS_V1, !self.tags.is_idle());
                         }
                     }
-                    while hits != 0 {
-                        let idx = hits.trailing_zeros() as usize;
-                        if let Some(&rule) = RuleId::ALL.get(idx) {
-                            let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
-                                emit(PolicyMatcher::Rule(rule), ev, a)
-                            };
-                            emit_stateless_hit(
-                                edition,
-                                rule,
-                                scalar,
-                                facts,
-                                at..end,
-                                acct,
-                                &mut rule_emit,
-                            )?;
-                        }
-                        hits &= hits - 1;
+                    if hits != 0 {
+                        emit_stateless_hits(edition, hits, scalar, facts, at, end, acct, emit)?;
                     }
                 }
                 if ctx_mode == CtxMode::PrevOnly {
@@ -897,24 +886,9 @@ impl<'r> FusedDispatcher<'r> {
                 let at = self.offset;
                 let end = at + scalar.len_utf8();
                 let facts = ScalarFacts::of(edition, scalar);
-                let mut hits = stateless_hits(edition, scalar, facts, active_stateless);
-                while hits != 0 {
-                    let idx = hits.trailing_zeros() as usize;
-                    if let Some(&rule) = RuleId::ALL.get(idx) {
-                        let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
-                            emit(PolicyMatcher::Rule(rule), ev, a)
-                        };
-                        emit_stateless_hit(
-                            edition,
-                            rule,
-                            scalar,
-                            facts,
-                            at..end,
-                            acct,
-                            &mut rule_emit,
-                        )?;
-                    }
-                    hits &= hits - 1;
+                let hits = stateless_hits(edition, scalar, facts, active_stateless);
+                if hits != 0 {
+                    emit_stateless_hits(edition, hits, scalar, facts, at, end, acct, emit)?;
                 }
                 self.offset = end;
             }
@@ -989,7 +963,6 @@ impl<'r> FusedDispatcher<'r> {
         self.step_scalar_full(scalar, at, end, acct, emit)
     }
 
-    #[inline]
     fn step_scalar_full(
         &mut self,
         scalar: char,
@@ -1025,7 +998,63 @@ impl<'r> FusedDispatcher<'r> {
         Ok(facts)
     }
 
-    #[inline]
+    fn dispatch_wake_rules(
+        &mut self,
+        wake: u64,
+        scalar: char,
+        facts: ScalarFacts,
+        at: usize,
+        end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut dyn FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+    ) -> Result<(), Exhaustion> {
+        macro_rules! step_rule {
+            ($rule:expr, $machine:ident) => {
+                if (wake & rule_bit($rule)) != 0 {
+                    let mut rule_emit =
+                        |ev: Event, a: &mut Accounting<'_>| emit(PolicyMatcher::Rule($rule), ev, a);
+                    self.$machine.push_scalar(
+                        scalar,
+                        facts,
+                        &self.ctx,
+                        at,
+                        end,
+                        acct,
+                        &mut rule_emit,
+                    )?;
+                    if self.$machine.is_permanently_done() {
+                        self.enabled_stateful &= !rule_bit($rule);
+                        self.active_state_mask &= !rule_bit($rule);
+                    } else {
+                        self.set_active($rule, !self.$machine.is_idle());
+                    }
+                }
+            };
+        }
+        step_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, ctrl_tab_lf_cr);
+        step_rule!(RuleId::STYLED_ALPHANUMERICS_V1, styled_exp);
+        step_rule!(RuleId::SOURCE_CONTROLS_V1, source_controls);
+        step_rule!(RuleId::CR_V1, cr);
+        step_rule!(RuleId::LINE_BREAKS_V1, line_breaks);
+        step_rule!(RuleId::LINE_END_WHITESPACE_V1, line_end_ws);
+        step_rule!(RuleId::OUTER_WHITESPACE_V1, outer_ws);
+        step_rule!(RuleId::REPEATED_SPACES_V1, repeated_spaces);
+        step_rule!(RuleId::BLANK_V1, blank);
+        step_rule!(RuleId::TAG_PAYLOADS_V1, tags);
+        step_rule!(RuleId::DETACHED_MARKS_V1, detached_marks);
+        step_rule!(RuleId::EXCESSIVE_MARKS_V1, excessive_marks);
+        step_rule!(RuleId::BLANK_SUBSTITUTES_V1, blank_subs);
+        step_rule!(RuleId::NONSTANDARD_SEPARATORS_V1, nonstandard_seps);
+        step_rule!(RuleId::SPACE_VARIANTS_V1, space_variants);
+        step_rule!(RuleId::WORD_JOINERS_V1, word_joiners);
+        step_rule!(RuleId::PASTE_DEBRIS_V1, paste_debris);
+        step_rule!(RuleId::EMOJI_V1, emoji);
+        step_rule!(RuleId::INVISIBLES_V1, invisibles);
+        step_rule!(RuleId::MIXED_SCRIPT_WORDS_V1, mixed_script);
+        step_rule!(RuleId::NON_NFC_V1, non_nfc);
+        Ok(())
+    }
+
     fn step_scalar_after_facts(
         &mut self,
         edition: Edition,
@@ -1048,51 +1077,7 @@ impl<'r> FusedDispatcher<'r> {
         }
         let wake = (triggers | self.active_state_mask) & self.enabled_stateful;
         if wake != 0 {
-            macro_rules! step_rule {
-                ($rule:expr, $machine:ident) => {
-                    if (wake & rule_bit($rule)) != 0 {
-                        let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
-                            emit(PolicyMatcher::Rule($rule), ev, a)
-                        };
-                        self.$machine.push_scalar(
-                            scalar,
-                            facts,
-                            &self.ctx,
-                            at,
-                            end,
-                            acct,
-                            &mut rule_emit,
-                        )?;
-                        if self.$machine.is_permanently_done() {
-                            self.enabled_stateful &= !rule_bit($rule);
-                            self.active_state_mask &= !rule_bit($rule);
-                        } else {
-                            self.set_active($rule, !self.$machine.is_idle());
-                        }
-                    }
-                };
-            }
-            step_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, ctrl_tab_lf_cr);
-            step_rule!(RuleId::STYLED_ALPHANUMERICS_V1, styled_exp);
-            step_rule!(RuleId::SOURCE_CONTROLS_V1, source_controls);
-            step_rule!(RuleId::CR_V1, cr);
-            step_rule!(RuleId::LINE_BREAKS_V1, line_breaks);
-            step_rule!(RuleId::LINE_END_WHITESPACE_V1, line_end_ws);
-            step_rule!(RuleId::OUTER_WHITESPACE_V1, outer_ws);
-            step_rule!(RuleId::REPEATED_SPACES_V1, repeated_spaces);
-            step_rule!(RuleId::BLANK_V1, blank);
-            step_rule!(RuleId::TAG_PAYLOADS_V1, tags);
-            step_rule!(RuleId::DETACHED_MARKS_V1, detached_marks);
-            step_rule!(RuleId::EXCESSIVE_MARKS_V1, excessive_marks);
-            step_rule!(RuleId::BLANK_SUBSTITUTES_V1, blank_subs);
-            step_rule!(RuleId::NONSTANDARD_SEPARATORS_V1, nonstandard_seps);
-            step_rule!(RuleId::SPACE_VARIANTS_V1, space_variants);
-            step_rule!(RuleId::WORD_JOINERS_V1, word_joiners);
-            step_rule!(RuleId::PASTE_DEBRIS_V1, paste_debris);
-            step_rule!(RuleId::EMOJI_V1, emoji);
-            step_rule!(RuleId::INVISIBLES_V1, invisibles);
-            step_rule!(RuleId::MIXED_SCRIPT_WORDS_V1, mixed_script);
-            step_rule!(RuleId::NON_NFC_V1, non_nfc);
+            self.dispatch_wake_rules(wake, scalar, facts, at, end, acct, emit)?;
         }
 
         if let Some(rep) = &mut self.repertoire
@@ -1109,23 +1094,9 @@ impl<'r> FusedDispatcher<'r> {
         }
 
         if has_stateless {
-            let mut hits = memo.hits & self.enabled_stateless;
-            while hits != 0 {
-                let idx = hits.trailing_zeros() as usize;
-                if let Some(&rule) = RuleId::ALL.get(idx) {
-                    let mut rule_emit =
-                        |ev: Event, a: &mut Accounting<'_>| emit(PolicyMatcher::Rule(rule), ev, a);
-                    emit_stateless_hit(
-                        edition,
-                        rule,
-                        scalar,
-                        facts,
-                        at..end,
-                        acct,
-                        &mut rule_emit,
-                    )?;
-                }
-                hits &= hits - 1;
+            let hits = memo.hits & self.enabled_stateless;
+            if hits != 0 {
+                emit_stateless_hits(edition, hits, scalar, facts, at, end, acct, emit)?;
             }
         }
 
@@ -1137,6 +1108,20 @@ impl<'r> FusedDispatcher<'r> {
         }
         self.offset = end;
         Ok(())
+    }
+
+    /// Whether a run of clean ASCII can be skimmed past these guards: `Some` when no machine
+    /// holds state but `mixed-script-words@1` inside a Latin word, with that word's first-letter
+    /// start and last-letter end if there is one.
+    #[inline]
+    pub(crate) fn ascii_skim_word_state(&self) -> Option<Option<(usize, usize)>> {
+        if self.active_state_mask == 0 {
+            Some(None)
+        } else if self.active_state_mask == rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1) {
+            self.mixed_script.pure_latin_word_start().map(Some)
+        } else {
+            None
+        }
     }
 
     #[inline]
@@ -1163,9 +1148,14 @@ impl<'r> FusedDispatcher<'r> {
             let _ = boundaries.starts_cluster(last);
         }
         if let Some((word_start, last_letter_end)) = trailing_ascii_word {
-            self.mixed_script
-                .seed_ascii_latin_word(word_start, last_letter_end);
-            self.active_state_mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
+            if (self.enabled_stateful & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0 {
+                self.mixed_script
+                    .seed_ascii_latin_word(word_start, last_letter_end);
+                self.active_state_mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
+            }
+        } else {
+            self.mixed_script.clear_word();
+            self.active_state_mask &= !rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
         }
     }
 
@@ -1315,6 +1305,8 @@ impl<'r> FusedDispatcher<'r> {
 #[cfg(all(test, feature = "edition-u18"))]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use bounded_unicode::MajorCategory;
+
     use super::*;
     use crate::{Class, range_value};
 
@@ -1332,6 +1324,24 @@ mod tests {
         for ch in '\0'..=char::MAX {
             let facts = ScalarFacts::of(edition, ch);
             let classes = facts.classes;
+            if classes.is_empty() {
+                assert!(
+                    !matches!(
+                        ch,
+                        '\u{FEFF}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}'
+                    ),
+                    "special scalar U+{:04X} has empty classes",
+                    u32::from(ch)
+                );
+            }
+            if unicode.letter_scripts(ch).is_some() {
+                assert_eq!(
+                    unicode.major_category(ch),
+                    MajorCategory::Letter,
+                    "non-letter U+{:04X} has letter_scripts",
+                    u32::from(ch)
+                );
+            }
             let hits = stateless_hits(edition, ch, facts, all_stateless);
             let trig = stateful_trigger_mask(edition, ch, facts, all_stateful);
             let covered = hits | trig;
@@ -1445,7 +1455,11 @@ mod tests {
                     u32::from(ch)
                 );
             }
-            if unicode.is_mark(ch) || unicode.decomposition_values(ch).unwrap().is_some() {
+            // Hangul syllables decompose solely into Jamo letters (never combining marks).
+            if unicode.is_mark(ch)
+                || (!('\u{AC00}'..='\u{D7A3}').contains(&ch)
+                    && unicode.decomposition_values(ch).unwrap().is_some())
+            {
                 assert_ne!(
                     covered & rule_bit(RuleId::EXCESSIVE_MARKS_V1),
                     0,

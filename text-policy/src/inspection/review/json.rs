@@ -138,6 +138,12 @@ pub fn write_complete_json_in_position_order(
 ) -> fmt::Result {
     let items = review.locations().items();
     let slice = items.get(..kept).unwrap_or(items);
+    if slice.is_empty() {
+        return complete_locations(out, review, &[], ascii);
+    }
+    if let [only] = slice {
+        return complete_locations(out, review, &[only], ascii);
+    }
     let mut ordered: Vec<&ReviewLocation> = slice.iter().collect();
     ordered.sort_by_key(|location| {
         let range = location.location();

@@ -668,6 +668,57 @@ fn falsifier7_jobs_determinism() {
     );
 }
 
+#[test]
+fn skewed_sizes_jobs_determinism() {
+    let dir = TempDir::new("jobs-skewed");
+    let mut paths = Vec::new();
+    let big = dir.path().join("000_big.txt");
+    write_repeated(
+        &big,
+        b"ordinary skewed batch line of ascii text\n",
+        2 * 1024 * 1024,
+    );
+    paths.push(big.to_string_lossy().into_owned());
+    for i in 0..200usize {
+        let p = dir.path().join(format!("tiny_{i:03}.txt"));
+        if i % 19 == 0 {
+            fs::write(&p, format!("tiny warn {i}\u{200B}\n")).unwrap();
+        } else {
+            fs::write(&p, format!("tiny clean line {i}\n")).unwrap();
+        }
+        paths.push(p.to_string_lossy().into_owned());
+    }
+    let list_path = dir.path().join("skewed.nul");
+    fs::write(&list_path, paths.join("\0") + "\0").unwrap();
+    for fmt in ["jsonl", "text"] {
+        let out1 = run_cli(&[
+            "--policy",
+            "source@1",
+            "--format",
+            fmt,
+            "--files-from",
+            list_path.to_str().unwrap(),
+            "--null",
+            "--jobs",
+            "1",
+        ]);
+        let out4 = run_cli(&[
+            "--policy",
+            "source@1",
+            "--format",
+            fmt,
+            "--files-from",
+            list_path.to_str().unwrap(),
+            "--null",
+            "--jobs",
+            "4",
+        ]);
+        assert_eq!(out1.status.code(), out4.status.code(), "fmt={fmt}");
+        assert_eq!(out1.stdout, out4.stdout, "stdout differs for fmt={fmt}");
+        assert_eq!(out1.stderr, out4.stderr, "stderr differs for fmt={fmt}");
+    }
+}
+
 /// Spawn `timeout 120 <cmd>` via Python `os.wait4` to capture exact child `ru_maxrss` (KiB).
 fn run_with_peak_rss_kib(args: &[&str]) -> (i32, u64, String, String) {
     let py = r#"

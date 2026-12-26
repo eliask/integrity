@@ -106,7 +106,7 @@ fn measure_stream(
     total_bytes: usize,
 ) -> (StreamAdmission, usize, usize) {
     let mut out_bytes = 0u64;
-    let mut cb = |chunk: &[u8]| -> Result<(), OperationError> {
+    let mut cb = |chunk: &str| -> Result<(), OperationError> {
         out_bytes = out_bytes.saturating_add(chunk.len() as u64);
         Ok(())
     };

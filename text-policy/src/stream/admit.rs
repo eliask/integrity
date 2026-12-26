@@ -369,6 +369,11 @@ pub(crate) trait AdmitSink {
     /// can run once over it then instead of alongside.
     const KEEPS_OUTPUT: bool = false;
 
+    /// Whether the engine may take the stream's clean-ASCII fast path and feed the output
+    /// guards alongside. A sink that gets the text whole says no: the clean-text fast path has
+    /// already read it, and its output guards are deferred, so the compiler drops that code.
+    const USE_STREAM_FAST_PATH: bool = true;
+
     /// Every output byte so far, or `None` if the sink does not keep it or an output cap was
     /// exceeded, which ends the admission before the output guards count.
     fn output_so_far(&self) -> Option<&str> {
@@ -758,6 +763,8 @@ pub(crate) enum WholeOutcome {
 static EMPTY_PASS: Pass = Pass::new(RuleId::CR_V1);
 
 impl AdmitSink for WholeSink<'_> {
+    const USE_STREAM_FAST_PATH: bool = false;
+
     fn on_pass_edit(
         &mut self,
         stage_idx: usize,
@@ -1236,7 +1243,7 @@ struct StreamSink<'w> {
     kept_violations: Vec<StreamViolation>,
     total_violations: u64,
     out_bytes: u64,
-    callback: &'w mut dyn FnMut(&[u8]) -> Result<(), OperationError>,
+    callback: &'w mut StreamOutputCallback<'w>,
     callback_err: Option<OperationError>,
     stopped_output: bool,
 }
@@ -1247,7 +1254,7 @@ impl<'w> StreamSink<'w> {
         encoding: SourceEncoding,
         prelim_rules: &[RuleId],
         repair_nfc: bool,
-        callback: &'w mut dyn FnMut(&[u8]) -> Result<(), OperationError>,
+        callback: &'w mut StreamOutputCallback<'w>,
     ) -> Self {
         let mut passes: [Option<StreamPassState>; MAX_PASSES] = [const { None }; MAX_PASSES];
         let mut len = 0usize;
@@ -1387,15 +1394,15 @@ impl<'w> StreamSink<'w> {
         }
     }
 
-    fn emit_bytes(&mut self, bytes: &[u8]) -> Result<(), Exhaustion> {
-        if self.stopped_output || self.callback_err.is_some() || bytes.is_empty() {
+    fn emit_str(&mut self, text: &str) -> Result<(), Exhaustion> {
+        if self.stopped_output || self.callback_err.is_some() || text.is_empty() {
             return Ok(());
         }
-        let next = self.out_bytes.saturating_add(bytes.len() as u64);
+        let next = self.out_bytes.saturating_add(text.len() as u64);
         if next > self.options.output_bytes {
             return Err(Exhaustion::OutputBytes);
         }
-        if let Err(err) = (self.callback)(bytes) {
+        if let Err(err) = (self.callback)(text) {
             self.callback_err = Some(err);
             return Err(Exhaustion::Internal);
         }
@@ -1560,7 +1567,7 @@ impl AdmitSink for StreamSink<'_> {
         _from_edit: bool,
         _acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        self.emit_bytes(text.as_bytes())
+        self.emit_str(text)
     }
 
     fn on_output_keep_repeat(
@@ -1585,12 +1592,18 @@ impl AdmitSink for StreamSink<'_> {
             return Ok(());
         }
         while count >= per_batch {
-            self.emit_bytes(batch.get(..filled).unwrap_or(&[]))?;
+            let chunk = batch.get(..filled).unwrap_or(&[]);
+            if let Ok(text) = std::str::from_utf8(chunk) {
+                self.emit_str(text)?;
+            }
             count -= per_batch;
         }
         if count > 0 {
             let rem = usize::try_from(count).unwrap_or(0).saturating_mul(s.len());
-            self.emit_bytes(batch.get(..rem).unwrap_or(&[]))?;
+            let chunk = batch.get(..rem).unwrap_or(&[]);
+            if let Ok(text) = std::str::from_utf8(chunk) {
+                self.emit_str(text)?;
+            }
         }
         Ok(())
     }
@@ -1600,7 +1613,7 @@ impl AdmitSink for StreamSink<'_> {
         replacement: &str,
         _acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        self.emit_bytes(replacement.as_bytes())
+        self.emit_str(replacement)
     }
 
     fn on_violation(
@@ -2048,6 +2061,12 @@ struct PipelineTail<'p, S: AdmitSink> {
     /// The word the bytes the fast path took end in: where its first letter starts and its last
     /// letter ends.
     fast_word: Option<(usize, usize)>,
+    /// Whether the full path may skim a run of clean ASCII past the rules (see
+    /// `find_clean_ascii_run`).
+    can_reenter_ascii: bool,
+    /// Whether that run may hold line feeds and repeated spaces: the policy permits line breaks,
+    /// controls and repeated spaces.
+    ascii_prose_mode: bool,
 }
 
 impl<'p, S: AdmitSink> PipelineTail<'p, S> {
@@ -2216,7 +2235,8 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         from_edit: bool,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        if !self.out_deferred
+        if S::USE_STREAM_FAST_PATH
+            && !self.out_deferred
             && let Some(out_d) = &mut self.out_dispatcher
         {
             let out_post_mask = self.out_post_mask;
@@ -2242,7 +2262,8 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         let s = ch.encode_utf8(&mut buf);
         let at = usize::try_from(self.out_offset).unwrap_or(0);
         let end = at.wrapping_add(s.len());
-        if !self.out_deferred
+        if S::USE_STREAM_FAST_PATH
+            && !self.out_deferred
             && let Some(out_d) = &mut self.out_dispatcher
         {
             let out_post_mask = self.out_post_mask;
@@ -2323,7 +2344,8 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                     suffix,
                     acct,
                 )?;
-                if !self.out_deferred
+                if S::USE_STREAM_FAST_PATH
+                    && !self.out_deferred
                     && let Some(out_d) = &mut self.out_dispatcher
                 {
                     let out_post_mask = self.out_post_mask;
@@ -2391,35 +2413,31 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         }
     }
 
-    /// [`Self::push_cand_scalar_precomputed`] over `text` when nothing follows the candidate
-    /// guards but the kept output, as with no repair at all and a sink that keeps the output:
-    /// the guards see each scalar, and the sink takes the text once. After a candidate refusal it
-    /// takes the rest of the output too, which nothing then reads.
-    fn push_unrepaired_text(
+    /// [`Self::push_cand_scalar_precomputed`] when nothing follows the candidate guards but the
+    /// kept output, as with no repair at all and a sink that keeps the output: the guards see the
+    /// scalar, and [`AdmitEngine::feed_str`] gives the sink the text once. After a candidate
+    /// refusal it takes the rest of the output too, which nothing then reads.
+    fn push_unrepaired_scalar(
         &mut self,
-        text: &str,
+        ch: char,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
+        let facts = ScalarFacts::of(self.edition, ch);
+        let step = ch.len_utf8();
+        let at = usize::try_from(self.cand_offset).unwrap_or(0);
         let cand_post_mask = self.cand_post_mask;
         let stages_len = self.stages_len;
-        for ch in text.chars() {
-            let facts = ScalarFacts::of(self.edition, ch);
-            let step = ch.len_utf8();
-            let at = usize::try_from(self.cand_offset).unwrap_or(0);
-            let sink = &mut self.sink;
-            self.cand_dispatcher.step_scalar_precomputed(
-                ch,
-                facts,
-                at,
-                at.wrapping_add(step),
-                acct,
-                &mut |m, ev, a| Self::emit_cand_event(cand_post_mask, stages_len, sink, m, ev, a),
-            )?;
-            self.cand_offset = self.cand_offset.saturating_add(step as u64);
-        }
-        self.sink.on_candidate_keep(text);
-        self.out_offset = self.out_offset.saturating_add(text.len() as u64);
-        self.sink.on_output_keep(text, false, acct)
+        let sink = &mut self.sink;
+        self.cand_dispatcher.step_scalar_precomputed(
+            ch,
+            facts,
+            at,
+            at.wrapping_add(step),
+            acct,
+            &mut |m, ev, a| Self::emit_cand_event(cand_post_mask, stages_len, sink, m, ev, a),
+        )?;
+        self.cand_offset = self.cand_offset.saturating_add(step as u64);
+        Ok(())
     }
 
     fn push_cand_str(&mut self, text: &str, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
@@ -2992,10 +3010,14 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         let ascii_admits_latin = repertoire
             .pack_set()
             .is_none_or(|p| p.contains(PackId::LATIN_TEXT_V1));
-        let fast_mode = if fast_path_enabled
+        // Clean ASCII is in the repertoire, so the full path may skim it (`find_clean_ascii_run`).
+        let can_reenter_ascii = fast_path_enabled
             && (repertoire.is_unrestricted() || repertoire.pack_set().is_some())
-            && ascii_admits_latin
-        {
+            && ascii_admits_latin;
+        let ascii_prose_mode = policy.action(RuleId::LINE_BREAKS_V1) == crate::Action::Permit
+            && policy.action(RuleId::CONTROLS_V1) == crate::Action::Permit
+            && policy.action(RuleId::REPEATED_SPACES_V1) == crate::Action::Permit;
+        let fast_mode = if S::USE_STREAM_FAST_PATH && can_reenter_ascii {
             plan.clean_field_kind
         } else {
             None
@@ -3071,6 +3093,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 fast_held_ascii: None,
                 fast_last3: [None; 3],
                 fast_word: None,
+                can_reenter_ascii,
+                ascii_prose_mode,
             },
         })
     }
@@ -3089,30 +3113,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         self.tail.cand_offset = self.tail.cand_offset.saturating_add(len);
         self.tail.out_offset = self.tail.out_offset.saturating_add(len);
         let bytes = text.as_bytes();
-        for &byte in bytes.iter().rev().take(3).rev() {
-            let [_, older, last] = self.tail.fast_last3;
-            self.tail.fast_last3 = [older, last, Some(char::from(byte))];
-        }
-        // ASCII letters, digits and `_` continue a word, which only a letter starts.
-        let run = bytes
-            .iter()
-            .rev()
-            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
-            .count();
-        let run_start = bytes.len() - run;
-        let run_bytes = bytes.get(run_start..).unwrap_or(&[]);
-        let first_letter = run_bytes.iter().position(u8::is_ascii_alphabetic);
-        let last_letter_end = run_bytes
-            .iter()
-            .rposition(u8::is_ascii_alphabetic)
-            .map(|i| base + run_start + i + 1);
-        self.tail.fast_word = match (self.tail.fast_word, first_letter) {
-            (Some((start, last_end)), _) if run == bytes.len() => {
-                Some((start, last_letter_end.unwrap_or(last_end)))
-            }
-            (_, Some(first)) => last_letter_end.map(|end| (base + run_start + first, end)),
-            (_, None) => None,
-        };
+        self.tail.fast_last3 = roll_last3(self.tail.fast_last3, bytes);
+        self.tail.fast_word = ascii_word_after(self.tail.fast_word, bytes, base);
         self.tail.sink.on_candidate_keep(text);
         self.tail.sink.on_output_keep(text, false, acct)
     }
@@ -3184,10 +3186,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         if text.is_empty() {
             return Ok(());
         }
-        if self.stages_len == 0 && self.tail.non_nfc.is_none() && self.tail.count_deferred {
-            return self.tail.push_unrepaired_text(text, acct);
-        }
-        if self.tail.fast_active
+        if S::USE_STREAM_FAST_PATH
+            && self.tail.fast_active
             && let Some(field) = self.tail.fast_mode
         {
             let bytes = text.as_bytes();
@@ -3355,10 +3355,135 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             self.exit_fast_path(acct)?;
         }
 
-        for ch in text.chars() {
-            self.feed_scalar_cold(ch, acct)?;
+        // With no repair and a sink that keeps the output, the sink takes the text once.
+        let unrepaired =
+            self.stages_len == 0 && self.tail.non_nfc.is_none() && self.tail.count_deferred;
+        let mut chars = text.chars();
+        // A run too short to skim stopped at a byte the loop has not passed yet; the next try
+        // waits for a scalar that can be that byte.
+        let mut tried_ascii = false;
+        while let Some(ch) = chars.next() {
+            if unrepaired {
+                self.tail.push_unrepaired_scalar(ch, acct)?;
+            } else {
+                self.feed_scalar_cold(ch, acct)?;
+            }
+            if !ch.is_ascii() || matches!(ch, '\n' | '\t' | ' ') {
+                tried_ascii = false;
+            }
+            let rest = chars.as_str();
+            if self.tail.can_reenter_ascii
+                && !tried_ascii
+                && rest.as_bytes().get(..=MIN_SKIM).is_some_and(|head| {
+                    head.first().is_some_and(|&b| b.wrapping_sub(33) <= 93) && head.is_ascii()
+                })
+                && self.can_skim_ascii()
+            {
+                let len = find_clean_ascii_run(rest.as_bytes(), self.tail.ascii_prose_mode);
+                if let Some(run) = rest.get(..len)
+                    && len > 0
+                    && self.skim_clean_ascii(run, !unrepaired, acct)?
+                {
+                    chars = rest.get(len..).unwrap_or("").chars();
+                } else {
+                    tried_ascii = true;
+                }
+            }
+        }
+        if unrepaired {
+            self.tail.sink.on_candidate_keep(text);
+            self.tail.out_offset = self.tail.out_offset.saturating_add(text.len() as u64);
+            self.tail.sink.on_output_keep(text, false, acct)?;
         }
         Ok(())
+    }
+
+    /// Whether every stage and the candidate guards would pass a run of clean ASCII through
+    /// unchanged and come out of it in a state [`sync_state_clean_ascii`] can set: each repair
+    /// holds nothing, each grapheme check is settled, `non-nfc@1`'s repair holds at most a
+    /// starter, and the only guard with state is `mixed-script-words@1` inside a Latin word.
+    fn can_skim_ascii(&self) -> bool {
+        self.tail.cand_offset > 0
+            && self
+                .tail
+                .non_nfc
+                .as_ref()
+                .is_none_or(NonNfcRepair::is_ready_for_ascii)
+            && self.tail.cand_dispatcher.ascii_skim_word_state().is_some()
+            && self
+                .stages
+                .iter()
+                .take(self.stages_len)
+                .flatten()
+                .all(|st| {
+                    st.repair.is_idle()
+                        && st
+                            .state
+                            .seg
+                            .as_ref()
+                            .is_none_or(StreamingSegCheck::is_settled_for_ascii)
+                })
+    }
+
+    /// Pass `run`, clean ASCII that [`Self::can_skim_ascii`] allows, through every stage and
+    /// guard without running them, and set their state to what reading it would leave; with
+    /// `keep`, give it to the sink too. Returns false, having skimmed nothing, if the live output
+    /// guards cannot skim it.
+    fn skim_clean_ascii(
+        &mut self,
+        run: &str,
+        keep: bool,
+        acct: &mut Accounting<'_>,
+    ) -> Result<bool, Exhaustion> {
+        let emit_output = !self.tail.cand_pruned && !self.tail.sink.has_candidate_refusal();
+        let live_out = S::USE_STREAM_FAST_PATH && emit_output && !self.tail.out_deferred;
+        // The run's first byte, a starter, would release the starter `non-nfc@1` holds, so it
+        // reaches the output and its guards before their state is read.
+        if emit_output && let Some(mut nfc) = self.tail.non_nfc.take() {
+            let res =
+                nfc.flush_starter_for_ascii(acct, &mut |c, a| self.tail.handle_nfc_chunk(c, a));
+            self.tail.non_nfc = Some(nfc);
+            res?;
+        }
+        let prior_out = match &self.tail.out_dispatcher {
+            Some(out_d) if live_out => match out_d.ascii_skim_word_state() {
+                Some(prior) => prior,
+                None => return Ok(false),
+            },
+            _ => None,
+        };
+        let prior_cand = self
+            .tail
+            .cand_dispatcher
+            .ascii_skim_word_state()
+            .ok_or(Exhaustion::Internal)?;
+        let len = sync_state_clean_ascii(
+            self.stages.get_mut(..self.stages_len).unwrap_or(&mut []),
+            self.synced,
+            &mut self.lead,
+            &mut self.tail.cand_dispatcher,
+            &mut self.tail.cand_offset,
+            prior_cand,
+            if live_out {
+                self.tail.out_dispatcher.as_mut()
+            } else {
+                None
+            },
+            self.tail.out_offset,
+            prior_out,
+            run.as_bytes(),
+        );
+        if keep {
+            self.tail.sink.on_candidate_keep(run);
+            if emit_output {
+                if !self.tail.count_deferred {
+                    self.tail.counter.feed_str(run);
+                }
+                self.tail.out_offset = self.tail.out_offset.saturating_add(len);
+                self.tail.sink.on_output_keep(run, false, acct)?;
+            }
+        }
+        Ok(true)
     }
 
     pub(crate) fn finish(
@@ -3366,7 +3491,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         acct: &mut Accounting<'_>,
     ) -> Result<(S, MeasureCounts), Exhaustion> {
         // The full path finishes the rules and checks the length limits.
-        if self.tail.fast_active {
+        if S::USE_STREAM_FAST_PATH && self.tail.fast_active {
             self.exit_fast_path(acct)?;
         }
         // Finish preliminary stages in order, draining each into downstream stages.
@@ -3420,6 +3545,153 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     }
 }
 
+/// Set the stages, the shared lead, the candidate guards and the live output guards to what
+/// reading the clean ASCII `bytes` would leave, as [`AdmitEngine::skim_clean_ascii`] allows,
+/// with `prior_cand` and `prior_out` the Latin words the guards were in. Returns the length.
+fn sync_state_clean_ascii(
+    stages: &mut [Option<PrelimStage>],
+    synced: u16,
+    lead: &mut LeadState,
+    cand_dispatcher: &mut FusedDispatcher<'_>,
+    cand_offset: &mut u64,
+    prior_cand: Option<(usize, usize)>,
+    out_dispatcher: Option<&mut FusedDispatcher<'_>>,
+    out_offset: u64,
+    prior_out: Option<(usize, usize)>,
+    bytes: &[u8],
+) -> u64 {
+    let consumed_u64 = bytes.len() as u64;
+    let last_b = bytes.last().copied().unwrap_or(b'a');
+    let last3 = roll_last3([None; 3], bytes);
+
+    let new_lead_offset = lead.offset.saturating_add(consumed_u64);
+    lead.sync_clean_ascii(new_lead_offset, last3);
+    for (rel, st) in stages.iter_mut().enumerate() {
+        let Some(st) = st else { continue };
+        if synced & (1u16 << rel) != 0 {
+            st.sync_repair_clean_ascii(new_lead_offset);
+        } else {
+            st.state.in_offset = st.state.in_offset.saturating_add(consumed_u64);
+            st.state.out_offset = st.state.out_offset.saturating_add(consumed_u64);
+            st.state.ctx.sync_clean_ascii(true, last3);
+            st.state.needs_seed = true;
+            st.sync_repair_clean_ascii(st.state.in_offset);
+            if st.state.needs_seg {
+                let _ = st.state.prefix_b.starts_cluster(char::from(last_b));
+                st.state.prefix_cluster_start = st.state.in_offset.saturating_sub(1);
+            }
+            if let Some(seg) = &mut st.state.seg {
+                seg.sync_clean_ascii(consumed_u64, last_b);
+            }
+        }
+    }
+
+    let cand_base = usize::try_from(*cand_offset).unwrap_or(0);
+    *cand_offset = cand_offset.saturating_add(consumed_u64);
+    let tw_cand = ascii_word_after(prior_cand, bytes, cand_base);
+    cand_dispatcher.sync_after_clean_ascii(
+        usize::try_from(*cand_offset).unwrap_or(0),
+        last3,
+        tw_cand,
+    );
+    if let Some(out_d) = out_dispatcher {
+        let out_base = usize::try_from(out_offset).unwrap_or(0);
+        let tw_out = ascii_word_after(prior_out, bytes, out_base);
+        out_d.sync_after_clean_ascii(out_base.saturating_add(bytes.len()), last3, tw_out);
+    }
+    consumed_u64
+}
+
+/// The shortest run of clean ASCII the full path skims: a shorter one costs about as much to
+/// sync past as to read.
+const MIN_SKIM: usize = 16;
+
+/// The length of the run of clean ASCII at the start of `bytes` that the full path may skim, or
+/// 0 if under [`MIN_SKIM`]. The run starts at a printable byte other than a space and holds
+/// printable bytes, single spaces and, in `prose_mode`, line feeds not after a space; no rule a
+/// policy with a Latin repertoire can enable matches inside such a run, except
+/// `mixed-script-words@1`, whose word the skim carries, and in `prose_mode` the three rules
+/// `ascii_prose_mode` requires permitted. It ends before trailing spaces and line feeds, which
+/// may end the line or the text, and leaves the byte before them to the full path, so a
+/// following mark, variation selector or letter of another script meets an ASCII byte it read.
+fn find_clean_ascii_run(bytes: &[u8], prose_mode: bool) -> usize {
+    if bytes.len() <= MIN_SKIM || bytes.first().is_none_or(|&b| b.wrapping_sub(33) > 93) {
+        return 0;
+    }
+    let mut i = 1usize;
+    while bytes.len() - i >= 32 {
+        let end = i + 32;
+        let (Some(p), Some(c)) = (bytes.get(i - 1..end - 1), bytes.get(i..end)) else {
+            break;
+        };
+        let bad = if prose_mode {
+            reduce_pairs_prose(p, c)
+        } else {
+            reduce_pairs_label(p, c)
+        };
+        if bad {
+            break;
+        }
+        i = end;
+    }
+    let mut prev = bytes.get(i - 1).copied().unwrap_or(b'a');
+    while let Some(&b) = bytes.get(i) {
+        let ok = if prose_mode {
+            (b.wrapping_sub(32) <= 94 || b == b'\n') && !(prev == b' ' && b == b'\n')
+        } else {
+            b.wrapping_sub(32) <= 94 && !(prev == b' ' && b == b' ')
+        };
+        if !ok {
+            break;
+        }
+        prev = b;
+        i += 1;
+    }
+    while i > 0 && matches!(bytes.get(i - 1), Some(b' ' | b'\n')) {
+        i -= 1;
+    }
+    let len = i.saturating_sub(1);
+    if len >= MIN_SKIM { len } else { 0 }
+}
+
+/// The last three scalars, oldest first, after `last3` and then the ASCII `bytes`.
+fn roll_last3(mut last3: [Option<char>; 3], bytes: &[u8]) -> [Option<char>; 3] {
+    for &byte in bytes.iter().rev().take(3).rev() {
+        let [_, older, last] = last3;
+        last3 = [older, last, Some(char::from(byte))];
+    }
+    last3
+}
+
+/// The word that clean ASCII `bytes` at offset `base` end in, after a text that ended in `prior`
+/// (where its first letter starts and its last letter ends): ASCII letters, digits and `_`
+/// continue a word, which only a letter starts.
+fn ascii_word_after(
+    prior: Option<(usize, usize)>,
+    bytes: &[u8],
+    base: usize,
+) -> Option<(usize, usize)> {
+    let run = bytes
+        .iter()
+        .rev()
+        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+        .count();
+    let run_start = bytes.len() - run;
+    let run_bytes = bytes.get(run_start..).unwrap_or(&[]);
+    let first_letter = run_bytes.iter().position(u8::is_ascii_alphabetic);
+    let last_letter_end = run_bytes
+        .iter()
+        .rposition(u8::is_ascii_alphabetic)
+        .map(|i| base + run_start + i + 1);
+    match (prior, first_letter) {
+        (Some((start, last_end)), _) if run == bytes.len() => {
+            Some((start, last_letter_end.unwrap_or(last_end)))
+        }
+        (_, Some(first)) => last_letter_end.map(|end| (base + run_start + first, end)),
+        (_, None) => None,
+    }
+}
+
 /// Whole-text admission entry point driving [`AdmitEngine`] with [`WholeSink`].
 pub(crate) fn run_whole<'a>(
     policy: &Policy,
@@ -3465,8 +3737,9 @@ pub(crate) fn run_whole<'a>(
             prelim_len,
             plan.repair_nfc,
         )?;
-        // `try_clean_fast_path` already checked the whole-text fast path above; run Tier 2/3 directly.
-        let mut engine = AdmitEngine::new(policy, start, false, sink)?;
+        // `try_clean_fast_path` already checked the whole-text fast path above; the engine skims
+        // clean ASCII unless the fast paths are off.
+        let mut engine = AdmitEngine::new(policy, start, fast_path, sink)?;
         engine.feed_str(&decoded, acct)?;
         let (sink, measured) = engine.finish(acct)?;
         let counts = measured.to_counts().ok_or(Exhaustion::Internal)?;
@@ -3496,7 +3769,7 @@ pub(crate) fn run_whole<'a>(
 // Public AdmitStream
 // ---------------------------------------------------------------------------------------------
 
-type StreamOutputCallback<'w> = dyn FnMut(&[u8]) -> Result<(), OperationError> + 'w;
+type StreamOutputCallback<'w> = dyn FnMut(&str) -> Result<(), OperationError> + 'w;
 
 /// Streaming single-pass admission on the shared [`AdmitEngine`] and [`StreamDecoder`].
 pub struct AdmitStream<'p, 'w> {
@@ -3513,13 +3786,13 @@ pub struct AdmitStream<'p, 'w> {
 }
 
 impl<'p, 'w> AdmitStream<'p, 'w> {
-    /// Construct a streaming admission engine for `policy` and `encoding`, emitting accepted
-    /// UTF-8 output bytes to `output`.
+    /// Construct a streaming admission engine for `policy` and `encoding`, handing the accepted
+    /// output to `output` as UTF-8 text in order.
     pub fn new(
         policy: &'p Policy,
         encoding: StreamEncoding,
         options: StreamOptions,
-        output: &'w mut dyn FnMut(&[u8]) -> Result<(), OperationError>,
+        output: &'w mut dyn FnMut(&str) -> Result<(), OperationError>,
     ) -> Self {
         let bom = policy.plan().ingress.bom;
         Self {

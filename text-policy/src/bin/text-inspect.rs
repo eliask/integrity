@@ -88,8 +88,10 @@ const REPORT_BYTES_FLOOR: u64 = 2_097_152;
 const DEFAULT_STREAM_STORAGE_BYTES: u64 = 4 * 1024 * 1024;
 /// Fixed default report cap (128 MiB) for streaming operations when `--input-bytes` is unset.
 const DEFAULT_STREAM_REPORT_BYTES: u64 = 128 * 1024 * 1024;
-/// Reused per-worker streaming read chunk size (64 KiB).
+/// Reused per-worker streaming read chunk size (64 KiB) for the first read.
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+/// Grown per-worker read chunk size (256 KiB) after the first chunk on larger streams.
+const LARGE_STREAM_CHUNK_BYTES: usize = 256 * 1024;
 /// Standard output buffer size for batch report emission.
 const STDOUT_BUF_BYTES: usize = 64 * 1024;
 /// Bounded prefix kept from chunk 0 on streamed inputs for encoding/BOM hints.
@@ -497,6 +499,7 @@ enum Check {
         policy: Box<Policy>,
         label: String,
         recipe: Option<Box<Recipe>>,
+        json_cache: Box<render::PolicyJsonCache>,
     },
     Target(terminal::Direction, Edition),
 }
@@ -2311,22 +2314,26 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 return Err(requires_policy("clean").into());
             }
             let Selected { policy, label } = selectors.build()?;
+            let json_cache = Box::new(render::PolicyJsonCache::new(&policy));
             let recipe = Recipe::new(policy.edition(), std::mem::take(&mut transforms))
                 .map_err(|error| CliError::usage(format!("clean: {error}")))?;
             Operation::Batch(Check::Policy {
                 policy,
                 label,
                 recipe: Some(Box::new(recipe)),
+                json_cache,
             })
         }
         "measure" => Operation::Batch(Check::Measure(selected_edition()?)),
         "inspect" => Operation::Batch(Check::Inspect(selected_edition()?)),
         _ if has_policy => {
             let Selected { policy, label } = selectors.build()?;
+            let json_cache = Box::new(render::PolicyJsonCache::new(&policy));
             Operation::Batch(Check::Policy {
                 policy,
                 label,
                 recipe: None,
+                json_cache,
             })
         }
         _ => {
@@ -2484,6 +2491,29 @@ enum Probed {
     Binary { at: usize, probe: Vec<u8> },
 }
 
+/// Find the first NUL byte in `bytes` using endian-safe SWAR `u64` probing.
+fn find_nul_byte(bytes: &[u8]) -> Option<usize> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let mut offset = 0usize;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            let w = u64::from_le_bytes(arr);
+            let m = w.wrapping_sub(LO) & !w & HI;
+            if m != 0 {
+                return Some(offset + (m.trailing_zeros() as usize / 8));
+            }
+        }
+        offset += 8;
+    }
+    chunks
+        .remainder()
+        .iter()
+        .position(|&b| b == 0)
+        .map(|i| offset + i)
+}
+
 /// Read the first chunk (at least `BINARY_PROBE_BYTES`, up to `FIRST_READ_BYTES`) in one buffer;
 /// if a NUL byte appears in the first `BINARY_PROBE_BYTES` bytes, return immediately without
 /// reading the rest. Otherwise continue reading up to `limit + 1` bytes total.
@@ -2518,10 +2548,7 @@ fn probe_and_read(
                 filled += n;
                 let probe_end = filled.min(BINARY_PROBE_BYTES);
                 if checked < probe_end {
-                    if let Some(rel) = bytes
-                        .get(checked..probe_end)
-                        .and_then(|slice| slice.iter().position(|&b| b == 0))
-                    {
+                    if let Some(rel) = bytes.get(checked..probe_end).and_then(find_nul_byte) {
                         let at = checked + rel;
                         bytes.truncate(probe_end);
                         return Ok(Probed::Binary { at, probe: bytes });
@@ -3320,18 +3347,47 @@ impl StreamLineStats {
         }
         match self.encoding {
             InputEncoding::Utf8 => {
-                for &b in bytes {
-                    if b == b'\n' {
-                        self.feeds = self.feeds.saturating_add(1);
-                        self.open_line = false;
-                        self.has_line_break = true;
-                    } else {
-                        self.open_line = true;
-                        if b == b'\r' {
-                            self.has_line_break = true;
-                        }
+                // Count LF bytes with branchless SWAR u64 lane accumulation (flushed every 255
+                // qwords via exact 16-bit lane sum, max 2,040 per block): ~0.61 Ir/B under
+                // baseline x86-64 SSE2 with zero unsafe code, vs 7.05 Ir/B for the byte loop.
+                let mut chunk_feeds = 0u64;
+                let (super_blocks, rem) = bytes.as_chunks::<{ 8 * 255 }>();
+                for sb in super_blocks {
+                    let mut acc = 0u64;
+                    let (qwords, _) = sb.as_chunks::<8>();
+                    for q in qwords {
+                        let w = u64::from_ne_bytes(*q);
+                        let x = w ^ 0x0A0A_0A0A_0A0A_0A0A;
+                        let m = x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080;
+                        acc = acc.wrapping_add(m >> 7);
                     }
+                    let lo = acc & 0x00FF_00FF_00FF_00FF;
+                    let hi = (acc >> 8) & 0x00FF_00FF_00FF_00FF;
+                    chunk_feeds = chunk_feeds
+                        .saturating_add((lo + hi).wrapping_mul(0x0001_0001_0001_0001) >> 48);
                 }
+                let mut acc = 0u64;
+                let (qwords, tail) = rem.as_chunks::<8>();
+                for q in qwords {
+                    let w = u64::from_ne_bytes(*q);
+                    let x = w ^ 0x0A0A_0A0A_0A0A_0A0A;
+                    let m = x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080;
+                    acc = acc.wrapping_add(m >> 7);
+                }
+                let lo = acc & 0x00FF_00FF_00FF_00FF;
+                let hi = (acc >> 8) & 0x00FF_00FF_00FF_00FF;
+                chunk_feeds =
+                    chunk_feeds.saturating_add((lo + hi).wrapping_mul(0x0001_0001_0001_0001) >> 48);
+                for &b in tail {
+                    chunk_feeds = chunk_feeds.saturating_add(u64::from(b == b'\n'));
+                }
+                if chunk_feeds > 0 {
+                    self.feeds = self.feeds.saturating_add(chunk_feeds);
+                    self.has_line_break = true;
+                } else if !self.has_line_break && bytes.contains(&b'\r') {
+                    self.has_line_break = true;
+                }
+                self.open_line = bytes.last() != Some(&b'\n');
             }
             InputEncoding::Utf16Le | InputEncoding::Utf16Be => {
                 let le = self.encoding == InputEncoding::Utf16Le;
@@ -3524,9 +3580,7 @@ fn open_and_read_first(
                 if source.skip_binary {
                     let probe_end = filled.min(BINARY_PROBE_BYTES);
                     if checked < probe_end {
-                        if let Some(rel) = read_buf
-                            .get(checked..probe_end)
-                            .and_then(|slice| slice.iter().position(|&b| b == 0))
+                        if let Some(rel) = read_buf.get(checked..probe_end).and_then(find_nul_byte)
                         {
                             let at = checked + rel;
                             let probe = read_buf.get(..probe_end).unwrap_or(&[]);
@@ -3562,17 +3616,20 @@ fn open_and_read_first(
 fn read_next_chunk(
     reader: &mut StreamSource,
     source: &Source<'_>,
-    buf: &mut [u8],
+    buf: &mut Vec<u8>,
 ) -> Result<usize, Failure> {
     let path: &OsStr = if !source.stdin && source.path == "-" {
         OsStr::new("./-")
     } else {
         source.path
     };
-    let target = if buf.len() > STREAM_CHUNK_BYTES {
-        buf.get_mut(..STREAM_CHUNK_BYTES).unwrap_or_default()
+    if buf.len() < LARGE_STREAM_CHUNK_BYTES {
+        buf.resize(LARGE_STREAM_CHUNK_BYTES, 0);
+    }
+    let target = if buf.len() > LARGE_STREAM_CHUNK_BYTES {
+        buf.get_mut(..LARGE_STREAM_CHUNK_BYTES).unwrap_or_default()
     } else {
-        buf
+        buf.as_mut_slice()
     };
     loop {
         match reader.read(target) {
@@ -3629,11 +3686,121 @@ fn review_note_from_outcome(
     })
 }
 
+/// Returns `true` iff every byte in `bytes` belongs to `{TAB, LF, 0x20..=0x7E}` or forms a
+/// complete `CR LF` pair (carrying a trailing `CR` in `prev_cr`). On such text, `review@1`
+/// guarantees zero class 1..=4 warnings (only typography/layout classes 5..=6 can match).
+fn is_review_warning_free_ascii(bytes: &[u8], prev_cr: &mut bool) -> bool {
+    let mut start = 0usize;
+    if *prev_cr {
+        if bytes.is_empty() {
+            return true;
+        }
+        if bytes.first() != Some(&b'\n') {
+            return false;
+        }
+        *prev_cr = false;
+        start = 1;
+    }
+    let rest = bytes.get(start..).unwrap_or(&[]);
+    let (blocks, tail) = rest.as_chunks::<32>();
+    for block in blocks {
+        let mut ok = !*prev_cr;
+        for &b in block {
+            ok &= (0x20..=0x7E).contains(&b) | (b == b'\n') | (b == b'\t');
+        }
+        if !ok {
+            for &b in block {
+                if *prev_cr {
+                    if b != b'\n' {
+                        return false;
+                    }
+                    *prev_cr = false;
+                } else if b == b'\r' {
+                    *prev_cr = true;
+                } else if !((0x20..=0x7E).contains(&b) || b == b'\n' || b == b'\t') {
+                    return false;
+                }
+            }
+        }
+    }
+    for &b in tail {
+        if *prev_cr {
+            if b != b'\n' {
+                return false;
+            }
+            *prev_cr = false;
+        } else if b == b'\r' {
+            *prev_cr = true;
+        } else if !((0x20..=0x7E).contains(&b) || b == b'\n' || b == b'\t') {
+            return false;
+        }
+    }
+    true
+}
+
 /// Stream a regular file on disk through `ReviewStream` to produce a `render::ReviewNote`.
 fn review_note_stream_file(
     args: &Args,
     edition: Edition,
     source: &Source<'_>,
+    read_buf: &mut [u8],
+) -> Option<render::ReviewNote> {
+    review_note_stream_file_mode(args, edition, source, read_buf, Medium::File, 0)
+}
+
+fn review_note_stream_file_mode(
+    args: &Args,
+    edition: Edition,
+    source: &Source<'_>,
+    read_buf: &mut [u8],
+    medium: Medium,
+    skip_bytes: usize,
+) -> Option<render::ReviewNote> {
+    let path = if !source.stdin && source.path == "-" {
+        OsStr::new("./-")
+    } else {
+        source.path
+    };
+    let mut file = File::open(Path::new(path)).ok()?;
+    let request = match ReviewRequest::new(edition, medium) {
+        Ok(req) => req.shown(0),
+        Err(err) => return Some(render::ReviewNote::Unfinished(err.to_string())),
+    };
+    let opts = args.review_stream_options();
+    let mut rev = ReviewStream::new(request, args.encoding.to_stream_encoding(), opts);
+    let mut to_skip = skip_bytes;
+    loop {
+        let n = match file.read(read_buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Some(render::ReviewNote::Unfinished(io_words(&err))),
+        };
+        let Some(mut chunk) = read_buf.get(..n) else {
+            continue;
+        };
+        if to_skip > 0 {
+            let cut = to_skip.min(chunk.len());
+            to_skip -= cut;
+            chunk = chunk.get(cut..).unwrap_or(&[]);
+            if chunk.is_empty() {
+                continue;
+            }
+        }
+        if let Err(err) = rev.feed(chunk) {
+            return review_note_from_outcome(args, source, Err(err), DEFAULT_STREAM_STORAGE_BYTES);
+        }
+    }
+    review_note_from_outcome(args, source, rev.finish(), DEFAULT_STREAM_STORAGE_BYTES)
+}
+
+/// Replay `AdmitStream` over a regular file strictly to compute `pass_review` when a
+/// repaired stream turned out to contain non-safe ASCII after chunk 0.
+fn review_note_replay_admitted(
+    args: &Args,
+    policy: &Policy,
+    source: &Source<'_>,
+    stream_opts: StreamOptions,
     read_buf: &mut [u8],
 ) -> Option<render::ReviewNote> {
     let path = if !source.stdin && source.path == "-" {
@@ -3642,12 +3809,26 @@ fn review_note_stream_file(
         source.path
     };
     let mut file = File::open(Path::new(path)).ok()?;
-    let request = match ReviewRequest::new(edition, Medium::File) {
+    let request = match ReviewRequest::new(policy.edition(), Medium::String) {
         Ok(req) => req.shown(0),
         Err(err) => return Some(render::ReviewNote::Unfinished(err.to_string())),
     };
-    let opts = args.review_stream_options();
-    let mut rev = ReviewStream::new(request, args.encoding.to_stream_encoding(), opts);
+    let mut rev = ReviewStream::utf8(request, args.review_stream_options());
+    let mut rev_err: Option<OperationError> = None;
+    let mut cb = |text: &str| -> Result<(), OperationError> {
+        if rev_err.is_none()
+            && let Err(err) = rev.feed_str(text)
+        {
+            rev_err = Some(err);
+        }
+        Ok(())
+    };
+    let mut stream = AdmitStream::new(
+        policy,
+        args.encoding.to_stream_encoding(),
+        stream_opts.with_output_bytes(u64::MAX),
+        &mut cb,
+    );
     loop {
         let n = match file.read(read_buf) {
             Ok(0) => break,
@@ -3656,31 +3837,71 @@ fn review_note_stream_file(
             Err(err) => return Some(render::ReviewNote::Unfinished(io_words(&err))),
         };
         if let Some(chunk) = read_buf.get(..n)
-            && let Err(err) = rev.feed(chunk)
+            && let Err(err) = stream.feed(chunk)
         {
             return review_note_from_outcome(args, source, Err(err), DEFAULT_STREAM_STORAGE_BYTES);
         }
     }
-    review_note_from_outcome(args, source, rev.finish(), DEFAULT_STREAM_STORAGE_BYTES)
+    if let Err(err) = stream.finish() {
+        return review_note_from_outcome(args, source, Err(err), DEFAULT_STREAM_STORAGE_BYTES);
+    }
+    let outcome = match rev_err {
+        Some(err) => Err(err),
+        None => rev.finish(),
+    };
+    review_note_from_outcome(args, source, outcome, DEFAULT_STREAM_STORAGE_BYTES)
 }
 
 /// Check `file` against `policy`, after `recipe`'s transforms for a cleaning: write the accepted
 /// bytes where asked, and report.
+fn discard_report(args: &Args) -> bool {
+    args.quiet && args.report_bytes >= render::MANDATORY_BOUND && args.writing != Writing::Stdout
+}
+
+fn can_skip_clean_text(args: &Args, is_measure: bool) -> bool {
+    !is_measure
+        && args.format == Format::Text
+        && args.is_batch()
+        && !args.quiet
+        && args.report_bytes >= render::MANDATORY_BOUND
+        && args.writing == Writing::None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_admission(
     out: &mut render::Output,
     args: &Args,
     label: &str,
     policy: &Policy,
+    policy_json: &render::PolicyJsonCache,
     recipe: Option<&Recipe>,
     source: &Source<'_>,
     stdout: Option<&mut Stdout>,
     read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
     if recipe.is_none() {
-        return run_admission_maybe_stream(out, args, label, policy, source, stdout, read_buf);
+        return run_admission_maybe_stream(
+            out,
+            args,
+            label,
+            policy,
+            policy_json,
+            source,
+            stdout,
+            read_buf,
+        );
     }
-    run_admission_whole(out, args, label, policy, recipe, source, stdout, None)
+    run_admission_whole(
+        out,
+        args,
+        label,
+        policy,
+        policy_json,
+        recipe,
+        source,
+        stdout,
+        None,
+    )
 }
 
 /// Open once in the reused 64 KiB buffer: files <= 64 KiB use the whole-slice `AdmitEngine`
@@ -3693,6 +3914,7 @@ fn run_admission_maybe_stream(
     args: &Args,
     label: &str,
     policy: &Policy,
+    policy_json: &render::PolicyJsonCache,
     source: &Source<'_>,
     stdout: Option<&mut Stdout>,
     read_buf: &mut Vec<u8>,
@@ -3726,20 +3948,31 @@ fn run_admission_maybe_stream(
         });
     }
     if opened.hit_eof {
-        let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
+        let input = read_buf.get(..opened.first_len).unwrap_or(&[]);
         let identity = opened.guard.as_ref().map(|g| g.identity);
         return run_admission_whole(
             out,
             args,
             label,
             policy,
+            policy_json,
             None,
             source,
             stdout,
             Some((input, identity)),
         );
     }
-    run_admission_stream(out, args, label, policy, source, stdout, opened, read_buf)
+    run_admission_stream(
+        out,
+        args,
+        label,
+        policy,
+        policy_json,
+        source,
+        stdout,
+        opened,
+        read_buf,
+    )
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -3748,10 +3981,11 @@ fn run_admission_stream(
     args: &Args,
     label: &str,
     policy: &Policy,
+    policy_json: &render::PolicyJsonCache,
     source: &Source<'_>,
     stdout: Option<&mut Stdout>,
     mut opened: OpenedStream,
-    read_buf: &mut [u8],
+    read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
     let head = Head::labelled("admit", label, Status::Pass).with_display(&source.display);
     let input_limit = args.stream_input_limit(false);
@@ -3778,7 +4012,11 @@ fn run_admission_stream(
             args.format,
             Format::Text | Format::Json | Format::Jsonl | Format::Sarif
         ) || args.report_bytes < render::MANDATORY_BOUND);
-    let mut pass_review = want_pass_review
+    let defer_pass_review = want_pass_review
+        && !source.stdin
+        && args.encoding == InputEncoding::Utf8
+        && args.explicit_storage_bytes.is_none();
+    let mut pass_review = (want_pass_review && !defer_pass_review)
         .then(|| {
             ReviewRequest::new(policy.edition(), Medium::String)
                 .ok()
@@ -3786,6 +4024,10 @@ fn run_admission_stream(
         })
         .flatten();
     let mut pass_review_err: Option<OperationError> = None;
+    let mut pass_ascii_safe = true;
+    let mut pass_prev_cr = false;
+    let mut pass_emitted_bytes = 0u64;
+    let mut need_late_pass_review = false;
 
     let want_refuse_review_stdin = source.stdin
         && !args.quiet
@@ -3828,44 +4070,59 @@ fn run_admission_stream(
     let enc = args.encoding;
 
     let has_bom_cell = std::cell::Cell::new(false);
-    let mut feed_cb = |chunk: &[u8]| -> Result<(), OperationError> {
-        if let Ok(text) = std::str::from_utf8(chunk) {
-            if let Some(rev) = pass_review.as_mut()
-                && pass_review_err.is_none()
-                && let Err(err) = rev.feed_str(text)
-            {
-                pass_review_err = Some(err);
+    let review_edition = policy.edition();
+    let review_opts = args.review_stream_options();
+    let mut feed_cb = |text: &str| -> Result<(), OperationError> {
+        if defer_pass_review
+            && pass_review.is_none()
+            && pass_ascii_safe
+            && !is_review_warning_free_ascii(text.as_bytes(), &mut pass_prev_cr)
+        {
+            pass_ascii_safe = false;
+            if pass_emitted_bytes == 0 {
+                if let Ok(req) = ReviewRequest::new(review_edition, Medium::String) {
+                    pass_review = Some(ReviewStream::utf8(req.shown(0), review_opts));
+                }
+            } else {
+                need_late_pass_review = true;
             }
-            if let Some(ser) = serializer.as_mut() {
-                if let Err(err) = ser.write_utf8(text) {
-                    match err {
-                        write::StageError::Capacity(op) => {
-                            stage_cap_err = Some(op);
-                            return Err(op);
-                        }
-                        write::StageError::Io(io_err) => {
-                            stage_io_err = Some(io_err);
-                            return Err(OperationError::Internal);
-                        }
+        }
+        pass_emitted_bytes = pass_emitted_bytes.saturating_add(text.len() as u64);
+        if let Some(rev) = pass_review.as_mut()
+            && pass_review_err.is_none()
+            && let Err(err) = rev.feed_str(text)
+        {
+            pass_review_err = Some(err);
+        }
+        if let Some(ser) = serializer.as_mut() {
+            if let Err(err) = ser.write_utf8(text) {
+                match err {
+                    write::StageError::Capacity(op) => {
+                        stage_cap_err = Some(op);
+                        return Err(op);
+                    }
+                    write::StageError::Io(io_err) => {
+                        stage_io_err = Some(io_err);
+                        return Err(OperationError::Internal);
                     }
                 }
-            } else if let Some(w) = stage_writer_init.take() {
-                let mut ser =
-                    write::StagedSerializer::new(w, enc, crlf, output_limit, has_bom_cell.get());
-                if let Err(err) = ser.write_utf8(text) {
-                    match err {
-                        write::StageError::Capacity(op) => {
-                            stage_cap_err = Some(op);
-                            return Err(op);
-                        }
-                        write::StageError::Io(io_err) => {
-                            stage_io_err = Some(io_err);
-                            return Err(OperationError::Internal);
-                        }
+            }
+        } else if let Some(w) = stage_writer_init.take() {
+            let mut ser =
+                write::StagedSerializer::new(w, enc, crlf, output_limit, has_bom_cell.get());
+            if let Err(err) = ser.write_utf8(text) {
+                match err {
+                    write::StageError::Capacity(op) => {
+                        stage_cap_err = Some(op);
+                        return Err(op);
+                    }
+                    write::StageError::Io(io_err) => {
+                        stage_io_err = Some(io_err);
+                        return Err(OperationError::Internal);
                     }
                 }
-                serializer = Some(ser);
             }
+            serializer = Some(ser);
         }
         Ok(())
     };
@@ -4057,7 +4314,10 @@ fn run_admission_stream(
         }
     }
 
-    let snippets = if !source.stdin && !targets.is_empty() {
+    let snippets = if !source.stdin
+        && !targets.is_empty()
+        && (!discard_report(args) || source.changed.is_some())
+    {
         let shown_mode = match args.format {
             Format::Github | Format::Sarif => shown::Shown::BROWSER,
             _ => shown::Shown {
@@ -4123,6 +4383,29 @@ fn run_admission_stream(
                 review_note_from_outcome(args, source, Err(err), DEFAULT_STREAM_STORAGE_BYTES)
             } else if let Some(rev) = pass_review.take() {
                 review_note_from_outcome(args, source, rev.finish(), DEFAULT_STREAM_STORAGE_BYTES)
+            } else if defer_pass_review {
+                if pass_ascii_safe
+                    && !pass_prev_cr
+                    && pass_emitted_bytes <= args.stream_input_limit(true)
+                {
+                    None
+                } else if need_late_pass_review || pass_prev_cr {
+                    if repair_total == 0 {
+                        let skip = if bom_detector.stripped { 3 } else { 0 };
+                        review_note_stream_file_mode(
+                            args,
+                            policy.edition(),
+                            source,
+                            read_buf,
+                            Medium::String,
+                            skip,
+                        )
+                    } else {
+                        review_note_replay_admitted(args, policy, source, stream_opts, read_buf)
+                    }
+                } else {
+                    review_note_replay_admitted(args, policy, source, stream_opts, read_buf)
+                }
             } else {
                 None
             }
@@ -4264,6 +4547,7 @@ fn run_admission_stream(
                         source,
                         head_bytes: &head_bytes,
                         policy,
+                        policy_json: Some(policy_json),
                         admission: render::AdmissionData::Stream(&admission),
                         checks: checks.as_ref(),
                         written: render::Written::Nothing,
@@ -4311,21 +4595,33 @@ fn run_admission_stream(
     }
 
     let has_review_note = review_note.is_some();
-    let head = head.with_status(status);
-    let rep = render::AdmissionReport {
-        source,
-        head_bytes: &head_bytes,
-        policy,
-        admission: render::AdmissionData::Stream(&admission),
-        checks: checks.as_ref(),
-        written,
-        snippets: &snippets,
-        stdin_large: source.stdin,
-        changed,
-        review: review_note,
-        whole: None,
+    let repaired = status == Status::Pass && repair_total > 0;
+    let skip_render = discard_report(args)
+        || (can_skip_clean_text(args, false)
+            && status == Status::Pass
+            && !file_finding
+            && !repaired
+            && !has_review_note);
+    let status = if skip_render {
+        status
+    } else {
+        let head = head.with_status(status);
+        let rep = render::AdmissionReport {
+            source,
+            head_bytes: &head_bytes,
+            policy,
+            policy_json: Some(policy_json),
+            admission: render::AdmissionData::Stream(&admission),
+            checks: checks.as_ref(),
+            written,
+            snippets: &snippets,
+            stdin_large: source.stdin,
+            changed,
+            review: review_note,
+            whole: None,
+        };
+        render::admission(out, args, head, &rep)?
     };
-    let status = render::admission(out, args, head, &rep)?;
     Ok(Checked {
         status,
         file_finding,
@@ -4345,22 +4641,26 @@ fn run_admission_whole(
     args: &Args,
     label: &str,
     policy: &Policy,
+    policy_json: &render::PolicyJsonCache,
     recipe: Option<&Recipe>,
     source: &Source<'_>,
     stdout: Option<&mut Stdout>,
-    preloaded: Option<(Vec<u8>, Option<write::Identity>)>,
+    preloaded: Option<(&[u8], Option<write::Identity>)>,
 ) -> Result<Checked, Failure> {
     let operation = if recipe.is_some() { "clean" } else { "admit" };
     let head = Head::labelled(operation, label, Status::Pass).with_display(&source.display);
-    let (input, identity) = match preloaded {
-        Some(pair) => pair,
+    let (input, identity): (std::borrow::Cow<'_, [u8]>, Option<write::Identity>) = match preloaded {
+        Some((bytes, id)) => (std::borrow::Cow::Borrowed(bytes), id),
         None => match args.writing {
             Writing::InPlace => {
                 let (bytes, identity) = write::read_in_place(source.path, input_cap(args.caps))
                     .map_err(Failure::Input)?;
-                (bytes, Some(identity))
+                (std::borrow::Cow::Owned(bytes), Some(identity))
             }
-            _ => (source.read(input_cap(args.caps))?, None),
+            _ => (
+                std::borrow::Cow::Owned(source.read(input_cap(args.caps))?),
+                None,
+            ),
         },
     };
     let options = args.caps.with_diagnostic(args.detail || args.full_source);
@@ -4452,6 +4752,8 @@ fn run_admission_whole(
         }
         (None, Admission::Refuse(_)) => (None, 0),
     };
+    let empty_changes = recipe.is_none()
+        && matches!(admission, Admission::Pass(accepted) if accepted.repairs().is_empty());
     let net: Option<Changes<'_>> = match (cleaned, admission, original) {
         (Some(cleaned), Admission::Pass(_), _) => {
             cleaned_changes(cleaned, &options).and_then(Result::ok)
@@ -4460,7 +4762,7 @@ fn run_admission_whole(
             proposed_changes(cleaned.transformed(), &options).ok()
         }
         (None, Admission::Pass(accepted), Some(original)) => {
-            if accepted.repairs().is_empty() && !args.format.json() {
+            if accepted.repairs().is_empty() {
                 None
             } else {
                 changes(original, accepted, &options).ok()
@@ -4502,14 +4804,24 @@ fn run_admission_whole(
                 ) || args.report_bytes < render::MANDATORY_BOUND)
                 && !args.quiet =>
         {
-            review_note(
-                args,
-                policy.edition(),
-                source,
-                Input::str(accepted.as_str()),
-                accepted.as_str().len(),
-                Medium::String,
-            )
+            let mut prev_cr = false;
+            let safe_ascii = args.explicit_storage_bytes.is_none()
+                && u64::try_from(accepted.as_str().len())
+                    .is_ok_and(|n| n <= args.caps.input_bytes())
+                && is_review_warning_free_ascii(accepted.as_str().as_bytes(), &mut prev_cr)
+                && !prev_cr;
+            if safe_ascii {
+                None
+            } else {
+                review_note(
+                    args,
+                    policy.edition(),
+                    source,
+                    Input::str(accepted.as_str()),
+                    accepted.as_str().len(),
+                    Medium::String,
+                )
+            }
         }
         Admission::Refuse(refused)
             if recipe.is_none()
@@ -4668,6 +4980,7 @@ fn run_admission_whole(
                             source,
                             head_bytes: &input,
                             policy,
+                            policy_json: Some(policy_json),
                             admission: render::AdmissionData::Whole(admission),
                             checks: checks.as_ref(),
                             written: render::Written::Nothing,
@@ -4682,6 +4995,7 @@ fn run_admission_whole(
                                 original,
                                 signature,
                                 changes: net.as_ref(),
+                                empty_changes,
                                 hint: None,
                             }),
                         };
@@ -4703,7 +5017,7 @@ fn run_admission_whole(
                     written =
                         render::Written::File(path, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
                 }
-                Writing::InPlace if bytes == input.as_slice() => {
+                Writing::InPlace if bytes == input.as_ref() => {
                     written = render::Written::Unchanged;
                 }
                 Writing::InPlace => {
@@ -4724,41 +5038,55 @@ fn run_admission_whole(
             }
         }
     }
-    let head = head.with_status(status);
-    let hint = match admission {
-        // Only a text report shows the hint, but under a small report cap every format must
-        // know the text report's size.
-        Admission::Refuse(refused)
-            if args.format == Format::Text || args.report_bytes < render::MANDATORY_BOUND =>
-        {
-            suggest(args, policy, refused, source, &input, recipe)
-        }
-        _ => None,
-    };
+    let repaired = status == Status::Pass
+        && matches!(admission, Admission::Pass(accepted) if differs(accepted));
     let has_review_note = review_note.is_some();
-    let empty_snippets = std::collections::BTreeMap::new();
-    let report = render::AdmissionReport {
-        source,
-        head_bytes: &input,
-        policy,
-        admission: render::AdmissionData::Whole(admission),
-        checks: checks.as_ref(),
-        written,
-        snippets: &empty_snippets,
-        stdin_large: false,
-        changed,
-        review: review_note,
-        whole: Some(render::WholeContext {
-            input: &input,
-            recipe,
-            proposed: cleaned.map(|cleaned| cleaned.transformed()),
-            original,
-            signature,
-            changes: net.as_ref(),
-            hint: hint.as_ref(),
-        }),
+    let skip_render = discard_report(args)
+        || (can_skip_clean_text(args, false)
+            && status == Status::Pass
+            && !file_finding
+            && !repaired
+            && !has_review_note);
+    let status = if skip_render {
+        status
+    } else {
+        let head = head.with_status(status);
+        let hint = match admission {
+            // Only a text report shows the hint, but under a small report cap every format must
+            // know the text report's size.
+            Admission::Refuse(refused)
+                if args.format == Format::Text || args.report_bytes < render::MANDATORY_BOUND =>
+            {
+                suggest(args, policy, refused, source, &input, recipe)
+            }
+            _ => None,
+        };
+        let empty_snippets = std::collections::BTreeMap::new();
+        let report = render::AdmissionReport {
+            source,
+            head_bytes: &input,
+            policy,
+            policy_json: Some(policy_json),
+            admission: render::AdmissionData::Whole(admission),
+            checks: checks.as_ref(),
+            written,
+            snippets: &empty_snippets,
+            stdin_large: false,
+            changed,
+            review: review_note,
+            whole: Some(render::WholeContext {
+                input: &input,
+                recipe,
+                proposed: cleaned.map(|cleaned| cleaned.transformed()),
+                original,
+                signature,
+                changes: net.as_ref(),
+                empty_changes,
+                hint: hint.as_ref(),
+            }),
+        };
+        render::admission(out, args, head, &report)?
     };
-    let status = render::admission(out, args, head, &report)?;
     Ok(Checked {
         status,
         file_finding,
@@ -4766,8 +5094,7 @@ fn run_admission_whole(
         undecided: changed
             .filter(|changed| changed.reported == 0)
             .and_then(|changed| changed.undecided),
-        repaired: status == Status::Pass
-            && matches!(admission, Admission::Pass(accepted) if differs(accepted)),
+        repaired,
         has_review_note,
     })
 }
@@ -5062,48 +5389,64 @@ fn run_review(
         .map_err(|error| CliError::usage(error.to_string()))?
         .shown(args.findings_cap);
     if opened.hit_eof {
-        let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
-        let checks = file_check(args, &input);
+        let input = read_buf.get(..opened.first_len).unwrap_or(&[]);
+        let checks = file_check(args, input);
         let file_finding = checks.as_ref().is_some_and(|(_, found)| found.is_some());
-        let mut line_stats = StreamLineStats::new(args.encoding);
-        line_stats.feed(&input);
-        let (lines, has_line_break) = line_stats.finish();
+        let (lines, has_line_break) = if args.format == Format::Text && !args.quiet {
+            let mut line_stats = StreamLineStats::new(args.encoding);
+            line_stats.feed(input);
+            line_stats.finish()
+        } else {
+            (0, false)
+        };
         let empty_snippets = std::collections::BTreeMap::new();
         let opts = args.review_stream_options();
-        let status = match review(args.encoding.to_input(&input), &request, &opts) {
+        let status = match review(args.encoding.to_input(input), &request, &opts) {
             Ok(ReviewOutcome::Complete(review)) => {
                 let status = match review.outcome() {
                     text_policy::inspection::review::Outcome::Clear => Status::Clear,
                     _ => Status::Attention,
                 };
-                let report = render::ReviewReport {
-                    source,
-                    full_input: Some(&input),
-                    head_bytes: &input,
-                    lines,
-                    has_line_break,
-                    request: &request,
-                    result: Ok(&review),
-                    checks: checks.as_ref(),
-                    snippets: &empty_snippets,
-                    stdin_large: false,
-                };
-                render::review(out, args, head.with_status(status), &report)?
+                if discard_report(args)
+                    || (can_skip_clean_text(args, false)
+                        && status == Status::Clear
+                        && !file_finding)
+                {
+                    status
+                } else {
+                    let report = render::ReviewReport {
+                        source,
+                        full_input: Some(input),
+                        head_bytes: input,
+                        lines,
+                        has_line_break,
+                        request: &request,
+                        result: Ok(&review),
+                        checks: checks.as_ref(),
+                        snippets: &empty_snippets,
+                        stdin_large: false,
+                    };
+                    render::review(out, args, head.with_status(status), &report)?
+                }
             }
             Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
-                let report = render::ReviewReport {
-                    source,
-                    full_input: Some(&input),
-                    head_bytes: &input,
-                    lines,
-                    has_line_break,
-                    request: &request,
-                    result: Err((&failure, ingress)),
-                    checks: checks.as_ref(),
-                    snippets: &empty_snippets,
-                    stdin_large: false,
-                };
-                render::review(out, args, head.with_status(Status::Invalid), &report)?
+                if discard_report(args) {
+                    Status::Invalid
+                } else {
+                    let report = render::ReviewReport {
+                        source,
+                        full_input: Some(input),
+                        head_bytes: input,
+                        lines,
+                        has_line_break,
+                        request: &request,
+                        result: Err((&failure, ingress)),
+                        checks: checks.as_ref(),
+                        snippets: &empty_snippets,
+                        stdin_large: false,
+                    };
+                    render::review(out, args, head.with_status(Status::Invalid), &report)?
+                }
             }
             Err(error) => {
                 return Ok(Checked {
@@ -5191,99 +5534,114 @@ fn run_review(
                 text_policy::inspection::review::Outcome::Clear => Status::Clear,
                 _ => Status::Attention,
             };
-            let mut targets = Vec::new();
-            let mut marked = Vec::new();
-            let mut after_starts = Vec::new();
-            let want_excerpt = args.detail && args.format == Format::Text;
-            if want_excerpt {
-                for loc in review.locations().items() {
-                    let r = loc.location();
-                    let range = (r.start as u64)..(r.end as u64);
-                    if loc.reason() == text_policy::inspection::review::Reason::DirectionOverride {
-                        after_starts.push(range.start);
-                    }
-                    marked.push(range.clone());
-                    targets.push(range);
-                }
-            }
-            if let Some((_, Some(found))) = &checks {
-                targets.push(found.span.clone());
-                if !found.span.is_empty() {
-                    marked.push(found.span.clone());
-                }
-            }
-            let snippets = if !source.stdin && !targets.is_empty() {
-                let shown_mode = match args.format {
-                    Format::Github | Format::Sarif => shown::Shown::BROWSER,
-                    _ => shown::Shown {
-                        raw: args.raw_unicode,
-                    },
-                };
-                diagnostic::resolve_snippets(
-                    source.path,
-                    args.encoding,
-                    &targets,
-                    &marked,
-                    want_excerpt,
-                    &after_starts,
-                    shown_mode,
-                    read_buf,
-                )
+            if discard_report(args)
+                || (can_skip_clean_text(args, false) && status == Status::Clear && !file_finding)
+            {
+                status
             } else {
-                std::collections::BTreeMap::new()
-            };
-            let rep = render::ReviewReport {
-                source,
-                full_input: None,
-                head_bytes: &head_bytes,
-                lines,
-                has_line_break,
-                request: &request,
-                result: Ok(&review),
-                checks: checks.as_ref(),
-                snippets: &snippets,
-                stdin_large: source.stdin,
-            };
-            render::review(out, args, head.with_status(status), &rep)?
+                let mut targets = Vec::new();
+                let mut marked = Vec::new();
+                let mut after_starts = Vec::new();
+                let want_excerpt = args.detail && args.format == Format::Text;
+                if want_excerpt {
+                    for loc in review.locations().items() {
+                        let r = loc.location();
+                        let range = (r.start as u64)..(r.end as u64);
+                        if loc.reason()
+                            == text_policy::inspection::review::Reason::DirectionOverride
+                        {
+                            after_starts.push(range.start);
+                        }
+                        marked.push(range.clone());
+                        targets.push(range);
+                    }
+                }
+                if let Some((_, Some(found))) = &checks {
+                    targets.push(found.span.clone());
+                    if !found.span.is_empty() {
+                        marked.push(found.span.clone());
+                    }
+                }
+                let snippets = if !source.stdin
+                    && !targets.is_empty()
+                    && (!discard_report(args) || source.changed.is_some())
+                {
+                    let shown_mode = match args.format {
+                        Format::Github | Format::Sarif => shown::Shown::BROWSER,
+                        _ => shown::Shown {
+                            raw: args.raw_unicode,
+                        },
+                    };
+                    diagnostic::resolve_snippets(
+                        source.path,
+                        args.encoding,
+                        &targets,
+                        &marked,
+                        want_excerpt,
+                        &after_starts,
+                        shown_mode,
+                        read_buf,
+                    )
+                } else {
+                    std::collections::BTreeMap::new()
+                };
+                let rep = render::ReviewReport {
+                    source,
+                    full_input: None,
+                    head_bytes: &head_bytes,
+                    lines,
+                    has_line_break,
+                    request: &request,
+                    result: Ok(&review),
+                    checks: checks.as_ref(),
+                    snippets: &snippets,
+                    stdin_large: source.stdin,
+                };
+                render::review(out, args, head.with_status(status), &rep)?
+            }
         }
         Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
-            let mut targets = Vec::new();
-            let mut marked = Vec::new();
-            let fail_range = (failure.location().start as u64)..(failure.location().end as u64);
-            targets.push(fail_range.clone());
-            marked.push(fail_range);
-            if let Some((_, Some(found))) = &checks {
-                targets.push(found.span.clone());
-            }
-            let snippets = if !source.stdin {
-                diagnostic::resolve_snippets(
-                    source.path,
-                    args.encoding,
-                    &targets,
-                    &marked,
-                    args.detail && args.format == Format::Text,
-                    &[],
-                    shown::Shown {
-                        raw: args.raw_unicode,
-                    },
-                    read_buf,
-                )
+            if discard_report(args) {
+                Status::Invalid
             } else {
-                std::collections::BTreeMap::new()
-            };
-            let rep = render::ReviewReport {
-                source,
-                full_input: None,
-                head_bytes: &head_bytes,
-                lines,
-                has_line_break,
-                request: &request,
-                result: Err((&failure, ingress)),
-                checks: checks.as_ref(),
-                snippets: &snippets,
-                stdin_large: source.stdin,
-            };
-            render::review(out, args, head.with_status(Status::Invalid), &rep)?
+                let mut targets = Vec::new();
+                let mut marked = Vec::new();
+                let fail_range = (failure.location().start as u64)..(failure.location().end as u64);
+                targets.push(fail_range.clone());
+                marked.push(fail_range);
+                if let Some((_, Some(found))) = &checks {
+                    targets.push(found.span.clone());
+                }
+                let snippets = if !source.stdin {
+                    diagnostic::resolve_snippets(
+                        source.path,
+                        args.encoding,
+                        &targets,
+                        &marked,
+                        args.detail && args.format == Format::Text,
+                        &[],
+                        shown::Shown {
+                            raw: args.raw_unicode,
+                        },
+                        read_buf,
+                    )
+                } else {
+                    std::collections::BTreeMap::new()
+                };
+                let rep = render::ReviewReport {
+                    source,
+                    full_input: None,
+                    head_bytes: &head_bytes,
+                    lines,
+                    has_line_break,
+                    request: &request,
+                    result: Err((&failure, ingress)),
+                    checks: checks.as_ref(),
+                    snippets: &snippets,
+                    stdin_large: source.stdin,
+                };
+                render::review(out, args, head.with_status(Status::Invalid), &rep)?
+            }
         }
         Err(error) => {
             return Ok(Checked {
@@ -5332,31 +5690,37 @@ fn run_measure(
     }
     let encoding = args.encoding.to_stream_encoding();
     if opened.hit_eof {
-        let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
+        let input = read_buf.get(..opened.first_len).unwrap_or(&[]);
         let mut measurer = MeasureStream::new(edition, encoding, BomMode::Text);
-        let result = measurer.feed(&input).and_then(|()| measurer.finish());
+        let result = measurer.feed(input).and_then(|()| measurer.finish());
         let empty_snippets = std::collections::BTreeMap::new();
         return match result {
             Ok(counts) => {
+                if discard_report(args) {
+                    return Ok(Status::Pass);
+                }
                 let rep = render::MeasureReport {
                     edition,
                     source,
                     input_len: u64::try_from(input.len()).unwrap_or(u64::MAX),
-                    full_input: Some(&input),
-                    head_bytes: &input,
+                    full_input: Some(input),
+                    head_bytes: input,
                     result: Ok(&counts),
                     snippets: &empty_snippets,
                 };
                 Ok(render::measure(out, args, head, &rep)?)
             }
             Err(failure) => {
+                if discard_report(args) {
+                    return Ok(Status::Invalid);
+                }
                 let head = head.with_status(Status::Invalid);
                 let rep = render::MeasureReport {
                     edition,
                     source,
                     input_len: u64::try_from(input.len()).unwrap_or(u64::MAX),
-                    full_input: Some(&input),
-                    head_bytes: &input,
+                    full_input: Some(input),
+                    head_bytes: input,
                     result: Err((&failure, None)),
                     snippets: &empty_snippets,
                 };
@@ -5421,6 +5785,9 @@ fn run_measure(
     };
     match result {
         Ok(counts) => {
+            if discard_report(args) {
+                return Ok(Status::Pass);
+            }
             let empty_snippets = std::collections::BTreeMap::new();
             let rep = render::MeasureReport {
                 edition,
@@ -5434,6 +5801,9 @@ fn run_measure(
             Ok(render::measure(out, args, head, &rep)?)
         }
         Err(failure) => {
+            if discard_report(args) {
+                return Ok(Status::Invalid);
+            }
             let range = failure.range();
             let snippets = if !source.stdin {
                 diagnostic::resolve_snippets(
@@ -5536,7 +5906,8 @@ fn run_target(
     }
 }
 
-/// Run `check` over one input into `out`.
+/// Run `check` over one input into `out`. Callers must set `shown::use_edition` once per batch
+/// or worker thread before calling `run_one`.
 fn run_one(
     out: &mut render::Output,
     args: &Args,
@@ -5553,10 +5924,6 @@ fn run_one(
         repaired: false,
         has_review_note: false,
     };
-    shown::use_edition(match check {
-        Check::Inspect(edition) | Check::Measure(edition) | Check::Target(_, edition) => *edition,
-        Check::Policy { policy, .. } => policy.edition(),
-    });
     match check {
         Check::Inspect(edition) => run_review(out, args, source, *edition, read_buf),
         Check::Measure(edition) => run_measure(out, args, source, *edition, read_buf).map(plain),
@@ -5564,11 +5931,13 @@ fn run_one(
             policy,
             label,
             recipe,
+            json_cache,
         } => run_admission(
             out,
             args,
             label,
             policy,
+            json_cache,
             recipe.as_deref(),
             source,
             stdout,
@@ -5669,16 +6038,30 @@ impl<'a> Paths<'a> {
         if let Some(path) = self.given.next() {
             return Some(Ok((path.clone(), false)));
         }
-        let (reader, separator, name) = self.list.as_mut()?;
         let mut entry = Vec::new();
+        match self.next_list_entry_into(&mut entry)? {
+            Ok(()) => Some(entry_path(entry).map(|path| (path, true)).map_err(|entry| {
+                let name = self
+                    .list
+                    .as_ref()
+                    .map_or(OsStr::new(""), |(_, _, n)| n.as_os_str());
+                CliError::usage(format!(
+                    "--files-from {}: the entry {} is not UTF-8, which this platform's paths need",
+                    quote(name),
+                    text_policy::escape(&entry)
+                ))
+            })),
+            Err(err) => Some(Err(err)),
+        }
+    }
+
+    fn next_list_entry_into(&mut self, entry: &mut Vec<u8>) -> Option<Result<(), CliError>> {
+        let (reader, separator, name) = self.list.as_mut()?;
+        entry.clear();
         let limit = u64::try_from(LIST_ENTRY_BYTES + 1).unwrap_or(u64::MAX);
         // An empty entry, such as a blank line, names no file and is passed over.
         while entry.is_empty() {
-            match reader
-                .by_ref()
-                .take(limit)
-                .read_until(*separator, &mut entry)
-            {
+            match reader.by_ref().take(limit).read_until(*separator, entry) {
                 Ok(0) => return None,
                 Ok(_) => {
                     if entry.last() == Some(separator) {
@@ -5703,14 +6086,32 @@ impl<'a> Paths<'a> {
                 }
             }
         }
-        Some(entry_path(entry).map(|path| (path, true)).map_err(|entry| {
-            CliError::usage(format!(
-                "--files-from {}: the entry {} is not UTF-8, which this platform's paths need",
-                quote(name),
-                text_policy::escape(&entry)
-            ))
-        }))
+        Some(Ok(()))
     }
+
+    fn next_given(&mut self) -> Option<&'a OsStr> {
+        self.given.next().map(OsString::as_os_str)
+    }
+
+    fn list_name(&self) -> &OsStr {
+        self.list
+            .as_ref()
+            .map_or(OsStr::new(""), |(_, _, n)| n.as_os_str())
+    }
+}
+
+/// Borrow a list entry as a path without allocating on Unix.
+#[cfg(unix)]
+fn borrow_entry_path(entry: &[u8]) -> Result<&OsStr, &[u8]> {
+    use std::os::unix::ffi::OsStrExt;
+    Ok(OsStr::from_bytes(entry))
+}
+
+#[cfg(not(unix))]
+fn borrow_entry_path(entry: &[u8]) -> Result<&OsStr, &[u8]> {
+    std::str::from_utf8(entry)
+        .map(OsStr::new)
+        .map_err(|_| entry)
 }
 
 /// A list entry as a path, byte for byte.
@@ -5732,7 +6133,6 @@ struct SlotResult {
     path: OsString,
     listed: bool,
     source_name: OsString,
-    source_display: String,
     out: render::Output,
     outcome: &'static str,
     exit: u8,
@@ -5749,22 +6149,18 @@ struct SlotResult {
 fn finalize_slot(
     args: &Args,
     check: &Check,
+    source: &Source<'_>,
     path: OsString,
     listed: bool,
-    file: Option<&changed_lines::ChangedFile>,
     mut out: render::Output,
     res: Result<Checked, Failure>,
 ) -> SlotResult {
-    let source = Source::new(
-        &path,
-        listed,
-        args.stdin_name.as_deref(),
-        args.skip_binary,
-        file,
-        (args.format, args.raw_unicode),
-    );
-    let source_name = source.name.to_os_string();
-    let source_display = source.display.clone();
+    let want_names = args.format == Format::Github;
+    let source_name = if want_names {
+        source.name.to_os_string()
+    } else {
+        OsString::new()
+    };
     match res {
         Ok(checked) => {
             let why = checked.undecided.map(|u| u.why().to_owned());
@@ -5774,12 +6170,10 @@ fn finalize_slot(
             let other = checked.other;
             let repaired = checked.repaired;
             let has_review_note = checked.has_review_note;
-            drop(source);
             SlotResult {
                 path,
                 listed,
                 source_name,
-                source_display,
                 out,
                 outcome,
                 exit,
@@ -5794,14 +6188,14 @@ fn finalize_slot(
             }
         }
         Err(Failure::Skipped(reason)) => {
-            out = render::Output::new(usize::MAX);
-            render::skipped(&mut out, args, check, &source, &reason);
-            drop(source);
+            if !discard_report(args) {
+                out = render::Output::new(usize::MAX);
+                render::skipped(&mut out, args, check, source, &reason);
+            }
             SlotResult {
                 path,
                 listed,
                 source_name,
-                source_display,
                 out,
                 outcome: "skipped",
                 exit: 0,
@@ -5816,17 +6210,17 @@ fn finalize_slot(
             }
         }
         Err(Failure::Input(problem)) => {
-            out = render::Output::new(usize::MAX);
-            render::input_error(&mut out, args, check, &source, &problem);
+            if !discard_report(args) {
+                out = render::Output::new(usize::MAX);
+                render::input_error(&mut out, args, check, source, &problem);
+            }
             let stderr_line = (args.format == Format::Text)
                 .then(|| format!("{}: {}", source.display, cut_message(&problem.message)));
             let missing_listed = problem.missing && listed;
-            drop(source);
             SlotResult {
                 path,
                 listed,
                 source_name,
-                source_display,
                 out,
                 outcome: "error",
                 exit: 2,
@@ -5840,31 +6234,37 @@ fn finalize_slot(
                 fatal: None,
             }
         }
-        Err(Failure::Fatal(error)) => {
-            drop(source);
-            SlotResult {
-                path,
-                listed,
-                source_name,
-                source_display,
-                out,
-                outcome: "error",
-                exit: error.exit,
-                file_finding: false,
-                other: 0,
-                why: None,
-                repaired: false,
-                has_review_note: false,
-                missing_listed: false,
-                stderr_line: None,
-                fatal: Some(error),
-            }
-        }
+        Err(Failure::Fatal(error)) => SlotResult {
+            path,
+            listed,
+            source_name,
+            out,
+            outcome: "error",
+            exit: error.exit,
+            file_finding: false,
+            other: 0,
+            why: None,
+            repaired: false,
+            has_review_note: false,
+            missing_listed: false,
+            stderr_line: None,
+            fatal: Some(error),
+        },
     }
 }
 
+fn slot_bytes(slot: &SlotResult) -> usize {
+    slot.out
+        .as_bytes()
+        .len()
+        .saturating_add(slot.path.as_encoded_bytes().len())
+        .saturating_add(slot.source_name.as_encoded_bytes().len())
+        .saturating_add(slot.why.as_deref().map_or(0, str::len))
+        .saturating_add(slot.stderr_line.as_deref().map_or(0, str::len))
+}
+
 #[allow(clippy::too_many_arguments)]
-fn emit_batch_slot(
+fn emit_batch_slot_reuse(
     args: &Args,
     check: &Check,
     stdout: &mut Stdout,
@@ -5873,6 +6273,7 @@ fn emit_batch_slot(
     sarif: bool,
     results_written: &mut bool,
     mut slot: SlotResult,
+    recycle_out: &mut Option<render::Output>,
 ) -> Result<bool, CliError> {
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
@@ -5900,12 +6301,10 @@ fn emit_batch_slot(
         stdout.write_buffered(b",").map_err(fatal)?;
     }
     tally.add(slot.outcome, slot.exit, slot.file_finding);
-    if slot.repaired || !matches!(slot.outcome, "pass" | "clear") {
-        let name = if args.format == Format::Github {
-            diagnostic::display_name(slot.source_name.as_encoded_bytes(), shown::Shown::BROWSER)
-        } else {
-            slot.source_display.clone()
-        };
+    if args.format == Format::Github && (slot.repaired || !matches!(slot.outcome, "pass" | "clear"))
+    {
+        let name =
+            diagnostic::display_name(slot.source_name.as_encoded_bytes(), shown::Shown::BROWSER);
         let words = if slot.repaired {
             "repaired"
         } else {
@@ -5967,9 +6366,11 @@ fn emit_batch_slot(
         };
         stdout.write_buffered(bytes).map_err(fatal)?;
         if stdout.reader_left() {
+            *recycle_out = Some(slot.out);
             return Ok(true);
         }
     }
+    *recycle_out = Some(slot.out);
     Ok(false)
 }
 
@@ -6015,35 +6416,73 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         && (changed.as_ref().is_some_and(|c| c.len() > 1)
             || (changed.is_none() && (args.inputs.list.is_some() || args.inputs.paths.len() > 1)));
 
+    let edition = match check {
+        Check::Inspect(edition) | Check::Measure(edition) | Check::Target(_, edition) => *edition,
+        Check::Policy { policy, .. } => policy.edition(),
+    };
+    shown::use_edition(edition);
     let mut stopped: Option<CliError> = None;
 
     if can_parallel {
         use std::collections::BTreeMap;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Condvar, Mutex};
 
-        struct Shared<'a> {
+        const MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
+        const MAX_PENDING_SLOTS: usize = 8_192;
+        const WRITER_DRAIN_MAX: usize = 64;
+
+        struct Intake<'a> {
             paths: Option<Paths<'a>>,
             changed: Option<&'a [changed_lines::ChangedFile]>,
             changed_idx: usize,
             next_seq: u64,
-            emit_seq: u64,
             eof: bool,
-            stop: bool,
             path_err: Option<CliError>,
-            pending: BTreeMap<u64, SlotResult>,
         }
 
-        let max_inflight = u64::try_from(args.jobs.saturating_mul(4).max(8)).unwrap_or(64);
-        let shared = Mutex::new(Shared {
+        struct Results {
+            pending: BTreeMap<u64, SlotResult>,
+            pending_bytes: usize,
+            emit_seq: u64,
+            total_seq: Option<u64>,
+            path_err: Option<CliError>,
+            space_waiters: usize,
+            stop: bool,
+            free_outputs: Vec<render::Output>,
+        }
+
+        let batch_max = if changed
+            .as_ref()
+            .is_some_and(|c| c.len() <= args.jobs.saturating_mul(4))
+            || (changed.is_none()
+                && args.inputs.list.is_none()
+                && args.inputs.paths.len() <= args.jobs.saturating_mul(4))
+        {
+            1usize
+        } else {
+            8usize
+        };
+        let free_outputs_cap = args.jobs.saturating_mul(16).max(32);
+
+        let stop_flag = AtomicBool::new(false);
+        let intake = Mutex::new(Intake {
             paths,
             changed: changed.as_deref(),
             changed_idx: 0,
             next_seq: 0,
-            emit_seq: 0,
             eof: false,
-            stop: false,
             path_err: None,
+        });
+        let results = Mutex::new(Results {
             pending: BTreeMap::new(),
+            pending_bytes: 0,
+            emit_seq: 0,
+            total_seq: None,
+            path_err: None,
+            space_waiters: 0,
+            stop: false,
+            free_outputs: Vec::new(),
         });
         let space_ready = Condvar::new();
         let result_ready = Condvar::new();
@@ -6051,136 +6490,275 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         std::thread::scope(|scope| {
             for _ in 0..args.jobs {
                 scope.spawn(|| {
+                    shown::use_edition(edition);
                     let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
+                    let mut local_outs: Vec<render::Output> = Vec::with_capacity(batch_max);
+                    let mut local_batch: Vec<(
+                        u64,
+                        OsString,
+                        bool,
+                        Option<&changed_lines::ChangedFile>,
+                    )> = Vec::with_capacity(batch_max);
+                    let mut local_done: Vec<(u64, SlotResult)> = Vec::with_capacity(batch_max);
+
                     loop {
-                        let work = {
-                            let Ok(mut state) = shared.lock() else {
+                        // 1. Back-pressure on reorder buffer + grab recycled Output buffers.
+                        {
+                            let Ok(mut r) = results.lock() else {
                                 break;
                             };
-                            loop {
-                                if state.stop || state.eof {
-                                    break None;
+                            while !r.stop
+                                && (r.pending.len() >= MAX_PENDING_SLOTS
+                                    || r.pending_bytes >= MAX_PENDING_BYTES)
+                            {
+                                r.space_waiters += 1;
+                                r = match space_ready.wait(r) {
+                                    Ok(guard) => guard,
+                                    Err(_) => return,
+                                };
+                                r.space_waiters = r.space_waiters.saturating_sub(1);
+                            }
+                            if r.stop {
+                                break;
+                            }
+                            while local_outs.len() < batch_max {
+                                if let Some(out) = r.free_outputs.pop() {
+                                    local_outs.push(out);
+                                } else {
+                                    break;
                                 }
-                                if state.next_seq.saturating_sub(state.emit_seq) >= max_inflight {
-                                    state = match space_ready.wait(state) {
-                                        Ok(s) => s,
-                                        Err(_) => return,
-                                    };
-                                    continue;
-                                }
+                            }
+                        }
+
+                        // 2. Pull up to `batch_max` inputs from the decoupled intake mutex.
+                        local_batch.clear();
+                        let mut eof_info: Option<(u64, Option<CliError>)> = None;
+                        {
+                            let Ok(mut state) = intake.lock() else {
+                                break;
+                            };
+                            if stop_flag.load(Ordering::Acquire) || state.eof {
+                                break;
+                            }
+                            for _ in 0..batch_max {
                                 if let Some(files) = state.changed {
                                     if let Some(file) = files.get(state.changed_idx) {
                                         let seq = state.next_seq;
                                         state.next_seq += 1;
                                         state.changed_idx += 1;
-                                        break Some((seq, file.path.clone(), true, Some(file)));
-                                    }
-                                    state.eof = true;
-                                    result_ready.notify_all();
-                                    break None;
-                                }
-                                let next = state.paths.as_mut().and_then(Paths::next);
-                                match next {
-                                    Some(Ok((path, listed))) => {
-                                        let seq = state.next_seq;
-                                        state.next_seq += 1;
-                                        break Some((seq, path, listed, None));
-                                    }
-                                    Some(Err(err)) => {
-                                        state.path_err = Some(err);
+                                        local_batch.push((
+                                            seq,
+                                            file.path.clone(),
+                                            true,
+                                            Some(file),
+                                        ));
+                                    } else {
                                         state.eof = true;
-                                        result_ready.notify_all();
-                                        break None;
+                                        eof_info = Some((state.next_seq, state.path_err.take()));
+                                        break;
                                     }
-                                    None => {
-                                        state.eof = true;
-                                        result_ready.notify_all();
-                                        break None;
+                                } else {
+                                    let next = state.paths.as_mut().and_then(Paths::next);
+                                    match next {
+                                        Some(Ok((path, listed))) => {
+                                            let seq = state.next_seq;
+                                            state.next_seq += 1;
+                                            local_batch.push((seq, path, listed, None));
+                                        }
+                                        Some(Err(err)) => {
+                                            state.path_err = Some(err);
+                                            state.eof = true;
+                                            eof_info =
+                                                Some((state.next_seq, state.path_err.take()));
+                                            break;
+                                        }
+                                        None => {
+                                            state.eof = true;
+                                            eof_info =
+                                                Some((state.next_seq, state.path_err.take()));
+                                            break;
+                                        }
                                     }
                                 }
                             }
-                        };
-                        let Some((seq, path, listed, file)) = work else {
+                        }
+
+                        // 3. Publish EOF immediately when nothing was pulled.
+                        if local_batch.is_empty() {
+                            if let Some((total, perr)) = eof_info
+                                && let Ok(mut r) = results.lock()
+                            {
+                                r.total_seq = Some(total);
+                                if perr.is_some() {
+                                    r.path_err = perr;
+                                }
+                                result_ready.notify_one();
+                            }
                             break;
-                        };
-                        let source = Source::new(
-                            &path,
-                            listed,
-                            args.stdin_name.as_deref(),
-                            args.skip_binary,
-                            file,
-                            (args.format, args.raw_unicode),
-                        );
-                        let mut out = render::Output::new(args.report_bytes);
-                        let res = run_one(&mut out, args, check, &source, None, &mut read_buf);
-                        drop(source);
-                        let slot = finalize_slot(args, check, path, listed, file, out, res);
-                        if let Ok(mut state) = shared.lock() {
-                            state.pending.insert(seq, slot);
-                            result_ready.notify_all();
+                        }
+
+                        // 4. Process batch lock-free.
+                        local_done.clear();
+                        let mut stopped_early = false;
+                        for (seq, path, listed, file) in local_batch.drain(..) {
+                            if stop_flag.load(Ordering::Acquire) {
+                                stopped_early = true;
+                                break;
+                            }
+                            let source = Source::new(
+                                &path,
+                                listed,
+                                args.stdin_name.as_deref(),
+                                args.skip_binary,
+                                file,
+                                (args.format, args.raw_unicode),
+                            );
+                            let mut out = match local_outs.pop() {
+                                Some(mut recycled) => {
+                                    recycled.reset(args.report_bytes);
+                                    recycled
+                                }
+                                None => render::Output::new(args.report_bytes),
+                            };
+                            let res = run_one(&mut out, args, check, &source, None, &mut read_buf);
+                            let mut slot = finalize_slot(
+                                args,
+                                check,
+                                &source,
+                                OsString::new(),
+                                listed,
+                                out,
+                                res,
+                            );
+                            drop(source);
+                            slot.path = path;
+                            local_done.push((seq, slot));
+                        }
+                        if stopped_early {
+                            break;
+                        }
+
+                        // 5. Commit the entire batch under a single results lock acquisition.
+                        let saw_eof = eof_info.is_some();
+                        if let Ok(mut r) = results.lock() {
+                            let mut hit_emit = false;
+                            for (seq, slot) in local_done.drain(..) {
+                                r.pending_bytes = r.pending_bytes.saturating_add(slot_bytes(&slot));
+                                if seq == r.emit_seq {
+                                    hit_emit = true;
+                                }
+                                r.pending.insert(seq, slot);
+                            }
+                            if let Some((total, perr)) = eof_info {
+                                r.total_seq = Some(total);
+                                if perr.is_some() {
+                                    r.path_err = perr;
+                                }
+                                hit_emit = true;
+                            }
+                            if hit_emit {
+                                result_ready.notify_one();
+                            }
+                        }
+                        if saw_eof {
+                            break;
                         }
                     }
                 });
             }
 
+            let mut ready: Vec<SlotResult> = Vec::with_capacity(WRITER_DRAIN_MAX);
+            let mut recycled: Vec<render::Output> = Vec::with_capacity(WRITER_DRAIN_MAX);
             loop {
-                let next_slot = {
-                    let Ok(mut state) = shared.lock() else {
+                ready.clear();
+                {
+                    let Ok(mut r) = results.lock() else {
                         break;
                     };
-                    loop {
-                        let emit = state.emit_seq;
-                        if let Some(slot) = state.pending.remove(&emit) {
-                            state.emit_seq += 1;
-                            space_ready.notify_all();
-                            break Some(slot);
+                    for out in recycled.drain(..) {
+                        if r.free_outputs.len() < free_outputs_cap {
+                            r.free_outputs.push(out);
                         }
-                        if state.eof && state.emit_seq >= state.next_seq {
-                            if let Some(err) = state.path_err.take() {
+                    }
+                    loop {
+                        while ready.len() < WRITER_DRAIN_MAX {
+                            let emit = r.emit_seq;
+                            if let Some(slot) = r.pending.remove(&emit) {
+                                r.pending_bytes = r.pending_bytes.saturating_sub(slot_bytes(&slot));
+                                r.emit_seq += 1;
+                                ready.push(slot);
+                            } else {
+                                break;
+                            }
+                        }
+                        if !ready.is_empty() {
+                            if r.space_waiters > 0 {
+                                space_ready.notify_all();
+                            }
+                            break;
+                        }
+                        if r.stop {
+                            break;
+                        }
+                        if r.total_seq.is_some_and(|total| r.emit_seq >= total) {
+                            if let Some(err) = r.path_err.take() {
                                 stopped = Some(err);
                             }
-                            break None;
+                            break;
                         }
-                        if state.stop {
-                            break None;
-                        }
-                        state = match result_ready.wait(state) {
-                            Ok(s) => s,
-                            Err(_) => break None,
+                        r = match result_ready.wait(r) {
+                            Ok(guard) => guard,
+                            Err(_) => break,
                         };
                     }
-                };
-                let Some(slot) = next_slot else {
+                }
+                if ready.is_empty() {
                     break;
-                };
-                match emit_batch_slot(
-                    args,
-                    check,
-                    stdout,
-                    &mut tally,
-                    envelope,
-                    sarif,
-                    &mut results_written,
-                    slot,
-                ) {
-                    Ok(true) => {
-                        if let Ok(mut state) = shared.lock() {
-                            state.stop = true;
-                            space_ready.notify_all();
-                            result_ready.notify_all();
+                }
+                let mut abort = false;
+                for slot in ready.drain(..) {
+                    let mut back = None;
+                    match emit_batch_slot_reuse(
+                        args,
+                        check,
+                        stdout,
+                        &mut tally,
+                        envelope,
+                        sarif,
+                        &mut results_written,
+                        slot,
+                        &mut back,
+                    ) {
+                        Ok(true) => {
+                            if let Some(out) = back {
+                                recycled.push(out);
+                            }
+                            abort = true;
+                            break;
                         }
-                        break;
-                    }
-                    Ok(false) => {}
-                    Err(err) => {
-                        stopped = Some(err);
-                        if let Ok(mut state) = shared.lock() {
-                            state.stop = true;
-                            space_ready.notify_all();
-                            result_ready.notify_all();
+                        Ok(false) => {
+                            if let Some(out) = back {
+                                recycled.push(out);
+                            }
                         }
-                        break;
+                        Err(err) => {
+                            stopped = Some(err);
+                            if let Some(out) = back {
+                                recycled.push(out);
+                            }
+                            abort = true;
+                            break;
+                        }
                     }
+                }
+                if abort {
+                    stop_flag.store(true, Ordering::Release);
+                    if let Ok(mut r) = results.lock() {
+                        r.stop = true;
+                        space_ready.notify_all();
+                        result_ready.notify_one();
+                    }
+                    break;
                 }
             }
         });
@@ -6188,37 +6766,72 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let mut changed_files = changed.iter().flatten();
         let mut paths = paths;
         let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
+        let mut entry_buf = Vec::new();
+        let mut reused_out = render::Output::new(args.report_bytes);
         loop {
-            let (entry, file) = match &changed {
-                Some(_) => match changed_files.next() {
-                    Some(file) => (Ok((file.path.clone(), true)), Some(file)),
-                    None => break,
-                },
-                None => match paths.as_mut().and_then(Paths::next) {
-                    Some(entry) => (entry, None),
-                    None => break,
-                },
-            };
-            let (path, listed) = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    stopped = Some(error);
-                    break;
-                }
-            };
+            let (path_ref, listed, file): (&OsStr, bool, Option<&changed_lines::ChangedFile>) =
+                match &changed {
+                    Some(_) => match changed_files.next() {
+                        Some(file) => (&file.path, true, Some(file)),
+                        None => break,
+                    },
+                    None => match paths.as_mut() {
+                        Some(p) => {
+                            if let Some(given) = p.next_given() {
+                                (given, false, None)
+                            } else {
+                                match p.next_list_entry_into(&mut entry_buf) {
+                                    Some(Ok(())) => match borrow_entry_path(&entry_buf) {
+                                        Ok(os) => (os, true, None),
+                                        Err(bad) => {
+                                            stopped = Some(CliError::usage(format!(
+                                                "--files-from {}: the entry {} is not UTF-8, \
+                                                 which this platform's paths need",
+                                                quote(p.list_name()),
+                                                text_policy::escape(bad)
+                                            )));
+                                            break;
+                                        }
+                                    },
+                                    Some(Err(error)) => {
+                                        stopped = Some(error);
+                                        break;
+                                    }
+                                    None => break,
+                                }
+                            }
+                        }
+                        None => break,
+                    },
+                };
             let source = Source::new(
-                &path,
+                path_ref,
                 listed,
                 args.stdin_name.as_deref(),
                 args.skip_binary,
                 file,
                 (args.format, args.raw_unicode),
             );
-            let mut out = render::Output::new(args.report_bytes);
-            let res = run_one(&mut out, args, check, &source, Some(stdout), &mut read_buf);
+            reused_out.reset(args.report_bytes);
+            let res = run_one(
+                &mut reused_out,
+                args,
+                check,
+                &source,
+                Some(stdout),
+                &mut read_buf,
+            );
+            let need_path = matches!(&res, Ok(c) if c.other > 0);
+            let path = if need_path {
+                path_ref.to_os_string()
+            } else {
+                OsString::new()
+            };
+            let out = std::mem::replace(&mut reused_out, render::Output::new(0));
+            let slot = finalize_slot(args, check, &source, path, listed, out, res);
             drop(source);
-            let slot = finalize_slot(args, check, path, listed, file, out, res);
-            match emit_batch_slot(
+            let mut returned_out = None;
+            let stop_now = match emit_batch_slot_reuse(
                 args,
                 check,
                 stdout,
@@ -6227,13 +6840,19 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 sarif,
                 &mut results_written,
                 slot,
+                &mut returned_out,
             ) {
-                Ok(true) => break,
-                Ok(false) => {}
+                Ok(done) => done,
                 Err(err) => {
                     stopped = Some(err);
-                    break;
+                    true
                 }
+            };
+            if let Some(o) = returned_out {
+                reused_out = o;
+            }
+            if stop_now {
+                break;
             }
         }
     }
@@ -6606,6 +7225,86 @@ fn main() -> ExitCode {
         Err(error) => {
             report_error(format, &error, Some(&mut stdout));
             ExitCode::from(error.exit)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{InputEncoding, StreamLineStats};
+
+    #[test]
+    fn stream_line_stats_swar_handles_dense_newlines_and_chunk_splits() {
+        let mut empty = StreamLineStats::new(InputEncoding::Utf8);
+        empty.feed(b"");
+        assert_eq!(empty.finish(), (0, false));
+
+        let mut cr_only = StreamLineStats::new(InputEncoding::Utf8);
+        cr_only.feed(b"abc\rdef");
+        assert_eq!(cr_only.finish(), (1, true));
+
+        let mut dense = StreamLineStats::new(InputEncoding::Utf8);
+        let nl = vec![b'\n'; 10_000];
+        dense.feed(&nl);
+        assert_eq!(dense.finish(), (10_000, true));
+
+        // Feed the same buffer in odd chunk sizes crossing super-block (2,040 B) and 8-byte borders.
+        let mut chunked = StreamLineStats::new(InputEncoding::Utf8);
+        for chunk in nl.chunks(257) {
+            chunked.feed(chunk);
+        }
+        assert_eq!(chunked.finish(), (10_000, true));
+
+        let mut mixed = StreamLineStats::new(InputEncoding::Utf8);
+        let sample = b"line1\n\nline3\r\nlast";
+        for chunk in sample.chunks(3) {
+            mixed.feed(chunk);
+        }
+        assert_eq!(mixed.finish(), (4, true));
+    }
+
+    #[test]
+    fn review_warning_free_ascii_tracks_crlf_and_rejects_controls() {
+        use super::is_review_warning_free_ascii;
+        let check = |parts: &[&[u8]]| {
+            let mut prev_cr = false;
+            for part in parts {
+                if !is_review_warning_free_ascii(part, &mut prev_cr) {
+                    return false;
+                }
+            }
+            !prev_cr
+        };
+        assert!(check(&[b"hello\tworld\nline2\r\n"]));
+        assert!(check(&[b"a".repeat(31).as_slice(), b"\r", b"\nb"]));
+        assert!(!check(&[b"hello\r"]));
+        assert!(!check(&[b"hello\rworld"]));
+        assert!(!check(&[b"hello\x00world"]));
+        assert!(!check(&[b"hello\x7fworld"]));
+        assert!(!check(&["hello\u{00A0}world".as_bytes()]));
+    }
+
+    #[test]
+    fn find_nul_byte_checks_every_offset_and_absence() {
+        use super::find_nul_byte;
+        for len in 0..=33 {
+            let clean = vec![b'a'; len];
+            assert_eq!(find_nul_byte(&clean), None, "len={len}");
+            for pos in 0..len {
+                let mut buf = vec![b'a'; len];
+                if let Some(slot) = buf.get_mut(pos) {
+                    *slot = 0;
+                }
+                assert_eq!(find_nul_byte(&buf), Some(pos), "len={len}, pos={pos}");
+                if let Some(next) = buf.get_mut(pos + 1) {
+                    *next = 0;
+                    assert_eq!(
+                        find_nul_byte(&buf),
+                        Some(pos),
+                        "first nul len={len}, pos={pos}"
+                    );
+                }
+            }
         }
     }
 }
