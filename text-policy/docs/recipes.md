@@ -89,7 +89,42 @@ repos:
         exclude: '(^|/)(fixtures|__snapshots__)/'
 ```
 
-Without pre-commit, the script in [Refuse hidden characters in a commit](#refuse-hidden-characters-in-a-commit) does the same with git alone.
+Run `pre-commit install` once so the hook runs on each commit. Without pre-commit, the script in [Refuse hidden characters in a commit](#refuse-hidden-characters-in-a-commit) does the same with git alone.
+
+### lefthook
+
+With [lefthook](https://lefthook.dev), add this to `lefthook.yml` and run `lefthook install`. It checks the staged files as they are in your working tree, so a change you staged and then edited again is checked as edited. `--skip-binary` leaves out files with a NUL byte, and a deleted file is not in the list:
+
+```yaml
+pre-commit:
+  commands:
+    text-inspect:
+      # Leave out what the pull-request check leaves out:
+      exclude:
+        - "**/fixtures/**"
+        - "**/__snapshots__/**"
+      run: text-inspect --policy source@1 --skip-binary -- {staged_files}
+```
+
+A commit with a hidden character is refused with the file, line and column, as above.
+
+### treefmt
+
+[treefmt](https://treefmt.com) runs a formatter over the files you choose and writes the result. With `text-inspect clean` it removes the invisible characters that `source@1` refuses:
+
+```toml
+[formatter.text-inspect]
+command = "text-inspect"
+options = ["clean", "--policy", "source@1", "--remove", "unexpected-invisibles", "--in-place"]
+includes = ["*"]
+# treefmt cannot tell binary files, so list them; also leave out what the pull-request check leaves out.
+excludes = ["*.png", "*.bin", "**/fixtures/**", "**/__snapshots__/**"]
+```
+
+`treefmt` rewrites a file that holds such a character, and `treefmt --fail-on-change` exits 1 after rewriting one, which suits CI. Two limits follow from how treefmt works:
+
+- A refusal is not a change. When the policy still refuses a file after the cleaning, such as one with a direction mark, `text-inspect` writes nothing to it, prints the refusal and exits 1. treefmt reports a formatter failure and exits 1, and still cleans the other files of the run. Only the formatter's output says why, so use treefmt to clean and the hook or the CI scan to refuse.
+- `--skip-binary` cannot be combined with `--in-place`, so list binary files in `excludes`.
 
 ## Scan a repository in CI
 
@@ -107,6 +142,81 @@ In a GitHub Actions workflow, after checking out the repository and installing R
 ```
 
 `--skip-binary` follows git's definition of binary: it probes the first 8,000 bytes and leaves unchecked, without reading the rest, each file with a NUL byte there (such as images and archives), and each entry that is not a regular file (such as a symbolic link to a directory), naming each in a warning with exit 0. A file with no NUL byte in its first 8,000 bytes that is not valid UTF-8 is checked as text and refused with its encoding hint, so legacy-encoded text files are caught rather than hidden. A source file with a stray NUL byte in its first 8,000 bytes is skipped too, so a repository that must catch NUL bytes leaves `--skip-binary` out. To leave out files that hold such characters on purpose, add pathspecs, as [above](#leave-out-files-that-hold-such-characters-on-purpose). A file longer than 8 MiB is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file. An empty list exits 0 with the notice `checked 0 inputs (the --files-from list is empty)`, since a change with no files to check is normal; run the step with `set -o pipefail`, as GitHub's `bash` does, so a `git ls-files` that fails fails the step too.
+
+### GitHub code scanning
+
+`--format sarif` writes one SARIF 2.1.0 log, which GitHub's code scanning shows as alerts on the repository's Security tab. The log passes the official [SARIF 2.1.0 JSON schema](https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json). Code scanning needs to be enabled for the repository: it is free for public repositories and needs GitHub Advanced Security for private ones, and a pull request from a fork cannot upload. Findings go to code scanning, so the check step passes on exit 1, `text-inspect`'s exit for a refusal, and fails on any other status, which is an error and leaves no complete log:
+
+```yaml
+jobs:
+  text-inspect:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked -p text-policy --bin text-inspect
+      - run: |
+          git ls-files -z -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' |
+            target/release/text-inspect --policy source@1 --skip-binary --files-from - --null \
+              --format sarif > text-inspect.sarif || [ $? -eq 1 ]
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: text-inspect.sarif
+          category: text-inspect
+```
+
+A refusal is an `error` result with the file, line and column; a file left out as binary is a `warning`, and the review's warnings are one `note` for each file. Only the log's format is checked here: no upload to GitHub has been run.
+
+### Trunk Check
+
+[Trunk Check](https://trunk.io) runs linters over a repository, locally and in CI, and reads SARIF. Add this definition to `.trunk/trunk.yaml`; it runs the `text-inspect` on your `PATH`:
+
+```yaml
+lint:
+  definitions:
+    - name: text-inspect
+      files: [ALL]
+      commands:
+        - name: lint
+          output: sarif
+          run: text-inspect --policy source@1 --skip-binary --format sarif ${target}
+          success_codes: [0, 1]
+          batch: true
+          disable_upstream: true
+  enabled:
+    - text-inspect@SYSTEM
+  ignore:
+    # Trunk does not skip binary files, and `text-inspect` reports each as not checked:
+    # list them, and leave out what the pull-request check leaves out.
+    - linters: [text-inspect]
+      paths: ['**/fixtures/**', '**/__snapshots__/**', '**/*.png', '**/*.bin']
+```
+
+`trunk check --all` lists each finding with its file, line, column and rule, and exits 1:
+
+```text
+bad.rs:1:1
+ 1:1   low   the review warns about 1 place (zero-width-space: 1; run text-inspect bad.rs)  text-inspect/review-warnings
+ 1:16  high  U+200B ZERO WIDTH SPACE                                                        text-inspect/invisibles@1
+```
+
+Without `--all`, `trunk check` reports only what changed since the upstream branch, as it does for any linter. To use the repository's policy file, write `--policy .text-policy` in place of `--policy source@1`.
+
+### reviewdog
+
+[reviewdog](https://github.com/reviewdog/reviewdog) reads SARIF with `-f=sarif`. Pipe the list of text files through `text-inspect`; `git grep -I` leaves out the files git treats as binary, so no "not checked" result appears:
+
+```sh
+set -o pipefail
+git grep -I -l -z -e '' | text-inspect --policy source@1 --files-from - --null --format sarif |
+  reviewdog -f=sarif -name=text-inspect -reporter=local -filter-mode=nofilter
+```
+
+Run locally, reviewdog prints each result as the SARIF JSON of that result, with its `uri`, line and column, and exits 1 when `text-inspect` does, because of `pipefail`. To post the results to a pull request, replace `-reporter=local` with one of reviewdog's pull-request reporters (`github-pr-review` or `github-pr-check`) and drop `-filter-mode=nofilter`, so it shows only the lines the pull request changed; only the local reporter was run.
 
 ## Check a display name
 
