@@ -2,6 +2,7 @@
 //! scripts, covers.
 
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use bounded_unicode::{JoiningType, MajorCategory, ScriptSet};
 
@@ -241,6 +242,119 @@ pub(crate) struct MixedScriptWordsMachine {
     fork: Option<UnspacedFork>,
 }
 
+/// Precomputed `ScriptSet` and `possible_groups` bitmask per boring script group `0..27`,
+/// avoiding per-scalar `script_from_name` string lookups during Tier-2 review.
+struct SgScriptCache {
+    scripts: [ScriptSet; 27],
+    groups: [u32; 27],
+    hani: ScriptSet,
+    hira: ScriptSet,
+    kana: ScriptSet,
+    hk: ScriptSet,
+    cjk_all: ScriptSet,
+    jpn_groups: u32,
+    han_groups: u32,
+}
+
+impl SgScriptCache {
+    fn build(edition: Edition, word_script_groups: &[ScriptSet]) -> Self {
+        use crate::compiled_skim::{
+            SG_ARAB_JOIN, SG_ARAB_OTHER, SG_ARMN, SG_BENG, SG_CYRILLIC, SG_DEVA, SG_ETHI, SG_GEOR,
+            SG_GREEK, SG_GUJR, SG_GURU, SG_HAN, SG_HANG, SG_HEBR, SG_KANA, SG_KHMR, SG_KNDA,
+            SG_LAOO, SG_LATIN, SG_MLYM, SG_MYMR, SG_ORYA, SG_SINH, SG_TAML, SG_TELU, SG_THAI,
+            SG_TIBT,
+        };
+        let u = edition.unicode();
+        let single = |name: &str| {
+            u.script_from_name(name)
+                .map_or(ScriptSet::EMPTY, ScriptSet::singleton)
+        };
+        let groups_for = |set: ScriptSet| -> u32 {
+            let mut g = 0u32;
+            for (i, &group) in word_script_groups.iter().enumerate() {
+                if !set.is_empty() && set.is_subset_of(group) {
+                    g |= 1 << i;
+                }
+            }
+            g
+        };
+        let mut scripts = [ScriptSet::EMPTY; 27];
+        let mut groups = [0u32; 27];
+        for (sg, name) in [
+            (SG_LATIN, "Latn"),
+            (SG_CYRILLIC, "Cyrl"),
+            (SG_GREEK, "Grek"),
+            (SG_ARAB_JOIN, "Arab"),
+            (SG_ARAB_OTHER, "Arab"),
+            (SG_DEVA, "Deva"),
+            (SG_BENG, "Beng"),
+            (SG_THAI, "Thai"),
+            (SG_KHMR, "Khmr"),
+            (SG_HEBR, "Hebr"),
+            (SG_TIBT, "Tibt"),
+            (SG_ETHI, "Ethi"),
+            (SG_MYMR, "Mymr"),
+            (SG_HANG, "Hang"),
+            (SG_TAML, "Taml"),
+            (SG_MLYM, "Mlym"),
+            (SG_KNDA, "Knda"),
+            (SG_TELU, "Telu"),
+            (SG_SINH, "Sinh"),
+            (SG_GUJR, "Gujr"),
+            (SG_GURU, "Guru"),
+            (SG_ORYA, "Orya"),
+            (SG_GEOR, "Geor"),
+            (SG_ARMN, "Armn"),
+            (SG_LAOO, "Laoo"),
+        ] {
+            let s = single(name);
+            let idx = usize::from(sg);
+            if let Some(dst) = scripts.get_mut(idx) {
+                *dst = s;
+            }
+            if let Some(dst) = groups.get_mut(idx) {
+                *dst = groups_for(s);
+            }
+        }
+        let hani = single("Hani");
+        let hira = single("Hira");
+        let kana = single("Kana");
+        let hk = hira.union(kana);
+        let cjk_all = hani.union(hk);
+        let jpn_groups = groups_for(hira);
+        let han_groups = groups_for(hani);
+        if let Some(dst) = scripts.get_mut(usize::from(SG_HAN)) {
+            *dst = hani;
+        }
+        if let Some(dst) = groups.get_mut(usize::from(SG_HAN)) {
+            *dst = han_groups;
+        }
+        if let Some(dst) = scripts.get_mut(usize::from(SG_KANA)) {
+            *dst = hira;
+        }
+        if let Some(dst) = groups.get_mut(usize::from(SG_KANA)) {
+            *dst = jpn_groups;
+        }
+        Self {
+            scripts,
+            groups,
+            hani,
+            hira,
+            kana,
+            hk,
+            cjk_all,
+            jpn_groups,
+            han_groups,
+        }
+    }
+}
+
+fn sg_cache_for(edition: Edition, word_script_groups: &[ScriptSet]) -> &'static SgScriptCache {
+    static U18_CACHE: OnceLock<SgScriptCache> = OnceLock::new();
+    let _ = edition;
+    U18_CACHE.get_or_init(|| SgScriptCache::build(edition, word_script_groups))
+}
+
 impl MixedScriptWordsMachine {
     pub(crate) fn new(edition: Edition) -> Self {
         let tables = edition.tables();
@@ -316,44 +430,197 @@ impl MixedScriptWordsMachine {
         }
     }
 
+    /// Seed `MixedScriptWordsMachine` with the exact non-forked word state carried out of a
+    /// boring-run skim.
     #[inline]
-    pub(crate) fn seed_ascii_latin_word(&mut self, start: usize, last_end: usize) {
-        let mut possible_groups = 0u32;
-        for (i, &group) in self.word_script_groups.iter().enumerate() {
-            if self.latin.intersects(group) {
-                possible_groups |= 1 << i;
+    pub(crate) fn seed_boring_word(&mut self, w: crate::compiled_skim::BoringWord) {
+        use crate::compiled_skim::{SG_HAN, SG_KANA};
+        let cache = sg_cache_for(self.edition, self.word_script_groups);
+        let (possible_scripts, possible_groups, latest) = match w.sg {
+            SG_HAN | SG_KANA => {
+                let mut ps = ScriptSet::EMPTY;
+                if (w.cjk_ps & 4) != 0 {
+                    ps = ps.union(cache.hani);
+                }
+                if (w.cjk_ps & 1) != 0 {
+                    ps = ps.union(cache.hira);
+                }
+                if (w.cjk_ps & 2) != 0 {
+                    ps = ps.union(cache.kana);
+                }
+                let groups = if w.cjk_groups_jpn_only {
+                    cache.jpn_groups
+                } else {
+                    cache.han_groups
+                };
+                let latest = match w.cjk_last {
+                    4 => cache.hani,
+                    1 => cache.hira,
+                    2 => cache.kana,
+                    3 => cache.hk,
+                    _ => {
+                        if w.sg == SG_HAN {
+                            cache.hani
+                        } else {
+                            cache.hira
+                        }
+                    }
+                };
+                (ps, groups, latest)
             }
-        }
+            sg => {
+                let idx = usize::from(sg);
+                let (Some(&s), Some(&g)) = (cache.scripts.get(idx), cache.groups.get(idx)) else {
+                    return;
+                };
+                (s, g, s)
+            }
+        };
         self.word = Some(WordState {
-            start,
-            last_end,
-            possible_scripts: Some(self.latin),
+            start: w.start,
+            last_end: w.last_end,
+            possible_scripts: Some(possible_scripts),
             possible_groups,
             failed: false,
-            latest: Some(self.latin),
+            latest: Some(latest),
         });
     }
 
-    /// End the open word, which a skimmed run of clean ASCII ended without a letter of another
-    /// script.
+    /// End the open word, which a skimmed boring run ended without a letter of another script.
     #[inline]
     pub(crate) fn clear_word(&mut self) {
         self.word = None;
     }
 
-    /// The span from the first letter to the last of the open word if it is Latin and nothing
-    /// else, so clean ASCII can continue it.
+    /// Exact [`BoringWord`] state when `MixedScriptWordsMachine` is inside a non-forked,
+    /// non-failed single-script (or Han/Kana) word that the boring skim can safely continue.
     #[inline]
-    pub(crate) fn pure_latin_word_start(&self) -> Option<(usize, usize)> {
+    pub(crate) fn boring_word_state(&self) -> Option<crate::compiled_skim::BoringWord> {
+        use crate::compiled_skim::{
+            BoringWord, SG_ARAB_JOIN, SG_ARMN, SG_BENG, SG_CYRILLIC, SG_DEVA, SG_ETHI, SG_GEOR,
+            SG_GREEK, SG_GUJR, SG_GURU, SG_HAN, SG_HANG, SG_HEBR, SG_KANA, SG_KHMR, SG_KNDA,
+            SG_LAOO, SG_LATIN, SG_MLYM, SG_MYMR, SG_ORYA, SG_SINH, SG_TAML, SG_TELU, SG_THAI,
+            SG_TIBT,
+        };
         if self.fork.is_some() {
             return None;
         }
         let w = self.word?;
-        if !w.failed && w.possible_scripts == Some(self.latin) && w.latest == Some(self.latin) {
-            Some((w.start, w.last_end))
-        } else {
-            None
+        if w.failed {
+            return None;
         }
+        let ps = w.possible_scripts?;
+        let latest = w.latest?;
+        if ps != latest {
+            let cache = sg_cache_for(self.edition, self.word_script_groups);
+            if latest.is_empty()
+                || !latest.is_subset_of(cache.cjk_all)
+                || !ps.is_subset_of(cache.cjk_all)
+            {
+                return None;
+            }
+            let mut cjk_ps = 0u8;
+            if ps.intersects(cache.hira) {
+                cjk_ps |= 1;
+            }
+            if ps.intersects(cache.kana) {
+                cjk_ps |= 2;
+            }
+            if ps.intersects(cache.hani) {
+                cjk_ps |= 4;
+            }
+            let jpn_only = if w.possible_groups == cache.jpn_groups {
+                true
+            } else if w.possible_groups == cache.han_groups {
+                false
+            } else {
+                return None;
+            };
+            let (sg, cjk_last) = if latest == cache.hani {
+                (SG_HAN, 4)
+            } else if latest == cache.hira {
+                (SG_KANA, 1)
+            } else if latest == cache.kana {
+                (SG_KANA, 2)
+            } else if latest == cache.hk {
+                (SG_KANA, 3)
+            } else {
+                return None;
+            };
+            return Some(BoringWord::cjk(
+                w.start, w.last_end, sg, cjk_ps, jpn_only, cjk_last,
+            ));
+        }
+        if ps == self.latin {
+            return Some(BoringWord::simple(w.start, w.last_end, SG_LATIN));
+        }
+        let cache = sg_cache_for(self.edition, self.word_script_groups);
+        for sg in [
+            SG_CYRILLIC,
+            SG_GREEK,
+            SG_ARAB_JOIN,
+            SG_DEVA,
+            SG_BENG,
+            SG_THAI,
+            SG_KHMR,
+            SG_HEBR,
+            SG_TIBT,
+            SG_ETHI,
+            SG_MYMR,
+            SG_HANG,
+            SG_TAML,
+            SG_MLYM,
+            SG_KNDA,
+            SG_TELU,
+            SG_SINH,
+            SG_GUJR,
+            SG_GURU,
+            SG_ORYA,
+            SG_GEOR,
+            SG_ARMN,
+            SG_LAOO,
+        ] {
+            if cache.scripts.get(usize::from(sg)) == Some(&ps) {
+                return Some(BoringWord::simple(w.start, w.last_end, sg));
+            }
+        }
+        if !latest.is_empty()
+            && latest.is_subset_of(cache.cjk_all)
+            && ps.is_subset_of(cache.cjk_all)
+        {
+            let mut cjk_ps = 0u8;
+            if ps.intersects(cache.hira) {
+                cjk_ps |= 1;
+            }
+            if ps.intersects(cache.kana) {
+                cjk_ps |= 2;
+            }
+            if ps.intersects(cache.hani) {
+                cjk_ps |= 4;
+            }
+            let jpn_only = if w.possible_groups == cache.jpn_groups {
+                true
+            } else if w.possible_groups == cache.han_groups {
+                false
+            } else {
+                return None;
+            };
+            let (sg, cjk_last) = if latest == cache.hani {
+                (SG_HAN, 4)
+            } else if latest == cache.hira {
+                (SG_KANA, 1)
+            } else if latest == cache.kana {
+                (SG_KANA, 2)
+            } else if latest == cache.hk {
+                (SG_KANA, 3)
+            } else {
+                return None;
+            };
+            return Some(BoringWord::cjk(
+                w.start, w.last_end, sg, cjk_ps, jpn_only, cjk_last,
+            ));
+        }
+        None
     }
 
     #[inline]

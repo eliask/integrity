@@ -466,3 +466,81 @@ fn mixed_script_words_after_nfc() {
         (RuleId::NON_NFC_V1, Action::Repair),
     ]));
 }
+
+/// Multilingual boring runs (Cyrillic, Arabic/Persian, CJK Han+Kana+U+30FC, Hangul + Jamo,
+/// Devanagari, Khmer, precomposed U+00E9/U+0419) with mid-run findings across chunk boundaries.
+#[test]
+fn multilingual_runs_and_chunk_boundaries() {
+    let cases: &[&str] = &[
+        "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442} \u{043C}\u{0438}\u{0440}. \u{0419}\u{0451}\u{0401}",
+        "\u{0633}\u{0644}\u{0627}\u{0645} \u{067E}\u{0698}\u{06AF}\u{06CC} \u{0627}\u{0622}\u{0623}",
+        "\u{4E2D}\u{6587}\u{3042}\u{3044}\u{30A2}\u{30FC}\u{4E00} \u{65E5}\u{672C}\u{8A9E}",
+        "\u{AC00}\u{AC01}\u{D7A3} \u{AC00}\u{11A8} \u{AC00}\u{1161}",
+        "\u{0915}\u{093E}\u{0916}\u{093F}\u{0917} \u{0915}\u{094D}\u{0915}",
+        "\u{1780}\u{17B6}\u{1781}\u{17B7} \u{1780}\u{17D2}\u{1780}",
+        "caf\u{00E9} na\u{00EF}ve \u{0419}\u{043E} \u{00E9}\u{0301}",
+        "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}\u{0410}\u{0411}\u{0412} \u{202E} \u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}",
+        "\u{0633}\u{0644}\u{0627}\u{0645}\u{067E}\u{0698}\u{06AF}\u{06CC}\u{200C}\u{0627}\u{06CC}\u{0631}\u{0627}\u{0646}",
+        "\u{4E2D}\u{6587}\u{65E5}\u{672C}\u{8A9E}\t\u{4E2D}\u{6587}\u{65E5}\u{672C}\u{8A9E}",
+        "\u{AC00}\u{AC01}\u{AC02}\u{AC03}\u{200B}\u{AC04}\u{AC05}\u{AC06}\u{AC07}",
+        "abc\u{0301}def\u{0301}ghi\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}xyz",
+        "\u{4E00}\u{3042}\u{30A2}\u{AC00}",
+        "\u{4E00}\u{AC00}",
+        "a\u{0430}b",
+        "a\r\nb\r\nc",
+        "\r\n\r\r\n",
+        "\u{FEFF}\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}",
+        "\u{0915}\u{093E}\u{093E}\u{093E}\u{093E}\u{093E}\u{093E}\u{093E}\u{0916}",
+        "\u{0622}\u{064E}\u{0623}\u{0627}",
+        "0\u{FE0F}1\u{20E3}#\u{FE0F}*\u{20E3}9",
+        "\u{0985}\u{09CD}\u{09AF}\u{09BE}\u{09B2}\u{09C7}\u{0995}\u{09CD}\u{09B8}",
+        "\u{0926}\u{0941}\u{0938}\u{0931}\u{094D}\u{092F}\u{093E}",
+        "\u{0D21}\u{0D4D}, 48 \u{0D35}",
+    ];
+    let policies = [
+        preset("prose@1"),
+        preset("label@1"),
+        preset("source@1"),
+        preset("prose@1:latin-text@1+cyrillic-text@1"),
+        preset("prose@1:arabic-script@1"),
+        preset("prose@1:east-asian-text@1"),
+        every_rule(Action::Reject),
+        every_rule(Action::Repair),
+    ];
+    let options = Options::for_max_input(1024);
+    for policy in &policies {
+        for &text in cases {
+            let input = Input::utf8_bytes(text.as_bytes());
+            let admitted = policy.admit(input, &options).unwrap();
+            let full = admit_with_modes(policy, input, &options, Modes { fast_path: false });
+            assert_eq!(
+                Ok(&admitted),
+                full.as_ref(),
+                "policy={} text=[{}]",
+                policy.as_str(),
+                escaped(text)
+            );
+            let expected = whole_record(&admitted);
+            let bytes = text.as_bytes();
+            let all_cuts: u64 = if bytes.len() <= 1 {
+                0
+            } else {
+                (1u64 << (bytes.len() - 1).min(63)) - 1
+            };
+            let mut test_cuts = vec![0u64, all_cuts];
+            for cut in 1..bytes.len().min(63) {
+                test_cuts.push(1u64 << (cut - 1));
+            }
+            for cuts in test_cuts {
+                let got = stream(policy, bytes, cuts);
+                assert_eq!(
+                    got,
+                    expected,
+                    "stream mismatch policy={} text=[{}] cuts={cuts:#b}",
+                    policy.as_str(),
+                    escaped(text)
+                );
+            }
+        }
+    }
+}

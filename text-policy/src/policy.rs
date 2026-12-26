@@ -654,7 +654,7 @@ impl Policy {
         let pinned =
             crate::policy_string::format_pinned(edition, &repertoire, &rules, &limits, bom)
                 .map_err(|_| BuildError::AllocationFailed)?;
-        let plan = CompiledPlan::new(edition, &repertoire, &rules, &limits, bom);
+        let plan = CompiledPlan::new(edition, &repertoire, &rules, &limits, bom)?;
         Ok(Self {
             edition,
             repertoire,

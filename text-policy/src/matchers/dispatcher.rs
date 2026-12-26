@@ -584,9 +584,9 @@ pub(crate) fn run_single_step3_rule(
     }
 }
 
-/// Slots of [`FusedDispatcher`]'s memo, indexed by the low bits of the scalar. The memo moves
-/// with the dispatcher, which admission builds and moves for every call, so it stays at 2 KiB.
-const MEMO_SLOTS: usize = 64;
+/// Slots of [`FusedDispatcher`]'s memo, indexed by the low bits of the scalar. Keeping 16 slots
+/// (512 B) cuts dispatcher size and init cost sharply.
+const MEMO_SLOTS: usize = 16;
 
 /// What a step works out from its scalar alone, for every rule at once, so text that repeats its
 /// characters works it out once per character: the facts before grapheme tracking, the stateful
@@ -598,7 +598,7 @@ struct ScalarMemo {
     triggers: u64,
     hits: u64,
     props: bounded_unicode::ScalarProps,
-    /// The scalar. Every slot starts with the memo of U+0000, which only slot 0 can be asked for.
+    /// The scalar (`u32::MAX` marks an empty slot).
     key: u32,
     flags: u8,
 }
@@ -610,6 +610,13 @@ const MEMO_COMPAT_NOTE: u8 = 1 << 2;
 const _: () = assert!(std::mem::size_of::<ScalarMemo>() <= 32);
 
 impl ScalarMemo {
+    const EMPTY: Self = Self {
+        triggers: 0,
+        hits: 0,
+        props: bounded_unicode::ScalarProps::EMPTY,
+        key: u32::MAX,
+        flags: 0,
+    };
     fn of(edition: Edition, scalar: char) -> Self {
         let facts = ScalarFacts::of(edition, scalar);
         let mut flags = 0u8;
@@ -692,6 +699,7 @@ pub(crate) struct FusedDispatcher<'r> {
 }
 
 impl<'r> FusedDispatcher<'r> {
+    #[inline(always)]
     pub(crate) fn with_repertoire(
         edition: Edition,
         start: Start,
@@ -747,7 +755,7 @@ impl<'r> FusedDispatcher<'r> {
             mixed_script: MixedScriptWordsMachine::new(edition),
             non_nfc: NonNfcMachine::new(edition),
             repertoire: rep_machine,
-            memo: [ScalarMemo::of(edition, '\0'); MEMO_SLOTS],
+            memo: [ScalarMemo::EMPTY; MEMO_SLOTS],
         }
     }
 
@@ -1143,53 +1151,63 @@ impl<'r> FusedDispatcher<'r> {
         Ok(())
     }
 
-    /// Whether a run of clean ASCII can be skimmed past these guards: `Some` when no machine
-    /// holds state but `mixed-script-words@1` inside a Latin word, with that word's first-letter
-    /// start and last-letter end if there is one.
+    /// Whether a boring run can be skimmed past these guards: `Some` when no machine holds state
+    /// except optionally `mixed-script-words@1` inside a non-forked single-script or Han/Kana word.
     #[inline]
-    pub(crate) fn ascii_skim_word_state(&self) -> Option<Option<(usize, usize)>> {
+    pub(crate) fn boring_skim_word_state(
+        &self,
+    ) -> Option<Option<crate::compiled_skim::BoringWord>> {
         if self.active_state_mask == 0 {
             Some(None)
         } else if self.active_state_mask == rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1) {
-            self.mixed_script.pure_latin_word_start().map(Some)
+            self.mixed_script.boring_word_state().map(Some)
         } else {
             None
         }
     }
 
     #[inline]
-    pub(crate) fn is_idle_for_review_tier1(&self) -> bool {
+    pub(crate) fn is_idle_for_review_skim(&self) -> bool {
         self.active_state_mask == 0
             || (self.active_state_mask == rule_bit(RuleId::BLANK_V1) && self.offset == 0)
     }
 
+    /// Sync dispatcher state after a boring run starting with `first_char` and ending at
+    /// `dec_offset_after`. Returns whether `first_char` started a new grapheme cluster (always
+    /// `true` when `boundaries` is absent).
     #[inline]
-    pub(crate) fn sync_after_clean_ascii(
+    pub(crate) fn sync_after_boring_run(
         &mut self,
         dec_offset_after: usize,
-        last3: [Option<char>; 3],
-        trailing_ascii_word: Option<(usize, usize)>,
-    ) {
+        tail: &crate::compiled_skim::BoringTailCtx,
+        first_char: char,
+        scalars: u64,
+        trailing_word: Option<crate::compiled_skim::BoringWord>,
+    ) -> bool {
         self.offset = dec_offset_after;
-        self.ctx.sync_clean_ascii(dec_offset_after, last3);
+        self.ctx.sync_boring_run(dec_offset_after, tail);
         self.blank.mark_not_blank();
         self.enabled_stateful &= !rule_bit(RuleId::BLANK_V1);
         self.active_state_mask &= !rule_bit(RuleId::BLANK_V1);
-        if let Some(boundaries) = &mut self.boundaries
-            && let Some(last) = last3[2]
-        {
-            let _ = boundaries.starts_cluster(last);
-        }
-        if let Some((word_start, last_letter_end)) = trailing_ascii_word {
+        let first_starts = if let Some(boundaries) = &mut self.boundaries {
+            let fs = boundaries.starts_cluster(first_char);
+            if scalars > 1 {
+                let _ = boundaries.starts_cluster(tail.last_char);
+            }
+            fs
+        } else {
+            true
+        };
+        if let Some(word) = trailing_word {
             if (self.enabled_stateful & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0 {
-                self.mixed_script
-                    .seed_ascii_latin_word(word_start, last_letter_end);
+                self.mixed_script.seed_boring_word(word);
                 self.active_state_mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
             }
         } else {
             self.mixed_script.clear_word();
             self.active_state_mask &= !rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
         }
+        first_starts
     }
 
     #[inline]

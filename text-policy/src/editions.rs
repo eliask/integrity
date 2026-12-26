@@ -68,14 +68,6 @@ pub(crate) struct PolicyTables {
     pub(crate) cyrillic_marked: &'static [u32],
     #[cfg(feature = "pack-east-asian-text")]
     pub(crate) east_asian_marked: &'static [u32],
-    #[cfg(feature = "pack-latin-text")]
-    pub(crate) latin_clean_index: &'static [u8],
-    #[cfg(feature = "pack-latin-text")]
-    pub(crate) latin_clean_pages: &'static [[u8; 64]],
-    pub(crate) singleton_clean_top: &'static [u8],
-    pub(crate) singleton_clean_mid: &'static [u16],
-    pub(crate) singleton_clean_pages: &'static [u8],
-    pub(crate) singleton_clean_values: &'static [u16],
     #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
     pub(crate) skim_pages: &'static [[u8; 64]],
     #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
@@ -342,14 +334,6 @@ macro_rules! install {
                 cyrillic_marked: crate::$tables::CYRILLIC_MARKED,
                 #[cfg(feature = "pack-east-asian-text")]
                 east_asian_marked: crate::$tables::EAST_ASIAN_MARKED,
-                #[cfg(feature = "pack-latin-text")]
-                latin_clean_index: crate::$tables::LATIN_CLEAN_INDEX,
-                #[cfg(feature = "pack-latin-text")]
-                latin_clean_pages: crate::$tables::LATIN_CLEAN_PAGES,
-                singleton_clean_top: crate::$tables::SINGLETON_CLEAN_TOP,
-                singleton_clean_mid: crate::$tables::SINGLETON_CLEAN_MID,
-                singleton_clean_pages: crate::$tables::SINGLETON_CLEAN_PAGES,
-                singleton_clean_values: crate::$tables::SINGLETON_CLEAN_VALUES,
                 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
                 skim_pages: crate::$tables::SKIM_PAGES,
                 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]

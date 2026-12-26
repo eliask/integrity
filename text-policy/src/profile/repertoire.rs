@@ -741,11 +741,6 @@ impl PackSet {
     pub const fn is_empty(&self) -> bool {
         self.mask.is_empty()
     }
-
-    #[cfg(feature = "pack-latin-text")]
-    pub(crate) fn is_latin_only(self) -> bool {
-        self == Self::single(PackId::LATIN_TEXT_V1)
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]

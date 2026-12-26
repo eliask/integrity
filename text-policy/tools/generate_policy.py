@@ -427,65 +427,6 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
                 queue.append(nxt)
     assert len(states) == checks["word_script_states"], len(states)
 
-    # Emit 512-bit paged bitmap for LATIN clean singletons (~1 KB).
-    bitmap_pages_512(out, "LATIN_CLEAN", sets["LATIN"], cfg='feature = "pack-latin-text"')
-
-    # Emit 16x32 two-level paged table for all-4-packs clean singletons (~21.0 KB).
-    # Bits 0..4: pack mask (EAST_ASIAN=1, CYRILLIC=2, GREEK=4, LATIN=8), 4..10: family_bits, 10: is_letter.
-    rows_arr = [0] * (max(union) + 1)
-    for c in union:
-        packmask = sum(
-            1 << j
-            for j, name in enumerate(("EAST_ASIAN", "CYRILLIC", "GREEK", "LATIN"))
-            if c in sets[name]
-        )
-        assert 0 < packmask < 16 and 0 < family_bits(c) < 64
-        rows_arr[c] = packmask | (family_bits(c) << 4) | ((1 if letter_scripts[c] is not None else 0) << 10)
-    types = sorted(set(rows_arr))
-    assert len(types) <= 256
-    type_keys = {v: i for i, v in enumerate(types)}
-    encoded = bytes(type_keys[v] for v in rows_arr)
-
-    page_size, group_size = 16, 32
-    padded = encoded + bytes((-len(encoded)) % (page_size * group_size))
-    page_map, leaf_pages, page_ids = {}, bytearray(), []
-    for i in range(0, len(padded), page_size):
-        block = padded[i:i + page_size]
-        pid = page_map.get(block)
-        if pid is None:
-            pid = len(page_map)
-            page_map[block] = pid
-            leaf_pages.extend(block)
-        page_ids.append(pid)
-    group_map, mid_groups, top = {}, [], []
-    for i in range(0, len(page_ids), group_size):
-        grp = tuple(page_ids[i:i + group_size])
-        gid = group_map.get(grp)
-        if gid is None:
-            gid = len(group_map)
-            group_map[grp] = gid
-            mid_groups.extend(grp)
-        top.append(gid)
-    assert len(group_map) <= 256 and len(page_map) <= 65536
-
-    for cp in range(LIMIT):
-        expected = rows_arr[cp] if cp < len(rows_arr) else 0
-        t_idx = cp >> 9
-        actual = (
-            types[leaf_pages[(mid_groups[(top[t_idx] << 5) | ((cp >> 4) & 31)] << 4) | (cp & 15)]]
-            if t_idx < len(top) else 0
-        )
-        assert actual == expected
-        if cp in sets["LATIN"]:
-            assert (actual & 8) != 0
-        else:
-            assert (actual & 8) == 0
-
-    chunked_table(out, "SINGLETON_CLEAN_TOP", "u8", (f"{v}" for v in top), 16)
-    chunked_table(out, "SINGLETON_CLEAN_MID", "u16", (f"{v}" for v in mid_groups), 12)
-    chunked_table(out, "SINGLETON_CLEAN_PAGES", "u8", (f"{v}" for v in leaf_pages), 16)
-    chunked_table(out, "SINGLETON_CLEAN_VALUES", "u16", (f"0x{v:04X}" for v in types), 8)
-
 
 def script_lists(data, out, unicode_data, concrete, primary):
     """Scripts that two rules treat by how they are written, by each letter's Script value."""
@@ -820,9 +761,14 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
             marks[start:end + 1] = b"\1" * (end + 1 - start)
         if start == end and fields[2].partition(" ")[0] in ("<wide>", "<narrow>"):
             width[start] = 1
-    _, ccc_idx, nfd_resets, nfd_marks, _, _, can_compose_second = normalization_row_fields(
+    _, ccc_idx, nfd_resets, nfd_marks, has_decomp, _, can_compose_second = normalization_row_fields(
         data, unicode_data, marks
     )
+    unicode_ccc = bytearray(LIMIT)
+    for start, end, _, _, fields in unicode_data:
+        c = int(fields[0]) if fields[0] else 0
+        if c:
+            unicode_ccc[start:end + 1] = bytes([c]) * (end + 1 - start)
     gb = property_values([
         (*span(field), prop) for field, prop, *_ in rows(data, "GraphemeBreakProperty.txt")
     ], ("CR", "LF", "Control", "L", "V", "LV", "LVT", "T", "Extend", "ZWJ",
@@ -865,7 +811,9 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
     sg_map = {
         "Latn": 0, "Cyrl": 1, "Grek": 2, "Hani": 5, "Hira": 6, "Kana": 6,
         "Deva": 7, "Beng": 8, "Thai": 9, "Khmr": 10, "Hebr": 11, "Tibt": 12,
-        "Ethi": 13, "Mymr": 14,
+        "Ethi": 13, "Mymr": 14, "Hang": 15, "Taml": 16, "Mlym": 17, "Knda": 18,
+        "Telu": 19, "Sinh": 20, "Gujr": 21, "Guru": 22, "Orya": 23, "Geor": 24,
+        "Armn": 25, "Laoo": 26,
     }
     cc_bit = CLASSES["Cc"]
     cf_bit = CLASSES["Cf"]
@@ -950,25 +898,49 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
                 continue
             if not is_ascii_emoji_base and (check_inv or check_det_marks) and cp in emoji_starters:
                 continue
-            if check_nfc and (ny[cp] or ccc_idx[cp] or can_compose_second[cp]):
-                continue
-            if not check_nfc and ccc_idx[cp]:
-                continue
             if check_exc_marks and not marks[cp] and nfd_marks[cp] > 3:
                 continue
             is_ext = gb[cp] in (9, 11)
             is_neutral = (gb[cp] == 0 and ep[cp] == 0 and incb[cp] == 0)
             if marks[cp]:
                 if (
-                    ccc_idx[cp] == 0 and ny[cp] == 0 and can_compose_second[cp] == 0
-                    and nfd_resets[cp] == 0 and nfd_marks[cp] == 1 and is_ext
-                    and not (m & (cf_bit | di_bit)) and not is_neutral
+                    nfd_resets[cp] == 0 and nfd_marks[cp] == 1
+                    and not (m & (cf_bit | di_bit))
                 ):
                     opts = extensions.get(cp, frozenset((primary[cp],)))
-                    if len(opts) == 1:
+                    sg = None
+                    if not check_ms:
+                        sg = 31
+                    elif len(opts) == 1:
                         s = next(iter(opts))
                         if s in sg_map:
-                            raw[cp] = 64 + sg_map[s]
+                            sg = sg_map[s]
+                    elif opts == frozenset(("Hira", "Kana")):
+                        sg = 6
+                    elif opts == frozenset(("Arab", "Syrc")):
+                        sg = 3
+                    if sg is not None:
+                        if ny[cp] == 0 and can_compose_second[cp] == 0:
+                            if is_ext and not is_neutral:
+                                if ccc_idx[cp] == 0:
+                                    raw[cp] = 128 + sg
+                                elif incb[cp] == 1 and unicode_ccc[cp] == 9:
+                                    raw[cp] = 192 + sg
+                                elif incb[cp] != 1:
+                                    raw[cp] = 160 + sg
+                            elif (
+                                not is_ext and is_neutral and ccc_idx[cp] == 0
+                                and (not check_ms or opts == frozenset(("Mymr",)))
+                            ):
+                                raw[cp] = 8
+                        elif (
+                            not has_decomp[cp] and is_ext and not is_neutral and incb[cp] != 1
+                        ):
+                            raw[cp] = 224 + sg
+                continue
+            if check_nfc and (ny[cp] or can_compose_second[cp]):
+                continue
+            if ccc_idx[cp]:
                 continue
             if is_ext:
                 continue
@@ -986,6 +958,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
                 if not concrete:
                     continue
                 if check_ms and cp in greek_no_lookalike:
+                    raw[cp] = 7
                     continue
                 if concrete == {"Arab"}:
                     sg = 3 if joining[cp] in (2, 3) else 4
@@ -994,15 +967,15 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
                 elif concrete == {"Hira", "Kana"}:
                     sg = 6
                 elif not check_ms:
-                    sg = 15
+                    sg = 31
                 else:
                     continue
                 if nfd_marks[cp] > 0:
-                    raw[cp] = 48 + sg
+                    raw[cp] = 96 + sg
                 elif not is_neutral:
-                    raw[cp] = 32 + sg
+                    raw[cp] = 64 + sg
                 else:
-                    raw[cp] = 16 + sg
+                    raw[cp] = 32 + sg
                 continue
             if not is_neutral:
                 continue

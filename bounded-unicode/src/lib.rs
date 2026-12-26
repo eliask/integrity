@@ -355,6 +355,9 @@ impl CommonPropsSource {
 pub struct ScalarProps(u64);
 
 impl ScalarProps {
+    /// Zeroed placeholder properties (used only in uninitialized memo slots).
+    pub const EMPTY: Self = Self(0);
+
     /// General category and binary property flags.
     #[inline]
     pub const fn scalar_classes(self) -> ScalarClasses {

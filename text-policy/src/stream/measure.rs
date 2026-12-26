@@ -47,7 +47,7 @@ impl MeasureCounts {
 pub(crate) struct MeasureCounter {
     boundaries: grapheme::Boundaries,
     fast_path_ready: bool,
-    pending_sync_byte: Option<u8>,
+    pending_sync_char: Option<char>,
     bytes: u64,
     scalars: u64,
     utf16_units: u64,
@@ -67,7 +67,7 @@ impl MeasureCounter {
         Self {
             boundaries: edition.unicode().grapheme_boundaries(),
             fast_path_ready: true,
-            pending_sync_byte: None,
+            pending_sync_char: None,
             bytes: 0,
             scalars: 0,
             utf16_units: 0,
@@ -78,10 +78,49 @@ impl MeasureCounter {
         }
     }
 
+    /// Sync counts after a skimmed boring run starting with `first_char` and ending in `last_char`
+    /// (both guaranteed BMP, `last_char` non-mark).
+    #[inline]
+    pub(crate) fn sync_boring_run(
+        &mut self,
+        bytes: u64,
+        scalars: u64,
+        graphemes: u64,
+        lf_count: u64,
+        first_char: char,
+        last_char: char,
+    ) {
+        if bytes == 0 {
+            return;
+        }
+        let mut g = graphemes;
+        if let Some(prev_ch) = self.pending_sync_char.take() {
+            let _ = self.boundaries.starts_cluster(prev_ch);
+        }
+        if !self.fast_path_ready {
+            if !self.boundaries.starts_cluster(first_char) {
+                g = g.saturating_sub(1);
+            }
+            if scalars > 1 {
+                self.pending_sync_char = Some(last_char);
+            }
+        } else {
+            self.pending_sync_char = Some(last_char);
+        }
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.scalars = self.scalars.saturating_add(scalars);
+        self.utf16_units = self.utf16_units.saturating_add(scalars);
+        self.graphemes = self.graphemes.saturating_add(g);
+        self.lf_count = self.lf_count.saturating_add(lf_count);
+        self.has_line_break |= lf_count > 0;
+        self.open_line = last_char != '\n';
+        self.fast_path_ready = u8::try_from(u32::from(last_char)).is_ok_and(is_clean_ascii);
+    }
+
     #[inline]
     pub(crate) fn feed_scalar(&mut self, ch: char) {
-        if let Some(prev_ascii) = self.pending_sync_byte.take() {
-            let _ = self.boundaries.starts_cluster(char::from(prev_ascii));
+        if let Some(prev_ch) = self.pending_sync_char.take() {
+            let _ = self.boundaries.starts_cluster(prev_ch);
         }
         self.bytes = self.bytes.saturating_add(ch.len_utf8() as u64);
         self.scalars = self.scalars.saturating_add(1);
@@ -244,7 +283,7 @@ impl MeasureCounter {
                     self.has_line_break |= lf_total > 0;
                     if let Some(&last) = bytes.get(consumed - 1) {
                         self.open_line = last != b'\n';
-                        self.pending_sync_byte = Some(last);
+                        self.pending_sync_char = Some(char::from(last));
                     }
                     rest = rest.get(consumed..).unwrap_or("");
                     if rest.is_empty() {
@@ -253,8 +292,8 @@ impl MeasureCounter {
                 }
             }
 
-            if let Some(prev_ascii) = self.pending_sync_byte.take() {
-                let _ = self.boundaries.starts_cluster(char::from(prev_ascii));
+            if let Some(prev_ch) = self.pending_sync_char.take() {
+                let _ = self.boundaries.starts_cluster(prev_ch);
             }
 
             let mut reenter: Option<&str> = None;
