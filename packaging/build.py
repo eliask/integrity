@@ -52,15 +52,16 @@ NPM_SCOPE = "@placeholder"
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 NPM_TIME = 499162500  # the fixed mtime npm pack writes
 
-# Release target: npm os, npm cpu, wheel platform tags. The Linux binaries are static (no
-# interpreter, no shared libraries; release.yml checks), so they run on any glibc or musl system.
+# Release target: npm os, npm cpu, wheel platform tags. The Linux binaries are static glibc (no
+# interpreter, no shared libraries; release.yml checks), so they run on any glibc or musl system
+# with Linux 3.2 or newer.
 # The macOS tags are the oldest releases Rust 1.95 supports, 10.12 on Intel and 11.0 on arm64, and
 # the Windows binary links the C runtime statically (release.yml checks both).
 TARGETS = {
-    "x86_64-unknown-linux-musl": ("linux", "x64",
-                                  ["manylinux_2_17_x86_64", "manylinux2014_x86_64", "musllinux_1_1_x86_64"]),
-    "aarch64-unknown-linux-musl": ("linux", "arm64",
-                                   ["manylinux_2_17_aarch64", "manylinux2014_aarch64", "musllinux_1_1_aarch64"]),
+    "x86_64-unknown-linux-gnu": ("linux", "x64",
+                                 ["manylinux_2_17_x86_64", "manylinux2014_x86_64", "musllinux_1_1_x86_64"]),
+    "aarch64-unknown-linux-gnu": ("linux", "arm64",
+                                  ["manylinux_2_17_aarch64", "manylinux2014_aarch64", "musllinux_1_1_aarch64"]),
     "x86_64-apple-darwin": ("darwin", "x64", ["macosx_10_12_x86_64"]),
     "aarch64-apple-darwin": ("darwin", "arm64", ["macosx_11_0_arm64"]),
     "x86_64-pc-windows-msvc": ("win32", "x64", ["win_amd64"]),
@@ -276,7 +277,7 @@ def self_test() -> None:
 
         # 3. Valid synthetic archive -> platform() and main() succeed; verify_wheel/verify_npm catch tampering.
         good_bin = b"#!/bin/sh\necho ok\n"
-        good_arc = work / "text-inspect-v1.0.0-x86_64-unknown-linux-musl.tar.gz"
+        good_arc = work / "text-inspect-v1.0.0-x86_64-unknown-linux-gnu.tar.gz"
         with tarfile.open(good_arc, "w:gz") as tar:
             for name, data in (("text-inspect", good_bin), ("LICENSE", b"MIT\n")):
                 info = tarfile.TarInfo(name)

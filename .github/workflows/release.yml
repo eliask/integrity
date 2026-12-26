@@ -78,11 +78,11 @@ jobs:
           # latter in the pypa image (pinned by digest) with rustup-init checked by its SHA-256, and
           # the C package around the manylinux wheel's glibc 2.17 library.
           - runner: ubuntu-24.04
-            target: x86_64-unknown-linux-musl
+            target: x86_64-unknown-linux-gnu
             musllinux_image: quay.io/pypa/musllinux_1_2_x86_64@sha256:a62adf52e11a6fe6ae5e89dab77a417eab03c015f2cc78367b88ae5757f26ec9
             rustup_sha256: a397e77f0ad7c5238e11a33ac1b3dfe93afe226fe58eea5193b137046c9e1fce
           - runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
+            target: aarch64-unknown-linux-gnu
             musllinux_image: quay.io/pypa/musllinux_1_2_aarch64@sha256:8f1ab723cbb01b40f4be5573a9d27fb342a8f320b8321125d4f55c6c16e33673
             rustup_sha256: d1a89ace81f633bc00a712e34a95fb4131609ac7f1f1719657742709b18116c7
           - runner: macos-15
@@ -116,6 +116,10 @@ jobs:
           if [[ "$TARGET" == *-windows-msvc ]]; then
             rustup component add llvm-tools --toolchain "$RUST_VERSION"
           fi
+          # Static glibc for the Linux binary only: the library wheels below are built without it.
+          if [[ "$TARGET" == *-linux-gnu ]]; then
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
           cargo "+$RUST_VERSION" build --release --locked -p text-policy --bin text-inspect --target "$TARGET"
       # The C library ships for this target: its header must compile and its structs keep the
       # recorded layout here too.
@@ -131,6 +135,10 @@ jobs:
             exit 1
           fi
           notices=(LICENSE bounded-unicode/src/normalization/LICENSES.md "${unicode_notices[@]}")
+          # The Linux binary links glibc statically.
+          if [[ "$TARGET" == *-linux-gnu ]]; then
+            notices+=(packaging/GLIBC-NOTICE.txt)
+          fi
           archive="text-inspect-$TAG-$TARGET.tar.gz"
           tar -czf "$archive" -C "target/$TARGET/release" "$PROGRAM" -C "$GITHUB_WORKSPACE" \
             "${notices[@]}"
@@ -145,8 +153,9 @@ jobs:
           binary="$stage/$PROGRAM"
           # The wheel's platform tags in packaging/build.py promise these.
           case "$TARGET" in
-            *-linux-musl)
-              # Static: no interpreter and no shared libraries, so any glibc or musl system runs it.
+            *-linux-gnu)
+              # Static glibc: no interpreter and no shared libraries, so any glibc or musl system
+              # on Linux 3.2 or newer runs it.
               if readelf -lW "$binary" | grep -q 'program interpreter' || readelf -dW "$binary" | grep -q NEEDED; then
                 echo "The $TARGET binary is not static." >&2
                 exit 1

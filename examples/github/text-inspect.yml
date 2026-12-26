@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       # Until a release ships text-inspect, build it from source. Pin a commit with --rev
       # instead of --branch for a check that cannot change under you. Once a release exists,
-      # download text-inspect-TAG-x86_64-unknown-linux-musl.tar.gz from it and check the
+      # download text-inspect-TAG-x86_64-unknown-linux-gnu.tar.gz from it and check the
       # .sha256 file beside it with sha256sum -c instead.
       - name: Install text-inspect
         run: |
