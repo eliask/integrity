@@ -1,0 +1,320 @@
+//! Every admission surface gives every short text the same record.
+//!
+//! [`Policy::admit`], with and without its clean-text fast path, [`Policy::admit_many`] and
+//! [`AdmitStream`] must agree on the verdict, the stage, the total, the count per subject, each
+//! witness's reason and the bounds of its location, the accepted text, its counts, the repairs
+//! per rule and the consumed signature. The texts are every string of up to three scalars from
+//! an alphabet of scalars that rules treat specially, and every string of four from a smaller
+//! one; corpus lines and conformance vectors have almost no short texts made only of such
+//! scalars, and a fuzzer, not they, found that two vertical tabs lost `blank@1` in the stream.
+//!
+//! The stream gets every chunk split of texts of up to two scalars, and longer texts whole and
+//! a byte at a time. Locations are compared by their bounds because the stream reports a
+//! location around deleted text as one range where `admit` lists the pieces.
+
+#![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
+
+use std::ops::Range;
+
+use super::{Admission, Modes, admit_with_modes};
+use crate::stream::{AdmitStream, StreamAdmission, StreamEncoding, StreamLocation, StreamOptions};
+use crate::{
+    Action, CheckPoint, Edition, Input, Location, OperationError, Options, Policy, PolicyBuilder,
+    Reason, Repertoire, RuleId, Subject,
+};
+
+/// C0 and C1 controls with tab, LF, VT, FF, CR and NEL; line and paragraph separators and
+/// spaces; invisibles, a soft hyphen, a bidi control, a combining mark, a variation selector and
+/// a tag character; ASCII, a Latin letter with a diacritic, Cyrillic, CJK and an emoji.
+#[rustfmt::skip]
+const ALPHABET: [char; 34] = [
+    '\u{0}', '\u{3}', '\t', '\n', '\u{B}', '\u{C}', '\r', '\u{1B}', '\u{7F}', '\u{85}', '\u{9B}',
+    '\u{2028}', '\u{2029}', ' ', '\u{A0}', '\u{3000}',
+    '\u{FEFF}', '\u{200B}', '\u{200C}', '\u{200D}', '\u{AD}', '\u{202E}', '\u{301}', '\u{FE0F}',
+    '\u{E0061}',
+    'a', 'Z', '1', '#', '!', '\u{E9}', '\u{430}', '\u{4E00}', '\u{1F600}',
+];
+
+/// The scalars whose neighbours change most rules' result, for strings of four.
+const SMALL_ALPHABET: [char; 10] = [
+    '\n', '\u{B}', '\r', ' ', '\u{FEFF}', '\u{200B}', '\u{200D}', '\u{301}', 'a', '\u{430}',
+];
+
+#[derive(Debug, PartialEq, Eq)]
+enum Record {
+    Pass {
+        output: Vec<u8>,
+        /// Bytes, scalars, UTF-16 units and graphemes.
+        counts: [u64; 4],
+        repairs: Vec<(RuleId, u64)>,
+        signature: Option<Range<usize>>,
+    },
+    Refuse {
+        at: CheckPoint,
+        total: u64,
+        counts: Vec<(Subject, u64)>,
+        /// Each witness's reason and location bounds, none for the whole field.
+        witnesses: Vec<(Reason, Option<Range<u64>>)>,
+        signature: Option<Range<usize>>,
+    },
+}
+
+fn whole_record(admission: &Admission<'_>) -> Record {
+    match admission {
+        Admission::Pass(accepted) => {
+            let counts = accepted.counts();
+            let mut repairs: Vec<(RuleId, u64)> = Vec::new();
+            for repair in accepted.repairs() {
+                match repairs.last_mut() {
+                    Some((rule, total)) if *rule == repair.rule() => *total += 1,
+                    _ => repairs.push((repair.rule(), 1)),
+                }
+            }
+            Record::Pass {
+                output: accepted.as_str().as_bytes().to_vec(),
+                counts: [
+                    counts.bytes as u64,
+                    counts.scalars as u64,
+                    counts.utf16_units as u64,
+                    counts.graphemes as u64,
+                ],
+                repairs,
+                signature: accepted.ingress().consumed_signature(),
+            }
+        }
+        Admission::Refuse(refused) => {
+            let wide = |range: Range<usize>| range.start as u64..range.end as u64;
+            let witnesses = refused.violations().iter().map(|violation| {
+                let bounds = match violation.location() {
+                    Location::Exact(range) | Location::Covering(range) => Some(wide(range)),
+                    Location::Disjoint(spans) => {
+                        let spans: Vec<Range<usize>> = spans.iter().collect();
+                        let ends = spans.first().zip(spans.last());
+                        ends.map(|(first, last)| wide(first.start..last.end))
+                    }
+                    Location::WholeField => None,
+                };
+                (*violation.reason(), bounds)
+            });
+            Record::Refuse {
+                at: refused.at(),
+                total: refused.total(),
+                counts: refused.counts().collect(),
+                witnesses: witnesses.collect(),
+                signature: refused.ingress().consumed_signature(),
+            }
+        }
+    }
+}
+
+fn stream_record(admission: &StreamAdmission, output: Vec<u8>) -> Record {
+    match admission {
+        StreamAdmission::Pass(accepted) => {
+            let counts = accepted.counts();
+            assert_eq!(accepted.output_bytes(), output.len() as u64);
+            Record::Pass {
+                output,
+                counts: [
+                    counts.bytes,
+                    counts.scalars,
+                    counts.utf16_units,
+                    counts.graphemes,
+                ],
+                repairs: accepted
+                    .repairs()
+                    .iter()
+                    .map(|pass| (pass.rule, pass.total))
+                    .collect(),
+                signature: accepted.ingress().consumed_signature(),
+            }
+        }
+        StreamAdmission::Refuse(refused) => {
+            let witnesses = refused.violations().iter().map(|violation| {
+                let bounds = match &violation.location {
+                    StreamLocation::Exact(range) | StreamLocation::Covering(range) => {
+                        Some(range.clone())
+                    }
+                    StreamLocation::Disjoint(ranges) => ranges
+                        .first()
+                        .zip(ranges.last())
+                        .map(|(first, last)| first.start..last.end),
+                    StreamLocation::WholeField => None,
+                };
+                (violation.reason, bounds)
+            });
+            Record::Refuse {
+                at: refused.at(),
+                total: refused.total(),
+                counts: refused.counts().collect(),
+                witnesses: witnesses.collect(),
+                signature: refused.ingress().consumed_signature(),
+            }
+        }
+    }
+}
+
+/// The stream's record for `bytes` fed as the chunks that end at each set bit of `cuts` (bit
+/// `i` cuts after byte `i + 1`) and at the end.
+fn stream(policy: &Policy, bytes: &[u8], cuts: u64) -> Record {
+    let mut output = Vec::new();
+    let mut sink = |chunk: &[u8]| -> Result<(), OperationError> {
+        output.extend_from_slice(chunk);
+        Ok(())
+    };
+    let mut stream = AdmitStream::new(
+        policy,
+        StreamEncoding::Utf8,
+        StreamOptions::new(),
+        &mut sink,
+    );
+    let mut start = 0;
+    for end in 1..bytes.len() {
+        if cuts & (1 << (end - 1)) != 0 {
+            stream.feed(&bytes[start..end]).unwrap();
+            start = end;
+        }
+    }
+    if start < bytes.len() {
+        stream.feed(&bytes[start..]).unwrap();
+    }
+    let admission = stream.finish().unwrap();
+    stream_record(&admission, output)
+}
+
+/// Every string of `len` scalars from `alphabet`.
+fn strings(alphabet: &[char], len: u32) -> impl Iterator<Item = String> + '_ {
+    let n = alphabet.len();
+    (0..n.pow(len)).map(move |mut index| {
+        let mut text = String::new();
+        for _ in 0..len {
+            text.push(alphabet[index % n]);
+            index /= n;
+        }
+        text
+    })
+}
+
+fn escaped(text: &str) -> String {
+    text.chars()
+        .map(|ch| format!("U+{:04X}", u32::from(ch)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Check every surface under `policy` on every text, and list the texts whose records differ.
+fn check(policy: &Policy) {
+    let options = Options::for_max_input(64);
+    let mut differ: Vec<String> = Vec::new();
+    let mut check_text = |text: &str, splits: &mut dyn Iterator<Item = u64>| {
+        let input = Input::utf8_bytes(text.as_bytes());
+        let admitted = policy.admit(input, &options).unwrap();
+        // The clean-text fast path decides only passes without repairs.
+        if matches!(&admitted, Admission::Pass(accepted) if accepted.repairs().is_empty()) {
+            let full = admit_with_modes(policy, input, &options, Modes { fast_path: false });
+            assert_eq!(
+                Ok(&admitted),
+                full.as_ref(),
+                "[{}]: fast path",
+                escaped(text)
+            );
+        }
+        let expected = whole_record(&admitted);
+        for cuts in splits {
+            let got = stream(policy, text.as_bytes(), cuts);
+            if got != expected {
+                differ.push(format!(
+                    "[{}] in chunks cut at {cuts:#b}:\n  admit:  {expected:?}\n  stream: {got:?}",
+                    escaped(text)
+                ));
+                break;
+            }
+        }
+    };
+    let short: Vec<String> = (0..=2).flat_map(|len| strings(&ALPHABET, len)).collect();
+    for text in &short {
+        check_text(text, &mut (0..1 << text.len().saturating_sub(1)));
+    }
+    let longer = strings(&ALPHABET, 3).chain(strings(&SMALL_ALPHABET, 4));
+    for text in longer {
+        check_text(&text, &mut [0, (1 << (text.len() - 1)) - 1].into_iter());
+    }
+    let inputs = short.iter().map(|text| Input::utf8_bytes(text.as_bytes()));
+    for (text, batched) in short.iter().zip(policy.admit_many(inputs, &options)) {
+        let alone = policy.admit(Input::utf8_bytes(text.as_bytes()), &options);
+        assert_eq!(batched, alone, "[{}]: admit_many", escaped(text));
+    }
+    let shown = differ
+        .iter()
+        .take(8)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(differ.is_empty(), "{} texts differ:\n{shown}", differ.len());
+}
+
+fn preset(short: &str) -> Policy {
+    Policy::parse_or_expand(short, Edition::U18_0_2026).unwrap()
+}
+
+/// A policy that gives `action` to every rule that allows it.
+fn every_rule(action: Action) -> Policy {
+    let mut builder =
+        PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted());
+    for &rule in RuleId::ALL {
+        if action != Action::Repair || rule.repair_impact().is_some() {
+            builder = builder.action(rule, action);
+        }
+    }
+    builder.build().unwrap()
+}
+
+#[test]
+fn source() {
+    check(&preset("source@1"));
+}
+
+#[test]
+fn prose() {
+    check(&preset("prose@1"));
+}
+
+#[test]
+fn label() {
+    check(&preset("label@1"));
+}
+
+#[test]
+fn source_latin() {
+    check(&preset("source@1:latin-text@1"));
+}
+
+#[test]
+fn prose_latin() {
+    check(&preset("prose@1:latin-text@1"));
+}
+
+#[test]
+fn label_latin() {
+    check(&preset("label@1:latin-text@1"));
+}
+
+/// Without Latin, ASCII letters are outside the repertoire and the stream's fast path is off.
+#[test]
+fn label_cyrillic() {
+    check(&preset("label@1:cyrillic-text@1"));
+}
+
+#[test]
+fn label_with_length_limits() {
+    check(&preset("label@1:graphemes=2..3"));
+}
+
+#[test]
+fn every_rule_rejects() {
+    check(&every_rule(Action::Reject));
+}
+
+#[test]
+fn every_repair_repairs() {
+    check(&every_rule(Action::Repair));
+}

@@ -2043,6 +2043,11 @@ struct PipelineTail<'p, S: AdmitSink> {
     fast_pending_cr: bool,
     fast_pending_spaces: u64,
     fast_held_ascii: Option<u8>,
+    /// The last three bytes the fast path took, oldest first, in whichever chunks it took them.
+    fast_last3: [Option<char>; 3],
+    /// The word the bytes the fast path took end in: where its first letter starts and its last
+    /// letter ends.
+    fast_word: Option<(usize, usize)>,
 }
 
 impl<'p, S: AdmitSink> PipelineTail<'p, S> {
@@ -3064,6 +3069,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 fast_pending_cr: false,
                 fast_pending_spaces: 0,
                 fast_held_ascii: None,
+                fast_last3: [None; 3],
+                fast_word: None,
             },
         })
     }
@@ -3077,36 +3084,64 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             return Ok(());
         }
         let len = text.len() as u64;
+        let base = usize::try_from(self.tail.cand_offset).unwrap_or(0);
         self.tail.counter.feed_str(text);
         self.tail.cand_offset = self.tail.cand_offset.saturating_add(len);
         self.tail.out_offset = self.tail.out_offset.saturating_add(len);
+        let bytes = text.as_bytes();
+        for &byte in bytes.iter().rev().take(3).rev() {
+            let [_, older, last] = self.tail.fast_last3;
+            self.tail.fast_last3 = [older, last, Some(char::from(byte))];
+        }
+        // ASCII letters, digits and `_` continue a word, which only a letter starts.
+        let run = bytes
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+            .count();
+        let run_start = bytes.len() - run;
+        let run_bytes = bytes.get(run_start..).unwrap_or(&[]);
+        let first_letter = run_bytes.iter().position(u8::is_ascii_alphabetic);
+        let last_letter_end = run_bytes
+            .iter()
+            .rposition(u8::is_ascii_alphabetic)
+            .map(|i| base + run_start + i + 1);
+        self.tail.fast_word = match (self.tail.fast_word, first_letter) {
+            (Some((start, last_end)), _) if run == bytes.len() => {
+                Some((start, last_letter_end.unwrap_or(last_end)))
+            }
+            (_, Some(first)) => last_letter_end.map(|end| (base + run_start + first, end)),
+            (_, None) => None,
+        };
         self.tail.sink.on_candidate_keep(text);
         self.tail.sink.on_output_keep(text, false, acct)
     }
 
-    fn exit_fast_path(
-        &mut self,
-        last_bytes: [Option<char>; 3],
-        acct: &mut Accounting<'_>,
-    ) -> Result<(), Exhaustion> {
+    fn exit_fast_path(&mut self, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
         self.tail.fast_active = false;
         let offset = self.tail.cand_offset;
-        for (rel, st) in self.stages.iter_mut().take(self.stages_len).enumerate() {
-            let Some(st) = st else { continue };
-            if self.synced & (1u16 << rel) != 0 {
-                st.sync_repair_clean_ascii(offset);
-            } else {
-                st.sync_clean_ascii(offset, last_bytes);
+        let last_bytes = self.tail.fast_last3;
+        // Leaving before the fast path took a byte leaves every stage as new; a sync would tell
+        // them a nonblank prefix passed, and `blank@1` would then miss a blank-only field.
+        if offset > 0 {
+            for (rel, st) in self.stages.iter_mut().take(self.stages_len).enumerate() {
+                let Some(st) = st else { continue };
+                if self.synced & (1u16 << rel) != 0 {
+                    st.sync_repair_clean_ascii(offset);
+                } else {
+                    st.sync_clean_ascii(offset, last_bytes);
+                }
             }
-        }
-        self.lead.sync_clean_ascii(offset, last_bytes);
-        self.tail.cand_dispatcher.sync_after_clean_ascii(
-            usize::try_from(offset).unwrap_or(0),
-            last_bytes,
-            None,
-        );
-        if let Some(out) = &mut self.tail.out_dispatcher {
-            out.sync_after_clean_ascii(usize::try_from(offset).unwrap_or(0), last_bytes, None);
+            self.lead.sync_clean_ascii(offset, last_bytes);
+            let word = self.tail.fast_word;
+            self.tail.cand_dispatcher.sync_after_clean_ascii(
+                usize::try_from(offset).unwrap_or(0),
+                last_bytes,
+                word,
+            );
+            if let Some(out) = &mut self.tail.out_dispatcher {
+                out.sync_after_clean_ascii(usize::try_from(offset).unwrap_or(0), last_bytes, word);
+            }
         }
         // Flush any held trailing spaces (prose@1/label@1) or pending CR (source@1) through Tier 3.
         if self.tail.fast_pending_cr {
@@ -3165,7 +3200,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                     self.tail.fast_pending_cr = false;
                     self.flush_stream_fast_prefix("\r", acct)?;
                 } else if !is_source && self.tail.fast_pending_spaces > 0 {
-                    let ok_after_sp = b0.wrapping_sub(32) <= 94 && !(is_label && b0 == b' ');
+                    // A space continues the held run, which may still end the line or text.
+                    let ok_after_sp = b0.wrapping_sub(33) <= 93;
                     if ok_after_sp {
                         let spaces = [b' '; 64];
                         let sp_str = std::str::from_utf8(&spaces).unwrap_or("");
@@ -3216,12 +3252,15 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                         }
                         clean_len = i;
                         consumed_end = i;
-                        if i == bytes.len()
-                            && clean_len > 0
-                            && bytes.get(clean_len - 1) == Some(&b'\r')
-                        {
+                        if clean_len > 0 && bytes.get(clean_len - 1) == Some(&b'\r') {
                             clean_len -= 1;
-                            self.tail.fast_pending_cr = true;
+                            if i == bytes.len() {
+                                self.tail.fast_pending_cr = true;
+                            } else {
+                                // The scan failed in the block that starts with this CR's pair,
+                                // so the full path must read the CR.
+                                consumed_end = clean_len;
+                            }
                         }
                     }
                 }
@@ -3313,19 +3352,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 return Ok(());
             }
 
-            let consumed_bytes = bytes.get(..clean_len).unwrap_or(&[]);
-            let p1 = consumed_bytes.last().copied().map(char::from);
-            let p2 = clean_len
-                .checked_sub(2)
-                .and_then(|k| consumed_bytes.get(k))
-                .copied()
-                .map(char::from);
-            let p3 = clean_len
-                .checked_sub(3)
-                .and_then(|k| consumed_bytes.get(k))
-                .copied()
-                .map(char::from);
-            self.exit_fast_path([p3, p2, p1], acct)?;
+            self.exit_fast_path(acct)?;
         }
 
         for ch in text.chars() {
@@ -3338,20 +3365,9 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         mut self,
         acct: &mut Accounting<'_>,
     ) -> Result<(S, MeasureCounts), Exhaustion> {
+        // The full path finishes the rules and checks the length limits.
         if self.tail.fast_active {
-            if self.tail.fast_pending_cr || self.tail.fast_pending_spaces > 0 {
-                self.exit_fast_path([None, None, None], acct)?;
-            } else if let Some(b) = self.tail.fast_held_ascii.take() {
-                let mut buf = [0u8; 1];
-                buf[0] = b;
-                let s = std::str::from_utf8(&buf).map_err(|_| Exhaustion::Internal)?;
-                self.flush_stream_fast_prefix(s, acct)?;
-                let counts = self.tail.counter.finish(self.edition, None);
-                return Ok((self.tail.sink, counts));
-            } else {
-                let counts = self.tail.counter.finish(self.edition, None);
-                return Ok((self.tail.sink, counts));
-            }
+            self.exit_fast_path(acct)?;
         }
         // Finish preliminary stages in order, draining each into downstream stages.
         let edition = self.edition;

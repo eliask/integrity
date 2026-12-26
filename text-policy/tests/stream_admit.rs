@@ -341,6 +341,8 @@ fn policies() -> Vec<(&'static str, Policy)> {
 
 #[test]
 fn chunk_invariance_and_differential_across_policies() {
+    // A lone CR that ends a 256-byte block of the stream's ASCII scan.
+    let cr_after_block = [b"a".repeat(256), b"\rb".to_vec()].concat();
     let inputs: &[(&str, &[u8])] = &[
         ("empty", b""),
         ("ascii_clean", b"Hello, world!\nSecond line.\n"),
@@ -373,6 +375,8 @@ fn chunk_invariance_and_differential_across_policies() {
             "\u{0600}\u{2060}\u{1F1EE}\r\u{1F600}".as_bytes(),
         ),
         ("explicit_pilcrow", "\u{00B6} test".as_bytes()),
+        ("blank_controls", b"\x0B\x0B"),
+        ("cr_after_block", &cr_after_block),
     ];
     for (pname, policy) in policies() {
         for (iname, bytes) in inputs {
