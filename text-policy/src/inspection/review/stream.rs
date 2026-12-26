@@ -25,7 +25,7 @@ use crate::stream::{StreamDecoder, StreamEncoding};
 use crate::{
     BomMode, Class, Counts, DecompositionTag, Edition, EncodingErrorKind, EncodingFailure,
     Exhaustion, Input, MatchKind, OffsetUnit, OperationError, Options, PolicyMatcher, Resource,
-    RuleId, SourceEncoding, Span, range_value,
+    RuleId, SourceEncoding, Span,
 };
 
 /// Rule bitmask covering all 26 rules in [`RULES`].
@@ -2191,6 +2191,9 @@ struct ReviewState {
     recent_narrow_locs: [(usize, usize, ReviewClass, Reason); 16],
     recent_narrow_head: usize,
     recent_narrow_len: usize,
+    /// The largest start and the largest end of any narrow location ever recorded there, so a
+    /// track that opens after them skips the scan.
+    recent_narrow_max: (usize, usize),
     last_narrow_push_end: usize,
     pending_wide_patches: VecDeque<(StreamFinding, bool)>,
     pending_wide_patches_cap: usize,
@@ -2393,6 +2396,7 @@ impl ReviewStream {
                 recent_narrow_locs: [(0, 0, ReviewClass::Layout, Reason::Tab); 16],
                 recent_narrow_head: 0,
                 recent_narrow_len: 0,
+                recent_narrow_max: (0, 0),
                 last_narrow_push_end: 0,
                 pending_wide_patches: VecDeque::new(),
                 pending_wide_patches_cap: 0,
@@ -2955,7 +2959,9 @@ impl ReviewStream {
             state.prev_non_zwnj = Some(scalar);
         }
         state.push_zwnj_left(ZwnjLeft::Scalar(scalar));
-        state.drain_pending_zwnj_debris(false, &mut acct)?;
+        if !state.pending_zwnj_debris.is_empty() || state.pending_zwnj_debris_cap > 16 {
+            state.drain_pending_zwnj_debris(false, &mut acct)?;
+        }
 
         // Update prev_non_mark.
         if !facts.is_mark() {
@@ -2970,14 +2976,17 @@ impl ReviewStream {
         }
 
         // Run SCAN on this scalar.
-        state.handle_scan_scalar(scalar, facts, snap, vs_b, &mut acct)?;
+        let compatibility_note = self.dispatcher.is_compatibility_note(scalar);
+        state.handle_scan_scalar(scalar, facts, snap, vs_b, compatibility_note, &mut acct)?;
 
         // Drain wide findings emitted during this scalar AFTER all same-scalar narrow events
         // (including delayed rule events, dir marks, styled chars, ZWNJ debris, and SCAN) have
         // entered `narrow_queue` and flipped `pending_outer_ws.narrow_seen` if needed.
-        let wm_before_wide = state.narrow_watermark(&self.dispatcher);
-        while let Some((rule, wf)) = state.pending_eof_wide.pop_front() {
-            state.finish_wide_finding(rule, wf, false, wm_before_wide, &mut acct)?;
+        if !state.pending_eof_wide.is_empty() {
+            let wm_before_wide = state.narrow_watermark(&self.dispatcher);
+            while let Some((rule, wf)) = state.pending_eof_wide.pop_front() {
+                state.finish_wide_finding(rule, wf, false, wm_before_wide, &mut acct)?;
+            }
         }
         if state.pending_eof_wide_cap > 16 {
             acct.release_tracked_deque(
@@ -3008,10 +3017,12 @@ impl ReviewStream {
 
         // Refresh open_wide_tracks and drain safe sweep-line items.
         state.refresh_open_wide_tracks(prev_open, post_open);
-        let wm = state.narrow_watermark(&self.dispatcher);
-        state.flush_safe_narrow_wm(false, wm, &mut acct)?;
-        state.drain_pending_wide_patches(false, wm, &mut acct)?;
-        state.flush_safe_wide(false, &mut acct)?;
+        if !state.sweep_is_idle() {
+            let wm = state.narrow_watermark(&self.dispatcher);
+            state.flush_safe_narrow_wm(false, wm, &mut acct)?;
+            state.drain_pending_wide_patches(false, wm, &mut acct)?;
+            state.flush_safe_wide(false, &mut acct)?;
+        }
         state.prune_zwnj_and_extras(&mut acct);
         Ok(post_open)
     }
@@ -3877,6 +3888,10 @@ impl ReviewState {
         reason: Reason,
     ) {
         let cap = self.recent_narrow_locs.len();
+        self.recent_narrow_max = (
+            self.recent_narrow_max.0.max(start),
+            self.recent_narrow_max.1.max(end),
+        );
         let idx = (self.recent_narrow_head + self.recent_narrow_len) % cap;
         if self.recent_narrow_len < cap {
             self.recent_narrow_locs[idx] = (start, end, class, reason);
@@ -3903,6 +3918,7 @@ impl ReviewState {
         let recent_head = self.recent_narrow_head;
         let recent_len = self.recent_narrow_len;
         let recent = &self.recent_narrow_locs;
+        let (recent_max_start, recent_max_end) = self.recent_narrow_max;
         let seed_track = |s: usize, reason: Reason| -> OpenWideTrack {
             let mut tr = OpenWideTrack {
                 start: s,
@@ -3910,6 +3926,10 @@ impl ReviewState {
                 min_qualifying_start: usize::MAX,
                 quiet_nj_end: None,
             };
+            // A location that starts before `s` and ends by it changes nothing in the track.
+            if recent_max_start < s && recent_max_end <= s {
+                return tr;
+            }
             for off in 0..recent_len {
                 let (ns, ne, nclass, nreason) = recent[(recent_head + off) % cap];
                 tr.note_narrow_raw(ns, ne, nclass, nreason);
@@ -4014,6 +4034,7 @@ impl ReviewState {
         facts: ScalarFacts,
         snap: ScalarSnap,
         vs_b: Option<u8>,
+        compatibility_note: bool,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
         if scalar == '\r'
@@ -4025,10 +4046,7 @@ impl ReviewState {
         }
         let reason = if let Some(r) = self.scalar_reason_immediate(scalar, facts, snap.dec_start) {
             r
-        } else if !scalar.is_ascii()
-            && (range_value(self.edition.tables().compatibility_notes, scalar)
-                || matches!(scalar, '\u{00B2}' | '\u{00B3}'))
-        {
+        } else if compatibility_note {
             Reason::Typography
         } else {
             return Ok(());
@@ -5437,6 +5455,18 @@ impl ReviewState {
             }
         }
         acct.push_tracked_deque(&mut self.narrow_queue, &mut self.narrow_queue_cap, f)
+    }
+
+    /// Whether a mid-input flush of the narrow queue, the pending wide patches and the wide queue
+    /// would change nothing: all three are empty, with no group open and no storage to release.
+    fn sweep_is_idle(&self) -> bool {
+        !self.narrow_queue_unsorted
+            && self.narrow_queue.is_empty()
+            && self.narrow_queue_cap <= 16
+            && self.narrow_group.is_none()
+            && self.pending_wide_patches.is_empty()
+            && self.pending_wide_patches_cap <= 16
+            && self.wide_queue.is_empty()
     }
 
     fn narrow_watermark(&self, dispatcher: &FusedDispatcher<'static>) -> usize {

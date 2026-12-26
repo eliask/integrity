@@ -563,14 +563,15 @@ pub(crate) fn run_single_step3_rule(
     }
 }
 
-/// Slots of [`FusedDispatcher`]'s memo, indexed by the low bits of the scalar, so ASCII and any
-/// one 128-scalar block never evict each other.
-const MEMO_SLOTS: usize = 128;
+/// Slots of [`FusedDispatcher`]'s memo, indexed by the low bits of the scalar. The memo moves
+/// with the dispatcher, which admission builds and moves for every call, so it stays at 2 KiB.
+const MEMO_SLOTS: usize = 64;
 
 /// What a step works out from its scalar alone, for every rule at once, so text that repeats its
 /// characters works it out once per character: the facts before grapheme tracking, the stateful
-/// triggers apart from the cluster-start part of `invisibles@1`'s, the stateless hits, and whether
-/// the scalar can start an emoji, which that part needs.
+/// triggers apart from the cluster-start part of `invisibles@1`'s, the stateless hits, whether the
+/// scalar can start an emoji, which that part needs, and whether the review notes it as a
+/// compatibility character.
 #[derive(Clone, Copy)]
 struct ScalarMemo {
     /// The scalar. Every slot starts with the memo of U+0000, which only slot 0 can be asked for.
@@ -579,7 +580,10 @@ struct ScalarMemo {
     triggers: u64,
     hits: u64,
     emoji_starter: bool,
+    compatibility_note: bool,
 }
+
+const _: () = assert!(std::mem::size_of::<ScalarMemo>() <= 32);
 
 impl ScalarMemo {
     fn of(edition: Edition, scalar: char) -> Self {
@@ -590,6 +594,9 @@ impl ScalarMemo {
             triggers: stateful_trigger_mask(edition, scalar, facts, STEP3_STATEFUL_MASK),
             hits: stateless_hits(edition, scalar, facts, STATELESS_RULES_MASK),
             emoji_starter: edition.unicode().is_emoji_starter(scalar),
+            compatibility_note: !scalar.is_ascii()
+                && (range_value(edition.tables().compatibility_notes, scalar)
+                    || matches!(scalar, '\u{00B2}' | '\u{00B3}')),
         }
     }
 }
@@ -687,6 +694,17 @@ impl<'r> FusedDispatcher<'r> {
             non_nfc: NonNfcMachine::new(edition),
             repertoire: rep_machine,
             memo: [ScalarMemo::of(edition, '\0'); MEMO_SLOTS],
+        }
+    }
+
+    /// Whether the review notes `scalar` as a compatibility character: a non-ASCII scalar in the
+    /// edition's compatibility notes, or U+00B2 or U+00B3. Read from the memo a step just filled.
+    #[inline]
+    pub(crate) fn is_compatibility_note(&self, scalar: char) -> bool {
+        let key = u32::from(scalar);
+        match self.memo.get(key as usize % MEMO_SLOTS) {
+            Some(slot) if slot.key == key => slot.compatibility_note,
+            _ => ScalarMemo::of(self.edition, scalar).compatibility_note,
         }
     }
 
