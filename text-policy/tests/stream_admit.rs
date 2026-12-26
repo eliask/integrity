@@ -168,8 +168,8 @@ fn run_stream(
     chunks: &[&[u8]],
 ) -> Result<(StreamAdmission, Vec<u8>), OperationError> {
     let mut out = Vec::new();
-    let mut cb = |bytes: &[u8]| -> Result<(), OperationError> {
-        out.extend_from_slice(bytes);
+    let mut cb = |text: &str| -> Result<(), OperationError> {
+        out.extend_from_slice(text.as_bytes());
         Ok(())
     };
     let mut stream = AdmitStream::new(policy, encoding, options, &mut cb);

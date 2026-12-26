@@ -1223,20 +1223,6 @@ impl StreamPassState {
     }
 }
 
-enum StreamCallback<'w> {
-    Bytes(&'w mut StreamOutputCallback<'w>),
-    Str(&'w mut StreamStrOutputCallback<'w>),
-}
-
-impl StreamCallback<'_> {
-    fn call_str(&mut self, text: &str) -> Result<(), OperationError> {
-        match self {
-            Self::Bytes(cb) => cb(text.as_bytes()),
-            Self::Str(cb) => cb(text),
-        }
-    }
-}
-
 struct StreamSink<'w> {
     options: StreamOptions,
     encoding: SourceEncoding,
@@ -1250,7 +1236,7 @@ struct StreamSink<'w> {
     kept_violations: Vec<StreamViolation>,
     total_violations: u64,
     out_bytes: u64,
-    callback: StreamCallback<'w>,
+    callback: &'w mut StreamOutputCallback<'w>,
     callback_err: Option<OperationError>,
     stopped_output: bool,
 }
@@ -1261,7 +1247,7 @@ impl<'w> StreamSink<'w> {
         encoding: SourceEncoding,
         prelim_rules: &[RuleId],
         repair_nfc: bool,
-        callback: StreamCallback<'w>,
+        callback: &'w mut StreamOutputCallback<'w>,
     ) -> Self {
         let mut passes: [Option<StreamPassState>; MAX_PASSES] = [const { None }; MAX_PASSES];
         let mut len = 0usize;
@@ -1409,7 +1395,7 @@ impl<'w> StreamSink<'w> {
         if next > self.options.output_bytes {
             return Err(Exhaustion::OutputBytes);
         }
-        if let Err(err) = self.callback.call_str(text) {
+        if let Err(err) = (self.callback)(text) {
             self.callback_err = Some(err);
             return Err(Exhaustion::Internal);
         }
@@ -3516,8 +3502,7 @@ pub(crate) fn run_whole<'a>(
 // Public AdmitStream
 // ---------------------------------------------------------------------------------------------
 
-type StreamOutputCallback<'w> = dyn FnMut(&[u8]) -> Result<(), OperationError> + 'w;
-type StreamStrOutputCallback<'w> = dyn FnMut(&str) -> Result<(), OperationError> + 'w;
+type StreamOutputCallback<'w> = dyn FnMut(&str) -> Result<(), OperationError> + 'w;
 
 /// Streaming single-pass admission on the shared [`AdmitEngine`] and [`StreamDecoder`].
 pub struct AdmitStream<'p, 'w> {
@@ -3528,38 +3513,15 @@ pub struct AdmitStream<'p, 'w> {
     input_bytes: u64,
     storage: StorageAccount,
     engine: Option<AdmitEngine<'p, StreamSink<'w>>>,
-    callback_slot: Option<StreamCallback<'w>>,
+    callback_slot: Option<&'w mut StreamOutputCallback<'w>>,
     latched_enc_err: Option<(crate::EncodingFailure, Option<Span>)>,
     latched_op_err: Option<OperationError>,
 }
 
 impl<'p, 'w> AdmitStream<'p, 'w> {
-    /// Construct a streaming admission engine for `policy` and `encoding`, emitting accepted
-    /// UTF-8 output bytes to `output`.
+    /// Construct a streaming admission engine for `policy` and `encoding`, handing the accepted
+    /// output to `output` as UTF-8 text in order.
     pub fn new(
-        policy: &'p Policy,
-        encoding: StreamEncoding,
-        options: StreamOptions,
-        output: &'w mut dyn FnMut(&[u8]) -> Result<(), OperationError>,
-    ) -> Self {
-        let bom = policy.plan().ingress.bom;
-        Self {
-            policy,
-            options,
-            encoding,
-            decoder: StreamDecoder::new(encoding, bom),
-            input_bytes: 0,
-            storage: StorageAccount::new(options.storage_bytes),
-            engine: None,
-            callback_slot: Some(StreamCallback::Bytes(output)),
-            latched_enc_err: None,
-            latched_op_err: None,
-        }
-    }
-
-    /// Construct a streaming admission engine emitting validated UTF-8 `&str` chunks directly,
-    /// avoiding caller-side `std::str::from_utf8` re-validation.
-    pub fn new_str(
         policy: &'p Policy,
         encoding: StreamEncoding,
         options: StreamOptions,
@@ -3574,7 +3536,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
             input_bytes: 0,
             storage: StorageAccount::new(options.storage_bytes),
             engine: None,
-            callback_slot: Some(StreamCallback::Str(output)),
+            callback_slot: Some(output),
             latched_enc_err: None,
             latched_op_err: None,
         }

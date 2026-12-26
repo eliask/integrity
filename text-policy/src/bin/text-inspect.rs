@@ -3794,7 +3794,7 @@ fn review_note_stream_file_mode(
     review_note_from_outcome(args, source, rev.finish(), DEFAULT_STREAM_STORAGE_BYTES)
 }
 
-/// Replay `AdmitStream::new_str` over a regular file strictly to compute `pass_review` when a
+/// Replay `AdmitStream` over a regular file strictly to compute `pass_review` when a
 /// repaired stream turned out to contain non-safe ASCII after chunk 0.
 fn review_note_replay_admitted(
     args: &Args,
@@ -3823,7 +3823,7 @@ fn review_note_replay_admitted(
         }
         Ok(())
     };
-    let mut stream = AdmitStream::new_str(
+    let mut stream = AdmitStream::new(
         policy,
         args.encoding.to_stream_encoding(),
         stream_opts.with_output_bytes(u64::MAX),
@@ -4127,8 +4127,7 @@ fn run_admission_stream(
         Ok(())
     };
 
-    let mut stream =
-        AdmitStream::new_str(policy, enc.to_stream_encoding(), stream_opts, &mut feed_cb);
+    let mut stream = AdmitStream::new(policy, enc.to_stream_encoding(), stream_opts, &mut feed_cb);
     let mut feed_error: Option<OperationError> = None;
     let mut chunk_len = opened.first_len;
     let mut first = true;

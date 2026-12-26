@@ -157,8 +157,8 @@ fn stream_record(admission: &StreamAdmission, output: Vec<u8>) -> Record {
 /// `i` cuts after byte `i + 1`) and at the end.
 fn stream(policy: &Policy, bytes: &[u8], cuts: u64) -> Record {
     let mut output = Vec::new();
-    let mut sink = |chunk: &[u8]| -> Result<(), OperationError> {
-        output.extend_from_slice(chunk);
+    let mut sink = |chunk: &str| -> Result<(), OperationError> {
+        output.extend_from_slice(chunk.as_bytes());
         Ok(())
     };
     let mut stream = AdmitStream::new(
