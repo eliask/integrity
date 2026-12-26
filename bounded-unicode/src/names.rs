@@ -29,8 +29,10 @@ pub(crate) struct CompressedNames {
     pub group_size: usize,
     pub sym_counts: &'static [u8],
     pub sym_symbols: &'static [u8],
+    pub sym_lut: HuffmanLut,
     pub dist_counts: &'static [u8],
     pub dist_symbols: &'static [u8],
+    pub dist_lut: HuffmanLut,
     pub runs: &'static [(u32, u16, u16)],
     pub block_offsets: &'static [u32],
     pub stream: &'static [u8],
@@ -43,8 +45,16 @@ pub(crate) static U18_COMPRESSED_NAMES: CompressedNames = CompressedNames {
     group_size: crate::generated_scalar_names::NAME_GROUP_SIZE,
     sym_counts: crate::generated_scalar_names::NAME_SYM_COUNTS,
     sym_symbols: crate::generated_scalar_names::NAME_SYM_SYMBOLS,
+    sym_lut: huffman_lut(
+        crate::generated_scalar_names::NAME_SYM_COUNTS,
+        crate::generated_scalar_names::NAME_SYM_SYMBOLS,
+    ),
     dist_counts: crate::generated_scalar_names::NAME_DIST_COUNTS,
     dist_symbols: crate::generated_scalar_names::NAME_DIST_SYMBOLS,
+    dist_lut: huffman_lut(
+        crate::generated_scalar_names::NAME_DIST_COUNTS,
+        crate::generated_scalar_names::NAME_DIST_SYMBOLS,
+    ),
     runs: crate::generated_scalar_names::NAME_RUNS,
     block_offsets: crate::generated_scalar_names::NAME_BLOCK_OFFSETS,
     stream: crate::generated_scalar_names::NAME_STREAM,
@@ -235,20 +245,61 @@ const NAME_LIT_BASE: u8 = 13;
 const NAME_MATCH_BASE: u8 = 53;
 #[cfg(feature = "scalar-names")]
 const NAME_LIT_BYTES: &[u8; 40] = b" ()-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+/// The most names in a block of any edition's table, which `generate_properties.py` checks.
 #[cfg(feature = "scalar-names")]
-const NAME_WINDOW_SIZE: usize = 2048;
+const NAME_MAX_GROUP: usize = 256;
+/// The most bytes a block's front-coded names take in any edition's table, which
+/// `generate_properties.py` checks.
 #[cfg(feature = "scalar-names")]
-const NAME_WINDOW_MASK: usize = NAME_WINDOW_SIZE - 1;
+const NAME_MAX_BLOCK_BYTES: usize = 9216;
+/// Bits of the stream one table lookup decodes: a code no longer is found at once.
+#[cfg(feature = "scalar-names")]
+const NAME_LUT_BITS: u32 = 10;
 
+/// The decoding table of a canonical Huffman code; see [`huffman_lut`].
 #[cfg(feature = "scalar-names")]
-struct BitReader<'a> {
+pub(crate) type HuffmanLut = [u16; 1 << NAME_LUT_BITS];
+
+/// The decoding table of the canonical Huffman code with `counts[n]` codes of length `n + 1`
+/// for `symbols`, in code order: entry `p` is `symbol | length << 8` for the code that the
+/// `NAME_LUT_BITS`-bit prefix `p` of the stream starts with, or 0 when that code is longer.
+#[cfg(feature = "scalar-names")]
+#[allow(clippy::indexing_slicing, clippy::cast_possible_truncation)] // Compile time; `len <= 10`.
+pub(crate) const fn huffman_lut(counts: &[u8], symbols: &[u8]) -> HuffmanLut {
+    let mut lut = [0u16; 1 << NAME_LUT_BITS];
+    let mut code = 0usize;
+    let mut index = 0usize;
+    let mut len = 1usize;
+    while len <= counts.len() && len <= NAME_LUT_BITS as usize {
+        let shift = NAME_LUT_BITS as usize - len;
+        let mut left = counts[len - 1];
+        while left > 0 {
+            let entry = symbols[index] as u16 | (len as u16) << 8;
+            let mut prefix = code << shift;
+            while prefix < (code + 1) << shift {
+                lut[prefix] = entry;
+                prefix += 1;
+            }
+            code += 1;
+            index += 1;
+            left -= 1;
+        }
+        code <<= 1;
+        len += 1;
+    }
+    lut
+}
+
+/// A block's bits, most significant first, with the next unread ones at the top of `buf`.
+#[cfg(feature = "scalar-names")]
+struct Bits<'a> {
     data: &'a [u8],
-    buf: u32,
+    buf: u64,
     bits: u32,
 }
 
 #[cfg(feature = "scalar-names")]
-impl<'a> BitReader<'a> {
+impl<'a> Bits<'a> {
     fn new(data: &'a [u8]) -> Self {
         Self {
             data,
@@ -257,135 +308,112 @@ impl<'a> BitReader<'a> {
         }
     }
 
+    /// Buffer more than 32 bits, or the rest of the block; past its end the buffer reads as
+    /// zero bits, which [`Bits::consume`] refuses.
+    #[inline(always)]
     fn refill(&mut self) {
-        while self.bits <= 24 {
-            let Some((&byte, rest)) = self.data.split_first() else {
-                break;
-            };
+        if self.bits > 32 {
+            return;
+        }
+        if let Some((word, rest)) = self.data.split_first_chunk::<4>() {
+            self.buf |= u64::from(u32::from_be_bytes(*word)) << (32 - self.bits);
+            self.bits += 32;
             self.data = rest;
-            self.buf = (self.buf << 8) | u32::from(byte);
+            return;
+        }
+        while let Some((&byte, rest)) = self.data.split_first() {
+            self.buf |= u64::from(byte) << (56 - self.bits);
             self.bits += 8;
+            self.data = rest;
         }
     }
 
+    /// The next `n` bits, `1 <= n <= 32`, without consuming them.
+    fn peek(&self, n: u32) -> u32 {
+        u32::try_from(self.buf >> (64 - n)).unwrap_or(0)
+    }
+
+    fn consume(&mut self, n: u32) -> Option<()> {
+        self.bits = self.bits.checked_sub(n)?;
+        self.buf <<= n;
+        Some(())
+    }
+
+    #[inline(always)]
     fn read_bits(&mut self, n: u32) -> Option<u32> {
         if n == 0 {
             return Some(0);
         }
         self.refill();
-        if self.bits < n {
-            return None;
-        }
-        self.bits -= n;
-        let val = self.buf >> self.bits;
-        self.buf &= if self.bits == 0 {
-            0
-        } else {
-            (1u32 << self.bits) - 1
-        };
-        Some(val)
+        let value = self.peek(n);
+        self.consume(n)?;
+        Some(value)
     }
 
-    fn decode_huff(&mut self, counts: &[u8], symbols: &[u8]) -> Option<u8> {
+    /// The next symbol of the canonical Huffman code that `lut`, `counts` and `symbols` give.
+    #[inline(always)]
+    fn symbol(&mut self, lut: &HuffmanLut, counts: &[u8], symbols: &[u8]) -> Option<u8> {
         self.refill();
-        let mut code = 0u32;
+        let entry = *lut.get(usize::try_from(self.peek(NAME_LUT_BITS)).ok()?)?;
+        if entry == 0 {
+            return self.long_symbol(counts, symbols);
+        }
+        self.consume(u32::from(entry >> 8))?;
+        u8::try_from(entry & 0xFF).ok()
+    }
+
+    /// A symbol whose code is longer than the table: compare the stream's first `len` bits with
+    /// the first code of each length.
+    #[cold]
+    fn long_symbol(&mut self, counts: &[u8], symbols: &[u8]) -> Option<u8> {
         let mut first = 0u32;
         let mut index = 0usize;
-        for (len_idx, &count) in counts.iter().enumerate() {
-            let len = u32::try_from(len_idx).ok()?.checked_add(1)?;
-            if self.bits < len {
-                self.refill();
-                if self.bits < len {
-                    return None;
-                }
-            }
-            let bit = (self.buf >> (self.bits - len)) & 1;
-            code = (code << 1) | bit;
-            let c = u32::from(count);
-            let next_first = first.checked_add(c)?;
-            if code < next_first {
-                let sym_idx = index.checked_add(usize::try_from(code - first).ok()?)?;
-                self.bits -= len;
-                self.buf &= if self.bits == 0 {
-                    0
-                } else {
-                    (1u32 << self.bits) - 1
-                };
-                return symbols.get(sym_idx).copied();
+        for (len, &count) in (1u32..=32).zip(counts) {
+            let code = self.peek(len);
+            let offset = code.checked_sub(first)?;
+            if offset < u32::from(count) {
+                self.consume(len)?;
+                return symbols
+                    .get(index.checked_add(usize::try_from(offset).ok()?)?)
+                    .copied();
             }
             index = index.checked_add(usize::from(count))?;
-            first = next_first << 1;
+            first = first.checked_add(u32::from(count))? << 1;
         }
         None
     }
 }
 
+/// Where the first byte below `NAME_LCP_COUNT` is in `bytes`, all below 0x80 as a block's
+/// front-coded bytes are, eight bytes at a time.
 #[cfg(feature = "scalar-names")]
-struct NameState {
-    buf: [u8; 128],
-    len: usize,
-    word_ends: [usize; 16],
-    word_count: usize,
-    cur_word_open: bool,
-    entry_idx: usize,
-}
-
-#[cfg(feature = "scalar-names")]
-impl NameState {
-    fn new() -> Self {
-        Self {
-            buf: [0u8; 128],
-            len: 0,
-            word_ends: [0usize; 16],
-            word_count: 0,
-            cur_word_open: false,
-            entry_idx: 0,
+fn first_name_start(bytes: &[u8]) -> Option<usize> {
+    const ONES: u64 = u64::from_le_bytes([1; 8]);
+    let mut words = bytes.chunks_exact(8);
+    let mut offset = 0usize;
+    for word in &mut words {
+        let word = u64::from_le_bytes(word.try_into().ok()?);
+        // Each byte below the limit sets its high bit, and so does no byte before the first one:
+        // a borrow only carries upward.
+        let below = word.wrapping_sub(ONES * u64::from(NAME_LCP_COUNT)) & !word & (ONES << 7);
+        if below != 0 {
+            return offset.checked_add(usize::try_from(below.trailing_zeros() / 8).ok()?);
         }
+        offset += 8;
     }
-
-    fn finish_word(&mut self) -> Option<()> {
-        if self.cur_word_open {
-            let slot = self.word_ends.get_mut(self.word_count)?;
-            *slot = self.len;
-            self.word_count = self.word_count.checked_add(1)?;
-            self.cur_word_open = false;
-        }
-        Some(())
-    }
-
-    fn push_byte(&mut self, byte: u8) -> Option<()> {
-        if byte == b' ' {
-            return self.finish_word();
-        }
-        if !self.cur_word_open {
-            if self.word_count > 0 {
-                let space = self.buf.get_mut(self.len)?;
-                *space = b' ';
-                self.len = self.len.checked_add(1)?;
-            }
-            self.cur_word_open = true;
-        }
-        let slot = self.buf.get_mut(self.len)?;
-        *slot = byte;
-        self.len = self.len.checked_add(1)?;
-        Some(())
-    }
-
-    fn start_next(&mut self, lcp: usize) -> Option<()> {
-        self.finish_word()?;
-        self.entry_idx = self.entry_idx.checked_add(1)?;
-        if lcp == 0 {
-            self.len = 0;
-            self.word_count = 0;
-        } else {
-            self.len = *self.word_ends.get(lcp.checked_sub(1)?)?;
-            self.word_count = lcp;
-        }
-        Some(())
-    }
+    let rest = words.remainder();
+    let found = rest.iter().position(|&byte| byte < NAME_LCP_COUNT)?;
+    offset.checked_add(found)
 }
 
 /// The name of `cp` from the compressed tables, decoded into a buffer longer than any name.
+///
+/// A block's names are front coded by words: after the first, each starts with a byte below
+/// `NAME_LCP_COUNT` that says how many leading words it shares with the name before it, and
+/// then has the rest of its words. That byte stream is LZ77 compressed within the block and
+/// Huffman coded. The block is decoded up to the end of the wanted name, recording where each
+/// name starts; the name is then assembled by walking back through the names its words come
+/// from.
 #[cfg(feature = "scalar-names")]
 fn decode_compressed(tables: &CompressedNames, cp: u32) -> Option<([u8; 128], usize)> {
     let next = tables.runs.partition_point(|&(start, _, _)| start <= cp);
@@ -397,71 +425,126 @@ fn decode_compressed(tables: &CompressedNames, cp: u32) -> Option<([u8; 128], us
     let offset_in_run = usize::try_from(cp - start).ok()?;
     let id = usize::from(base).checked_add(offset_in_run)?;
     let block_idx = id / tables.group_size;
-    let in_block = id % tables.group_size;
+    let wanted = id % tables.group_size;
     let block_start = usize::try_from(*tables.block_offsets.get(block_idx)?).ok()?;
     let block_end = usize::try_from(*tables.block_offsets.get(block_idx.checked_add(1)?)?).ok()?;
-    let slice = tables.stream.get(block_start..block_end)?;
+    let mut bits = Bits::new(tables.stream.get(block_start..block_end)?);
 
-    let mut reader = BitReader::new(slice);
-    let mut ring = [0u8; NAME_WINDOW_SIZE];
-    let mut rpos = 0usize;
-    let mut state = NameState::new();
-
-    loop {
-        let sym = reader.decode_huff(tables.sym_counts, tables.sym_symbols)?;
+    // The front-coded bytes up to the end of the wanted name, and where each name's leading byte
+    // is (`starts[0]` is unused: the first name has none).
+    let mut raw = [0u8; NAME_MAX_BLOCK_BYTES];
+    let mut len = 0usize;
+    let mut starts = [0u16; NAME_MAX_GROUP];
+    let mut entry = 0usize;
+    'decode: loop {
+        let sym = bits.symbol(&tables.sym_lut, tables.sym_counts, tables.sym_symbols)?;
         if sym == NAME_EOB_SYM {
-            state.finish_word()?;
-            return (state.entry_idx == in_block).then_some((state.buf, state.len));
-        }
-        if sym < NAME_LCP_COUNT {
-            if state.entry_idx == in_block {
-                state.finish_word()?;
-                return Some((state.buf, state.len));
-            }
-            if let Some(slot) = ring.get_mut(rpos & NAME_WINDOW_MASK) {
-                *slot = sym;
-            }
-            rpos = rpos.wrapping_add(1);
-            state.start_next(usize::from(sym))?;
-        } else if sym < NAME_MATCH_BASE {
-            let ch = *NAME_LIT_BYTES.get(usize::from(sym - NAME_LIT_BASE))?;
-            if let Some(slot) = ring.get_mut(rpos & NAME_WINDOW_MASK) {
-                *slot = ch;
-            }
-            rpos = rpos.wrapping_add(1);
-            state.push_byte(ch)?;
-        } else {
-            let mlen = 3usize.checked_add(usize::from(sym - NAME_MATCH_BASE))?;
-            let bkt = reader.decode_huff(tables.dist_counts, tables.dist_symbols)?;
-            let dist = if bkt < 4 {
-                usize::from(bkt) + 1
-            } else {
-                let eb = u32::from(bkt / 2).checked_sub(1)?;
-                let base = ((2usize + usize::from(bkt & 1)) << eb).checked_add(1)?;
-                let extra = usize::try_from(reader.read_bits(eb)?).ok()?;
-                base.checked_add(extra)?
-            };
-            if dist > rpos || dist > NAME_WINDOW_SIZE {
+            if entry != wanted {
                 return None;
             }
-            for _ in 0..mlen {
-                let ch = *ring.get(rpos.wrapping_sub(dist) & NAME_WINDOW_MASK)?;
-                if let Some(slot) = ring.get_mut(rpos & NAME_WINDOW_MASK) {
-                    *slot = ch;
+            break;
+        }
+        if sym < NAME_MATCH_BASE {
+            let byte = if sym < NAME_LCP_COUNT {
+                if entry == wanted {
+                    break;
                 }
-                rpos = rpos.wrapping_add(1);
-                if ch < NAME_LCP_COUNT {
-                    if state.entry_idx == in_block {
-                        state.finish_word()?;
-                        return Some((state.buf, state.len));
-                    }
-                    state.start_next(usize::from(ch))?;
-                } else {
-                    state.push_byte(ch)?;
-                }
+                entry += 1;
+                *starts.get_mut(entry)? = u16::try_from(len).ok()?;
+                sym
+            } else {
+                *NAME_LIT_BYTES.get(usize::from(sym - NAME_LIT_BASE))?
+            };
+            *raw.get_mut(len)? = byte;
+            len += 1;
+            continue;
+        }
+        let count = 3usize.checked_add(usize::from(sym - NAME_MATCH_BASE))?;
+        let bucket = bits.symbol(&tables.dist_lut, tables.dist_counts, tables.dist_symbols)?;
+        let dist = if bucket < 4 {
+            usize::from(bucket) + 1
+        } else {
+            let extra_bits = u32::from(bucket / 2).checked_sub(1)?;
+            let base = ((2usize + usize::from(bucket & 1)) << extra_bits).checked_add(1)?;
+            let extra = usize::try_from(bits.read_bits(extra_bits)?).ok()?;
+            base.checked_add(extra)?
+        };
+        let from = len.checked_sub(dist)?;
+        let to = len.checked_add(count)?;
+        if dist >= count {
+            let (done, rest) = raw.split_at_mut_checked(len)?;
+            rest.get_mut(..count)?
+                .copy_from_slice(done.get(from..from.checked_add(count)?)?);
+        } else {
+            // A match longer than its distance repeats the bytes it has just written.
+            for at in len..to {
+                *raw.get_mut(at)? = *raw.get(at - dist)?;
             }
         }
+        // A copied byte below `NAME_LCP_COUNT` starts the next name.
+        while let Some(offset) = first_name_start(raw.get(len..to)?) {
+            let at = len.checked_add(offset)?;
+            if entry == wanted {
+                len = at;
+                break 'decode;
+            }
+            entry += 1;
+            *starts.get_mut(entry)? = u16::try_from(at).ok()?;
+            len = at.checked_add(1)?;
+        }
+        len = to;
     }
+
+    // The wanted name's words: the leading ones it shares with the name before it, which come
+    // from that name's own bytes or further back, then its own. Walk back collecting each name's
+    // contribution until no shared words are left, then write them in order.
+    let mut pieces = [(0usize, 0usize); 16];
+    let mut piece_count = 0usize;
+    let mut needed = usize::MAX;
+    let mut at = wanted;
+    let mut end = len;
+    loop {
+        let (shared, begin) = if at == 0 {
+            (0, 0)
+        } else {
+            let start = usize::from(*starts.get(at)?);
+            (usize::from(*raw.get(start)?), start.checked_add(1)?)
+        };
+        if needed > shared {
+            // This name's own words: all of them for the wanted name, else the first
+            // `needed - shared` of them, which end at the space after the last one.
+            let own = raw.get(begin..end)?;
+            let take = own
+                .iter()
+                .enumerate()
+                .filter(|&(_, &byte)| byte == b' ')
+                .nth(needed - shared - 1)
+                .map_or(own.len(), |(space, _)| space);
+            if take > 0 {
+                *pieces.get_mut(piece_count)? = (begin, begin.checked_add(take)?);
+                piece_count += 1;
+            }
+            needed = shared;
+        }
+        if needed == 0 {
+            break;
+        }
+        end = usize::from(*starts.get(at)?);
+        at = at.checked_sub(1)?;
+    }
+    let mut name = [0u8; 128];
+    let mut name_len = 0usize;
+    for &(begin, end) in pieces.get(..piece_count)?.iter().rev() {
+        if name_len > 0 {
+            *name.get_mut(name_len)? = b' ';
+            name_len += 1;
+        }
+        let piece = raw.get(begin..end)?;
+        let next = name_len.checked_add(piece.len())?;
+        name.get_mut(name_len..next)?.copy_from_slice(piece);
+        name_len = next;
+    }
+    Some((name, name_len))
 }
 
 #[cfg(all(test, feature = "edition-u18"))]
