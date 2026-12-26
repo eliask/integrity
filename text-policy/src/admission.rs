@@ -725,16 +725,7 @@ impl Modes {
     pub(crate) const ALL: Self = Self { fast_path: true };
 }
 
-#[cfg(all(
-    test,
-    feature = "edition-u18",
-    feature = "emoji-data",
-    feature = "pack-arabic-script",
-    feature = "pack-latin-text",
-    feature = "pack-greek-text",
-    feature = "pack-cyrillic-text",
-    feature = "pack-east-asian-text"
-))]
+#[cfg(all(test, feature = "edition-u18"))]
 pub(crate) fn admit_with_modes<'a>(
     policy: &Policy,
     input: Input<'a>,
@@ -985,17 +976,8 @@ pub(crate) const fn output_info() -> SourceInfo {
     SourceInfo::new(OUTPUT_SOURCE, SourceEncoding::Utf8, OffsetUnit::Bytes)
 }
 
-#[cfg(all(
-    test,
-    feature = "edition-u18",
-    feature = "emoji-data",
-    feature = "pack-arabic-script",
-    feature = "pack-latin-text",
-    feature = "pack-greek-text",
-    feature = "pack-cyrillic-text",
-    feature = "pack-east-asian-text"
-))]
-mod surface_parity;
+#[cfg(all(test, feature = "edition-u18"))]
+pub(crate) mod surface_parity;
 
 #[cfg(all(
     test,
@@ -1640,57 +1622,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn every_clean_singleton_passes_unchanged_on_the_full_path() {
-        let prose = PolicyBuilder::new(Edition::U18_0_2026)
-            .preset(PresetId::PROSE_V1)
-            .repertoire(Repertoire::unrestricted())
-            .build()
-            .unwrap();
-        let label = PolicyBuilder::new(Edition::U18_0_2026)
-            .preset(PresetId::LABEL_V1)
-            .repertoire(Repertoire::unrestricted())
-            .build()
-            .unwrap();
-        let options = Options::for_max_input(1024);
-        let tables = Edition::U18_0_2026.tables();
-        let (mut latin, mut union) = (0usize, 0usize);
-        for scalar in (0..=0x10FFFF).filter_map(char::from_u32) {
-            let row = crate::fast_path::singleton_clean_row(tables, scalar);
-            let is_latin = crate::fast_path::latin_clean_contains(tables, scalar);
-            assert_eq!(is_latin, (row & 8) != 0, "latin mismatch for {scalar:?}");
-            latin += usize::from(is_latin);
-            if row == 0 {
-                continue;
-            }
-            union += 1;
-            let wrapped = format!(".{scalar}.");
-            for policy in [&prose, &label] {
-                if scalar == '\n' && std::ptr::eq(policy, &label) {
-                    continue;
-                }
-                // label@1 repairs the Latin ligatures, so its fast path leaves at them.
-                if std::ptr::eq(policy, &label)
-                    && crate::fast_path::is_latin_ligature(tables, scalar)
-                {
-                    let full = admit_with_modes(policy, Input::str(&wrapped), &options, FULL_PATH);
-                    let fast = admit_with_modes(policy, Input::str(&wrapped), &options, Modes::ALL);
-                    assert!(matches!(&full, Ok(Admission::Pass(a)) if a.repairs().len() == 1));
-                    assert_eq!(fast, full, "{scalar:?}");
-                    continue;
-                }
-                match admit_with_modes(policy, Input::str(&wrapped), &options, FULL_PATH) {
-                    Ok(Admission::Pass(accepted)) => {
-                        assert_eq!(accepted.as_str(), wrapped);
-                        assert!(accepted.repairs().is_empty());
-                    }
-                    other => panic!("clean singleton {scalar:?}: {other:?}"),
-                }
-            }
-        }
-        assert_eq!(latin, 1402);
-        assert_eq!(union, 36546);
     }
 }

@@ -28,23 +28,22 @@ use crate::admission::{
     Accepted, Admission, Detail, Diagnostic, Edited, IngressInfo, MAX_LOCATION_SPANS,
     ORIGINAL_SOURCE, Reason, SUBJECTS, Violation, Violations, WITNESSES, output_info,
 };
+use crate::compiled_skim::BoringTailCtx;
 use crate::execution::{StorageAccount, TrackedString};
-use crate::fast_path::{reduce_pairs_label, reduce_pairs_prose, reduce_pairs_source};
 use crate::location::{Attr, EditMap, IngressMap, Loc, Pass};
 use crate::matchers::core::ScalarFacts;
 use crate::matchers::{self, Event, FusedDispatcher, Start};
 use crate::profile::PRELIMINARY_REPAIR_ORDER;
 use crate::{
     CheckPoint, ConflictCause, Counts, Direction, Edition, Exhaustion, MatchKind, OffsetUnit,
-    OperationError, Options, PackId, Policy, PolicyMatcher, PresetId, RepairLedger, Resource,
-    RuleId, SourceEncoding, Span, Subject, Unit,
+    OperationError, Options, Policy, PolicyMatcher, RepairLedger, Resource, RuleId, SourceEncoding,
+    Span, Subject, Unit,
 };
 
 const DEFAULT_STREAM_STORAGE_BYTES: u64 = 4 * 1024 * 1024;
 const DEFAULT_KEPT_REPAIRS_CAP: usize = 100;
 const MAX_KEPT_REPLACEMENT_BYTES: usize = 4_096;
 const PROV_WINDOW_CAP: usize = 256;
-const ASCII_BLOCK: usize = 256;
 const MAX_PRELIM: usize = PRELIMINARY_REPAIR_ORDER.len();
 const MAX_PASSES: usize = MAX_PRELIM + 1;
 const NFC_STAGE_ID: usize = MAX_PRELIM;
@@ -269,7 +268,45 @@ impl StreamRefused {
 // Internal AdmitSink trait abstracting WholeSink vs StreamSink
 // ---------------------------------------------------------------------------------------------
 
+pub(crate) trait OutGuardSlot<'p> {
+    fn from_opt(opt: Option<FusedDispatcher<'p>>) -> Self;
+    fn as_ref(&self) -> Option<&FusedDispatcher<'p>>;
+    fn as_mut(&mut self) -> Option<&mut FusedDispatcher<'p>>;
+}
+
+impl<'p> OutGuardSlot<'p> for () {
+    #[inline(always)]
+    fn from_opt(_opt: Option<FusedDispatcher<'p>>) -> Self {}
+    #[inline(always)]
+    fn as_ref(&self) -> Option<&FusedDispatcher<'p>> {
+        None
+    }
+    #[inline(always)]
+    fn as_mut(&mut self) -> Option<&mut FusedDispatcher<'p>> {
+        None
+    }
+}
+
+impl<'p> OutGuardSlot<'p> for Option<FusedDispatcher<'p>> {
+    #[inline(always)]
+    fn from_opt(opt: Option<FusedDispatcher<'p>>) -> Self {
+        opt
+    }
+    #[inline(always)]
+    fn as_ref(&self) -> Option<&FusedDispatcher<'p>> {
+        self.as_ref()
+    }
+    #[inline(always)]
+    fn as_mut(&mut self) -> Option<&mut FusedDispatcher<'p>> {
+        self.as_mut()
+    }
+}
+
 pub(crate) trait AdmitSink {
+    /// Storage slot for the live output dispatcher (`()` when deferred, `Option<FusedDispatcher>`
+    /// when streamed).
+    type OutGuard<'p>: OutGuardSlot<'p>;
+
     /// Record an edit emitted by preliminary pass `stage_idx` (`0..prelim_len`) or NFC
     /// (`NFC_STAGE_ID`).
     fn on_pass_edit(
@@ -392,12 +429,15 @@ pub(crate) struct WholeSink<'a> {
     witnesses: usize,
     prelim_len: usize,
     passes_len: usize,
-    /// Per-stage live `Pass` (index 0..prelim_len for prelim repairs, index `prelim_len` for NFC).
-    passes: [Option<Pass>; MAX_PASSES],
+    /// Per-stage live `Pass` (index 0..prelim_len for prelim repairs, index `prelim_len` for NFC),
+    /// stored sparsely in ascending slot order with metered fallible growth.
+    passes: Vec<(usize, Pass)>,
+    passes_cap: usize,
     /// Whether each stage emitted at least one edit.
     stage_has_edit: [bool; MAX_PASSES],
-    /// Repair violations per preliminary stage (lazily created only on conflict).
-    repair_violations: [Option<Violations>; MAX_PRELIM],
+    /// Repair violations per preliminary stage (lazily pushed only on conflict).
+    repair_violations: Vec<(usize, Violations)>,
+    repair_violations_cap: usize,
     candidate_violations: Violations,
     output_violations: Violations,
     /// Zero-copy output tracking: while `!output_materialized`, bytes are borrowed from `decoded`.
@@ -414,6 +454,7 @@ pub(crate) struct WholeSink<'a> {
 }
 
 impl<'a> WholeSink<'a> {
+    #[inline(always)]
     pub(crate) fn new(
         decoded: &'a str,
         ingress: IngressMap,
@@ -421,21 +462,21 @@ impl<'a> WholeSink<'a> {
         witnesses: usize,
         prelim_len: usize,
         repair_nfc: bool,
-    ) -> Result<Self, Exhaustion> {
+    ) -> Self {
         let passes_len = prelim_len + usize::from(repair_nfc);
-        if prelim_len > MAX_PRELIM || passes_len > MAX_PASSES {
-            return Err(Exhaustion::Internal);
-        }
-        Ok(Self {
+        debug_assert!(prelim_len <= MAX_PRELIM && passes_len <= MAX_PASSES);
+        Self {
             decoded,
             ingress,
             options,
             witnesses,
             prelim_len,
             passes_len,
-            passes: [const { None }; MAX_PASSES],
+            passes: Vec::new(),
+            passes_cap: 0,
             stage_has_edit: [false; MAX_PASSES],
-            repair_violations: [const { None }; MAX_PRELIM],
+            repair_violations: Vec::new(),
+            repair_violations_cap: 0,
             candidate_violations: Violations::new(CheckPoint::Candidate, witnesses),
             output_violations: Violations::new(CheckPoint::Output, witnesses),
             borrowed_len: 0,
@@ -446,7 +487,7 @@ impl<'a> WholeSink<'a> {
             candidate_diag_overflow: false,
             candidate_diag_alloc_failed: false,
             output_cap_exceeded_stage: None,
-        })
+        }
     }
 
     fn slot_index(&self, stage_idx: usize) -> Option<usize> {
@@ -503,8 +544,8 @@ impl<'a> WholeSink<'a> {
         } else {
             pass_idx.min(self.prelim_len)
         };
-        for slot in self.passes.iter().take(max_idx) {
-            if let Some(p) = slot.as_ref()
+        for (slot_idx, p) in &self.passes {
+            if *slot_idx < max_idx
                 && !p.is_empty()
                 && let Some(dst) = refs.get_mut(n)
             {
@@ -620,15 +661,46 @@ impl<'a> WholeSink<'a> {
     }
 
     fn release_passes(&mut self, acct: &mut Accounting<'_>) {
-        for slot in &mut self.passes {
-            if let Some(mut pass) = slot.take() {
-                pass.release(acct);
-            }
+        for (_, mut pass) in std::mem::take(&mut self.passes) {
+            pass.release(acct);
         }
+        acct.release_tracked_vec(&mut self.passes, &mut self.passes_cap);
+        acct.release_tracked_vec(&mut self.repair_violations, &mut self.repair_violations_cap);
+    }
+
+    fn release_on_err(&mut self, acct: &mut Accounting<'_>) {
+        self.release_passes(acct);
+        self.output_buf.release(acct.storage.as_deref_mut());
+    }
+
+    fn get_or_insert_pass(
+        &mut self,
+        slot: usize,
+        rule: RuleId,
+        acct: &mut Accounting<'_>,
+    ) -> Result<&mut Pass, Exhaustion> {
+        if let Some(pos) = self.passes.iter().position(|(s, _)| *s == slot) {
+            return self
+                .passes
+                .get_mut(pos)
+                .map(|(_, p)| p)
+                .ok_or(Exhaustion::Internal);
+        }
+        let insert_at = self
+            .passes
+            .iter()
+            .position(|(s, _)| *s > slot)
+            .unwrap_or(self.passes.len());
+        acct.reserve_tracked_vec(&mut self.passes, &mut self.passes_cap, 1, false)?;
+        self.passes.insert(insert_at, (slot, Pass::new(rule)));
+        self.passes
+            .get_mut(insert_at)
+            .map(|(_, p)| p)
+            .ok_or(Exhaustion::Internal)
     }
 
     pub(crate) fn finish(
-        mut self,
+        &mut self,
         ingress_info: IngressInfo,
         counts: Counts,
         acct: &mut Accounting<'_>,
@@ -637,16 +709,14 @@ impl<'a> WholeSink<'a> {
         // 1. Each preliminary repair stage (OutputBytes cap before conflicts of later stages).
         for i in 0..self.prelim_len {
             if self.output_cap_exceeded_stage == Some(i) {
-                self.release_passes(acct);
-                self.output_buf.release(acct.storage.as_deref_mut());
+                self.release_on_err(acct);
                 return Err(Exhaustion::OutputBytes);
             }
-            if let Some(Some(violations)) = self.repair_violations.get_mut(i)
+            if let Some((_, violations)) = self.repair_violations.iter_mut().find(|(s, _)| *s == i)
                 && violations.found()
             {
                 let v = violations.take_out();
-                self.release_passes(acct);
-                self.output_buf.release(acct.storage.as_deref_mut());
+                self.release_on_err(acct);
                 let (refused, all) = v.finish(ingress_info, None)?;
                 return Ok(WholeOutcome::Refuse(refused, all));
             }
@@ -672,7 +742,10 @@ impl<'a> WholeSink<'a> {
             } else {
                 None
             };
-            let (refused, all) = self.candidate_violations.finish(ingress_info, diagnostic)?;
+            let (refused, all) = self
+                .candidate_violations
+                .take_out()
+                .finish(ingress_info, diagnostic)?;
             return Ok(WholeOutcome::Refuse(refused, all));
         }
         // 3. NFC edit output cap.
@@ -704,7 +777,10 @@ impl<'a> WholeSink<'a> {
             } else {
                 self.make_diagnostic(CheckPoint::Output, self.decoded)?
             };
-            let (refused, all) = self.output_violations.finish(ingress_info, diagnostic)?;
+            let (refused, all) = self
+                .output_violations
+                .take_out()
+                .finish(ingress_info, diagnostic)?;
             return Ok(WholeOutcome::Refuse(refused, all));
         }
         // 5. Final output cap check on Pass.
@@ -721,19 +797,20 @@ impl<'a> WholeSink<'a> {
             self.output_buf.release(acct.storage.as_deref_mut());
             return Err(ex);
         }
-        // 6. Build exact RepairLedger from non-empty passes.
-        let mut edit_map =
-            EditMap::with_ingress(self.ingress, output_info()).ok_or(Exhaustion::Internal)?;
-        for slot in &mut self.passes {
-            if let Some(pass) = slot.take() {
-                if pass.is_empty() {
-                    let mut p = pass;
-                    p.release(acct);
-                } else {
-                    edit_map.push_pass(pass, acct)?;
-                }
+        // 6. Build exact RepairLedger from non-empty passes (stored in ascending slot order).
+        let mut edit_map = EditMap::with_ingress(self.ingress.clone(), output_info())
+            .ok_or(Exhaustion::Internal)?;
+        let passes = std::mem::take(&mut self.passes);
+        for (_, pass) in passes {
+            if pass.is_empty() {
+                let mut p = pass;
+                p.release(acct);
+            } else {
+                edit_map.push_pass(pass, acct)?;
             }
         }
+        acct.release_tracked_vec(&mut self.passes, &mut self.passes_cap);
+        acct.release_tracked_vec(&mut self.repair_violations, &mut self.repair_violations_cap);
         let repairs = edit_map.finish(acct)?;
         let materialized = if self.output_materialized {
             Some(std::mem::take(&mut self.output_buf.inner))
@@ -763,6 +840,8 @@ pub(crate) enum WholeOutcome {
 static EMPTY_PASS: Pass = Pass::new(RuleId::CR_V1);
 
 impl AdmitSink for WholeSink<'_> {
+    type OutGuard<'p> = ();
+
     const USE_STREAM_FAST_PATH: bool = false;
 
     fn on_pass_edit(
@@ -789,11 +868,7 @@ impl AdmitSink for WholeSink<'_> {
         if let Some(flag) = self.stage_has_edit.get_mut(slot) {
             *flag = true;
         }
-        let pass = match self.passes.get_mut(slot) {
-            Some(Some(p)) => p,
-            Some(empty) => empty.insert(Pass::new(rule)),
-            None => return Err(Exhaustion::Internal),
-        };
+        let pass = self.get_or_insert_pass(slot, rule, acct)?;
         pass.push(s..e, o, replacement, prefix, suffix, acct)
     }
 
@@ -816,11 +891,7 @@ impl AdmitSink for WholeSink<'_> {
         if let Some(flag) = self.stage_has_edit.get_mut(slot) {
             *flag = true;
         }
-        let pass = match self.passes.get_mut(slot) {
-            Some(Some(p)) => p,
-            Some(empty) => empty.insert(Pass::new(rule)),
-            None => return Err(Exhaustion::Internal),
-        };
+        let pass = self.get_or_insert_pass(slot, rule, acct)?;
         pass.push_delete_repeat(s, scalar.len_utf8(), count, o, acct)
     }
 
@@ -838,16 +909,18 @@ impl AdmitSink for WholeSink<'_> {
         if has_edit && out_len > self.options.output_bytes() {
             let _ = self.on_output_cap_exceeded(stage_idx);
         }
-        if let Some(pass_opt) = self.passes.get_mut(slot)
-            && let Some(pass) = pass_opt.take()
+        if let Some(pos) = self.passes.iter().position(|(s, _)| *s == slot)
+            && let Some(entry) = self.passes.get_mut(pos)
         {
-            if pass.is_empty() {
-                let mut p = pass;
+            if entry.1.is_empty() {
+                let (_, mut p) = self.passes.remove(pos);
                 p.release(acct);
             } else {
                 let il = usize::try_from(in_len).map_err(|_| Exhaustion::Internal)?;
                 let ol = usize::try_from(out_len).map_err(|_| Exhaustion::Internal)?;
-                *pass_opt = Some(pass.finish(il, ol)?);
+                let (_, pass) = self.passes.remove(pos);
+                let finished = pass.finish(il, ol)?;
+                self.passes.insert(pos, (slot, finished));
             }
         }
         Ok(())
@@ -1046,12 +1119,31 @@ impl AdmitSink for WholeSink<'_> {
             }
             _ => None,
         };
-        let slot = self
+        let violations = if let Some(pos) = self
             .repair_violations
-            .get_mut(stage_idx)
-            .ok_or(Exhaustion::Internal)?;
-        let violations =
-            slot.get_or_insert_with(|| Violations::new(CheckPoint::Repair(rule), self.witnesses));
+            .iter()
+            .position(|(s, _)| *s == stage_idx)
+        {
+            &mut self
+                .repair_violations
+                .get_mut(pos)
+                .ok_or(Exhaustion::Internal)?
+                .1
+        } else {
+            acct.push_tracked(
+                &mut self.repair_violations,
+                &mut self.repair_violations_cap,
+                (
+                    stage_idx,
+                    Violations::new(CheckPoint::Repair(rule), self.witnesses),
+                ),
+            )?;
+            &mut self
+                .repair_violations
+                .last_mut()
+                .ok_or(Exhaustion::Internal)?
+                .1
+        };
         violations.push_edited(
             Reason::RepairConflict {
                 id: rule,
@@ -1522,6 +1614,8 @@ impl<'w> StreamSink<'w> {
 }
 
 impl AdmitSink for StreamSink<'_> {
+    type OutGuard<'p> = Option<FusedDispatcher<'p>>;
+
     fn on_pass_edit(
         &mut self,
         stage_idx: usize,
@@ -1730,11 +1824,88 @@ impl PendingConflicts {
     }
 }
 
+/// Sparse, lazily allocated, metered table of per-stage [`StreamingSegCheck`] instances so
+/// `PrelimStage` stays compact on the stack.
+struct SegTable {
+    entries: Vec<(usize, StreamingSegCheck)>,
+    cap: usize,
+}
+
+impl SegTable {
+    const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            cap: 0,
+        }
+    }
+
+    #[inline]
+    fn get_mut(&mut self, stage_idx: usize) -> Option<&mut StreamingSegCheck> {
+        self.entries
+            .iter_mut()
+            .find(|(idx, _)| *idx == stage_idx)
+            .map(|(_, seg)| seg)
+    }
+
+    fn ensure_active(
+        &mut self,
+        edition: Edition,
+        stage_idx: usize,
+        state: &StageState,
+        in_start: u64,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        if !state.needs_seg {
+            return Ok(());
+        }
+        let seg = if let Some(pos) = self.entries.iter().position(|(idx, _)| *idx == stage_idx) {
+            &mut self.entries.get_mut(pos).ok_or(Exhaustion::Internal)?.1
+        } else {
+            acct.push_tracked(
+                &mut self.entries,
+                &mut self.cap,
+                (stage_idx, StreamingSegCheck::new(edition)),
+            )?;
+            &mut self.entries.last_mut().ok_or(Exhaustion::Internal)?.1
+        };
+        if !seg.is_active() {
+            let prev_span = (in_start > state.prefix_cluster_start)
+                .then_some(state.prefix_cluster_start..in_start);
+            seg.activate_from(
+                state.prefix_b,
+                state.prefix_cluster_start,
+                in_start,
+                prev_span,
+            );
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn all_settled(&self) -> bool {
+        self.entries
+            .iter()
+            .all(|(_, seg)| seg.is_settled_for_boring())
+    }
+
+    #[inline]
+    fn sync_boring_run(&mut self, synced: u16, len_u64: u64, last_char: char) {
+        for (idx, seg) in &mut self.entries {
+            if *idx < 16 && (synced & (1u16 << *idx)) == 0 {
+                seg.sync_boring_run(len_u64, last_char);
+            }
+        }
+    }
+
+    fn release(&mut self, acct: &mut Accounting<'_>) {
+        acct.release_tracked_vec(&mut self.entries, &mut self.cap);
+    }
+}
+
 struct StageState {
     rule: RuleId,
     /// `prelim_bit(rule)`, the stage's bit in a trigger mask.
     bit: u16,
-    seg: Option<StreamingSegCheck>,
     ctx: RepairContext,
     in_offset: u64,
     out_offset: u64,
@@ -1747,25 +1918,6 @@ struct StageState {
 }
 
 impl StageState {
-    fn ensure_seg_active(&mut self, edition: Edition, in_start: u64) {
-        if !self.needs_seg {
-            return;
-        }
-        let seg = self
-            .seg
-            .get_or_insert_with(|| StreamingSegCheck::new(edition));
-        if !seg.is_active() {
-            let prev_span = (in_start > self.prefix_cluster_start)
-                .then_some(self.prefix_cluster_start..in_start);
-            seg.activate_from(
-                self.prefix_b,
-                self.prefix_cluster_start,
-                in_start,
-                prev_span,
-            );
-        }
-    }
-
     fn advance_prefix_str(&mut self, edition: Edition, in_start: u64, text: &str) {
         if !self.needs_seg || self.any_edit {
             return;
@@ -1861,7 +2013,6 @@ impl PrelimStage {
             state: StageState {
                 rule,
                 bit: prelim_bit(rule),
-                seg: None,
                 ctx: RepairContext::new(),
                 in_offset: 0,
                 out_offset: 0,
@@ -1881,25 +2032,9 @@ impl PrelimStage {
         }
     }
 
-    fn sync_clean_ascii(&mut self, offset: u64, last3: [Option<char>; 3]) {
-        self.state.in_offset = offset;
-        self.state.out_offset = offset;
-        self.state.ctx.sync_clean_ascii(offset > 0, last3);
-        if offset > 0 {
-            self.state.needs_seed = true;
-        }
-        self.sync_repair_clean_ascii(offset);
-        if let Some(last) = last3[2]
-            && self.state.needs_seg
-        {
-            let _ = self.state.prefix_b.starts_cluster(last);
-            self.state.prefix_cluster_start = offset.saturating_sub(1);
-        }
-    }
-
-    /// The repair machine's part of [`Self::sync_clean_ascii`], for a stage whose state the
+    /// The repair machine's part of [`LeadState::sync_boring_run`], for a stage whose state the
     /// [`LeadState`] keeps.
-    fn sync_repair_clean_ascii(&mut self, offset: u64) {
+    fn sync_repair_boring_run(&mut self, offset: u64) {
         if let PrelimRepair::OuterWhitespace(m) = &mut self.repair
             && offset > 0
         {
@@ -1950,20 +2085,18 @@ impl LeadState {
         self.ctx.advance(ch, is_mark, Start::Later);
     }
 
-    /// What [`PrelimStage::sync_clean_ascii`] does to the state of a stage that tracks a prefix.
-    fn sync_clean_ascii(&mut self, offset: u64, last3: [Option<char>; 3]) {
+    /// What [`PrelimStage::sync_boring_run`] does to the state of a stage that tracks a prefix.
+    fn sync_boring_run(&mut self, offset: u64, tail: &BoringTailCtx) {
         self.offset = offset;
-        self.ctx.sync_clean_ascii(offset > 0, last3);
-        if let Some(last) = last3[2] {
-            let _ = self.prefix_b.starts_cluster(last);
-            self.prefix_cluster_start = offset.saturating_sub(1);
-        }
+        self.ctx.sync_boring_run(offset > 0, tail);
+        let last = tail.last_char;
+        let _ = self.prefix_b.starts_cluster(last);
+        self.prefix_cluster_start = offset.saturating_sub(last.len_utf8() as u64);
     }
 
     /// Whether `state` is exactly what this lead holds, so the stage can share it from here on.
     fn matches(&self, state: &StageState) -> bool {
         !state.any_edit
-            && state.seg.is_none()
             && state.in_offset == self.offset
             && state.out_offset == self.offset
             && state.ctx == self.ctx
@@ -2031,13 +2164,18 @@ struct PipelineTail<'p, S: AdmitSink> {
     cand_dispatcher: FusedDispatcher<'p>,
     cand_post_mask: u64,
     non_nfc: Option<NonNfcRepair>,
-    /// The output guards after NFC, fed alongside unless `out_deferred`.
-    out_dispatcher: Option<FusedDispatcher<'p>>,
+    /// The output guards after NFC, fed alongside unless `out_deferred` (in which case this stays
+    /// `None` until `nfc_changed` triggers lazy construction at finish). Zero-sized `()` for
+    /// sinks whose output is kept and checked at finish.
+    out_dispatcher: S::OutGuard<'p>,
     /// With a sink that keeps the output, the output guards run once over it at the end, and
     /// only when they can count: not after a candidate refusal, and, while NFC changed nothing,
     /// only the repair postconditions (`out_post_mask`), since the output is then the candidate
     /// and the other guards are the candidate guards from the same start, which found nothing.
     out_deferred: bool,
+    /// Saved output guard mask and repertoire flag for lazy `out_dispatcher` construction.
+    out_mask: u64,
+    out_has_rep: bool,
     /// The start the output guards read from, for the postconditions run alone.
     out_start: Start,
     out_post_mask: u64,
@@ -2050,23 +2188,10 @@ struct PipelineTail<'p, S: AdmitSink> {
     count_deferred: bool,
     sink: S,
     cand_pruned: bool,
-    // Fast-path ASCII trailing state for `StreamSink`.
-    fast_mode: Option<PresetId>,
-    fast_active: bool,
-    fast_pending_cr: bool,
-    fast_pending_spaces: u64,
-    fast_held_ascii: Option<u8>,
-    /// The last three bytes the fast path took, oldest first, in whichever chunks it took them.
-    fast_last3: [Option<char>; 3],
-    /// The word the bytes the fast path took end in: where its first letter starts and its last
-    /// letter ends.
-    fast_word: Option<(usize, usize)>,
-    /// Whether the full path may skim a run of clean ASCII past the rules (see
-    /// `find_clean_ascii_run`).
-    can_reenter_ascii: bool,
-    /// Whether that run may hold line feeds and repeated spaces: the policy permits line breaks,
-    /// controls and repeated spaces.
-    ascii_prose_mode: bool,
+    /// Whether the engine may skim boring runs using `policy.plan().skim`.
+    can_skim_boring: bool,
+    /// Last scalar seen by the candidate stream (used for `prev_char` when entering the skim).
+    last_char: Option<char>,
 }
 
 impl<'p, S: AdmitSink> PipelineTail<'p, S> {
@@ -2153,7 +2278,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
     /// start, before which nothing reached the output.
     fn set_out_start(&mut self, start: Start) {
         self.out_start = start;
-        if let Some(out) = &mut self.out_dispatcher {
+        if let Some(out) = self.out_dispatcher.as_mut() {
             out.set_start(start);
         }
     }
@@ -2172,11 +2297,23 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         if u64::try_from(len).ok() != Some(self.out_offset) {
             return Err(Exhaustion::Internal);
         }
+        let mut lazy_out;
         let mut post_only;
         let out_d = if self.nfc_changed {
-            match &mut self.out_dispatcher {
+            match self.out_dispatcher.as_mut() {
                 Some(out_d) => out_d,
-                None => return Ok(()),
+                None => {
+                    let out_rep = self
+                        .out_has_rep
+                        .then(|| (self.policy.repertoire(), self.policy.plan().delegated));
+                    lazy_out = FusedDispatcher::with_repertoire(
+                        self.edition,
+                        self.out_start,
+                        self.out_mask,
+                        out_rep,
+                    );
+                    &mut lazy_out
+                }
             }
         } else if self.out_post_mask != 0 {
             post_only = FusedDispatcher::with_repertoire(
@@ -2195,6 +2332,11 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         let mut events: Vec<(PolicyMatcher, Range<usize>, MatchKind)> = Vec::new();
         let mut events_cap = 0usize;
         let mut at = 0usize;
+        let mut last_ch: Option<char> = None;
+        let skim = &self.policy.plan().skim;
+        // The skim waits until the scalars a skim gave back are scanned (`BoringRunResult::scanned`).
+        let mut skim_from = 0usize;
+        let edition = self.edition;
         let result = (|| -> Result<(), Exhaustion> {
             while at < len {
                 let text = self.sink.output_so_far().ok_or(Exhaustion::Internal)?;
@@ -2202,13 +2344,60 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 while !text.is_char_boundary(end) {
                     end += 1;
                 }
-                let slice = text.get(at..end).ok_or(Exhaustion::Internal)?;
-                out_d.feed_str(slice, acct, &mut |m, ev, a| {
-                    if let Event::Complete { span, kind, .. } = ev {
-                        a.push_tracked(&mut events, &mut events_cap, (m, span, kind))?;
+                let mut pos = at;
+                while pos < end {
+                    let can_skim = pos >= skim_from
+                        && (out_d.boring_skim_word_state().is_some()
+                            || (pos == 0 && out_d.is_idle_for_review_skim()));
+                    if can_skim && let Some(rem) = text.get(pos..end) {
+                        let prior_word = out_d.boring_skim_word_state().flatten();
+                        let res = skim.skim_boring_run(
+                            edition,
+                            rem.as_bytes(),
+                            pos == 0,
+                            pos,
+                            last_ch,
+                            prior_word,
+                            false,
+                        );
+                        skim_from = pos + res.scanned;
+                        if res.consumed > 0
+                            && (pos == 0 || res.scalars >= 2)
+                            && let Some(ref tail_ctx) = res.tail
+                            && let Some(run_s) = rem.get(..res.consumed)
+                        {
+                            let first_ch = run_s.chars().next().unwrap_or(tail_ctx.last_char);
+                            pos += res.consumed;
+                            let _ = out_d.sync_after_boring_run(
+                                pos,
+                                tail_ctx,
+                                first_ch,
+                                res.scalars,
+                                res.word,
+                            );
+                            last_ch = Some(tail_ctx.last_char);
+                            continue;
+                        }
                     }
-                    Ok(())
-                })?;
+                    let Some(ch) = text.get(pos..end).and_then(|s| s.chars().next()) else {
+                        break;
+                    };
+                    let step = ch.len_utf8();
+                    let _ = out_d.step_scalar_with_facts(
+                        ch,
+                        pos,
+                        pos + step,
+                        acct,
+                        &mut |m, ev, a| {
+                            if let Event::Complete { span, kind, .. } = ev {
+                                a.push_tracked(&mut events, &mut events_cap, (m, span, kind))?;
+                            }
+                            Ok(())
+                        },
+                    )?;
+                    last_ch = Some(ch);
+                    pos += step;
+                }
                 for (m, span, kind) in events.drain(..) {
                     Self::emit_out_event(
                         out_post_mask,
@@ -2237,7 +2426,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
     ) -> Result<(), Exhaustion> {
         if S::USE_STREAM_FAST_PATH
             && !self.out_deferred
-            && let Some(out_d) = &mut self.out_dispatcher
+            && let Some(out_d) = self.out_dispatcher.as_mut()
         {
             let out_post_mask = self.out_post_mask;
             let sink = &mut self.sink;
@@ -2264,7 +2453,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         let end = at.wrapping_add(s.len());
         if S::USE_STREAM_FAST_PATH
             && !self.out_deferred
-            && let Some(out_d) = &mut self.out_dispatcher
+            && let Some(out_d) = self.out_dispatcher.as_mut()
         {
             let out_post_mask = self.out_post_mask;
             let sink = &mut self.sink;
@@ -2289,7 +2478,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
             return Ok(());
         }
         if !self.out_deferred
-            && let Some(out_d) = &mut self.out_dispatcher
+            && let Some(out_d) = self.out_dispatcher.as_mut()
         {
             let mut buf = [0u8; 4];
             let s = scalar.encode_utf8(&mut buf);
@@ -2346,7 +2535,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 )?;
                 if S::USE_STREAM_FAST_PATH
                     && !self.out_deferred
-                    && let Some(out_d) = &mut self.out_dispatcher
+                    && let Some(out_d) = self.out_dispatcher.as_mut()
                 {
                     let out_post_mask = self.out_post_mask;
                     let sink = &mut self.sink;
@@ -2437,6 +2626,9 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
             &mut |m, ev, a| Self::emit_cand_event(cand_post_mask, stages_len, sink, m, ev, a),
         )?;
         self.cand_offset = self.cand_offset.saturating_add(step as u64);
+        if !self.count_deferred && !self.sink.has_candidate_refusal() {
+            self.counter.feed_scalar(ch);
+        }
         Ok(())
     }
 
@@ -2513,7 +2705,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         }
         if self.out_deferred {
             self.run_deferred_out_guards(acct)?;
-        } else if let Some(out_d) = &mut self.out_dispatcher {
+        } else if let Some(out_d) = self.out_dispatcher.as_mut() {
             let out_post_mask = self.out_post_mask;
             let sink = &mut self.sink;
             out_d.finish(acct, &mut |m, ev, a| {
@@ -2572,6 +2764,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
 #[inline]
 fn bypass_stage<S: AdmitSink>(
     stage: &mut PrelimStage,
+    segs: &mut SegTable,
     stage_idx: usize,
     stage_start: Start,
     ch: char,
@@ -2584,7 +2777,7 @@ fn bypass_stage<S: AdmitSink>(
     let s = stage.state.in_offset;
     stage.state.in_offset = s.saturating_add(step);
     stage.state.out_offset = stage.state.out_offset.saturating_add(step);
-    if let Some(seg) = &mut stage.state.seg {
+    if let Some(seg) = segs.get_mut(stage_idx) {
         let mut buf = [0u8; 4];
         let mut on_conflict =
             |conf: RepairConflict, a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
@@ -2609,6 +2802,7 @@ fn bypass_stage<S: AdmitSink>(
 fn run_stage<S: AdmitSink>(
     edition: Edition,
     stages: &mut [Option<PrelimStage>],
+    segs: &mut SegTable,
     rel: usize,
     stage_idx: usize,
     stage_start: Start,
@@ -2630,7 +2824,7 @@ fn run_stage<S: AdmitSink>(
     let prev_non_mark = state.ctx.prev_non_mark;
     let mut pending = PendingConflicts::new();
     let mut emit = |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-        handle_stage_chunk(edition, state, rest, stage_idx, c, tail, a)
+        handle_stage_chunk(edition, state, rest, segs, stage_idx, c, tail, a)
     };
     let mut on_conflict =
         |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
@@ -2669,6 +2863,7 @@ fn run_stage<S: AdmitSink>(
 fn forward_scalar_from<S: AdmitSink>(
     edition: Edition,
     stages: &mut [Option<PrelimStage>],
+    segs: &mut SegTable,
     base_idx: usize,
     ch: char,
     facts: ScalarFacts,
@@ -2690,12 +2885,13 @@ fn forward_scalar_from<S: AdmitSink>(
             continue;
         };
         if stage.bypasses(trig) {
-            bypass_stage(stage, stage_idx, stage_start, ch, facts, tail, acct)?;
+            bypass_stage(stage, segs, stage_idx, stage_start, ch, facts, tail, acct)?;
             continue;
         }
         return run_stage(
             edition,
             stages,
+            segs,
             rel,
             stage_idx,
             stage_start,
@@ -2714,6 +2910,7 @@ fn forward_scalar_from<S: AdmitSink>(
 fn forward_input_scalar<S: AdmitSink>(
     edition: Edition,
     stages: &mut [Option<PrelimStage>],
+    segs: &mut SegTable,
     lead: &mut LeadState,
     synced: &mut u16,
     ch: char,
@@ -2758,7 +2955,7 @@ fn forward_input_scalar<S: AdmitSink>(
                 *synced |= bit;
             } else {
                 prior_unedited &= !stage.state.any_edit;
-                bypass_stage(stage, rel, stage_start, ch, facts, tail, acct)?;
+                bypass_stage(stage, segs, rel, stage_start, ch, facts, tail, acct)?;
             }
             continue;
         } else {
@@ -2767,6 +2964,7 @@ fn forward_input_scalar<S: AdmitSink>(
         run_stage(
             edition,
             stages,
+            segs,
             rel,
             rel,
             stage_start,
@@ -2788,6 +2986,7 @@ fn forward_input_scalar<S: AdmitSink>(
 fn forward_from<S: AdmitSink>(
     edition: Edition,
     stages: &mut [Option<PrelimStage>],
+    segs: &mut SegTable,
     stage_idx: usize,
     chunk: RepairChunk<'_>,
     tail: &mut PipelineTail<'_, S>,
@@ -2807,21 +3006,21 @@ fn forward_from<S: AdmitSink>(
         RepairChunk::Keep { text, .. } => {
             for ch in text.chars() {
                 let facts = ScalarFacts::of(edition, ch);
-                forward_scalar_from(edition, stages, stage_idx, ch, facts, tail, acct)?;
+                forward_scalar_from(edition, stages, segs, stage_idx, ch, facts, tail, acct)?;
             }
             Ok(())
         }
         RepairChunk::KeepRepeat { scalar, count, .. } => {
             let facts = ScalarFacts::of(edition, scalar);
             for _ in 0..count {
-                forward_scalar_from(edition, stages, stage_idx, scalar, facts, tail, acct)?;
+                forward_scalar_from(edition, stages, segs, stage_idx, scalar, facts, tail, acct)?;
             }
             Ok(())
         }
         RepairChunk::Edit { replacement, .. } => {
             for ch in replacement.chars() {
                 let facts = ScalarFacts::of(edition, ch);
-                forward_scalar_from(edition, stages, stage_idx, ch, facts, tail, acct)?;
+                forward_scalar_from(edition, stages, segs, stage_idx, ch, facts, tail, acct)?;
             }
             Ok(())
         }
@@ -2833,6 +3032,7 @@ fn handle_stage_chunk<S: AdmitSink>(
     edition: Edition,
     stage: &mut StageState,
     rest: &mut [Option<PrelimStage>],
+    segs: &mut SegTable,
     stage_idx: usize,
     chunk: RepairChunk<'_>,
     tail: &mut PipelineTail<'_, S>,
@@ -2841,7 +3041,7 @@ fn handle_stage_chunk<S: AdmitSink>(
     let rule = stage.rule;
     match chunk {
         RepairChunk::Keep { in_start, text, .. } => {
-            if let Some(seg) = &mut stage.seg {
+            if let Some(seg) = segs.get_mut(stage_idx) {
                 let mut on_conflict =
                     |conf: RepairConflict, a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
                         tail.sink.on_repair_conflict(stage_idx, rule, conf, a)
@@ -2851,14 +3051,14 @@ fn handle_stage_chunk<S: AdmitSink>(
                 stage.advance_prefix_str(edition, in_start, text);
             }
             stage.out_offset = stage.out_offset.saturating_add(text.len() as u64);
-            forward_from(edition, rest, stage_idx + 1, chunk, tail, acct)
+            forward_from(edition, rest, segs, stage_idx + 1, chunk, tail, acct)
         }
         RepairChunk::KeepRepeat {
             in_start,
             scalar,
             count,
         } => {
-            if let Some(seg) = &mut stage.seg {
+            if let Some(seg) = segs.get_mut(stage_idx) {
                 let mut on_conflict =
                     |conf: RepairConflict, a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
                         tail.sink.on_repair_conflict(stage_idx, rule, conf, a)
@@ -2870,7 +3070,7 @@ fn handle_stage_chunk<S: AdmitSink>(
             stage.out_offset = stage
                 .out_offset
                 .saturating_add(count.saturating_mul(scalar.len_utf8() as u64));
-            forward_from(edition, rest, stage_idx + 1, chunk, tail, acct)
+            forward_from(edition, rest, segs, stage_idx + 1, chunk, tail, acct)
         }
         RepairChunk::Edit {
             in_start,
@@ -2888,8 +3088,8 @@ fn handle_stage_chunk<S: AdmitSink>(
                 }
                 tail.set_start(Start::Later);
             }
-            stage.ensure_seg_active(edition, in_start);
-            if let Some(seg) = &mut stage.seg {
+            segs.ensure_active(edition, stage_idx, stage, in_start, acct)?;
+            if let Some(seg) = segs.get_mut(stage_idx) {
                 let mut ch_buf = [0u8; 4];
                 let before_s = before_char.map_or("", |c| c.encode_utf8(&mut ch_buf));
                 let mut on_conflict =
@@ -2918,7 +3118,7 @@ fn handle_stage_chunk<S: AdmitSink>(
                 acct,
             )?;
             stage.out_offset = stage.out_offset.saturating_add(replacement.len() as u64);
-            forward_from(edition, rest, stage_idx + 1, chunk, tail, acct)
+            forward_from(edition, rest, segs, stage_idx + 1, chunk, tail, acct)
         }
         RepairChunk::DeleteRepeat {
             in_start,
@@ -2933,8 +3133,8 @@ fn handle_stage_chunk<S: AdmitSink>(
                 }
                 tail.set_start(Start::Later);
             }
-            stage.ensure_seg_active(edition, in_start);
-            if let Some(seg) = &mut stage.seg {
+            segs.ensure_active(edition, stage_idx, stage, in_start, acct)?;
+            if let Some(seg) = segs.get_mut(stage_idx) {
                 let mut on_conflict =
                     |conf: RepairConflict, a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
                         tail.sink.on_repair_conflict(stage_idx, rule, conf, a)
@@ -2953,6 +3153,7 @@ pub(crate) struct AdmitEngine<'p, S: AdmitSink> {
     edition: Edition,
     stages: [Option<PrelimStage>; MAX_PRELIM],
     stages_len: usize,
+    segs: SegTable,
     /// The state the stages in `synced` share.
     lead: LeadState,
     /// Bit `i` set: stage `i` reads its context, offsets and prefix from `lead`, not its own.
@@ -2961,27 +3162,16 @@ pub(crate) struct AdmitEngine<'p, S: AdmitSink> {
 }
 
 impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
+    #[inline(always)]
     pub(crate) fn new(
         policy: &'p Policy,
         start_mode: Start,
         fast_path_enabled: bool,
         sink: S,
-    ) -> Result<Self, Exhaustion> {
+    ) -> Self {
         let plan = policy.plan();
         let edition = plan.edition;
         let repertoire = policy.repertoire();
-        let mut stages: [Option<PrelimStage>; MAX_PRELIM] = [const { None }; MAX_PRELIM];
-        let mut stages_len = 0usize;
-        let mut enabled_prelim_mask = 0u16;
-        for rule in plan.prelim_repairs() {
-            enabled_prelim_mask |= prelim_bit(rule);
-            if let Some(stage) = PrelimStage::new(edition, rule, start_mode)
-                && let Some(slot) = stages.get_mut(stages_len)
-            {
-                *slot = Some(stage);
-                stages_len += 1;
-            }
-        }
 
         let mut cand_mask = 0u64;
         let mut cand_post_mask = 0u64;
@@ -2990,9 +3180,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             match entry.matcher {
                 PolicyMatcher::Rule(rule) => cand_mask |= matchers::rule_bit(rule),
                 PolicyMatcher::Repertoire => {
-                    if repertoire.is_unrestricted() {
-                        return Err(Exhaustion::Internal);
-                    }
+                    debug_assert!(!repertoire.is_unrestricted());
                     cand_rep = Some((repertoire, plan.delegated));
                 }
             }
@@ -3007,26 +3195,14 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             }
         }
 
-        let ascii_admits_latin = repertoire
-            .pack_set()
-            .is_none_or(|p| p.contains(PackId::LATIN_TEXT_V1));
-        // Clean ASCII is in the repertoire, so the full path may skim it (`find_clean_ascii_run`).
-        let can_reenter_ascii = fast_path_enabled
-            && (repertoire.is_unrestricted() || repertoire.pack_set().is_some())
-            && ascii_admits_latin;
-        let ascii_prose_mode = policy.action(RuleId::LINE_BREAKS_V1) == crate::Action::Permit
-            && policy.action(RuleId::CONTROLS_V1) == crate::Action::Permit
-            && policy.action(RuleId::REPEATED_SPACES_V1) == crate::Action::Permit;
-        let fast_mode = if S::USE_STREAM_FAST_PATH && can_reenter_ascii {
-            plan.clean_field_kind
-        } else {
-            None
-        };
+        let can_skim_boring = fast_path_enabled;
 
         let mut out_mask = 0u64;
         let mut out_post_mask = 0u64;
         let mut out_rep = None;
-        let out_dispatcher = if plan.repair_nfc {
+        let mut out_has_rep = false;
+        let out_deferred = S::KEEPS_OUTPUT && plan.repair_nfc;
+        let out_dispatcher = S::OutGuard::from_opt(if plan.repair_nfc {
             for entry in plan.output_matchers_after_nfc() {
                 match entry.matcher {
                     PolicyMatcher::Rule(rule) => {
@@ -3037,46 +3213,50 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                         }
                     }
                     PolicyMatcher::Repertoire => {
-                        if repertoire.is_unrestricted() {
-                            return Err(Exhaustion::Internal);
-                        }
+                        debug_assert!(!repertoire.is_unrestricted());
                         out_rep = Some((repertoire, plan.delegated));
+                        out_has_rep = true;
                     }
                 }
             }
-            Some(FusedDispatcher::with_repertoire(
-                edition, start_mode, out_mask, out_rep,
-            ))
+            if out_deferred {
+                None
+            } else {
+                Some(FusedDispatcher::with_repertoire(
+                    edition, start_mode, out_mask, out_rep,
+                ))
+            }
         } else {
             None
-        };
+        });
 
         let cand_dispatcher =
             FusedDispatcher::with_repertoire(edition, start_mode, cand_mask, cand_rep);
         let non_nfc = plan.repair_nfc.then(|| NonNfcRepair::new(edition));
-        // The fast path syncs the output guards past clean ASCII instead of feeding them, so a
-        // deferred run could not replay it.
-        let out_deferred = S::KEEPS_OUTPUT && out_dispatcher.is_some() && fast_mode.is_none();
-        let count_deferred = S::KEEPS_OUTPUT && fast_mode.is_none();
+        // Always count inline so skimmed runs never re-scan the entire output at finish.
+        let count_deferred = false;
 
-        Ok(Self {
+        let mut engine = Self {
             edition,
-            stages,
-            stages_len,
+            stages: [None, None, None, None, None, None, None, None, None, None],
+            stages_len: 0,
+            segs: SegTable::new(),
             lead: LeadState::new(edition),
-            synced: stage_mask(stages_len),
+            synced: 0,
             tail: PipelineTail {
                 edition,
                 policy,
-                stages_len,
+                stages_len: 0,
                 start_mode,
-                enabled_prelim_mask,
+                enabled_prelim_mask: 0,
                 repair_nfc: plan.repair_nfc,
                 cand_dispatcher,
                 cand_post_mask,
                 non_nfc,
                 out_dispatcher,
                 out_deferred,
+                out_mask,
+                out_has_rep,
                 out_start: start_mode,
                 out_post_mask,
                 cand_offset: 0,
@@ -3086,81 +3266,24 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 count_deferred,
                 sink,
                 cand_pruned: false,
-                fast_mode,
-                fast_active: fast_mode.is_some(),
-                fast_pending_cr: false,
-                fast_pending_spaces: 0,
-                fast_held_ascii: None,
-                fast_last3: [None; 3],
-                fast_word: None,
-                can_reenter_ascii,
-                ascii_prose_mode,
+                can_skim_boring,
+                last_char: None,
             },
-        })
-    }
-
-    fn flush_stream_fast_prefix(
-        &mut self,
-        text: &str,
-        acct: &mut Accounting<'_>,
-    ) -> Result<(), Exhaustion> {
-        if text.is_empty() {
-            return Ok(());
-        }
-        let len = text.len() as u64;
-        let base = usize::try_from(self.tail.cand_offset).unwrap_or(0);
-        self.tail.counter.feed_str(text);
-        self.tail.cand_offset = self.tail.cand_offset.saturating_add(len);
-        self.tail.out_offset = self.tail.out_offset.saturating_add(len);
-        let bytes = text.as_bytes();
-        self.tail.fast_last3 = roll_last3(self.tail.fast_last3, bytes);
-        self.tail.fast_word = ascii_word_after(self.tail.fast_word, bytes, base);
-        self.tail.sink.on_candidate_keep(text);
-        self.tail.sink.on_output_keep(text, false, acct)
-    }
-
-    fn exit_fast_path(&mut self, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
-        self.tail.fast_active = false;
-        let offset = self.tail.cand_offset;
-        let last_bytes = self.tail.fast_last3;
-        // Leaving before the fast path took a byte leaves every stage as new; a sync would tell
-        // them a nonblank prefix passed, and `blank@1` would then miss a blank-only field.
-        if offset > 0 {
-            for (rel, st) in self.stages.iter_mut().take(self.stages_len).enumerate() {
-                let Some(st) = st else { continue };
-                if self.synced & (1u16 << rel) != 0 {
-                    st.sync_repair_clean_ascii(offset);
-                } else {
-                    st.sync_clean_ascii(offset, last_bytes);
-                }
-            }
-            self.lead.sync_clean_ascii(offset, last_bytes);
-            let word = self.tail.fast_word;
-            self.tail.cand_dispatcher.sync_after_clean_ascii(
-                usize::try_from(offset).unwrap_or(0),
-                last_bytes,
-                word,
-            );
-            if let Some(out) = &mut self.tail.out_dispatcher {
-                out.sync_after_clean_ascii(usize::try_from(offset).unwrap_or(0), last_bytes, word);
+        };
+        let mut enabled_prelim_mask = 0u16;
+        for rule in plan.prelim_repairs() {
+            enabled_prelim_mask |= prelim_bit(rule);
+            if let Some(stage) = PrelimStage::new(edition, rule, start_mode)
+                && let Some(slot) = engine.stages.get_mut(engine.stages_len)
+            {
+                *slot = Some(stage);
+                engine.stages_len += 1;
             }
         }
-        // Flush any held trailing spaces (prose@1/label@1) or pending CR (source@1) through Tier 3.
-        if self.tail.fast_pending_cr {
-            self.tail.fast_pending_cr = false;
-            self.feed_scalar_cold('\r', acct)?;
-        }
-        if self.tail.fast_pending_spaces > 0 {
-            let count = self.tail.fast_pending_spaces;
-            self.tail.fast_pending_spaces = 0;
-            for _ in 0..count {
-                self.feed_scalar_cold(' ', acct)?;
-            }
-        }
-        if let Some(b) = self.tail.fast_held_ascii.take() {
-            self.feed_scalar_cold(char::from(b), acct)?;
-        }
-        Ok(())
+        engine.tail.enabled_prelim_mask = enabled_prelim_mask;
+        engine.tail.stages_len = engine.stages_len;
+        engine.synced = stage_mask(engine.stages_len);
+        engine
     }
 
     fn feed_scalar_cold(&mut self, ch: char, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
@@ -3169,226 +3292,66 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         forward_input_scalar(
             self.edition,
             stages,
+            &mut self.segs,
             &mut self.lead,
             &mut self.synced,
             ch,
             facts,
             &mut self.tail,
             acct,
-        )
+        )?;
+        self.tail.last_char = Some(ch);
+        Ok(())
     }
 
     pub(crate) fn feed_str(
         &mut self,
-        mut text: &str,
+        text: &str,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
         if text.is_empty() {
             return Ok(());
         }
-        if S::USE_STREAM_FAST_PATH
-            && self.tail.fast_active
-            && let Some(field) = self.tail.fast_mode
-        {
-            let bytes = text.as_bytes();
-            let is_source = field == PresetId::SOURCE_V1;
-            let is_label = field == PresetId::LABEL_V1;
-            // Continue fast path across chunk boundaries when held trailing bytes are followed
-            // by clean ASCII that cannot pair badly with them.
-            if let Some(&b0) = bytes.first() {
-                if is_source && self.tail.fast_pending_cr && b0 == b'\n' {
-                    self.tail.fast_pending_cr = false;
-                    self.flush_stream_fast_prefix("\r", acct)?;
-                } else if !is_source && self.tail.fast_pending_spaces > 0 {
-                    // A space continues the held run, which may still end the line or text.
-                    let ok_after_sp = b0.wrapping_sub(33) <= 93;
-                    if ok_after_sp {
-                        let spaces = [b' '; 64];
-                        let sp_str = std::str::from_utf8(&spaces).unwrap_or("");
-                        let mut rem = self.tail.fast_pending_spaces;
-                        self.tail.fast_pending_spaces = 0;
-                        while rem > 0 {
-                            let take = usize::try_from(rem.min(64)).unwrap_or(64);
-                            self.flush_stream_fast_prefix(sp_str.get(..take).unwrap_or(""), acct)?;
-                            rem -= take as u64;
-                        }
-                    }
-                } else if !is_source && let Some(prev_b) = self.tail.fast_held_ascii {
-                    let ok_after = (b0.wrapping_sub(32) <= 94 || (!is_label && b0 == b'\n'))
-                        && !(is_label && prev_b == b' ' && b0 == b' ');
-                    if ok_after {
-                        self.tail.fast_held_ascii = None;
-                        let buf = [prev_b];
-                        let s = std::str::from_utf8(&buf).unwrap_or("");
-                        self.flush_stream_fast_prefix(s, acct)?;
-                    }
-                }
-            }
-            let mut clean_len = 0usize;
-            let mut consumed_end = 0usize;
-            if is_source {
-                if !self.tail.fast_pending_cr && !bytes.is_empty() {
-                    let b0 = bytes.first().copied().unwrap_or(0);
-                    if b0.wrapping_sub(32) <= 94 || b0 == b'\n' || b0 == b'\t' || b0 == b'\r' {
-                        let mut i = 1usize;
-                        while bytes.len() - i >= ASCII_BLOCK {
-                            let end = i + ASCII_BLOCK;
-                            let (Some(p), Some(c)) = (bytes.get(i - 1..end - 1), bytes.get(i..end))
-                            else {
-                                break;
-                            };
-                            let (bad, _) = reduce_pairs_source(p, c);
-                            if bad {
-                                break;
-                            }
-                            i = end;
-                        }
-                        if i < bytes.len()
-                            && let (Some(p), Some(c)) =
-                                (bytes.get(i - 1..bytes.len() - 1), bytes.get(i..))
-                            && !reduce_pairs_source(p, c).0
-                        {
-                            i = bytes.len();
-                        }
-                        clean_len = i;
-                        consumed_end = i;
-                        if clean_len > 0 && bytes.get(clean_len - 1) == Some(&b'\r') {
-                            clean_len -= 1;
-                            if i == bytes.len() {
-                                self.tail.fast_pending_cr = true;
-                            } else {
-                                // The scan failed in the block that starts with this CR's pair,
-                                // so the full path must read the CR.
-                                consumed_end = clean_len;
-                            }
-                        }
-                    }
-                }
-            } else {
-                // prose@1 / label@1: require clean ASCII block without leading space (label) or
-                // trailing space (held across chunk boundary).
-                let ok_start = if self.tail.cand_offset == 0 && is_label {
-                    bytes
-                        .first()
-                        .is_some_and(|&b| b != b' ' && b.wrapping_sub(33) <= 93)
-                } else {
-                    bytes
-                        .first()
-                        .is_some_and(|&b| b.wrapping_sub(32) <= 94 || (!is_label && b == b'\n'))
-                };
-                if ok_start
-                    && self.tail.fast_pending_spaces == 0
-                    && self.tail.fast_held_ascii.is_none()
-                {
-                    let mut i = 1usize;
-                    while bytes.len() - i >= ASCII_BLOCK {
-                        let end = i + ASCII_BLOCK;
-                        let (Some(p), Some(c)) = (bytes.get(i - 1..end - 1), bytes.get(i..end))
-                        else {
-                            break;
-                        };
-                        let bad = if is_label {
-                            reduce_pairs_label(p, c)
-                        } else {
-                            reduce_pairs_prose(p, c)
-                        };
-                        if bad {
-                            break;
-                        }
-                        i = end;
-                    }
-                    if i < bytes.len()
-                        && let (Some(p), Some(c)) =
-                            (bytes.get(i - 1..bytes.len() - 1), bytes.get(i..))
-                    {
-                        let bad = if is_label {
-                            reduce_pairs_label(p, c)
-                        } else {
-                            reduce_pairs_prose(p, c)
-                        };
-                        if !bad {
-                            i = bytes.len();
-                        }
-                    }
-                    clean_len = i;
-                    consumed_end = i;
-                    if i == bytes.len() {
-                        // Hold trailing spaces across chunk boundary for prose@1 / label@1.
-                        while clean_len > 0 && bytes.get(clean_len - 1) == Some(&b' ') {
-                            clean_len -= 1;
-                            self.tail.fast_pending_spaces += 1;
-                        }
-                        // Hold last non-space ASCII byte when NFC repair is enabled so a following
-                        // chunk starting with a combining mark merges cleanly.
-                        if self.tail.repair_nfc
-                            && self.tail.fast_pending_spaces == 0
-                            && clean_len > 0
-                            && let Some(&last) = bytes.get(clean_len - 1)
-                        {
-                            clean_len -= 1;
-                            self.tail.fast_held_ascii = Some(last);
-                        }
-                    } else {
-                        // Exiting mid-chunk: let trailing spaces (for whitespace/mark checks) and
-                        // the last ASCII byte (for NFC composition with a following combining mark)
-                        // flow directly into `feed_scalar_cold`.
-                        while clean_len > 0 && bytes.get(clean_len - 1) == Some(&b' ') {
-                            clean_len -= 1;
-                        }
-                        if self.tail.repair_nfc && clean_len > 0 {
-                            clean_len -= 1;
-                        }
-                        consumed_end = clean_len;
-                    }
-                }
-            }
-
-            if clean_len > 0 {
-                let prefix = text.get(..clean_len).unwrap_or("");
-                self.flush_stream_fast_prefix(prefix, acct)?;
-            }
-            text = text.get(consumed_end..).unwrap_or("");
-            if text.is_empty() {
-                return Ok(());
-            }
-
-            self.exit_fast_path(acct)?;
-        }
-
         // With no repair and a sink that keeps the output, the sink takes the text once.
-        let unrepaired =
-            self.stages_len == 0 && self.tail.non_nfc.is_none() && self.tail.count_deferred;
-        let mut chars = text.chars();
-        // A run too short to skim stopped at a byte the loop has not passed yet; the next try
-        // waits for a scalar that can be that byte.
-        let mut tried_ascii = false;
-        while let Some(ch) = chars.next() {
+        let unrepaired = self.stages_len == 0 && self.tail.non_nfc.is_none() && S::KEEPS_OUTPUT;
+        let mut rest = text;
+        // The skim waits until the scalars a skim gave back are fed (`BoringRunResult::scanned`).
+        let mut skim_from = 0usize;
+        while !rest.is_empty() {
+            let pos = text.len() - rest.len();
+            if pos >= skim_from && self.tail.can_skim_boring && self.can_skim_boring() {
+                let res = self.tail.policy.plan().skim.skim_boring_run(
+                    self.edition,
+                    rest.as_bytes(),
+                    self.tail.cand_offset == 0,
+                    usize::try_from(self.tail.cand_offset).unwrap_or(0),
+                    self.tail.last_char,
+                    self.tail.cand_dispatcher.boring_skim_word_state().flatten(),
+                    false,
+                );
+                skim_from = pos + res.scanned;
+                let worth_skim =
+                    res.consumed > 0 && (self.tail.cand_offset == 0 || res.scalars >= 2);
+                if worth_skim
+                    && let Some(run) = rest.get(..res.consumed)
+                    && self.skim_boring_run_apply(run, &res, !unrepaired, acct)?
+                {
+                    rest = rest.get(res.consumed..).unwrap_or("");
+                    continue;
+                }
+            }
+
+            let mut chars = rest.chars();
+            let Some(ch) = chars.next() else {
+                break;
+            };
             if unrepaired {
                 self.tail.push_unrepaired_scalar(ch, acct)?;
+                self.tail.last_char = Some(ch);
             } else {
                 self.feed_scalar_cold(ch, acct)?;
             }
-            if !ch.is_ascii() || matches!(ch, '\n' | '\t' | ' ') {
-                tried_ascii = false;
-            }
-            let rest = chars.as_str();
-            if self.tail.can_reenter_ascii
-                && !tried_ascii
-                && rest.as_bytes().get(..=MIN_SKIM).is_some_and(|head| {
-                    head.first().is_some_and(|&b| b.wrapping_sub(33) <= 93) && head.is_ascii()
-                })
-                && self.can_skim_ascii()
-            {
-                let len = find_clean_ascii_run(rest.as_bytes(), self.tail.ascii_prose_mode);
-                if let Some(run) = rest.get(..len)
-                    && len > 0
-                    && self.skim_clean_ascii(run, !unrepaired, acct)?
-                {
-                    chars = rest.get(len..).unwrap_or("").chars();
-                } else {
-                    tried_ascii = true;
-                }
-            }
+            rest = chars.as_str();
         }
         if unrepaired {
             self.tail.sink.on_candidate_keep(text);
@@ -3398,102 +3361,148 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         Ok(())
     }
 
-    /// Whether every stage and the candidate guards would pass a run of clean ASCII through
-    /// unchanged and come out of it in a state [`sync_state_clean_ascii`] can set: each repair
-    /// holds nothing, each grapheme check is settled, `non-nfc@1`'s repair holds at most a
-    /// starter, and the only guard with state is `mixed-script-words@1` inside a Latin word.
-    fn can_skim_ascii(&self) -> bool {
-        self.tail.cand_offset > 0
-            && self
-                .tail
-                .non_nfc
-                .as_ref()
-                .is_none_or(NonNfcRepair::is_ready_for_ascii)
-            && self.tail.cand_dispatcher.ascii_skim_word_state().is_some()
+    /// Whether every stage and the candidate guards would pass a boring run through unchanged and
+    /// come out of it in a state [`sync_state_boring_run`] can set: each repair holds nothing,
+    /// each grapheme check is settled, `non-nfc@1`'s repair holds at most a starter, and the only
+    /// guard with state is optionally `mixed-script-words@1` in a non-forked single-script or
+    /// Han/Kana word (or `blank@1` at offset 0).
+    fn can_skim_boring(&self) -> bool {
+        let cand_ok = self.tail.cand_dispatcher.boring_skim_word_state().is_some()
+            || (self.tail.cand_offset == 0 && self.tail.cand_dispatcher.is_idle_for_review_skim());
+        cand_ok
+            && (self.tail.cand_pruned
+                || self
+                    .tail
+                    .non_nfc
+                    .as_ref()
+                    .is_none_or(NonNfcRepair::is_ready_for_boring))
+            && self.segs.all_settled()
             && self
                 .stages
                 .iter()
                 .take(self.stages_len)
-                .flatten()
-                .all(|st| {
-                    st.repair.is_idle()
-                        && st
-                            .state
-                            .seg
-                            .as_ref()
-                            .is_none_or(StreamingSegCheck::is_settled_for_ascii)
+                .enumerate()
+                .all(|(rel, st)| {
+                    if (self.synced & (1u16 << rel)) != 0 {
+                        return true;
+                    }
+                    st.as_ref().is_none_or(|s| s.repair.is_idle())
                 })
     }
 
-    /// Pass `run`, clean ASCII that [`Self::can_skim_ascii`] allows, through every stage and
-    /// guard without running them, and set their state to what reading it would leave; with
-    /// `keep`, give it to the sink too. Returns false, having skimmed nothing, if the live output
-    /// guards cannot skim it.
-    fn skim_clean_ascii(
+    /// Apply a skimmed boring prefix `run` to every stage, dispatcher, counter, and (if `keep`)
+    /// sink. Returns `false`, having applied nothing, if live output guards cannot skim it.
+    fn skim_boring_run_apply(
         &mut self,
         run: &str,
+        res: &crate::compiled_skim::BoringRunResult,
         keep: bool,
         acct: &mut Accounting<'_>,
     ) -> Result<bool, Exhaustion> {
+        let Some(ref tail_ctx) = res.tail else {
+            return Ok(false);
+        };
         let emit_output = !self.tail.cand_pruned && !self.tail.sink.has_candidate_refusal();
         let live_out = S::USE_STREAM_FAST_PATH && emit_output && !self.tail.out_deferred;
-        // The run's first byte, a starter, would release the starter `non-nfc@1` holds, so it
-        // reaches the output and its guards before their state is read.
         if emit_output && let Some(mut nfc) = self.tail.non_nfc.take() {
-            let res =
-                nfc.flush_starter_for_ascii(acct, &mut |c, a| self.tail.handle_nfc_chunk(c, a));
+            let r =
+                nfc.flush_starter_for_boring(acct, &mut |c, a| self.tail.handle_nfc_chunk(c, a));
             self.tail.non_nfc = Some(nfc);
-            res?;
+            r?;
         }
-        let prior_out = match &self.tail.out_dispatcher {
-            Some(out_d) if live_out => match out_d.ascii_skim_word_state() {
-                Some(prior) => prior,
-                None => return Ok(false),
-            },
-            _ => None,
-        };
-        let prior_cand = self
-            .tail
-            .cand_dispatcher
-            .ascii_skim_word_state()
-            .ok_or(Exhaustion::Internal)?;
-        let len = sync_state_clean_ascii(
-            self.stages.get_mut(..self.stages_len).unwrap_or(&mut []),
-            self.synced,
-            &mut self.lead,
-            &mut self.tail.cand_dispatcher,
-            &mut self.tail.cand_offset,
-            prior_cand,
-            if live_out {
-                self.tail.out_dispatcher.as_mut()
+        if live_out
+            && let Some(out_d) = self.tail.out_dispatcher.as_ref()
+            && out_d.boring_skim_word_state().is_none()
+            && !(self.tail.out_offset == 0 && out_d.is_idle_for_review_skim())
+        {
+            return Ok(false);
+        }
+
+        let len_u64 = res.consumed as u64;
+        let new_lead_offset = self.lead.offset.saturating_add(len_u64);
+        self.lead.sync_boring_run(new_lead_offset, tail_ctx);
+        for (rel, st) in self.stages.iter_mut().take(self.stages_len).enumerate() {
+            let Some(st) = st else { continue };
+            if self.synced & (1u16 << rel) != 0 {
+                st.sync_repair_boring_run(new_lead_offset);
             } else {
-                None
-            },
-            self.tail.out_offset,
-            prior_out,
-            run.as_bytes(),
+                st.state.in_offset = st.state.in_offset.saturating_add(len_u64);
+                st.state.out_offset = st.state.out_offset.saturating_add(len_u64);
+                st.state.ctx.sync_boring_run(true, tail_ctx);
+                st.state.needs_seed = true;
+                st.sync_repair_boring_run(st.state.in_offset);
+                if st.state.needs_seg {
+                    let last = tail_ctx.last_char;
+                    let _ = st.state.prefix_b.starts_cluster(last);
+                    st.state.prefix_cluster_start =
+                        st.state.in_offset.saturating_sub(last.len_utf8() as u64);
+                }
+            }
+        }
+        self.segs
+            .sync_boring_run(self.synced, len_u64, tail_ctx.last_char);
+
+        let first_char = run.chars().next().unwrap_or(tail_ctx.last_char);
+        self.tail.cand_offset = self.tail.cand_offset.saturating_add(len_u64);
+        let cand_after = usize::try_from(self.tail.cand_offset).unwrap_or(0);
+        let _ = self.tail.cand_dispatcher.sync_after_boring_run(
+            cand_after,
+            tail_ctx,
+            first_char,
+            res.scalars,
+            res.word,
         );
+        if live_out && let Some(out_d) = self.tail.out_dispatcher.as_mut() {
+            let out_after =
+                usize::try_from(self.tail.out_offset.saturating_add(len_u64)).unwrap_or(0);
+            let out_word = if self.tail.out_offset == self.tail.cand_offset.saturating_sub(len_u64)
+            {
+                res.word
+            } else {
+                let base = usize::try_from(self.tail.out_offset).unwrap_or(0);
+                let delta = base.wrapping_sub(cand_after.wrapping_sub(res.consumed));
+                res.word.map(|mut w| {
+                    w.start = w.start.wrapping_add(delta);
+                    w.last_end = w.last_end.wrapping_add(delta);
+                    w
+                })
+            };
+            let _ =
+                out_d.sync_after_boring_run(out_after, tail_ctx, first_char, res.scalars, out_word);
+        }
+        self.tail.last_char = Some(tail_ctx.last_char);
+
         if keep {
             self.tail.sink.on_candidate_keep(run);
             if emit_output {
                 if !self.tail.count_deferred {
-                    self.tail.counter.feed_str(run);
+                    self.tail.counter.sync_boring_run(
+                        len_u64,
+                        res.scalars,
+                        res.graphemes,
+                        res.lf_count,
+                        first_char,
+                        tail_ctx.last_char,
+                    );
                 }
-                self.tail.out_offset = self.tail.out_offset.saturating_add(len);
+                self.tail.out_offset = self.tail.out_offset.saturating_add(len_u64);
                 self.tail.sink.on_output_keep(run, false, acct)?;
             }
+        } else if emit_output && !self.tail.count_deferred {
+            // `unrepaired` whole-text path still counts inline so finish never re-scans.
+            self.tail.counter.sync_boring_run(
+                len_u64,
+                res.scalars,
+                res.graphemes,
+                res.lf_count,
+                first_char,
+                tail_ctx.last_char,
+            );
         }
         Ok(true)
     }
 
-    pub(crate) fn finish(
-        mut self,
-        acct: &mut Accounting<'_>,
-    ) -> Result<(S, MeasureCounts), Exhaustion> {
-        // The full path finishes the rules and checks the length limits.
-        if S::USE_STREAM_FAST_PATH && self.tail.fast_active {
-            self.exit_fast_path(acct)?;
-        }
+    fn finish_in_place(&mut self, acct: &mut Accounting<'_>) -> Result<MeasureCounts, Exhaustion> {
         // Finish preliminary stages in order, draining each into downstream stages.
         let edition = self.edition;
         let n = self.stages_len;
@@ -3509,9 +3518,10 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 let stage_state = &mut stage.state;
                 let stage_repair = &mut stage.repair;
                 let mut pending = PendingConflicts::new();
+                let segs = &mut self.segs;
                 let mut emit_stage =
                     |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-                        handle_stage_chunk(edition, stage_state, rest, idx, c, tail, a)
+                        handle_stage_chunk(edition, stage_state, rest, segs, idx, c, tail, a)
                     };
                 let mut on_conflict =
                     |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
@@ -3522,7 +3532,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 if !pending.is_empty() {
                     pending.drain_into(idx, stage_rule, &mut tail.sink, acct)?;
                 }
-                if let Some(seg) = &mut stage_state.seg {
+                if let Some(seg) = segs.get_mut(idx) {
                     let mut on_seg_conflict = |conf: RepairConflict,
                                                a: &mut Accounting<'_>|
                      -> Result<bool, Exhaustion> {
@@ -3539,156 +3549,17 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 )?;
             }
         }
+        self.segs.release(acct);
         self.tail.finish_tail(acct)?;
-        let counts = self.tail.counter.finish(self.edition, None);
+        Ok(self.tail.counter.finish(self.edition, None))
+    }
+
+    pub(crate) fn finish(
+        mut self,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(S, MeasureCounts), Exhaustion> {
+        let counts = self.finish_in_place(acct)?;
         Ok((self.tail.sink, counts))
-    }
-}
-
-/// Set the stages, the shared lead, the candidate guards and the live output guards to what
-/// reading the clean ASCII `bytes` would leave, as [`AdmitEngine::skim_clean_ascii`] allows,
-/// with `prior_cand` and `prior_out` the Latin words the guards were in. Returns the length.
-fn sync_state_clean_ascii(
-    stages: &mut [Option<PrelimStage>],
-    synced: u16,
-    lead: &mut LeadState,
-    cand_dispatcher: &mut FusedDispatcher<'_>,
-    cand_offset: &mut u64,
-    prior_cand: Option<(usize, usize)>,
-    out_dispatcher: Option<&mut FusedDispatcher<'_>>,
-    out_offset: u64,
-    prior_out: Option<(usize, usize)>,
-    bytes: &[u8],
-) -> u64 {
-    let consumed_u64 = bytes.len() as u64;
-    let last_b = bytes.last().copied().unwrap_or(b'a');
-    let last3 = roll_last3([None; 3], bytes);
-
-    let new_lead_offset = lead.offset.saturating_add(consumed_u64);
-    lead.sync_clean_ascii(new_lead_offset, last3);
-    for (rel, st) in stages.iter_mut().enumerate() {
-        let Some(st) = st else { continue };
-        if synced & (1u16 << rel) != 0 {
-            st.sync_repair_clean_ascii(new_lead_offset);
-        } else {
-            st.state.in_offset = st.state.in_offset.saturating_add(consumed_u64);
-            st.state.out_offset = st.state.out_offset.saturating_add(consumed_u64);
-            st.state.ctx.sync_clean_ascii(true, last3);
-            st.state.needs_seed = true;
-            st.sync_repair_clean_ascii(st.state.in_offset);
-            if st.state.needs_seg {
-                let _ = st.state.prefix_b.starts_cluster(char::from(last_b));
-                st.state.prefix_cluster_start = st.state.in_offset.saturating_sub(1);
-            }
-            if let Some(seg) = &mut st.state.seg {
-                seg.sync_clean_ascii(consumed_u64, last_b);
-            }
-        }
-    }
-
-    let cand_base = usize::try_from(*cand_offset).unwrap_or(0);
-    *cand_offset = cand_offset.saturating_add(consumed_u64);
-    let tw_cand = ascii_word_after(prior_cand, bytes, cand_base);
-    cand_dispatcher.sync_after_clean_ascii(
-        usize::try_from(*cand_offset).unwrap_or(0),
-        last3,
-        tw_cand,
-    );
-    if let Some(out_d) = out_dispatcher {
-        let out_base = usize::try_from(out_offset).unwrap_or(0);
-        let tw_out = ascii_word_after(prior_out, bytes, out_base);
-        out_d.sync_after_clean_ascii(out_base.saturating_add(bytes.len()), last3, tw_out);
-    }
-    consumed_u64
-}
-
-/// The shortest run of clean ASCII the full path skims: a shorter one costs about as much to
-/// sync past as to read.
-const MIN_SKIM: usize = 16;
-
-/// The length of the run of clean ASCII at the start of `bytes` that the full path may skim, or
-/// 0 if under [`MIN_SKIM`]. The run starts at a printable byte other than a space and holds
-/// printable bytes, single spaces and, in `prose_mode`, line feeds not after a space; no rule a
-/// policy with a Latin repertoire can enable matches inside such a run, except
-/// `mixed-script-words@1`, whose word the skim carries, and in `prose_mode` the three rules
-/// `ascii_prose_mode` requires permitted. It ends before trailing spaces and line feeds, which
-/// may end the line or the text, and leaves the byte before them to the full path, so a
-/// following mark, variation selector or letter of another script meets an ASCII byte it read.
-fn find_clean_ascii_run(bytes: &[u8], prose_mode: bool) -> usize {
-    if bytes.len() <= MIN_SKIM || bytes.first().is_none_or(|&b| b.wrapping_sub(33) > 93) {
-        return 0;
-    }
-    let mut i = 1usize;
-    while bytes.len() - i >= 32 {
-        let end = i + 32;
-        let (Some(p), Some(c)) = (bytes.get(i - 1..end - 1), bytes.get(i..end)) else {
-            break;
-        };
-        let bad = if prose_mode {
-            reduce_pairs_prose(p, c)
-        } else {
-            reduce_pairs_label(p, c)
-        };
-        if bad {
-            break;
-        }
-        i = end;
-    }
-    let mut prev = bytes.get(i - 1).copied().unwrap_or(b'a');
-    while let Some(&b) = bytes.get(i) {
-        let ok = if prose_mode {
-            (b.wrapping_sub(32) <= 94 || b == b'\n') && !(prev == b' ' && b == b'\n')
-        } else {
-            b.wrapping_sub(32) <= 94 && !(prev == b' ' && b == b' ')
-        };
-        if !ok {
-            break;
-        }
-        prev = b;
-        i += 1;
-    }
-    while i > 0 && matches!(bytes.get(i - 1), Some(b' ' | b'\n')) {
-        i -= 1;
-    }
-    let len = i.saturating_sub(1);
-    if len >= MIN_SKIM { len } else { 0 }
-}
-
-/// The last three scalars, oldest first, after `last3` and then the ASCII `bytes`.
-fn roll_last3(mut last3: [Option<char>; 3], bytes: &[u8]) -> [Option<char>; 3] {
-    for &byte in bytes.iter().rev().take(3).rev() {
-        let [_, older, last] = last3;
-        last3 = [older, last, Some(char::from(byte))];
-    }
-    last3
-}
-
-/// The word that clean ASCII `bytes` at offset `base` end in, after a text that ended in `prior`
-/// (where its first letter starts and its last letter ends): ASCII letters, digits and `_`
-/// continue a word, which only a letter starts.
-fn ascii_word_after(
-    prior: Option<(usize, usize)>,
-    bytes: &[u8],
-    base: usize,
-) -> Option<(usize, usize)> {
-    let run = bytes
-        .iter()
-        .rev()
-        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
-        .count();
-    let run_start = bytes.len() - run;
-    let run_bytes = bytes.get(run_start..).unwrap_or(&[]);
-    let first_letter = run_bytes.iter().position(u8::is_ascii_alphabetic);
-    let last_letter_end = run_bytes
-        .iter()
-        .rposition(u8::is_ascii_alphabetic)
-        .map(|i| base + run_start + i + 1);
-    match (prior, first_letter) {
-        (Some((start, last_end)), _) if run == bytes.len() => {
-            Some((start, last_letter_end.unwrap_or(last_end)))
-        }
-        (_, Some(first)) => last_letter_end.map(|end| (base + run_start + first, end)),
-        (_, None) => None,
     }
 }
 
@@ -3705,21 +3576,21 @@ pub(crate) fn run_whole<'a>(
     acct: &mut Accounting<'_>,
 ) -> Result<(Admission<'a>, Vec<Violation>), Exhaustion> {
     let plan = policy.plan();
-    let repertoire = policy.repertoire();
-    // Preserve full whole-text fast_path::try_clean_fast_path (including non-ASCII clean singletons).
     if fast_path
-        && plan.supports_clean_fast_path()
-        && let Some(cert) = crate::fast_path::try_clean_fast_path(
-            plan,
-            repertoire,
-            &decoded,
-            options.output_bytes(),
-        )?
+        && let Some(cert) = plan
+            .skim
+            .skim_whole_clean(plan, &decoded, options.output_bytes())?
     {
         return Ok((
             Admission::Pass(Accepted::new(
                 decoded,
-                cert.counts,
+                Counts {
+                    bytes: cert.bytes,
+                    scalars: cert.scalars,
+                    utf16_units: cert.utf16_units,
+                    graphemes: cert.graphemes,
+                    unicode_version: plan.edition.unicode_version(),
+                },
                 RepairLedger::default(),
                 input_info,
             )),
@@ -3729,21 +3600,41 @@ pub(crate) fn run_whole<'a>(
 
     let prelim_len = plan.prelim_repairs().count();
     let outcome = {
-        let sink = WholeSink::new(
-            &decoded,
-            ingress_map,
-            options,
-            witnesses,
-            prelim_len,
-            plan.repair_nfc,
-        )?;
-        // `try_clean_fast_path` already checked the whole-text fast path above; the engine skims
-        // clean ASCII unless the fast paths are off.
-        let mut engine = AdmitEngine::new(policy, start, fast_path, sink)?;
-        engine.feed_str(&decoded, acct)?;
-        let (sink, measured) = engine.finish(acct)?;
-        let counts = measured.to_counts().ok_or(Exhaustion::Internal)?;
-        sink.finish(input_info, counts, acct)?
+        // `skim_whole_clean` already checked the whole-text fast path above; the engine skims
+        // boring runs unless the fast paths are off.
+        let mut engine = AdmitEngine::new(
+            policy,
+            start,
+            fast_path,
+            WholeSink::new(
+                &decoded,
+                ingress_map,
+                options,
+                witnesses,
+                prelim_len,
+                plan.repair_nfc,
+            ),
+        );
+        let run_res = engine
+            .feed_str(&decoded, acct)
+            .and_then(|()| engine.finish_in_place(acct));
+        let measured = match run_res {
+            Ok(m) => m,
+            Err(ex) => {
+                engine.segs.release(acct);
+                engine.tail.sink.release_on_err(acct);
+                return Err(ex);
+            }
+        };
+        let counts = match measured.to_counts() {
+            Some(c) => c,
+            None => {
+                engine.segs.release(acct);
+                engine.tail.sink.release_on_err(acct);
+                return Err(Exhaustion::Internal);
+            }
+        };
+        engine.tail.sink.finish(input_info, counts, acct)?
     };
     match outcome {
         WholeOutcome::Pass {
@@ -3838,8 +3729,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                 cb,
             );
             sink.sig_bytes = sig_len;
-            let engine = AdmitEngine::new(self.policy, start, true, sink)
-                .map_err(|ex| self.map_error(ex))?;
+            let engine = AdmitEngine::new(self.policy, start, true, sink);
             self.engine = Some(engine);
         }
         self.engine.as_mut().ok_or(OperationError::Internal)
@@ -3889,13 +3779,20 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         }
         self.input_bytes = next;
 
-        let mut engine_opt = self.engine.take();
-        let mut cb_opt = self.callback_slot.take();
         let mut sink_err: Option<Exhaustion> = None;
-        let policy = self.policy;
-        let options = self.options;
-        let encoding = self.encoding;
-        let storage = &mut self.storage;
+        let Self {
+            policy,
+            options,
+            encoding,
+            decoder,
+            storage,
+            engine: engine_opt,
+            callback_slot: cb_opt,
+            ..
+        } = self;
+        let policy = *policy;
+        let options = *options;
+        let encoding = *encoding;
         let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
         let mut prelim_len = 0usize;
         if engine_opt.is_none() {
@@ -3908,7 +3805,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         }
         let prelim_slice = prelim_rules.get(..prelim_len).unwrap_or(&[]);
 
-        let dec_res = self.decoder.try_feed_with_sig(bytes, |chunk, sig_len| {
+        let dec_res = decoder.try_feed_with_sig(bytes, |chunk, sig_len| {
             let engine = match engine_opt.as_mut() {
                 Some(e) => e,
                 None => {
@@ -3928,15 +3825,13 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                         cb,
                     );
                     sink.sig_bytes = sig_len;
-                    let created = AdmitEngine::new(policy, start, true, sink)?;
+                    let created = AdmitEngine::new(policy, start, true, sink);
                     engine_opt.insert(created)
                 }
             };
             let mut acct = Accounting::new(Some(storage));
             engine.feed_str(chunk, &mut acct)
         });
-        self.engine = engine_opt;
-        self.callback_slot = cb_opt;
 
         if let Err(err) = dec_res {
             match err {
@@ -3986,12 +3881,21 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         if let Some(err) = self.latched_op_err {
             return Err(err);
         }
-        let mut engine_opt = self.engine.take();
-        let mut cb_opt = self.callback_slot.take();
-        let policy = self.policy;
-        let options = self.options;
-        let encoding = self.encoding;
-        let storage = &mut self.storage;
+        let Self {
+            policy,
+            options,
+            encoding,
+            decoder,
+            storage,
+            engine: engine_opt,
+            callback_slot: cb_opt,
+            latched_enc_err,
+            input_bytes,
+            ..
+        } = &mut self;
+        let policy = *policy;
+        let options = *options;
+        let encoding = *encoding;
         let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
         let mut prelim_len = 0usize;
         if engine_opt.is_none() {
@@ -4004,7 +3908,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         }
         let prelim_slice = prelim_rules.get(..prelim_len).unwrap_or(&[]);
 
-        if let Some((fail, sig)) = self.latched_enc_err.take() {
+        if let Some((fail, sig)) = latched_enc_err.take() {
             let ingress =
                 IngressInfo::from_parts(encoding.source_encoding(), OffsetUnit::Bytes, sig);
             let mut counts = [0u64; SUBJECTS];
@@ -4024,7 +3928,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
             }));
         }
 
-        let sig_res = self.decoder.try_finish_ref_with_sig(|chunk, sig_len| {
+        let sig_res = decoder.try_finish_ref_with_sig(|chunk, sig_len| {
             let engine = match engine_opt.as_mut() {
                 Some(e) => e,
                 None => {
@@ -4044,15 +3948,14 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                         cb,
                     );
                     sink.sig_bytes = sig_len;
-                    let created = AdmitEngine::new(policy, start, true, sink)?;
+                    let created = AdmitEngine::new(policy, start, true, sink);
                     engine_opt.insert(created)
                 }
             };
             let mut acct = Accounting::new(Some(storage));
             engine.feed_str(chunk, &mut acct)
         });
-        self.engine = engine_opt;
-        self.callback_slot = cb_opt;
+        let _ = input_bytes;
 
         let sig = match sig_res {
             Ok(sig) => sig,

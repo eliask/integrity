@@ -1,7 +1,7 @@
 //! Worst-case growth on adversarial inputs: time and memory stay within n log n as the input
 //! doubles, and every run completes with the verdict and counts the input implies.
 //!
-//! Fifteen input classes, each one unit repeated to the target size between a fixed prefix and
+//! Seventeen input classes, each one unit repeated to the target size between a fixed prefix and
 //! suffix, run through four entry points: admission with every rule refusing, `prose@1` with an
 //! unrestricted repertoire, `label@1` with `latin-text@1`, and inspection facts. Each runs on the text
 //! as UTF-8 and as native UTF-16, keeping a refusal's diagnostic, and within the default caps for
@@ -139,7 +139,7 @@ const fn class(name: &'static str, prefix: &'static str, unit: &'static str) -> 
     }
 }
 
-const CLASSES: [Class; 15] = [
+const CLASSES: [Class; 17] = [
     class("mark-run", "a", "\u{301}"),
     class("unsorted-marks", "a", "\u{301}\u{316}"),
     class("zwsp-every-char", "", "\u{200B}"),
@@ -161,6 +161,20 @@ const CLASSES: [Class; 15] = [
         prefix: "a",
         unit: " \r",
         suffix: "a",
+    },
+    // The skim reads each run to the invisible and gives all of it back: line feeds on the way
+    // in, and letters that decompose in the output that non-nfc@1's repair writes.
+    Class {
+        name: "lines-before-zwsp",
+        prefix: "",
+        unit: "\n",
+        suffix: "\u{200B}",
+    },
+    Class {
+        name: "precomposed-before-zwsp",
+        prefix: "",
+        unit: "\u{E9}",
+        suffix: "\u{200B}",
     },
 ];
 
@@ -281,7 +295,7 @@ use Entry::{Admission, Facts, Label, Prose};
 
 /// The results the engine gave when each class was added. Each count is linear in the units, so
 /// a run that stops early cannot match it.
-const EXPECTED: [Expected; 60] = [
+const EXPECTED: [Expected; 68] = [
     expect("mark-run", Admission, "refuse non-nfc@1", 0, 2),
     expect("mark-run", Prose, "refuse excessive-marks@1", 0, 1),
     expect("mark-run", Label, "refuse repertoire@1", 0, 2),
@@ -374,6 +388,21 @@ const EXPECTED: [Expected; 60] = [
     expect("spaces-before-crs", Prose, "pass", 2, 0),
     expect("spaces-before-crs", Label, "refuse line-breaks@1", 1, 0),
     expect("spaces-before-crs", Facts, "complete", 7, 0),
+    expect("lines-before-zwsp", Admission, "refuse controls@1", 2, 4),
+    expect("lines-before-zwsp", Prose, "pass", 0, 1),
+    // label@1 trims the line feeds as outer whitespace and deletes the invisible.
+    expect("lines-before-zwsp", Label, "pass", 0, 2),
+    expect("lines-before-zwsp", Facts, "complete", 2, 4),
+    expect(
+        "precomposed-before-zwsp",
+        Admission,
+        "refuse invisibles@1",
+        0,
+        2,
+    ),
+    expect("precomposed-before-zwsp", Prose, "pass", 0, 1),
+    expect("precomposed-before-zwsp", Label, "pass", 0, 1),
+    expect("precomposed-before-zwsp", Facts, "complete", 0, 2),
 ];
 
 /// The compiled entry points.

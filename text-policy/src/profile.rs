@@ -5,7 +5,7 @@ use crate::Edition;
 use crate::matchers::core::ScalarFacts;
 use crate::policy::{Limits, RuleTable};
 use crate::stream::repairs::{prelim_bit, prelim_trigger_mask};
-use crate::{Action, BomMode, IngressConfig, PolicyMatcher, PresetId, RuleId, UnknownId};
+use crate::{Action, BomMode, IngressConfig, PolicyMatcher, RuleId, UnknownId};
 
 pub(crate) mod repertoire;
 
@@ -225,10 +225,10 @@ pub(crate) struct CompiledPlan {
     output_matchers_after_nfc_len: usize,
     pub(crate) max_limits: [Option<u64>; 4],
     pub(crate) min_limits: [Option<u64>; 4],
-    pub(crate) clean_field_kind: Option<PresetId>,
     /// `prelim_trigger_mask` of each ASCII scalar under these preliminary repairs, so admission
     /// looks it up instead of testing every repair's triggers per scalar.
     pub(crate) prelim_ascii_triggers: [u16; 128],
+    pub(crate) skim: crate::compiled_skim::CompiledSkim,
 }
 
 impl CompiledPlan {
@@ -239,7 +239,7 @@ impl CompiledPlan {
         rules: &RuleTable,
         limits: &Limits,
         bom: BomMode,
-    ) -> Self {
+    ) -> Result<Self, BuildError> {
         let mut rejects = [false; ALL_MATCHERS.len()];
         let mut repairs = [false; ALL_MATCHERS.len()];
         for (&rule, &action) in RuleId::ALL.iter().zip(rules) {
@@ -306,10 +306,6 @@ impl CompiledPlan {
             max_limits[unit as usize] = bounds.max;
             min_limits[unit as usize] = bounds.min;
         }
-        let clean_field_kind = PresetId::ALL
-            .iter()
-            .copied()
-            .find(|preset| preset.table() == *rules);
         let enabled_prelim = prelim_repairs
             .iter()
             .flatten()
@@ -321,7 +317,9 @@ impl CompiledPlan {
             *slot = prelim_trigger_mask(edition, scalar, facts, enabled_prelim);
         }
 
-        Self {
+        let skim = crate::compiled_skim::CompiledSkim::try_for_policy(edition, repertoire, rules)?;
+
+        Ok(Self {
             edition,
             ingress: IngressConfig { bom },
             delegated: repertoire::DelegatedClasses::from_rules(rules),
@@ -336,9 +334,9 @@ impl CompiledPlan {
             output_matchers_after_nfc_len,
             max_limits,
             min_limits,
-            clean_field_kind,
             prelim_ascii_triggers,
-        }
+            skim,
+        })
     }
 
     pub(crate) fn prelim_repairs(&self) -> impl Iterator<Item = RuleId> + '_ {
@@ -371,10 +369,6 @@ impl CompiledPlan {
             .take(self.output_matchers_after_nfc_len)
             .flatten()
             .copied()
-    }
-
-    pub(crate) const fn supports_clean_fast_path(&self) -> bool {
-        self.clean_field_kind.is_some()
     }
 }
 

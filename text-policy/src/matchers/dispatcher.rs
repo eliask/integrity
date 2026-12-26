@@ -584,9 +584,9 @@ pub(crate) fn run_single_step3_rule(
     }
 }
 
-/// Slots of [`FusedDispatcher`]'s memo, indexed by the low bits of the scalar. The memo moves
-/// with the dispatcher, which admission builds and moves for every call, so it stays at 2 KiB.
-const MEMO_SLOTS: usize = 64;
+/// Slots of [`FusedDispatcher`]'s memo, indexed by the low bits of the scalar. Keeping 16 slots
+/// (512 B) cuts dispatcher size and init cost sharply.
+const MEMO_SLOTS: usize = 16;
 
 /// What a step works out from its scalar alone, for every rule at once, so text that repeats its
 /// characters works it out once per character: the facts before grapheme tracking, the stateful
@@ -595,30 +595,70 @@ const MEMO_SLOTS: usize = 64;
 /// compatibility character.
 #[derive(Clone, Copy)]
 struct ScalarMemo {
-    /// The scalar. Every slot starts with the memo of U+0000, which only slot 0 can be asked for.
-    key: u32,
-    facts: ScalarFacts,
     triggers: u64,
     hits: u64,
-    emoji_starter: bool,
-    compatibility_note: bool,
+    props: bounded_unicode::ScalarProps,
+    /// The scalar (`u32::MAX` marks an empty slot).
+    key: u32,
+    flags: u8,
 }
+
+const MEMO_GRAPHEME_EXTENDER: u8 = 1 << 0;
+const MEMO_EMOJI_STARTER: u8 = 1 << 1;
+const MEMO_COMPAT_NOTE: u8 = 1 << 2;
 
 const _: () = assert!(std::mem::size_of::<ScalarMemo>() <= 32);
 
 impl ScalarMemo {
+    const EMPTY: Self = Self {
+        triggers: 0,
+        hits: 0,
+        props: bounded_unicode::ScalarProps::EMPTY,
+        key: u32::MAX,
+        flags: 0,
+    };
     fn of(edition: Edition, scalar: char) -> Self {
         let facts = ScalarFacts::of(edition, scalar);
+        let mut flags = 0u8;
+        if facts.grapheme_extender {
+            flags |= MEMO_GRAPHEME_EXTENDER;
+        }
+        if edition.unicode().is_emoji_starter(scalar) {
+            flags |= MEMO_EMOJI_STARTER;
+        }
+        if !scalar.is_ascii()
+            && (range_value(edition.tables().compatibility_notes, scalar)
+                || matches!(scalar, '\u{00B2}' | '\u{00B3}'))
+        {
+            flags |= MEMO_COMPAT_NOTE;
+        }
         Self {
-            key: u32::from(scalar),
-            facts,
             triggers: stateful_trigger_mask(edition, scalar, facts, STEP3_STATEFUL_MASK),
             hits: stateless_hits(edition, scalar, facts, STATELESS_RULES_MASK),
-            emoji_starter: edition.unicode().is_emoji_starter(scalar),
-            compatibility_note: !scalar.is_ascii()
-                && (range_value(edition.tables().compatibility_notes, scalar)
-                    || matches!(scalar, '\u{00B2}' | '\u{00B3}')),
+            props: facts.props,
+            key: u32::from(scalar),
+            flags,
         }
+    }
+
+    #[inline]
+    const fn facts(self) -> ScalarFacts {
+        ScalarFacts {
+            props: self.props,
+            classes: crate::Classes::from_scalar_classes(self.props.scalar_classes()),
+            grapheme_extender: (self.flags & MEMO_GRAPHEME_EXTENDER) != 0,
+            is_cluster_start: false,
+        }
+    }
+
+    #[inline]
+    const fn emoji_starter(self) -> bool {
+        (self.flags & MEMO_EMOJI_STARTER) != 0
+    }
+
+    #[inline]
+    const fn compatibility_note(self) -> bool {
+        (self.flags & MEMO_COMPAT_NOTE) != 0
     }
 }
 
@@ -659,6 +699,7 @@ pub(crate) struct FusedDispatcher<'r> {
 }
 
 impl<'r> FusedDispatcher<'r> {
+    #[inline(always)]
     pub(crate) fn with_repertoire(
         edition: Edition,
         start: Start,
@@ -714,7 +755,7 @@ impl<'r> FusedDispatcher<'r> {
             mixed_script: MixedScriptWordsMachine::new(edition),
             non_nfc: NonNfcMachine::new(edition),
             repertoire: rep_machine,
-            memo: [ScalarMemo::of(edition, '\0'); MEMO_SLOTS],
+            memo: [ScalarMemo::EMPTY; MEMO_SLOTS],
         }
     }
 
@@ -724,8 +765,8 @@ impl<'r> FusedDispatcher<'r> {
     pub(crate) fn is_compatibility_note(&self, scalar: char) -> bool {
         let key = u32::from(scalar);
         match self.memo.get(key as usize % MEMO_SLOTS) {
-            Some(slot) if slot.key == key => slot.compatibility_note,
-            _ => ScalarMemo::of(self.edition, scalar).compatibility_note,
+            Some(slot) if slot.key == key => slot.compatibility_note(),
+            _ => ScalarMemo::of(self.edition, scalar).compatibility_note(),
         }
     }
 
@@ -977,7 +1018,7 @@ impl<'r> FusedDispatcher<'r> {
         let has_stateless = self.enabled_stateless != 0;
 
         let memo = self.memo(scalar);
-        let mut facts = memo.facts;
+        let mut facts = memo.facts();
         if let Some(boundaries) = &mut self.boundaries {
             facts.is_cluster_start = boundaries.starts_cluster_props(facts.props);
         }
@@ -1072,7 +1113,7 @@ impl<'r> FusedDispatcher<'r> {
         // `stateful_trigger_mask` for this scalar and its `facts`: the memo's scalar-only part,
         // and `invisibles@1`'s trigger on an emoji starter that starts a cluster.
         let mut triggers = memo.triggers;
-        if facts.is_cluster_start && memo.emoji_starter {
+        if facts.is_cluster_start && memo.emoji_starter() {
             triggers |= rule_bit(RuleId::INVISIBLES_V1);
         }
         let wake = (triggers | self.active_state_mask) & self.enabled_stateful;
@@ -1110,53 +1151,63 @@ impl<'r> FusedDispatcher<'r> {
         Ok(())
     }
 
-    /// Whether a run of clean ASCII can be skimmed past these guards: `Some` when no machine
-    /// holds state but `mixed-script-words@1` inside a Latin word, with that word's first-letter
-    /// start and last-letter end if there is one.
+    /// Whether a boring run can be skimmed past these guards: `Some` when no machine holds state
+    /// except optionally `mixed-script-words@1` inside a non-forked single-script or Han/Kana word.
     #[inline]
-    pub(crate) fn ascii_skim_word_state(&self) -> Option<Option<(usize, usize)>> {
+    pub(crate) fn boring_skim_word_state(
+        &self,
+    ) -> Option<Option<crate::compiled_skim::BoringWord>> {
         if self.active_state_mask == 0 {
             Some(None)
         } else if self.active_state_mask == rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1) {
-            self.mixed_script.pure_latin_word_start().map(Some)
+            self.mixed_script.boring_word_state().map(Some)
         } else {
             None
         }
     }
 
     #[inline]
-    pub(crate) fn is_idle_for_review_tier1(&self) -> bool {
+    pub(crate) fn is_idle_for_review_skim(&self) -> bool {
         self.active_state_mask == 0
             || (self.active_state_mask == rule_bit(RuleId::BLANK_V1) && self.offset == 0)
     }
 
+    /// Sync dispatcher state after a boring run starting with `first_char` and ending at
+    /// `dec_offset_after`. Returns whether `first_char` started a new grapheme cluster (always
+    /// `true` when `boundaries` is absent).
     #[inline]
-    pub(crate) fn sync_after_clean_ascii(
+    pub(crate) fn sync_after_boring_run(
         &mut self,
         dec_offset_after: usize,
-        last3: [Option<char>; 3],
-        trailing_ascii_word: Option<(usize, usize)>,
-    ) {
+        tail: &crate::compiled_skim::BoringTailCtx,
+        first_char: char,
+        scalars: u64,
+        trailing_word: Option<crate::compiled_skim::BoringWord>,
+    ) -> bool {
         self.offset = dec_offset_after;
-        self.ctx.sync_clean_ascii(dec_offset_after, last3);
+        self.ctx.sync_boring_run(dec_offset_after, tail);
         self.blank.mark_not_blank();
         self.enabled_stateful &= !rule_bit(RuleId::BLANK_V1);
         self.active_state_mask &= !rule_bit(RuleId::BLANK_V1);
-        if let Some(boundaries) = &mut self.boundaries
-            && let Some(last) = last3[2]
-        {
-            let _ = boundaries.starts_cluster(last);
-        }
-        if let Some((word_start, last_letter_end)) = trailing_ascii_word {
+        let first_starts = if let Some(boundaries) = &mut self.boundaries {
+            let fs = boundaries.starts_cluster(first_char);
+            if scalars > 1 {
+                let _ = boundaries.starts_cluster(tail.last_char);
+            }
+            fs
+        } else {
+            true
+        };
+        if let Some(word) = trailing_word {
             if (self.enabled_stateful & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0 {
-                self.mixed_script
-                    .seed_ascii_latin_word(word_start, last_letter_end);
+                self.mixed_script.seed_boring_word(word);
                 self.active_state_mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
             }
         } else {
             self.mixed_script.clear_word();
             self.active_state_mask &= !rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
         }
+        first_starts
     }
 
     #[inline]
@@ -1456,10 +1507,7 @@ mod tests {
                 );
             }
             // Hangul syllables decompose solely into Jamo letters (never combining marks).
-            if unicode.is_mark(ch)
-                || (!('\u{AC00}'..='\u{D7A3}').contains(&ch)
-                    && unicode.decomposition_values(ch).unwrap().is_some())
-            {
+            if unicode.scalar_props(ch).nfd_mark_count() > 0 {
                 assert_ne!(
                     covered & rule_bit(RuleId::EXCESSIVE_MARKS_V1),
                     0,

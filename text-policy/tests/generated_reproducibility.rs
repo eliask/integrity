@@ -237,7 +237,7 @@ fn pinned_unicode_18_inputs_reproduce_unicode_tables() -> io::Result<()> {
         &root.join("src/generated_anatomy.rs"),
         &temp.path().join("generated_anatomy.rs"),
     )?;
-    for name in ["combining_class.rs", "decomposition.rs", "composition.rs"] {
+    for name in ["decomposition.rs", "composition.rs"] {
         same_bytes(
             &root.join("src/normalization").join(name),
             &temp.path().join("generated_normalization").join(name),

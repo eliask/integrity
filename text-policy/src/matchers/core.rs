@@ -254,29 +254,62 @@ impl SharedContext {
         }
     }
 
-    /// Sync all context fields after a non-empty clean-ASCII run `(0x20..=0x7E) | '\n'` ending
-    /// at byte offset `dec_offset_after`. `last3` is `[prev3, prev2, last]`.
+    /// Sync all context fields after a non-empty boring run ending at byte offset
+    /// `dec_offset_after`. Rolls onto prior `self` when the run had fewer than 3 scalars or
+    /// fewer than 2 non-mark scalars.
     #[inline]
-    pub(crate) fn sync_clean_ascii(&mut self, dec_offset_after: usize, last3: [Option<char>; 3]) {
-        let [p3, p2, p1] = last3;
-        self.prev3 = p3;
-        self.prev2 = p2;
-        self.prev = p1;
-        self.prev_start = dec_offset_after.saturating_sub(1);
+    pub(crate) fn sync_boring_run(
+        &mut self,
+        dec_offset_after: usize,
+        tail: &crate::compiled_skim::BoringTailCtx,
+    ) {
+        match tail.last3 {
+            [Some(p3), Some(p2), Some(p1)] => {
+                self.prev3 = Some(p3);
+                self.prev2 = Some(p2);
+                self.prev = Some(p1);
+                self.prev2_non_zwnj = Some(p2);
+                self.prev_non_zwnj = Some(p1);
+            }
+            [None, Some(p2), Some(p1)] => {
+                self.prev3 = self.prev;
+                self.prev2 = Some(p2);
+                self.prev = Some(p1);
+                self.prev2_non_zwnj = Some(p2);
+                self.prev_non_zwnj = Some(p1);
+            }
+            [None, None, Some(p1)] => {
+                self.prev3 = self.prev2;
+                self.prev2 = self.prev;
+                self.prev = Some(p1);
+                self.prev2_non_zwnj = self.prev_non_zwnj;
+                self.prev_non_zwnj = Some(p1);
+            }
+            _ => {}
+        }
+        let last = tail.last_char;
+        let last_start = dec_offset_after.saturating_sub(last.len_utf8());
+        self.prev_start = last_start;
         self.prev_is_mark = false;
-        self.prev_non_mark = p1;
-        self.prev_before_non_mark = p2;
-        self.prev_non_format_extender = p1;
+        match tail.prev_before_non_mark {
+            Some(pb) => {
+                self.prev_before_non_mark = Some(pb);
+                self.prev_non_mark = Some(last);
+            }
+            None => {
+                self.prev_before_non_mark = self.prev_non_mark;
+                self.prev_non_mark = Some(last);
+            }
+        }
+        self.prev_non_format_extender = Some(last);
         self.seen_any = dec_offset_after > 0;
-        self.prev_non_sig = p1;
-        self.prev_non_zwnj = p1;
-        self.prev2_non_zwnj = p2;
+        self.prev_non_sig = Some(last);
         self.prev_non_zwnj_is_mark = false;
-        self.prev_non_mark_non_zwnj = p1;
-        self.prev_non_mark_non_sig = p1;
-        self.prev_debris_side = p1;
-        self.prev_zwsp_side = p1;
-        self.prev_non_zwsp_wj = p1;
+        self.prev_non_mark_non_zwnj = Some(last);
+        self.prev_non_mark_non_sig = Some(last);
+        self.prev_debris_side = Some(last);
+        self.prev_zwsp_side = Some(last);
+        self.prev_non_zwsp_wj = Some(last);
     }
 }
 

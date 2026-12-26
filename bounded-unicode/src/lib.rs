@@ -219,7 +219,8 @@ pub(crate) enum CommonPropsSource {
         top: &'static [u8],
         mid: &'static [u16],
         pages: &'static [u8],
-        leaf: &'static [u32],
+        leaf: &'static [u64],
+        ccc_values: &'static [u8],
     },
     #[cfg(test)]
     Ranges {
@@ -231,19 +232,23 @@ pub(crate) enum CommonPropsSource {
         indic_conjunct_break: &'static [(u32, u32, u8)],
         extended_pictographic: &'static [(u32, u32, u8)],
         nfc_not_yes: &'static [(u32, u32, u8)],
+        combining_class: &'static [u32],
+        decomposition_keys: &'static [u32],
+        composition: &'static [u64],
     },
 }
 
 #[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
 impl CommonPropsSource {
     #[inline]
-    pub(crate) fn lookup(&self, scalar: char) -> u32 {
+    pub(crate) fn lookup(&self, scalar: char) -> u64 {
         match self {
             Self::Paged {
                 top,
                 mid,
                 pages,
                 leaf,
+                ccc_values: _,
             } => {
                 let Ok(cp) = usize::try_from(u32::from(scalar)) else {
                     return 0;
@@ -269,10 +274,13 @@ impl CommonPropsSource {
                 indic_conjunct_break,
                 extended_pictographic,
                 nfc_not_yes,
+                combining_class,
+                decomposition_keys,
+                composition,
             } => {
-                let classes = u32::from(range_value(scalar_classes, scalar));
+                let classes = u64::from(range_value(scalar_classes, scalar));
                 let cat = match range_value(major_category, scalar) {
-                    MajorCategory::Other => 0u32,
+                    MajorCategory::Other => 0u64,
                     MajorCategory::Letter => 1,
                     MajorCategory::Mark => 2,
                     MajorCategory::Number => 3,
@@ -281,30 +289,75 @@ impl CommonPropsSource {
                     MajorCategory::Separator => 6,
                 };
                 let jt = match range_value(joining_type, scalar) {
-                    JoiningType::NonJoining => 0u32,
+                    JoiningType::NonJoining => 0u64,
                     JoiningType::JoinCausing => 1,
                     JoiningType::Dual => 2,
                     JoiningType::Left => 3,
                     JoiningType::Right => 4,
                     JoiningType::Transparent => 5,
                 };
-                let mark = u32::from(range_value(marks, scalar));
+                let is_mark = range_value(marks, scalar);
+                let mark = u64::from(is_mark);
                 let gcb = range_value(grapheme_break, scalar);
                 let ep = u8::from(range_value(extended_pictographic, scalar) != 0);
                 let incb = range_value(indic_conjunct_break, scalar);
-                let gclass = u32::from(grapheme::class_from_triple(gcb, ep, incb));
-                let nfc = u32::from(range_value(nfc_not_yes, scalar) != 0);
-                classes | (cat << 13) | (jt << 16) | (mark << 19) | (gclass << 20) | (nfc << 25)
+                let gclass = u64::from(grapheme::class_from_triple(gcb, ep, incb));
+                let nfc = u64::from(range_value(nfc_not_yes, scalar) != 0);
+                let cp = u32::from(scalar);
+                let ccc_idx = combining_class
+                    .binary_search_by_key(&cp, |&e| e >> 8)
+                    .ok()
+                    .map_or(0u64, |i| (i as u64) + 1);
+                let has_decomp = u64::from(decomposition_keys.binary_search(&cp).is_ok());
+                let nfd_resets = u64::from(!is_mark);
+                let nfd_marks = u64::from(is_mark);
+                let comp_first = u64::from(composition.iter().any(|&e| ((e >> 42) as u32) == cp));
+                let comp_second = u64::from(
+                    composition
+                        .iter()
+                        .any(|&e| (((e >> 21) & 0x1F_FFFF) as u32) == cp),
+                );
+                classes
+                    | (cat << 13)
+                    | (jt << 16)
+                    | (mark << 19)
+                    | (gclass << 20)
+                    | (nfc << 25)
+                    | (ccc_idx << 26)
+                    | (nfd_resets << 32)
+                    | (nfd_marks << 33)
+                    | (has_decomp << 35)
+                    | (comp_first << 36)
+                    | (comp_second << 37)
             }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn ccc_value(&self, props: ScalarProps) -> u8 {
+        match self {
+            Self::Paged { ccc_values, .. } => ccc_values.get(props.ccc_idx()).copied().unwrap_or(0),
+            #[cfg(test)]
+            Self::Ranges {
+                combining_class, ..
+            } => props
+                .ccc_idx()
+                .checked_sub(1)
+                .and_then(|i| combining_class.get(i))
+                .and_then(|&e| u8::try_from(e & 0xFF).ok())
+                .unwrap_or(0),
         }
     }
 }
 
 /// Packed single-lookup scalar properties for an [`Edition`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ScalarProps(u32);
+pub struct ScalarProps(u64);
 
 impl ScalarProps {
+    /// Zeroed placeholder properties (used only in uninitialized memo slots).
+    pub const EMPTY: Self = Self(0);
+
     /// General category and binary property flags.
     #[inline]
     pub const fn scalar_classes(self) -> ScalarClasses {
@@ -351,6 +404,66 @@ impl ScalarProps {
         (self.0 & (1 << 25)) == 0
     }
 
+    /// Compact canonical combining class index (0 iff `CCC == 0`).
+    #[inline]
+    pub const fn ccc_idx(self) -> usize {
+        ((self.0 >> 26) & 0x3F) as usize
+    }
+
+    /// Whether `Canonical_Combining_Class == 0`.
+    #[inline]
+    pub const fn ccc_is_zero(self) -> bool {
+        (self.0 & (0x3F << 26)) == 0
+    }
+
+    /// Whether `CCC == 0` and `NFC_Quick_Check = Yes` (a segment-starting NFC starter).
+    #[inline]
+    pub const fn is_nfc_starter_yes(self) -> bool {
+        (self.0 & ((0x3F << 26) | (1 << 25))) == 0
+    }
+
+    /// Whether the scalar's canonical decomposition begins with a non-mark (resetting a mark run).
+    #[inline]
+    pub const fn nfd_resets_mark_run(self) -> bool {
+        (self.0 & (1 << 32)) != 0
+    }
+
+    /// Number of combining marks (`0..=3`) contributed by the scalar's canonical decomposition.
+    #[inline]
+    pub const fn nfd_mark_count(self) -> u8 {
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            ((self.0 >> 33) & 0x3) as u8
+        }
+    }
+
+    /// Whether the scalar has a non-Hangul canonical decomposition.
+    #[inline]
+    pub const fn has_non_hangul_decomp(self) -> bool {
+        (self.0 & (1 << 35)) != 0
+    }
+
+    /// Whether the scalar can appear as the first element of a canonical composition pair
+    /// (including algorithmic Hangul `L` and `LV`).
+    #[inline]
+    pub const fn can_compose_first(self) -> bool {
+        (self.0 & (1 << 36)) != 0
+    }
+
+    /// Whether the scalar can appear as the second element of a canonical composition pair
+    /// (including algorithmic Hangul `V` and `T`).
+    #[inline]
+    pub const fn can_compose_second(self) -> bool {
+        (self.0 & (1 << 37)) != 0
+    }
+
+    /// Whether the scalar has `(GCB=Other, EP=0, InCB=None)` grapheme properties.
+    #[inline]
+    pub const fn is_grapheme_neutral(self) -> bool {
+        ((self.0 >> 20) & 0x1F) == 0
+    }
+
+    /// Whether the scalar is a valid grapheme class index (internal).
     #[inline]
     pub(crate) const fn grapheme_class(self) -> usize {
         ((self.0 >> 20) & 0x1F) as usize
@@ -376,11 +489,9 @@ pub(crate) struct EditionBackend {
     pub flag_ids_offsets: &'static [u16],
     pub rgi_flag_ids_bytes: &'static [u8],
     pub rgi_flag_ids_offsets: &'static [u16],
-    pub canonical_combining_class: &'static [u32],
     pub canonical_decomposition_keys: &'static [u32],
     pub canonical_decomposition_offsets: &'static [u16],
     pub canonical_decomposition_chars: &'static [u32],
-    pub decomp_bmp_pages: [u64; 4],
     pub has_non_mark_ccc: bool,
     pub composition: &'static [u64],
     pub modern_hangul_lead: fn(char) -> bool,
@@ -465,54 +576,13 @@ const fn build_emoji_bmp_pages(
     not(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only)),
     allow(dead_code)
 )]
-#[allow(clippy::indexing_slicing)] // All indices are explicitly bounds-checked below.
-const fn build_decomp_bmp_pages(keys: &[u32]) -> [u64; 4] {
-    let mut pages = [0u64; 4];
+#[allow(clippy::indexing_slicing)] // All indices stay within `leaf.len()`.
+const fn has_non_mark_ccc_from_leaf(leaf: &[u64]) -> bool {
     let mut i = 0usize;
-    while i < keys.len() {
-        let cp = keys[i];
-        if cp < 0x10000 {
-            let page = (cp >> 8) as usize;
-            pages[page / 64] |= 1u64 << (page % 64);
-        }
-        i += 1;
-    }
-    pages
-}
-
-#[cfg_attr(
-    not(any(feature = "edition-u18", edition_fixture, edition_fixture_unicode_only)),
-    allow(dead_code)
-)]
-#[allow(clippy::indexing_slicing)] // All indices are bounds-checked via table lengths.
-const fn has_non_mark_ccc_paged(
-    top: &[u8],
-    mid: &[u16],
-    pages: &[u8],
-    leaf: &[u32],
-    ccc: &[u32],
-) -> bool {
-    let mut i = 0usize;
-    while i < ccc.len() {
-        let entry = ccc[i];
-        if (entry & 0xFF) != 0 {
-            let cp = (entry >> 8) as usize;
-            let top_idx = cp >> 9;
-            if top_idx >= top.len() {
-                return true;
-            }
-            let mid_idx = ((top[top_idx] as usize) << 5) | ((cp >> 4) & 0x1F);
-            if mid_idx >= mid.len() {
-                return true;
-            }
-            let page_idx = ((mid[mid_idx] as usize) << 4) | (cp & 0x0F);
-            if page_idx >= pages.len() {
-                return true;
-            }
-            let leaf_idx = pages[page_idx] as usize;
-            if leaf_idx >= leaf.len() || (leaf[leaf_idx] & (1 << 19)) == 0 {
-                return true;
-            }
+    while i < leaf.len() {
+        let row = leaf[i];
+        if (row & (0x3F << 26)) != 0 && (row & (1 << 19)) == 0 {
+            return true;
         }
         i += 1;
     }
@@ -546,6 +616,7 @@ macro_rules! edition_backend {
                 mid: $properties::COMMON_PROPS_MID,
                 pages: $properties::COMMON_PROPS_PAGES,
                 leaf: $properties::COMMON_PROPS_LEAF,
+                ccc_values: $properties::CCC_VALUES,
             },
             grapheme_classes: $properties::GRAPHEME_CLASSES,
             grapheme_extender_mask: $properties::GRAPHEME_EXTENDER_MASK,
@@ -570,22 +641,12 @@ macro_rules! edition_backend {
             rgi_flag_ids_bytes: $properties::RGI_FLAG_IDS_BYTES,
             #[cfg(not(feature = "emoji"))]
             rgi_flag_ids_offsets: $properties::RGI_FLAG_IDS_OFFSETS,
-            canonical_combining_class: $($normalization)::+::CANONICAL_COMBINING_CLASS,
             canonical_decomposition_keys: $($normalization)::+::CANONICAL_DECOMPOSITION_KEYS,
             canonical_decomposition_offsets:
                 $($normalization)::+::CANONICAL_DECOMPOSITION_OFFSETS,
             canonical_decomposition_chars:
                 $($normalization)::+::CANONICAL_DECOMPOSITION_CHARS,
-            decomp_bmp_pages: crate::build_decomp_bmp_pages(
-                $($normalization)::+::CANONICAL_DECOMPOSITION_KEYS,
-            ),
-            has_non_mark_ccc: crate::has_non_mark_ccc_paged(
-                $properties::COMMON_PROPS_TOP,
-                $properties::COMMON_PROPS_MID,
-                $properties::COMMON_PROPS_PAGES,
-                $properties::COMMON_PROPS_LEAF,
-                $($normalization)::+::CANONICAL_COMBINING_CLASS,
-            ),
+            has_non_mark_ccc: crate::has_non_mark_ccc_from_leaf($properties::COMMON_PROPS_LEAF),
             composition: $($normalization)::+::COMPOSITION,
             modern_hangul_lead: $($normalization)::+::unicode_modern_hangul_lead,
             compose_hangul: $($normalization)::+::unicode_compose_hangul,
@@ -1075,9 +1136,16 @@ impl Edition {
         normalization::nfc_scalars_into_for_edition(*self, input, meter, scratch, output)
     }
 
+    /// Canonical combining class (`ccc`) of `scalar` from already-fetched [`ScalarProps`].
+    #[inline]
+    pub fn combining_class_props(&self, props: ScalarProps) -> u8 {
+        self.backend.common_props.ccc_value(props)
+    }
+
     /// Canonical combining class (`ccc`) of `scalar` under this edition.
+    #[inline]
     pub fn combining_class(&self, scalar: char) -> u8 {
-        normalization::tables::combining_class_in(self.backend, scalar)
+        self.combining_class_props(self.scalar_props(scalar))
     }
 
     /// Canonical decomposition scalar values of `scalar` under this edition, if any.
@@ -1143,20 +1211,9 @@ impl Edition {
     }
 
     /// Whether `scalar` has a non-Hangul canonical decomposition in this edition.
+    #[inline]
     pub fn has_non_hangul_canonical_decomposition(&self, scalar: char) -> bool {
-        let cp = u32::from(scalar);
-        if cp < 0x10000 {
-            let page = (cp >> 8) as usize;
-            if let Some(&word) = self.backend.decomp_bmp_pages.get(page >> 6)
-                && (word & (1u64 << (page & 63))) == 0
-            {
-                return false;
-            }
-        }
-        self.backend
-            .canonical_decomposition_keys
-            .binary_search(&cp)
-            .is_ok()
+        self.scalar_props(scalar).has_non_hangul_decomp()
     }
 
     /// Whether `scalar` can start a listed emoji sequence or registered text-presentation pair.
@@ -1613,6 +1670,9 @@ mod tests {
             indic_conjunct_break: TEST_INDIC_CONJUNCT_BREAK,
             extended_pictographic: TEST_EXTENDED_PICTOGRAPHIC,
             nfc_not_yes: TEST_NFC_NOT_YES,
+            combining_class: TEST_COMBINING_CLASS,
+            decomposition_keys: TEST_DECOMPOSITION_KEYS,
+            composition: TEST_COMPOSITION,
         },
         grapheme_classes: generated_properties::GRAPHEME_CLASSES,
         grapheme_extender_mask: generated_properties::GRAPHEME_EXTENDER_MASK,
@@ -1625,11 +1685,9 @@ mod tests {
         flag_ids_offsets: TEST_FLAG_IDS_OFFSETS,
         rgi_flag_ids_bytes: TEST_RGI_FLAG_IDS_BYTES,
         rgi_flag_ids_offsets: TEST_RGI_FLAG_IDS_OFFSETS,
-        canonical_combining_class: TEST_COMBINING_CLASS,
         canonical_decomposition_keys: TEST_DECOMPOSITION_KEYS,
         canonical_decomposition_offsets: TEST_DECOMPOSITION_OFFSETS,
         canonical_decomposition_chars: TEST_DECOMPOSITION_CHARS,
-        decomp_bmp_pages: [u64::MAX; 4],
         has_non_mark_ccc: true,
         composition: TEST_COMPOSITION,
         modern_hangul_lead: test_modern_hangul_lead,
@@ -2450,6 +2508,70 @@ mod tests {
                 "U+{:04X}",
                 u32::from(ch)
             );
+            let props = edition.scalar_props(ch);
+            assert_eq!(
+                edition.combining_class_props(props),
+                edition.combining_class(ch),
+                "ccc U+{:04X}",
+                u32::from(ch)
+            );
+            assert_eq!(
+                props.ccc_is_zero(),
+                edition.combining_class(ch) == 0,
+                "ccc_is_zero U+{:04X}",
+                u32::from(ch)
+            );
+            assert_eq!(
+                props.is_nfc_starter_yes(),
+                edition.combining_class(ch) == 0 && edition.is_nfc_quick_check_yes(ch),
+                "is_nfc_starter_yes U+{:04X}",
+                u32::from(ch)
+            );
+            assert_eq!(
+                props.has_non_hangul_decomp(),
+                edition.decomposition_values(ch).unwrap().is_some(),
+                "has_non_hangul_decomp U+{:04X}",
+                u32::from(ch)
+            );
+            let mut pat = Vec::new();
+            fn collect_bm(ed: Edition, c: char, out: &mut Vec<bool>) {
+                if let Some(vals) = ed.decomposition_values(c).unwrap() {
+                    for &v in vals {
+                        collect_bm(ed, char::from_u32(v).unwrap(), out);
+                    }
+                } else {
+                    out.push(ed.is_mark(c));
+                }
+            }
+            collect_bm(edition, ch, &mut pat);
+            assert_eq!(
+                props.nfd_resets_mark_run(),
+                !pat.first().copied().unwrap(),
+                "nfd_resets U+{:04X}",
+                u32::from(ch)
+            );
+            let mark_count = u8::try_from(pat.iter().filter(|&&m| m).count()).unwrap();
+            assert_eq!(
+                props.nfd_mark_count(),
+                mark_count,
+                "nfd_mark_count U+{:04X}",
+                u32::from(ch)
+            );
+            // Exhaustive check of grapheme-neutral fast predicate.
+            if props.is_grapheme_neutral() {
+                let mut ba = edition.grapheme_boundaries();
+                assert!(ba.starts_cluster('a'));
+                assert!(ba.starts_cluster(ch));
+                assert!(ba.starts_cluster('a'));
+                let mut bi = edition.grapheme_boundaries();
+                assert!(bi.starts_cluster('\u{0915}'));
+                assert!(bi.starts_cluster(ch));
+                let mut bl = edition.grapheme_boundaries();
+                assert!(bl.starts_cluster('\u{0915}'));
+                assert!(!bl.starts_cluster('\u{094D}'));
+                assert!(bl.starts_cluster(ch));
+                assert!(!matches!(ch, '\r' | '\n'));
+            }
             // Every scalar of a letter's range has the range and the letter's scripts, so a
             // cache may keep the range.
             let range = edition.letter_scripts_range(ch);

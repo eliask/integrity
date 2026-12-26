@@ -2260,8 +2260,8 @@ class TestCaps(unittest.TestCase):
         with tp.Policy.build(edition=EDITION_ID, preset="prose@1", repertoire="any") as policy:
             # Unchanged UTF-8 with no combining mark holds nothing besides the input.
             self.assertEqual(policy.admit(b"abc", no_storage).text, "abc")
-            # A str arrives as UTF-16 and needs a decoded copy; NFC checks a mark in scratch.
-            for value in ("abc", "q\u0301".encode("utf-8")):
+            # A str arrives as UTF-16 and needs a decoded copy; NFC checks two marks in scratch.
+            for value in ("abc", "q\u0323\u0301".encode("utf-8")):
                 with self.subTest(value=ascii(value)):
                     self.assertEqual(
                         self._status(lambda: policy.admit(value, no_storage)), tp.STATUS_STORAGE_CAPACITY

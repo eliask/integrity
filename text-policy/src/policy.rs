@@ -654,7 +654,7 @@ impl Policy {
         let pinned =
             crate::policy_string::format_pinned(edition, &repertoire, &rules, &limits, bom)
                 .map_err(|_| BuildError::AllocationFailed)?;
-        let plan = CompiledPlan::new(edition, &repertoire, &rules, &limits, bom);
+        let plan = CompiledPlan::new(edition, &repertoire, &rules, &limits, bom)?;
         Ok(Self {
             edition,
             repertoire,
@@ -767,6 +767,21 @@ impl Policy {
 
     pub(crate) const fn plan(&self) -> &CompiledPlan {
         &self.plan
+    }
+
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "ivd-data",
+        feature = "pack-arabic-script",
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
+    ))]
+    pub(crate) const fn rules_table(&self) -> RuleTable {
+        self.rules
     }
 
     /// Decide whether this policy accepts `input`, within the operational caps of `options`.

@@ -445,21 +445,44 @@ impl RepairContext {
     }
 
     #[inline]
-    pub(crate) fn sync_clean_ascii(&mut self, has_bytes: bool, last3: [Option<char>; 3]) {
-        let [p3, p2, p1] = last3;
-        self.prev3 = p3;
-        self.prev2 = p2;
-        self.prev = p1;
-        self.prev_non_mark = p1;
+    pub(crate) fn sync_boring_run(
+        &mut self,
+        has_bytes: bool,
+        tail: &crate::compiled_skim::BoringTailCtx,
+    ) {
+        match tail.last3 {
+            [Some(p3), Some(p2), Some(p1)] => {
+                self.prev3 = Some(p3);
+                self.prev2 = Some(p2);
+                self.prev = Some(p1);
+                self.prev2_non_zwnj = Some(p2);
+                self.prev_non_zwnj = Some(p1);
+            }
+            [None, Some(p2), Some(p1)] => {
+                self.prev3 = self.prev;
+                self.prev2 = Some(p2);
+                self.prev = Some(p1);
+                self.prev2_non_zwnj = Some(p2);
+                self.prev_non_zwnj = Some(p1);
+            }
+            [None, None, Some(p1)] => {
+                self.prev3 = self.prev2;
+                self.prev2 = self.prev;
+                self.prev = Some(p1);
+                self.prev2_non_zwnj = self.prev_non_zwnj;
+                self.prev_non_zwnj = Some(p1);
+            }
+            _ => {}
+        }
+        let last = tail.last_char;
+        self.prev_non_mark = Some(last);
         self.seen_any = has_bytes;
-        self.prev_non_zwnj = p1;
-        self.prev2_non_zwnj = p2;
         self.prev_non_zwnj_is_mark = false;
-        self.prev_non_mark_non_zwnj = p1;
-        self.prev_non_mark_non_sig = p1;
-        self.prev_debris_side = p1;
-        self.prev_zwsp_side = p1;
-        self.prev_non_zwsp_wj = p1;
+        self.prev_non_mark_non_zwnj = Some(last);
+        self.prev_non_mark_non_sig = Some(last);
+        self.prev_debris_side = Some(last);
+        self.prev_zwsp_side = Some(last);
+        self.prev_non_zwsp_wj = Some(last);
     }
 }
 
@@ -1822,15 +1845,16 @@ pub(crate) struct NonNfcRepair {
 
 impl NonNfcRepair {
     /// Whether this repair holds at most a starter, which a following ASCII byte would release
+    /// Whether `non-nfc@1`'s repair holds at most a starter, so a boring run passes through
     /// unchanged.
     #[inline]
-    pub(crate) const fn is_ready_for_ascii(&self) -> bool {
+    pub(crate) const fn is_ready_for_boring(&self) -> bool {
         !self.in_seg
     }
 
-    /// Release the held starter unchanged, as the ASCII byte that follows it would.
+    /// Release the held starter unchanged, as the boring scalar that follows it would.
     #[inline]
-    pub(crate) fn flush_starter_for_ascii(
+    pub(crate) fn flush_starter_for_boring(
         &mut self,
         acct: &mut Accounting<'_>,
         emit: &mut RepairSink<'_>,
@@ -1864,6 +1888,8 @@ impl NonNfcRepair {
     }
 
     pub(crate) fn release(&mut self, acct: &mut Accounting<'_>) {
+        self.in_seg = false;
+        self.pending_starter = None;
         if self.seg_cap > 0 {
             acct.release_tracked_string(&mut self.seg_buf, &mut self.seg_cap);
         } else {
@@ -1954,8 +1980,7 @@ impl NonNfcRepair {
         acct: &mut Accounting<'_>,
         emit: &mut RepairSink<'_>,
     ) -> Result<(), Exhaustion> {
-        let is_starter_yes =
-            facts.is_nfc_quick_check_yes() && self.edition.unicode().combining_class(scalar) == 0;
+        let is_starter_yes = facts.props.is_nfc_starter_yes();
         if is_starter_yes {
             if let Some((prev, _, prev_start)) = self.pending_starter.take() {
                 emit_keep_char(prev_start, prev, acct, emit)?;
@@ -2250,22 +2275,21 @@ impl StreamingSegCheck {
         self.active
     }
 
-    /// Whether no conflict is pending, so clean ASCII only moves the open cluster
-    /// ([`Self::sync_clean_ascii`]).
+    /// Whether no conflict is pending, so a boring run only moves the open cluster
+    /// ([`Self::sync_boring_run`]).
     #[inline]
-    pub(crate) fn is_settled_for_ascii(&self) -> bool {
+    pub(crate) fn is_settled_for_boring(&self) -> bool {
         !self.stopped && self.is_quiet()
     }
 
-    /// What [`Self::keep_quiet`] does over `add_bytes >= 2` kept clean ASCII bytes ending in
-    /// `last_ascii`, which starts the open cluster. No edit ends at it, since an edit ended at
-    /// the earlier `in_cursor`.
+    /// What [`Self::keep_quiet`] does over `add_bytes` kept boring bytes ending in `last_char`
+    /// (guaranteed non-mark), which starts the open cluster.
     #[inline]
-    pub(crate) fn sync_clean_ascii(&mut self, add_bytes: u64, last_ascii: u8) {
+    pub(crate) fn sync_boring_run(&mut self, add_bytes: u64, last_char: char) {
         self.in_cursor = self.in_cursor.saturating_add(add_bytes);
-        let _ = self.before_b.starts_cluster(char::from(last_ascii));
+        let _ = self.before_b.starts_cluster(last_char);
         self.after_b = self.before_b;
-        let last_start = self.in_cursor.saturating_sub(1);
+        let last_start = self.in_cursor.saturating_sub(last_char.len_utf8() as u64);
         self.before_cluster_start = last_start;
         self.before_cluster_edited = None;
         self.after_cluster_spans.clear();

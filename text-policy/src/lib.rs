@@ -10,12 +10,12 @@ pub mod c1;
 pub mod catalogue;
 pub mod changes;
 pub mod check;
+mod compiled_skim;
 mod coordinates;
 pub mod describe;
 mod diagnostics;
 mod editions;
 mod execution;
-mod fast_path;
 #[cfg(feature = "edition-u18")]
 mod generated_properties;
 // The test-only fixture edition's tables, which only edition-matrix test builds compile
