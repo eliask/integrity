@@ -2872,19 +2872,24 @@ impl ReviewStream {
     fn process_str(&mut self, text: &str) -> Result<(), Exhaustion> {
         let mut rest = text;
         let mut skip_mid_word_start: Option<usize> = None;
+        // The skim waits until the scalars a skim gave back are fed (`BoringRunResult::scanned`).
+        let mut skim_from = 0usize;
         while !rest.is_empty() {
-            if let Some(prior_word) = self.skim_entry_word()
+            let pos = text.len() - rest.len();
+            if pos >= skim_from
+                && let Some(prior_word) = self.skim_entry_word()
                 && (prior_word.is_none() || prior_word.map(|w| w.start) != skip_mid_word_start)
             {
                 skip_mid_word_start = None;
                 let mut acct = Accounting::new(Some(&mut self.storage));
-                let consumed = self.state.skim_boring_run(
+                let (consumed, scanned) = self.state.skim_boring_run(
                     rest,
                     &self.skim,
                     &mut self.dispatcher,
                     prior_word,
                     &mut acct,
                 );
+                skim_from = pos + scanned;
                 if consumed > 0 {
                     rest = rest.get(consumed..).unwrap_or("");
                     if rest.is_empty() {
@@ -2906,7 +2911,7 @@ impl ReviewStream {
             while let Some(scalar) = chars.next() {
                 open = self.step_scalar_tier2(scalar, open)?;
                 let rem = chars.as_str();
-                if rem.len() >= SKIM_REENTER_MIN {
+                if rem.len() >= SKIM_REENTER_MIN && text.len() - rem.len() >= skim_from {
                     // Flush settled narrow and wide findings so a rare finding does not lock out
                     // the skim for the rest of a 256 KiB chunk.
                     if (!self.state.narrow_queue.is_empty() || self.state.narrow_group.is_some())
@@ -3537,9 +3542,9 @@ impl ReviewState {
         dispatcher: &mut FusedDispatcher<'static>,
         prior_word: Option<BoringWord>,
         acct: &mut Accounting<'_>,
-    ) -> usize {
+    ) -> (usize, usize) {
         if rest.is_empty() {
-            return 0;
+            return (0, 0);
         }
         let base_dec = self.dec_offset;
         let res = skim.skim_boring_run(
@@ -3552,16 +3557,16 @@ impl ReviewState {
             false,
         );
         if res.consumed == 0 {
-            return 0;
+            return (0, res.scanned);
         }
         let Some(tail_ctx) = res.tail else {
-            return 0;
+            return (0, res.scanned);
         };
         if let Some(pw) = prior_word {
             // Only accept a mid-word entry if the skim crossed a word boundary so `pw` closed
             // cleanly with zero mixed-script violation.
             if res.word.is_some_and(|w| w.start == pw.start) {
-                return 0;
+                return (0, res.scanned);
             }
             self.open_wide_tracks[6] = None;
             self.open_wide_any = false;
@@ -3570,10 +3575,10 @@ impl ReviewState {
         }
         let consumed = res.consumed;
         let Some(slice) = rest.as_bytes().get(..consumed) else {
-            return 0;
+            return (0, res.scanned);
         };
         let Some(slice_str) = rest.get(..consumed) else {
-            return 0;
+            return (0, res.scanned);
         };
 
         if usize::from(self.file_start_info.first_scalars_len) < SCALARS_CAP {
@@ -3799,7 +3804,7 @@ impl ReviewState {
         self.prev_non_mark_is_non_cjk_ld =
             self.is_non_cjk_letter_or_decimal_digit(last_ch, last_facts);
         self.prev_non_zwnj = Some(last_ch);
-        consumed
+        (consumed, res.scanned)
     }
 
     fn materialize_pending_boring_word(&mut self) -> Option<BoringWord> {

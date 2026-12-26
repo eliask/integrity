@@ -2334,6 +2334,8 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         let mut at = 0usize;
         let mut last_ch: Option<char> = None;
         let skim = &self.policy.plan().skim;
+        // The skim waits until the scalars a skim gave back are scanned (`BoringRunResult::scanned`).
+        let mut skim_from = 0usize;
         let edition = self.edition;
         let result = (|| -> Result<(), Exhaustion> {
             while at < len {
@@ -2344,8 +2346,9 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 }
                 let mut pos = at;
                 while pos < end {
-                    let can_skim = out_d.boring_skim_word_state().is_some()
-                        || (pos == 0 && out_d.is_idle_for_review_skim());
+                    let can_skim = pos >= skim_from
+                        && (out_d.boring_skim_word_state().is_some()
+                            || (pos == 0 && out_d.is_idle_for_review_skim()));
                     if can_skim && let Some(rem) = text.get(pos..end) {
                         let prior_word = out_d.boring_skim_word_state().flatten();
                         let res = skim.skim_boring_run(
@@ -2357,6 +2360,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                             prior_word,
                             false,
                         );
+                        skim_from = pos + res.scanned;
                         if res.consumed > 0
                             && (pos == 0 || res.scalars >= 2)
                             && let Some(ref tail_ctx) = res.tail
@@ -3311,8 +3315,11 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         // With no repair and a sink that keeps the output, the sink takes the text once.
         let unrepaired = self.stages_len == 0 && self.tail.non_nfc.is_none() && S::KEEPS_OUTPUT;
         let mut rest = text;
+        // The skim waits until the scalars a skim gave back are fed (`BoringRunResult::scanned`).
+        let mut skim_from = 0usize;
         while !rest.is_empty() {
-            if self.tail.can_skim_boring && self.can_skim_boring() {
+            let pos = text.len() - rest.len();
+            if pos >= skim_from && self.tail.can_skim_boring && self.can_skim_boring() {
                 let res = self.tail.policy.plan().skim.skim_boring_run(
                     self.edition,
                     rest.as_bytes(),
@@ -3322,6 +3329,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                     self.tail.cand_dispatcher.boring_skim_word_state().flatten(),
                     false,
                 );
+                skim_from = pos + res.scanned;
                 let worth_skim =
                     res.consumed > 0 && (self.tail.cand_offset == 0 || res.scalars >= 2);
                 if worth_skim

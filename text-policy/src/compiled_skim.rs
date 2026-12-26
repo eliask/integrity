@@ -157,6 +157,10 @@ pub(crate) struct BoringTailCtx {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BoringRunResult {
     pub(crate) consumed: usize,
+    /// Bytes read before the run ended, of which the exit gave back all past `consumed`. A skim
+    /// that starts among them ends at the same place and gives them back again, so a caller
+    /// feeds them before it skims again; skimming them anew each scalar costs quadratic time.
+    pub(crate) scanned: usize,
     pub(crate) scalars: u64,
     pub(crate) graphemes: u64,
     pub(crate) lf_count: u64,
@@ -168,6 +172,7 @@ pub(crate) struct BoringRunResult {
 impl BoringRunResult {
     pub(crate) const EMPTY: Self = Self {
         consumed: 0,
+        scanned: 0,
         scalars: 0,
         graphemes: 0,
         lf_count: 0,
@@ -1991,7 +1996,10 @@ impl CompiledSkim {
         }
 
         if end == 0 {
-            return BoringRunResult::EMPTY;
+            return BoringRunResult {
+                scanned: raw_end,
+                ..BoringRunResult::EMPTY
+            };
         }
 
         if need_fixup {
@@ -2044,6 +2052,7 @@ impl CompiledSkim {
         let tail = compute_tail_ctx(self, bytes, end);
         BoringRunResult {
             consumed: end,
+            scanned: raw_end,
             scalars,
             graphemes,
             lf_count,
