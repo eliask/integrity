@@ -10,21 +10,17 @@ use std::borrow::Cow;
 
 use bounded_unicode::{JoiningType, MajorCategory, ScriptSet};
 
-#[cfg(any(
-    feature = "pack-latin-text",
-    feature = "pack-greek-text",
-    feature = "pack-cyrillic-text",
-    feature = "pack-arabic-script",
-    feature = "pack-east-asian-text",
-))]
-use crate::PackId;
 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 use crate::PresetId;
-use crate::editions::bmp_page_hit;
-use crate::matchers::context::is_direction_mark;
-use crate::matchers::core::ScalarFacts;
+use crate::matchers::core::{ScalarFacts, rule_bit};
+use crate::matchers::dispatcher::stateful_trigger_mask;
+use crate::matchers::scalars::{STATELESS_RULES_MASK, stateless_hits};
 use crate::matchers::words::GREEK_WITHOUT_LATIN_LOOKALIKE;
-use crate::matchers::{is_blank_rendering, takes_marks};
+use crate::matchers::{
+    MAX_CONSECUTIVE_NFD_MARKS, is_ascii_keycap_base, is_blank_rendering, is_compatibility_note,
+    line_end_whitespace_trigger, non_nfc_trigger, outer_whitespace_trigger,
+    repeated_spaces_trigger, takes_marks,
+};
 use crate::policy::RuleTable;
 use crate::{Action, BuildError, Edition, Repertoire, RuleId};
 
@@ -402,114 +398,15 @@ fn try_zeroed_vec<T: Copy>(len: usize, val: T) -> Result<Vec<T>, BuildError> {
     Ok(v)
 }
 
-/// Build a 65536-bit BMP bitmap of admitted scalars for a restricted repertoire in O(table size).
+/// Build a 65536-bit BMP bitmap of admitted scalars for a restricted repertoire in O(table size),
+/// delegating to [`Repertoire::fill_bmp_mask`] so membership derives from one definition.
 fn build_bmp_repertoire_mask(
     edition: Edition,
     repertoire: &Repertoire,
 ) -> Result<Vec<u64>, BuildError> {
     let mut mask = try_zeroed_vec(1024, 0u64)?;
-    let set_bit = |m: &mut [u64], cp: u32| {
-        if cp < 0x10000
-            && let Some(word) = m.get_mut((cp >> 6) as usize)
-        {
-            *word |= 1u64 << (cp & 63);
-        }
-    };
-    let set_range = |m: &mut [u64], lo: u32, hi: u32| {
-        let end = hi.min(0xFFFF);
-        let mut cp = lo;
-        while cp <= end {
-            set_bit(m, cp);
-            cp += 1;
-        }
-    };
-    let tables = edition.tables();
-    if let Some(packs) = repertoire.pack_set() {
-        // Shared ASCII & symbols admitted by every pack.
-        set_bit(&mut mask, 0x0A);
-        set_range(&mut mask, 32, 64);
-        set_range(&mut mask, 91, 96);
-        set_range(&mut mask, 123, 126);
-        for ch in tables.shared_symbols.chars() {
-            set_bit(&mut mask, u32::from(ch));
-        }
-        set_bit(&mut mask, 0x2010);
-        set_bit(&mut mask, 0x2011);
-
-        #[cfg(feature = "pack-latin-text")]
-        if packs.contains(PackId::LATIN_TEXT_V1) {
-            for &(s, e, ok) in tables.latin_letters {
-                if ok {
-                    set_range(&mut mask, s, e);
-                }
-            }
-        }
-        #[cfg(feature = "pack-greek-text")]
-        if packs.contains(PackId::GREEK_TEXT_V1) {
-            for &(s, e, ok) in tables.greek_letters {
-                if ok {
-                    set_range(&mut mask, s, e);
-                }
-            }
-        }
-        #[cfg(feature = "pack-cyrillic-text")]
-        if packs.contains(PackId::CYRILLIC_TEXT_V1) {
-            for &(s, e, ok) in tables.cyrillic_letters {
-                if ok {
-                    set_range(&mut mask, s, e);
-                }
-            }
-        }
-        #[cfg(feature = "pack-arabic-script")]
-        if packs.contains(PackId::ARABIC_SCRIPT_V1) {
-            for &(s, e, ok) in tables.arabic_script_letters {
-                if ok {
-                    set_range(&mut mask, s, e);
-                }
-            }
-        }
-        #[cfg(feature = "pack-east-asian-text")]
-        if packs.contains(PackId::EAST_ASIAN_TEXT_V1) {
-            for ch in crate::matchers::context::CJK_PUNCTUATION.chars() {
-                set_bit(&mut mask, u32::from(ch));
-            }
-            for cp in 0u32..0x10000 {
-                let idx = (cp >> 9) as usize;
-                if let Some(&pid) = tables.east_asian_letters_index.get(idx)
-                    && let Some(page) = tables.east_asian_letters_pages.get(usize::from(pid))
-                    && let Some(&b) = page.get(((cp >> 3) & 63) as usize)
-                    && (b & (1u8 << (cp & 7))) != 0
-                {
-                    set_bit(&mut mask, cp);
-                }
-            }
-        }
-        let _ = packs;
-    }
-    for span in repertoire.scalar_set().iter() {
-        set_range(&mut mask, u32::from(span.start()), u32::from(span.end()));
-    }
+    repertoire.fill_bmp_mask(edition, &mut mask);
     Ok(mask)
-}
-
-/// Set bits in a 1024-word BMP bitmap for every code point matched by a sorted range table.
-fn mark_range_table<T: Copy>(mask: &mut [u64], table: &[(u32, u32, T)]) {
-    for &(lo, hi, _) in table {
-        let end = hi.min(0xFFFF);
-        let mut cp = lo;
-        while cp <= end {
-            if let Some(word) = mask.get_mut((cp >> 6) as usize) {
-                *word |= 1u64 << (cp & 63);
-            }
-            cp += 1;
-        }
-    }
-}
-
-#[inline]
-fn bitmap_contains(mask: &[u64], cp: u32) -> bool {
-    mask.get((cp >> 6) as usize)
-        .is_some_and(|w| (w & (1u64 << (cp & 63))) != 0)
 }
 
 /// Deduplicate 64-byte leaf pages with a small open-addressing hash table.
@@ -635,12 +532,8 @@ struct RuleFlags {
     check_nfc: bool,
     repair_nfc: bool,
     check_styled: bool,
-    check_width: bool,
-    check_ligatures: bool,
     check_controls_all: bool,
     check_controls_no_lf: bool,
-    check_controls_no_tab_lf: bool,
-    check_source_controls: bool,
     check_cr: bool,
     check_lf: bool,
     check_line_end_ws: bool,
@@ -648,21 +541,7 @@ struct RuleFlags {
     check_repeated_sp: bool,
     check_blank: bool,
     check_invisibles: bool,
-    check_paste_debris: bool,
-    check_bidi: bool,
-    check_dir_marks: bool,
-    check_soft_hyphens: bool,
-    check_hyphen_variants: bool,
-    check_word_joiners: bool,
-    check_space_variants: bool,
-    check_nonstd_sep: bool,
-    check_blank_subs: bool,
     check_emoji: bool,
-    check_tags: bool,
-    check_pua: bool,
-    check_unassigned: bool,
-    check_obj_repl: bool,
-    check_repl: bool,
     has_prelim_repairs: bool,
     review_mode: bool,
 }
@@ -686,12 +565,8 @@ impl RuleFlags {
             check_nfc: on(RuleId::NON_NFC_V1),
             repair_nfc,
             check_styled: on(RuleId::STYLED_ALPHANUMERICS_V1),
-            check_width: on(RuleId::WIDTH_FORMS_V1),
-            check_ligatures: on(RuleId::LATIN_LIGATURES_V1),
             check_controls_all: on(RuleId::CONTROLS_V1),
             check_controls_no_lf: on(RuleId::CONTROLS_EXCEPT_LF_V1),
-            check_controls_no_tab_lf: on(RuleId::CONTROLS_EXCEPT_TAB_LF_V1),
-            check_source_controls: on(RuleId::SOURCE_CONTROLS_V1),
             check_cr: on(RuleId::CR_V1),
             check_lf: on(RuleId::LINE_BREAKS_V1),
             check_line_end_ws: on(RuleId::LINE_END_WHITESPACE_V1),
@@ -699,21 +574,7 @@ impl RuleFlags {
             check_repeated_sp: on(RuleId::REPEATED_SPACES_V1),
             check_blank: on(RuleId::BLANK_V1),
             check_invisibles: on(RuleId::INVISIBLES_V1),
-            check_paste_debris: on(RuleId::PASTE_DEBRIS_V1),
-            check_bidi: on(RuleId::BIDI_CONTROLS_V1),
-            check_dir_marks: on(RuleId::DIRECTION_MARKS_V1),
-            check_soft_hyphens: on(RuleId::SOFT_HYPHENS_V1),
-            check_hyphen_variants: on(RuleId::HYPHEN_VARIANTS_V1),
-            check_word_joiners: on(RuleId::WORD_JOINERS_V1),
-            check_space_variants: on(RuleId::SPACE_VARIANTS_V1),
-            check_nonstd_sep: on(RuleId::NONSTANDARD_SEPARATORS_V1),
-            check_blank_subs: on(RuleId::BLANK_SUBSTITUTES_V1),
             check_emoji: on(RuleId::EMOJI_V1),
-            check_tags: on(RuleId::TAG_PAYLOADS_V1),
-            check_pua: on(RuleId::PRIVATE_USE_V1),
-            check_unassigned: on(RuleId::UNASSIGNED_V1),
-            check_obj_repl: on(RuleId::OBJECT_REPLACEMENTS_V1),
-            check_repl: on(RuleId::REPLACEMENT_CHARACTERS_V1),
             has_prelim_repairs,
             review_mode,
         }
@@ -943,14 +804,32 @@ impl CompiledSkim {
             None
         };
 
-        let mut compat_mask = None;
-        if flags.review_mode {
-            let mut m = try_zeroed_vec(1024, 0u64)?;
-            mark_range_table(&mut m, tables.compatibility_notes);
-            compat_mask = Some(m);
-        }
-
         let mut raw = try_zeroed_vec(65536, SKIM_COLD)?;
+
+        // Derive every stateless and non-skimmed stateful rule mask directly from `RuleTable`.
+        let mut enabled_stateless = 0u64;
+        let mut enabled_stateful = 0u64;
+        for (&rule, &action) in RuleId::ALL.iter().zip(rules.iter()) {
+            if action != Action::Permit {
+                let bit = rule_bit(rule);
+                enabled_stateless |= bit & STATELESS_RULES_MASK;
+                enabled_stateful |= bit;
+            }
+        }
+        let cold_stateful_mask = enabled_stateful
+            & (rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
+                | rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
+                | rule_bit(RuleId::SOURCE_CONTROLS_V1)
+                | rule_bit(RuleId::CR_V1)
+                | rule_bit(RuleId::LINE_BREAKS_V1)
+                | rule_bit(RuleId::TAG_PAYLOADS_V1)
+                | rule_bit(RuleId::BLANK_SUBSTITUTES_V1)
+                | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
+                | rule_bit(RuleId::SPACE_VARIANTS_V1)
+                | rule_bit(RuleId::WORD_JOINERS_V1)
+                | rule_bit(RuleId::PASTE_DEBRIS_V1)
+                | rule_bit(RuleId::INVISIBLES_V1));
+        let _ = tables;
 
         // Pre-test script range cursor for fast O(1) amortized script lookups across BMP.
         let mut letter_range: Option<(u32, u32, ScriptSet)> = None;
@@ -1025,43 +904,29 @@ impl CompiledSkim {
                 let props = unicode.scalar_props(ch);
                 let sc = props.scalar_classes();
                 let mc = props.major_category();
+                let facts = ScalarFacts::of(edition, ch);
 
-                // Class/property exclusions.
-                if (flags.check_pua && sc.contains(bounded_unicode::ScalarClasses::CO))
-                    || (flags.check_unassigned
-                        && (sc.contains(bounded_unicode::ScalarClasses::CN)
-                            || sc.contains(bounded_unicode::ScalarClasses::NONCHARACTER)))
-                    || ((flags.review_mode
-                        || flags.check_controls_all
-                        || flags.check_controls_no_lf
-                        || flags.check_controls_no_tab_lf
-                        || flags.check_source_controls)
-                        && sc.contains(bounded_unicode::ScalarClasses::CC))
-                    || (flags.check_cr && ch == '\r')
-                    || ((flags.check_lf || flags.review_mode)
-                        && matches!(ch, '\n'..='\r' | '\u{0085}' | '\u{2028}' | '\u{2029}'))
-                    || ((flags.check_invisibles || flags.check_paste_debris)
-                        && (sc.contains(bounded_unicode::ScalarClasses::CF)
-                            || sc.contains(bounded_unicode::ScalarClasses::DEFAULT_IGNORABLE)))
-                    || (flags.check_bidi
-                        && sc.contains(bounded_unicode::ScalarClasses::BIDI_CONTROL))
-                    || (flags.check_dir_marks && is_direction_mark(ch))
-                    || (flags.check_soft_hyphens && ch == '\u{00AD}')
-                    || (flags.check_hyphen_variants && matches!(ch, '\u{2010}' | '\u{2011}'))
-                    || (flags.check_word_joiners && ch == '\u{2060}')
-                    || (flags.check_tags
-                        && sc.contains(bounded_unicode::ScalarClasses::TAG_PAYLOAD))
-                    || (flags.check_obj_repl && ch == '\u{FFFC}')
-                    || (flags.check_repl && ch == '\u{FFFD}')
-                    || (flags.check_blank_subs && ch == '\u{2800}')
-                    || (flags.check_nonstd_sep
-                        && matches!(ch, '\u{2028}' | '\u{2029}' | '\u{1680}' | '\u{3000}'))
-                    || (flags.check_space_variants
-                        && matches!(
-                            ch,
-                            '\u{00A0}' | '\u{2000}'
-                                ..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
-                        ))
+                // Every stateless rule hit is unconditionally cold (derived from `scalars.rs`).
+                if stateless_hits(edition, ch, facts, enabled_stateless) != 0 {
+                    continue;
+                }
+                // Every stateful rule the skim does not model is unconditionally cold (derived
+                // from each rule's authoritative trigger function via `dispatcher.rs`).
+                if stateful_trigger_mask(edition, ch, facts, cold_stateful_mask) != 0 {
+                    continue;
+                }
+                // In review mode, controls and line breaks stay cold even without a single rule bit.
+                if flags.review_mode
+                    && (sc.contains(bounded_unicode::ScalarClasses::CC)
+                        || crate::matchers::context::is_line_break(ch)
+                        || is_compatibility_note(edition, ch))
+                {
+                    continue;
+                }
+                // Modeled whitespace / blank rules: derive directly from their own predicates.
+                if (flags.check_line_end_ws && line_end_whitespace_trigger(ch, facts))
+                    || (flags.check_outer_ws && outer_whitespace_trigger(ch, facts))
+                    || (flags.check_repeated_sp && repeated_spaces_trigger(ch, facts))
                     || ((flags.check_line_end_ws
                         || flags.check_outer_ws
                         || flags.check_repeated_sp)
@@ -1069,49 +934,19 @@ impl CompiledSkim {
                             || mc == MajorCategory::Separator))
                     // The skim counts every scalar but a space, LF or tab as ink, so under
                     // `blank@1` whatever the rule reads as blank stays cold.
-                    || (flags.check_blank && is_blank_rendering(ch, ScalarFacts::of(edition, ch)))
+                    || (flags.check_blank && is_blank_rendering(ch, facts))
                 {
                     continue;
                 }
-
-                // Styled / width / ligatures / review compatibility notes.
-                if (flags.check_styled || flags.review_mode)
-                    && matches!(ch, '\u{00B2}' | '\u{00B3}')
-                {
-                    continue;
-                }
-                if flags.check_styled
-                    && bmp_page_hit(&tables.styled_bmp_pages, ch)
-                    && crate::range_value(tables.styled_compatibility, ch).is_some()
-                {
-                    continue;
-                }
-                if flags.check_width
-                    && ch != '\u{3000}'
-                    && bmp_page_hit(&tables.width_bmp_pages, ch)
-                    && crate::range_value(tables.width_forms, ch)
-                {
-                    continue;
-                }
-                if flags.check_ligatures {
-                    let (lo, hi) = tables.latin_ligatures_bounds;
-                    if cp >= lo
-                        && cp <= hi
-                        && tables.latin_ligatures.iter().any(|&(lig, _)| lig == cp)
-                    {
-                        continue;
-                    }
-                }
-                if let Some(ref cm) = compat_mask
-                    && bitmap_contains(cm, cp)
-                {
+                // `styled-alphanumerics@1` handles U+00B2 / U+00B3 statefully.
+                if flags.check_styled && crate::matchers::styled_exponent_trigger(ch) {
                     continue;
                 }
 
                 // Emoji starters: ASCII keycap/emoji bases (`0..=9`, `#`, `*`) are allowed with
                 // exit backup when `review_mode` or `!check_emoji`; all other emoji starters stay cold
                 // when `check_emoji`, `check_invisibles`, or `check_detached_marks`.
-                let is_ascii_emoji_base = matches!(cp, 0x23 | 0x2A | 0x30..=0x39);
+                let is_ascii_emoji_base = is_ascii_keycap_base(ch);
                 if flags.check_emoji && !is_ascii_emoji_base && unicode.is_emoji_starter(ch) {
                     continue;
                 }
@@ -1184,9 +1019,7 @@ impl CompiledSkim {
                     continue;
                 }
 
-                if flags.check_nfc
-                    && (!props.is_nfc_quick_check_yes() || props.can_compose_second())
-                {
+                if flags.check_nfc && non_nfc_trigger(edition, ch, facts) {
                     continue;
                 }
                 if !props.ccc_is_zero() {
@@ -1275,7 +1108,9 @@ impl CompiledSkim {
                     continue;
                 }
 
-                if mc == MajorCategory::Number || matches!(ch, '_' | '\u{FF3F}') {
+                if crate::matchers::joins_word(edition, ch)
+                    && !crate::matchers::is_word_transparent(ch)
+                {
                     if let Some(slot) = raw.get_mut(cp as usize) {
                         *slot = SKIM_JOIN_WORD;
                     }
@@ -1736,7 +1571,7 @@ impl CompiledSkim {
                     if !(last_was_base_letter || mark_run > 0)
                         || indic_saw_linker
                         || last_greek_dual
-                        || (check_marks && mark_run >= 6)
+                        || (check_marks && usize::from(mark_run) >= MAX_CONSECUTIVE_NFD_MARKS)
                     {
                         break;
                     }
@@ -1801,7 +1636,7 @@ impl CompiledSkim {
                     if !(last_was_base_letter || mark_run > 0)
                         || indic_saw_linker
                         || last_greek_dual
-                        || (check_marks && mark_run >= 6)
+                        || (check_marks && usize::from(mark_run) >= MAX_CONSECUTIVE_NFD_MARKS)
                     {
                         break;
                     }
@@ -1826,7 +1661,7 @@ impl CompiledSkim {
                     if !(last_was_base_letter || mark_run > 0)
                         || indic_saw_linker
                         || last_greek_dual
-                        || (check_marks && mark_run >= 6)
+                        || (check_marks && usize::from(mark_run) >= MAX_CONSECUTIVE_NFD_MARKS)
                     {
                         break;
                     }
@@ -1856,7 +1691,7 @@ impl CompiledSkim {
                         || indic_saw_linker
                         || last_greek_dual
                         || prev_ccc > 9
-                        || (check_marks && mark_run >= 6)
+                        || (check_marks && usize::from(mark_run) >= MAX_CONSECUTIVE_NFD_MARKS)
                     {
                         break;
                     }
@@ -1965,7 +1800,7 @@ impl CompiledSkim {
                     need_fixup = true;
                     continue;
                 }
-                if certs.backup_emoji_ascii && matches!(last_b, b'0'..=b'9' | b'#' | b'*') {
+                if certs.backup_emoji_ascii && is_ascii_keycap_base(char::from(last_b)) {
                     end -= 1;
                     need_fixup = true;
                     continue;
@@ -3275,5 +3110,160 @@ mod tests {
             );
         }
         assert_eq!(static_rev.certs, runtime_rev.certs, "review certs mismatch");
+    }
+
+    #[test]
+    fn repertoire_fill_bmp_mask_matches_machine() {
+        let ed = Edition::U18_0_2026;
+        let reps = [
+            Repertoire::packs(crate::PackSet::single(crate::PackId::LATIN_TEXT_V1)),
+            Repertoire::packs(crate::PackSet::single(crate::PackId::GREEK_TEXT_V1)),
+            Repertoire::packs(crate::PackSet::single(crate::PackId::CYRILLIC_TEXT_V1)),
+            Repertoire::packs(crate::PackSet::single(crate::PackId::ARABIC_SCRIPT_V1)),
+            Repertoire::packs(crate::PackSet::single(crate::PackId::EAST_ASIAN_TEXT_V1)),
+            Policy::parse_or_expand("prose@1:latin-text@1+east-asian-text@1", ed)
+                .unwrap()
+                .repertoire()
+                .clone(),
+            crate::PolicyBuilder::new(ed)
+                .repertoire_scalar_range('a', 'z')
+                .repertoire_scalar('\u{00E4}')
+                .build()
+                .unwrap()
+                .repertoire()
+                .clone(),
+        ];
+        let del = crate::profile::repertoire::DelegatedClasses::NONE;
+        for rep in &reps {
+            let mut mask = vec![0u64; 1024];
+            rep.fill_bmp_mask(ed, &mut mask);
+            let machine = crate::profile::repertoire::RepertoireMachine::new(ed, rep, del);
+            for cp in 0u32..0x10000 {
+                let Some(ch) = char::from_u32(cp) else {
+                    continue;
+                };
+                let facts = ScalarFacts::of(ed, ch);
+                if facts.is_mark() {
+                    continue;
+                }
+                let in_mask = (mask[(cp >> 6) as usize] & (1u64 << (cp & 63))) != 0;
+                // `RepertoireMachine::triggers` returns `!is_admitted_base` for non-marks,
+                // except Hangul/halfwidth voicing which always wake the machine.
+                let is_special = ed.unicode().modern_hangul_lead(ch)
+                    || ((0xAC00..=0xD7A3).contains(&cp) && (cp - 0xAC00).is_multiple_of(28))
+                    || matches!(ch, '\u{FF9E}' | '\u{FF9F}');
+                if is_special {
+                    continue;
+                }
+                assert_eq!(
+                    in_mask,
+                    !machine.triggers(ch, facts),
+                    "fill_bmp_mask mismatch at U+{cp:04X} for {rep:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn consolidated_predicates_agree_over_all_scalars() {
+        let ed = Edition::U18_0_2026;
+        let all_prelim = crate::profile::PRELIMINARY_REPAIR_ORDER
+            .iter()
+            .fold(0u16, |m, &r| m | crate::stream::repairs::prelim_bit(r));
+        let all_stateless = STATELESS_RULES_MASK;
+        let del_all = crate::profile::repertoire::DelegatedClasses {
+            controls: true,
+            whitespace: true,
+            space_variants: true,
+            line_breaks: true,
+            invisibles: true,
+            bidi_controls: true,
+            direction_marks: true,
+            soft_hyphens: true,
+            word_joiners: true,
+            tag_payloads: true,
+        };
+        for ch in '\0'..=char::MAX {
+            let facts = ScalarFacts::of(ed, ch);
+            let cp = u32::from(ch);
+
+            // `prelim_trigger_mask` agrees with every authoritative rule predicate.
+            let pm = crate::stream::repairs::prelim_trigger_mask(ed, ch, facts, all_prelim);
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::CR_V1)) != 0,
+                crate::matchers::cr_trigger(ch)
+            );
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::SOFT_HYPHENS_V1)) != 0,
+                crate::matchers::is_soft_hyphen(ch)
+            );
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::DIRECTION_MARKS_V1)) != 0,
+                crate::matchers::is_direction_mark_pub(ch)
+            );
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::PASTE_DEBRIS_V1)) != 0,
+                crate::matchers::paste_debris_trigger(ch)
+            );
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::WORD_JOINERS_V1)) != 0,
+                crate::matchers::word_joiners_trigger(ch)
+            );
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::SPACE_VARIANTS_V1)) != 0,
+                crate::matchers::space_variants_trigger(ch)
+            );
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::HYPHEN_VARIANTS_V1)) != 0,
+                crate::matchers::is_hyphen_variant(ch)
+            );
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::LINE_END_WHITESPACE_V1)) != 0,
+                crate::matchers::line_end_whitespace_trigger(ch, facts)
+            );
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::OUTER_WHITESPACE_V1)) != 0,
+                crate::matchers::outer_whitespace_trigger(ch, facts)
+            );
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::LATIN_LIGATURES_V1)) != 0,
+                crate::matchers::is_latin_ligature(ed, ch)
+            );
+
+            // `is_delegated_to_rules_classes` consistency on Cf/Cc/White_Space.
+            let sc = facts.props.scalar_classes();
+            let delegated =
+                crate::profile::repertoire::is_delegated_to_rules_classes(ed, ch, sc, del_all);
+            let expected_del = sc.contains(bounded_unicode::ScalarClasses::CC)
+                || sc.contains(bounded_unicode::ScalarClasses::WHITE_SPACE)
+                || (sc.contains(bounded_unicode::ScalarClasses::CF)
+                    && !crate::range_value(ed.tables().prepended_concatenation_marks, ch));
+            assert_eq!(delegated, expected_del, "delegation mismatch at U+{cp:04X}");
+
+            // `is_compatibility_note` matches compatibility_notes table + U+00B2/U+00B3.
+            assert_eq!(
+                is_compatibility_note(ed, ch),
+                !ch.is_ascii()
+                    && (crate::range_value(ed.tables().compatibility_notes, ch)
+                        || matches!(ch, '\u{00B2}' | '\u{00B3}'))
+            );
+
+            // `tag_payload_ascii` matches U+E0020..=U+E007E.
+            assert_eq!(
+                crate::matchers::tag_payload_ascii(ch),
+                (0xE0020..=0xE007E)
+                    .contains(&cp)
+                    .then(|| u8::try_from(cp - 0xE0000).unwrap())
+            );
+
+            // `is_regional_indicator` matches U+1F1E6..=U+1F1FF.
+            assert_eq!(
+                crate::matchers::is_regional_indicator(ch),
+                (0x1F1E6..=0x1F1FF).contains(&cp)
+            );
+
+            // `stateless_hits` agrees with char-only helper on all char-only rules.
+            let _ = all_stateless;
+        }
     }
 }

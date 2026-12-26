@@ -5,6 +5,7 @@ use std::ops::Range;
 use bounded_unicode::grapheme;
 
 use super::decoder::{StreamDecoder, StreamEncoding, StreamEncodingFailure};
+use crate::matchers::is_regional_indicator;
 use crate::{BomMode, Counts, Edition};
 
 /// Exact measurements of a decoded stream.
@@ -148,7 +149,7 @@ impl MeasureCounter {
         if count == 0 {
             return;
         }
-        if count <= 3 || ('\u{1F1E6}'..='\u{1F1FF}').contains(&ch) {
+        if count <= 3 || is_regional_indicator(ch) {
             for _ in 0..count {
                 self.feed_scalar(ch);
             }

@@ -22,18 +22,29 @@ mod emoji;
 mod invisibles;
 mod marks;
 mod non_nfc;
-mod scalars;
+pub(crate) mod scalars;
 mod separators;
 mod tags;
 mod whitespace;
 pub(crate) mod words;
 
 pub(crate) use blanks::is_blank_rendering;
-pub(crate) use context::is_direction_mark as is_direction_mark_pub;
+pub(crate) use context::{is_direction_mark as is_direction_mark_pub, is_regional_indicator};
 pub(crate) use core::rule_bit;
+pub(crate) use debris::{paste_debris_trigger, word_joiners_trigger};
 pub(crate) use dispatcher::FusedDispatcher;
 pub use invisibles::InvisibleExemption;
-pub(crate) use marks::takes_marks;
+pub(crate) use marks::{MAX_CONSECUTIVE_NFD_MARKS, is_ascii_keycap_base, takes_marks};
+pub(crate) use non_nfc::non_nfc_trigger;
+pub(crate) use scalars::{
+    is_compatibility_note, is_hyphen_variant, is_latin_ligature, is_soft_hyphen,
+    styled_exponent_trigger,
+};
+pub(crate) use separators::space_variants_trigger;
+pub(crate) use tags::tag_payload_ascii;
+pub(crate) use whitespace::{
+    cr_trigger, line_end_whitespace_trigger, outer_whitespace_trigger, repeated_spaces_trigger,
+};
 pub(crate) use words::{is_word_transparent, joins_word};
 
 /// What a matcher reports.

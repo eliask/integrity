@@ -5,17 +5,21 @@ use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind};
 
-fn payload(c: char) -> Option<u8> {
-    u32::from(c)
-        .checked_sub(0xE0000)
-        .and_then(|cp| u8::try_from(cp).ok())
-        .filter(|b| (0x20..=0x7E).contains(b))
+#[inline]
+pub(crate) const fn tag_payload_ascii(c: char) -> Option<u8> {
+    let code = c as u32;
+    if code >= 0xE0020 && code <= 0xE007E {
+        #[allow(clippy::cast_possible_truncation)]
+        Some((code - 0xE0000) as u8)
+    } else {
+        None
+    }
 }
 
 /// Trigger predicate for `tag-payloads@1`.
 #[inline]
 pub(crate) const fn tag_payloads_trigger(scalar: char) -> bool {
-    matches!(scalar, '\u{E0020}'..='\u{E007E}')
+    tag_payload_ascii(scalar).is_some()
 }
 
 #[derive(Clone, Copy)]
@@ -56,7 +60,7 @@ impl RuleMachine for TagPayloadsMachine {
         acct: &mut Accounting<'_>,
         emit: &mut RuleSink<'_>,
     ) -> Result<(), Exhaustion> {
-        if let Some(byte) = payload(scalar) {
+        if let Some(byte) = tag_payload_ascii(scalar) {
             let run = self.run.get_or_insert_with(|| TagRun {
                 start,
                 after_black_flag: ctx.prev == Some('\u{1F3F4}'),

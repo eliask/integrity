@@ -15,12 +15,16 @@ use bounded_unicode::{NormalizationScratch, ScriptSet, grapheme};
 use crate::accounting::{Accounting, AccountingMatchMeter};
 use crate::admission::MAX_LOCATION_SPANS;
 use crate::matchers::context::{
-    CJK_PUNCTUATION, ZeroWidthSpaceContext, in_zero_width_run_pub, is_fullwidth_ascii,
-    is_jamo_separation, is_line_break, is_word_joining_window, non_joiner_unresolved,
+    ZeroWidthSpaceContext, in_zero_width_run_pub, is_cjk_context_scalar, is_jamo_separation,
+    is_line_break, is_regional_indicator, is_word_joining_window, non_joiner_unresolved,
     opens_text_pub, passed_by_debris_test_pub, zwsp_classify_with_after,
 };
 use crate::matchers::core::ScalarFacts;
-use crate::matchers::{Start, is_direction_mark_pub};
+use crate::matchers::{
+    Start, cr_trigger, is_direction_mark_pub, is_hyphen_variant, is_latin_ligature, is_soft_hyphen,
+    line_end_whitespace_trigger, outer_whitespace_trigger, paste_debris_trigger,
+    space_variants_trigger, word_joiners_trigger,
+};
 use crate::{Edition, Exhaustion, RuleId};
 
 /// One ordered piece of a repair pass's output.
@@ -265,10 +269,10 @@ pub(crate) fn prelim_trigger_mask(
         return 0;
     }
     let mut mask = 0u16;
-    if (enabled_prelim & prelim_bit(RuleId::CR_V1)) != 0 && scalar == '\r' {
+    if (enabled_prelim & prelim_bit(RuleId::CR_V1)) != 0 && cr_trigger(scalar) {
         mask |= prelim_bit(RuleId::CR_V1);
     }
-    if (enabled_prelim & prelim_bit(RuleId::SOFT_HYPHENS_V1)) != 0 && scalar == '\u{00AD}' {
+    if (enabled_prelim & prelim_bit(RuleId::SOFT_HYPHENS_V1)) != 0 && is_soft_hyphen(scalar) {
         mask |= prelim_bit(RuleId::SOFT_HYPHENS_V1);
     }
     if (enabled_prelim & prelim_bit(RuleId::DIRECTION_MARKS_V1)) != 0
@@ -276,60 +280,34 @@ pub(crate) fn prelim_trigger_mask(
     {
         mask |= prelim_bit(RuleId::DIRECTION_MARKS_V1);
     }
-    if (enabled_prelim & prelim_bit(RuleId::PASTE_DEBRIS_V1)) != 0
-        && matches!(
-            scalar,
-            '\u{FEFF}'
-                | '\u{200B}'
-                | '\u{200C}'
-                | '\u{2060}'
-                | '\u{00AD}'
-                | '\u{200E}'
-                | '\u{200F}'
-                | '\u{061C}'
-        )
-    {
+    if (enabled_prelim & prelim_bit(RuleId::PASTE_DEBRIS_V1)) != 0 && paste_debris_trigger(scalar) {
         mask |= prelim_bit(RuleId::PASTE_DEBRIS_V1);
     }
-    if (enabled_prelim & prelim_bit(RuleId::WORD_JOINERS_V1)) != 0 && scalar == '\u{2060}' {
+    if (enabled_prelim & prelim_bit(RuleId::WORD_JOINERS_V1)) != 0 && word_joiners_trigger(scalar) {
         mask |= prelim_bit(RuleId::WORD_JOINERS_V1);
     }
     if (enabled_prelim & prelim_bit(RuleId::SPACE_VARIANTS_V1)) != 0
-        && matches!(
-            scalar,
-            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
-        )
+        && space_variants_trigger(scalar)
     {
         mask |= prelim_bit(RuleId::SPACE_VARIANTS_V1);
     }
-    if (enabled_prelim & prelim_bit(RuleId::HYPHEN_VARIANTS_V1)) != 0
-        && matches!(scalar, '\u{2010}' | '\u{2011}')
-    {
+    if (enabled_prelim & prelim_bit(RuleId::HYPHEN_VARIANTS_V1)) != 0 && is_hyphen_variant(scalar) {
         mask |= prelim_bit(RuleId::HYPHEN_VARIANTS_V1);
     }
     if (enabled_prelim & prelim_bit(RuleId::LINE_END_WHITESPACE_V1)) != 0
-        && facts.is_line_end_space(scalar)
+        && line_end_whitespace_trigger(scalar, facts)
     {
         mask |= prelim_bit(RuleId::LINE_END_WHITESPACE_V1);
     }
     if (enabled_prelim & prelim_bit(RuleId::OUTER_WHITESPACE_V1)) != 0
-        && facts.is_outer_whitespace(scalar)
+        && outer_whitespace_trigger(scalar, facts)
     {
         mask |= prelim_bit(RuleId::OUTER_WHITESPACE_V1);
     }
-    if (enabled_prelim & prelim_bit(RuleId::LATIN_LIGATURES_V1)) != 0 {
-        let tables = edition.tables();
-        let cp = u32::from(scalar);
-        let (lo, hi) = tables.latin_ligatures_bounds;
-        if cp >= lo
-            && cp <= hi
-            && tables
-                .latin_ligatures
-                .iter()
-                .any(|&(ligature, _)| ligature == cp)
-        {
-            mask |= prelim_bit(RuleId::LATIN_LIGATURES_V1);
-        }
+    if (enabled_prelim & prelim_bit(RuleId::LATIN_LIGATURES_V1)) != 0
+        && is_latin_ligature(edition, scalar)
+    {
+        mask |= prelim_bit(RuleId::LATIN_LIGATURES_V1);
     }
     mask
 }
@@ -1280,16 +1258,6 @@ impl WordJoinersRepair {
 // 6. SPACE_VARIANTS_V1
 // ---------------------------------------------------------------------------------------------
 
-fn is_cjk_context_scalar(edition: Edition, cjk_scripts: ScriptSet, scalar: char) -> bool {
-    scalar == '\u{3007}'
-        || CJK_PUNCTUATION.contains(scalar)
-        || is_fullwidth_ascii(scalar)
-        || edition
-            .unicode()
-            .letter_scripts(scalar)
-            .is_some_and(|scripts| scripts.intersects(cjk_scripts))
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct SpaceVariantsRepair {
     edition: Edition,
@@ -1354,10 +1322,7 @@ impl SpaceVariantsRepair {
             return Ok(());
         }
         self.flush(Some(scalar), acct, emit)?;
-        if matches!(
-            scalar,
-            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
-        ) {
+        if space_variants_trigger(scalar) {
             emit_edit(in_start, in_end, Some(scalar), " ", acct, emit)
         } else {
             emit_keep_char(in_start, scalar, acct, emit)
@@ -2114,7 +2079,7 @@ impl PrelimRepair {
         match self {
             Self::Cr(m) => m.push_scalar(scalar, in_start, in_end, acct, emit),
             Self::SoftHyphens => {
-                if scalar == '\u{00AD}' {
+                if is_soft_hyphen(scalar) {
                     emit_edit(in_start, in_end, Some(scalar), "", acct, emit)
                 } else {
                     emit_keep_char(in_start, scalar, acct, emit)
@@ -2133,7 +2098,7 @@ impl PrelimRepair {
                 m.push_scalar(scalar, in_start, in_end, ctx_prev_non_mark, acct, emit)
             }
             Self::HyphenVariants => {
-                if matches!(scalar, '\u{2010}' | '\u{2011}') {
+                if is_hyphen_variant(scalar) {
                     emit_edit(in_start, in_end, Some(scalar), "-", acct, emit)
                 } else {
                     emit_keep_char(in_start, scalar, acct, emit)
@@ -2698,7 +2663,7 @@ impl StreamingSegCheck {
         let step = s.len() as u64;
         // For identical scalars, UAX #29 converges within 2 copies except RI pairs.
         // Only compress when count > 5 and scalar is not a Regional Indicator.
-        if count <= 5 || ('\u{1F1E6}'..='\u{1F1FF}').contains(&scalar) {
+        if count <= 5 || is_regional_indicator(scalar) {
             for i in 0..count {
                 self.push_keep(
                     in_start.saturating_add(i.saturating_mul(step)),
@@ -2916,7 +2881,7 @@ impl StreamingSegCheck {
         let mut buf = [0u8; 4];
         let s = scalar.encode_utf8(&mut buf);
         let step = s.len() as u64;
-        if count <= 3 || ('\u{1F1E6}'..='\u{1F1FF}').contains(&scalar) {
+        if count <= 3 || is_regional_indicator(scalar) {
             for i in 0..count {
                 let st = in_start.saturating_add(i.saturating_mul(step));
                 self.push_edit(st, st.saturating_add(step), s, "", acct, on_conflict)?;

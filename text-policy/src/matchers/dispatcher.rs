@@ -18,8 +18,9 @@ use super::marks::{
 use super::non_nfc::{NonNfcMachine, non_nfc_trigger};
 use super::scalars::{
     ControlsExceptTabLfCrMachine, STATELESS_RULES_MASK, SourceControlsMachine,
-    StyledExponentMachine, controls_except_tab_lf_cr_trigger, emit_stateless_hit,
-    source_controls_trigger, stateless_hits, styled_exponent_trigger,
+    StyledExponentMachine, char_only_stateless_hits, controls_except_tab_lf_cr_trigger,
+    emit_stateless_hit, is_compatibility_note, source_controls_trigger, stateless_hits,
+    styled_exponent_trigger,
 };
 use super::separators::{
     SeparatorsMachine, nonstandard_separators_trigger, space_variants_trigger,
@@ -33,9 +34,8 @@ use super::whitespace::{
 use super::words::{MixedScriptWordsMachine, mixed_script_words_trigger};
 use super::{Event, Start};
 use crate::accounting::Accounting;
-use crate::editions::bmp_page_hit;
 use crate::profile::repertoire::{DelegatedClasses, RepertoireMachine};
-use crate::{Edition, Exhaustion, PolicyMatcher, Repertoire, RuleId, range_value};
+use crate::{Edition, Exhaustion, PolicyMatcher, Repertoire, RuleId};
 
 // Confirm `RuleId::ALL[i].index() == i` so `trailing_zeros()` maps directly to `RuleId::ALL`.
 const _: () = {
@@ -264,69 +264,6 @@ fn emit_stateless_hits(
         hits &= hits - 1;
     }
     Ok(())
-}
-
-/// Fast char-only check for stateless rules outside `NEEDS_FACTS_FOR_TRIGGER_MASK`.
-#[inline(always)]
-pub(crate) fn char_only_stateless_hits(
-    edition: Edition,
-    scalar: char,
-    active_stateless: u64,
-) -> u64 {
-    if scalar < '\u{00AD}' {
-        return 0;
-    }
-    const SPECIFIC: u64 = rule_bit(RuleId::DIRECTION_MARKS_V1)
-        | rule_bit(RuleId::SOFT_HYPHENS_V1)
-        | rule_bit(RuleId::HYPHEN_VARIANTS_V1)
-        | rule_bit(RuleId::OBJECT_REPLACEMENTS_V1)
-        | rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1);
-    let mut hits = 0u64;
-    if (active_stateless & SPECIFIC) != 0 {
-        if (active_stateless & rule_bit(RuleId::DIRECTION_MARKS_V1)) != 0
-            && super::context::is_direction_mark(scalar)
-        {
-            hits |= rule_bit(RuleId::DIRECTION_MARKS_V1);
-        } else if (active_stateless & rule_bit(RuleId::SOFT_HYPHENS_V1)) != 0
-            && scalar == '\u{00AD}'
-        {
-            hits |= rule_bit(RuleId::SOFT_HYPHENS_V1);
-        } else if (active_stateless & rule_bit(RuleId::HYPHEN_VARIANTS_V1)) != 0
-            && matches!(scalar, '\u{2010}' | '\u{2011}')
-        {
-            hits |= rule_bit(RuleId::HYPHEN_VARIANTS_V1);
-        } else if (active_stateless & rule_bit(RuleId::OBJECT_REPLACEMENTS_V1)) != 0
-            && scalar == '\u{FFFC}'
-        {
-            hits |= rule_bit(RuleId::OBJECT_REPLACEMENTS_V1);
-        } else if (active_stateless & rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1)) != 0
-            && scalar == '\u{FFFD}'
-        {
-            hits |= rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1);
-        }
-    }
-    if (active_stateless & rule_bit(RuleId::WIDTH_FORMS_V1)) != 0
-        && scalar != '\u{3000}'
-        && bmp_page_hit(&edition.tables().width_bmp_pages, scalar)
-        && range_value(edition.tables().width_forms, scalar)
-    {
-        hits |= rule_bit(RuleId::WIDTH_FORMS_V1);
-    }
-    if (active_stateless & rule_bit(RuleId::LATIN_LIGATURES_V1)) != 0 {
-        let tables = edition.tables();
-        let cp = u32::from(scalar);
-        let (lo, hi) = tables.latin_ligatures_bounds;
-        if cp >= lo
-            && cp <= hi
-            && tables
-                .latin_ligatures
-                .iter()
-                .any(|&(ligature, _)| ligature == cp)
-        {
-            hits |= rule_bit(RuleId::LATIN_LIGATURES_V1);
-        }
-    }
-    hits & active_stateless
 }
 
 /// Dispatch one Step 3 rule through its monomorphized single-rule driver so single-rule
@@ -626,10 +563,7 @@ impl ScalarMemo {
         if edition.unicode().is_emoji_starter(scalar) {
             flags |= MEMO_EMOJI_STARTER;
         }
-        if !scalar.is_ascii()
-            && (range_value(edition.tables().compatibility_notes, scalar)
-                || matches!(scalar, '\u{00B2}' | '\u{00B3}'))
-        {
+        if is_compatibility_note(edition, scalar) {
             flags |= MEMO_COMPAT_NOTE;
         }
         Self {

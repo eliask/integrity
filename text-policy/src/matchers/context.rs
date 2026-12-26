@@ -15,10 +15,9 @@ pub(crate) const fn is_direction_mark(scalar: char) -> bool {
     matches!(scalar, '\u{200E}' | '\u{200F}' | '\u{061C}')
 }
 
-#[cfg(test)]
 #[cfg(all(test, feature = "edition-u18"))]
 pub(crate) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
-    edition.classes(scalar).contains(Class::WhiteSpace) && !is_line_break(scalar)
+    super::core::ScalarFacts::of(edition, scalar).is_horizontal_whitespace(scalar)
 }
 
 /// Horizontal spaces trimmed by `line-end-whitespace@1`: U+0009 CHARACTER TABULATION and every
@@ -27,10 +26,7 @@ pub(crate) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
 /// their own rules.
 #[cfg(all(test, feature = "edition-u18"))]
 pub(crate) fn is_line_end_space(edition: Edition, scalar: char) -> bool {
-    scalar == '\t'
-        || (edition.unicode().major_category(scalar) == MajorCategory::Separator
-            && !is_line_break(scalar)
-            && scalar != '\u{1680}')
+    super::core::ScalarFacts::of(edition, scalar).is_line_end_space(scalar)
 }
 
 /// Edge whitespace trimmed by `outer-whitespace@1`: [`is_line_end_space`] plus U+000A LINE FEED
@@ -39,7 +35,37 @@ pub(crate) fn is_line_end_space(edition: Edition, scalar: char) -> bool {
 #[cfg(test)]
 #[cfg(all(test, feature = "edition-u18"))]
 pub(crate) fn is_outer_whitespace(edition: Edition, scalar: char) -> bool {
-    matches!(scalar, '\n' | '\r') || is_line_end_space(edition, scalar)
+    super::core::ScalarFacts::of(edition, scalar).is_outer_whitespace(scalar)
+}
+
+/// Whether `scalar` is a Regional Indicator (`U+1F1E6..=U+1F1FF`), whose grapheme cluster parity
+/// depends on run length.
+#[inline]
+pub(crate) const fn is_regional_indicator(scalar: char) -> bool {
+    matches!(scalar, '\u{1F1E6}'..='\u{1F1FF}')
+}
+
+/// Whether `scalar` is a non-mark format scalar passed over by the non-joiner debris test
+/// (`U+200B`, `U+200C`, `U+2060`).
+#[inline]
+pub(crate) const fn is_debris_transparent_non_mark(scalar: char) -> bool {
+    matches!(scalar, '\u{200B}' | '\u{200C}' | '\u{2060}')
+}
+
+/// Whether `scalar` establishes East Asian / CJK context for `U+3000` (ideographic space).
+#[inline]
+pub(crate) fn is_cjk_context_scalar(
+    edition: Edition,
+    cjk_scripts: ScriptSet,
+    scalar: char,
+) -> bool {
+    scalar == '\u{3007}'
+        || CJK_PUNCTUATION.contains(scalar)
+        || is_fullwidth_ascii(scalar)
+        || edition
+            .unicode()
+            .letter_scripts(scalar)
+            .is_some_and(|scripts| scripts.intersects(cjk_scripts))
 }
 
 /// The unresolved spellings of a U+200C, each read past the earlier U+200C of its run. One after
@@ -94,7 +120,7 @@ const fn is_chillu(scalar: char) -> bool {
 /// refuse. Nor is a soft hyphen: it stays unless `soft-hyphens@1` removed it in an earlier pass,
 /// so the test reads it as text.
 fn passed_by_debris_test(edition: Edition, scalar: char) -> bool {
-    matches!(scalar, '\u{200B}' | '\u{200C}' | '\u{2060}') || edition.unicode().is_mark(scalar)
+    is_debris_transparent_non_mark(scalar) || edition.unicode().is_mark(scalar)
 }
 
 fn opens_text(edition: Edition, scalar: char) -> bool {

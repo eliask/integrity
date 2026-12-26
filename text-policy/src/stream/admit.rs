@@ -32,7 +32,7 @@ use crate::compiled_skim::BoringTailCtx;
 use crate::execution::{StorageAccount, TrackedString};
 use crate::location::{Attr, EditMap, IngressMap, Loc, Pass};
 use crate::matchers::core::ScalarFacts;
-use crate::matchers::{self, Event, FusedDispatcher, Start};
+use crate::matchers::{self, Event, FusedDispatcher, Start, is_regional_indicator};
 use crate::profile::PRELIMINARY_REPAIR_ORDER;
 use crate::{
     CheckPoint, ConflictCause, Counts, Direction, Edition, Exhaustion, MatchKind, OffsetUnit,
@@ -1938,8 +1938,8 @@ impl StageState {
         }
         let step = scalar.len_utf8() as u64;
         let props = edition.unicode().scalar_props(scalar);
-        if count <= 3 || ('\u{1F1E6}'..='\u{1F1FF}').contains(&scalar) {
-            if ('\u{1F1E6}'..='\u{1F1FF}').contains(&scalar) && count > 3 {
+        if count <= 3 || is_regional_indicator(scalar) {
+            if is_regional_indicator(scalar) && count > 3 {
                 // Step first copy to determine parity, then map the final 2 copies.
                 if self.prefix_b.starts_cluster_props(props) {
                     self.prefix_cluster_start = in_start;

@@ -21,7 +21,9 @@ use crate::compiled_skim::{BoringTailCtx, BoringWord, CompiledSkim};
 use crate::execution::StorageAccount;
 use crate::matchers::core::{ScalarFacts, rule_bit};
 use crate::matchers::dispatcher::{FusedDispatcher, OpenWideStarts};
-use crate::matchers::{self, Event, Start};
+use crate::matchers::{
+    self, Event, Start, is_direction_mark_pub as is_direction_mark, tag_payload_ascii,
+};
 use crate::stream::{StreamDecoder, StreamEncoding};
 use crate::{
     BomMode, Class, Counts, DecompositionTag, Edition, EncodingErrorKind, EncodingFailure,
@@ -91,11 +93,6 @@ const WARNING_MASK: u64 = {
 };
 
 #[inline]
-const fn is_direction_mark(c: char) -> bool {
-    matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}')
-}
-
-#[inline]
 const fn source_of(rule: RuleId) -> u8 {
     let idx = rule.index();
     if idx < RULE_SOURCE.len() {
@@ -108,16 +105,6 @@ const fn source_of(rule: RuleId) -> u8 {
 #[inline]
 const fn source_bit(source: u8) -> u32 {
     if source < SCAN { 1u32 << source } else { 0 }
-}
-
-#[inline]
-const fn tag_payload_ascii(c: char) -> Option<u8> {
-    let code = c as u32;
-    if code >= 0xE0020 && code <= 0xE007E {
-        Some((code - 0xE0000) as u8)
-    } else {
-        None
-    }
 }
 
 #[inline]

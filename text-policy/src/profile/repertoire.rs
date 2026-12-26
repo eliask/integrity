@@ -6,8 +6,11 @@ use crate::accounting::Accounting;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
 use crate::matchers::Event;
-use crate::matchers::context::{CJK_PUNCTUATION, is_direction_mark};
+use crate::matchers::context::{CJK_PUNCTUATION, is_direction_mark, is_line_break};
 use crate::matchers::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
+use crate::matchers::{
+    is_hyphen_variant, is_soft_hyphen, space_variants_trigger, word_joiners_trigger,
+};
 use crate::policy::RuleTable;
 use crate::range_value;
 use crate::{Action, BuildError, Exhaustion, MatchKind, RuleId, UnknownId};
@@ -937,8 +940,118 @@ const fn takes_halfwidth_voicing(base: char, voicing: char) -> bool {
     }
 }
 
-const fn is_line_break(scalar: char) -> bool {
-    matches!(scalar, '\n'..='\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
+/// Populate a 1024-word BMP bitmap (`65536` bits) with every BMP scalar admitted directly by
+/// this repertoire (excluding combining marks and delegated rules).
+impl Repertoire {
+    pub(crate) fn fill_bmp_mask(&self, edition: Edition, mask: &mut [u64]) {
+        let set_bit = |m: &mut [u64], cp: u32| {
+            if cp < 0x10000
+                && let Some(word) = m.get_mut((cp >> 6) as usize)
+            {
+                *word |= 1u64 << (cp & 63);
+            }
+        };
+        let set_range = |m: &mut [u64], lo: u32, hi: u32| {
+            let end = hi.min(0xFFFF);
+            let mut cp = lo;
+            while cp <= end {
+                set_bit(m, cp);
+                cp += 1;
+            }
+        };
+        let tables = edition.tables();
+        if let Some(packs) = self.pack_set() {
+            for cp in 0u32..128 {
+                if let Some(ch) = char::from_u32(cp)
+                    && shared(tables, ch)
+                {
+                    set_bit(mask, cp);
+                }
+            }
+            for ch in tables.shared_symbols.chars() {
+                set_bit(mask, u32::from(ch));
+            }
+            for ch in ['\u{2010}', '\u{2011}'] {
+                if is_kept_typography(ch) {
+                    set_bit(mask, u32::from(ch));
+                }
+            }
+            #[cfg(feature = "pack-latin-text")]
+            if packs.contains(PackId::LATIN_TEXT_V1) {
+                for &(s, e, ok) in tables.latin_letters {
+                    if ok {
+                        set_range(mask, s, e);
+                    }
+                }
+            }
+            #[cfg(feature = "pack-greek-text")]
+            if packs.contains(PackId::GREEK_TEXT_V1) {
+                for &(s, e, ok) in tables.greek_letters {
+                    if ok {
+                        set_range(mask, s, e);
+                    }
+                }
+            }
+            #[cfg(feature = "pack-cyrillic-text")]
+            if packs.contains(PackId::CYRILLIC_TEXT_V1) {
+                for &(s, e, ok) in tables.cyrillic_letters {
+                    if ok {
+                        set_range(mask, s, e);
+                    }
+                }
+            }
+            #[cfg(feature = "pack-arabic-script")]
+            if packs.contains(PackId::ARABIC_SCRIPT_V1) {
+                for &(s, e, ok) in tables.arabic_script_letters {
+                    if ok {
+                        set_range(mask, s, e);
+                    }
+                }
+                for cp in (0x0660u32..=0x0669).chain(0x06F0u32..=0x06F9) {
+                    if let Some(ch) = char::from_u32(cp)
+                        && is_arabic_script_digit(ch)
+                    {
+                        set_bit(mask, cp);
+                    }
+                }
+                for ch in [
+                    '\u{060C}', '\u{061B}', '\u{061F}', '\u{06D4}', '\u{066A}', '\u{066B}',
+                    '\u{066C}',
+                ] {
+                    if is_arabic_script_punctuation(ch) {
+                        set_bit(mask, u32::from(ch));
+                    }
+                }
+            }
+            #[cfg(feature = "pack-east-asian-text")]
+            if packs.contains(PackId::EAST_ASIAN_TEXT_V1) {
+                for ch in CJK_PUNCTUATION.chars().chain(EAST_ASIAN_SYMBOLS.chars()) {
+                    set_bit(mask, u32::from(ch));
+                }
+                for cp in (0xFF01u32..=0xFF5E).chain(0xFF61u32..=0xFF9D) {
+                    if let Some(ch) = char::from_u32(cp)
+                        && is_east_asian_width_form(ch)
+                    {
+                        set_bit(mask, cp);
+                    }
+                }
+                for cp in 0u32..0x10000 {
+                    let idx = (cp >> 9) as usize;
+                    if let Some(&pid) = tables.east_asian_letters_index.get(idx)
+                        && let Some(page) = tables.east_asian_letters_pages.get(usize::from(pid))
+                        && let Some(&b) = page.get(((cp >> 3) & 63) as usize)
+                        && (b & (1u8 << (cp & 7))) != 0
+                    {
+                        set_bit(mask, cp);
+                    }
+                }
+            }
+            let _ = packs;
+        }
+        for span in self.scalar_set().iter() {
+            set_range(mask, u32::from(span.start()), u32::from(span.end()));
+        }
+    }
 }
 
 /// Which rule-governed classes and specific subsets a policy delegates out of `repertoire@1`,
@@ -1008,13 +1121,6 @@ fn is_rule_governed_class(edition: Edition, scalar: char) -> bool {
         && !range_value(edition.tables().prepended_concatenation_marks, scalar)
 }
 
-const fn is_space_variant_scalar(scalar: char) -> bool {
-    matches!(
-        scalar,
-        '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
-    )
-}
-
 /// Whether `scalar` is governed by an active rule in `delegated` rather than `repertoire@1`,
 /// using already-fetched [`bounded_unicode::ScalarClasses`].
 #[inline]
@@ -1035,14 +1141,14 @@ pub(crate) fn is_delegated_to_rules_classes(
                 && classes.contains(ScalarClasses::BIDI_CONTROL)
                 && !is_direction_mark(scalar))
             || (delegated.direction_marks && is_direction_mark(scalar))
-            || (delegated.soft_hyphens && scalar == '\u{00AD}')
-            || (delegated.word_joiners && scalar == '\u{2060}')
+            || (delegated.soft_hyphens && is_soft_hyphen(scalar))
+            || (delegated.word_joiners && word_joiners_trigger(scalar))
             || (delegated.tag_payloads && classes.contains(ScalarClasses::TAG_PAYLOAD));
     }
     if classes.contains(ScalarClasses::WHITE_SPACE) {
         return delegated.whitespace
-            || (delegated.space_variants && is_space_variant_scalar(scalar))
-            || (delegated.line_breaks && matches!(scalar, '\u{2028}' | '\u{2029}'));
+            || (delegated.space_variants && space_variants_trigger(scalar))
+            || (delegated.line_breaks && is_line_break(scalar));
     }
     false
 }
@@ -1050,7 +1156,7 @@ pub(crate) fn is_delegated_to_rules_classes(
 /// The hyphens U+2010 and U+2011, which `prose@1` keeps. Spaces and U+00AD are delegated to
 /// the whitespace, separator and soft-hyphen rules.
 const fn is_kept_typography(scalar: char) -> bool {
-    matches!(scalar, '\u{2010}' | '\u{2011}')
+    is_hyphen_variant(scalar)
 }
 
 fn admitted_hangul_pair(
