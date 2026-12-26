@@ -1821,6 +1821,33 @@ pub(crate) struct NonNfcRepair {
 }
 
 impl NonNfcRepair {
+    /// Whether this repair holds at most a starter, which a following ASCII byte would release
+    /// unchanged.
+    #[inline]
+    pub(crate) const fn is_ready_for_ascii(&self) -> bool {
+        !self.in_seg
+    }
+
+    /// Release the held starter unchanged, as the ASCII byte that follows it would.
+    #[inline]
+    pub(crate) fn flush_starter_for_ascii(
+        &mut self,
+        acct: &mut Accounting<'_>,
+        emit: &mut RepairSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        if let Some((ch, _, start)) = self.pending_starter.take() {
+            let mut buf = [0u8; 4];
+            emit(
+                RepairChunk::Keep {
+                    in_start: start,
+                    text: ch.encode_utf8(&mut buf),
+                },
+                acct,
+            )?;
+        }
+        Ok(())
+    }
+
     pub(crate) const fn new(edition: Edition) -> Self {
         Self {
             edition,
@@ -2221,6 +2248,30 @@ impl StreamingSegCheck {
     #[inline]
     pub(crate) const fn is_active(&self) -> bool {
         self.active
+    }
+
+    /// Whether no conflict is pending, so clean ASCII only moves the open cluster
+    /// ([`Self::sync_clean_ascii`]).
+    #[inline]
+    pub(crate) fn is_settled_for_ascii(&self) -> bool {
+        !self.stopped && self.is_quiet()
+    }
+
+    /// What [`Self::keep_quiet`] does over `add_bytes >= 2` kept clean ASCII bytes ending in
+    /// `last_ascii`, which starts the open cluster. No edit ends at it, since an edit ended at
+    /// the earlier `in_cursor`.
+    #[inline]
+    pub(crate) fn sync_clean_ascii(&mut self, add_bytes: u64, last_ascii: u8) {
+        self.in_cursor = self.in_cursor.saturating_add(add_bytes);
+        let _ = self.before_b.starts_cluster(char::from(last_ascii));
+        self.after_b = self.before_b;
+        let last_start = self.in_cursor.saturating_sub(1);
+        self.before_cluster_start = last_start;
+        self.before_cluster_edited = None;
+        self.after_cluster_spans.clear();
+        self.after_cluster_spans.push(last_start..self.in_cursor);
+        self.after_cluster_edited = None;
+        self.in_unchanged_run = true;
     }
 
     /// Seed the unedited prefix state so `StreamingSegCheck` stays O(0) until the first edit.

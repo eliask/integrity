@@ -1,16 +1,19 @@
 //! Every admission surface gives every short text the same record.
 //!
-//! [`Policy::admit`], with and without its clean-text fast path, [`Policy::admit_many`] and
+//! [`Policy::admit`], with and without its fast paths, [`Policy::admit_many`] and
 //! [`AdmitStream`] must agree on the verdict, the stage, the total, the count per subject, each
 //! witness's reason and the bounds of its location, the accepted text, its counts, the repairs
 //! per rule and the consumed signature. The texts are every string of up to three scalars from
 //! an alphabet of scalars that rules treat specially, and every string of four from a smaller
 //! one; corpus lines and conformance vectors have almost no short texts made only of such
 //! scalars, and a fuzzer, not they, found that two vertical tabs lost `blank@1` in the stream.
+//! The full path skims runs of clean ASCII of 16 bytes or more past the rules, so the texts also
+//! put such runs between those scalars, where the skim starts and ends.
 //!
-//! The stream gets every chunk split of texts of up to two scalars, and longer texts whole and
-//! a byte at a time. Locations are compared by their bounds because the stream reports a
-//! location around deleted text as one range where `admit` lists the pieces.
+//! The stream gets every chunk split of texts of up to two scalars, longer texts whole and a
+//! byte at a time, and texts with a run also cut where the run starts, in its middle and where
+//! it ends. Locations are compared by their bounds because the stream reports a location around
+//! deleted text as one range where `admit` lists the pieces.
 
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
@@ -38,6 +41,23 @@ const ALPHABET: [char; 34] = [
 /// The scalars whose neighbours change most rules' result, for strings of four.
 const SMALL_ALPHABET: [char; 10] = [
     '\n', '\u{B}', '\r', ' ', '\u{FEFF}', '\u{200B}', '\u{200D}', '\u{301}', 'a', '\u{430}',
+];
+
+/// Runs of clean ASCII long enough to skim: one word, words with single spaces and punctuation,
+/// lines, digits and keycap bases, and words that end in a space.
+const RUNS: [&str; 5] = [
+    "abcdefghijklmnopqrstuvwxyz",
+    "Ab cd. Ef-gh, ij_kl (mn) op",
+    "ab\ncd ef\ngh ij\nkl mn\nop",
+    "1#2*3 x9 #0 *4 56 7#8*9",
+    "ab cd ef gh ij kl mn op ",
+];
+
+/// Scalars beside a run besides the alphabet's: Greek letters with and without a Latin
+/// lookalike, a prepended concatenation mark, a combining keycap, a superscript digit, a Latin
+/// ligature and a hyphen variant.
+const RUN_NEIGHBOURS: [char; 7] = [
+    '\u{3BC}', '\u{3BF}', '\u{600}', '\u{20E3}', '\u{B2}', '\u{FB01}', '\u{2010}',
 ];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -194,6 +214,67 @@ fn strings(alphabet: &[char], len: u32) -> impl Iterator<Item = String> + '_ {
     })
 }
 
+/// The stream's chunk cuts of a text of `len` bytes: none, after every byte, and after each byte
+/// count in `at` inside the text.
+fn cuts(len: usize, at: &[usize]) -> Vec<u64> {
+    let mut cuts = vec![0, (1 << (len - 1)) - 1];
+    cuts.extend(
+        at.iter()
+            .filter(|&&k| 0 < k && k < len)
+            .map(|&k| 1 << (k - 1)),
+    );
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts
+}
+
+/// Each run between two scalars or short strings of them, and two runs around one, with their
+/// chunk cuts.
+fn run_texts() -> Vec<(String, Vec<u64>)> {
+    let one = |c: &char| c.to_string();
+    let singles: Vec<String> = std::iter::once(String::new())
+        .chain(ALPHABET.iter().chain(&RUN_NEIGHBOURS).map(one))
+        .collect();
+    let small: Vec<String> = std::iter::once(String::new())
+        .chain(SMALL_ALPHABET.iter().map(one))
+        .collect();
+    let pairs: Vec<String> = strings(&SMALL_ALPHABET, 2).collect();
+    let mut sides: Vec<(&str, &str)> = Vec::new();
+    for before in &singles {
+        sides.extend(
+            singles
+                .iter()
+                .map(|after| (before.as_str(), after.as_str())),
+        );
+    }
+    for pair in &pairs {
+        for other in &small {
+            sides.push((pair, other));
+            sides.push((other, pair));
+        }
+    }
+    let mut texts = Vec::new();
+    for run in RUNS {
+        for &(before, after) in &sides {
+            let text = format!("{before}{run}{after}");
+            let at = [
+                before.len(),
+                before.len() + run.len() / 2,
+                before.len() + run.len(),
+            ];
+            texts.push((cuts(text.len(), &at), text));
+        }
+    }
+    for (first, second) in [(RUNS[0], RUNS[1]), (RUNS[4], RUNS[2]), (RUNS[3], RUNS[0])] {
+        for between in &singles {
+            let text = format!("{first}{between}{second}");
+            let at = [first.len(), first.len() + between.len()];
+            texts.push((cuts(text.len(), &at), text));
+        }
+    }
+    texts.into_iter().map(|(cuts, text)| (text, cuts)).collect()
+}
+
 fn escaped(text: &str) -> String {
     text.chars()
         .map(|ch| format!("U+{:04X}", u32::from(ch)))
@@ -208,16 +289,13 @@ fn check(policy: &Policy) {
     let mut check_text = |text: &str, splits: &mut dyn Iterator<Item = u64>| {
         let input = Input::utf8_bytes(text.as_bytes());
         let admitted = policy.admit(input, &options).unwrap();
-        // The clean-text fast path decides only passes without repairs.
-        if matches!(&admitted, Admission::Pass(accepted) if accepted.repairs().is_empty()) {
-            let full = admit_with_modes(policy, input, &options, Modes { fast_path: false });
-            assert_eq!(
-                Ok(&admitted),
-                full.as_ref(),
-                "[{}]: fast path",
-                escaped(text)
-            );
-        }
+        let full = admit_with_modes(policy, input, &options, Modes { fast_path: false });
+        assert_eq!(
+            Ok(&admitted),
+            full.as_ref(),
+            "[{}]: fast paths",
+            escaped(text)
+        );
         let expected = whole_record(&admitted);
         for cuts in splits {
             let got = stream(policy, text.as_bytes(), cuts);
@@ -237,6 +315,9 @@ fn check(policy: &Policy) {
     let longer = strings(&ALPHABET, 3).chain(strings(&SMALL_ALPHABET, 4));
     for text in longer {
         check_text(&text, &mut [0, (1 << (text.len() - 1)) - 1].into_iter());
+    }
+    for (text, cuts) in run_texts() {
+        check_text(&text, &mut cuts.into_iter());
     }
     let inputs = short.iter().map(|text| Input::utf8_bytes(text.as_bytes()));
     for (text, batched) in short.iter().zip(policy.admit_many(inputs, &options)) {
@@ -258,14 +339,40 @@ fn preset(short: &str) -> Policy {
 
 /// A policy that gives `action` to every rule that allows it.
 fn every_rule(action: Action) -> Policy {
+    every_rule_but(action, &[])
+}
+
+/// A policy that gives `action` to every rule that allows it, but the `permitted` ones.
+fn every_rule_but(action: Action, permitted: &[RuleId]) -> Policy {
     let mut builder =
         PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted());
     for &rule in RuleId::ALL {
-        if action != Action::Repair || rule.repair_impact().is_some() {
+        if (action != Action::Repair || rule.repair_impact().is_some())
+            && !permitted.contains(&rule)
+        {
             builder = builder.action(rule, action);
         }
     }
     builder.build().unwrap()
+}
+
+/// The rules a run with line feeds and repeated spaces may meet when they are permitted.
+const PROSE_RUN_RULES: [RuleId; 3] = [
+    RuleId::LINE_BREAKS_V1,
+    RuleId::CONTROLS_V1,
+    RuleId::REPEATED_SPACES_V1,
+];
+
+/// A policy with only `actions`, over every scalar.
+fn only(actions: &[(RuleId, Action)]) -> Policy {
+    let builder = PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted());
+    actions
+        .iter()
+        .fold(builder, |builder, &(rule, action)| {
+            builder.action(rule, action)
+        })
+        .build()
+        .unwrap()
 }
 
 #[test]
@@ -317,4 +424,45 @@ fn every_rule_rejects() {
 #[test]
 fn every_repair_repairs() {
     check(&every_rule(Action::Repair));
+}
+
+#[test]
+fn prose_latin_greek() {
+    check(&preset("prose@1:latin-text@1+greek-text@1"));
+}
+
+#[test]
+fn label_latin_cyrillic() {
+    check(&preset("label@1:latin-text@1+cyrillic-text@1"));
+}
+
+#[test]
+fn source_latin_east_asian() {
+    check(&preset("source@1:latin-text@1+east-asian-text@1"));
+}
+
+#[test]
+fn prose_with_length_limits() {
+    check(&preset("prose@1:graphemes=20..30"));
+}
+
+/// Runs may hold line feeds and repeated spaces, and every other rule rejects.
+#[test]
+fn every_rule_rejects_but_line_breaks() {
+    check(&every_rule_but(Action::Reject, &PROSE_RUN_RULES));
+}
+
+#[test]
+fn every_repair_repairs_but_line_breaks() {
+    check(&every_rule_but(Action::Repair, &PROSE_RUN_RULES));
+}
+
+/// The word a run continues or ends, read by the candidate guards and, after `non-nfc@1`'s
+/// repair, by the output guards too.
+#[test]
+fn mixed_script_words_after_nfc() {
+    check(&only(&[
+        (RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject),
+        (RuleId::NON_NFC_V1, Action::Repair),
+    ]));
 }

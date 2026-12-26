@@ -334,6 +334,28 @@ impl MixedScriptWordsMachine {
         });
     }
 
+    /// End the open word, which a skimmed run of clean ASCII ended without a letter of another
+    /// script.
+    #[inline]
+    pub(crate) fn clear_word(&mut self) {
+        self.word = None;
+    }
+
+    /// The span from the first letter to the last of the open word if it is Latin and nothing
+    /// else, so clean ASCII can continue it.
+    #[inline]
+    pub(crate) fn pure_latin_word_start(&self) -> Option<(usize, usize)> {
+        if self.fork.is_some() {
+            return None;
+        }
+        let w = self.word?;
+        if !w.failed && w.possible_scripts == Some(self.latin) && w.latest == Some(self.latin) {
+            Some((w.start, w.last_end))
+        } else {
+            None
+        }
+    }
+
     #[inline]
     pub(crate) fn active_word_span(&self) -> Option<(usize, usize)> {
         self.word.map(|w| (w.start, w.last_end))

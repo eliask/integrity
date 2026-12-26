@@ -1022,11 +1022,6 @@ impl EditMap {
         Ok(())
     }
 
-    /// Original source metadata.
-    pub(crate) const fn original_source(&self) -> &SourceInfo {
-        self.ingress.original()
-    }
-
     fn try_attribute_pass_range_raw_with_scratch(
         &self,
         pass_index: usize,
@@ -1117,7 +1112,6 @@ impl EditMap {
         }
         let mut scratch = CoalescedScratch::new();
         let res = (|| -> Result<Attr, Exhaustion> {
-            scratch.ranges.inner.clear();
             tracked_push(
                 &mut scratch.ranges,
                 Interval::new(start, end),
@@ -1141,66 +1135,23 @@ impl EditMap {
             if scratch.ranges.as_slice().is_empty() {
                 return Err(Exhaustion::Internal);
             }
-            if approximate {
-                let (Some(first), Some(last)) = (
-                    scratch.ranges.as_slice().first(),
-                    scratch.ranges.as_slice().last(),
-                ) else {
-                    return Ok(Attr::Unavailable);
-                };
-                return Ok(
-                    match ingress.map_decoded_range_backward(first.start, last.end) {
-                        Some((span, _)) => Attr::Covering(span),
-                        None => Attr::Unavailable,
-                    },
-                );
-            }
-            if let [only] = scratch.ranges.as_slice() {
-                return Ok(
-                    match ingress.map_decoded_range_backward(only.start, only.end) {
-                        Some((span, true)) => Attr::Covering(span),
-                        Some((span, false)) => Attr::Exact(span),
-                        None => Attr::Unavailable,
-                    },
-                );
-            }
-            scratch
-                .spans
-                .try_reserve_exact(scratch.ranges.as_slice().len(), storage.as_deref_mut())
-                .map_err(|sf| match sf {
-                    StorageFail::WorkingStorage => Exhaustion::WorkingStorage,
-                    StorageFail::AllocationFailed => Exhaustion::AllocationFailed,
-                })?;
-            let mut ingress_approx = false;
-            for range in scratch.ranges.as_slice() {
-                let Some((span, approx)) =
-                    ingress.map_decoded_range_backward(range.start, range.end)
-                else {
-                    return Ok(Attr::Unavailable);
-                };
-                if approx {
-                    ingress_approx = true;
+            let outcome = finalize_attribution(
+                ingress,
+                scratch.ranges.as_slice(),
+                approximate,
+                storage.as_deref_mut(),
+                &mut scratch.spans,
+            )?;
+            Ok(match outcome {
+                AttributedOutcome::Exact(span) => Attr::Exact(span),
+                AttributedOutcome::Covering(span) => Attr::Covering(span),
+                AttributedOutcome::Disjoint(mut found) => {
+                    let set = SpanSet::new(std::mem::take(&mut found.inner));
+                    found.release(storage.as_deref_mut());
+                    set.map_or(Attr::Unavailable, Attr::Disjoint)
                 }
-                scratch.spans.inner.push(span);
-            }
-            if ingress_approx {
-                let first = scratch.spans.as_slice().first().copied();
-                let last = scratch.spans.as_slice().last().copied();
-                let (Some(first), Some(last)) = (first, last) else {
-                    return Ok(Attr::Unavailable);
-                };
-                return Ok(
-                    match Span::new(ingress.original().id(), first.start(), last.end()) {
-                        Some(span) => Attr::Covering(span),
-                        None => Attr::Unavailable,
-                    },
-                );
-            }
-            if let Some(set) = SpanSet::new(std::mem::take(&mut scratch.spans.inner)) {
-                Ok(Attr::Disjoint(set))
-            } else {
-                Ok(Attr::Unavailable)
-            }
+                AttributedOutcome::Unavailable => Attr::Unavailable,
+            })
         })();
         scratch.release(storage);
         res
@@ -1390,79 +1341,81 @@ impl EditMap {
         storage: Option<&mut StorageAccount>,
         scratch_spans: &mut TrackedVec<Span>,
     ) -> Result<AttributedOutcome, Exhaustion> {
-        if approximate {
-            let (Some(first), Some(last)) = (ranges.first(), ranges.last()) else {
-                return Ok(AttributedOutcome::Unavailable);
-            };
-            return Ok(
-                match self
-                    .ingress
-                    .map_decoded_range_backward(first.start, last.end)
-                {
-                    Some((span, _)) => AttributedOutcome::Covering(span),
-                    None => AttributedOutcome::Unavailable,
-                },
-            );
-        }
-
-        if let [only] = ranges {
-            return Ok(
-                match self
-                    .ingress
-                    .map_decoded_range_backward(only.start, only.end)
-                {
-                    Some((span, true)) => AttributedOutcome::Covering(span),
-                    Some((span, false)) => AttributedOutcome::Exact(span),
-                    None => AttributedOutcome::Unavailable,
-                },
-            );
-        }
-
-        scratch_spans.inner.clear();
-        scratch_spans
-            .try_reserve_exact(ranges.len(), storage)
-            .map_err(|sf| match sf {
-                StorageFail::WorkingStorage => Exhaustion::WorkingStorage,
-                StorageFail::AllocationFailed => Exhaustion::AllocationFailed,
-            })?;
-        let mut ingress_approx = false;
-        for range in ranges {
-            let Some((span, approx)) = self
-                .ingress
-                .map_decoded_range_backward(range.start, range.end)
-            else {
-                return Ok(AttributedOutcome::Unavailable);
-            };
-            if approx {
-                ingress_approx = true;
-            }
-            scratch_spans.inner.push(span);
-        }
-
-        if ingress_approx {
-            let first = scratch_spans.as_slice().first().copied();
-            let last = scratch_spans.as_slice().last().copied();
-            let (Some(first), Some(last)) = (first, last) else {
-                return Ok(AttributedOutcome::Unavailable);
-            };
-            return Ok(
-                match Span::new(self.original_source().id(), first.start(), last.end()) {
-                    Some(span) => AttributedOutcome::Covering(span),
-                    None => AttributedOutcome::Unavailable,
-                },
-            );
-        }
-
-        if scratch_spans.as_slice().len() == 1 {
-            let first = scratch_spans.as_slice().first().copied();
-            return Ok(match first {
-                Some(span) => AttributedOutcome::Exact(span),
-                None => AttributedOutcome::Unavailable,
-            });
-        }
-
-        Ok(AttributedOutcome::Disjoint(std::mem::take(scratch_spans)))
+        finalize_attribution(&self.ingress, ranges, approximate, storage, scratch_spans)
     }
+}
+
+fn finalize_attribution(
+    ingress: &IngressMap,
+    ranges: &[Interval],
+    approximate: bool,
+    storage: Option<&mut StorageAccount>,
+    scratch_spans: &mut TrackedVec<Span>,
+) -> Result<AttributedOutcome, Exhaustion> {
+    if approximate {
+        let (Some(first), Some(last)) = (ranges.first(), ranges.last()) else {
+            return Ok(AttributedOutcome::Unavailable);
+        };
+        return Ok(
+            match ingress.map_decoded_range_backward(first.start, last.end) {
+                Some((span, _)) => AttributedOutcome::Covering(span),
+                None => AttributedOutcome::Unavailable,
+            },
+        );
+    }
+
+    if let [only] = ranges {
+        return Ok(
+            match ingress.map_decoded_range_backward(only.start, only.end) {
+                Some((span, true)) => AttributedOutcome::Covering(span),
+                Some((span, false)) => AttributedOutcome::Exact(span),
+                None => AttributedOutcome::Unavailable,
+            },
+        );
+    }
+
+    scratch_spans.inner.clear();
+    scratch_spans
+        .try_reserve_exact(ranges.len(), storage)
+        .map_err(|sf| match sf {
+            StorageFail::WorkingStorage => Exhaustion::WorkingStorage,
+            StorageFail::AllocationFailed => Exhaustion::AllocationFailed,
+        })?;
+    let mut ingress_approx = false;
+    for range in ranges {
+        let Some((span, approx)) = ingress.map_decoded_range_backward(range.start, range.end)
+        else {
+            return Ok(AttributedOutcome::Unavailable);
+        };
+        if approx {
+            ingress_approx = true;
+        }
+        scratch_spans.inner.push(span);
+    }
+
+    if ingress_approx {
+        let first = scratch_spans.as_slice().first().copied();
+        let last = scratch_spans.as_slice().last().copied();
+        let (Some(first), Some(last)) = (first, last) else {
+            return Ok(AttributedOutcome::Unavailable);
+        };
+        return Ok(
+            match Span::new(ingress.original().id(), first.start(), last.end()) {
+                Some(span) => AttributedOutcome::Covering(span),
+                None => AttributedOutcome::Unavailable,
+            },
+        );
+    }
+
+    if scratch_spans.as_slice().len() == 1 {
+        let first = scratch_spans.as_slice().first().copied();
+        return Ok(match first {
+            Some(span) => AttributedOutcome::Exact(span),
+            None => AttributedOutcome::Unavailable,
+        });
+    }
+
+    Ok(AttributedOutcome::Disjoint(std::mem::take(scratch_spans)))
 }
 
 /// Whether `spans` make a valid [`SpanSet`]: nonempty, one source, strictly apart.

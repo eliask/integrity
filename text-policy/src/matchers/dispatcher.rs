@@ -1110,6 +1110,20 @@ impl<'r> FusedDispatcher<'r> {
         Ok(())
     }
 
+    /// Whether a run of clean ASCII can be skimmed past these guards: `Some` when no machine
+    /// holds state but `mixed-script-words@1` inside a Latin word, with that word's first-letter
+    /// start and last-letter end if there is one.
+    #[inline]
+    pub(crate) fn ascii_skim_word_state(&self) -> Option<Option<(usize, usize)>> {
+        if self.active_state_mask == 0 {
+            Some(None)
+        } else if self.active_state_mask == rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1) {
+            self.mixed_script.pure_latin_word_start().map(Some)
+        } else {
+            None
+        }
+    }
+
     #[inline]
     pub(crate) fn is_idle_for_review_tier1(&self) -> bool {
         self.active_state_mask == 0
@@ -1133,12 +1147,15 @@ impl<'r> FusedDispatcher<'r> {
         {
             let _ = boundaries.starts_cluster(last);
         }
-        if let Some((word_start, last_letter_end)) = trailing_ascii_word
-            && (self.enabled_stateful & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0
-        {
-            self.mixed_script
-                .seed_ascii_latin_word(word_start, last_letter_end);
-            self.active_state_mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
+        if let Some((word_start, last_letter_end)) = trailing_ascii_word {
+            if (self.enabled_stateful & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0 {
+                self.mixed_script
+                    .seed_ascii_latin_word(word_start, last_letter_end);
+                self.active_state_mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
+            }
+        } else {
+            self.mixed_script.clear_word();
+            self.active_state_mask &= !rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
         }
     }
 
