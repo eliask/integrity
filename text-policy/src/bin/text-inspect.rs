@@ -3755,7 +3755,7 @@ fn run_admission_maybe_stream(
         });
     }
     if opened.hit_eof {
-        let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
+        let input = read_buf.get(..opened.first_len).unwrap_or(&[]);
         let identity = opened.guard.as_ref().map(|g| g.identity);
         return run_admission_whole(
             out,
@@ -4377,19 +4377,22 @@ fn run_admission_whole(
     recipe: Option<&Recipe>,
     source: &Source<'_>,
     stdout: Option<&mut Stdout>,
-    preloaded: Option<(Vec<u8>, Option<write::Identity>)>,
+    preloaded: Option<(&[u8], Option<write::Identity>)>,
 ) -> Result<Checked, Failure> {
     let operation = if recipe.is_some() { "clean" } else { "admit" };
     let head = Head::labelled(operation, label, Status::Pass).with_display(&source.display);
-    let (input, identity) = match preloaded {
-        Some(pair) => pair,
+    let (input, identity): (std::borrow::Cow<'_, [u8]>, Option<write::Identity>) = match preloaded {
+        Some((bytes, id)) => (std::borrow::Cow::Borrowed(bytes), id),
         None => match args.writing {
             Writing::InPlace => {
                 let (bytes, identity) = write::read_in_place(source.path, input_cap(args.caps))
                     .map_err(Failure::Input)?;
-                (bytes, Some(identity))
+                (std::borrow::Cow::Owned(bytes), Some(identity))
             }
-            _ => (source.read(input_cap(args.caps))?, None),
+            _ => (
+                std::borrow::Cow::Owned(source.read(input_cap(args.caps))?),
+                None,
+            ),
         },
     };
     let options = args.caps.with_diagnostic(args.detail || args.full_source);
@@ -4481,6 +4484,8 @@ fn run_admission_whole(
         }
         (None, Admission::Refuse(_)) => (None, 0),
     };
+    let empty_changes = recipe.is_none()
+        && matches!(admission, Admission::Pass(accepted) if accepted.repairs().is_empty());
     let net: Option<Changes<'_>> = match (cleaned, admission, original) {
         (Some(cleaned), Admission::Pass(_), _) => {
             cleaned_changes(cleaned, &options).and_then(Result::ok)
@@ -4489,7 +4494,7 @@ fn run_admission_whole(
             proposed_changes(cleaned.transformed(), &options).ok()
         }
         (None, Admission::Pass(accepted), Some(original)) => {
-            if accepted.repairs().is_empty() && !args.format.json() {
+            if accepted.repairs().is_empty() {
                 None
             } else {
                 changes(original, accepted, &options).ok()
@@ -4711,6 +4716,7 @@ fn run_admission_whole(
                                 original,
                                 signature,
                                 changes: net.as_ref(),
+                                empty_changes,
                                 hint: None,
                             }),
                         };
@@ -4732,7 +4738,7 @@ fn run_admission_whole(
                     written =
                         render::Written::File(path, u64::try_from(bytes.len()).unwrap_or(u64::MAX));
                 }
-                Writing::InPlace if bytes == input.as_slice() => {
+                Writing::InPlace if bytes == input.as_ref() => {
                     written = render::Written::Unchanged;
                 }
                 Writing::InPlace => {
@@ -4784,6 +4790,7 @@ fn run_admission_whole(
             original,
             signature,
             changes: net.as_ref(),
+            empty_changes,
             hint: hint.as_ref(),
         }),
     };
@@ -5091,19 +5098,19 @@ fn run_review(
         .map_err(|error| CliError::usage(error.to_string()))?
         .shown(args.findings_cap);
     if opened.hit_eof {
-        let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
-        let checks = file_check(args, &input);
+        let input = read_buf.get(..opened.first_len).unwrap_or(&[]);
+        let checks = file_check(args, input);
         let file_finding = checks.as_ref().is_some_and(|(_, found)| found.is_some());
         let (lines, has_line_break) = if args.format == Format::Text && !args.quiet {
             let mut line_stats = StreamLineStats::new(args.encoding);
-            line_stats.feed(&input);
+            line_stats.feed(input);
             line_stats.finish()
         } else {
             (0, false)
         };
         let empty_snippets = std::collections::BTreeMap::new();
         let opts = args.review_stream_options();
-        let status = match review(args.encoding.to_input(&input), &request, &opts) {
+        let status = match review(args.encoding.to_input(input), &request, &opts) {
             Ok(ReviewOutcome::Complete(review)) => {
                 let status = match review.outcome() {
                     text_policy::inspection::review::Outcome::Clear => Status::Clear,
@@ -5111,8 +5118,8 @@ fn run_review(
                 };
                 let report = render::ReviewReport {
                     source,
-                    full_input: Some(&input),
-                    head_bytes: &input,
+                    full_input: Some(input),
+                    head_bytes: input,
                     lines,
                     has_line_break,
                     request: &request,
@@ -5126,8 +5133,8 @@ fn run_review(
             Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
                 let report = render::ReviewReport {
                     source,
-                    full_input: Some(&input),
-                    head_bytes: &input,
+                    full_input: Some(input),
+                    head_bytes: input,
                     lines,
                     has_line_break,
                     request: &request,
@@ -5365,9 +5372,9 @@ fn run_measure(
     }
     let encoding = args.encoding.to_stream_encoding();
     if opened.hit_eof {
-        let input = read_buf.get(..opened.first_len).unwrap_or(&[]).to_vec();
+        let input = read_buf.get(..opened.first_len).unwrap_or(&[]);
         let mut measurer = MeasureStream::new(edition, encoding, BomMode::Text);
-        let result = measurer.feed(&input).and_then(|()| measurer.finish());
+        let result = measurer.feed(input).and_then(|()| measurer.finish());
         let empty_snippets = std::collections::BTreeMap::new();
         return match result {
             Ok(counts) => {
@@ -5375,8 +5382,8 @@ fn run_measure(
                     edition,
                     source,
                     input_len: u64::try_from(input.len()).unwrap_or(u64::MAX),
-                    full_input: Some(&input),
-                    head_bytes: &input,
+                    full_input: Some(input),
+                    head_bytes: input,
                     result: Ok(&counts),
                     snippets: &empty_snippets,
                 };
@@ -5388,8 +5395,8 @@ fn run_measure(
                     edition,
                     source,
                     input_len: u64::try_from(input.len()).unwrap_or(u64::MAX),
-                    full_input: Some(&input),
-                    head_bytes: &input,
+                    full_input: Some(input),
+                    head_bytes: input,
                     result: Err((&failure, None)),
                     snippets: &empty_snippets,
                 };
@@ -5569,7 +5576,8 @@ fn run_target(
     }
 }
 
-/// Run `check` over one input into `out`.
+/// Run `check` over one input into `out`. Callers must set `shown::use_edition` once per batch
+/// or worker thread before calling `run_one`.
 fn run_one(
     out: &mut render::Output,
     args: &Args,
@@ -5586,10 +5594,6 @@ fn run_one(
         repaired: false,
         has_review_note: false,
     };
-    shown::use_edition(match check {
-        Check::Inspect(edition) | Check::Measure(edition) | Check::Target(_, edition) => *edition,
-        Check::Policy { policy, .. } => policy.edition(),
-    });
     match check {
         Check::Inspect(edition) => run_review(out, args, source, *edition, read_buf),
         Check::Measure(edition) => run_measure(out, args, source, *edition, read_buf).map(plain),
@@ -5702,16 +5706,30 @@ impl<'a> Paths<'a> {
         if let Some(path) = self.given.next() {
             return Some(Ok((path.clone(), false)));
         }
-        let (reader, separator, name) = self.list.as_mut()?;
         let mut entry = Vec::new();
+        match self.next_list_entry_into(&mut entry)? {
+            Ok(()) => Some(entry_path(entry).map(|path| (path, true)).map_err(|entry| {
+                let name = self
+                    .list
+                    .as_ref()
+                    .map_or(OsStr::new(""), |(_, _, n)| n.as_os_str());
+                CliError::usage(format!(
+                    "--files-from {}: the entry {} is not UTF-8, which this platform's paths need",
+                    quote(name),
+                    text_policy::escape(&entry)
+                ))
+            })),
+            Err(err) => Some(Err(err)),
+        }
+    }
+
+    fn next_list_entry_into(&mut self, entry: &mut Vec<u8>) -> Option<Result<(), CliError>> {
+        let (reader, separator, name) = self.list.as_mut()?;
+        entry.clear();
         let limit = u64::try_from(LIST_ENTRY_BYTES + 1).unwrap_or(u64::MAX);
         // An empty entry, such as a blank line, names no file and is passed over.
         while entry.is_empty() {
-            match reader
-                .by_ref()
-                .take(limit)
-                .read_until(*separator, &mut entry)
-            {
+            match reader.by_ref().take(limit).read_until(*separator, entry) {
                 Ok(0) => return None,
                 Ok(_) => {
                     if entry.last() == Some(separator) {
@@ -5736,14 +5754,32 @@ impl<'a> Paths<'a> {
                 }
             }
         }
-        Some(entry_path(entry).map(|path| (path, true)).map_err(|entry| {
-            CliError::usage(format!(
-                "--files-from {}: the entry {} is not UTF-8, which this platform's paths need",
-                quote(name),
-                text_policy::escape(&entry)
-            ))
-        }))
+        Some(Ok(()))
     }
+
+    fn next_given(&mut self) -> Option<&'a OsStr> {
+        self.given.next().map(OsString::as_os_str)
+    }
+
+    fn list_name(&self) -> &OsStr {
+        self.list
+            .as_ref()
+            .map_or(OsStr::new(""), |(_, _, n)| n.as_os_str())
+    }
+}
+
+/// Borrow a list entry as a path without allocating on Unix.
+#[cfg(unix)]
+fn borrow_entry_path(entry: &[u8]) -> Result<&OsStr, &[u8]> {
+    use std::os::unix::ffi::OsStrExt;
+    Ok(OsStr::from_bytes(entry))
+}
+
+#[cfg(not(unix))]
+fn borrow_entry_path(entry: &[u8]) -> Result<&OsStr, &[u8]> {
+    std::str::from_utf8(entry)
+        .map(OsStr::new)
+        .map_err(|_| entry)
 }
 
 /// A list entry as a path, byte for byte.
@@ -5765,7 +5801,6 @@ struct SlotResult {
     path: OsString,
     listed: bool,
     source_name: OsString,
-    source_display: String,
     out: render::Output,
     outcome: &'static str,
     exit: u8,
@@ -5782,22 +5817,18 @@ struct SlotResult {
 fn finalize_slot(
     args: &Args,
     check: &Check,
+    source: &Source<'_>,
     path: OsString,
     listed: bool,
-    file: Option<&changed_lines::ChangedFile>,
     mut out: render::Output,
     res: Result<Checked, Failure>,
 ) -> SlotResult {
-    let source = Source::new(
-        &path,
-        listed,
-        args.stdin_name.as_deref(),
-        args.skip_binary,
-        file,
-        (args.format, args.raw_unicode),
-    );
-    let source_name = source.name.to_os_string();
-    let source_display = source.display.clone();
+    let want_names = args.format == Format::Github;
+    let source_name = if want_names {
+        source.name.to_os_string()
+    } else {
+        OsString::new()
+    };
     match res {
         Ok(checked) => {
             let why = checked.undecided.map(|u| u.why().to_owned());
@@ -5807,12 +5838,10 @@ fn finalize_slot(
             let other = checked.other;
             let repaired = checked.repaired;
             let has_review_note = checked.has_review_note;
-            drop(source);
             SlotResult {
                 path,
                 listed,
                 source_name,
-                source_display,
                 out,
                 outcome,
                 exit,
@@ -5828,13 +5857,11 @@ fn finalize_slot(
         }
         Err(Failure::Skipped(reason)) => {
             out = render::Output::new(usize::MAX);
-            render::skipped(&mut out, args, check, &source, &reason);
-            drop(source);
+            render::skipped(&mut out, args, check, source, &reason);
             SlotResult {
                 path,
                 listed,
                 source_name,
-                source_display,
                 out,
                 outcome: "skipped",
                 exit: 0,
@@ -5850,16 +5877,14 @@ fn finalize_slot(
         }
         Err(Failure::Input(problem)) => {
             out = render::Output::new(usize::MAX);
-            render::input_error(&mut out, args, check, &source, &problem);
+            render::input_error(&mut out, args, check, source, &problem);
             let stderr_line = (args.format == Format::Text)
                 .then(|| format!("{}: {}", source.display, cut_message(&problem.message)));
             let missing_listed = problem.missing && listed;
-            drop(source);
             SlotResult {
                 path,
                 listed,
                 source_name,
-                source_display,
                 out,
                 outcome: "error",
                 exit: 2,
@@ -5873,26 +5898,22 @@ fn finalize_slot(
                 fatal: None,
             }
         }
-        Err(Failure::Fatal(error)) => {
-            drop(source);
-            SlotResult {
-                path,
-                listed,
-                source_name,
-                source_display,
-                out,
-                outcome: "error",
-                exit: error.exit,
-                file_finding: false,
-                other: 0,
-                why: None,
-                repaired: false,
-                has_review_note: false,
-                missing_listed: false,
-                stderr_line: None,
-                fatal: Some(error),
-            }
-        }
+        Err(Failure::Fatal(error)) => SlotResult {
+            path,
+            listed,
+            source_name,
+            out,
+            outcome: "error",
+            exit: error.exit,
+            file_finding: false,
+            other: 0,
+            why: None,
+            repaired: false,
+            has_review_note: false,
+            missing_listed: false,
+            stderr_line: None,
+            fatal: Some(error),
+        },
     }
 }
 
@@ -5905,7 +5926,33 @@ fn emit_batch_slot(
     envelope: bool,
     sarif: bool,
     results_written: &mut bool,
+    slot: SlotResult,
+) -> Result<bool, CliError> {
+    let mut unused = None;
+    emit_batch_slot_reuse(
+        args,
+        check,
+        stdout,
+        tally,
+        envelope,
+        sarif,
+        results_written,
+        slot,
+        &mut unused,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_batch_slot_reuse(
+    args: &Args,
+    check: &Check,
+    stdout: &mut Stdout,
+    tally: &mut Tally,
+    envelope: bool,
+    sarif: bool,
+    results_written: &mut bool,
     mut slot: SlotResult,
+    recycle_out: &mut Option<render::Output>,
 ) -> Result<bool, CliError> {
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
@@ -5933,12 +5980,10 @@ fn emit_batch_slot(
         stdout.write_buffered(b",").map_err(fatal)?;
     }
     tally.add(slot.outcome, slot.exit, slot.file_finding);
-    if slot.repaired || !matches!(slot.outcome, "pass" | "clear") {
-        let name = if args.format == Format::Github {
-            diagnostic::display_name(slot.source_name.as_encoded_bytes(), shown::Shown::BROWSER)
-        } else {
-            slot.source_display.clone()
-        };
+    if args.format == Format::Github && (slot.repaired || !matches!(slot.outcome, "pass" | "clear"))
+    {
+        let name =
+            diagnostic::display_name(slot.source_name.as_encoded_bytes(), shown::Shown::BROWSER);
         let words = if slot.repaired {
             "repaired"
         } else {
@@ -6000,9 +6045,11 @@ fn emit_batch_slot(
         };
         stdout.write_buffered(bytes).map_err(fatal)?;
         if stdout.reader_left() {
+            *recycle_out = Some(slot.out);
             return Ok(true);
         }
     }
+    *recycle_out = Some(slot.out);
     Ok(false)
 }
 
@@ -6048,6 +6095,11 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         && (changed.as_ref().is_some_and(|c| c.len() > 1)
             || (changed.is_none() && (args.inputs.list.is_some() || args.inputs.paths.len() > 1)));
 
+    let edition = match check {
+        Check::Inspect(edition) | Check::Measure(edition) | Check::Target(_, edition) => *edition,
+        Check::Policy { policy, .. } => policy.edition(),
+    };
+    shown::use_edition(edition);
     let mut stopped: Option<CliError> = None;
 
     if can_parallel {
@@ -6084,6 +6136,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         std::thread::scope(|scope| {
             for _ in 0..args.jobs {
                 scope.spawn(|| {
+                    shown::use_edition(edition);
                     let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
                     loop {
                         let work = {
@@ -6146,8 +6199,10 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                         );
                         let mut out = render::Output::new(args.report_bytes);
                         let res = run_one(&mut out, args, check, &source, None, &mut read_buf);
+                        let mut slot =
+                            finalize_slot(args, check, &source, OsString::new(), listed, out, res);
                         drop(source);
-                        let slot = finalize_slot(args, check, path, listed, file, out, res);
+                        slot.path = path;
                         if let Ok(mut state) = shared.lock() {
                             state.pending.insert(seq, slot);
                             result_ready.notify_all();
@@ -6221,37 +6276,72 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let mut changed_files = changed.iter().flatten();
         let mut paths = paths;
         let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
+        let mut entry_buf = Vec::new();
+        let mut reused_out = render::Output::new(args.report_bytes);
         loop {
-            let (entry, file) = match &changed {
-                Some(_) => match changed_files.next() {
-                    Some(file) => (Ok((file.path.clone(), true)), Some(file)),
-                    None => break,
-                },
-                None => match paths.as_mut().and_then(Paths::next) {
-                    Some(entry) => (entry, None),
-                    None => break,
-                },
-            };
-            let (path, listed) = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    stopped = Some(error);
-                    break;
-                }
-            };
+            let (path_ref, listed, file): (&OsStr, bool, Option<&changed_lines::ChangedFile>) =
+                match &changed {
+                    Some(_) => match changed_files.next() {
+                        Some(file) => (&file.path, true, Some(file)),
+                        None => break,
+                    },
+                    None => match paths.as_mut() {
+                        Some(p) => {
+                            if let Some(given) = p.next_given() {
+                                (given, false, None)
+                            } else {
+                                match p.next_list_entry_into(&mut entry_buf) {
+                                    Some(Ok(())) => match borrow_entry_path(&entry_buf) {
+                                        Ok(os) => (os, true, None),
+                                        Err(bad) => {
+                                            stopped = Some(CliError::usage(format!(
+                                                "--files-from {}: the entry {} is not UTF-8, \
+                                                 which this platform's paths need",
+                                                quote(p.list_name()),
+                                                text_policy::escape(bad)
+                                            )));
+                                            break;
+                                        }
+                                    },
+                                    Some(Err(error)) => {
+                                        stopped = Some(error);
+                                        break;
+                                    }
+                                    None => break,
+                                }
+                            }
+                        }
+                        None => break,
+                    },
+                };
             let source = Source::new(
-                &path,
+                path_ref,
                 listed,
                 args.stdin_name.as_deref(),
                 args.skip_binary,
                 file,
                 (args.format, args.raw_unicode),
             );
-            let mut out = render::Output::new(args.report_bytes);
-            let res = run_one(&mut out, args, check, &source, Some(stdout), &mut read_buf);
+            reused_out.reset(args.report_bytes);
+            let res = run_one(
+                &mut reused_out,
+                args,
+                check,
+                &source,
+                Some(stdout),
+                &mut read_buf,
+            );
+            let need_path = matches!(&res, Ok(c) if c.other > 0);
+            let path = if need_path {
+                path_ref.to_os_string()
+            } else {
+                OsString::new()
+            };
+            let out = std::mem::replace(&mut reused_out, render::Output::new(0));
+            let slot = finalize_slot(args, check, &source, path, listed, out, res);
             drop(source);
-            let slot = finalize_slot(args, check, path, listed, file, out, res);
-            match emit_batch_slot(
+            let mut returned_out = None;
+            let stop_now = match emit_batch_slot_reuse(
                 args,
                 check,
                 stdout,
@@ -6260,13 +6350,19 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 sarif,
                 &mut results_written,
                 slot,
+                &mut returned_out,
             ) {
-                Ok(true) => break,
-                Ok(false) => {}
+                Ok(done) => done,
                 Err(err) => {
                     stopped = Some(err);
-                    break;
+                    true
                 }
+            };
+            if let Some(o) = returned_out {
+                reused_out = o;
+            }
+            if stop_now {
+                break;
             }
         }
     }

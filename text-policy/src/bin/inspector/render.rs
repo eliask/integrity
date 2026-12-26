@@ -201,6 +201,12 @@ impl Output {
         self.text.as_bytes()
     }
 
+    pub(super) fn reset(&mut self, cap: usize) {
+        self.text.clear();
+        self.cap = cap;
+        self.exhausted = false;
+    }
+
     fn clear(&mut self) {
         self.text.clear();
         self.exhausted = false;
@@ -529,9 +535,13 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
             if let Some(name) = head.name {
                 write!(out, "{}: ", shown_label(name))?;
             }
-            let mut words = String::new();
-            verdict(&mut words, head, args.encoding)?;
-            diagnostic::paint(out, args.color, diagnostic::colour(&words), &words)
+            if args.color {
+                let mut words = String::new();
+                verdict(&mut words, head, args.encoding)?;
+                diagnostic::paint(out, true, diagnostic::colour(&words), &words)
+            } else {
+                verdict(out, head, args.encoding)
+            }
         }
         Format::Github => {
             if let Status::Stopped(_) = head.status {
@@ -619,13 +629,16 @@ fn write_paths(
         for (key, path) in paths {
             write!(out, ",\"{key}\":")?;
             let bytes = path.as_encoded_bytes();
-            records::string(out, &String::from_utf8_lossy(bytes), true)?;
-            if std::str::from_utf8(bytes).is_err() {
-                write!(out, ",\"{key}_bytes_hex\":\"")?;
-                for byte in bytes {
-                    write!(out, "{byte:02x}")?;
+            match std::str::from_utf8(bytes) {
+                Ok(text) => records::string(out, text, true)?,
+                Err(_) => {
+                    records::string(out, &String::from_utf8_lossy(bytes), true)?;
+                    write!(out, ",\"{key}_bytes_hex\":\"")?;
+                    for byte in bytes {
+                        write!(out, "{byte:02x}")?;
+                    }
+                    out.write_char('"')?;
                 }
-                out.write_char('"')?;
             }
         }
     }
@@ -2414,6 +2427,8 @@ pub(super) struct WholeContext<'a> {
     /// The net changes: from the original to the accepted text, or for a refused cleaning to the
     /// proposed text.
     pub(super) changes: Option<&'a Changes<'a>>,
+    /// True when `changes` was skipped because a clean pass had zero repairs.
+    pub(super) empty_changes: bool,
     /// A refusal's next step.
     pub(super) hint: Option<&'a Hint>,
 }
@@ -4448,6 +4463,9 @@ fn json_cleaning(
                 let kept = cut.keep(changes.len(), args.findings_cap, 0);
                 records::changes_kept(out, style, changes, kept)?;
             }
+            None if whole.empty_changes => {
+                out.write_str("{\"items\":[],\"total\":0,\"truncated\":false}")?;
+            }
             None => out.write_str("null")?,
         }
     }
@@ -4704,7 +4722,9 @@ pub(super) fn review(
         let mut ctx = match full_input {
             Some(input) => {
                 let mut locator = Locator::new(args.encoding, input);
-                if let Ok(review) = result {
+                if !args.format.json()
+                    && let Ok(review) = result
+                {
                     locator.mark(
                         review
                             .locations()

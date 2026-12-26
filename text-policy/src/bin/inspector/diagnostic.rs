@@ -872,6 +872,14 @@ impl StdinLineTracker {
 /// reader, and in the escaped notation otherwise, so a name can never act on a terminal or hide
 /// what it is. A space other than U+0020 in a name counts as hiding, but U+0020 is itself.
 pub(super) fn display_name(name: &[u8], shown: Shown) -> String {
+    if !name.is_empty()
+        && name
+            .iter()
+            .all(|&b| (0x20..=0x7E).contains(&b) && b != b'\\')
+        && let Ok(text) = std::str::from_utf8(name)
+    {
+        return text.to_owned();
+    }
     match std::str::from_utf8(name) {
         Ok(text) if !text.is_empty() && text.chars().all(|c| c != '\\' && shown.shows(c)) => {
             text.to_owned()
