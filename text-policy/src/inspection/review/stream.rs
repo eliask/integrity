@@ -218,6 +218,10 @@ struct DelayedWindow {
     text: String,
     text_cap: usize,
     text_base: usize,
+    /// The scalar a block lookup last found. A scalar's coordinates belong to its place in the
+    /// text, not to the block holding it, so a later lookup in any block holding this place
+    /// walks on from it instead of from the block's start.
+    cursor: Option<ScalarSnap>,
 }
 
 impl DelayedWindow {
@@ -228,6 +232,7 @@ impl DelayedWindow {
             text: String::new(),
             text_cap: 0,
             text_base: 0,
+            cursor: None,
         }
     }
 
@@ -430,7 +435,7 @@ impl DelayedWindow {
     }
 
     fn find_start(
-        &self,
+        &mut self,
         dec_start: usize,
         is_utf8: bool,
         orig_unit_scale: u64,
@@ -480,65 +485,108 @@ impl DelayedWindow {
                 byte_start,
                 byte_end,
                 ..
-            } => {
-                let lo = byte_start.checked_sub(self.text_base)?;
-                let hi = byte_end.checked_sub(self.text_base)?;
-                let slice = self.text.get(lo..hi)?;
-                let mut dec = start.dec_start;
-                let mut orig = start.orig_start;
-                let mut scalar_idx = start.scalar_idx;
-                let mut line = start.line;
-                let mut column = start.column;
-                let mut tag_idx = start.tag_idx;
-                let mut vs_idx = start.vs_idx;
-                for ch in slice.chars() {
-                    let len_utf8 = ch.len_utf8();
-                    let dec_e = dec + len_utf8;
-                    let len_orig = if is_utf8 {
-                        len_utf8 as u64
-                    } else {
-                        (ch.len_utf16() as u64).saturating_mul(orig_unit_scale)
-                    };
-                    let orig_e = orig.saturating_add(len_orig);
-                    if dec == dec_start {
-                        return Some(ScalarSnap {
-                            scalar: ch,
-                            dec_start: dec,
-                            dec_end: dec_e,
-                            orig_start: orig,
-                            orig_end: orig_e,
-                            scalar_idx,
-                            line,
-                            column,
-                            tag_idx,
-                            vs_idx,
-                        });
-                    }
-                    if dec > dec_start {
-                        break;
-                    }
-                    dec = dec_e;
-                    orig = orig_e;
-                    scalar_idx = scalar_idx.saturating_add(1);
-                    if ch == '\n' {
-                        line = line.saturating_add(1);
-                        column = 1;
-                    } else {
-                        column = column.saturating_add(1);
-                    }
-                    if tag_payload_ascii(ch).is_some() {
-                        tag_idx = tag_idx.saturating_add(1);
-                    }
-                    if vs_byte(ch).is_some() {
-                        vs_idx = vs_idx.saturating_add(1);
-                    }
-                }
-                None
-            }
+            } => self.walk_block(
+                start,
+                byte_start,
+                byte_end,
+                dec_start,
+                |s| s.dec_start,
+                is_utf8,
+                orig_unit_scale,
+            ),
         }
     }
 
-    fn find_end(&self, dec_end: usize, is_utf8: bool, orig_unit_scale: u64) -> Option<ScalarSnap> {
+    /// The scalar of the block that starts at `start` and holds `byte_start..byte_end` of the
+    /// window's text whose `key` is `target`, walking from the block's start or, when it lies
+    /// in the block before `target`, from the scalar the last walk found. The block's text is the
+    /// decoded text from `start` on, so a place maps to a byte by its distance from `start`.
+    #[allow(clippy::too_many_arguments)]
+    fn walk_block(
+        &mut self,
+        start: ScalarSnap,
+        byte_start: usize,
+        byte_end: usize,
+        target: usize,
+        key: fn(&ScalarSnap) -> usize,
+        is_utf8: bool,
+        orig_unit_scale: u64,
+    ) -> Option<ScalarSnap> {
+        let block_end = start.dec_start + (byte_end - byte_start);
+        let from = match self.cursor {
+            Some(c)
+                if c.dec_start >= start.dec_start
+                    && c.dec_start < block_end
+                    && key(&c) <= target =>
+            {
+                c
+            }
+            _ => start,
+        };
+        let lo = (byte_start + (from.dec_start - start.dec_start)).checked_sub(self.text_base)?;
+        let hi = byte_end.checked_sub(self.text_base)?;
+        let slice = self.text.get(lo..hi)?;
+        let mut dec = from.dec_start;
+        let mut orig = from.orig_start;
+        let mut scalar_idx = from.scalar_idx;
+        let mut line = from.line;
+        let mut column = from.column;
+        let mut tag_idx = from.tag_idx;
+        let mut vs_idx = from.vs_idx;
+        for ch in slice.chars() {
+            let len_utf8 = ch.len_utf8();
+            let dec_e = dec + len_utf8;
+            let len_orig = if is_utf8 {
+                len_utf8 as u64
+            } else {
+                (ch.len_utf16() as u64).saturating_mul(orig_unit_scale)
+            };
+            let orig_e = orig.saturating_add(len_orig);
+            let snap = ScalarSnap {
+                scalar: ch,
+                dec_start: dec,
+                dec_end: dec_e,
+                orig_start: orig,
+                orig_end: orig_e,
+                scalar_idx,
+                line,
+                column,
+                tag_idx,
+                vs_idx,
+            };
+            let k = key(&snap);
+            if k == target {
+                self.cursor = Some(snap);
+                return Some(snap);
+            }
+            if k > target {
+                break;
+            }
+            dec = dec_e;
+            orig = orig_e;
+            scalar_idx = scalar_idx.saturating_add(1);
+            if ch == '\n' {
+                line = line.saturating_add(1);
+                column = 1;
+            } else {
+                column = column.saturating_add(1);
+            }
+            if tag_payload_ascii(ch).is_some() {
+                tag_idx = tag_idx.saturating_add(1);
+            }
+            if vs_byte(ch).is_some() {
+                vs_idx = vs_idx.saturating_add(1);
+            }
+        }
+        None
+    }
+
+    fn find_end(
+        &mut self,
+        dec_end: usize,
+        is_utf8: bool,
+        orig_unit_scale: u64,
+    ) -> Option<ScalarSnap> {
         if self.segs.is_empty() {
             return None;
         }
@@ -584,61 +632,15 @@ impl DelayedWindow {
                 byte_start,
                 byte_end,
                 ..
-            } => {
-                let lo = byte_start.checked_sub(self.text_base)?;
-                let hi = byte_end.checked_sub(self.text_base)?;
-                let slice = self.text.get(lo..hi)?;
-                let mut dec = start.dec_start;
-                let mut orig = start.orig_start;
-                let mut scalar_idx = start.scalar_idx;
-                let mut line = start.line;
-                let mut column = start.column;
-                let mut tag_idx = start.tag_idx;
-                let mut vs_idx = start.vs_idx;
-                for ch in slice.chars() {
-                    let len_utf8 = ch.len_utf8();
-                    let dec_e = dec + len_utf8;
-                    let len_orig = if is_utf8 {
-                        len_utf8 as u64
-                    } else {
-                        (ch.len_utf16() as u64).saturating_mul(orig_unit_scale)
-                    };
-                    let orig_e = orig.saturating_add(len_orig);
-                    if dec_e == dec_end {
-                        return Some(ScalarSnap {
-                            scalar: ch,
-                            dec_start: dec,
-                            dec_end: dec_e,
-                            orig_start: orig,
-                            orig_end: orig_e,
-                            scalar_idx,
-                            line,
-                            column,
-                            tag_idx,
-                            vs_idx,
-                        });
-                    }
-                    if dec_e > dec_end {
-                        break;
-                    }
-                    dec = dec_e;
-                    orig = orig_e;
-                    scalar_idx = scalar_idx.saturating_add(1);
-                    if ch == '\n' {
-                        line = line.saturating_add(1);
-                        column = 1;
-                    } else {
-                        column = column.saturating_add(1);
-                    }
-                    if tag_payload_ascii(ch).is_some() {
-                        tag_idx = tag_idx.saturating_add(1);
-                    }
-                    if vs_byte(ch).is_some() {
-                        vs_idx = vs_idx.saturating_add(1);
-                    }
-                }
-                None
-            }
+            } => self.walk_block(
+                start,
+                byte_start,
+                byte_end,
+                dec_end,
+                |s| s.dec_end,
+                is_utf8,
+                orig_unit_scale,
+            ),
         }
     }
 }
@@ -3668,14 +3670,14 @@ impl ReviewState {
         (key(found) == target).then_some(*found)
     }
 
-    fn find_snap_start(&self, dec_start: usize) -> Option<ScalarSnap> {
+    fn find_snap_start(&mut self, dec_start: usize) -> Option<ScalarSnap> {
         self.find_recent(dec_start, |s| s.dec_start).or_else(|| {
             self.delayed
                 .find_start(dec_start, self.is_utf8, self.orig_unit_scale)
         })
     }
 
-    fn find_snap_end(&self, dec_end: usize) -> Option<ScalarSnap> {
+    fn find_snap_end(&mut self, dec_end: usize) -> Option<ScalarSnap> {
         self.find_recent(dec_end, |s| s.dec_end).or_else(|| {
             self.delayed
                 .find_end(dec_end, self.is_utf8, self.orig_unit_scale)
@@ -4406,11 +4408,10 @@ impl ReviewState {
             );
         }
         if rule == RuleId::EMOJI_V1
-            && let Some(info) = &self.emoji_cluster_start
+            && let Some(info) = self.emoji_cluster_start
             && info.dec_start == dec_start
             && let Some(e_snap) = self.find_snap_end(dec_end)
         {
-            let info = *info;
             return self.make_narrow_finding(
                 dec_start,
                 dec_end,
@@ -5489,7 +5490,7 @@ impl ReviewState {
         wm
     }
 
-    fn repair_incomplete_scalars(&self, loc: &mut StreamLoc) {
+    fn repair_incomplete_scalars(&mut self, loc: &mut StreamLoc) {
         let target = usize::try_from(loc.scalars.total())
             .unwrap_or(usize::MAX)
             .min(SCALARS_CAP);
