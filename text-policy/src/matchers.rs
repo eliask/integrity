@@ -33,6 +33,7 @@ pub(crate) use context::is_direction_mark as is_direction_mark_pub;
 pub(crate) use core::rule_bit;
 pub(crate) use dispatcher::FusedDispatcher;
 pub use invisibles::InvisibleExemption;
+pub(crate) use marks::takes_marks;
 pub(crate) use words::{is_word_transparent, joins_word};
 
 /// What a matcher reports.

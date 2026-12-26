@@ -23,8 +23,8 @@ use crate::PresetId;
 use crate::editions::bmp_page_hit;
 use crate::matchers::context::is_direction_mark;
 use crate::matchers::core::ScalarFacts;
-use crate::matchers::is_blank_rendering;
 use crate::matchers::words::GREEK_WITHOUT_LATIN_LOOKALIKE;
+use crate::matchers::{is_blank_rendering, takes_marks};
 use crate::policy::RuleTable;
 use crate::{Action, BuildError, Edition, Repertoire, RuleId};
 
@@ -1190,6 +1190,15 @@ impl CompiledSkim {
 
                 // Reject non-mark grapheme extenders from boring base classes.
                 if unicode.is_grapheme_extender_props(props) {
+                    continue;
+                }
+
+                // The skim attaches the marks after every letter it passes, so under
+                // `detached-marks@1` a letter the rule attaches no mark to stays cold.
+                if flags.check_detached_marks
+                    && mc == MajorCategory::Letter
+                    && !takes_marks(edition, ch)
+                {
                     continue;
                 }
 

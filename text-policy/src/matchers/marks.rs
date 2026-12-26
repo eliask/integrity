@@ -160,6 +160,15 @@ fn is_non_mark_variation_pair(edition: Edition, prev_scalar: Option<char>, scala
     })
 }
 
+/// Whether a combining mark right after `scalar` attaches to it as to a plain base, with no
+/// keycap or emoji variation sequence to finish.
+pub(crate) fn takes_marks(edition: Edition, scalar: char) -> bool {
+    matches!(
+        attach_state_after_base(edition, scalar),
+        MarkAttachState::Attached
+    )
+}
+
 fn attach_state_after_base(edition: Edition, scalar: char) -> MarkAttachState {
     match scalar {
         '0'..='9' => MarkAttachState::KeycapBase { is_digit: true },
