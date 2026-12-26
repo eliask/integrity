@@ -1105,6 +1105,14 @@ impl<'r> FusedDispatcher<'r> {
             || (self.active_state_mask == rule_bit(RuleId::BLANK_V1) && self.offset == 0)
     }
 
+    /// Single admission skim-entry check combining `boring_skim_word_state` and offset-0
+    /// `blank@1` idleness.
+    #[inline]
+    pub(crate) fn can_enter_boring_skim(&self) -> bool {
+        self.boring_skim_word_state().is_some()
+            || (self.offset == 0 && self.is_idle_for_review_skim())
+    }
+
     /// Sync dispatcher state after a boring run starting with `first_char` and ending at
     /// `dec_offset_after`. Returns whether `first_char` started a new grapheme cluster (always
     /// `true` when `boundaries` is absent).

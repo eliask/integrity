@@ -3365,9 +3365,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     /// guard with state is optionally `mixed-script-words@1` in a non-forked single-script or
     /// Han/Kana word (or `blank@1` at offset 0).
     fn can_skim_boring(&self) -> bool {
-        let cand_ok = self.tail.cand_dispatcher.boring_skim_word_state().is_some()
-            || (self.tail.cand_offset == 0 && self.tail.cand_dispatcher.is_idle_for_review_skim());
-        cand_ok
+        self.tail.cand_dispatcher.can_enter_boring_skim()
             && (self.tail.cand_pruned
                 || self
                     .tail
@@ -3410,8 +3408,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         }
         if live_out
             && let Some(out_d) = self.tail.out_dispatcher.as_ref()
-            && out_d.boring_skim_word_state().is_none()
-            && !(self.tail.out_offset == 0 && out_d.is_idle_for_review_skim())
+            && !out_d.can_enter_boring_skim()
         {
             return Ok(false);
         }

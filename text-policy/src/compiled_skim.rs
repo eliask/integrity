@@ -204,13 +204,14 @@ fn swar_eq_ascii(w: u64, byte: u8) -> u64 {
 }
 
 /// Pure safe 8-byte little-endian SWAR ASCII span check (carry-free and borrow-free).
-/// Returns `Some((lf_count, end_is_space, has_non_ws))` iff all 8 bytes are in `0x20..=0x7E`
-/// (plus `0x0A` when `allow_lf`), with no forbidden `SP SP` (`rej_dd`) or `SP LF` (`rej_sl`)
-/// adjacent pair including the incoming `prev_sp`.
+/// Returns `Some((lf_count, end_is_ws, has_non_ws))` iff all 8 bytes are in `0x20..=0x7E`
+/// (plus `0x0A` when `allow_lf`, `0x09` when `allow_tab`), with no forbidden `WS WS` (`rej_dd`)
+/// or `WS LF` (`rej_sl`) adjacent pair including the incoming `prev_sp`.
 #[inline(always)]
 fn swar_ascii8_ok(
     w: u64,
     allow_lf: bool,
+    allow_tab: bool,
     rej_dd: bool,
     rej_sl: bool,
     prev_sp: bool,
@@ -220,11 +221,18 @@ fn swar_ascii8_ok(
     }
     let sp_mask = swar_eq_ascii(w, b' ');
     let lf_mask = if allow_lf { swar_eq_ascii(w, b'\n') } else { 0 };
-    let w_adj = if allow_lf {
-        w ^ ((lf_mask >> 7) * 0x2A)
+    let tab_mask = if allow_tab {
+        swar_eq_ascii(w, b'\t')
     } else {
-        w
+        0
     };
+    let mut w_adj = w;
+    if allow_lf {
+        w_adj ^= (lf_mask >> 7) * 0x2A;
+    }
+    if allow_tab {
+        w_adj ^= (tab_mask >> 7) * 0x29;
+    }
     // Every lane of `w_adj` is in `0x00..=0x7F`:
     // `b + 0x60 <= 0xDF` (no carry; bit 7 is 0 iff `b < 0x20`),
     // `b + 0x01 <= 0x80` (no carry; bit 7 is 1 iff `b == 0x7F`).
@@ -233,12 +241,241 @@ fn swar_ascii8_ok(
     if ((below_20 | eq_7f) & 0x8080_8080_8080_8080) != 0 {
         return None;
     }
-    let prev_sp_mask = (sp_mask << 8) | if prev_sp { 0x80 } else { 0 };
-    if (rej_dd && (prev_sp_mask & sp_mask) != 0) || (rej_sl && (prev_sp_mask & lf_mask) != 0) {
+    let ws_mask = sp_mask | tab_mask;
+    let prev_sp_mask = (ws_mask << 8) | if prev_sp { 0x80 } else { 0 };
+    if (rej_dd && (prev_sp_mask & ws_mask) != 0) || (rej_sl && (prev_sp_mask & lf_mask) != 0) {
         return None;
     }
-    let has_non_ws = (sp_mask | lf_mask) != 0x8080_8080_8080_8080;
-    Some((lf_mask.count_ones(), (sp_mask >> 63) != 0, has_non_ws))
+    let has_non_ws = (ws_mask | lf_mask) != 0x8080_8080_8080_8080;
+    Some((lf_mask.count_ones(), (ws_mask >> 63) != 0, has_non_ws))
+}
+
+/// Result of the single shared ASCII span scanner [`scan_ascii_span`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AsciiSpanResult {
+    pub(crate) consumed: usize,
+    pub(crate) lf_count: u64,
+    pub(crate) end_sp: bool,
+    pub(crate) has_non_ws: bool,
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn scan_ascii_chunk_loop(
+    bytes: &[u8],
+    start: usize,
+    lf_count: &mut u64,
+    prev_sp: &mut bool,
+    has_non_ws: &mut bool,
+    allow_lf: bool,
+    allow_tab: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+) -> usize {
+    let tail_slice = bytes.get(start..).unwrap_or(&[]);
+    let (chunks, _) = tail_slice.as_chunks::<32>();
+    let mut clean_chunks = 0usize;
+    let is_outside = |b: u8| -> u8 {
+        let mut out = u8::from(b.wrapping_sub(32) > 94);
+        if allow_lf {
+            out &= u8::from(b != b'\n');
+        }
+        if allow_tab {
+            out &= u8::from(b != b'\t');
+        }
+        out
+    };
+    let is_ws = |b: u8| -> bool { b == b' ' || (allow_tab && b == b'\t') };
+    let bad_pair_fn = |pb: u8, b: u8| -> u8 {
+        let p_ws = u8::from(is_ws(pb));
+        if rej_dd && rej_sl {
+            p_ws & u8::from(is_ws(b) || b == b'\n')
+        } else if rej_dd {
+            p_ws & u8::from(is_ws(b))
+        } else if rej_sl {
+            p_ws & u8::from(b == b'\n')
+        } else {
+            0u8
+        }
+    };
+    if let Some(first_chunk) = chunks.first() {
+        let mut pb = if *prev_sp { b' ' } else { b'a' };
+        let mut chunk_bad = 0u8;
+        let mut chunk_lf = 0u8;
+        let mut chunk_non_ws = 0u8;
+        for &b in first_chunk {
+            chunk_bad |= is_outside(b) | bad_pair_fn(pb, b);
+            chunk_lf = chunk_lf.wrapping_add(u8::from(b == b'\n'));
+            chunk_non_ws |= u8::from(!is_ws(b) && b != b'\n');
+            pb = b;
+        }
+        if chunk_bad == 0 {
+            *lf_count = lf_count.saturating_add(u64::from(chunk_lf));
+            *has_non_ws |= chunk_non_ws != 0;
+            clean_chunks = 1;
+        }
+    }
+    let mut block_start = 1usize;
+    while clean_chunks > 0 && block_start < chunks.len() {
+        let block_end = (block_start + 8).min(chunks.len());
+        let mut bad_acc = [0u8; 32];
+        let mut lf_acc = [0u8; 32];
+        let mut nws_acc = [0u8; 32];
+        let Some(block) = chunks.get(block_start..block_end) else {
+            break;
+        };
+        let mut chunk_prev = tail_slice
+            .get(block_start * 32 - 1)
+            .copied()
+            .unwrap_or(b'a');
+        for (ci, chunk) in block.iter().enumerate() {
+            let mut pb = chunk_prev;
+            for (((b_dst, l_dst), n_dst), &b) in bad_acc
+                .iter_mut()
+                .zip(lf_acc.iter_mut())
+                .zip(nws_acc.iter_mut())
+                .zip(chunk.iter())
+            {
+                *b_dst |= is_outside(b) | bad_pair_fn(pb, b);
+                *l_dst = l_dst.wrapping_add(u8::from(b == b'\n'));
+                *n_dst |= u8::from(!is_ws(b) && b != b'\n');
+                pb = b;
+            }
+            chunk_prev = tail_slice
+                .get((block_start + ci + 1) * 32 - 1)
+                .copied()
+                .unwrap_or(b'a');
+        }
+        let mut block_bad = 0u8;
+        for &v in &bad_acc {
+            block_bad |= v;
+        }
+        if block_bad == 0 {
+            let mut block_nws = 0u8;
+            for (&lv, &nv) in lf_acc.iter().zip(nws_acc.iter()) {
+                *lf_count = lf_count.saturating_add(u64::from(lv));
+                block_nws |= nv;
+            }
+            *has_non_ws |= block_nws != 0;
+            clean_chunks = block_end;
+            block_start = block_end;
+        } else {
+            let mut pb = tail_slice
+                .get(block_start * 32 - 1)
+                .copied()
+                .unwrap_or(b'a');
+            for chunk in block {
+                let mut chunk_bad = 0u8;
+                let mut chunk_lf = 0u8;
+                let mut chunk_nws = 0u8;
+                for &b in chunk {
+                    chunk_bad |= is_outside(b) | bad_pair_fn(pb, b);
+                    chunk_lf = chunk_lf.wrapping_add(u8::from(b == b'\n'));
+                    chunk_nws |= u8::from(!is_ws(b) && b != b'\n');
+                    pb = b;
+                }
+                if chunk_bad != 0 {
+                    break;
+                }
+                *lf_count = lf_count.saturating_add(u64::from(chunk_lf));
+                *has_non_ws |= chunk_nws != 0;
+                clean_chunks += 1;
+            }
+            break;
+        }
+    }
+    let took = clean_chunks * 32;
+    if took > 0 {
+        let last = bytes.get(start + took - 1).copied().unwrap_or(b'a');
+        *prev_sp = is_ws(last);
+    }
+    start + took
+}
+
+/// Scan the longest valid ASCII prefix of `bytes` using 8-byte carry-free SWAR, ramping into
+/// the 32B/256B auto-vectorizing chunk loop after 32 contiguous clean bytes.
+pub(crate) fn scan_ascii_span(
+    bytes: &[u8],
+    allow_lf: bool,
+    allow_tab: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+    prev_sp_init: bool,
+) -> AsciiSpanResult {
+    let mut i = 0usize;
+    let mut lf_count = 0u64;
+    let mut prev_sp = prev_sp_init;
+    let mut has_non_ws = false;
+
+    while let Some(chunk) = bytes.get(i..i + 8)
+        && let Ok(arr) = <[u8; 8]>::try_from(chunk)
+    {
+        let w = u64::from_le_bytes(arr);
+        let Some((lfs, end_sp, nws)) =
+            swar_ascii8_ok(w, allow_lf, allow_tab, rej_dd, rej_sl, prev_sp)
+        else {
+            break;
+        };
+        #[cfg(test)]
+        SKIM_SWAR_ASCII8_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        i += 8;
+        lf_count = lf_count.saturating_add(u64::from(lfs));
+        prev_sp = end_sp;
+        has_non_ws |= nws;
+        if i == 32 && bytes.len() - i >= 32 {
+            i = scan_ascii_chunk_loop(
+                bytes,
+                i,
+                &mut lf_count,
+                &mut prev_sp,
+                &mut has_non_ws,
+                allow_lf,
+                allow_tab,
+                rej_dd,
+                rej_sl,
+            );
+            break;
+        }
+    }
+
+    while let Some(&b) = bytes.get(i) {
+        if b >= 0x80 {
+            break;
+        }
+        if b == b' ' {
+            if rej_dd && prev_sp {
+                break;
+            }
+            prev_sp = true;
+            i += 1;
+        } else if b == b'\n' {
+            if !allow_lf || (rej_sl && prev_sp) {
+                break;
+            }
+            prev_sp = false;
+            lf_count = lf_count.saturating_add(1);
+            i += 1;
+        } else if b == b'\t' {
+            if !allow_tab || (rej_dd && prev_sp) {
+                break;
+            }
+            prev_sp = true;
+            i += 1;
+        } else if b.wrapping_sub(33) > 93 {
+            break;
+        } else {
+            prev_sp = false;
+            has_non_ws = true;
+            i += 1;
+        }
+    }
+
+    AsciiSpanResult {
+        consumed: i,
+        lf_count,
+        end_sp: prev_sp,
+        has_non_ws,
+    }
 }
 
 /// Policy-derived UTF-8 byte-range SIMD certificates and active rule flags.
@@ -1222,147 +1459,6 @@ impl CompiledSkim {
         Self::try_compile(edition, repertoire, rules, review_mode).expect("compile skim table")
     }
 
-    #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    fn skim_ascii_chunk_loop(
-        bytes: &[u8],
-        st: &mut SkimState,
-        rej_dd: bool,
-        rej_sl: bool,
-        allow_lf: bool,
-    ) {
-        let tail_slice = bytes.get(st.i..).unwrap_or(&[]);
-        let (chunks, _) = tail_slice.as_chunks::<32>();
-        let mut clean_chunks = 0usize;
-        if let Some(first_chunk) = chunks.first() {
-            let mut pb = if st.prev_sp { b' ' } else { b'a' };
-            let mut chunk_bad = 0u8;
-            let mut chunk_lf = 0u8;
-            for &b in first_chunk {
-                let outside = if allow_lf {
-                    u8::from(b.wrapping_sub(32) > 94) & u8::from(b != b'\n')
-                } else {
-                    u8::from(b.wrapping_sub(32) > 94)
-                };
-                let bad_pair = if rej_dd && rej_sl {
-                    u8::from(pb == b' ') & u8::from(b == b' ' || b == b'\n')
-                } else if rej_dd {
-                    u8::from(pb == b' ') & u8::from(b == b' ')
-                } else if rej_sl {
-                    u8::from(pb == b' ') & u8::from(b == b'\n')
-                } else {
-                    0u8
-                };
-                chunk_bad |= outside | bad_pair;
-                chunk_lf = chunk_lf.wrapping_add(u8::from(b == b'\n'));
-                pb = b;
-            }
-            if chunk_bad == 0 {
-                st.lf_count = st.lf_count.wrapping_add(u64::from(chunk_lf));
-                clean_chunks = 1;
-            }
-        }
-        let mut block_start = 1usize;
-        while clean_chunks > 0 && block_start < chunks.len() {
-            let block_end = (block_start + 8).min(chunks.len());
-            let mut bad_acc = [0u8; 32];
-            let mut lf_acc = [0u8; 32];
-            let Some(block) = chunks.get(block_start..block_end) else {
-                break;
-            };
-            let mut chunk_prev = tail_slice
-                .get(block_start * 32 - 1)
-                .copied()
-                .unwrap_or(b'a');
-            for (ci, chunk) in block.iter().enumerate() {
-                let mut pb = chunk_prev;
-                for ((b_dst, l_dst), &b) in
-                    bad_acc.iter_mut().zip(lf_acc.iter_mut()).zip(chunk.iter())
-                {
-                    let outside = if allow_lf {
-                        u8::from(b.wrapping_sub(32) > 94) & u8::from(b != b'\n')
-                    } else {
-                        u8::from(b.wrapping_sub(32) > 94)
-                    };
-                    let bad_pair = if rej_dd && rej_sl {
-                        u8::from(pb == b' ') & u8::from(b == b' ' || b == b'\n')
-                    } else if rej_dd {
-                        u8::from(pb == b' ') & u8::from(b == b' ')
-                    } else if rej_sl {
-                        u8::from(pb == b' ') & u8::from(b == b'\n')
-                    } else {
-                        0u8
-                    };
-                    *b_dst |= outside | bad_pair;
-                    *l_dst = l_dst.wrapping_add(u8::from(b == b'\n'));
-                    pb = b;
-                }
-                chunk_prev = tail_slice
-                    .get((block_start + ci + 1) * 32 - 1)
-                    .copied()
-                    .unwrap_or(b'a');
-            }
-            let mut block_bad = 0u8;
-            for &v in &bad_acc {
-                block_bad |= v;
-            }
-            if block_bad == 0 {
-                for &v in &lf_acc {
-                    st.lf_count = st.lf_count.wrapping_add(u64::from(v));
-                }
-                clean_chunks = block_end;
-                block_start = block_end;
-            } else {
-                let mut pb = tail_slice
-                    .get(block_start * 32 - 1)
-                    .copied()
-                    .unwrap_or(b'a');
-                for chunk in block {
-                    let mut chunk_bad = 0u8;
-                    let mut chunk_lf = 0u8;
-                    for &b in chunk {
-                        let outside = if allow_lf {
-                            u8::from(b.wrapping_sub(32) > 94) & u8::from(b != b'\n')
-                        } else {
-                            u8::from(b.wrapping_sub(32) > 94)
-                        };
-                        let bad_pair = if rej_dd && rej_sl {
-                            u8::from(pb == b' ') & u8::from(b == b' ' || b == b'\n')
-                        } else if rej_dd {
-                            u8::from(pb == b' ') & u8::from(b == b' ')
-                        } else if rej_sl {
-                            u8::from(pb == b' ') & u8::from(b == b'\n')
-                        } else {
-                            0u8
-                        };
-                        chunk_bad |= outside | bad_pair;
-                        chunk_lf = chunk_lf.wrapping_add(u8::from(b == b'\n'));
-                        pb = b;
-                    }
-                    if chunk_bad != 0 {
-                        break;
-                    }
-                    st.lf_count = st.lf_count.wrapping_add(u64::from(chunk_lf));
-                    clean_chunks += 1;
-                }
-                break;
-            }
-        }
-        if clean_chunks > 0 {
-            let took = clean_chunks * 32;
-            st.i += took;
-            let last = bytes.get(st.i - 1).copied().unwrap_or(b'a');
-            st.prev_sp = last == b' ';
-            st.seen_non_ws = true;
-            st.last_was_base_letter = last.is_ascii_alphabetic();
-            st.mark_run = 0;
-            st.prev_ccc = 0;
-            st.in_indic_cons = false;
-            st.cluster_start = st.i - 1;
-            st.ascii_bulk_dirty = true;
-        }
-    }
-
     /// Tight, register-lean inner loop for general 2-level BMP table lookups.
     /// Returns `true` to exit the entire skim, `false` to retry the fast byte-range loops.
     #[inline(never)]
@@ -2127,32 +2223,20 @@ impl CompiledSkim {
                     }
                 }
 
-                // Inline 8-byte SWAR ASCII + 2-byte certified Latin-1 (0xC3) span loop.
+                // Unified shared ASCII span scan + 2-byte certified Latin-1 (0xC3) loop.
                 while let Some(&b) = bytes.get(i) {
                     if ascii_ok
-                        && !allow_tab
                         && b < 0x80
-                        && bytes.len() - i >= 8
-                        && !(at_start && i == 0 && rej_outer && matches!(b, b' ' | b'\n'))
+                        && !(at_start && i == 0 && rej_outer && matches!(b, b' ' | b'\n' | b'\t'))
                     {
-                        let mut bulk = 0u64;
-                        while let Some(chunk) = bytes.get(i..i + 8)
-                            && let Ok(arr) = <[u8; 8]>::try_from(chunk)
-                        {
-                            let w = u64::from_le_bytes(arr);
-                            let Some((lfs, end_sp, has_non_ws)) =
-                                swar_ascii8_ok(w, allow_lf, rej_dd, rej_sl, prev_sp)
-                            else {
-                                break;
-                            };
-                            #[cfg(test)]
-                            SKIM_SWAR_ASCII8_HITS
-                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            i += 8;
-                            bulk += 8;
-                            lf_count = lf_count.saturating_add(u64::from(lfs));
-                            prev_sp = end_sp;
-                            if has_non_ws {
+                        let rem = bytes.get(i..).unwrap_or(&[]);
+                        let sp = scan_ascii_span(rem, allow_lf, allow_tab, rej_dd, rej_sl, prev_sp);
+                        if sp.consumed > 0 {
+                            i += sp.consumed;
+                            ascii_scalars += sp.consumed as u64;
+                            lf_count = lf_count.saturating_add(sp.lf_count);
+                            prev_sp = sp.end_sp;
+                            if sp.has_non_ws {
                                 seen_non_ws = true;
                             }
                             mark_run = 0;
@@ -2160,126 +2244,9 @@ impl CompiledSkim {
                             in_indic_cons = false;
                             cluster_start = i - 1;
                             ascii_bulk_dirty = true;
-                            if bulk == 32
-                                && (seen_non_ws || !certs.reject_blank)
-                                && bytes.len() - i >= 32
-                            {
-                                st.i = i;
-                                st.lf_count = lf_count;
-                                st.prev_sp = prev_sp;
-                                st.seen_non_ws = seen_non_ws;
-                                st.cluster_start = cluster_start;
-                                st.ascii_bulk_dirty = ascii_bulk_dirty;
-                                Self::skim_ascii_chunk_loop(
-                                    bytes, &mut st, rej_dd, rej_sl, allow_lf,
-                                );
-                                bulk += (st.i - i) as u64;
-                                i = st.i;
-                                lf_count = st.lf_count;
-                                prev_sp = st.prev_sp;
-                                seen_non_ws = st.seen_non_ws;
-                                cluster_start = st.cluster_start;
-                                ascii_bulk_dirty = st.ascii_bulk_dirty;
-                                break;
-                            }
-                        }
-                        if bulk > 0 {
-                            ascii_scalars += bulk;
                             continue;
                         }
-                    }
-                    if ascii_ok && b < 0x80 {
-                        if b == b' ' {
-                            if (at_start && i == 0 && rej_outer) || (rej_dd && prev_sp) {
-                                break;
-                            }
-                            prev_sp = true;
-                            last_was_base_letter = false;
-                            mark_run = 0;
-                            prev_ccc = 0;
-                            in_indic_cons = false;
-                            word = None;
-                            ascii_bulk_dirty = false;
-                            i += 1;
-                            ascii_scalars += 1;
-                            continue;
-                        }
-                        if b == b'\n' {
-                            if !allow_lf || (at_start && i == 0 && rej_outer) || (rej_sl && prev_sp)
-                            {
-                                break;
-                            }
-                            prev_sp = false;
-                            last_was_base_letter = false;
-                            mark_run = 0;
-                            prev_ccc = 0;
-                            in_indic_cons = false;
-                            word = None;
-                            ascii_bulk_dirty = false;
-                            lf_count = lf_count.saturating_add(1);
-                            i += 1;
-                            ascii_scalars += 1;
-                            continue;
-                        }
-                        if b == b'\t' {
-                            if !allow_tab
-                                || (at_start && i == 0 && rej_outer)
-                                || (rej_dd && prev_sp)
-                            {
-                                break;
-                            }
-                            prev_sp = true;
-                            last_was_base_letter = false;
-                            mark_run = 0;
-                            prev_ccc = 0;
-                            in_indic_cons = false;
-                            word = None;
-                            ascii_bulk_dirty = false;
-                            i += 1;
-                            ascii_scalars += 1;
-                            continue;
-                        }
-                        if b.wrapping_sub(33) > 93 {
-                            break;
-                        }
-                        if check_mixed && !ascii_bulk_dirty {
-                            let is_alpha = b.is_ascii_alphabetic();
-                            if is_alpha {
-                                if let Some(w) = &mut word {
-                                    if w.sg != SG_LATIN {
-                                        break;
-                                    }
-                                    w.last_end = base_dec + i + 1;
-                                } else {
-                                    word = Some(BoringWord::simple(
-                                        base_dec + i,
-                                        base_dec + i + 1,
-                                        SG_LATIN,
-                                    ));
-                                }
-                                last_was_base_letter = true;
-                            } else if !(b.is_ascii_digit() || b == b'_') {
-                                word = None;
-                                last_was_base_letter = false;
-                            } else {
-                                last_was_base_letter = false;
-                            }
-                        } else if check_mixed && !b.is_ascii_alphanumeric() && b != b'_' {
-                            word = None;
-                            ascii_bulk_dirty = false;
-                            last_was_base_letter = false;
-                        } else {
-                            last_was_base_letter = b.is_ascii_alphabetic();
-                        }
-                        seen_non_ws = true;
-                        prev_sp = false;
-                        mark_run = 0;
-                        prev_ccc = 0;
-                        in_indic_cons = false;
-                        cluster_start = i;
-                        i += 1;
-                        ascii_scalars += 1;
-                        continue;
+                        break;
                     }
                     if b == 0xC3
                         && latin1_ok
@@ -2965,56 +2932,23 @@ impl CompiledSkim {
 
         let bytes = decoded.as_bytes();
         let certs = &self.certs;
-        // Fast short-ASCII certificate for inputs up to 32 bytes without entering the full
-        // resumable skim state machine.
+        // Fast short-ASCII certificate reusing the single shared `scan_ascii_span` scanner.
         if bytes.len() <= 32 && (certs.ascii_label || certs.ascii_prose) {
             let allow_lf = certs.ascii_prose && !certs.reject_lf;
             let allow_tab = certs.ascii_source;
             let rej_dd = certs.reject_double_space;
             let rej_sl = certs.reject_space_lf;
             let rej_outer = certs.reject_outer_ws;
-            let mut prev_sp = false;
-            let mut seen_non_ws = false;
-            let mut all_ascii_ok = true;
-            for (idx, &b) in bytes.iter().enumerate() {
-                if b >= 0x80 {
-                    all_ascii_ok = false;
-                    break;
-                }
-                if b == b' ' {
-                    if (rej_outer && (idx == 0 || idx + 1 == bytes.len()))
-                        || (rej_dd && prev_sp)
-                        || (rej_sl && idx + 1 == bytes.len())
-                    {
-                        return Ok(None);
-                    }
-                    prev_sp = true;
-                } else if b == b'\n' {
-                    if !allow_lf
-                        || (rej_outer && (idx == 0 || idx + 1 == bytes.len()))
-                        || (rej_sl && prev_sp)
-                    {
-                        return Ok(None);
-                    }
-                    prev_sp = false;
-                } else if b == b'\t' {
-                    if !allow_tab
-                        || (rej_outer && (idx == 0 || idx + 1 == bytes.len()))
-                        || (rej_dd && prev_sp)
-                        || (rej_sl && idx + 1 == bytes.len())
-                    {
-                        return Ok(None);
-                    }
-                    prev_sp = true;
-                } else if b.wrapping_sub(33) > 93 {
-                    return Ok(None);
-                } else {
-                    prev_sp = false;
-                    seen_non_ws = true;
-                }
+            let edge_bad = (rej_outer
+                && (matches!(bytes.first(), Some(b' ' | b'\n' | b'\t'))
+                    || matches!(bytes.last(), Some(b' ' | b'\n' | b'\t'))))
+                || (rej_sl && matches!(bytes.last(), Some(b' ' | b'\t')));
+            if edge_bad {
+                return Ok(None);
             }
-            if all_ascii_ok {
-                if certs.reject_blank && !seen_non_ws {
+            let sp = scan_ascii_span(bytes, allow_lf, allow_tab, rej_dd, rej_sl, false);
+            if sp.consumed == bytes.len() {
+                if certs.reject_blank && !sp.has_non_ws {
                     return Ok(None);
                 }
                 let n = bytes.len();
@@ -3046,7 +2980,7 @@ impl CompiledSkim {
             }
         }
         // The source scan passes CR before LF, where CR is cold in the table, so it runs only
-        // where `cr@1` is off.
+        // where `cr@1` is off. Reuses `scan_ascii_span` and steps CRLF pairs in place.
         let (scalars, utf16_units, graphemes) = if certs.ascii_source
             && !certs.check_cr
             && !certs.reject_outer_ws
@@ -3055,87 +2989,23 @@ impl CompiledSkim {
             && !certs.reject_lf
             && !certs.reject_blank
         {
-            // Fast source@1 scan allowing printable ASCII, LF, TAB, and CRLF pairs
-            // using 32-byte blocked loops (256 B = 8 x 32 B) for auto-vectorization.
             let mut i = 0usize;
             let mut crlf_count = 0usize;
-            if let Some(&b0) = bytes.first()
-                && b0 < 0x80
-                && (b0.wrapping_sub(32) <= 94 || b0 == b'\n' || b0 == b'\t' || b0 == b'\r')
-            {
-                let tail_slice = bytes.get(1..).unwrap_or(&[]);
-                let (c_chunks, _) = tail_slice.as_chunks::<32>();
-                let mut clean_chunks = 0usize;
-                let mut block_start = 0usize;
-                while block_start < c_chunks.len() {
-                    let block_end = (block_start + 8).min(c_chunks.len());
-                    let mut bad_acc = [0u8; 32];
-                    let mut cr_acc = [0u8; 32];
-                    let Some(block) = c_chunks.get(block_start..block_end) else {
-                        break;
-                    };
-                    for (ci, chunk) in block.iter().enumerate() {
-                        let p_start = (block_start + ci) * 32;
-                        let Some(p_arr) = bytes.get(p_start..p_start + 32) else {
-                            break;
-                        };
-                        for (((dst, cr_dst), &p), &x) in bad_acc
-                            .iter_mut()
-                            .zip(cr_acc.iter_mut())
-                            .zip(p_arr.iter())
-                            .zip(chunk.iter())
-                        {
-                            let outside = u8::from(x.wrapping_sub(32) > 94)
-                                & u8::from(x != b'\n')
-                                & u8::from(x != b'\t')
-                                & u8::from(x != b'\r');
-                            let is_cr = u8::from(p == b'\r');
-                            let bad_cr = is_cr & u8::from(x != b'\n');
-                            *dst |= outside | bad_cr;
-                            *cr_dst = cr_dst.wrapping_add(is_cr);
-                        }
-                    }
-                    let mut block_bad = 0u8;
-                    for &v in &bad_acc {
-                        block_bad |= v;
-                    }
-                    if block_bad == 0 {
-                        for &cr in &cr_acc {
-                            crlf_count = crlf_count.wrapping_add(usize::from(cr));
-                        }
-                        clean_chunks = block_end;
-                        block_start = block_end;
-                    } else {
-                        break;
-                    }
-                }
-                i = 1 + clean_chunks * 32;
-            }
-            let mut prev_cr = i > 0 && bytes.get(i - 1) == Some(&b'\r');
-            while let Some(&b) = bytes.get(i) {
+            while i < bytes.len() {
+                let rem = bytes.get(i..).unwrap_or(&[]);
+                let sp = scan_ascii_span(rem, true, true, false, false, false);
+                i += sp.consumed;
+                let Some(&b) = bytes.get(i) else {
+                    break;
+                };
                 if b >= 0x80 {
                     break;
                 }
-                if prev_cr {
-                    if b != b'\n' {
-                        return Ok(None);
-                    }
-                    prev_cr = false;
+                if b == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
                     crlf_count += 1;
-                    i += 1;
+                    i += 2;
                     continue;
                 }
-                if b == b'\r' {
-                    prev_cr = true;
-                    i += 1;
-                    continue;
-                }
-                if b.wrapping_sub(32) > 94 && b != b'\n' && b != b'\t' {
-                    return Ok(None);
-                }
-                i += 1;
-            }
-            if prev_cr {
                 return Ok(None);
             }
             if i == bytes.len() {
@@ -3599,6 +3469,7 @@ mod tests {
     fn swar_ascii8_exhaustive_matches_scalar_spec() {
         let scalar_spec = |buf: [u8; 8],
                            allow_lf: bool,
+                           allow_tab: bool,
                            rej_dd: bool,
                            rej_sl: bool,
                            prev_sp: bool|
@@ -3618,6 +3489,11 @@ mod tests {
                     }
                     psp = false;
                     lfs += 1;
+                } else if b == b'\t' {
+                    if !allow_tab || (rej_dd && psp) {
+                        return None;
+                    }
+                    psp = true;
                 } else if b.wrapping_sub(33) <= 93 {
                     psp = false;
                     has_non_ws = true;
@@ -3632,78 +3508,92 @@ mod tests {
             b' ', b'\n', b'a', b'Z', b'\t', b'\r', 0x00, 0x1F, 0x7F, 0x80,
         ];
         for allow_lf in [false, true] {
-            for rej_dd in [false, true] {
-                for rej_sl in [false, true] {
-                    for prev_sp in [false, true] {
-                        // Every byte 0..=255 in every lane.
-                        for lane in 0..8 {
-                            for b in 0u8..=255 {
-                                let mut buf = [b'a'; 8];
-                                buf[lane] = b;
-                                assert_eq!(
-                                    swar_ascii8_ok(
-                                        u64::from_le_bytes(buf),
-                                        allow_lf,
-                                        rej_dd,
-                                        rej_sl,
-                                        prev_sp
-                                    ),
-                                    scalar_spec(buf, allow_lf, rej_dd, rej_sl, prev_sp),
-                                    "lane={lane} b={b:#04x} flags=({allow_lf},{rej_dd},{rej_sl},{prev_sp})"
-                                );
-                            }
-                        }
-                        // Every adjacent pair at lane 0..1 and lane 6..7.
-                        for &a in &samples {
-                            for &b in &samples {
-                                for start in [0usize, 3, 6] {
-                                    let mut buf = [b'x'; 8];
-                                    buf[start] = a;
-                                    buf[start + 1] = b;
+            for allow_tab in [false, true] {
+                for rej_dd in [false, true] {
+                    for rej_sl in [false, true] {
+                        for prev_sp in [false, true] {
+                            // Every byte 0..=255 in every lane.
+                            for lane in 0..8 {
+                                for b in 0u8..=255 {
+                                    let mut buf = [b'a'; 8];
+                                    buf[lane] = b;
                                     assert_eq!(
                                         swar_ascii8_ok(
                                             u64::from_le_bytes(buf),
                                             allow_lf,
+                                            allow_tab,
                                             rej_dd,
                                             rej_sl,
                                             prev_sp
                                         ),
-                                        scalar_spec(buf, allow_lf, rej_dd, rej_sl, prev_sp),
-                                        "pair=({a:#04x},{b:#04x}) start={start} flags=({allow_lf},{rej_dd},{rej_sl},{prev_sp})"
+                                        scalar_spec(
+                                            buf, allow_lf, allow_tab, rej_dd, rej_sl, prev_sp
+                                        ),
+                                        "lane={lane} b={b:#04x} flags=({allow_lf},{allow_tab},{rej_dd},{rej_sl},{prev_sp})"
                                     );
                                 }
                             }
-                        }
-                        // Exhaustive 0..=255 x 0..=255 adjacent pairs at lane (0, 1).
-                        for a in 0u8..=255 {
-                            for b in 0u8..=255 {
-                                let buf = [a, b, b'x', b'x', b'x', b'x', b'x', b'x'];
+                            if !allow_tab {
+                                // Exhaustive 0..=255 x 0..=255 adjacent pairs at lane (0, 1).
+                                for a in 0u8..=255 {
+                                    for b in 0u8..=255 {
+                                        let buf = [a, b, b'x', b'x', b'x', b'x', b'x', b'x'];
+                                        assert_eq!(
+                                            swar_ascii8_ok(
+                                                u64::from_le_bytes(buf),
+                                                allow_lf,
+                                                false,
+                                                rej_dd,
+                                                rej_sl,
+                                                prev_sp
+                                            ),
+                                            scalar_spec(
+                                                buf, allow_lf, false, rej_dd, rej_sl, prev_sp
+                                            ),
+                                            "exh_pair=({a:#04x},{b:#04x}) flags=({allow_lf},{rej_dd},{rej_sl},{prev_sp})"
+                                        );
+                                    }
+                                }
+                            } else {
+                                for &a in &samples {
+                                    for &b in &samples {
+                                        for start in [0usize, 3, 6] {
+                                            let mut buf = [b'x'; 8];
+                                            buf[start] = a;
+                                            buf[start + 1] = b;
+                                            assert_eq!(
+                                                swar_ascii8_ok(
+                                                    u64::from_le_bytes(buf),
+                                                    allow_lf,
+                                                    true,
+                                                    rej_dd,
+                                                    rej_sl,
+                                                    prev_sp
+                                                ),
+                                                scalar_spec(
+                                                    buf, allow_lf, true, rej_dd, rej_sl, prev_sp
+                                                ),
+                                                "tab_pair=({a:#04x},{b:#04x}) start={start} flags=({allow_lf},{rej_dd},{rej_sl},{prev_sp})"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            // All-space, all-tab, and all-LF blocks (blank@1 soundness).
+                            for fill in [b' ', b'\t', b'\n'] {
+                                let buf = [fill; 8];
                                 assert_eq!(
                                     swar_ascii8_ok(
                                         u64::from_le_bytes(buf),
                                         allow_lf,
+                                        allow_tab,
                                         rej_dd,
                                         rej_sl,
                                         prev_sp
                                     ),
-                                    scalar_spec(buf, allow_lf, rej_dd, rej_sl, prev_sp),
-                                    "exh_pair=({a:#04x},{b:#04x}) flags=({allow_lf},{rej_dd},{rej_sl},{prev_sp})"
+                                    scalar_spec(buf, allow_lf, allow_tab, rej_dd, rej_sl, prev_sp)
                                 );
                             }
-                        }
-                        // All-space and all-LF blocks (blank@1 soundness).
-                        for fill in [b' ', b'\n'] {
-                            let buf = [fill; 8];
-                            assert_eq!(
-                                swar_ascii8_ok(
-                                    u64::from_le_bytes(buf),
-                                    allow_lf,
-                                    rej_dd,
-                                    rej_sl,
-                                    prev_sp
-                                ),
-                                scalar_spec(buf, allow_lf, rej_dd, rej_sl, prev_sp)
-                            );
                         }
                     }
                 }
