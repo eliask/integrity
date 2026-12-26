@@ -22,6 +22,8 @@ use crate::PackId;
 use crate::PresetId;
 use crate::editions::bmp_page_hit;
 use crate::matchers::context::is_direction_mark;
+use crate::matchers::core::ScalarFacts;
+use crate::matchers::is_blank_rendering;
 use crate::matchers::words::GREEK_WITHOUT_LATIN_LOOKALIKE;
 use crate::policy::RuleTable;
 use crate::{Action, BuildError, Edition, Repertoire, RuleId};
@@ -1057,10 +1059,12 @@ impl CompiledSkim {
                         ))
                     || ((flags.check_line_end_ws
                         || flags.check_outer_ws
-                        || flags.check_repeated_sp
-                        || flags.check_blank)
+                        || flags.check_repeated_sp)
                         && (sc.contains(bounded_unicode::ScalarClasses::WHITE_SPACE)
                             || mc == MajorCategory::Separator))
+                    // The skim counts every scalar but a space, LF or tab as ink, so under
+                    // `blank@1` whatever the rule reads as blank stays cold.
+                    || (flags.check_blank && is_blank_rendering(ch, ScalarFacts::of(edition, ch)))
                 {
                     continue;
                 }
