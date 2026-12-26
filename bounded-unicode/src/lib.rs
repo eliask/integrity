@@ -1654,7 +1654,7 @@ mod tests {
     #[cfg(feature = "emoji")]
     static TEST_TEXT_PRESENTATION: &[u32] = &[0x7A];
 
-    static TEST_EDITION_BACKEND: EditionBackend = EditionBackend {
+    pub(crate) static TEST_EDITION_BACKEND: EditionBackend = EditionBackend {
         id: "u99.0.0-e99.0-cldr99-r1",
         digest: "0000000000000000000000000000000000000000000000000000000000000001",
         manifest_json: "{\"id\":\"u99.0.0-e99.0-cldr99-r1\",\"manifest_schema\":1}",
