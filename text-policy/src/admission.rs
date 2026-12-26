@@ -725,16 +725,7 @@ impl Modes {
     pub(crate) const ALL: Self = Self { fast_path: true };
 }
 
-#[cfg(all(
-    test,
-    feature = "edition-u18",
-    feature = "emoji-data",
-    feature = "pack-arabic-script",
-    feature = "pack-latin-text",
-    feature = "pack-greek-text",
-    feature = "pack-cyrillic-text",
-    feature = "pack-east-asian-text"
-))]
+#[cfg(all(test, feature = "edition-u18"))]
 pub(crate) fn admit_with_modes<'a>(
     policy: &Policy,
     input: Input<'a>,
@@ -985,17 +976,8 @@ pub(crate) const fn output_info() -> SourceInfo {
     SourceInfo::new(OUTPUT_SOURCE, SourceEncoding::Utf8, OffsetUnit::Bytes)
 }
 
-#[cfg(all(
-    test,
-    feature = "edition-u18",
-    feature = "emoji-data",
-    feature = "pack-arabic-script",
-    feature = "pack-latin-text",
-    feature = "pack-greek-text",
-    feature = "pack-cyrillic-text",
-    feature = "pack-east-asian-text"
-))]
-mod surface_parity;
+#[cfg(all(test, feature = "edition-u18"))]
+pub(crate) mod surface_parity;
 
 #[cfg(all(
     test,

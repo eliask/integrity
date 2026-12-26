@@ -14,12 +14,26 @@
 //! byte at a time, and texts with a run also cut where the run starts, in its middle and where
 //! it ends. Locations are compared by their bounds because the stream reports a location around
 //! deleted text as one range where `admit` lists the pieces.
+//!
+//! The skim also passes every scalar its policy's table marks boring, which the alphabet cannot
+//! cover: under `blank@1` without `blank-substitutes@1` it passed U+2800 BRAILLE PATTERN BLANK
+//! alone. So each scalar a table marks boring is also checked in every state the skim can meet
+//! it in, under the presets, the policies above and each rule alone, where no other rule's
+//! exclusions hide a gap. Each build checks the policies it can make; the table covers the Basic
+//! Multilingual Plane only, so the skim must take no other scalar.
 
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
 use std::ops::Range;
 
 use super::{Admission, Modes, admit_with_modes};
+use crate::compiled_skim::{
+    SG_ARAB_JOIN, SG_ARAB_OTHER, SG_ARMN, SG_BENG, SG_CYRILLIC, SG_DEVA, SG_ETHI, SG_GEOR,
+    SG_GREEK, SG_GUJR, SG_GURU, SG_HAN, SG_HANG, SG_HEBR, SG_KANA, SG_KHMR, SG_KNDA, SG_LAOO,
+    SG_MLYM, SG_MYMR, SG_ORYA, SG_SINH, SG_TAML, SG_TELU, SG_THAI, SG_TIBT, SKIM_COLD,
+    SKIM_GREEK_DUAL, SKIM_HANGUL_SYL, SKIM_LETTER_BASE, SKIM_NEUTRAL_MARK,
+};
+use crate::policy::check_rule_feature;
 use crate::stream::{AdmitStream, StreamAdmission, StreamEncoding, StreamLocation, StreamOptions};
 use crate::{
     Action, CheckPoint, Edition, Input, Location, OperationError, Options, Policy, PolicyBuilder,
@@ -333,6 +347,11 @@ fn check(policy: &Policy) {
     assert!(differ.is_empty(), "{} texts differ:\n{shown}", differ.len());
 }
 
+#[cfg(any(
+    all(feature = "emoji-data", feature = "ivd-data"),
+    feature = "pack-latin-text",
+    feature = "pack-cyrillic-text"
+))]
 fn preset(short: &str) -> Policy {
     Policy::parse_or_expand(short, Edition::U18_0_2026).unwrap()
 }
@@ -342,13 +361,15 @@ fn every_rule(action: Action) -> Policy {
     every_rule_but(action, &[])
 }
 
-/// A policy that gives `action` to every rule that allows it, but the `permitted` ones.
+/// A policy that gives `action` to every rule that allows it and this build can run, but the
+/// `permitted` ones.
 fn every_rule_but(action: Action, permitted: &[RuleId]) -> Policy {
     let mut builder =
         PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted());
     for &rule in RuleId::ALL {
         if (action != Action::Repair || rule.repair_impact().is_some())
             && !permitted.contains(&rule)
+            && check_rule_feature(rule).is_ok()
         {
             builder = builder.action(rule, action);
         }
@@ -375,42 +396,50 @@ fn only(actions: &[(RuleId, Action)]) -> Policy {
         .unwrap()
 }
 
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn source() {
     check(&preset("source@1"));
 }
 
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn prose() {
     check(&preset("prose@1"));
 }
 
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn label() {
     check(&preset("label@1"));
 }
 
+#[cfg(feature = "pack-latin-text")]
 #[test]
 fn source_latin() {
     check(&preset("source@1:latin-text@1"));
 }
 
+#[cfg(feature = "pack-latin-text")]
 #[test]
 fn prose_latin() {
     check(&preset("prose@1:latin-text@1"));
 }
 
+#[cfg(feature = "pack-latin-text")]
 #[test]
 fn label_latin() {
     check(&preset("label@1:latin-text@1"));
 }
 
 /// Without Latin, ASCII letters are outside the repertoire and the stream's fast path is off.
+#[cfg(feature = "pack-cyrillic-text")]
 #[test]
 fn label_cyrillic() {
     check(&preset("label@1:cyrillic-text@1"));
 }
 
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn label_with_length_limits() {
     check(&preset("label@1:graphemes=2..3"));
@@ -426,21 +455,25 @@ fn every_repair_repairs() {
     check(&every_rule(Action::Repair));
 }
 
+#[cfg(all(feature = "pack-latin-text", feature = "pack-greek-text"))]
 #[test]
 fn prose_latin_greek() {
     check(&preset("prose@1:latin-text@1+greek-text@1"));
 }
 
+#[cfg(all(feature = "pack-latin-text", feature = "pack-cyrillic-text"))]
 #[test]
 fn label_latin_cyrillic() {
     check(&preset("label@1:latin-text@1+cyrillic-text@1"));
 }
 
+#[cfg(all(feature = "pack-latin-text", feature = "pack-east-asian-text"))]
 #[test]
 fn source_latin_east_asian() {
     check(&preset("source@1:latin-text@1+east-asian-text@1"));
 }
 
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn prose_with_length_limits() {
     check(&preset("prose@1:graphemes=20..30"));
@@ -469,6 +502,14 @@ fn mixed_script_words_after_nfc() {
 
 /// Multilingual boring runs (Cyrillic, Arabic/Persian, CJK Han+Kana+U+30FC, Hangul + Jamo,
 /// Devanagari, Khmer, precomposed U+00E9/U+0419) with mid-run findings across chunk boundaries.
+#[cfg(all(
+    feature = "emoji-data",
+    feature = "ivd-data",
+    feature = "pack-latin-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-arabic-script",
+    feature = "pack-east-asian-text"
+))]
 #[test]
 fn multilingual_runs_and_chunk_boundaries() {
     let cases: &[&str] = &[
@@ -543,4 +584,303 @@ fn multilingual_runs_and_chunk_boundaries() {
             }
         }
     }
+}
+
+/// The texts a boring scalar `s` is checked in, each with a byte offset where the stream also
+/// cuts it. Together they put `s` in each state the skim can enter, pass or leave behind:
+///
+/// - alone and twice, which `skim_whole_clean` decides whole: `blank@1`,
+///   `outer-whitespace@1`, `repeated-spaces@1` and a mark with no base;
+/// - after a CR, which the source scan passes before a line feed;
+/// - inside a Latin and after a Cyrillic word, also cut before `s` so the skim resumes inside
+///   the word: `mixed-script-words@1`, marks on a letter and composition with it;
+/// - twice between two letters of `base`, of the script the skim table gives `s`, because
+///   under `mixed-script-words@1` the skim continues a word only with a letter or mark of the
+///   word's script;
+/// - after a space and before a line feed, and after a line feed and before the last space:
+///   `repeated-spaces@1`, `line-end-whitespace@1`, `outer-whitespace@1` and a mark after a
+///   space;
+/// - first and before a combining acute, then after a mark of class 232 and before U+FE0F: a
+///   mark on `s`, composition, canonical order, emoji presentation and keycaps;
+/// - seven times after a letter: `excessive-marks@1`;
+/// - after a leading and before a trailing Hangul jamo, after a prepended concatenation mark,
+///   and after a virama and before a zero width joiner: the clusters that join scalars around
+///   `s` and Hangul composition.
+pub(crate) fn boring_texts(s: char, base: char) -> [(String, Option<usize>); 10] {
+    let mut seven = String::from("a");
+    seven.extend([s; 7]);
+    [
+        (format!("{s}"), None),
+        (format!("{s}{s}"), None),
+        (format!("\r{s}"), None),
+        (format!("abc{s}def"), Some(3)),
+        (format!("\u{430}\u{431}{s}\u{4E00}"), Some(4)),
+        (format!("{base}{s}{s}{base}"), None),
+        (format!("a {s}\n{s} "), None),
+        (format!("{s}\u{301}.a\u{315}{s}\u{FE0F}"), None),
+        (seven, None),
+        (
+            format!("\u{1100}{s}\u{11A8}\u{600}{s}\u{915}\u{94D}{s}\u{200D}"),
+            None,
+        ),
+    ]
+}
+
+/// A letter of the script that the skim table's `class` gives a letter or mark, or `a`.
+pub(crate) fn script_base(class: u8) -> char {
+    let group = match class {
+        SKIM_NEUTRAL_MARK => SG_MYMR,
+        SKIM_HANGUL_SYL => SG_HANG,
+        SKIM_GREEK_DUAL => SG_GREEK,
+        SKIM_LETTER_BASE.. => class & 31,
+        _ => return 'a',
+    };
+    match group {
+        SG_CYRILLIC => '\u{430}',
+        SG_GREEK => '\u{3B3}',
+        SG_ARAB_JOIN | SG_ARAB_OTHER => '\u{628}',
+        SG_HAN => '\u{4E00}',
+        SG_KANA => '\u{3042}',
+        SG_DEVA => '\u{915}',
+        SG_BENG => '\u{995}',
+        SG_THAI => '\u{E01}',
+        SG_KHMR => '\u{1780}',
+        SG_HEBR => '\u{5D0}',
+        SG_TIBT => '\u{F40}',
+        SG_ETHI => '\u{1200}',
+        SG_MYMR => '\u{1000}',
+        SG_HANG => '\u{AC00}',
+        SG_TAML => '\u{B95}',
+        SG_MLYM => '\u{D15}',
+        SG_KNDA => '\u{C95}',
+        SG_TELU => '\u{C15}',
+        SG_SINH => '\u{D9A}',
+        SG_GUJR => '\u{A95}',
+        SG_GURU => '\u{A15}',
+        SG_ORYA => '\u{B15}',
+        SG_GEOR => '\u{10D0}',
+        SG_ARMN => '\u{561}',
+        SG_LAOO => '\u{E81}',
+        _ => 'a',
+    }
+}
+
+/// Check that no scalar the skim table of `policy` marks boring changes the record of any text
+/// of [`boring_texts`]: whole with and without the fast paths, and in the stream whole and cut.
+/// The table covers the Basic Multilingual Plane only, so the skim must take no other scalar.
+fn check_boring(policy: &Policy) {
+    let options = Options::for_max_input(64);
+    let skim = &policy.plan().skim;
+    let mut differ: Vec<String> = Vec::new();
+    let mut boring = 0usize;
+    for scalar in (0..=0x10_FFFF).filter_map(char::from_u32) {
+        let mut buf = [0; 4];
+        if scalar > '\u{FFFF}' {
+            let bytes = scalar.encode_utf8(&mut buf).as_bytes();
+            let run = skim.skim_boring_run(policy.edition(), bytes, true, 0, None, None, true);
+            assert_eq!(run.consumed, 0, "{}: skimmed", escaped(&scalar.to_string()));
+            continue;
+        }
+        let class = skim.lookup_bmp(u32::from(scalar));
+        if class == SKIM_COLD {
+            continue;
+        }
+        boring += 1;
+        for (text, cut) in boring_texts(scalar, script_base(class)) {
+            let input = Input::utf8_bytes(text.as_bytes());
+            let fast = admit_with_modes(policy, input, &options, Modes::ALL).unwrap();
+            let full = admit_with_modes(policy, input, &options, Modes { fast_path: false });
+            let full = full.unwrap();
+            if fast != full {
+                differ.push(format!(
+                    "[{}] whole:\n  fast: {fast:?}\n  full: {full:?}",
+                    escaped(&text)
+                ));
+                continue;
+            }
+            let expected = whole_record(&full);
+            for cuts in std::iter::once(0).chain(cut.map(|at| 1 << (at - 1))) {
+                let got = stream(policy, text.as_bytes(), cuts);
+                if got != expected {
+                    differ.push(format!(
+                        "[{}] in chunks cut at {cuts:#b}:\n  admit:  {expected:?}\n  stream: {got:?}",
+                        escaped(&text)
+                    ));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(boring > 0, "{}: no boring scalar", policy.as_str());
+    let shown = differ
+        .iter()
+        .take(8)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        differ.is_empty(),
+        "{}: {} texts differ:\n{shown}",
+        policy.as_str(),
+        differ.len()
+    );
+}
+
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+#[test]
+fn boring_scalars_in_presets() {
+    for short in ["prose@1", "label@1", "source@1"] {
+        check_boring(&preset(short));
+    }
+}
+
+#[cfg(feature = "pack-latin-text")]
+#[test]
+fn boring_scalars_in_latin_fields() {
+    for short in [
+        "prose@1:latin-text@1",
+        "label@1:latin-text@1",
+        "source@1:latin-text@1",
+    ] {
+        check_boring(&preset(short));
+    }
+}
+
+#[cfg(all(
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-arabic-script"
+))]
+#[test]
+fn boring_scalars_in_other_pack_fields() {
+    for short in [
+        "label@1:cyrillic-text@1",
+        "prose@1:cyrillic-text@1",
+        "prose@1:latin-text@1+greek-text@1",
+        "label@1:latin-text@1+cyrillic-text@1",
+        "prose@1:arabic-script@1",
+    ] {
+        check_boring(&preset(short));
+    }
+}
+
+#[cfg(all(feature = "pack-latin-text", feature = "pack-east-asian-text"))]
+#[test]
+fn boring_scalars_in_east_asian_fields() {
+    for short in [
+        "source@1:latin-text@1+east-asian-text@1",
+        "prose@1:east-asian-text@1",
+    ] {
+        check_boring(&preset(short));
+    }
+}
+
+#[test]
+fn boring_scalars_when_every_rule_rejects() {
+    check_boring(&every_rule(Action::Reject));
+    check_boring(&every_rule_but(Action::Reject, &PROSE_RUN_RULES));
+}
+
+#[test]
+fn boring_scalars_when_every_repair_repairs() {
+    check_boring(&every_rule(Action::Repair));
+    check_boring(&every_rule_but(Action::Repair, &PROSE_RUN_RULES));
+}
+
+#[test]
+fn boring_scalars_in_words_after_nfc() {
+    check_boring(&only(&[
+        (RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject),
+        (RuleId::NON_NFC_V1, Action::Repair),
+    ]));
+    let lowercase = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire_scalar_range('a', 'z')
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .unwrap();
+    check_boring(&lowercase);
+}
+
+/// The policies the `feature_flags` tests of the minimal edition build. The first has `blank@1`
+/// without `blank-substitutes@1`, which let U+2800 pass alone.
+#[test]
+fn boring_scalars_under_the_minimal_edition_policies() {
+    check_boring(&only(&[
+        (RuleId::PASTE_DEBRIS_V1, Action::Repair),
+        (RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject),
+        (RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject),
+        (RuleId::DETACHED_MARKS_V1, Action::Reject),
+        (RuleId::EXCESSIVE_MARKS_V1, Action::Reject),
+        (RuleId::BLANK_V1, Action::Reject),
+    ]));
+    check_boring(&only(&[
+        (RuleId::CR_V1, Action::Repair),
+        (RuleId::NON_NFC_V1, Action::Repair),
+        (RuleId::CONTROLS_V1, Action::Reject),
+        (RuleId::BIDI_CONTROLS_V1, Action::Reject),
+        (RuleId::TAG_PAYLOADS_V1, Action::Reject),
+    ]));
+}
+
+#[cfg(feature = "emoji-data")]
+#[test]
+fn boring_scalars_under_emoji_and_hidden_deletions() {
+    check_boring(&only(&[
+        (RuleId::EMOJI_V1, Action::Reject),
+        (RuleId::WIDTH_FORMS_V1, Action::Reject),
+    ]));
+    #[cfg(feature = "ivd-data")]
+    check_boring(
+        &PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(crate::PresetId::PROSE_V1)
+            .refuse_hidden_deletions()
+            .build()
+            .unwrap(),
+    );
+}
+
+/// The shards the policies with one rule are checked in, so the test threads share them.
+const ALONE_SHARDS: usize = 6;
+
+/// Check each policy in which one rule this build can run rejects, whose place among them is
+/// `shard` modulo [`ALONE_SHARDS`]. A rule builds the same skim table whether it rejects or
+/// repairs; the repair stages the skim passes are checked under the policies that repair above.
+fn check_rules_alone(shard: usize) {
+    let rules = RuleId::ALL
+        .iter()
+        .filter(|&&rule| check_rule_feature(rule).is_ok());
+    for &rule in rules.skip(shard).step_by(ALONE_SHARDS) {
+        check_boring(&only(&[(rule, Action::Reject)]));
+    }
+}
+
+#[test]
+fn boring_scalars_with_each_rule_alone_0() {
+    check_rules_alone(0);
+}
+
+#[test]
+fn boring_scalars_with_each_rule_alone_1() {
+    check_rules_alone(1);
+}
+
+#[test]
+fn boring_scalars_with_each_rule_alone_2() {
+    check_rules_alone(2);
+}
+
+#[test]
+fn boring_scalars_with_each_rule_alone_3() {
+    check_rules_alone(3);
+}
+
+#[test]
+fn boring_scalars_with_each_rule_alone_4() {
+    check_rules_alone(4);
+}
+
+#[test]
+fn boring_scalars_with_each_rule_alone_5() {
+    check_rules_alone(5);
 }

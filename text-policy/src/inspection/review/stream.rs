@@ -6345,4 +6345,44 @@ mod review_surface_parity {
             }
         }
     }
+
+    /// Each scalar the review's skim table marks boring gives the review it gives unskimmed in
+    /// every text of `boring_texts`, whole and cut, as `admission::surface_parity` checks for
+    /// admission.
+    #[test]
+    fn review_skim_passes_every_boring_scalar_unchanged() {
+        use crate::admission::surface_parity::{boring_texts, script_base};
+        use crate::compiled_skim::SKIM_COLD;
+
+        let skim = CompiledSkim::for_review(Edition::U18_0_2026);
+        let mut differ: Vec<String> = Vec::new();
+        for scalar in '\0'..='\u{FFFF}' {
+            let class = skim.lookup_bmp(u32::from(scalar));
+            if class == SKIM_COLD {
+                continue;
+            }
+            for (text, cut) in boring_texts(scalar, script_base(class)) {
+                let expected = run_review_stream(&text, StreamEncoding::Utf8, &[], false);
+                for chunks in std::iter::once(None).chain(cut.map(Some)) {
+                    let chunks: &[usize] = chunks.as_slice();
+                    let got = run_review_stream(&text, StreamEncoding::Utf8, chunks, true);
+                    if got != expected {
+                        let shown: Vec<String> = text
+                            .chars()
+                            .map(|c| format!("U+{:04X}", u32::from(c)))
+                            .collect();
+                        differ.push(format!("[{}] chunks {chunks:?}", shown.join(" ")));
+                        break;
+                    }
+                }
+            }
+        }
+        let shown = differ
+            .iter()
+            .take(8)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(differ.is_empty(), "{} texts differ:\n{shown}", differ.len());
+    }
 }
