@@ -454,7 +454,6 @@ pub(crate) struct WholeSink<'a> {
 }
 
 impl<'a> WholeSink<'a> {
-    #[inline(always)]
     pub(crate) fn new(
         decoded: &'a str,
         ingress: IngressMap,
@@ -3162,7 +3161,6 @@ pub(crate) struct AdmitEngine<'p, S: AdmitSink> {
 }
 
 impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
-    #[inline(always)]
     pub(crate) fn new(
         policy: &'p Policy,
         start_mode: Start,
@@ -3563,7 +3561,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     }
 }
 
-/// Whole-text admission entry point driving [`AdmitEngine`] with [`WholeSink`].
+/// Whole-text admission entry point: certifies clean inputs in a tiny stack frame and
+/// dispatches everything else into [`run_whole_slow`].
 pub(crate) fn run_whole<'a>(
     policy: &Policy,
     input_info: IngressInfo,
@@ -3598,6 +3597,32 @@ pub(crate) fn run_whole<'a>(
         ));
     }
 
+    run_whole_slow(
+        policy,
+        input_info,
+        decoded,
+        ingress_map,
+        start,
+        options,
+        fast_path,
+        witnesses,
+        acct,
+    )
+}
+
+#[inline(never)]
+fn run_whole_slow<'a>(
+    policy: &Policy,
+    input_info: IngressInfo,
+    decoded: Cow<'a, str>,
+    ingress_map: IngressMap,
+    start: Start,
+    options: &Options,
+    fast_path: bool,
+    witnesses: usize,
+    acct: &mut Accounting<'_>,
+) -> Result<(Admission<'a>, Vec<Violation>), Exhaustion> {
+    let plan = policy.plan();
     let prelim_len = plan.prelim_repairs().count();
     let outcome = {
         // `skim_whole_clean` already checked the whole-text fast path above; the engine skims
@@ -3661,6 +3686,46 @@ pub(crate) fn run_whole<'a>(
 // ---------------------------------------------------------------------------------------------
 
 type StreamOutputCallback<'w> = dyn FnMut(&str) -> Result<(), OperationError> + 'w;
+
+/// Cold, outlined initializer so `AdmitStream::feed` and `finish` closures never reserve a
+/// multi-kilobyte `AdmitEngine` slot on their hot-path stack frames.
+#[cold]
+#[inline(never)]
+fn init_stream_engine<'p, 'w, 'e>(
+    policy: &'p Policy,
+    options: StreamOptions,
+    encoding: StreamEncoding,
+    sig_len: u64,
+    engine_opt: &'e mut Option<AdmitEngine<'p, StreamSink<'w>>>,
+    cb_opt: &mut Option<&'w mut StreamOutputCallback<'w>>,
+) -> Result<&'e mut AdmitEngine<'p, StreamSink<'w>>, Exhaustion> {
+    let Some(cb) = cb_opt.take() else {
+        return Err(Exhaustion::Internal);
+    };
+    let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
+    let mut prelim_len = 0usize;
+    for rule in policy.plan().prelim_repairs() {
+        if let Some(slot) = prelim_rules.get_mut(prelim_len) {
+            *slot = rule;
+            prelim_len += 1;
+        }
+    }
+    let start = if sig_len > 0 {
+        Start::Later
+    } else {
+        Start::Input
+    };
+    let mut sink = StreamSink::new(
+        options,
+        encoding.source_encoding(),
+        prelim_rules.get(..prelim_len).unwrap_or(&[]),
+        policy.plan().repair_nfc,
+        cb,
+    );
+    sink.sig_bytes = sig_len;
+    let created = AdmitEngine::new(policy, start, true, sink);
+    Ok(engine_opt.insert(created))
+}
 
 /// Streaming single-pass admission on the shared [`AdmitEngine`] and [`StreamDecoder`].
 pub struct AdmitStream<'p, 'w> {
@@ -3793,41 +3858,11 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         let policy = *policy;
         let options = *options;
         let encoding = *encoding;
-        let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
-        let mut prelim_len = 0usize;
-        if engine_opt.is_none() {
-            for rule in policy.plan().prelim_repairs() {
-                if let Some(slot) = prelim_rules.get_mut(prelim_len) {
-                    *slot = rule;
-                    prelim_len += 1;
-                }
-            }
-        }
-        let prelim_slice = prelim_rules.get(..prelim_len).unwrap_or(&[]);
 
         let dec_res = decoder.try_feed_with_sig(bytes, |chunk, sig_len| {
             let engine = match engine_opt.as_mut() {
                 Some(e) => e,
-                None => {
-                    let Some(cb) = cb_opt.take() else {
-                        return Err(Exhaustion::Internal);
-                    };
-                    let start = if sig_len > 0 {
-                        Start::Later
-                    } else {
-                        Start::Input
-                    };
-                    let mut sink = StreamSink::new(
-                        options,
-                        encoding.source_encoding(),
-                        prelim_slice,
-                        policy.plan().repair_nfc,
-                        cb,
-                    );
-                    sink.sig_bytes = sig_len;
-                    let created = AdmitEngine::new(policy, start, true, sink);
-                    engine_opt.insert(created)
-                }
+                None => init_stream_engine(policy, options, encoding, sig_len, engine_opt, cb_opt)?,
             };
             let mut acct = Accounting::new(Some(storage));
             engine.feed_str(chunk, &mut acct)
@@ -3896,17 +3931,6 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         let policy = *policy;
         let options = *options;
         let encoding = *encoding;
-        let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
-        let mut prelim_len = 0usize;
-        if engine_opt.is_none() {
-            for rule in policy.plan().prelim_repairs() {
-                if let Some(slot) = prelim_rules.get_mut(prelim_len) {
-                    *slot = rule;
-                    prelim_len += 1;
-                }
-            }
-        }
-        let prelim_slice = prelim_rules.get(..prelim_len).unwrap_or(&[]);
 
         if let Some((fail, sig)) = latched_enc_err.take() {
             let ingress =
@@ -3931,26 +3955,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         let sig_res = decoder.try_finish_ref_with_sig(|chunk, sig_len| {
             let engine = match engine_opt.as_mut() {
                 Some(e) => e,
-                None => {
-                    let Some(cb) = cb_opt.take() else {
-                        return Err(Exhaustion::Internal);
-                    };
-                    let start = if sig_len > 0 {
-                        Start::Later
-                    } else {
-                        Start::Input
-                    };
-                    let mut sink = StreamSink::new(
-                        options,
-                        encoding.source_encoding(),
-                        prelim_slice,
-                        policy.plan().repair_nfc,
-                        cb,
-                    );
-                    sink.sig_bytes = sig_len;
-                    let created = AdmitEngine::new(policy, start, true, sink);
-                    engine_opt.insert(created)
-                }
+                None => init_stream_engine(policy, options, encoding, sig_len, engine_opt, cb_opt)?,
             };
             let mut acct = Accounting::new(Some(storage));
             engine.feed_str(chunk, &mut acct)

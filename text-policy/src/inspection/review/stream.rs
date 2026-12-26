@@ -1980,17 +1980,29 @@ impl ZwnjBoundaryRun {
 }
 
 /// Pending ASCII word observed in Tier-1 clean-ASCII fast path, seeded into `MixedScriptWordsMachine`
-/// Compact state of a trailing single-script boring word built by the skim and materialized into
-/// `word_a_info` when exiting into Tier-2 mid-word.
+/// Metadata for an active word tracked in `ReviewState::word_bufs`.
+#[derive(Clone, Copy)]
+struct WordInfo {
+    start: StartInfo,
+    end: ScalarSnap,
+    slot: u8,
+    len: usize,
+    too_long: bool,
+}
+
+/// Compact state of a trailing single-script boring word built by the skim (bytes stored in
+/// `ReviewState::word_bufs[PENDING_WORD_SLOT]`) and materialized into `word_a_info` without
+/// copying the probe buffer.
 #[derive(Clone, Copy)]
 struct PendingBoringWord {
     word: BoringWord,
     start_info: StartInfo,
     last_letter_snap: ScalarSnap,
-    buf: [u8; WORD_PROBE_BYTES],
     len: usize,
     too_long: bool,
 }
+
+const PENDING_WORD_SLOT: u8 = 3;
 
 /// State held while `OuterWhitespaceMachine` is open so wide-only runs inside outer whitespace
 /// collapse correctly with `OuterWhitespace` (e.g., `" \u{0301}\u{0316}"`) and wide findings in
@@ -2371,9 +2383,10 @@ struct ReviewState {
     tag_payload_start: Option<(StartInfo, TagPrefix)>,
     emoji_cluster_start: Option<StartInfo>,
     inv_tag_cache: Option<(StartInfo, TagPrefix, usize)>,
-    word_a_info: Option<(StartInfo, ScalarSnap, [u8; WORD_PROBE_BYTES], usize, bool)>,
-    word_b_info: Option<(StartInfo, ScalarSnap, [u8; WORD_PROBE_BYTES], usize, bool)>,
-    word_b_prev_info: Option<(StartInfo, ScalarSnap, [u8; WORD_PROBE_BYTES], usize, bool)>,
+    word_bufs: [[u8; WORD_PROBE_BYTES]; 4],
+    word_a_info: Option<WordInfo>,
+    word_b_info: Option<WordInfo>,
+    word_b_prev_info: Option<WordInfo>,
 
     // Outer-whitespace line-ending detection (for final_line_ending suppression).
     outer_ws_only_lf: bool,
@@ -2502,7 +2515,7 @@ impl ReviewStream {
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn inner(
         request: ReviewRequest,
         source_encoding: SourceEncoding,
@@ -2592,6 +2605,7 @@ impl ReviewStream {
                 tag_payload_start: None,
                 emoji_cluster_start: None,
                 inv_tag_cache: None,
+                word_bufs: [[0u8; WORD_PROBE_BYTES]; 4],
                 word_a_info: None,
                 word_b_info: None,
                 word_b_prev_info: None,
@@ -2655,24 +2669,54 @@ impl ReviewStream {
             });
         }
         self.input_bytes_fed = next_input;
-        let Some(mut decoder) = self.decoder.take() else {
+        let Self {
+            decoder,
+            encoding_failure,
+            decoded_bytes,
+            options,
+            storage,
+            dispatcher,
+            skim,
+            state,
+            ..
+        } = self;
+        let Some(decoder) = decoder.as_mut() else {
             return Err(OperationError::Internal);
         };
         let mut feed_err: Option<OperationError> = None;
         let dec_res = decoder.feed(bytes, |chunk| {
-            if feed_err.is_none()
-                && let Err(err) = self.feed_decoded_chunk(chunk)
-            {
-                feed_err = Some(err);
+            if feed_err.is_none() && !chunk.is_empty() {
+                if !state.is_utf8 {
+                    let next_dec = decoded_bytes
+                        .saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+                    if next_dec > options.output_bytes() {
+                        feed_err = Some(OperationError::Capacity {
+                            resource: Resource::Output,
+                            limit: options.output_bytes(),
+                        });
+                        return;
+                    }
+                    *decoded_bytes = next_dec;
+                }
+                if let Err(ex) = Self::process_str_parts(
+                    chunk,
+                    state,
+                    dispatcher,
+                    skim,
+                    storage,
+                    #[cfg(test)]
+                    self.skim_enabled,
+                ) {
+                    feed_err = Some(options.error(ex));
+                }
             }
         });
-        self.decoder = Some(decoder);
         if let Some(err) = feed_err {
             return Err(err);
         }
         if let Err(failure) = dec_res {
-            self.encoding_failure = failure.to_encoding_failure();
-            if self.encoding_failure.is_none() {
+            *encoding_failure = failure.to_encoding_failure();
+            if encoding_failure.is_none() {
                 return Err(OperationError::Internal);
             }
         }
@@ -2840,16 +2884,20 @@ impl ReviewStream {
     }
 
     #[inline]
-    fn skim_entry_word(&self) -> Option<Option<BoringWord>> {
+    fn skim_entry_word_parts(
+        state: &ReviewState,
+        dispatcher: &FusedDispatcher<'static>,
+        #[cfg(test)] skim_enabled: bool,
+    ) -> Option<Option<BoringWord>> {
         #[cfg(test)]
-        if !self.skim_enabled {
+        if !skim_enabled {
             return None;
         }
-        if self.dispatcher.is_idle_for_review_skim() && self.state.can_enter_skim() {
+        if dispatcher.is_idle_for_review_skim() && state.can_enter_skim() {
             return Some(None);
         }
-        if let Some(Some(pw)) = self.dispatcher.boring_skim_word_state()
-            && self.state.can_enter_skim_mid_word()
+        if let Some(Some(pw)) = dispatcher.boring_skim_word_state()
+            && state.can_enter_skim_mid_word()
         {
             return Some(Some(pw));
         }
@@ -2857,6 +2905,25 @@ impl ReviewStream {
     }
 
     fn process_str(&mut self, text: &str) -> Result<(), Exhaustion> {
+        Self::process_str_parts(
+            text,
+            &mut self.state,
+            &mut self.dispatcher,
+            &self.skim,
+            &mut self.storage,
+            #[cfg(test)]
+            self.skim_enabled,
+        )
+    }
+
+    fn process_str_parts(
+        text: &str,
+        state: &mut ReviewState,
+        dispatcher: &mut FusedDispatcher<'static>,
+        skim: &CompiledSkim,
+        storage: &mut StorageAccount,
+        #[cfg(test)] skim_enabled: bool,
+    ) -> Result<(), Exhaustion> {
         let mut rest = text;
         let mut skip_mid_word_start: Option<usize> = None;
         // The skim waits until the scalars a skim gave back are fed (`BoringRunResult::scanned`).
@@ -2864,18 +2931,18 @@ impl ReviewStream {
         while !rest.is_empty() {
             let pos = text.len() - rest.len();
             if pos >= skim_from
-                && let Some(prior_word) = self.skim_entry_word()
+                && let Some(prior_word) = Self::skim_entry_word_parts(
+                    state,
+                    dispatcher,
+                    #[cfg(test)]
+                    skim_enabled,
+                )
                 && (prior_word.is_none() || prior_word.map(|w| w.start) != skip_mid_word_start)
             {
                 skip_mid_word_start = None;
-                let mut acct = Accounting::new(Some(&mut self.storage));
-                let (consumed, scanned) = self.state.skim_boring_run(
-                    rest,
-                    &self.skim,
-                    &mut self.dispatcher,
-                    prior_word,
-                    &mut acct,
-                );
+                let mut acct = Accounting::new(Some(storage));
+                let (consumed, scanned) =
+                    state.skim_boring_run(rest, skim, dispatcher, prior_word, &mut acct);
                 skim_from = pos + scanned;
                 if consumed > 0 {
                     rest = rest.get(consumed..).unwrap_or("");
@@ -2886,37 +2953,41 @@ impl ReviewStream {
                     skip_mid_word_start = Some(pw.start);
                 }
             }
-            if self.state.pending_boring_word.is_some() {
-                self.state
-                    .flush_pending_boring_word_for_tier2(&mut self.dispatcher);
+            if state.pending_boring_word.is_some() {
+                state.flush_pending_boring_word_for_tier2(dispatcher);
             }
 
             let mut chars = rest.chars();
             let mut reenter: Option<&str> = None;
             // Only a step changes the dispatcher here, so each step's closing starts open the next.
-            let mut open = self.dispatcher.open_wide_starts();
+            let mut open = dispatcher.open_wide_starts();
             while let Some(scalar) = chars.next() {
-                open = self.step_scalar_tier2(scalar, open)?;
+                open = Self::step_scalar_tier2_parts(scalar, open, state, dispatcher, storage)?;
                 let rem = chars.as_str();
                 if rem.len() >= SKIM_REENTER_MIN && text.len() - rem.len() >= skim_from {
                     // Flush settled narrow and wide findings so a rare finding does not lock out
                     // the skim for the rest of a 256 KiB chunk.
-                    if (!self.state.narrow_queue.is_empty() || self.state.narrow_group.is_some())
-                        && self.dispatcher.min_narrow_pending_start().is_none()
+                    if (!state.narrow_queue.is_empty() || state.narrow_group.is_some())
+                        && dispatcher.min_narrow_pending_start().is_none()
                     {
-                        let wm = self.state.narrow_watermark(&self.dispatcher);
-                        let mut acct = Accounting::new(Some(&mut self.storage));
-                        self.state.flush_safe_narrow_wm(false, wm, &mut acct)?;
+                        let wm = state.narrow_watermark(dispatcher);
+                        let mut acct = Accounting::new(Some(storage));
+                        state.flush_safe_narrow_wm(false, wm, &mut acct)?;
                     }
-                    if !self.state.open_wide_any
-                        && self.state.pending_outer_ws.is_none()
-                        && self.state.pending_wide_patches.is_empty()
-                        && (!self.state.wide_queue.is_empty() || self.state.wide_group.is_some())
+                    if !state.open_wide_any
+                        && state.pending_outer_ws.is_none()
+                        && state.pending_wide_patches.is_empty()
+                        && (!state.wide_queue.is_empty() || state.wide_group.is_some())
                     {
-                        let mut acct = Accounting::new(Some(&mut self.storage));
-                        self.state.flush_safe_wide(false, true, &mut acct)?;
+                        let mut acct = Accounting::new(Some(storage));
+                        state.flush_safe_wide(false, true, &mut acct)?;
                     }
-                    if let Some(entry_word) = self.skim_entry_word() {
+                    if let Some(entry_word) = Self::skim_entry_word_parts(
+                        state,
+                        dispatcher,
+                        #[cfg(test)]
+                        skim_enabled,
+                    ) {
                         match entry_word {
                             Some(pw) if skip_mid_word_start == Some(pw.start) => {}
                             _ => {
@@ -2938,12 +3009,13 @@ impl ReviewStream {
 
     /// Review one scalar. `prev_open` is the dispatcher's open wide starts before it; the result
     /// is the starts after it.
-    fn step_scalar_tier2(
-        &mut self,
+    fn step_scalar_tier2_parts(
         scalar: char,
         prev_open: OpenWideStarts,
+        state: &mut ReviewState,
+        dispatcher: &mut FusedDispatcher<'static>,
+        storage: &mut StorageAccount,
     ) -> Result<OpenWideStarts, Exhaustion> {
-        let state = &mut self.state;
         let at = state.dec_offset;
         let len_utf8 = scalar.len_utf8();
         let end = at + len_utf8;
@@ -3025,7 +3097,7 @@ impl ReviewStream {
             }
         }
 
-        let mut acct = Accounting::new(Some(&mut self.storage));
+        let mut acct = Accounting::new(Some(storage));
 
         // Update PendingLeadingBom before dispatch so leading 0..3 events merge into it or read
         // the resolved `leading_bom_is_shebang`.
@@ -3100,7 +3172,7 @@ impl ReviewStream {
         }
 
         // Advance dispatcher and handle rule events DIRECTLY (zero intermediate event Vec!).
-        let facts = self.dispatcher.step_scalar_with_facts(
+        let facts = dispatcher.step_scalar_with_facts(
             scalar,
             at,
             end,
@@ -3124,7 +3196,7 @@ impl ReviewStream {
                 )
             },
         )?;
-        let post_open = self.dispatcher.open_wide_starts();
+        let post_open = dispatcher.open_wide_starts();
 
         // Update counts.
         state.dec_offset = end;
@@ -3228,14 +3300,14 @@ impl ReviewStream {
         }
 
         // Run SCAN on this scalar.
-        let compatibility_note = self.dispatcher.is_compatibility_note(scalar);
+        let compatibility_note = dispatcher.is_compatibility_note(scalar);
         state.handle_scan_scalar(scalar, facts, snap, vs_b, compatibility_note, &mut acct)?;
 
         // Drain wide findings emitted during this scalar AFTER all same-scalar narrow events
         // (including delayed rule events, dir marks, styled chars, ZWNJ debris, and SCAN) have
         // entered `narrow_queue` and flipped `pending_outer_ws.narrow_seen` if needed.
         if !state.pending_eof_wide.is_empty() {
-            let wm_before_wide = state.narrow_watermark(&self.dispatcher);
+            let wm_before_wide = state.narrow_watermark(dispatcher);
             while let Some((rule, wf)) = state.pending_eof_wide.pop_front() {
                 state.finish_wide_finding(rule, wf, false, wm_before_wide, &mut acct)?;
             }
@@ -3270,7 +3342,7 @@ impl ReviewStream {
         // Refresh open_wide_tracks and drain safe sweep-line items.
         state.refresh_open_wide_tracks(prev_open, post_open);
         if !state.sweep_is_idle() {
-            let wm = state.narrow_watermark(&self.dispatcher);
+            let wm = state.narrow_watermark(dispatcher);
             state.flush_safe_narrow_wm(false, wm, &mut acct)?;
             state.drain_pending_wide_patches(false, wm, &mut acct)?;
             state.flush_safe_wide(false, false, &mut acct)?;
@@ -3624,7 +3696,7 @@ impl ReviewState {
             if let Some(word_s) = slice_str.get(w_rel..w_end_rel) {
                 let mut start_info = StartInfo::EMPTY;
                 let mut first = true;
-                let mut buf = [0u8; WORD_PROBE_BYTES];
+                let buf = &mut self.word_bufs[usize::from(PENDING_WORD_SLOT)];
                 let mut buf_len = 0usize;
                 let mut too_long = false;
                 let mut cur_dec = base_dec + w_rel;
@@ -3674,7 +3746,6 @@ impl ReviewState {
                         word: bw,
                         start_info,
                         last_letter_snap,
-                        buf,
                         len: buf_len,
                         too_long,
                     });
@@ -3796,13 +3867,13 @@ impl ReviewState {
 
     fn materialize_pending_boring_word(&mut self) -> Option<BoringWord> {
         let pending = self.pending_boring_word.take()?;
-        self.word_a_info = Some((
-            pending.start_info,
-            pending.last_letter_snap,
-            pending.buf,
-            pending.len,
-            pending.too_long,
-        ));
+        self.word_a_info = Some(WordInfo {
+            start: pending.start_info,
+            end: pending.last_letter_snap,
+            slot: PENDING_WORD_SLOT,
+            len: pending.len,
+            too_long: pending.too_long,
+        });
         Some(pending.word)
     }
 
@@ -4022,53 +4093,88 @@ impl ReviewState {
 
         let mut buf_tmp = [0u8; 4];
         let enc = scalar.encode_utf8(&mut buf_tmp).as_bytes();
+        let word_bufs = &mut self.word_bufs;
         let update_word_buf =
-            |info: &mut (StartInfo, ScalarSnap, [u8; WORD_PROBE_BYTES], usize, bool),
-             is_end_snap: bool| {
-                info.0.push_scalar(scalar);
+            |bufs: &mut [[u8; WORD_PROBE_BYTES]; 4], info: &mut WordInfo, is_end_snap: bool| {
+                info.start.push_scalar(scalar);
                 if is_end_snap {
-                    info.1 = snap;
+                    info.end = snap;
                 }
-                if !info.4 && info.3 + enc.len() <= WORD_PROBE_BYTES {
-                    if let Some(dst) = info.2.get_mut(info.3..info.3 + enc.len()) {
+                if !info.too_long && info.len + enc.len() <= WORD_PROBE_BYTES {
+                    let b = &mut bufs[usize::from(info.slot)];
+                    if let Some(dst) = b.get_mut(info.len..info.len + enc.len()) {
                         dst.copy_from_slice(enc);
                     }
-                    info.3 += enc.len();
+                    info.len += enc.len();
                 } else {
-                    info.4 = true;
+                    info.too_long = true;
                 }
             };
-        let new_word_info = || {
-            let mut buf = [0u8; WORD_PROBE_BYTES];
+        let free_slot = |excl1: Option<u8>, excl2: Option<u8>| -> u8 {
+            for cand in 0u8..4 {
+                if excl1 != Some(cand) && excl2 != Some(cand) {
+                    return cand;
+                }
+            }
+            0
+        };
+        let new_word_info = |slot: u8, bufs: &mut [[u8; WORD_PROBE_BYTES]; 4]| -> WordInfo {
             let too_long = enc.len() > WORD_PROBE_BYTES;
             if !too_long {
-                buf[..enc.len()].copy_from_slice(enc);
+                bufs[usize::from(slot)][..enc.len()].copy_from_slice(enc);
             }
-            (StartInfo::from_snap(snap), snap, buf, enc.len(), too_long)
+            WordInfo {
+                start: StartInfo::from_snap(snap),
+                end: snap,
+                slot,
+                len: enc.len(),
+                too_long,
+            }
         };
 
         if !prev.mixed_script_has_fork && post.mixed_script_has_fork {
-            self.word_b_prev_info = self.word_a_info;
+            self.word_b_prev_info = self.word_a_info.map(|wa| {
+                let dst_slot = free_slot(Some(wa.slot), self.word_b_info.map(|w| w.slot));
+                let copy_len = wa.len.min(WORD_PROBE_BYTES);
+                if copy_len > 0 && dst_slot != wa.slot {
+                    let (src_s, dst_s) = (usize::from(wa.slot), usize::from(dst_slot));
+                    let mut tmp = [0u8; WORD_PROBE_BYTES];
+                    tmp[..copy_len].copy_from_slice(&word_bufs[src_s][..copy_len]);
+                    word_bufs[dst_s][..copy_len].copy_from_slice(&tmp[..copy_len]);
+                }
+                WordInfo {
+                    slot: dst_slot,
+                    ..wa
+                }
+            });
             if let Some(wa) = &mut self.word_a_info {
                 let is_end = post
                     .mixed_script_fork
                     .is_some_and(|[a, _]| a.1 == snap.dec_end);
-                update_word_buf(wa, is_end);
+                update_word_buf(word_bufs, wa, is_end);
             }
-            self.word_b_info = Some(new_word_info());
+            let b_slot = free_slot(
+                self.word_a_info.map(|w| w.slot),
+                self.word_b_prev_info.map(|w| w.slot),
+            );
+            self.word_b_info = Some(new_word_info(b_slot, word_bufs));
         } else if prev.mixed_script_has_fork && post.mixed_script_has_fork {
             if let Some(wa) = &mut self.word_a_info {
                 let is_end = post
                     .mixed_script_fork
                     .is_some_and(|[a, _]| a.1 == snap.dec_end);
-                update_word_buf(wa, is_end);
+                update_word_buf(word_bufs, wa, is_end);
             }
             if let (Some([_, pb]), Some([_, nb])) = (prev.mixed_script_fork, post.mixed_script_fork)
             {
                 if nb.0 != pb.0 {
-                    self.word_b_info = Some(new_word_info());
+                    let b_slot = free_slot(
+                        self.word_a_info.map(|w| w.slot),
+                        self.word_b_prev_info.map(|w| w.slot),
+                    );
+                    self.word_b_info = Some(new_word_info(b_slot, word_bufs));
                 } else if let Some(wb) = &mut self.word_b_info {
-                    update_word_buf(wb, nb.1 == snap.dec_end);
+                    update_word_buf(word_bufs, wb, nb.1 == snap.dec_end);
                 }
             }
         } else if prev.mixed_script_has_fork && !post.mixed_script_has_fork {
@@ -4077,16 +4183,16 @@ impl ReviewState {
                 let match_a = self
                     .word_a_info
                     .as_ref()
-                    .is_some_and(|w| w.0.dec_start == ws);
+                    .is_some_and(|w| w.start.dec_start == ws);
                 if match_a {
                     self.word_b_info = None;
                     if let Some(wa) = &mut self.word_a_info {
-                        update_word_buf(wa, we == snap.dec_end);
+                        update_word_buf(word_bufs, wa, we == snap.dec_end);
                     }
                 } else {
                     self.word_a_info = self.word_b_info.take();
                     if let Some(wa) = &mut self.word_a_info {
-                        update_word_buf(wa, we == snap.dec_end);
+                        update_word_buf(word_bufs, wa, we == snap.dec_end);
                     }
                 }
             } else {
@@ -4096,13 +4202,13 @@ impl ReviewState {
         } else if let Some((ws, we)) = post.mixed_script_word {
             self.word_b_prev_info = None;
             if prev.mixed_script_word.map(|w| w.0) != Some(ws) {
-                self.word_a_info = Some(new_word_info());
+                self.word_a_info = Some(new_word_info(0, word_bufs));
             } else if let Some(wa) = &mut self.word_a_info {
                 let is_end = we == snap.dec_end
                     && (facts.major_category() == MajorCategory::Letter
                         || facts.is_mark()
                         || crate::matchers::joins_word(self.edition, scalar));
-                update_word_buf(wa, is_end);
+                update_word_buf(word_bufs, wa, is_end);
             }
         } else {
             self.word_a_info = None;
@@ -4821,33 +4927,37 @@ impl ReviewState {
                 let info_opt = if self
                     .word_b_prev_info
                     .as_ref()
-                    .is_some_and(|w| w.0.dec_start == dec_start && w.1.dec_end == dec_end)
+                    .is_some_and(|w| w.start.dec_start == dec_start && w.end.dec_end == dec_end)
                 {
                     self.word_b_prev_info.take()
                 } else if self
                     .word_a_info
                     .as_ref()
-                    .is_some_and(|w| w.0.dec_start == dec_start)
+                    .is_some_and(|w| w.start.dec_start == dec_start)
                 {
                     self.word_a_info.take()
                 } else if self
                     .word_b_info
                     .as_ref()
-                    .is_some_and(|w| w.0.dec_start == dec_start)
+                    .is_some_and(|w| w.start.dec_start == dec_start)
                 {
                     self.word_b_info.take()
                 } else {
                     None
                 };
-                if let Some((si, end_snap, buf, len, _too_long)) = info_opt {
+                if let Some(wi) = info_opt {
                     let span_len = dec_end - dec_start;
-                    let cap = if span_len <= WORD_PROBE_BYTES && len >= span_len {
-                        WordCapture::from_buf(&buf[..span_len], si.orig_start, false)?
+                    let cap = if span_len <= WORD_PROBE_BYTES && wi.len >= span_len {
+                        WordCapture::from_buf(
+                            &self.word_bufs[usize::from(wi.slot)][..span_len],
+                            wi.start.orig_start,
+                            false,
+                        )?
                     } else {
-                        WordCapture::from_buf(&[], si.orig_start, true)?
+                        WordCapture::from_buf(&[], wi.start.orig_start, true)?
                     };
-                    let e_snap = self.find_snap_end(dec_end).or(Some(end_snap));
-                    (Reason::MixedScriptWord, Some(si), Some(cap), e_snap)
+                    let e_snap = self.find_snap_end(dec_end).or(Some(wi.end));
+                    (Reason::MixedScriptWord, Some(wi.start), Some(cap), e_snap)
                 } else if let Some(first) = self.find_snap_start(dec_start) {
                     let mut si = StartInfo::from_snap(first);
                     let mut last = first;

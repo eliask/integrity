@@ -2720,6 +2720,86 @@ impl CompiledSkim {
 
         let bytes = decoded.as_bytes();
         let certs = &self.certs;
+        // Fast short-ASCII certificate for inputs up to 32 bytes without entering the full
+        // resumable skim state machine.
+        if bytes.len() <= 32 && (certs.ascii_label || certs.ascii_prose) {
+            let allow_lf = certs.ascii_prose && !certs.reject_lf;
+            let allow_tab = certs.ascii_source;
+            let rej_dd = certs.reject_double_space;
+            let rej_sl = certs.reject_space_lf;
+            let rej_outer = certs.reject_outer_ws;
+            let mut prev_sp = false;
+            let mut seen_non_ws = false;
+            let mut all_ascii_ok = true;
+            for (idx, &b) in bytes.iter().enumerate() {
+                if b >= 0x80 {
+                    all_ascii_ok = false;
+                    break;
+                }
+                if b == b' ' {
+                    if (rej_outer && (idx == 0 || idx + 1 == bytes.len()))
+                        || (rej_dd && prev_sp)
+                        || (rej_sl && idx + 1 == bytes.len())
+                    {
+                        return Ok(None);
+                    }
+                    prev_sp = true;
+                } else if b == b'\n' {
+                    if !allow_lf
+                        || (rej_outer && (idx == 0 || idx + 1 == bytes.len()))
+                        || (rej_sl && prev_sp)
+                    {
+                        return Ok(None);
+                    }
+                    prev_sp = false;
+                } else if b == b'\t' {
+                    if !allow_tab
+                        || (rej_outer && (idx == 0 || idx + 1 == bytes.len()))
+                        || (rej_dd && prev_sp)
+                        || (rej_sl && idx + 1 == bytes.len())
+                    {
+                        return Ok(None);
+                    }
+                    prev_sp = true;
+                } else if b.wrapping_sub(33) > 93 {
+                    return Ok(None);
+                } else {
+                    prev_sp = false;
+                    seen_non_ws = true;
+                }
+            }
+            if all_ascii_ok {
+                if certs.reject_blank && !seen_non_ws {
+                    return Ok(None);
+                }
+                let n = bytes.len();
+                let n_u64 = u64::try_from(n).unwrap_or(u64::MAX);
+                for idx in 0..4 {
+                    if plan
+                        .max_limits
+                        .get(idx)
+                        .copied()
+                        .flatten()
+                        .is_some_and(|max| n_u64 > max)
+                        || plan
+                            .min_limits
+                            .get(idx)
+                            .copied()
+                            .flatten()
+                            .is_some_and(|min| n_u64 < min)
+                    {
+                        return Ok(None);
+                    }
+                }
+                crate::accounting::require_output_bytes(total_bytes, output_limit)?;
+                return Ok(Some(WholeCleanCounts {
+                    bytes: n,
+                    scalars: n,
+                    utf16_units: n,
+                    graphemes: n,
+                }));
+            }
+        }
         // The source scan passes CR before LF, where CR is cold in the table, so it runs only
         // where `cr@1` is off.
         let (scalars, utf16_units, graphemes) = if certs.ascii_source
@@ -3146,7 +3226,8 @@ mod tests {
                 if facts.is_mark() {
                     continue;
                 }
-                let in_mask = (mask[(cp >> 6) as usize] & (1u64 << (cp & 63))) != 0;
+                let in_mask =
+                    (mask.get((cp >> 6) as usize).copied().unwrap_or(0) & (1u64 << (cp & 63))) != 0;
                 // `RepertoireMachine::triggers` returns `!is_admitted_base` for non-marks,
                 // except Hangul/halfwidth voicing which always wake the machine.
                 let is_special = ed.unicode().modern_hangul_lead(ch)

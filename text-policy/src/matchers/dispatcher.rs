@@ -633,7 +633,6 @@ pub(crate) struct FusedDispatcher<'r> {
 }
 
 impl<'r> FusedDispatcher<'r> {
-    #[inline(always)]
     pub(crate) fn with_repertoire(
         edition: Edition,
         start: Start,

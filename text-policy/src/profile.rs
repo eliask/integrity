@@ -311,10 +311,14 @@ impl CompiledPlan {
             .flatten()
             .fold(0u16, |mask, &rule| mask | prelim_bit(rule));
         let mut prelim_ascii_triggers = [0u16; 128];
-        for (byte, slot) in (0u8..).zip(prelim_ascii_triggers.iter_mut()) {
-            let scalar = char::from(byte);
-            let facts = ScalarFacts::of(edition, scalar);
-            *slot = prelim_trigger_mask(edition, scalar, facts, enabled_prelim);
+        if enabled_prelim != 0 {
+            // Only tab, LF, CR, and ASCII space can trigger any preliminary repair inside 0..128.
+            for byte in [b'\t', b'\n', b'\r', b' '] {
+                let scalar = char::from(byte);
+                let facts = ScalarFacts::of(edition, scalar);
+                prelim_ascii_triggers[usize::from(byte)] =
+                    prelim_trigger_mask(edition, scalar, facts, enabled_prelim);
+            }
         }
 
         let skim = crate::compiled_skim::CompiledSkim::try_for_policy(edition, repertoire, rules)?;
@@ -885,5 +889,29 @@ mod tests {
         };
         assert_eq!(disabled.disabled_feature(), Some(("emoji-data", "emoji@1")));
         assert_eq!(super::BuildError::EmptyPacks.disabled_feature(), None);
+    }
+
+    #[cfg(feature = "edition-u18")]
+    #[test]
+    fn prelim_ascii_triggers_only_include_tab_lf_cr_and_space() {
+        let mut enabled_all = 0u16;
+        for &rule in crate::RuleId::ALL {
+            enabled_all |= super::prelim_bit(rule);
+        }
+        assert_ne!(enabled_all, 0);
+        let edition = crate::Edition::U18_0_2026;
+        for byte in 0u8..128 {
+            let scalar = char::from(byte);
+            let facts = super::ScalarFacts::of(edition, scalar);
+            let mask = super::prelim_trigger_mask(edition, scalar, facts, enabled_all);
+            if matches!(byte, b'\t' | b'\n' | b'\r' | b' ') {
+                let _ = mask;
+            } else {
+                assert_eq!(
+                    mask, 0,
+                    "unexpected prelim trigger for ASCII byte {byte:#04x}"
+                );
+            }
+        }
     }
 }
