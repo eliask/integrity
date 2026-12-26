@@ -884,3 +884,103 @@ fn boring_scalars_with_each_rule_alone_4() {
 fn boring_scalars_with_each_rule_alone_5() {
     check_rules_alone(5);
 }
+
+#[test]
+fn span_executor_boundaries_and_latin1_c3_parity() {
+    let presets = ["prose@1", "label@1", "source@1"];
+    let mut texts: Vec<String> = Vec::new();
+    for pad in [
+        0usize, 5, 6, 7, 8, 9, 14, 15, 16, 30, 31, 32, 33, 63, 64, 65,
+    ] {
+        let p = "a".repeat(pad);
+        texts.push(format!("{p}\u{00E4}bcdefgh\u{00F6}ij"));
+        texts.push(format!("{p}\u{00E4}\u{0301}x"));
+        texts.push(format!("{p}\u{00E4}\nnext"));
+        texts.push(format!("{p}\u{00E4}\rnext"));
+        texts.push(format!("{p}\u{00E4}\u{0430}x"));
+        texts.push(format!("{p}\u{00E4}\u{200B}x"));
+        texts.push(format!("{p}\u{00D7}\u{00F7}x"));
+        texts.push(format!("{p}   "));
+    }
+    // Non-Latin + ASCII punctuation followed by Latin / same-script / other-script.
+    for sep in [".", ",", "\"", ")", "]", " "] {
+        texts.push(format!(
+            "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}{sep}hello"
+        ));
+        texts.push(format!(
+            "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}{sep}\u{043C}\u{0438}\u{0440}"
+        ));
+        texts.push(format!("\u{4E2D}\u{6587}{sep}hello"));
+        texts.push(format!("\u{AC00}\u{AC01}{sep}\u{0430}b"));
+    }
+    let opts = Options::for_max_input(4096).with_output_bytes(4096);
+    for preset in presets {
+        let policy = Policy::parse_or_expand(preset, Edition::U18_0_2026).unwrap();
+        for text in &texts {
+            let expected = whole_record(
+                &admit_with_modes(
+                    &policy,
+                    Input::from(text.as_str()),
+                    &opts,
+                    Modes { fast_path: false },
+                )
+                .unwrap(),
+            );
+            let fast = whole_record(
+                &admit_with_modes(&policy, Input::from(text.as_str()), &opts, Modes::ALL).unwrap(),
+            );
+            assert_eq!(
+                fast,
+                expected,
+                "whole mismatch preset={preset} len={}",
+                text.len()
+            );
+            let b = text.as_bytes();
+            let feed_chunks = |split_at: &[usize]| -> Record {
+                let mut output = Vec::new();
+                let mut sink = |chunk: &str| -> Result<(), OperationError> {
+                    output.extend_from_slice(chunk.as_bytes());
+                    Ok(())
+                };
+                let mut s = AdmitStream::new(
+                    &policy,
+                    StreamEncoding::Utf8,
+                    StreamOptions::new(),
+                    &mut sink,
+                );
+                let mut start = 0usize;
+                for &at in split_at {
+                    if at > start && at < b.len() {
+                        s.feed(&b[start..at]).unwrap();
+                        start = at;
+                    }
+                }
+                if start < b.len() {
+                    s.feed(&b[start..]).unwrap();
+                }
+                let admission = s.finish().unwrap();
+                stream_record(&admission, output)
+            };
+            let chunk_pats: &[&[usize]] = &[
+                &[],
+                &[1],
+                &[7],
+                &[8],
+                &[9],
+                &[15],
+                &[16],
+                &[31],
+                &[32],
+                &[64],
+            ];
+            for &pat in chunk_pats {
+                assert_eq!(
+                    feed_chunks(pat),
+                    expected,
+                    "stream mismatch preset={preset} pat={pat:?} len={}",
+                    b.len()
+                );
+            }
+        }
+    }
+}

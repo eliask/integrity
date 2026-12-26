@@ -187,6 +187,60 @@ pub(crate) struct WholeCleanCounts {
     pub(crate) graphemes: usize,
 }
 
+#[cfg(test)]
+pub(crate) static SKIM_SWAR_ASCII8_HITS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+pub(crate) static SKIM_LATIN1_C3_HITS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[inline(always)]
+fn swar_eq_ascii(w: u64, byte: u8) -> u64 {
+    // Precondition: `(w & 0x8080_8080_8080_8080) == 0` and `byte < 0x80`.
+    // Every lane of `x` is in `0x00..=0x7F`, so `x + 0x7F <= 0xFE` (zero cross-lane carry)
+    // and bit 7 is 0 iff `x == 0` (i.e. lane == byte).
+    let x = w ^ u64::from_ne_bytes([byte; 8]);
+    !x.wrapping_add(0x7F7F_7F7F_7F7F_7F7F) & 0x8080_8080_8080_8080
+}
+
+/// Pure safe 8-byte little-endian SWAR ASCII span check (carry-free and borrow-free).
+/// Returns `Some((lf_count, end_is_space, has_non_ws))` iff all 8 bytes are in `0x20..=0x7E`
+/// (plus `0x0A` when `allow_lf`), with no forbidden `SP SP` (`rej_dd`) or `SP LF` (`rej_sl`)
+/// adjacent pair including the incoming `prev_sp`.
+#[inline(always)]
+fn swar_ascii8_ok(
+    w: u64,
+    allow_lf: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+    prev_sp: bool,
+) -> Option<(u32, bool, bool)> {
+    if (w & 0x8080_8080_8080_8080) != 0 {
+        return None;
+    }
+    let sp_mask = swar_eq_ascii(w, b' ');
+    let lf_mask = if allow_lf { swar_eq_ascii(w, b'\n') } else { 0 };
+    let w_adj = if allow_lf {
+        w ^ ((lf_mask >> 7) * 0x2A)
+    } else {
+        w
+    };
+    // Every lane of `w_adj` is in `0x00..=0x7F`:
+    // `b + 0x60 <= 0xDF` (no carry; bit 7 is 0 iff `b < 0x20`),
+    // `b + 0x01 <= 0x80` (no carry; bit 7 is 1 iff `b == 0x7F`).
+    let below_20 = !w_adj.wrapping_add(0x6060_6060_6060_6060);
+    let eq_7f = w_adj.wrapping_add(0x0101_0101_0101_0101);
+    if ((below_20 | eq_7f) & 0x8080_8080_8080_8080) != 0 {
+        return None;
+    }
+    let prev_sp_mask = (sp_mask << 8) | if prev_sp { 0x80 } else { 0 };
+    if (rej_dd && (prev_sp_mask & sp_mask) != 0) || (rej_sl && (prev_sp_mask & lf_mask) != 0) {
+        return None;
+    }
+    let has_non_ws = (sp_mask | lf_mask) != 0x8080_8080_8080_8080;
+    Some((lf_mask.count_ones(), (sp_mask >> 63) != 0, has_non_ws))
+}
+
 /// Policy-derived UTF-8 byte-range SIMD certificates and active rule flags.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SimdCerts {
@@ -196,6 +250,9 @@ pub(crate) struct SimdCerts {
     pub(crate) ascii_source: bool,
     /// Printable ASCII `0x20..=0x7E` are boring (no LF/tab/CR).
     pub(crate) ascii_label: bool,
+    /// `C3 80..=96`, `C3 98..=B6`, `C3 B8..=BF` (`U+00C0..=00FF` excl. `U+00D7`/`U+00F7`) are
+    /// all boring plain or decomposing Latin letters (`SG_LATIN`).
+    pub(crate) latin1_c3: bool,
     /// `D0 90..=BF`, `D1 80..=8F`, `D0 81`, `D1 91` are all boring Cyrillic letters.
     pub(crate) cyrillic_2b: bool,
     /// `CE 91..=A1`, `CE B1..=BF`, `CF 80..=89` are all boring Greek letters.
@@ -473,6 +530,11 @@ fn derive_certs(raw: &[u8], flags: &RuleFlags) -> SimdCerts {
     let ascii_prose = printable_ok && at(0x0A) == SKIM_LF;
     let ascii_source = ascii_prose && at(0x09) == SKIM_TAB;
     let ascii_label = printable_ok;
+    let is_latin_plain_or_decomp =
+        |a: u8| a == SKIM_LETTER_BASE + SG_LATIN || a == SKIM_LETTER_DECOMP_BASE + SG_LATIN;
+    let latin1_c3 = all_range(0x00C0, 0x00D6, &is_latin_plain_or_decomp)
+        && all_range(0x00D8, 0x00F6, &is_latin_plain_or_decomp)
+        && all_range(0x00F8, 0x00FF, &is_latin_plain_or_decomp);
 
     let cyrillic_2b = all_range(0x0410, 0x044F, &|a| is_letter_sg(a, SG_CYRILLIC))
         && is_letter_sg(at(0x0401), SG_CYRILLIC)
@@ -501,6 +563,7 @@ fn derive_certs(raw: &[u8], flags: &RuleFlags) -> SimdCerts {
         ascii_prose,
         ascii_source,
         ascii_label,
+        latin1_c3,
         cyrillic_2b,
         greek_2b,
         arabic_2b,
@@ -639,6 +702,7 @@ impl CompiledSkim {
             ascii_prose: false,
             ascii_source: false,
             ascii_label: false,
+            latin1_c3: false,
             cyrillic_2b: false,
             greek_2b: false,
             arabic_2b: false,
@@ -687,6 +751,7 @@ impl CompiledSkim {
                     ascii_prose: true,
                     ascii_source: preset == PresetId::SOURCE_V1,
                     ascii_label: true,
+                    latin1_c3: true,
                     cyrillic_2b: true,
                     greek_2b: preset != PresetId::LABEL_V1,
                     arabic_2b: true,
@@ -759,6 +824,7 @@ impl CompiledSkim {
                         ascii_prose: true,
                         ascii_source: false,
                         ascii_label: true,
+                        latin1_c3: true,
                         cyrillic_2b: true,
                         greek_2b: false,
                         arabic_2b: true,
@@ -1914,10 +1980,30 @@ impl CompiledSkim {
         prior_word: Option<BoringWord>,
         at_eof: bool,
     ) -> BoringRunResult {
-        if bytes.is_empty() {
+        let Some(&b0) = bytes.first() else {
+            return BoringRunResult::EMPTY;
+        };
+        let certs = &self.certs;
+        // Fast-fail on dense cold bytes before initializing `SkimState`.
+        if b0 < 0x80 && (certs.ascii_label || certs.ascii_prose) {
+            if (b0 < 0x20 && b0 != b'\n' && !(b0 == b'\t' && certs.ascii_source))
+                || b0 == 0x7F
+                || (b0 == b'\n' && (!certs.ascii_prose || certs.reject_lf))
+            {
+                return BoringRunResult::EMPTY;
+            }
+        } else if b0 >= 0xF0 {
+            return BoringRunResult::EMPTY;
+        } else if b0 >= 0x80
+            && !matches!(
+                b0,
+                0xC3 | 0xCE | 0xCF | 0xD0 | 0xD1 | 0xD8..=0xDB | 0xE3..=0xE9 | 0xEA..=0xED
+            )
+            && let Some((ch, _)) = decode_utf8_bmp(bytes, 0)
+            && self.lookup_bmp(u32::from(ch)) == SKIM_COLD
+        {
             return BoringRunResult::EMPTY;
         }
-        let certs = &self.certs;
         let check_mixed = certs.check_mixed_script;
         let rej_dd = certs.reject_double_space;
         let rej_sl = certs.reject_space_lf;
@@ -1963,55 +2049,26 @@ impl CompiledSkim {
         let mut used_fast_script = st.used_fast_script;
 
         'outer: while let Some(&b0) = bytes.get(i) {
-            // 1. Fast ASCII byte-range inner loop when printable ASCII is certified.
-            if b0 < 0x80 && (certs.ascii_label || certs.ascii_prose) {
+            // 1. Unified fast ASCII + certified Latin-1 (0xC3) SWAR span loop.
+            let enter_latin1 = b0 == 0xC3
+                && certs.latin1_c3
+                && !indic_saw_linker
+                && !last_greek_dual
+                && (!check_mixed || word.is_none_or(|w| w.sg == SG_LATIN));
+            if (b0 < 0x80 && (certs.ascii_label || certs.ascii_prose)) || enter_latin1 {
                 if indic_saw_linker || last_greek_dual {
                     break;
                 }
-                if check_mixed && word.is_some_and(|w| w.sg != SG_LATIN) {
-                    break;
-                }
+                let ascii_ok = certs.ascii_label || certs.ascii_prose;
                 let allow_lf = certs.ascii_prose && !rej_lf;
                 let allow_tab = certs.ascii_source;
-                let start_i = i;
-                // Guard against entering the 32-byte loop for single ASCII spaces between
-                // non-ASCII words; probe chunk 0 alone before ramping to 256-byte blocks.
-                if !allow_tab
-                    && let Some(head4) = bytes.get(i..i + 4)
-                    && let Ok(head4_arr) = <[u8; 4]>::try_from(head4)
-                    && (u32::from_ne_bytes(head4_arr) & 0x8080_8080) == 0
-                    && bytes.len() - i >= 32
-                    && !(at_start && i == 0 && rej_outer && matches!(b0, b' ' | b'\n' | b'\t'))
-                    && !(prev_sp && ((rej_dd && b0 == b' ') || (rej_sl && b0 == b'\n')))
-                    && (b0.wrapping_sub(32) <= 94 || (allow_lf && b0 == b'\n'))
-                {
-                    st.i = i;
-                    st.lf_count = lf_count;
-                    st.prev_sp = prev_sp;
-                    st.seen_non_ws = seen_non_ws;
-                    st.last_was_base_letter = last_was_base_letter;
-                    st.mark_run = mark_run;
-                    st.prev_ccc = prev_ccc;
-                    st.in_indic_cons = in_indic_cons;
-                    st.cluster_start = cluster_start;
-                    st.ascii_bulk_dirty = ascii_bulk_dirty;
-                    Self::skim_ascii_chunk_loop(bytes, &mut st, rej_dd, rej_sl, allow_lf);
-                    i = st.i;
-                    lf_count = st.lf_count;
-                    prev_sp = st.prev_sp;
-                    seen_non_ws = st.seen_non_ws;
-                    last_was_base_letter = st.last_was_base_letter;
-                    mark_run = st.mark_run;
-                    prev_ccc = st.prev_ccc;
-                    in_indic_cons = st.in_indic_cons;
-                    cluster_start = st.cluster_start;
-                    ascii_bulk_dirty = st.ascii_bulk_dirty;
-                }
-                while let Some(&b) = bytes.get(i) {
-                    if b >= 0x80 {
+                let latin1_ok = certs.latin1_c3;
+                let mut ascii_scalars = 0u64;
+                if check_mixed && word.is_some_and(|w| w.sg != SG_LATIN) {
+                    if !ascii_ok || b0 >= 0x80 {
                         break;
                     }
-                    if b == b' ' {
+                    if b0 == b' ' {
                         if (at_start && i == 0 && rej_outer) || (rej_dd && prev_sp) {
                             break;
                         }
@@ -2023,9 +2080,8 @@ impl CompiledSkim {
                         word = None;
                         ascii_bulk_dirty = false;
                         i += 1;
-                        continue;
-                    }
-                    if b == b'\n' {
+                        ascii_scalars = 1;
+                    } else if b0 == b'\n' {
                         if !allow_lf || (at_start && i == 0 && rej_outer) || (rej_sl && prev_sp) {
                             break;
                         }
@@ -2038,9 +2094,8 @@ impl CompiledSkim {
                         ascii_bulk_dirty = false;
                         lf_count = lf_count.saturating_add(1);
                         i += 1;
-                        continue;
-                    }
-                    if b == b'\t' {
+                        ascii_scalars = 1;
+                    } else if b0 == b'\t' {
                         if !allow_tab || (at_start && i == 0 && rej_outer) || (rej_dd && prev_sp) {
                             break;
                         }
@@ -2052,59 +2107,223 @@ impl CompiledSkim {
                         word = None;
                         ascii_bulk_dirty = false;
                         i += 1;
-                        continue;
-                    }
-                    if b.wrapping_sub(33) > 93 {
-                        break;
-                    }
-                    if check_mixed && !ascii_bulk_dirty {
-                        let is_alpha = b.is_ascii_alphabetic();
-                        if is_alpha {
-                            if let Some(w) = &mut word {
-                                if w.sg != SG_LATIN {
-                                    break;
-                                }
-                                w.last_end = base_dec + i + 1;
-                            } else {
-                                word = Some(BoringWord::simple(
-                                    base_dec + i,
-                                    base_dec + i + 1,
-                                    SG_LATIN,
-                                ));
-                            }
-                            last_was_base_letter = true;
-                        } else if !(b.is_ascii_digit() || b == b'_') {
-                            word = None;
-                            last_was_base_letter = false;
-                        } else {
-                            last_was_base_letter = false;
-                        }
-                    } else if check_mixed && !b.is_ascii_alphanumeric() && b != b'_' {
+                        ascii_scalars = 1;
+                    } else if b0.wrapping_sub(33) <= 93
+                        && self.lookup_bmp(u32::from(b0)) == SKIM_NONWORD
+                    {
+                        seen_non_ws = true;
+                        prev_sp = false;
+                        last_was_base_letter = false;
+                        mark_run = 0;
+                        prev_ccc = 0;
+                        in_indic_cons = false;
+                        cluster_start = i;
                         word = None;
                         ascii_bulk_dirty = false;
-                        last_was_base_letter = false;
+                        i += 1;
+                        ascii_scalars = 1;
                     } else {
-                        last_was_base_letter = b.is_ascii_alphabetic();
+                        break;
                     }
-                    seen_non_ws = true;
-                    prev_sp = false;
-                    mark_run = 0;
-                    prev_ccc = 0;
-                    in_indic_cons = false;
-                    cluster_start = i;
-                    i += 1;
                 }
-                let took = (i - start_i) as u64;
-                if took > 0 {
-                    scalars = scalars.saturating_add(took);
-                    graphemes = graphemes.saturating_add(took);
-                    if check_mixed && ascii_bulk_dirty {
-                        word = self.recompute_word_at_end(edition, bytes, base_dec, i, prior_word);
+
+                // Inline 8-byte SWAR ASCII + 2-byte certified Latin-1 (0xC3) span loop.
+                while let Some(&b) = bytes.get(i) {
+                    if ascii_ok
+                        && !allow_tab
+                        && b < 0x80
+                        && bytes.len() - i >= 8
+                        && !(at_start && i == 0 && rej_outer && matches!(b, b' ' | b'\n'))
+                    {
+                        let mut bulk = 0u64;
+                        while let Some(chunk) = bytes.get(i..i + 8)
+                            && let Ok(arr) = <[u8; 8]>::try_from(chunk)
+                        {
+                            let w = u64::from_le_bytes(arr);
+                            let Some((lfs, end_sp, has_non_ws)) =
+                                swar_ascii8_ok(w, allow_lf, rej_dd, rej_sl, prev_sp)
+                            else {
+                                break;
+                            };
+                            #[cfg(test)]
+                            SKIM_SWAR_ASCII8_HITS
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            i += 8;
+                            bulk += 8;
+                            lf_count = lf_count.saturating_add(u64::from(lfs));
+                            prev_sp = end_sp;
+                            if has_non_ws {
+                                seen_non_ws = true;
+                            }
+                            mark_run = 0;
+                            prev_ccc = 0;
+                            in_indic_cons = false;
+                            cluster_start = i - 1;
+                            ascii_bulk_dirty = true;
+                            if bulk == 32
+                                && (seen_non_ws || !certs.reject_blank)
+                                && bytes.len() - i >= 32
+                            {
+                                st.i = i;
+                                st.lf_count = lf_count;
+                                st.prev_sp = prev_sp;
+                                st.seen_non_ws = seen_non_ws;
+                                st.cluster_start = cluster_start;
+                                st.ascii_bulk_dirty = ascii_bulk_dirty;
+                                Self::skim_ascii_chunk_loop(
+                                    bytes, &mut st, rej_dd, rej_sl, allow_lf,
+                                );
+                                bulk += (st.i - i) as u64;
+                                i = st.i;
+                                lf_count = st.lf_count;
+                                prev_sp = st.prev_sp;
+                                seen_non_ws = st.seen_non_ws;
+                                cluster_start = st.cluster_start;
+                                ascii_bulk_dirty = st.ascii_bulk_dirty;
+                                break;
+                            }
+                        }
+                        if bulk > 0 {
+                            ascii_scalars += bulk;
+                            continue;
+                        }
+                    }
+                    if ascii_ok && b < 0x80 {
+                        if b == b' ' {
+                            if (at_start && i == 0 && rej_outer) || (rej_dd && prev_sp) {
+                                break;
+                            }
+                            prev_sp = true;
+                            last_was_base_letter = false;
+                            mark_run = 0;
+                            prev_ccc = 0;
+                            in_indic_cons = false;
+                            word = None;
+                            ascii_bulk_dirty = false;
+                            i += 1;
+                            ascii_scalars += 1;
+                            continue;
+                        }
+                        if b == b'\n' {
+                            if !allow_lf || (at_start && i == 0 && rej_outer) || (rej_sl && prev_sp)
+                            {
+                                break;
+                            }
+                            prev_sp = false;
+                            last_was_base_letter = false;
+                            mark_run = 0;
+                            prev_ccc = 0;
+                            in_indic_cons = false;
+                            word = None;
+                            ascii_bulk_dirty = false;
+                            lf_count = lf_count.saturating_add(1);
+                            i += 1;
+                            ascii_scalars += 1;
+                            continue;
+                        }
+                        if b == b'\t' {
+                            if !allow_tab
+                                || (at_start && i == 0 && rej_outer)
+                                || (rej_dd && prev_sp)
+                            {
+                                break;
+                            }
+                            prev_sp = true;
+                            last_was_base_letter = false;
+                            mark_run = 0;
+                            prev_ccc = 0;
+                            in_indic_cons = false;
+                            word = None;
+                            ascii_bulk_dirty = false;
+                            i += 1;
+                            ascii_scalars += 1;
+                            continue;
+                        }
+                        if b.wrapping_sub(33) > 93 {
+                            break;
+                        }
+                        if check_mixed && !ascii_bulk_dirty {
+                            let is_alpha = b.is_ascii_alphabetic();
+                            if is_alpha {
+                                if let Some(w) = &mut word {
+                                    if w.sg != SG_LATIN {
+                                        break;
+                                    }
+                                    w.last_end = base_dec + i + 1;
+                                } else {
+                                    word = Some(BoringWord::simple(
+                                        base_dec + i,
+                                        base_dec + i + 1,
+                                        SG_LATIN,
+                                    ));
+                                }
+                                last_was_base_letter = true;
+                            } else if !(b.is_ascii_digit() || b == b'_') {
+                                word = None;
+                                last_was_base_letter = false;
+                            } else {
+                                last_was_base_letter = false;
+                            }
+                        } else if check_mixed && !b.is_ascii_alphanumeric() && b != b'_' {
+                            word = None;
+                            ascii_bulk_dirty = false;
+                            last_was_base_letter = false;
+                        } else {
+                            last_was_base_letter = b.is_ascii_alphabetic();
+                        }
+                        seen_non_ws = true;
+                        prev_sp = false;
+                        mark_run = 0;
+                        prev_ccc = 0;
+                        in_indic_cons = false;
+                        cluster_start = i;
+                        i += 1;
+                        ascii_scalars += 1;
+                        continue;
+                    }
+                    if b == 0xC3
+                        && latin1_ok
+                        && let Some(&b1) = bytes.get(i + 1)
+                        && (b1 & 0xC0) == 0x80
+                        && b1 != 0x97
+                        && b1 != 0xB7
+                    {
+                        #[cfg(test)]
+                        SKIM_LATIN1_C3_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        seen_non_ws = true;
+                        prev_sp = false;
+                        last_was_base_letter = true;
+                        mark_run = 3;
+                        prev_ccc = 0;
+                        in_indic_cons = false;
+                        cluster_start = i;
+                        ascii_bulk_dirty = true;
+                        i += 2;
+                        ascii_scalars += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if ascii_scalars > 0 {
+                    scalars = scalars.saturating_add(ascii_scalars);
+                    graphemes = graphemes.saturating_add(ascii_scalars);
+                    if ascii_bulk_dirty {
+                        if let Some((last_ch, _)) = prev_utf8_char(bytes, i) {
+                            let lc = u32::from(last_ch);
+                            last_was_base_letter = last_ch.is_ascii_alphabetic()
+                                || ((0xC0..=0xFF).contains(&lc) && lc != 0xD7 && lc != 0xF7);
+                        }
+                        if check_mixed {
+                            word =
+                                self.recompute_word_at_end(edition, bytes, base_dec, i, prior_word);
+                        }
                         ascii_bulk_dirty = false;
                     }
                     continue;
                 }
-                break;
+                if b0 < 0x80 {
+                    break;
+                }
             }
 
             // 2. Fast 2-byte Cyrillic inner loop.
@@ -2434,6 +2653,19 @@ impl CompiledSkim {
                             take_s += 1;
                             continue;
                         }
+                        if x0.wrapping_sub(33) <= 93
+                            && self.lookup_bmp(u32::from(x0)) == SKIM_NONWORD
+                        {
+                            seen_non_ws = true;
+                            prev_sp = false;
+                            word = None;
+                            last_was_base_letter = false;
+                            mark_run = 0;
+                            cluster_start = i;
+                            i += 1;
+                            take_s += 1;
+                            continue;
+                        }
                     }
                     break;
                 }
@@ -2510,6 +2742,19 @@ impl CompiledSkim {
                             last_was_base_letter = false;
                             mark_run = 0;
                             lf_count = lf_count.saturating_add(1);
+                            i += 1;
+                            take_s += 1;
+                            continue;
+                        }
+                        if x0.wrapping_sub(33) <= 93
+                            && self.lookup_bmp(u32::from(x0)) == SKIM_NONWORD
+                        {
+                            seen_non_ws = true;
+                            prev_sp = false;
+                            word = None;
+                            last_was_base_letter = false;
+                            mark_run = 0;
+                            cluster_start = i;
                             i += 1;
                             take_s += 1;
                             continue;
@@ -3346,5 +3591,171 @@ mod tests {
             // `stateless_hits` agrees with char-only helper on all char-only rules.
             let _ = all_stateless;
         }
+    }
+
+    #[cfg(feature = "edition-u18")]
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn swar_ascii8_exhaustive_matches_scalar_spec() {
+        let scalar_spec = |buf: [u8; 8],
+                           allow_lf: bool,
+                           rej_dd: bool,
+                           rej_sl: bool,
+                           prev_sp: bool|
+         -> Option<(u32, bool, bool)> {
+            let mut psp = prev_sp;
+            let mut lfs = 0u32;
+            let mut has_non_ws = false;
+            for b in buf {
+                if b == b' ' {
+                    if rej_dd && psp {
+                        return None;
+                    }
+                    psp = true;
+                } else if b == b'\n' {
+                    if !allow_lf || (rej_sl && psp) {
+                        return None;
+                    }
+                    psp = false;
+                    lfs += 1;
+                } else if b.wrapping_sub(33) <= 93 {
+                    psp = false;
+                    has_non_ws = true;
+                } else {
+                    return None;
+                }
+            }
+            Some((lfs, psp, has_non_ws))
+        };
+
+        let samples: [u8; 10] = [
+            b' ', b'\n', b'a', b'Z', b'\t', b'\r', 0x00, 0x1F, 0x7F, 0x80,
+        ];
+        for allow_lf in [false, true] {
+            for rej_dd in [false, true] {
+                for rej_sl in [false, true] {
+                    for prev_sp in [false, true] {
+                        // Every byte 0..=255 in every lane.
+                        for lane in 0..8 {
+                            for b in 0u8..=255 {
+                                let mut buf = [b'a'; 8];
+                                buf[lane] = b;
+                                assert_eq!(
+                                    swar_ascii8_ok(
+                                        u64::from_le_bytes(buf),
+                                        allow_lf,
+                                        rej_dd,
+                                        rej_sl,
+                                        prev_sp
+                                    ),
+                                    scalar_spec(buf, allow_lf, rej_dd, rej_sl, prev_sp),
+                                    "lane={lane} b={b:#04x} flags=({allow_lf},{rej_dd},{rej_sl},{prev_sp})"
+                                );
+                            }
+                        }
+                        // Every adjacent pair at lane 0..1 and lane 6..7.
+                        for &a in &samples {
+                            for &b in &samples {
+                                for start in [0usize, 3, 6] {
+                                    let mut buf = [b'x'; 8];
+                                    buf[start] = a;
+                                    buf[start + 1] = b;
+                                    assert_eq!(
+                                        swar_ascii8_ok(
+                                            u64::from_le_bytes(buf),
+                                            allow_lf,
+                                            rej_dd,
+                                            rej_sl,
+                                            prev_sp
+                                        ),
+                                        scalar_spec(buf, allow_lf, rej_dd, rej_sl, prev_sp),
+                                        "pair=({a:#04x},{b:#04x}) start={start} flags=({allow_lf},{rej_dd},{rej_sl},{prev_sp})"
+                                    );
+                                }
+                            }
+                        }
+                        // Exhaustive 0..=255 x 0..=255 adjacent pairs at lane (0, 1).
+                        for a in 0u8..=255 {
+                            for b in 0u8..=255 {
+                                let buf = [a, b, b'x', b'x', b'x', b'x', b'x', b'x'];
+                                assert_eq!(
+                                    swar_ascii8_ok(
+                                        u64::from_le_bytes(buf),
+                                        allow_lf,
+                                        rej_dd,
+                                        rej_sl,
+                                        prev_sp
+                                    ),
+                                    scalar_spec(buf, allow_lf, rej_dd, rej_sl, prev_sp),
+                                    "exh_pair=({a:#04x},{b:#04x}) flags=({allow_lf},{rej_dd},{rej_sl},{prev_sp})"
+                                );
+                            }
+                        }
+                        // All-space and all-LF blocks (blank@1 soundness).
+                        for fill in [b' ', b'\n'] {
+                            let buf = [fill; 8];
+                            assert_eq!(
+                                swar_ascii8_ok(
+                                    u64::from_le_bytes(buf),
+                                    allow_lf,
+                                    rej_dd,
+                                    rej_sl,
+                                    prev_sp
+                                ),
+                                scalar_spec(buf, allow_lf, rej_dd, rej_sl, prev_sp)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "ivd-data",
+        feature = "pack-latin-text"
+    ))]
+    #[test]
+    fn latin1_c3_certificate_and_coverage_counters() {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let ed = Edition::U18_0_2026;
+        let skim = CompiledSkim::for_review(ed);
+        assert!(skim.certs.latin1_c3);
+        for cp in 0x0080u32..=0x00FF {
+            let ch = char::from_u32(cp).unwrap();
+            let in_c3 = cp != 0x00D7 && cp != 0x00F7 && cp >= 0x00C0;
+            if in_c3 {
+                assert!(
+                    ed.unicode().scalar_props(ch).is_grapheme_neutral(),
+                    "U+{cp:04X} not grapheme neutral"
+                );
+                let act = skim.lookup_bmp(cp);
+                assert!(
+                    act == SKIM_LETTER_BASE + SG_LATIN || act == SKIM_LETTER_DECOMP_BASE + SG_LATIN,
+                    "U+{cp:04X} unexpected skim class {act}"
+                );
+            }
+        }
+
+        SKIM_SWAR_ASCII8_HITS.store(0, Relaxed);
+        SKIM_LATIN1_C3_HITS.store(0, Relaxed);
+        let text = "T\u{00E4}m\u{00E4} on pitk\u{00E4} suomenkielinen lause, jossa on \u{00E4}\u{00E4}kk\u{00F6}si\u{00E4} ja v\u{00E4}limerkkej\u{00E4}.";
+        let res = skim.skim_boring_run(ed, text.as_bytes(), true, 0, None, None, true);
+        assert_eq!(res.consumed, text.len());
+        assert!(SKIM_SWAR_ASCII8_HITS.load(Relaxed) > 0);
+        assert!(SKIM_LATIN1_C3_HITS.load(Relaxed) > 0);
+
+        // All-space 8+ byte blocks under blank@1 must keep seen_non_ws == false.
+        let label = CompiledSkim::for_policy(
+            ed,
+            &crate::Repertoire::unrestricted(),
+            &PresetId::LABEL_V1.table(),
+        );
+        let sp16 = "                ";
+        let res_sp = label.skim_boring_run(ed, sp16.as_bytes(), true, 0, None, None, true);
+        assert!(!res_sp.seen_non_ws || res_sp.consumed < sp16.len());
     }
 }
