@@ -1,0 +1,17 @@
+#!/bin/sh
+# Disclosure hold: refuse pushes that would publish material matching .git/held-patterns
+# (unreported security-relevant reproducers). Remove a pattern once its report is made.
+patterns="$(git rev-parse --git-common-dir)/held-patterns"
+[ -s "$patterns" ] || exit 0
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$local_sha" = "$zero" ] && continue
+    if [ "$remote_sha" = "$zero" ]; then range="$local_sha --not --remotes"; else range="$remote_sha..$local_sha"; fi
+    # shellcheck disable=SC2086
+    if git log -p $range | grep -E -q -f "$patterns"; then
+        echo "pre-push: $local_ref contains held material listed in $patterns; not pushing." >&2
+        echo "pre-push: move it off this branch first (see notes_internal/disclosure)." >&2
+        exit 1
+    fi
+done
+exit 0

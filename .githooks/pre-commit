@@ -1,0 +1,29 @@
+#!/bin/sh
+# Refuse a commit whose staged Rust is not rustfmt-clean, so formatting lands with the change it
+# belongs to instead of in a later "apply rustfmt" commit. It formats the staged content of each
+# staged .rs file, not the working tree, so a partly staged file is judged by what is committed.
+# (rustfmt --check exits 0 on standard input even when it finds a difference, so the formatted
+# output is compared instead.) Fix with `cargo fmt --all` and stage the result. Enable with:
+#     git config core.hooksPath .githooks
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.rs')
+[ -n "$staged" ] || exit 0
+if ! command -v rustfmt >/dev/null 2>&1; then
+    echo "pre-commit: rustfmt not found; formatting not checked" >&2
+    exit 0
+fi
+scratch=$(mktemp -d) || exit 1
+trap 'rm -rf -- "$scratch"' EXIT
+bad=""
+for file in $staged; do
+    git show ":$file" > "$scratch/staged.rs"
+    if ! rustfmt --edition 2024 < "$scratch/staged.rs" > "$scratch/formatted.rs" 2>/dev/null \
+        || ! cmp -s "$scratch/staged.rs" "$scratch/formatted.rs"; then
+        bad="$bad
+    $file"
+    fi
+done
+if [ -n "$bad" ]; then
+    echo "pre-commit: not rustfmt-clean:$bad" >&2
+    echo "Run cargo fmt --all, stage the result and commit again." >&2
+    exit 1
+fi
