@@ -69,6 +69,13 @@ const DELAYED_BACKFILL_MIN: usize = 16;
 const BLOCK_MAX_SCALARS: u16 = 64;
 /// Sentinel `extra_idx` for a [`StreamFinding`] with no [`FindingExtra`].
 const NO_EXTRA: u32 = u32::MAX;
+#[cfg(test)]
+static REVIEW_WIDE_FLUSH_REENTER_HITS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+static REVIEW_MID_WORD_CONT_HITS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
 /// Minimum remaining bytes to re-enter the boring-run skim from Tier-2.
 const SKIM_REENTER_MIN: usize = 4;
 /// O(1) prefix cache limit for `first_scalars`.
@@ -2963,6 +2970,14 @@ impl ReviewStream {
             let mut open = dispatcher.open_wide_starts();
             while let Some(scalar) = chars.next() {
                 open = Self::step_scalar_tier2_parts(scalar, open, state, dispatcher, storage)?;
+                if let Some(skip_start) = skip_mid_word_start
+                    && !matches!(
+                        dispatcher.boring_skim_word_state(),
+                        Some(Some(w)) if w.start == skip_start
+                    )
+                {
+                    skip_mid_word_start = None;
+                }
                 let rem = chars.as_str();
                 if rem.len() >= SKIM_REENTER_MIN && text.len() - rem.len() >= skim_from {
                     // Flush settled narrow and wide findings so a rare finding does not lock out
@@ -2974,13 +2989,19 @@ impl ReviewStream {
                         let mut acct = Accounting::new(Some(storage));
                         state.flush_safe_narrow_wm(false, wm, &mut acct)?;
                     }
-                    if !state.open_wide_any
-                        && state.pending_outer_ws.is_none()
-                        && state.pending_wide_patches.is_empty()
-                        && (!state.wide_queue.is_empty() || state.wide_group.is_some())
-                    {
+                    if !state.wide_queue.is_empty() || state.wide_group.is_some() {
+                        let before_busy =
+                            !state.wide_queue.is_empty() || state.wide_group.is_some();
                         let mut acct = Accounting::new(Some(storage));
                         state.flush_safe_wide(false, true, &mut acct)?;
+                        #[cfg(test)]
+                        if before_busy && state.wide_queue.is_empty() && state.wide_group.is_none()
+                        {
+                            REVIEW_WIDE_FLUSH_REENTER_HITS
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        #[cfg(not(test))]
+                        let _ = before_busy;
                     }
                     if let Some(entry_word) = Self::skim_entry_word_parts(
                         state,
@@ -3621,16 +3642,31 @@ impl ReviewState {
         let Some(tail_ctx) = res.tail else {
             return (0, res.scanned);
         };
+        let mut same_word_cont: Option<BoringWord> = None;
         if let Some(pw) = prior_word {
-            // Only accept a mid-word entry if the skim crossed a word boundary so `pw` closed
-            // cleanly with zero mixed-script violation.
-            if res.word.is_some_and(|w| w.start == pw.start) {
-                return (0, res.scanned);
+            if let Some(bw) = res.word
+                && bw.start == pw.start
+            {
+                // Same-word mid-word bulk continuation: extend `word_a_info` in place when it is
+                // self-contained and matches `pw.start`.
+                if self
+                    .word_a_info
+                    .as_ref()
+                    .is_some_and(|wa| wa.start.dec_start == pw.start)
+                {
+                    same_word_cont = Some(bw);
+                    #[cfg(test)]
+                    REVIEW_MID_WORD_CONT_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                } else {
+                    return (0, res.scanned);
+                }
+            } else {
+                // Crossed a word boundary so `pw` closed cleanly with zero mixed-script violation.
+                self.open_wide_tracks[6] = None;
+                self.open_wide_any = false;
+                self.word_a_info = None;
+                self.delayed.clear_or_release(acct);
             }
-            self.open_wide_tracks[6] = None;
-            self.open_wide_any = false;
-            self.word_a_info = None;
-            self.delayed.clear_or_release(acct);
         }
         let consumed = res.consumed;
         let Some(slice) = rest.as_bytes().get(..consumed) else {
@@ -3670,78 +3706,136 @@ impl ReviewState {
             (prev_line, prev_col.saturating_add(count_u64))
         };
 
-        // Reconstruct trailing PendingBoringWord if the skim stopped mid-word.
-        if let Some(bw) = res.word {
-            let w_rel = bw.start.saturating_sub(base_dec);
-            let w_end_rel = consumed;
-            let w_last_end_rel = bw.last_end.saturating_sub(base_dec).min(w_end_rel);
-            let (mut w_line, mut w_col, mut w_scalar_idx, mut w_orig) =
-                (prev_line, prev_col, base_scalar, base_orig);
-            if let Some(prefix_s) = slice_str.get(..w_rel) {
-                for ch in prefix_s.chars() {
-                    w_scalar_idx = w_scalar_idx.saturating_add(1);
-                    if self.is_utf8 {
-                        w_orig = w_orig.saturating_add(ch.len_utf8() as u64);
-                    } else {
-                        w_orig = w_orig.saturating_add(scale);
+        let last_letter_snap_at = |end_rel: usize, min_rel: usize| -> Option<ScalarSnap> {
+            if end_rel <= min_rel {
+                return None;
+            }
+            let mut s = end_rel - 1;
+            while s > min_rel && (slice[s] & 0xC0) == 0x80 {
+                s -= 1;
+            }
+            let ch = slice_str.get(s..end_rel)?.chars().next()?;
+            let clen = ch.len_utf8();
+            let after_scalars = slice[s..consumed]
+                .iter()
+                .filter(|&&b| (b & 0xC0) != 0x80)
+                .count() as u64;
+            let lo = if self.is_utf8 { clen as u64 } else { scale };
+            let s_idx = base_scalar
+                .saturating_add(count_u64)
+                .saturating_sub(after_scalars);
+            let col = new_col.saturating_sub(after_scalars);
+            let orig_s = if self.is_utf8 {
+                base_orig.saturating_add(s as u64)
+            } else {
+                base_orig.saturating_add(
+                    count_u64
+                        .saturating_sub(after_scalars)
+                        .saturating_mul(scale),
+                )
+            };
+            Some(ScalarSnap {
+                scalar: ch,
+                dec_start: base_dec + s,
+                dec_end: base_dec + s + clen,
+                orig_start: orig_s,
+                orig_end: orig_s.saturating_add(lo),
+                scalar_idx: s_idx,
+                line: new_line,
+                column: col,
+                tag_idx: self.cum_tag_payloads,
+                vs_idx: self.cum_vs_bytes,
+            })
+        };
+
+        // Reconstruct trailing PendingBoringWord or extend `word_a_info` in O(word_len).
+        if let Some(bw) = same_word_cont {
+            if let Some(wa) = self.word_a_info.as_mut() {
+                let sbytes = slice_str.as_bytes();
+                debug_assert!(!sbytes.contains(&b'\n'));
+                if !wa.too_long && wa.len.saturating_add(sbytes.len()) <= WORD_PROBE_BYTES {
+                    let dst = &mut self.word_bufs[usize::from(wa.slot)];
+                    dst[wa.len..wa.len + sbytes.len()].copy_from_slice(sbytes);
+                    wa.len += sbytes.len();
+                } else {
+                    wa.too_long = true;
+                }
+                if usize::from(wa.start.first_scalars_len) < SCALARS_CAP {
+                    for ch in slice_str.chars() {
+                        if usize::from(wa.start.first_scalars_len) >= SCALARS_CAP {
+                            break;
+                        }
+                        wa.start.push_scalar(ch);
                     }
-                    if ch == '\n' {
-                        w_line = w_line.saturating_add(1);
-                        w_col = 1;
-                    } else {
-                        w_col = w_col.saturating_add(1);
+                }
+                if bw.last_end > base_dec {
+                    let w_last_end_rel = bw.last_end.saturating_sub(base_dec).min(consumed);
+                    if let Some(snap) = last_letter_snap_at(w_last_end_rel, 0) {
+                        wa.end = snap;
                     }
                 }
             }
-            if let Some(word_s) = slice_str.get(w_rel..w_end_rel) {
+            self.pending_boring_word = None;
+        } else if let Some(bw) = res.word {
+            let w_rel = bw.start.saturating_sub(base_dec).min(consumed);
+            let w_end_rel = consumed;
+            let w_last_end_rel = bw.last_end.saturating_sub(base_dec).min(w_end_rel);
+            if let Some(word_s) = slice_str.get(w_rel..w_end_rel)
+                && !word_s.is_empty()
+            {
+                let wbytes = word_s.as_bytes();
+                debug_assert!(!wbytes.contains(&b'\n'));
+                let word_scalars = wbytes.iter().filter(|&&b| (b & 0xC0) != 0x80).count() as u64;
+                let word_utf16 = word_scalars
+                    .saturating_add(wbytes.iter().filter(|&&b| (b & 0xF8) == 0xF0).count() as u64);
+                let w_line = new_line;
+                let w_col = new_col.saturating_sub(word_scalars);
+                let w_scalar_idx = base_scalar
+                    .saturating_add(count_u64)
+                    .saturating_sub(word_scalars);
+                let w_orig = if self.is_utf8 {
+                    base_orig.saturating_add(w_rel as u64)
+                } else {
+                    base_orig
+                        .saturating_add(count_u64.saturating_sub(word_utf16).saturating_mul(scale))
+                };
+
+                let (buf_len, too_long) = if wbytes.len() <= WORD_PROBE_BYTES {
+                    let dst = &mut self.word_bufs[usize::from(PENDING_WORD_SLOT)];
+                    dst[..wbytes.len()].copy_from_slice(wbytes);
+                    (wbytes.len(), false)
+                } else {
+                    (0, true)
+                };
+
                 let mut start_info = StartInfo::EMPTY;
-                let mut first = true;
-                let buf = &mut self.word_bufs[usize::from(PENDING_WORD_SLOT)];
-                let mut buf_len = 0usize;
-                let mut too_long = false;
-                let mut cur_dec = base_dec + w_rel;
-                let mut cur_orig = w_orig;
-                let mut cur_sidx = w_scalar_idx;
-                let mut cur_col = w_col;
-                let mut last_letter_snap = ScalarSnap::EMPTY;
+                let mut first_ch_opt = None;
                 for ch in word_s.chars() {
-                    let clen = ch.len_utf8();
-                    let lo = if self.is_utf8 { clen as u64 } else { scale };
-                    let snap = ScalarSnap {
-                        scalar: ch,
-                        dec_start: cur_dec,
-                        dec_end: cur_dec + clen,
-                        orig_start: cur_orig,
-                        orig_end: cur_orig.saturating_add(lo),
-                        scalar_idx: cur_sidx,
-                        line: w_line,
-                        column: cur_col,
-                        tag_idx: self.cum_tag_payloads,
-                        vs_idx: self.cum_vs_bytes,
-                    };
-                    if first {
-                        start_info = StartInfo::from_snap(snap);
-                        first = false;
-                    } else {
+                    if first_ch_opt.is_none() {
+                        let clen = ch.len_utf8();
+                        let lo = if self.is_utf8 { clen as u64 } else { scale };
+                        start_info = StartInfo::from_snap(ScalarSnap {
+                            scalar: ch,
+                            dec_start: base_dec + w_rel,
+                            dec_end: base_dec + w_rel + clen,
+                            orig_start: w_orig,
+                            orig_end: w_orig.saturating_add(lo),
+                            scalar_idx: w_scalar_idx,
+                            line: w_line,
+                            column: w_col,
+                            tag_idx: self.cum_tag_payloads,
+                            vs_idx: self.cum_vs_bytes,
+                        });
+                        first_ch_opt = Some(ch);
+                    } else if usize::from(start_info.first_scalars_len) < SCALARS_CAP {
                         start_info.push_scalar(ch);
-                    }
-                    let mut tmp = [0u8; 4];
-                    let enc = ch.encode_utf8(&mut tmp).as_bytes();
-                    if !too_long && buf_len + enc.len() <= WORD_PROBE_BYTES {
-                        buf[buf_len..buf_len + enc.len()].copy_from_slice(enc);
-                        buf_len += enc.len();
                     } else {
-                        too_long = true;
+                        break;
                     }
-                    if cur_dec + clen <= base_dec + w_last_end_rel {
-                        last_letter_snap = snap;
-                    }
-                    cur_dec += clen;
-                    cur_orig = cur_orig.saturating_add(lo);
-                    cur_sidx = cur_sidx.saturating_add(1);
-                    cur_col = cur_col.saturating_add(1);
                 }
-                if !first {
+                let last_letter_snap =
+                    last_letter_snap_at(w_last_end_rel, w_rel).unwrap_or(ScalarSnap::EMPTY);
+                if first_ch_opt.is_some() {
                     self.pending_boring_word = Some(PendingBoringWord {
                         word: bw,
                         start_info,
@@ -3752,6 +3846,8 @@ impl ReviewState {
                 } else {
                     self.pending_boring_word = None;
                 }
+            } else {
+                self.pending_boring_word = None;
             }
         } else {
             self.pending_boring_word = None;
@@ -3771,19 +3867,17 @@ impl ReviewState {
             tail_scalars += 1;
         }
         let (mut t_line, mut t_col) = if slice[tail_start..].contains(&b'\n') {
-            let mut l = prev_line;
-            let mut c = prev_col;
-            if let Some(pref) = slice_str.get(..tail_start) {
-                for ch in pref.chars() {
-                    if ch == '\n' {
-                        l = l.saturating_add(1);
-                        c = 1;
-                    } else {
-                        c = c.saturating_add(1);
-                    }
-                }
-            }
-            (l, c)
+            let lfs_in_tail = slice[tail_start..].iter().filter(|&&b| b == b'\n').count() as u64;
+            let tl = new_line.saturating_sub(lfs_in_tail);
+            let tc = if let Some(last_lf) = slice[..tail_start].iter().rposition(|&b| b == b'\n') {
+                1 + slice[last_lf + 1..tail_start]
+                    .iter()
+                    .filter(|&&b| (b & 0xC0) != 0x80)
+                    .count() as u64
+            } else {
+                prev_col.saturating_add(count_u64.saturating_sub(tail_scalars))
+            };
+            (tl, tc)
         } else {
             (new_line, new_col.saturating_sub(tail_scalars))
         };
@@ -3826,7 +3920,7 @@ impl ReviewState {
         }
 
         let first_char = slice_str.chars().next().unwrap_or(tail_ctx.last_char);
-        let trailing_word = self.materialize_pending_boring_word();
+        let trailing_word = same_word_cont.or_else(|| self.materialize_pending_boring_word());
         let first_starts = dispatcher.sync_after_boring_run(
             base_dec + consumed,
             &tail_ctx,
@@ -6279,7 +6373,7 @@ impl ReviewState {
             }
         }
         if let Some(group) = &self.wide_group
-            && (eof || group.end <= wm)
+            && (eof || group.end < wm || (group.end == wm && group.run_end.is_none()))
             && let Some(done) = self.wide_group.take()
         {
             let mut loc = done.finish()?;
@@ -6486,5 +6580,77 @@ mod review_surface_parity {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(differ.is_empty(), "{} texts differ:\n{shown}", differ.len());
+    }
+
+    #[test]
+    fn review_wide_flush_reenter_and_mid_word_cont_parity_and_coverage() {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        REVIEW_WIDE_FLUSH_REENTER_HITS.store(0, Relaxed);
+        REVIEW_MID_WORD_CONT_HITS.store(0, Relaxed);
+
+        let single_line = format!(
+            "{}finalword",
+            "The quick brown fox jumps over the lazy dog 0123456789. ".repeat(40)
+        );
+        let mark_line = format!(
+            "{}\u{0301}{}",
+            "abcdefg ".repeat(120),
+            "abcdefg ".repeat(240)
+        );
+        let cr_line = format!("{}\r{}", "abcdefg ".repeat(120), "abcdefg ".repeat(240));
+        let cyr_line = format!(
+            "{}\u{0430}{}",
+            "abcdefg ".repeat(120),
+            "abcdefg ".repeat(240)
+        );
+        let dbl_sp_line = format!("{}  {}", "abcdefg ".repeat(120), "abcdefg ".repeat(240));
+        // Long Latin word split across chunks + adversarial continuations.
+        let long_word = "supercalifragilisticexpialidocious".repeat(4);
+        let mw_cyr = format!("{long_word}\u{0430}x");
+        let mw_mark = format!("{long_word}\u{0301}x");
+        let mw_digit = format!("{long_word}1234567890{long_word}");
+        let mw_sep = format!("{long_word} after");
+        let trailing_u16 = format!("{}trailingword", "abcdefg ".repeat(100));
+
+        let cases: &[(&str, &[usize])] = &[
+            (&single_line, &[]),
+            (&single_line, &[13, 37, 256]),
+            (&mark_line, &[]),
+            (&cr_line, &[]),
+            (&cyr_line, &[]),
+            (&dbl_sp_line, &[]),
+            (&mw_cyr, &[1, 3, 20, 40, 60]),
+            (&mw_mark, &[1, 3, 20, 40, 60]),
+            (&mw_digit, &[1, 3, 20, 40, 60]),
+            (&mw_sep, &[1, 3, 20, 40, 60]),
+            (&long_word, &[1, 20, 30, 40]),
+            (&trailing_u16, &[]),
+        ];
+
+        for &(text, pat) in cases {
+            for &enc in &[
+                StreamEncoding::Utf8,
+                StreamEncoding::Utf16Le,
+                StreamEncoding::Utf16Be,
+            ] {
+                let expected = run_review_stream(text, enc, &[], false);
+                let got = run_review_stream(text, enc, pat, true);
+                assert_eq!(
+                    got,
+                    expected,
+                    "3A parity mismatch enc={enc:?} pat={pat:?} len={}",
+                    text.len()
+                );
+            }
+        }
+        assert!(
+            REVIEW_WIDE_FLUSH_REENTER_HITS.load(Relaxed) > 0,
+            "expected REVIEW_WIDE_FLUSH_REENTER_HITS > 0"
+        );
+        assert!(
+            REVIEW_MID_WORD_CONT_HITS.load(Relaxed) > 0,
+            "expected REVIEW_MID_WORD_CONT_HITS > 0"
+        );
     }
 }
