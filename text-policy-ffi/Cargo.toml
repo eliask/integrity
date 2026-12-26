@@ -25,7 +25,7 @@ describe = []
 # check, scalar names and batch admission. Without it, `tp_experimental_api(7)` returns NULL and
 # admission keeps working with every pack and emoji.
 experimental = ["describe", "text-policy/anatomy"]
-# Full non-algorithmic Unicode character name tables (~132 KB raw in WASM).
+# Full non-algorithmic Unicode character name tables (~162 KB raw in WASM).
 scalar-names = ["text-policy/scalar-names"]
 
 [dependencies]
