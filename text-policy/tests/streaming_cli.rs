@@ -456,18 +456,6 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
     assert_eq!(ref_w.status.code(), Some(1));
     assert!(ref_w.stdout.is_empty());
 
-    // --in-place on refusal leaves file untouched.
-    let bad_before = fs::read(&bad_path).unwrap();
-    let ref_ip = run_cli(&[
-        "--policy",
-        "prose@1",
-        "--in-place",
-        bad_path.to_str().unwrap(),
-    ]);
-    assert_eq!(ref_ip.status.code(), Some(1));
-    assert_eq!(fs::read(&bad_path).unwrap(), bad_before);
-    assert!(!has_temp_files(dir.path()));
-
     // --require-unchanged on > 64 KiB repaired file publishes nothing.
     let crlf_path = dir.path().join("crlf.txt");
     let crlf_reps = 5_000u64;
@@ -524,45 +512,70 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
     assert_eq!(cap_w.status.code(), Some(3));
     assert!(cap_w.stdout.is_empty());
 
-    // --in-place unchanged on > 64 KiB file preserves exact inode and mtime.
-    #[cfg(unix)]
-    let (ino_before, mtime_before) = {
-        use std::os::unix::fs::MetadataExt;
-        let m = fs::metadata(&clean_path).unwrap();
-        (m.ino(), m.modified().unwrap())
-    };
-    let ip_same = run_cli(&[
-        "--policy",
-        "source@1",
-        "--in-place",
-        clean_path.to_str().unwrap(),
-    ]);
-    assert_eq!(ip_same.status.code(), Some(0));
+    // Off Unix the build cannot see a file's other names, so --in-place refuses before checking
+    // and leaves the file as it was.
+    #[cfg(not(unix))]
+    {
+        let before = fs::read(&crlf_path).unwrap();
+        let refused = run_cli(&[
+            "--policy",
+            "prose@1",
+            "--in-place",
+            crlf_path.to_str().unwrap(),
+        ]);
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("cannot see a file's other names")
+        );
+        assert_eq!(fs::read(&crlf_path).unwrap(), before);
+        assert_eq!(before.len() as u64, crlf_len);
+        assert!(!has_temp_files(dir.path()));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+
+        // --in-place on refusal leaves file untouched.
+        let bad_before = fs::read(&bad_path).unwrap();
+        let ref_ip = run_cli(&[
+            "--policy",
+            "prose@1",
+            "--in-place",
+            bad_path.to_str().unwrap(),
+        ]);
+        assert_eq!(ref_ip.status.code(), Some(1));
+        assert_eq!(fs::read(&bad_path).unwrap(), bad_before);
+        assert!(!has_temp_files(dir.path()));
+
+        // --in-place unchanged on > 64 KiB file preserves exact inode and mtime.
+        let m = fs::metadata(&clean_path).unwrap();
+        let (ino_before, mtime_before) = (m.ino(), m.modified().unwrap());
+        let ip_same = run_cli(&[
+            "--policy",
+            "source@1",
+            "--in-place",
+            clean_path.to_str().unwrap(),
+        ]);
+        assert_eq!(ip_same.status.code(), Some(0));
         let m = fs::metadata(&clean_path).unwrap();
         assert_eq!(m.ino(), ino_before);
         assert_eq!(m.modified().unwrap(), mtime_before);
-    }
 
-    // --in-place with CRLF repair replaces atomically with exact repaired length.
-    let ip_rep = run_cli(&[
-        "--policy",
-        "prose@1",
-        "--in-place",
-        crlf_path.to_str().unwrap(),
-    ]);
-    assert_eq!(ip_rep.status.code(), Some(0));
-    assert_eq!(
-        fs::metadata(&crlf_path).unwrap().len(),
-        crlf_len - crlf_reps
-    );
-    assert!(!has_temp_files(dir.path()));
+        // --in-place with CRLF repair replaces atomically with exact repaired length.
+        let ip_rep = run_cli(&[
+            "--policy",
+            "prose@1",
+            "--in-place",
+            crlf_path.to_str().unwrap(),
+        ]);
+        assert_eq!(ip_rep.status.code(), Some(0));
+        assert_eq!(
+            fs::metadata(&crlf_path).unwrap().len(),
+            crlf_len - crlf_reps
+        );
+        assert!(!has_temp_files(dir.path()));
 
-    // Symlink and hard-link refusals preserved for --in-place.
-    #[cfg(unix)]
-    {
+        // Symlink and hard-link refusals preserved for --in-place.
         let sym = dir.path().join("sym.txt");
         std::os::unix::fs::symlink(&clean_path, &sym).unwrap();
         let sym_res = run_cli(&["--policy", "source@1", "--in-place", sym.to_str().unwrap()]);
