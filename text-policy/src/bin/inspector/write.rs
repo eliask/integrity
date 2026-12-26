@@ -1011,4 +1011,200 @@ mod tests {
         assert!(!dst.exists());
         assert!(!has_temp(&dir.0));
     }
+
+    #[test]
+    fn serializer_flushes_scratch_boundaries_and_tracks_lengths() {
+        let dir = TestDir::new("ser-flush");
+
+        // Exact output_limit equality succeeds.
+        let exact_dst = dir.0.join("exact.txt");
+        let mut ser = StagedSerializer::new(
+            StagedWriter::new_file(exact_dst.as_os_str(), false),
+            InputEncoding::Utf8,
+            false,
+            5,
+            false,
+        );
+        ser.write_utf8("hello").ok().unwrap();
+        assert_eq!(ser.emitted_bytes(), 5);
+        assert_eq!(ser.utf8_crlf_len(), 5);
+        ser.into_writer().ok().unwrap().finish_file().ok().unwrap();
+        assert_eq!(fs::read(&exact_dst).unwrap(), b"hello");
+
+        // UTF-8 with CRLF crossing the 4096-byte scratch buffer.
+        let utf8_dst = dir.0.join("utf8-crlf.txt");
+        let mut ser = StagedSerializer::new(
+            StagedWriter::new_file(utf8_dst.as_os_str(), true),
+            InputEncoding::Utf8,
+            true,
+            u64::MAX,
+            false,
+        );
+        let utf8_in = format!("{}\n\u{00E9}\n", "a".repeat(4095));
+        ser.write_utf8(&utf8_in).ok().unwrap();
+        let expected_utf8 = utf8_in.replace('\n', "\r\n");
+        assert_eq!(ser.emitted_bytes(), expected_utf8.len() as u64);
+        assert_eq!(ser.utf8_crlf_len(), expected_utf8.len() as u64);
+        ser.into_writer().ok().unwrap().finish_file().ok().unwrap();
+        assert_eq!(fs::read(&utf8_dst).unwrap(), expected_utf8.as_bytes());
+
+        // UTF-16LE and UTF-16BE with CRLF and surrogate pairs crossing the 4096-byte scratch.
+        for (name, enc) in [
+            ("le.bin", InputEncoding::Utf16Le),
+            ("be.bin", InputEncoding::Utf16Be),
+        ] {
+            let dst = dir.0.join(name);
+            let mut ser = StagedSerializer::new(
+                StagedWriter::new_file(dst.as_os_str(), true),
+                enc,
+                true,
+                u64::MAX,
+                false,
+            );
+            let text = format!("{}\n{}\u{1F600}\n", "b".repeat(2047), "c".repeat(2046));
+            ser.write_utf8(&text).ok().unwrap();
+            let expanded = text.replace('\n', "\r\n");
+            let expected: Vec<u8> = expanded
+                .encode_utf16()
+                .flat_map(|u| match enc {
+                    InputEncoding::Utf16Le => u.to_le_bytes(),
+                    _ => u.to_be_bytes(),
+                })
+                .collect();
+            assert_eq!(ser.emitted_bytes(), expected.len() as u64);
+            assert_eq!(ser.utf8_crlf_len(), expanded.len() as u64);
+            ser.into_writer().ok().unwrap().finish_file().ok().unwrap();
+            assert_eq!(fs::read(&dst).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn verify_file_hash_detects_length_and_content_changes() {
+        let dir = TestDir::new("verify-hash");
+        let path = dir.0.join("f.bin");
+        let data = b"abcdef";
+        fs::write(&path, data).unwrap();
+        let id = Identity::of(&fs::metadata(&path).unwrap());
+        let mut h = Sha256::new();
+        h.update(data);
+        let sha = h.finalize();
+        let mut buf = [0u8; 4];
+
+        assert!(verify_file_hash(
+            &path,
+            id,
+            data.len() as u64,
+            &sha,
+            &mut buf
+        ));
+        // Wrong expected length (shorter & longer).
+        assert!(!verify_file_hash(&path, id, 5, &sha, &mut buf));
+        assert!(!verify_file_hash(&path, id, 7, &sha, &mut buf));
+        // Same length, flipped byte.
+        let mut bad_sha = sha;
+        bad_sha[0] ^= 1;
+        assert!(!verify_file_hash(
+            &path,
+            id,
+            data.len() as u64,
+            &bad_sha,
+            &mut buf
+        ));
+    }
+
+    #[test]
+    fn check_destination_and_to_file_reject_unsafe_targets() {
+        let dir = TestDir::new("dest");
+        let input = dir.0.join("in.txt");
+        let existing = dir.0.join("out.txt");
+        let subdir = dir.0.join("sub");
+        fs::write(&input, b"abc").unwrap();
+        fs::write(&existing, b"old").unwrap();
+        fs::create_dir(&subdir).unwrap();
+
+        // Directory refused.
+        assert!(
+            check_destination("-o", subdir.as_os_str(), true, input.as_os_str(), "same")
+                .is_err_and(|e| e.contains("is a directory"))
+        );
+        // Existing without --overwrite refused.
+        assert!(
+            check_destination("-o", existing.as_os_str(), false, input.as_os_str(), "same")
+                .is_err_and(|e| e.contains("--overwrite"))
+        );
+        // Same file as input refused.
+        assert!(
+            check_destination("-o", input.as_os_str(), true, input.as_os_str(), "is input")
+                .is_err_and(|e| e.contains("is input"))
+        );
+        // to_file refuses existing without overwrite and succeeds with overwrite.
+        assert!(
+            to_file(existing.as_os_str(), b"new", false)
+                .is_err_and(|e| e.message.contains("--overwrite"))
+        );
+        assert_eq!(fs::read(&existing).unwrap(), b"old");
+        to_file(existing.as_os_str(), b"new", true).ok().unwrap();
+        assert_eq!(fs::read(&existing).unwrap(), b"new");
+        // Temporary::create_in retries past an existing collision.
+        let pid = std::process::id();
+        let next_seq = TEMP_SEQ.load(Ordering::Relaxed);
+        let collider = dir.0.join(format!("p-{pid}-{next_seq}-0"));
+        fs::write(&collider, b"keep").unwrap();
+        let (temp, _) = Temporary::create_in(&dir.0, OsStr::new("p-"), false).unwrap();
+        assert_ne!(temp.path, collider);
+        drop(temp);
+        assert_eq!(fs::read(&collider).unwrap(), b"keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_destination_and_in_place_enforce_unix_links_and_identity() {
+        let dir = TestDir::new("dest-unix");
+        let input = dir.0.join("in.txt");
+        let link = dir.0.join("in-hardlink.txt");
+        let sym = dir.0.join("sym.txt");
+        fs::write(&input, b"abc").unwrap();
+        fs::hard_link(&input, &link).unwrap();
+        std::os::unix::fs::symlink(&input, &sym).unwrap();
+
+        let id_in = Identity::of(&fs::metadata(&input).unwrap());
+        let id_link = Identity::of(&fs::metadata(&link).unwrap());
+        assert!(id_in.same_file(id_link));
+
+        assert!(
+            check_destination("-o", sym.as_os_str(), true, input.as_os_str(), "same")
+                .is_err_and(|e| e.contains("symbolic link"))
+        );
+        assert!(
+            check_destination("-o", link.as_os_str(), true, input.as_os_str(), "is input")
+                .is_err_and(|e| e.contains("is input"))
+        );
+        let other = dir.0.join("other.txt");
+        fs::write(&other, b"xyz").unwrap();
+        let id_other = Identity::of(&fs::metadata(&other).unwrap());
+        assert!(!id_in.same_file(id_other));
+        assert!(
+            check_destination("-o", link.as_os_str(), true, other.as_os_str(), "same")
+                .is_err_and(|e| e.contains("hard links"))
+        );
+
+        // verify_file_hash detects inode change even when bytes are identical.
+        let mut h = Sha256::new();
+        h.update(b"abc");
+        let sha = h.finalize();
+        let mut buf = [0u8; 8];
+        assert!(!verify_file_hash(&other, id_in, 3, &sha, &mut buf));
+
+        // in_place replaces when unchanged and refuses when modified concurrently.
+        in_place(other.as_os_str(), b"xyz", id_other, b"XYZ")
+            .ok()
+            .unwrap();
+        assert_eq!(fs::read(&other).unwrap(), b"XYZ");
+        let id_new = Identity::of(&fs::metadata(&other).unwrap());
+        assert!(
+            in_place(other.as_os_str(), b"xyz", id_new, b"BAD")
+                .is_err_and(|e| e.message.contains("changed while it was checked"))
+        );
+        assert_eq!(fs::read(&other).unwrap(), b"XYZ");
+    }
 }
