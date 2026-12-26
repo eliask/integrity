@@ -952,6 +952,35 @@ pub(super) fn pass_words(out: &mut impl Write, label: &str, repairs: u64) -> fmt
     }
 }
 
+/// Pre-rendered JSON fragments for `json_policy` (`detail = true` and `detail = false`), built
+/// once per process and shared read-only across all worker threads.
+#[derive(Clone)]
+pub(super) struct PolicyJsonCache {
+    full: String,
+    brief: String,
+}
+
+impl PolicyJsonCache {
+    pub(super) fn new(policy: &Policy) -> Self {
+        let mut full = String::new();
+        let _ = json_policy(&mut full, policy, Cut::FULL);
+        let mut brief = String::new();
+        let _ = json_policy(
+            &mut brief,
+            policy,
+            Cut {
+                detail: false,
+                items: 0,
+            },
+        );
+        Self { full, brief }
+    }
+
+    fn get(&self, detail: bool) -> &str {
+        if detail { &self.full } else { &self.brief }
+    }
+}
+
 /// `,"policy":{"edition":"ID","policy_string":"tp1:..."}`, with the edition's data versions and
 /// the decoded repertoire, rules, limits and BOM handling as optional detail.
 fn json_policy(out: &mut impl Write, policy: &Policy, cut: Cut) -> fmt::Result {
@@ -2331,11 +2360,43 @@ pub(super) fn json_admission(
     places: Option<Option<&ChangedFile>>,
     ctx: &mut Context<'_>,
 ) -> fmt::Result {
+    json_admission_cached(
+        out,
+        args,
+        cut,
+        policy,
+        None,
+        admission,
+        whole_input,
+        snippets,
+        output,
+        places,
+        ctx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn json_admission_cached(
+    out: &mut impl Write,
+    args: &Args,
+    cut: Cut,
+    policy: &Policy,
+    policy_json: Option<&PolicyJsonCache>,
+    admission: AdmissionData<'_>,
+    whole_input: Option<&[u8]>,
+    snippets: &BTreeMap<u64, BoundedSnippet>,
+    output: bool,
+    places: Option<Option<&ChangedFile>>,
+    ctx: &mut Context<'_>,
+) -> fmt::Result {
     let style = Style {
         edition: policy.edition(),
         ascii: true,
     };
-    json_policy(out, policy, cut)?;
+    match policy_json {
+        Some(cache) => out.write_str(cache.get(cut.detail()))?,
+        None => json_policy(out, policy, cut)?,
+    }
     match admission {
         AdmissionData::Whole(Admission::Pass(a)) => {
             let pass = PassView::from_whole(a);
@@ -2439,6 +2500,7 @@ pub(super) struct AdmissionReport<'a> {
     pub(super) source: &'a Source<'a>,
     pub(super) head_bytes: &'a [u8],
     pub(super) policy: &'a Policy,
+    pub(super) policy_json: Option<&'a PolicyJsonCache>,
     pub(super) admission: AdmissionData<'a>,
     pub(super) checks: Option<&'a (EndMode, Option<EndFinding>)>,
     pub(super) written: Written<'a>,
@@ -3656,11 +3718,12 @@ pub(super) fn admission(
     report(out, args, head, &source.paths(), |out, args, cut| {
         let mut ctx = report_of.make_context(args, true);
         if args.format.json() {
-            json_admission(
+            json_admission_cached(
                 out,
                 args,
                 cut,
                 policy,
+                report_of.policy_json,
                 *admission,
                 whole.map(|w| w.input),
                 snippets,

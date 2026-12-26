@@ -497,6 +497,7 @@ enum Check {
         policy: Box<Policy>,
         label: String,
         recipe: Option<Box<Recipe>>,
+        json_cache: Box<render::PolicyJsonCache>,
     },
     Target(terminal::Direction, Edition),
 }
@@ -2311,22 +2312,26 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 return Err(requires_policy("clean").into());
             }
             let Selected { policy, label } = selectors.build()?;
+            let json_cache = Box::new(render::PolicyJsonCache::new(&policy));
             let recipe = Recipe::new(policy.edition(), std::mem::take(&mut transforms))
                 .map_err(|error| CliError::usage(format!("clean: {error}")))?;
             Operation::Batch(Check::Policy {
                 policy,
                 label,
                 recipe: Some(Box::new(recipe)),
+                json_cache,
             })
         }
         "measure" => Operation::Batch(Check::Measure(selected_edition()?)),
         "inspect" => Operation::Batch(Check::Inspect(selected_edition()?)),
         _ if has_policy => {
             let Selected { policy, label } = selectors.build()?;
+            let json_cache = Box::new(render::PolicyJsonCache::new(&policy));
             Operation::Batch(Check::Policy {
                 policy,
                 label,
                 recipe: None,
+                json_cache,
             })
         }
         _ => {
@@ -3695,21 +3700,54 @@ fn review_note_stream_file(
 
 /// Check `file` against `policy`, after `recipe`'s transforms for a cleaning: write the accepted
 /// bytes where asked, and report.
+fn discard_report(args: &Args) -> bool {
+    args.quiet && args.report_bytes >= render::MANDATORY_BOUND && args.writing != Writing::Stdout
+}
+
+fn can_skip_clean_text(args: &Args, is_measure: bool) -> bool {
+    !is_measure
+        && args.format == Format::Text
+        && args.is_batch()
+        && !args.quiet
+        && args.report_bytes >= render::MANDATORY_BOUND
+        && args.writing == Writing::None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_admission(
     out: &mut render::Output,
     args: &Args,
     label: &str,
     policy: &Policy,
+    policy_json: &render::PolicyJsonCache,
     recipe: Option<&Recipe>,
     source: &Source<'_>,
     stdout: Option<&mut Stdout>,
     read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
     if recipe.is_none() {
-        return run_admission_maybe_stream(out, args, label, policy, source, stdout, read_buf);
+        return run_admission_maybe_stream(
+            out,
+            args,
+            label,
+            policy,
+            policy_json,
+            source,
+            stdout,
+            read_buf,
+        );
     }
-    run_admission_whole(out, args, label, policy, recipe, source, stdout, None)
+    run_admission_whole(
+        out,
+        args,
+        label,
+        policy,
+        policy_json,
+        recipe,
+        source,
+        stdout,
+        None,
+    )
 }
 
 /// Open once in the reused 64 KiB buffer: files <= 64 KiB use the whole-slice `AdmitEngine`
@@ -3722,6 +3760,7 @@ fn run_admission_maybe_stream(
     args: &Args,
     label: &str,
     policy: &Policy,
+    policy_json: &render::PolicyJsonCache,
     source: &Source<'_>,
     stdout: Option<&mut Stdout>,
     read_buf: &mut Vec<u8>,
@@ -3762,13 +3801,24 @@ fn run_admission_maybe_stream(
             args,
             label,
             policy,
+            policy_json,
             None,
             source,
             stdout,
             Some((input, identity)),
         );
     }
-    run_admission_stream(out, args, label, policy, source, stdout, opened, read_buf)
+    run_admission_stream(
+        out,
+        args,
+        label,
+        policy,
+        policy_json,
+        source,
+        stdout,
+        opened,
+        read_buf,
+    )
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -3777,6 +3827,7 @@ fn run_admission_stream(
     args: &Args,
     label: &str,
     policy: &Policy,
+    policy_json: &render::PolicyJsonCache,
     source: &Source<'_>,
     stdout: Option<&mut Stdout>,
     mut opened: OpenedStream,
@@ -4086,7 +4137,10 @@ fn run_admission_stream(
         }
     }
 
-    let snippets = if !source.stdin && !targets.is_empty() {
+    let snippets = if !source.stdin
+        && !targets.is_empty()
+        && (!discard_report(args) || source.changed.is_some())
+    {
         let shown_mode = match args.format {
             Format::Github | Format::Sarif => shown::Shown::BROWSER,
             _ => shown::Shown {
@@ -4293,6 +4347,7 @@ fn run_admission_stream(
                         source,
                         head_bytes: &head_bytes,
                         policy,
+                        policy_json: Some(policy_json),
                         admission: render::AdmissionData::Stream(&admission),
                         checks: checks.as_ref(),
                         written: render::Written::Nothing,
@@ -4340,21 +4395,33 @@ fn run_admission_stream(
     }
 
     let has_review_note = review_note.is_some();
-    let head = head.with_status(status);
-    let rep = render::AdmissionReport {
-        source,
-        head_bytes: &head_bytes,
-        policy,
-        admission: render::AdmissionData::Stream(&admission),
-        checks: checks.as_ref(),
-        written,
-        snippets: &snippets,
-        stdin_large: source.stdin,
-        changed,
-        review: review_note,
-        whole: None,
+    let repaired = status == Status::Pass && repair_total > 0;
+    let skip_render = discard_report(args)
+        || (can_skip_clean_text(args, false)
+            && status == Status::Pass
+            && !file_finding
+            && !repaired
+            && !has_review_note);
+    let status = if skip_render {
+        status
+    } else {
+        let head = head.with_status(status);
+        let rep = render::AdmissionReport {
+            source,
+            head_bytes: &head_bytes,
+            policy,
+            policy_json: Some(policy_json),
+            admission: render::AdmissionData::Stream(&admission),
+            checks: checks.as_ref(),
+            written,
+            snippets: &snippets,
+            stdin_large: source.stdin,
+            changed,
+            review: review_note,
+            whole: None,
+        };
+        render::admission(out, args, head, &rep)?
     };
-    let status = render::admission(out, args, head, &rep)?;
     Ok(Checked {
         status,
         file_finding,
@@ -4374,6 +4441,7 @@ fn run_admission_whole(
     args: &Args,
     label: &str,
     policy: &Policy,
+    policy_json: &render::PolicyJsonCache,
     recipe: Option<&Recipe>,
     source: &Source<'_>,
     stdout: Option<&mut Stdout>,
@@ -4702,6 +4770,7 @@ fn run_admission_whole(
                             source,
                             head_bytes: &input,
                             policy,
+                            policy_json: Some(policy_json),
                             admission: render::AdmissionData::Whole(admission),
                             checks: checks.as_ref(),
                             written: render::Written::Nothing,
@@ -4759,42 +4828,55 @@ fn run_admission_whole(
             }
         }
     }
-    let head = head.with_status(status);
-    let hint = match admission {
-        // Only a text report shows the hint, but under a small report cap every format must
-        // know the text report's size.
-        Admission::Refuse(refused)
-            if args.format == Format::Text || args.report_bytes < render::MANDATORY_BOUND =>
-        {
-            suggest(args, policy, refused, source, &input, recipe)
-        }
-        _ => None,
-    };
+    let repaired = status == Status::Pass
+        && matches!(admission, Admission::Pass(accepted) if differs(accepted));
     let has_review_note = review_note.is_some();
-    let empty_snippets = std::collections::BTreeMap::new();
-    let report = render::AdmissionReport {
-        source,
-        head_bytes: &input,
-        policy,
-        admission: render::AdmissionData::Whole(admission),
-        checks: checks.as_ref(),
-        written,
-        snippets: &empty_snippets,
-        stdin_large: false,
-        changed,
-        review: review_note,
-        whole: Some(render::WholeContext {
-            input: &input,
-            recipe,
-            proposed: cleaned.map(|cleaned| cleaned.transformed()),
-            original,
-            signature,
-            changes: net.as_ref(),
-            empty_changes,
-            hint: hint.as_ref(),
-        }),
+    let skip_render = discard_report(args)
+        || (can_skip_clean_text(args, false)
+            && status == Status::Pass
+            && !file_finding
+            && !repaired
+            && !has_review_note);
+    let status = if skip_render {
+        status
+    } else {
+        let head = head.with_status(status);
+        let hint = match admission {
+            // Only a text report shows the hint, but under a small report cap every format must
+            // know the text report's size.
+            Admission::Refuse(refused)
+                if args.format == Format::Text || args.report_bytes < render::MANDATORY_BOUND =>
+            {
+                suggest(args, policy, refused, source, &input, recipe)
+            }
+            _ => None,
+        };
+        let empty_snippets = std::collections::BTreeMap::new();
+        let report = render::AdmissionReport {
+            source,
+            head_bytes: &input,
+            policy,
+            policy_json: Some(policy_json),
+            admission: render::AdmissionData::Whole(admission),
+            checks: checks.as_ref(),
+            written,
+            snippets: &empty_snippets,
+            stdin_large: false,
+            changed,
+            review: review_note,
+            whole: Some(render::WholeContext {
+                input: &input,
+                recipe,
+                proposed: cleaned.map(|cleaned| cleaned.transformed()),
+                original,
+                signature,
+                changes: net.as_ref(),
+                empty_changes,
+                hint: hint.as_ref(),
+            }),
+        };
+        render::admission(out, args, head, &report)?
     };
-    let status = render::admission(out, args, head, &report)?;
     Ok(Checked {
         status,
         file_finding,
@@ -4802,8 +4884,7 @@ fn run_admission_whole(
         undecided: changed
             .filter(|changed| changed.reported == 0)
             .and_then(|changed| changed.undecided),
-        repaired: status == Status::Pass
-            && matches!(admission, Admission::Pass(accepted) if differs(accepted)),
+        repaired,
         has_review_note,
     })
 }
@@ -5116,34 +5197,46 @@ fn run_review(
                     text_policy::inspection::review::Outcome::Clear => Status::Clear,
                     _ => Status::Attention,
                 };
-                let report = render::ReviewReport {
-                    source,
-                    full_input: Some(input),
-                    head_bytes: input,
-                    lines,
-                    has_line_break,
-                    request: &request,
-                    result: Ok(&review),
-                    checks: checks.as_ref(),
-                    snippets: &empty_snippets,
-                    stdin_large: false,
-                };
-                render::review(out, args, head.with_status(status), &report)?
+                if discard_report(args)
+                    || (can_skip_clean_text(args, false)
+                        && status == Status::Clear
+                        && !file_finding)
+                {
+                    status
+                } else {
+                    let report = render::ReviewReport {
+                        source,
+                        full_input: Some(input),
+                        head_bytes: input,
+                        lines,
+                        has_line_break,
+                        request: &request,
+                        result: Ok(&review),
+                        checks: checks.as_ref(),
+                        snippets: &empty_snippets,
+                        stdin_large: false,
+                    };
+                    render::review(out, args, head.with_status(status), &report)?
+                }
             }
             Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
-                let report = render::ReviewReport {
-                    source,
-                    full_input: Some(input),
-                    head_bytes: input,
-                    lines,
-                    has_line_break,
-                    request: &request,
-                    result: Err((&failure, ingress)),
-                    checks: checks.as_ref(),
-                    snippets: &empty_snippets,
-                    stdin_large: false,
-                };
-                render::review(out, args, head.with_status(Status::Invalid), &report)?
+                if discard_report(args) {
+                    Status::Invalid
+                } else {
+                    let report = render::ReviewReport {
+                        source,
+                        full_input: Some(input),
+                        head_bytes: input,
+                        lines,
+                        has_line_break,
+                        request: &request,
+                        result: Err((&failure, ingress)),
+                        checks: checks.as_ref(),
+                        snippets: &empty_snippets,
+                        stdin_large: false,
+                    };
+                    render::review(out, args, head.with_status(Status::Invalid), &report)?
+                }
             }
             Err(error) => {
                 return Ok(Checked {
@@ -5231,99 +5324,114 @@ fn run_review(
                 text_policy::inspection::review::Outcome::Clear => Status::Clear,
                 _ => Status::Attention,
             };
-            let mut targets = Vec::new();
-            let mut marked = Vec::new();
-            let mut after_starts = Vec::new();
-            let want_excerpt = args.detail && args.format == Format::Text;
-            if want_excerpt {
-                for loc in review.locations().items() {
-                    let r = loc.location();
-                    let range = (r.start as u64)..(r.end as u64);
-                    if loc.reason() == text_policy::inspection::review::Reason::DirectionOverride {
-                        after_starts.push(range.start);
-                    }
-                    marked.push(range.clone());
-                    targets.push(range);
-                }
-            }
-            if let Some((_, Some(found))) = &checks {
-                targets.push(found.span.clone());
-                if !found.span.is_empty() {
-                    marked.push(found.span.clone());
-                }
-            }
-            let snippets = if !source.stdin && !targets.is_empty() {
-                let shown_mode = match args.format {
-                    Format::Github | Format::Sarif => shown::Shown::BROWSER,
-                    _ => shown::Shown {
-                        raw: args.raw_unicode,
-                    },
-                };
-                diagnostic::resolve_snippets(
-                    source.path,
-                    args.encoding,
-                    &targets,
-                    &marked,
-                    want_excerpt,
-                    &after_starts,
-                    shown_mode,
-                    read_buf,
-                )
+            if discard_report(args)
+                || (can_skip_clean_text(args, false) && status == Status::Clear && !file_finding)
+            {
+                status
             } else {
-                std::collections::BTreeMap::new()
-            };
-            let rep = render::ReviewReport {
-                source,
-                full_input: None,
-                head_bytes: &head_bytes,
-                lines,
-                has_line_break,
-                request: &request,
-                result: Ok(&review),
-                checks: checks.as_ref(),
-                snippets: &snippets,
-                stdin_large: source.stdin,
-            };
-            render::review(out, args, head.with_status(status), &rep)?
+                let mut targets = Vec::new();
+                let mut marked = Vec::new();
+                let mut after_starts = Vec::new();
+                let want_excerpt = args.detail && args.format == Format::Text;
+                if want_excerpt {
+                    for loc in review.locations().items() {
+                        let r = loc.location();
+                        let range = (r.start as u64)..(r.end as u64);
+                        if loc.reason()
+                            == text_policy::inspection::review::Reason::DirectionOverride
+                        {
+                            after_starts.push(range.start);
+                        }
+                        marked.push(range.clone());
+                        targets.push(range);
+                    }
+                }
+                if let Some((_, Some(found))) = &checks {
+                    targets.push(found.span.clone());
+                    if !found.span.is_empty() {
+                        marked.push(found.span.clone());
+                    }
+                }
+                let snippets = if !source.stdin
+                    && !targets.is_empty()
+                    && (!discard_report(args) || source.changed.is_some())
+                {
+                    let shown_mode = match args.format {
+                        Format::Github | Format::Sarif => shown::Shown::BROWSER,
+                        _ => shown::Shown {
+                            raw: args.raw_unicode,
+                        },
+                    };
+                    diagnostic::resolve_snippets(
+                        source.path,
+                        args.encoding,
+                        &targets,
+                        &marked,
+                        want_excerpt,
+                        &after_starts,
+                        shown_mode,
+                        read_buf,
+                    )
+                } else {
+                    std::collections::BTreeMap::new()
+                };
+                let rep = render::ReviewReport {
+                    source,
+                    full_input: None,
+                    head_bytes: &head_bytes,
+                    lines,
+                    has_line_break,
+                    request: &request,
+                    result: Ok(&review),
+                    checks: checks.as_ref(),
+                    snippets: &snippets,
+                    stdin_large: source.stdin,
+                };
+                render::review(out, args, head.with_status(status), &rep)?
+            }
         }
         Ok(ReviewOutcome::InvalidEncoding(failure, ingress)) => {
-            let mut targets = Vec::new();
-            let mut marked = Vec::new();
-            let fail_range = (failure.location().start as u64)..(failure.location().end as u64);
-            targets.push(fail_range.clone());
-            marked.push(fail_range);
-            if let Some((_, Some(found))) = &checks {
-                targets.push(found.span.clone());
-            }
-            let snippets = if !source.stdin {
-                diagnostic::resolve_snippets(
-                    source.path,
-                    args.encoding,
-                    &targets,
-                    &marked,
-                    args.detail && args.format == Format::Text,
-                    &[],
-                    shown::Shown {
-                        raw: args.raw_unicode,
-                    },
-                    read_buf,
-                )
+            if discard_report(args) {
+                Status::Invalid
             } else {
-                std::collections::BTreeMap::new()
-            };
-            let rep = render::ReviewReport {
-                source,
-                full_input: None,
-                head_bytes: &head_bytes,
-                lines,
-                has_line_break,
-                request: &request,
-                result: Err((&failure, ingress)),
-                checks: checks.as_ref(),
-                snippets: &snippets,
-                stdin_large: source.stdin,
-            };
-            render::review(out, args, head.with_status(Status::Invalid), &rep)?
+                let mut targets = Vec::new();
+                let mut marked = Vec::new();
+                let fail_range = (failure.location().start as u64)..(failure.location().end as u64);
+                targets.push(fail_range.clone());
+                marked.push(fail_range);
+                if let Some((_, Some(found))) = &checks {
+                    targets.push(found.span.clone());
+                }
+                let snippets = if !source.stdin {
+                    diagnostic::resolve_snippets(
+                        source.path,
+                        args.encoding,
+                        &targets,
+                        &marked,
+                        args.detail && args.format == Format::Text,
+                        &[],
+                        shown::Shown {
+                            raw: args.raw_unicode,
+                        },
+                        read_buf,
+                    )
+                } else {
+                    std::collections::BTreeMap::new()
+                };
+                let rep = render::ReviewReport {
+                    source,
+                    full_input: None,
+                    head_bytes: &head_bytes,
+                    lines,
+                    has_line_break,
+                    request: &request,
+                    result: Err((&failure, ingress)),
+                    checks: checks.as_ref(),
+                    snippets: &snippets,
+                    stdin_large: source.stdin,
+                };
+                render::review(out, args, head.with_status(Status::Invalid), &rep)?
+            }
         }
         Err(error) => {
             return Ok(Checked {
@@ -5378,6 +5486,9 @@ fn run_measure(
         let empty_snippets = std::collections::BTreeMap::new();
         return match result {
             Ok(counts) => {
+                if discard_report(args) {
+                    return Ok(Status::Pass);
+                }
                 let rep = render::MeasureReport {
                     edition,
                     source,
@@ -5390,6 +5501,9 @@ fn run_measure(
                 Ok(render::measure(out, args, head, &rep)?)
             }
             Err(failure) => {
+                if discard_report(args) {
+                    return Ok(Status::Invalid);
+                }
                 let head = head.with_status(Status::Invalid);
                 let rep = render::MeasureReport {
                     edition,
@@ -5461,6 +5575,9 @@ fn run_measure(
     };
     match result {
         Ok(counts) => {
+            if discard_report(args) {
+                return Ok(Status::Pass);
+            }
             let empty_snippets = std::collections::BTreeMap::new();
             let rep = render::MeasureReport {
                 edition,
@@ -5474,6 +5591,9 @@ fn run_measure(
             Ok(render::measure(out, args, head, &rep)?)
         }
         Err(failure) => {
+            if discard_report(args) {
+                return Ok(Status::Invalid);
+            }
             let range = failure.range();
             let snippets = if !source.stdin {
                 diagnostic::resolve_snippets(
@@ -5601,11 +5721,13 @@ fn run_one(
             policy,
             label,
             recipe,
+            json_cache,
         } => run_admission(
             out,
             args,
             label,
             policy,
+            json_cache,
             recipe.as_deref(),
             source,
             stdout,
@@ -5856,8 +5978,10 @@ fn finalize_slot(
             }
         }
         Err(Failure::Skipped(reason)) => {
-            out = render::Output::new(usize::MAX);
-            render::skipped(&mut out, args, check, source, &reason);
+            if !discard_report(args) {
+                out = render::Output::new(usize::MAX);
+                render::skipped(&mut out, args, check, source, &reason);
+            }
             SlotResult {
                 path,
                 listed,
@@ -5876,8 +6000,10 @@ fn finalize_slot(
             }
         }
         Err(Failure::Input(problem)) => {
-            out = render::Output::new(usize::MAX);
-            render::input_error(&mut out, args, check, source, &problem);
+            if !discard_report(args) {
+                out = render::Output::new(usize::MAX);
+                render::input_error(&mut out, args, check, source, &problem);
+            }
             let stderr_line = (args.format == Format::Text)
                 .then(|| format!("{}: {}", source.display, cut_message(&problem.message)));
             let missing_listed = problem.missing && listed;
