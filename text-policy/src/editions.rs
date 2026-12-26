@@ -38,6 +38,8 @@ pub(crate) struct PolicyTables {
     pub(crate) word_script_groups: &'static [ScriptSet],
     pub(crate) joining_scripts: ScriptSet,
     pub(crate) unspaced_scripts: ScriptSet,
+    /// The scripts the rules name, resolved once for the edition.
+    pub(crate) scripts: NamedScripts,
     pub(crate) shared_symbols: &'static str,
     #[cfg(feature = "pack-arabic-script")]
     pub(crate) arabic_script_letters: &'static [(u32, u32, bool)],
@@ -122,6 +124,65 @@ impl InstalledEdition {
         );
         Self { unicode, tables }
     }
+}
+
+/// The scripts that rules and the review name in their definitions, resolved for one edition when
+/// the crate compiles, so no per-scalar test looks a script up by name. A name the edition lacks
+/// resolves to no script, so the test it belongs to never holds under that edition.
+#[derive(Clone, Copy)]
+pub(crate) struct NamedScripts {
+    pub(crate) arabic: ScriptSet,
+    pub(crate) bengali: ScriptSet,
+    pub(crate) cyrillic: ScriptSet,
+    pub(crate) egyptian: ScriptSet,
+    pub(crate) greek: ScriptSet,
+    pub(crate) hebrew: ScriptSet,
+    pub(crate) latin: ScriptSet,
+    pub(crate) ogham: ScriptSet,
+    pub(crate) ol_chiki: ScriptSet,
+    pub(crate) sinhala: ScriptSet,
+    /// Han, Hiragana, Katakana, Hangul and Bopomofo.
+    pub(crate) cjk: ScriptSet,
+    /// Thai, Khmer, Lao and Myanmar, written without spaces between words.
+    pub(crate) southeast_asian: ScriptSet,
+    /// Han, Hiragana and Katakana.
+    pub(crate) japanese: ScriptSet,
+    /// Hiragana and Katakana.
+    pub(crate) kana: ScriptSet,
+}
+
+impl NamedScripts {
+    const fn resolve(unicode: bounded_unicode::Edition) -> Self {
+        Self {
+            arabic: named_scripts(unicode, &["Arab"]),
+            bengali: named_scripts(unicode, &["Beng"]),
+            cyrillic: named_scripts(unicode, &["Cyrl"]),
+            egyptian: named_scripts(unicode, &["Egyp"]),
+            greek: named_scripts(unicode, &["Grek"]),
+            hebrew: named_scripts(unicode, &["Hebr"]),
+            latin: named_scripts(unicode, &["Latn"]),
+            ogham: named_scripts(unicode, &["Ogam"]),
+            ol_chiki: named_scripts(unicode, &["Olck"]),
+            sinhala: named_scripts(unicode, &["Sinh"]),
+            cjk: named_scripts(unicode, &["Hani", "Hira", "Kana", "Hang", "Bopo"]),
+            southeast_asian: named_scripts(unicode, &["Thai", "Khmr", "Laoo", "Mymr"]),
+            japanese: named_scripts(unicode, &["Hani", "Hira", "Kana"]),
+            kana: named_scripts(unicode, &["Hira", "Kana"]),
+        }
+    }
+}
+
+/// The scripts among `names` that `unicode` defines.
+const fn named_scripts(unicode: bounded_unicode::Edition, names: &[&str]) -> ScriptSet {
+    let mut set = ScriptSet::EMPTY;
+    let mut rest = names;
+    while let [name, tail @ ..] = rest {
+        if let Some(script) = unicode.script_from_name(name) {
+            set = set.insert(script);
+        }
+        rest = tail;
+    }
+    set
 }
 
 /// Resolve script names in a generated list against the edition that defines them. A name the
@@ -242,6 +303,7 @@ macro_rules! install {
                 word_script_groups: &$groups,
                 joining_scripts: script_set($unicode, crate::$tables::JOINING_SCRIPTS),
                 unspaced_scripts: script_set($unicode, crate::$tables::UNSPACED_SCRIPTS),
+                scripts: NamedScripts::resolve($unicode),
                 shared_symbols: crate::$tables::SHARED_SYMBOLS,
                 #[cfg(feature = "pack-arabic-script")]
                 arabic_script_letters: crate::$tables::ARABIC_SCRIPT_LETTERS,

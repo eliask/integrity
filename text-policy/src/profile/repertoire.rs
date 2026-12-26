@@ -239,26 +239,16 @@ pub(crate) fn first_ineligible_scalar(edition: Edition, span: ScalarSpan) -> Opt
 
 /// Scripts covered by `packs` for foreign-script-letter warnings.
 fn pack_scripts(edition: Edition, packs: &PackSet) -> ScriptSet {
-    let mut set = ScriptSet::EMPTY;
-    let mut add = |name: &str| {
-        if let Some(script) = edition.unicode().script_from_name(name) {
-            set = set.insert(script);
-        }
-    };
-    for pack in packs.iter() {
-        match pack {
-            PackId::ARABIC_SCRIPT_V1 => add("Arab"),
-            PackId::LATIN_TEXT_V1 => add("Latn"),
-            PackId::GREEK_TEXT_V1 => add("Grek"),
-            PackId::CYRILLIC_TEXT_V1 => add("Cyrl"),
-            PackId::EAST_ASIAN_TEXT_V1 => {
-                for name in crate::matchers::context::CJK_SCRIPTS {
-                    add(name);
-                }
-            }
-        }
-    }
-    set
+    let named = &edition.tables().scripts;
+    packs.iter().fold(ScriptSet::EMPTY, |set, pack| {
+        set.union(match pack {
+            PackId::ARABIC_SCRIPT_V1 => named.arabic,
+            PackId::LATIN_TEXT_V1 => named.latin,
+            PackId::GREEK_TEXT_V1 => named.greek,
+            PackId::CYRILLIC_TEXT_V1 => named.cyrillic,
+            PackId::EAST_ASIAN_TEXT_V1 => named.cjk,
+        })
+    })
 }
 
 /// Advisory warnings for explicit scalar additions in `repertoire` under `edition`, grouped

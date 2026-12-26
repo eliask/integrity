@@ -8,7 +8,7 @@
 
 use std::collections::{BinaryHeap, VecDeque};
 
-use bounded_unicode::MajorCategory;
+use bounded_unicode::{GeneralCategory, MajorCategory};
 
 use super::{
     BYTES_KEPT, Medium, PossibleBytes, RULES, Reason, Reasons, Review, ReviewClass, ReviewLocation,
@@ -2120,6 +2120,8 @@ struct ReviewState {
     prev_non_mark_is_letter: bool,
     prev_non_mark_is_non_cjk_ld: bool,
     cjk_scripts: bounded_unicode::ScriptSet,
+    /// The edition's raw `Arab` script value, which a letter's `Script_Extensions` may name.
+    arabic_raw: Option<usize>,
     file_start_info: StartInfo,
 
     // Rule counts.
@@ -2330,7 +2332,11 @@ impl ReviewStream {
                 prev_non_mark_is_ld: false,
                 prev_non_mark_is_letter: false,
                 prev_non_mark_is_non_cjk_ld: false,
-                cjk_scripts: matchers::context::cjk_scripts(edition),
+                cjk_scripts: edition.tables().scripts.cjk,
+                arabic_raw: edition
+                    .unicode()
+                    .raw_script_from_code("Arab")
+                    .map(bounded_unicode::RawScript::index),
                 file_start_info: StartInfo::EMPTY,
                 rule_counts: [0; RULES.len()],
                 has_any_narrow: false,
@@ -3586,42 +3592,53 @@ impl ReviewState {
         (None, dist)
     }
 
-    fn find_snap_start(&self, dec_start: usize) -> Option<ScalarSnap> {
-        for off in (0..self.recent_len).rev() {
-            let idx = (self.recent_head + off) % RECENT_SNAPS;
-            let s = self.recent[idx];
-            if s.dec_start == dec_start {
-                return Some(s);
-            }
-            if s.dec_start < dec_start {
-                break;
+    /// The recent snapshot whose `key` is `target`, by binary search: the ring holds consecutive
+    /// scalars in order, so `key` increases from its oldest entry to its newest.
+    #[inline]
+    fn find_recent(&self, target: usize, key: impl Fn(&ScalarSnap) -> usize) -> Option<ScalarSnap> {
+        let at = |off: usize| &self.recent[(self.recent_head + off) % RECENT_SNAPS];
+        let newest = at(self.recent_len.checked_sub(1)?);
+        if key(newest) == target {
+            return Some(*newest);
+        }
+        if key(newest) < target || target < key(at(0)) {
+            return None;
+        }
+        let (mut lo, mut hi) = (0, self.recent_len - 1);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if key(at(mid)) < target {
+                lo = mid + 1;
+            } else {
+                hi = mid;
             }
         }
-        self.delayed
-            .find_start(dec_start, self.is_utf8, self.orig_unit_scale)
+        let found = at(lo);
+        (key(found) == target).then_some(*found)
+    }
+
+    fn find_snap_start(&self, dec_start: usize) -> Option<ScalarSnap> {
+        self.find_recent(dec_start, |s| s.dec_start).or_else(|| {
+            self.delayed
+                .find_start(dec_start, self.is_utf8, self.orig_unit_scale)
+        })
     }
 
     fn find_snap_end(&self, dec_end: usize) -> Option<ScalarSnap> {
-        for off in (0..self.recent_len).rev() {
-            let idx = (self.recent_head + off) % RECENT_SNAPS;
-            let s = self.recent[idx];
-            if s.dec_end == dec_end {
-                return Some(s);
-            }
-            if s.dec_end < dec_end {
-                break;
-            }
-        }
-        self.delayed
-            .find_end(dec_end, self.is_utf8, self.orig_unit_scale)
+        self.find_recent(dec_end, |s| s.dec_end).or_else(|| {
+            self.delayed
+                .find_end(dec_end, self.is_utf8, self.orig_unit_scale)
+        })
     }
 
     fn zwnj_side_kind(&self, scalar: char, facts: ScalarFacts) -> ZwnjSideKind {
         let unicode = self.edition.unicode();
         if facts.major_category() == MajorCategory::Letter {
-            let is_arabic = unicode
-                .script_extensions(scalar)
-                .is_some_and(|scripts| scripts.iter().any(|sc| sc.code() == "Arab"));
+            let is_arabic = self.arabic_raw.is_some_and(|arabic| {
+                unicode
+                    .script_extensions(scalar)
+                    .is_some_and(|scripts| scripts.iter().any(|sc| sc.index() == arabic))
+            });
             if is_arabic {
                 ZwnjSideKind::ArabicLetter
             } else {
@@ -3916,9 +3933,7 @@ impl ReviewState {
             });
             !is_cjk
         } else {
-            unicode
-                .general_category(scalar)
-                .is_some_and(|cat| cat.code() == "Nd")
+            unicode.general_category(scalar) == Some(GeneralCategory::Nd)
         }
     }
 
@@ -4152,31 +4167,29 @@ impl ReviewState {
                         f.reason = Reason::Typography;
                         return self.push_narrow_finding(f, acct);
                     }
-                    DecompositionTag::Compat => {
-                        match unicode.general_category(scalar).map(|c| c.code()) {
-                            Some("Nl") => {
+                    DecompositionTag::Compat => match unicode.general_category(scalar) {
+                        Some(GeneralCategory::Nl) => {
+                            let mut f = base_f;
+                            f.reason = Reason::Typography;
+                            return self.push_narrow_finding(f, acct);
+                        }
+                        Some(GeneralCategory::No) => {
+                            if prev_non_mark.is_some() && prev_non_mark_is_non_cjk_ld {
+                                return self.push_narrow_finding(base_f, acct);
+                            }
+                            if eof {
                                 let mut f = base_f;
                                 f.reason = Reason::Typography;
                                 return self.push_narrow_finding(f, acct);
                             }
-                            Some("No") => {
-                                if prev_non_mark.is_some() && prev_non_mark_is_non_cjk_ld {
-                                    return self.push_narrow_finding(base_f, acct);
-                                }
-                                if eof {
-                                    let mut f = base_f;
-                                    f.reason = Reason::Typography;
-                                    return self.push_narrow_finding(f, acct);
-                                }
-                                self.pending_styled = Some(PendingStyled {
-                                    finding: base_f,
-                                    non_cjk_or_digit: true,
-                                });
-                                return Ok(());
-                            }
-                            _ => return self.push_narrow_finding(base_f, acct),
+                            self.pending_styled = Some(PendingStyled {
+                                finding: base_f,
+                                non_cjk_or_digit: true,
+                            });
+                            return Ok(());
                         }
-                    }
+                        _ => return self.push_narrow_finding(base_f, acct),
+                    },
                     DecompositionTag::Circle => {
                         if prev_non_mark.is_some() && prev_non_mark_is_non_cjk_ld {
                             return self.push_narrow_finding(base_f, acct);

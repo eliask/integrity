@@ -367,13 +367,17 @@ impl PasteDebrisMachine {
                 } => {
                     let len = '\u{200B}'.len_utf8();
                     let classes = edition.classes('\u{200B}');
+                    // Only the first of the run can follow no U+200B, so one classification
+                    // serves the first and one the rest.
+                    let first_ctx =
+                        zwsp_classify_with_after(edition, before, after, seen_zwsp_before);
+                    let rest_ctx = if seen_zwsp_before {
+                        first_ctx
+                    } else {
+                        zwsp_classify_with_after(edition, before, after, true)
+                    };
                     for i in 0..count {
-                        let ctx = zwsp_classify_with_after(
-                            edition,
-                            before,
-                            after,
-                            seen_zwsp_before || i > 0,
-                        );
+                        let ctx = if i == 0 { first_ctx } else { rest_ctx };
                         if !matches!(
                             ctx,
                             ZeroWidthSpaceContext::WordBreak

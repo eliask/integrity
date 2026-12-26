@@ -241,7 +241,7 @@ impl MixedScriptWordsMachine {
             restrictive,
             unspaced: tables.unspaced_scripts,
             cursive: tables.joining_scripts,
-            latin: super::context::resolve_script_set(edition, &["Latn"]),
+            latin: tables.scripts.latin,
             word: None,
             fork: None,
         }

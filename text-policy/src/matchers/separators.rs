@@ -2,21 +2,20 @@
 //! spaces outside the script they belong to; and `space-variants@1`, which replaces the spaces
 //! that differ only in width, an ideographic space outside CJK text among them.
 
-use bounded_unicode::{Script, ScriptSet};
+use bounded_unicode::ScriptSet;
 
 use super::Event;
-use super::context::{CJK_PUNCTUATION, cjk_scripts, is_fullwidth_ascii};
+use super::context::{CJK_PUNCTUATION, is_fullwidth_ascii};
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind};
 
-fn is_ogham_letter(edition: Edition, ogam: Option<Script>, scalar: char) -> bool {
-    ogam.is_some_and(|ogam| {
-        edition
+fn is_ogham_letter(edition: Edition, ogham: ScriptSet, scalar: char) -> bool {
+    !ogham.is_empty()
+        && edition
             .unicode()
             .letter_scripts(scalar)
-            .is_some_and(|scripts| scripts.contains(ogam))
-    })
+            .is_some_and(|scripts| scripts.intersects(ogham))
 }
 
 fn is_cjk_context_scalar(edition: Edition, cjk_scripts: ScriptSet, scalar: char) -> bool {
@@ -64,7 +63,7 @@ enum SepState {
 pub(crate) struct SeparatorsMachine {
     edition: Edition,
     separators: bool,
-    ogam: Option<Script>,
+    ogham: ScriptSet,
     cjk_scripts: ScriptSet,
     state: SepState,
 }
@@ -74,12 +73,12 @@ impl SeparatorsMachine {
         Self {
             edition,
             separators,
-            ogam: if separators {
-                edition.unicode().script_from_name("Ogam")
+            ogham: if separators {
+                edition.tables().scripts.ogham
             } else {
-                None
+                ScriptSet::EMPTY
             },
-            cjk_scripts: cjk_scripts(edition),
+            cjk_scripts: edition.tables().scripts.cjk,
             state: SepState::Idle,
         }
     }
@@ -108,7 +107,7 @@ impl SeparatorsMachine {
                 prev_ogam,
             } => {
                 let has_ogam = prev_ogam
-                    || after.is_some_and(|next| is_ogham_letter(self.edition, self.ogam, next));
+                    || after.is_some_and(|next| is_ogham_letter(self.edition, self.ogham, next));
                 if !has_ogam && self.separators {
                     let scalar = '\u{1680}';
                     let kind = MatchKind::Scalar {
@@ -193,7 +192,7 @@ impl RuleMachine for SeparatorsMachine {
                 let prev_ogam = !prev_was_space_sep
                     && ctx
                         .prev_non_mark
-                        .is_some_and(|prev| is_ogham_letter(self.edition, self.ogam, prev));
+                        .is_some_and(|prev| is_ogham_letter(self.edition, self.ogham, prev));
                 self.state = SepState::Ogham {
                     start,
                     end,

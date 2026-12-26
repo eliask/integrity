@@ -7,7 +7,7 @@ use super::context::{
     ZeroWidthSpaceContext, in_zero_width_run_pub, is_direction_mark, is_jamo_separation,
     is_mark_after_joiner, is_registered_variation, is_virama, is_word_joining_window,
     non_joiner_is_orthographic, non_joiner_unresolved, opens_text_pub, passed_by_debris_test_pub,
-    resolve_script_set, zwsp_classify_with_after,
+    zwsp_classify_with_after,
 };
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use super::emoji::ListedClusterTracker;
@@ -263,9 +263,9 @@ impl InvisiblesMachine {
         Self {
             edition,
             start_mode,
-            bengali: resolve_script_set(edition, &["Beng"]),
-            arabic: resolve_script_set(edition, &["Arab"]),
-            hebrew: resolve_script_set(edition, &["Hebr"]),
+            bengali: edition.tables().scripts.bengali,
+            arabic: edition.tables().scripts.arabic,
+            hebrew: edition.tables().scripts.hebrew,
             win: [('\0', ScalarFacts::of(edition, '\0'), 0, 0, 0); 4],
             win_len: 0,
             push_cluster_id: 0,
@@ -800,13 +800,17 @@ impl InvisiblesMachine {
                 } => {
                     let len = '\u{200B}'.len_utf8();
                     let classes = edition.classes('\u{200B}');
+                    // Only the first of the run can follow no U+200B, so one classification
+                    // serves the first and one the rest.
+                    let first_ctx =
+                        zwsp_classify_with_after(edition, before, after, seen_zwsp_before);
+                    let rest_ctx = if seen_zwsp_before {
+                        first_ctx
+                    } else {
+                        zwsp_classify_with_after(edition, before, after, true)
+                    };
                     for i in 0..count {
-                        let ctx = zwsp_classify_with_after(
-                            edition,
-                            before,
-                            after,
-                            seen_zwsp_before || i > 0,
-                        );
+                        let ctx = if i == 0 { first_ctx } else { rest_ctx };
                         let at = start + i * len;
                         let end = at + len;
                         if ctx == ZeroWidthSpaceContext::ViramaBoundary {
