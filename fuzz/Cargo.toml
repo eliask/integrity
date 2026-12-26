@@ -1,0 +1,64 @@
+[workspace]
+
+[package]
+name = "text-policy-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+libfuzzer-sys = "0.4"
+text-policy = { path = "../text-policy", features = ["unstable-fuzz-oracle"] }
+
+[[bin]]
+name = "admit_differential"
+path = "fuzz_targets/admit_differential.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "admit_stream_chunked"
+path = "fuzz_targets/admit_stream_chunked.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "admit_many_differential"
+path = "fuzz_targets/admit_many_differential.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "review_stream_differential"
+path = "fuzz_targets/review_stream_differential.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy_string_fuzz"
+path = "fuzz_targets/policy_string_fuzz.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stream_decoder_fuzz"
+path = "fuzz_targets/stream_decoder_fuzz.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "complexity_growth"
+path = "fuzz_targets/complexity_growth.rs"
+test = false
+doc = false
+bench = false

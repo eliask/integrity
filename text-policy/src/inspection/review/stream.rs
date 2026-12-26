@@ -2456,7 +2456,7 @@ pub struct ReviewStream {
     storage: StorageAccount,
     dispatcher: FusedDispatcher<'static>,
     skim: CompiledSkim,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
     skim_enabled: bool,
     state: ReviewState,
 }
@@ -2482,6 +2482,14 @@ impl ReviewStream {
     /// Construct a UTF-8 streaming reviewer under `request` and `options`.
     pub fn utf8(request: ReviewRequest, options: Options) -> Self {
         Self::new(request, StreamEncoding::Utf8, options)
+    }
+
+    /// Disable the boring-run skim for differential fuzzing against the unskimmed path.
+    #[doc(hidden)]
+    #[cfg(feature = "unstable-fuzz-oracle")]
+    pub fn without_skim(mut self) -> Self {
+        self.skim_enabled = false;
+        self
     }
 
     /// Construct a streaming reviewer tailored to any [`Input`] variant.
@@ -2551,7 +2559,7 @@ impl ReviewStream {
                 None,
             ),
             skim: CompiledSkim::for_review(edition),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
             skim_enabled: true,
             state: ReviewState {
                 edition,
@@ -2711,7 +2719,7 @@ impl ReviewStream {
                     dispatcher,
                     skim,
                     storage,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
                     self.skim_enabled,
                 ) {
                     feed_err = Some(options.error(ex));
@@ -2894,9 +2902,9 @@ impl ReviewStream {
     fn skim_entry_word_parts(
         state: &ReviewState,
         dispatcher: &FusedDispatcher<'static>,
-        #[cfg(test)] skim_enabled: bool,
+        #[cfg(any(test, feature = "unstable-fuzz-oracle"))] skim_enabled: bool,
     ) -> Option<Option<BoringWord>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
         if !skim_enabled {
             return None;
         }
@@ -2918,7 +2926,7 @@ impl ReviewStream {
             &mut self.dispatcher,
             &self.skim,
             &mut self.storage,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
             self.skim_enabled,
         )
     }
@@ -2929,7 +2937,7 @@ impl ReviewStream {
         dispatcher: &mut FusedDispatcher<'static>,
         skim: &CompiledSkim,
         storage: &mut StorageAccount,
-        #[cfg(test)] skim_enabled: bool,
+        #[cfg(any(test, feature = "unstable-fuzz-oracle"))] skim_enabled: bool,
     ) -> Result<(), Exhaustion> {
         let mut rest = text;
         let mut skip_mid_word_start: Option<usize> = None;
@@ -2941,7 +2949,7 @@ impl ReviewStream {
                 && let Some(prior_word) = Self::skim_entry_word_parts(
                     state,
                     dispatcher,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
                     skim_enabled,
                 )
                 && (prior_word.is_none() || prior_word.map(|w| w.start) != skip_mid_word_start)
@@ -3006,7 +3014,7 @@ impl ReviewStream {
                     if let Some(entry_word) = Self::skim_entry_word_parts(
                         state,
                         dispatcher,
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
                         skim_enabled,
                     ) {
                         match entry_word {

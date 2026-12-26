@@ -725,7 +725,7 @@ impl Modes {
     pub(crate) const ALL: Self = Self { fast_path: true };
 }
 
-#[cfg(all(test, feature = "edition-u18"))]
+#[cfg(any(all(test, feature = "edition-u18"), feature = "unstable-fuzz-oracle"))]
 pub(crate) fn admit_with_modes<'a>(
     policy: &Policy,
     input: Input<'a>,
