@@ -3424,7 +3424,7 @@ impl ReviewStream {
             let mut open = dispatcher.open_wide_starts();
             while let Some(scalar) = chars.next() {
                 crate::scan_meter::examined!(scalar.len_utf8());
-                open = Self::step_scalar_tier2_parts(scalar, &open, state, dispatcher, storage)?;
+                Self::step_scalar_tier2_parts(scalar, &mut open, state, dispatcher, storage)?;
                 let rem = chars.as_str();
                 if scalar == '\n'
                     && dispatcher.is_only_outer_ws_and_blank()
@@ -3499,7 +3499,7 @@ impl ReviewStream {
         let mut open = dispatcher.open_wide_starts();
         while let Some(scalar) = chars.next() {
             crate::scan_meter::examined!(scalar.len_utf8());
-            open = Self::step_scalar_tier2_parts(scalar, &open, state, dispatcher, storage)?;
+            Self::step_scalar_tier2_parts(scalar, &mut open, state, dispatcher, storage)?;
             let stepped = chunk.len() - chars.as_str().len();
             let tail_len = rem.len().saturating_sub(stepped);
             if tail_len >= SKIM_REENTER_MIN {
@@ -3618,15 +3618,15 @@ impl ReviewStream {
         }
     }
 
-    /// Review one scalar. `prev_open` is the dispatcher's open wide starts before it; the result
-    /// is the starts after it.
+    /// Review one scalar. `open` holds the dispatcher's open wide starts before the scalar and
+    /// is updated in place to the starts after it.
     fn step_scalar_tier2_parts(
         scalar: char,
-        prev_open: &OpenWideStarts,
+        open: &mut OpenWideStarts,
         state: &mut ReviewState,
         dispatcher: &mut FusedDispatcher<'static>,
         storage: &mut StorageAccount,
-    ) -> Result<OpenWideStarts, Exhaustion> {
+    ) -> Result<(), Exhaustion> {
         let is_ascii = scalar.is_ascii();
         let at = state.dec_offset;
         let len_utf8 = if is_ascii { 1 } else { scalar.len_utf8() };
@@ -3672,7 +3672,7 @@ impl ReviewStream {
         // Update cumulative tag payload and VS byte counts, plus inv_tag_cache, before dispatch.
         // Only TagPayload scalars (U+E0020..=U+E007E) belong in inv_tag_cache; U+E0001 and
         // U+E007F are separate scalars and must not extend a TagPayload span.
-        let (tag_ascii, vs_b) = if is_ascii {
+        let (tag_ascii, vs_b) = if is_ascii || scalar < '\u{FE00}' {
             (None, None)
         } else {
             let ta = tag_payload_ascii(scalar);
@@ -3699,7 +3699,7 @@ impl ReviewStream {
         };
 
         // Save pre-step state.
-        let prev_outer_ws_open = prev_open.outer_ws.is_some();
+        let prev_outer_ws_open = open.outer_ws.is_some();
         let prev_non_mark = state.prev_non_mark;
 
         // Update outer_ws line-ending tracker.
@@ -3832,8 +3832,6 @@ impl ReviewStream {
                 )
             },
         )?;
-        let post_open = dispatcher.open_wide_starts();
-
         // Update counts.
         state.dec_offset = end;
         state.orig_offset = orig_end;
@@ -3851,26 +3849,54 @@ impl ReviewStream {
         state.last_char = Some(scalar);
         state.last_tail = [state.last_tail[1], state.last_tail[2], Some(scalar)];
 
-        // Update DelayedWindow after dispatch so every deferred matcher's window is covered
-        // without missing its opening scalar or dropping intermediate runs.
-        if post_open.delayed_snap_start.is_some()
-            || !state.delayed.is_empty()
-            || state.delayed.segs_cap > 16
-            || state.delayed.text_cap > 4096
-        {
-            state.delayed.sync_after_scalar(
-                post_open.delayed_snap_start,
-                &state.recent,
-                state.recent_head,
-                state.recent_len,
-                snap,
-                &mut acct,
-            )?;
-        }
-
-        // Update active wide start infos and word buffers.
-        state
-            .update_wide_starts_after_scalar(scalar, facts, snap, tag_ascii, prev_open, &post_open);
+        let fast_unchanged = state.wide_starts_full && dispatcher.open_wide_starts_unchanged(open);
+        let post_open = if fast_unchanged {
+            if open.delayed_snap_start.is_some()
+                || !state.delayed.is_empty()
+                || state.delayed.segs_cap > 16
+                || state.delayed.text_cap > 4096
+            {
+                state.delayed.sync_after_scalar(
+                    open.delayed_snap_start,
+                    &state.recent,
+                    state.recent_head,
+                    state.recent_len,
+                    snap,
+                    &mut acct,
+                )?;
+            }
+            if let Some((_, we)) = open.mixed_script_word
+                && we == snap.dec_end
+                && (facts.major_category() == MajorCategory::Letter
+                    || facts.is_mark()
+                    || crate::matchers::joins_word(state.edition, scalar))
+                && let Some(wa) = &mut state.word_a_info
+            {
+                wa.end = snap;
+            }
+            None
+        } else {
+            let post_open = dispatcher.open_wide_starts();
+            // Update DelayedWindow after dispatch so every deferred matcher's window is covered
+            // without missing its opening scalar or dropping intermediate runs.
+            if post_open.delayed_snap_start.is_some()
+                || !state.delayed.is_empty()
+                || state.delayed.segs_cap > 16
+                || state.delayed.text_cap > 4096
+            {
+                state.delayed.sync_after_scalar(
+                    post_open.delayed_snap_start,
+                    &state.recent,
+                    state.recent_head,
+                    state.recent_len,
+                    snap,
+                    &mut acct,
+                )?;
+            }
+            // Update active wide start infos and word buffers.
+            state.update_wide_starts_after_scalar(scalar, facts, snap, tag_ascii, open, &post_open);
+            Some(post_open)
+        };
 
         // Update ZWNJ boundary tracker.
         if !is_ascii && scalar == '\u{200C}' {
@@ -3961,30 +3987,34 @@ impl ReviewStream {
             }
         }
 
-        // Record PendingOuterWs start when OuterWhitespaceMachine opens, and resolve it
-        // immediately if OuterWhitespaceMachine closed without firing (non-zero start offset).
-        if !prev_outer_ws_open && let Some(ws_start) = post_open.outer_ws {
-            state.pending_outer_ws = Some(PendingOuterWs {
-                start_dec: ws_start,
-                narrow_seen: state.last_narrow_push_end > ws_start,
-                wide_group: None,
-                collapsed_reasons: 0,
-                collapsed_rules: 0,
-            });
-        } else if prev_outer_ws_open
-            && post_open.outer_ws.is_none()
-            && !state
-                .pending_wide_patches
-                .iter()
-                .any(|(pw, _)| pw.reason == Reason::OuterWhitespace)
-        {
-            state.resolve_pending_outer_ws(&mut acct)?;
-        }
+        if let Some(post_open) = post_open {
+            // Record PendingOuterWs start when OuterWhitespaceMachine opens, and resolve it
+            // immediately if OuterWhitespaceMachine closed without firing (non-zero start offset).
+            if !prev_outer_ws_open && let Some(ws_start) = post_open.outer_ws {
+                state.pending_outer_ws = Some(PendingOuterWs {
+                    start_dec: ws_start,
+                    narrow_seen: state.last_narrow_push_end > ws_start,
+                    wide_group: None,
+                    collapsed_reasons: 0,
+                    collapsed_rules: 0,
+                });
+            } else if prev_outer_ws_open
+                && post_open.outer_ws.is_none()
+                && !state
+                    .pending_wide_patches
+                    .iter()
+                    .any(|(pw, _)| pw.reason == Reason::OuterWhitespace)
+            {
+                state.resolve_pending_outer_ws(&mut acct)?;
+            }
 
-        // Refresh open_wide_tracks and drain safe sweep-line items.
-        if prev_open != &post_open {
-            state.refresh_open_wide_tracks(prev_open, &post_open);
+            // Refresh open_wide_tracks when open wide starts changed.
+            if *open != post_open {
+                state.refresh_open_wide_tracks(open, &post_open);
+            }
+            *open = post_open;
         }
+        // Drain safe sweep-line items.
         if !state.sweep_is_idle() {
             let wm = state.narrow_watermark(dispatcher);
             state.flush_safe_narrow_wm(false, wm, &mut acct)?;
@@ -4000,7 +4030,7 @@ impl ReviewStream {
         {
             state.prune_zwnj_and_extras(&mut acct);
         }
-        Ok(post_open)
+        Ok(())
     }
 
     fn finish_inner(&mut self, ingress: IngressInfo) -> Result<Review, Exhaustion> {
@@ -4702,6 +4732,8 @@ impl ReviewState {
         let mut add_rule_rs = 0u64;
         let mut add_rule_lew = 0u64;
         let mut fired_any = false;
+        // (start_rel, end_rel, line_extra_before_start, total_extra_before_start)
+        let mut trailing_latin_word: Option<(usize, usize, u64, u64)> = None;
 
         while i < len {
             let ck_i = i;
@@ -4717,6 +4749,8 @@ impl ReviewState {
             let ck_zwsp = add_zwsp;
             let ck_rule_rs = add_rule_rs;
             let ck_rule_lew = add_rule_lew;
+            let ck_word = trailing_latin_word;
+            let mut next_word: Option<(usize, usize, u64, u64)> = None;
 
             if fired_any {
                 let mut g = i;
@@ -4761,6 +4795,7 @@ impl ReviewState {
                 last_line_extra_bytes = ck_lleb;
                 last_b = ck_last;
                 add_rule_rs = ck_rule_rs;
+                trailing_latin_word = ck_word;
                 break;
             }
 
@@ -4975,7 +5010,27 @@ impl ReviewState {
                         last_b = b'\n';
                         true
                     } else {
-                        false
+                        let mut ga = i + 3;
+                        while ga < len && bytes[ga].is_ascii_alphabetic() {
+                            ga += 1;
+                        }
+                        if ga > i + 3
+                            && ga + 3 < len
+                            && bytes[ga] == 0xE2
+                            && bytes[ga + 1] == 0x80
+                            && bytes[ga + 2] == 0x8B
+                            && bytes[ga + 3].is_ascii_graphic()
+                        {
+                            add_zwsp += 1;
+                            last_line_extra_bytes += 2;
+                            let w_total_extra = add_nbsp.saturating_add(add_zwsp.saturating_mul(2));
+                            next_word = Some((i + 3, ga, last_line_extra_bytes, w_total_extra));
+                            last_b = bytes[ga - 1];
+                            i = ga;
+                            true
+                        } else {
+                            false
+                        }
                     }
                 }
             } else {
@@ -5025,6 +5080,7 @@ impl ReviewState {
                 }
                 fired_any = true;
                 total_bytes = i;
+                trailing_latin_word = next_word;
                 continue;
             }
             if !fired_any {
@@ -5037,6 +5093,7 @@ impl ReviewState {
             last_line_extra_bytes = ck_lleb;
             last_b = ck_last;
             add_rule_rs = ck_rule_rs;
+            trailing_latin_word = ck_word;
             break;
         }
         crate::scan_meter::examined!((i + 1).min(len));
@@ -5090,7 +5147,24 @@ impl ReviewState {
         let _ = mt.record_bulk(Reason::SpaceVariant, add_nbsp);
         let _ = mt.record_bulk(Reason::ZeroWidthSpace, add_zwsp);
 
-        if open_word.is_some() {
+        let trailing_bw = trailing_latin_word.and_then(|(ws, we, w_le, w_te)| {
+            (we == total_bytes && we > ws).then_some((
+                BoringWord {
+                    start: base_dec + ws,
+                    last_end: base_dec + we,
+                    sg: crate::compiled_skim::SG_LATIN,
+                    cjk_ps: 0,
+                    cjk_groups_jpn_only: false,
+                    cjk_last: 0,
+                    failed: false,
+                },
+                ws,
+                we,
+                w_le,
+                w_te,
+            ))
+        });
+        if trailing_bw.is_none() && open_word.is_some() {
             self.word_a_info = None;
             self.open_wide_tracks[6] = None;
             self.open_wide_any = false;
@@ -5187,17 +5261,82 @@ impl ReviewState {
         };
         let new_dec = base_dec + total_bytes;
         let first_ch = crate::compiled_skim::decode_utf8_bmp(rest, 0).map_or(last_ch, |(c, _)| c);
-        let first_starts =
-            dispatcher.sync_after_boring_run(new_dec, &tctx, first_ch, total_scalars, None);
+        let first_starts = dispatcher.sync_after_boring_run(
+            new_dec,
+            &tctx,
+            first_ch,
+            total_scalars,
+            trailing_bw.map(|(bw, ..)| bw),
+        );
         debug_assert!(first_starts);
-
-        self.dec_offset = new_dec;
-        self.orig_offset = if is_utf8 {
+        let new_orig = if is_utf8 {
             base_orig.saturating_add(total_bytes as u64)
         } else {
             base_orig.saturating_add(total_scalars.saturating_mul(scale))
         };
-        self.scalars = base_scalar.saturating_add(total_scalars);
+        let new_scalars = base_scalar.saturating_add(total_scalars);
+        if let Some((bw, ws, we, w_le, w_te)) = trailing_bw {
+            let wbytes = &slice[ws..we];
+            let w_sidx_off = (ws as u64).saturating_sub(w_te);
+            let w_orig = if is_utf8 {
+                base_orig.saturating_add(ws as u64)
+            } else {
+                base_orig.saturating_add(w_sidx_off.saturating_mul(scale))
+            };
+            let w_col = 1 + ((ws - last_line_start) as u64).saturating_sub(w_le);
+            let (buf_len, too_long) = if wbytes.len() <= WORD_PROBE_BYTES {
+                let dst = &mut self.word_bufs[usize::from(PENDING_WORD_SLOT)];
+                dst[..wbytes.len()].copy_from_slice(wbytes);
+                (wbytes.len(), false)
+            } else {
+                (0, true)
+            };
+            let mut start_info = StartInfo::from_snap(ScalarSnap {
+                scalar: char::from(wbytes[0]),
+                dec_start: base_dec + ws,
+                dec_end: base_dec + ws + 1,
+                orig_start: w_orig,
+                orig_end: w_orig.saturating_add(if is_utf8 { 1 } else { scale }),
+                scalar_idx: base_scalar.saturating_add(w_sidx_off),
+                line,
+                column: w_col,
+                tag_idx: self.cum_tag_payloads,
+                vs_idx: self.cum_vs_bytes,
+            });
+            for &wb in wbytes.iter().skip(1).take(SCALARS_CAP - 1) {
+                start_info.push_scalar(char::from(wb));
+            }
+            let end_snap = ScalarSnap {
+                scalar: char::from(wbytes[wbytes.len() - 1]),
+                dec_start: new_dec - 1,
+                dec_end: new_dec,
+                orig_start: new_orig.saturating_sub(if is_utf8 { 1 } else { scale }),
+                orig_end: new_orig,
+                scalar_idx: new_scalars.saturating_sub(1),
+                line,
+                column: col.saturating_sub(1),
+                tag_idx: self.cum_tag_payloads,
+                vs_idx: self.cum_vs_bytes,
+            };
+            self.word_a_info = Some(WordInfo {
+                start: start_info,
+                end: end_snap,
+                slot: PENDING_WORD_SLOT,
+                len: buf_len,
+                too_long,
+            });
+            self.open_wide_tracks[6] = Some(OpenWideTrack {
+                start: bw.start,
+                reason: Reason::MixedScriptWord,
+                min_qualifying_start: usize::MAX,
+                quiet_nj_end: None,
+            });
+            self.open_wide_any = true;
+        }
+
+        self.dec_offset = new_dec;
+        self.orig_offset = new_orig;
+        self.scalars = new_scalars;
         self.utf16_units = self.utf16_units.saturating_add(total_scalars);
         self.graphemes = self.graphemes.saturating_add(total_graphemes);
         self.line = line;
@@ -8951,16 +9090,50 @@ mod review_surface_parity {
         cases.push(format!("{}a  \u{0430}", "a  b\n".repeat(30)));
         cases.push(format!("{}a   b\n", "a  b\n".repeat(30)));
         cases.push(format!("{}\u{0434}0  b\n", "a  b\n".repeat(25)));
-        for text in &cases {
-            for &shown in &[0usize, 1, 2, 10, 64] {
+        // Finding-dense U+200B U+00A0 CRLF and U+00A0 CRLF saturated bulk paths.
+        cases.push("a\u{200B}\u{00A0}\r\n".repeat(40));
+        cases.push(format!("{}x", "a\u{200B}\u{00A0}\r\n".repeat(40)));
+        cases.push(format!("{}\u{0430}", "a\u{200B}\u{00A0}\r\n".repeat(40)));
+        cases.push(format!("{}  \n", "a\u{200B}\u{00A0}\r\n".repeat(40)));
+        cases.push(format!("{}\t\n", "a\u{200B}\u{00A0}\r\n".repeat(40)));
+        cases.push("a\u{00A0}\r\n".repeat(40));
+        // Saturated blank all-space and all-tab lines.
+        cases.push("        \n".repeat(40));
+        cases.push("  \n".repeat(40));
+        cases.push(format!("{}\t", "  \n".repeat(40)));
+        cases.push(format!("{}a", "  \n".repeat(40)));
+        cases.push(format!("{}\u{200B}", "  \n".repeat(40)));
+        cases.push(format!("{}  \r\n", "  \n".repeat(40)));
+        // Intra-line repeated U+200B runs (including turning mixed-script on exit).
+        cases.push("dddddddd\u{200B}".repeat(80));
+        cases.push(format!("{}\u{0430}", "dddddddd\u{200B}".repeat(80)));
+        cases.push("\t\t\t\n".repeat(40));
+        cases.push("\t\t\n".repeat(40));
+        cases.push(format!("{}\t\ta\n", "\t\t\n".repeat(40)));
+        cases.push(format!("{}a", "\t\t\n".repeat(40)));
+        cases.push(format!("{}\u{200B}", "\t\t\n".repeat(40)));
+        for (ci, text) in cases.iter().enumerate() {
+            let is_new_case = ci >= cases.len() - 19;
+            let shown_list: &[usize] = if is_new_case {
+                &[0, 1, 2, 8, 64, 1000]
+            } else {
+                &[0, 1, 2, 10, 64]
+            };
+            let split_list: &[usize] = if is_new_case {
+                &[1, 2, 3, 5, 7, 13, 64, 256, 4096]
+            } else {
+                &[13, 64]
+            };
+            for &shown in shown_list {
+                let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
+                    .unwrap()
+                    .shown(shown);
+                let opts_whole = Options::for_max_input(1 << 20);
                 for &enc in &[
                     StreamEncoding::Utf8,
                     StreamEncoding::Utf16Le,
                     StreamEncoding::Utf16Be,
                 ] {
-                    let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
-                        .unwrap()
-                        .shown(shown);
                     let run = |pat: &[usize], skim: bool| {
                         let opts = Options::for_max_input(1 << 20);
                         let mut s = ReviewStream::new(req, enc, opts);
@@ -9001,11 +9174,38 @@ mod review_surface_parity {
                         "bulk whole mismatch shown={shown} enc={enc:?} head={:?}",
                         &text[..text.len().min(20)]
                     );
-                    for &pat in &[&[13usize][..], &[64][..]] {
+                    if enc == StreamEncoding::Utf8 {
+                        let via_str = match crate::inspection::review::review(
+                            crate::Input::Str(text),
+                            &req,
+                            &opts_whole,
+                        )
+                        .unwrap()
+                        {
+                            ReviewOutcome::Complete(r) => r,
+                            ReviewOutcome::InvalidEncoding(..) => panic!("unexpected invalid"),
+                        };
+                        let via_bytes = match crate::inspection::review::review(
+                            crate::Input::Utf8Bytes(text.as_bytes()),
+                            &req,
+                            &opts_whole,
+                        )
+                        .unwrap()
+                        {
+                            ReviewOutcome::Complete(r) => r,
+                            ReviewOutcome::InvalidEncoding(..) => panic!("unexpected invalid"),
+                        };
+                        assert_eq!(via_str, expected, "bulk review(Str) mismatch shown={shown}");
                         assert_eq!(
-                            run(pat, true),
+                            via_bytes, expected,
+                            "bulk review(Utf8Bytes) mismatch shown={shown}"
+                        );
+                    }
+                    for &chunk in split_list {
+                        assert_eq!(
+                            run(&[chunk], true),
                             expected,
-                            "bulk chunk mismatch shown={shown} enc={enc:?} pat={pat:?}"
+                            "bulk chunk mismatch shown={shown} enc={enc:?} chunk={chunk}"
                         );
                     }
                 }
@@ -9051,17 +9251,24 @@ mod review_surface_parity {
                 "\u{0431}".repeat(64)
             ),
             format!("{}\u{0430}{}", "a".repeat(256), "b".repeat(256)),
+            // Spaced multi-script failed words with Greek, Cyrillic, digits, and trailing ws/EOF.
+            "a\u{03B1}".repeat(64),
+            "a\u{0430}9".repeat(64),
+            "a\u{0430}b\u{03B1}".repeat(64),
+            format!("{} ", "a\u{0430}b\u{03B1}".repeat(32)),
+            format!("{}\n", "a\u{0430}9".repeat(32)),
         ];
         for text in &cases {
-            for &shown in &[0usize, 100] {
+            for &shown in &[0usize, 1, 2, 8, 64, 1000] {
+                let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
+                    .unwrap()
+                    .shown(shown);
+                let opts_whole = Options::for_max_input(1 << 20);
                 for &enc in &[
                     StreamEncoding::Utf8,
                     StreamEncoding::Utf16Le,
                     StreamEncoding::Utf16Be,
                 ] {
-                    let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
-                        .unwrap()
-                        .shown(shown);
                     let run = |pat: &[usize], skim: bool| {
                         let opts = Options::for_max_input(1 << 20);
                         let mut s = ReviewStream::new(req, enc, opts);
@@ -9102,11 +9309,41 @@ mod review_surface_parity {
                         "failed/zwsp mid-word whole mismatch shown={shown} enc={enc:?} head={:?}",
                         &text[..text.len().min(20)]
                     );
-                    for &pat in &[&[7usize][..], &[31][..], &[64][..]] {
+                    if enc == StreamEncoding::Utf8 {
+                        let via_str = match crate::inspection::review::review(
+                            crate::Input::Str(text),
+                            &req,
+                            &opts_whole,
+                        )
+                        .unwrap()
+                        {
+                            ReviewOutcome::Complete(r) => r,
+                            ReviewOutcome::InvalidEncoding(..) => panic!("unexpected invalid"),
+                        };
+                        let via_bytes = match crate::inspection::review::review(
+                            crate::Input::Utf8Bytes(text.as_bytes()),
+                            &req,
+                            &opts_whole,
+                        )
+                        .unwrap()
+                        {
+                            ReviewOutcome::Complete(r) => r,
+                            ReviewOutcome::InvalidEncoding(..) => panic!("unexpected invalid"),
+                        };
                         assert_eq!(
-                            run(pat, true),
+                            via_str, expected,
+                            "failed/zwsp review(Str) mismatch shown={shown}"
+                        );
+                        assert_eq!(
+                            via_bytes, expected,
+                            "failed/zwsp review(Utf8Bytes) mismatch shown={shown}"
+                        );
+                    }
+                    for &chunk in &[1usize, 2, 3, 5, 7, 13, 64, 256, 4096] {
+                        assert_eq!(
+                            run(&[chunk], true),
                             expected,
-                            "failed/zwsp mid-word split mismatch shown={shown} enc={enc:?} pat={pat:?}"
+                            "failed/zwsp mid-word split mismatch shown={shown} enc={enc:?} chunk={chunk}"
                         );
                     }
                 }
