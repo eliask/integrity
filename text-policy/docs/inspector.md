@@ -191,6 +191,8 @@ Each input is checked on its own with its own caps. In the text format with more
 - **`compare BEFORE AFTER`**: Byte equality, malformed UTF-8 included, the first differing offset, which input ended there when one is a prefix of the other, and each place they differ as a removal, an addition or a replacement with its line and column in both; past 512 edits, one region from the first difference to the last; `--detail` shows both around the first difference
 - **`target terminal-output FILE...`**: What the text can do printed to a terminal, as a log is. LF, CRLF and TAB are ordinary. A file with nothing to flag gets a pointer to `text-inspect FILE` for hidden characters, which do not act on a terminal. Each finding's ID names what it does. Escape sequences are read by their grammar (CSI, OSC, DCS, APC, PM and SOS strings, and two-byte escapes) and named by family and final byte: `colour`, `conceal`, `csi` (cursor moves and erasing), `mode`, `query`, `window`, `charset` (SO and SI too), `title`, `notification`, `hyperlink`, `clipboard`, `osc`, `control-string`, `escape` or `escape-unfinished`. The other kinds are `lone-cr`, `backspace`, `bell`, `control`, `c1-control`, `bidi-control`, `malformed-utf8`, and `raw-csi-byte` for a byte 0x9B outside UTF-8, which a terminal in 8-bit mode reads as the start of a control sequence; the default review of malformed input points here when it finds a raw byte from 0x80 to 0x9F, a C1 control to such a terminal.
 - **`target terminal-paste FILE...`**: What the text can do pasted at a prompt: each line break, a final one included, runs a command; Ctrl+C, Ctrl+D, erase keys, TAB, escape sequences and a bracketed-paste end marker change what runs (`line-break`, `interrupt`, `end-of-input`, `suspend`, `quit`, `flow-control`, `erase`, `tab`, `paste-end-marker`, and for other escape sequences `csi`, `escape`, `escape-unfinished` and the OSC kinds above). A text with nothing to flag whose review warns gets a pointer to `text-inspect FILE`, and one whose review did not finish says so, with the reason.
+- **`filter terminal-output [FILE...]`**: Copy the text to standard output as it arrives, with everything `target terminal-output` finds written as inert escaped text, such as `\u{001B}[2J`. `--allow colour`, `links` or `progress` lets that class through. A line on standard error counts what was replaced. [What breaks a terminal](terminal-state.md) · [View untrusted output safely](recipes.md#view-untrusted-output-safely)
+- **`filter terminal-paste [FILE...]`**: The same for text about to be pasted at a prompt, replacing what `target terminal-paste` finds but line breaks and tabs, which a prompt with bracketed paste inserts as text; `--one-line` replaces those too. [Filter the clipboard before you paste](recipes.md#filter-the-clipboard-before-you-paste)
 - **`facts FILE`**: Counts of every category, script, rule match and exemption, as JSON. Experimental.
 
 ## Editions
@@ -240,7 +242,7 @@ Each conclusion has its own outcome, which JSON gives as `outcome` and the human
 | Outcome | Exit | Meaning |
 | --- | --- | --- |
 | `clear` | 0 | `inspect` found nothing that warns |
-| `pass` | 0 | An accepted text, valid input for `measure` or `anatomy`, identical bytes, or nothing for a terminal target to flag |
+| `pass` | 0 | An accepted text, valid input for `measure` or `anatomy`, identical bytes, nothing for a terminal target to flag, or a filter's output equal to its input |
 | `pass-on-changed-lines` | 0 | With `--changed-lines`, the policy refuses the text only on lines the diff does not add |
 | `skipped` | 0 | Not checked: see `--skip-binary` and `--changed-lines` |
 | `attention` | 1 | `inspect` found a warning, a terminal target found something that can act on a terminal or the program reading it, or `--final-newline` found something in a file that otherwise passed |
@@ -248,6 +250,7 @@ Each conclusion has its own outcome, which JSON gives as `outcome` and the human
 | `changed` | 1 | With `--require-unchanged`, the policy accepts the text only with repairs, or a cleaning would change it |
 | `invalid` | 1 | `inspect`, `measure`, `anatomy` or a terminal target read malformed input |
 | `different` | 1 | `compare` found a differing byte |
+| `replaced` | 1 | `filter` replaced something that can act on a terminal or at a prompt; its output is still complete |
 | `not-evaluated` | 3 | An input is longer than `--input-bytes` |
 | `stopped` | 3 | The check needs more working storage, output or report than its cap, or an allocation failed |
 | `error` | 2 | A usage error, an invalid policy, an input that cannot be read, or an internal failure |
