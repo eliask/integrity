@@ -87,9 +87,26 @@ const REVIEW_NARROW_STATEFUL_MASK: u64 = rule_bit(RuleId::STYLED_ALPHANUMERICS_V
     | rule_bit(RuleId::EMOJI_V1)
     | rule_bit(RuleId::INVISIBLES_V1);
 
+/// Mask of stateful rules inspected by [`FusedDispatcher::open_wide_starts`].
+const REVIEW_WIDE_OR_DELAYED_MASK: u64 = rule_bit(RuleId::OUTER_WHITESPACE_V1)
+    | rule_bit(RuleId::LINE_END_WHITESPACE_V1)
+    | rule_bit(RuleId::REPEATED_SPACES_V1)
+    | rule_bit(RuleId::DETACHED_MARKS_V1)
+    | rule_bit(RuleId::EXCESSIVE_MARKS_V1)
+    | rule_bit(RuleId::NON_NFC_V1)
+    | rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)
+    | rule_bit(RuleId::TAG_PAYLOADS_V1)
+    | rule_bit(RuleId::EMOJI_V1)
+    | rule_bit(RuleId::INVISIBLES_V1)
+    | rule_bit(RuleId::PASTE_DEBRIS_V1)
+    | rule_bit(RuleId::BLANK_SUBSTITUTES_V1)
+    | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
+    | rule_bit(RuleId::SPACE_VARIANTS_V1);
+
 /// Active start offsets of wide stateful rules (and deferred-snap flag) for `ReviewStream`.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OpenWideStarts {
+    pub(crate) active_mask: u64,
     pub(crate) outer_ws: Option<usize>,
     pub(crate) line_end_ws: Option<usize>,
     pub(crate) repeated_spaces: Option<(usize, bool)>,
@@ -1106,6 +1123,12 @@ impl<'r> FusedDispatcher<'r> {
     }
 
     #[inline]
+    pub(crate) fn can_maybe_reenter_review_skim(&self) -> bool {
+        let mask = self.active_state_mask & !rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
+        mask == 0 || (mask == rule_bit(RuleId::BLANK_V1) && self.offset == 0)
+    }
+
+    #[inline]
     pub(crate) const fn active_state_mask_is_zero(&self) -> bool {
         self.active_state_mask == 0
     }
@@ -1113,6 +1136,22 @@ impl<'r> FusedDispatcher<'r> {
     #[inline]
     pub(crate) const fn has_no_repertoire(&self) -> bool {
         self.repertoire.is_none()
+    }
+
+    #[inline]
+    pub(crate) const fn is_only_outer_ws_and_blank(&self) -> bool {
+        self.active_state_mask
+            == (rule_bit(RuleId::OUTER_WHITESPACE_V1) | rule_bit(RuleId::BLANK_V1))
+    }
+
+    #[inline]
+    pub(crate) fn sync_offset_and_ctx(
+        &mut self,
+        dec_offset_after: usize,
+        tail: &crate::compiled_skim::BoringTailCtx,
+    ) {
+        self.offset = dec_offset_after;
+        self.ctx.sync_boring_run(dec_offset_after, tail);
     }
 
     /// Single admission skim-entry check returning `Some(prior_word)` when the dispatcher can
@@ -1231,36 +1270,165 @@ impl<'r> FusedDispatcher<'r> {
 
     #[inline]
     pub(crate) fn open_wide_starts(&self) -> OpenWideStarts {
-        let mixed_script_word = self.mixed_script.active_word_span();
-        let mixed_script_fork = self.mixed_script.active_fork_spans();
+        let active = self.active_state_mask & REVIEW_WIDE_OR_DELAYED_MASK;
+        if active == 0 {
+            return OpenWideStarts::default();
+        }
+        let mut out = OpenWideStarts {
+            active_mask: active,
+            ..Default::default()
+        };
         let mut delayed_snap_start: Option<usize> = None;
         let mut note_delay = |opt: Option<usize>| {
             if let Some(s) = opt {
                 delayed_snap_start = Some(delayed_snap_start.map_or(s, |cur| cur.min(s)));
             }
         };
-        note_delay(self.emoji.delayed_snap_start());
-        note_delay(self.invisibles.pending_start());
-        note_delay(self.paste_debris.pending_start());
-        note_delay(self.blank_subs.pending_start());
-        note_delay(self.nonstandard_seps.pending_start());
-        note_delay(self.space_variants.pending_start());
-        note_delay(self.tags.run_start());
-        note_delay(self.mixed_script.fork_b_start());
-        OpenWideStarts {
-            outer_ws: self.outer_ws.run_start(),
-            line_end_ws: self.line_end_ws.run_start(),
-            repeated_spaces: self.repeated_spaces.run_state(),
-            detached_marks: self.detached_marks.bad_start(),
-            excessive_marks: self.excessive_marks.run_state(),
-            non_nfc: self.non_nfc.segment_start(),
-            mixed_script_word,
-            mixed_script_fork,
-            mixed_script_has_fork: self.mixed_script.has_fork(),
-            tag_payload_start: self.tags.run_start(),
-            emoji_cluster_start: self.emoji.cluster_start(),
-            delayed_snap_start,
+        if (active & rule_bit(RuleId::OUTER_WHITESPACE_V1)) != 0 {
+            out.outer_ws = self.outer_ws.run_start();
         }
+        if (active & rule_bit(RuleId::LINE_END_WHITESPACE_V1)) != 0 {
+            out.line_end_ws = self.line_end_ws.run_start();
+        }
+        if (active & rule_bit(RuleId::REPEATED_SPACES_V1)) != 0 {
+            out.repeated_spaces = self.repeated_spaces.run_state();
+        }
+        if (active & rule_bit(RuleId::DETACHED_MARKS_V1)) != 0 {
+            out.detached_marks = self.detached_marks.bad_start();
+        }
+        if (active & rule_bit(RuleId::EXCESSIVE_MARKS_V1)) != 0 {
+            out.excessive_marks = self.excessive_marks.run_state();
+        }
+        if (active & rule_bit(RuleId::NON_NFC_V1)) != 0 {
+            out.non_nfc = self.non_nfc.segment_start();
+        }
+        if (active & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0 {
+            out.mixed_script_word = self.mixed_script.active_word_span();
+            out.mixed_script_fork = self.mixed_script.active_fork_spans();
+            out.mixed_script_has_fork = self.mixed_script.has_fork();
+            note_delay(self.mixed_script.fork_b_start());
+        }
+        if (active & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0 {
+            let s = self.tags.run_start();
+            out.tag_payload_start = s;
+            note_delay(s);
+        }
+        if (active & rule_bit(RuleId::EMOJI_V1)) != 0 {
+            out.emoji_cluster_start = self.emoji.cluster_start();
+            note_delay(self.emoji.delayed_snap_start());
+        }
+        if (active & rule_bit(RuleId::INVISIBLES_V1)) != 0 {
+            note_delay(self.invisibles.pending_start());
+        }
+        if (active & rule_bit(RuleId::PASTE_DEBRIS_V1)) != 0 {
+            note_delay(self.paste_debris.pending_start());
+        }
+        if (active & rule_bit(RuleId::BLANK_SUBSTITUTES_V1)) != 0 {
+            note_delay(self.blank_subs.pending_start());
+        }
+        if (active & rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)) != 0 {
+            note_delay(self.nonstandard_seps.pending_start());
+        }
+        if (active & rule_bit(RuleId::SPACE_VARIANTS_V1)) != 0 {
+            note_delay(self.space_variants.pending_start());
+        }
+        out.delayed_snap_start = delayed_snap_start;
+        out
+    }
+
+    /// Returns `true` when every field of `open_wide_starts()` matches `cur` (updating
+    /// `cur.mixed_script_word` end offset in place if it alone changed). Never mutates `cur`
+    /// when returning `false`.
+    #[inline]
+    pub(crate) fn open_wide_starts_unchanged(&self, cur: &mut OpenWideStarts) -> bool {
+        let active = self.active_state_mask & REVIEW_WIDE_OR_DELAYED_MASK;
+        if active != cur.active_mask {
+            return false;
+        }
+        if active == 0 {
+            return true;
+        }
+        if (active & rule_bit(RuleId::OUTER_WHITESPACE_V1)) != 0
+            && self.outer_ws.run_start() != cur.outer_ws
+        {
+            return false;
+        }
+        if (active & rule_bit(RuleId::LINE_END_WHITESPACE_V1)) != 0
+            && self.line_end_ws.run_start() != cur.line_end_ws
+        {
+            return false;
+        }
+        if (active & rule_bit(RuleId::REPEATED_SPACES_V1)) != 0
+            && self.repeated_spaces.run_state() != cur.repeated_spaces
+        {
+            return false;
+        }
+        if (active & rule_bit(RuleId::DETACHED_MARKS_V1)) != 0
+            && self.detached_marks.bad_start() != cur.detached_marks
+        {
+            return false;
+        }
+        if (active & rule_bit(RuleId::EXCESSIVE_MARKS_V1)) != 0
+            && self.excessive_marks.run_state() != cur.excessive_marks
+        {
+            return false;
+        }
+        if (active & rule_bit(RuleId::NON_NFC_V1)) != 0
+            && self.non_nfc.segment_start() != cur.non_nfc
+        {
+            return false;
+        }
+        let mut delayed_snap_start: Option<usize> = None;
+        let mut note_delay = |opt: Option<usize>| {
+            if let Some(s) = opt {
+                delayed_snap_start = Some(delayed_snap_start.map_or(s, |d| d.min(s)));
+            }
+        };
+        let mut new_word = cur.mixed_script_word;
+        if (active & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0 {
+            if self.mixed_script.has_fork() || cur.mixed_script_has_fork {
+                return false;
+            }
+            let w = self.mixed_script.active_word_span();
+            if w.map(|x| x.0) != cur.mixed_script_word.map(|x| x.0) {
+                return false;
+            }
+            new_word = w;
+            note_delay(self.mixed_script.fork_b_start());
+        }
+        if (active & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0 {
+            let s = self.tags.run_start();
+            if s != cur.tag_payload_start {
+                return false;
+            }
+            note_delay(s);
+        }
+        if (active & rule_bit(RuleId::EMOJI_V1)) != 0 {
+            if self.emoji.cluster_start() != cur.emoji_cluster_start {
+                return false;
+            }
+            note_delay(self.emoji.delayed_snap_start());
+        }
+        if (active & rule_bit(RuleId::INVISIBLES_V1)) != 0 {
+            note_delay(self.invisibles.pending_start());
+        }
+        if (active & rule_bit(RuleId::PASTE_DEBRIS_V1)) != 0 {
+            note_delay(self.paste_debris.pending_start());
+        }
+        if (active & rule_bit(RuleId::BLANK_SUBSTITUTES_V1)) != 0 {
+            note_delay(self.blank_subs.pending_start());
+        }
+        if (active & rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)) != 0 {
+            note_delay(self.nonstandard_seps.pending_start());
+        }
+        if (active & rule_bit(RuleId::SPACE_VARIANTS_V1)) != 0 {
+            note_delay(self.space_variants.pending_start());
+        }
+        if delayed_snap_start != cur.delayed_snap_start {
+            return false;
+        }
+        cur.mixed_script_word = new_word;
+        true
     }
 
     pub(crate) fn finish(

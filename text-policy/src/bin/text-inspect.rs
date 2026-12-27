@@ -6274,6 +6274,7 @@ fn slot_bytes(slot: &SlotResult) -> usize {
     slot.out
         .as_bytes()
         .len()
+        .max(slot.out.capacity())
         .saturating_add(slot.path.as_encoded_bytes().len())
         .saturating_add(slot.source_name.as_encoded_bytes().len())
         .saturating_add(slot.why.as_deref().map_or(0, str::len))
@@ -6442,7 +6443,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
 
     if can_parallel {
         use std::collections::BTreeMap;
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
         use std::sync::{Condvar, Mutex};
 
         const MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
@@ -6451,6 +6452,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         // kept for reuse.
         const LOCAL_RESULT_BYTES: usize = 64 * 1024;
         const WRITER_DRAIN_MAX: usize = 64;
+        const WRITER_DRAIN_BYTES: usize = 1024 * 1024;
 
         struct Intake<'a> {
             paths: Option<Paths<'a>>,
@@ -6464,6 +6466,10 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         struct Results {
             pending: BTreeMap<u64, SlotResult>,
             pending_bytes: usize,
+            writer_bytes: usize,
+            peak_pending_bytes: usize,
+            peak_buffered_bytes: usize,
+            peak_pending_slots: usize,
             emit_seq: u64,
             total_seq: Option<u64>,
             path_err: Option<CliError>,
@@ -6486,6 +6492,12 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let free_outputs_cap = args.jobs.saturating_mul(16).max(32);
 
         let stop_flag = AtomicBool::new(false);
+        let total_held_bytes = AtomicUsize::new(0);
+        let peak_held_bytes = AtomicUsize::new(0);
+        let buffered_bytes_approx = AtomicUsize::new(0);
+        let pending_slots_approx = AtomicUsize::new(0);
+        let max_slot_bytes = AtomicUsize::new(0);
+        let total_slots = AtomicU64::new(0);
         let intake = Mutex::new(Intake {
             paths,
             changed: changed.as_deref(),
@@ -6497,6 +6509,10 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let results = Mutex::new(Results {
             pending: BTreeMap::new(),
             pending_bytes: 0,
+            writer_bytes: 0,
+            peak_pending_bytes: 0,
+            peak_buffered_bytes: 0,
+            peak_pending_slots: 0,
             emit_seq: 0,
             total_seq: None,
             path_err: None,
@@ -6511,6 +6527,21 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             for _ in 0..args.jobs {
                 scope.spawn(|| {
                     shown::use_edition(edition);
+                    let flush_into = |r: &mut Results, done: &mut Vec<(u64, SlotResult)>| -> bool {
+                        let mut hit_emit = false;
+                        for (seq, slot) in done.drain(..) {
+                            r.pending_bytes = r.pending_bytes.saturating_add(slot_bytes(&slot));
+                            hit_emit |= seq == r.emit_seq;
+                            r.pending.insert(seq, slot);
+                        }
+                        let buffered = r.pending_bytes.saturating_add(r.writer_bytes);
+                        r.peak_pending_bytes = r.peak_pending_bytes.max(r.pending_bytes);
+                        r.peak_pending_slots = r.peak_pending_slots.max(r.pending.len());
+                        r.peak_buffered_bytes = r.peak_buffered_bytes.max(buffered);
+                        buffered_bytes_approx.store(buffered, Ordering::Relaxed);
+                        pending_slots_approx.store(r.pending.len(), Ordering::Relaxed);
+                        hit_emit
+                    };
                     // Move finished results into the reorder buffer, with the end of the inputs
                     // when this worker found it, and wake the writer when it can emit.
                     let commit =
@@ -6519,12 +6550,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                             let Ok(mut r) = results.lock() else {
                                 return;
                             };
-                            let mut hit_emit = false;
-                            for (seq, slot) in done.drain(..) {
-                                r.pending_bytes = r.pending_bytes.saturating_add(slot_bytes(&slot));
-                                hit_emit |= seq == r.emit_seq;
-                                r.pending.insert(seq, slot);
-                            }
+                            let mut hit_emit = flush_into(&mut r, done);
                             if let Some((total, perr)) = eof {
                                 r.total_seq = Some(total);
                                 if perr.is_some() {
@@ -6554,7 +6580,8 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                             };
                             while !r.stop
                                 && (r.pending.len() >= MAX_PENDING_SLOTS
-                                    || r.pending_bytes >= MAX_PENDING_BYTES)
+                                    || r.pending_bytes.saturating_add(r.writer_bytes)
+                                        >= MAX_PENDING_BYTES)
                             {
                                 r.space_waiters += 1;
                                 r = match space_ready.wait(r) {
@@ -6642,7 +6669,8 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                             break;
                         }
 
-                        // 4. Process batch lock-free.
+                        // 4. Process batch lock-free, pausing between items if the reorder buffer
+                        // is full so a single worker never accumulates a whole batch past the cap.
                         local_done.clear();
                         let mut local_bytes = 0usize;
                         let mut stopped_early = false;
@@ -6650,6 +6678,38 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                             if stop_flag.load(Ordering::Acquire) {
                                 stopped_early = true;
                                 break;
+                            }
+                            if buffered_bytes_approx.load(Ordering::Relaxed) >= MAX_PENDING_BYTES
+                                || pending_slots_approx.load(Ordering::Relaxed) >= MAX_PENDING_SLOTS
+                            {
+                                let Ok(mut r) = results.lock() else {
+                                    stopped_early = true;
+                                    break;
+                                };
+                                if !local_done.is_empty() {
+                                    let hit_emit = flush_into(&mut r, &mut local_done);
+                                    local_bytes = 0;
+                                    if hit_emit {
+                                        result_ready.notify_one();
+                                    }
+                                }
+                                while !r.stop
+                                    && seq != r.emit_seq
+                                    && (r.pending.len() >= MAX_PENDING_SLOTS
+                                        || r.pending_bytes.saturating_add(r.writer_bytes)
+                                            >= MAX_PENDING_BYTES)
+                                {
+                                    r.space_waiters += 1;
+                                    r = match space_ready.wait(r) {
+                                        Ok(guard) => guard,
+                                        Err(_) => return,
+                                    };
+                                    r.space_waiters = r.space_waiters.saturating_sub(1);
+                                }
+                                if r.stop {
+                                    stopped_early = true;
+                                    break;
+                                }
                             }
                             let source = Source::new(
                                 &path,
@@ -6678,7 +6738,12 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                             );
                             drop(source);
                             slot.path = path;
-                            local_bytes = local_bytes.saturating_add(slot_bytes(&slot));
+                            let sb = slot_bytes(&slot);
+                            max_slot_bytes.fetch_max(sb, Ordering::Relaxed);
+                            total_slots.fetch_add(1, Ordering::Relaxed);
+                            let held = total_held_bytes.fetch_add(sb, Ordering::Relaxed) + sb;
+                            peak_held_bytes.fetch_max(held, Ordering::Relaxed);
+                            local_bytes = local_bytes.saturating_add(sb);
                             local_done.push((seq, slot));
                             // Large results go to the reorder buffer at once, where its budget
                             // counts them, so a worker never holds a batch of them.
@@ -6688,6 +6753,9 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                             }
                         }
                         if stopped_early {
+                            for (_, slot) in local_done.drain(..) {
+                                total_held_bytes.fetch_sub(slot_bytes(&slot), Ordering::Relaxed);
+                            }
                             break;
                         }
 
@@ -6701,37 +6769,37 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 });
             }
 
-            let mut ready: Vec<SlotResult> = Vec::with_capacity(WRITER_DRAIN_MAX);
+            let mut ready: Vec<(SlotResult, usize)> = Vec::with_capacity(WRITER_DRAIN_MAX);
             let mut recycled: Vec<render::Output> = Vec::with_capacity(WRITER_DRAIN_MAX);
             loop {
                 ready.clear();
+                let mut drained_bytes = 0usize;
                 {
                     let Ok(mut r) = results.lock() else {
                         break;
                     };
-                    // A buffer that grew for a large report is freed, not kept for the next.
-                    for out in recycled.drain(..) {
-                        if r.free_outputs.len() < free_outputs_cap
-                            && out.capacity() <= LOCAL_RESULT_BYTES
-                        {
-                            r.free_outputs.push(out);
-                        }
-                    }
                     loop {
-                        while ready.len() < WRITER_DRAIN_MAX {
+                        while ready.len() < WRITER_DRAIN_MAX
+                            && (ready.is_empty() || drained_bytes < WRITER_DRAIN_BYTES)
+                        {
                             let emit = r.emit_seq;
                             if let Some(slot) = r.pending.remove(&emit) {
-                                r.pending_bytes = r.pending_bytes.saturating_sub(slot_bytes(&slot));
+                                let sb = slot_bytes(&slot);
+                                r.pending_bytes = r.pending_bytes.saturating_sub(sb);
+                                r.writer_bytes = r.writer_bytes.saturating_add(sb);
+                                drained_bytes = drained_bytes.saturating_add(sb);
                                 r.emit_seq += 1;
-                                ready.push(slot);
+                                ready.push((slot, sb));
                             } else {
                                 break;
                             }
                         }
+                        pending_slots_approx.store(r.pending.len(), Ordering::Relaxed);
+                        buffered_bytes_approx.store(
+                            r.pending_bytes.saturating_add(r.writer_bytes),
+                            Ordering::Relaxed,
+                        );
                         if !ready.is_empty() {
-                            if r.space_waiters > 0 {
-                                space_ready.notify_all();
-                            }
                             break;
                         }
                         if r.stop {
@@ -6753,9 +6821,9 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                     break;
                 }
                 let mut abort = false;
-                for slot in ready.drain(..) {
+                for (slot, sb) in ready.drain(..) {
                     let mut back = None;
-                    match emit_batch_slot_reuse(
+                    let emit_res = emit_batch_slot_reuse(
                         args,
                         check,
                         stdout,
@@ -6765,40 +6833,88 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                         &mut results_written,
                         slot,
                         &mut back,
-                    ) {
+                    );
+                    if let Some(out) = back {
+                        if out.capacity() <= LOCAL_RESULT_BYTES {
+                            recycled.push(out);
+                        } else {
+                            drop(out);
+                        }
+                    }
+                    total_held_bytes.fetch_sub(sb, Ordering::Relaxed);
+                    match emit_res {
                         Ok(true) => {
-                            if let Some(out) = back {
-                                recycled.push(out);
-                            }
                             abort = true;
                             break;
                         }
-                        Ok(false) => {
-                            if let Some(out) = back {
-                                recycled.push(out);
-                            }
-                        }
+                        Ok(false) => {}
                         Err(err) => {
                             stopped = Some(err);
-                            if let Some(out) = back {
-                                recycled.push(out);
-                            }
                             abort = true;
                             break;
                         }
                     }
                 }
-                if abort {
-                    stop_flag.store(true, Ordering::Release);
-                    if let Ok(mut r) = results.lock() {
+                for (_, sb) in ready.drain(..) {
+                    total_held_bytes.fetch_sub(sb, Ordering::Relaxed);
+                }
+                {
+                    let Ok(mut r) = results.lock() else {
+                        break;
+                    };
+                    r.writer_bytes = r.writer_bytes.saturating_sub(drained_bytes);
+                    buffered_bytes_approx.store(
+                        r.pending_bytes.saturating_add(r.writer_bytes),
+                        Ordering::Relaxed,
+                    );
+                    // A buffer that grew for a large report is freed, not kept for the next.
+                    for out in recycled.drain(..) {
+                        if r.free_outputs.len() < free_outputs_cap
+                            && out.capacity() <= LOCAL_RESULT_BYTES
+                        {
+                            r.free_outputs.push(out);
+                        }
+                    }
+                    if abort {
+                        stop_flag.store(true, Ordering::Release);
                         r.stop = true;
                         space_ready.notify_all();
                         result_ready.notify_one();
+                        break;
                     }
-                    break;
+                    if r.space_waiters > 0 {
+                        space_ready.notify_all();
+                    }
                 }
             }
         });
+        // Test builds only: a release binary never writes to a path named by its environment.
+        if cfg!(debug_assertions)
+            && let Some(stats_path) = std::env::var_os("INTEGRITY_REORDER_STATS_FILE")
+            && let Ok(r) = results.lock()
+        {
+            let body = format!(
+                "max_pending_bytes={MAX_PENDING_BYTES}\n\
+                 max_pending_slots={MAX_PENDING_SLOTS}\n\
+                 local_result_bytes={LOCAL_RESULT_BYTES}\n\
+                 batch_max={batch_max}\n\
+                 jobs={}\n\
+                 peak_pending_bytes={}\n\
+                 peak_buffered_bytes={}\n\
+                 peak_held_bytes={}\n\
+                 peak_pending_slots={}\n\
+                 max_slot_bytes={}\n\
+                 total_slots={}\n",
+                args.jobs,
+                r.peak_pending_bytes,
+                r.peak_buffered_bytes,
+                peak_held_bytes.load(Ordering::Relaxed),
+                r.peak_pending_slots,
+                max_slot_bytes.load(Ordering::Relaxed),
+                total_slots.load(Ordering::Relaxed),
+            );
+            let _ = std::fs::write(stats_path, body);
+        }
     } else {
         let mut changed_files = changed.iter().flatten();
         let mut paths = paths;

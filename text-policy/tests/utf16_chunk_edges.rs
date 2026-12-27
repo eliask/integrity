@@ -190,37 +190,44 @@ fn combining_marks_and_graphemes_cut_at_every_byte_offset() {
     let patterns = [
         (
             "detached_non_nfc",
-            "\u{0303}\u{0303}\u{0374}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{2E03}zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+            "\u{0303}\u{0303}\u{0374}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{2E03}zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz".to_string(),
         ),
         (
             "bridged_2329",
-            "\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{0303}\u{2329}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}a",
+            "\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{0303}\u{2329}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}a".to_string(),
         ),
         (
             "zwj_mark_vs",
-            "\u{1F468}\u{200D}\u{1F469}\u{FE0F}\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}",
+            "\u{1F468}\u{200D}\u{1F469}\u{FE0F}\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}".to_string(),
         ),
         (
             "keycap_mark",
-            "1\u{FE0F}\u{20E3}\u{0301}\u{0302} #\u{20E3}\u{0303}",
+            "1\u{FE0F}\u{20E3}\u{0301}\u{0302} #\u{20E3}\u{0303}".to_string(),
         ),
         (
             "surrogate_mark",
-            "\u{1F600}\u{0301}\u{0302}\u{1F1FA}\u{1F1F8}\u{0303}",
+            "\u{1F600}\u{0301}\u{0302}\u{1F1FA}\u{1F1F8}\u{0303}".to_string(),
         ),
         (
             "tab_indent_and_runs",
-            "\t\thello\n\t  world\t\t\tend\n  \tmix\n\t\t\n\t\u{00A0}x\n\t\u{00E4}y\n",
+            "\t\thello\n\t  world\t\t\tend\n  \tmix\n\t\t\n\t\u{00A0}x\n\t\u{00E4}y\n".to_string(),
         ),
-        ("tab_leading_blank_eof", "a\n\t\t\t\r\n\t\u{200B}b\n\t\t"),
+        (
+            "tab_leading_blank_eof",
+            "a\n\t\t\t\r\n\t\u{200B}b\n\t\t".to_string(),
+        ),
+        ("finding_dense", "a\u{200B}\u{00A0}\r\n".repeat(12)),
+        ("blank_indented_lines", "    \n".repeat(12)),
+        ("blank_tab_lines", "\t\t\n".repeat(12)),
+        ("mixed_word", "a\u{0430}".repeat(24)),
     ];
     let req = ReviewRequest::new(EDITION, Medium::File)
         .expect("req")
         .shown(64);
     for (name, text) in patterns {
         let utf8 = text.as_bytes().to_vec();
-        let utf16_le = encode_utf16(text, true, false);
-        let utf16_be = encode_utf16(text, false, false);
+        let utf16_le = encode_utf16(&text, true, false);
+        let utf16_be = encode_utf16(&text, false, false);
         for (enc_name, enc, bytes) in [
             ("utf8", StreamEncoding::Utf8, &utf8),
             ("utf16le", StreamEncoding::Utf16Le, &utf16_le),
@@ -236,6 +243,19 @@ fn combining_marks_and_graphemes_cut_at_every_byte_offset() {
                     panic!("{name}/{enc_name}: unexpected {other:?}")
                 }
             };
+            let input = match enc {
+                StreamEncoding::Utf8 => Input::Utf8Bytes(bytes),
+                StreamEncoding::Utf16Le => Input::Utf16LeBytes(bytes),
+                StreamEncoding::Utf16Be => Input::Utf16BeBytes(bytes),
+                other => panic!("unexpected encoding: {other:?}"),
+            };
+            let via_review = match review(input, &req, &opts).expect("review") {
+                ReviewOutcome::Complete(rev) => rev,
+                other @ ReviewOutcome::InvalidEncoding(..) => {
+                    panic!("{name}/{enc_name}: review unexpected {other:?}")
+                }
+            };
+            assert_eq!(via_review, expected, "{name}/{enc_name} whole review()");
             // Sweep every single cut point across the entire input.
             for cut in 0..=bytes.len() {
                 let mut s = ReviewStream::new(req, enc, opts);

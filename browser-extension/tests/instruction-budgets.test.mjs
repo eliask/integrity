@@ -82,6 +82,8 @@ function buildTabHtmlSample() {
 
 const TAB_HTML_SAMPLE = buildTabHtmlSample();
 
+const MIXED_WORD = "a\u0430".repeat(4000);
+
 const LABEL_12B = "Hello, world";
 
 // Budgets set to measured WASM fuel + 10% margin (rounded up to 1,000 fuel). The module built with
@@ -89,17 +91,18 @@ const LABEL_12B = "Hello, world";
 // so it has budgets of its own.
 const BASELINE_BUDGETS = {
   clean_ascii_admit: 1_155_000n,
-  clean_ascii_review: 1_257_000n,
+  clean_ascii_review: 1_256_000n,
   finnish_self_admit: 295_000n,
-  finnish_self_review: 353_000n,
+  finnish_self_review: 352_000n,
   multilingual_self_admit: 917_000n,
-  multilingual_self_review: 825_000n,
+  multilingual_self_review: 822_000n,
   label_12b_per_call: 10_000n,
   finding_dense_admit: 78_085_000n,
-  finding_dense_review: 61_306_000n,
-  tab_html_review: 1_410_000n,
+  finding_dense_review: 5_616_000n,
+  tab_html_review: 1_409_000n,
+  mixed_word_review: 1_223_000n,
   flores_finnish_admit: 2_232_000n,
-  flores_multilingual_admit: 5_431_000n,
+  flores_multilingual_admit: 5_418_000n,
 };
 
 const SIMD_BUDGETS = {
@@ -108,13 +111,14 @@ const SIMD_BUDGETS = {
   finnish_self_admit: 125_000n,
   finnish_self_review: 168_000n,
   multilingual_self_admit: 860_000n,
-  multilingual_self_review: 764_000n,
+  multilingual_self_review: 762_000n,
   label_12b_per_call: 10_000n,
   finding_dense_admit: 77_457_000n,
-  finding_dense_review: 60_605_000n,
-  tab_html_review: 629_000n,
-  flores_finnish_admit: 1_334_000n,
-  flores_multilingual_admit: 5_073_000n,
+  finding_dense_review: 5_576_000n,
+  tab_html_review: 628_000n,
+  mixed_word_review: 1_222_000n,
+  flores_finnish_admit: 1_333_000n,
+  flores_multilingual_admit: 5_062_000n,
 };
 
 function checkBudget(name, measured, budget) {
@@ -154,6 +158,7 @@ async function checkWorkloads(wasm, BUDGETS) {
     const multiBytes = enc.encode(MULTILINGUAL_SAMPLE);
     const denseBytes = enc.encode(FINDING_DENSE);
     const tabHtmlBytes = enc.encode(TAB_HTML_SAMPLE);
+    const mixedWordBytes = enc.encode(MIXED_WORD);
     const labelBytes = enc.encode(LABEL_12B);
 
     checkBudget("clean_ascii_admit", measureFuel(tp, () => prose.admit(asciiBytes, opts)).fuel, BUDGETS.clean_ascii_admit);
@@ -174,6 +179,7 @@ async function checkWorkloads(wasm, BUDGETS) {
     checkBudget("finding_dense_admit", measureFuel(tp, () => prose.admit(denseBytes, opts)).fuel, BUDGETS.finding_dense_admit);
     checkBudget("finding_dense_review", measureFuel(tp, () => tp.review(edition, denseBytes, opts, { medium: "file", shown: 64 })).fuel, BUDGETS.finding_dense_review);
     checkBudget("tab_html_review", measureFuel(tp, () => tp.review(edition, tabHtmlBytes, opts, { medium: "file", shown: 64 })).fuel, BUDGETS.tab_html_review);
+    checkBudget("mixed_word_review", measureFuel(tp, () => tp.review(edition, mixedWordBytes, opts, { medium: "file", shown: 64 })).fuel, BUDGETS.mixed_word_review);
 
     // Optional external FLORES-200 slice when present (never skips the self-contained budgets above).
     const finPath = FLORES_DIR && path.join(FLORES_DIR, "fin_Latn.dev");
