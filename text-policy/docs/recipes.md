@@ -322,6 +322,30 @@ text-inspect clean --policy prose@1 --remove U+000C --replace U+0003=U+005D \
 
 A cleaning never decides by itself: the policy checks the whole result. The suggestion fixes only what the policy refuses; ligatures, curly quotes and doubled spaces have their own transforms, `--nfkc`, `--ascii-punctuation` and `--collapse-spaces`, for you to add. [Cleaning](cleaning.md) walks through a refused file and lists every selector.
 
+## View untrusted output safely
+
+Pipe a log, a download or a program's output through the filter before it reaches your terminal. Text passes unchanged, and whatever would act on the terminal arrives as escaped text, such as `\u{001B}[?1049h` for a switch to the alternate screen. Each line appears as it arrives, so it works on a live log. [What breaks a terminal](terminal-state.md)
+
+```sh
+text-inspect filter terminal-output downloaded.log
+tail -f app.log | text-inspect filter terminal-output
+some-command 2>&1 | text-inspect filter terminal-output
+```
+
+For a short name, add an alias to your shell's startup file. Like `cat`, it takes files or standard input:
+
+```sh
+alias safecat='text-inspect filter terminal-output'
+safecat downloaded.log
+```
+
+Exit status 1 means something was replaced; the output is still complete. To keep colours, add `--allow colour`: colour and style pass, text hidden with conceal does not, and the output ends in the default style. `--allow progress` keeps progress bars moving, and `--allow links` keeps clickable links (OSC 8), showing a link's target after link text that names something else.
+
+```sh
+make 2>&1 | text-inspect filter terminal-output --allow colour,progress
+text-inspect filter terminal-output --allow colour build.log | less -R
+```
+
 ## Check the clipboard before you paste
 
 Before pasting copied text at a shell prompt, check what it would do there. `nothing to flag` means it runs nothing by itself; a line break, Ctrl+C or an escape sequence is named with what it can do.
@@ -330,7 +354,48 @@ Before pasting copied text at a shell prompt, check what it would do there. `not
 xclip -o -selection clipboard | text-inspect target terminal-paste -
 ```
 
-On Wayland, use `wl-paste --no-newline`, since `wl-paste` adds a line feed of its own; on macOS, `pbpaste`. To see every unusual character in it, pipe it to `text-inspect --detail -` instead. Standard input is read as a file, so a leading U+FEFF counts as the file's signature, and the report says that a field would read it as an invisible character.
+On Wayland, use `wl-paste --no-newline`, since `wl-paste` adds a line feed of its own; on macOS, `pbpaste`. To see every unusual character in it, pipe it to `text-inspect --detail -` instead. Standard input is read as a file, so a leading U+FEFF counts as the file's signature, and the report says that a field would read it as an invisible character. To make what it finds inert instead, [filter the clipboard](#filter-the-clipboard-before-you-paste).
+
+## Filter the clipboard before you paste
+
+Run the clipboard through `filter terminal-paste` and put the result back, then paste as usual. Control keys such as Ctrl+C, escape sequences and a bracketed-paste end marker become escaped text, such as `\u{0003}`; line breaks and tabs stay, since a prompt with bracketed paste (zsh, bash 5.1 and later, most editors) inserts them as text.
+
+```sh
+wl-paste --no-newline | text-inspect filter terminal-paste | wl-copy   # Wayland
+xclip -o -selection clipboard | text-inspect filter terminal-paste | xclip -selection clipboard   # X11
+pbpaste | text-inspect filter terminal-paste | pbcopy   # macOS
+```
+
+Exit status 1 means the filter replaced something, and the line it prints on standard error says what. For a prompt without bracketed paste, such as `sh`, add `--one-line`: line breaks and tabs become escaped text too, so the paste is one line that runs only when you press Enter. A run that fails (exit 2) still replaces the clipboard with whatever came out, which may be nothing. To keep the chain under one name, add an alias to your shell's startup file:
+
+```sh
+alias cleanclip='wl-paste --no-newline | text-inspect filter terminal-paste | wl-copy'
+```
+
+## Filter pastes in zsh
+
+zsh can run each paste through the filter before it inserts it. Add this to `~/.zshrc`. A paste the filter leaves unchanged is inserted as it is; a paste it changes is inserted filtered, with the filter's summary below the prompt; and when the filter fails, nothing is inserted.
+
+```zsh
+text-inspect-paste() {
+  local pasted filtered rc
+  zle .bracketed-paste pasted
+  filtered=$(print -rn -- "$pasted" | text-inspect filter terminal-paste --quiet
+             rc=$?; print -n .; exit $rc)
+  rc=$?
+  case $rc in
+    0) LBUFFER+=$pasted ;;
+    1) LBUFFER+=${filtered%.}
+       zle -M "$(print -rn -- "$pasted" | text-inspect filter terminal-paste 2>&1 >/dev/null)" ;;
+    *) zle -M "text-inspect filter failed (exit $rc): nothing pasted" ;;
+  esac
+}
+zle -N bracketed-paste text-inspect-paste
+```
+
+The `.` after the filtered text keeps the command substitution from dropping a final line break. In zsh 5.9 the widget replaced Ctrl+\\, Ctrl+Z, Ctrl+D, erase keys and escape sequences, kept line breaks without running them, and inserted nothing when `text-inspect` was missing.
+
+It cannot catch what acts before zsh reads the paste. Ctrl+C still interrupts the line, because zsh's line editor leaves it to the terminal device; Ctrl+S and Ctrl+Q still stop and start output unless you add `unsetopt flow_control`; and an end marker inside the copied text ends the paste early, so the rest arrives as typed keys the widget never sees. Filter the clipboard first when it may hold any of these. [What the filter cannot do](terminal-state.md#what-the-filter-cannot-do) · [Control keys in zsh's line editor](../../paste/evidence/2026-12-16-zle-noflsh.md)
 
 ## Audit archival text
 

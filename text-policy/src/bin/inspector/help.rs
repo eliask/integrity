@@ -8,7 +8,7 @@ use text_policy::{Options, PackId, PresetId, RuleId, WITNESSES};
 
 use super::{
     DEFAULT_FINDINGS, DEFAULT_INPUT_BYTES, DEFAULT_STREAM_REPORT_BYTES,
-    DEFAULT_STREAM_STORAGE_BYTES, REPORT_BYTES_PER_INPUT_BYTE, SCHEMA, facts,
+    DEFAULT_STREAM_STORAGE_BYTES, REPORT_BYTES_PER_INPUT_BYTE, SCHEMA, facts, filter,
 };
 
 /// A help page: the reference, or one operation's page.
@@ -23,12 +23,13 @@ pub(super) enum Topic {
     Explain,
     Compare,
     Target,
+    Filter,
     Facts,
 }
 
 impl Topic {
     /// The pages `help TOPIC` names, in the order the reference lists them.
-    const NAMED: [(&'static str, Self); 9] = [
+    const NAMED: [(&'static str, Self); 10] = [
         ("inspect", Self::Inspect),
         ("measure", Self::Measure),
         ("anatomy", Self::Anatomy),
@@ -37,6 +38,7 @@ impl Topic {
         ("explain", Self::Explain),
         ("compare", Self::Compare),
         ("target", Self::Target),
+        ("filter", Self::Filter),
         ("facts", Self::Facts),
     ];
 
@@ -64,6 +66,7 @@ pub(super) fn write(out: &mut impl Write, topic: Topic) -> io::Result<()> {
         Topic::Explain => (EXPLAIN, false),
         Topic::Compare => (COMPARE, false),
         Topic::Target => (TARGET, true),
+        Topic::Filter => (filter::HELP, false),
         Topic::Facts => (facts::HELP, false),
     };
     out.write_all(page.as_bytes())?;
@@ -281,9 +284,11 @@ Usage: text-inspect target terminal-output [--detail] [--format FORMAT] [--editi
        text-inspect target terminal-paste [--detail] [--format FORMAT] [--edition ID] FILE...
 
 terminal-output: what in the text can act on a terminal when a program prints it, as a log
-is: escape sequences (colour and cursor control, window titles, OSC 8 links, OSC 52 clipboard
-access, unfinished sequences), a CR without LF that overwrites the line, backspace and other
-control characters. LF, CRLF and TAB are ordinary.
+is: escape sequences, each named by what it does (colour, conceal, csi for cursor moves and
+erasing, mode, query, window, charset, title, notification, hyperlink, clipboard, osc,
+control-string, escape, escape-unfinished), SO and SI (charset), a CR without LF that
+overwrites the line (lone-cr), backspace, bell and other control characters, C1 controls,
+direction controls and malformed UTF-8. LF, CRLF and TAB are ordinary.
 terminal-paste: what in the text can act as input when pasted at a prompt: every line break,
 a final one included, runs a command; Ctrl+C, Ctrl+\\ and Ctrl+Z stop the reader; Ctrl+D ends
 its input; erase keys, TAB completion, escape sequences and a bracketed-paste end marker
@@ -291,8 +296,9 @@ its input; erase keys, TAB completion, escape sequences and a bracketed-paste en
 this one ends the paste early) change what runs.
 The headline names the most serious finding, and the next line says what it can do in plain
 words; --detail lists every finding with the terminal terms. Exit 1 when anything was found.
-To refuse literal direction controls in source code, check it against a policy: the source@1
-preset (--policy source@1), or --reject bidi-controls@1 for direction controls alone.
+To make what a target finds inert as the text streams past, filter it (text-inspect help
+filter). To refuse literal direction controls in source code, check it against a policy: the
+source@1 preset (--policy source@1), or --reject bidi-controls@1 for direction controls alone.
 
 Examples:
   text-inspect target terminal-output app.log
@@ -318,6 +324,11 @@ Usage:
   text-inspect compare BEFORE AFTER          byte equality, and each place the texts differ
   text-inspect target terminal-output FILE... what the text can do printed to a terminal
   text-inspect target terminal-paste FILE...  what the text can do pasted at a prompt
+  text-inspect filter terminal-output [FILE...]
+                                             copy the text, with what can act on a
+                                             terminal made inert
+  text-inspect filter terminal-paste [FILE...]
+                                             the same, for text to paste at a prompt
   text-inspect facts --help                  experimental: count what texts contain, in JSON
   text-inspect help [OPERATION]              this page, or one operation's page with examples
 POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow,
@@ -410,7 +421,8 @@ outer-whitespace@1, latin-ligatures@1, non-nfc@1. Rejected rules guard the candi
 and every selected rule must pass on the output.
 Outcomes (JSON \"outcome\" and exit status):
   clear          0  inspect found nothing that warns
-  pass           0  accepted text, valid input, identical bytes or nothing to flag
+  pass           0  accepted text, valid input, identical bytes, nothing to flag, or a
+                    filter that copied its input unchanged
   pass-on-changed-lines
                  0  --changed-lines: the policy refuses only lines the diff does not add
   skipped        0  not checked: --skip-binary and a NUL byte in the first 8,000 bytes or
@@ -420,6 +432,8 @@ Outcomes (JSON \"outcome\" and exit status):
   changed        1  --require-unchanged and the policy would repair or a cleaning change it
   invalid        1  inspect, measure, anatomy or a terminal target read malformed input
   different      1  compare found a differing byte
+  replaced       1  filter replaced something that can act on a terminal or at a prompt;
+                    its output is still complete
   not-evaluated  3  an input is longer than --input-bytes
   stopped        3  the check needs more storage, output or report than its cap
   error          2  usage, a malformed policy, an input that cannot be read, or an internal
@@ -428,7 +442,7 @@ A file check that finds something in a file that otherwise passed makes its outc
 attention, exit 1. Several inputs exit
 with the first status present in the order 2, 4, 3, 1, 0, and each keeps its own outcome.
 When the reader of standard output stops early, as head does, a report ends quietly with its
-outcome's exit status, and --write exits 2 quietly, since the accepted bytes were not all
+outcome's exit status, and --write and filter exit 2 quietly, since the text was not all
 delivered.
 ";
 

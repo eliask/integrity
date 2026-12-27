@@ -577,6 +577,15 @@ impl MatchKind {
     }
 }
 
+/// The length of the longest prefix of `bytes` in printable ASCII (`U+0020..=U+007E`), and TAB
+/// and LF too when `tab_lf` is true: text no terminal acts on. It scans with the SIMD span
+/// scanner where the CPU has one, so a caller passes such text on at close to copy speed.
+///
+/// For the co-shipped inspector, outside the compatibility promise.
+pub fn printable_ascii_prefix(bytes: &[u8], tab_lf: bool) -> usize {
+    simd::scan_ascii_span(bytes, tab_lf, tab_lf, false, false, false, false).consumed
+}
+
 /// A printable ASCII view of source bytes. Backslashes are doubled, valid
 /// non-ASCII and non-printing scalars use \u{...}, and malformed bytes use \xNN.
 ///

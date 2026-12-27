@@ -38,6 +38,8 @@ mod diff;
 mod explain;
 #[path = "inspector/facts.rs"]
 mod facts;
+#[path = "inspector/filter.rs"]
+mod filter;
 #[path = "inspector/final_newline.rs"]
 mod final_newline;
 #[path = "inspector/help.rs"]
@@ -769,7 +771,8 @@ const POLICY_OPTIONS: &[&str] = &[
 
 /// The operations a first word can name.
 const OPERATIONS: &[&str] = &[
-    "inspect", "measure", "anatomy", "explain", "compare", "target", "facts", "clean", "help",
+    "inspect", "measure", "anatomy", "explain", "compare", "target", "filter", "facts", "clean",
+    "help",
 ];
 
 /// The long name of `arg` when it is a short option.
@@ -2279,6 +2282,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         }
         "facts" => {
             return Err("facts takes its options after it: text-inspect facts --help".into());
+        }
+        "filter" => {
+            return Err("filter takes its options after it: text-inspect help filter".into());
         }
         "target" => {
             let target = match paths.first().and_then(|id| id.to_str()) {
@@ -7233,8 +7239,14 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if args.first().is_some_and(|first| first == "facts") {
-        return match facts::run(args.into_iter().skip(1), &mut stdout) {
+    // These operations parse their own options, after their name.
+    let own = match args.first().and_then(|first| first.to_str()) {
+        Some("facts") => Some(facts::run(args.iter().skip(1).cloned(), &mut stdout)),
+        Some("filter") => Some(filter::run(args.iter().skip(1).cloned(), &mut stdout)),
+        _ => None,
+    };
+    if let Some(result) = own {
+        return match result {
             Ok(code) => ExitCode::from(code),
             Err((code, message)) => {
                 if !message.is_empty() {
