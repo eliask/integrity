@@ -204,6 +204,11 @@ impl Output {
         self.text.as_bytes()
     }
 
+    /// The bytes the report's buffer holds, written or not.
+    pub(super) fn capacity(&self) -> usize {
+        self.text.capacity()
+    }
+
     pub(super) fn reset(&mut self, cap: usize) {
         self.cap = cap;
         self.clear();
