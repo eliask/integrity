@@ -1745,7 +1745,7 @@ impl CompiledSkim {
         let mut seen_non_ws = st.seen_non_ws;
         let mut word = st.word;
 
-        if !at_eof {
+        if !at_eof || st.i < bytes.len() {
             if (st.mark_run > 0 || st.indic_saw_linker || st.last_greek_dual)
                 && end > st.cluster_start
             {
@@ -1881,7 +1881,7 @@ impl CompiledSkim {
             }
         }
 
-        if !at_eof {
+        if !at_eof || st.i < bytes.len() {
             seen_non_ws = true;
         }
 
@@ -3498,7 +3498,7 @@ impl CompiledSkim {
             }
             let mut fend = fi;
             let mut need_fixup = false;
-            if !at_eof {
+            if !at_eof || fi < bytes.len() {
                 if mark_run > 0 && fend > cluster_start {
                     fend = cluster_start;
                     need_fixup = true;

@@ -2648,6 +2648,7 @@ pub struct ReviewStream {
     storage: StorageAccount,
     dispatcher: FusedDispatcher<'static>,
     skim: CompiledSkim,
+    at_eof_chunk: bool,
     #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
     skim_enabled: bool,
     state: ReviewState,
@@ -2766,6 +2767,7 @@ impl ReviewStream {
                 None,
             ),
             skim: CompiledSkim::for_review(edition),
+            at_eof_chunk: false,
             #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
             skim_enabled: true,
             state: ReviewState {
@@ -2870,6 +2872,22 @@ impl ReviewStream {
         }
     }
 
+    /// Feed the complete input as bytes (enables EOF-safe skim exit without trailing backup).
+    pub(super) fn feed_eof(&mut self, bytes: &[u8]) -> Result<(), OperationError> {
+        self.at_eof_chunk = true;
+        let res = self.feed(bytes);
+        self.at_eof_chunk = false;
+        res
+    }
+
+    /// Feed the complete input as `&str` (enables EOF-safe skim exit without trailing backup).
+    pub(super) fn feed_str_eof(&mut self, text: &str) -> Result<(), OperationError> {
+        self.at_eof_chunk = true;
+        let res = self.feed_str(text);
+        self.at_eof_chunk = false;
+        res
+    }
+
     /// Feed raw input bytes in the configured encoding.
     ///
     /// # Errors
@@ -2899,6 +2917,7 @@ impl ReviewStream {
             storage,
             dispatcher,
             skim,
+            at_eof_chunk,
             state,
             ..
         } = self;
@@ -2941,8 +2960,14 @@ impl ReviewStream {
                     )
                 {
                     let mut acct = Accounting::new(Some(storage));
-                    let (consumed, scanned) =
-                        state.skim_boring_run_bytes(rem, skim, dispatcher, prior_word, &mut acct);
+                    let (consumed, scanned) = state.skim_boring_run_bytes(
+                        rem,
+                        skim,
+                        dispatcher,
+                        prior_word,
+                        *at_eof_chunk,
+                        &mut acct,
+                    );
                     skim_from = pos
                         + if consumed == 0 {
                             scanned.max(1)
@@ -3061,6 +3086,7 @@ impl ReviewStream {
                                     dispatcher,
                                     skim,
                                     storage,
+                                    false,
                                     #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
                                     self.skim_enabled,
                                 )
@@ -3106,6 +3132,7 @@ impl ReviewStream {
                     dispatcher,
                     skim,
                     storage,
+                    false,
                     #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
                     self.skim_enabled,
                 ) {
@@ -3314,6 +3341,7 @@ impl ReviewStream {
             &mut self.dispatcher,
             &self.skim,
             &mut self.storage,
+            self.at_eof_chunk,
             #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
             self.skim_enabled,
         )
@@ -3325,6 +3353,7 @@ impl ReviewStream {
         dispatcher: &mut FusedDispatcher<'static>,
         skim: &CompiledSkim,
         storage: &mut StorageAccount,
+        at_eof: bool,
         #[cfg(any(test, feature = "unstable-fuzz-oracle"))] skim_enabled: bool,
     ) -> Result<(), Exhaustion> {
         let mut rest = text;
@@ -3356,7 +3385,7 @@ impl ReviewStream {
             {
                 let mut acct = Accounting::new(Some(storage));
                 let (consumed, scanned) =
-                    state.skim_boring_run(rest, skim, dispatcher, prior_word, &mut acct);
+                    state.skim_boring_run(rest, skim, dispatcher, prior_word, at_eof, &mut acct);
                 skim_from = pos
                     + if consumed == 0 {
                         scanned.max(1)
@@ -3397,6 +3426,19 @@ impl ReviewStream {
                 crate::scan_meter::examined!(scalar.len_utf8());
                 open = Self::step_scalar_tier2_parts(scalar, &open, state, dispatcher, storage)?;
                 let rem = chars.as_str();
+                if scalar == '\n'
+                    && dispatcher.is_only_outer_ws_and_blank()
+                    && matches!(rem.as_bytes().first(), Some(b' ' | b'\t'))
+                {
+                    let bulk = state.try_bulk_blank_ws_lines(rem.as_bytes(), dispatcher);
+                    if bulk > 0 {
+                        #[cfg(test)]
+                        REVIEW_SATURATED_BULK_HITS
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        reenter = rem.get(bulk..);
+                        break;
+                    }
+                }
                 if dispatcher.can_maybe_reenter_review_skim()
                     && rem.len() >= SKIM_REENTER_MIN
                     && text.len() - rem.len() >= skim_from
@@ -3528,17 +3570,28 @@ impl ReviewStream {
         if !skim_enabled {
             return None;
         }
+        if state.dec_offset == 0 || state.pending_boring_word.is_some() {
+            return None;
+        }
+        if state.last_char == Some('\n')
+            && dispatcher.is_only_outer_ws_and_blank()
+            && matches!(rest.first(), Some(b' ' | b'\t'))
+        {
+            let bulk = state.try_bulk_blank_ws_lines(rest, dispatcher);
+            if bulk > 0 {
+                #[cfg(test)]
+                REVIEW_SATURATED_BULK_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return Some(bulk);
+            }
+        }
+        if state.pending_outer_ws.is_some() {
+            return None;
+        }
         if state.shown > 0
             && state
                 .main_tally
                 .as_ref()
                 .is_none_or(|t| t.best_heap.len() < t.shown)
-        {
-            return None;
-        }
-        if state.dec_offset == 0
-            || state.pending_boring_word.is_some()
-            || state.pending_outer_ws.is_some()
         {
             return None;
         }
@@ -4203,9 +4256,10 @@ impl ReviewState {
         skim: &CompiledSkim,
         dispatcher: &mut FusedDispatcher<'static>,
         prior_word: Option<BoringWord>,
+        at_eof: bool,
         acct: &mut Accounting<'_>,
     ) -> (usize, usize) {
-        self.skim_boring_run_bytes(rest.as_bytes(), skim, dispatcher, prior_word, acct)
+        self.skim_boring_run_bytes(rest.as_bytes(), skim, dispatcher, prior_word, at_eof, acct)
     }
 
     fn skim_boring_run_bytes(
@@ -4214,12 +4268,14 @@ impl ReviewState {
         skim: &CompiledSkim,
         dispatcher: &mut FusedDispatcher<'static>,
         prior_word: Option<BoringWord>,
+        at_eof: bool,
         acct: &mut Accounting<'_>,
     ) -> (usize, usize) {
         if rest.is_empty() {
             return (0, 0);
         }
         let base_dec = self.dec_offset;
+        let safe_eof = at_eof && !matches!(rest.last(), Some(b' ' | b'\n' | b'\t'));
         let res = skim.skim_boring_run(
             self.edition,
             rest,
@@ -4227,7 +4283,7 @@ impl ReviewState {
             base_dec,
             self.last_char,
             prior_word,
-            false,
+            safe_eof,
         );
         if res.consumed == 0 {
             if prior_word.is_some_and(|w| w.failed) {
@@ -4849,13 +4905,31 @@ impl ReviewState {
                 && last_b.is_ascii_graphic()
                 && i + 2 < len
                 && bytes[i + 1] == 0xA0
-                && bytes[i + 2].is_ascii_graphic()
             {
-                add_nbsp += 1;
-                i += 2;
-                last_line_extra_bytes += 1;
-                last_b = 0xFF;
-                true
+                if bytes[i + 2].is_ascii_graphic() {
+                    add_nbsp += 1;
+                    i += 2;
+                    last_line_extra_bytes += 1;
+                    last_b = 0xFF;
+                    true
+                } else if sat_crlf
+                    && i + 4 < len
+                    && bytes[i + 2] == b'\r'
+                    && bytes[i + 3] == b'\n'
+                    && bytes[i + 4].is_ascii_graphic()
+                {
+                    add_nbsp += 1;
+                    add_rule_lew += 1;
+                    add_crlf += 1;
+                    i += 4;
+                    total_lines += 1;
+                    last_line_start = i;
+                    last_line_extra_bytes = 0;
+                    last_b = b'\n';
+                    true
+                } else {
+                    false
+                }
             } else if b == 0xE2
                 && sat_zwsp
                 && (fired_any || open_word_is_latin)
@@ -4864,21 +4938,45 @@ impl ReviewState {
                 && bytes[i + 1] == 0x80
                 && bytes[i + 2] == 0x8B
             {
-                let mut g = i + 3;
-                while g < len && bytes[g].is_ascii_graphic() {
-                    g += 1;
-                }
-                if g > i + 3 && g + 1 < len && bytes[g] == b'\n' && bytes[g + 1].is_ascii_graphic()
+                if sat_nbsp
+                    && sat_crlf
+                    && i + 7 < len
+                    && bytes[i + 3] == 0xC2
+                    && bytes[i + 4] == 0xA0
+                    && bytes[i + 5] == b'\r'
+                    && bytes[i + 6] == b'\n'
+                    && bytes[i + 7].is_ascii_graphic()
                 {
                     add_zwsp += 1;
-                    i = g + 1;
+                    add_nbsp += 1;
+                    add_rule_lew += 1;
+                    add_crlf += 1;
+                    i += 7;
                     total_lines += 1;
                     last_line_start = i;
                     last_line_extra_bytes = 0;
                     last_b = b'\n';
                     true
                 } else {
-                    false
+                    let mut g = i + 3;
+                    while g < len && bytes[g].is_ascii_graphic() {
+                        g += 1;
+                    }
+                    if g > i + 3
+                        && g + 1 < len
+                        && bytes[g] == b'\n'
+                        && bytes[g + 1].is_ascii_graphic()
+                    {
+                        add_zwsp += 1;
+                        i = g + 1;
+                        total_lines += 1;
+                        last_line_start = i;
+                        last_line_extra_bytes = 0;
+                        last_b = b'\n';
+                        true
+                    } else {
+                        false
+                    }
                 }
             } else {
                 false
@@ -5113,6 +5211,198 @@ impl ReviewState {
         };
         self.prev_non_mark = Some(last_ch);
         self.prev_non_zwnj = Some(last_ch);
+        total_bytes
+    }
+
+    /// Fast bulk advance for saturated all-whitespace lines (`"  +\n"` while `pending_outer_ws`
+    /// is open and `pow_tally` is saturated for `RepeatedSpaces`, or `"\t\t+\n"` while
+    /// `outer-whitespace` is already attached and `main_tally` is saturated for `Tab`).
+    /// Always stops with at least one byte left after the final consumed `'\n'`.
+    fn try_bulk_blank_ws_lines(
+        &mut self,
+        rest: &[u8],
+        dispatcher: &mut FusedDispatcher<'static>,
+    ) -> usize {
+        if !dispatcher.is_only_outer_ws_and_blank()
+            || self.pending_bom.is_some()
+            || self.pending_styled.is_some()
+            || self.dir_mark_run.is_some()
+            || self.pending_lead_indent.is_some()
+            || !self.pending_zwnj_debris.is_empty()
+            || !self.narrow_queue.is_empty()
+            || self.narrow_group.is_some()
+            || !self.wide_queue.is_empty()
+            || self.wide_group.is_some()
+            || !self.pending_wide_patches.is_empty()
+            || !self.pending_eof_wide.is_empty()
+            || !self.zwnj_runs.is_empty()
+            || !self.delayed.is_empty()
+            || self.word_a_info.is_some()
+            || usize::from(self.file_start_info.first_scalars_len) < SCALARS_CAP
+        {
+            return 0;
+        }
+        let Some(&b0 @ (b' ' | b'\t')) = rest.first() else {
+            return 0;
+        };
+        let is_tab = b0 == b'\t';
+        if is_tab {
+            if self.pending_outer_ws.is_some()
+                || !self.open_wide_tracks[1].is_some_and(|t| t.is_attached(self.dec_offset))
+                || !self
+                    .main_tally
+                    .as_ref()
+                    .is_some_and(|mt| mt.is_saturated_for(Reason::Tab, self.dec_offset))
+            {
+                return 0;
+            }
+        } else {
+            let Some(pow) = self.pending_outer_ws.as_ref() else {
+                return 0;
+            };
+            if pow.narrow_seen
+                || pow.start_dec != 0
+                || pow.wide_group.is_none()
+                || (pow.collapsed_reasons & Reason::RepeatedSpaces.bit()) == 0
+                || (pow.collapsed_reasons & Reason::LineEndWhitespace.bit()) == 0
+                || !self.pow_has_items
+                || !self
+                    .pow_tally
+                    .as_ref()
+                    .is_some_and(|pt| pt.is_saturated_for(Reason::RepeatedSpaces, self.dec_offset))
+            {
+                return 0;
+            }
+        }
+
+        let len = rest.len();
+        let mut i = 0usize;
+        let mut n_lines = 0u64;
+        while i < len {
+            let start = i;
+            while i < len && rest[i] == b0 {
+                i += 1;
+            }
+            // Require >= 2 identical space/tab bytes, followed by '\n', with at least 1 byte left
+            // after '\n' so EOF is always finished by Tier-2.
+            if i - start < 2 || i + 1 >= len || rest[i] != b'\n' {
+                i = start;
+                break;
+            }
+            i += 1;
+            n_lines += 1;
+        }
+        crate::scan_meter::examined!(i.saturating_add(1).min(len));
+        if n_lines == 0 || i == 0 {
+            return 0;
+        }
+
+        let total_bytes = i;
+        let total_u64 = total_bytes as u64;
+        let new_dec = self.dec_offset + total_bytes;
+        let scale = self.orig_unit_scale;
+        let base_orig = self.orig_offset;
+        let base_scalar = self.scalars;
+        let src_rs = source_of(RuleId::REPEATED_SPACES_V1) as usize;
+        let src_lew = source_of(RuleId::LINE_END_WHITESPACE_V1) as usize;
+        self.rule_counts[src_rs] = self.rule_counts[src_rs].saturating_add(n_lines);
+        self.rule_counts[src_lew] = self.rule_counts[src_lew].saturating_add(n_lines);
+        if is_tab {
+            self.has_any_narrow = true;
+            self.last_narrow_push_end = self.last_narrow_push_end.max(new_dec - 1);
+            self.record_recent_narrow(
+                self.dec_offset,
+                new_dec - 1,
+                ReviewClass::Layout,
+                Reason::Tab,
+            );
+            if let Some(mt) = self.main_tally.as_mut() {
+                let _ = mt.record_bulk(Reason::Tab, n_lines);
+            }
+        } else if let Some(pt) = self.pow_tally.as_mut() {
+            let _ = pt.record_bulk(Reason::RepeatedSpaces, n_lines);
+        }
+
+        // Push up to NON_JOINER_REACH + 1 tail scalars into `recent`.
+        let tail_count = (NON_JOINER_REACH + 1).min(total_bytes);
+        let tail_start = total_bytes - tail_count;
+        let tail_bytes = &rest[tail_start..total_bytes];
+        let new_line = self.line.saturating_add(n_lines);
+        let lfs_in_tail = tail_bytes.iter().filter(|&&b| b == b'\n').count() as u64;
+        let mut t_line = new_line.saturating_sub(lfs_in_tail);
+        let mut t_col = if let Some(last_lf) = rest[..tail_start].iter().rposition(|&b| b == b'\n')
+        {
+            1 + (tail_start - (last_lf + 1)) as u64
+        } else {
+            self.column.saturating_add(tail_start as u64)
+        };
+        let mut cur_dec = self.dec_offset + tail_start;
+        let mut cur_orig = base_orig.saturating_add((tail_start as u64).saturating_mul(scale));
+        let mut cur_sidx = base_scalar.saturating_add(tail_start as u64);
+        let mut l3 = [None, None, None];
+        let mut l3_len = 0usize;
+        for &b in tail_bytes {
+            let ch = char::from(b);
+            self.push_recent(ScalarSnap {
+                scalar: ch,
+                dec_start: cur_dec,
+                dec_end: cur_dec + 1,
+                orig_start: cur_orig,
+                orig_end: cur_orig.saturating_add(scale),
+                scalar_idx: cur_sidx,
+                line: t_line,
+                column: t_col,
+                tag_idx: self.cum_tag_payloads,
+                vs_idx: self.cum_vs_bytes,
+            });
+            if l3_len < 3 {
+                l3[l3_len] = Some(ch);
+                l3_len += 1;
+            } else {
+                l3 = [l3[1], l3[2], Some(ch)];
+            }
+            cur_dec += 1;
+            cur_orig = cur_orig.saturating_add(scale);
+            cur_sidx = cur_sidx.saturating_add(1);
+            if b == b'\n' {
+                t_line += 1;
+                t_col = 1;
+            } else {
+                t_col += 1;
+            }
+        }
+        let ordered_l3 = match l3_len {
+            1 => [None, None, l3[0]],
+            2 => [None, l3[0], l3[1]],
+            _ => l3,
+        };
+        let tctx = BoringTailCtx {
+            last3: ordered_l3,
+            prev_before_non_mark: ordered_l3[1],
+            last_char: '\n',
+        };
+        dispatcher.sync_offset_and_ctx(new_dec, &tctx);
+
+        self.dec_offset = new_dec;
+        self.orig_offset = base_orig.saturating_add(total_u64.saturating_mul(scale));
+        self.scalars = base_scalar.saturating_add(total_u64);
+        self.utf16_units = self.utf16_units.saturating_add(total_u64);
+        self.graphemes = self.graphemes.saturating_add(total_u64);
+        self.line = new_line;
+        self.column = 1;
+        self.outer_ws_only_lf = false;
+        self.outer_ws_only_crlf = false;
+        self.outer_ws_len = self.outer_ws_len.saturating_add(total_bytes);
+        self.last_char = Some('\n');
+        self.last_tail = match l3_len {
+            1 => [self.last_tail[1], self.last_tail[2], l3[0]],
+            2 => [self.last_tail[2], l3[0], l3[1]],
+            3 => l3,
+            _ => self.last_tail,
+        };
+        self.prev_non_mark = Some('\n');
+        self.prev_non_zwnj = Some('\n');
+        self.wide_starts_full = false;
         total_bytes
     }
 

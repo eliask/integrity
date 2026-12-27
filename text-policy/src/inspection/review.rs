@@ -810,8 +810,9 @@ pub fn review<'a>(
     options.admit_input(input)?;
     let mut stream = ReviewStream::for_input(*request, input, *options);
     match input {
-        Input::Str(text) => stream.feed_str(text)?,
-        Input::Utf8Bytes(bytes) | Input::Utf16LeBytes(bytes) | Input::Utf16BeBytes(bytes) => {
+        Input::Str(text) => stream.feed_str_eof(text)?,
+        Input::Utf8Bytes(bytes) => stream.feed_eof(bytes)?,
+        Input::Utf16LeBytes(bytes) | Input::Utf16BeBytes(bytes) => {
             stream.feed(bytes)?;
         }
         Input::Utf16Units(units) => stream.feed_utf16_units(units)?,

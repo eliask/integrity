@@ -1137,6 +1137,22 @@ impl<'r> FusedDispatcher<'r> {
         self.repertoire.is_none()
     }
 
+    #[inline]
+    pub(crate) const fn is_only_outer_ws_and_blank(&self) -> bool {
+        self.active_state_mask
+            == (rule_bit(RuleId::OUTER_WHITESPACE_V1) | rule_bit(RuleId::BLANK_V1))
+    }
+
+    #[inline]
+    pub(crate) fn sync_offset_and_ctx(
+        &mut self,
+        dec_offset_after: usize,
+        tail: &crate::compiled_skim::BoringTailCtx,
+    ) {
+        self.offset = dec_offset_after;
+        self.ctx.sync_boring_run(dec_offset_after, tail);
+    }
+
     /// Single admission skim-entry check returning `Some(prior_word)` when the dispatcher can
     /// skim a boring run (combining `boring_skim_word_state` and offset-0 `blank@1` idleness).
     #[inline]
