@@ -3443,15 +3443,7 @@ impl ReviewStream {
                     && rem.len() >= SKIM_REENTER_MIN
                     && text.len() - rem.len() >= skim_from
                 {
-                    if state.wide_queue.is_empty() && state.wide_group.is_some() {
-                        let mut acct = Accounting::new(Some(storage));
-                        state.flush_safe_wide(false, true, &mut acct)?;
-                        #[cfg(test)]
-                        if state.wide_queue.is_empty() && state.wide_group.is_none() {
-                            REVIEW_WIDE_FLUSH_REENTER_HITS
-                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        }
-                    } else if !state.wide_queue.is_empty() {
+                    if !state.wide_queue.is_empty() || state.wide_group.is_some() {
                         let mut acct = Accounting::new(Some(storage));
                         state.flush_safe_wide(false, true, &mut acct)?;
                         #[cfg(test)]
@@ -3962,7 +3954,7 @@ impl ReviewStream {
         }
 
         // Run SCAN on this scalar (printable ASCII never triggers SCAN).
-        if !(scalar >= ' ' && scalar <= '~') {
+        if !(' '..='~').contains(&scalar) {
             let compatibility_note = if is_ascii {
                 false
             } else {
@@ -5475,12 +5467,11 @@ impl ReviewState {
         } else {
             self.column.saturating_add(tail_start as u64)
         };
-        let mut cur_dec = self.dec_offset + tail_start;
         let mut cur_orig = base_orig.saturating_add((tail_start as u64).saturating_mul(scale));
         let mut cur_sidx = base_scalar.saturating_add(tail_start as u64);
         let mut l3 = [None, None, None];
         let mut l3_len = 0usize;
-        for &b in tail_bytes {
+        for (cur_dec, &b) in (self.dec_offset + tail_start..).zip(tail_bytes.iter()) {
             let ch = char::from(b);
             self.push_recent(ScalarSnap {
                 scalar: ch,
@@ -5500,7 +5491,6 @@ impl ReviewState {
             } else {
                 l3 = [l3[1], l3[2], Some(ch)];
             }
-            cur_dec += 1;
             cur_orig = cur_orig.saturating_add(scale);
             cur_sidx = cur_sidx.saturating_add(1);
             if b == b'\n' {
@@ -5709,21 +5699,21 @@ impl ReviewState {
                 }
             });
             all_full &= self.outer_ws_start.is_none();
-        } else if let Some(info) = &mut self.outer_ws_start {
-            if usize::from(info.first_scalars_len) < SCALARS_CAP {
-                info.push_scalar(scalar);
-                all_full = false;
-            }
+        } else if let Some(info) = &mut self.outer_ws_start
+            && usize::from(info.first_scalars_len) < SCALARS_CAP
+        {
+            info.push_scalar(scalar);
+            all_full = false;
         }
 
         if prev.line_end_ws != post.line_end_ws {
             self.line_end_ws_start = post.line_end_ws.map(|_| StartInfo::from_snap(snap));
             all_full &= self.line_end_ws_start.is_none();
-        } else if let Some(info) = &mut self.line_end_ws_start {
-            if usize::from(info.first_scalars_len) < SCALARS_CAP {
-                info.push_scalar(scalar);
-                all_full = false;
-            }
+        } else if let Some(info) = &mut self.line_end_ws_start
+            && usize::from(info.first_scalars_len) < SCALARS_CAP
+        {
+            info.push_scalar(scalar);
+            all_full = false;
         }
 
         if prev.repeated_spaces.map(|(s, _)| s) != post.repeated_spaces.map(|(s, _)| s) {
@@ -5744,21 +5734,21 @@ impl ReviewState {
         if prev.detached_marks != post.detached_marks {
             self.detached_marks_start = post.detached_marks.map(|_| StartInfo::from_snap(snap));
             all_full &= self.detached_marks_start.is_none();
-        } else if let Some(info) = &mut self.detached_marks_start {
-            if usize::from(info.first_scalars_len) < SCALARS_CAP {
-                info.push_scalar(scalar);
-                all_full = false;
-            }
+        } else if let Some(info) = &mut self.detached_marks_start
+            && usize::from(info.first_scalars_len) < SCALARS_CAP
+        {
+            info.push_scalar(scalar);
+            all_full = false;
         }
 
         if prev.excessive_marks.map(|(s, _)| s) != post.excessive_marks.map(|(s, _)| s) {
             self.excessive_marks_start = post.excessive_marks.map(|_| StartInfo::from_snap(snap));
             all_full &= self.excessive_marks_start.is_none();
-        } else if let Some(info) = &mut self.excessive_marks_start {
-            if usize::from(info.first_scalars_len) < SCALARS_CAP {
-                info.push_scalar(scalar);
-                all_full = false;
-            }
+        } else if let Some(info) = &mut self.excessive_marks_start
+            && usize::from(info.first_scalars_len) < SCALARS_CAP
+        {
+            info.push_scalar(scalar);
+            all_full = false;
         }
 
         if prev.non_nfc != post.non_nfc {
@@ -5774,11 +5764,11 @@ impl ReviewState {
                 }
             });
             all_full &= self.non_nfc_start.is_none();
-        } else if let Some(info) = &mut self.non_nfc_start {
-            if usize::from(info.first_scalars_len) < SCALARS_CAP {
-                info.push_scalar(scalar);
-                all_full = false;
-            }
+        } else if let Some(info) = &mut self.non_nfc_start
+            && usize::from(info.first_scalars_len) < SCALARS_CAP
+        {
+            info.push_scalar(scalar);
+            all_full = false;
         }
 
         if prev.tag_payload_start != post.tag_payload_start {
@@ -5803,11 +5793,11 @@ impl ReviewState {
         if prev.emoji_cluster_start != post.emoji_cluster_start {
             self.emoji_cluster_start = post.emoji_cluster_start.map(|_| StartInfo::from_snap(snap));
             all_full &= self.emoji_cluster_start.is_none();
-        } else if let Some(info) = &mut self.emoji_cluster_start {
-            if usize::from(info.first_scalars_len) < SCALARS_CAP {
-                info.push_scalar(scalar);
-                all_full = false;
-            }
+        } else if let Some(info) = &mut self.emoji_cluster_start
+            && usize::from(info.first_scalars_len) < SCALARS_CAP
+        {
+            info.push_scalar(scalar);
+            all_full = false;
         }
 
         if !prev.mixed_script_has_fork

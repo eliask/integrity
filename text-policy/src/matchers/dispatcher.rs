@@ -1274,8 +1274,10 @@ impl<'r> FusedDispatcher<'r> {
         if active == 0 {
             return OpenWideStarts::default();
         }
-        let mut out = OpenWideStarts::default();
-        out.active_mask = active;
+        let mut out = OpenWideStarts {
+            active_mask: active,
+            ..Default::default()
+        };
         let mut delayed_snap_start: Option<usize> = None;
         let mut note_delay = |opt: Option<usize>| {
             if let Some(s) = opt {
