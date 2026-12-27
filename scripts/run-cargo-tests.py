@@ -160,7 +160,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--catalogue-out", type=Path, help="Write JSON artifacts + non-interleaved results here.")
-    parser.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 8))
+    # The CPUs this process may use (Python 3.13 and later), so a run limited with taskset does not
+    # oversubscribe.
+    parser.add_argument("--jobs", type=int, default=min(getattr(os, "process_cpu_count", os.cpu_count)() or 4, 8))
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()

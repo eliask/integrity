@@ -67,14 +67,13 @@ if ! "${run_destinations[@]}" -c 'import markdown_it' 2>/dev/null; then
 fi
 
 # The JavaScript bindings, the browser extension and the debugger are built for WebAssembly and
-# tested under Node.js. The debugger's browser tests drive headless Chromium through the
-# WebSocket client that Node.js 22 made built in.
+# tested under Node.js 22 or newer. The debugger's browser tests drive headless Chromium.
 if ! command -v node >/dev/null; then
     echo "node is required for the policy vector cross-check and the WebAssembly and debugger tests." >&2
     exit 1
 fi
-if ! node -e 'process.exit(typeof WebSocket === "function" ? 0 : 1)'; then
-    printf 'Node.js 22 or newer is required for the debugger browser tests (found %s).\n' "$(node --version)" >&2
+if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
+    printf 'Node.js 22 or newer is required for the WebAssembly and debugger tests (found %s).\n' "$(node --version)" >&2
     exit 1
 fi
 if ! node --input-type=module -e '
@@ -93,6 +92,13 @@ for compiler in gcc g++; do
         exit 1
     fi
 done
+# The growth and instruction-budget tests count instructions under Callgrind, which load does not
+# change. Without valgrind they would check allocations alone, so they fail instead.
+if ! command -v valgrind >/dev/null; then
+    echo "valgrind is required for the instruction-count growth and budget tests." >&2
+    exit 1
+fi
+export INTEGRITY_REQUIRE_CALLGRIND=1
 
 echo "== Paste conformance self-test =="
 "${run_python[@]}" paste/tests/conformance.py --self-test

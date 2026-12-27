@@ -28,6 +28,9 @@ jobs:
       # Needs the network, so it runs here and not in the offline gate.
       - name: Check that every pinned action is the commit its tag names
         run: uv run --no-project --python '>=3.11' python -I scripts/check-action-pins.py
+      # The growth and instruction-budget tests count instructions under Callgrind.
+      - name: Install valgrind
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
       - name: Prepare offline gate caches
         run: |
           mkdir -p target/gate/tmp
