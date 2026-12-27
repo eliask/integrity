@@ -1034,7 +1034,8 @@ fn boring_scalars_with_each_rule_alone_5() {
     check_rules_alone(5);
 }
 
-#[cfg(feature = "emoji-data")]
+// The presets' invisibles@1 needs both data features.
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn span_executor_boundaries_and_latin1_c3_parity() {
     let presets = ["prose@1", "label@1", "source@1"];

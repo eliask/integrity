@@ -6438,9 +6438,11 @@ impl ReviewState {
     }
 }
 
+// review@1 needs the anatomy tables as well as the data features.
 #[cfg(all(
     test,
     feature = "edition-u18",
+    feature = "anatomy",
     feature = "emoji-data",
     feature = "ivd-data"
 ))]
