@@ -1674,6 +1674,10 @@ impl Ord for StreamLoc {
 
 type StreamLocKey = (Reason, usize, usize);
 
+/// Kept locations a review's tally sizes its storage for at the first one, so the default
+/// `shown` (64) never reallocates.
+const PRESIZED_LOCATIONS: usize = 256;
+
 /// Streaming tally keeping exact counts plus class/reason representatives and top `shown`
 /// locations. Allocated lazily inside `OptBox<StreamTally>` so clean text allocates 0 bytes.
 ///
@@ -1684,7 +1688,7 @@ struct StreamTally {
     classes: [u64; 6],
     reasons: [u64; Reason::COUNT],
     total: u64,
-    best_pool: Vec<Option<StreamLoc>>,
+    best_pool: Vec<StreamLoc>,
     best_heap: BinaryHeap<(StreamLocKey, u32)>,
     narrow_kept: Vec<(usize, usize, u32)>,
     narrow_kept_unsorted: bool,
@@ -1754,7 +1758,6 @@ impl StreamTally {
         let pool = &self.best_pool;
         self.narrow_kept.retain(|&(s, e, slot)| {
             pool.get(slot as usize)
-                .and_then(Option::as_ref)
                 .is_some_and(|loc| loc.is_narrow && loc.start == s && loc.end == e)
         });
         let mut max_end = 0usize;
@@ -1786,18 +1789,25 @@ impl StreamTally {
                 .best_pool
                 .get_mut(slot as usize)
                 .ok_or(Exhaustion::Internal)?;
-            *dst = Some(loc);
+            *dst = loc;
             self.best_heap.push((key, slot));
             slot
         } else {
             let slot = u32::try_from(self.best_pool.len()).map_err(|_| Exhaustion::Internal)?;
+            // The first kept location sizes the pool and heap for `shown` locations, up to
+            // `PRESIZED_LOCATIONS`, so they do not reallocate on the way.
+            let want = if self.best_pool.capacity() == 0 {
+                self.shown.min(PRESIZED_LOCATIONS)
+            } else {
+                1
+            };
             self.best_pool
-                .try_reserve(1)
+                .try_reserve(want)
                 .map_err(|_| Exhaustion::AllocationFailed)?;
             self.best_heap
-                .try_reserve(1)
+                .try_reserve(want)
                 .map_err(|_| Exhaustion::AllocationFailed)?;
-            self.best_pool.push(Some(loc));
+            self.best_pool.push(loc);
             self.best_heap.push((key, slot));
             slot
         };
@@ -1811,8 +1821,13 @@ impl StreamTally {
             {
                 self.narrow_kept_unsorted = true;
             }
+            let want = if self.narrow_kept.capacity() == 0 {
+                limit.min(2 * PRESIZED_LOCATIONS)
+            } else {
+                1
+            };
             self.narrow_kept
-                .try_reserve(1)
+                .try_reserve(want)
                 .map_err(|_| Exhaustion::AllocationFailed)?;
             self.narrow_kept.push((start, end, slot));
             let span = end.saturating_sub(start);
@@ -1904,7 +1919,7 @@ impl StreamTally {
                     break;
                 }
                 if e > w_start
-                    && let Some(Some(loc)) = self.best_pool.get_mut(slot as usize)
+                    && let Some(loc) = self.best_pool.get_mut(slot as usize)
                     && loc.is_narrow
                     && loc.start == s
                     && loc.end == e
@@ -1951,13 +1966,10 @@ impl StreamTally {
                 *dst = Some(src);
             }
         }
-        for slot_loc in other.best_pool.drain(..) {
+        for loc in other.best_pool.drain(..) {
             if self.shown == 0 {
                 break;
             }
-            let Some(loc) = slot_loc else {
-                continue;
-            };
             if self.best_heap.len() >= self.shown
                 && self
                     .best_heap
@@ -2014,12 +2026,7 @@ impl StreamTally {
                 chosen.push(loc);
             }
         }
-        let mut best: Vec<StreamLoc> = Vec::new();
-        best.try_reserve_exact(self.best_heap.len())
-            .map_err(|_| Exhaustion::AllocationFailed)?;
-        for loc in self.best_pool.into_iter().flatten() {
-            best.push(loc);
-        }
+        let mut best = self.best_pool;
         best.sort_unstable();
         let mut prev_key: Option<StreamLocKey> = None;
         for loc in best {
