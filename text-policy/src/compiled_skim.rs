@@ -2016,7 +2016,7 @@ impl CompiledSkim {
                         && !(at_start && i == 0 && rej_outer && matches!(b, b' ' | b'\n' | b'\t'))
                     {
                         let rem = bytes.get(i..).unwrap_or(&[]);
-                        let (sp, li_runs) =
+                        let (sp, li_runs, li_pending) =
                             if certs.allow_leading_indent && !allow_tab && allow_lf && rej_dd {
                                 let prev_lf = if i > 0 {
                                     bytes.get(i - 1) == Some(&b'\n')
@@ -2024,10 +2024,9 @@ impl CompiledSkim {
                                     !at_start && prev_char == Some('\n')
                                 };
                                 let r = crate::simd::scan_ascii_span_indent(
-                                    rem, allow_lf, false, latin1_ok, rej_dd, rej_sl, prev_sp,
-                                    prev_lf,
+                                    rem, latin1_ok, rej_sl, prev_sp, prev_lf,
                                 );
-                                (r.span, r.leading_indent_runs)
+                                (r.span, r.leading_indent_runs, r.pending_lead)
                             } else {
                                 (
                                     crate::simd::scan_ascii_span(
@@ -2035,6 +2034,7 @@ impl CompiledSkim {
                                         prev_sp,
                                     ),
                                     0,
+                                    false,
                                 )
                             };
                         if sp.consumed > 0 {
@@ -2048,23 +2048,9 @@ impl CompiledSkim {
                             lf_count = lf_count.saturating_add(sp.lf_count);
                             leading_indent_runs = leading_indent_runs.saturating_add(li_runs);
                             prev_sp = sp.end_sp;
-                            if certs.allow_leading_indent
-                                && sp.end_sp
-                                && bytes.get(i).is_some_and(|&nb| nb >= 0x80)
-                            {
-                                let mut s = i;
-                                while s > 0 && bytes.get(s - 1) == Some(&b' ') {
-                                    s -= 1;
-                                }
-                                let at_bol = if s > 0 {
-                                    bytes.get(s - 1) == Some(&b'\n')
-                                } else {
-                                    !at_start && prev_char == Some('\n')
-                                };
-                                pending_lead_indent = at_bol && (i - s) >= 2;
-                            } else {
-                                pending_lead_indent = false;
-                            }
+                            // A line-leading run before an unconsumed non-ASCII scalar counts if a
+                            // script loop below takes that scalar.
+                            pending_lead_indent = li_pending;
                             if sp.has_non_ws {
                                 seen_non_ws = true;
                             }

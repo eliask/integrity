@@ -53,6 +53,9 @@ pub(crate) struct SpanScanResult {
 pub(crate) struct IndentScanResult {
     pub(crate) span: SpanScanResult,
     pub(crate) leading_indent_runs: u64,
+    /// Whether the scan stopped right after a line-leading run of `>= 2` `U+0020`, at a byte
+    /// `>= 0x80` that it did not consume: that scalar completes the run if a later loop takes it.
+    pub(crate) pending_lead: bool,
 }
 
 #[inline(always)]
@@ -251,38 +254,26 @@ fn scan_ascii_chunk_loop(
     start + took
 }
 
+#[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn scan_tail_scalar_indent(
+fn scan_tail_scalar(
     bytes: &[u8],
     mut i: usize,
     mut scalars: u64,
     mut lf_count: u64,
     mut prev_sp: bool,
     mut has_non_ws: bool,
-    mut prev_lf: bool,
-    mut in_lead: u8,
-    mut leading_indent_runs: u64,
     allow_lf: bool,
     allow_tab: bool,
     allow_latin1: bool,
     rej_dd: bool,
     rej_sl: bool,
-    allow_leading_indent: bool,
-) -> IndentScanResult {
+) -> SpanScanResult {
     while let Some(&b) = bytes.get(i) {
         if b < 0x80 {
             if b == b' ' {
-                let is_lead = allow_leading_indent && (in_lead > 0 || prev_lf);
-                if rej_dd && prev_sp && !is_lead {
+                if rej_dd && prev_sp {
                     break;
-                }
-                if allow_leading_indent {
-                    if in_lead > 0 {
-                        in_lead = in_lead.saturating_add(1).min(2);
-                    } else if prev_lf {
-                        in_lead = 1;
-                    }
-                    prev_lf = false;
                 }
                 prev_sp = true;
                 i += 1;
@@ -292,10 +283,6 @@ fn scan_tail_scalar_indent(
                     break;
                 }
                 prev_sp = false;
-                if allow_leading_indent {
-                    prev_lf = true;
-                    in_lead = 0;
-                }
                 lf_count = lf_count.saturating_add(1);
                 i += 1;
                 scalars = scalars.saturating_add(1);
@@ -303,26 +290,12 @@ fn scan_tail_scalar_indent(
                 if !allow_tab || (rej_dd && prev_sp) {
                     break;
                 }
-                if allow_leading_indent {
-                    if in_lead >= 2 {
-                        leading_indent_runs = leading_indent_runs.saturating_add(1);
-                    }
-                    prev_lf = false;
-                    in_lead = 0;
-                }
                 prev_sp = true;
                 i += 1;
                 scalars = scalars.saturating_add(1);
             } else if b.wrapping_sub(33) > 93 {
                 break;
             } else {
-                if allow_leading_indent {
-                    if in_lead >= 2 {
-                        leading_indent_runs = leading_indent_runs.saturating_add(1);
-                    }
-                    prev_lf = false;
-                    in_lead = 0;
-                }
                 prev_sp = false;
                 has_non_ws = true;
                 i += 1;
@@ -335,13 +308,6 @@ fn scan_tail_scalar_indent(
             && b1 != 0x97
             && b1 != 0xB7
         {
-            if allow_leading_indent {
-                if in_lead >= 2 {
-                    leading_indent_runs = leading_indent_runs.saturating_add(1);
-                }
-                prev_lf = false;
-                in_lead = 0;
-            }
             prev_sp = false;
             has_non_ws = true;
             i += 2;
@@ -351,84 +317,144 @@ fn scan_tail_scalar_indent(
         }
     }
 
-    IndentScanResult {
-        span: SpanScanResult {
-            consumed: i,
-            scalars,
-            lf_count,
-            end_sp: prev_sp,
-            has_non_ws,
-        },
-        leading_indent_runs,
+    SpanScanResult {
+        consumed: i,
+        scalars,
+        lf_count,
+        end_sp: prev_sp,
+        has_non_ws,
     }
 }
 
-/// Pure safe portable oracle for [`scan_ascii_span_indent`].
-#[allow(clippy::too_many_arguments)]
+/// A line-leading run of `U+0020` that an indentation-aware scan skipped.
+#[derive(Clone, Copy)]
+struct LeadSkip {
+    /// Position just after the run.
+    end: usize,
+    /// Whether the run ends at a scalar the scan goes on to consume, neither whitespace nor LF,
+    /// which completes a leading-indentation run.
+    counted: bool,
+}
+
+/// At a stop at `pos` of a scan with `rej_dd` and no tab: when `pos` is the second `U+0020` of a
+/// run that starts a line (right after `U+000A`, or at the start with `prev_lf_init`), the whole
+/// run. The scan stops at a run's second space, so the run before `pos` is one space and the
+/// check looks back two bytes at most.
+#[inline(always)]
+fn skip_leading_indent(
+    bytes: &[u8],
+    pos: usize,
+    prev_lf_init: bool,
+    allow_latin1: bool,
+) -> Option<LeadSkip> {
+    if pos == 0 || bytes.get(pos) != Some(&b' ') || bytes.get(pos - 1) != Some(&b' ') {
+        return None;
+    }
+    let at_bol = match pos.checked_sub(2) {
+        Some(before) => bytes.get(before) == Some(&b'\n'),
+        None => prev_lf_init,
+    };
+    if !at_bol {
+        return None;
+    }
+    let mut end = pos + 1;
+    while let Some(word) = bytes
+        .get(end..end + 8)
+        .and_then(|chunk| <[u8; 8]>::try_from(chunk).ok())
+    {
+        let other = u64::from_le_bytes(word) ^ 0x2020_2020_2020_2020;
+        if other != 0 {
+            end += (other.trailing_zeros() / 8) as usize;
+            break;
+        }
+        end += 8;
+    }
+    while bytes.get(end) == Some(&b' ') {
+        end += 1;
+    }
+    let counted = match bytes.get(end) {
+        Some(&b) if b > b' ' && b < 0x7F => true,
+        Some(&0xC3) => {
+            allow_latin1
+                && bytes
+                    .get(end + 1)
+                    .is_some_and(|&t| (t & 0xC0) == 0x80 && t != 0x97 && t != 0xB7)
+        }
+        _ => false,
+    };
+    Some(LeadSkip { end, counted })
+}
+
+/// Leading-indentation accounting of an indentation-aware scan.
+#[derive(Clone, Copy)]
+struct LeadAcc {
+    runs: u64,
+    /// End of the last skipped run that was not counted, or `usize::MAX`.
+    open_end: usize,
+}
+
+impl LeadAcc {
+    const NONE: Self = Self {
+        runs: 0,
+        open_end: usize::MAX,
+    };
+
+    #[inline(always)]
+    fn note(&mut self, skip: LeadSkip) {
+        if skip.counted {
+            self.runs = self.runs.saturating_add(1);
+            self.open_end = usize::MAX;
+        } else {
+            self.open_end = skip.end;
+        }
+    }
+
+    #[inline(always)]
+    fn finish(self, bytes: &[u8], span: SpanScanResult) -> IndentScanResult {
+        IndentScanResult {
+            span,
+            leading_indent_runs: self.runs,
+            pending_lead: self.open_end == span.consumed
+                && bytes.get(span.consumed).is_some_and(|&b| b >= 0x80),
+        }
+    }
+}
+
+/// Portable [`scan_ascii_span_indent`]: the portable span scan, continued past each skipped
+/// line-leading run.
 pub(crate) fn scan_ascii_span_indent_portable(
     bytes: &[u8],
-    allow_lf: bool,
-    allow_tab: bool,
     allow_latin1: bool,
-    rej_dd: bool,
     rej_sl: bool,
     prev_sp_init: bool,
     prev_lf_init: bool,
 ) -> IndentScanResult {
-    // Line-leading indentation requires `allow_lf && rej_dd && !allow_tab`.
-    debug_assert!(!allow_tab);
-    scan_tail_scalar_indent(
-        bytes,
-        0,
-        0,
-        0,
-        prev_sp_init,
-        false,
-        prev_lf_init,
-        0,
-        0,
-        allow_lf,
-        allow_tab,
-        allow_latin1,
-        rej_dd,
-        rej_sl,
-        true,
-    )
-}
-
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn scan_tail_scalar(
-    bytes: &[u8],
-    i: usize,
-    scalars: u64,
-    lf_count: u64,
-    prev_sp: bool,
-    has_non_ws: bool,
-    allow_lf: bool,
-    allow_tab: bool,
-    allow_latin1: bool,
-    rej_dd: bool,
-    rej_sl: bool,
-) -> SpanScanResult {
-    scan_tail_scalar_indent(
-        bytes,
-        i,
-        scalars,
-        lf_count,
-        prev_sp,
-        has_non_ws,
-        false,
-        0,
-        0,
-        allow_lf,
-        allow_tab,
-        allow_latin1,
-        rej_dd,
-        rej_sl,
-        false,
-    )
-    .span
+    let mut lead = LeadAcc::NONE;
+    let mut acc = SpanScanResult {
+        consumed: 0,
+        scalars: 0,
+        lf_count: 0,
+        end_sp: prev_sp_init,
+        has_non_ws: false,
+    };
+    loop {
+        let rest = bytes.get(acc.consumed..).unwrap_or(&[]);
+        let r = scan_ascii_span_portable(rest, true, false, allow_latin1, true, rej_sl, acc.end_sp);
+        acc.consumed += r.consumed;
+        acc.scalars = acc.scalars.saturating_add(r.scalars);
+        acc.lf_count = acc.lf_count.saturating_add(r.lf_count);
+        acc.end_sp = r.end_sp;
+        acc.has_non_ws |= r.has_non_ws;
+        let Some(skip) = skip_leading_indent(bytes, acc.consumed, prev_lf_init, allow_latin1)
+        else {
+            return lead.finish(bytes, acc);
+        };
+        acc.scalars = acc
+            .scalars
+            .saturating_add(u64::try_from(skip.end - acc.consumed).unwrap_or(u64::MAX));
+        acc.consumed = skip.end;
+        lead.note(skip);
+    }
 }
 
 /// Pure safe portable oracle for [`scan_ascii_span`].
@@ -667,7 +693,7 @@ pub(crate) fn scan_ascii_span_portable(
 ))]
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn fold_mask_step<const W: usize, const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
+fn fold_mask_step<const W: usize, const ALLOW_LATIN1: bool>(
     ascii_ok_mask: u32,
     ws_mask: u32,
     lf_mask: u32,
@@ -680,48 +706,12 @@ fn fold_mask_step<const W: usize, const ALLOW_LATIN1: bool, const ALLOW_INDENT: 
     lf_count: &mut u64,
     prev_sp: &mut bool,
     has_non_ws: &mut bool,
-    prev_lf: &mut bool,
-    in_lead: &mut u8,
-    leading_indent_runs: &mut u64,
 ) -> bool {
     let width_mask = if W == 32 { u32::MAX } else { (1u32 << W) - 1 };
     let prev_ws_mask = (ws_mask << 1) | u32::from(*prev_sp);
-    let (lead_sp, start_s, in_lead_active, lead0_end, lead0_mask) = if ALLOW_INDENT {
-        let in_active = *in_lead > 0;
-        if lf_mask == 0 && !in_active && !*prev_lf {
-            (0, 0, false, 0, 0)
-        } else {
-            let non_ws_from_0 = (!ws_mask) & width_mask;
-            let l0_end = non_ws_from_0 & non_ws_from_0.wrapping_neg();
-            let l0_mask = if in_active {
-                if non_ws_from_0 != 0 {
-                    l0_end.wrapping_sub(1)
-                } else {
-                    width_mask
-                }
-            } else {
-                0
-            };
-            let mut ss = (((lf_mask << 1) & width_mask) | u32::from(*prev_lf)) & ws_mask;
-            if in_active {
-                ss &= !1u32;
-            }
-            let s_sum = ws_mask.wrapping_add(ss) & width_mask;
-            let lead_new = ws_mask & !s_sum;
-            (
-                (l0_mask | lead_new) & width_mask,
-                ss,
-                in_active,
-                l0_end,
-                l0_mask,
-            )
-        }
-    } else {
-        (0, 0, false, 0, 0)
-    };
     let mut bad_pair_mask = 0u32;
     if rej_dd {
-        bad_pair_mask |= prev_ws_mask & ws_mask & !lead_sp;
+        bad_pair_mask |= prev_ws_mask & ws_mask;
     }
     if rej_sl {
         bad_pair_mask |= prev_ws_mask & lf_mask;
@@ -738,52 +728,10 @@ fn fold_mask_step<const W: usize, const ALLOW_LATIN1: bool, const ALLOW_INDENT: 
     let bad_mask = (!valid_mask) & width_mask;
     let non_ws_mask = valid_mask & !ws_mask & !lf_mask;
 
-    let update_indent = |n: usize,
-                         keep_mask: u32,
-                         prev_lf: &mut bool,
-                         in_lead: &mut u8,
-                         leading_indent_runs: &mut u64| {
-        if !ALLOW_INDENT || (lead_sp == 0 && start_s == 0 && !in_lead_active) {
-            if ALLOW_INDENT && n > 0 {
-                *prev_lf = ((lf_mask >> (n - 1)) & 1) != 0;
-                *in_lead = 0;
-            }
-            return;
-        }
-        if in_lead_active && lead0_end != 0 {
-            let end_pos = lead0_end.trailing_zeros() as usize;
-            let extra = u8::from(end_pos >= 1) + u8::from(end_pos >= 2);
-            if end_pos < n && in_lead.saturating_add(extra) >= 2 {
-                *leading_indent_runs = leading_indent_runs.saturating_add(1);
-            }
-        }
-        let multi_starts = start_s & (ws_mask >> 1);
-        let end_of_multi = ws_mask.wrapping_add(multi_starts) & !ws_mask;
-        *leading_indent_runs =
-            leading_indent_runs.saturating_add(u64::from((end_of_multi & keep_mask).count_ones()));
-        if n > 0 {
-            *prev_lf = ((lf_mask >> (n - 1)) & 1) != 0;
-            if ((lead_sp >> (n - 1)) & 1) != 0 {
-                if (n == W && lead0_mask == width_mask)
-                    || (n >= 2 && ((lead_sp >> (n - 2)) & 1) != 0)
-                {
-                    *in_lead = 2;
-                } else if n == 1 && in_lead_active && (lead0_mask & 1) != 0 {
-                    *in_lead = in_lead.saturating_add(1).min(2);
-                } else {
-                    *in_lead = 1;
-                }
-            } else {
-                *in_lead = 0;
-            }
-        }
-    };
-
     if bad_mask == 0 {
         if ALLOW_LATIN1 && ((c3_mask >> (W - 1)) & 1) != 0 {
             let n = W - 1;
             let keep_mask = (1u32 << n) - 1;
-            update_indent(n, keep_mask, prev_lf, in_lead, leading_indent_runs);
             *lf_count = lf_count.saturating_add(u64::from((lf_mask & keep_mask).count_ones()));
             *has_non_ws |= (non_ws_mask & keep_mask) != 0;
             *prev_sp = ((ws_mask >> (n - 1)) & 1) != 0;
@@ -791,7 +739,6 @@ fn fold_mask_step<const W: usize, const ALLOW_LATIN1: bool, const ALLOW_INDENT: 
             let c3_kept = (c3_mask & keep_mask).count_ones() as usize;
             *scalars = scalars.saturating_add(u64::try_from(n - c3_kept).unwrap_or(u64::MAX));
         } else {
-            update_indent(W, width_mask, prev_lf, in_lead, leading_indent_runs);
             *lf_count = lf_count.saturating_add(u64::from((lf_mask & width_mask).count_ones()));
             *has_non_ws |= (non_ws_mask & width_mask) != 0;
             *prev_sp = ((ws_mask >> (W - 1)) & 1) != 0;
@@ -812,7 +759,6 @@ fn fold_mask_step<const W: usize, const ALLOW_LATIN1: bool, const ALLOW_INDENT: 
     }
     if n > 0 {
         let keep_mask = (1u32 << n) - 1;
-        update_indent(n, keep_mask, prev_lf, in_lead, leading_indent_runs);
         *lf_count = lf_count.saturating_add(u64::from((lf_mask & keep_mask).count_ones()));
         *has_non_ws |= (non_ws_mask & keep_mask) != 0;
         *prev_sp = ((ws_mask >> (n - 1)) & 1) != 0;
@@ -863,87 +809,105 @@ unsafe fn scan_avx2<const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
     let mut lf_count = 0u64;
     let mut prev_sp = prev_sp_init;
     let mut has_non_ws = false;
-    let mut prev_lf = ALLOW_INDENT && prev_lf_init;
-    let mut in_lead = 0u8;
-    let mut leading_indent_runs = 0u64;
+    let mut lead = LeadAcc::NONE;
 
-    while let Some(chunk) = bytes.get(pos..pos + 32) {
-        // SAFETY: `chunk` is a valid shared slice of exactly 32 bytes, and
-        // `_mm256_loadu_si256` performs an unaligned 32-byte read with no alignment requirement.
-        let v = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast::<__m256i>()) };
+    loop {
+        while let Some(chunk) = bytes.get(pos..pos + 32) {
+            // SAFETY: `chunk` is a valid shared slice of exactly 32 bytes, and
+            // `_mm256_loadu_si256` performs an unaligned 32-byte read with no alignment requirement.
+            let v = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast::<__m256i>()) };
 
-        let is_print = _mm256_and_si256(_mm256_cmpgt_epi8(v, v_31), _mm256_cmpgt_epi8(v_127, v));
-        let is_sp = _mm256_cmpeq_epi8(v, v_sp);
-        let is_lf = _mm256_and_si256(_mm256_cmpeq_epi8(v, v_lf), v_allow_lf);
-        let is_tab = _mm256_and_si256(_mm256_cmpeq_epi8(v, v_tab), v_allow_tab);
-        let is_ws = _mm256_or_si256(is_sp, is_tab);
-        let valid_ascii = _mm256_or_si256(is_print, _mm256_or_si256(is_lf, is_tab));
+            let is_print =
+                _mm256_and_si256(_mm256_cmpgt_epi8(v, v_31), _mm256_cmpgt_epi8(v_127, v));
+            let is_sp = _mm256_cmpeq_epi8(v, v_sp);
+            let is_lf = _mm256_and_si256(_mm256_cmpeq_epi8(v, v_lf), v_allow_lf);
+            let is_tab = _mm256_and_si256(_mm256_cmpeq_epi8(v, v_tab), v_allow_tab);
+            let is_ws = _mm256_or_si256(is_sp, is_tab);
+            let valid_ascii = _mm256_or_si256(is_print, _mm256_or_si256(is_lf, is_tab));
 
-        let ascii_ok_mask = _mm256_movemask_epi8(valid_ascii).cast_unsigned();
-        let ws_mask = _mm256_movemask_epi8(is_ws).cast_unsigned();
-        let lf_mask = _mm256_movemask_epi8(is_lf).cast_unsigned();
+            let ascii_ok_mask = _mm256_movemask_epi8(valid_ascii).cast_unsigned();
+            let ws_mask = _mm256_movemask_epi8(is_ws).cast_unsigned();
+            let lf_mask = _mm256_movemask_epi8(is_lf).cast_unsigned();
 
-        let (c3_mask, c3_trail_ok_mask) = if ALLOW_LATIN1 {
-            let is_c3 = _mm256_cmpeq_epi8(v, v_c3);
-            let below_c0 = _mm256_cmpgt_epi8(v_c0, v);
-            let is_d7_or_f7 =
-                _mm256_or_si256(_mm256_cmpeq_epi8(v, v_97), _mm256_cmpeq_epi8(v, v_b7));
-            let c3_trail_ok = _mm256_andnot_si256(is_d7_or_f7, below_c0);
-            (
-                _mm256_movemask_epi8(is_c3).cast_unsigned(),
-                _mm256_movemask_epi8(c3_trail_ok).cast_unsigned(),
-            )
-        } else {
-            (0, 0)
-        };
+            let (c3_mask, c3_trail_ok_mask) = if ALLOW_LATIN1 {
+                let is_c3 = _mm256_cmpeq_epi8(v, v_c3);
+                let below_c0 = _mm256_cmpgt_epi8(v_c0, v);
+                let is_d7_or_f7 =
+                    _mm256_or_si256(_mm256_cmpeq_epi8(v, v_97), _mm256_cmpeq_epi8(v, v_b7));
+                let c3_trail_ok = _mm256_andnot_si256(is_d7_or_f7, below_c0);
+                (
+                    _mm256_movemask_epi8(is_c3).cast_unsigned(),
+                    _mm256_movemask_epi8(c3_trail_ok).cast_unsigned(),
+                )
+            } else {
+                (0, 0)
+            };
 
-        if fold_mask_step::<32, ALLOW_LATIN1, ALLOW_INDENT>(
-            ascii_ok_mask,
-            ws_mask,
-            lf_mask,
-            c3_mask,
-            c3_trail_ok_mask,
+            if fold_mask_step::<32, ALLOW_LATIN1>(
+                ascii_ok_mask,
+                ws_mask,
+                lf_mask,
+                c3_mask,
+                c3_trail_ok_mask,
+                rej_dd,
+                rej_sl,
+                &mut pos,
+                &mut scalars,
+                &mut lf_count,
+                &mut prev_sp,
+                &mut has_non_ws,
+            ) {
+                if ALLOW_INDENT
+                    && let Some(skip) = skip_leading_indent(bytes, pos, prev_lf_init, ALLOW_LATIN1)
+                {
+                    scalars =
+                        scalars.saturating_add(u64::try_from(skip.end - pos).unwrap_or(u64::MAX));
+                    pos = skip.end;
+                    lead.note(skip);
+                    continue;
+                }
+                return lead.finish(
+                    bytes,
+                    SpanScanResult {
+                        consumed: pos,
+                        scalars,
+                        lf_count,
+                        end_sp: prev_sp,
+                        has_non_ws,
+                    },
+                );
+            }
+        }
+
+        let tail = scan_tail_scalar(
+            bytes,
+            pos,
+            scalars,
+            lf_count,
+            prev_sp,
+            has_non_ws,
+            allow_lf,
+            allow_tab,
+            ALLOW_LATIN1,
             rej_dd,
             rej_sl,
-            &mut pos,
-            &mut scalars,
-            &mut lf_count,
-            &mut prev_sp,
-            &mut has_non_ws,
-            &mut prev_lf,
-            &mut in_lead,
-            &mut leading_indent_runs,
-        ) {
-            return IndentScanResult {
-                span: SpanScanResult {
-                    consumed: pos,
-                    scalars,
-                    lf_count,
-                    end_sp: prev_sp,
-                    has_non_ws,
-                },
-                leading_indent_runs,
-            };
+        );
+        if ALLOW_INDENT
+            && let Some(skip) =
+                skip_leading_indent(bytes, tail.consumed, prev_lf_init, ALLOW_LATIN1)
+        {
+            scalars = tail
+                .scalars
+                .saturating_add(u64::try_from(skip.end - tail.consumed).unwrap_or(u64::MAX));
+            lf_count = tail.lf_count;
+            has_non_ws = tail.has_non_ws;
+            prev_sp = true;
+            pos = skip.end;
+            lead.note(skip);
+            continue;
         }
+        return lead.finish(bytes, tail);
     }
-
-    scan_tail_scalar_indent(
-        bytes,
-        pos,
-        scalars,
-        lf_count,
-        prev_sp,
-        has_non_ws,
-        prev_lf,
-        in_lead,
-        leading_indent_runs,
-        allow_lf,
-        allow_tab,
-        ALLOW_LATIN1,
-        rej_dd,
-        rej_sl,
-        ALLOW_INDENT,
-    )
 }
 
 #[cfg(all(feature = "simd", target_arch = "aarch64"))]
@@ -991,83 +955,100 @@ unsafe fn scan_neon<const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
     let mut lf_count = 0u64;
     let mut prev_sp = prev_sp_init;
     let mut has_non_ws = false;
-    let mut prev_lf = ALLOW_INDENT && prev_lf_init;
-    let mut in_lead = 0u8;
-    let mut leading_indent_runs = 0u64;
+    let mut lead = LeadAcc::NONE;
 
-    while let Some(chunk) = bytes.get(pos..pos + 16) {
-        // SAFETY: `chunk` is a valid shared slice of exactly 16 bytes, and
-        // `vld1q_u8` performs an unaligned 16-byte load on AArch64.
-        let v = unsafe { vld1q_u8(chunk.as_ptr()) };
+    loop {
+        while let Some(chunk) = bytes.get(pos..pos + 16) {
+            // SAFETY: `chunk` is a valid shared slice of exactly 16 bytes, and
+            // `vld1q_u8` performs an unaligned 16-byte load on AArch64.
+            let v = unsafe { vld1q_u8(chunk.as_ptr()) };
 
-        let vs = vreinterpretq_s8_u8(v);
-        let is_print = vandq_u8(vcgtq_s8(vs, v_31), vcgtq_s8(v_127, vs));
-        let is_sp = vceqq_u8(v, v_sp);
-        let is_lf = vandq_u8(vceqq_u8(v, v_lf), v_allow_lf);
-        let is_tab = vandq_u8(vceqq_u8(v, v_tab), v_allow_tab);
-        let is_ws = vorrq_u8(is_sp, is_tab);
-        let valid_ascii = vorrq_u8(is_print, vorrq_u8(is_lf, is_tab));
+            let vs = vreinterpretq_s8_u8(v);
+            let is_print = vandq_u8(vcgtq_s8(vs, v_31), vcgtq_s8(v_127, vs));
+            let is_sp = vceqq_u8(v, v_sp);
+            let is_lf = vandq_u8(vceqq_u8(v, v_lf), v_allow_lf);
+            let is_tab = vandq_u8(vceqq_u8(v, v_tab), v_allow_tab);
+            let is_ws = vorrq_u8(is_sp, is_tab);
+            let valid_ascii = vorrq_u8(is_print, vorrq_u8(is_lf, is_tab));
 
-        let (c3_mask, c3_trail_ok_mask) = if ALLOW_LATIN1 {
-            let is_c3 = vceqq_u8(v, v_c3);
-            let below_c0 = vcgtq_s8(v_c0, vs);
-            let is_d7_or_f7 = vorrq_u8(vceqq_u8(v, v_97), vceqq_u8(v, v_b7));
-            let c3_trail_ok = vbicq_u8(below_c0, is_d7_or_f7);
-            (neon_movemask(is_c3), neon_movemask(c3_trail_ok))
-        } else {
-            (0, 0)
-        };
-        let ascii_ok_mask = neon_movemask(valid_ascii);
-        let ws_mask = neon_movemask(is_ws);
-        let lf_mask = neon_movemask(is_lf);
+            let (c3_mask, c3_trail_ok_mask) = if ALLOW_LATIN1 {
+                let is_c3 = vceqq_u8(v, v_c3);
+                let below_c0 = vcgtq_s8(v_c0, vs);
+                let is_d7_or_f7 = vorrq_u8(vceqq_u8(v, v_97), vceqq_u8(v, v_b7));
+                let c3_trail_ok = vbicq_u8(below_c0, is_d7_or_f7);
+                (neon_movemask(is_c3), neon_movemask(c3_trail_ok))
+            } else {
+                (0, 0)
+            };
+            let ascii_ok_mask = neon_movemask(valid_ascii);
+            let ws_mask = neon_movemask(is_ws);
+            let lf_mask = neon_movemask(is_lf);
 
-        if fold_mask_step::<16, ALLOW_LATIN1, ALLOW_INDENT>(
-            ascii_ok_mask,
-            ws_mask,
-            lf_mask,
-            c3_mask,
-            c3_trail_ok_mask,
+            if fold_mask_step::<16, ALLOW_LATIN1>(
+                ascii_ok_mask,
+                ws_mask,
+                lf_mask,
+                c3_mask,
+                c3_trail_ok_mask,
+                rej_dd,
+                rej_sl,
+                &mut pos,
+                &mut scalars,
+                &mut lf_count,
+                &mut prev_sp,
+                &mut has_non_ws,
+            ) {
+                if ALLOW_INDENT
+                    && let Some(skip) = skip_leading_indent(bytes, pos, prev_lf_init, ALLOW_LATIN1)
+                {
+                    scalars =
+                        scalars.saturating_add(u64::try_from(skip.end - pos).unwrap_or(u64::MAX));
+                    pos = skip.end;
+                    lead.note(skip);
+                    continue;
+                }
+                return lead.finish(
+                    bytes,
+                    SpanScanResult {
+                        consumed: pos,
+                        scalars,
+                        lf_count,
+                        end_sp: prev_sp,
+                        has_non_ws,
+                    },
+                );
+            }
+        }
+
+        let tail = scan_tail_scalar(
+            bytes,
+            pos,
+            scalars,
+            lf_count,
+            prev_sp,
+            has_non_ws,
+            allow_lf,
+            allow_tab,
+            ALLOW_LATIN1,
             rej_dd,
             rej_sl,
-            &mut pos,
-            &mut scalars,
-            &mut lf_count,
-            &mut prev_sp,
-            &mut has_non_ws,
-            &mut prev_lf,
-            &mut in_lead,
-            &mut leading_indent_runs,
-        ) {
-            return IndentScanResult {
-                span: SpanScanResult {
-                    consumed: pos,
-                    scalars,
-                    lf_count,
-                    end_sp: prev_sp,
-                    has_non_ws,
-                },
-                leading_indent_runs,
-            };
+        );
+        if ALLOW_INDENT
+            && let Some(skip) =
+                skip_leading_indent(bytes, tail.consumed, prev_lf_init, ALLOW_LATIN1)
+        {
+            scalars = tail
+                .scalars
+                .saturating_add(u64::try_from(skip.end - tail.consumed).unwrap_or(u64::MAX));
+            lf_count = tail.lf_count;
+            has_non_ws = tail.has_non_ws;
+            prev_sp = true;
+            pos = skip.end;
+            lead.note(skip);
+            continue;
         }
+        return lead.finish(bytes, tail);
     }
-
-    scan_tail_scalar_indent(
-        bytes,
-        pos,
-        scalars,
-        lf_count,
-        prev_sp,
-        has_non_ws,
-        prev_lf,
-        in_lead,
-        leading_indent_runs,
-        allow_lf,
-        allow_tab,
-        ALLOW_LATIN1,
-        rej_dd,
-        rej_sl,
-        ALLOW_INDENT,
-    )
 }
 
 #[cfg(all(feature = "simd", target_arch = "wasm32", target_feature = "simd128"))]
@@ -1105,104 +1086,118 @@ fn scan_wasm128<const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
     let mut lf_count = 0u64;
     let mut prev_sp = prev_sp_init;
     let mut has_non_ws = false;
-    let mut prev_lf = ALLOW_INDENT && prev_lf_init;
-    let mut in_lead = 0u8;
-    let mut leading_indent_runs = 0u64;
+    let mut lead = LeadAcc::NONE;
 
-    while let Some(chunk) = bytes.get(pos..pos + 16) {
-        // SAFETY: `chunk` is a valid shared slice of exactly 16 bytes, and
-        // `v128_load` performs an unaligned 16-byte load in WebAssembly simd128.
-        let v = unsafe { v128_load(chunk.as_ptr().cast::<v128>()) };
+    loop {
+        while let Some(chunk) = bytes.get(pos..pos + 16) {
+            // SAFETY: `chunk` is a valid shared slice of exactly 16 bytes, and
+            // `v128_load` performs an unaligned 16-byte load in WebAssembly simd128.
+            let v = unsafe { v128_load(chunk.as_ptr().cast::<v128>()) };
 
-        let is_print = v128_and(i8x16_gt(v, v_31), i8x16_gt(v_127, v));
-        let is_sp = i8x16_eq(v, v_sp);
-        let is_lf = v128_and(i8x16_eq(v, v_lf), v_allow_lf);
-        let is_tab = v128_and(i8x16_eq(v, v_tab), v_allow_tab);
-        let is_ws = v128_or(is_sp, is_tab);
-        let valid_ascii = v128_or(is_print, v128_or(is_lf, is_tab));
+            let is_print = v128_and(i8x16_gt(v, v_31), i8x16_gt(v_127, v));
+            let is_sp = i8x16_eq(v, v_sp);
+            let is_lf = v128_and(i8x16_eq(v, v_lf), v_allow_lf);
+            let is_tab = v128_and(i8x16_eq(v, v_tab), v_allow_tab);
+            let is_ws = v128_or(is_sp, is_tab);
+            let valid_ascii = v128_or(is_print, v128_or(is_lf, is_tab));
 
-        let ascii_ok_mask = u32::from(u8x16_bitmask(valid_ascii));
-        let ws_mask = u32::from(u8x16_bitmask(is_ws));
-        let lf_mask = u32::from(u8x16_bitmask(is_lf));
+            let ascii_ok_mask = u32::from(u8x16_bitmask(valid_ascii));
+            let ws_mask = u32::from(u8x16_bitmask(is_ws));
+            let lf_mask = u32::from(u8x16_bitmask(is_lf));
 
-        let (c3_mask, c3_trail_ok_mask) = if ALLOW_LATIN1 {
-            let is_c3 = i8x16_eq(v, v_c3);
-            let below_c0 = i8x16_gt(v_c0, v);
-            let is_d7_or_f7 = v128_or(i8x16_eq(v, v_97), i8x16_eq(v, v_b7));
-            let c3_trail_ok = v128_andnot(below_c0, is_d7_or_f7);
-            (
-                u32::from(u8x16_bitmask(is_c3)),
-                u32::from(u8x16_bitmask(c3_trail_ok)),
-            )
-        } else {
-            (0, 0)
-        };
+            let (c3_mask, c3_trail_ok_mask) = if ALLOW_LATIN1 {
+                let is_c3 = i8x16_eq(v, v_c3);
+                let below_c0 = i8x16_gt(v_c0, v);
+                let is_d7_or_f7 = v128_or(i8x16_eq(v, v_97), i8x16_eq(v, v_b7));
+                let c3_trail_ok = v128_andnot(below_c0, is_d7_or_f7);
+                (
+                    u32::from(u8x16_bitmask(is_c3)),
+                    u32::from(u8x16_bitmask(c3_trail_ok)),
+                )
+            } else {
+                (0, 0)
+            };
 
-        if fold_mask_step::<16, ALLOW_LATIN1, ALLOW_INDENT>(
-            ascii_ok_mask,
-            ws_mask,
-            lf_mask,
-            c3_mask,
-            c3_trail_ok_mask,
+            if fold_mask_step::<16, ALLOW_LATIN1>(
+                ascii_ok_mask,
+                ws_mask,
+                lf_mask,
+                c3_mask,
+                c3_trail_ok_mask,
+                rej_dd,
+                rej_sl,
+                &mut pos,
+                &mut scalars,
+                &mut lf_count,
+                &mut prev_sp,
+                &mut has_non_ws,
+            ) {
+                if ALLOW_INDENT
+                    && let Some(skip) = skip_leading_indent(bytes, pos, prev_lf_init, ALLOW_LATIN1)
+                {
+                    scalars =
+                        scalars.saturating_add(u64::try_from(skip.end - pos).unwrap_or(u64::MAX));
+                    pos = skip.end;
+                    lead.note(skip);
+                    continue;
+                }
+                return lead.finish(
+                    bytes,
+                    SpanScanResult {
+                        consumed: pos,
+                        scalars,
+                        lf_count,
+                        end_sp: prev_sp,
+                        has_non_ws,
+                    },
+                );
+            }
+        }
+
+        let tail = scan_tail_scalar(
+            bytes,
+            pos,
+            scalars,
+            lf_count,
+            prev_sp,
+            has_non_ws,
+            allow_lf,
+            allow_tab,
+            ALLOW_LATIN1,
             rej_dd,
             rej_sl,
-            &mut pos,
-            &mut scalars,
-            &mut lf_count,
-            &mut prev_sp,
-            &mut has_non_ws,
-            &mut prev_lf,
-            &mut in_lead,
-            &mut leading_indent_runs,
-        ) {
-            return IndentScanResult {
-                span: SpanScanResult {
-                    consumed: pos,
-                    scalars,
-                    lf_count,
-                    end_sp: prev_sp,
-                    has_non_ws,
-                },
-                leading_indent_runs,
-            };
+        );
+        if ALLOW_INDENT
+            && let Some(skip) =
+                skip_leading_indent(bytes, tail.consumed, prev_lf_init, ALLOW_LATIN1)
+        {
+            scalars = tail
+                .scalars
+                .saturating_add(u64::try_from(skip.end - tail.consumed).unwrap_or(u64::MAX));
+            lf_count = tail.lf_count;
+            has_non_ws = tail.has_non_ws;
+            prev_sp = true;
+            pos = skip.end;
+            lead.note(skip);
+            continue;
         }
+        return lead.finish(bytes, tail);
     }
-
-    scan_tail_scalar_indent(
-        bytes,
-        pos,
-        scalars,
-        lf_count,
-        prev_sp,
-        has_non_ws,
-        prev_lf,
-        in_lead,
-        leading_indent_runs,
-        allow_lf,
-        allow_tab,
-        ALLOW_LATIN1,
-        rej_dd,
-        rej_sl,
-        ALLOW_INDENT,
-    )
 }
 
 /// Scan the longest valid ASCII (and optionally `0xC3` Latin-1, excluding `U+00D7`/`U+00F7`)
-/// prefix of `bytes`, allowing line-leading runs of `U+0020` right after `U+000A` (for `review@1`
-/// layout reporting) and counting completed runs of `>= 2` leading spaces.
+/// prefix of `bytes` with LF allowed, tab and repeated `U+0020` refused, except that a run of
+/// `U+0020` starting a line (right after `U+000A`, or at the start with `prev_lf_init`) passes,
+/// for `review@1` layout reporting. Counts the runs of `>= 2` leading spaces that a consumed
+/// scalar, neither whitespace nor LF, ends.
 #[inline]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn scan_ascii_span_indent(
     bytes: &[u8],
-    allow_lf: bool,
-    allow_tab: bool,
     allow_latin1: bool,
-    rej_dd: bool,
     rej_sl: bool,
     prev_sp_init: bool,
     prev_lf_init: bool,
 ) -> IndentScanResult {
-    debug_assert!(!allow_tab);
     #[cfg(all(feature = "simd", target_arch = "x86_64"))]
     {
         if bytes.len() >= 32 && std::arch::is_x86_feature_detected!("avx2") {
@@ -1211,9 +1206,9 @@ pub(crate) fn scan_ascii_span_indent(
                 unsafe {
                     scan_avx2::<true, true>(
                         bytes,
-                        allow_lf,
-                        allow_tab,
-                        rej_dd,
+                        true,
+                        false,
+                        true,
                         rej_sl,
                         prev_sp_init,
                         prev_lf_init,
@@ -1224,9 +1219,9 @@ pub(crate) fn scan_ascii_span_indent(
                 unsafe {
                     scan_avx2::<false, true>(
                         bytes,
-                        allow_lf,
-                        allow_tab,
-                        rej_dd,
+                        true,
+                        false,
+                        true,
                         rej_sl,
                         prev_sp_init,
                         prev_lf_init,
@@ -1243,9 +1238,9 @@ pub(crate) fn scan_ascii_span_indent(
                 unsafe {
                     scan_neon::<true, true>(
                         bytes,
-                        allow_lf,
-                        allow_tab,
-                        rej_dd,
+                        true,
+                        false,
+                        true,
                         rej_sl,
                         prev_sp_init,
                         prev_lf_init,
@@ -1256,9 +1251,9 @@ pub(crate) fn scan_ascii_span_indent(
                 unsafe {
                     scan_neon::<false, true>(
                         bytes,
-                        allow_lf,
-                        allow_tab,
-                        rej_dd,
+                        true,
+                        false,
+                        true,
                         rej_sl,
                         prev_sp_init,
                         prev_lf_init,
@@ -1273,9 +1268,9 @@ pub(crate) fn scan_ascii_span_indent(
             return if allow_latin1 {
                 scan_wasm128::<true, true>(
                     bytes,
-                    allow_lf,
-                    allow_tab,
-                    rej_dd,
+                    true,
+                    false,
+                    true,
                     rej_sl,
                     prev_sp_init,
                     prev_lf_init,
@@ -1283,9 +1278,9 @@ pub(crate) fn scan_ascii_span_indent(
             } else {
                 scan_wasm128::<false, true>(
                     bytes,
-                    allow_lf,
-                    allow_tab,
-                    rej_dd,
+                    true,
+                    false,
+                    true,
                     rej_sl,
                     prev_sp_init,
                     prev_lf_init,
@@ -1293,16 +1288,7 @@ pub(crate) fn scan_ascii_span_indent(
             };
         }
     }
-    scan_ascii_span_indent_portable(
-        bytes,
-        allow_lf,
-        allow_tab,
-        allow_latin1,
-        rej_dd,
-        rej_sl,
-        prev_sp_init,
-        prev_lf_init,
-    )
+    scan_ascii_span_indent_portable(bytes, allow_latin1, rej_sl, prev_sp_init, prev_lf_init)
 }
 
 /// Scan the longest valid ASCII (and optionally `0xC3` Latin-1, excluding `U+00D7`/`U+00F7`)
@@ -2579,82 +2565,149 @@ mod tests {
         let _ = Relaxed;
     }
 
+    /// Byte-at-a-time specification of [`scan_ascii_span_indent`]: LF allowed, tab and repeated
+    /// `U+0020` refused except inside a run that starts a line.
+    fn indent_reference(
+        bytes: &[u8],
+        allow_latin1: bool,
+        rej_sl: bool,
+        mut prev_sp: bool,
+        mut prev_lf: bool,
+    ) -> IndentScanResult {
+        let mut i = 0usize;
+        let mut scalars = 0u64;
+        let mut lf_count = 0u64;
+        let mut has_non_ws = false;
+        // Length of the current line-leading run of spaces, capped at 2.
+        let mut in_lead = 0u8;
+        let mut runs = 0u64;
+        while let Some(&b) = bytes.get(i) {
+            let width = match b {
+                b' ' => {
+                    let is_lead = in_lead > 0 || prev_lf;
+                    if prev_sp && !is_lead {
+                        break;
+                    }
+                    in_lead = if is_lead { (in_lead + 1).min(2) } else { 0 };
+                    prev_lf = false;
+                    prev_sp = true;
+                    1
+                }
+                b'\n' => {
+                    if rej_sl && prev_sp {
+                        break;
+                    }
+                    prev_sp = false;
+                    prev_lf = true;
+                    in_lead = 0;
+                    lf_count += 1;
+                    1
+                }
+                0x21..=0x7E => 1,
+                0xC3 if allow_latin1
+                    && bytes
+                        .get(i + 1)
+                        .is_some_and(|&t| (t & 0xC0) == 0x80 && t != 0x97 && t != 0xB7) =>
+                {
+                    2
+                }
+                _ => break,
+            };
+            if b != b' ' && b != b'\n' {
+                if in_lead >= 2 {
+                    runs += 1;
+                }
+                in_lead = 0;
+                prev_lf = false;
+                prev_sp = false;
+                has_non_ws = true;
+            }
+            i += width;
+            scalars += 1;
+        }
+        IndentScanResult {
+            span: SpanScanResult {
+                consumed: i,
+                scalars,
+                lf_count,
+                end_sp: prev_sp,
+                has_non_ws,
+            },
+            leading_indent_runs: runs,
+            pending_lead: prev_sp && in_lead >= 2 && bytes.get(i).is_some_and(|&b| b >= 0x80),
+        }
+    }
+
     #[test]
-    fn simd_leading_indent_matches_portable_across_boundaries() {
+    fn leading_indent_scan_matches_reference_across_boundaries() {
         let mut buf = Vec::new();
         for n in 0..=40 {
             buf.extend_from_slice(b"a\n");
             buf.extend(std::iter::repeat_n(b' ', n));
             buf.extend_from_slice(b"x\n");
         }
-        buf.extend_from_slice("a\n  \u{00E4}b  c\n  \u{00A0}d\n  \n    ".as_bytes());
+        buf.extend_from_slice(
+            "a\n  \u{00E4}b  c\n  \u{00A0}d\n  \n    \n   \t\n  \u{00D7}\n  \u{0001}\n  \u{00C3}"
+                .as_bytes(),
+        );
         for allow_latin1 in [false, true] {
-            for prev_lf in [false, true] {
-                for prev_sp in [false, true] {
-                    if prev_sp && prev_lf {
-                        continue;
-                    }
-                    for start in 0..buf.len().min(96) {
-                        for end in start..=buf.len().min(start + 130) {
-                            let s = &buf[start..end];
-                            let port = scan_ascii_span_indent_portable(
-                                s,
-                                true,
-                                false,
-                                allow_latin1,
-                                true,
-                                true,
-                                prev_sp,
-                                prev_lf,
-                            );
-                            let simd = scan_ascii_span_indent(
-                                s,
-                                true,
-                                false,
-                                allow_latin1,
-                                true,
-                                true,
-                                prev_sp,
-                                prev_lf,
-                            );
-                            assert_eq!(
-                                simd, port,
-                                "indent mismatch latin1={allow_latin1} prev_lf={prev_lf} prev_sp={prev_sp} range={start}..{end}"
-                            );
+            for rej_sl in [false, true] {
+                for prev_lf in [false, true] {
+                    for prev_sp in [false, true] {
+                        if prev_sp && prev_lf {
+                            continue;
+                        }
+                        for start in 0..buf.len().min(96) {
+                            for end in start..=buf.len().min(start + 130) {
+                                let s = &buf[start..end];
+                                let reference =
+                                    indent_reference(s, allow_latin1, rej_sl, prev_sp, prev_lf);
+                                let at = format!(
+                                    "latin1={allow_latin1} rej_sl={rej_sl} prev_lf={prev_lf} prev_sp={prev_sp} range={start}..{end}"
+                                );
+                                let port = scan_ascii_span_indent_portable(
+                                    s,
+                                    allow_latin1,
+                                    rej_sl,
+                                    prev_sp,
+                                    prev_lf,
+                                );
+                                assert_eq!(port, reference, "portable {at}");
+                                let fast = scan_ascii_span_indent(
+                                    s,
+                                    allow_latin1,
+                                    rej_sl,
+                                    prev_sp,
+                                    prev_lf,
+                                );
+                                assert_eq!(fast, reference, "dispatched {at}");
+                            }
                         }
                     }
                 }
             }
         }
-        // Specific multi-block leading-indent check (40 spaces spanning 32B AVX2 boundary).
+        // 40 and 70 leading spaces cross the 32-byte AVX2 and 16-byte NEON/simd128 boundaries.
         let long_indent = format!("a\n{}x\n{}y\n", " ".repeat(40), " ".repeat(70));
-        let r = scan_ascii_span_indent(
-            long_indent.as_bytes(),
-            true,
-            false,
-            true,
-            true,
-            true,
-            false,
-            false,
-        );
+        let r = scan_ascii_span_indent(long_indent.as_bytes(), true, true, false, false);
         assert_eq!(r.span.consumed, long_indent.len());
         assert_eq!(r.leading_indent_runs, 2);
-        // Leading spaces at offset 0 with prev_lf=false must still stop on second space.
-        let at_zero =
-            scan_ascii_span_indent(b"  hello", true, false, true, true, true, false, false);
+        // Spaces at offset 0 without a preceding LF stop at the second space.
+        let at_zero = scan_ascii_span_indent(b"  hello", true, true, false, false);
         assert_eq!(at_zero.span.consumed, 1);
         assert_eq!(at_zero.leading_indent_runs, 0);
-        // Trailing double space followed by LF must stop for LineEndWhitespace.
-        let blank_line =
-            scan_ascii_span_indent(b"a\n  \nb", true, false, true, true, true, false, false);
+        // A blank line of spaces stops at its LF for line-end whitespace.
+        let blank_line = scan_ascii_span_indent(b"a\n  \nb", true, true, false, false);
         assert_eq!(blank_line.span.consumed, 4);
         assert_eq!(blank_line.leading_indent_runs, 0);
-        // Single leading space is NOT counted as a repeated-spaces run.
-        let single_indent =
-            scan_ascii_span_indent(b"a\n b\n c", true, false, true, true, true, false, false);
+        // A single leading space is not a run.
+        let single_indent = scan_ascii_span_indent(b"a\n b\n c", true, true, false, false);
         assert_eq!(single_indent.span.consumed, 7);
         assert_eq!(single_indent.leading_indent_runs, 0);
+        // Leading spaces before an unconsumed non-ASCII scalar leave the run pending.
+        let pending = scan_ascii_span_indent("a\n  \u{0101}".as_bytes(), true, true, false, false);
+        assert_eq!(pending.span.consumed, 4);
+        assert!(pending.pending_lead);
     }
 
     #[test]
