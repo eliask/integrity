@@ -142,6 +142,31 @@ fn swar_ascii8_ok(
     Some((lf_mask.count_ones(), (ws_mask >> 63) != 0, has_non_ws))
 }
 
+/// How many leading chunks of `chunks`, up to `max`, have no byte `>= 0x80`.
+#[cfg(any(
+    all(
+        not(feature = "simd"),
+        not(all(target_arch = "wasm32", not(target_feature = "simd128")))
+    ),
+    test
+))]
+#[inline(always)]
+fn ascii_chunks(chunks: &[[u8; 32]], max: usize) -> usize {
+    let mut n = 0usize;
+    for chunk in chunks.iter().take(max) {
+        let (words, _) = chunk.as_chunks::<8>();
+        let mut any = 0u64;
+        for word in words {
+            any |= u64::from_ne_bytes(*word);
+        }
+        if (any & 0x8080_8080_8080_8080) != 0 {
+            break;
+        }
+        n += 1;
+    }
+    n
+}
+
 #[cfg(any(
     all(
         not(feature = "simd"),
@@ -164,7 +189,6 @@ fn scan_ascii_chunk_loop(
 ) -> usize {
     let tail_slice = bytes.get(start..).unwrap_or(&[]);
     let (chunks, _) = tail_slice.as_chunks::<32>();
-    let mut clean_chunks = 0usize;
     let is_outside = |b: u8| -> u8 {
         let mut out = u8::from(b.wrapping_sub(32) > 94);
         if allow_lf {
@@ -188,7 +212,12 @@ fn scan_ascii_chunk_loop(
             0u8
         }
     };
-    if let Some(first_chunk) = chunks.first() {
+    let mut clean_chunks = 0usize;
+    // Text with a non-ASCII byte every few words, such as Finnish, rarely has a clean chunk where
+    // this loop is entered: one OR finds that before the byte-wise pass, which would be discarded.
+    if let Some(first_chunk) = chunks.first()
+        && ascii_chunks(chunks, 1) == 1
+    {
         let mut pb = if *prev_sp { b' ' } else { b'a' };
         let mut chunk_bad = 0u8;
         let mut chunk_lf = 0u8;
@@ -205,9 +234,13 @@ fn scan_ascii_chunk_loop(
             clean_chunks = 1;
         }
     }
+    // Blocks grow from one chunk to eight while they stay clean, so the pass a failing block
+    // repeats chunk by chunk is never longer than the run already taken.
     let mut block_start = 1usize;
+    let mut block_len = 1usize;
     while clean_chunks > 0 && block_start < chunks.len() {
-        let block_end = (block_start + 8).min(chunks.len());
+        let block_end = (block_start + block_len).min(chunks.len());
+        block_len = (block_len * 2).min(8);
         let mut bad_acc = [0u8; 32];
         let mut lf_acc = [0u8; 32];
         let mut nws_acc = [0u8; 32];
@@ -551,9 +584,10 @@ pub(crate) fn scan_ascii_span_portable(
         );
     }
 
-    // With `allow_latin1`, keep alternating 8-byte SWAR runs (ramping into the 32B/256B chunk
-    // loop after 4 consecutive SWAR hits) with `0xC3` pairs so Latin-1 and ASCII text without
-    // SIMD both run fast on the portable fallback.
+    // With `allow_latin1`, keep alternating 8-byte SWAR runs with `0xC3` pairs so Latin-1 text
+    // without SIMD runs fast on the portable fallback. Only the ASCII start of the span ramps into
+    // the chunk loop: past a Latin-1 letter, clean runs are short, and waiting for one costs more
+    // than it gains (FLORES Finnish).
     loop {
         while let Some(&b) = bytes.get(i) {
             if b == 0xC3
@@ -571,14 +605,6 @@ pub(crate) fn scan_ascii_span_portable(
             }
         }
         let mut swar_advanced = false;
-        #[cfg(any(
-            all(
-                not(feature = "simd"),
-                not(all(target_arch = "wasm32", not(target_feature = "simd128")))
-            ),
-            test
-        ))]
-        let mut swar_streak = 0u32;
         while let Some(chunk) = bytes.get(i..i + 8)
             && let Ok(arr) = <[u8; 8]>::try_from(chunk)
         {
@@ -596,32 +622,6 @@ pub(crate) fn scan_ascii_span_portable(
             prev_sp = end_sp;
             has_non_ws |= nws;
             swar_advanced = true;
-            #[cfg(any(
-                all(
-                    not(feature = "simd"),
-                    not(all(target_arch = "wasm32", not(target_feature = "simd128")))
-                ),
-                test
-            ))]
-            {
-                swar_streak += 1;
-                if swar_streak == 4 && bytes.len() - i >= 32 {
-                    let next_i = scan_ascii_chunk_loop(
-                        bytes,
-                        i,
-                        &mut lf_count,
-                        &mut prev_sp,
-                        &mut has_non_ws,
-                        allow_lf,
-                        allow_tab,
-                        rej_dd,
-                        rej_sl,
-                    );
-                    scalars = scalars.saturating_add(u64::try_from(next_i - i).unwrap_or(u64::MAX));
-                    i = next_i;
-                    swar_streak = 0;
-                }
-            }
         }
         let mut ascii_advanced = false;
         while let Some(&b) = bytes.get(i) {
