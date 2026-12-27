@@ -157,17 +157,42 @@ cargo clippy --workspace --locked --offline --all-targets --all-features -- -D w
 cargo clippy --workspace --locked --offline --no-default-features --all-targets -- -D warnings
 
 echo "== Minimal-feature core checks =="
-for features in edition-u18 edition-u18,pack-latin-text; do
+# Run both minimal feature sets in parallel with separate target directories (keeping opt-level=2,
+# which is faster than opt-level=0 because surface_parity runs exhaustive loops).
+min_u18_log=$(mktemp "$TMPDIR/min-u18.XXXXXX")
+min_latin_log=$(mktemp "$TMPDIR/min-u18-latin.XXXXXX")
+(
+    CARGO_TARGET_DIR="$PWD/target/gate/min-u18" \
     RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-D warnings" \
-        cargo test -p text-policy --locked --offline --no-default-features --features "$features" --lib --test feature_flags
-done
+        cargo test -p text-policy --locked --offline --no-default-features --features edition-u18 --lib --test feature_flags
+) >"$min_u18_log" 2>&1 &
+pid_u18=$!
+(
+    CARGO_TARGET_DIR="$PWD/target/gate/min-u18-latin" \
+    RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-D warnings" \
+        cargo test -p text-policy --locked --offline --no-default-features --features edition-u18,pack-latin-text --lib --test feature_flags
+) >"$min_latin_log" 2>&1 &
+pid_latin=$!
+rc_u18=0
+rc_latin=0
+wait "$pid_u18" || rc_u18=$?
+wait "$pid_latin" || rc_latin=$?
+echo "--- features: edition-u18 ---"
+cat "$min_u18_log"
+echo "--- features: edition-u18,pack-latin-text ---"
+cat "$min_latin_log"
+rm -f -- "$min_u18_log" "$min_latin_log"
+if [[ $rc_u18 -ne 0 || $rc_latin -ne 0 ]]; then
+    exit 1
+fi
 
 echo "== Tests (including byte-for-byte Unicode table regeneration) =="
 catalogue_tests=$(mktemp "$TMPDIR/catalogue-tests.XXXXXX")
 trap 'rm -f -- "$catalogue_tests"' EXIT
-# Keep Cargo's executable-to-source mapping with the test results for the catalogue.
-cargo test --workspace --locked --offline --message-format=json-render-diagnostics 2>&1 \
-    | tee "$catalogue_tests" | sed -u '/^{"reason":/d'
+# Compile all test executables once and run them in parallel while keeping Cargo's JSON
+# artifact records and non-interleaved output format for the catalogue check.
+"${run_python[@]}" scripts/run-cargo-tests.py --self-test
+"${run_python[@]}" scripts/run-cargo-tests.py --catalogue-out "$catalogue_tests"
 
 echo "== FFI native library, C11 smoke, and Python ctypes bindings =="
 cargo build -p text-policy-ffi --locked --offline

@@ -167,11 +167,22 @@ def build(name: str) -> dict[str, Path]:
     ffi_features = [] if defaults else ["--no-default-features", "--features", "experimental,describe,scalar-names"]
     policy_features = [] if defaults else ["--no-default-features", "--features", POLICY_FEATURES]
     cargo = ["cargo", "build", "--locked", "--offline"]
-    wasm = ["--target", "wasm32-unknown-unknown", "--release"]
     run([*cargo, "-p", "text-policy-ffi", *ffi_features], env)
     run([*cargo, "-p", "text-policy", "--bin", "text-inspect", "--example", "edition_matrix_agent", *policy_features], env)
-    run([*cargo, "-p", "text-policy-ffi", *wasm, *ffi_features], env)
-    run([*cargo, "-p", "text-policy-debugger", *wasm, *debugger_features], env)
+    # Reuse r1's already-built FFI WASM when present; build debugger and non-r1 WASM with dev
+    # non-LTO (much faster than release LTO with identical semantics). Do not reuse gate.sh's
+    # wasm-size debugger build because it disables `scalar-names`.
+    if name == "r1":
+        ffi_wasm = target / "wasm32-unknown-unknown/release/text_policy_ffi.wasm"
+        if not ffi_wasm.is_file():
+            run([*cargo, "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release", *ffi_features], env)
+        debugger_wasm = target / "wasm32-unknown-unknown/debug/text_policy_debugger.wasm"
+        run([*cargo, "-p", "text-policy-debugger", "--target", "wasm32-unknown-unknown", *debugger_features], env)
+    else:
+        ffi_wasm = target / "wasm32-unknown-unknown/debug/text_policy_ffi.wasm"
+        debugger_wasm = target / "wasm32-unknown-unknown/debug/text_policy_debugger.wasm"
+        run([*cargo, "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", *ffi_features], env)
+        run([*cargo, "-p", "text-policy-debugger", "--target", "wasm32-unknown-unknown", *debugger_features], env)
     out = WORK / name
     out.mkdir(parents=True, exist_ok=True)
     library = target / "debug/libtext_policy_ffi.so"
@@ -182,7 +193,6 @@ def build(name: str) -> dict[str, Path]:
         str(HERE / "agent.c"), str(library), f"-Wl,-rpath,{library.parent}", "-o", str(out / "agent-c"),
     ])
     site = out / "site"
-    debugger_wasm = target / "wasm32-unknown-unknown/release/text_policy_debugger.wasm"
     run(["uv", "run", "--offline", "--no-project", "python", "-I", "scripts/build-debugger.py",
          "--out", str(site), "--wasm", str(debugger_wasm)])
     return {
@@ -190,7 +200,7 @@ def build(name: str) -> dict[str, Path]:
         "cli": target / "debug/text-inspect",
         "rust": target / "debug/examples/edition_matrix_agent",
         "c": out / "agent-c",
-        "wasm": target / "wasm32-unknown-unknown/release/text_policy_ffi.wasm",
+        "wasm": ffi_wasm,
         "site": site,
     }
 
