@@ -326,7 +326,7 @@ const BUDGETS: &[(&str, u64, u64)] = &[
     ("multilingual_self_admit", 338_000, 0),
     ("multilingual_self_review", 325_000, 0),
     ("label_12b_x200", 193_000, 0),
-    ("finding_dense_admit", 27_212_000, 70),
+    ("finding_dense_admit", 26_377_000, 70),
     ("finding_dense_review", 32_524_000, 82),
     ("flores_finnish_admit", 471_000, 14),
     ("flores_multilingual_admit", 1_986_000, 11),
