@@ -2647,6 +2647,20 @@ impl ReviewStream {
         self
     }
 
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "ivd-data",
+        feature = "pack-latin-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-arabic-script",
+        feature = "pack-east-asian-text"
+    ))]
+    pub(crate) fn disable_skim_for_test(&mut self) {
+        self.skim_enabled = false;
+    }
+
     /// Construct a streaming reviewer tailored to any [`Input`] variant.
     pub(super) fn for_input(request: ReviewRequest, input: Input<'_>, options: Options) -> Self {
         match input {

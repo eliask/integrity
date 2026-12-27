@@ -1376,6 +1376,658 @@ pub(crate) fn scan_ascii_span(
     )
 }
 
+/// Script kind for [`scan_script2b`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Script2bKind {
+    /// Cyrillic 2-byte UTF-8 letters: `0xD0 0x90..=0xBF | 0x81`, `0xD1 0x80..=0x8F | 0x91`.
+    Cyrillic,
+    /// Arabic 2-byte UTF-8 letters: `0xD8 0xA1..=0xBA`, `0xD9 0x81..=0x8A`.
+    Arabic,
+}
+
+/// Result of scanning a 2-byte script (Cyrillic or Arabic) plus safe ASCII punctuation/whitespace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Script2bScanResult {
+    /// Bytes consumed from the start of `bytes` (always on a UTF-8 scalar boundary).
+    pub(crate) consumed: usize,
+    /// Unicode scalars consumed.
+    pub(crate) scalars: u64,
+    /// Number of `U+000A` (LF) bytes in the consumed prefix.
+    pub(crate) lf_count: u64,
+    /// Whether the last consumed byte is ASCII space (`U+0020`), or `prev_sp_init` if `consumed == 0`.
+    pub(crate) end_sp: bool,
+    /// Whether any consumed scalar is neither ASCII space nor LF.
+    pub(crate) has_non_ws: bool,
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn scan_script2b_tail_scalar(
+    bytes: &[u8],
+    kind: Script2bKind,
+    mut i: usize,
+    mut scalars: u64,
+    mut lf_count: u64,
+    mut prev_sp: bool,
+    mut has_non_ws: bool,
+    allow_lf: bool,
+    allow_ascii: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+) -> Script2bScanResult {
+    while let Some(&b0) = bytes.get(i) {
+        let is_pair = match kind {
+            Script2bKind::Cyrillic => {
+                (b0 == 0xD0
+                    && bytes
+                        .get(i + 1)
+                        .is_some_and(|&b1| (0x90..=0xBF).contains(&b1) || b1 == 0x81))
+                    || (b0 == 0xD1
+                        && bytes
+                            .get(i + 1)
+                            .is_some_and(|&b1| (0x80..=0x8F).contains(&b1) || b1 == 0x91))
+            }
+            Script2bKind::Arabic => {
+                (b0 == 0xD8
+                    && bytes
+                        .get(i + 1)
+                        .is_some_and(|&b1| (0xA1..=0xBA).contains(&b1)))
+                    || (b0 == 0xD9
+                        && bytes
+                            .get(i + 1)
+                            .is_some_and(|&b1| (0x81..=0x8A).contains(&b1)))
+            }
+        };
+        if is_pair {
+            prev_sp = false;
+            has_non_ws = true;
+            i += 2;
+            scalars = scalars.saturating_add(1);
+            continue;
+        }
+        if allow_ascii {
+            if b0 == b' ' {
+                if rej_dd && prev_sp {
+                    break;
+                }
+                prev_sp = true;
+                i += 1;
+                scalars = scalars.saturating_add(1);
+                continue;
+            }
+            if b0 == b'\n' && allow_lf {
+                if rej_sl && prev_sp {
+                    break;
+                }
+                prev_sp = false;
+                lf_count = lf_count.saturating_add(1);
+                i += 1;
+                scalars = scalars.saturating_add(1);
+                continue;
+            }
+            if (0x2C..=0x2E).contains(&b0) {
+                prev_sp = false;
+                has_non_ws = true;
+                i += 1;
+                scalars = scalars.saturating_add(1);
+                continue;
+            }
+        }
+        break;
+    }
+    Script2bScanResult {
+        consumed: i,
+        scalars,
+        lf_count,
+        end_sp: prev_sp,
+        has_non_ws,
+    }
+}
+
+/// Pure safe portable oracle for [`scan_script2b`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scan_script2b_portable(
+    bytes: &[u8],
+    kind: Script2bKind,
+    allow_lf: bool,
+    allow_ascii: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+    prev_sp_init: bool,
+) -> Script2bScanResult {
+    scan_script2b_tail_scalar(
+        bytes,
+        kind,
+        0,
+        0,
+        0,
+        prev_sp_init,
+        false,
+        allow_lf,
+        allow_ascii,
+        rej_dd,
+        rej_sl,
+    )
+}
+
+#[cfg(all(
+    feature = "simd",
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    )
+))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn fold_script2b_step<const W: usize>(
+    lead0: u32,
+    trail0: u32,
+    lead1: u32,
+    trail1: u32,
+    ascii_ok: u32,
+    ws_mask: u32,
+    lf_mask: u32,
+    rej_dd: bool,
+    rej_sl: bool,
+    pos: &mut usize,
+    scalars: &mut u64,
+    lf_count: &mut u64,
+    prev_sp: &mut bool,
+    has_non_ws: &mut bool,
+) -> bool {
+    let width_mask = if W == 32 { u32::MAX } else { (1u32 << W) - 1 };
+    let pair_lead = ((lead0 & (trail0 >> 1)) | (lead1 & (trail1 >> 1))) & width_mask;
+    let pair_trail = (pair_lead << 1) & width_mask;
+    let last_lead = (lead0 | lead1) & (1u32 << (W - 1));
+    let valid_mask = (ascii_ok | pair_lead | pair_trail | last_lead) & width_mask;
+    let prev_ws = (ws_mask << 1) | u32::from(*prev_sp);
+    let mut bad_pair = 0u32;
+    if rej_dd {
+        bad_pair |= prev_ws & ws_mask;
+    }
+    if rej_sl {
+        bad_pair |= prev_ws & lf_mask;
+    }
+    let bad_mask = ((!valid_mask) | bad_pair) & width_mask;
+    let non_ws_mask = valid_mask & !ws_mask & !lf_mask;
+
+    if bad_mask == 0 {
+        let n = if last_lead != 0 { W - 1 } else { W };
+        let keep = if n == 32 { u32::MAX } else { (1u32 << n) - 1 };
+        *lf_count = lf_count.saturating_add(u64::from((lf_mask & keep).count_ones()));
+        *has_non_ws |= (non_ws_mask & keep) != 0;
+        *prev_sp = ((ws_mask >> (n - 1)) & 1) != 0;
+        *pos += n;
+        let pairs = (pair_lead & keep).count_ones() as usize;
+        *scalars = scalars.saturating_add(u64::try_from(n - pairs).unwrap_or(u64::MAX));
+        return false;
+    }
+
+    let n = bad_mask.trailing_zeros() as usize;
+    if n > 0 {
+        let keep = (1u32 << n) - 1;
+        *lf_count = lf_count.saturating_add(u64::from((lf_mask & keep).count_ones()));
+        *has_non_ws |= (non_ws_mask & keep) != 0;
+        *prev_sp = ((ws_mask >> (n - 1)) & 1) != 0;
+        *pos += n;
+        let pairs = (pair_lead & keep).count_ones() as usize;
+        *scalars = scalars.saturating_add(u64::try_from(n - pairs).unwrap_or(u64::MAX));
+    }
+    true
+}
+
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn scan_script2b_avx2<const IS_CYRILLIC: bool>(
+    bytes: &[u8],
+    allow_lf: bool,
+    allow_ascii: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+    prev_sp_init: bool,
+) -> Script2bScanResult {
+    use core::arch::x86_64::{
+        __m256i, _mm256_and_si256, _mm256_cmpeq_epi8, _mm256_cmpgt_epi8, _mm256_loadu_si256,
+        _mm256_movemask_epi8, _mm256_or_si256, _mm256_set1_epi8,
+    };
+
+    let v_sp = _mm256_set1_epi8(0x20);
+    let v_lf = _mm256_set1_epi8(0x0A);
+    let v_allow_lf = _mm256_set1_epi8(if allow_ascii && allow_lf { -1 } else { 0 });
+    let v_allow_ascii = _mm256_set1_epi8(if allow_ascii { -1 } else { 0 });
+    let v_2b = _mm256_set1_epi8(0x2B);
+    let v_2f = _mm256_set1_epi8(0x2F);
+
+    let v_l0 = _mm256_set1_epi8(if IS_CYRILLIC { -48 } else { -40 });
+    let v_l1 = _mm256_set1_epi8(if IS_CYRILLIC { -47 } else { -39 });
+    let v_t0_lo = _mm256_set1_epi8(if IS_CYRILLIC { -113 } else { -96 });
+    let v_t0_hi = _mm256_set1_epi8(if IS_CYRILLIC { -64 } else { -69 });
+    let v_m127 = _mm256_set1_epi8(-127);
+    let v_m112 = _mm256_set1_epi8(-112);
+    let v_m111 = _mm256_set1_epi8(-111);
+    let v_m128 = _mm256_set1_epi8(-128);
+    let v_m117 = _mm256_set1_epi8(-117);
+
+    let mut pos = 0usize;
+    let mut scalars = 0u64;
+    let mut lf_count = 0u64;
+    let mut prev_sp = prev_sp_init;
+    let mut has_non_ws = false;
+
+    while let Some(chunk) = bytes.get(pos..pos + 32) {
+        // SAFETY: `chunk` is a valid shared slice of exactly 32 bytes, and
+        // `_mm256_loadu_si256` performs an unaligned 32-byte read.
+        let v = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast::<__m256i>()) };
+        let lead0_v = _mm256_cmpeq_epi8(v, v_l0);
+        let lead1_v = _mm256_cmpeq_epi8(v, v_l1);
+        let (trail0_v, trail1_v) = if IS_CYRILLIC {
+            let t0 = _mm256_or_si256(
+                _mm256_and_si256(_mm256_cmpgt_epi8(v, v_t0_lo), _mm256_cmpgt_epi8(v_t0_hi, v)),
+                _mm256_cmpeq_epi8(v, v_m127),
+            );
+            let t1 = _mm256_or_si256(_mm256_cmpgt_epi8(v_m112, v), _mm256_cmpeq_epi8(v, v_m111));
+            (t0, t1)
+        } else {
+            let t0 = _mm256_and_si256(_mm256_cmpgt_epi8(v, v_t0_lo), _mm256_cmpgt_epi8(v_t0_hi, v));
+            let t1 = _mm256_and_si256(_mm256_cmpgt_epi8(v, v_m128), _mm256_cmpgt_epi8(v_m117, v));
+            (t0, t1)
+        };
+        let is_sp = _mm256_and_si256(_mm256_cmpeq_epi8(v, v_sp), v_allow_ascii);
+        let is_lf = _mm256_and_si256(_mm256_cmpeq_epi8(v, v_lf), v_allow_lf);
+        let is_punct = _mm256_and_si256(
+            _mm256_and_si256(_mm256_cmpgt_epi8(v, v_2b), _mm256_cmpgt_epi8(v_2f, v)),
+            v_allow_ascii,
+        );
+        let ascii_ok_v = _mm256_or_si256(_mm256_or_si256(is_sp, is_lf), is_punct);
+
+        if fold_script2b_step::<32>(
+            _mm256_movemask_epi8(lead0_v).cast_unsigned(),
+            _mm256_movemask_epi8(trail0_v).cast_unsigned(),
+            _mm256_movemask_epi8(lead1_v).cast_unsigned(),
+            _mm256_movemask_epi8(trail1_v).cast_unsigned(),
+            _mm256_movemask_epi8(ascii_ok_v).cast_unsigned(),
+            _mm256_movemask_epi8(is_sp).cast_unsigned(),
+            _mm256_movemask_epi8(is_lf).cast_unsigned(),
+            rej_dd,
+            rej_sl,
+            &mut pos,
+            &mut scalars,
+            &mut lf_count,
+            &mut prev_sp,
+            &mut has_non_ws,
+        ) {
+            return Script2bScanResult {
+                consumed: pos,
+                scalars,
+                lf_count,
+                end_sp: prev_sp,
+                has_non_ws,
+            };
+        }
+    }
+
+    scan_script2b_tail_scalar(
+        bytes,
+        if IS_CYRILLIC {
+            Script2bKind::Cyrillic
+        } else {
+            Script2bKind::Arabic
+        },
+        pos,
+        scalars,
+        lf_count,
+        prev_sp,
+        has_non_ws,
+        allow_lf,
+        allow_ascii,
+        rej_dd,
+        rej_sl,
+    )
+}
+
+#[cfg(all(feature = "simd", target_arch = "aarch64"))]
+#[target_feature(enable = "neon")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn scan_script2b_neon<const IS_CYRILLIC: bool>(
+    bytes: &[u8],
+    allow_lf: bool,
+    allow_ascii: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+    prev_sp_init: bool,
+) -> Script2bScanResult {
+    use core::arch::aarch64::{
+        uint8x16_t, vaddv_u8, vandq_u8, vceqq_s8, vceqq_u8, vcgtq_s8, vcombine_u8, vcreate_u8,
+        vdupq_n_s8, vdupq_n_u8, vget_high_u8, vget_low_u8, vld1q_u8, vorrq_u8, vreinterpretq_s8_u8,
+    };
+
+    #[target_feature(enable = "neon")]
+    fn neon_movemask(v: uint8x16_t) -> u32 {
+        let weights = vcreate_u8(0x8040_2010_0804_0201);
+        let masked = vandq_u8(v, vcombine_u8(weights, weights));
+        let lo = vaddv_u8(vget_low_u8(masked));
+        let hi = vaddv_u8(vget_high_u8(masked));
+        u32::from(lo) | (u32::from(hi) << 8)
+    }
+
+    let v_sp = vdupq_n_u8(0x20);
+    let v_lf = vdupq_n_u8(0x0A);
+    let v_allow_lf = vdupq_n_u8(if allow_ascii && allow_lf { 0xFF } else { 0 });
+    let v_allow_ascii = vdupq_n_u8(if allow_ascii { 0xFF } else { 0 });
+    let v_2b = vdupq_n_s8(0x2B);
+    let v_2f = vdupq_n_s8(0x2F);
+
+    let v_l0 = vdupq_n_s8(if IS_CYRILLIC { -48 } else { -40 });
+    let v_l1 = vdupq_n_s8(if IS_CYRILLIC { -47 } else { -39 });
+    let v_t0_lo = vdupq_n_s8(if IS_CYRILLIC { -113 } else { -96 });
+    let v_t0_hi = vdupq_n_s8(if IS_CYRILLIC { -64 } else { -69 });
+    let v_m127 = vdupq_n_s8(-127);
+    let v_m112 = vdupq_n_s8(-112);
+    let v_m111 = vdupq_n_s8(-111);
+    let v_m128 = vdupq_n_s8(-128);
+    let v_m117 = vdupq_n_s8(-117);
+
+    let mut pos = 0usize;
+    let mut scalars = 0u64;
+    let mut lf_count = 0u64;
+    let mut prev_sp = prev_sp_init;
+    let mut has_non_ws = false;
+
+    while let Some(chunk) = bytes.get(pos..pos + 16) {
+        // SAFETY: `chunk` is a valid shared slice of exactly 16 bytes, and
+        // `vld1q_u8` performs an unaligned 16-byte load on AArch64.
+        let v = unsafe { vld1q_u8(chunk.as_ptr()) };
+        let vs = vreinterpretq_s8_u8(v);
+        let lead0_v = vceqq_s8(vs, v_l0);
+        let lead1_v = vceqq_s8(vs, v_l1);
+        let (trail0_v, trail1_v) = if IS_CYRILLIC {
+            let t0 = vorrq_u8(
+                vandq_u8(vcgtq_s8(vs, v_t0_lo), vcgtq_s8(v_t0_hi, vs)),
+                vceqq_s8(vs, v_m127),
+            );
+            let t1 = vorrq_u8(vcgtq_s8(v_m112, vs), vceqq_s8(vs, v_m111));
+            (t0, t1)
+        } else {
+            let t0 = vandq_u8(vcgtq_s8(vs, v_t0_lo), vcgtq_s8(v_t0_hi, vs));
+            let t1 = vandq_u8(vcgtq_s8(vs, v_m128), vcgtq_s8(v_m117, vs));
+            (t0, t1)
+        };
+        let is_sp = vandq_u8(vceqq_u8(v, v_sp), v_allow_ascii);
+        let is_lf = vandq_u8(vceqq_u8(v, v_lf), v_allow_lf);
+        let is_punct = vandq_u8(
+            vandq_u8(vcgtq_s8(vs, v_2b), vcgtq_s8(v_2f, vs)),
+            v_allow_ascii,
+        );
+        let ascii_ok_v = vorrq_u8(vorrq_u8(is_sp, is_lf), is_punct);
+
+        if fold_script2b_step::<16>(
+            neon_movemask(lead0_v),
+            neon_movemask(trail0_v),
+            neon_movemask(lead1_v),
+            neon_movemask(trail1_v),
+            neon_movemask(ascii_ok_v),
+            neon_movemask(is_sp),
+            neon_movemask(is_lf),
+            rej_dd,
+            rej_sl,
+            &mut pos,
+            &mut scalars,
+            &mut lf_count,
+            &mut prev_sp,
+            &mut has_non_ws,
+        ) {
+            return Script2bScanResult {
+                consumed: pos,
+                scalars,
+                lf_count,
+                end_sp: prev_sp,
+                has_non_ws,
+            };
+        }
+    }
+
+    scan_script2b_tail_scalar(
+        bytes,
+        if IS_CYRILLIC {
+            Script2bKind::Cyrillic
+        } else {
+            Script2bKind::Arabic
+        },
+        pos,
+        scalars,
+        lf_count,
+        prev_sp,
+        has_non_ws,
+        allow_lf,
+        allow_ascii,
+        rej_dd,
+        rej_sl,
+    )
+}
+
+#[cfg(all(feature = "simd", target_arch = "wasm32", target_feature = "simd128"))]
+#[allow(clippy::too_many_arguments)]
+fn scan_script2b_wasm128<const IS_CYRILLIC: bool>(
+    bytes: &[u8],
+    allow_lf: bool,
+    allow_ascii: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+    prev_sp_init: bool,
+) -> Script2bScanResult {
+    use core::arch::wasm32::{
+        i8x16_eq, i8x16_gt, i8x16_splat, u8x16_bitmask, v128, v128_and, v128_load, v128_or,
+    };
+
+    let v_sp = i8x16_splat(0x20);
+    let v_lf = i8x16_splat(0x0A);
+    let v_allow_lf = i8x16_splat(if allow_ascii && allow_lf { -1 } else { 0 });
+    let v_allow_ascii = i8x16_splat(if allow_ascii { -1 } else { 0 });
+    let v_2b = i8x16_splat(0x2B);
+    let v_2f = i8x16_splat(0x2F);
+
+    let v_l0 = i8x16_splat(if IS_CYRILLIC { -48 } else { -40 });
+    let v_l1 = i8x16_splat(if IS_CYRILLIC { -47 } else { -39 });
+    let v_t0_lo = i8x16_splat(if IS_CYRILLIC { -113 } else { -96 });
+    let v_t0_hi = i8x16_splat(if IS_CYRILLIC { -64 } else { -69 });
+    let v_m127 = i8x16_splat(-127);
+    let v_m112 = i8x16_splat(-112);
+    let v_m111 = i8x16_splat(-111);
+    let v_m128 = i8x16_splat(-128);
+    let v_m117 = i8x16_splat(-117);
+
+    let mut pos = 0usize;
+    let mut scalars = 0u64;
+    let mut lf_count = 0u64;
+    let mut prev_sp = prev_sp_init;
+    let mut has_non_ws = false;
+
+    while let Some(chunk) = bytes.get(pos..pos + 16) {
+        // SAFETY: `chunk` is a valid shared slice of exactly 16 bytes, and
+        // `v128_load` performs an unaligned 16-byte load in WebAssembly simd128.
+        let v = unsafe { v128_load(chunk.as_ptr().cast::<v128>()) };
+        let lead0_v = i8x16_eq(v, v_l0);
+        let lead1_v = i8x16_eq(v, v_l1);
+        let (trail0_v, trail1_v) = if IS_CYRILLIC {
+            let t0 = v128_or(
+                v128_and(i8x16_gt(v, v_t0_lo), i8x16_gt(v_t0_hi, v)),
+                i8x16_eq(v, v_m127),
+            );
+            let t1 = v128_or(i8x16_gt(v_m112, v), i8x16_eq(v, v_m111));
+            (t0, t1)
+        } else {
+            let t0 = v128_and(i8x16_gt(v, v_t0_lo), i8x16_gt(v_t0_hi, v));
+            let t1 = v128_and(i8x16_gt(v, v_m128), i8x16_gt(v_m117, v));
+            (t0, t1)
+        };
+        let is_sp = v128_and(i8x16_eq(v, v_sp), v_allow_ascii);
+        let is_lf = v128_and(i8x16_eq(v, v_lf), v_allow_lf);
+        let is_punct = v128_and(
+            v128_and(i8x16_gt(v, v_2b), i8x16_gt(v_2f, v)),
+            v_allow_ascii,
+        );
+        let ascii_ok_v = v128_or(v128_or(is_sp, is_lf), is_punct);
+
+        if fold_script2b_step::<16>(
+            u32::from(u8x16_bitmask(lead0_v)),
+            u32::from(u8x16_bitmask(trail0_v)),
+            u32::from(u8x16_bitmask(lead1_v)),
+            u32::from(u8x16_bitmask(trail1_v)),
+            u32::from(u8x16_bitmask(ascii_ok_v)),
+            u32::from(u8x16_bitmask(is_sp)),
+            u32::from(u8x16_bitmask(is_lf)),
+            rej_dd,
+            rej_sl,
+            &mut pos,
+            &mut scalars,
+            &mut lf_count,
+            &mut prev_sp,
+            &mut has_non_ws,
+        ) {
+            return Script2bScanResult {
+                consumed: pos,
+                scalars,
+                lf_count,
+                end_sp: prev_sp,
+                has_non_ws,
+            };
+        }
+    }
+
+    scan_script2b_tail_scalar(
+        bytes,
+        if IS_CYRILLIC {
+            Script2bKind::Cyrillic
+        } else {
+            Script2bKind::Arabic
+        },
+        pos,
+        scalars,
+        lf_count,
+        prev_sp,
+        has_non_ws,
+        allow_lf,
+        allow_ascii,
+        rej_dd,
+        rej_sl,
+    )
+}
+
+/// Scan the longest valid 2-byte script (Cyrillic or Arabic) prefix of `bytes`, optionally
+/// including ASCII space, LF, and safe punctuation (`,` / `-` / `.`).
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scan_script2b(
+    bytes: &[u8],
+    kind: Script2bKind,
+    allow_lf: bool,
+    allow_ascii: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+    prev_sp_init: bool,
+) -> Script2bScanResult {
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    {
+        if bytes.len() >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+            return match kind {
+                Script2bKind::Cyrillic => {
+                    // SAFETY: `is_x86_feature_detected!("avx2")` returned `true` on this CPU.
+                    unsafe {
+                        scan_script2b_avx2::<true>(
+                            bytes,
+                            allow_lf,
+                            allow_ascii,
+                            rej_dd,
+                            rej_sl,
+                            prev_sp_init,
+                        )
+                    }
+                }
+                Script2bKind::Arabic => {
+                    // SAFETY: `is_x86_feature_detected!("avx2")` returned `true` on this CPU.
+                    unsafe {
+                        scan_script2b_avx2::<false>(
+                            bytes,
+                            allow_lf,
+                            allow_ascii,
+                            rej_dd,
+                            rej_sl,
+                            prev_sp_init,
+                        )
+                    }
+                }
+            };
+        }
+    }
+    #[cfg(all(feature = "simd", target_arch = "aarch64"))]
+    {
+        if bytes.len() >= 16 {
+            return match kind {
+                Script2bKind::Cyrillic => {
+                    // SAFETY: NEON is mandatory on all AArch64 targets.
+                    unsafe {
+                        scan_script2b_neon::<true>(
+                            bytes,
+                            allow_lf,
+                            allow_ascii,
+                            rej_dd,
+                            rej_sl,
+                            prev_sp_init,
+                        )
+                    }
+                }
+                Script2bKind::Arabic => {
+                    // SAFETY: NEON is mandatory on all AArch64 targets.
+                    unsafe {
+                        scan_script2b_neon::<false>(
+                            bytes,
+                            allow_lf,
+                            allow_ascii,
+                            rej_dd,
+                            rej_sl,
+                            prev_sp_init,
+                        )
+                    }
+                }
+            };
+        }
+    }
+    #[cfg(all(feature = "simd", target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        if bytes.len() >= 16 {
+            return match kind {
+                Script2bKind::Cyrillic => scan_script2b_wasm128::<true>(
+                    bytes,
+                    allow_lf,
+                    allow_ascii,
+                    rej_dd,
+                    rej_sl,
+                    prev_sp_init,
+                ),
+                Script2bKind::Arabic => scan_script2b_wasm128::<false>(
+                    bytes,
+                    allow_lf,
+                    allow_ascii,
+                    rej_dd,
+                    rej_sl,
+                    prev_sp_init,
+                ),
+            };
+        }
+    }
+    scan_script2b_portable(
+        bytes,
+        kind,
+        allow_lf,
+        allow_ascii,
+        rej_dd,
+        rej_sl,
+        prev_sp_init,
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::indexing_slicing, clippy::unwrap_used)]
 mod tests {
@@ -1836,5 +2488,148 @@ mod tests {
             scan_ascii_span_indent(b"a\n b\n c", true, false, true, true, true, false, false);
         assert_eq!(single_indent.span.consumed, 7);
         assert_eq!(single_indent.leading_indent_runs, 0);
+    }
+
+    #[test]
+    fn script2b_simd_matches_portable_and_oracle() {
+        let cyr_pat = "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}, \u{043C}\u{0438}\u{0440}! \u{0401}\u{0451}-\u{044F}.\n".as_bytes();
+        let arab_pat = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627} \u{0628}\u{0627}\u{0644}\u{0639}\u{0627}\u{0644}\u{0645}, \u{0641}\u{064A}-\u{0647}\u{0630}\u{0627}.\n".as_bytes();
+
+        for (kind, pat) in [
+            (Script2bKind::Cyrillic, cyr_pat),
+            (Script2bKind::Arabic, arab_pat),
+        ] {
+            let mut backing = [0u8; 160];
+            for (idx, b) in backing.iter_mut().enumerate() {
+                *b = pat[idx % pat.len()];
+            }
+            for allow_lf in [false, true] {
+                for allow_ascii in [false, true] {
+                    for rej_dd in [false, true] {
+                        for rej_sl in [false, true] {
+                            for prev_sp in [false, true] {
+                                for len in 0..=100usize {
+                                    let s = &backing[..len];
+                                    let port = scan_script2b_portable(
+                                        s,
+                                        kind,
+                                        allow_lf,
+                                        allow_ascii,
+                                        rej_dd,
+                                        rej_sl,
+                                        prev_sp,
+                                    );
+                                    let simd = scan_script2b(
+                                        s,
+                                        kind,
+                                        allow_lf,
+                                        allow_ascii,
+                                        rej_dd,
+                                        rej_sl,
+                                        prev_sp,
+                                    );
+                                    assert_eq!(
+                                        simd, port,
+                                        "kind={kind:?} len={len} flags=({allow_lf},{allow_ascii},{rej_dd},{rej_sl},{prev_sp})"
+                                    );
+                                }
+                                for align in 0..32usize {
+                                    let s = &backing[align..align + 73];
+                                    assert_eq!(
+                                        scan_script2b(
+                                            s,
+                                            kind,
+                                            allow_lf,
+                                            allow_ascii,
+                                            rej_dd,
+                                            rej_sl,
+                                            prev_sp,
+                                        ),
+                                        scan_script2b_portable(
+                                            s,
+                                            kind,
+                                            allow_lf,
+                                            allow_ascii,
+                                            rej_dd,
+                                            rej_sl,
+                                            prev_sp,
+                                        )
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Every byte 0..=255 at every offset 0..=64 inside a clean 80-byte buffer.
+            let mut buf = [0u8; 80];
+            let pair = match kind {
+                Script2bKind::Cyrillic => [0xD0u8, 0xB0u8],
+                Script2bKind::Arabic => [0xD8u8, 0xA8u8],
+            };
+            for (idx, b) in buf.iter_mut().enumerate() {
+                *b = pair[idx % 2];
+            }
+            for off in 0..=64usize {
+                for b in 0u8..=255 {
+                    let saved = buf[off];
+                    buf[off] = b;
+                    assert_eq!(
+                        scan_script2b(&buf, kind, true, true, true, true, false),
+                        scan_script2b_portable(&buf, kind, true, true, true, true, false),
+                        "kind={kind:?} off={off} b={b:#04x}"
+                    );
+                    buf[off] = saved;
+                }
+            }
+
+            // Every (lead, 0..=255) pair straddling 16B and 32B boundaries.
+            let leads = match kind {
+                Script2bKind::Cyrillic => [0xD0u8, 0xD1u8],
+                Script2bKind::Arabic => [0xD8u8, 0xD9u8],
+            };
+            for off in [0usize, 14, 15, 16, 30, 31, 32, 33, 62, 63, 64] {
+                for lead in leads {
+                    let s0 = buf[off];
+                    let s1 = buf[off + 1];
+                    for b1 in 0u8..=255 {
+                        buf[off] = lead;
+                        buf[off + 1] = b1;
+                        assert_eq!(
+                            scan_script2b(&buf, kind, true, true, true, true, false),
+                            scan_script2b_portable(&buf, kind, true, true, true, true, false),
+                            "kind={kind:?} boundary off={off} lead={lead:#04x} b1={b1:#04x}"
+                        );
+                    }
+                    buf[off] = s0;
+                    buf[off + 1] = s1;
+                }
+            }
+
+            // Space/LF pairs across boundaries.
+            for off in [15usize, 31, 63] {
+                let s0 = buf[off];
+                let s1 = buf[off + 1];
+                for a in [b' ', b'\n', b'.'] {
+                    for b in [b' ', b'\n', b'.'] {
+                        buf[off] = a;
+                        buf[off + 1] = b;
+                        for rej_dd in [false, true] {
+                            for rej_sl in [false, true] {
+                                assert_eq!(
+                                    scan_script2b(&buf, kind, true, true, rej_dd, rej_sl, false),
+                                    scan_script2b_portable(
+                                        &buf, kind, true, true, rej_dd, rej_sl, false
+                                    )
+                                );
+                            }
+                        }
+                    }
+                }
+                buf[off] = s0;
+                buf[off + 1] = s1;
+            }
+        }
     }
 }
