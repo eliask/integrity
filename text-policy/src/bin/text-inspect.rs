@@ -2324,7 +2324,12 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 json_cache,
             })
         }
-        "measure" => Operation::Batch(Check::Measure(selected_edition()?)),
+        "measure" => {
+            if storage_bytes.is_some() {
+                return Err(no_storage("measure", "a fixed set of counters bounds").into());
+            }
+            Operation::Batch(Check::Measure(selected_edition()?))
+        }
         "inspect" => Operation::Batch(Check::Inspect(selected_edition()?)),
         _ if has_policy => {
             let Selected { policy, label } = selectors.build()?;

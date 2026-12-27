@@ -477,8 +477,8 @@ Caps, each per input:
                 Streaming operations default to {DEFAULT_STREAM_STORAGE_BYTES} bytes
                 (4 MiB) regardless of input size; whole-input operations scale with
                 --input-bytes. It is charged as it is used, so inspect and a policy check
-                need none for a text with nothing to list or repair; measure holds none;
-                anatomy, compare and the terminal targets use none and do not take it
+                need none for a text with nothing to list or repair; measure, anatomy,
+                compare and the terminal targets use none and do not take it
   --output-bytes   bytes --write, -o or --in-place writes, and of each text made on the way
                 to it, such as a cleaned text; unbounded for streaming policy checks unless
                 --input-bytes or --output-bytes is given, and 4 per input byte otherwise

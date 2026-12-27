@@ -1833,6 +1833,11 @@ fn usage_errors_name_the_real_problem() {
             "compare does not take --storage-bytes",
         ),
         (
+            &["--storage-bytes", "0", "measure", file][..],
+            "measure does not take --storage-bytes: it uses none of the engine's working storage, \
+             and a fixed set of counters bounds what it holds",
+        ),
+        (
             &["--storage-bytes", "0", "target", "terminal-output", file][..],
             "target terminal-output does not take --storage-bytes",
         ),
