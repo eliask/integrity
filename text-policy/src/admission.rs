@@ -885,6 +885,29 @@ impl Violations {
         self.found > 0
     }
 
+    /// True iff no further violation starting at or after original byte `orig_start` can enter
+    /// `kept` (and `all` is not being collected).
+    #[inline]
+    pub(crate) fn is_saturated_after(&self, orig_start: u64) -> bool {
+        self.all.is_none()
+            && self.kept.len() >= self.limit
+            && self
+                .kept
+                .peek()
+                .is_some_and(|last| !last.key.whole_field && last.key.start < orig_start)
+    }
+
+    #[inline]
+    pub(crate) fn record_bulk(&mut self, subject: Subject, count: u64) {
+        if count == 0 {
+            return;
+        }
+        if let Some(slot) = self.counts.get_mut(subject.position()) {
+            *slot = slot.saturating_add(count);
+        }
+        self.found = self.found.saturating_add(count);
+    }
+
     pub(crate) fn push(&mut self, reason: Reason, location: Loc) -> Result<(), Exhaustion> {
         self.push_edited(reason, location, None)
     }

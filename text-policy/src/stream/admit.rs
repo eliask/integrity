@@ -398,6 +398,15 @@ pub(crate) trait AdmitSink {
     /// Whether the sink already recorded any candidate refusal.
     fn has_candidate_refusal(&self) -> bool;
 
+    /// True iff further candidate rule violations starting at or after original byte `orig_offset`
+    /// are saturated (cannot enter kept witnesses) and original offsets match identity mapping.
+    fn is_candidate_saturated_at(&self, _orig_offset: u64) -> bool {
+        false
+    }
+
+    /// Record `count` saturated candidate rule violations for `rule`.
+    fn record_bulk_candidate_rule(&mut self, _rule: RuleId, _count: u64) {}
+
     /// Notify the sink that `output_bytes` exceeded its configured cap during an edit at
     /// `stage_idx` (`0..=NFC_STAGE_ID`).
     fn on_output_cap_exceeded(&mut self, stage_idx: usize) -> Result<(), Exhaustion>;
@@ -1156,6 +1165,15 @@ impl AdmitSink for WholeSink<'_> {
 
     fn has_candidate_refusal(&self) -> bool {
         self.candidate_violations.found()
+    }
+
+    fn is_candidate_saturated_at(&self, orig_offset: u64) -> bool {
+        self.ingress.is_utf8_identity() && self.candidate_violations.is_saturated_after(orig_offset)
+    }
+
+    fn record_bulk_candidate_rule(&mut self, rule: RuleId, count: u64) {
+        self.candidate_violations
+            .record_bulk(crate::admission::Subject::Rule(rule), count);
     }
 
     fn on_output_cap_exceeded(&mut self, stage_idx: usize) -> Result<(), Exhaustion> {
@@ -1949,6 +1967,28 @@ impl AdmitSink for StreamSink<'_> {
 
     fn has_candidate_refusal(&self) -> bool {
         self.refused_stage_order <= self.prelim_len + 1
+    }
+
+    fn is_candidate_saturated_at(&self, orig_offset: u64) -> bool {
+        self.ingress.is_none()
+            && self.sig_bytes == 0
+            && self.refused_at == Some(CheckPoint::Candidate)
+            && self.kept_violations.len() >= WITNESSES
+            && self
+                .kept_violations
+                .last()
+                .is_some_and(|v| !v.location.is_whole_field() && v.location.start() < orig_offset)
+    }
+
+    fn record_bulk_candidate_rule(&mut self, rule: RuleId, count: u64) {
+        if count == 0 {
+            return;
+        }
+        let pos = crate::admission::Subject::Rule(rule).position();
+        if let Some(c) = self.counts.get_mut(pos) {
+            *c = c.saturating_add(count);
+        }
+        self.total_violations = self.total_violations.saturating_add(count);
     }
 
     fn on_output_cap_exceeded(&mut self, _stage_idx: usize) -> Result<(), Exhaustion> {
@@ -3497,8 +3537,25 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         let mut rest = text;
         // The skim waits until the scalars a skim gave back are fed (`BoringRunResult::scanned`).
         let mut skim_from = 0usize;
+        let mut bulk_from = 0usize;
         while !rest.is_empty() {
             let pos = text.len() - rest.len();
+            if pos >= bulk_from
+                && self.tail.can_skim_boring
+                && self.tail.cand_pruned
+                && self.lead.offset > 0
+                && self.tail.sink.has_candidate_refusal()
+                && self.tail.sink.is_candidate_saturated_at(self.lead.offset)
+            {
+                let (consumed, scanned) = self.try_bulk_saturated_label(rest, !unrepaired);
+                if consumed > 0 {
+                    rest = rest.get(consumed..).unwrap_or("");
+                    skim_from = pos + consumed;
+                    bulk_from = pos + consumed;
+                    continue;
+                }
+                bulk_from = pos + scanned;
+            }
             if pos >= skim_from && self.tail.can_skim_boring && self.can_skim_boring() {
                 let res = self.tail.policy.plan().skim.skim_boring_run(
                     self.edition,
@@ -3539,6 +3596,254 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             self.tail.sink.on_output_keep(text, false, acct)?;
         }
         Ok(())
+    }
+
+    /// Bulk saturated fast path for multi-line single-line-policy (`label@1`) inputs after
+    /// `candidate_violations` is saturated. Consumes ASCII `0x20..=0x7E`, `'\n'`, `'\t'`, and
+    /// certified 2-byte `0xC3` Latin-1, stopping at a whitespace byte (`'\n'`, `' '`, `'\t'`)
+    /// preceded by safe state and followed by an ASCII graphic byte so `active_state_mask == 0`
+    /// and `outer-whitespace@1` is exact. Returns `(consumed, scanned)`.
+    fn try_bulk_saturated_label(&mut self, rest: &str, keep: bool) -> (usize, usize) {
+        let policy = self.tail.policy;
+        let certs = &policy.plan().skim.certs;
+        if !certs.ascii_label
+            || !certs.reject_lf
+            || certs.reject_space_lf
+            || !self.tail.cand_dispatcher.has_no_repertoire()
+            || !self.can_skim_boring()
+        {
+            return (0, 1);
+        }
+        use crate::Action;
+        if policy.action(RuleId::CONTROLS_V1) != Action::Permit
+            || policy.action(RuleId::LINE_END_WHITESPACE_V1) != Action::Permit
+        {
+            return (0, 1);
+        }
+        let post_mask = self.tail.cand_post_mask;
+        if policy.action(RuleId::LINE_BREAKS_V1) != Action::Reject
+            || (post_mask & matchers::rule_bit(RuleId::LINE_BREAKS_V1)) != 0
+        {
+            return (0, 1);
+        }
+        let open_word = self.tail.cand_dispatcher.boring_skim_word_state().flatten();
+        if open_word.is_some_and(|bw| bw.failed || bw.sg != crate::compiled_skim::SG_LATIN) {
+            return (0, 1);
+        }
+        let rej_rs = policy.action(RuleId::REPEATED_SPACES_V1) == Action::Reject
+            && (post_mask & matchers::rule_bit(RuleId::REPEATED_SPACES_V1)) == 0;
+        let rej_ctrl = policy.action(RuleId::CONTROLS_EXCEPT_LF_V1) == Action::Reject
+            && (post_mask & matchers::rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1)) == 0;
+        let latin1_ok = certs.latin1_c3;
+        // Do not start mid-horizontal-whitespace run (let Tier-2 finish the open run first).
+        if matches!(self.tail.last_char, Some(' ' | '\t')) {
+            return (0, 1);
+        }
+
+        let bytes = rest.as_bytes();
+        let mut i = 0usize;
+        let mut add_lf = 0u64;
+        let mut add_rs = 0u64;
+        let mut add_ctrl = 0u64;
+        let mut add_c3 = 0u64;
+
+        let mut safe_end = 0usize;
+        let mut safe_lf = 0u64;
+        let mut safe_rs = 0u64;
+        let mut safe_ctrl = 0u64;
+        let mut safe_c3 = 0u64;
+
+        let mut last_span_start = 0usize;
+        let mut last_span_end = 0usize;
+        let mut last_span_lf = 0u64;
+        let mut last_span_rs = 0u64;
+        let mut last_span_ctrl = 0u64;
+        let mut last_span_c3 = 0u64;
+
+        while let Some(&b) = bytes.get(i) {
+            if b == b' ' {
+                let mut k = 1usize;
+                while bytes.get(i + k) == Some(&b' ') {
+                    k += 1;
+                }
+                if bytes.get(i + k) == Some(&b'\t') {
+                    break;
+                }
+                if k >= 2 {
+                    if !rej_rs {
+                        break;
+                    }
+                    add_rs += 1;
+                }
+                i += k;
+                if bytes.get(i).is_some_and(u8::is_ascii_graphic) {
+                    safe_end = i;
+                    safe_lf = add_lf;
+                    safe_rs = add_rs;
+                    safe_ctrl = add_ctrl;
+                    safe_c3 = add_c3;
+                }
+                continue;
+            }
+            if b == b'\t' && rej_ctrl {
+                let mut k = 1usize;
+                while bytes.get(i + k) == Some(&b'\t') {
+                    k += 1;
+                }
+                if bytes.get(i + k) == Some(&b' ') {
+                    break;
+                }
+                add_ctrl += k as u64;
+                if k >= 2 {
+                    if !rej_rs {
+                        break;
+                    }
+                    add_rs += 1;
+                }
+                i += k;
+                if bytes.get(i).is_some_and(u8::is_ascii_graphic) {
+                    safe_end = i;
+                    safe_lf = add_lf;
+                    safe_rs = add_rs;
+                    safe_ctrl = add_ctrl;
+                    safe_c3 = add_c3;
+                }
+                continue;
+            }
+            if b < 0x80 || (latin1_ok && b == 0xC3) {
+                let sp = crate::simd::scan_ascii_span(
+                    bytes.get(i..).unwrap_or(&[]),
+                    true,
+                    false,
+                    latin1_ok,
+                    true,
+                    false,
+                    false,
+                );
+                if sp.consumed == 0 {
+                    break;
+                }
+                let mut take = sp.consumed;
+                if sp.end_sp {
+                    // Leave trailing `' '` for the `b == b' '` branch so multi-space runs are
+                    // counted accurately (`' '` is 1 byte = 1 scalar and not LF).
+                    take -= 1;
+                }
+                if take == 0 {
+                    break;
+                }
+                last_span_start = i;
+                add_lf += sp.lf_count;
+                add_c3 += (sp.consumed as u64).saturating_sub(sp.scalars);
+                i += take;
+                last_span_end = i;
+                last_span_lf = add_lf;
+                last_span_rs = add_rs;
+                last_span_ctrl = add_ctrl;
+                last_span_c3 = add_c3;
+                if bytes.get(i - 1) == Some(&b'\n')
+                    && bytes.get(i).is_some_and(u8::is_ascii_graphic)
+                {
+                    safe_end = i;
+                    safe_lf = add_lf;
+                    safe_rs = add_rs;
+                    safe_ctrl = add_ctrl;
+                    safe_c3 = add_c3;
+                }
+                continue;
+            }
+            break;
+        }
+
+        if last_span_end > safe_end && last_span_end > last_span_start {
+            let mut dropped_lf = 0u64;
+            let mut dropped_c3 = 0u64;
+            let mut p = last_span_end;
+            while p > last_span_start && p > safe_end {
+                if matches!(bytes.get(p - 1), Some(b'\n' | b' '))
+                    && bytes.get(p).is_some_and(u8::is_ascii_graphic)
+                {
+                    safe_end = p;
+                    safe_lf = last_span_lf.saturating_sub(dropped_lf);
+                    safe_c3 = last_span_c3.saturating_sub(dropped_c3);
+                    safe_rs = last_span_rs;
+                    safe_ctrl = last_span_ctrl;
+                    break;
+                }
+                p -= 1;
+                match bytes.get(p).copied() {
+                    Some(b'\n') => dropped_lf += 1,
+                    Some(0xC3) => dropped_c3 += 1,
+                    _ => {}
+                }
+            }
+        }
+
+        if safe_end == 0 {
+            return (0, i.max(1));
+        }
+        let Some(slice) = rest.get(..safe_end) else {
+            return (0, 1);
+        };
+        let Some(last_ch) = slice.chars().next_back() else {
+            return (0, 1);
+        };
+        let mut last3 = [None, None, None];
+        for (l3_len, ch) in slice.chars().rev().take(3).enumerate() {
+            if let Some(slot) = last3.get_mut(2 - l3_len) {
+                *slot = Some(ch);
+            }
+        }
+        let tail_ctx = crate::compiled_skim::BoringTailCtx {
+            last3,
+            prev_before_non_mark: last3[1],
+            last_char: last_ch,
+        };
+        let first_ch = slice.chars().next().unwrap_or(last_ch);
+        let len_u64 = safe_end as u64;
+        let scalars = len_u64.saturating_sub(safe_c3);
+
+        if keep {
+            self.tail.sink.on_candidate_keep(slice);
+        }
+        self.tail
+            .sink
+            .record_bulk_candidate_rule(RuleId::LINE_BREAKS_V1, safe_lf);
+        self.tail
+            .sink
+            .record_bulk_candidate_rule(RuleId::REPEATED_SPACES_V1, safe_rs);
+        self.tail
+            .sink
+            .record_bulk_candidate_rule(RuleId::CONTROLS_EXCEPT_LF_V1, safe_ctrl);
+
+        let new_lead_offset = self.lead.offset.saturating_add(len_u64);
+        self.lead.sync_boring_run(new_lead_offset, &tail_ctx);
+        for (rel, st) in self.stages.iter_mut().take(self.stages_len).enumerate() {
+            let Some(st) = st else { continue };
+            if self.synced & (1u16 << rel) != 0 {
+                st.sync_repair_boring_run(new_lead_offset);
+            } else {
+                st.state.in_offset = st.state.in_offset.saturating_add(len_u64);
+                st.state.out_offset = st.state.out_offset.saturating_add(len_u64);
+                st.state.ctx.sync_boring_run(true, &tail_ctx);
+                st.state.needs_seed = true;
+                st.sync_repair_boring_run(st.state.in_offset);
+                if st.state.needs_seg {
+                    let _ = st.state.prefix_b.starts_cluster(last_ch);
+                    st.state.prefix_cluster_start =
+                        st.state.in_offset.saturating_sub(last_ch.len_utf8() as u64);
+                }
+            }
+        }
+        self.segs.sync_boring_run(self.synced, len_u64, last_ch);
+        self.tail.cand_offset = self.tail.cand_offset.saturating_add(len_u64);
+        let cand_after = usize::try_from(self.tail.cand_offset).unwrap_or(0);
+        let _ = self
+            .tail
+            .cand_dispatcher
+            .sync_after_boring_run(cand_after, &tail_ctx, first_ch, scalars, None);
+        self.tail.last_char = Some(last_ch);
+        (safe_end, safe_end)
     }
 
     /// Whether every stage and the candidate guards would pass a boring run through unchanged and

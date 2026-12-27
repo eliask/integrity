@@ -1110,6 +1110,11 @@ impl<'r> FusedDispatcher<'r> {
         self.active_state_mask == 0
     }
 
+    #[inline]
+    pub(crate) const fn has_no_repertoire(&self) -> bool {
+        self.repertoire.is_none()
+    }
+
     /// Single admission skim-entry check combining `boring_skim_word_state` and offset-0
     /// `blank@1` idleness.
     #[inline]
