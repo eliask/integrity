@@ -58,6 +58,34 @@ pub(crate) struct IndentScanResult {
     pub(crate) pending_lead: bool,
 }
 
+/// Whether this CPU runs the AVX2 kernels, which also count mask bits with POPCNT. Every CPU with
+/// AVX2 has POPCNT, but a virtual machine can hide one, so both are checked, once: the span
+/// scanners run once per word in some scripts, where two detections per call cost 2.4
+/// instructions per byte on FLORES Hindi.
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[inline]
+fn avx2_available() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    match AVX2_STATE.load(Relaxed) {
+        0 => detect_avx2(),
+        state => state == 2,
+    }
+}
+
+/// 0 before detection, 1 without AVX2 and POPCNT, 2 with both.
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+static AVX2_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[cold]
+#[inline(never)]
+fn detect_avx2() -> bool {
+    let yes = std::arch::is_x86_feature_detected!("avx2")
+        && std::arch::is_x86_feature_detected!("popcnt");
+    AVX2_STATE.store(1 + u8::from(yes), std::sync::atomic::Ordering::Relaxed);
+    yes
+}
+
 #[inline(always)]
 fn swar_eq_ascii(w: u64, byte: u8) -> u64 {
     // Precondition: `(w & 0x8080_8080_8080_8080) == 0` and `byte < 0x80`.
@@ -774,7 +802,7 @@ fn fold_mask_step<const W: usize, const ALLOW_LATIN1: bool>(
 }
 
 #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,popcnt")]
 unsafe fn scan_avx2<const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
     bytes: &[u8],
     allow_lf: bool,
@@ -1200,9 +1228,9 @@ pub(crate) fn scan_ascii_span_indent(
 ) -> IndentScanResult {
     #[cfg(all(feature = "simd", target_arch = "x86_64"))]
     {
-        if bytes.len() >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+        if bytes.len() >= 32 && avx2_available() {
             return if allow_latin1 {
-                // SAFETY: `is_x86_feature_detected!("avx2")` returned `true` on this CPU.
+                // SAFETY: `avx2_available()` detected AVX2 and POPCNT on this CPU.
                 unsafe {
                     scan_avx2::<true, true>(
                         bytes,
@@ -1215,7 +1243,7 @@ pub(crate) fn scan_ascii_span_indent(
                     )
                 }
             } else {
-                // SAFETY: `is_x86_feature_detected!("avx2")` returned `true` on this CPU.
+                // SAFETY: `avx2_available()` detected AVX2 and POPCNT on this CPU.
                 unsafe {
                     scan_avx2::<false, true>(
                         bytes,
@@ -1306,9 +1334,9 @@ pub(crate) fn scan_ascii_span(
 ) -> SpanScanResult {
     #[cfg(all(feature = "simd", target_arch = "x86_64"))]
     {
-        if bytes.len() >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+        if bytes.len() >= 32 && avx2_available() {
             return if allow_latin1 {
-                // SAFETY: `is_x86_feature_detected!("avx2")` returned `true` on this CPU.
+                // SAFETY: `avx2_available()` detected AVX2 and POPCNT on this CPU.
                 unsafe {
                     scan_avx2::<true, false>(
                         bytes,
@@ -1322,7 +1350,7 @@ pub(crate) fn scan_ascii_span(
                     .span
                 }
             } else {
-                // SAFETY: `is_x86_feature_detected!("avx2")` returned `true` on this CPU.
+                // SAFETY: `avx2_available()` detected AVX2 and POPCNT on this CPU.
                 unsafe {
                     scan_avx2::<false, false>(
                         bytes,
@@ -1613,7 +1641,7 @@ fn fold_script2b_step<const W: usize>(
 }
 
 #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-#[target_feature(enable = "avx2")]
+#[target_feature(enable = "avx2,popcnt")]
 #[allow(clippy::too_many_arguments)]
 unsafe fn scan_script2b_avx2<const IS_CYRILLIC: bool>(
     bytes: &[u8],
@@ -1965,10 +1993,10 @@ pub(crate) fn scan_script2b(
 ) -> Script2bScanResult {
     #[cfg(all(feature = "simd", target_arch = "x86_64"))]
     {
-        if bytes.len() >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+        if bytes.len() >= 32 && avx2_available() {
             return match kind {
                 Script2bKind::Cyrillic => {
-                    // SAFETY: `is_x86_feature_detected!("avx2")` returned `true` on this CPU.
+                    // SAFETY: `avx2_available()` detected AVX2 and POPCNT on this CPU.
                     unsafe {
                         scan_script2b_avx2::<true>(
                             bytes,
@@ -1981,7 +2009,7 @@ pub(crate) fn scan_script2b(
                     }
                 }
                 Script2bKind::Arabic => {
-                    // SAFETY: `is_x86_feature_detected!("avx2")` returned `true` on this CPU.
+                    // SAFETY: `avx2_available()` detected AVX2 and POPCNT on this CPU.
                     unsafe {
                         scan_script2b_avx2::<false>(
                             bytes,
@@ -2543,7 +2571,7 @@ mod tests {
             SIMD_AVX2_HITS.store(0, Relaxed);
             let res = scan_ascii_span(text.as_bytes(), true, true, true, true, true, false);
             assert_eq!(res.consumed, text.len());
-            if !cfg!(miri) && std::arch::is_x86_feature_detected!("avx2") {
+            if !cfg!(miri) && avx2_available() {
                 assert!(SIMD_AVX2_HITS.load(Relaxed) > 0);
             }
         }
