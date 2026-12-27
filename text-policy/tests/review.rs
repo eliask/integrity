@@ -537,6 +537,63 @@ fn leading_ascii_indentation_is_not_reported_as_repeated_spaces() {
     assert_eq!(run(Medium::File, "\n\thello").reason_count(Tab), 0);
 }
 
+#[test]
+fn consecutive_tabs_join_into_one_location_with_exact_count() {
+    use Reason::*;
+    let run3 = run(Medium::File, "a\t\t\tb");
+    assert_eq!(run3.reason_count(Tab), 1);
+    assert_eq!(run3.reason_count(RepeatedSpaces), 0);
+    let loc = &run3.locations().items()[0];
+    assert_eq!(loc.reason(), Tab);
+    assert_eq!(loc.location(), 1..4);
+    assert_eq!(loc.scalars().total(), 3);
+    assert_eq!(loc.scalars().items(), ['\t', '\t', '\t']);
+    assert!(loc.secondary().contains(RepeatedSpaces));
+    assert_eq!(
+        run3.rule_counts()
+            .find(|&(r, _)| r == RuleId::REPEATED_SPACES_V1)
+            .map(|(_, c)| c),
+        Some(1)
+    );
+
+    // Separated by a space: two tab locations, both carrying RepeatedSpaces.
+    let split = run(Medium::File, "a\t \tb");
+    assert_eq!(split.reason_count(Tab), 2);
+    for item in split.locations().items() {
+        assert_eq!(item.reason(), Tab);
+        assert_eq!(item.scalars().total(), 1);
+        assert!(item.secondary().contains(RepeatedSpaces));
+    }
+
+    // Blank line of tabs: one Tab location with RepeatedSpaces and LineEndWhitespace.
+    let blank = run(Medium::File, "a\n\t\t\nb");
+    assert_eq!(blank.reason_count(Tab), 1);
+    let bloc = &blank.locations().items()[0];
+    assert_eq!(bloc.location(), 2..4);
+    assert_eq!(bloc.scalars().total(), 2);
+    assert!(bloc.secondary().contains(RepeatedSpaces));
+    assert!(bloc.secondary().contains(LineEndWhitespace));
+
+    // Long interior tab run: one location, 8 scalars kept, total == 200.
+    let long = format!("a{}b", "\t".repeat(200));
+    let long_r = run(Medium::File, &long);
+    assert_eq!(long_r.reason_count(Tab), 1);
+    let lloc = &long_r.locations().items()[0];
+    assert_eq!(lloc.location(), 1..201);
+    assert_eq!(lloc.scalars().items().len(), 8);
+    assert_eq!(lloc.scalars().total(), 200);
+
+    // Alternating "\t " on a blank line beyond `shown`: exact count 200, 4 kept.
+    let alt = format!("a\n{}\nb", "\t ".repeat(200));
+    let req = request(Medium::File).shown(4);
+    let ReviewOutcome::Complete(alt_r) = review_fn(&alt, &req) else {
+        panic!()
+    };
+    assert_eq!(alt_r.reason_count(Tab), 200);
+    assert_eq!(alt_r.locations().items().len(), 4);
+    assert_eq!(alt_r.locations().total(), 200);
+}
+
 /// Whether any location has `reason`, as its primary reason or a secondary one.
 fn mentions(review: &Review, reason: Reason) -> bool {
     review

@@ -2079,7 +2079,7 @@ struct PendingStyled {
     non_cjk_or_digit: bool,
 }
 
-/// A single tab inside a line-leading `[ \t]+` prefix awaiting the first scalar
+/// A run of consecutive tabs inside a line-leading `[ \t]+` prefix awaiting the first scalar
 /// after the prefix to decide whether the prefix is layout indentation (discarded) or reported.
 #[derive(Clone, Copy)]
 struct LeadTabRun {
@@ -2090,12 +2090,14 @@ struct LeadTabRun {
     scalar_idx: u64,
     line: u64,
     column: u64,
+    count: u64,
 }
 
 /// Line-leading `[ \t]+` prefix awaiting its terminating scalar.
 struct PendingLeadIndent {
     run_start_dec: usize,
     run_end_dec: usize,
+    open_tab: Option<LeadTabRun>,
     tail_first_dec: usize,
     tail_last_end_dec: usize,
     tail_count: u64,
@@ -4839,7 +4841,7 @@ impl ReviewState {
                         if k >= 2 {
                             add_rule_rs += 1;
                         }
-                        add_tab += k as u64;
+                        add_tab += 1;
                         i += k;
                         last_b = b'\t';
                         true
@@ -6778,6 +6780,28 @@ impl ReviewState {
         self.push_wide_queue(wf, acct)
     }
 
+    fn finish_open_lead_tab(
+        pli: &mut PendingLeadIndent,
+        head: &mut Vec<LeadTabRun>,
+        head_cap: &mut usize,
+        cap_keep: usize,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let Some(run) = pli.open_tab.take() else {
+            return Ok(());
+        };
+        if head.len() < cap_keep {
+            acct.push_tracked(head, head_cap, run)?;
+        } else {
+            if pli.tail_count == 0 {
+                pli.tail_first_dec = run.dec_start;
+            }
+            pli.tail_last_end_dec = run.dec_end;
+            pli.tail_count = pli.tail_count.saturating_add(1);
+        }
+        Ok(())
+    }
+
     fn push_lead_indent_scalar(
         &mut self,
         scalar: char,
@@ -6792,6 +6816,7 @@ impl ReviewState {
                 self.pending_lead_indent = Some(PendingLeadIndent {
                     run_start_dec: snap.dec_start,
                     run_end_dec: snap.dec_end,
+                    open_tab: None,
                     tail_first_dec: 0,
                     tail_last_end_dec: 0,
                     tail_count: 0,
@@ -6804,27 +6829,30 @@ impl ReviewState {
         };
         pli.run_end_dec = snap.dec_end;
         if scalar == '\t' {
-            if self.lead_tab_runs.len() < cap_keep {
-                acct.push_tracked(
-                    &mut self.lead_tab_runs,
-                    &mut self.lead_tab_runs_cap,
-                    LeadTabRun {
-                        dec_start: snap.dec_start,
-                        dec_end: snap.dec_end,
-                        orig_start: snap.orig_start,
-                        orig_end: snap.orig_end,
-                        scalar_idx: snap.scalar_idx,
-                        line: snap.line,
-                        column: snap.column,
-                    },
-                )?;
+            if let Some(open) = &mut pli.open_tab {
+                open.dec_end = snap.dec_end;
+                open.orig_end = snap.orig_end;
+                open.count = open.count.saturating_add(1);
             } else {
-                if pli.tail_count == 0 {
-                    pli.tail_first_dec = snap.dec_start;
-                }
-                pli.tail_last_end_dec = snap.dec_end;
-                pli.tail_count = pli.tail_count.saturating_add(1);
+                pli.open_tab = Some(LeadTabRun {
+                    dec_start: snap.dec_start,
+                    dec_end: snap.dec_end,
+                    orig_start: snap.orig_start,
+                    orig_end: snap.orig_end,
+                    scalar_idx: snap.scalar_idx,
+                    line: snap.line,
+                    column: snap.column,
+                    count: 1,
+                });
             }
+        } else {
+            Self::finish_open_lead_tab(
+                pli,
+                &mut self.lead_tab_runs,
+                &mut self.lead_tab_runs_cap,
+                cap_keep,
+                acct,
+            )?;
         }
         Ok(())
     }
@@ -6834,7 +6862,7 @@ impl ReviewState {
         is_layout_indent: bool,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        let Some(pli) = self.pending_lead_indent.take() else {
+        let Some(mut pli) = self.pending_lead_indent.take() else {
             return Ok(());
         };
         if is_layout_indent {
@@ -6844,9 +6872,24 @@ impl ReviewState {
             }
             return Ok(());
         }
+        let cap_keep = self.shown.max(1);
+        Self::finish_open_lead_tab(
+            &mut pli,
+            &mut self.lead_tab_runs,
+            &mut self.lead_tab_runs_cap,
+            cap_keep,
+            acct,
+        )?;
         let mut head = std::mem::take(&mut self.lead_tab_runs);
         for run in head.drain(..) {
-            let f = StreamFinding::from_single(
+            let mut prefix = ScalarPrefix::single(run.scalar_idx, '\t');
+            let kept = run.count.min(SCALARS_CAP as u64) as usize;
+            for item in prefix.items.iter_mut().take(kept) {
+                *item = '\t';
+            }
+            prefix.len = kept as u8;
+            prefix.end_idx = run.scalar_idx.saturating_add(run.count);
+            let f = self.make_narrow_finding(
                 run.dec_start,
                 run.dec_end,
                 run.orig_start,
@@ -6855,8 +6898,9 @@ impl ReviewState {
                 run.column,
                 SCAN,
                 Reason::Tab,
-                run.scalar_idx,
-                '\t',
+                prefix,
+                None,
+                acct,
             )?;
             self.push_narrow_finding(f, acct)?;
         }
@@ -7299,6 +7343,49 @@ impl ReviewState {
             pow.collapsed_reasons = 0;
             pow.collapsed_rules = 0;
             self.flush_pow_in_place(acct)?;
+        }
+
+        // Join consecutive `Reason::Tab` findings in place so a long interior tab run takes one
+        // queue entry even when a watermark is pinned ahead of it.
+        if !self.narrow_queue_unsorted
+            && f.reason == Reason::Tab
+            && f.source == SCAN
+            && self.narrow_queue.back().is_some_and(|back| {
+                back.reason == Reason::Tab
+                    && back.source == SCAN
+                    && back.dec_end_usize(&self.narrow_extras) == f_start
+                    && back.repeat_count(&self.narrow_extras) == 1
+            })
+        {
+            let (f_orig_end, f_count) = if f.extra_idx != NO_EXTRA
+                && let Some(ex) = self.narrow_extras.get(f.extra_idx as usize)
+            {
+                (ex.orig_end, ex.scalar_count)
+            } else {
+                (f.orig_start.saturating_add(u32::from(f.orig_len)), 1)
+            };
+            if let Some(mut back) = self.narrow_queue.pop_back() {
+                let eidx = Self::ensure_wide_extra(
+                    &mut back,
+                    &mut self.narrow_extras,
+                    &mut self.narrow_extras_cap,
+                    acct,
+                )?;
+                if let Some(ex) = self.narrow_extras.get_mut(eidx) {
+                    ex.dec_end = u32::try_from(f_end).map_err(|_| Exhaustion::Internal)?;
+                    ex.orig_end = f_orig_end;
+                    ex.scalar_count = ex.scalar_count.saturating_add(f_count);
+                    let want_tail = (ex.scalar_count as usize)
+                        .saturating_sub(1)
+                        .min(SCALARS_CAP - 1);
+                    while usize::from(ex.tail_len) < want_tail {
+                        ex.tail_scalars[usize::from(ex.tail_len)] = '\t';
+                        ex.tail_len += 1;
+                    }
+                }
+                self.narrow_queue.push_back(back);
+                return Ok(());
+            }
         }
 
         // Scan up to 4 entries from the back for an RLE match so multi-rule homogeneous bursts
