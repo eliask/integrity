@@ -7,8 +7,8 @@ use arbitrary::{Arbitrary, Unstructured};
 use text_policy::stream::{StreamAccepted, StreamAdmission, StreamEncoding, StreamLocation};
 use text_policy::{
     Accepted, Action, Admission, Attribution, BomMode, CheckPoint, Edition, LimitBounds, Location,
-    Options, PackId, PackSet, Policy, PolicyBuilder, PresetId, Reason, Repertoire, RuleId, Subject,
-    Unit,
+    OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, PresetId, Reason, Repertoire,
+    RuleId, Subject, Unit,
 };
 
 #[allow(dead_code)]
@@ -616,6 +616,33 @@ pub fn stream_record(admission: &StreamAdmission, output: Vec<u8>) -> CanonicalR
             }
         }
     }
+}
+
+/// A pass's byte, scalar and UTF-16 counts are the accepted text's. Every admission path takes
+/// them from the same ASCII span scanner, so only this checks the scanner's counts.
+fn assert_counts_match(counts: [u64; 3], text: &[u8]) {
+    let text = std::str::from_utf8(text).expect("accepted text is UTF-8");
+    let expected = [
+        text.len() as u64,
+        text.chars().count() as u64,
+        text.encode_utf16().count() as u64,
+    ];
+    assert_eq!(counts, expected, "counts of the accepted text");
+}
+
+/// [`assert_counts_match`] for a whole-text admission that passed.
+pub fn assert_pass_counts(admission: &Result<Admission<'_>, OperationError>) {
+    if let Ok(Admission::Pass(accepted)) = admission {
+        let counts = accepted.counts();
+        let counts = [counts.bytes, counts.scalars, counts.utf16_units].map(|n| n as u64);
+        assert_counts_match(counts, accepted.as_str().as_bytes());
+    }
+}
+
+/// [`assert_counts_match`] for a stream that passed with `output`.
+pub fn assert_stream_pass_counts(accepted: &StreamAccepted, output: &[u8]) {
+    let counts = accepted.counts();
+    assert_counts_match([counts.bytes, counts.scalars, counts.utf16_units], output);
 }
 
 /// Each repair the stream kept has the replaced range and source bounds of the whole-text

@@ -3,7 +3,7 @@
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
 use text_policy::Input;
-use text_policy_fuzz::{FuzzPolicy, build_options, expand_with_runs};
+use text_policy_fuzz::{FuzzPolicy, assert_pass_counts, build_options, expand_with_runs};
 
 #[derive(Debug, Arbitrary)]
 struct Case {
@@ -42,26 +42,31 @@ fuzz_target!(|data: &[u8]| {
                 let fast = policy.admit(Input::Str(s), &options);
                 let full = policy.admit_unskimmed(Input::Str(s), &options);
                 assert_eq!(fast, full, "Str mismatch policy={policy}");
+                assert_pass_counts(&fast);
             } else {
                 let fast = policy.admit(Input::Utf8Bytes(&bytes), &options);
                 let full = policy.admit_unskimmed(Input::Utf8Bytes(&bytes), &options);
                 assert_eq!(fast, full, "Utf8Bytes mismatch policy={policy}");
+                assert_pass_counts(&fast);
             }
         }
         1 => {
             let fast = policy.admit(Input::Utf8Bytes(&bytes), &options);
             let full = policy.admit_unskimmed(Input::Utf8Bytes(&bytes), &options);
             assert_eq!(fast, full, "Utf8Bytes mismatch policy={policy}");
+            assert_pass_counts(&fast);
         }
         2 => {
             let fast = policy.admit(Input::Utf16LeBytes(&bytes), &options);
             let full = policy.admit_unskimmed(Input::Utf16LeBytes(&bytes), &options);
             assert_eq!(fast, full, "Utf16LeBytes mismatch policy={policy}");
+            assert_pass_counts(&fast);
         }
         3 => {
             let fast = policy.admit(Input::Utf16BeBytes(&bytes), &options);
             let full = policy.admit_unskimmed(Input::Utf16BeBytes(&bytes), &options);
             assert_eq!(fast, full, "Utf16BeBytes mismatch policy={policy}");
+            assert_pass_counts(&fast);
         }
         _ => {
             let units: Vec<u16> = bytes
@@ -71,6 +76,7 @@ fuzz_target!(|data: &[u8]| {
             let fast = policy.admit(Input::Utf16Units(&units), &options);
             let full = policy.admit_unskimmed(Input::Utf16Units(&units), &options);
             assert_eq!(fast, full, "Utf16Units mismatch policy={policy}");
+            assert_pass_counts(&fast);
         }
     }
 });

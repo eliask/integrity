@@ -5,8 +5,8 @@ use libfuzzer_sys::fuzz_target;
 use text_policy::stream::{AdmitStream, StreamAdmission, StreamEncoding, StreamOptions};
 use text_policy::{Admission, Input, OperationError, Options, Policy, Resource};
 use text_policy_fuzz::{
-    FuzzEncoding, FuzzPolicy, assert_kept_repairs_match, expand_with_runs, split_by_cuts,
-    stream_record, whole_record,
+    FuzzEncoding, FuzzPolicy, assert_kept_repairs_match, assert_stream_pass_counts,
+    expand_with_runs, split_by_cuts, stream_record, whole_record,
 };
 
 #[derive(Debug, Arbitrary)]
@@ -107,6 +107,9 @@ fuzz_target!(|data: &[u8]| {
             whole_out, chunk_out,
             "AdmitStream emitted bytes mismatch policy={policy} enc={enc:?}"
         );
+    }
+    if let Ok(StreamAdmission::Pass(accepted)) = &whole_res {
+        assert_stream_pass_counts(accepted, &whole_out);
     }
 
     if !case.tight {
