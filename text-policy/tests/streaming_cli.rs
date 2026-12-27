@@ -912,9 +912,14 @@ fn assert_reorder_bounds(
 /// `--jobs` holds what its reorder budget allows, whatever the number of large reports: the
 /// reorder buffer plus the writer's drained batch never exceeds the budget plus one in-flight
 /// result per worker. Measured deterministically with the binary's internal byte counters rather
-/// than process RSS, which depends on allocator arena retention and concurrent host load.
+/// than process RSS, which depends on allocator arena retention and concurrent host load. The
+/// counters are compiled into test builds only.
 #[test]
 fn jobs_memory_stays_within_the_reorder_budget() {
+    // The binary reports its reorder counters only when built with debug assertions.
+    if !cfg!(debug_assertions) {
+        return;
+    }
     let dir = TempDir::new("jobs-memory");
     fs::write(dir.path().join("large.txt"), "a\u{200B}b\n".repeat(8_000)).unwrap();
     fs::write(dir.path().join("slow.txt"), "a\u{00E9}b ".repeat(400_000)).unwrap();

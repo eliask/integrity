@@ -6888,7 +6888,9 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                 }
             }
         });
-        if let Some(stats_path) = std::env::var_os("INTEGRITY_REORDER_STATS_FILE")
+        // Test builds only: a release binary never writes to a path named by its environment.
+        if cfg!(debug_assertions)
+            && let Some(stats_path) = std::env::var_os("INTEGRITY_REORDER_STATS_FILE")
             && let Ok(r) = results.lock()
         {
             let body = format!(
