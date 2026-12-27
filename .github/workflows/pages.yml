@@ -31,12 +31,19 @@ jobs:
         run: node --version
       - name: Build text-policy-debugger wasm-size WASM (lazy scalar names)
         run: cargo +1.95.0 build --profile wasm-size --locked --target wasm32-unknown-unknown -p text-policy-debugger --no-default-features --features edition-u18
+      # The browser loads this build, with WebAssembly SIMD, where it supports SIMD, and the one above otherwise.
+      - name: Build the same WASM with WebAssembly SIMD
+        env:
+          CARGO_TARGET_DIR: target/wasm-simd
+          CARGO_ENCODED_RUSTFLAGS: -Ctarget-feature=+simd128
+        run: cargo +1.95.0 build --profile wasm-size --locked --target wasm32-unknown-unknown -p text-policy-debugger --no-default-features --features edition-u18
       - name: Run debugger tests
         run: |
           for f in web/shared/*.mjs web/debugger/*.mjs web/debugger/parts/*.mjs web/tests/*.mjs; do
             node --check "$f"
           done
           node --test web/tests/*.test.mjs
+          TEXT_POLICY_TEST_WASM=simd node --test $(grep -l wasm-variant.mjs web/tests/*.test.mjs)
       - name: Assemble deterministic debugger site and offline ZIP
         run: |
           uv run --offline --no-project python -I scripts/build-debugger.py \

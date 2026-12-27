@@ -4,7 +4,7 @@ prove that each one installs and runs outside the repository.
     uv run --offline --no-project python -I scripts/package-release.py
     python3 -I scripts/package-release.py wheel TARGET LIBRARY OUT_DIR
     python3 -I scripts/package-release.py c TARGET LIBRARY OUT_DIR
-    python3 -I scripts/package-release.py js WASM ADMIT_WASM OUT_DIR
+    python3 -I scripts/package-release.py js WASM SIMD_WASM ADMIT_WASM ADMIT_SIMD_WASM OUT_DIR
 
 The other forms are the release's, which release.yml runs with the libraries it built:
 
@@ -12,8 +12,9 @@ The other forms are the release's, which release.yml runs with the libraries it 
   tagged as WHEEL_TARGETS says; release.yml checks each tag.
 - c, on each Linux CPU, with the glibc 2.17 library: c/ assembled as below, proved on this machine
   as below, and packed as text-policy-c-VERSION-TARGET.tar.gz, with a .sha256 beside it.
-- js, once: js/ assembled and proved as below around the WebAssembly module, and its .tgz copied
-  to OUT_DIR.
+- js, once: js/ assembled and proved as below around the four WebAssembly modules (the default and
+  the admission-only module, each as a baseline build and as a build with WebAssembly SIMD, the
+  `-C target-feature=+simd128` ones), and its .tgz copied to OUT_DIR.
 
 Packages, each directory with a SHA256SUMS of its files:
 
@@ -84,6 +85,7 @@ WORK = ROOT / "target/release-packages-work"
 # The documentation's own Cargo target directory, kept between runs as Cargo's are.
 DOC_TARGET = ROOT / "target/release-packages-doc"
 CARGO_HOME = ROOT / "target/gate/cargo"
+SIMD_RUSTFLAGS = "-Ctarget-feature=+simd128"
 VERSION = tomllib.loads((FFI / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
 # Release wheels: each target's shared library and platform tags. The Linux libraries link
 # glibc 2.17 (cargo-zigbuild) or musl dynamically; release.yml confirms each tag with auditwheel,
@@ -437,7 +439,7 @@ def package_python(shared: Path, tag: str, commit: str, python: Path) -> Path:
     return path
 
 
-def package_js(wasm: Path, admit_wasm: Path, commit: str) -> Path:
+def package_js(wasm: Path, simd_wasm: Path, admit_wasm: Path, admit_simd_wasm: Path, commit: str) -> Path:
     js = RELEASE / "js"
     manifest = {
         "name": "text-policy",
@@ -449,15 +451,20 @@ def package_js(wasm: Path, admit_wasm: Path, commit: str) -> Path:
             ".": {"types": "./text-policy.d.ts", "default": "./text-policy.mjs"},
             "./admit": {"types": "./text-policy-admit.d.ts", "default": "./text-policy-admit.mjs"},
             "./text_policy_ffi.wasm": "./text_policy_ffi.wasm",
+            "./text_policy_ffi_simd.wasm": "./text_policy_ffi_simd.wasm",
             "./text_policy_ffi_admit.wasm": "./text_policy_ffi_admit.wasm",
+            "./text_policy_ffi_admit_simd.wasm": "./text_policy_ffi_admit_simd.wasm",
         },
         "files": [
             "text-policy.mjs",
             "text-policy.d.ts",
+            "wasm-simd.mjs",
             "text_policy_ffi.wasm",
+            "text_policy_ffi_simd.wasm",
             "text-policy-admit.mjs",
             "text-policy-admit.d.ts",
             "text_policy_ffi_admit.wasm",
+            "text_policy_ffi_admit_simd.wasm",
             "README.md",
             *LICENSES,
         ],
@@ -469,10 +476,14 @@ def package_js(wasm: Path, admit_wasm: Path, commit: str) -> Path:
         "package.json": (json.dumps(manifest, indent=2) + "\n").encode("utf-8"),
         "text-policy.mjs": (FFI / "bindings/js/text-policy.mjs").read_bytes(),
         "text-policy.d.ts": (FFI / "bindings/js/text-policy.d.ts").read_bytes(),
+        # The binding's wasm-simd.mjs only re-exports this shared source in a checkout.
+        "wasm-simd.mjs": (ROOT / "web/shared/wasm-simd.mjs").read_bytes(),
         "text_policy_ffi.wasm": strip_custom_sections(wasm.read_bytes()),
+        "text_policy_ffi_simd.wasm": strip_custom_sections(simd_wasm.read_bytes()),
         "text-policy-admit.mjs": (FFI / "bindings/js/text-policy-admit.mjs").read_bytes(),
         "text-policy-admit.d.ts": (FFI / "bindings/js/text-policy-admit.d.ts").read_bytes(),
         "text_policy_ffi_admit.wasm": strip_custom_sections(admit_wasm.read_bytes()),
+        "text_policy_ffi_admit_simd.wasm": strip_custom_sections(admit_simd_wasm.read_bytes()),
         "README.md": released_readme(commit).encode("utf-8"),
         **{name: path.read_bytes() for name, path in LICENSES.items()},
     }
@@ -613,9 +624,26 @@ import { STATUS_UNSUPPORTED, loadTextPolicy as loadAdmit } from "text-policy/adm
 const tp = await loadTextPolicy();
 const editions = tp.editions().map((edition) => edition.id);
 if (JSON.stringify(editions) !== JSON.stringify([process.argv[2]])) throw new Error(editions);
+// This Node supports WebAssembly SIMD, so the loader took the SIMD module; the baseline module the
+// package also holds gives the same answer.
+if (tp.wasm.simd !== true) throw new Error("the SIMD module did not load");
+const baseline = await loadTextPolicy(undefined, { simd: false });
+if (baseline.wasm.simd !== false) throw new Error("the baseline module did not load");
+for (const engine of [tp, baseline]) {
+  const text = "Alice\u202e " + "x".repeat(40);
+  const policy = engine.Policy.build({ edition: process.argv[2], preset: "prose@1", repertoire: "any" });
+  const refusal = JSON.stringify(policy.admit(text, policy.optionsForText(64)));
+  policy.dispose();
+  if (!refusal.includes("bidi-controls@1")) throw new Error(refusal);
+  engine.answer = refusal;
+}
+if (tp.answer !== baseline.answer) throw new Error("the two modules disagree");
 const resolved = fileURLToPath(import.meta.resolve("text-policy"));
 console.log("installed module:", resolved);
 const admit = await loadAdmit();
+if (admit.wasm.simd !== true || (await loadAdmit(undefined, { simd: false })).wasm.simd !== false) {
+  throw new Error("the admit entry point does not pick between its two modules");
+}
 const admitEditions = admit.editions().map((edition) => edition.id);
 if (JSON.stringify(admitEditions) !== JSON.stringify([process.argv[2]])) throw new Error(admitEditions);
 if (admit.wasm.exports.tp_experimental_api(7) !== 0) throw new Error("admit module exposes experimental tier");
@@ -692,10 +720,13 @@ def prove_js(tgz: Path, pin: Path | None, edition: str) -> None:
         installed = work / "node_modules/text-policy"
         for name in (
             "text-policy.d.ts",
+            "wasm-simd.mjs",
             "text_policy_ffi.wasm",
+            "text_policy_ffi_simd.wasm",
             "text-policy-admit.mjs",
             "text-policy-admit.d.ts",
             "text_policy_ffi_admit.wasm",
+            "text_policy_ffi_admit_simd.wasm",
         ):
             if not (installed / name).is_file():
                 sys.exit(f"the installed JavaScript package has no {name}")
@@ -833,14 +864,15 @@ def pack_c(c: Path, target: str, out: Path) -> Path:
     return archive_path
 
 
-def release_js(wasm: Path, admit_wasm: Path, out: Path) -> None:
-    """The JavaScript package around the release WebAssembly modules `wasm` and `admit_wasm`,
-    proved on this machine, its .tgz copied into `out`. Built by release.yml."""
+def release_js(wasm: Path, simd_wasm: Path, admit_wasm: Path, admit_simd_wasm: Path, out: Path) -> None:
+    """The JavaScript package around the release WebAssembly modules `wasm` and `admit_wasm` and
+    their builds with WebAssembly SIMD, `simd_wasm` and `admit_simd_wasm`, proved on this machine,
+    its .tgz copied into `out`. Built by release.yml."""
     require(["node", "npm", "git"])
     commit = built_commit()
     edition = guide_edition()
     fresh("js")
-    tgz = package_js(wasm, admit_wasm, commit)
+    tgz = package_js(wasm, simd_wasm, admit_wasm, admit_simd_wasm, commit)
     prove_js(tgz, None, edition)
     shutil.rmtree(WORK)
     out.mkdir(parents=True, exist_ok=True)
@@ -851,7 +883,10 @@ def release_js(wasm: Path, admit_wasm: Path, out: Path) -> None:
 FORMS = {
     "wheel": ("wheel TARGET LIBRARY OUT_DIR", lambda a: release_wheel(a[0], Path(a[1]), Path(a[2]))),
     "c": ("c TARGET LIBRARY OUT_DIR", lambda a: release_c(a[0], Path(a[1]), Path(a[2]))),
-    "js": ("js WASM ADMIT_WASM OUT_DIR", lambda a: release_js(Path(a[0]), Path(a[1]), Path(a[2]))),
+    "js": (
+        "js WASM SIMD_WASM ADMIT_WASM ADMIT_SIMD_WASM OUT_DIR",
+        lambda a: release_js(Path(a[0]), Path(a[1]), Path(a[2]), Path(a[3]), Path(a[4])),
+    ),
 }
 
 
@@ -937,6 +972,14 @@ def main() -> None:
         "build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown",
         "--profile", "wasm-size", "--no-default-features", "--features", "edition-u18",
     )
+    # The same modules with WebAssembly SIMD, in their own target directory so the flag reaches no
+    # other build.
+    simd = {"target_dir": ROOT / "target/wasm-simd", "extra_env": {"CARGO_ENCODED_RUSTFLAGS": SIMD_RUSTFLAGS}}
+    cargo("build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release", **simd)
+    cargo(
+        "build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown",
+        "--profile", "wasm-size", "--no-default-features", "--features", "edition-u18", **simd,
+    )
     shutil.rmtree(RELEASE, ignore_errors=True)
     shutil.rmtree(WORK, ignore_errors=True)
     shutil.rmtree(DOC_TARGET / "doc", ignore_errors=True)
@@ -947,7 +990,9 @@ def main() -> None:
     sha256sums(RELEASE / "python")
     tgz = package_js(
         ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm",
+        ROOT / "target/wasm-simd/wasm32-unknown-unknown/release/text_policy_ffi.wasm",
         ROOT / "target/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm",
+        ROOT / "target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm",
         commit,
     )
     package_docs()

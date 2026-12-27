@@ -3,7 +3,9 @@
 
   1. text-inspect CLI (`--format json --detail` for admission and review, plus UTF-16 `--encoding`)
   2. Python ctypes binding (`admit` on bytes and str, `admit_many`, and `review` for file/string)
-  3. JS/WASM binding under Node (`admit` on Uint8Array and string, `admitMany`, and `review`)
+  3. JS/WASM binding under Node (`admit` on Uint8Array and string, `admitMany`, and `review`), run
+     as the baseline WebAssembly module and as the module built with WebAssembly SIMD, whose
+     replies must be identical to each other, request by request
   4. UTF-16LE and UTF-16BE inputs with BOM, interior U+FEFF, CRLF, and surrogate pairs placed
      exactly at chunk-size boundaries across many chunk sizes (not only 64 KiB and 256 KiB).
 
@@ -39,6 +41,7 @@ DEFAULT_CLI = ROOT / "target/debug/text-inspect"
 DEFAULT_LIB_SO = ROOT / "target/debug/libtext_policy_ffi.so"
 DEFAULT_LIB_DYLIB = ROOT / "target/debug/libtext_policy_ffi.dylib"
 DEFAULT_WASM = ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm"
+DEFAULT_SIMD_WASM = ROOT / "target/wasm-simd/wasm32-unknown-unknown/release/text_policy_ffi.wasm"
 DEFAULT_PY_BINDING = ROOT / "text-policy-ffi/bindings/python"
 DEFAULT_JS_BINDING = ROOT / "text-policy-ffi/bindings/js/text-policy.mjs"
 
@@ -501,6 +504,31 @@ class Worker:
         self.proc.wait(timeout=30)
 
 
+class PairedWorker:
+    """A worker on the baseline WebAssembly module and one on the SIMD module, which see every
+    request. The replies are the baseline's; any request the two answer differently is recorded."""
+
+    def __init__(self, baseline: Worker, simd: Worker) -> None:
+        self.baseline, self.simd = baseline, simd
+        self.disagreements: list[str] = []
+
+    def send_batch(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        replies = self.baseline.send_batch(requests)
+        for request, base, simd in zip(requests, replies, self.simd.send_batch(requests)):
+            self.note_difference(request, base, simd)
+        return replies
+
+    def note_difference(self, request: dict[str, Any], base: dict[str, Any], simd: dict[str, Any]) -> None:
+        if base != simd:
+            diffs = ci.diff_values(base, simd, limit=3)
+            detail = "; ".join(f"{p}: {ci.sanitize_value(a)} != {ci.sanitize_value(b)}" for p, a, b in diffs)
+            self.disagreements.append(f"{request.get('op')} {request.get('hex', '')[:40]}: SIMD module != baseline module: {detail}")
+
+    def close(self) -> None:
+        self.baseline.close()
+        self.simd.close()
+
+
 def cli_admit_record(cli: Path, pin: str, enc: str, raw: bytes, tmp: Path) -> dict[str, Any]:
     path = tmp / "in.bin"
     out_path = tmp / "out.bin"
@@ -583,6 +611,14 @@ def self_test() -> int:
     assert any(n.startswith("utf16/utf-16be/c64/bom_mid/") for n, _, _ in edges)
     assert all(data[:2] in (b"\xff\xfe", b"\xfe\xff") for _, _, data in edges)
 
+    # 2b. The paired workers record a request the two modules answer differently.
+    paired = PairedWorker.__new__(PairedWorker)
+    paired.disagreements = []
+    paired.note_difference({"op": "admit", "hex": "61"}, {"ok": True, "record": {"outcome": "pass"}}, {"ok": True, "record": {"outcome": "refuse"}})
+    assert len(paired.disagreements) == 1 and "SIMD module != baseline module" in paired.disagreements[0]
+    paired.note_difference({"op": "admit", "hex": "61"}, {"ok": True}, {"ok": True})
+    assert len(paired.disagreements) == 1
+
     # 3. Seeded disagreements on EVERY surface must fail
     ref = {"outcome": "pass", "accepted_hex": "61", "ingress": {"encoding": "utf-8", "consumed_signature": None}, "repairs": []}
     for bad_surface in ("python_admit", "python_admit_many", "js_wasm_admit", "js_wasm_admit_many", "utf16_edge"):
@@ -609,6 +645,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cli", type=Path, default=DEFAULT_CLI)
     parser.add_argument("--lib", type=Path, default=default_lib_path())
     parser.add_argument("--wasm", type=Path, default=DEFAULT_WASM)
+    parser.add_argument("--simd-wasm", type=Path, default=DEFAULT_SIMD_WASM)
     parser.add_argument("--js-binding", type=Path, default=DEFAULT_JS_BINDING)
     parser.add_argument("--py-binding-dir", type=Path, default=DEFAULT_PY_BINDING)
     parser.add_argument("--seed-mismatch-surface", default=None, help="Testing aid: perturb one surface reply.")
@@ -617,7 +654,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         return self_test()
 
-    for path in (args.cli, args.lib, args.wasm, args.js_binding):
+    for path in (args.cli, args.lib, args.wasm, args.simd_wasm, args.js_binding):
         if not path.is_file():
             raise SystemExit(f"missing required artifact: {path}")
 
@@ -638,7 +675,10 @@ def main(argv: list[str] | None = None) -> int:
 
     py_env = dict(os.environ, TEXT_POLICY_LIB=str(args.lib), PYTHONDONTWRITEBYTECODE="1")
     py_worker = Worker([sys.executable, "-I", "-c", PY_WORKER_CODE, str(args.py_binding_dir)], env=py_env)
-    js_worker = Worker(["node", "--input-type=module", "-e", NODE_WORKER_JS, str(args.js_binding), str(args.wasm)])
+    js_worker = PairedWorker(
+        Worker(["node", "--input-type=module", "-e", NODE_WORKER_JS, str(args.js_binding), str(args.wasm)]),
+        Worker(["node", "--input-type=module", "-e", NODE_WORKER_JS, str(args.js_binding), str(args.simd_wasm)]),
+    )
 
     failures: list[str] = []
     compared = 0
@@ -792,6 +832,7 @@ def main(argv: list[str] | None = None) -> int:
         py_worker.close()
         js_worker.close()
 
+    failures.extend(js_worker.disagreements)
     if failures:
         for f in failures[:50]:
             print(f, file=sys.stderr)

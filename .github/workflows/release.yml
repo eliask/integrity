@@ -206,7 +206,7 @@ jobs:
           archive="text-inspect-$TAG-$TARGET.tar.gz"
           gh release upload "$TAG" "$archive" "$archive.sha256" dist/* --clobber
 
-  # The JavaScript package holds the WebAssembly module, the same on every platform, so it is made
+  # The JavaScript package holds the WebAssembly modules, the same on every platform, so it is made
   # once. package-release.py installs it in a fresh directory and runs the FFI guide's example.
   js:
     needs: draft
@@ -225,9 +225,16 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown --no-self-update
           cargo "+$RUST_VERSION" build --release --locked -p text-policy-ffi --target wasm32-unknown-unknown
           cargo "+$RUST_VERSION" build --profile wasm-size --locked -p text-policy-ffi --target wasm32-unknown-unknown --no-default-features --features edition-u18
+          # The same two modules built with WebAssembly SIMD, in their own target directory.
+          export CARGO_TARGET_DIR="$PWD/target/wasm-simd" CARGO_ENCODED_RUSTFLAGS="-Ctarget-feature=+simd128"
+          cargo "+$RUST_VERSION" build --release --locked -p text-policy-ffi --target wasm32-unknown-unknown
+          cargo "+$RUST_VERSION" build --profile wasm-size --locked -p text-policy-ffi --target wasm32-unknown-unknown --no-default-features --features edition-u18
+          unset CARGO_TARGET_DIR CARGO_ENCODED_RUSTFLAGS
           python3 -I scripts/package-release.py js \
             target/wasm32-unknown-unknown/release/text_policy_ffi.wasm \
-            target/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm dist
+            target/wasm-simd/wasm32-unknown-unknown/release/text_policy_ffi.wasm \
+            target/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm \
+            target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm dist
       - name: Attest its provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

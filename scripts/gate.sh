@@ -244,10 +244,22 @@ fi
 "${run_python[@]}" text-policy-ffi/bindings/record_types.py --self-test
 "${run_python[@]}" text-policy-ffi/bindings/python/test_text_policy.py -v
 
+# The JavaScript package and the debugger ship each WebAssembly module twice: a baseline one and one
+# built with WebAssembly SIMD (simd128), which the loader picks where the engine supports it. The
+# SIMD builds have their own target directory, so the flag changes no other build.
+build_simd() {
+    CARGO_TARGET_DIR="$PWD/target/wasm-simd" CARGO_ENCODED_RUSTFLAGS="-Ctarget-feature=+simd128" \
+        cargo build "$@" --target wasm32-unknown-unknown --locked --offline
+}
+
 echo "== WebAssembly build and JS/WASM bindings =="
 cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked --offline
 cargo build -p text-policy-ffi --target wasm32-unknown-unknown --profile wasm-size --no-default-features --features edition-u18 --locked --offline
+build_simd -p text-policy-ffi --release
+build_simd -p text-policy-ffi --profile wasm-size --no-default-features --features edition-u18
+# The whole suite runs on each module; it also compares the two modules' results directly.
 node --test text-policy-ffi/bindings/js/test.mjs
+TEXT_POLICY_TEST_WASM=simd node --test text-policy-ffi/bindings/js/test.mjs
 
 echo "== Browser extension package and engine tests =="
 "${run_python[@]}" scripts/scalar_names_asset.py --self-test
@@ -258,6 +270,7 @@ node --test browser-extension/tests/*.test.mjs
 # The wasm-size build the Pages workflow deploys (without compiled scalar names); the tests assemble the site from it.
 echo "== Debugger WebAssembly build and web tests =="
 cargo build -p text-policy-debugger --target wasm32-unknown-unknown --profile wasm-size --no-default-features --features edition-u18 --locked --offline
+build_simd -p text-policy-debugger --profile wasm-size --no-default-features --features edition-u18
 for module in web/shared/*.mjs web/debugger/*.mjs web/debugger/parts/*.mjs web/tests/*.mjs; do
     node --check "$module"
 done
@@ -273,6 +286,8 @@ done
 )
 # Render with CI's fonts (DejaVu Sans) so local layout checks match GitHub's.
 FONTCONFIG_FILE="$PWD/web/tests/fonts.conf" node --test web/tests/*.test.mjs
+# The tests that run the engine without a browser, again on the SIMD module.
+TEXT_POLICY_TEST_WASM=simd node --test $(grep -l "wasm-variant.mjs" web/tests/*.test.mjs)
 
 if $full; then
     echo "== ICU4X property comparison =="
