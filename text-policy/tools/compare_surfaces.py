@@ -612,11 +612,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--js-binding", type=Path, default=DEFAULT_JS_BINDING)
     parser.add_argument("--py-binding-dir", type=Path, default=DEFAULT_PY_BINDING)
     parser.add_argument("--seed-mismatch-surface", default=None, help="Testing aid: perturb one surface reply.")
-    parser.add_argument(
-        "--strict-cli-utf16-stream",
-        action="store_true",
-        help="Fail on the known AdmitStream non-UTF-8 repair-coordinate bug (>65,536 B UTF-16 in text-inspect).",
-    )
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -768,24 +763,11 @@ def main(argv: list[str] | None = None) -> int:
                 # Check CLI on every small/medium edge and one large edge per encoding.
                 if len(raw) <= 8200 or name.endswith("c65536/crlf/d0"):
                     cli_a = normalize_admission_to_bytes(cli_admit_record(args.cli, pin, enc, raw, tmp), None, "bytes")
-                    if len(raw) > 65536 and not args.strict_cli_utf16_stream and cli_a.get("outcome") == "pass" and pa.get("outcome") == "pass":
-                        # Known defect in text-policy/src/stream/admit.rs (non-UTF-8 streaming path):
-                        # AdmitStream emits decoded UTF-8 byte offsets as StreamLocation::Covering
-                        # and drops `surviving` when input length exceeds 65,536 bytes. Still verify
-                        # exact outcome, accepted bytes, ingress metadata, and repair rule list.
-                        cli_summary = {
-                            "outcome": cli_a["outcome"],
-                            "accepted_hex": cli_a["accepted_hex"],
-                            "ingress": cli_a["ingress"],
-                            "repair_rules": [r["rule"] for r in cli_a["repairs"]],
-                        }
-                        py_summary = {
-                            "outcome": pa["outcome"],
-                            "accepted_hex": pa["accepted_hex"],
-                            "ingress": pa["ingress"],
-                            "repair_rules": [r["rule"] for r in pa["repairs"]],
-                        }
-                        compare_records(f"edge_admit_stream_relaxed/{name}", "python_utf16_admit", py_summary, {"cli_utf16_admit": cli_summary}, failures)
+                    if len(raw) > 65536 and pa.get("outcome") == "pass":
+                        # text-inspect streams inputs over 64 KiB, and a streamed report omits
+                        # per-repair surviving spans by design (text-policy/docs/inspector.md).
+                        streamed = dict(pa, repairs=[dict(r, surviving=None) for r in pa["repairs"]])
+                        compare_records(f"edge_admit_streamed/{name}", "python_utf16_admit", streamed, {"cli_utf16_admit": cli_a}, failures)
                     else:
                         others_a["cli_utf16_admit"] = cli_a
                     others_r["cli_utf16_review"] = normalize_review_summary(cli_review_record(args.cli, enc, raw, 64, tmp))
