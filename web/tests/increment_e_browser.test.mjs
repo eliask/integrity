@@ -1072,7 +1072,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
   try {
     const wasmFile = fs
       .readdirSync(path.join(buildDir, "text-policy/wasm"))
-      .find((f) => f.endsWith(".wasm"));
+      .find((f) => f === "text_policy_debugger.wasm");
     const wasmBytes = fs.readFileSync(path.join(buildDir, "text-policy/wasm", wasmFile));
     const bridge = await WasmDemoBridge.instantiate(new Uint8Array(wasmBytes));
     const handler = createWasmWorkerHandler({ bridge });
