@@ -1,24 +1,19 @@
-//! Worst-case growth on adversarial inputs: time and memory stay within n log n as the input
-//! doubles, and every run completes with the verdict and counts the input implies.
+//! Worst-case growth on adversarial inputs: memory stays within n log n as the input doubles,
+//! and every run completes with the verdict and counts the input implies.
 //!
-//! Seventeen input classes, each one unit repeated to the target size between a fixed prefix and
-//! suffix, run through four entry points: admission with every rule refusing, `prose@1` with an
+//! Twenty-three input classes, each one unit repeated to the target size between a fixed prefix
+//! and suffix, run through four entry points: admission with every rule refusing, `prose@1` with an
 //! unrestricted repertoire, `label@1` with `latin-text@1`, and inspection facts. Each runs on the text
 //! as UTF-8 and as native UTF-16, keeping a refusal's diagnostic, and within the default caps for
 //! the 512 KiB operational cap (1 MiB as UTF-16). Every class must complete within them, so the
 //! default storage ceiling admits the worst class at the cap. A run of CRs is the densest
 //! refusal: five rules match each CR, so admission counts five violations per input byte.
 //!
-//! Each series is measured at four sizes that double. Two kinds of check apply to each doubling:
-//!
-//! - Heap use is counted by this test's allocator, so it is the same on every run and machine.
-//!   Peak live bytes and total bytes allocated may grow at most 20% more than n log n; amounts
-//!   below 64 KiB count as 64 KiB, so fixed allocations are not growth.
-//! - CPU time is the measuring thread's own, read from `/proc/thread-self/schedstat`, the best
-//!   of several runs taken in turn across the four sizes so load affects all sizes alike. It may
-//!   grow at most 60% more than n log n per doubling and over the whole series. A series that
-//!   fails is measured again, up to twice, before the check fails: noise passes on a retry, a
-//!   quadratic step (four times per doubling, 64 times over the series) does not.
+//! Each series is measured at four sizes that double. Heap use and allocation count are counted
+//! by this test's allocator, so they are the same on every run and machine: peak live bytes,
+//! total bytes allocated and allocation counts may grow at most 20% more than n log n per
+//! doubling, with floors of 64 KiB and 64 allocations so fixed overhead is not growth. Time is
+//! judged by instruction counts, which load does not change, in `tests/growth.rs`.
 //!
 //! `worst_case_growth` runs 4 KiB to 32 KiB in the ordinary gate, in about three seconds. `worst_case_at_the_cap`
 //! (ignored; `scripts/gate.sh --full` runs it in release) runs 64 KiB to 512 KiB and adds
@@ -37,7 +32,6 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::fmt::Write as _;
-use std::time::Duration;
 
 use text_policy::Edition;
 use text_policy::inspection::{
@@ -54,11 +48,12 @@ struct Heap {
     live: u64,
     peak: u64,
     total: u64,
+    allocs: u64,
 }
 
 thread_local! {
     static HEAP: Cell<Heap> = const {
-        Cell::new(Heap { active: false, live: 0, peak: 0, total: 0 })
+        Cell::new(Heap { active: false, live: 0, peak: 0, total: 0, allocs: 0 })
     };
 }
 
@@ -72,6 +67,7 @@ fn note_alloc(bytes: usize) {
             heap.live += bytes as u64;
             heap.peak = heap.peak.max(heap.live);
             heap.total += bytes as u64;
+            heap.allocs += 1;
             cell.set(heap);
         }
     });
@@ -112,15 +108,6 @@ unsafe impl GlobalAlloc for Counting {
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
-
-/// The calling thread's CPU time, or `None` where `/proc/thread-self/schedstat` is missing.
-/// Yielding first makes the kernel bring the running total up to date.
-fn thread_cpu() -> Option<Duration> {
-    std::thread::yield_now();
-    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
-    let nanos = stat.split_whitespace().next()?.parse().ok()?;
-    Some(Duration::from_nanos(nanos))
-}
 
 /// One adversarial input class: `prefix`, `unit` repeated to fill the target size, `suffix`.
 struct Class {
@@ -559,15 +546,15 @@ impl Engine {
     }
 }
 
-/// One size's measurement.
+/// One size's deterministic measurement.
 #[derive(Clone, Copy)]
 struct Sample {
-    cpu: Option<Duration>,
     peak: u64,
     total: u64,
+    allocs: u64,
 }
 
-/// Run `entry` on `text` once, check its result, and count its heap use and CPU time.
+/// Run `entry` on `text` once, check its result, and count its heap use and allocation count.
 fn measure(
     engine: &Engine,
     class: &Class,
@@ -578,7 +565,6 @@ fn measure(
 ) -> Sample {
     let input = text.input();
     let caps = encoding.caps();
-    let start = thread_cpu();
     HEAP.with(|cell| {
         cell.set(Heap {
             active: true,
@@ -591,9 +577,6 @@ fn measure(
         cell.set(Heap::default());
         heap
     });
-    let cpu = thread_cpu()
-        .zip(start)
-        .map(|(end, start)| end.saturating_sub(start));
     let expected = EXPECTED
         .iter()
         .find(|e| e.class == class.name && e.entry == entry)
@@ -613,9 +596,9 @@ fn measure(
         encoding.name(),
     );
     Sample {
-        cpu,
         peak: heap.peak,
         total: heap.total,
+        allocs: heap.allocs,
     }
 }
 
@@ -625,12 +608,10 @@ fn n_log_n_growth(from: usize, to: usize) -> f64 {
     (to * to.log2()) / (from * from.log2())
 }
 
-/// Slack over n log n for counted heap bytes, which vary only with allocator rounding.
+/// Slack over n log n for counted heap bytes and allocations, which are deterministic.
 const HEAP_SLACK: f64 = 1.2;
-/// Slack over n log n for CPU time, which varies with load.
-const CPU_SLACK: f64 = 1.6;
 
-/// A series of sizes doubling from `first`, measured with the best of `runs` CPU times.
+/// A series of sizes doubling from `first`, measured deterministically.
 struct Series {
     sizes: Vec<usize>,
     samples: Vec<Sample>,
@@ -642,45 +623,33 @@ fn measure_series(
     entry: Entry,
     encoding: Encoding,
     sizes: &[usize],
-    runs: usize,
 ) -> Series {
-    let texts: Vec<Text> = sizes
+    let samples = sizes
         .iter()
-        .map(|&bytes| class.text(bytes, encoding))
+        .map(|&bytes| {
+            let text = class.text(bytes, encoding);
+            measure(engine, class, entry, encoding, bytes, &text)
+        })
         .collect();
-    let mut samples: Vec<Option<Sample>> = vec![None; sizes.len()];
-    // Take the sizes in turn so a change in load affects them alike.
-    for _ in 0..runs {
-        for ((slot, &bytes), text) in samples.iter_mut().zip(sizes).zip(&texts) {
-            let sample = measure(engine, class, entry, encoding, bytes, text);
-            *slot = Some(match *slot {
-                Some(best) => Sample {
-                    cpu: best.cpu.zip(sample.cpu).map(|(a, b)| a.min(b)),
-                    ..sample
-                },
-                None => sample,
-            });
-        }
-    }
     Series {
         sizes: sizes.to_vec(),
-        samples: samples.into_iter().map(Option::unwrap).collect(),
+        samples,
     }
 }
 
 impl Series {
-    /// Growth violations: each doubling for heap and CPU, and the whole series for CPU.
+    /// Deterministic growth violations for peak heap, total heap allocated, and allocation count.
     fn violations(&self) -> Vec<String> {
         let mut found = Vec::new();
         let pairs = self.sizes.windows(2).zip(self.samples.windows(2));
         for (sizes, samples) in pairs {
             let bound = n_log_n_growth(sizes[0], sizes[1]);
-            for (what, from, to) in [
-                ("peak heap", samples[0].peak, samples[1].peak),
-                ("heap allocated", samples[0].total, samples[1].total),
+            for (what, from, to, floor) in [
+                ("peak heap", samples[0].peak, samples[1].peak, 65_536),
+                ("heap allocated", samples[0].total, samples[1].total, 65_536),
+                ("allocations", samples[0].allocs, samples[1].allocs, 64),
             ] {
-                // Fixed allocations below 64 KiB are not growth.
-                let ratio = to.max(65_536) as f64 / from.max(65_536) as f64;
+                let ratio = to.max(floor) as f64 / from.max(floor) as f64;
                 if ratio > bound * HEAP_SLACK {
                     found.push(format!(
                         "{what} grew {ratio:.2}x from {} to {} bytes (limit {:.2}x)",
@@ -690,28 +659,6 @@ impl Series {
                     ));
                 }
             }
-            if let (Some(from), Some(to)) = (samples[0].cpu, samples[1].cpu) {
-                let ratio = to.as_secs_f64() / from.as_secs_f64().max(1e-4);
-                if ratio > bound * CPU_SLACK {
-                    found.push(format!(
-                        "CPU time grew {ratio:.2}x from {} to {} bytes (limit {:.2}x)",
-                        sizes[0],
-                        sizes[1],
-                        bound * CPU_SLACK
-                    ));
-                }
-            }
-        }
-        let (first, last) = (self.samples[0], self.samples[self.samples.len() - 1]);
-        if let (Some(from), Some(to)) = (first.cpu, last.cpu) {
-            let bound = n_log_n_growth(self.sizes[0], self.sizes[self.sizes.len() - 1]);
-            let ratio = to.as_secs_f64() / from.as_secs_f64().max(1e-4);
-            if ratio > bound * CPU_SLACK {
-                found.push(format!(
-                    "CPU time grew {ratio:.1}x over the series (limit {:.1}x)",
-                    bound * CPU_SLACK
-                ));
-            }
         }
         found
     }
@@ -719,42 +666,27 @@ impl Series {
     fn describe(&self) -> String {
         let mut line = String::new();
         for (bytes, sample) in self.sizes.iter().zip(&self.samples) {
-            let cpu = sample.cpu.map_or_else(
-                || "-".to_owned(),
-                |cpu| format!("{:.1} ms", cpu.as_secs_f64() * 1e3),
-            );
             let _ = write!(
                 line,
-                "  {bytes}: {cpu}, peak {:.1} MiB",
-                sample.peak as f64 / 1_048_576.0
+                "  {bytes}: peak {:.1} MiB, {} allocs",
+                sample.peak as f64 / 1_048_576.0,
+                sample.allocs,
             );
         }
         line
     }
 }
 
-/// Measure every class, entry and encoding over `sizes` and check growth, measuring a failing
-/// series again up to twice. Returns every series.
-fn check_growth(sizes: &[usize], runs: usize) -> Vec<(Entry, String, Series)> {
+/// Measure every class, entry and encoding over `sizes` and check deterministic growth.
+fn check_growth(sizes: &[usize]) -> Vec<(Entry, String, Series)> {
     let engine = Engine::new();
     let mut failures = Vec::new();
     let mut measured = Vec::new();
-    let mut remeasured = Vec::new();
     for class in &CLASSES {
         for entry in ENTRIES {
             for encoding in ENCODINGS {
                 let name = format!("{} {}", class.name, encoding.name());
-                let mut series = measure_series(&engine, class, entry, encoding, sizes, runs);
-                let mut attempt = 1;
-                while !series.violations().is_empty() && attempt < 3 {
-                    remeasured.push(format!(
-                        "{name} {}: {}",
-                        entry.name(),
-                        series.violations().join("; ")
-                    ));
-                    attempt += 1;
-                    series = measure_series(&engine, class, entry, encoding, sizes, runs * 2);
-                }
+                let series = measure_series(&engine, class, entry, encoding, sizes);
                 let violations = series.violations();
                 if !violations.is_empty() {
                     failures.push(format!(
@@ -768,15 +700,9 @@ fn check_growth(sizes: &[usize], runs: usize) -> Vec<(Entry, String, Series)> {
             }
         }
     }
-    if thread_cpu().is_none() {
-        eprintln!("CPU time checks skipped: /proc/thread-self/schedstat is not available");
-    }
-    for line in &remeasured {
-        eprintln!("measured again after {line}");
-    }
     assert!(
         failures.is_empty(),
-        "growth beyond n log n after three measurements:\n{}",
+        "growth beyond n log n:\n{}",
         failures.join("\n")
     );
     measured
@@ -784,11 +710,11 @@ fn check_growth(sizes: &[usize], runs: usize) -> Vec<(Entry, String, Series)> {
 
 #[test]
 fn worst_case_growth() {
-    check_growth(&[4_096, 8_192, 16_384, 32_768], 3);
+    check_growth(&[4_096, 8_192, 16_384, 32_768]);
 }
 
-/// Guard chunked `AdmitStream` and `ReviewStream` against super-linear mid-word re-entry when a
-/// single long ASCII word (`"d"*N + "u"`) spans multiple 1 KiB chunks.
+/// Chunked `AdmitStream` and `ReviewStream` heap growth when a single long ASCII word
+/// (`"d"*N + "u"`) spans many 1 KiB chunks. `tests/growth.rs` checks its instruction counts.
 #[test]
 fn chunked_stream_long_word_growth() {
     use text_policy::inspection::review::{Medium, ReviewOutcome, ReviewRequest, ReviewStream};
@@ -801,59 +727,48 @@ fn chunked_stream_long_word_growth() {
     let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File).unwrap();
     let sizes = [4_096usize, 8_192, 16_384, 32_768];
     let chunk_bytes = 1_024usize;
-    let runs = 3usize;
 
     for target in ["admit_stream", "review_stream"] {
-        let mut samples: Vec<Option<Sample>> = vec![None; sizes.len()];
-        let texts: Vec<String> = sizes
+        let samples = sizes
             .iter()
             .map(|&n| {
-                let mut s = "d".repeat(n - 1);
-                s.push('u');
-                s
-            })
-            .collect();
-        for _ in 0..runs {
-            for ((slot, &n), text) in samples.iter_mut().zip(&sizes).zip(&texts) {
-                let start = thread_cpu();
+                let mut text = "d".repeat(n - 1);
+                text.push('u');
                 HEAP.with(|cell| {
                     cell.set(Heap {
                         active: true,
                         ..Heap::default()
                     });
                 });
-                match target {
-                    "admit_stream" => {
-                        let mut out_len = 0usize;
-                        let mut sink = |chunk: &str| -> Result<(), text_policy::OperationError> {
-                            out_len += chunk.len();
-                            Ok(())
-                        };
-                        let mut stream = AdmitStream::new(
-                            &policy,
-                            StreamEncoding::Utf8,
-                            StreamOptions::new(),
-                            &mut sink,
-                        );
-                        for chunk in text.as_bytes().chunks(chunk_bytes) {
-                            stream.feed(chunk).unwrap();
-                        }
-                        assert!(matches!(stream.finish().unwrap(), StreamAdmission::Pass(_)));
-                        assert_eq!(out_len, n);
+                if target == "admit_stream" {
+                    let mut out_len = 0usize;
+                    let mut sink = |chunk: &str| -> Result<(), text_policy::OperationError> {
+                        out_len += chunk.len();
+                        Ok(())
+                    };
+                    let mut stream = AdmitStream::new(
+                        &policy,
+                        StreamEncoding::Utf8,
+                        StreamOptions::new(),
+                        &mut sink,
+                    );
+                    for chunk in text.as_bytes().chunks(chunk_bytes) {
+                        stream.feed(chunk).unwrap();
                     }
-                    _ => {
-                        let opts = Options::for_max_input(n as u64);
-                        let mut stream = ReviewStream::new(req, StreamEncoding::Utf8, opts);
-                        for chunk in text.as_bytes().chunks(chunk_bytes) {
-                            stream.feed(chunk).unwrap();
+                    assert!(matches!(stream.finish().unwrap(), StreamAdmission::Pass(_)));
+                    assert_eq!(out_len, n);
+                } else {
+                    let opts = Options::for_max_input(n as u64);
+                    let mut stream = ReviewStream::new(req, StreamEncoding::Utf8, opts);
+                    for chunk in text.as_bytes().chunks(chunk_bytes) {
+                        stream.feed(chunk).unwrap();
+                    }
+                    match stream.finish().unwrap() {
+                        ReviewOutcome::Complete(review) => {
+                            assert_eq!(review.counts().bytes, n);
                         }
-                        match stream.finish().unwrap() {
-                            ReviewOutcome::Complete(review) => {
-                                assert_eq!(review.counts().bytes, n);
-                            }
-                            other @ ReviewOutcome::InvalidEncoding(..) => {
-                                panic!("unexpected review outcome: {other:?}")
-                            }
+                        other @ ReviewOutcome::InvalidEncoding(..) => {
+                            panic!("unexpected review outcome: {other:?}")
                         }
                     }
                 }
@@ -862,26 +777,16 @@ fn chunked_stream_long_word_growth() {
                     cell.set(Heap::default());
                     h
                 });
-                let cpu = thread_cpu()
-                    .zip(start)
-                    .map(|(end, start)| end.saturating_sub(start));
-                let sample = Sample {
-                    cpu,
+                Sample {
                     peak: heap.peak,
                     total: heap.total,
-                };
-                *slot = Some(match *slot {
-                    Some(best) => Sample {
-                        cpu: best.cpu.zip(sample.cpu).map(|(a, b)| a.min(b)),
-                        ..sample
-                    },
-                    None => sample,
-                });
-            }
-        }
+                    allocs: heap.allocs,
+                }
+            })
+            .collect();
         let series = Series {
             sizes: sizes.to_vec(),
-            samples: samples.into_iter().map(Option::unwrap).collect(),
+            samples,
         };
         let violations = series.violations();
         assert!(
@@ -893,48 +798,37 @@ fn chunked_stream_long_word_growth() {
     }
 }
 
-/// CPU and peak heap ceilings at 512 KiB: about four times the CPU time measured in release at
-/// low load, and 1.5 times the heap peaks, which load does not change. A quadratic step costs
-/// minutes.
-const CEILINGS: [(Entry, Duration, u64); 4] = [
-    (Entry::Admission, Duration::from_millis(600), 9 << 20),
-    (Entry::Prose, Duration::from_millis(400), 37 << 20),
-    (Entry::Label, Duration::from_millis(400), 20 << 20),
-    (Entry::Facts, Duration::from_millis(500), 9 << 20),
+/// Deterministic peak heap ceilings at 512 KiB (1.5 times the measured peaks).
+const CEILINGS: [(Entry, u64); 4] = [
+    (Entry::Admission, 9 << 20),
+    (Entry::Prose, 37 << 20),
+    (Entry::Label, 20 << 20),
+    (Entry::Facts, 9 << 20),
 ];
 
 #[test]
-#[ignore = "about 20 s in release; scripts/gate.sh --full runs it"]
+#[ignore = "about 10 s in release; scripts/gate.sh --full runs it"]
 fn worst_case_at_the_cap() {
-    let measured = check_growth(&[65_536, 131_072, 262_144, 524_288], 3);
-    let mut report = String::from("At 524,288 bytes (best CPU time of three runs, peak heap):\n");
+    let measured = check_growth(&[65_536, 131_072, 262_144, 524_288]);
+    let mut report = String::from("At 524,288 bytes (deterministic peak heap):\n");
     let mut failures = Vec::new();
-    for (entry, cpu_ceiling, heap_ceiling) in CEILINGS {
-        let mut worst_cpu = (Duration::ZERO, "");
+    for (entry, heap_ceiling) in CEILINGS {
         let mut worst_heap = (0, "");
         for (_, class, series) in measured.iter().filter(|(e, _, _)| *e == entry) {
             let sample = series.samples[series.samples.len() - 1];
-            if let Some(cpu) = sample.cpu
-                && cpu > worst_cpu.0
-            {
-                worst_cpu = (cpu, class.as_str());
-            }
             if sample.peak > worst_heap.0 {
                 worst_heap = (sample.peak, class.as_str());
             }
         }
         let _ = writeln!(
             report,
-            "  {:16} CPU {:6.1} ms ({}; ceiling {} ms), heap {:5.1} MiB ({}; ceiling {} MiB)",
+            "  {:16} heap {:5.1} MiB ({}; ceiling {} MiB)",
             entry.name(),
-            worst_cpu.0.as_secs_f64() * 1e3,
-            worst_cpu.1,
-            cpu_ceiling.as_millis(),
             worst_heap.0 as f64 / 1_048_576.0,
             worst_heap.1,
             heap_ceiling >> 20,
         );
-        if worst_cpu.0 > cpu_ceiling || worst_heap.0 > heap_ceiling {
+        if worst_heap.0 > heap_ceiling {
             failures.push(entry.name());
         }
     }

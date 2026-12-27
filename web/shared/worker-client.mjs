@@ -112,6 +112,7 @@ export class DebuggerWorkerClient {
   #workerUrl;
   #limits;
   #watchdogTimeoutMs;
+  #clock;
   #worker = null;
   #workerEpoch = 1n;
   #requestSeq = 0n;
@@ -126,11 +127,16 @@ export class DebuggerWorkerClient {
     workerFactory = undefined,
     watchdogTimeoutMs = DEFAULT_WATCHDOG_TIMEOUT_MS,
     limits = PROTOCOL_LIMITS,
+    clock = undefined,
   } = {}) {
     this.#workerUrl = workerUrl;
     this.#workerFactory = workerFactory ?? ((build) => defaultWorkerFactory(this.#workerUrl, build));
     this.#watchdogTimeoutMs = watchdogTimeoutMs;
     this.#limits = { ...PROTOCOL_LIMITS, ...limits };
+    this.#clock = clock ?? {
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (id) => clearTimeout(id),
+    };
   }
 
   get workerEpoch() {
@@ -256,7 +262,7 @@ export class DebuggerWorkerClient {
     };
 
     if (task.timeoutMs > 0) {
-      active.watchdogTimer = setTimeout(() => {
+      active.watchdogTimer = this.#clock.setTimeout(() => {
         if (this.#active === active) {
           this.#terminateAndAdvanceEpoch("Host watchdog timeout exceeded");
         }
@@ -287,7 +293,7 @@ export class DebuggerWorkerClient {
 
   #clearActiveTimer(task) {
     if (task && task.watchdogTimer !== null) {
-      clearTimeout(task.watchdogTimer);
+      this.#clock.clearTimeout(task.watchdogTimer);
       task.watchdogTimer = null;
     }
   }

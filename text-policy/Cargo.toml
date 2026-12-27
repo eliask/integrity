@@ -227,3 +227,7 @@ required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "iv
 [[test]]
 name = "utf16_chunk_edges"
 required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "ivd-data"]
+
+[[test]]
+name = "instruction_budgets"
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "ivd-data", "pack-latin-text"]

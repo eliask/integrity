@@ -281,6 +281,10 @@ echo "== Reference cases in every client =="
 "${run_python[@]}" text-policy/tools/compare_surfaces.py --self-test
 "${run_python[@]}" text-policy/tools/compare_surfaces.py --gate-sample
 
+echo "== Artifact size budgets =="
+"${run_python[@]}" scripts/check-size-budgets.py --self-test
+"${run_python[@]}" scripts/check-size-budgets.py
+
 # The wheel and npm packages that ship the release binary hold it unchanged and run it.
 echo "== text-inspect packages =="
 "${run_python[@]}" packaging/build.py --self-test
