@@ -109,9 +109,11 @@ pub(crate) const fn mixed_script_words_trigger(facts: ScalarFacts) -> bool {
     matches!(facts.major_category(), MajorCategory::Letter) || facts.is_mark()
 }
 
+/// Consecutive spaced-script letters or word-joiners required before attempting the failed-word
+/// skim across spaced scripts.
+const FAILED_SPACED_WORD_SKIM_STREAK: u8 = 2;
 /// Consecutive same-script letters or word-joiners required before attempting the failed-word
-/// skim, so short alternating mixed-script words (e.g. `a U+0430` repeated) never pay per-scalar
-/// skim re-entry overhead.
+/// skim on unspaced scripts.
 const FAILED_WORD_SKIM_STREAK: u8 = 8;
 
 #[derive(Clone, Copy)]
@@ -143,6 +145,7 @@ impl WordState {
         scripts: Option<ScriptSet>,
         end: usize,
         word_script_groups: &[ScriptSet],
+        unspaced: ScriptSet,
         joins: bool,
     ) {
         self.last_end = end;
@@ -157,7 +160,7 @@ impl WordState {
             if let Some(next) = concrete
                 && !joins
             {
-                if prev_latest == Some(next) {
+                if !next.intersects(unspaced) || prev_latest == Some(next) {
                     self.failed_same_streak = self.failed_same_streak.saturating_add(1);
                 } else {
                     self.failed_same_streak = 1;
@@ -561,10 +564,15 @@ impl MixedScriptWordsMachine {
         }
         let w = self.word?;
         if w.failed {
-            if w.failed_same_streak < FAILED_WORD_SKIM_STREAK {
+            let latest = w.latest?;
+            let min_streak = if !latest.is_empty() && !latest.intersects(self.unspaced) {
+                FAILED_SPACED_WORD_SKIM_STREAK
+            } else {
+                FAILED_WORD_SKIM_STREAK
+            };
+            if w.failed_same_streak < min_streak {
                 return None;
             }
-            let latest = w.latest?;
             if latest == self.latin {
                 return Some(BoringWord::failed(w.start, w.last_end, SG_LATIN));
             }
@@ -821,8 +829,13 @@ impl RuleMachine for MixedScriptWordsMachine {
                             Self::emit_word(fork.branch_a, acct, emit)?;
                             return Ok(());
                         }
-                        fork.branch_a
-                            .feed_scripts(scripts, end, self.word_script_groups, joins);
+                        fork.branch_a.feed_scripts(
+                            scripts,
+                            end,
+                            self.word_script_groups,
+                            self.unspaced,
+                            joins,
+                        );
                         self.word = Some(fork.branch_a);
                         return Ok(());
                     }
@@ -837,8 +850,13 @@ impl RuleMachine for MixedScriptWordsMachine {
                     // Still inside the unspaced run (mark, empty-script letter, or unspaced letter).
                     let joins =
                         scripts.is_some() && facts.joining_type() == JoiningType::JoinCausing;
-                    fork.branch_a
-                        .feed_scripts(scripts, end, self.word_script_groups, joins);
+                    fork.branch_a.feed_scripts(
+                        scripts,
+                        end,
+                        self.word_script_groups,
+                        self.unspaced,
+                        joins,
+                    );
                     let concrete = scripts.filter(|s| !s.is_empty());
                     if let (Some(next), Some(prev)) = (concrete, fork.branch_b_curr.latest)
                         && !joins
@@ -850,8 +868,13 @@ impl RuleMachine for MixedScriptWordsMachine {
                         }
                         fork.branch_b_curr = WordState::new(start, self.all_groups);
                     }
-                    fork.branch_b_curr
-                        .feed_scripts(scripts, end, self.word_script_groups, joins);
+                    fork.branch_b_curr.feed_scripts(
+                        scripts,
+                        end,
+                        self.word_script_groups,
+                        self.unspaced,
+                        joins,
+                    );
                     return Ok(());
                 }
             }
@@ -892,10 +915,16 @@ impl RuleMachine for MixedScriptWordsMachine {
         {
             if !previous.intersects(self.unspaced) && next.intersects(self.unspaced) {
                 let mut branch_a = *word;
-                branch_a.feed_scripts(scripts, end, self.word_script_groups, false);
+                branch_a.feed_scripts(scripts, end, self.word_script_groups, self.unspaced, false);
                 let branch_b_prev = *word;
                 let mut branch_b_curr = WordState::new(start, self.all_groups);
-                branch_b_curr.feed_scripts(scripts, end, self.word_script_groups, false);
+                branch_b_curr.feed_scripts(
+                    scripts,
+                    end,
+                    self.word_script_groups,
+                    self.unspaced,
+                    false,
+                );
                 self.word = None;
                 self.fork = Some(UnspacedFork {
                     fork_start: start,
@@ -918,7 +947,7 @@ impl RuleMachine for MixedScriptWordsMachine {
         let word = self
             .word
             .get_or_insert_with(|| WordState::new(start, self.all_groups));
-        word.feed_scripts(scripts, end, self.word_script_groups, joins);
+        word.feed_scripts(scripts, end, self.word_script_groups, self.unspaced, joins);
         Ok(())
     }
 
