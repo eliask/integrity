@@ -2883,6 +2883,10 @@ impl ReviewStream {
             let total = rem.len();
             let mut skim_from = 0usize;
             let mut acct_err: Option<OperationError> = None;
+            // The validated rest of the last cold probe, a prefix of `rem`: the cold path hands
+            // back after a scalar wherever a skim could resume, and validating a new probe each
+            // time read the same bytes up to 64 times.
+            let mut validated: &str = "";
             while !rem.is_empty() {
                 let pos = total - rem.len();
                 if let Some(bulk) = Self::try_bulk_saturated_parts_bytes(
@@ -2895,6 +2899,7 @@ impl ReviewStream {
                     decoder.advance_valid_utf8(bulk);
                     rem = rem.get(bulk..).unwrap_or(&[]);
                     skim_from = pos + bulk;
+                    validated = "";
                     continue;
                 }
                 if pos >= skim_from
@@ -2917,6 +2922,7 @@ impl ReviewStream {
                     if consumed > 0 {
                         decoder.advance_valid_utf8(consumed);
                         rem = rem.get(consumed..).unwrap_or(&[]);
+                        validated = "";
                         continue;
                     }
                 }
@@ -2926,7 +2932,13 @@ impl ReviewStream {
                 let rem_len_before = rem.len();
                 let probe_len = rem_len_before.min(64);
                 let probe = rem.get(..probe_len).unwrap_or(&[]);
-                match std::str::from_utf8(probe) {
+                let checked = if validated.is_empty() {
+                    std::str::from_utf8(probe)
+                } else {
+                    Ok(validated)
+                };
+                validated = "";
+                match checked {
                     Ok(chunk) => {
                         let (adv, bulk_hit) = match Self::process_str_cold_until_reenter(
                             chunk,
@@ -2956,6 +2968,8 @@ impl ReviewStream {
                         rem = rem.get(adv..).unwrap_or(&[]);
                         if bulk_hit {
                             skim_from = pos + adv;
+                        } else {
+                            validated = chunk.get(adv..).unwrap_or("");
                         }
                     }
                     Err(err) => {
