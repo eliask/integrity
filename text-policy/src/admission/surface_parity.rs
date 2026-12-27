@@ -566,7 +566,9 @@ const WHITESPACE_RULES: [RuleId; 6] = [
 #[test]
 fn blank_runs_across_scanner_widths() {
     const LENGTHS: [usize; 14] = [1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 128];
-    const PATTERNS: [&str; 7] = [" ", "\n", "\t", " \n", "\t ", " \t\n", "\n\n\t "];
+    const PATTERNS: [&str; 10] = [
+        " ", "\n", "\t", " \n", "\t ", " \t\n", "\n\n\t ", "\t\t", "\n\t\t", " \t",
+    ];
     let whitespace_repairs = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::BLANK_V1, Action::Reject)

@@ -2079,6 +2079,30 @@ struct PendingStyled {
     non_cjk_or_digit: bool,
 }
 
+/// A run of consecutive tabs inside a line-leading `[ \t]+` prefix awaiting the first scalar
+/// after the prefix to decide whether the prefix is layout indentation (discarded) or reported.
+#[derive(Clone, Copy)]
+struct LeadTabRun {
+    dec_start: usize,
+    dec_end: usize,
+    orig_start: u64,
+    orig_end: u64,
+    scalar_idx: u64,
+    line: u64,
+    column: u64,
+    count: u64,
+}
+
+/// Line-leading `[ \t]+` prefix awaiting its terminating scalar.
+struct PendingLeadIndent {
+    run_start_dec: usize,
+    run_end_dec: usize,
+    open_tab: Option<LeadTabRun>,
+    tail_first_dec: usize,
+    tail_last_end_dec: usize,
+    tail_count: u64,
+}
+
 /// Run of direction marks (`U+200E`, `U+200F`, `U+061C`) awaiting the first scalar after the run
 /// to decide `DirectionMarkInWord` vs `DirectionMark`. Entries live in the reusable
 /// `ReviewState::dir_mark_head` buffer to avoid per-run allocations.
@@ -2559,7 +2583,10 @@ struct ReviewState {
     outer_ws_start: Option<StartInfo>,
     line_end_ws_start: Option<StartInfo>,
     repeated_spaces_start: Option<StartInfo>,
-    repeated_spaces_all_ascii_space: bool,
+    repeated_spaces_all_ascii_indent: bool,
+    pending_lead_indent: Option<PendingLeadIndent>,
+    lead_tab_runs: Vec<LeadTabRun>,
+    lead_tab_runs_cap: usize,
     detached_marks_start: Option<StartInfo>,
     excessive_marks_start: Option<StartInfo>,
     non_nfc_start: Option<StartInfo>,
@@ -2808,7 +2835,10 @@ impl ReviewStream {
                 outer_ws_start: None,
                 line_end_ws_start: None,
                 repeated_spaces_start: None,
-                repeated_spaces_all_ascii_space: false,
+                repeated_spaces_all_ascii_indent: false,
+                pending_lead_indent: None,
+                lead_tab_runs: Vec::new(),
+                lead_tab_runs_cap: 0,
                 detached_marks_start: None,
                 excessive_marks_start: None,
                 non_nfc_start: None,
@@ -3734,6 +3764,22 @@ impl ReviewStream {
             state.flush_dir_mark_run(after_ld, &mut acct)?;
         }
 
+        // Buffer line-leading ASCII space/tab prefixes until the first scalar after them decides
+        // whether they are layout indentation (discarded) or reported (blank line, trailing
+        // whitespace, EOF, or followed by another horizontal whitespace scalar).
+        if state.pending_lead_indent.is_some() {
+            if matches!(scalar, ' ' | '\t') {
+                state.push_lead_indent_scalar(scalar, snap, &mut acct)?;
+            } else {
+                let cur_facts = ScalarFacts::of(state.edition, scalar);
+                let is_layout_indent = !cur_facts.is_horizontal_whitespace(scalar)
+                    && !crate::matchers::context::is_line_break(scalar);
+                state.resolve_pending_lead_indent(is_layout_indent, &mut acct)?;
+            }
+        } else if column == 1 && matches!(scalar, ' ' | '\t') {
+            state.push_lead_indent_scalar(scalar, snap, &mut acct)?;
+        }
+
         // Advance dispatcher and handle rule events DIRECTLY (zero intermediate event Vec!).
         let facts = dispatcher.step_scalar_with_facts(
             scalar,
@@ -3948,6 +3994,9 @@ impl ReviewStream {
         // Flush any open DirMarkRun at EOF (`after = None` -> DirectionMark).
         state.flush_dir_mark_run(false, &mut acct)?;
 
+        // Flush any open line-leading indentation prefix at EOF (not followed by content).
+        state.resolve_pending_lead_indent(false, &mut acct)?;
+
         // Finalize any unresolved ZWNJ boundary runs at EOF.
         for run in &mut state.zwnj_runs {
             if run.right_arabic.is_none() {
@@ -4093,6 +4142,7 @@ impl ReviewStream {
 
         // Release any remaining tracked buffers cleanly.
         state.delayed.release_all(&mut acct);
+        acct.release_tracked_vec(&mut state.lead_tab_runs, &mut state.lead_tab_runs_cap);
         acct.release_tracked_vec(&mut state.narrow_extras, &mut state.narrow_extras_cap);
         acct.release_tracked_vec(&mut state.wide_extras, &mut state.wide_extras_cap);
         acct.release_tracked_deque(&mut state.zwnj_runs, &mut state.zwnj_runs_cap);
@@ -4127,6 +4177,7 @@ impl ReviewState {
         self.pending_bom.is_none()
             && self.pending_styled.is_none()
             && self.dir_mark_run.is_none()
+            && self.pending_lead_indent.is_none()
             && self.pending_zwnj_debris.is_empty()
             && self.pending_outer_ws.is_none()
             && self.narrow_queue.is_empty()
@@ -4145,6 +4196,7 @@ impl ReviewState {
         self.pending_bom.is_none()
             && self.pending_styled.is_none()
             && self.dir_mark_run.is_none()
+            && self.pending_lead_indent.is_none()
             && self.pending_zwnj_debris.is_empty()
             && self.pending_outer_ws.is_none()
             && self.narrow_queue.is_empty()
@@ -4592,8 +4644,6 @@ impl ReviewState {
 
         let bytes = rest;
         let len = bytes.len();
-        let leading_nl_tab =
-            open_word.is_some() && len >= 2 && bytes[0] == b'\n' && bytes[1] == b'\t';
         let open_word_is_latin = open_word.is_none_or(|bw| bw.sg == crate::compiled_skim::SG_LATIN);
         let mut i = 0usize;
         let mut total_bytes = 0usize;
@@ -4615,14 +4665,6 @@ impl ReviewState {
         let mut add_rule_rs = 0u64;
         let mut add_rule_lew = 0u64;
         let mut fired_any = false;
-
-        if leading_nl_tab {
-            i = 1;
-            total_lines = 1;
-            last_line_start = 1;
-            last_line_extra_bytes = 0;
-            last_b = b'\n';
-        }
 
         while i < len {
             let ck_i = i;
@@ -4752,20 +4794,16 @@ impl ReviewState {
                         }
                     }
                 } else if fired_any && last_b == b'\n' {
-                    if i + 1 < len && bytes[i + 1].is_ascii_graphic() {
-                        i += 1;
-                        last_b = b' ';
-                        total_bytes = i;
-                        continue;
-                    }
                     let mut k = 1usize;
-                    while i + k < len && bytes[i + k] == b' ' {
+                    while i + k < len && matches!(bytes[i + k], b' ' | b'\t') {
                         k += 1;
                     }
-                    if k >= 2 && i + k < len && bytes[i + k].is_ascii_graphic() {
-                        add_rule_rs += 1;
+                    if i + k < len && bytes[i + k].is_ascii_graphic() {
+                        if k >= 2 {
+                            add_rule_rs += 1;
+                        }
+                        last_b = bytes[i + k - 1];
                         i += k;
-                        last_b = b' ';
                         total_bytes = i;
                         continue;
                     }
@@ -4773,7 +4811,22 @@ impl ReviewState {
                 } else {
                     false
                 }
-            } else if b == b'\t' && sat_tab && (last_b.is_ascii_graphic() || last_b == b'\n') {
+            } else if b == b'\t' && fired_any && last_b == b'\n' {
+                let mut k = 1usize;
+                while i + k < len && matches!(bytes[i + k], b' ' | b'\t') {
+                    k += 1;
+                }
+                if i + k < len && bytes[i + k].is_ascii_graphic() {
+                    if k >= 2 {
+                        add_rule_rs += 1;
+                    }
+                    last_b = bytes[i + k - 1];
+                    i += k;
+                    total_bytes = i;
+                    continue;
+                }
+                false
+            } else if b == b'\t' && sat_tab && last_b.is_ascii_graphic() {
                 if i + 1 < len && bytes[i + 1].is_ascii_graphic() {
                     add_tab += 1;
                     i += 1;
@@ -4788,7 +4841,7 @@ impl ReviewState {
                         if k >= 2 {
                             add_rule_rs += 1;
                         }
-                        add_tab += k as u64;
+                        add_tab += 1;
                         i += k;
                         last_b = b'\t';
                         true
@@ -5265,11 +5318,12 @@ impl ReviewState {
 
         if prev.repeated_spaces.map(|(s, _)| s) != post.repeated_spaces.map(|(s, _)| s) {
             self.repeated_spaces_start = post.repeated_spaces.map(|_| StartInfo::from_snap(snap));
-            self.repeated_spaces_all_ascii_space = post.repeated_spaces.is_some() && scalar == ' ';
+            self.repeated_spaces_all_ascii_indent =
+                post.repeated_spaces.is_some() && matches!(scalar, ' ' | '\t');
         } else if let Some(info) = &mut self.repeated_spaces_start {
             info.push_scalar(scalar);
-            if scalar != ' ' {
-                self.repeated_spaces_all_ascii_space = false;
+            if !matches!(scalar, ' ' | '\t') {
+                self.repeated_spaces_all_ascii_indent = false;
             }
         }
 
@@ -5626,6 +5680,7 @@ impl ReviewState {
             || scalar == '\u{2800}'
             || is_direction_mark(scalar)
             || (snap.dec_start == 0 && scalar == '\u{FEFF}')
+            || (scalar == '\t' && self.pending_lead_indent.is_some())
         {
             return Ok(());
         }
@@ -5681,21 +5736,21 @@ impl ReviewState {
             self.rule_counts[source as usize] = self.rule_counts[source as usize].saturating_add(1);
         }
 
-        // Line-leading pure ASCII indentation (2+ U+0020 starting at column 1, followed by
+        // Line-leading pure ASCII indentation (2+ U+0020/U+0009 starting at column 1, followed by
         // non-whitespace, non-line-break content) is layout, not a `repeated-spaces` review
         // location. The raw `repeated-spaces@1` rule match count above is unchanged.
         if rule == RuleId::REPEATED_SPACES_V1
             && !eof
             && let Some(next_ch) = trigger_scalar
             && !crate::matchers::context::is_line_break(next_ch)
-            && self.repeated_spaces_all_ascii_space
+            && self.repeated_spaces_all_ascii_indent
             && self
                 .repeated_spaces_start
                 .as_ref()
                 .is_some_and(|si| si.column == 1)
         {
             self.repeated_spaces_start = None;
-            self.repeated_spaces_all_ascii_space = false;
+            self.repeated_spaces_all_ascii_indent = false;
             self.open_wide_tracks[2] = None;
             return Ok(());
         }
@@ -6725,6 +6780,179 @@ impl ReviewState {
         self.push_wide_queue(wf, acct)
     }
 
+    fn finish_open_lead_tab(
+        pli: &mut PendingLeadIndent,
+        head: &mut Vec<LeadTabRun>,
+        head_cap: &mut usize,
+        cap_keep: usize,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let Some(run) = pli.open_tab.take() else {
+            return Ok(());
+        };
+        if head.len() < cap_keep {
+            acct.push_tracked(head, head_cap, run)?;
+        } else {
+            if pli.tail_count == 0 {
+                pli.tail_first_dec = run.dec_start;
+            }
+            pli.tail_last_end_dec = run.dec_end;
+            pli.tail_count = pli.tail_count.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    fn push_lead_indent_scalar(
+        &mut self,
+        scalar: char,
+        snap: ScalarSnap,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let cap_keep = self.shown.max(1);
+        let pli = match &mut self.pending_lead_indent {
+            Some(p) => p,
+            None => {
+                self.lead_tab_runs.clear();
+                self.pending_lead_indent = Some(PendingLeadIndent {
+                    run_start_dec: snap.dec_start,
+                    run_end_dec: snap.dec_end,
+                    open_tab: None,
+                    tail_first_dec: 0,
+                    tail_last_end_dec: 0,
+                    tail_count: 0,
+                });
+                match &mut self.pending_lead_indent {
+                    Some(p) => p,
+                    None => return Err(Exhaustion::Internal),
+                }
+            }
+        };
+        pli.run_end_dec = snap.dec_end;
+        if scalar == '\t' {
+            if let Some(open) = &mut pli.open_tab {
+                open.dec_end = snap.dec_end;
+                open.orig_end = snap.orig_end;
+                open.count = open.count.saturating_add(1);
+            } else {
+                pli.open_tab = Some(LeadTabRun {
+                    dec_start: snap.dec_start,
+                    dec_end: snap.dec_end,
+                    orig_start: snap.orig_start,
+                    orig_end: snap.orig_end,
+                    scalar_idx: snap.scalar_idx,
+                    line: snap.line,
+                    column: snap.column,
+                    count: 1,
+                });
+            }
+        } else {
+            Self::finish_open_lead_tab(
+                pli,
+                &mut self.lead_tab_runs,
+                &mut self.lead_tab_runs_cap,
+                cap_keep,
+                acct,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn resolve_pending_lead_indent(
+        &mut self,
+        is_layout_indent: bool,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let Some(mut pli) = self.pending_lead_indent.take() else {
+            return Ok(());
+        };
+        if is_layout_indent {
+            self.lead_tab_runs.clear();
+            if self.lead_tab_runs_cap > 16 {
+                acct.release_tracked_vec(&mut self.lead_tab_runs, &mut self.lead_tab_runs_cap);
+            }
+            return Ok(());
+        }
+        let cap_keep = self.shown.max(1);
+        Self::finish_open_lead_tab(
+            &mut pli,
+            &mut self.lead_tab_runs,
+            &mut self.lead_tab_runs_cap,
+            cap_keep,
+            acct,
+        )?;
+        let mut head = std::mem::take(&mut self.lead_tab_runs);
+        for run in head.drain(..) {
+            let mut prefix = ScalarPrefix::single(run.scalar_idx, '\t');
+            let kept = run.count.min(SCALARS_CAP as u64) as usize;
+            for item in prefix.items.iter_mut().take(kept) {
+                *item = '\t';
+            }
+            prefix.len = kept as u8;
+            prefix.end_idx = run.scalar_idx.saturating_add(run.count);
+            let f = self.make_narrow_finding(
+                run.dec_start,
+                run.dec_end,
+                run.orig_start,
+                run.orig_end,
+                run.line,
+                run.column,
+                SCAN,
+                Reason::Tab,
+                prefix,
+                None,
+                acct,
+            )?;
+            self.push_narrow_finding(f, acct)?;
+        }
+        self.lead_tab_runs = head;
+        if self.lead_tab_runs_cap > 16 {
+            acct.release_tracked_vec(&mut self.lead_tab_runs, &mut self.lead_tab_runs_cap);
+        }
+        if pli.tail_count > 0 {
+            let reason = Reason::Tab;
+            self.has_any_narrow = true;
+            self.last_narrow_push_end = self.last_narrow_push_end.max(pli.tail_last_end_dec);
+            self.record_recent_narrow(
+                pli.tail_first_dec,
+                pli.tail_last_end_dec,
+                reason.class(),
+                reason,
+            );
+            if self.open_wide_any {
+                for tr in self.open_wide_tracks.iter_mut().flatten() {
+                    tr.note_narrow_raw(
+                        pli.tail_first_dec,
+                        pli.tail_last_end_dec,
+                        reason.class(),
+                        reason,
+                    );
+                }
+                if let Some(tr) = &mut self.word_b_prev_track {
+                    tr.note_narrow_raw(
+                        pli.tail_first_dec,
+                        pli.tail_last_end_dec,
+                        reason.class(),
+                        reason,
+                    );
+                }
+            }
+            if let Some(pow) = &mut self.pending_outer_ws
+                && !pow.narrow_seen
+                && pli.tail_first_dec >= pow.start_dec
+            {
+                pow.narrow_seen = true;
+                pow.collapsed_reasons = 0;
+                pow.collapsed_rules = 0;
+                self.flush_pow_in_place(acct)?;
+            }
+            let mt = self
+                .main_tally
+                .get_or_insert_with(|| StreamTally::new(self.shown))?;
+            mt.record_bulk(reason, pli.tail_count)?;
+        }
+        Ok(())
+    }
+
     fn push_dir_mark(
         &mut self,
         scalar: char,
@@ -7117,6 +7345,49 @@ impl ReviewState {
             self.flush_pow_in_place(acct)?;
         }
 
+        // Join consecutive `Reason::Tab` findings in place so a long interior tab run takes one
+        // queue entry even when a watermark is pinned ahead of it.
+        if !self.narrow_queue_unsorted
+            && f.reason == Reason::Tab
+            && f.source == SCAN
+            && self.narrow_queue.back().is_some_and(|back| {
+                back.reason == Reason::Tab
+                    && back.source == SCAN
+                    && back.dec_end_usize(&self.narrow_extras) == f_start
+                    && back.repeat_count(&self.narrow_extras) == 1
+            })
+        {
+            let (f_orig_end, f_count) = if f.extra_idx != NO_EXTRA
+                && let Some(ex) = self.narrow_extras.get(f.extra_idx as usize)
+            {
+                (ex.orig_end, ex.scalar_count)
+            } else {
+                (f.orig_start.saturating_add(u32::from(f.orig_len)), 1)
+            };
+            if let Some(mut back) = self.narrow_queue.pop_back() {
+                let eidx = Self::ensure_wide_extra(
+                    &mut back,
+                    &mut self.narrow_extras,
+                    &mut self.narrow_extras_cap,
+                    acct,
+                )?;
+                if let Some(ex) = self.narrow_extras.get_mut(eidx) {
+                    ex.dec_end = u32::try_from(f_end).map_err(|_| Exhaustion::Internal)?;
+                    ex.orig_end = f_orig_end;
+                    ex.scalar_count = ex.scalar_count.saturating_add(f_count);
+                    let want_tail = (ex.scalar_count as usize)
+                        .saturating_sub(1)
+                        .min(SCALARS_CAP - 1);
+                    while usize::from(ex.tail_len) < want_tail {
+                        ex.tail_scalars[usize::from(ex.tail_len)] = '\t';
+                        ex.tail_len += 1;
+                    }
+                }
+                self.narrow_queue.push_back(back);
+                return Ok(());
+            }
+        }
+
         // Scan up to 4 entries from the back for an RLE match so multi-rule homogeneous bursts
         // (e.g., PASTE_DEBRIS_V1 + INVISIBLES_V1 on U+200B / U+200C) stay O(1) as 2 entries!
         let back_scan = self.narrow_queue.len().min(4);
@@ -7203,6 +7474,9 @@ impl ReviewState {
         }
         if let Some(dm) = &self.dir_mark_run {
             wm = wm.min(dm.run_start_dec);
+        }
+        if let Some(pli) = &self.pending_lead_indent {
+            wm = wm.min(pli.run_start_dec);
         }
         if let Some(pz) = self.pending_zwnj_debris.front() {
             wm = wm.min(pz.dec_start_usize());
@@ -8172,6 +8446,19 @@ mod review_surface_parity {
             "a\n  \nb",
             "a\n\t  b",
             "a\n  \tb",
+            "a\n\tb",
+            "a\n\t\tb",
+            "\thello",
+            "\t\t  hello",
+            "\n\thello",
+            "a\n\t\nb",
+            "a\n\t\r\nb",
+            "a\n\t\u{00A0}b",
+            "a\n\t\u{200B}b",
+            "a\n\t",
+            "a\n\t\t\t",
+            "a\n\tb\tc\n",
+            "a\r\n\t\tb\n",
             "a\n  \u{00A0}b",
             "a\n  b  c",
             "a\n  \u{200B}b",
@@ -8287,6 +8574,7 @@ mod review_surface_parity {
             "{}foo\u{0430}\n\tbar",
             "foo\n\tlet x = 1;\n".repeat(30)
         ));
+        cases.push(format!("{}a\tb\n\tfoo\u{0430}\n", "a\tb\n".repeat(30)));
         // Non-Latin open word ending in ASCII digit before bulk events / U+200B.
         cases.push(format!(
             "{}\u{0434}0\u{200B}b\n\u{0434}0\u{200B}\u{0430}\n",

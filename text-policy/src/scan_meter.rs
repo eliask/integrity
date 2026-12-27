@@ -143,6 +143,21 @@ mod tests {
             ("one leading run", shape("x\n", " ", "x\n", size)),
             ("blank indented lines", shape("", "        \n", "", size)),
             ("tab indentation", shape("", "\t\tx = 1;\n", "", size)),
+            (
+                "tab-indented HTML",
+                shape(
+                    "<html>\n",
+                    "\t\t<div>\n\t\t\t<p>Teksti\u{00E4} rivill\u{00E4}.</p>\n\t\t</div>\n",
+                    "</html>\n",
+                    size,
+                ),
+            ),
+            (
+                "mixed tab/space indent",
+                shape("a\n", "\t  x = 1;\n  \ty = 2;\n", "", size),
+            ),
+            ("blank tab lines", shape("", "\t\t\n", "", size)),
+            ("interior tab runs", shape("", "a\t\t\tb\n", "", size)),
             ("combining marks", shape("e", "\u{0301}", "", size)),
         ]
     }

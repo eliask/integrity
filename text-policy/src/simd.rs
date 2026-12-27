@@ -396,20 +396,55 @@ fn scan_tail_scalar(
     }
 }
 
-/// A line-leading run of `U+0020` that an indentation-aware scan skipped.
+/// A line-leading run of `U+0020`/`U+0009` that an indentation-aware scan skipped.
 #[derive(Clone, Copy)]
 struct LeadSkip {
     /// Position just after the run.
     end: usize,
-    /// Whether the run ends at a scalar the scan goes on to consume, neither whitespace nor LF,
-    /// which completes a leading-indentation run.
+    /// Whether the run has length `>= 2` and ends at a scalar the scan goes on to consume,
+    /// neither whitespace nor LF, which completes a leading-indentation run counted by
+    /// `repeated-spaces@1`.
     counted: bool,
+    /// Whether the run has length `>= 2` and stops right before a byte `>= 0x80` that the scan
+    /// did not consume.
+    pending: bool,
 }
 
-/// At a stop at `pos` of a scan with `rej_dd` and no tab: when `pos` is the second `U+0020` of a
-/// run that starts a line (right after `U+000A`, or at the start with `prev_lf_init`), the whole
-/// run. The scan stops at a run's second space, so the run before `pos` is one space and the
-/// check looks back two bytes at most.
+/// At a stop at `pos` of a scan with `rej_dd` and no tab: when `pos` is either the leading
+/// `U+0009` of a line or the second byte of a line-leading `U+0020`/`U+0009` run (right after
+/// `U+000A`, or at the start with `prev_lf_init`), skip the whole `[ \t]+` run. The scan stops
+/// at the first `U+0009` or at a run's second byte after `U+0020`, so the check looks back two
+/// bytes at most.
+/// Skip any remaining mixed `U+0020`/`U+0009` bytes after a pure-space or pure-tab prefix.
+#[cold]
+#[inline(never)]
+fn skip_indent_rest(bytes: &[u8], mut end: usize) -> usize {
+    while let Some(word) = bytes
+        .get(end..end + 8)
+        .and_then(|chunk| <[u8; 8]>::try_from(chunk).ok())
+    {
+        let w = u64::from_le_bytes(word);
+        if (w & 0x8080_8080_8080_8080) != 0 {
+            break;
+        }
+        let ws = swar_eq_ascii(w, b' ') | swar_eq_ascii(w, b'\t');
+        let non_ws = !ws & 0x8080_8080_8080_8080;
+        if non_ws != 0 {
+            end += (non_ws.trailing_zeros() / 8) as usize;
+            return end;
+        }
+        end += 8;
+    }
+    while let Some(&b) = bytes.get(end) {
+        if matches!(b, b' ' | b'\t') {
+            end += 1;
+        } else {
+            break;
+        }
+    }
+    end
+}
+
 #[inline(always)]
 fn skip_leading_indent(
     bytes: &[u8],
@@ -417,33 +452,63 @@ fn skip_leading_indent(
     prev_lf_init: bool,
     allow_latin1: bool,
 ) -> Option<LeadSkip> {
-    if pos == 0 || bytes.get(pos) != Some(&b' ') || bytes.get(pos - 1) != Some(&b' ') {
-        return None;
-    }
-    let at_bol = match pos.checked_sub(2) {
-        Some(before) => bytes.get(before) == Some(&b'\n'),
-        None => prev_lf_init,
+    let (run_start, first_b, other_b, mask) = match bytes.get(pos) {
+        Some(&b' ') => {
+            if pos == 0 || bytes.get(pos - 1) != Some(&b' ') {
+                return None;
+            }
+            let at_bol = match pos.checked_sub(2) {
+                Some(before) => bytes.get(before) == Some(&b'\n'),
+                None => prev_lf_init,
+            };
+            if !at_bol {
+                return None;
+            }
+            (pos - 1, b' ', b'\t', 0x2020_2020_2020_2020u64)
+        }
+        Some(&b'\t') => {
+            let at_bol = match pos.checked_sub(1) {
+                Some(before) => bytes.get(before) == Some(&b'\n'),
+                None => prev_lf_init,
+            };
+            let run_start = if at_bol {
+                pos
+            } else if pos >= 1
+                && bytes.get(pos - 1) == Some(&b' ')
+                && match pos.checked_sub(2) {
+                    Some(before) => bytes.get(before) == Some(&b'\n'),
+                    None => prev_lf_init,
+                }
+            {
+                pos - 1
+            } else {
+                return None;
+            };
+            (run_start, b'\t', b' ', 0x0909_0909_0909_0909u64)
+        }
+        _ => return None,
     };
-    if !at_bol {
-        return None;
-    }
     let mut end = pos + 1;
     while let Some(word) = bytes
         .get(end..end + 8)
         .and_then(|chunk| <[u8; 8]>::try_from(chunk).ok())
     {
-        let other = u64::from_le_bytes(word) ^ 0x2020_2020_2020_2020;
-        if other != 0 {
-            end += (other.trailing_zeros() / 8) as usize;
+        let diff = u64::from_le_bytes(word) ^ mask;
+        if diff != 0 {
+            end += (diff.trailing_zeros() / 8) as usize;
             break;
         }
         end += 8;
     }
-    while bytes.get(end) == Some(&b' ') {
+    while bytes.get(end) == Some(&first_b) {
         end += 1;
     }
+    if bytes.get(end) == Some(&other_b) {
+        end = skip_indent_rest(bytes, end + 1);
+    }
     crate::scan_meter::examined!(end - pos + 3);
-    let counted = match bytes.get(end) {
+    let is_multi = (end - run_start) >= 2;
+    let next_ok = match bytes.get(end) {
         Some(&b) if b > b' ' && b < 0x7F => true,
         Some(&0xC3) => {
             allow_latin1
@@ -453,14 +518,19 @@ fn skip_leading_indent(
         }
         _ => false,
     };
-    Some(LeadSkip { end, counted })
+    Some(LeadSkip {
+        end,
+        counted: is_multi && next_ok,
+        pending: is_multi && !next_ok && bytes.get(end).is_some_and(|&b| b >= 0x80),
+    })
 }
 
 /// Leading-indentation accounting of an indentation-aware scan.
 #[derive(Clone, Copy)]
 struct LeadAcc {
     runs: u64,
-    /// End of the last skipped run that was not counted, or `usize::MAX`.
+    /// End of the last skipped run of length `>= 2` that was left pending before `>= 0x80`,
+    /// or `usize::MAX`.
     open_end: usize,
 }
 
@@ -475,8 +545,10 @@ impl LeadAcc {
         if skip.counted {
             self.runs = self.runs.saturating_add(1);
             self.open_end = usize::MAX;
-        } else {
+        } else if skip.pending {
             self.open_end = skip.end;
+        } else {
+            self.open_end = usize::MAX;
         }
     }
 
@@ -524,6 +596,7 @@ pub(crate) fn scan_ascii_span_indent_portable(
             .scalars
             .saturating_add(u64::try_from(skip.end - acc.consumed).unwrap_or(u64::MAX));
         acc.consumed = skip.end;
+        acc.end_sp = true;
         lead.note(skip);
     }
 }
@@ -898,6 +971,7 @@ unsafe fn scan_avx2<const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
                     scalars =
                         scalars.saturating_add(u64::try_from(skip.end - pos).unwrap_or(u64::MAX));
                     pos = skip.end;
+                    prev_sp = true;
                     lead.note(skip);
                     continue;
                 }
@@ -1040,6 +1114,7 @@ unsafe fn scan_neon<const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
                     scalars =
                         scalars.saturating_add(u64::try_from(skip.end - pos).unwrap_or(u64::MAX));
                     pos = skip.end;
+                    prev_sp = true;
                     lead.note(skip);
                     continue;
                 }
@@ -1175,6 +1250,7 @@ fn scan_wasm128<const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
                     scalars =
                         scalars.saturating_add(u64::try_from(skip.end - pos).unwrap_or(u64::MAX));
                     pos = skip.end;
+                    prev_sp = true;
                     lead.note(skip);
                     continue;
                 }
@@ -2623,8 +2699,8 @@ mod tests {
         let _ = Relaxed;
     }
 
-    /// Byte-at-a-time specification of [`scan_ascii_span_indent`]: LF allowed, tab and repeated
-    /// `U+0020` refused except inside a run that starts a line.
+    /// Byte-at-a-time specification of [`scan_ascii_span_indent`]: LF allowed, interior tab
+    /// and repeated `U+0020`/`U+0009` refused except inside a run that starts a line.
     fn indent_reference(
         bytes: &[u8],
         allow_latin1: bool,
@@ -2636,13 +2712,16 @@ mod tests {
         let mut scalars = 0u64;
         let mut lf_count = 0u64;
         let mut has_non_ws = false;
-        // Length of the current line-leading run of spaces, capped at 2.
+        // Length of the current line-leading run of spaces/tabs, capped at 2.
         let mut in_lead = 0u8;
         let mut runs = 0u64;
         while let Some(&b) = bytes.get(i) {
             let width = match b {
-                b' ' => {
+                b' ' | b'\t' => {
                     let is_lead = in_lead > 0 || prev_lf;
+                    if b == b'\t' && !is_lead {
+                        break;
+                    }
                     if prev_sp && !is_lead {
                         break;
                     }
@@ -2671,7 +2750,7 @@ mod tests {
                 }
                 _ => break,
             };
-            if b != b' ' && b != b'\n' {
+            if !matches!(b, b' ' | b'\t' | b'\n') {
                 if in_lead >= 2 {
                     runs += 1;
                 }
@@ -2704,8 +2783,13 @@ mod tests {
             buf.extend(std::iter::repeat_n(b' ', n));
             buf.extend_from_slice(b"x\n");
         }
+        for n in 0..=18 {
+            buf.extend_from_slice(b"a\n");
+            buf.extend(std::iter::repeat_n(b'\t', n));
+            buf.extend_from_slice(b"x\n");
+        }
         buf.extend_from_slice(
-            "a\n  \u{00E4}b  c\n  \u{00A0}d\n  \n    \n   \t\n  \u{00D7}\n  \u{0001}\n  \u{00C3}"
+            "a\n  \u{00E4}b  c\n\t\u{00E4}d\n\t\t\u{00E4}e\n \t \u{00E4}f\n\t\u{00A0}g\n\t\t\u{00A0}h\n  \u{00A0}d\n  \n\t\n\t\t\n    \n   \t\n  \u{00D7}\n\t\u{0001}\n  \u{0001}\n  \u{00C3}\n\t\u{0101}\n\t\t\u{0101}"
                 .as_bytes(),
         );
         for allow_latin1 in [false, true] {
@@ -2741,23 +2825,76 @@ mod tests {
                                 assert_eq!(fast, reference, "dispatched {at}");
                             }
                         }
+                        // Sweep the tab and mixed-indent tail too.
+                        let tail_start = buf.len().saturating_sub(260);
+                        for start in (tail_start..buf.len()).step_by(3) {
+                            for end in (start..=buf.len()).step_by(5) {
+                                let s = &buf[start..end];
+                                let reference =
+                                    indent_reference(s, allow_latin1, rej_sl, prev_sp, prev_lf);
+                                let port = scan_ascii_span_indent_portable(
+                                    s,
+                                    allow_latin1,
+                                    rej_sl,
+                                    prev_sp,
+                                    prev_lf,
+                                );
+                                assert_eq!(port, reference, "portable tail {start}..{end}");
+                                let fast = scan_ascii_span_indent(
+                                    s,
+                                    allow_latin1,
+                                    rej_sl,
+                                    prev_sp,
+                                    prev_lf,
+                                );
+                                assert_eq!(fast, reference, "dispatched tail {start}..{end}");
+                            }
+                        }
                     }
                 }
             }
         }
-        // 40 and 70 leading spaces cross the 32-byte AVX2 and 16-byte NEON/simd128 boundaries.
+        // 40 and 70 leading spaces/tabs cross the 32-byte AVX2 and 16-byte NEON/simd128 boundaries.
         let long_indent = format!("a\n{}x\n{}y\n", " ".repeat(40), " ".repeat(70));
         let r = scan_ascii_span_indent(long_indent.as_bytes(), true, true, false, false);
         assert_eq!(r.span.consumed, long_indent.len());
         assert_eq!(r.leading_indent_runs, 2);
-        // Spaces at offset 0 without a preceding LF stop at the second space.
+        let long_tabs = format!("a\n{}x\n{}y\n", "\t".repeat(40), "\t".repeat(70));
+        let rt = scan_ascii_span_indent(long_tabs.as_bytes(), true, true, false, false);
+        assert_eq!(rt.span.consumed, long_tabs.len());
+        assert_eq!(rt.leading_indent_runs, 2);
+        // Single leading tab passes without counting as a repeated-spaces run.
+        let single_tab = scan_ascii_span_indent(b"a\n\tx\n\ty\n", true, true, false, false);
+        assert_eq!(single_tab.span.consumed, 8);
+        assert_eq!(single_tab.leading_indent_runs, 0);
+        // Single leading tab before non-ASCII does not leave a pending repeated-spaces run.
+        let single_tab_pend =
+            scan_ascii_span_indent("a\n\t\u{0101}".as_bytes(), true, true, false, false);
+        assert_eq!(single_tab_pend.span.consumed, 3);
+        assert!(!single_tab_pend.pending_lead);
+        // Two leading tabs before non-ASCII leave a pending repeated-spaces run.
+        let two_tab_pend =
+            scan_ascii_span_indent("a\n\t\t\u{0101}".as_bytes(), true, true, false, false);
+        assert_eq!(two_tab_pend.span.consumed, 4);
+        assert!(two_tab_pend.pending_lead);
+        // Mixed leading space+tab counts as one run.
+        let mixed = scan_ascii_span_indent(b"a\n \tx\n\t y\n", true, true, false, false);
+        assert_eq!(mixed.span.consumed, 10);
+        assert_eq!(mixed.leading_indent_runs, 2);
+        // Spaces or tabs at offset 0 without a preceding LF stop at the second space / first tab.
         let at_zero = scan_ascii_span_indent(b"  hello", true, true, false, false);
         assert_eq!(at_zero.span.consumed, 1);
         assert_eq!(at_zero.leading_indent_runs, 0);
-        // A blank line of spaces stops at its LF for line-end whitespace.
+        let tab_at_zero = scan_ascii_span_indent(b"\thello", true, true, false, false);
+        assert_eq!(tab_at_zero.span.consumed, 0);
+        assert_eq!(tab_at_zero.leading_indent_runs, 0);
+        // A blank line of spaces or tabs stops at its LF for line-end whitespace.
         let blank_line = scan_ascii_span_indent(b"a\n  \nb", true, true, false, false);
         assert_eq!(blank_line.span.consumed, 4);
         assert_eq!(blank_line.leading_indent_runs, 0);
+        let blank_tab = scan_ascii_span_indent(b"a\n\t\nb", true, true, false, false);
+        assert_eq!(blank_tab.span.consumed, 3);
+        assert_eq!(blank_tab.leading_indent_runs, 0);
         // A single leading space is not a run.
         let single_indent = scan_ascii_span_indent(b"a\n b\n c", true, true, false, false);
         assert_eq!(single_indent.span.consumed, 7);

@@ -1822,22 +1822,22 @@ impl CompiledSkim {
                 word = self.recompute_word_at_end(edition, bytes, base_dec, end, prior_word);
             }
             if leading_indent_runs > 0 {
-                // Subtract any line-leading space run (>= 2 U+0020) whose terminating non-space
-                // non-LF byte fell inside the backed-up suffix `end..raw_end`.
-                let mut prev_is_sp = end > 0 && bytes.get(end - 1) == Some(&b' ');
+                // Subtract any line-leading space/tab run (>= 2 U+0020/U+0009) whose terminating
+                // non-whitespace non-LF byte fell inside the backed-up suffix `end..raw_end`.
+                let mut prev_is_sp = end > 0 && matches!(bytes.get(end - 1), Some(b' ' | b'\t'));
                 crate::scan_meter::examined!(raw_end - end);
                 for p in end..raw_end {
                     let Some(&b) = bytes.get(p) else {
                         break;
                     };
-                    if b == b' ' {
+                    if matches!(b, b' ' | b'\t') {
                         prev_is_sp = true;
                         continue;
                     }
-                    if b != b'\n' && b != b'\t' && prev_is_sp {
+                    if b != b'\n' && prev_is_sp {
                         let mut s = p;
                         let mut sp_count = 0usize;
-                        while s > 0 && bytes.get(s - 1) == Some(&b' ') {
+                        while s > 0 && matches!(bytes.get(s - 1), Some(b' ' | b'\t')) {
                             crate::scan_meter::examined!(1);
                             s -= 1;
                             sp_count += 1;
@@ -1884,7 +1884,9 @@ impl CompiledSkim {
         let certs = &self.certs;
         if b0 < 0x80 {
             if certs.ascii_label || certs.ascii_prose {
-                (b0 < 0x20 && b0 != b'\n' && !(b0 == b'\t' && certs.ascii_source))
+                (b0 < 0x20
+                    && b0 != b'\n'
+                    && !(b0 == b'\t' && (certs.ascii_source || certs.allow_leading_indent)))
                     || b0 == 0x7F
                     || (b0 == b'\n' && (!certs.ascii_prose || certs.reject_lf))
             } else {

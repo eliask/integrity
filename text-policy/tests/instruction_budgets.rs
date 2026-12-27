@@ -131,6 +131,44 @@ fn clean_ascii() -> String {
         .repeat(790)
 }
 
+fn tab_html_sample() -> String {
+    let sentences = [
+        "Hyv\u{00E4}\u{00E4} p\u{00E4}iv\u{00E4}\u{00E4}! \u{00C4}\u{00E4}nekoski, Jyv\u{00E4}skyl\u{00E4} ja Oulu ovat suomalaisia kaupunkeja.",
+        "Tekstin eheyden tarkistus l\u{00F6}yt\u{00E4}\u{00E4} piilotetut merkit nopeasti ja luotettavasti.",
+        "Sarkaimella sisennetty rakenne s\u{00E4}ilytt\u{00E4}\u{00E4} tekstin luettavuuden ja rakenteen selke\u{00E4}n\u{00E4}.",
+        "K\u{00E4}sittely on deterministist\u{00E4} sek\u{00E4} tavu- ett\u{00E4} merkkijonotasolla jokaisella koneella.",
+    ];
+    let mut out = String::from("<!DOCTYPE html>\n<html>\n\t<body>\n");
+    for sec in 0..24 {
+        out.push_str("\t\t<div class=\"section\">\n");
+        out.push_str("\t\t\t<div class=\"inner\">\n");
+        out.push_str("\t\t\t\t<ul>\n");
+        for j in 0..6 {
+            let s = sentences[(sec + j) % sentences.len()];
+            out.push_str("\t\t\t\t\t<li>\n");
+            out.push_str("\t\t\t\t\t\t<p>");
+            out.push_str(s);
+            out.push_str("</p>\n");
+            if j % 2 == 0 {
+                let s2 = sentences[(sec + j + 1) % sentences.len()];
+                out.push_str("\t\t\t\t\t\t<div class=\"note\">\n");
+                out.push_str("\t\t\t\t\t\t\t<div>\n");
+                out.push_str("\t\t\t\t\t\t\t\t<p>");
+                out.push_str(s2);
+                out.push_str("</p>\n");
+                out.push_str("\t\t\t\t\t\t\t</div>\n");
+                out.push_str("\t\t\t\t\t\t</div>\n");
+            }
+            out.push_str("\t\t\t\t\t</li>\n");
+        }
+        out.push_str("\t\t\t\t</ul>\n");
+        out.push_str("\t\t\t</div>\n");
+        out.push_str("\t\t</div>\n");
+    }
+    out.push_str("\t</body>\n</html>\n");
+    out
+}
+
 fn finding_dense() -> String {
     "a\u{200B}\u{00A0}\r\n".repeat(1200)
 }
@@ -250,6 +288,14 @@ fn prepare(id: &str) -> Option<Prepared> {
                 bytes,
             }
         }
+        "tab_html_review" => {
+            let bytes = tab_html_sample().into_bytes();
+            Prepared::Review {
+                req: ReviewRequest::new(EDITION, Medium::File).unwrap(),
+                opts: make_opts(bytes.len()),
+                bytes,
+            }
+        }
         "flores_finnish_admit" => {
             let bytes = flores_slice(&["fin_Latn.dev"], 32_768)?;
             Prepared::Admit {
@@ -328,6 +374,7 @@ const BUDGETS: &[(&str, u64, u64)] = &[
     ("label_12b_x200", 193_000, 0),
     ("finding_dense_admit", 26_377_000, 70),
     ("finding_dense_review", 32_524_000, 82),
+    ("tab_html_review", 262_000, 0),
     ("flores_finnish_admit", 471_000, 14),
     ("flores_multilingual_admit", 1_986_000, 11),
 ];

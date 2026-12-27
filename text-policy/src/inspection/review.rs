@@ -3,7 +3,7 @@
 //! [`review`] runs a fixed set of rule matchers and one scan of scalar facts over the strictly
 //! decoded original, classifies every match in its context, groups the matches into locations
 //! and ranks them. A location is one place in the text: matches with overlapping extents, a run
-//! of tag characters or a run of variation selectors. It has one primary [`Reason`], which gives
+//! of tag characters, a run of variation selectors, or a run of consecutive tabs. It has one primary [`Reason`], which gives
 //! its [`ReviewClass`], and secondary reasons. A word-level or whole-text match (a mixed-script
 //! word, a blank text or a whitespace run) that overlaps a location of the same or a higher
 //! class becomes one of its secondary reasons instead of a location of its own, so two
@@ -307,9 +307,13 @@ impl Reason {
         )
     }
 
-    /// Whether adjacent matches for this reason are one construct: a tag run or a selector run.
+    /// Whether adjacent matches for this reason are one construct: a tag run, a selector run,
+    /// or a run of consecutive tabs.
     const fn joins_adjacent(self) -> bool {
-        matches!(self, Self::TagPayload | Self::VariationSelectors)
+        matches!(
+            self,
+            Self::TagPayload | Self::VariationSelectors | Self::Tab
+        )
     }
 
     const fn bit(self) -> u64 {
