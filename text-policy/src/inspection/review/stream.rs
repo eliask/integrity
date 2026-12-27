@@ -2662,6 +2662,7 @@ impl ReviewStream {
         feature = "pack-latin-text",
         feature = "pack-cyrillic-text",
         feature = "pack-arabic-script",
+        feature = "pack-greek-text",
         feature = "pack-east-asian-text"
     ))]
     pub(crate) fn disable_skim_for_test(&mut self) {

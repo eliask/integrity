@@ -1136,7 +1136,8 @@ fn span_executor_boundaries_and_latin1_c3_parity() {
     }
 }
 
-#[cfg(feature = "emoji-data")]
+// label@1's invisibles@1 needs both data features.
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn label_saturated_bulk_matches_unskimmed() {
     use std::fmt::Write as _;
