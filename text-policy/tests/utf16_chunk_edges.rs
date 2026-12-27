@@ -184,3 +184,67 @@ fn utf16_bom_and_crlf_at_chunk_edges_match_whole_admit_and_review() {
         }
     }
 }
+
+#[test]
+fn combining_marks_and_graphemes_cut_at_every_byte_offset() {
+    let patterns = [
+        (
+            "detached_non_nfc",
+            "\u{0303}\u{0303}\u{0374}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{2E03}zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        ),
+        (
+            "bridged_2329",
+            "\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{2329}\u{0303}\u{2329}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}a",
+        ),
+        (
+            "zwj_mark_vs",
+            "\u{1F468}\u{200D}\u{1F469}\u{FE0F}\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}",
+        ),
+        (
+            "keycap_mark",
+            "1\u{FE0F}\u{20E3}\u{0301}\u{0302} #\u{20E3}\u{0303}",
+        ),
+        (
+            "surrogate_mark",
+            "\u{1F600}\u{0301}\u{0302}\u{1F1FA}\u{1F1F8}\u{0303}",
+        ),
+    ];
+    let req = ReviewRequest::new(EDITION, Medium::File)
+        .expect("req")
+        .shown(64);
+    for (name, text) in patterns {
+        let utf8 = text.as_bytes().to_vec();
+        let utf16_le = encode_utf16(text, true, false);
+        let utf16_be = encode_utf16(text, false, false);
+        for (enc_name, enc, bytes) in [
+            ("utf8", StreamEncoding::Utf8, &utf8),
+            ("utf16le", StreamEncoding::Utf16Le, &utf16_le),
+            ("utf16be", StreamEncoding::Utf16Be, &utf16_be),
+        ] {
+            let opts =
+                Options::for_max_input(bytes.len().max(64) as u64).with_storage_bytes(16 << 20);
+            let mut whole_stream = ReviewStream::new(req, enc, opts);
+            whole_stream.feed(bytes).expect("whole feed");
+            let expected = match whole_stream.finish().expect("whole finish") {
+                ReviewOutcome::Complete(rev) => rev,
+                other => panic!("{name}/{enc_name}: unexpected {other:?}"),
+            };
+            // Sweep every single cut point across the entire input.
+            for cut in 0..=bytes.len() {
+                let mut s = ReviewStream::new(req, enc, opts);
+                s.feed(&bytes[..cut]).expect("feed1");
+                s.feed(&bytes[cut..]).expect("feed2");
+                let got = match s.finish().expect("finish") {
+                    ReviewOutcome::Complete(rev) => rev,
+                    other => panic!("{name}/{enc_name} cut={cut}: unexpected {other:?}"),
+                };
+                assert_eq!(got, expected, "{name}/{enc_name} single cut={cut}");
+            }
+            // Fixed tiny chunks (1, 2, 3, 5, 7 bytes) cutting every pair and scalar boundary.
+            for chunk in [1usize, 2, 3, 5, 7] {
+                let got = run_stream_review(bytes, enc, chunk);
+                assert_eq!(got, expected, "{name}/{enc_name} chunk={chunk}");
+            }
+        }
+    }
+}
