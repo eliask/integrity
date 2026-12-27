@@ -87,85 +87,55 @@ export function startStaticServer(rootDir) {
   });
 }
 
-// Resolves with a DevTools WebSocket to Chromium's page once it is open.
-async function connectToPage(proc) {
-  const devUrl = await new Promise((resolve, reject) => {
-    let stderrBuf = "";
-    const timer = setTimeout(() => {
-      reject(new Error(`Timed out waiting for Chromium DevTools URL. Stderr:\n${stderrBuf}`));
-    }, 15000);
-    proc.stderr.on("data", (chunk) => {
-      stderrBuf += chunk.toString("utf8");
-      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
-        clearTimeout(timer);
-        resolve(new URL(m[1]));
-      }
-    });
-    proc.once("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chromium exited (${code}) before DevTools URL:\n${stderrBuf}`));
-    });
-  });
-
-  const targets = await (await fetch(`http://127.0.0.1:${devUrl.port}/json/list`)).json();
-  let pageTarget = targets.find((t) => t.type === "page");
-  if (!pageTarget) {
-    const newRes = await fetch(`http://127.0.0.1:${devUrl.port}/json/new?about:blank`, { method: "PUT" });
-    pageTarget = await newRes.json();
-  }
-
-  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
-  return ws;
-}
-
-function groupAlive(pid) {
+function processAlive(pid) {
   try {
-    process.kill(-pid, 0);
+    process.kill(pid, 0);
     return true;
   } catch {
     return false;
   }
 }
 
-// Stops every process in Chromium's group, then deletes its profile. A full Chrome's helper
-// processes keep writing to the profile after the browser process exits, so deleting it
-// earlier fails with ENOTEMPTY.
-async function stopChromium(proc, userDataDir) {
-  if (proc.pid !== undefined) {
-    try {
-      process.kill(-proc.pid, "SIGTERM");
-    } catch {
-      // already gone
-    }
+// Stops Chromium and deletes its profile. Closing fd 3 (the debugging pipe) makes Chromium exit
+// on its own even if the test process dies with SIGKILL; close() also sends Browser.close and
+// waits for exit before removing the profile so helper processes do not trigger ENOTEMPTY.
+async function stopChromium(proc, pipeWrite, userDataDir) {
+  try {
+    pipeWrite?.end();
+  } catch {
+    // already closed
+  }
+  if (proc.pid !== undefined && proc.exitCode === null) {
     const start = Date.now();
-    while (groupAlive(proc.pid)) {
+    while (proc.exitCode === null && processAlive(proc.pid)) {
       const waited = Date.now() - start;
-      if (waited > 10000) throw new Error(`Chromium processes in group ${proc.pid} outlived SIGKILL`);
-      if (waited > 2000) {
+      if (waited > 10000) throw new Error(`Chromium process ${proc.pid} outlived SIGKILL`);
+      if (waited > 4000) {
         try {
-          process.kill(-proc.pid, "SIGKILL");
+          process.kill(proc.pid, "SIGKILL");
+        } catch {
+          // exited since the check
+        }
+      } else if (waited > 2000) {
+        try {
+          process.kill(proc.pid, "SIGTERM");
         } catch {
           // exited since the check
         }
       }
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, 40));
     }
   }
   fs.rmSync(userDataDir, { recursive: true, force: true });
 }
 
-/** Starts headless Chromium on a fresh profile; close() stops it and deletes the profile. */
-export async function launchChromiumCdp(binPath) {
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "integrity-chrome-"));
+/**
+ * Starts headless Chromium on a fresh profile over `--remote-debugging-pipe` (fds 3 and 4,
+ * NUL-delimited JSON messages). Not detached: when the parent dies even with SIGKILL, the pipe
+ * closes and Chromium exits immediately instead of surviving as an orphan.
+ */
+export async function launchChromiumCdp(binPath, options = {}) {
+  const userDataDir = options.userDataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "integrity-chrome-"));
   const proc = spawn(
     binPath,
     [
@@ -173,49 +143,116 @@ export async function launchChromiumCdp(binPath) {
       "--no-sandbox",
       "--disable-gpu",
       "--disable-dev-shm-usage",
-      "--remote-debugging-port=0",
+      "--remote-debugging-pipe",
       `--user-data-dir=${userDataDir}`,
       "about:blank",
     ],
-    // Its own process group, so close() can stop every Chromium process together.
-    { stdio: ["ignore", "pipe", "pipe"], detached: true },
+    // fds: 0=stdin, 1=stdout, 2=stderr, 3=CDP write (parent->browser), 4=CDP read (browser->parent).
+    { stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"], detached: false },
   );
 
-  let ws;
-  try {
-    ws = await connectToPage(proc);
-  } catch (error) {
-    await stopChromium(proc, userDataDir);
-    throw error;
-  }
+  const pipeWrite = proc.stdio[3];
+  const pipeRead = proc.stdio[4];
+  let stderrBuf = "";
+  proc.stderr.on("data", (chunk) => {
+    stderrBuf += chunk.toString("utf8");
+  });
 
   let nextId = 1;
   const pending = new Map();
   const events = [];
-  ws.addEventListener("message", (ev) => {
-    const msg = JSON.parse(String(ev.data));
-    if (msg.id !== undefined && pending.has(msg.id)) {
-      const { resolve, reject, timer } = pending.get(msg.id);
-      pending.delete(msg.id);
+  let closed = false;
+  let sessionId = null;
+
+  const failAllPending = (err) => {
+    for (const { reject, timer } of pending.values()) {
       clearTimeout(timer);
-      if (msg.error) reject(new Error(`${msg.error.code}: ${msg.error.message}`));
-      else resolve(msg.result);
-    } else if (msg.method) {
-      events.push(msg);
+      reject(err);
+    }
+    pending.clear();
+  };
+
+  // Frame raw bytes on fd 4 by 0x00 delimiter so multi-byte UTF-8 sequences are never split.
+  let rxChunks = [];
+  pipeRead.on("data", (chunk) => {
+    let start = 0;
+    for (let i = 0; i < chunk.length; i += 1) {
+      if (chunk[i] === 0) {
+        rxChunks.push(chunk.subarray(start, i));
+        const frame = rxChunks.length === 1 ? rxChunks[0] : Buffer.concat(rxChunks);
+        rxChunks = [];
+        start = i + 1;
+        if (frame.length === 0) continue;
+        const msg = JSON.parse(frame.toString("utf8"));
+        if (msg.id !== undefined && pending.has(msg.id)) {
+          const { resolve, reject, timer } = pending.get(msg.id);
+          pending.delete(msg.id);
+          clearTimeout(timer);
+          if (msg.error) reject(new Error(`${msg.error.code}: ${msg.error.message}`));
+          else resolve(msg.result);
+        } else if (msg.method) {
+          events.push(msg);
+        }
+      }
+    }
+    if (start < chunk.length) {
+      rxChunks.push(chunk.subarray(start));
     }
   });
 
-  // A call that never answers fails the test instead of hanging the run.
-  const send = (method, params = {}) => {
+  pipeWrite.on("error", () => {
+    // Ignore EPIPE when closing or after Chromium exits.
+  });
+  proc.once("exit", (code, signal) => {
+    if (!closed) {
+      failAllPending(new Error(`Chromium exited (${code ?? signal}) unexpectedly. Stderr:\n${stderrBuf}`));
+    }
+  });
+
+  const sendRaw = (method, params = {}, sid = undefined) => {
     const id = nextId++;
-    ws.send(JSON.stringify({ id, method, params }));
+    const payload = sid ? { id, method, params, sessionId: sid } : { id, method, params };
+    const encoded = Buffer.from(`${JSON.stringify(payload)}\0`, "utf8");
     return new Promise((resolve, reject) => {
+      if (closed) {
+        reject(new Error(`CDP pipe closed before sending ${method}`));
+        return;
+      }
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(`No DevTools answer to ${method} within 60 seconds`));
       }, 60000);
       pending.set(id, { resolve, reject, timer });
+      pipeWrite.write(encoded, (err) => {
+        if (err && pending.has(id)) {
+          pending.delete(id);
+          clearTimeout(timer);
+          reject(err);
+        }
+      });
     });
+  };
+
+  // Attach to the initial page target (or create one) in flattened session mode.
+  try {
+    const { targetInfos } = await sendRaw("Target.getTargets");
+    let page = targetInfos.find((t) => t.type === "page");
+    if (!page) {
+      const { targetId } = await sendRaw("Target.createTarget", { url: "about:blank" });
+      page = { targetId };
+    }
+    const attached = await sendRaw("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+    sessionId = attached.sessionId;
+  } catch (error) {
+    closed = true;
+    await stopChromium(proc, pipeWrite, userDataDir);
+    throw error;
+  }
+
+  // Browser/Target commands go on the root session; page-domain commands use the attached sessionId.
+  const send = (method, params = {}) => {
+    const rootDomain = method.startsWith("Browser.") || method.startsWith("Target.");
+    return sendRaw(method, params, rootDomain ? undefined : sessionId);
   };
 
   const evaluate = async (expression) => {
@@ -241,17 +278,21 @@ export async function launchChromiumCdp(binPath) {
 
   // No browser outlives its test, and no profile outlives its browser.
   const close = async () => {
-    for (const { timer } of pending.values()) clearTimeout(timer);
-    pending.clear();
+    if (closed) return;
     try {
-      ws.close();
+      await Promise.race([
+        sendRaw("Browser.close"),
+        new Promise((r) => setTimeout(r, 2000)),
+      ]);
     } catch {
-      // already closed
+      // already closing
     }
-    await stopChromium(proc, userDataDir);
+    closed = true;
+    failAllPending(new Error("CDP closed"));
+    await stopChromium(proc, pipeWrite, userDataDir);
   };
 
-  return { send, evaluate, waitFor, events, close };
+  return { send, evaluate, waitFor, events, close, pid: proc.pid, userDataDir };
 }
 
 /**
