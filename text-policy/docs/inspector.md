@@ -2,7 +2,7 @@
 
 Run `text-inspect FILE...` to learn what in each file deserves attention, and `text-inspect --policy PRESET FILE...` to check the files as a field with that policy would. Each finding is a line `PATH:LINE:COL: warning[ID]: U+XXXX NAME`, or `error[ID]` where a policy refuses, the exit status says whether every file passed, and `--format json`, `jsonl` or `github` gives the same results to a program or a CI system. For source code in CI, run `git ls-files -z | text-inspect --policy source@1 --skip-binary --files-from - --null --format github`; for a pull request, `git diff -U0 origin/main...HEAD | text-inspect --policy source@1 --changed-lines - --format github` fails only on the lines it adds. To remove what a policy refuses, such as a control character pasted from a PDF, run the `clean` command its refusal suggests, such as `text-inspect clean --policy prose@1 --replace U+0003=SPACE FILE`, then add `-o PATH` to write the result. [Recipes](recipes.md) · [Cleaning](cleaning.md)
 
-The release packages do not include the inspector: build it once from the root of a checkout, with Rust 1.95 or newer and a system linker, then run the binary it writes.
+The library's release packages do not include the inspector, and its own packages, for `uvx` and `npx`, are not published yet: build it once from the root of a checkout, with Rust 1.95 or newer and a system linker, then run the binary it writes. [Packages](../../packaging/README.md)
 
 ```sh
 cargo build --release --locked -p text-policy --bin text-inspect
@@ -284,7 +284,7 @@ Each cap applies to each input on its own, each option means one thing, and each
   - **Scope.** Bytes of the input, each file of a comparison on its own. A longer input is not evaluated, and the headline names it, the cap and the option; the inspector reads at most one byte past the cap. A cleaning that makes the text longer is bounded by the output and storage caps, not by this one.
 - **`--storage-bytes`**
   - **Default.** 72 per input byte plus 65,536: 604,045,312 for the default input cap
-  - **Scope.** Working storage the engine holds at once in `inspect`, `measure`, a policy check and `explain`. It is charged as it is used, so a check that copies nothing, such as a pass with no repairs and nothing to list, needs none: `inspect`, a policy check and `explain` are not stopped by a low cap, even 0, on a long text of that kind, while `measure` always holds storage for its counts and stops at once when the cap is below what it needs, and the stop names the cap that suffices. The cap bounds what a check holds, not which inputs it accepts; `--input-bytes` bounds the inputs. `anatomy`, `compare` and the terminal targets use no engine storage, `--input-bytes` and `--findings` bound what they hold, and they refuse the flag.
+  - **Scope.** Working storage the engine holds at once in `inspect`, a policy check and `explain`. It is charged as it is used, so a check that copies nothing, such as a pass with no repairs and nothing to list, needs none: `inspect`, a policy check and `explain` are not stopped by a low cap, even 0, on a long text of that kind. `measure` counts in constant memory and holds none, so no cap stops it. The cap bounds what a check holds, not which inputs it accepts; `--input-bytes` bounds the inputs. `anatomy`, `compare` and the terminal targets use no engine storage, `--input-bytes` and `--findings` bound what they hold, and they refuse the flag.
 - **`--output-bytes`**
   - **Default.** 4 per input byte
   - **Scope.** The bytes that `--write`, `-o` or `--in-place` writes, signature and line endings included, and each text the engine makes on the way, such as a cleaned text. A check that writes nothing is never stopped by its accepted copy, and the flag needs one of those three or `clean`.
@@ -299,7 +299,7 @@ When a cap stops a check, the report says which input, the resource, its amount 
 
 ### Streaming defaults and large-file behavior
 
-`measure`, `inspect`, and policy checks without `clean` read files and standard input in reused 64 KiB buffers and feed the streaming engines (`MeasureStream`, `ReviewStream`, and `AdmitStream`) in constant working memory, independent of file size or line length. `--final-newline` also streams in constant memory. Whole-input operations (`anatomy`, `explain`, `compare`, `target`, `clean`, and `facts`) keep the defaults listed above.
+`measure`, `inspect`, and policy checks without `clean` read files and standard input in one reused buffer, 64 KiB for the first read and 256 KiB after it, and feed the streaming engines (`MeasureStream`, `ReviewStream`, and `AdmitStream`) in constant working memory, independent of file size or line length. `--final-newline` also streams in constant memory. Whole-input operations (`anatomy`, `explain`, `compare`, `target`, `clean`, and `facts`) keep the defaults listed above.
 
 Because streaming no longer holds the whole input in memory, the 8 MiB input cap no longer protects memory for those three operations. Their defaults instead bound what streaming can still allocate or emit:
 
@@ -316,7 +316,7 @@ Inputs up to 64 KiB fit in the first buffer read and use the full whole-slice re
 Streamed reports **can** show:
 
 - **Exact decisions and counts.** Outcome, exit code, 64-bit `bytes`, `scalars`, `utf16_units`, `graphemes`, and lines; `review@1` locations, classes, reasons, rules, lines, and columns; refusal stage, subject counts, and the first 64 violations with `places`; exact `repair_count` and bounded per-pass `repairs`.
-- **Bounded context on regular files.** When findings or repairs exist, one bounded streaming pass (reusing the 64 KiB buffer and stopping past the last target) resolves line and column numbers, `end_line` for `--changed-lines`, up to 256 bytes of span text, bounded `[[...]]` excerpts (60 bytes per side, 120 bytes of span) under `--detail`, and up to 256 scalars after a direction override for the `displays as` preview in `inspect --detail`.
+- **Bounded context on regular files.** When findings or repairs exist, one bounded streaming pass (reusing the read buffer and stopping past the last target) resolves line and column numbers, `end_line` for `--changed-lines`, up to 256 bytes of span text, bounded `[[...]]` excerpts (60 bytes per side, 120 bytes of span) under `--detail`, and up to 256 scalars after a direction override for the `displays as` preview in `inspect --detail`.
 - **Side checks and staged writes.** `review_note`, `--final-newline` findings, `--changed-lines` filtering on regular files, and atomic `-o`, `--in-place`, and `--write`.
 
 Streamed reports **cannot** show (kept for inputs up to 64 KiB only, with a note in text mode when omitted):
@@ -333,4 +333,4 @@ Accepted text is never published until the check finishes with a passing verdict
 
 ### Parallel batching with `--jobs N`
 
-`--jobs N` checks multi-file batches (not single inputs, `--write`, or standard input) with `N` worker threads via `std::thread::scope`, each owning one reused 64 KiB read buffer. Each worker holds only the result it is making, finished results wait for their turn in a buffer, and the workers pause while it holds 16 MiB or 8,192 results, so a batch's memory does not grow with its number of large reports. Standard output is buffered in 64 KiB chunks, and reports and input errors are emitted strictly in input order, byte for byte identical to `--jobs 1`. Passing `--jobs 0` or using `--jobs` on a non-batch operation (`anatomy`, `explain`, `compare`, or `--print-policy-string`) exits 2.
+`--jobs N` checks multi-file batches (not single inputs, `--write`, or standard input) with `N` worker threads via `std::thread::scope`, each owning one reused read buffer. Each worker holds only the result it is making, finished results wait for their turn in a buffer, and the workers pause while it holds 16 MiB or 8,192 results, so a batch's memory does not grow with its number of large reports. Standard output is buffered in 64 KiB chunks, and reports and input errors are emitted strictly in input order, byte for byte identical to `--jobs 1`. Passing `--jobs 0` or using `--jobs` on a non-batch operation (`anatomy`, `explain`, `compare`, or `--print-policy-string`) exits 2.
