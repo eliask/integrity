@@ -9257,6 +9257,12 @@ mod review_surface_parity {
             "a\u{0430}b\u{03B1}".repeat(64),
             format!("{} ", "a\u{0430}b\u{03B1}".repeat(32)),
             format!("{}\n", "a\u{0430}9".repeat(32)),
+            // Regression: mid-word skim followed by an ASCII/Latin-1 bulk span crossing LF to EOF.
+            "\u{200B}abc\ndef".to_string(),
+            "a\u{00E9}b\ndef".to_string(),
+            "a\u{0430}b\ndef".to_string(),
+            "x\u{00E9}yz\n1234567890abcdef".to_string(),
+            format!("{}abc\ndef", "x".repeat(40)),
         ];
         for text in &cases {
             for &shown in &[0usize, 1, 2, 8, 64, 1000] {

@@ -1879,6 +1879,11 @@ impl CompiledSkim {
                     prev_is_sp = false;
                 }
             }
+        } else if check_mixed && st.ascii_bulk_dirty {
+            // At true EOF with every byte consumed (`!need_fixup`), `st.word` may still hold a
+            // stale non-failed `prior_word` from before a SIMD ASCII/Latin-1 bulk span. Since no
+            // further scalars follow, clear `word` cleanly without a backward scan over the buffer.
+            word = None;
         }
 
         if !at_eof || st.i < bytes.len() {
@@ -2166,11 +2171,15 @@ impl CompiledSkim {
                             cluster_start = i - last_ch.len_utf8();
                             mark_run = if lc >= 0xC0 { 3 } else { 0 };
                         }
-                        if check_mixed && bytes.get(i).is_some_and(|&b| b >= 0x80) {
-                            word =
-                                self.recompute_word_at_end(edition, bytes, base_dec, i, prior_word);
+                        if check_mixed {
+                            if bytes.get(i).is_some_and(|&b| b >= 0x80) {
+                                word = self
+                                    .recompute_word_at_end(edition, bytes, base_dec, i, prior_word);
+                                ascii_bulk_dirty = false;
+                            }
+                        } else {
+                            ascii_bulk_dirty = false;
                         }
-                        ascii_bulk_dirty = false;
                     }
                     continue;
                 }
