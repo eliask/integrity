@@ -75,6 +75,12 @@ static REVIEW_WIDE_FLUSH_REENTER_HITS: std::sync::atomic::AtomicU64 =
 #[cfg(test)]
 static REVIEW_MID_WORD_CONT_HITS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+static REVIEW_SATURATED_BULK_HITS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+static REVIEW_SATURATED_SKIP_HITS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 /// Minimum remaining bytes to re-enter the boring-run skim from Tier-2.
 const SKIM_REENTER_MIN: usize = 4;
@@ -1709,6 +1715,27 @@ impl StreamTally {
         Ok(())
     }
 
+    /// True iff a settled location with `(reason, next_start)` can never enter `first` or `best`,
+    /// regardless of its end offset.
+    #[inline]
+    fn is_saturated_for(&self, reason: Reason, next_start: usize) -> bool {
+        if self.shown == 0 {
+            return true;
+        }
+        if self.best.len() < self.shown {
+            return false;
+        }
+        let Some(Some(first)) = self.first.get(reason.index()) else {
+            return false;
+        };
+        if first.start >= next_start {
+            return false;
+        }
+        self.best
+            .peek()
+            .is_some_and(|worst| (worst.reason, worst.start) < (reason, next_start))
+    }
+
     fn record(&mut self, loc: StreamLoc) -> Result<(), Exhaustion> {
         let class = self
             .classes
@@ -1721,9 +1748,6 @@ impl StreamTally {
             .ok_or(Exhaustion::Internal)?;
         *count = count.saturating_add(1);
         self.total = self.total.saturating_add(1);
-        if loc.is_narrow && loc.end > self.max_narrow_end_kept {
-            self.max_narrow_end_kept = loc.end;
-        }
         let first = self
             .first
             .get_mut(loc.reason.index())
@@ -1738,6 +1762,9 @@ impl StreamTally {
         } else {
             true
         };
+        if loc.is_narrow && (keep_in_best || update_first) && loc.end > self.max_narrow_end_kept {
+            self.max_narrow_end_kept = loc.end;
+        }
         if !keep_in_best {
             if update_first {
                 *first = Some(loc);
@@ -2947,6 +2974,20 @@ impl ReviewStream {
         let mut skim_from = 0usize;
         while !rest.is_empty() {
             let pos = text.len() - rest.len();
+            if let Some(bulk) = Self::try_bulk_saturated_parts(
+                rest,
+                state,
+                dispatcher,
+                #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+                skim_enabled,
+            ) {
+                rest = rest.get(bulk..).unwrap_or("");
+                skim_from = pos + bulk;
+                if rest.is_empty() {
+                    return Ok(());
+                }
+                continue;
+            }
             if pos >= skim_from
                 && let Some(prior_word) = Self::skim_entry_word_parts(
                     state,
@@ -2965,6 +3006,21 @@ impl ReviewStream {
                     rest = rest.get(consumed..).unwrap_or("");
                     if rest.is_empty() {
                         return Ok(());
+                    }
+                    if let Some(bulk) = Self::try_bulk_saturated_parts(
+                        rest,
+                        state,
+                        dispatcher,
+                        #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+                        skim_enabled,
+                    ) {
+                        let new_pos = text.len() - rest.len() + bulk;
+                        rest = rest.get(bulk..).unwrap_or("");
+                        skim_from = skim_from.max(new_pos);
+                        if rest.is_empty() {
+                            return Ok(());
+                        }
+                        continue;
                     }
                 } else if let Some(pw) = prior_word {
                     skip_mid_word_start = Some(pw.start);
@@ -3036,6 +3092,45 @@ impl ReviewStream {
             }
         }
         Ok(())
+    }
+
+    #[inline]
+    fn try_bulk_saturated_parts(
+        rest: &str,
+        state: &mut ReviewState,
+        dispatcher: &mut FusedDispatcher<'static>,
+        #[cfg(any(test, feature = "unstable-fuzz-oracle"))] skim_enabled: bool,
+    ) -> Option<usize> {
+        #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+        if !skim_enabled {
+            return None;
+        }
+        if state.dec_offset == 0
+            || state.pending_boring_word.is_some()
+            || state.pending_outer_ws.is_some()
+        {
+            return None;
+        }
+        let open_word = if state.can_enter_skim()
+            && state.word_a_info.is_none()
+            && dispatcher.active_state_mask_is_zero()
+        {
+            None
+        } else if state.can_enter_skim_mid_word()
+            && let Some(Some(bw)) = dispatcher.boring_skim_word_state()
+        {
+            Some(bw)
+        } else {
+            return None;
+        };
+        let bulk = state.try_bulk_saturated_run(rest, dispatcher, open_word);
+        if bulk > 0 {
+            #[cfg(test)]
+            REVIEW_SATURATED_BULK_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(bulk)
+        } else {
+            None
+        }
     }
 
     /// Review one scalar. `prev_open` is the dispatcher's open wide starts before it; the result
@@ -3977,6 +4072,538 @@ impl ReviewState {
         (consumed, res.scanned)
     }
 
+    /// Fast bulk advance for saturated common findings (`"  +"`, `" +\n"`, `"\t+"`, `"\r\n"`,
+    /// `U+00A0`, and `U+200B` + ASCII graphic + `'\n'`) sandwiched between safe ASCII context.
+    /// Returns total bytes consumed (0 if none apply). Caller guarantees `dec_offset > 0`,
+    /// `pending_boring_word.is_none()`, `pending_outer_ws.is_none()`, and either idle state
+    /// (`open_word = None`) or a single-script boring word (`open_word = Some(bw)` with
+    /// `can_enter_skim_mid_word()`).
+    fn try_bulk_saturated_run(
+        &mut self,
+        rest: &str,
+        dispatcher: &mut FusedDispatcher<'static>,
+        open_word: Option<crate::compiled_skim::BoringWord>,
+    ) -> usize {
+        let Some(mt) = self.main_tally.as_mut() else {
+            if self.shown != 0 {
+                return 0;
+            }
+            let Ok(created) = self
+                .main_tally
+                .get_or_insert_with(|| StreamTally::new(self.shown))
+            else {
+                return 0;
+            };
+            let _ = created;
+            return self.try_bulk_saturated_run(rest, dispatcher, open_word);
+        };
+        if usize::from(self.file_start_info.first_scalars_len) < SCALARS_CAP {
+            return 0;
+        }
+        let mut last_ch = match self.last_char {
+            Some(c) if c.is_ascii_graphic() || c == '\n' => c,
+            _ => return 0,
+        };
+        let base_dec = self.dec_offset;
+        let sat_rs = mt.is_saturated_for(Reason::RepeatedSpaces, base_dec);
+        let sat_lew = mt.is_saturated_for(Reason::LineEndWhitespace, base_dec);
+        let sat_tab = mt.is_saturated_for(Reason::Tab, base_dec);
+        let sat_crlf = mt.is_saturated_for(Reason::LineEnding, base_dec);
+        let sat_nbsp = mt.is_saturated_for(Reason::SpaceVariant, base_dec);
+        let sat_zwsp = mt.is_saturated_for(Reason::ZeroWidthSpace, base_dec);
+        if !(sat_rs || sat_lew || sat_tab || sat_crlf || sat_nbsp || sat_zwsp) {
+            return 0;
+        }
+
+        let bytes = rest.as_bytes();
+        let len = bytes.len();
+        let leading_nl_tab =
+            open_word.is_some() && len >= 2 && bytes[0] == b'\n' && bytes[1] == b'\t';
+        let open_word_is_latin = open_word.is_none_or(|bw| bw.sg == crate::compiled_skim::SG_LATIN);
+        let mut i = 0usize;
+        let mut total_bytes = 0usize;
+        let mut total_lines = 0u64;
+        let mut last_line_start = 0usize;
+        let mut last_line_extra_bytes = 0u64;
+        let prev_col = self.column;
+        let mut last_b: u8 = if last_ch == '\n' {
+            b'\n'
+        } else {
+            last_ch as u8
+        };
+        let mut add_rs = 0u64;
+        let mut add_lew = 0u64;
+        let mut add_tab = 0u64;
+        let mut add_crlf = 0u64;
+        let mut add_nbsp = 0u64;
+        let mut add_zwsp = 0u64;
+        let mut add_rule_rs = 0u64;
+        let mut add_rule_lew = 0u64;
+        let mut fired_any = false;
+
+        if leading_nl_tab {
+            i = 1;
+            total_lines = 1;
+            last_line_start = 1;
+            last_line_extra_bytes = 0;
+            last_b = b'\n';
+        }
+
+        while i < len {
+            let ck_i = i;
+            let ck_lines = total_lines;
+            let ck_lls = last_line_start;
+            let ck_lleb = last_line_extra_bytes;
+            let ck_last = last_b;
+            let ck_rs = add_rs;
+            let ck_lew = add_lew;
+            let ck_tab = add_tab;
+            let ck_crlf = add_crlf;
+            let ck_nbsp = add_nbsp;
+            let ck_zwsp = add_zwsp;
+            let ck_rule_rs = add_rule_rs;
+            let ck_rule_lew = add_rule_lew;
+
+            if fired_any {
+                let mut g = i;
+                while g < len && bytes[g].is_ascii_graphic() {
+                    g += 1;
+                }
+                if g > i {
+                    last_b = bytes[g - 1];
+                    i = g;
+                }
+                while i < len && bytes[i] == b'\n' {
+                    i += 1;
+                    total_lines += 1;
+                    last_line_start = i;
+                    last_line_extra_bytes = 0;
+                    last_b = b'\n';
+                    let mut g2 = i;
+                    while g2 < len && bytes[g2].is_ascii_graphic() {
+                        g2 += 1;
+                    }
+                    if g2 > i {
+                        last_b = bytes[g2 - 1];
+                        i = g2;
+                    }
+                }
+            } else if open_word_is_latin && bytes[i].is_ascii_graphic() && i + 1 < len {
+                let next_b = bytes[i + 1];
+                if matches!(next_b, b' ' | b'\t' | b'\r' | 0xC2 | 0xE2) {
+                    last_b = bytes[i];
+                    i += 1;
+                }
+            }
+
+            if i >= len {
+                if !fired_any {
+                    return 0;
+                }
+                total_bytes = ck_i;
+                total_lines = ck_lines;
+                last_line_start = ck_lls;
+                last_line_extra_bytes = ck_lleb;
+                last_b = ck_last;
+                add_rule_rs = ck_rule_rs;
+                break;
+            }
+
+            let b = bytes[i];
+            let matched = if b == b' ' {
+                if last_b.is_ascii_graphic() {
+                    if fired_any && i + 1 < len && bytes[i + 1].is_ascii_graphic() {
+                        i += 1;
+                        last_b = b' ';
+                        total_bytes = i;
+                        continue;
+                    } else if sat_rs
+                        && i + 2 < len
+                        && bytes[i + 1] == b' '
+                        && bytes[i + 2].is_ascii_graphic()
+                    {
+                        add_rule_rs += 1;
+                        add_rs += 1;
+                        i += 2;
+                        last_b = b' ';
+                        true
+                    } else if sat_lew
+                        && i + 2 < len
+                        && bytes[i + 1] == b'\n'
+                        && bytes[i + 2].is_ascii_graphic()
+                    {
+                        add_rule_lew += 1;
+                        add_lew += 1;
+                        i += 2;
+                        total_lines += 1;
+                        last_line_start = i;
+                        last_line_extra_bytes = 0;
+                        last_b = b'\n';
+                        true
+                    } else {
+                        let mut k = 1usize;
+                        while i + k < len && bytes[i + k] == b' ' {
+                            k += 1;
+                        }
+                        if i + k < len {
+                            let after = bytes[i + k];
+                            if k >= 2 && sat_rs && after.is_ascii_graphic() {
+                                add_rule_rs += 1;
+                                add_rs += 1;
+                                i += k;
+                                last_b = b' ';
+                                true
+                            } else if k >= 2
+                                && after == b'\n'
+                                && sat_rs
+                                && i + k + 1 < len
+                                && bytes[i + k + 1].is_ascii_graphic()
+                            {
+                                add_rule_rs += 1;
+                                add_rule_lew += 1;
+                                add_rs += 1;
+                                i += k + 1;
+                                total_lines += 1;
+                                last_line_start = i;
+                                last_line_extra_bytes = 0;
+                                last_b = b'\n';
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                } else if fired_any && last_b == b'\n' {
+                    if i + 1 < len && bytes[i + 1].is_ascii_graphic() {
+                        i += 1;
+                        last_b = b' ';
+                        total_bytes = i;
+                        continue;
+                    }
+                    let mut k = 1usize;
+                    while i + k < len && bytes[i + k] == b' ' {
+                        k += 1;
+                    }
+                    if k >= 2 && i + k < len && bytes[i + k].is_ascii_graphic() {
+                        add_rule_rs += 1;
+                        i += k;
+                        last_b = b' ';
+                        total_bytes = i;
+                        continue;
+                    }
+                    false
+                } else {
+                    false
+                }
+            } else if b == b'\t' && sat_tab && (last_b.is_ascii_graphic() || last_b == b'\n') {
+                if i + 1 < len && bytes[i + 1].is_ascii_graphic() {
+                    add_tab += 1;
+                    i += 1;
+                    last_b = b'\t';
+                    true
+                } else {
+                    let mut k = 1usize;
+                    while i + k < len && bytes[i + k] == b'\t' {
+                        k += 1;
+                    }
+                    if i + k < len && bytes[i + k].is_ascii_graphic() {
+                        if k >= 2 {
+                            add_rule_rs += 1;
+                        }
+                        add_tab += k as u64;
+                        i += k;
+                        last_b = b'\t';
+                        true
+                    } else {
+                        false
+                    }
+                }
+            } else if b == b'\r'
+                && sat_crlf
+                && (last_b.is_ascii_graphic() || last_b == b'\n')
+                && i + 2 < len
+                && bytes[i + 1] == b'\n'
+                && bytes[i + 2].is_ascii_graphic()
+            {
+                add_crlf += 1;
+                i += 2;
+                total_lines += 1;
+                last_line_start = i;
+                last_line_extra_bytes = 0;
+                last_b = b'\n';
+                true
+            } else if b == 0xC2
+                && sat_nbsp
+                && last_b.is_ascii_graphic()
+                && i + 2 < len
+                && bytes[i + 1] == 0xA0
+                && bytes[i + 2].is_ascii_graphic()
+            {
+                add_nbsp += 1;
+                i += 2;
+                last_line_extra_bytes += 1;
+                last_b = 0xFF;
+                true
+            } else if b == 0xE2
+                && sat_zwsp
+                && (fired_any || open_word_is_latin)
+                && last_b.is_ascii_graphic()
+                && i + 3 < len
+                && bytes[i + 1] == 0x80
+                && bytes[i + 2] == 0x8B
+            {
+                let mut g = i + 3;
+                while g < len && bytes[g].is_ascii_graphic() {
+                    g += 1;
+                }
+                if g > i + 3 && g + 1 < len && bytes[g] == b'\n' && bytes[g + 1].is_ascii_graphic()
+                {
+                    add_zwsp += 1;
+                    i = g + 1;
+                    total_lines += 1;
+                    last_line_start = i;
+                    last_line_extra_bytes = 0;
+                    last_b = b'\n';
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            if matched {
+                let seg_end = i;
+                let plen = seg_end - ck_i;
+                if fired_any
+                    && plen > 0
+                    && plen <= 16
+                    && ck_last == last_b
+                    && bytes[ck_i].is_ascii_graphic()
+                {
+                    let pat = &bytes[ck_i..seg_end];
+                    let first_b = pat[0];
+                    let mut reps = 0u64;
+                    while i + plen < len
+                        && bytes[i] == first_b
+                        && bytes[i + plen].is_ascii_graphic()
+                    {
+                        if &bytes[i..i + plen] != pat {
+                            break;
+                        }
+                        i += plen;
+                        reps += 1;
+                    }
+                    if reps > 0 {
+                        let d_lines = total_lines - ck_lines;
+                        if d_lines > 0 {
+                            let tail_after_nl = seg_end - last_line_start;
+                            total_lines += reps * d_lines;
+                            last_line_start = i - tail_after_nl;
+                        } else {
+                            last_line_extra_bytes += reps * (last_line_extra_bytes - ck_lleb);
+                        }
+                        add_rs += reps * (add_rs - ck_rs);
+                        add_lew += reps * (add_lew - ck_lew);
+                        add_tab += reps * (add_tab - ck_tab);
+                        add_crlf += reps * (add_crlf - ck_crlf);
+                        add_nbsp += reps * (add_nbsp - ck_nbsp);
+                        add_zwsp += reps * (add_zwsp - ck_zwsp);
+                        add_rule_rs += reps * (add_rule_rs - ck_rule_rs);
+                        add_rule_lew += reps * (add_rule_lew - ck_rule_lew);
+                    }
+                }
+                fired_any = true;
+                total_bytes = i;
+                continue;
+            }
+            if !fired_any {
+                return 0;
+            }
+            total_bytes = ck_i;
+            total_lines = ck_lines;
+            last_line_start = ck_lls;
+            last_line_extra_bytes = ck_lleb;
+            last_b = ck_last;
+            add_rule_rs = ck_rule_rs;
+            break;
+        }
+
+        if !fired_any || total_bytes == 0 {
+            return 0;
+        }
+
+        last_ch = if last_b == 0xFF {
+            '\u{00A0}'
+        } else {
+            char::from(last_b)
+        };
+        let total_scalars = (total_bytes as u64)
+            .saturating_sub(add_nbsp)
+            .saturating_sub(add_zwsp.saturating_mul(2));
+        let total_graphemes = total_scalars.saturating_sub(add_crlf);
+        let line = self.line.saturating_add(total_lines);
+        let col = if total_lines > 0 {
+            1 + ((total_bytes - last_line_start) as u64).saturating_sub(last_line_extra_bytes)
+        } else {
+            prev_col.saturating_add(total_scalars)
+        };
+
+        let src_rs = source_of(RuleId::REPEATED_SPACES_V1) as usize;
+        let src_lew = source_of(RuleId::LINE_END_WHITESPACE_V1) as usize;
+        let src_cr = source_of(RuleId::CR_V1) as usize;
+        let src_spv = source_of(RuleId::SPACE_VARIANTS_V1) as usize;
+        let src_inv = source_of(RuleId::INVISIBLES_V1) as usize;
+        let src_pd = source_of(RuleId::PASTE_DEBRIS_V1) as usize;
+        if add_rule_rs > 0 {
+            self.rule_counts[src_rs] = self.rule_counts[src_rs].saturating_add(add_rule_rs);
+        }
+        if add_rule_lew > 0 {
+            self.rule_counts[src_lew] = self.rule_counts[src_lew].saturating_add(add_rule_lew);
+        }
+        if add_crlf > 0 {
+            self.rule_counts[src_cr] = self.rule_counts[src_cr].saturating_add(add_crlf);
+        }
+        if add_nbsp > 0 {
+            self.rule_counts[src_spv] = self.rule_counts[src_spv].saturating_add(add_nbsp);
+        }
+        if add_zwsp > 0 {
+            self.rule_counts[src_inv] = self.rule_counts[src_inv].saturating_add(add_zwsp);
+            self.rule_counts[src_pd] = self.rule_counts[src_pd].saturating_add(add_zwsp);
+        }
+        let _ = mt.record_bulk(Reason::RepeatedSpaces, add_rs);
+        let _ = mt.record_bulk(Reason::LineEndWhitespace, add_lew);
+        let _ = mt.record_bulk(Reason::Tab, add_tab);
+        let _ = mt.record_bulk(Reason::LineEnding, add_crlf);
+        let _ = mt.record_bulk(Reason::SpaceVariant, add_nbsp);
+        let _ = mt.record_bulk(Reason::ZeroWidthSpace, add_zwsp);
+
+        if open_word.is_some() {
+            self.word_a_info = None;
+            self.open_wide_tracks[6] = None;
+            self.open_wide_any = false;
+        }
+
+        let slice = &bytes[..total_bytes];
+        let tail_target =
+            (NON_JOINER_REACH + 1).min(usize::try_from(total_scalars).unwrap_or(usize::MAX));
+        let mut tail_start = total_bytes;
+        let mut tail_scalars = 0u64;
+        while tail_start > 0 && (tail_scalars as usize) < tail_target {
+            let mut s = tail_start - 1;
+            while s > 0 && (slice[s] & 0xC0) == 0x80 {
+                s -= 1;
+            }
+            tail_start = s;
+            tail_scalars += 1;
+        }
+        let (mut t_line, mut t_col) = if slice[tail_start..].contains(&b'\n') {
+            let lfs_in_tail = slice[tail_start..].iter().filter(|&&b| b == b'\n').count() as u64;
+            let tl = line.saturating_sub(lfs_in_tail);
+            let tc = if let Some(last_lf) = slice[..tail_start].iter().rposition(|&b| b == b'\n') {
+                1 + slice[last_lf + 1..tail_start]
+                    .iter()
+                    .filter(|&&b| (b & 0xC0) != 0x80)
+                    .count() as u64
+            } else {
+                prev_col.saturating_add(total_scalars.saturating_sub(tail_scalars))
+            };
+            (tl, tc)
+        } else {
+            (line, col.saturating_sub(tail_scalars))
+        };
+        let is_utf8 = self.is_utf8;
+        let scale = self.orig_unit_scale;
+        let base_orig = self.orig_offset;
+        let base_scalar = self.scalars;
+        let skipped_scalars = total_scalars.saturating_sub(tail_scalars);
+        let mut cur_dec = base_dec + tail_start;
+        let mut cur_orig = if is_utf8 {
+            base_orig.saturating_add(tail_start as u64)
+        } else {
+            base_orig.saturating_add(skipped_scalars.saturating_mul(scale))
+        };
+        let mut cur_sidx = base_scalar.saturating_add(skipped_scalars);
+        let mut l3 = [None, None, None];
+        let mut l3_len = 0usize;
+        if let Some(tail_str) = rest.get(tail_start..total_bytes) {
+            for ch in tail_str.chars() {
+                let clen = ch.len_utf8();
+                let lo = if is_utf8 { clen as u64 } else { scale };
+                self.push_recent(ScalarSnap {
+                    scalar: ch,
+                    dec_start: cur_dec,
+                    dec_end: cur_dec + clen,
+                    orig_start: cur_orig,
+                    orig_end: cur_orig.saturating_add(lo),
+                    scalar_idx: cur_sidx,
+                    line: t_line,
+                    column: t_col,
+                    tag_idx: self.cum_tag_payloads,
+                    vs_idx: self.cum_vs_bytes,
+                });
+                self.push_zwnj_left(ZwnjLeft::Scalar(ch));
+                if l3_len < 3 {
+                    l3[l3_len] = Some(ch);
+                    l3_len += 1;
+                } else {
+                    l3 = [l3[1], l3[2], Some(ch)];
+                }
+                cur_dec += clen;
+                cur_orig = cur_orig.saturating_add(lo);
+                cur_sidx = cur_sidx.saturating_add(1);
+                if ch == '\n' {
+                    t_line += 1;
+                    t_col = 1;
+                } else {
+                    t_col += 1;
+                }
+            }
+        }
+        let ordered_l3 = match l3_len {
+            1 => [None, None, l3[0]],
+            2 => [None, l3[0], l3[1]],
+            _ => l3,
+        };
+        let tctx = BoringTailCtx {
+            last3: ordered_l3,
+            prev_before_non_mark: ordered_l3[1],
+            last_char: last_ch,
+        };
+        let new_dec = base_dec + total_bytes;
+        let first_ch = rest.chars().next().unwrap_or(last_ch);
+        let first_starts =
+            dispatcher.sync_after_boring_run(new_dec, &tctx, first_ch, total_scalars, None);
+        debug_assert!(first_starts);
+
+        self.dec_offset = new_dec;
+        self.orig_offset = if is_utf8 {
+            base_orig.saturating_add(total_bytes as u64)
+        } else {
+            base_orig.saturating_add(total_scalars.saturating_mul(scale))
+        };
+        self.scalars = base_scalar.saturating_add(total_scalars);
+        self.utf16_units = self.utf16_units.saturating_add(total_scalars);
+        self.graphemes = self.graphemes.saturating_add(total_graphemes);
+        self.line = line;
+        self.column = col;
+        self.last_char = Some(last_ch);
+        self.last_tail = match l3_len {
+            1 => [self.last_tail[1], self.last_tail[2], l3[0]],
+            2 => [self.last_tail[2], l3[0], l3[1]],
+            3 => l3,
+            _ => self.last_tail,
+        };
+        self.prev_non_mark = Some(last_ch);
+        self.prev_non_mark_is_ld = last_ch.is_ascii_alphanumeric();
+        self.prev_non_mark_is_letter = last_ch.is_ascii_alphabetic();
+        self.prev_non_mark_is_non_cjk_ld = last_ch.is_ascii_alphanumeric();
+        self.prev_non_zwnj = Some(last_ch);
+        total_bytes
+    }
+
     fn materialize_pending_boring_word(&mut self) -> Option<BoringWord> {
         let pending = self.pending_boring_word.take()?;
         self.word_a_info = Some(WordInfo {
@@ -4367,6 +4994,18 @@ impl ReviewState {
     }
 
     fn refresh_open_wide_tracks(&mut self, prev: OpenWideStarts, post: OpenWideStarts) {
+        if prev.line_end_ws == post.line_end_ws
+            && prev.outer_ws == post.outer_ws
+            && prev.repeated_spaces.map(|(s, _)| s) == post.repeated_spaces.map(|(s, _)| s)
+            && prev.detached_marks == post.detached_marks
+            && prev.excessive_marks.map(|(s, _)| s) == post.excessive_marks.map(|(s, _)| s)
+            && prev.non_nfc == post.non_nfc
+            && prev.mixed_script_word.map(|(s, _)| s) == post.mixed_script_word.map(|(s, _)| s)
+            && prev.mixed_script_fork == post.mixed_script_fork
+            && prev.mixed_script_has_fork == post.mixed_script_has_fork
+        {
+            return;
+        }
         let cap = self.recent_narrow_locs.len();
         let recent_head = self.recent_narrow_head;
         let recent_len = self.recent_narrow_len;
@@ -5273,6 +5912,23 @@ impl ReviewState {
         }
 
         if !attached {
+            if rule != RuleId::OUTER_WHITESPACE_V1
+                && self.pending_outer_ws.is_none()
+                && self.wide_queue.is_empty()
+                && self.wide_group.is_none()
+                && self.pending_wide_patches.is_empty()
+                && self
+                    .open_wide_tracks
+                    .iter()
+                    .all(|tr| tr.is_none_or(|t| t.start >= dec_end))
+                && self.word_b_prev_track.is_none_or(|t| t.start >= dec_end)
+                && let Some(t) = self.main_tally.as_mut()
+                && t.is_saturated_for(reason, dec_start)
+            {
+                #[cfg(test)]
+                REVIEW_SATURATED_SKIP_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return t.record_bulk(reason, 1);
+            }
             self.collapse_or_queue_wide(wf, acct)?;
         }
         Ok(())
@@ -6079,6 +6735,33 @@ impl ReviewState {
     }
 
     fn close_narrow_group(&mut self, group: StreamGroup) -> Result<(), Exhaustion> {
+        let group_start = group.start;
+        let group_end = group.end;
+        let primary_reason = Reason::ALL
+            .get(group.reasons.trailing_zeros() as usize)
+            .copied()
+            .unwrap_or(Reason::Invisible);
+        if self.pending_wide_patches.is_empty()
+            && self.pending_outer_ws.is_none()
+            && !self.open_wide_any
+            && self.word_b_prev_track.is_none()
+            && self
+                .main_tally
+                .as_ref()
+                .is_some_and(|mt| mt.is_saturated_for(primary_reason, group_start))
+        {
+            #[cfg(test)]
+            REVIEW_SATURATED_SKIP_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.record_recent_narrow(
+                group_start,
+                group_end,
+                primary_reason.class(),
+                primary_reason,
+            );
+            if let Some(mt) = self.main_tally.as_mut() {
+                return mt.record_bulk(primary_reason, 1);
+            }
+        }
         let mut loc = group.finish()?;
         self.repair_incomplete_scalars(&mut loc);
         self.record_recent_narrow(loc.start, loc.end, loc.reason.class(), loc.reason);
@@ -6771,5 +7454,133 @@ mod review_surface_parity {
             .map(|(_, c)| c)
             .unwrap_or(0);
         assert_eq!(raw_rs, 2);
+    }
+
+    #[test]
+    fn saturated_bulk_events_match_unskimmed_across_shown_and_splits() {
+        use std::sync::atomic::Ordering::Relaxed;
+        REVIEW_SATURATED_BULK_HITS.store(0, Relaxed);
+        REVIEW_SATURATED_SKIP_HITS.store(0, Relaxed);
+        let mut cases: Vec<String> = vec![
+            "a  b\n".repeat(40),
+            "a   b  c\n".repeat(30),
+            "a \nb".repeat(40),
+            "a  \nb".repeat(40),
+            "a\tb\n".repeat(40),
+            "a\t\tb\n".repeat(40),
+            "a\r\nb".repeat(40),
+            "a\r\n  b\r\n".repeat(30),
+            "a\u{00A0}b\n".repeat(40),
+            "a\u{200B}b\n".repeat(40),
+            // Mixed + adversarial continuations after bulk events.
+            format!(
+                "{}a\u{200B}b\u{200C}c\u{200D}d\u{0301}e\u{00AD}f\u{2060}g\u{FEFF}h",
+                "a\u{200B}b\n".repeat(25)
+            ),
+            format!("{}a\u{200B}\u{0430}", "a\u{200B}b\n".repeat(25)),
+            format!("{}a  \n   ", "a  b\n".repeat(25)),
+            format!("{}a \n   ", "a \nb".repeat(25)),
+            format!("{}a\r\n   ", "a\r\nb".repeat(25)),
+            format!("{}a  \nb", "a  b\na \nb".repeat(20)),
+            format!("{}a\tb\r\nc \nd  e\u{00A0}f", "x  y\tz\r\nw \n".repeat(20)),
+        ];
+        // Every ASCII graphic byte 0x21..=0x7E before/after each bulk event.
+        for ev in ["  ", " \n", "\t", "\t\t", "\r\n", "\u{00A0}", "\u{200B}"] {
+            let mut s = String::new();
+            for b in 0x21u8..=0x7Eu8 {
+                let ch = char::from(b);
+                s.push(ch);
+                s.push_str(ev);
+                s.push(ch);
+                s.push('\n');
+            }
+            cases.push(s);
+        }
+        // Trigger `REVIEW_SATURATED_SKIP_HITS` via non-bulk narrow & wide findings.
+        cases.push("a\u{200C}b\n".repeat(40));
+        cases.push("a \u{0301}b\n".repeat(40));
+        // Tab-indented code-like lines with single spaces, leading spaces, blank lines, and
+        // mixed-script word guards.
+        cases.push("foo\n\tlet x = 1;\n  let y = 2;\n\n\t\tlet z = x + y;\n".repeat(30));
+        cases.push(format!(
+            "{}foo\u{0430}\n\tbar",
+            "foo\n\tlet x = 1;\n".repeat(30)
+        ));
+        // Non-Latin open word ending in ASCII digit before bulk events / U+200B.
+        cases.push(format!(
+            "{}\u{0434}0\u{200B}b\n\u{0434}0\u{200B}\u{0430}\n",
+            "a\u{200B}b\n".repeat(25)
+        ));
+        cases.push(format!("{}a  \u{0430}", "a  b\n".repeat(30)));
+        cases.push(format!("{}a   b\n", "a  b\n".repeat(30)));
+        cases.push(format!("{}\u{0434}0  b\n", "a  b\n".repeat(25)));
+        for text in &cases {
+            for &shown in &[0usize, 1, 2, 10, 64] {
+                for &enc in &[
+                    StreamEncoding::Utf8,
+                    StreamEncoding::Utf16Le,
+                    StreamEncoding::Utf16Be,
+                ] {
+                    let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
+                        .unwrap()
+                        .shown(shown);
+                    let run = |pat: &[usize], skim: bool| {
+                        let opts = Options::for_max_input(1 << 20);
+                        let mut s = ReviewStream::new(req, enc, opts);
+                        if !skim {
+                            s.skim_enabled = false;
+                        }
+                        let raw: Vec<u8> = match enc {
+                            StreamEncoding::Utf8 => text.as_bytes().to_vec(),
+                            StreamEncoding::Utf16Le => {
+                                text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+                            }
+                            StreamEncoding::Utf16Be => {
+                                text.encode_utf16().flat_map(u16::to_be_bytes).collect()
+                            }
+                        };
+                        if pat.is_empty() {
+                            s.feed(&raw).unwrap();
+                        } else {
+                            let mut off = 0;
+                            let mut pi = 0;
+                            while off < raw.len() {
+                                let step = pat[pi % pat.len()];
+                                pi += 1;
+                                let end = (off + step).min(raw.len());
+                                s.feed(&raw[off..end]).unwrap();
+                                off = end;
+                            }
+                        }
+                        match s.finish().unwrap() {
+                            ReviewOutcome::Complete(r) => r,
+                            ReviewOutcome::InvalidEncoding(..) => panic!("unexpected invalid"),
+                        }
+                    };
+                    let expected = run(&[], false);
+                    assert_eq!(
+                        run(&[], true),
+                        expected,
+                        "bulk whole mismatch shown={shown} enc={enc:?} head={:?}",
+                        &text[..text.len().min(20)]
+                    );
+                    for &pat in &[&[13usize][..], &[64][..]] {
+                        assert_eq!(
+                            run(pat, true),
+                            expected,
+                            "bulk chunk mismatch shown={shown} enc={enc:?} pat={pat:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            REVIEW_SATURATED_BULK_HITS.load(Relaxed) > 0,
+            "expected REVIEW_SATURATED_BULK_HITS > 0"
+        );
+        assert!(
+            REVIEW_SATURATED_SKIP_HITS.load(Relaxed) > 0,
+            "expected REVIEW_SATURATED_SKIP_HITS > 0"
+        );
     }
 }

@@ -1105,6 +1105,11 @@ impl<'r> FusedDispatcher<'r> {
             || (self.active_state_mask == rule_bit(RuleId::BLANK_V1) && self.offset == 0)
     }
 
+    #[inline]
+    pub(crate) const fn active_state_mask_is_zero(&self) -> bool {
+        self.active_state_mask == 0
+    }
+
     /// Single admission skim-entry check combining `boring_skim_word_state` and offset-0
     /// `blank@1` idleness.
     #[inline]
