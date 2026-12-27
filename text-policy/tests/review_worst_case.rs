@@ -743,3 +743,44 @@ fn known_quadratic_review_locations_kept() {
         );
     }
 }
+
+#[test]
+fn step3_open_word_cliff_stays_linear() {
+    let opts = Options::for_max_input(1 << 20);
+    let req = ReviewRequest::new(EDITION, Medium::File)
+        .expect("review request")
+        .shown(100);
+    for (label, sep) in [("clean", "a"), ("zwsp", "\u{200B}"), ("mixed", "\u{0430}")] {
+        let small = format!("{}{sep}{}", "a".repeat(2_048), "b".repeat(2_048));
+        let large = format!("{}{sep}{}", "a".repeat(16_384), "b".repeat(16_384));
+        let run = |text: &str| {
+            let mut best = std::time::Duration::MAX;
+            for _ in 0..3 {
+                let t0 = Instant::now();
+                let r = match review(Input::str(text), &req, &opts).expect("review ok") {
+                    ReviewOutcome::Complete(r) => r,
+                    ReviewOutcome::InvalidEncoding(..) => panic!("unexpected invalid encoding"),
+                };
+                let elapsed = t0.elapsed();
+                if elapsed < best {
+                    best = elapsed;
+                }
+                if label == "mixed" {
+                    assert_eq!(r.reason_count(Reason::MixedScriptWord), 1);
+                } else if label == "zwsp" {
+                    assert_eq!(r.reason_count(Reason::ZeroWidthSpace), 1);
+                } else {
+                    assert_eq!(r.locations().total(), 0);
+                }
+            }
+            best.as_secs_f64()
+        };
+        let t_small = run(&small);
+        let t_large = run(&large);
+        let ratio = t_large / t_small.max(1e-6);
+        assert!(
+            ratio < 14.0,
+            "{label}: 8x open word took {ratio:.2}x ({t_small:.4}s -> {t_large:.4}s)"
+        );
+    }
+}

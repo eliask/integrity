@@ -3096,7 +3096,6 @@ impl ReviewStream {
         #[cfg(any(test, feature = "unstable-fuzz-oracle"))] skim_enabled: bool,
     ) -> Result<(), Exhaustion> {
         let mut rest = text;
-        let mut skip_mid_word_start: Option<usize> = None;
         // The skim waits until the scalars a skim gave back are fed (`BoringRunResult::scanned`).
         let mut skim_from = 0usize;
         while !rest.is_empty() {
@@ -3122,13 +3121,16 @@ impl ReviewStream {
                     #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
                     skim_enabled,
                 )
-                && (prior_word.is_none() || prior_word.map(|w| w.start) != skip_mid_word_start)
             {
-                skip_mid_word_start = None;
                 let mut acct = Accounting::new(Some(storage));
                 let (consumed, scanned) =
                     state.skim_boring_run(rest, skim, dispatcher, prior_word, &mut acct);
-                skim_from = pos + scanned;
+                skim_from = pos
+                    + if consumed == 0 {
+                        scanned.max(1)
+                    } else {
+                        scanned
+                    };
                 if consumed > 0 {
                     rest = rest.get(consumed..).unwrap_or("");
                     if rest.is_empty() {
@@ -3149,8 +3151,6 @@ impl ReviewStream {
                         }
                         continue;
                     }
-                } else if let Some(pw) = prior_word {
-                    skip_mid_word_start = Some(pw.start);
                 }
             }
             if state.pending_boring_word.is_some() {
@@ -3163,14 +3163,6 @@ impl ReviewStream {
             let mut open = dispatcher.open_wide_starts();
             while let Some(scalar) = chars.next() {
                 open = Self::step_scalar_tier2_parts(scalar, open, state, dispatcher, storage)?;
-                if let Some(skip_start) = skip_mid_word_start
-                    && !matches!(
-                        dispatcher.boring_skim_word_state(),
-                        Some(Some(w)) if w.start == skip_start
-                    )
-                {
-                    skip_mid_word_start = None;
-                }
                 let rem = chars.as_str();
                 if rem.len() >= SKIM_REENTER_MIN && text.len() - rem.len() >= skim_from {
                     // Flush settled narrow and wide findings so a rare finding does not lock out
@@ -3196,20 +3188,16 @@ impl ReviewStream {
                         #[cfg(not(test))]
                         let _ = before_busy;
                     }
-                    if let Some(entry_word) = Self::skim_entry_word_parts(
+                    if Self::skim_entry_word_parts(
                         state,
                         dispatcher,
                         #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
                         skim_enabled,
-                    ) {
-                        match entry_word {
-                            Some(pw) if skip_mid_word_start == Some(pw.start) => {}
-                            _ => {
-                                skip_mid_word_start = None;
-                                reenter = Some(rem);
-                                break;
-                            }
-                        }
+                    )
+                    .is_some()
+                    {
+                        reenter = Some(rem);
+                        break;
                     }
                 }
             }
@@ -3245,6 +3233,7 @@ impl ReviewStream {
             None
         } else if state.can_enter_skim_mid_word()
             && let Some(Some(bw)) = dispatcher.boring_skim_word_state()
+            && !bw.failed
         {
             Some(bw)
         } else {
@@ -4168,6 +4157,17 @@ impl ReviewState {
             count_u64,
             trailing_word,
         );
+        if same_word_cont.is_none()
+            && let Some(bw) = trailing_word
+        {
+            self.open_wide_tracks[6] = Some(OpenWideTrack {
+                start: bw.start,
+                reason: Reason::MixedScriptWord,
+                min_qualifying_start: usize::MAX,
+                quiet_nj_end: None,
+            });
+            self.open_wide_any = true;
+        }
         let last_ch = tail_ctx.last_char;
         let last_facts = ScalarFacts::of(self.edition, last_ch);
         self.dec_offset = base_dec + consumed;
@@ -4759,6 +4759,13 @@ impl ReviewState {
                 1,
                 Some(bw),
             );
+            self.open_wide_tracks[6] = Some(OpenWideTrack {
+                start: bw.start,
+                reason: Reason::MixedScriptWord,
+                min_qualifying_start: usize::MAX,
+                quiet_nj_end: None,
+            });
+            self.open_wide_any = true;
         }
     }
 
@@ -5121,6 +5128,10 @@ impl ReviewState {
     }
 
     fn refresh_open_wide_tracks(&mut self, prev: OpenWideStarts, post: OpenWideStarts) {
+        let post_word_a_start = post
+            .mixed_script_word
+            .map(|(s, _)| s)
+            .or_else(|| post.mixed_script_fork.map(|[a, _]| a.0));
         if prev.line_end_ws == post.line_end_ws
             && prev.outer_ws == post.outer_ws
             && prev.repeated_spaces.map(|(s, _)| s) == post.repeated_spaces.map(|(s, _)| s)
@@ -5130,6 +5141,7 @@ impl ReviewState {
             && prev.mixed_script_word.map(|(s, _)| s) == post.mixed_script_word.map(|(s, _)| s)
             && prev.mixed_script_fork == post.mixed_script_fork
             && prev.mixed_script_has_fork == post.mixed_script_has_fork
+            && self.open_wide_tracks[6].map(|tr| tr.start) == post_word_a_start
         {
             return;
         }
@@ -6040,10 +6052,12 @@ impl ReviewState {
 
         if !attached {
             if rule != RuleId::OUTER_WHITESPACE_V1
+                && rule != RuleId::MIXED_SCRIPT_WORDS_V1
                 && self.pending_outer_ws.is_none()
                 && self.wide_queue.is_empty()
                 && self.wide_group.is_none()
                 && self.pending_wide_patches.is_empty()
+                && self.pending_eof_wide.is_empty()
                 && self
                     .open_wide_tracks
                     .iter()
@@ -6864,8 +6878,12 @@ impl ReviewState {
     fn close_narrow_group(&mut self, group: StreamGroup) -> Result<(), Exhaustion> {
         let group_start = group.start;
         let group_end = group.end;
+        let mut reasons_mask = group.reasons;
+        if (reasons_mask & Reason::BoundaryNonJoiner.bit()) != 0 {
+            reasons_mask &= !WARNING_MASK;
+        }
         let primary_reason = Reason::ALL
-            .get(group.reasons.trailing_zeros() as usize)
+            .get(reasons_mask.trailing_zeros() as usize)
             .copied()
             .unwrap_or(Reason::Invisible);
         if self.pending_wide_patches.is_empty()
@@ -7709,5 +7727,88 @@ mod review_surface_parity {
             REVIEW_SATURATED_SKIP_HITS.load(Relaxed) > 0,
             "expected REVIEW_SATURATED_SKIP_HITS > 0"
         );
+    }
+
+    #[test]
+    fn failed_word_and_zwsp_mid_word_skim_parity() {
+        let cases = [
+            format!("{}\u{200B}{}", "a".repeat(200), "b".repeat(200)),
+            format!("{}\u{0430}{}", "a".repeat(200), "b".repeat(200)),
+            format!("{}a{}", "\u{0430}".repeat(100), "\u{0431}".repeat(100)),
+            // BoundaryNonJoiner must suppress Joiner even when shown == 0.
+            "\u{062E}\u{0627}\u{0646}\u{0647}\u{200C}".to_string(),
+            // Overlapping MixedScriptWord findings from unspaced forks must still merge when shown == 0.
+            format!(
+                "abc\u{2060}\u{00AD}{}",
+                "\u{4E2D}\u{3042}\u{30A2}\u{3105}\u{0430}".repeat(20)
+            ),
+            // Leading digits before a mixed-script word must not be included in the word span.
+            "Kundo au let\u{04D9} nomadic-be ad\u{04D9} alama kawu 17yed\u{04D9}gairo d\u{04D9}gain."
+                .to_string(),
+            // Trailing unspaced Han after a failed mixed-script word must still match unskimmed.
+            "a\u{0430}bbbbbbbb\u{4E2D}c".to_string(),
+            format!("a\u{0430}{}0_{}b\u{0301} ", "b".repeat(64), "c".repeat(64)),
+            "abcd\u{200B}efgh\n".repeat(40),
+        ];
+        for text in &cases {
+            for &shown in &[0usize, 100] {
+                for &enc in &[
+                    StreamEncoding::Utf8,
+                    StreamEncoding::Utf16Le,
+                    StreamEncoding::Utf16Be,
+                ] {
+                    let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
+                        .unwrap()
+                        .shown(shown);
+                    let run = |pat: &[usize], skim: bool| {
+                        let opts = Options::for_max_input(1 << 20);
+                        let mut s = ReviewStream::new(req, enc, opts);
+                        if !skim {
+                            s.skim_enabled = false;
+                        }
+                        let raw: Vec<u8> = match enc {
+                            StreamEncoding::Utf8 => text.as_bytes().to_vec(),
+                            StreamEncoding::Utf16Le => {
+                                text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+                            }
+                            StreamEncoding::Utf16Be => {
+                                text.encode_utf16().flat_map(u16::to_be_bytes).collect()
+                            }
+                        };
+                        if pat.is_empty() {
+                            s.feed(&raw).unwrap();
+                        } else {
+                            let mut off = 0;
+                            let mut pi = 0;
+                            while off < raw.len() {
+                                let step = pat[pi % pat.len()];
+                                pi += 1;
+                                let end = (off + step).min(raw.len());
+                                s.feed(&raw[off..end]).unwrap();
+                                off = end;
+                            }
+                        }
+                        match s.finish().unwrap() {
+                            ReviewOutcome::Complete(r) => r,
+                            ReviewOutcome::InvalidEncoding(..) => panic!("unexpected invalid"),
+                        }
+                    };
+                    let expected = run(&[], false);
+                    assert_eq!(
+                        run(&[], true),
+                        expected,
+                        "failed/zwsp mid-word whole mismatch shown={shown} enc={enc:?} head={:?}",
+                        &text[..text.len().min(20)]
+                    );
+                    for &pat in &[&[7usize][..], &[31][..], &[64][..]] {
+                        assert_eq!(
+                            run(pat, true),
+                            expected,
+                            "failed/zwsp mid-word split mismatch shown={shown} enc={enc:?} pat={pat:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

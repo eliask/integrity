@@ -89,7 +89,11 @@ pub(crate) const SG_LAOO: u8 = 26;
 pub(crate) const SG_OTHER: u8 = 31;
 pub(crate) const SG_COUNT: usize = 32;
 
-/// Non-forked, non-failed word state tracked across a boring run.
+/// Non-forked word state tracked across a boring run.
+///
+/// When `failed` is true, the word has already mixed scripts (in a single-script `sg` state
+/// without an open unspaced fork). The skim may only continue it across same-script letters and
+/// `SKIM_JOIN_WORD` characters, never across a word break or a different script.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BoringWord {
     pub(crate) start: usize,
@@ -103,6 +107,8 @@ pub(crate) struct BoringWord {
     pub(crate) cjk_groups_jpn_only: bool,
     /// For CJK, script of the latest letter: 1 = Hira, 2 = Kana, 3 = Hira|Kana, 4 = Hani.
     pub(crate) cjk_last: u8,
+    /// Whether this word has already failed mixed-script detection.
+    pub(crate) failed: bool,
 }
 
 impl BoringWord {
@@ -115,6 +121,20 @@ impl BoringWord {
             cjk_ps: 0,
             cjk_groups_jpn_only: false,
             cjk_last: 0,
+            failed: false,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn failed(start: usize, last_end: usize, sg: u8) -> Self {
+        Self {
+            start,
+            last_end,
+            sg,
+            cjk_ps: 0,
+            cjk_groups_jpn_only: false,
+            cjk_last: 0,
+            failed: true,
         }
     }
 
@@ -134,6 +154,7 @@ impl BoringWord {
             cjk_ps,
             cjk_groups_jpn_only,
             cjk_last,
+            failed: false,
         }
     }
 }
@@ -1858,6 +1879,100 @@ impl CompiledSkim {
             return BoringRunResult::EMPTY;
         }
         let check_mixed = certs.check_mixed_script;
+        // Fast path for continuing an already-failed single-script word across same-script
+        // boring letters and `SKIM_JOIN_WORD` characters without crossing a word break or
+        // script boundary (which could emit `MixedScriptWord` or open an unspaced fork).
+        if check_mixed
+            && let Some(mut fw) = prior_word
+            && fw.failed
+        {
+            let mut fi = 0usize;
+            let mut fscalars = 0u64;
+            let mut last_letter_rel: Option<usize> = None;
+            let f_sg = fw.sg;
+            while let Some(&bx) = bytes.get(fi) {
+                if bx < 0x80 {
+                    if !certs.ascii_label {
+                        break;
+                    }
+                    if f_sg == SG_LATIN && bx.is_ascii_alphabetic() {
+                        fi += 1;
+                        fscalars += 1;
+                        last_letter_rel = Some(fi);
+                    } else if self.lookup_bmp(u32::from(bx)) == SKIM_JOIN_WORD {
+                        fi += 1;
+                        fscalars += 1;
+                    } else {
+                        break;
+                    }
+                } else if let Some((ch, clen)) = decode_utf8_bmp(bytes, fi) {
+                    let act = self.lookup_bmp(u32::from(ch));
+                    if act == SKIM_LETTER_BASE + f_sg || act == SKIM_INDIC_CONS_BASE + f_sg {
+                        fi += clen;
+                        fscalars += 1;
+                        last_letter_rel = Some(fi);
+                    } else if act == SKIM_JOIN_WORD {
+                        fi += clen;
+                        fscalars += 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            if fi == 0 {
+                return BoringRunResult::EMPTY;
+            }
+            let mut fend = fi;
+            if !at_eof && let Some((_, prev_start)) = prev_utf8_char(bytes, fend) {
+                fend = prev_start;
+                fscalars = fscalars.saturating_sub(1);
+                if let Some(lr) = last_letter_rel
+                    && lr > fend
+                {
+                    // Walk back to the last letter inside `bytes[..fend]`.
+                    let mut p = fend;
+                    last_letter_rel = None;
+                    while p > 0 {
+                        let Some((ch, sp)) = prev_utf8_char(bytes, p) else {
+                            break;
+                        };
+                        let act = self.lookup_bmp(u32::from(ch));
+                        if (ch.is_ascii_alphabetic() && f_sg == SG_LATIN)
+                            || act == SKIM_LETTER_BASE + f_sg
+                            || act == SKIM_INDIC_CONS_BASE + f_sg
+                        {
+                            last_letter_rel = Some(p);
+                            break;
+                        }
+                        p = sp;
+                    }
+                }
+            }
+            if fend == 0 {
+                return BoringRunResult {
+                    consumed: 0,
+                    scanned: fi,
+                    ..BoringRunResult::EMPTY
+                };
+            }
+            if let Some(lr) = last_letter_rel {
+                fw.last_end = base_dec + lr;
+            }
+            let tail = compute_tail_ctx(self, bytes, fend);
+            return BoringRunResult {
+                consumed: fend,
+                scanned: fi,
+                scalars: fscalars,
+                graphemes: fscalars,
+                lf_count: 0,
+                leading_indent_runs: 0,
+                seen_non_ws: true,
+                tail,
+                word: Some(fw),
+            };
+        }
         let rej_dd = certs.reject_double_space;
         let rej_sl = certs.reject_space_lf;
         let rej_lf = certs.reject_lf;
@@ -2088,7 +2203,7 @@ impl CompiledSkim {
                             cluster_start = i - last_ch.len_utf8();
                             mark_run = if lc >= 0xC0 { 3 } else { 0 };
                         }
-                        if check_mixed {
+                        if check_mixed && bytes.get(i).is_some_and(|&b| b >= 0x80) {
                             word =
                                 self.recompute_word_at_end(edition, bytes, base_dec, i, prior_word);
                         }
@@ -2639,32 +2754,81 @@ impl CompiledSkim {
     ) -> Option<BoringWord> {
         let mut pos = end;
         let mut word_start = end;
+        let mut first_letter_start = end;
         let mut last_letter_end: Option<usize> = None;
+        let mut seen_non_ascii_word = false;
         while pos > 0 {
+            let Some(&b) = bytes.get(pos - 1) else {
+                break;
+            };
+            if b < 0x80 {
+                if b.is_ascii_alphabetic() {
+                    word_start = pos - 1;
+                    first_letter_start = pos - 1;
+                    if last_letter_end.is_none() {
+                        last_letter_end = Some(pos);
+                    }
+                    pos -= 1;
+                    continue;
+                }
+                if self.lookup_bmp(u32::from(b)) == SKIM_JOIN_WORD {
+                    word_start = pos - 1;
+                    pos -= 1;
+                    continue;
+                }
+                break;
+            }
             let (ch, start_pos) = prev_utf8_char(bytes, pos)?;
             let act = self.lookup_bmp(u32::from(ch));
             match act {
                 SKIM_NEUTRAL_MARK | SKIM_HANGUL_SYL | 32..=255 => {
+                    seen_non_ascii_word = true;
                     word_start = start_pos;
-                    if act != SKIM_NEUTRAL_MARK
-                        && act < SKIM_SIMPLE_MARK_BASE
-                        && last_letter_end.is_none()
-                    {
-                        last_letter_end = Some(pos);
+                    if act != SKIM_NEUTRAL_MARK && act < SKIM_SIMPLE_MARK_BASE {
+                        first_letter_start = start_pos;
+                        if last_letter_end.is_none() {
+                            last_letter_end = Some(pos);
+                        }
                     }
                     pos = start_pos;
                 }
                 SKIM_JOIN_WORD => {
+                    seen_non_ascii_word = true;
                     word_start = start_pos;
                     pos = start_pos;
                 }
                 SKIM_GREEK_DUAL => {
                     // Caller never leaves a trailing Greek dual; treat it as transparent inside word.
+                    seen_non_ascii_word = true;
                     word_start = start_pos;
                     pos = start_pos;
                 }
                 _ => break,
             }
+        }
+        if pos == 0
+            && let Some(pw) = prior_word
+            && pw.failed
+        {
+            return Some(BoringWord {
+                last_end: last_letter_end.map_or(pw.last_end, |e| base_dec + e),
+                ..pw
+            });
+        }
+        if !seen_non_ascii_word
+            && let Some(le) = last_letter_end
+            && (pos > 0
+                || prior_word.is_none()
+                || prior_word.is_some_and(|w| !w.failed && w.sg == SG_LATIN))
+        {
+            let start = if pos == 0
+                && let Some(pw) = prior_word
+            {
+                pw.start
+            } else {
+                base_dec + first_letter_start
+            };
+            return Some(BoringWord::simple(start, base_dec + le, SG_LATIN));
         }
         if pos == 0 && prior_word.is_some() {
             let mut w = prior_word;
@@ -3004,6 +3168,13 @@ fn step_boring_word(
     ch: char,
 ) -> bool {
     if let Some(w) = word.as_mut() {
+        if w.failed {
+            if sg != w.sg {
+                return false;
+            }
+            w.last_end = end;
+            return true;
+        }
         if !word_sg_compat(w.sg, sg) {
             return false;
         }
