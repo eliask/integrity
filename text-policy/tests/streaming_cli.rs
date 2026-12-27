@@ -848,64 +848,120 @@ fn jobs_reorder_buffer_at_its_limits() {
     );
 }
 
-/// The peak resident memory of a run in KiB, from the child's `VmHWM`, read until it ends, with
-/// its exit status; the reports go to `/dev/null`.
-#[cfg(target_os = "linux")]
-fn peak_rss_kib(dir: &Path, args: &[&str]) -> (Option<i32>, u64) {
-    let mut child = Command::new(BIN)
+fn run_reorder_stats(
+    dir: &Path,
+    stats_path: &Path,
+    args: &[&str],
+) -> (Option<i32>, std::collections::BTreeMap<String, usize>) {
+    let status = Command::new(BIN)
         .args(args)
+        .env("INTEGRITY_REORDER_STATS_FILE", stats_path)
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
+        .status()
         .unwrap();
-    let status = format!("/proc/{}/status", child.id());
-    let mut peak = 0;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-    while child.try_wait().unwrap().is_none() {
-        if let Some(kib) = fs::read_to_string(&status).ok().and_then(|text| {
-            let line = text.lines().find(|line| line.starts_with("VmHWM:"))?;
-            line.split_whitespace().nth(1)?.parse::<u64>().ok()
-        }) {
-            peak = peak.max(kib);
-        }
-        assert!(std::time::Instant::now() < deadline, "{args:?} did not end");
-        std::thread::sleep(std::time::Duration::from_millis(5));
+    let text = fs::read_to_string(stats_path).unwrap();
+    let mut map = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let (k, v) = line.split_once('=').unwrap();
+        map.insert(k.to_owned(), v.parse::<usize>().unwrap());
     }
-    (child.wait().unwrap().code(), peak)
+    (status.code(), map)
 }
 
-/// `--jobs` holds what its reorder budget allows, whatever the number of large reports: each
-/// worker one result, 16 MiB of finished ones and the one past it. Before, every buffer that had
-/// held a large report was kept for reuse and a worker held a batch of results, so 48 reports of
-/// 2.4 MB took 86 MiB more than `--jobs 1`.
-#[cfg(target_os = "linux")]
+fn assert_reorder_bounds(
+    label: &str,
+    stats: &std::collections::BTreeMap<String, usize>,
+    expected_slots: usize,
+) {
+    let max_pending_bytes = stats["max_pending_bytes"];
+    let max_pending_slots = stats["max_pending_slots"];
+    let local_result_bytes = stats["local_result_bytes"];
+    let batch_max = stats["batch_max"];
+    let jobs = stats["jobs"];
+    let peak_pending_bytes = stats["peak_pending_bytes"];
+    let peak_buffered_bytes = stats["peak_buffered_bytes"];
+    let peak_held_bytes = stats["peak_held_bytes"];
+    let peak_pending_slots = stats["peak_pending_slots"];
+    let max_slot_bytes = stats["max_slot_bytes"];
+    let total_slots = stats["total_slots"];
+    assert_eq!(total_slots, expected_slots, "{label}: slot count mismatch");
+    let max_buffered = max_pending_bytes + jobs * (max_slot_bytes + local_result_bytes);
+    let max_held = max_pending_bytes + jobs * (max_slot_bytes + local_result_bytes);
+    let max_slots = max_pending_slots + jobs * batch_max;
+    assert!(
+        peak_pending_slots <= max_slots,
+        "{label}: peak_pending_slots={peak_pending_slots} > {max_slots} ({stats:?})"
+    );
+    assert!(
+        peak_pending_bytes <= max_buffered,
+        "{label}: peak_pending_bytes={peak_pending_bytes} > {max_buffered} ({stats:?})"
+    );
+    assert!(
+        peak_buffered_bytes <= max_buffered,
+        "{label}: peak_buffered_bytes={peak_buffered_bytes} > {max_buffered} ({stats:?})"
+    );
+    assert!(
+        peak_held_bytes <= max_held,
+        "{label}: peak_held_bytes={peak_held_bytes} > {max_held} ({stats:?})"
+    );
+}
+
+/// `--jobs` holds what its reorder budget allows, whatever the number of large reports: the
+/// reorder buffer plus the writer's drained batch never exceeds the budget plus one in-flight
+/// result per worker. Measured deterministically with the binary's internal byte counters rather
+/// than process RSS, which depends on allocator arena retention and concurrent host load.
 #[test]
 fn jobs_memory_stays_within_the_reorder_budget() {
     let dir = TempDir::new("jobs-memory");
     fs::write(dir.path().join("large.txt"), "a\u{200B}b\n".repeat(8_000)).unwrap();
+    fs::write(dir.path().join("slow.txt"), "a\u{00E9}b ".repeat(400_000)).unwrap();
     fs::write(dir.path().join("tiny.txt"), "ok\n").unwrap();
-    let list = format!("large.txt\n{}", "tiny.txt\n".repeat(20)).repeat(48);
-    fs::write(dir.path().join("list.txt"), list).unwrap();
-    let args = [
-        "--format",
-        "jsonl",
-        "--findings",
-        "100000",
-        "--files-from",
-        "list.txt",
-    ];
-    let (one_code, one) = peak_rss_kib(dir.path(), &[&args[..], &["--jobs", "1"]].concat());
-    let (four_code, four) = peak_rss_kib(dir.path(), &[&args[..], &["--jobs", "4"]].concat());
-    assert_eq!((one_code, four_code), (Some(1), Some(1)));
-    // Four results of at most 4 MiB in progress, 16 MiB finished and one more, and the workers'
-    // read buffers and stacks.
-    let allowed = 4 * 4096 + 16_384 + 4096 + 4096;
-    assert!(
-        four < one + allowed,
-        "--jobs 4 peaked at {four} KiB, --jobs 1 at {one} KiB; allowed {allowed} KiB more"
+
+    // Case 1: Original mixed list of 48 large reports interleaved with tiny files.
+    let list_mixed = format!("large.txt\n{}", "tiny.txt\n".repeat(20)).repeat(48);
+    fs::write(dir.path().join("list-mixed.txt"), list_mixed).unwrap();
+    let stats_mixed = dir.path().join("stats-mixed.txt");
+    let (code_mixed, sm) = run_reorder_stats(
+        dir.path(),
+        &stats_mixed,
+        &[
+            "--format",
+            "jsonl",
+            "--findings",
+            "100000",
+            "--jobs",
+            "4",
+            "--files-from",
+            "list-mixed.txt",
+        ],
     );
+    assert_eq!(code_mixed, Some(1));
+    assert_reorder_bounds("mixed", &sm, 48 * 21);
+
+    // Case 2: Adversarial slow-first file followed by 32 consecutive large reports (> 60 MiB
+    // total output, well above the 16 MiB reorder budget).
+    let list_adv = format!("slow.txt\n{}", "large.txt\n".repeat(32));
+    fs::write(dir.path().join("list-adv.txt"), list_adv).unwrap();
+    let stats_adv = dir.path().join("stats-adv.txt");
+    let (code_adv, sa) = run_reorder_stats(
+        dir.path(),
+        &stats_adv,
+        &[
+            "--format",
+            "jsonl",
+            "--findings",
+            "100000",
+            "--jobs",
+            "4",
+            "--files-from",
+            "list-adv.txt",
+        ],
+    );
+    assert_eq!(code_adv, Some(1));
+    assert_reorder_bounds("adversarial", &sa, 33);
 }
 
 /// Spawn `timeout 120 <cmd>` via Python `os.wait4` to capture exact child `ru_maxrss` (KiB).
