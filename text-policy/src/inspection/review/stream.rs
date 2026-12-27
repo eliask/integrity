@@ -2136,14 +2136,6 @@ enum ZwnjSideKind {
     Blocker,
 }
 
-/// One of the latest scalars as the non-joiner test reads it: its side kind, or the scalar, whose
-/// kind is worked out only if a U+200C comes within reach.
-#[derive(Clone, Copy)]
-enum ZwnjLeft {
-    Kind(ZwnjSideKind),
-    Scalar(char),
-}
-
 /// RLE-compressed contiguous run of `U+200C` scalars tracking `non_joiner_after_virama` and
 /// `non_joiner_in_arabic` context chunk-invariantly in O(1) memory.
 #[derive(Clone, Copy)]
@@ -2539,9 +2531,6 @@ struct ReviewState {
     last_char: Option<char>,
     last_tail: [Option<char>; 3],
     prev_non_mark: Option<char>,
-    prev_non_mark_is_ld: bool,
-    prev_non_mark_is_letter: bool,
-    prev_non_mark_is_non_cjk_ld: bool,
     cjk_scripts: bounded_unicode::ScriptSet,
     /// The edition's raw `Arab` script value, which a letter's `Script_Extensions` may name.
     arabic_raw: Option<usize>,
@@ -2564,10 +2553,6 @@ struct ReviewState {
     // ZWNJ boundary tracker.
     /// The latest scalar other than U+200C, whose being a virama a U+200C after it reads.
     prev_non_zwnj: Option<char>,
-    /// A ring of the latest scalars, oldest at `zwnj_left_head`.
-    zwnj_left_win: [ZwnjLeft; NON_JOINER_REACH + 1],
-    zwnj_left_head: usize,
-    zwnj_left_len: usize,
     zwnj_runs: VecDeque<ZwnjBoundaryRun>,
     zwnj_runs_cap: usize,
     pending_zwnj_debris: VecDeque<StreamFinding>,
@@ -2608,6 +2593,7 @@ struct ReviewState {
     open_wide_tracks: [Option<OpenWideTrack>; 8],
     word_b_prev_track: Option<OpenWideTrack>,
     open_wide_any: bool,
+    wide_starts_full: bool,
     recent_narrow_locs: [(usize, usize, ReviewClass, Reason); 16],
     recent_narrow_head: usize,
     recent_narrow_len: usize,
@@ -2801,9 +2787,6 @@ impl ReviewStream {
                 last_char: None,
                 last_tail: [None; 3],
                 prev_non_mark: None,
-                prev_non_mark_is_ld: false,
-                prev_non_mark_is_letter: false,
-                prev_non_mark_is_non_cjk_ld: false,
                 cjk_scripts: edition.tables().scripts.cjk,
                 arabic_raw: edition
                     .unicode()
@@ -2821,9 +2804,6 @@ impl ReviewStream {
                 last_dir_run: None,
                 pending_boring_word: None,
                 prev_non_zwnj: None,
-                zwnj_left_win: [ZwnjLeft::Kind(ZwnjSideKind::Blocker); NON_JOINER_REACH + 1],
-                zwnj_left_head: 0,
-                zwnj_left_len: 0,
                 zwnj_runs: VecDeque::new(),
                 zwnj_runs_cap: 0,
                 pending_zwnj_debris: VecDeque::new(),
@@ -2856,6 +2836,7 @@ impl ReviewStream {
                 open_wide_tracks: [None; 8],
                 word_b_prev_track: None,
                 open_wide_any: false,
+                wide_starts_full: false,
                 recent_narrow_locs: [(0, 0, ReviewClass::Layout, Reason::Tab); 16],
                 recent_narrow_head: 0,
                 recent_narrow_len: 0,
@@ -3414,31 +3395,28 @@ impl ReviewStream {
             let mut open = dispatcher.open_wide_starts();
             while let Some(scalar) = chars.next() {
                 crate::scan_meter::examined!(scalar.len_utf8());
-                open = Self::step_scalar_tier2_parts(scalar, open, state, dispatcher, storage)?;
+                open = Self::step_scalar_tier2_parts(scalar, &open, state, dispatcher, storage)?;
                 let rem = chars.as_str();
-                if rem.len() >= SKIM_REENTER_MIN && text.len() - rem.len() >= skim_from {
-                    // Flush settled narrow and wide findings so a rare finding does not lock out
-                    // the skim for the rest of a 256 KiB chunk.
-                    if (!state.narrow_queue.is_empty() || state.narrow_group.is_some())
-                        && dispatcher.min_narrow_pending_start().is_none()
-                    {
-                        let wm = state.narrow_watermark(dispatcher);
-                        let mut acct = Accounting::new(Some(storage));
-                        state.flush_safe_narrow_wm(false, wm, &mut acct)?;
-                    }
-                    if !state.wide_queue.is_empty() || state.wide_group.is_some() {
-                        let before_busy =
-                            !state.wide_queue.is_empty() || state.wide_group.is_some();
+                if dispatcher.can_maybe_reenter_review_skim()
+                    && rem.len() >= SKIM_REENTER_MIN
+                    && text.len() - rem.len() >= skim_from
+                {
+                    if state.wide_queue.is_empty() && state.wide_group.is_some() {
                         let mut acct = Accounting::new(Some(storage));
                         state.flush_safe_wide(false, true, &mut acct)?;
                         #[cfg(test)]
-                        if before_busy && state.wide_queue.is_empty() && state.wide_group.is_none()
-                        {
+                        if state.wide_queue.is_empty() && state.wide_group.is_none() {
                             REVIEW_WIDE_FLUSH_REENTER_HITS
                                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
-                        #[cfg(not(test))]
-                        let _ = before_busy;
+                    } else if !state.wide_queue.is_empty() {
+                        let mut acct = Accounting::new(Some(storage));
+                        state.flush_safe_wide(false, true, &mut acct)?;
+                        #[cfg(test)]
+                        if state.wide_queue.is_empty() && state.wide_group.is_none() {
+                            REVIEW_WIDE_FLUSH_REENTER_HITS
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
                     }
                     if Self::skim_entry_word_parts(
                         state,
@@ -3479,31 +3457,20 @@ impl ReviewStream {
         let mut open = dispatcher.open_wide_starts();
         while let Some(scalar) = chars.next() {
             crate::scan_meter::examined!(scalar.len_utf8());
-            open = Self::step_scalar_tier2_parts(scalar, open, state, dispatcher, storage)?;
+            open = Self::step_scalar_tier2_parts(scalar, &open, state, dispatcher, storage)?;
             let stepped = chunk.len() - chars.as_str().len();
             let tail_len = rem.len().saturating_sub(stepped);
             if tail_len >= SKIM_REENTER_MIN {
-                if pos + stepped >= skim_from {
-                    if (!state.narrow_queue.is_empty() || state.narrow_group.is_some())
-                        && dispatcher.min_narrow_pending_start().is_none()
-                    {
-                        let wm = state.narrow_watermark(dispatcher);
-                        let mut acct = Accounting::new(Some(storage));
-                        state.flush_safe_narrow_wm(false, wm, &mut acct)?;
-                    }
-                    if !state.wide_queue.is_empty() || state.wide_group.is_some() {
-                        let before_busy =
-                            !state.wide_queue.is_empty() || state.wide_group.is_some();
-                        let mut acct = Accounting::new(Some(storage));
-                        state.flush_safe_wide(false, true, &mut acct)?;
-                        #[cfg(test)]
-                        if before_busy && state.wide_queue.is_empty() && state.wide_group.is_none()
-                        {
-                            REVIEW_WIDE_FLUSH_REENTER_HITS
-                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        }
-                        #[cfg(not(test))]
-                        let _ = before_busy;
+                if pos + stepped >= skim_from
+                    && dispatcher.can_maybe_reenter_review_skim()
+                    && (!state.wide_queue.is_empty() || state.wide_group.is_some())
+                {
+                    let mut acct = Accounting::new(Some(storage));
+                    state.flush_safe_wide(false, true, &mut acct)?;
+                    #[cfg(test)]
+                    if state.wide_queue.is_empty() && state.wide_group.is_none() {
+                        REVIEW_WIDE_FLUSH_REENTER_HITS
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
                 if let Some(full_tail) = rem.get(stepped..)
@@ -3518,6 +3485,7 @@ impl ReviewStream {
                     return Ok((stepped + bulk, true));
                 }
                 if pos + stepped >= skim_from
+                    && dispatcher.can_maybe_reenter_review_skim()
                     && Self::skim_entry_word_parts(
                         state,
                         dispatcher,
@@ -3601,15 +3569,20 @@ impl ReviewStream {
     /// is the starts after it.
     fn step_scalar_tier2_parts(
         scalar: char,
-        prev_open: OpenWideStarts,
+        prev_open: &OpenWideStarts,
         state: &mut ReviewState,
         dispatcher: &mut FusedDispatcher<'static>,
         storage: &mut StorageAccount,
     ) -> Result<OpenWideStarts, Exhaustion> {
+        let is_ascii = scalar.is_ascii();
         let at = state.dec_offset;
-        let len_utf8 = scalar.len_utf8();
+        let len_utf8 = if is_ascii { 1 } else { scalar.len_utf8() };
         let end = at + len_utf8;
-        let len_utf16 = scalar.len_utf16() as u64;
+        let len_utf16 = if is_ascii {
+            1u64
+        } else {
+            scalar.len_utf16() as u64
+        };
         let len_orig = if state.is_utf8 {
             len_utf8 as u64
         } else {
@@ -3646,33 +3619,35 @@ impl ReviewStream {
         // Update cumulative tag payload and VS byte counts, plus inv_tag_cache, before dispatch.
         // Only TagPayload scalars (U+E0020..=U+E007E) belong in inv_tag_cache; U+E0001 and
         // U+E007F are separate scalars and must not extend a TagPayload span.
-        let tag_ascii = tag_payload_ascii(scalar);
-        if let Some(a) = tag_ascii {
-            state.cum_tag_payloads = state.cum_tag_payloads.saturating_add(1);
-            match &mut state.inv_tag_cache {
-                Some((info, tp, last_end)) if *last_end == snap.dec_start => {
-                    info.push_scalar(scalar);
-                    tp.push(a);
-                    *last_end = snap.dec_end;
-                }
-                slot => {
-                    let mut tp = TagPrefix::new(snap.tag_idx);
-                    tp.push(a);
-                    *slot = Some((StartInfo::from_snap(snap), tp, snap.dec_end));
+        let (tag_ascii, vs_b) = if is_ascii {
+            (None, None)
+        } else {
+            let ta = tag_payload_ascii(scalar);
+            if let Some(a) = ta {
+                state.cum_tag_payloads = state.cum_tag_payloads.saturating_add(1);
+                match &mut state.inv_tag_cache {
+                    Some((info, tp, last_end)) if *last_end == snap.dec_start => {
+                        info.push_scalar(scalar);
+                        tp.push(a);
+                        *last_end = snap.dec_end;
+                    }
+                    slot => {
+                        let mut tp = TagPrefix::new(snap.tag_idx);
+                        tp.push(a);
+                        *slot = Some((StartInfo::from_snap(snap), tp, snap.dec_end));
+                    }
                 }
             }
-        }
-        let vs_b = vs_byte(scalar);
-        if vs_b.is_some() {
-            state.cum_vs_bytes = state.cum_vs_bytes.saturating_add(1);
-        }
+            let vb = vs_byte(scalar);
+            if vb.is_some() {
+                state.cum_vs_bytes = state.cum_vs_bytes.saturating_add(1);
+            }
+            (ta, vb)
+        };
 
         // Save pre-step state.
         let prev_outer_ws_open = prev_open.outer_ws.is_some();
         let prev_non_mark = state.prev_non_mark;
-        let prev_non_mark_is_ld = state.prev_non_mark_is_ld;
-        let prev_non_mark_is_letter = state.prev_non_mark_is_letter;
-        let prev_non_mark_is_non_cjk_ld = state.prev_non_mark_is_non_cjk_ld;
 
         // Update outer_ws line-ending tracker.
         if !prev_outer_ws_open && matches!(scalar, '\n' | '\r') {
@@ -3694,7 +3669,7 @@ impl ReviewStream {
 
         // Update PendingLeadingBom before dispatch so leading 0..3 events merge into it or read
         // the resolved `leading_bom_is_shebang`.
-        if at == 0 && scalar == '\u{FEFF}' {
+        if !is_ascii && at == 0 && scalar == '\u{FEFF}' {
             state.pending_bom = Some(PendingLeadingBom {
                 orig_end,
                 rules: 0,
@@ -3754,8 +3729,8 @@ impl ReviewStream {
 
         // Update DirMarkRun before dispatch so DIRECTION_MARKS_V1 / PASTE_DEBRIS_V1 events
         // emitted during this scalar attach directly to the open or just-closed run.
-        if is_direction_mark(scalar) {
-            state.push_dir_mark(scalar, snap, prev_non_mark_is_ld, &mut acct)?;
+        if !is_ascii && is_direction_mark(scalar) {
+            state.push_dir_mark(scalar, snap, &mut acct)?;
         } else if state.dir_mark_run.is_some() {
             let after_ld = matches!(
                 state.edition.unicode().major_category(scalar),
@@ -3798,8 +3773,6 @@ impl ReviewStream {
                     span.end,
                     kind,
                     prev_non_mark,
-                    prev_non_mark_is_letter,
-                    prev_non_mark_is_non_cjk_ld,
                     Some(scalar),
                     false,
                     a,
@@ -3827,21 +3800,27 @@ impl ReviewStream {
 
         // Update DelayedWindow after dispatch so every deferred matcher's window is covered
         // without missing its opening scalar or dropping intermediate runs.
-        state.delayed.sync_after_scalar(
-            post_open.delayed_snap_start,
-            &state.recent,
-            state.recent_head,
-            state.recent_len,
-            snap,
-            &mut acct,
-        )?;
+        if post_open.delayed_snap_start.is_some()
+            || !state.delayed.is_empty()
+            || state.delayed.segs_cap > 16
+            || state.delayed.text_cap > 4096
+        {
+            state.delayed.sync_after_scalar(
+                post_open.delayed_snap_start,
+                &state.recent,
+                state.recent_head,
+                state.recent_len,
+                snap,
+                &mut acct,
+            )?;
+        }
 
         // Update active wide start infos and word buffers.
-        state.update_wide_starts_after_scalar(scalar, facts, snap, tag_ascii, prev_open, post_open);
+        state
+            .update_wide_starts_after_scalar(scalar, facts, snap, tag_ascii, prev_open, &post_open);
 
-        // Update ZWNJ boundary tracker. Neither the window nor the latest non-joiner has changed
-        // since the step began.
-        if scalar == '\u{200C}' {
+        // Update ZWNJ boundary tracker.
+        if !is_ascii && scalar == '\u{200C}' {
             if let Some(last) = state.zwnj_runs.back_mut()
                 && last.dec_end == at
             {
@@ -3860,39 +3839,40 @@ impl ReviewStream {
                 acct.push_tracked_deque(&mut state.zwnj_runs, &mut state.zwnj_runs_cap, run)?;
             }
         } else {
-            let side_kind = state
-                .zwnj_runs
-                .iter()
-                .any(|run| run.right_arabic.is_none())
-                .then(|| state.zwnj_side_kind(scalar, facts));
-            for run in &mut state.zwnj_runs {
-                if run.right_arabic.is_some() {
-                    continue;
-                }
-                let Some(side_kind) = side_kind else {
-                    break;
-                };
-                match side_kind {
-                    ZwnjSideKind::ArabicLetter => {
-                        run.right_arabic = Some(Some(true));
+            if !state.zwnj_runs.is_empty() {
+                let side_kind = state
+                    .zwnj_runs
+                    .iter()
+                    .any(|run| run.right_arabic.is_none())
+                    .then(|| state.zwnj_side_kind(scalar, facts));
+                for run in &mut state.zwnj_runs {
+                    if run.right_arabic.is_some() {
+                        continue;
                     }
-                    ZwnjSideKind::OtherLetter => {
-                        run.right_arabic = Some(Some(false));
-                    }
-                    ZwnjSideKind::Blocker => {
-                        run.right_arabic = Some(None);
-                    }
-                    ZwnjSideKind::Passed => {
-                        run.right_dist = run.right_dist.saturating_add(1);
-                        if usize::from(run.right_dist) > NON_JOINER_REACH {
+                    let Some(side_kind) = side_kind else {
+                        break;
+                    };
+                    match side_kind {
+                        ZwnjSideKind::ArabicLetter => {
+                            run.right_arabic = Some(Some(true));
+                        }
+                        ZwnjSideKind::OtherLetter => {
+                            run.right_arabic = Some(Some(false));
+                        }
+                        ZwnjSideKind::Blocker => {
                             run.right_arabic = Some(None);
+                        }
+                        ZwnjSideKind::Passed => {
+                            run.right_dist = run.right_dist.saturating_add(1);
+                            if usize::from(run.right_dist) > NON_JOINER_REACH {
+                                run.right_arabic = Some(None);
+                            }
                         }
                     }
                 }
             }
             state.prev_non_zwnj = Some(scalar);
         }
-        state.push_zwnj_left(ZwnjLeft::Scalar(scalar));
         if !state.pending_zwnj_debris.is_empty() || state.pending_zwnj_debris_cap > 16 {
             state.drain_pending_zwnj_debris(false, &mut acct)?;
         }
@@ -3900,33 +3880,32 @@ impl ReviewStream {
         // Update prev_non_mark.
         if !facts.is_mark() {
             state.prev_non_mark = Some(scalar);
-            state.prev_non_mark_is_ld = matches!(
-                facts.major_category(),
-                MajorCategory::Letter | MajorCategory::Number
-            );
-            state.prev_non_mark_is_letter = facts.major_category() == MajorCategory::Letter;
-            state.prev_non_mark_is_non_cjk_ld =
-                state.is_non_cjk_letter_or_decimal_digit(scalar, facts);
         }
 
-        // Run SCAN on this scalar.
-        let compatibility_note = dispatcher.is_compatibility_note(scalar);
-        state.handle_scan_scalar(scalar, facts, snap, vs_b, compatibility_note, &mut acct)?;
+        // Run SCAN on this scalar (printable ASCII never triggers SCAN).
+        if !(scalar >= ' ' && scalar <= '~') {
+            let compatibility_note = if is_ascii {
+                false
+            } else {
+                dispatcher.is_compatibility_note(scalar)
+            };
+            state.handle_scan_scalar(scalar, facts, snap, vs_b, compatibility_note, &mut acct)?;
+        }
 
         // Drain wide findings emitted during this scalar AFTER all same-scalar narrow events
         // (including delayed rule events, dir marks, styled chars, ZWNJ debris, and SCAN) have
         // entered `narrow_queue` and flipped `pending_outer_ws.narrow_seen` if needed.
-        if !state.pending_eof_wide.is_empty() {
+        if !state.pending_eof_wide.is_empty() || state.pending_eof_wide_cap > 16 {
             let wm_before_wide = state.narrow_watermark(dispatcher);
             while let Some((rule, wf)) = state.pending_eof_wide.pop_front() {
                 state.finish_wide_finding(rule, wf, false, wm_before_wide, &mut acct)?;
             }
-        }
-        if state.pending_eof_wide_cap > 16 {
-            acct.release_tracked_deque(
-                &mut state.pending_eof_wide,
-                &mut state.pending_eof_wide_cap,
-            );
+            if state.pending_eof_wide_cap > 16 {
+                acct.release_tracked_deque(
+                    &mut state.pending_eof_wide,
+                    &mut state.pending_eof_wide_cap,
+                );
+            }
         }
 
         // Record PendingOuterWs start when OuterWhitespaceMachine opens, and resolve it
@@ -3950,14 +3929,24 @@ impl ReviewStream {
         }
 
         // Refresh open_wide_tracks and drain safe sweep-line items.
-        state.refresh_open_wide_tracks(prev_open, post_open);
+        if prev_open != &post_open {
+            state.refresh_open_wide_tracks(prev_open, &post_open);
+        }
         if !state.sweep_is_idle() {
             let wm = state.narrow_watermark(dispatcher);
             state.flush_safe_narrow_wm(false, wm, &mut acct)?;
             state.drain_pending_wide_patches(false, wm, &mut acct)?;
             state.flush_safe_wide(false, false, &mut acct)?;
         }
-        state.prune_zwnj_and_extras(&mut acct);
+        if !state.zwnj_runs.is_empty()
+            || state.zwnj_runs_cap > 16
+            || !state.narrow_extras.is_empty()
+            || state.narrow_extras_cap > 16
+            || !state.wide_extras.is_empty()
+            || state.wide_extras_cap > 16
+        {
+            state.prune_zwnj_and_extras(&mut acct);
+        }
         Ok(post_open)
     }
 
@@ -4006,8 +3995,6 @@ impl ReviewStream {
 
         // Finish all FusedDispatcher rule machines directly into ReviewState (zero intermediate Vec!).
         let prev_non_mark = state.prev_non_mark;
-        let prev_non_mark_is_letter = state.prev_non_mark_is_letter;
-        let prev_non_mark_is_non_cjk_ld = state.prev_non_mark_is_non_cjk_ld;
         self.dispatcher
             .finish(&mut acct, &mut |matcher, event, a| {
                 let (PolicyMatcher::Rule(rule), Event::Complete { span, kind, .. }) =
@@ -4021,8 +4008,6 @@ impl ReviewStream {
                     span.end,
                     kind,
                     prev_non_mark,
-                    prev_non_mark_is_letter,
-                    prev_non_mark_is_non_cjk_ld,
                     None,
                     true,
                     a,
@@ -4254,6 +4239,7 @@ impl ReviewState {
             return (0, res.scanned);
         };
         let mut same_word_cont: Option<BoringWord> = None;
+        self.wide_starts_full = false;
         if let Some(pw) = prior_word {
             if let Some(bw) = res.word
                 && bw.start == pw.start
@@ -4407,9 +4393,13 @@ impl ReviewState {
                 && !wbytes.is_empty()
             {
                 debug_assert!(!wbytes.contains(&b'\n'));
-                let word_scalars = wbytes.iter().filter(|&&b| (b & 0xC0) != 0x80).count() as u64;
-                let word_utf16 = word_scalars
-                    .saturating_add(wbytes.iter().filter(|&&b| (b & 0xF8) == 0xF0).count() as u64);
+                // CompiledSkim only skims BMP scalars, so UTF-16 code units equal scalar count.
+                let word_scalars = if w_rel == 0 && w_end_rel == consumed {
+                    count_u64
+                } else {
+                    wbytes.iter().filter(|&&b| (b & 0xC0) != 0x80).count() as u64
+                };
+                let word_utf16 = word_scalars;
                 let w_line = new_line;
                 let w_col = new_col.saturating_sub(word_scalars);
                 let w_scalar_idx = base_scalar
@@ -4492,7 +4482,7 @@ impl ReviewState {
             tail_start = s;
             tail_scalars += 1;
         }
-        let (mut t_line, mut t_col) = if slice[tail_start..].contains(&b'\n') {
+        let (mut t_line, mut t_col) = if lf_total > 0 && slice[tail_start..].contains(&b'\n') {
             let lfs_in_tail = slice[tail_start..].iter().filter(|&&b| b == b'\n').count() as u64;
             let tl = new_line.saturating_sub(lfs_in_tail);
             let tc = if let Some(last_lf) = slice[..tail_start].iter().rposition(|&b| b == b'\n') {
@@ -4534,7 +4524,6 @@ impl ReviewState {
                     vs_idx: self.cum_vs_bytes,
                 };
                 self.push_recent(snap);
-                self.push_zwnj_left(ZwnjLeft::Scalar(ch));
                 cur_dec += clen;
                 cur_orig = cur_orig.saturating_add(lo);
                 cur_sidx = cur_sidx.saturating_add(1);
@@ -4569,7 +4558,6 @@ impl ReviewState {
             self.open_wide_any = true;
         }
         let last_ch = tail_ctx.last_char;
-        let last_facts = ScalarFacts::of(self.edition, last_ch);
         self.dec_offset = base_dec + consumed;
         self.orig_offset = if self.is_utf8 {
             base_orig.saturating_add(consumed as u64)
@@ -4588,13 +4576,6 @@ impl ReviewState {
         self.last_char = Some(last_ch);
         self.last_tail = tail_ctx.last3;
         self.prev_non_mark = Some(last_ch);
-        self.prev_non_mark_is_ld = matches!(
-            last_facts.major_category(),
-            MajorCategory::Letter | MajorCategory::Number
-        );
-        self.prev_non_mark_is_letter = last_facts.major_category() == MajorCategory::Letter;
-        self.prev_non_mark_is_non_cjk_ld =
-            self.is_non_cjk_letter_or_decimal_digit(last_ch, last_facts);
         self.prev_non_zwnj = Some(last_ch);
         (consumed, res.scanned)
     }
@@ -5016,6 +4997,7 @@ impl ReviewState {
             self.open_wide_tracks[6] = None;
             self.open_wide_any = false;
         }
+        self.wide_starts_full = false;
 
         let slice = &bytes[..total_bytes];
         let tail_target =
@@ -5031,7 +5013,7 @@ impl ReviewState {
             tail_start = s;
             tail_scalars += 1;
         }
-        let (mut t_line, mut t_col) = if slice[tail_start..].contains(&b'\n') {
+        let (mut t_line, mut t_col) = if total_lines > 0 && slice[tail_start..].contains(&b'\n') {
             let lfs_in_tail = slice[tail_start..].iter().filter(|&&b| b == b'\n').count() as u64;
             let tl = line.saturating_sub(lfs_in_tail);
             let tc = if let Some(last_lf) = slice[..tail_start].iter().rposition(|&b| b == b'\n') {
@@ -5078,7 +5060,6 @@ impl ReviewState {
                     tag_idx: self.cum_tag_payloads,
                     vs_idx: self.cum_vs_bytes,
                 });
-                self.push_zwnj_left(ZwnjLeft::Scalar(ch));
                 if l3_len < 3 {
                     l3[l3_len] = Some(ch);
                     l3_len += 1;
@@ -5131,9 +5112,6 @@ impl ReviewState {
             _ => self.last_tail,
         };
         self.prev_non_mark = Some(last_ch);
-        self.prev_non_mark_is_ld = last_ch.is_ascii_alphanumeric();
-        self.prev_non_mark_is_letter = last_ch.is_ascii_alphabetic();
-        self.prev_non_mark_is_non_cjk_ld = last_ch.is_ascii_alphanumeric();
         self.prev_non_zwnj = Some(last_ch);
         total_bytes
     }
@@ -5173,6 +5151,7 @@ impl ReviewState {
                 quiet_nj_end: None,
             });
             self.open_wide_any = true;
+            self.wide_starts_full = false;
         }
     }
 
@@ -5188,33 +5167,20 @@ impl ReviewState {
         }
     }
 
-    fn push_zwnj_left(&mut self, entry: ZwnjLeft) {
-        let cap = self.zwnj_left_win.len();
-        if self.zwnj_left_len < cap {
-            self.zwnj_left_win[(self.zwnj_left_head + self.zwnj_left_len) % cap] = entry;
-            self.zwnj_left_len += 1;
-        } else {
-            self.zwnj_left_win[self.zwnj_left_head] = entry;
-            self.zwnj_left_head = (self.zwnj_left_head + 1) % cap;
-        }
-    }
-
     fn prev_non_zwnj_is_virama(&self) -> bool {
         self.prev_non_zwnj
             .is_some_and(|scalar| matchers::context::is_virama(self.edition, scalar))
     }
 
     fn current_zwnj_left(&self) -> (Option<bool>, u8) {
-        let cap = self.zwnj_left_win.len();
         let mut dist = 0u8;
-        for back in 1..=self.zwnj_left_len {
-            let entry = self.zwnj_left_win[(self.zwnj_left_head + self.zwnj_left_len - back) % cap];
-            let kind = match entry {
-                ZwnjLeft::Kind(kind) => kind,
-                ZwnjLeft::Scalar(scalar) => {
-                    self.zwnj_side_kind(scalar, ScalarFacts::of(self.edition, scalar))
-                }
-            };
+        // The newest slot in `self.recent` holds the U+200C just pushed in this step; walk up to
+        // `NON_JOINER_REACH + 1` earlier entries strictly before it.
+        let max_back = self.recent_len.min(NON_JOINER_REACH + 2);
+        for back in 2..=max_back {
+            let scalar =
+                self.recent[(self.recent_head + self.recent_len - back) % RECENT_SNAPS].scalar;
+            let kind = self.zwnj_side_kind(scalar, ScalarFacts::of(self.edition, scalar));
             match kind {
                 ZwnjSideKind::ArabicLetter => return (Some(true), dist),
                 ZwnjSideKind::OtherLetter => return (Some(false), dist),
@@ -5294,9 +5260,16 @@ impl ReviewState {
         facts: ScalarFacts,
         snap: ScalarSnap,
         tag_ascii: Option<u8>,
-        prev: OpenWideStarts,
-        post: OpenWideStarts,
+        prev: &OpenWideStarts,
+        post: &OpenWideStarts,
     ) {
+        if self.wide_starts_full && prev == post {
+            if self.repeated_spaces_all_ascii_indent && !matches!(scalar, ' ' | '\t') {
+                self.repeated_spaces_all_ascii_indent = false;
+            }
+            return;
+        }
+        let mut all_full = true;
         if prev.outer_ws != post.outer_ws {
             self.outer_ws_start = post.outer_ws.map(|s| {
                 if s == snap.dec_start {
@@ -5306,22 +5279,34 @@ impl ReviewState {
                         .map_or(StartInfo::EMPTY, StartInfo::from_snap)
                 }
             });
+            all_full &= self.outer_ws_start.is_none();
         } else if let Some(info) = &mut self.outer_ws_start {
-            info.push_scalar(scalar);
+            if usize::from(info.first_scalars_len) < SCALARS_CAP {
+                info.push_scalar(scalar);
+                all_full = false;
+            }
         }
 
         if prev.line_end_ws != post.line_end_ws {
             self.line_end_ws_start = post.line_end_ws.map(|_| StartInfo::from_snap(snap));
+            all_full &= self.line_end_ws_start.is_none();
         } else if let Some(info) = &mut self.line_end_ws_start {
-            info.push_scalar(scalar);
+            if usize::from(info.first_scalars_len) < SCALARS_CAP {
+                info.push_scalar(scalar);
+                all_full = false;
+            }
         }
 
         if prev.repeated_spaces.map(|(s, _)| s) != post.repeated_spaces.map(|(s, _)| s) {
             self.repeated_spaces_start = post.repeated_spaces.map(|_| StartInfo::from_snap(snap));
             self.repeated_spaces_all_ascii_indent =
                 post.repeated_spaces.is_some() && matches!(scalar, ' ' | '\t');
+            all_full &= self.repeated_spaces_start.is_none();
         } else if let Some(info) = &mut self.repeated_spaces_start {
-            info.push_scalar(scalar);
+            if usize::from(info.first_scalars_len) < SCALARS_CAP {
+                info.push_scalar(scalar);
+                all_full = false;
+            }
             if !matches!(scalar, ' ' | '\t') {
                 self.repeated_spaces_all_ascii_indent = false;
             }
@@ -5329,14 +5314,22 @@ impl ReviewState {
 
         if prev.detached_marks != post.detached_marks {
             self.detached_marks_start = post.detached_marks.map(|_| StartInfo::from_snap(snap));
+            all_full &= self.detached_marks_start.is_none();
         } else if let Some(info) = &mut self.detached_marks_start {
-            info.push_scalar(scalar);
+            if usize::from(info.first_scalars_len) < SCALARS_CAP {
+                info.push_scalar(scalar);
+                all_full = false;
+            }
         }
 
         if prev.excessive_marks.map(|(s, _)| s) != post.excessive_marks.map(|(s, _)| s) {
             self.excessive_marks_start = post.excessive_marks.map(|_| StartInfo::from_snap(snap));
+            all_full &= self.excessive_marks_start.is_none();
         } else if let Some(info) = &mut self.excessive_marks_start {
-            info.push_scalar(scalar);
+            if usize::from(info.first_scalars_len) < SCALARS_CAP {
+                info.push_scalar(scalar);
+                all_full = false;
+            }
         }
 
         if prev.non_nfc != post.non_nfc {
@@ -5351,8 +5344,12 @@ impl ReviewState {
                     StartInfo::from_snap(snap)
                 }
             });
+            all_full &= self.non_nfc_start.is_none();
         } else if let Some(info) = &mut self.non_nfc_start {
-            info.push_scalar(scalar);
+            if usize::from(info.first_scalars_len) < SCALARS_CAP {
+                info.push_scalar(scalar);
+                all_full = false;
+            }
         }
 
         if prev.tag_payload_start != post.tag_payload_start {
@@ -5363,38 +5360,69 @@ impl ReviewState {
                 }
                 (StartInfo::from_snap(snap), tp)
             });
+            if self.tag_payload_start.is_some() {
+                all_full = false;
+            }
         } else if let Some((info, tp)) = &mut self.tag_payload_start {
             info.push_scalar(scalar);
             if let Some(a) = tag_ascii {
                 tp.push(a);
             }
+            all_full = false;
         }
 
         if prev.emoji_cluster_start != post.emoji_cluster_start {
             self.emoji_cluster_start = post.emoji_cluster_start.map(|_| StartInfo::from_snap(snap));
+            all_full &= self.emoji_cluster_start.is_none();
         } else if let Some(info) = &mut self.emoji_cluster_start {
-            info.push_scalar(scalar);
+            if usize::from(info.first_scalars_len) < SCALARS_CAP {
+                info.push_scalar(scalar);
+                all_full = false;
+            }
+        }
+
+        if !prev.mixed_script_has_fork
+            && !post.mixed_script_has_fork
+            && prev.mixed_script_word.is_none()
+            && post.mixed_script_word.is_none()
+        {
+            self.wide_starts_full = all_full;
+            return;
         }
 
         let mut buf_tmp = [0u8; 4];
-        let enc = scalar.encode_utf8(&mut buf_tmp).as_bytes();
+        let mut enc_len = 0usize;
         let word_bufs = &mut self.word_bufs;
-        let update_word_buf =
-            |bufs: &mut [[u8; WORD_PROBE_BYTES]; 4], info: &mut WordInfo, is_end_snap: bool| {
+        let ensure_enc = |enc_len: &mut usize, buf_tmp: &mut [u8; 4]| -> usize {
+            if *enc_len == 0 {
+                *enc_len = scalar.encode_utf8(buf_tmp).len();
+            }
+            *enc_len
+        };
+        let update_word_buf = |bufs: &mut [[u8; WORD_PROBE_BYTES]; 4],
+                               info: &mut WordInfo,
+                               is_end_snap: bool,
+                               enc_len: &mut usize,
+                               buf_tmp: &mut [u8; 4]| {
+            if usize::from(info.start.first_scalars_len) < SCALARS_CAP {
                 info.start.push_scalar(scalar);
-                if is_end_snap {
-                    info.end = snap;
-                }
-                if !info.too_long && info.len + enc.len() <= WORD_PROBE_BYTES {
+            }
+            if is_end_snap {
+                info.end = snap;
+            }
+            if !info.too_long {
+                let n = ensure_enc(enc_len, buf_tmp);
+                if info.len + n <= WORD_PROBE_BYTES {
                     let b = &mut bufs[usize::from(info.slot)];
-                    if let Some(dst) = b.get_mut(info.len..info.len + enc.len()) {
-                        dst.copy_from_slice(enc);
+                    if let Some(dst) = b.get_mut(info.len..info.len + n) {
+                        dst.copy_from_slice(&buf_tmp[..n]);
                     }
-                    info.len += enc.len();
+                    info.len += n;
                 } else {
                     info.too_long = true;
                 }
-            };
+            }
+        };
         let free_slot = |excl1: Option<u8>, excl2: Option<u8>| -> u8 {
             for cand in 0u8..4 {
                 if excl1 != Some(cand) && excl2 != Some(cand) {
@@ -5403,21 +5431,27 @@ impl ReviewState {
             }
             0
         };
-        let new_word_info = |slot: u8, bufs: &mut [[u8; WORD_PROBE_BYTES]; 4]| -> WordInfo {
-            let too_long = enc.len() > WORD_PROBE_BYTES;
+        let new_word_info = |slot: u8,
+                             bufs: &mut [[u8; WORD_PROBE_BYTES]; 4],
+                             enc_len: &mut usize,
+                             buf_tmp: &mut [u8; 4]|
+         -> WordInfo {
+            let n = ensure_enc(enc_len, buf_tmp);
+            let too_long = n > WORD_PROBE_BYTES;
             if !too_long {
-                bufs[usize::from(slot)][..enc.len()].copy_from_slice(enc);
+                bufs[usize::from(slot)][..n].copy_from_slice(&buf_tmp[..n]);
             }
             WordInfo {
                 start: StartInfo::from_snap(snap),
                 end: snap,
                 slot,
-                len: enc.len(),
+                len: n,
                 too_long,
             }
         };
 
         if !prev.mixed_script_has_fork && post.mixed_script_has_fork {
+            all_full = false;
             self.word_b_prev_info = self.word_a_info.map(|wa| {
                 let dst_slot = free_slot(Some(wa.slot), self.word_b_info.map(|w| w.slot));
                 let copy_len = wa.len.min(WORD_PROBE_BYTES);
@@ -5436,19 +5470,20 @@ impl ReviewState {
                 let is_end = post
                     .mixed_script_fork
                     .is_some_and(|[a, _]| a.1 == snap.dec_end);
-                update_word_buf(word_bufs, wa, is_end);
+                update_word_buf(word_bufs, wa, is_end, &mut enc_len, &mut buf_tmp);
             }
             let b_slot = free_slot(
                 self.word_a_info.map(|w| w.slot),
                 self.word_b_prev_info.map(|w| w.slot),
             );
-            self.word_b_info = Some(new_word_info(b_slot, word_bufs));
+            self.word_b_info = Some(new_word_info(b_slot, word_bufs, &mut enc_len, &mut buf_tmp));
         } else if prev.mixed_script_has_fork && post.mixed_script_has_fork {
+            all_full = false;
             if let Some(wa) = &mut self.word_a_info {
                 let is_end = post
                     .mixed_script_fork
                     .is_some_and(|[a, _]| a.1 == snap.dec_end);
-                update_word_buf(word_bufs, wa, is_end);
+                update_word_buf(word_bufs, wa, is_end, &mut enc_len, &mut buf_tmp);
             }
             if let (Some([_, pb]), Some([_, nb])) = (prev.mixed_script_fork, post.mixed_script_fork)
             {
@@ -5457,12 +5492,20 @@ impl ReviewState {
                         self.word_a_info.map(|w| w.slot),
                         self.word_b_prev_info.map(|w| w.slot),
                     );
-                    self.word_b_info = Some(new_word_info(b_slot, word_bufs));
+                    self.word_b_info =
+                        Some(new_word_info(b_slot, word_bufs, &mut enc_len, &mut buf_tmp));
                 } else if let Some(wb) = &mut self.word_b_info {
-                    update_word_buf(word_bufs, wb, nb.1 == snap.dec_end);
+                    update_word_buf(
+                        word_bufs,
+                        wb,
+                        nb.1 == snap.dec_end,
+                        &mut enc_len,
+                        &mut buf_tmp,
+                    );
                 }
             }
         } else if prev.mixed_script_has_fork && !post.mixed_script_has_fork {
+            all_full = false;
             self.word_b_prev_info = None;
             if let Some((ws, we)) = post.mixed_script_word {
                 let match_a = self
@@ -5472,12 +5515,24 @@ impl ReviewState {
                 if match_a {
                     self.word_b_info = None;
                     if let Some(wa) = &mut self.word_a_info {
-                        update_word_buf(word_bufs, wa, we == snap.dec_end);
+                        update_word_buf(
+                            word_bufs,
+                            wa,
+                            we == snap.dec_end,
+                            &mut enc_len,
+                            &mut buf_tmp,
+                        );
                     }
                 } else {
                     self.word_a_info = self.word_b_info.take();
                     if let Some(wa) = &mut self.word_a_info {
-                        update_word_buf(word_bufs, wa, we == snap.dec_end);
+                        update_word_buf(
+                            word_bufs,
+                            wa,
+                            we == snap.dec_end,
+                            &mut enc_len,
+                            &mut buf_tmp,
+                        );
                     }
                 }
             } else {
@@ -5487,19 +5542,24 @@ impl ReviewState {
         } else if let Some((ws, we)) = post.mixed_script_word {
             self.word_b_prev_info = None;
             if prev.mixed_script_word.map(|w| w.0) != Some(ws) {
-                self.word_a_info = Some(new_word_info(0, word_bufs));
+                self.word_a_info = Some(new_word_info(0, word_bufs, &mut enc_len, &mut buf_tmp));
+                all_full = false;
             } else if let Some(wa) = &mut self.word_a_info {
                 let is_end = we == snap.dec_end
                     && (facts.major_category() == MajorCategory::Letter
                         || facts.is_mark()
                         || crate::matchers::joins_word(self.edition, scalar));
-                update_word_buf(word_bufs, wa, is_end);
+                update_word_buf(word_bufs, wa, is_end, &mut enc_len, &mut buf_tmp);
+                if !wa.too_long || usize::from(wa.start.first_scalars_len) < SCALARS_CAP {
+                    all_full = false;
+                }
             }
         } else {
             self.word_a_info = None;
             self.word_b_info = None;
             self.word_b_prev_info = None;
         }
+        self.wide_starts_full = all_full;
     }
 
     fn record_recent_narrow(
@@ -5535,7 +5595,7 @@ impl ReviewState {
         }
     }
 
-    fn refresh_open_wide_tracks(&mut self, prev: OpenWideStarts, post: OpenWideStarts) {
+    fn refresh_open_wide_tracks(&mut self, prev: &OpenWideStarts, post: &OpenWideStarts) {
         let post_word_a_start = post
             .mixed_script_word
             .map(|(s, _)| s)
@@ -5725,8 +5785,6 @@ impl ReviewState {
         dec_end: usize,
         kind: MatchKind,
         prev_non_mark: Option<char>,
-        prev_non_mark_is_letter: bool,
-        prev_non_mark_is_non_cjk_ld: bool,
         trigger_scalar: Option<char>,
         eof: bool,
         acct: &mut Accounting<'_>,
@@ -5912,7 +5970,13 @@ impl ReviewState {
                             return self.push_narrow_finding(f, acct);
                         }
                         Some(GeneralCategory::No) => {
-                            if prev_non_mark.is_some() && prev_non_mark_is_non_cjk_ld {
+                            let is_nc_ld = prev_non_mark.is_some_and(|p| {
+                                self.is_non_cjk_letter_or_decimal_digit(
+                                    p,
+                                    ScalarFacts::of(self.edition, p),
+                                )
+                            });
+                            if is_nc_ld {
                                 return self.push_narrow_finding(base_f, acct);
                             }
                             if eof {
@@ -5929,7 +5993,13 @@ impl ReviewState {
                         _ => return self.push_narrow_finding(base_f, acct),
                     },
                     DecompositionTag::Circle => {
-                        if prev_non_mark.is_some() && prev_non_mark_is_non_cjk_ld {
+                        let is_nc_ld = prev_non_mark.is_some_and(|p| {
+                            self.is_non_cjk_letter_or_decimal_digit(
+                                p,
+                                ScalarFacts::of(self.edition, p),
+                            )
+                        });
+                        if is_nc_ld {
                             return self.push_narrow_finding(base_f, acct);
                         }
                         if eof {
@@ -5946,7 +6016,10 @@ impl ReviewState {
                     _ => return self.push_narrow_finding(base_f, acct),
                 },
                 MajorCategory::Letter | MajorCategory::Symbol => {
-                    if prev_non_mark.is_some() && prev_non_mark_is_letter {
+                    let is_letter = prev_non_mark.is_some_and(|p| {
+                        self.edition.unicode().major_category(p) == MajorCategory::Letter
+                    });
+                    if is_letter {
                         return self.push_narrow_finding(base_f, acct);
                     }
                     if eof {
@@ -6957,13 +7030,18 @@ impl ReviewState {
         &mut self,
         scalar: char,
         snap: ScalarSnap,
-        prev_ld: bool,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
         let cap_keep = self.shown.max(1);
         let run = match &mut self.dir_mark_run {
             Some(r) => r,
             None => {
+                let prev_ld = self.prev_non_mark.is_some_and(|p| {
+                    matches!(
+                        self.edition.unicode().major_category(p),
+                        MajorCategory::Letter | MajorCategory::Number
+                    )
+                });
                 self.dir_mark_head.clear();
                 self.dir_mark_run = Some(DirMarkRun {
                     before_letter_or_digit: prev_ld,
