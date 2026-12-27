@@ -1,5 +1,7 @@
 //! Inspect bytes, measure text, apply a `core@1` publication policy, or compare originals.
 #![forbid(unsafe_code)]
+#![cfg_attr(all(target_arch = "wasm32", target_os = "unknown"), no_main)]
+#![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;

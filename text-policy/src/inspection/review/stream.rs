@@ -757,13 +757,12 @@ impl ScalarPrefix {
     }
 
     fn fill_from(&mut self, covering: &ScalarPrefix) {
-        let target = self.total().min(SCALARS_CAP as u64) as usize;
-        if usize::from(self.len) >= target || covering.start_idx > self.start_idx {
+        if usize::from(self.len) >= SCALARS_CAP || covering.start_idx > self.start_idx {
             return;
         }
         let off = self.start_idx.saturating_sub(covering.start_idx) as usize;
         let cov_len = usize::from(covering.len);
-        while usize::from(self.len) < target {
+        while usize::from(self.len) < SCALARS_CAP {
             let cur = usize::from(self.len);
             let Some(&ch) = (off + cur < cov_len)
                 .then(|| covering.items.get(off + cur))
@@ -1541,9 +1540,20 @@ impl StreamGroup {
                 self.best_end = fe;
                 self.best_orig_end = foe;
             }
+            if usize::from(self.best_scalars.len) < SCALARS_CAP
+                && scalars.start_idx
+                    > self
+                        .best_scalars
+                        .start_idx
+                        .saturating_add(u64::from(self.best_scalars.len))
+            {
+                self.best_scalars.fill_from(&self.union_scalars);
+            }
             self.best_scalars.merge(&scalars);
-            self.best_scalars.fill_from(&self.union_scalars);
-        } else {
+            if usize::from(self.best_scalars.len) < SCALARS_CAP {
+                self.best_scalars.fill_from(&self.union_scalars);
+            }
+        } else if usize::from(self.best_scalars.len) < SCALARS_CAP {
             self.best_scalars.fill_from(&self.union_scalars);
         }
         self.reasons |= f.reason.bit() | extra_reasons;
@@ -1563,7 +1573,7 @@ impl StreamGroup {
             reasons = Reasons(reasons.0 & !WARNING_MASK);
         }
         let reason = reasons.iter().next().unwrap_or(Reason::Invisible);
-        let (start, end, orig_start, orig_end, line, column, scalars) =
+        let (start, end, orig_start, orig_end, line, column, mut scalars) =
             if self.best_class == reason.class() {
                 let mut best_scalars = self.best_scalars;
                 best_scalars.fill_from(&self.union_scalars);
@@ -1587,6 +1597,10 @@ impl StreamGroup {
                     self.union_scalars,
                 )
             };
+        let cap = scalars.total().min(SCALARS_CAP as u64) as u8;
+        if scalars.len > cap {
+            scalars.len = cap;
+        }
         let extra = if reason == Reason::MixedScriptWord
             || reason == Reason::VariationSelectors
             || reasons.contains(Reason::TagPayload)
@@ -2579,6 +2593,9 @@ struct ReviewState {
     pending_wide_patches_cap: usize,
     pending_eof_wide: VecDeque<(RuleId, StreamFinding)>,
     pending_eof_wide_cap: usize,
+    /// When non-zero, at least one queued short wide finding still needs lookahead scalars
+    /// strictly before this scalar index so bridged groups always keep all 8 display scalars.
+    scalar_lookahead_until: u64,
 
     // Sweep-line queues, split overflow finding extras, and tallies.
     narrow_extras: Vec<FindingExtra>,
@@ -2819,6 +2836,7 @@ impl ReviewStream {
                 pending_wide_patches_cap: 0,
                 pending_eof_wide: VecDeque::new(),
                 pending_eof_wide_cap: 0,
+                scalar_lookahead_until: 0,
                 narrow_extras: Vec::new(),
                 narrow_extras_cap: 0,
                 wide_extras: Vec::new(),
@@ -3512,6 +3530,14 @@ impl ReviewStream {
         if !skim_enabled {
             return None;
         }
+        if state.shown > 0
+            && state
+                .main_tally
+                .as_ref()
+                .is_none_or(|t| t.best_heap.len() < t.shown)
+        {
+            return None;
+        }
         if state.dec_offset == 0
             || state.pending_boring_word.is_some()
             || state.pending_outer_ws.is_some()
@@ -3583,6 +3609,9 @@ impl ReviewStream {
             state.file_start_info.push_scalar(scalar);
         }
         state.push_recent(snap);
+        if state.scalar_lookahead_until > snap.scalar_idx {
+            state.feed_lookahead_scalar_cold(snap, storage)?;
+        }
 
         // Update cumulative tag payload and VS byte counts, plus inv_tag_cache, before dispatch.
         // Only TagPayload scalars (U+E0020..=U+E007E) belong in inv_tag_cache; U+E0001 and
@@ -3996,7 +4025,8 @@ impl ReviewStream {
             let span = Span::new(ORIGINAL_SOURCE, loc.orig_start, loc.orig_end)
                 .ok_or(Exhaustion::Internal)?;
             let mut kept_items = Vec::new();
-            let klen = usize::from(loc.scalars.len);
+            let klen = usize::from(loc.scalars.len)
+                .min(usize::try_from(loc.scalars.total()).unwrap_or(usize::MAX));
             kept_items
                 .try_reserve_exact(klen)
                 .map_err(|_| Exhaustion::AllocationFailed)?;
@@ -4163,6 +4193,9 @@ impl ReviewState {
             false,
         );
         if res.consumed == 0 {
+            if prior_word.is_some_and(|w| w.failed) {
+                dispatcher.note_failed_word_skim();
+            }
             return (0, res.scanned);
         }
         let Some(tail_ctx) = res.tail else {
@@ -6279,7 +6312,7 @@ impl ReviewState {
     fn finish_wide_finding(
         &mut self,
         rule: RuleId,
-        wf: StreamFinding,
+        mut wf: StreamFinding,
         eof: bool,
         wm: usize,
         acct: &mut Accounting<'_>,
@@ -6351,6 +6384,9 @@ impl ReviewState {
                 {
                     self.flush_pending_outer_ws(pow, acct)?;
                 }
+                if !attached {
+                    self.maybe_arm_scalar_lookahead(&mut wf, dec_end, acct)?;
+                }
                 return acct.push_tracked_deque(
                     &mut self.pending_wide_patches,
                     &mut self.pending_wide_patches_cap,
@@ -6364,6 +6400,9 @@ impl ReviewState {
             // Retain even when `attached == true` so any delayed narrow finding still pending
             // inside `[dec_start, dec_end)` gets patched with this wide finding's secondary
             // reason and rule in `close_narrow_group`.
+            if !attached {
+                self.maybe_arm_scalar_lookahead(&mut wf, dec_end, acct)?;
+            }
             return acct.push_tracked_deque(
                 &mut self.pending_wide_patches,
                 &mut self.pending_wide_patches_cap,
@@ -6391,6 +6430,7 @@ impl ReviewState {
                 REVIEW_SATURATED_SKIP_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return t.record_bulk(reason, 1);
             }
+            self.maybe_arm_scalar_lookahead(&mut wf, dec_end, acct)?;
             self.collapse_or_queue_wide(wf, acct)?;
         }
         Ok(())
@@ -7168,6 +7208,281 @@ impl ReviewState {
             wm = wm.min(pz.dec_start_usize());
         }
         wm
+    }
+
+    fn has_bridging_wide_for(&self, dec_end: usize) -> bool {
+        let starts_before = |s: Option<StartInfo>| s.is_some_and(|i| i.dec_start < dec_end);
+        starts_before(self.outer_ws_start)
+            || starts_before(self.line_end_ws_start)
+            || starts_before(self.repeated_spaces_start)
+            || starts_before(self.detached_marks_start)
+            || starts_before(self.excessive_marks_start)
+            || starts_before(self.non_nfc_start)
+            || self
+                .word_a_info
+                .is_some_and(|w| w.start.dec_start < dec_end)
+            || self
+                .word_b_info
+                .is_some_and(|w| w.start.dec_start < dec_end)
+            || self
+                .word_b_prev_info
+                .is_some_and(|w| w.start.dec_start < dec_end)
+            || self.open_wide_any
+                && self
+                    .open_wide_tracks
+                    .iter()
+                    .flatten()
+                    .any(|t| t.start < dec_end)
+            || self.word_b_prev_track.is_some_and(|t| t.start < dec_end)
+            || self
+                .pending_outer_ws
+                .as_ref()
+                .is_some_and(|p| p.start_dec < dec_end)
+            || self
+                .wide_group
+                .as_ref()
+                .is_some_and(|g| g.start < dec_end && g.end > dec_end)
+            || self.pending_wide_patches.iter().any(|(w, _)| {
+                w.dec_start_usize() < dec_end && w.dec_end_usize(&self.wide_extras) > dec_end
+            })
+            || self.pending_eof_wide.iter().any(|(_, w)| {
+                w.dec_start_usize() < dec_end && w.dec_end_usize(&self.wide_extras) > dec_end
+            })
+            || self.wide_queue.iter().rev().take(8).any(|w| {
+                w.dec_start_usize() < dec_end && w.dec_end_usize(&self.wide_extras) > dec_end
+            })
+    }
+
+    fn ensure_wide_extra(
+        f: &mut StreamFinding,
+        extras: &mut Vec<FindingExtra>,
+        extras_cap: &mut usize,
+        acct: &mut Accounting<'_>,
+    ) -> Result<usize, Exhaustion> {
+        if f.extra_idx != NO_EXTRA {
+            return Ok(f.extra_idx as usize);
+        }
+        let idx = u32::try_from(extras.len()).map_err(|_| Exhaustion::Internal)?;
+        if idx == NO_EXTRA {
+            return Err(Exhaustion::Internal);
+        }
+        acct.push_tracked(
+            extras,
+            extras_cap,
+            FindingExtra {
+                dec_end: f.dec_start.saturating_add(u32::from(f.dec_len)),
+                orig_end: f.orig_start.saturating_add(u32::from(f.orig_len)),
+                scalar_count: 1,
+                repeat_count: 1,
+                rle_dec_step: 0,
+                rle_orig_step: 0,
+                rle_scalar_step: 0,
+                tail_len: 0,
+                extra_reasons: 0,
+                extra_rules: 0,
+                tail_scalars: ['\0'; SCALARS_CAP - 1],
+                loc: OptBox::none(),
+            },
+        )?;
+        f.extra_idx = idx;
+        Ok(idx as usize)
+    }
+
+    #[inline(never)]
+    fn feed_lookahead_scalar_cold(
+        &mut self,
+        snap: ScalarSnap,
+        storage: &mut StorageAccount,
+    ) -> Result<(), Exhaustion> {
+        let mut la_acct = Accounting::new(Some(storage));
+        self.feed_lookahead_scalar(snap, &mut la_acct)
+    }
+
+    #[inline(never)]
+    fn maybe_arm_scalar_lookahead(
+        &mut self,
+        wf: &mut StreamFinding,
+        dec_end: usize,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let avail = if wf.extra_idx != NO_EXTRA
+            && let Some(ex) = self.wide_extras.get(wf.extra_idx as usize)
+        {
+            if ex.repeat_count > 1 {
+                return Ok(());
+            }
+            1usize + usize::from(ex.tail_len)
+        } else {
+            1usize
+        };
+        if avail >= SCALARS_CAP || !self.has_bridging_wide_for(dec_end) {
+            return Ok(());
+        }
+        let start_idx = u64::from(wf.scalar_idx);
+        let target_end = start_idx.saturating_add(SCALARS_CAP as u64);
+        let mut cur_len = avail;
+        // First backfill any lookahead scalars already decoded and present in `recent` / `delayed`.
+        let mut cur_dec = wf.dec_end_usize(&self.wide_extras);
+        if cur_len > 1
+            && let Some(last_sn) = self.find_snap_start(wf.dec_start_usize())
+        {
+            // Walk past already-captured scalars to reach the exact byte offset of `start_idx + cur_len`.
+            let mut walked = last_sn.dec_end;
+            let mut idx_pos = start_idx.saturating_add(1);
+            while idx_pos < start_idx.saturating_add(cur_len as u64) {
+                let Some(sn) = self.find_snap_start(walked) else {
+                    break;
+                };
+                walked = sn.dec_end;
+                idx_pos = idx_pos.saturating_add(1);
+            }
+            if idx_pos == start_idx.saturating_add(cur_len as u64) {
+                cur_dec = walked;
+            }
+        }
+        while cur_len < SCALARS_CAP {
+            let Some(sn) = self.find_snap_start(cur_dec) else {
+                break;
+            };
+            if sn.scalar_idx != start_idx.saturating_add(cur_len as u64) {
+                break;
+            }
+            let eidx = Self::ensure_wide_extra(
+                wf,
+                &mut self.wide_extras,
+                &mut self.wide_extras_cap,
+                acct,
+            )?;
+            if let Some(ex) = self.wide_extras.get_mut(eidx) {
+                let t = usize::from(ex.tail_len);
+                if t < SCALARS_CAP - 1 {
+                    ex.tail_scalars[t] = sn.scalar;
+                    ex.tail_len += 1;
+                }
+            }
+            cur_len += 1;
+            cur_dec = sn.dec_end;
+        }
+        if cur_len < SCALARS_CAP && self.scalars < target_end {
+            self.scalar_lookahead_until = self.scalar_lookahead_until.max(target_end);
+        }
+        Ok(())
+    }
+
+    fn feed_lookahead_scalar(
+        &mut self,
+        snap: ScalarSnap,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let mut max_needed = 0u64;
+        let append_finding = |f: &mut StreamFinding,
+                              extras: &mut Vec<FindingExtra>,
+                              extras_cap: &mut usize,
+                              max_needed: &mut u64,
+                              acct: &mut Accounting<'_>|
+         -> Result<(), Exhaustion> {
+            let start_idx = u64::from(f.scalar_idx);
+            let want_end = start_idx.saturating_add(SCALARS_CAP as u64);
+            if want_end <= snap.scalar_idx || start_idx >= snap.scalar_idx {
+                return Ok(());
+            }
+            let avail = if f.extra_idx != NO_EXTRA
+                && let Some(ex) = extras.get(f.extra_idx as usize)
+            {
+                if ex.repeat_count > 1 {
+                    return Ok(());
+                }
+                1usize + usize::from(ex.tail_len)
+            } else {
+                1usize
+            };
+            if avail >= SCALARS_CAP {
+                return Ok(());
+            }
+            if start_idx.saturating_add(avail as u64) == snap.scalar_idx {
+                let eidx = Self::ensure_wide_extra(f, extras, extras_cap, acct)?;
+                if let Some(ex) = extras.get_mut(eidx) {
+                    let t = usize::from(ex.tail_len);
+                    if t < SCALARS_CAP - 1 {
+                        ex.tail_scalars[t] = snap.scalar;
+                        ex.tail_len += 1;
+                    }
+                    if 1 + usize::from(ex.tail_len) < SCALARS_CAP {
+                        *max_needed = (*max_needed).max(want_end);
+                    }
+                }
+            }
+            Ok(())
+        };
+
+        let append_prefix = |p: &mut ScalarPrefix, max_needed: &mut u64| {
+            let cur = usize::from(p.len);
+            if cur > 0
+                && cur < SCALARS_CAP
+                && p.start_idx.saturating_add(cur as u64) == snap.scalar_idx
+            {
+                p.items[cur] = snap.scalar;
+                p.len += 1;
+                if usize::from(p.len) < SCALARS_CAP {
+                    *max_needed = (*max_needed).max(p.start_idx.saturating_add(SCALARS_CAP as u64));
+                }
+            }
+        };
+
+        for (_, f) in &mut self.pending_eof_wide {
+            append_finding(
+                f,
+                &mut self.wide_extras,
+                &mut self.wide_extras_cap,
+                &mut max_needed,
+                acct,
+            )?;
+        }
+        for (f, _) in &mut self.pending_wide_patches {
+            append_finding(
+                f,
+                &mut self.wide_extras,
+                &mut self.wide_extras_cap,
+                &mut max_needed,
+                acct,
+            )?;
+        }
+        if self.wide_queue_unsorted {
+            for f in &mut self.wide_queue {
+                append_finding(
+                    f,
+                    &mut self.wide_extras,
+                    &mut self.wide_extras_cap,
+                    &mut max_needed,
+                    acct,
+                )?;
+            }
+        } else {
+            for f in self.wide_queue.iter_mut().rev() {
+                if u64::from(f.scalar_idx).saturating_add(SCALARS_CAP as u64) <= snap.scalar_idx {
+                    break;
+                }
+                append_finding(
+                    f,
+                    &mut self.wide_extras,
+                    &mut self.wide_extras_cap,
+                    &mut max_needed,
+                    acct,
+                )?;
+            }
+        }
+        if let Some(g) = &mut self.wide_group {
+            append_prefix(&mut g.best_scalars, &mut max_needed);
+            append_prefix(&mut g.union_scalars, &mut max_needed);
+        }
+        if let Some(pow) = &mut self.pending_outer_ws
+            && let Some(g) = &mut pow.wide_group
+        {
+            append_prefix(&mut g.best_scalars, &mut max_needed);
+            append_prefix(&mut g.union_scalars, &mut max_needed);
+        }
+        self.scalar_lookahead_until = max_needed;
+        Ok(())
     }
 
     fn repair_incomplete_scalars(&mut self, loc: &mut StreamLoc) {
@@ -8070,6 +8385,16 @@ mod review_surface_parity {
             "a\u{0430}bbbbbbbb\u{4E2D}c".to_string(),
             format!("a\u{0430}{}0_{}b\u{0301} ", "b".repeat(64), "c".repeat(64)),
             "abcd\u{200B}efgh\n".repeat(40),
+            // Alternating mixed-script runs and non-boring same-script continuations after failure.
+            "a\u{0430}".repeat(128),
+            "aa\u{0430}\u{0430}".repeat(64),
+            "a\u{0430}11111".repeat(64),
+            format!(
+                "a\u{0430}{}{}",
+                "\u{0430}\u{0301}".repeat(64),
+                "\u{0431}".repeat(64)
+            ),
+            format!("{}\u{0430}{}", "a".repeat(256), "b".repeat(256)),
         ];
         for text in &cases {
             for &shown in &[0usize, 100] {
@@ -8126,6 +8451,129 @@ mod review_surface_parity {
                             run(pat, true),
                             expected,
                             "failed/zwsp mid-word split mismatch shown={shown} enc={enc:?} pat={pat:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bridged_detached_mark_scalars_chunk_invariant() {
+        let orig = "\u{03FF}\u{FFFF}\u{FF03}\u{0303}\u{0303}\u{0374}\u{0303}\u{0303}\u{0303}\
+            \u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\
+            \u{2E03}\u{FD61}\u{00FF}\u{6061}\u{6103}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\
+            \u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{00FF}\
+            \u{FF10}\u{FF10}";
+        let minimized = "\u{FF03}\u{0303}\u{0374}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\
+            \u{0303}\u{0303}\u{0303}\u{0303}\u{2E03}\u{FD61}\u{00FF}\u{6061}\u{6103}\u{0303}\
+            \u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\u{0303}\
+            \u{0303}\u{0303}\u{0303}\u{00FF}\u{FF10}\u{FF10}";
+        let bridge_2329 = format!(
+            "{}\u{0303}\u{2329}{}a",
+            "\u{2329}".repeat(9),
+            "\u{0303}".repeat(40)
+        );
+        let bridge_surrogate = format!(
+            "{}\u{0303}\u{2329}{}\u{1F600}{}",
+            "\u{2329}".repeat(9),
+            "\u{0303}".repeat(5),
+            "\u{0303}".repeat(40)
+        );
+        let bridge_vs = format!(
+            "{}\u{0303}\u{2329}\u{FE0F}{}",
+            "\u{2329}".repeat(9),
+            "\u{0303}".repeat(40)
+        );
+
+        let cases: &[(&str, &str, Option<&[char]>)] = &[
+            (
+                "crash_orig",
+                orig,
+                Some(&[
+                    '\u{0303}', '\u{0303}', '\u{0374}', '\u{0303}', '\u{0303}', '\u{0303}',
+                    '\u{0303}', '\u{0303}',
+                ]),
+            ),
+            (
+                "crash_minimized",
+                minimized,
+                Some(&[
+                    '\u{0303}', '\u{0374}', '\u{0303}', '\u{0303}', '\u{0303}', '\u{0303}',
+                    '\u{0303}', '\u{0303}',
+                ]),
+            ),
+            (
+                "bridge_2329",
+                &bridge_2329,
+                Some(&[
+                    '\u{0303}', '\u{2329}', '\u{0303}', '\u{0303}', '\u{0303}', '\u{0303}',
+                    '\u{0303}', '\u{0303}',
+                ]),
+            ),
+            ("bridge_surrogate", &bridge_surrogate, None),
+            ("bridge_vs", &bridge_vs, None),
+        ];
+
+        let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
+            .unwrap()
+            .shown(64);
+        let patterns: &[&[usize]] = &[&[], &[1], &[2], &[3], &[5, 1, 31, 3], &[7]];
+        for &(name, text, want_detached) in cases {
+            for &enc in &[
+                StreamEncoding::Utf8,
+                StreamEncoding::Utf16Le,
+                StreamEncoding::Utf16Be,
+            ] {
+                let raw: Vec<u8> = match enc {
+                    StreamEncoding::Utf8 => text.as_bytes().to_vec(),
+                    StreamEncoding::Utf16Le => {
+                        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+                    }
+                    StreamEncoding::Utf16Be => {
+                        text.encode_utf16().flat_map(u16::to_be_bytes).collect()
+                    }
+                };
+                let run = |pat: &[usize], skim: bool| {
+                    let opts = Options::for_max_input(raw.len().max(1024) as u64);
+                    let mut s = ReviewStream::new(req, enc, opts);
+                    if !skim {
+                        s.skim_enabled = false;
+                    }
+                    if pat.is_empty() {
+                        s.feed(&raw).unwrap();
+                    } else {
+                        let mut off = 0;
+                        let mut pi = 0;
+                        while off < raw.len() {
+                            let step = pat[pi % pat.len()];
+                            pi += 1;
+                            let end = (off + step).min(raw.len());
+                            s.feed(&raw[off..end]).unwrap();
+                            off = end;
+                        }
+                    }
+                    match s.finish().unwrap() {
+                        ReviewOutcome::Complete(r) => r,
+                        ReviewOutcome::InvalidEncoding(..) => panic!("unexpected invalid"),
+                    }
+                };
+                let expected = run(&[], false);
+                if let Some(want) = want_detached {
+                    let dm = expected
+                        .locations()
+                        .items()
+                        .iter()
+                        .find(|l| l.reason() == Reason::DetachedMark)
+                        .map(|l| l.scalars().items());
+                    assert_eq!(dm, Some(want), "{name} enc={enc:?}: DetachedMark scalars");
+                }
+                for &skim in &[false, true] {
+                    for &pat in patterns {
+                        assert_eq!(
+                            run(pat, skim),
+                            expected,
+                            "{name} enc={enc:?} skim={skim} pat={pat:?}"
                         );
                     }
                 }

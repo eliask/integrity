@@ -123,6 +123,15 @@ mod tests {
             ),
             ("long mixed-script word", shape("", "a\u{0430}", "", size)),
             (
+                "mixed-script pairs",
+                shape("", "aa\u{0430}\u{0430}", "", size),
+            ),
+            ("mixed-script digits", shape("", "a\u{0430}11111", "", size)),
+            (
+                "failed word non-boring",
+                shape("a\u{0430}", "\u{0430}\u{0301}", "\u{0431}", size),
+            ),
+            (
                 "word turning mixed at its end",
                 shape("", "a", "\u{0430}", size),
             ),

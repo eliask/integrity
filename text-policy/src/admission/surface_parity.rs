@@ -1290,3 +1290,69 @@ fn label_saturated_bulk_matches_unskimmed() {
         }
     }
 }
+
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+#[test]
+fn mixed_script_alternating_and_failed_word_matches_unskimmed() {
+    let alt = "a\u{0430}".repeat(128);
+    let alt2 = "aa\u{0430}\u{0430}".repeat(64);
+    let alt_dig = "a\u{0430}11111".repeat(64);
+    let alt_nb = format!(
+        "a\u{0430}{}{}",
+        "\u{0430}\u{0301}".repeat(64),
+        "\u{0431}".repeat(64)
+    );
+    let long_mid = format!("{}\u{0430}{}", "a".repeat(256), "b".repeat(256));
+    let long_zwsp = format!("{}\u{200B}{}", "a".repeat(256), "b".repeat(256));
+    let texts = [
+        ("alt", alt.as_str()),
+        ("alt2", alt2.as_str()),
+        ("alt_dig", alt_dig.as_str()),
+        ("alt_nb", alt_nb.as_str()),
+        ("long_mid", long_mid.as_str()),
+        ("long_zwsp", long_zwsp.as_str()),
+    ];
+    let ed = Edition::U18_0_2026;
+    let opts = Options::for_max_input(16384).with_output_bytes(16384);
+    for pname in ["prose@1", "label@1", "source@1"] {
+        let policy = Policy::parse_or_expand(pname, ed).unwrap();
+        for (tname, text) in &texts {
+            let exp = whole_record(
+                &admit_with_modes(
+                    &policy,
+                    Input::from(*text),
+                    &opts,
+                    Modes { fast_path: false },
+                )
+                .unwrap(),
+            );
+            let got = whole_record(
+                &admit_with_modes(&policy, Input::from(*text), &opts, Modes::ALL).unwrap(),
+            );
+            assert_eq!(got, exp, "whole mismatch policy={pname} text={tname}");
+            let b = text.as_bytes();
+            for chunk_size in [1usize, 7, 13, 64] {
+                let mut output = Vec::new();
+                let mut sink = |chunk: &str| -> Result<(), OperationError> {
+                    output.extend_from_slice(chunk.as_bytes());
+                    Ok(())
+                };
+                let mut s = AdmitStream::new(
+                    &policy,
+                    StreamEncoding::Utf8,
+                    StreamOptions::new(),
+                    &mut sink,
+                );
+                for chunk in b.chunks(chunk_size) {
+                    s.feed(chunk).unwrap();
+                }
+                let admission = s.finish().unwrap();
+                assert_eq!(
+                    stream_record(&admission, output),
+                    exp,
+                    "stream mismatch policy={pname} text={tname} chunk={chunk_size}"
+                );
+            }
+        }
+    }
+}

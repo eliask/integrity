@@ -109,6 +109,11 @@ pub(crate) const fn mixed_script_words_trigger(facts: ScalarFacts) -> bool {
     matches!(facts.major_category(), MajorCategory::Letter) || facts.is_mark()
 }
 
+/// Consecutive same-script letters or word-joiners required before attempting the failed-word
+/// skim, so short alternating mixed-script words (e.g. `a U+0430` repeated) never pay per-scalar
+/// skim re-entry overhead.
+const FAILED_WORD_SKIM_STREAK: u8 = 8;
+
 #[derive(Clone, Copy)]
 struct WordState {
     start: usize,
@@ -116,6 +121,7 @@ struct WordState {
     possible_scripts: Option<ScriptSet>,
     possible_groups: u32,
     failed: bool,
+    failed_same_streak: u8,
     latest: Option<ScriptSet>,
 }
 
@@ -127,6 +133,7 @@ impl WordState {
             possible_scripts: None,
             possible_groups: all_groups,
             failed: false,
+            failed_same_streak: 0,
             latest: None,
         }
     }
@@ -140,14 +147,28 @@ impl WordState {
     ) {
         self.last_end = end;
         let concrete = scripts.filter(|s| !s.is_empty());
+        let prev_latest = self.latest;
         if let Some(next) = concrete
             && !joins
         {
             self.latest = Some(next);
         }
+        if self.failed {
+            if let Some(next) = concrete
+                && !joins
+            {
+                if prev_latest == Some(next) {
+                    self.failed_same_streak = self.failed_same_streak.saturating_add(1);
+                } else {
+                    self.failed_same_streak = 1;
+                }
+            } else {
+                self.failed_same_streak = 0;
+            }
+            return;
+        }
         if let Some(scripts) = scripts
             && !scripts.is_empty()
-            && !self.failed
         {
             let next_scripts = match self.possible_scripts {
                 Some(remaining) => remaining.intersection(scripts),
@@ -163,6 +184,7 @@ impl WordState {
             self.possible_groups &= matching_groups;
             if next_scripts.is_empty() && self.possible_groups == 0 {
                 self.failed = true;
+                self.failed_same_streak = 1;
             }
         }
     }
@@ -377,7 +399,11 @@ impl MixedScriptWordsMachine {
         }
     }
 
+    #[inline]
     fn cached_letter_scripts(&mut self, scalar: char) -> Option<ScriptSet> {
+        if scalar.is_ascii_alphabetic() {
+            return Some(self.latin);
+        }
         let cp = u32::from(scalar);
         let (lo, hi, cached) = self.last_letter_range;
         if cp >= lo && cp <= hi {
@@ -447,6 +473,7 @@ impl MixedScriptWordsMachine {
                 possible_scripts: None,
                 possible_groups: 0,
                 failed: true,
+                failed_same_streak: 1,
                 latest: Some(s),
             });
             return;
@@ -497,8 +524,20 @@ impl MixedScriptWordsMachine {
             possible_scripts: Some(possible_scripts),
             possible_groups,
             failed: false,
+            failed_same_streak: 0,
             latest: Some(latest),
         });
+    }
+
+    /// Record that a failed-word skim made no progress (`consumed == 0`) so we wait another
+    /// [`FAILED_WORD_SKIM_STREAK`] same-script scalars before retrying.
+    #[inline]
+    pub(crate) fn note_failed_skim(&mut self) {
+        if let Some(word) = &mut self.word
+            && word.failed
+        {
+            word.failed_same_streak = 0;
+        }
     }
 
     /// End the open word, which a skimmed boring run ended without a letter of another script.
@@ -522,6 +561,9 @@ impl MixedScriptWordsMachine {
         }
         let w = self.word?;
         if w.failed {
+            if w.failed_same_streak < FAILED_WORD_SKIM_STREAK {
+                return None;
+            }
             let latest = w.latest?;
             if latest == self.latin {
                 return Some(BoringWord::failed(w.start, w.last_end, SG_LATIN));
@@ -728,19 +770,24 @@ impl RuleMachine for MixedScriptWordsMachine {
         };
         let is_mark = facts.is_mark();
 
-        // Fast path: non-forked continuation of the exact same script.
+        // Fast path: non-forked continuation of the exact same script (clean or already failed).
         if self.fork.is_none()
             && !is_mark
             && let Some(s) = scripts
             && !s.is_empty()
             && facts.joining_type() != JoiningType::JoinCausing
             && let Some(word) = &mut self.word
-            && !word.failed
-            && word.possible_scripts == Some(s)
             && word.latest == Some(s)
         {
-            word.last_end = end;
-            return Ok(());
+            if !word.failed && word.possible_scripts == Some(s) {
+                word.last_end = end;
+                return Ok(());
+            }
+            if word.failed {
+                word.last_end = end;
+                word.failed_same_streak = word.failed_same_streak.saturating_add(1);
+                return Ok(());
+            }
         }
 
         if let Some(fork) = self.fork.as_mut() {
@@ -812,7 +859,12 @@ impl RuleMachine for MixedScriptWordsMachine {
 
         // Normal (unforked) state machine.
         if scripts.is_none() && !is_mark {
-            if self.word.is_some() && joins_word(edition, scalar) {
+            if let Some(word) = &mut self.word
+                && joins_word(edition, scalar)
+            {
+                if word.failed {
+                    word.failed_same_streak = word.failed_same_streak.saturating_add(1);
+                }
                 return Ok(());
             }
             if let Some(word) = self.word.take() {

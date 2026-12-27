@@ -665,6 +665,32 @@ struct SkimState {
     used_fast_script: bool,
 }
 
+impl SkimState {
+    #[inline]
+    const fn new(at_start: bool, check_mixed: bool, prior_word: Option<BoringWord>) -> Self {
+        Self {
+            i: 0,
+            scalars: 0,
+            graphemes: 0,
+            lf_count: 0,
+            leading_indent_runs: 0,
+            prev_sp: false,
+            seen_non_ws: !at_start,
+            last_was_base_letter: false,
+            mark_run: 0,
+            prev_ccc: 0,
+            in_indic_cons: false,
+            indic_saw_linker: false,
+            has_virama: false,
+            last_greek_dual: false,
+            cluster_start: 0,
+            word: if check_mixed { prior_word } else { None },
+            ascii_bulk_dirty: false,
+            used_fast_script: false,
+        }
+    }
+}
+
 impl CompiledSkim {
     /// Fast 2-level paged BMP lookup (`cp < 0x10000`).
     #[inline(always)]
@@ -1849,10 +1875,38 @@ impl CompiledSkim {
         }
     }
 
+    /// Returns `true` when `bytes` can never start a boring run (nor a failed-word continuation).
+    #[inline(always)]
+    pub(crate) fn fast_reject_prefix(&self, bytes: &[u8]) -> bool {
+        let Some(&b0) = bytes.first() else {
+            return true;
+        };
+        let certs = &self.certs;
+        if b0 < 0x80 {
+            if certs.ascii_label || certs.ascii_prose {
+                (b0 < 0x20 && b0 != b'\n' && !(b0 == b'\t' && certs.ascii_source))
+                    || b0 == 0x7F
+                    || (b0 == b'\n' && (!certs.ascii_prose || certs.reject_lf))
+            } else {
+                false
+            }
+        } else if !(0xC2..0xF0).contains(&b0) {
+            true
+        } else if !matches!(
+            b0,
+            0xC3 | 0xCE | 0xCF | 0xD0 | 0xD1 | 0xD8..=0xDB | 0xE0 | 0xE3..=0xE9 | 0xEA..=0xED
+        ) {
+            decode_utf8_bmp(bytes, 0)
+                .is_some_and(|(ch, _)| self.lookup_bmp(u32::from(ch)) == SKIM_COLD)
+        } else {
+            false
+        }
+    }
+
     /// Skim a boring prefix of raw bytes starting at decoded offset `base_dec`, returning the raw
-    /// [`SkimState`] before finalization. Only accepts strictly valid RFC 3629 UTF-8 sequences.
-    /// Does not handle the failed-word early path (caller guarantees `prior_word.is_none()` or
-    /// `!fw.failed`).
+    /// [`SkimState`] before finalization. Caller guarantees `!self.fast_reject_prefix(bytes)`.
+    /// Only accepts strictly valid RFC 3629 UTF-8 sequences. Does not handle the failed-word early
+    /// path (caller guarantees `prior_word.is_none()` or `!fw.failed`).
     #[allow(clippy::too_many_arguments)]
     fn skim_boring_run_raw(
         &self,
@@ -1862,55 +1916,16 @@ impl CompiledSkim {
         base_dec: usize,
         prev_char: Option<char>,
         prior_word: Option<BoringWord>,
-    ) -> Option<SkimState> {
-        let &b0 = bytes.first()?;
+    ) -> SkimState {
         let certs = &self.certs;
-        // Fast-fail on dense cold bytes before initializing `SkimState`.
-        if b0 < 0x80 && (certs.ascii_label || certs.ascii_prose) {
-            if (b0 < 0x20 && b0 != b'\n' && !(b0 == b'\t' && certs.ascii_source))
-                || b0 == 0x7F
-                || (b0 == b'\n' && (!certs.ascii_prose || certs.reject_lf))
-            {
-                return None;
-            }
-        } else if b0 >= 0xF0 {
-            return None;
-        } else if b0 >= 0x80
-            && !matches!(
-                b0,
-                0xC3 | 0xCE | 0xCF | 0xD0 | 0xD1 | 0xD8..=0xDB | 0xE0 | 0xE3..=0xE9 | 0xEA..=0xED
-            )
-            && let Some((ch, _)) = decode_utf8_bmp(bytes, 0)
-            && self.lookup_bmp(u32::from(ch)) == SKIM_COLD
-        {
-            return None;
-        }
         let check_mixed = certs.check_mixed_script;
         let rej_dd = certs.reject_double_space;
         let rej_sl = certs.reject_space_lf;
         let rej_lf = certs.reject_lf;
         let rej_outer = certs.reject_outer_ws;
 
-        let mut st = SkimState {
-            i: 0,
-            scalars: 0,
-            graphemes: 0,
-            lf_count: 0,
-            leading_indent_runs: 0,
-            prev_sp: prev_char.is_some_and(|c| c == ' ' || c == '\t'),
-            seen_non_ws: !at_start,
-            last_was_base_letter: false,
-            mark_run: 0,
-            prev_ccc: 0,
-            in_indic_cons: false,
-            indic_saw_linker: false,
-            has_virama: false,
-            last_greek_dual: false,
-            cluster_start: 0,
-            word: if check_mixed { prior_word } else { None },
-            ascii_bulk_dirty: false,
-            used_fast_script: false,
-        };
+        let mut st = SkimState::new(at_start, check_mixed, prior_word);
+        st.prev_sp = prev_char.is_some_and(|c| c == ' ' || c == '\t');
 
         // Shorthand references synced back into `st` around outlined helpers.
         let mut i = st.i;
@@ -2012,6 +2027,28 @@ impl CompiledSkim {
                     } else {
                         break;
                     }
+                }
+
+                // Fast peel for a single graphic ASCII byte followed directly by non-ASCII
+                // (avoids calling the 32-byte SIMD scanner on alternating-script words).
+                if !check_mixed
+                    && b0.wrapping_sub(33) <= 93
+                    && bytes
+                        .get(i + 1)
+                        .is_some_and(|&b1| b1 >= 0x80 && !(latin1_ok && b1 == 0xC3))
+                {
+                    crate::scan_meter::examined!(1);
+                    seen_non_ws = true;
+                    prev_sp = false;
+                    last_was_base_letter = b0.is_ascii_alphabetic();
+                    mark_run = 0;
+                    prev_ccc = 0;
+                    in_indic_cons = false;
+                    cluster_start = i;
+                    i += 1;
+                    scalars = scalars.saturating_add(1);
+                    graphemes = graphemes.saturating_add(1);
+                    continue;
                 }
 
                 // Unified SIMD/SWAR ASCII + 2-byte certified Latin-1 (0xC3) span scan.
@@ -2124,6 +2161,54 @@ impl CompiledSkim {
             {
                 let allow_lf = certs.ascii_prose && !rej_lf;
                 let allow_ascii = certs.ascii_label;
+                // Fast peel for a single 2-byte Cyrillic letter followed by a different script
+                // (avoids calling the 32-byte SIMD scanner on alternating-script words).
+                if !check_mixed
+                    && let Some(&b1) = bytes.get(i + 1)
+                    && ((b0 == 0xD0 && ((0x90..=0xBF).contains(&b1) || b1 == 0x81))
+                        || (b0 == 0xD1 && ((0x80..=0x8F).contains(&b1) || b1 == 0x91)))
+                    && bytes.get(i + 2).is_some_and(|&b2| {
+                        b2 != 0xD0
+                            && b2 != 0xD1
+                            && b2 != 0xC2
+                            && b2 != 0xE2
+                            && !(allow_ascii
+                                && matches!(
+                                    b2,
+                                    b' ' | b'\n'
+                                        | b','
+                                        | b'-'
+                                        | b'.'
+                                        | b':'
+                                        | b';'
+                                        | b'!'
+                                        | b'?'
+                                        | b'('
+                                        | b')'
+                                        | b'"'
+                                        | b'\''
+                                        | b'0'..=b'9'
+                                ))
+                    })
+                {
+                    crate::scan_meter::examined!(2);
+                    if pending_lead_indent {
+                        leading_indent_runs = leading_indent_runs.saturating_add(1);
+                        pending_lead_indent = false;
+                    }
+                    used_fast_script = true;
+                    seen_non_ws = true;
+                    prev_sp = false;
+                    last_was_base_letter = true;
+                    mark_run = 3;
+                    prev_ccc = 0;
+                    in_indic_cons = false;
+                    cluster_start = i;
+                    i += 2;
+                    scalars = scalars.saturating_add(1);
+                    graphemes = graphemes.saturating_add(1);
+                    continue;
+                }
                 let mut take_s = 0u64;
                 while let Some(&x0) = bytes.get(i) {
                     if x0 == 0xD0
@@ -3216,7 +3301,7 @@ impl CompiledSkim {
         st.word = word;
         st.ascii_bulk_dirty = ascii_bulk_dirty;
         st.used_fast_script = used_fast_script;
-        Some(st)
+        st
     }
 
     /// Skim a boring prefix of raw bytes starting at decoded offset `base_dec`.
@@ -3237,9 +3322,27 @@ impl CompiledSkim {
         prior_word: Option<BoringWord>,
         at_eof: bool,
     ) -> BoringRunResult {
-        if bytes.is_empty() {
+        if self.fast_reject_prefix(bytes) {
             return BoringRunResult::EMPTY;
         }
+        self.skim_boring_run_prechecked(
+            edition, bytes, at_start, base_dec, prev_char, prior_word, at_eof,
+        )
+    }
+
+    /// Same as [`Self::skim_boring_run`] when the caller already verified
+    /// `!self.fast_reject_prefix(bytes)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn skim_boring_run_prechecked(
+        &self,
+        edition: Edition,
+        bytes: &[u8],
+        at_start: bool,
+        base_dec: usize,
+        prev_char: Option<char>,
+        prior_word: Option<BoringWord>,
+        at_eof: bool,
+    ) -> BoringRunResult {
         let certs = &self.certs;
         // Fast path for continuing an already-failed single-script word across same-script
         // boring letters and `SKIM_JOIN_WORD` characters without crossing a word break or
@@ -3336,11 +3439,8 @@ impl CompiledSkim {
                 word: Some(fw),
             };
         }
-        let Some(st) =
-            self.skim_boring_run_raw(edition, bytes, at_start, base_dec, prev_char, prior_word)
-        else {
-            return BoringRunResult::EMPTY;
-        };
+        let st =
+            self.skim_boring_run_raw(edition, bytes, at_start, base_dec, prev_char, prior_word);
         self.finalize_boring_run(edition, bytes, st, at_eof, base_dec, prev_char, prior_word)
     }
 
@@ -3649,10 +3749,10 @@ impl CompiledSkim {
             {
                 return Ok(WholeCleanResult::None);
             }
-            let Some(st) = self.skim_boring_run_raw(plan.edition, bytes, true, 0, None, None)
-            else {
+            if self.fast_reject_prefix(bytes) {
                 return Ok(WholeCleanResult::None);
-            };
+            }
+            let st = self.skim_boring_run_raw(plan.edition, bytes, true, 0, None, None);
             if st.i < bytes.len() {
                 if bytes.len() >= 64 && st.i > 0 {
                     let prefix =
@@ -3847,6 +3947,7 @@ fn step_boring_word(
 }
 
 /// Compute exact [`BoringTailCtx`] for the non-empty slice `bytes[..end]`.
+#[inline(always)]
 fn compute_tail_ctx(skim: &CompiledSkim, bytes: &[u8], end: usize) -> Option<BoringTailCtx> {
     let (last_char, mut pos) = prev_utf8_char(bytes, end)?;
     let mut last3 = [None, None, Some(last_char)];

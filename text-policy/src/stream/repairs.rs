@@ -2047,7 +2047,7 @@ impl PrelimRepair {
         })
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn is_idle(&self, paste_debris: Option<&PasteDebrisRepair>) -> bool {
         match self {
             Self::Cr(m) => m.is_idle(),
@@ -2065,7 +2065,7 @@ impl PrelimRepair {
 
     pub(crate) fn push_scalar(
         &mut self,
-        paste_debris: &mut Option<PasteDebrisRepair>,
+        paste_debris: Option<&mut PasteDebrisRepair>,
         scalar: char,
         facts: ScalarFacts,
         in_start: u64,
@@ -2092,7 +2092,7 @@ impl PrelimRepair {
                 }
             }
             Self::PasteDebris => {
-                if let Some(m) = paste_debris.as_mut() {
+                if let Some(m) = paste_debris {
                     m.push_scalar(scalar, in_start, in_end, acct, emit)
                 } else {
                     emit_keep_char(in_start, scalar, acct, emit)
@@ -2132,7 +2132,7 @@ impl PrelimRepair {
 
     pub(crate) fn finish(
         &mut self,
-        paste_debris: &mut Option<PasteDebrisRepair>,
+        paste_debris: Option<&mut PasteDebrisRepair>,
         acct: &mut Accounting<'_>,
         emit: &mut RepairSink<'_>,
         on_conflict: &mut ConflictCallback<'_>,
@@ -2140,7 +2140,7 @@ impl PrelimRepair {
         match self {
             Self::Cr(m) => m.finish(acct, emit),
             Self::PasteDebris => {
-                if let Some(m) = paste_debris.as_mut() {
+                if let Some(m) = paste_debris {
                     m.finish(acct, emit)
                 } else {
                     Ok(())
@@ -2159,12 +2159,12 @@ impl PrelimRepair {
 
     pub(crate) fn release(
         &mut self,
-        paste_debris: &mut Option<PasteDebrisRepair>,
+        paste_debris: Option<&mut PasteDebrisRepair>,
         acct: &mut Accounting<'_>,
     ) {
         match self {
             Self::PasteDebris => {
-                if let Some(m) = paste_debris.as_mut() {
+                if let Some(m) = paste_debris {
                     m.release(acct);
                 }
             }

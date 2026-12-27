@@ -1115,12 +1115,30 @@ impl<'r> FusedDispatcher<'r> {
         self.repertoire.is_none()
     }
 
+    /// Single admission skim-entry check returning `Some(prior_word)` when the dispatcher can
+    /// skim a boring run (combining `boring_skim_word_state` and offset-0 `blank@1` idleness).
+    #[inline]
+    pub(crate) fn skim_entry_word(&self) -> Option<Option<crate::compiled_skim::BoringWord>> {
+        if let Some(w) = self.boring_skim_word_state() {
+            Some(w)
+        } else if self.offset == 0 && self.is_idle_for_review_skim() {
+            Some(None)
+        } else {
+            None
+        }
+    }
+
+    /// Record that a failed-word skim returned `consumed == 0`.
+    #[inline]
+    pub(crate) fn note_failed_word_skim(&mut self) {
+        self.mixed_script.note_failed_skim();
+    }
+
     /// Single admission skim-entry check combining `boring_skim_word_state` and offset-0
     /// `blank@1` idleness.
     #[inline]
     pub(crate) fn can_enter_boring_skim(&self) -> bool {
-        self.boring_skim_word_state().is_some()
-            || (self.offset == 0 && self.is_idle_for_review_skim())
+        self.skim_entry_word().is_some()
     }
 
     /// Sync dispatcher state after a boring run starting with `first_char` and ending at

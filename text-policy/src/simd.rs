@@ -180,14 +180,14 @@ fn ascii_chunks(chunks: &[[u8; 32]], max: usize) -> usize {
 fn scan_ascii_chunk_loop(
     bytes: &[u8],
     start: usize,
-    lf_count: &mut u64,
-    prev_sp: &mut bool,
-    has_non_ws: &mut bool,
+    prev_sp_init: bool,
     allow_lf: bool,
     allow_tab: bool,
     rej_dd: bool,
     rej_sl: bool,
-) -> usize {
+) -> (usize, u64, bool, bool) {
+    let mut lf_count = 0u64;
+    let mut has_non_ws = false;
     let tail_slice = bytes.get(start..).unwrap_or(&[]);
     let (chunks, _) = tail_slice.as_chunks::<32>();
     let is_outside = |b: u8| -> u8 {
@@ -219,7 +219,7 @@ fn scan_ascii_chunk_loop(
     if let Some(first_chunk) = chunks.first()
         && ascii_chunks(chunks, 1) == 1
     {
-        let mut pb = if *prev_sp { b' ' } else { b'a' };
+        let mut pb = if prev_sp_init { b' ' } else { b'a' };
         let mut chunk_bad = 0u8;
         let mut chunk_lf = 0u8;
         let mut chunk_non_ws = 0u8;
@@ -231,8 +231,8 @@ fn scan_ascii_chunk_loop(
             pb = b;
         }
         if chunk_bad == 0 {
-            *lf_count = lf_count.saturating_add(u64::from(chunk_lf));
-            *has_non_ws |= chunk_non_ws != 0;
+            lf_count = lf_count.saturating_add(u64::from(chunk_lf));
+            has_non_ws |= chunk_non_ws != 0;
             clean_chunks = 1;
         }
     }
@@ -279,10 +279,10 @@ fn scan_ascii_chunk_loop(
         if block_bad == 0 {
             let mut block_nws = 0u8;
             for (&lv, &nv) in lf_acc.iter().zip(nws_acc.iter()) {
-                *lf_count = lf_count.saturating_add(u64::from(lv));
+                lf_count = lf_count.saturating_add(u64::from(lv));
                 block_nws |= nv;
             }
-            *has_non_ws |= block_nws != 0;
+            has_non_ws |= block_nws != 0;
             clean_chunks = block_end;
             block_start = block_end;
         } else {
@@ -304,19 +304,21 @@ fn scan_ascii_chunk_loop(
                 if chunk_bad != 0 {
                     break;
                 }
-                *lf_count = lf_count.saturating_add(u64::from(chunk_lf));
-                *has_non_ws |= chunk_nws != 0;
+                lf_count = lf_count.saturating_add(u64::from(chunk_lf));
+                has_non_ws |= chunk_nws != 0;
                 clean_chunks += 1;
             }
             break;
         }
     }
     let took = clean_chunks * 32;
-    if took > 0 {
+    let end_sp = if took > 0 {
         let last = bytes.get(start + took - 1).copied().unwrap_or(b'a');
-        *prev_sp = is_ws(last);
-    }
-    start + took
+        is_ws(last)
+    } else {
+        prev_sp_init
+    };
+    (start + took, lf_count, end_sp, has_non_ws)
 }
 
 #[inline(always)]
@@ -567,22 +569,14 @@ pub(crate) fn scan_ascii_span_portable(
             test
         ))]
         if i == 32 && bytes.len() - i >= 32 {
-            let next_i = scan_ascii_chunk_loop(
-                bytes,
-                i,
-                &mut lf_count,
-                &mut prev_sp,
-                &mut has_non_ws,
-                allow_lf,
-                allow_tab,
-                rej_dd,
-                rej_sl,
-            );
+            let (next_i, add_lf, end_sp, any_nws) =
+                scan_ascii_chunk_loop(bytes, i, prev_sp, allow_lf, allow_tab, rej_dd, rej_sl);
             scalars = scalars.saturating_add(u64::try_from(next_i - i).unwrap_or(u64::MAX));
+            lf_count = lf_count.saturating_add(add_lf);
+            prev_sp = end_sp;
+            has_non_ws |= any_nws;
             i = next_i;
-            if !allow_latin1 {
-                break;
-            }
+            break;
         }
     }
 
