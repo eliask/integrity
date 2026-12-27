@@ -3,7 +3,7 @@
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
 use text_policy::stream::{AdmitStream, StreamAdmission, StreamEncoding, StreamOptions};
-use text_policy::{Admission, Input, OperationError, Options, Policy};
+use text_policy::{Admission, Input, OperationError, Options, Policy, Resource};
 use text_policy_fuzz::{
     FuzzEncoding, FuzzPolicy, assert_kept_repairs_match, expand_with_runs, split_by_cuts,
     stream_record, whole_record,
@@ -78,7 +78,20 @@ fuzz_target!(|data: &[u8]| {
                     chunk_res,
                     Ok(StreamAdmission::Refuse(ref r)) if r.at() == text_policy::CheckPoint::Ingress
                 )));
-    if !tight_enc_order {
+    // A normalization segment that a chunk boundary, or the decoder's 512-byte UTF-16 batch,
+    // splits is held in working storage until it ends, so under a tight storage cap either
+    // feeding can stop on storage where the other goes on.
+    let tight_storage = case.tight
+        && [&whole_res, &chunk_res].into_iter().any(|res| {
+            matches!(
+                res,
+                Err(OperationError::Capacity {
+                    resource: Resource::Storage,
+                    ..
+                })
+            )
+        });
+    if !tight_enc_order && !tight_storage {
         assert_eq!(
             whole_res, chunk_res,
             "AdmitStream whole vs chunked mismatch policy={policy} enc={enc:?}"
@@ -86,7 +99,10 @@ fuzz_target!(|data: &[u8]| {
     }
     // Tentative output emitted before `finish()` must be discarded on Refuse/Err, so emitted bytes
     // only have to agree when the stream passes.
-    if matches!(whole_res, Ok(StreamAdmission::Pass(_))) {
+    if matches!(
+        (&whole_res, &chunk_res),
+        (Ok(StreamAdmission::Pass(_)), Ok(StreamAdmission::Pass(_)))
+    ) {
         assert_eq!(
             whole_out, chunk_out,
             "AdmitStream emitted bytes mismatch policy={policy} enc={enc:?}"
