@@ -1672,16 +1672,26 @@ impl Ord for StreamLoc {
     }
 }
 
+type StreamLocKey = (Reason, usize, usize);
+
 /// Streaming tally keeping exact counts plus class/reason representatives and top `shown`
 /// locations. Allocated lazily inside `OptBox<StreamTally>` so clean text allocates 0 bytes.
+///
+/// Kept locations live in `best_pool` indexed by `u32` slots held in `best_heap` (max-heap by
+/// [`StreamLocKey`]) and `narrow_kept` (lazily sorted by `(start, end, slot)` for O(log K)
+/// wide-patch lookup).
 struct StreamTally {
     classes: [u64; 6],
     reasons: [u64; Reason::COUNT],
     total: u64,
-    best: BinaryHeap<StreamLoc>,
+    best_pool: Vec<Option<StreamLoc>>,
+    best_heap: BinaryHeap<(StreamLocKey, u32)>,
+    narrow_kept: Vec<(usize, usize, u32)>,
+    narrow_kept_unsorted: bool,
     shown: usize,
     first: [Option<StreamLoc>; Reason::COUNT],
     max_narrow_end_kept: usize,
+    max_narrow_span_kept: usize,
 }
 
 impl StreamTally {
@@ -1690,10 +1700,14 @@ impl StreamTally {
             classes: [0; 6],
             reasons: [0; Reason::COUNT],
             total: 0,
-            best: BinaryHeap::new(),
+            best_pool: Vec::new(),
+            best_heap: BinaryHeap::new(),
+            narrow_kept: Vec::new(),
+            narrow_kept_unsorted: false,
             shown,
             first: [const { None }; Reason::COUNT],
             max_narrow_end_kept: 0,
+            max_narrow_span_kept: 0,
         }
     }
 
@@ -1722,7 +1736,7 @@ impl StreamTally {
         if self.shown == 0 {
             return true;
         }
-        if self.best.len() < self.shown {
+        if self.best_heap.len() < self.shown {
             return false;
         }
         let Some(Some(first)) = self.first.get(reason.index()) else {
@@ -1731,9 +1745,85 @@ impl StreamTally {
         if first.start >= next_start {
             return false;
         }
-        self.best
+        self.best_heap
             .peek()
-            .is_some_and(|worst| (worst.reason, worst.start) < (reason, next_start))
+            .is_some_and(|&((w_reason, w_start, _), _)| (w_reason, w_start) < (reason, next_start))
+    }
+
+    fn compact_narrow_kept(&mut self) {
+        let pool = &self.best_pool;
+        self.narrow_kept.retain(|&(s, e, slot)| {
+            pool.get(slot as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|loc| loc.is_narrow && loc.start == s && loc.end == e)
+        });
+        let mut max_end = 0usize;
+        let mut max_span = 0usize;
+        for slot in self.first.iter().flatten() {
+            if slot.is_narrow {
+                max_end = max_end.max(slot.end);
+                max_span = max_span.max(slot.end.saturating_sub(slot.start));
+            }
+        }
+        for &(s, e, _) in &self.narrow_kept {
+            max_end = max_end.max(e);
+            max_span = max_span.max(e.saturating_sub(s));
+        }
+        self.max_narrow_end_kept = max_end;
+        self.max_narrow_span_kept = max_span;
+    }
+
+    fn insert_best(&mut self, loc: StreamLoc) -> Result<(), Exhaustion> {
+        let key = loc.key();
+        let is_narrow = loc.is_narrow;
+        let start = loc.start;
+        let end = loc.end;
+        let slot = if self.best_heap.len() >= self.shown {
+            let Some((_, slot)) = self.best_heap.pop() else {
+                return Err(Exhaustion::Internal);
+            };
+            let dst = self
+                .best_pool
+                .get_mut(slot as usize)
+                .ok_or(Exhaustion::Internal)?;
+            *dst = Some(loc);
+            self.best_heap.push((key, slot));
+            slot
+        } else {
+            let slot = u32::try_from(self.best_pool.len()).map_err(|_| Exhaustion::Internal)?;
+            self.best_pool
+                .try_reserve(1)
+                .map_err(|_| Exhaustion::AllocationFailed)?;
+            self.best_heap
+                .try_reserve(1)
+                .map_err(|_| Exhaustion::AllocationFailed)?;
+            self.best_pool.push(Some(loc));
+            self.best_heap.push((key, slot));
+            slot
+        };
+        if is_narrow {
+            let limit = self.shown.saturating_mul(2).max(64);
+            if self.narrow_kept.len() >= limit {
+                self.compact_narrow_kept();
+            }
+            if let Some(&(prev_s, _, _)) = self.narrow_kept.last()
+                && start < prev_s
+            {
+                self.narrow_kept_unsorted = true;
+            }
+            self.narrow_kept
+                .try_reserve(1)
+                .map_err(|_| Exhaustion::AllocationFailed)?;
+            self.narrow_kept.push((start, end, slot));
+            let span = end.saturating_sub(start);
+            if span > self.max_narrow_span_kept {
+                self.max_narrow_span_kept = span;
+            }
+            if end > self.max_narrow_end_kept {
+                self.max_narrow_end_kept = end;
+            }
+        }
+        Ok(())
     }
 
     fn record(&mut self, loc: StreamLoc) -> Result<(), Exhaustion> {
@@ -1757,13 +1847,21 @@ impl StreamTally {
             .is_none_or(|kept| (loc.start, loc.end) < (kept.start, kept.end));
         let keep_in_best = if self.shown == 0 {
             false
-        } else if self.best.len() >= self.shown {
-            self.best.peek().is_some_and(|worst| loc < *worst)
+        } else if self.best_heap.len() >= self.shown {
+            self.best_heap
+                .peek()
+                .is_some_and(|&(worst_key, _)| loc.key() < worst_key)
         } else {
             true
         };
-        if loc.is_narrow && (keep_in_best || update_first) && loc.end > self.max_narrow_end_kept {
-            self.max_narrow_end_kept = loc.end;
+        if loc.is_narrow && (keep_in_best || update_first) {
+            if loc.end > self.max_narrow_end_kept {
+                self.max_narrow_end_kept = loc.end;
+            }
+            let span = loc.end.saturating_sub(loc.start);
+            if span > self.max_narrow_span_kept {
+                self.max_narrow_span_kept = span;
+            }
         }
         if !keep_in_best {
             if update_first {
@@ -1774,15 +1872,7 @@ impl StreamTally {
         if update_first {
             *first = Some(loc.clone());
         }
-        if self.best.len() >= self.shown {
-            self.best.pop();
-        } else {
-            self.best
-                .try_reserve(1)
-                .map_err(|_| Exhaustion::AllocationFailed)?;
-        }
-        self.best.push(loc);
-        Ok(())
+        self.insert_best(loc)
     }
 
     fn patch_narrow_with_wide(
@@ -1801,14 +1891,28 @@ impl StreamTally {
                 patched |= slot.patch_wide(w_start, w_end, reason, source);
             }
         }
-        if !self.best.is_empty() {
-            let mut items = std::mem::take(&mut self.best).into_vec();
-            for item in &mut items {
-                if item.is_narrow {
-                    patched |= item.patch_wide(w_start, w_end, reason, source);
-                }
+        if !self.narrow_kept.is_empty() {
+            if self.narrow_kept_unsorted {
+                self.compact_narrow_kept();
+                self.narrow_kept.sort_unstable_by_key(|&(s, e, _)| (s, e));
+                self.narrow_kept_unsorted = false;
             }
-            self.best = BinaryHeap::from(items);
+            let min_s = w_start.saturating_sub(self.max_narrow_span_kept);
+            let mut idx = self.narrow_kept.partition_point(|&(s, _, _)| s < min_s);
+            while let Some(&(s, e, slot)) = self.narrow_kept.get(idx) {
+                if s >= w_end {
+                    break;
+                }
+                if e > w_start
+                    && let Some(Some(loc)) = self.best_pool.get_mut(slot as usize)
+                    && loc.is_narrow
+                    && loc.start == s
+                    && loc.end == e
+                {
+                    patched |= loc.patch_wide(w_start, w_end, reason, source);
+                }
+                idx += 1;
+            }
         }
         patched
     }
@@ -1817,11 +1921,15 @@ impl StreamTally {
         self.classes = [0; 6];
         self.reasons = [0; Reason::COUNT];
         self.total = 0;
-        self.best.clear();
+        self.best_pool.clear();
+        self.best_heap.clear();
+        self.narrow_kept.clear();
+        self.narrow_kept_unsorted = false;
         for slot in &mut self.first {
             *slot = None;
         }
         self.max_narrow_end_kept = 0;
+        self.max_narrow_span_kept = 0;
     }
 
     fn merge_from(&mut self, other: &mut StreamTally) -> Result<(), Exhaustion> {
@@ -1833,6 +1941,7 @@ impl StreamTally {
         }
         self.total = self.total.saturating_add(other.total);
         self.max_narrow_end_kept = self.max_narrow_end_kept.max(other.max_narrow_end_kept);
+        self.max_narrow_span_kept = self.max_narrow_span_kept.max(other.max_narrow_span_kept);
         for (dst, src_opt) in self.first.iter_mut().zip(other.first.iter_mut()) {
             if let Some(src) = src_opt.take()
                 && dst
@@ -1842,33 +1951,36 @@ impl StreamTally {
                 *dst = Some(src);
             }
         }
-        for loc in other.best.drain() {
+        for slot_loc in other.best_pool.drain(..) {
             if self.shown == 0 {
                 break;
             }
-            if self.best.len() >= self.shown {
-                match self.best.peek() {
-                    Some(worst) if loc < *worst => {
-                        self.best.pop();
-                    }
-                    _ => continue,
-                }
-            } else {
-                self.best
-                    .try_reserve(1)
-                    .map_err(|_| Exhaustion::AllocationFailed)?;
+            let Some(loc) = slot_loc else {
+                continue;
+            };
+            if self.best_heap.len() >= self.shown
+                && self
+                    .best_heap
+                    .peek()
+                    .is_none_or(|&(worst_key, _)| loc.key() >= worst_key)
+            {
+                continue;
             }
-            self.best.push(loc);
+            self.insert_best(loc)?;
         }
         other.reset();
         Ok(())
     }
 
     fn into_shown(mut self) -> Result<Vec<StreamLoc>, Exhaustion> {
+        if self.shown == 0 {
+            return Ok(Vec::new());
+        }
         let mut chosen: Vec<StreamLoc> = Vec::new();
         chosen
-            .try_reserve_exact(self.shown.min(Reason::COUNT + self.best.len()))
+            .try_reserve_exact(self.shown.min(Reason::COUNT + self.best_heap.len()))
             .map_err(|_| Exhaustion::AllocationFailed)?;
+        let mut picked_first: [Option<(usize, usize)>; Reason::COUNT] = [None; Reason::COUNT];
         // Pick the earliest representative per class first, moving it without cloning.
         for class in ReviewClass::ALL {
             if chosen.len() >= self.shown {
@@ -1883,31 +1995,46 @@ impl StreamTally {
                 });
             if let Some(i) = idx
                 && let Some(loc) = self.first.get_mut(i).and_then(Option::take)
-                && !chosen.contains(&loc)
             {
+                if let Some(pf) = picked_first.get_mut(i) {
+                    *pf = Some((loc.start, loc.end));
+                }
                 chosen.push(loc);
             }
         }
         // Then earliest representative per reason, moving without cloning.
-        for slot in &mut self.first {
+        for (i, slot) in self.first.iter_mut().enumerate() {
             if chosen.len() >= self.shown {
                 break;
             }
-            if let Some(loc) = slot.take()
-                && !chosen.contains(&loc)
-            {
+            if let Some(loc) = slot.take() {
+                if let Some(pf) = picked_first.get_mut(i) {
+                    *pf = Some((loc.start, loc.end));
+                }
                 chosen.push(loc);
             }
         }
-        let mut best = self.best.into_vec();
+        let mut best: Vec<StreamLoc> = Vec::new();
+        best.try_reserve_exact(self.best_heap.len())
+            .map_err(|_| Exhaustion::AllocationFailed)?;
+        for loc in self.best_pool.into_iter().flatten() {
+            best.push(loc);
+        }
         best.sort_unstable();
+        let mut prev_key: Option<StreamLocKey> = None;
         for loc in best {
             if chosen.len() >= self.shown {
                 break;
             }
-            if !chosen.contains(&loc) {
-                chosen.push(loc);
+            let key = loc.key();
+            if picked_first.get(key.0.index()).copied().flatten() == Some((key.1, key.2)) {
+                continue;
             }
+            if prev_key == Some(key) {
+                continue;
+            }
+            prev_key = Some(key);
+            chosen.push(loc);
         }
         chosen.sort_unstable();
         Ok(chosen)

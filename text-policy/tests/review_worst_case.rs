@@ -703,3 +703,43 @@ fn review_delayed_snap_regression_classes() {
         Some("attention invisible=2"),
     );
 }
+
+#[test]
+fn known_quadratic_review_locations_kept() {
+    let opts = Options::for_max_input(1 << 20);
+    let req = ReviewRequest::new(EDITION, Medium::File)
+        .expect("review request")
+        .shown(100_000);
+    let n_small = 2_000usize;
+    let n_large = n_small * 8;
+    for (label, pat) in [
+        ("zwsp", "a\u{200B}b\n"),
+        ("zwsp_mixed", "a\u{200B}\u{0430}\n"),
+    ] {
+        let small = pat.repeat(n_small);
+        let large = pat.repeat(n_large);
+        let run = |text: &str| {
+            let mut best = std::time::Duration::MAX;
+            for _ in 0..3 {
+                let t0 = Instant::now();
+                let r = match review(Input::str(text), &req, &opts).expect("review ok") {
+                    ReviewOutcome::Complete(r) => r,
+                    ReviewOutcome::InvalidEncoding(..) => panic!("unexpected invalid encoding"),
+                };
+                let elapsed = t0.elapsed();
+                if elapsed < best {
+                    best = elapsed;
+                }
+                assert_eq!(r.locations().items().len(), text.matches('\n').count());
+            }
+            best.as_secs_f64()
+        };
+        let t_small = run(&small);
+        let t_large = run(&large);
+        let ratio = t_large / t_small.max(1e-6);
+        assert!(
+            ratio < 16.0,
+            "{label}: 8x kept locations took {ratio:.2}x ({t_small:.4}s -> {t_large:.4}s)"
+        );
+    }
+}

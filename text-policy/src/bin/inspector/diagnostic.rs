@@ -116,19 +116,30 @@ impl<'a> Locator<'a> {
     /// Escape the characters of each of `ranges` in every excerpt: the ranges of every finding
     /// the report lists.
     pub(super) fn mark(&mut self, ranges: impl IntoIterator<Item = Range<usize>>) {
-        self.marked = ranges
+        let mut sorted: Vec<Range<usize>> = ranges
             .into_iter()
             .filter(|range| !range.is_empty())
             .collect();
-        self.marked.sort_by_key(|range| (range.start, range.end));
+        sorted.sort_by_key(|range| (range.start, range.end));
+        let mut merged: Vec<Range<usize>> = Vec::with_capacity(sorted.len());
+        for range in sorted {
+            if let Some(last) = merged.last_mut()
+                && range.start <= last.end
+            {
+                last.end = last.end.max(range.end);
+            } else {
+                merged.push(range);
+            }
+        }
+        self.marked = merged;
     }
 
     /// Whether byte `offset` is inside a finding's range.
     fn is_marked(&self, offset: usize) -> bool {
+        let idx = self.marked.partition_point(|range| range.end <= offset);
         self.marked
-            .iter()
-            .take_while(|range| range.start <= offset)
-            .any(|range| offset < range.end)
+            .get(idx)
+            .is_some_and(|range| range.start <= offset)
     }
 
     const fn scalars(&self, at: usize) -> Scalars<'a> {
