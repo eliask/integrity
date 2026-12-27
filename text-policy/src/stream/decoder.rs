@@ -218,6 +218,62 @@ impl StreamDecoder {
         None
     }
 
+    /// Resolve a UTF-8 slice for externally-validated SIMD/skim consumption when `self.carry_len == 0`.
+    /// Returns `Some(body)` if BOM state is already `Done` or resolved in-place without buffering.
+    #[inline]
+    pub(crate) fn resolve_bom_slice_utf8<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
+        if self.encoding != StreamEncoding::Utf8 || self.carry_len != 0 {
+            return None;
+        }
+        match self.bom {
+            BomState::Done => Some(bytes),
+            BomState::Pending { len: 0, .. } => self.resolve_bom_slice(bytes),
+            BomState::Pending { .. } => None,
+        }
+    }
+
+    /// Advance the input byte offset past `len` bytes that have already been strictly validated
+    /// as RFC 3629 UTF-8 by an external SIMD/skim classifier.
+    #[inline]
+    pub(crate) fn advance_valid_utf8(&mut self, len: usize) {
+        self.input_offset = self
+            .input_offset
+            .saturating_add(u64::try_from(len).unwrap_or(u64::MAX));
+    }
+
+    /// Check whether `bytes` contains an immediate RFC 3629 UTF-8 encoding error under the same
+    /// rules as [`Self::decode_utf8`], without advancing decoder state. Used on cold error paths
+    /// so `InvalidEncoding` takes precedence over a tight storage cap when a fast prefix fails
+    /// before reaching the invalid byte.
+    pub(crate) fn check_utf8_error(&self, bytes: &[u8]) -> Option<StreamEncodingFailure> {
+        if self.encoding != StreamEncoding::Utf8 || self.carry_len != 0 || bytes.is_empty() {
+            return None;
+        }
+        let split = utf8_trailing_split(bytes);
+        let head = bytes.get(..split).unwrap_or(&[]);
+        if !head.is_empty()
+            && let Err(err) = std::str::from_utf8(head)
+        {
+            let (start, end) = classify_utf8_error_at(bytes, err.valid_up_to());
+            return Some(StreamEncodingFailure::new(
+                self.input_offset.saturating_add(start as u64),
+                self.input_offset.saturating_add(end as u64),
+                EncodingErrorKind::InvalidUtf8,
+            ));
+        }
+        let tail = bytes.get(split..).unwrap_or(&[]);
+        if !tail.is_empty() && !is_valid_utf8_prefix(tail) {
+            let (start, end) = classify_utf8_error_at(tail, 0);
+            let base = self.input_offset.saturating_add(split as u64);
+            return Some(StreamEncodingFailure::new(
+                base.saturating_add(start as u64),
+                base.saturating_add(end as u64),
+                EncodingErrorKind::InvalidUtf8,
+            ));
+        }
+        None
+    }
+
     /// Fallible variant of [`Self::feed`] shared by both streaming and whole-text ingress.
     pub(crate) fn try_feed<E>(
         &mut self,

@@ -4236,27 +4236,34 @@ pub(crate) fn run_whole<'a>(
     acct: &mut Accounting<'_>,
 ) -> Result<(Admission<'a>, Vec<Violation>), Exhaustion> {
     let plan = policy.plan();
-    if fast_path
-        && let Some(cert) = plan
+    let initial_prefix = if fast_path {
+        match plan
             .skim
             .skim_whole_clean(plan, &decoded, options.output_bytes())?
-    {
-        return Ok((
-            Admission::Pass(Accepted::new(
-                decoded,
-                Counts {
-                    bytes: cert.bytes,
-                    scalars: cert.scalars,
-                    utf16_units: cert.utf16_units,
-                    graphemes: cert.graphemes,
-                    unicode_version: plan.edition.unicode_version(),
-                },
-                RepairLedger::default(),
-                input_info,
-            )),
-            Vec::new(),
-        ));
-    }
+        {
+            crate::compiled_skim::WholeCleanResult::Clean(cert) => {
+                return Ok((
+                    Admission::Pass(Accepted::new(
+                        decoded,
+                        Counts {
+                            bytes: cert.bytes,
+                            scalars: cert.scalars,
+                            utf16_units: cert.utf16_units,
+                            graphemes: cert.graphemes,
+                            unicode_version: plan.edition.unicode_version(),
+                        },
+                        RepairLedger::default(),
+                        input_info,
+                    )),
+                    Vec::new(),
+                ));
+            }
+            crate::compiled_skim::WholeCleanResult::Prefix(res) => Some(res),
+            crate::compiled_skim::WholeCleanResult::None => None,
+        }
+    } else {
+        None
+    };
 
     run_whole_slow(
         policy,
@@ -4266,12 +4273,14 @@ pub(crate) fn run_whole<'a>(
         start,
         options,
         fast_path,
+        initial_prefix,
         witnesses,
         acct,
     )
 }
 
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn run_whole_slow<'a>(
     policy: &Policy,
     input_info: IngressInfo,
@@ -4280,6 +4289,7 @@ fn run_whole_slow<'a>(
     start: Start,
     options: &Options,
     fast_path: bool,
+    initial_prefix: Option<crate::compiled_skim::BoringRunResult>,
     witnesses: usize,
     acct: &mut Accounting<'_>,
 ) -> Result<(Admission<'a>, Vec<Violation>), Exhaustion> {
@@ -4302,8 +4312,18 @@ fn run_whole_slow<'a>(
             ),
         );
         engine.init_stages();
+        let mut start_pos = 0usize;
+        if let Some(res) = initial_prefix
+            && fast_path
+            && engine.can_skim_boring()
+            && let Some(prefix) = decoded.get(..res.consumed)
+            && engine.skim_boring_run_apply(prefix, &res, true, acct)?
+        {
+            start_pos = res.consumed;
+        }
+        let rest = decoded.get(start_pos..).unwrap_or("");
         let run_res = engine
-            .feed_str(&decoded, acct)
+            .feed_str(rest, acct)
             .and_then(|()| engine.finish_in_place(acct));
         let measured = match run_res {
             Ok(m) => m,
@@ -4521,17 +4541,68 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         let options = *options;
         let encoding = *encoding;
 
-        let dec_res = decoder.try_feed_with_sig(bytes, |chunk, sig_len| {
-            let engine = match engine_opt.as_mut() {
-                Some(e) => e,
-                None => init_stream_engine(policy, options, encoding, sig_len, engine_opt, cb_opt)?,
-            };
-            if let Some(window) = &mut engine.tail.sink.ingress {
-                window.record(chunk)?;
+        let mut tail_bytes = bytes;
+        let mut fast_enc_err = None;
+        if let Some(body) = decoder.resolve_bom_slice_utf8(bytes) {
+            if body.len() >= 16 {
+                let (validated, sp) =
+                    crate::simd::scan_ascii_span_str(body, true, true, true, false, false, false);
+                if sp.consumed > 0 {
+                    let sig_len = decoder.consumed_signature().map_or(0, |r| r.end);
+                    let fast_res = (|| -> Result<(), Exhaustion> {
+                        let engine = match engine_opt.as_mut() {
+                            Some(e) => e,
+                            None => init_stream_engine(
+                                policy, options, encoding, sig_len, engine_opt, cb_opt,
+                            )?,
+                        };
+                        if let Some(window) = &mut engine.tail.sink.ingress {
+                            window.record(validated)?;
+                        }
+                        let mut acct = Accounting::new(Some(storage));
+                        engine.feed_str(validated, &mut acct)
+                    })();
+                    match fast_res {
+                        Ok(()) => {
+                            decoder.advance_valid_utf8(sp.consumed);
+                            tail_bytes = body.get(sp.consumed..).unwrap_or(&[]);
+                        }
+                        Err(ex) => {
+                            if let Some(failure) = decoder.check_utf8_error(body) {
+                                fast_enc_err = Some(failure);
+                            } else {
+                                sink_err = Some(ex);
+                            }
+                            tail_bytes = &[];
+                        }
+                    }
+                } else {
+                    tail_bytes = body;
+                }
+            } else {
+                tail_bytes = body;
             }
-            let mut acct = Accounting::new(Some(storage));
-            engine.feed_str(chunk, &mut acct)
-        });
+        }
+
+        let dec_res = if let Some(failure) = fast_enc_err {
+            Err(DecodeError::Encoding(failure))
+        } else if sink_err.is_none() && !tail_bytes.is_empty() {
+            decoder.try_feed_with_sig(tail_bytes, |chunk, sig_len| {
+                let engine = match engine_opt.as_mut() {
+                    Some(e) => e,
+                    None => {
+                        init_stream_engine(policy, options, encoding, sig_len, engine_opt, cb_opt)?
+                    }
+                };
+                if let Some(window) = &mut engine.tail.sink.ingress {
+                    window.record(chunk)?;
+                }
+                let mut acct = Accounting::new(Some(storage));
+                engine.feed_str(chunk, &mut acct)
+            })
+        } else {
+            Ok(())
+        };
 
         if let Err(err) = dec_res {
             match err {

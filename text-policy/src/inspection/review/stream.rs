@@ -2868,6 +2868,170 @@ impl ReviewStream {
         let Some(decoder) = decoder.as_mut() else {
             return Err(OperationError::Internal);
         };
+        #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+        let skim_ok = state.is_utf8 && self.skim_enabled;
+        #[cfg(not(any(test, feature = "unstable-fuzz-oracle")))]
+        let skim_ok = state.is_utf8;
+        if skim_ok && let Some(mut rem) = decoder.resolve_bom_slice_utf8(bytes) {
+            let total = rem.len();
+            let mut skim_from = 0usize;
+            let mut acct_err: Option<OperationError> = None;
+            while !rem.is_empty() {
+                let pos = total - rem.len();
+                if let Some(bulk) = Self::try_bulk_saturated_parts_bytes(
+                    rem,
+                    state,
+                    dispatcher,
+                    #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+                    self.skim_enabled,
+                ) {
+                    decoder.advance_valid_utf8(bulk);
+                    rem = rem.get(bulk..).unwrap_or(&[]);
+                    skim_from = pos + bulk;
+                    continue;
+                }
+                if pos >= skim_from
+                    && let Some(prior_word) = Self::skim_entry_word_parts(
+                        state,
+                        dispatcher,
+                        #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+                        self.skim_enabled,
+                    )
+                {
+                    let mut acct = Accounting::new(Some(storage));
+                    let (consumed, scanned) =
+                        state.skim_boring_run_bytes(rem, skim, dispatcher, prior_word, &mut acct);
+                    skim_from = pos
+                        + if consumed == 0 {
+                            scanned.max(1)
+                        } else {
+                            scanned
+                        };
+                    if consumed > 0 {
+                        decoder.advance_valid_utf8(consumed);
+                        rem = rem.get(consumed..).unwrap_or(&[]);
+                        continue;
+                    }
+                }
+                // Cold fallback: validate one small slice (<= 64 bytes) or pass directly to
+                // `StreamDecoder` so incomplete cross-chunk sequences and encoding errors match
+                // `StreamDecoder` byte-for-byte.
+                let rem_len_before = rem.len();
+                let probe_len = rem_len_before.min(64);
+                let probe = rem.get(..probe_len).unwrap_or(&[]);
+                match std::str::from_utf8(probe) {
+                    Ok(chunk) => {
+                        let (adv, bulk_hit) = match Self::process_str_cold_until_reenter(
+                            chunk,
+                            rem,
+                            pos,
+                            skim_from,
+                            state,
+                            dispatcher,
+                            storage,
+                            #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+                            self.skim_enabled,
+                        ) {
+                            Ok(v) => v,
+                            Err(ex) => {
+                                if let Some(failure) = decoder.check_utf8_error(rem) {
+                                    *encoding_failure = failure.to_encoding_failure();
+                                    if encoding_failure.is_none() {
+                                        acct_err = Some(OperationError::Internal);
+                                    }
+                                } else {
+                                    acct_err = Some(options.error(ex));
+                                }
+                                break;
+                            }
+                        };
+                        decoder.advance_valid_utf8(adv);
+                        rem = rem.get(adv..).unwrap_or(&[]);
+                        if bulk_hit {
+                            skim_from = pos + adv;
+                        }
+                    }
+                    Err(err) => {
+                        let valid = err.valid_up_to();
+                        let mut early_reenter = false;
+                        if err.error_len().is_none()
+                            && valid > 0
+                            && let Some(ok_bytes) = rem.get(..valid)
+                            && let Ok(chunk) = std::str::from_utf8(ok_bytes)
+                        {
+                            let (adv, bulk_hit) = match Self::process_str_cold_until_reenter(
+                                chunk,
+                                rem,
+                                pos,
+                                skim_from,
+                                state,
+                                dispatcher,
+                                storage,
+                                #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+                                self.skim_enabled,
+                            ) {
+                                Ok(v) => v,
+                                Err(ex) => {
+                                    if let Some(failure) = decoder.check_utf8_error(rem) {
+                                        *encoding_failure = failure.to_encoding_failure();
+                                        if encoding_failure.is_none() {
+                                            acct_err = Some(OperationError::Internal);
+                                        }
+                                    } else {
+                                        acct_err = Some(options.error(ex));
+                                    }
+                                    break;
+                                }
+                            };
+                            decoder.advance_valid_utf8(adv);
+                            rem = rem.get(adv..).unwrap_or(&[]);
+                            if bulk_hit {
+                                skim_from = pos + adv;
+                            }
+                            early_reenter = adv != valid;
+                        }
+                        if early_reenter
+                            || (err.error_len().is_none()
+                                && probe_len < rem_len_before
+                                && valid > 0)
+                        {
+                            continue;
+                        }
+                        // Delegate invalid or incomplete trailing bytes directly to `StreamDecoder`.
+                        let mut feed_err: Option<OperationError> = None;
+                        let dec_res = decoder.feed(rem, |chunk| {
+                            if feed_err.is_none()
+                                && !chunk.is_empty()
+                                && let Err(ex) = Self::process_str_parts(
+                                    chunk,
+                                    state,
+                                    dispatcher,
+                                    skim,
+                                    storage,
+                                    #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+                                    self.skim_enabled,
+                                )
+                            {
+                                feed_err = Some(options.error(ex));
+                            }
+                        });
+                        if let Some(e) = feed_err {
+                            acct_err = Some(e);
+                        } else if let Err(failure) = dec_res {
+                            *encoding_failure = failure.to_encoding_failure();
+                            if encoding_failure.is_none() {
+                                acct_err = Some(OperationError::Internal);
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            return match acct_err {
+                Some(e) => Err(e),
+                None => Ok(()),
+            };
+        }
         let mut feed_err: Option<OperationError> = None;
         let dec_res = decoder.feed(bytes, |chunk| {
             if feed_err.is_none() && !chunk.is_empty() {
@@ -3223,9 +3387,96 @@ impl ReviewStream {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn process_str_cold_until_reenter(
+        chunk: &str,
+        rem: &[u8],
+        pos: usize,
+        skim_from: usize,
+        state: &mut ReviewState,
+        dispatcher: &mut FusedDispatcher<'static>,
+        storage: &mut StorageAccount,
+        #[cfg(any(test, feature = "unstable-fuzz-oracle"))] skim_enabled: bool,
+    ) -> Result<(usize, bool), Exhaustion> {
+        if state.pending_boring_word.is_some() {
+            state.flush_pending_boring_word_for_tier2(dispatcher);
+        }
+        let mut chars = chunk.chars();
+        let mut open = dispatcher.open_wide_starts();
+        while let Some(scalar) = chars.next() {
+            open = Self::step_scalar_tier2_parts(scalar, open, state, dispatcher, storage)?;
+            let stepped = chunk.len() - chars.as_str().len();
+            let tail_len = rem.len().saturating_sub(stepped);
+            if tail_len >= SKIM_REENTER_MIN {
+                if pos + stepped >= skim_from {
+                    if (!state.narrow_queue.is_empty() || state.narrow_group.is_some())
+                        && dispatcher.min_narrow_pending_start().is_none()
+                    {
+                        let wm = state.narrow_watermark(dispatcher);
+                        let mut acct = Accounting::new(Some(storage));
+                        state.flush_safe_narrow_wm(false, wm, &mut acct)?;
+                    }
+                    if !state.wide_queue.is_empty() || state.wide_group.is_some() {
+                        let before_busy =
+                            !state.wide_queue.is_empty() || state.wide_group.is_some();
+                        let mut acct = Accounting::new(Some(storage));
+                        state.flush_safe_wide(false, true, &mut acct)?;
+                        #[cfg(test)]
+                        if before_busy && state.wide_queue.is_empty() && state.wide_group.is_none()
+                        {
+                            REVIEW_WIDE_FLUSH_REENTER_HITS
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        #[cfg(not(test))]
+                        let _ = before_busy;
+                    }
+                }
+                if let Some(full_tail) = rem.get(stepped..)
+                    && let Some(bulk) = Self::try_bulk_saturated_parts_bytes(
+                        full_tail,
+                        state,
+                        dispatcher,
+                        #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+                        skim_enabled,
+                    )
+                {
+                    return Ok((stepped + bulk, true));
+                }
+                if pos + stepped >= skim_from
+                    && Self::skim_entry_word_parts(
+                        state,
+                        dispatcher,
+                        #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+                        skim_enabled,
+                    )
+                    .is_some()
+                {
+                    return Ok((stepped, false));
+                }
+            }
+        }
+        Ok((chunk.len(), false))
+    }
+
     #[inline]
     fn try_bulk_saturated_parts(
         rest: &str,
+        state: &mut ReviewState,
+        dispatcher: &mut FusedDispatcher<'static>,
+        #[cfg(any(test, feature = "unstable-fuzz-oracle"))] skim_enabled: bool,
+    ) -> Option<usize> {
+        Self::try_bulk_saturated_parts_bytes(
+            rest.as_bytes(),
+            state,
+            dispatcher,
+            #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+            skim_enabled,
+        )
+    }
+
+    #[inline]
+    fn try_bulk_saturated_parts_bytes(
+        rest: &[u8],
         state: &mut ReviewState,
         dispatcher: &mut FusedDispatcher<'static>,
         #[cfg(any(test, feature = "unstable-fuzz-oracle"))] skim_enabled: bool,
@@ -3860,13 +4111,24 @@ impl ReviewState {
         prior_word: Option<BoringWord>,
         acct: &mut Accounting<'_>,
     ) -> (usize, usize) {
+        self.skim_boring_run_bytes(rest.as_bytes(), skim, dispatcher, prior_word, acct)
+    }
+
+    fn skim_boring_run_bytes(
+        &mut self,
+        rest: &[u8],
+        skim: &CompiledSkim,
+        dispatcher: &mut FusedDispatcher<'static>,
+        prior_word: Option<BoringWord>,
+        acct: &mut Accounting<'_>,
+    ) -> (usize, usize) {
         if rest.is_empty() {
             return (0, 0);
         }
         let base_dec = self.dec_offset;
         let res = skim.skim_boring_run(
             self.edition,
-            rest.as_bytes(),
+            rest,
             base_dec == 0,
             base_dec,
             self.last_char,
@@ -3906,19 +4168,18 @@ impl ReviewState {
             }
         }
         let consumed = res.consumed;
-        let Some(slice) = rest.as_bytes().get(..consumed) else {
-            return (0, res.scanned);
-        };
-        let Some(slice_str) = rest.get(..consumed) else {
+        let Some(slice) = rest.get(..consumed) else {
             return (0, res.scanned);
         };
 
         if usize::from(self.file_start_info.first_scalars_len) < SCALARS_CAP {
-            for ch in slice_str.chars() {
+            let mut p = 0usize;
+            while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(slice, p) {
                 if usize::from(self.file_start_info.first_scalars_len) >= SCALARS_CAP {
                     break;
                 }
                 self.file_start_info.push_scalar(ch);
+                p += clen;
             }
         }
 
@@ -3957,7 +4218,7 @@ impl ReviewState {
             while s > min_rel && (slice[s] & 0xC0) == 0x80 {
                 s -= 1;
             }
-            let ch = slice_str.get(s..end_rel)?.chars().next()?;
+            let (ch, _) = crate::compiled_skim::decode_utf8_bmp(slice.get(..end_rel)?, s)?;
             let clen = ch.len_utf8();
             let after_scalars = slice[s..consumed]
                 .iter()
@@ -3994,7 +4255,7 @@ impl ReviewState {
         // Reconstruct trailing PendingBoringWord or extend `word_a_info` in O(word_len).
         if let Some(bw) = same_word_cont {
             if let Some(wa) = self.word_a_info.as_mut() {
-                let sbytes = slice_str.as_bytes();
+                let sbytes = slice;
                 debug_assert!(!sbytes.contains(&b'\n'));
                 if !wa.too_long && wa.len.saturating_add(sbytes.len()) <= WORD_PROBE_BYTES {
                     let dst = &mut self.word_bufs[usize::from(wa.slot)];
@@ -4004,11 +4265,13 @@ impl ReviewState {
                     wa.too_long = true;
                 }
                 if usize::from(wa.start.first_scalars_len) < SCALARS_CAP {
-                    for ch in slice_str.chars() {
+                    let mut p = 0usize;
+                    while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(slice, p) {
                         if usize::from(wa.start.first_scalars_len) >= SCALARS_CAP {
                             break;
                         }
                         wa.start.push_scalar(ch);
+                        p += clen;
                     }
                 }
                 if bw.last_end > base_dec {
@@ -4023,10 +4286,9 @@ impl ReviewState {
             let w_rel = bw.start.saturating_sub(base_dec).min(consumed);
             let w_end_rel = consumed;
             let w_last_end_rel = bw.last_end.saturating_sub(base_dec).min(w_end_rel);
-            if let Some(word_s) = slice_str.get(w_rel..w_end_rel)
-                && !word_s.is_empty()
+            if let Some(wbytes) = slice.get(w_rel..w_end_rel)
+                && !wbytes.is_empty()
             {
-                let wbytes = word_s.as_bytes();
                 debug_assert!(!wbytes.contains(&b'\n'));
                 let word_scalars = wbytes.iter().filter(|&&b| (b & 0xC0) != 0x80).count() as u64;
                 let word_utf16 = word_scalars
@@ -4053,7 +4315,9 @@ impl ReviewState {
 
                 let mut start_info = StartInfo::EMPTY;
                 let mut first_ch_opt = None;
-                for ch in word_s.chars() {
+                let mut wp = 0usize;
+                while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(wbytes, wp) {
+                    wp += clen;
                     if first_ch_opt.is_none() {
                         let clen = ch.len_utf8();
                         let lo = if self.is_utf8 { clen as u64 } else { scale };
@@ -4132,9 +4396,10 @@ impl ReviewState {
             base_orig.saturating_add(skipped_scalars.saturating_mul(scale))
         };
         let mut cur_sidx = base_scalar.saturating_add(skipped_scalars);
-        if let Some(tail_str) = slice_str.get(tail_start..consumed) {
-            for ch in tail_str.chars() {
-                let clen = ch.len_utf8();
+        if let Some(tail_bytes) = slice.get(tail_start..consumed) {
+            let mut p = 0usize;
+            while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(tail_bytes, p) {
+                p += clen;
                 let lo = if self.is_utf8 { clen as u64 } else { scale };
                 let snap = ScalarSnap {
                     scalar: ch,
@@ -4162,7 +4427,8 @@ impl ReviewState {
             }
         }
 
-        let first_char = slice_str.chars().next().unwrap_or(tail_ctx.last_char);
+        let first_char =
+            crate::compiled_skim::decode_utf8_bmp(slice, 0).map_or(tail_ctx.last_char, |(c, _)| c);
         let trailing_word = same_word_cont.or_else(|| self.materialize_pending_boring_word());
         let first_starts = dispatcher.sync_after_boring_run(
             base_dec + consumed,
@@ -4221,7 +4487,7 @@ impl ReviewState {
     /// `can_enter_skim_mid_word()`).
     fn try_bulk_saturated_run(
         &mut self,
-        rest: &str,
+        rest: &[u8],
         dispatcher: &mut FusedDispatcher<'static>,
         open_word: Option<crate::compiled_skim::BoringWord>,
     ) -> usize {
@@ -4256,7 +4522,7 @@ impl ReviewState {
             return 0;
         }
 
-        let bytes = rest.as_bytes();
+        let bytes = rest;
         let len = bytes.len();
         let leading_nl_tab =
             open_word.is_some() && len >= 2 && bytes[0] == b'\n' && bytes[1] == b'\t';
@@ -4669,9 +4935,10 @@ impl ReviewState {
         let mut cur_sidx = base_scalar.saturating_add(skipped_scalars);
         let mut l3 = [None, None, None];
         let mut l3_len = 0usize;
-        if let Some(tail_str) = rest.get(tail_start..total_bytes) {
-            for ch in tail_str.chars() {
-                let clen = ch.len_utf8();
+        if let Some(tail_bytes) = rest.get(tail_start..total_bytes) {
+            let mut p = 0usize;
+            while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(tail_bytes, p) {
+                p += clen;
                 let lo = if is_utf8 { clen as u64 } else { scale };
                 self.push_recent(ScalarSnap {
                     scalar: ch,
@@ -4714,7 +4981,7 @@ impl ReviewState {
             last_char: last_ch,
         };
         let new_dec = base_dec + total_bytes;
-        let first_ch = rest.chars().next().unwrap_or(last_ch);
+        let first_ch = crate::compiled_skim::decode_utf8_bmp(rest, 0).map_or(last_ch, |(c, _)| c);
         let first_starts =
             dispatcher.sync_after_boring_run(new_dec, &tctx, first_ch, total_scalars, None);
         debug_assert!(first_starts);

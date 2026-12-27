@@ -111,7 +111,13 @@ fn swar_ascii8_ok(
     Some((lf_mask.count_ones(), (ws_mask >> 63) != 0, has_non_ws))
 }
 
-#[cfg(any(not(feature = "simd"), test))]
+#[cfg(any(
+    all(
+        not(feature = "simd"),
+        not(all(target_arch = "wasm32", not(target_feature = "simd128")))
+    ),
+    test
+))]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn scan_ascii_chunk_loop(
@@ -457,8 +463,14 @@ pub(crate) fn scan_ascii_span_portable(
         lf_count = lf_count.saturating_add(u64::from(lfs));
         prev_sp = end_sp;
         has_non_ws |= nws;
-        #[cfg(any(not(feature = "simd"), test))]
-        if !allow_latin1 && i == 32 && bytes.len() - i >= 32 {
+        #[cfg(any(
+            all(
+                not(feature = "simd"),
+                not(all(target_arch = "wasm32", not(target_feature = "simd128")))
+            ),
+            test
+        ))]
+        if i == 32 && bytes.len() - i >= 32 {
             let next_i = scan_ascii_chunk_loop(
                 bytes,
                 i,
@@ -472,7 +484,9 @@ pub(crate) fn scan_ascii_span_portable(
             );
             scalars = scalars.saturating_add(u64::try_from(next_i - i).unwrap_or(u64::MAX));
             i = next_i;
-            break;
+            if !allow_latin1 {
+                break;
+            }
         }
     }
 
@@ -483,8 +497,9 @@ pub(crate) fn scan_ascii_span_portable(
         );
     }
 
-    // With `allow_latin1`, keep alternating 8-byte SWAR runs with `0xC3` pairs so
-    // Latin-1 text without SIMD still runs fast on the portable fallback.
+    // With `allow_latin1`, keep alternating 8-byte SWAR runs (ramping into the 32B/256B chunk
+    // loop after 4 consecutive SWAR hits) with `0xC3` pairs so Latin-1 and ASCII text without
+    // SIMD both run fast on the portable fallback.
     loop {
         while let Some(&b) = bytes.get(i) {
             if b == 0xC3
@@ -502,6 +517,14 @@ pub(crate) fn scan_ascii_span_portable(
             }
         }
         let mut swar_advanced = false;
+        #[cfg(any(
+            all(
+                not(feature = "simd"),
+                not(all(target_arch = "wasm32", not(target_feature = "simd128")))
+            ),
+            test
+        ))]
+        let mut swar_streak = 0u32;
         while let Some(chunk) = bytes.get(i..i + 8)
             && let Ok(arr) = <[u8; 8]>::try_from(chunk)
         {
@@ -519,6 +542,32 @@ pub(crate) fn scan_ascii_span_portable(
             prev_sp = end_sp;
             has_non_ws |= nws;
             swar_advanced = true;
+            #[cfg(any(
+                all(
+                    not(feature = "simd"),
+                    not(all(target_arch = "wasm32", not(target_feature = "simd128")))
+                ),
+                test
+            ))]
+            {
+                swar_streak += 1;
+                if swar_streak == 4 && bytes.len() - i >= 32 {
+                    let next_i = scan_ascii_chunk_loop(
+                        bytes,
+                        i,
+                        &mut lf_count,
+                        &mut prev_sp,
+                        &mut has_non_ws,
+                        allow_lf,
+                        allow_tab,
+                        rej_dd,
+                        rej_sl,
+                    );
+                    scalars = scalars.saturating_add(u64::try_from(next_i - i).unwrap_or(u64::MAX));
+                    i = next_i;
+                    swar_streak = 0;
+                }
+            }
         }
         let mut ascii_advanced = false;
         while let Some(&b) = bytes.get(i) {
@@ -2028,6 +2077,124 @@ pub(crate) fn scan_script2b(
     )
 }
 
+/// Locally-proven UTF-8 wrapper around [`scan_ascii_span`].
+///
+/// Every byte consumed by `scan_ascii_span` is either ASCII (`0x09`, `0x0A`, `0x20..=0x7E`) or a
+/// complete 2-byte UTF-8 sequence `0xC3 0x80..=0xBF`, so the returned prefix is guaranteed valid
+/// UTF-8 without a second validation pass.
+#[inline]
+pub(crate) fn scan_ascii_span_str(
+    bytes: &[u8],
+    allow_lf: bool,
+    allow_tab: bool,
+    allow_latin1: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+    prev_sp_init: bool,
+) -> (&str, SpanScanResult) {
+    let res = scan_ascii_span(
+        bytes,
+        allow_lf,
+        allow_tab,
+        allow_latin1,
+        rej_dd,
+        rej_sl,
+        prev_sp_init,
+    );
+    let prefix = bytes.get(..res.consumed).unwrap_or(&[]);
+    #[cfg(feature = "simd")]
+    // SAFETY: `scan_ascii_span` only consumes valid ASCII bytes (`0x09`, `0x0A`, `0x20..=0x7E`)
+    // and complete valid 2-byte UTF-8 sequences (`0xC3` followed by `0x80..=0xBF`, excluding
+    // `0x97`/`0xB7`), so `prefix` is strictly valid RFC 3629 UTF-8.
+    let s = unsafe { core::str::from_utf8_unchecked(prefix) };
+    #[cfg(not(feature = "simd"))]
+    let s = core::str::from_utf8(prefix).unwrap_or("");
+    (s, res)
+}
+
+/// Locally-proven UTF-8 wrapper around [`scan_ascii_span`] that also validates the remaining tail
+/// once when `scan_ascii_span` stops early, avoiding a second UTF-8 pass over the scanned prefix.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scan_ascii_span_or_full_str(
+    bytes: &[u8],
+    allow_lf: bool,
+    allow_tab: bool,
+    allow_latin1: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+    prev_sp_init: bool,
+) -> (Option<&str>, SpanScanResult) {
+    let res = scan_ascii_span(
+        bytes,
+        allow_lf,
+        allow_tab,
+        allow_latin1,
+        rej_dd,
+        rej_sl,
+        prev_sp_init,
+    );
+    if res.consumed == bytes.len() {
+        #[cfg(feature = "simd")]
+        // SAFETY: `scan_ascii_span` consumed all of `bytes`, and only consumes valid ASCII bytes
+        // (`0x09`, `0x0A`, `0x20..=0x7E`) and complete valid 2-byte UTF-8 sequences (`0xC3`
+        // followed by `0x80..=0xBF`, excluding `0x97`/`0xB7`).
+        let s = Some(unsafe { core::str::from_utf8_unchecked(bytes) });
+        #[cfg(not(feature = "simd"))]
+        let s = core::str::from_utf8(bytes).ok();
+        return (s, res);
+    }
+    if res.consumed > 0
+        && let Some(tail) = bytes.get(res.consumed..)
+        && core::str::from_utf8(tail).is_ok()
+    {
+        #[cfg(feature = "simd")]
+        // SAFETY: `bytes[..res.consumed]` was validated by `scan_ascii_span` and
+        // `bytes[res.consumed..]` was validated by `core::str::from_utf8`.
+        let s = Some(unsafe { core::str::from_utf8_unchecked(bytes) });
+        #[cfg(not(feature = "simd"))]
+        let s = core::str::from_utf8(bytes).ok();
+        return (s, res);
+    }
+    (None, res)
+}
+
+/// Locally-proven UTF-8 wrapper around [`scan_script2b`].
+///
+/// Every byte consumed by `scan_script2b` is either valid ASCII (`0x0A`, `0x20`, `0x2C..=0x2E`) or
+/// a complete valid 2-byte Cyrillic/Arabic UTF-8 sequence, so the returned prefix is guaranteed
+/// valid UTF-8 without a second validation pass.
+#[cfg(test)]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scan_script2b_str(
+    bytes: &[u8],
+    kind: Script2bKind,
+    allow_lf: bool,
+    allow_ascii: bool,
+    rej_dd: bool,
+    rej_sl: bool,
+    prev_sp_init: bool,
+) -> (&str, Script2bScanResult) {
+    let res = scan_script2b(
+        bytes,
+        kind,
+        allow_lf,
+        allow_ascii,
+        rej_dd,
+        rej_sl,
+        prev_sp_init,
+    );
+    let prefix = bytes.get(..res.consumed).unwrap_or(&[]);
+    #[cfg(feature = "simd")]
+    // SAFETY: `scan_script2b` only consumes valid ASCII bytes (`0x0A`, `0x20`, `0x2C..=0x2E`)
+    // and complete valid 2-byte Cyrillic/Arabic UTF-8 sequences.
+    let s = unsafe { core::str::from_utf8_unchecked(prefix) };
+    #[cfg(not(feature = "simd"))]
+    let s = core::str::from_utf8(prefix).unwrap_or("");
+    (s, res)
+}
+
 #[cfg(test)]
 #[allow(clippy::indexing_slicing, clippy::unwrap_used)]
 mod tests {
@@ -2631,5 +2798,47 @@ mod tests {
                 buf[off + 1] = s1;
             }
         }
+    }
+
+    #[test]
+    fn scan_str_wrappers_match_from_utf8() {
+        let samples: &[&[u8]] = &[
+            b"",
+            b"hello world\n\t",
+            b"T\xc3\xa4m\xc3\xa4 on pitk\xc3\xa4 testi",
+            b"bad \xc3\x28 tail",
+            b"bad \xc3",
+            b"overlong \xc0\xaf",
+            b"surrogate \xed\xa0\x80",
+            b"ff \xff",
+            "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}, \u{043C}\u{0438}\u{0440}".as_bytes(),
+            "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627} \u{0628}\u{0627}\u{0644}\u{0639}\u{0627}\u{0644}\u{0645}".as_bytes(),
+            b"\xd0\x90\xd0\xb0\xd0",
+            b"\xd8\xa7\xd8\xff",
+        ];
+        for &s in samples {
+            for allow_latin1 in [false, true] {
+                let (got_s, got_r) =
+                    scan_ascii_span_str(s, true, true, allow_latin1, false, false, false);
+                assert_eq!(got_s.as_bytes(), &s[..got_r.consumed]);
+                assert_eq!(core::str::from_utf8(&s[..got_r.consumed]).unwrap(), got_s);
+            }
+            for kind in [Script2bKind::Cyrillic, Script2bKind::Arabic] {
+                let (got_s, got_r) = scan_script2b_str(s, kind, true, true, false, false, false);
+                assert_eq!(got_s.as_bytes(), &s[..got_r.consumed]);
+                assert_eq!(core::str::from_utf8(&s[..got_r.consumed]).unwrap(), got_s);
+            }
+        }
+        // Long ASCII + Latin-1 portable ramp check (exercises 32B/256B chunk loop with allow_latin1).
+        let mut long_buf = Vec::new();
+        for _ in 0..4 {
+            long_buf.extend_from_slice(&[b'a'; 300]);
+            long_buf.extend_from_slice("\u{00E4}".as_bytes());
+        }
+        long_buf.extend_from_slice(&[b'b'; 300]);
+        let port = scan_ascii_span_portable(&long_buf, true, true, true, true, true, false);
+        let simd = scan_ascii_span(&long_buf, true, true, true, true, true, false);
+        assert_eq!(port.consumed, long_buf.len());
+        assert_eq!(simd, port);
     }
 }

@@ -210,6 +210,12 @@ pub(crate) struct WholeCleanCounts {
     pub(crate) graphemes: usize,
 }
 
+pub(crate) enum WholeCleanResult {
+    Clean(WholeCleanCounts),
+    Prefix(BoringRunResult),
+    None,
+}
+
 #[cfg(test)]
 pub(crate) static SKIM_LATIN1_C3_HITS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
@@ -1838,14 +1844,12 @@ impl CompiledSkim {
         }
     }
 
-    /// Skim a boring prefix of valid UTF-8 `bytes` starting at decoded offset `base_dec`.
-    ///
-    /// When `at_eof` is `false`, exit backs up over trailing whitespace, trailing combining-mark
-    /// or decomposing-letter clusters, trailing ASCII emoji bases (if `certs.backup_emoji_ascii`),
-    /// and one boundary scalar before the cold scalar or chunk edge so downstream machines receive
-    /// exact state on hand-off.
+    /// Skim a boring prefix of raw bytes starting at decoded offset `base_dec`, returning the raw
+    /// [`SkimState`] before finalization. Only accepts strictly valid RFC 3629 UTF-8 sequences.
+    /// Does not handle the failed-word early path (caller guarantees `prior_word.is_none()` or
+    /// `!fw.failed`).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn skim_boring_run(
+    fn skim_boring_run_raw(
         &self,
         edition: Edition,
         bytes: &[u8],
@@ -1853,11 +1857,8 @@ impl CompiledSkim {
         base_dec: usize,
         prev_char: Option<char>,
         prior_word: Option<BoringWord>,
-        at_eof: bool,
-    ) -> BoringRunResult {
-        let Some(&b0) = bytes.first() else {
-            return BoringRunResult::EMPTY;
-        };
+    ) -> Option<SkimState> {
+        let &b0 = bytes.first()?;
         let certs = &self.certs;
         // Fast-fail on dense cold bytes before initializing `SkimState`.
         if b0 < 0x80 && (certs.ascii_label || certs.ascii_prose) {
@@ -1865,10 +1866,10 @@ impl CompiledSkim {
                 || b0 == 0x7F
                 || (b0 == b'\n' && (!certs.ascii_prose || certs.reject_lf))
             {
-                return BoringRunResult::EMPTY;
+                return None;
             }
         } else if b0 >= 0xF0 {
-            return BoringRunResult::EMPTY;
+            return None;
         } else if b0 >= 0x80
             && !matches!(
                 b0,
@@ -1877,103 +1878,9 @@ impl CompiledSkim {
             && let Some((ch, _)) = decode_utf8_bmp(bytes, 0)
             && self.lookup_bmp(u32::from(ch)) == SKIM_COLD
         {
-            return BoringRunResult::EMPTY;
+            return None;
         }
         let check_mixed = certs.check_mixed_script;
-        // Fast path for continuing an already-failed single-script word across same-script
-        // boring letters and `SKIM_JOIN_WORD` characters without crossing a word break or
-        // script boundary (which could emit `MixedScriptWord` or open an unspaced fork).
-        if check_mixed
-            && let Some(mut fw) = prior_word
-            && fw.failed
-        {
-            let mut fi = 0usize;
-            let mut fscalars = 0u64;
-            let mut last_letter_rel: Option<usize> = None;
-            let f_sg = fw.sg;
-            while let Some(&bx) = bytes.get(fi) {
-                if bx < 0x80 {
-                    if !certs.ascii_label {
-                        break;
-                    }
-                    if f_sg == SG_LATIN && bx.is_ascii_alphabetic() {
-                        fi += 1;
-                        fscalars += 1;
-                        last_letter_rel = Some(fi);
-                    } else if self.lookup_bmp(u32::from(bx)) == SKIM_JOIN_WORD {
-                        fi += 1;
-                        fscalars += 1;
-                    } else {
-                        break;
-                    }
-                } else if let Some((ch, clen)) = decode_utf8_bmp(bytes, fi) {
-                    let act = self.lookup_bmp(u32::from(ch));
-                    if act == SKIM_LETTER_BASE + f_sg || act == SKIM_INDIC_CONS_BASE + f_sg {
-                        fi += clen;
-                        fscalars += 1;
-                        last_letter_rel = Some(fi);
-                    } else if act == SKIM_JOIN_WORD {
-                        fi += clen;
-                        fscalars += 1;
-                    } else {
-                        break;
-                    }
-                } else {
-                    break;
-                }
-            }
-            if fi == 0 {
-                return BoringRunResult::EMPTY;
-            }
-            let mut fend = fi;
-            if !at_eof && let Some((_, prev_start)) = prev_utf8_char(bytes, fend) {
-                fend = prev_start;
-                fscalars = fscalars.saturating_sub(1);
-                if let Some(lr) = last_letter_rel
-                    && lr > fend
-                {
-                    // Walk back to the last letter inside `bytes[..fend]`.
-                    let mut p = fend;
-                    last_letter_rel = None;
-                    while p > 0 {
-                        let Some((ch, sp)) = prev_utf8_char(bytes, p) else {
-                            break;
-                        };
-                        let act = self.lookup_bmp(u32::from(ch));
-                        if (ch.is_ascii_alphabetic() && f_sg == SG_LATIN)
-                            || act == SKIM_LETTER_BASE + f_sg
-                            || act == SKIM_INDIC_CONS_BASE + f_sg
-                        {
-                            last_letter_rel = Some(p);
-                            break;
-                        }
-                        p = sp;
-                    }
-                }
-            }
-            if fend == 0 {
-                return BoringRunResult {
-                    consumed: 0,
-                    scanned: fi,
-                    ..BoringRunResult::EMPTY
-                };
-            }
-            if let Some(lr) = last_letter_rel {
-                fw.last_end = base_dec + lr;
-            }
-            let tail = compute_tail_ctx(self, bytes, fend);
-            return BoringRunResult {
-                consumed: fend,
-                scanned: fi,
-                scalars: fscalars,
-                graphemes: fscalars,
-                lf_count: 0,
-                leading_indent_runs: 0,
-                seen_non_ws: true,
-                tail,
-                word: Some(fw),
-            };
-        }
         let rej_dd = certs.reject_double_space;
         let rej_sl = certs.reject_space_lf;
         let rej_lf = certs.reject_lf;
@@ -3316,6 +3223,129 @@ impl CompiledSkim {
         st.word = word;
         st.ascii_bulk_dirty = ascii_bulk_dirty;
         st.used_fast_script = used_fast_script;
+        Some(st)
+    }
+
+    /// Skim a boring prefix of raw bytes starting at decoded offset `base_dec`.
+    /// Only consumes strictly valid RFC 3629 UTF-8 sequences.
+    ///
+    /// When `at_eof` is `false`, exit backs up over trailing whitespace, trailing combining-mark
+    /// or decomposing-letter clusters, trailing ASCII emoji bases (if `certs.backup_emoji_ascii`),
+    /// and one boundary scalar before the cold scalar or chunk edge so downstream machines receive
+    /// exact state on hand-off.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn skim_boring_run(
+        &self,
+        edition: Edition,
+        bytes: &[u8],
+        at_start: bool,
+        base_dec: usize,
+        prev_char: Option<char>,
+        prior_word: Option<BoringWord>,
+        at_eof: bool,
+    ) -> BoringRunResult {
+        if bytes.is_empty() {
+            return BoringRunResult::EMPTY;
+        }
+        let certs = &self.certs;
+        // Fast path for continuing an already-failed single-script word across same-script
+        // boring letters and `SKIM_JOIN_WORD` characters without crossing a word break or
+        // script boundary (which could emit `MixedScriptWord` or open an unspaced fork).
+        if certs.check_mixed_script
+            && let Some(mut fw) = prior_word
+            && fw.failed
+        {
+            let mut fi = 0usize;
+            let mut fscalars = 0u64;
+            let mut last_letter_rel: Option<usize> = None;
+            let f_sg = fw.sg;
+            while let Some(&bx) = bytes.get(fi) {
+                if bx < 0x80 {
+                    if !certs.ascii_label {
+                        break;
+                    }
+                    if f_sg == SG_LATIN && bx.is_ascii_alphabetic() {
+                        fi += 1;
+                        fscalars += 1;
+                        last_letter_rel = Some(fi);
+                    } else if self.lookup_bmp(u32::from(bx)) == SKIM_JOIN_WORD {
+                        fi += 1;
+                        fscalars += 1;
+                    } else {
+                        break;
+                    }
+                } else if let Some((ch, clen)) = decode_utf8_bmp(bytes, fi) {
+                    let act = self.lookup_bmp(u32::from(ch));
+                    if act == SKIM_LETTER_BASE + f_sg || act == SKIM_INDIC_CONS_BASE + f_sg {
+                        fi += clen;
+                        fscalars += 1;
+                        last_letter_rel = Some(fi);
+                    } else if act == SKIM_JOIN_WORD {
+                        fi += clen;
+                        fscalars += 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            if fi == 0 {
+                return BoringRunResult::EMPTY;
+            }
+            let mut fend = fi;
+            if !at_eof && let Some((_, prev_start)) = prev_utf8_char(bytes, fend) {
+                fend = prev_start;
+                fscalars = fscalars.saturating_sub(1);
+                if let Some(lr) = last_letter_rel
+                    && lr > fend
+                {
+                    let mut p = fend;
+                    last_letter_rel = None;
+                    while p > 0 {
+                        let Some((ch, sp)) = prev_utf8_char(bytes, p) else {
+                            break;
+                        };
+                        let act = self.lookup_bmp(u32::from(ch));
+                        if (ch.is_ascii_alphabetic() && f_sg == SG_LATIN)
+                            || act == SKIM_LETTER_BASE + f_sg
+                            || act == SKIM_INDIC_CONS_BASE + f_sg
+                        {
+                            last_letter_rel = Some(p);
+                            break;
+                        }
+                        p = sp;
+                    }
+                }
+            }
+            if fend == 0 {
+                return BoringRunResult {
+                    consumed: 0,
+                    scanned: fi,
+                    ..BoringRunResult::EMPTY
+                };
+            }
+            if let Some(lr) = last_letter_rel {
+                fw.last_end = base_dec + lr;
+            }
+            let tail = compute_tail_ctx(self, bytes, fend);
+            return BoringRunResult {
+                consumed: fend,
+                scanned: fi,
+                scalars: fscalars,
+                graphemes: fscalars,
+                lf_count: 0,
+                leading_indent_runs: 0,
+                seen_non_ws: true,
+                tail,
+                word: Some(fw),
+            };
+        }
+        let Some(st) =
+            self.skim_boring_run_raw(edition, bytes, at_start, base_dec, prev_char, prior_word)
+        else {
+            return BoringRunResult::EMPTY;
+        };
         self.finalize_boring_run(edition, bytes, st, at_eof, base_dec, prev_char, prior_word)
     }
 
@@ -3471,15 +3501,16 @@ impl CompiledSkim {
         w
     }
 
-    /// Stack-only whole-text clean pass check. Returns `Some(counts)` iff the entire decoded text
-    /// passes with zero repairs, zero refusals, and satisfies all configured length limits and
-    /// `output_limit`.
+    /// Stack-only whole-text clean pass check. Returns `Clean(counts)` iff the entire decoded
+    /// text passes with zero repairs, zero refusals, and satisfies all configured length limits
+    /// and `output_limit`; returns `Prefix(res)` when a long clean prefix was scanned so the
+    /// caller can apply it without re-scanning from offset 0.
     pub(crate) fn skim_whole_clean(
         &self,
         plan: &crate::profile::CompiledPlan,
         decoded: &str,
         output_limit: u64,
-    ) -> Result<Option<WholeCleanCounts>, crate::Exhaustion> {
+    ) -> Result<WholeCleanResult, crate::Exhaustion> {
         let total_bytes = u64::try_from(decoded.len()).unwrap_or(u64::MAX);
         if plan
             .max_limits
@@ -3488,14 +3519,14 @@ impl CompiledSkim {
             .flatten()
             .is_some_and(|max| total_bytes > max)
         {
-            return Ok(None);
+            return Ok(WholeCleanResult::None);
         }
         if decoded.is_empty() {
             if plan.min_limits.iter().flatten().any(|&min| min > 0) {
-                return Ok(None);
+                return Ok(WholeCleanResult::None);
             }
             crate::accounting::require_output_bytes(0, output_limit)?;
-            return Ok(Some(WholeCleanCounts {
+            return Ok(WholeCleanResult::Clean(WholeCleanCounts {
                 bytes: 0,
                 scalars: 0,
                 utf16_units: 0,
@@ -3517,14 +3548,14 @@ impl CompiledSkim {
                     || matches!(bytes.last(), Some(b' ' | b'\n' | b'\t'))))
                 || (rej_sl && matches!(bytes.last(), Some(b' ' | b'\t')));
             if edge_bad {
-                return Ok(None);
+                return Ok(WholeCleanResult::None);
             }
             let sp = crate::simd::scan_ascii_span(
                 bytes, allow_lf, allow_tab, false, rej_dd, rej_sl, false,
             );
             if sp.consumed == bytes.len() {
                 if certs.reject_blank && !sp.has_non_ws {
-                    return Ok(None);
+                    return Ok(WholeCleanResult::None);
                 }
                 let n = bytes.len();
                 let n_u64 = u64::try_from(n).unwrap_or(u64::MAX);
@@ -3542,11 +3573,11 @@ impl CompiledSkim {
                             .flatten()
                             .is_some_and(|min| n_u64 < min)
                     {
-                        return Ok(None);
+                        return Ok(WholeCleanResult::None);
                     }
                 }
                 crate::accounting::require_output_bytes(total_bytes, output_limit)?;
-                return Ok(Some(WholeCleanCounts {
+                return Ok(WholeCleanResult::Clean(WholeCleanCounts {
                     bytes: n,
                     scalars: n,
                     utf16_units: n,
@@ -3581,7 +3612,7 @@ impl CompiledSkim {
                     i += 2;
                     continue;
                 }
-                return Ok(None);
+                return Ok(WholeCleanResult::None);
             }
             if i == bytes.len() {
                 (
@@ -3600,7 +3631,7 @@ impl CompiledSkim {
                 let res =
                     self.skim_boring_run(plan.edition, tail, i == 0, i, prev_ch, prior_word, true);
                 if res.consumed != tail.len() {
-                    return Ok(None);
+                    return Ok(WholeCleanResult::None);
                 }
                 let s = i.saturating_add(usize::try_from(res.scalars).unwrap_or(usize::MAX));
                 let g = i
@@ -3612,17 +3643,31 @@ impl CompiledSkim {
             if (certs.reject_outer_ws || certs.reject_space_lf)
                 && matches!(bytes.last(), Some(b' ' | b'\t'))
             {
-                return Ok(None);
+                return Ok(WholeCleanResult::None);
             }
             if certs.reject_outer_ws
                 && (bytes.last() == Some(&b'\n')
                     || matches!(bytes.first(), Some(b' ' | b'\t' | b'\n')))
             {
-                return Ok(None);
+                return Ok(WholeCleanResult::None);
             }
-            let res = self.skim_boring_run(plan.edition, bytes, true, 0, None, None, true);
+            let Some(st) = self.skim_boring_run_raw(plan.edition, bytes, true, 0, None, None)
+            else {
+                return Ok(WholeCleanResult::None);
+            };
+            if st.i < bytes.len() {
+                if bytes.len() >= 64 && st.i > 0 {
+                    let prefix =
+                        self.finalize_boring_run(plan.edition, bytes, st, false, 0, None, None);
+                    if prefix.consumed > 0 && prefix.tail.is_some() {
+                        return Ok(WholeCleanResult::Prefix(prefix));
+                    }
+                }
+                return Ok(WholeCleanResult::None);
+            }
+            let res = self.finalize_boring_run(plan.edition, bytes, st, true, 0, None, None);
             if res.consumed != bytes.len() || (certs.reject_blank && !res.seen_non_ws) {
-                return Ok(None);
+                return Ok(WholeCleanResult::None);
             }
             let s = usize::try_from(res.scalars).unwrap_or(usize::MAX);
             let g = usize::try_from(res.graphemes).unwrap_or(usize::MAX);
@@ -3643,7 +3688,7 @@ impl CompiledSkim {
                 .flatten()
                 .is_some_and(|max| val > max)
             {
-                return Ok(None);
+                return Ok(WholeCleanResult::None);
             }
             if plan
                 .min_limits
@@ -3652,11 +3697,11 @@ impl CompiledSkim {
                 .flatten()
                 .is_some_and(|min| val < min)
             {
-                return Ok(None);
+                return Ok(WholeCleanResult::None);
             }
         }
         crate::accounting::require_output_bytes(total_bytes, output_limit)?;
-        Ok(Some(WholeCleanCounts {
+        Ok(WholeCleanResult::Clean(WholeCleanCounts {
             bytes: decoded.len(),
             scalars,
             utf16_units,
@@ -3665,19 +3710,31 @@ impl CompiledSkim {
     }
 }
 
+/// Strictly decode one RFC 3629 UTF-8 BMP scalar (1..=3 bytes) at `pos`.
+/// Rejects stray continuations, overlong 2-byte/3-byte encodings, invalid continuation bytes,
+/// surrogates (`U+D800..=U+DFFF`), and 4-byte (`>= 0xF0`) sequences.
 #[inline(always)]
-fn decode_utf8_bmp(bytes: &[u8], pos: usize) -> Option<(char, usize)> {
+pub(crate) fn decode_utf8_bmp(bytes: &[u8], pos: usize) -> Option<(char, usize)> {
     let &b0 = bytes.get(pos)?;
     if b0 < 0x80 {
         return Some((char::from(b0), 1));
     }
+    if b0 < 0xC2 {
+        return None;
+    }
     if b0 < 0xE0 {
         let &b1 = bytes.get(pos + 1)?;
+        if (b1 & 0xC0) != 0x80 {
+            return None;
+        }
         let cp = (u32::from(b0 & 0x1F) << 6) | u32::from(b1 & 0x3F);
         return char::from_u32(cp).map(|c| (c, 2));
     }
     if b0 < 0xF0 {
         let (&b1, &b2) = (bytes.get(pos + 1)?, bytes.get(pos + 2)?);
+        if (b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b0 == 0xE0 && b1 < 0xA0) {
+            return None;
+        }
         let cp = (u32::from(b0 & 0x0F) << 12) | (u32::from(b1 & 0x3F) << 6) | u32::from(b2 & 0x3F);
         return char::from_u32(cp).map(|c| (c, 3));
     }
@@ -4167,5 +4224,194 @@ mod tests {
                 assert_eq!(stream_res, exp_rev, "review split at {off} for {sample:?}");
             }
         }
+    }
+
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "ivd-data",
+        feature = "pack-latin-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-arabic-script",
+        feature = "pack-east-asian-text"
+    ))]
+    #[test]
+    fn whole_clean_prefix_and_invalid_utf8_parity() {
+        use crate::admission::{Modes, admit_with_modes};
+        use crate::inspection::review::{Medium, ReviewRequest, ReviewStream};
+        use crate::stream::{AdmitStream, StreamEncoding, StreamOptions};
+        use crate::{Input, OperationError, Options, Policy};
+
+        let ed = Edition::U18_0_2026;
+        let opts = Options::for_max_input(16384).with_output_bytes(16384);
+
+        // 1. WholeCleanResult::Prefix hand-off parity on prose@1, label@1, source@1.
+        let prefix_texts = [
+            format!("{} \u{202E} tail", "a".repeat(64)),
+            format!("{}\u{202E} tail", "hello world ".repeat(45)),
+            format!("{}\u{00A0}mid\u{200B}end", "abc def ".repeat(30)),
+            format!("{}  \n", "line text here\n".repeat(12)),
+            format!("{}   ", "clean word ".repeat(10)),
+            format!("{}\u{00E4} \u{00F6}\u{200B}", "a".repeat(90)),
+        ];
+        for preset in ["prose@1", "label@1", "source@1"] {
+            let pol = Policy::parse_or_expand(preset, ed).unwrap();
+            for text in &prefix_texts {
+                let exp = admit_with_modes(
+                    &pol,
+                    Input::from(text.as_str()),
+                    &opts,
+                    Modes { fast_path: false },
+                )
+                .unwrap();
+                let got_str = pol.admit(text.as_str(), &opts).unwrap();
+                let got_bytes = pol.admit(text.as_bytes(), &opts).unwrap();
+                assert_eq!(got_str, exp, "prefix str mismatch preset={preset}");
+                assert_eq!(got_bytes, exp, "prefix bytes mismatch preset={preset}");
+            }
+            // Also verify clean UTF-8 byte fast path (both pure ASCII and 0xC3 Latin-1).
+            let clean_bytes =
+                "T\u{00E4}m\u{00E4} on puhdas teksti ilman virheit\u{00E4}.".as_bytes();
+            let exp_c = admit_with_modes(
+                &pol,
+                Input::Utf8Bytes(clean_bytes),
+                &opts,
+                Modes { fast_path: false },
+            )
+            .unwrap();
+            let got_c = pol.admit(Input::Utf8Bytes(clean_bytes), &opts).unwrap();
+            assert_eq!(got_c, exp_c, "clean utf8 bytes mismatch preset={preset}");
+        }
+
+        // 2. Strict RFC 3629 invalid UTF-8 parity across chunk splits.
+        let bad_tails: &[&[u8]] = &[
+            b"\x80",
+            b"\xff",
+            b"\xc0\xaf",
+            b"\xc1\xbf",
+            b"\xe0\x80\xaf",
+            b"\xe0\x9f\xbf",
+            b"\xed\xa0\x80",
+            b"\xc3",
+            b"\xd0",
+            b"\xe2\x80",
+            b"\xe3\x80\x20",
+        ];
+        let a80 = "a".repeat(80);
+        let prefixes: &[&[u8]] = &[
+            b"",
+            b"hello world ",
+            a80.as_bytes(),
+            b"T\xc3\xa4m\xc3\xa4 ",
+            "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}".as_bytes(),
+            "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}".as_bytes(),
+            "\u{0928}\u{092E}\u{0938}\u{094D}\u{0924}\u{0947}".as_bytes(),
+            "\u{65E5}\u{672C}\u{8A9E}".as_bytes(),
+        ];
+        let req = ReviewRequest::new(ed, Medium::File).unwrap().shown(100);
+        let label = Policy::parse_or_expand("label@1", ed).unwrap();
+        let nbsp_sat = format!("a{}b", "\u{00A0}x".repeat(120));
+        let zwsp_sat = format!("a{}b", "\u{200B}x\n".repeat(120));
+        let mut all_prefixes: Vec<Vec<u8>> = prefixes.iter().map(|p| p.to_vec()).collect();
+        all_prefixes.push(nbsp_sat.into_bytes());
+        all_prefixes.push(zwsp_sat.into_bytes());
+
+        for pfx in &all_prefixes {
+            for &bad in bad_tails {
+                let mut data = pfx.clone();
+                data.extend_from_slice(bad);
+                // ReviewStream (skimmed bytes vs unskimmed)
+                let mut exp_rs = ReviewStream::new(req, StreamEncoding::Utf8, opts);
+                exp_rs.disable_skim_for_test();
+                exp_rs.feed(&data).unwrap();
+                let exp_rev = exp_rs.finish().unwrap();
+                for chunk_sz in [1usize, 7, 32, data.len().max(1)] {
+                    let mut got_rs = ReviewStream::new(req, StreamEncoding::Utf8, opts);
+                    for chunk in data.chunks(chunk_sz) {
+                        got_rs.feed(chunk).unwrap();
+                    }
+                    assert_eq!(
+                        got_rs.finish().unwrap(),
+                        exp_rev,
+                        "invalid utf8 review mismatch pfx_len={} bad={bad:02x?} chunk={chunk_sz}",
+                        pfx.len()
+                    );
+                }
+                // Policy::admit(Input::Utf8Bytes)
+                let exp_adm = admit_with_modes(
+                    &label,
+                    Input::Utf8Bytes(&data),
+                    &opts,
+                    Modes { fast_path: false },
+                )
+                .unwrap();
+                let got_adm = label.admit(Input::Utf8Bytes(&data), &opts).unwrap();
+                assert_eq!(
+                    got_adm,
+                    exp_adm,
+                    "invalid utf8 admit mismatch pfx_len={} bad={bad:02x?}",
+                    pfx.len()
+                );
+                // AdmitStream
+                let mut out_len = 0usize;
+                let mut sink = |s: &str| -> Result<(), OperationError> {
+                    out_len += s.len();
+                    Ok(())
+                };
+                let mut s = AdmitStream::new(
+                    &label,
+                    StreamEncoding::Utf8,
+                    StreamOptions::new(),
+                    &mut sink,
+                );
+                s.feed(&data).unwrap();
+                let res = s.finish().unwrap();
+                let _ = (out_len, res);
+            }
+        }
+
+        // 3. Tight storage cap (0 bytes) + invalid UTF-8 parity: InvalidEncoding must win over
+        // Capacity just like StreamDecoder::decode_utf8 (regression from review_stream_differential).
+        let tight_cases: &[Vec<u8>] = &[
+            vec![0x08, 0xbd, 0xff],
+            [a80.as_bytes(), b"\x08\xff"].concat(),
+            [b"x".as_slice(), &[0x08; 70], b"\xff"].concat(),
+        ];
+        let tight_opts = Options::for_max_input(1024).with_storage_bytes(0);
+        let tight_req = ReviewRequest::new(ed, Medium::File).unwrap().shown(4);
+        for data in tight_cases {
+            let mut s_exp = ReviewStream::new(tight_req, StreamEncoding::Utf8, tight_opts);
+            s_exp.disable_skim_for_test();
+            let exp = s_exp.feed(data).and_then(|()| s_exp.finish());
+            let mut s_got = ReviewStream::new(tight_req, StreamEncoding::Utf8, tight_opts);
+            let got = s_got.feed(data).and_then(|()| s_got.finish());
+            assert_eq!(
+                got,
+                exp,
+                "tight review parity mismatch data_len={}",
+                data.len()
+            );
+        }
+        let label = Policy::parse_or_expand("label@1", ed).unwrap();
+        let adm_tight_data = [a80.as_bytes(), b"\x08\xff"].concat();
+        let mut out_a = 0usize;
+        let mut sink_a = |s: &str| -> Result<(), OperationError> {
+            out_a += s.len();
+            Ok(())
+        };
+        let mut sa = AdmitStream::new(
+            &label,
+            StreamEncoding::Utf8,
+            StreamOptions::new()
+                .with_input_bytes(1024)
+                .with_storage_bytes(0),
+            &mut sink_a,
+        );
+        let sa_res = sa.feed(&adm_tight_data).and_then(|()| sa.finish());
+        assert!(
+            matches!(sa_res, Ok(crate::stream::StreamAdmission::Refuse(_))),
+            "expected InvalidEncoding refusal under storage_bytes=0, got {sa_res:?}"
+        );
+        let _ = out_a;
     }
 }
