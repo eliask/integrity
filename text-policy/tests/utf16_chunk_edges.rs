@@ -227,7 +227,9 @@ fn combining_marks_and_graphemes_cut_at_every_byte_offset() {
             whole_stream.feed(bytes).expect("whole feed");
             let expected = match whole_stream.finish().expect("whole finish") {
                 ReviewOutcome::Complete(rev) => rev,
-                other => panic!("{name}/{enc_name}: unexpected {other:?}"),
+                other @ ReviewOutcome::InvalidEncoding(..) => {
+                    panic!("{name}/{enc_name}: unexpected {other:?}")
+                }
             };
             // Sweep every single cut point across the entire input.
             for cut in 0..=bytes.len() {
@@ -236,7 +238,9 @@ fn combining_marks_and_graphemes_cut_at_every_byte_offset() {
                 s.feed(&bytes[cut..]).expect("feed2");
                 let got = match s.finish().expect("finish") {
                     ReviewOutcome::Complete(rev) => rev,
-                    other => panic!("{name}/{enc_name} cut={cut}: unexpected {other:?}"),
+                    other @ ReviewOutcome::InvalidEncoding(..) => {
+                        panic!("{name}/{enc_name} cut={cut}: unexpected {other:?}")
+                    }
                 };
                 assert_eq!(got, expected, "{name}/{enc_name} single cut={cut}");
             }

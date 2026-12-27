@@ -8565,12 +8565,8 @@ mod review_surface_parity {
                         .items()
                         .iter()
                         .find(|l| l.reason() == Reason::DetachedMark)
-                        .expect("expected DetachedMark");
-                    assert_eq!(
-                        dm.scalars().items(),
-                        want,
-                        "{name} enc={enc:?}: DetachedMark scalars"
-                    );
+                        .map(|l| l.scalars().items());
+                    assert_eq!(dm, Some(want), "{name} enc={enc:?}: DetachedMark scalars");
                 }
                 for &skim in &[false, true] {
                     for &pat in patterns {

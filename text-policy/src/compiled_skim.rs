@@ -1890,7 +1890,7 @@ impl CompiledSkim {
             } else {
                 false
             }
-        } else if b0 >= 0xF0 || b0 < 0xC2 {
+        } else if !(0xC2..0xF0).contains(&b0) {
             true
         } else if !matches!(
             b0,

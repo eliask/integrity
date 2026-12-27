@@ -4205,12 +4205,12 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                         pending.push(conf);
                         Ok(true)
                     };
-                let (mut finish_pd, mut later_pd) =
-                    if matches!(stage_repair, PrelimRepair::PasteDebris) {
-                        (self.paste_debris.as_mut(), None)
-                    } else {
-                        (None, self.paste_debris.as_mut())
-                    };
+                let (finish_pd, mut later_pd) = if matches!(stage_repair, PrelimRepair::PasteDebris)
+                {
+                    (self.paste_debris.as_mut(), None)
+                } else {
+                    (None, self.paste_debris.as_mut())
+                };
                 let mut emit_stage =
                     |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
                         handle_stage_chunk(
@@ -4225,12 +4225,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                             a,
                         )
                     };
-                stage_repair.finish(
-                    finish_pd.as_deref_mut(),
-                    acct,
-                    &mut emit_stage,
-                    &mut on_conflict,
-                )?;
+                stage_repair.finish(finish_pd, acct, &mut emit_stage, &mut on_conflict)?;
                 if !pending.is_empty() {
                     pending.drain_into(idx, stage_rule, &mut tail.sink, acct)?;
                 }
