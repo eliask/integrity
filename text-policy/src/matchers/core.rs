@@ -3,7 +3,8 @@
 
 use bounded_unicode::{JoiningType, MajorCategory, ScalarClasses, ScalarProps};
 
-use super::context::is_line_break;
+use super::context::{in_zero_width_run_pub, is_debris_transparent_non_mark, is_line_break};
+use super::marks::is_detached_marks_ignored;
 use super::{Event, Start};
 use crate::accounting::Accounting;
 use crate::{Class, Classes, Edition, Exhaustion, RuleId};
@@ -187,9 +188,7 @@ impl SharedContext {
             self.prev_before_non_mark = self.prev_non_mark;
             self.prev_non_mark = Some(scalar);
         }
-        if !(scalar == '\u{200D}'
-            || (facts.grapheme_extender && facts.classes.contains(Class::Format)))
-        {
+        if !is_detached_marks_ignored(scalar, facts) {
             self.prev_non_format_extender = Some(scalar);
         }
     }
@@ -222,13 +221,11 @@ impl SharedContext {
         let signature = !self.seen_any && start == Start::Input && scalar == '\u{FEFF}';
         self.seen_any = true;
 
-        if !(scalar == '\u{200D}'
-            || (facts.grapheme_extender && facts.classes.contains(Class::Format)))
-        {
+        if !is_detached_marks_ignored(scalar, facts) {
             self.prev_non_format_extender = Some(scalar);
         }
 
-        if !matches!(scalar, '\u{200B}' | '\u{2060}') {
+        if !in_zero_width_run_pub(scalar) {
             self.prev_non_zwsp_wj = Some(scalar);
         }
 
@@ -244,7 +241,7 @@ impl SharedContext {
             }
             if !is_mark {
                 self.prev_non_mark_non_sig = Some(scalar);
-                if !matches!(scalar, '\u{200B}' | '\u{200C}' | '\u{2060}') {
+                if !is_debris_transparent_non_mark(scalar) {
                     self.prev_debris_side = Some(scalar);
                 }
             }
@@ -397,7 +394,7 @@ pub(crate) fn run_single_stateless<const RULE_IDX: usize, const NEEDS_FACTS: boo
                     emit,
                 )?;
             }
-        } else if super::dispatcher::char_only_stateless_hits(edition, scalar, mask) != 0 {
+        } else if super::scalars::char_only_stateless_hits(edition, scalar, mask) != 0 {
             let facts = ScalarFacts::of(edition, scalar);
             super::scalars::emit_stateless_hit(edition, rule, scalar, facts, at..end, acct, emit)?;
         }

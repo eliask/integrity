@@ -725,7 +725,7 @@ impl Modes {
     pub(crate) const ALL: Self = Self { fast_path: true };
 }
 
-#[cfg(all(test, feature = "edition-u18"))]
+#[cfg(any(all(test, feature = "edition-u18"), feature = "unstable-fuzz-oracle"))]
 pub(crate) fn admit_with_modes<'a>(
     policy: &Policy,
     input: Input<'a>,
@@ -1622,5 +1622,128 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn admission_metadata_ids_positions_and_formatting() {
+        // CheckPoint::id and Direction::id.
+        assert_eq!(CheckPoint::Ingress.id(), "ingress");
+        assert_eq!(CheckPoint::Candidate.id(), "candidate");
+        assert_eq!(CheckPoint::Output.id(), "output");
+        assert_eq!(Direction::Min.id(), "min");
+        assert_eq!(Direction::Max.id(), "max");
+
+        // unit_words singular and plural.
+        assert_eq!(unit_words(Unit::Bytes, 1), "byte");
+        assert_eq!(unit_words(Unit::Bytes, 2), "bytes");
+        assert_eq!(unit_words(Unit::Scalars, 1), "scalar");
+        assert_eq!(unit_words(Unit::Utf16Units, 1), "UTF-16 unit");
+        assert_eq!(unit_words(Unit::Graphemes, 2), "grapheme clusters");
+
+        // Subject::id and Subject::position bijection across Subject::ORDER.
+        assert_eq!(Subject::Encoding.id(), "encoding");
+        assert_eq!(Subject::Rule(RuleId::CR_V1).id(), "rule");
+        assert_eq!(Subject::Repertoire.id(), "repertoire");
+        assert_eq!(
+            Subject::Limit {
+                unit: Unit::Bytes,
+                direction: Direction::Max
+            }
+            .id(),
+            "limit"
+        );
+        for (idx, &subj) in Subject::ORDER.iter().enumerate() {
+            assert_eq!(subj.position(), idx, "{subj:?}");
+        }
+
+        // Reason::id, Reason::kind, DescribedReason Debug/Display.
+        let inv = Reason::InvalidEncoding(EncodingErrorKind::InvalidUtf8);
+        assert_eq!(inv.id(), "invalid_encoding");
+        assert_eq!(inv.kind(), None);
+        let rule_reason = Reason::Rule {
+            id: RuleId::CR_V1,
+            kind: MatchKind::Cr,
+        };
+        assert_eq!(rule_reason.id(), "rule");
+        assert_eq!(rule_reason.kind(), Some(MatchKind::Cr));
+        let desc = rule_reason.describe(Edition::U18_0_2026);
+        assert!(!format!("{desc:?}").is_empty());
+        assert!(!format!("{desc}").is_empty());
+
+        // Refused::total, is_truncated, counts, Violation Debug, IngressInfo Debug/signature.
+        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+            .action(RuleId::INVISIBLES_V1, Action::Reject)
+            .bom(crate::BomMode::StripEncodedSignature)
+            .build()
+            .unwrap();
+        let mut raw = vec![0xEF, 0xBB, 0xBF];
+        raw.extend_from_slice("\u{200B}a".repeat(WITNESSES + 5).as_bytes());
+        let refused = match policy
+            .admit(Input::Utf8Bytes(&raw), &Options::for_max_input(512))
+            .unwrap()
+        {
+            Admission::Refuse(r) => r,
+            Admission::Pass(_) => panic!("expected refusal"),
+        };
+        assert_eq!(refused.total(), (WITNESSES + 5) as u64);
+        assert!(refused.is_truncated());
+        assert_eq!(refused.ingress().consumed_signature(), Some(0..3));
+        assert!(format!("{:?}", refused.ingress()).contains("consumed_signature"));
+        assert!(!format!("{:?}", refused.violations()[0]).is_empty());
+        let counts: Vec<_> = refused.counts().collect();
+        assert_eq!(
+            counts,
+            vec![(Subject::Rule(RuleId::INVISIBLES_V1), (WITNESSES + 5) as u64)]
+        );
+
+        // Accepted::into_cow and try_cow_into_owned.
+        let accepted = match policy
+            .admit(Input::Str("hello"), &Options::for_max_input(64))
+            .unwrap()
+        {
+            Admission::Pass(a) => a,
+            Admission::Refuse(_) => panic!("expected pass"),
+        };
+        assert_eq!(accepted.into_cow().as_ref(), "hello");
+        assert_eq!(
+            try_cow_into_owned(Cow::Borrowed("abc")).unwrap().as_ref(),
+            "abc"
+        );
+        assert_eq!(
+            try_cow_into_owned(Cow::Owned("xyz".to_owned()))
+                .unwrap()
+                .as_ref(),
+            "xyz"
+        );
+
+        // Keyed ordering compares by key only.
+        let v = refused.violations()[0].clone();
+        let k1 = Keyed {
+            key: Key {
+                whole_field: false,
+                start: 1,
+                end: 2,
+                position: 0,
+                found: 0,
+            },
+            violation: v.clone(),
+        };
+        let k2 = Keyed {
+            key: k1.key,
+            violation: v.clone(),
+        };
+        let k3 = Keyed {
+            key: Key {
+                whole_field: false,
+                start: 2,
+                end: 3,
+                position: 0,
+                found: 0,
+            },
+            violation: v,
+        };
+        assert!(k1 == k2);
+        assert!(k1 != k3);
+        assert_eq!(k1.partial_cmp(&k3), Some(Ordering::Less));
     }
 }

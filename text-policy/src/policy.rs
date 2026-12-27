@@ -820,6 +820,22 @@ impl Policy {
             .into_iter()
             .map(move |input| self.admit(input, options))
     }
+
+    /// Reference unskimmed admission path (`Modes { fast_path: false }`) for differential fuzzing.
+    #[doc(hidden)]
+    #[cfg(feature = "unstable-fuzz-oracle")]
+    pub fn admit_unskimmed<'a>(
+        &self,
+        input: impl Into<Input<'a>>,
+        options: &Options,
+    ) -> Result<crate::admission::Admission<'a>, crate::OperationError> {
+        crate::admission::admit_with_modes(
+            self,
+            input.into(),
+            options,
+            crate::admission::Modes { fast_path: false },
+        )
+    }
 }
 
 impl PartialEq for Policy {

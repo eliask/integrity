@@ -49,11 +49,10 @@ pub fn has_compatibility_decomposition(edition: Edition, scalar: char) -> bool {
         return compat::compatibility(scalar).is_some();
     }
     let tables = edition.tables();
-    let cp = u32::from(scalar);
     crate::range_value(tables.compatibility_notes, scalar)
         || crate::range_value(tables.styled_compatibility, scalar).is_some()
         || crate::range_value(tables.width_forms, scalar)
-        || tables.latin_ligatures.iter().any(|&(lig, _)| lig == cp)
+        || crate::matchers::is_latin_ligature(edition, scalar)
 }
 
 /// The `ascii-punctuation` table, in scalar order: curly quotation marks and apostrophes, the

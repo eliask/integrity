@@ -9,7 +9,7 @@ use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use crate::accounting::Accounting;
 use crate::{Class, Edition, Exhaustion, MatchKind, range_value};
 
-const MAX_CONSECUTIVE_NFD_MARKS: usize = 6;
+pub(crate) const MAX_CONSECUTIVE_NFD_MARKS: usize = 6;
 
 pub(super) fn visit_nfd_leaves(
     edition: Edition,
@@ -142,12 +142,22 @@ enum MarkAttachState {
     EmojiVariationBase,
 }
 
+/// Whether `scalar` is transparent to `detached-marks@1` (`U+200D` or a format grapheme extender).
+#[inline]
+pub(crate) const fn is_detached_marks_ignored(scalar: char, facts: ScalarFacts) -> bool {
+    scalar == '\u{200D}' || (facts.is_grapheme_extender() && facts.classes.contains(Class::Format))
+}
+
+/// Whether `scalar` is an ASCII keycap base (`0..=9`, `#`, or `*`).
+#[inline]
+pub(crate) const fn is_ascii_keycap_base(scalar: char) -> bool {
+    matches!(scalar, '0'..='9' | '#' | '*')
+}
+
 /// Trigger predicate for `detached-marks@1`.
 #[inline]
 pub(crate) const fn detached_marks_trigger(scalar: char, facts: ScalarFacts) -> bool {
-    (facts.is_grapheme_extender() || facts.is_mark())
-        && !(scalar == '\u{200D}'
-            || (facts.is_grapheme_extender() && facts.classes.contains(Class::Format)))
+    (facts.is_grapheme_extender() || facts.is_mark()) && !is_detached_marks_ignored(scalar, facts)
 }
 
 /// Whether `scalar` is a variation selector registered for `prev_scalar` as a base that is not
@@ -238,7 +248,7 @@ impl RuleMachine for DetachedMarksMachine {
     ) -> Result<(), Exhaustion> {
         let edition = self.edition;
         let extender = facts.is_grapheme_extender();
-        if scalar == '\u{200D}' || (extender && facts.classes.contains(Class::Format)) {
+        if is_detached_marks_ignored(scalar, facts) {
             return Ok(());
         }
 

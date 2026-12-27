@@ -1,25 +1,39 @@
 //! Preserve source bytes, inspect Unicode text and apply publication rules.
-#![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "simd"), forbid(unsafe_code))]
 
 use std::borrow::Cow;
 use std::fmt;
 
+#[forbid(unsafe_code)]
 mod accounting;
+#[forbid(unsafe_code)]
 mod admission;
+#[forbid(unsafe_code)]
 pub mod c1;
+#[forbid(unsafe_code)]
 pub mod catalogue;
+#[forbid(unsafe_code)]
 pub mod changes;
+#[forbid(unsafe_code)]
 pub mod check;
+#[forbid(unsafe_code)]
 mod compiled_skim;
+#[forbid(unsafe_code)]
 mod coordinates;
+#[forbid(unsafe_code)]
 pub mod describe;
+#[forbid(unsafe_code)]
 mod diagnostics;
+#[forbid(unsafe_code)]
 mod editions;
+#[forbid(unsafe_code)]
 mod execution;
+#[forbid(unsafe_code)]
 #[cfg(feature = "edition-u18")]
 mod generated_properties;
 // The test-only fixture edition's tables, which only edition-matrix test builds compile
 // (text-policy/tests/edition-matrix/fixture.py).
+#[forbid(unsafe_code)]
 #[cfg(edition_fixture)]
 mod generated_properties_fixture {
     include!(concat!(
@@ -27,25 +41,40 @@ mod generated_properties_fixture {
         "/text-policy/generated_properties.rs"
     ));
 }
+#[forbid(unsafe_code)]
 #[allow(clippy::indexing_slicing)] // Generated tables that catalogue.rs indexes.
 mod generated_catalogue;
+#[forbid(unsafe_code)]
 mod ids;
+#[forbid(unsafe_code)]
 mod ingress;
+#[forbid(unsafe_code)]
 pub mod inspection;
 // The command, the tests and the debugger include this file too and use the parts the library
 // does not.
+#[forbid(unsafe_code)]
 #[allow(dead_code)]
 mod json;
+#[forbid(unsafe_code)]
 mod ledger;
+#[forbid(unsafe_code)]
 mod location;
+#[forbid(unsafe_code)]
 mod matchers;
+#[forbid(unsafe_code)]
 mod policy;
+#[forbid(unsafe_code)]
 mod policy_string;
+#[forbid(unsafe_code)]
 mod profile;
 // The command, the tests and the debugger include this file too.
+#[forbid(unsafe_code)]
 #[allow(dead_code)]
 mod sha256;
+mod simd;
+#[forbid(unsafe_code)]
 pub mod stream;
+#[forbid(unsafe_code)]
 pub mod transform;
 
 pub use admission::{

@@ -196,11 +196,7 @@ impl fmt::Write for Sha256 {
     }
 }
 
-#[inline]
-fn word_at(w: &[u32; 64], idx: usize) -> u32 {
-    w.get(idx).copied().unwrap_or(0)
-}
-
+#[allow(clippy::indexing_slicing)] // All loop indices are statically bounded within `[u32; 64]` and `[u8; 64]`.
 fn compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
     for (slot, chunk) in w.iter_mut().take(16).zip(block.chunks_exact(4)) {
@@ -210,29 +206,26 @@ fn compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
     }
 
     for t in 16..64 {
-        let w15 = word_at(&w, t - 15);
-        let w2 = word_at(&w, t - 2);
+        let w15 = w[t - 15];
+        let w2 = w[t - 2];
         let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
         let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
-        let val = word_at(&w, t - 16)
+        w[t] = w[t - 16]
             .wrapping_add(s0)
-            .wrapping_add(word_at(&w, t - 7))
+            .wrapping_add(w[t - 7])
             .wrapping_add(s1);
-        if let Some(slot) = w.get_mut(t) {
-            *slot = val;
-        }
     }
 
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
 
-    for (t, &k) in SHA256_K.iter().enumerate() {
+    for t in 0..64 {
         let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
         let ch = (e & f) ^ ((!e) & g);
         let temp1 = h
             .wrapping_add(s1)
             .wrapping_add(ch)
-            .wrapping_add(k)
-            .wrapping_add(word_at(&w, t));
+            .wrapping_add(SHA256_K[t])
+            .wrapping_add(w[t]);
         let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
         let maj = (a & b) ^ (a & c) ^ (b & c);
         let temp2 = s0.wrapping_add(maj);

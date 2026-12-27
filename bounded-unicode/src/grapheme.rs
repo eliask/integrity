@@ -140,4 +140,53 @@ mod tests {
         }
         assert_eq!(count, 853);
     }
+
+    #[test]
+    fn boundaries_equality_checks_backend_and_state() {
+        let mut a = Edition::U18_0_2026.grapheme_boundaries();
+        let b = Edition::U18_0_2026.grapheme_boundaries();
+        assert!(a == b);
+
+        // Advance `a` into a different state (CR).
+        let _ = a.starts_cluster('\r');
+        assert!(a != b);
+
+        // Compare against a distinct static edition backend to verify pointer identity.
+        let diff_backend = Boundaries {
+            backend: &crate::tests::TEST_EDITION_BACKEND,
+            state: b.state,
+        };
+        assert!(b != diff_backend);
+    }
+
+    #[test]
+    fn invalid_cluster_display_and_clusters_for_edition_tail() {
+        assert_eq!(
+            InvalidCluster.to_string(),
+            "invalid UTF-8 grapheme cluster boundary"
+        );
+
+        let mut seen = Vec::new();
+        clusters_for_edition::<InvalidCluster>(Edition::U18_0_2026, "", true, |off, s| {
+            seen.push((off, s.to_owned()));
+            Ok(())
+        })
+        .unwrap();
+        assert!(seen.is_empty());
+
+        clusters_for_edition::<InvalidCluster>(Edition::U18_0_2026, "ab", false, |off, s| {
+            seen.push((off, s.to_owned()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, vec![(0, "a".to_owned())]);
+
+        seen.clear();
+        clusters_for_edition::<InvalidCluster>(Edition::U18_0_2026, "ab", true, |off, s| {
+            seen.push((off, s.to_owned()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, vec![(0, "a".to_owned()), (1, "b".to_owned())]);
+    }
 }

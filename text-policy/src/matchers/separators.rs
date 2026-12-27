@@ -5,7 +5,7 @@
 use bounded_unicode::ScriptSet;
 
 use super::Event;
-use super::context::{CJK_PUNCTUATION, is_fullwidth_ascii};
+use super::context::is_cjk_context_scalar;
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind};
@@ -16,16 +16,6 @@ fn is_ogham_letter(edition: Edition, ogham: ScriptSet, scalar: char) -> bool {
             .unicode()
             .letter_scripts(scalar)
             .is_some_and(|scripts| scripts.intersects(ogham))
-}
-
-fn is_cjk_context_scalar(edition: Edition, cjk_scripts: ScriptSet, scalar: char) -> bool {
-    scalar == '\u{3007}'
-        || CJK_PUNCTUATION.contains(scalar)
-        || is_fullwidth_ascii(scalar)
-        || edition
-            .unicode()
-            .letter_scripts(scalar)
-            .is_some_and(|scripts| scripts.intersects(cjk_scripts))
 }
 
 /// Trigger predicate for `nonstandard-separators@1`.

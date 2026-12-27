@@ -1,6 +1,6 @@
 [workspace]
 members = ["bounded-unicode", "text-policy", "text-policy-ffi", "text-policy-debugger"]
-exclude = ["text-policy/tools/unicode-oracle"]
+exclude = ["text-policy/tools/unicode-oracle", "fuzz"]
 resolver = "2"
 
 [workspace.lints.rust]

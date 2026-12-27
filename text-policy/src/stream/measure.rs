@@ -5,6 +5,7 @@ use std::ops::Range;
 use bounded_unicode::grapheme;
 
 use super::decoder::{StreamDecoder, StreamEncoding, StreamEncodingFailure};
+use crate::matchers::is_regional_indicator;
 use crate::{BomMode, Counts, Edition};
 
 /// Exact measurements of a decoded stream.
@@ -148,7 +149,7 @@ impl MeasureCounter {
         if count == 0 {
             return;
         }
-        if count <= 3 || ('\u{1F1E6}'..='\u{1F1FF}').contains(&ch) {
+        if count <= 3 || is_regional_indicator(ch) {
             for _ in 0..count {
                 self.feed_scalar(ch);
             }
@@ -207,85 +208,20 @@ impl MeasureCounter {
         loop {
             if self.fast_path_ready {
                 let bytes = rest.as_bytes();
-                let (chunks, _) = bytes.as_chunks::<32>();
-                let mut clean_chunks = 0usize;
-                let mut lf_total = 0u64;
-
-                // Process in blocks of up to 8 chunks (256 bytes) using lane-wise wrapping_add
-                // so release overflow-checks never insert per-byte branches inside the SIMD loop.
-                let mut block_start = 0usize;
-                while block_start < chunks.len() {
-                    let block_end = (block_start + 8).min(chunks.len());
-                    let mut bad_acc = [0u8; 32];
-                    let mut lf_acc = [0u8; 32];
-                    let Some(block) = chunks.get(block_start..block_end) else {
-                        break;
-                    };
-                    for chunk in block {
-                        for ((b_dst, l_dst), &b) in
-                            bad_acc.iter_mut().zip(lf_acc.iter_mut()).zip(chunk.iter())
-                        {
-                            let outside = u8::from(b.wrapping_sub(32) > 94)
-                                & u8::from(b != b'\n')
-                                & u8::from(b != b'\t');
-                            *b_dst |= outside;
-                            *l_dst = l_dst.wrapping_add(u8::from(b == b'\n'));
-                        }
-                    }
-                    let mut block_bad = 0u8;
-                    for &v in &bad_acc {
-                        block_bad |= v;
-                    }
-                    if block_bad == 0 {
-                        for &v in &lf_acc {
-                            lf_total = lf_total.wrapping_add(u64::from(v));
-                        }
-                        clean_chunks = block_end;
-                        block_start = block_end;
-                    } else {
-                        // Narrow down to the first clean chunks in this block (at most 7).
-                        for chunk in block {
-                            let mut chunk_bad = 0u8;
-                            let mut chunk_lf = 0u8;
-                            for &b in chunk {
-                                chunk_bad |= u8::from(b.wrapping_sub(32) > 94)
-                                    & u8::from(b != b'\n')
-                                    & u8::from(b != b'\t');
-                                chunk_lf = chunk_lf.wrapping_add(u8::from(b == b'\n'));
-                            }
-                            if chunk_bad != 0 {
-                                break;
-                            }
-                            lf_total = lf_total.wrapping_add(u64::from(chunk_lf));
-                            clean_chunks += 1;
-                        }
-                        break;
-                    }
-                }
-
-                let mut consumed = clean_chunks * 32;
-                if let Some(tail) = bytes.get(consumed..) {
-                    for &b in tail {
-                        if !is_clean_ascii(b) {
-                            break;
-                        }
-                        consumed += 1;
-                        lf_total = lf_total.wrapping_add(u64::from(b == b'\n'));
-                    }
-                }
-
-                if consumed > 0 {
-                    let count = u64::try_from(consumed).unwrap_or(u64::MAX);
+                let sp =
+                    crate::simd::scan_ascii_span(bytes, true, true, false, false, false, false);
+                if sp.consumed > 0 {
+                    let count = u64::try_from(sp.consumed).unwrap_or(u64::MAX);
                     self.scalars = self.scalars.saturating_add(count);
                     self.utf16_units = self.utf16_units.saturating_add(count);
                     self.graphemes = self.graphemes.saturating_add(count);
-                    self.lf_count = self.lf_count.saturating_add(lf_total);
-                    self.has_line_break |= lf_total > 0;
-                    if let Some(&last) = bytes.get(consumed - 1) {
+                    self.lf_count = self.lf_count.saturating_add(sp.lf_count);
+                    self.has_line_break |= sp.lf_count > 0;
+                    if let Some(&last) = bytes.get(sp.consumed - 1) {
                         self.open_line = last != b'\n';
                         self.pending_sync_char = Some(char::from(last));
                     }
-                    rest = rest.get(consumed..).unwrap_or("");
+                    rest = rest.get(sp.consumed..).unwrap_or("");
                     if rest.is_empty() {
                         return;
                     }

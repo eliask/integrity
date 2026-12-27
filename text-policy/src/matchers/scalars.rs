@@ -13,6 +13,122 @@ use crate::accounting::Accounting;
 use crate::editions::bmp_page_hit;
 use crate::{Class, Classes, Edition, Exhaustion, MatchKind, RuleId, range_value};
 
+/// Whether `scalar` is `U+00AD` SOFT HYPHEN (`soft-hyphens@1`).
+#[inline]
+pub(crate) const fn is_soft_hyphen(scalar: char) -> bool {
+    scalar == '\u{00AD}'
+}
+
+/// Whether `scalar` is a hyphen variant repaired by `hyphen-variants@1`.
+#[inline]
+pub(crate) const fn is_hyphen_variant(scalar: char) -> bool {
+    matches!(scalar, '\u{2010}' | '\u{2011}')
+}
+
+/// Whether `scalar` is `U+FFFC` OBJECT REPLACEMENT CHARACTER (`object-replacements@1`).
+#[inline]
+pub(crate) const fn is_object_replacement(scalar: char) -> bool {
+    scalar == '\u{FFFC}'
+}
+
+/// Whether `scalar` is `U+FFFD` REPLACEMENT CHARACTER (`replacement-characters@1`).
+#[inline]
+pub(crate) const fn is_replacement_char(scalar: char) -> bool {
+    scalar == '\u{FFFD}'
+}
+
+/// Whether `scalar` is a width form matched by `width-forms@1`.
+#[inline]
+pub(crate) fn is_width_form(edition: Edition, scalar: char) -> bool {
+    scalar != '\u{3000}'
+        && bmp_page_hit(&edition.tables().width_bmp_pages, scalar)
+        && range_value(edition.tables().width_forms, scalar)
+}
+
+/// Whether `scalar` is a Latin ligature matched by `latin-ligatures@1`.
+#[inline]
+pub(crate) fn is_latin_ligature(edition: Edition, scalar: char) -> bool {
+    let tables = edition.tables();
+    let cp = u32::from(scalar);
+    let (lo, hi) = tables.latin_ligatures_bounds;
+    cp >= lo
+        && cp <= hi
+        && tables
+            .latin_ligatures
+            .iter()
+            .any(|&(ligature, _)| ligature == cp)
+}
+
+/// Whether `scalar` is a styled compatibility character matched statelessly by
+/// `styled-alphanumerics@1` (excluding `U+00B2`/`U+00B3`, handled by [`StyledExponentMachine`]).
+#[inline]
+pub(crate) fn is_styled_compatibility_stateless(edition: Edition, scalar: char) -> bool {
+    scalar >= '\u{00B2}'
+        && !styled_exponent_trigger(scalar)
+        && bmp_page_hit(&edition.tables().styled_bmp_pages, scalar)
+        && range_value(edition.tables().styled_compatibility, scalar).is_some()
+}
+
+/// Whether `review@1` notes `scalar` as a compatibility character: a non-ASCII scalar in the
+/// edition's compatibility notes table, or `U+00B2` / `U+00B3`.
+#[inline]
+pub(crate) fn is_compatibility_note(edition: Edition, scalar: char) -> bool {
+    !scalar.is_ascii()
+        && (range_value(edition.tables().compatibility_notes, scalar)
+            || styled_exponent_trigger(scalar))
+}
+
+/// Fast char-only check for stateless rules outside `NEEDS_FACTS_FOR_TRIGGER_MASK`.
+#[inline(always)]
+pub(crate) fn char_only_stateless_hits(
+    edition: Edition,
+    scalar: char,
+    active_stateless: u64,
+) -> u64 {
+    if scalar < '\u{00AD}' {
+        return 0;
+    }
+    const SPECIFIC: u64 = rule_bit(RuleId::DIRECTION_MARKS_V1)
+        | rule_bit(RuleId::SOFT_HYPHENS_V1)
+        | rule_bit(RuleId::HYPHEN_VARIANTS_V1)
+        | rule_bit(RuleId::OBJECT_REPLACEMENTS_V1)
+        | rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1);
+    let mut hits = 0u64;
+    if (active_stateless & SPECIFIC) != 0 {
+        if (active_stateless & rule_bit(RuleId::DIRECTION_MARKS_V1)) != 0
+            && is_direction_mark(scalar)
+        {
+            hits |= rule_bit(RuleId::DIRECTION_MARKS_V1);
+        } else if (active_stateless & rule_bit(RuleId::SOFT_HYPHENS_V1)) != 0
+            && is_soft_hyphen(scalar)
+        {
+            hits |= rule_bit(RuleId::SOFT_HYPHENS_V1);
+        } else if (active_stateless & rule_bit(RuleId::HYPHEN_VARIANTS_V1)) != 0
+            && is_hyphen_variant(scalar)
+        {
+            hits |= rule_bit(RuleId::HYPHEN_VARIANTS_V1);
+        } else if (active_stateless & rule_bit(RuleId::OBJECT_REPLACEMENTS_V1)) != 0
+            && is_object_replacement(scalar)
+        {
+            hits |= rule_bit(RuleId::OBJECT_REPLACEMENTS_V1);
+        } else if (active_stateless & rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1)) != 0
+            && is_replacement_char(scalar)
+        {
+            hits |= rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1);
+        }
+    }
+    if (active_stateless & rule_bit(RuleId::WIDTH_FORMS_V1)) != 0 && is_width_form(edition, scalar)
+    {
+        hits |= rule_bit(RuleId::WIDTH_FORMS_V1);
+    }
+    if (active_stateless & rule_bit(RuleId::LATIN_LIGATURES_V1)) != 0
+        && is_latin_ligature(edition, scalar)
+    {
+        hits |= rule_bit(RuleId::LATIN_LIGATURES_V1);
+    }
+    hits & active_stateless
+}
+
 /// All 14 rules that have a stateless single-scalar component.
 pub(crate) const STATELESS_RULES_MASK: u64 = rule_bit(RuleId::BIDI_CONTROLS_V1)
     | rule_bit(RuleId::DIRECTION_MARKS_V1)
@@ -98,59 +214,11 @@ pub(crate) fn stateless_hits(
             | rule_bit(RuleId::WIDTH_FORMS_V1)
             | rule_bit(RuleId::LATIN_LIGATURES_V1)))
         != 0
-        && scalar >= '\u{00AD}'
     {
-        if (active_stateless & SPECIFIC_CHAR_MASK) != 0 {
-            if (active_stateless & rule_bit(RuleId::DIRECTION_MARKS_V1)) != 0
-                && is_direction_mark(scalar)
-            {
-                hits |= rule_bit(RuleId::DIRECTION_MARKS_V1);
-            } else if (active_stateless & rule_bit(RuleId::SOFT_HYPHENS_V1)) != 0
-                && scalar == '\u{00AD}'
-            {
-                hits |= rule_bit(RuleId::SOFT_HYPHENS_V1);
-            } else if (active_stateless & rule_bit(RuleId::HYPHEN_VARIANTS_V1)) != 0
-                && matches!(scalar, '\u{2010}' | '\u{2011}')
-            {
-                hits |= rule_bit(RuleId::HYPHEN_VARIANTS_V1);
-            } else if (active_stateless & rule_bit(RuleId::OBJECT_REPLACEMENTS_V1)) != 0
-                && scalar == '\u{FFFC}'
-            {
-                hits |= rule_bit(RuleId::OBJECT_REPLACEMENTS_V1);
-            } else if (active_stateless & rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1)) != 0
-                && scalar == '\u{FFFD}'
-            {
-                hits |= rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1);
-            }
-        }
-
-        if (active_stateless & rule_bit(RuleId::WIDTH_FORMS_V1)) != 0
-            && scalar != '\u{3000}'
-            && bmp_page_hit(&edition.tables().width_bmp_pages, scalar)
-            && range_value(edition.tables().width_forms, scalar)
-        {
-            hits |= rule_bit(RuleId::WIDTH_FORMS_V1);
-        }
-        if (active_stateless & rule_bit(RuleId::LATIN_LIGATURES_V1)) != 0 {
-            let tables = edition.tables();
-            let cp = u32::from(scalar);
-            let (lo, hi) = tables.latin_ligatures_bounds;
-            if cp >= lo
-                && cp <= hi
-                && tables
-                    .latin_ligatures
-                    .iter()
-                    .any(|&(ligature, _)| ligature == cp)
-            {
-                hits |= rule_bit(RuleId::LATIN_LIGATURES_V1);
-            }
-        }
+        hits |= char_only_stateless_hits(edition, scalar, active_stateless);
     }
     if (active_stateless & rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)) != 0
-        && scalar >= '\u{00B2}'
-        && !matches!(scalar, '\u{00B2}' | '\u{00B3}')
-        && bmp_page_hit(&edition.tables().styled_bmp_pages, scalar)
-        && range_value(edition.tables().styled_compatibility, scalar).is_some()
+        && is_styled_compatibility_stateless(edition, scalar)
     {
         hits |= rule_bit(RuleId::STYLED_ALPHANUMERICS_V1);
     }

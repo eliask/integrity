@@ -32,7 +32,7 @@ use crate::compiled_skim::BoringTailCtx;
 use crate::execution::{StorageAccount, TrackedString};
 use crate::location::{Attr, EditMap, IngressMap, Loc, Pass};
 use crate::matchers::core::ScalarFacts;
-use crate::matchers::{self, Event, FusedDispatcher, Start};
+use crate::matchers::{self, Event, FusedDispatcher, Start, is_regional_indicator};
 use crate::profile::PRELIMINARY_REPAIR_ORDER;
 use crate::{
     CheckPoint, ConflictCause, Counts, Direction, Edition, Exhaustion, MatchKind, OffsetUnit,
@@ -454,7 +454,6 @@ pub(crate) struct WholeSink<'a> {
 }
 
 impl<'a> WholeSink<'a> {
-    #[inline(always)]
     pub(crate) fn new(
         decoded: &'a str,
         ingress: IngressMap,
@@ -1295,6 +1294,7 @@ impl ProvWindow {
 struct StreamPassState {
     rule: RuleId,
     total: u64,
+    last_before_end: Option<u64>,
     kept: Vec<StreamRepair>,
     kept_bytes: usize,
     kept_cap: usize,
@@ -1307,6 +1307,7 @@ impl StreamPassState {
         Self {
             rule,
             total: 0,
+            last_before_end: None,
             kept: Vec::new(),
             kept_bytes: 0,
             kept_cap,
@@ -1322,9 +1323,180 @@ impl StreamPassState {
     }
 }
 
+/// Segments an [`IngressWindow`] keeps. Each but the latest holds 32 scalars or more, so the
+/// window locates at least the latest 8,160 scalars exactly, and any number in runs of one length.
+const INGRESS_WINDOW_SEGS: usize = 256;
+/// Scalars of a mixed segment, two bits of length each.
+const MIXED_SEG_SCALARS: u32 = 32;
+
+/// Scalars from decoded offset `dec`, `units` UTF-16 code units into the original: `count`
+/// scalars of one UTF-8 length `lens + 1` (`run`), or up to [`MIXED_SEG_SCALARS`] with each
+/// length minus one in two bits of `lens`, as [`IngressMap`] keeps them.
+#[derive(Clone, Copy)]
+struct IngressSeg {
+    dec: u64,
+    units: u64,
+    lens: u64,
+    count: u32,
+    run: bool,
+}
+
+/// UTF-16 code units of a scalar of `len` UTF-8 bytes.
+const fn utf16_units_of(len: u64) -> u64 {
+    if len == 4 { 2 } else { 1 }
+}
+
+/// Where the latest decoded text of a UTF-16 stream is in the original, so the stream locates a
+/// span the way [`IngressMap`] does for the whole text. An offset older than the window maps to
+/// the range it must lie in, since a scalar's UTF-16 units are between a third of its UTF-8 bytes
+/// and all of them. Its 8 KiB are allocated once and, like the engine's own state, not charged
+/// to working storage, so a check that holds nothing still needs none.
+struct IngressWindow {
+    segs: VecDeque<IngressSeg>,
+    end_dec: u64,
+    end_units: u64,
+}
+
+impl IngressWindow {
+    const fn new() -> Self {
+        Self {
+            segs: VecDeque::new(),
+            end_dec: 0,
+            end_units: 0,
+        }
+    }
+
+    /// Record the next decoded text, which the engine is about to read.
+    fn record(&mut self, text: &str) -> Result<(), Exhaustion> {
+        let bytes = text.as_bytes();
+        let len_at = |i: usize| match bytes.get(i) {
+            Some(&b) if b < 0x80 => 1,
+            Some(&b) if b < 0xE0 => 2,
+            Some(&b) if b < 0xF0 => 3,
+            Some(_) => 4,
+            None => 0,
+        };
+        let mut i = 0;
+        while i < bytes.len() {
+            let len = len_at(i);
+            let mut j = i + len;
+            while len_at(j) == len {
+                j += len;
+            }
+            self.push(len as u64, ((j - i) / len) as u64)?;
+            i = j;
+        }
+        Ok(())
+    }
+
+    /// Append `n` scalars of `len` UTF-8 bytes.
+    fn push(&mut self, len: u64, mut n: u64) -> Result<(), Exhaustion> {
+        while n > 0 {
+            let take = match self.segs.back_mut() {
+                Some(seg) if seg.run && seg.lens + 1 == len && seg.count < u32::MAX => {
+                    let take = u32::try_from(n)
+                        .unwrap_or(u32::MAX)
+                        .min(u32::MAX - seg.count);
+                    seg.count += take;
+                    u64::from(take)
+                }
+                Some(seg) if seg.run && seg.count < MIXED_SEG_SCALARS => {
+                    // A short run before a scalar of another length joins it in a mixed segment.
+                    let len_bits = seg.lens;
+                    seg.lens = (0..seg.count).fold(0, |acc, k| acc | (len_bits << (2 * k)));
+                    seg.run = false;
+                    continue;
+                }
+                Some(seg) if !seg.run && seg.count < MIXED_SEG_SCALARS => {
+                    let take = u32::try_from(n)
+                        .unwrap_or(u32::MAX)
+                        .min(MIXED_SEG_SCALARS - seg.count);
+                    for k in seg.count..seg.count + take {
+                        seg.lens |= (len - 1) << (2 * k);
+                    }
+                    seg.count += take;
+                    u64::from(take)
+                }
+                _ => {
+                    if self.segs.len() == INGRESS_WINDOW_SEGS {
+                        self.segs.pop_front();
+                    } else if self.segs.capacity() == 0 {
+                        self.segs
+                            .try_reserve_exact(INGRESS_WINDOW_SEGS)
+                            .map_err(|_| Exhaustion::AllocationFailed)?;
+                    }
+                    self.segs.push_back(IngressSeg {
+                        dec: self.end_dec,
+                        units: self.end_units,
+                        lens: len - 1,
+                        count: 0,
+                        run: true,
+                    });
+                    continue;
+                }
+            };
+            self.end_dec += take * len;
+            self.end_units += take * utf16_units_of(len);
+            n -= take;
+        }
+        Ok(())
+    }
+
+    /// The UTF-16 code units before decoded offset `dec`, and whether that is only a bound: the
+    /// lower one for a start, the upper one for an end (`is_end`).
+    fn units_at(&self, dec: u64, is_end: bool) -> (u64, bool) {
+        if dec >= self.end_dec {
+            return (self.end_units, dec > self.end_dec);
+        }
+        let Some(first) = self.segs.front().filter(|first| first.dec <= dec) else {
+            if dec == 0 {
+                return (0, false);
+            }
+            let (anchor_dec, anchor_units) = self
+                .segs
+                .front()
+                .map_or((self.end_dec, self.end_units), |seg| (seg.dec, seg.units));
+            let gap = anchor_dec - dec;
+            return if is_end {
+                (anchor_units.saturating_sub(gap.div_ceil(3)).min(dec), true)
+            } else {
+                (anchor_units.saturating_sub(gap).max(dec.div_ceil(3)), true)
+            };
+        };
+        let index = self.segs.partition_point(|seg| seg.dec <= dec) - 1;
+        let seg = self.segs.get(index).copied().unwrap_or(*first);
+        let mut at = seg.dec;
+        let mut units = seg.units;
+        let mut step_lens = seg.lens;
+        if seg.run {
+            let len = seg.lens + 1;
+            let whole = (dec - at) / len;
+            at += whole * len;
+            units += whole * utf16_units_of(len);
+        }
+        loop {
+            let len = if seg.run {
+                seg.lens + 1
+            } else {
+                (step_lens & 3) + 1
+            };
+            if dec == at {
+                return (units, false);
+            }
+            if dec < at + len {
+                return (units + if is_end { utf16_units_of(len) } else { 0 }, true);
+            }
+            at += len;
+            units += utf16_units_of(len);
+            step_lens >>= 2;
+        }
+    }
+}
+
 struct StreamSink<'w> {
     options: StreamOptions,
-    encoding: SourceEncoding,
+    /// For UTF-16 input, where the decoded text is in the original.
+    ingress: Option<IngressWindow>,
     sig_bytes: u64,
     prelim_len: usize,
     passes_len: usize,
@@ -1365,7 +1537,7 @@ impl<'w> StreamSink<'w> {
         }
         Self {
             options,
-            encoding,
+            ingress: (encoding != SourceEncoding::Utf8).then(IngressWindow::new),
             sig_bytes: 0,
             prelim_len: prelim_rules.len(),
             passes_len: len,
@@ -1419,15 +1591,15 @@ impl<'w> StreamSink<'w> {
             cur = mapped;
             approx |= a;
         }
-        // Adjust for UTF-8 BOM signature or approximate UTF-16 offset.
-        if self.encoding == SourceEncoding::Utf8 {
-            cur.start = cur.start.saturating_add(self.sig_bytes);
-            cur.end = cur.end.saturating_add(self.sig_bytes);
-        } else {
-            approx = true;
-            cur.start = cur.start.saturating_add(self.sig_bytes);
-            cur.end = cur.end.saturating_add(self.sig_bytes);
+        // A UTF-16 original holds two bytes per code unit of the decoded text before an offset.
+        if let Some(window) = &self.ingress {
+            let (start, approx_start) = window.units_at(cur.start, false);
+            let (end, approx_end) = window.units_at(cur.end, true);
+            cur = start.saturating_mul(2)..end.saturating_mul(2);
+            approx |= approx_start || approx_end;
         }
+        cur.start = cur.start.saturating_add(self.sig_bytes);
+        cur.end = cur.end.saturating_add(self.sig_bytes);
         if approx {
             StreamLocation::Covering(cur)
         } else {
@@ -1527,36 +1699,47 @@ impl<'w> StreamSink<'w> {
             },
             acct,
         )?;
-        // Coalesce adjacent records in kept (only before truncation so kept order stays contiguous).
-        if !pass.truncated
-            && let Some(last) = pass.kept.last_mut()
-            && last.before.end == in_start
-            && pass.kept_bytes.saturating_add(replacement.len()) <= MAX_KEPT_REPLACEMENT_BYTES
-        {
-            last.before.end = in_end;
-            last.source = match (&last.source, &source) {
-                (StreamLocation::Exact(a), StreamLocation::Exact(b)) if a.end == b.start => {
-                    StreamLocation::Exact(a.start..b.end)
+        // Coalesce adjacent edits into the same logical repair regardless of whether `kept` is
+        // capped or truncated so `pass.total` always matches the whole-text ledger.
+        let adjacent = pass.last_before_end == Some(in_start);
+        pass.last_before_end = Some(in_end);
+        if adjacent {
+            if !pass.truncated {
+                if let Some(last) = pass.kept.last_mut()
+                    && pass.kept_bytes.saturating_add(replacement.len())
+                        <= MAX_KEPT_REPLACEMENT_BYTES
+                {
+                    last.before.end = in_end;
+                    last.source = match (&last.source, &source) {
+                        (StreamLocation::Exact(a), StreamLocation::Exact(b))
+                            if a.end == b.start =>
+                        {
+                            StreamLocation::Exact(a.start..b.end)
+                        }
+                        (
+                            StreamLocation::Exact(a) | StreamLocation::Covering(a),
+                            StreamLocation::Exact(b) | StreamLocation::Covering(b),
+                        ) => StreamLocation::Covering(a.start.min(b.start)..a.end.max(b.end)),
+                        (StreamLocation::WholeField, _) | (_, StreamLocation::WholeField) => {
+                            StreamLocation::WholeField
+                        }
+                        _ => {
+                            let s = last.source.start().min(source.start());
+                            let e = last.source.end().max(source.end());
+                            StreamLocation::Covering(s..e)
+                        }
+                    };
+                    last.replacement.push_str(replacement);
+                    pass.kept_bytes = pass.kept_bytes.saturating_add(replacement.len());
+                } else {
+                    pass.truncated = true;
                 }
-                (
-                    StreamLocation::Exact(a) | StreamLocation::Covering(a),
-                    StreamLocation::Exact(b) | StreamLocation::Covering(b),
-                ) => StreamLocation::Covering(a.start.min(b.start)..a.end.max(b.end)),
-                (StreamLocation::WholeField, _) | (_, StreamLocation::WholeField) => {
-                    StreamLocation::WholeField
-                }
-                _ => {
-                    let s = last.source.start().min(source.start());
-                    let e = last.source.end().max(source.end());
-                    StreamLocation::Covering(s..e)
-                }
-            };
-            last.replacement.push_str(replacement);
-            pass.kept_bytes = pass.kept_bytes.saturating_add(replacement.len());
+            }
             return Ok(());
         }
         pass.total = pass.total.saturating_add(1);
-        if pass.kept.len() < pass.kept_cap
+        if !pass.truncated
+            && pass.kept.len() < pass.kept_cap
             && pass.kept_bytes.saturating_add(replacement.len()) <= MAX_KEPT_REPLACEMENT_BYTES
         {
             let mut rep = String::new();
@@ -1938,8 +2121,8 @@ impl StageState {
         }
         let step = scalar.len_utf8() as u64;
         let props = edition.unicode().scalar_props(scalar);
-        if count <= 3 || ('\u{1F1E6}'..='\u{1F1FF}').contains(&scalar) {
-            if ('\u{1F1E6}'..='\u{1F1FF}').contains(&scalar) && count > 3 {
+        if count <= 3 || is_regional_indicator(scalar) {
+            if is_regional_indicator(scalar) && count > 3 {
                 // Step first copy to determine parity, then map the final 2 copies.
                 if self.prefix_b.starts_cluster_props(props) {
                     self.prefix_cluster_start = in_start;
@@ -2346,9 +2529,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 }
                 let mut pos = at;
                 while pos < end {
-                    let can_skim = pos >= skim_from
-                        && (out_d.boring_skim_word_state().is_some()
-                            || (pos == 0 && out_d.is_idle_for_review_skim()));
+                    let can_skim = pos >= skim_from && out_d.can_enter_boring_skim();
                     if can_skim && let Some(rem) = text.get(pos..end) {
                         let prior_word = out_d.boring_skim_word_state().flatten();
                         let res = skim.skim_boring_run(
@@ -3162,7 +3343,6 @@ pub(crate) struct AdmitEngine<'p, S: AdmitSink> {
 }
 
 impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
-    #[inline(always)]
     pub(crate) fn new(
         policy: &'p Policy,
         start_mode: Start,
@@ -3367,9 +3547,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     /// guard with state is optionally `mixed-script-words@1` in a non-forked single-script or
     /// Han/Kana word (or `blank@1` at offset 0).
     fn can_skim_boring(&self) -> bool {
-        let cand_ok = self.tail.cand_dispatcher.boring_skim_word_state().is_some()
-            || (self.tail.cand_offset == 0 && self.tail.cand_dispatcher.is_idle_for_review_skim());
-        cand_ok
+        self.tail.cand_dispatcher.can_enter_boring_skim()
             && (self.tail.cand_pruned
                 || self
                     .tail
@@ -3412,8 +3590,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         }
         if live_out
             && let Some(out_d) = self.tail.out_dispatcher.as_ref()
-            && out_d.boring_skim_word_state().is_none()
-            && !(self.tail.out_offset == 0 && out_d.is_idle_for_review_skim())
+            && !out_d.can_enter_boring_skim()
         {
             return Ok(false);
         }
@@ -3563,7 +3740,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     }
 }
 
-/// Whole-text admission entry point driving [`AdmitEngine`] with [`WholeSink`].
+/// Whole-text admission entry point: certifies clean inputs in a tiny stack frame and
+/// dispatches everything else into [`run_whole_slow`].
 pub(crate) fn run_whole<'a>(
     policy: &Policy,
     input_info: IngressInfo,
@@ -3598,6 +3776,32 @@ pub(crate) fn run_whole<'a>(
         ));
     }
 
+    run_whole_slow(
+        policy,
+        input_info,
+        decoded,
+        ingress_map,
+        start,
+        options,
+        fast_path,
+        witnesses,
+        acct,
+    )
+}
+
+#[inline(never)]
+fn run_whole_slow<'a>(
+    policy: &Policy,
+    input_info: IngressInfo,
+    decoded: Cow<'a, str>,
+    ingress_map: IngressMap,
+    start: Start,
+    options: &Options,
+    fast_path: bool,
+    witnesses: usize,
+    acct: &mut Accounting<'_>,
+) -> Result<(Admission<'a>, Vec<Violation>), Exhaustion> {
+    let plan = policy.plan();
     let prelim_len = plan.prelim_repairs().count();
     let outcome = {
         // `skim_whole_clean` already checked the whole-text fast path above; the engine skims
@@ -3661,6 +3865,46 @@ pub(crate) fn run_whole<'a>(
 // ---------------------------------------------------------------------------------------------
 
 type StreamOutputCallback<'w> = dyn FnMut(&str) -> Result<(), OperationError> + 'w;
+
+/// Cold, outlined initializer so `AdmitStream::feed` and `finish` closures never reserve a
+/// multi-kilobyte `AdmitEngine` slot on their hot-path stack frames.
+#[cold]
+#[inline(never)]
+fn init_stream_engine<'p, 'w, 'e>(
+    policy: &'p Policy,
+    options: StreamOptions,
+    encoding: StreamEncoding,
+    sig_len: u64,
+    engine_opt: &'e mut Option<AdmitEngine<'p, StreamSink<'w>>>,
+    cb_opt: &mut Option<&'w mut StreamOutputCallback<'w>>,
+) -> Result<&'e mut AdmitEngine<'p, StreamSink<'w>>, Exhaustion> {
+    let Some(cb) = cb_opt.take() else {
+        return Err(Exhaustion::Internal);
+    };
+    let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
+    let mut prelim_len = 0usize;
+    for rule in policy.plan().prelim_repairs() {
+        if let Some(slot) = prelim_rules.get_mut(prelim_len) {
+            *slot = rule;
+            prelim_len += 1;
+        }
+    }
+    let start = if sig_len > 0 {
+        Start::Later
+    } else {
+        Start::Input
+    };
+    let mut sink = StreamSink::new(
+        options,
+        encoding.source_encoding(),
+        prelim_rules.get(..prelim_len).unwrap_or(&[]),
+        policy.plan().repair_nfc,
+        cb,
+    );
+    sink.sig_bytes = sig_len;
+    let created = AdmitEngine::new(policy, start, true, sink);
+    Ok(engine_opt.insert(created))
+}
 
 /// Streaming single-pass admission on the shared [`AdmitEngine`] and [`StreamDecoder`].
 pub struct AdmitStream<'p, 'w> {
@@ -3793,42 +4037,15 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         let policy = *policy;
         let options = *options;
         let encoding = *encoding;
-        let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
-        let mut prelim_len = 0usize;
-        if engine_opt.is_none() {
-            for rule in policy.plan().prelim_repairs() {
-                if let Some(slot) = prelim_rules.get_mut(prelim_len) {
-                    *slot = rule;
-                    prelim_len += 1;
-                }
-            }
-        }
-        let prelim_slice = prelim_rules.get(..prelim_len).unwrap_or(&[]);
 
         let dec_res = decoder.try_feed_with_sig(bytes, |chunk, sig_len| {
             let engine = match engine_opt.as_mut() {
                 Some(e) => e,
-                None => {
-                    let Some(cb) = cb_opt.take() else {
-                        return Err(Exhaustion::Internal);
-                    };
-                    let start = if sig_len > 0 {
-                        Start::Later
-                    } else {
-                        Start::Input
-                    };
-                    let mut sink = StreamSink::new(
-                        options,
-                        encoding.source_encoding(),
-                        prelim_slice,
-                        policy.plan().repair_nfc,
-                        cb,
-                    );
-                    sink.sig_bytes = sig_len;
-                    let created = AdmitEngine::new(policy, start, true, sink);
-                    engine_opt.insert(created)
-                }
+                None => init_stream_engine(policy, options, encoding, sig_len, engine_opt, cb_opt)?,
             };
+            if let Some(window) = &mut engine.tail.sink.ingress {
+                window.record(chunk)?;
+            }
             let mut acct = Accounting::new(Some(storage));
             engine.feed_str(chunk, &mut acct)
         });
@@ -3896,17 +4113,6 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         let policy = *policy;
         let options = *options;
         let encoding = *encoding;
-        let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
-        let mut prelim_len = 0usize;
-        if engine_opt.is_none() {
-            for rule in policy.plan().prelim_repairs() {
-                if let Some(slot) = prelim_rules.get_mut(prelim_len) {
-                    *slot = rule;
-                    prelim_len += 1;
-                }
-            }
-        }
-        let prelim_slice = prelim_rules.get(..prelim_len).unwrap_or(&[]);
 
         if let Some((fail, sig)) = latched_enc_err.take() {
             let ingress =
@@ -3931,27 +4137,11 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         let sig_res = decoder.try_finish_ref_with_sig(|chunk, sig_len| {
             let engine = match engine_opt.as_mut() {
                 Some(e) => e,
-                None => {
-                    let Some(cb) = cb_opt.take() else {
-                        return Err(Exhaustion::Internal);
-                    };
-                    let start = if sig_len > 0 {
-                        Start::Later
-                    } else {
-                        Start::Input
-                    };
-                    let mut sink = StreamSink::new(
-                        options,
-                        encoding.source_encoding(),
-                        prelim_slice,
-                        policy.plan().repair_nfc,
-                        cb,
-                    );
-                    sink.sig_bytes = sig_len;
-                    let created = AdmitEngine::new(policy, start, true, sink);
-                    engine_opt.insert(created)
-                }
+                None => init_stream_engine(policy, options, encoding, sig_len, engine_opt, cb_opt)?,
             };
+            if let Some(window) = &mut engine.tail.sink.ingress {
+                window.record(chunk)?;
+            }
             let mut acct = Accounting::new(Some(storage));
             engine.feed_str(chunk, &mut acct)
         });

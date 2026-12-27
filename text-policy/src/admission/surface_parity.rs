@@ -12,8 +12,10 @@
 //!
 //! The stream gets every chunk split of texts of up to two scalars, longer texts whole and a
 //! byte at a time, and texts with a run also cut where the run starts, in its middle and where
-//! it ends. Locations are compared by their bounds because the stream reports a location around
-//! deleted text as one range where `admit` lists the pieces.
+//! it ends. Each text also goes in as UTF-16LE, whole and a byte at a time, where the stream
+//! must locate every witness in the original's bytes as `admit` does. Locations are compared by
+//! their bounds because the stream reports a location around deleted text as one range where
+//! `admit` lists the pieces.
 //!
 //! The skim also passes every scalar its policy's table marks boring, which the alphabet cannot
 //! cover: under `blank@1` without `blank-substitutes@1` it passed U+2800 BRAILLE PATTERN BLANK
@@ -36,8 +38,8 @@ use crate::compiled_skim::{
 use crate::policy::check_rule_feature;
 use crate::stream::{AdmitStream, StreamAdmission, StreamEncoding, StreamLocation, StreamOptions};
 use crate::{
-    Action, CheckPoint, Edition, Input, Location, OperationError, Options, Policy, PolicyBuilder,
-    Reason, Repertoire, RuleId, Subject,
+    Action, Attribution, CheckPoint, Edition, Input, Location, OperationError, Options, Policy,
+    PolicyBuilder, Reason, Repertoire, RuleId, Subject,
 };
 
 /// C0 and C1 controls with tab, LF, VT, FF, CR and NEL; line and paragraph separators and
@@ -81,6 +83,8 @@ enum Record {
         /// Bytes, scalars, UTF-16 units and graphemes.
         counts: [u64; 4],
         repairs: Vec<(RuleId, u64)>,
+        /// Each repair's rule, replaced range in its pass's input, and source bounds.
+        sources: Vec<(RuleId, Range<u64>, Range<u64>)>,
         signature: Option<Range<usize>>,
     },
     Refuse {
@@ -104,6 +108,14 @@ fn whole_record(admission: &Admission<'_>) -> Record {
                     _ => repairs.push((repair.rule(), 1)),
                 }
             }
+            let wide = |range: Range<usize>| range.start as u64..range.end as u64;
+            let sources = accepted.repairs().iter().map(|repair| {
+                let source = match repair.source() {
+                    Attribution::Exact(range) | Attribution::Covering(range) => range,
+                    Attribution::Disjoint(spans) => spans.covering(),
+                };
+                (repair.rule(), wide(repair.before()), wide(source))
+            });
             Record::Pass {
                 output: accepted.as_str().as_bytes().to_vec(),
                 counts: [
@@ -113,6 +125,7 @@ fn whole_record(admission: &Admission<'_>) -> Record {
                     counts.graphemes as u64,
                 ],
                 repairs,
+                sources: sources.collect(),
                 signature: accepted.ingress().consumed_signature(),
             }
         }
@@ -159,6 +172,25 @@ fn stream_record(admission: &StreamAdmission, output: Vec<u8>) -> Record {
                     .iter()
                     .map(|pass| (pass.rule, pass.total))
                     .collect(),
+                sources: accepted
+                    .repairs()
+                    .iter()
+                    .flat_map(|pass| {
+                        pass.kept.iter().map(|repair| {
+                            let source = match &repair.source {
+                                StreamLocation::Exact(range) | StreamLocation::Covering(range) => {
+                                    range.clone()
+                                }
+                                StreamLocation::Disjoint(ranges) => {
+                                    ranges.first().map_or(0, |r| r.start)
+                                        ..ranges.last().map_or(0, |r| r.end)
+                                }
+                                StreamLocation::WholeField => 0..0,
+                            };
+                            (pass.rule, repair.before.clone(), source)
+                        })
+                    })
+                    .collect(),
                 signature: accepted.ingress().consumed_signature(),
             }
         }
@@ -187,32 +219,32 @@ fn stream_record(admission: &StreamAdmission, output: Vec<u8>) -> Record {
     }
 }
 
-/// The stream's record for `bytes` fed as the chunks that end at each set bit of `cuts` (bit
-/// `i` cuts after byte `i + 1`) and at the end.
-fn stream(policy: &Policy, bytes: &[u8], cuts: u64) -> Record {
+/// The stream's record for `bytes` in `encoding`, fed as the chunks that end at each of the
+/// ascending offsets `cuts` and at the end.
+fn stream_at(policy: &Policy, encoding: StreamEncoding, bytes: &[u8], cuts: &[usize]) -> Record {
     let mut output = Vec::new();
     let mut sink = |chunk: &str| -> Result<(), OperationError> {
         output.extend_from_slice(chunk.as_bytes());
         Ok(())
     };
-    let mut stream = AdmitStream::new(
-        policy,
-        StreamEncoding::Utf8,
-        StreamOptions::new(),
-        &mut sink,
-    );
+    let mut stream = AdmitStream::new(policy, encoding, StreamOptions::new(), &mut sink);
     let mut start = 0;
-    for end in 1..bytes.len() {
-        if cuts & (1 << (end - 1)) != 0 {
-            stream.feed(&bytes[start..end]).unwrap();
-            start = end;
-        }
+    for &end in cuts {
+        stream.feed(&bytes[start..end]).unwrap();
+        start = end;
     }
-    if start < bytes.len() {
-        stream.feed(&bytes[start..]).unwrap();
-    }
+    stream.feed(&bytes[start..]).unwrap();
     let admission = stream.finish().unwrap();
     stream_record(&admission, output)
+}
+
+/// The stream's record for UTF-8 `bytes` fed as the chunks that end at each set bit of `cuts`
+/// (bit `i` cuts after byte `i + 1`) and at the end.
+fn stream(policy: &Policy, bytes: &[u8], cuts: u64) -> Record {
+    let at: Vec<usize> = (1..bytes.len())
+        .filter(|&end| cuts & (1 << (end - 1)) != 0)
+        .collect();
+    stream_at(policy, StreamEncoding::Utf8, bytes, &at)
 }
 
 /// Every string of `len` scalars from `alphabet`.
@@ -299,6 +331,7 @@ fn escaped(text: &str) -> String {
 /// Check every surface under `policy` on every text, and list the texts whose records differ.
 fn check(policy: &Policy) {
     let options = Options::for_max_input(64);
+    let utf16_options = Options::for_max_input(256);
     let mut differ: Vec<String> = Vec::new();
     let mut check_text = |text: &str, splits: &mut dyn Iterator<Item = u64>| {
         let input = Input::utf8_bytes(text.as_bytes());
@@ -318,7 +351,22 @@ fn check(policy: &Policy) {
                     "[{}] in chunks cut at {cuts:#b}:\n  admit:  {expected:?}\n  stream: {got:?}",
                     escaped(text)
                 ));
-                break;
+                return;
+            }
+        }
+        let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let input = Input::utf16_le_bytes(&utf16);
+        let expected = whole_record(&policy.admit(input, &utf16_options).unwrap());
+        let every_unit: Vec<usize> = (1..utf16.len()).collect();
+        for cuts in [&[][..], &every_unit] {
+            let got = stream_at(policy, StreamEncoding::Utf16Le, &utf16, cuts);
+            if got != expected {
+                differ.push(format!(
+                    "[{}] as UTF-16LE in {} chunks:\n  admit:  {expected:?}\n  stream: {got:?}",
+                    escaped(text),
+                    cuts.len() + 1
+                ));
+                return;
             }
         }
     };
@@ -498,6 +546,107 @@ fn mixed_script_words_after_nfc() {
         (RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject),
         (RuleId::NON_NFC_V1, Action::Repair),
     ]));
+}
+
+/// The rules a run of spaces, tabs and line feeds meets, each permitted by the blank sweep.
+const WHITESPACE_RULES: [RuleId; 6] = [
+    RuleId::LINE_BREAKS_V1,
+    RuleId::CONTROLS_V1,
+    RuleId::CONTROLS_EXCEPT_LF_V1,
+    RuleId::LINE_END_WHITESPACE_V1,
+    RuleId::OUTER_WHITESPACE_V1,
+    RuleId::REPEATED_SPACES_V1,
+];
+
+/// Runs of U+0020, U+000A and U+0009, alone and mixed, at lengths on each side of the ASCII span
+/// scanner's 8-, 16- and 32-byte steps, alone and with a letter before or after. A scanner that
+/// took a clean chunk for a non-blank one let 32 spaces pass `blank@1`. Whatever a chunk size
+/// does, every surface must give each text the unskimmed path's record, and a field made only of
+/// such a run must refuse under `blank@1`, also when the text would not fit the output cap.
+#[test]
+fn blank_runs_across_scanner_widths() {
+    const LENGTHS: [usize; 14] = [1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 128];
+    const PATTERNS: [&str; 7] = [" ", "\n", "\t", " \n", "\t ", " \t\n", "\n\n\t "];
+    let whitespace_repairs = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::BLANK_V1, Action::Reject)
+        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+        .build()
+        .unwrap();
+    #[allow(unused_mut)]
+    let mut policies = vec![
+        only(&[(RuleId::BLANK_V1, Action::Reject)]),
+        every_rule_but(Action::Reject, &WHITESPACE_RULES),
+        whitespace_repairs,
+    ];
+    #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+    policies.push(preset("label@1"));
+
+    let mut texts: Vec<(String, bool)> = Vec::new();
+    for len in LENGTHS {
+        for pattern in PATTERNS {
+            let run: String = pattern.chars().cycle().take(len).collect();
+            texts.push((format!("a{run}"), false));
+            texts.push((format!("{run}a"), false));
+            texts.push((run, true));
+        }
+    }
+    let options = Options::for_max_input(256);
+    for policy in &policies {
+        for (text, blank) in &texts {
+            let label = format!("{} [{}]", policy.as_str(), escaped(text));
+            for input in [Input::Str(text), Input::utf8_bytes(text.as_bytes())] {
+                let admitted = policy.admit(input, &options).unwrap();
+                let full = admit_with_modes(policy, input, &options, Modes { fast_path: false });
+                assert_eq!(Ok(&admitted), full.as_ref(), "{label}: fast paths");
+            }
+            let admitted = policy.admit(Input::Str(text), &options).unwrap();
+            let expected = whole_record(&admitted);
+            if *blank {
+                let tight = options.with_output_bytes(text.len() as u64 - 1);
+                for outcome in [Ok(admitted), policy.admit(Input::Str(text), &tight)] {
+                    match outcome {
+                        Ok(Admission::Refuse(refused)) => assert!(
+                            refused
+                                .counts()
+                                .any(|(subject, _)| subject == Subject::Rule(RuleId::BLANK_V1)),
+                            "{label}: refused without blank@1: {refused:?}"
+                        ),
+                        // A repair can trim the run to nothing, which is not blank.
+                        Ok(Admission::Pass(accepted)) if accepted.as_str().is_empty() => {}
+                        other => panic!("{label}: expected a blank@1 refusal, got {other:?}"),
+                    }
+                }
+            }
+            let bytes = text.as_bytes();
+            let mut splits: Vec<Vec<usize>> = vec![Vec::new(), (1..bytes.len()).collect()];
+            splits.extend(
+                [1, 8, 16, 31, 32, 33, 64]
+                    .into_iter()
+                    .filter(|&at| at < bytes.len())
+                    .map(|at| vec![at]),
+            );
+            for cuts in splits {
+                assert_eq!(
+                    stream_at(policy, StreamEncoding::Utf8, bytes, &cuts),
+                    expected,
+                    "{label}: stream cut at {:?}",
+                    &cuts[..cuts.len().min(8)]
+                );
+            }
+        }
+        let inputs = texts.iter().map(|(text, _)| Input::Str(text));
+        for ((text, _), batched) in texts.iter().zip(policy.admit_many(inputs, &options)) {
+            let alone = policy.admit(Input::Str(text), &options);
+            assert_eq!(
+                batched,
+                alone,
+                "{} [{}]: admit_many",
+                policy.as_str(),
+                escaped(text)
+            );
+        }
+    }
 }
 
 /// Multilingual boring runs (Cyrillic, Arabic/Persian, CJK Han+Kana+U+30FC, Hangul + Jamo,
@@ -883,4 +1032,105 @@ fn boring_scalars_with_each_rule_alone_4() {
 #[test]
 fn boring_scalars_with_each_rule_alone_5() {
     check_rules_alone(5);
+}
+
+#[cfg(feature = "emoji-data")]
+#[test]
+fn span_executor_boundaries_and_latin1_c3_parity() {
+    let presets = ["prose@1", "label@1", "source@1"];
+    let mut texts: Vec<String> = Vec::new();
+    for pad in [
+        0usize, 5, 6, 7, 8, 9, 14, 15, 16, 30, 31, 32, 33, 63, 64, 65,
+    ] {
+        let p = "a".repeat(pad);
+        texts.push(format!("{p}\u{00E4}bcdefgh\u{00F6}ij"));
+        texts.push(format!("{p}\u{00E4}\u{0301}x"));
+        texts.push(format!("{p}\u{00E4}\nnext"));
+        texts.push(format!("{p}\u{00E4}\rnext"));
+        texts.push(format!("{p}\u{00E4}\u{0430}x"));
+        texts.push(format!("{p}\u{00E4}\u{200B}x"));
+        texts.push(format!("{p}\u{00D7}\u{00F7}x"));
+        texts.push(format!("{p}   "));
+    }
+    // Non-Latin + ASCII punctuation followed by Latin / same-script / other-script.
+    for sep in [".", ",", "\"", ")", "]", " "] {
+        texts.push(format!(
+            "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}{sep}hello"
+        ));
+        texts.push(format!(
+            "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}{sep}\u{043C}\u{0438}\u{0440}"
+        ));
+        texts.push(format!("\u{4E2D}\u{6587}{sep}hello"));
+        texts.push(format!("\u{AC00}\u{AC01}{sep}\u{0430}b"));
+    }
+    let opts = Options::for_max_input(4096).with_output_bytes(4096);
+    for preset in presets {
+        let policy = Policy::parse_or_expand(preset, Edition::U18_0_2026).unwrap();
+        for text in &texts {
+            let expected = whole_record(
+                &admit_with_modes(
+                    &policy,
+                    Input::from(text.as_str()),
+                    &opts,
+                    Modes { fast_path: false },
+                )
+                .unwrap(),
+            );
+            let fast = whole_record(
+                &admit_with_modes(&policy, Input::from(text.as_str()), &opts, Modes::ALL).unwrap(),
+            );
+            assert_eq!(
+                fast,
+                expected,
+                "whole mismatch preset={preset} len={}",
+                text.len()
+            );
+            let b = text.as_bytes();
+            let feed_chunks = |split_at: &[usize]| -> Record {
+                let mut output = Vec::new();
+                let mut sink = |chunk: &str| -> Result<(), OperationError> {
+                    output.extend_from_slice(chunk.as_bytes());
+                    Ok(())
+                };
+                let mut s = AdmitStream::new(
+                    &policy,
+                    StreamEncoding::Utf8,
+                    StreamOptions::new(),
+                    &mut sink,
+                );
+                let mut start = 0usize;
+                for &at in split_at {
+                    if at > start && at < b.len() {
+                        s.feed(&b[start..at]).unwrap();
+                        start = at;
+                    }
+                }
+                if start < b.len() {
+                    s.feed(&b[start..]).unwrap();
+                }
+                let admission = s.finish().unwrap();
+                stream_record(&admission, output)
+            };
+            let chunk_pats: &[&[usize]] = &[
+                &[],
+                &[1],
+                &[7],
+                &[8],
+                &[9],
+                &[15],
+                &[16],
+                &[31],
+                &[32],
+                &[64],
+            ];
+            for &pat in chunk_pats {
+                assert_eq!(
+                    feed_chunks(pat),
+                    expected,
+                    "stream mismatch preset={preset} pat={pat:?} len={}",
+                    b.len()
+                );
+            }
+        }
+    }
 }

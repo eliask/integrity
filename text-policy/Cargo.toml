@@ -16,6 +16,7 @@ workspace = true
 [features]
 default = [
     "edition-u18",
+    "simd",
     "anatomy",
     "scalar-names",
     "emoji-data",
@@ -27,6 +28,7 @@ default = [
     "pack-east-asian-text",
 ]
 edition-u18 = ["bounded-unicode/edition-u18"]
+simd = []
 anatomy = ["bounded-unicode/anatomy"]
 scalar-names = ["bounded-unicode/scalar-names"]
 emoji-data = ["bounded-unicode/emoji"]
@@ -39,6 +41,8 @@ pack-east-asian-text = ["ivd-data"]
 # Integration with the co-shipped debugger, outside the compatibility promise:
 # `Admission::retained_heap_bytes`, which follows this release's storage layout.
 unstable-retained-heap = []
+# Opt-in reference-path hooks for differential fuzzing, outside the compatibility promise.
+unstable-fuzz-oracle = []
 
 [dependencies]
 bounded-unicode = { path = "../bounded-unicode", version = "0.1.0", default-features = false }
