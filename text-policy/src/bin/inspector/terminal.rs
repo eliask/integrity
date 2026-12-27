@@ -1,5 +1,7 @@
 //! `target terminal-output` and `target terminal-paste`: what the bytes of a text can do to a
 //! terminal when a program prints them, such as a log, and when a person pastes them at a prompt.
+//! `filter` reads text with the same [`step`], so what a target finds is what a filter
+//! replaces.
 //!
 //! Each finding says in plain words what can happen, with the terminal terms in its detail.
 //! Escape sequences are read by the ECMA-48 grammar (CSI, OSC, DCS, APC, PM and SOS strings, and
@@ -353,7 +355,8 @@ pub(super) struct Check {
     /// Each kind found and how often, most serious first.
     pub(super) kinds: Vec<(&'static str, u64)>,
     pub(super) worst: Option<(&'static str, Range<usize>)>,
-    ranks: Vec<u8>,
+    /// The kind of each entry of `kinds`, and its rank.
+    seen: Vec<(Kind, u8)>,
     worst_rank: u8,
     cap: usize,
 }
@@ -366,7 +369,7 @@ impl Check {
             total: 0,
             kinds: Vec::new(),
             worst: None,
-            ranks: Vec::new(),
+            seen: Vec::new(),
             worst_rank: u8::MAX,
             cap,
         }
@@ -411,7 +414,7 @@ impl Check {
             detail,
         } = kind.describe(direction, last);
         self.total += 1;
-        match self.kinds.iter().position(|(kind, _)| *kind == id) {
+        match self.seen.iter().position(|&(seen, _)| seen == kind) {
             Some(index) => {
                 if let Some((_, count)) = self.kinds.get_mut(index) {
                     *count += 1;
@@ -419,8 +422,8 @@ impl Check {
             }
             None => {
                 // Kept in rank order, then in order found.
-                let at = self.ranks.partition_point(|&found| found <= rank);
-                self.ranks.insert(at, rank);
+                let at = self.seen.partition_point(|&(_, found)| found <= rank);
+                self.seen.insert(at, (kind, rank));
                 self.kinds.insert(at, (id, 1));
             }
         }
