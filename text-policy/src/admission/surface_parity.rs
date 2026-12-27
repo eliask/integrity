@@ -12,8 +12,10 @@
 //!
 //! The stream gets every chunk split of texts of up to two scalars, longer texts whole and a
 //! byte at a time, and texts with a run also cut where the run starts, in its middle and where
-//! it ends. Locations are compared by their bounds because the stream reports a location around
-//! deleted text as one range where `admit` lists the pieces.
+//! it ends. Each text also goes in as UTF-16LE, whole and a byte at a time, where the stream
+//! must locate every witness in the original's bytes as `admit` does. Locations are compared by
+//! their bounds because the stream reports a location around deleted text as one range where
+//! `admit` lists the pieces.
 //!
 //! The skim also passes every scalar its policy's table marks boring, which the alphabet cannot
 //! cover: under `blank@1` without `blank-substitutes@1` it passed U+2800 BRAILLE PATTERN BLANK
@@ -36,8 +38,8 @@ use crate::compiled_skim::{
 use crate::policy::check_rule_feature;
 use crate::stream::{AdmitStream, StreamAdmission, StreamEncoding, StreamLocation, StreamOptions};
 use crate::{
-    Action, CheckPoint, Edition, Input, Location, OperationError, Options, Policy, PolicyBuilder,
-    Reason, Repertoire, RuleId, Subject,
+    Action, Attribution, CheckPoint, Edition, Input, Location, OperationError, Options, Policy,
+    PolicyBuilder, Reason, Repertoire, RuleId, Subject,
 };
 
 /// C0 and C1 controls with tab, LF, VT, FF, CR and NEL; line and paragraph separators and
@@ -81,6 +83,8 @@ enum Record {
         /// Bytes, scalars, UTF-16 units and graphemes.
         counts: [u64; 4],
         repairs: Vec<(RuleId, u64)>,
+        /// Each repair's rule, replaced range in its pass's input, and source bounds.
+        sources: Vec<(RuleId, Range<u64>, Range<u64>)>,
         signature: Option<Range<usize>>,
     },
     Refuse {
@@ -104,6 +108,14 @@ fn whole_record(admission: &Admission<'_>) -> Record {
                     _ => repairs.push((repair.rule(), 1)),
                 }
             }
+            let wide = |range: Range<usize>| range.start as u64..range.end as u64;
+            let sources = accepted.repairs().iter().map(|repair| {
+                let source = match repair.source() {
+                    Attribution::Exact(range) | Attribution::Covering(range) => range,
+                    Attribution::Disjoint(spans) => spans.covering(),
+                };
+                (repair.rule(), wide(repair.before()), wide(source))
+            });
             Record::Pass {
                 output: accepted.as_str().as_bytes().to_vec(),
                 counts: [
@@ -113,6 +125,7 @@ fn whole_record(admission: &Admission<'_>) -> Record {
                     counts.graphemes as u64,
                 ],
                 repairs,
+                sources: sources.collect(),
                 signature: accepted.ingress().consumed_signature(),
             }
         }
@@ -159,6 +172,25 @@ fn stream_record(admission: &StreamAdmission, output: Vec<u8>) -> Record {
                     .iter()
                     .map(|pass| (pass.rule, pass.total))
                     .collect(),
+                sources: accepted
+                    .repairs()
+                    .iter()
+                    .flat_map(|pass| {
+                        pass.kept.iter().map(|repair| {
+                            let source = match &repair.source {
+                                StreamLocation::Exact(range) | StreamLocation::Covering(range) => {
+                                    range.clone()
+                                }
+                                StreamLocation::Disjoint(ranges) => {
+                                    ranges.first().map_or(0, |r| r.start)
+                                        ..ranges.last().map_or(0, |r| r.end)
+                                }
+                                StreamLocation::WholeField => 0..0,
+                            };
+                            (pass.rule, repair.before.clone(), source)
+                        })
+                    })
+                    .collect(),
                 signature: accepted.ingress().consumed_signature(),
             }
         }
@@ -187,32 +219,32 @@ fn stream_record(admission: &StreamAdmission, output: Vec<u8>) -> Record {
     }
 }
 
-/// The stream's record for `bytes` fed as the chunks that end at each set bit of `cuts` (bit
-/// `i` cuts after byte `i + 1`) and at the end.
-fn stream(policy: &Policy, bytes: &[u8], cuts: u64) -> Record {
+/// The stream's record for `bytes` in `encoding`, fed as the chunks that end at each of the
+/// ascending offsets `cuts` and at the end.
+fn stream_at(policy: &Policy, encoding: StreamEncoding, bytes: &[u8], cuts: &[usize]) -> Record {
     let mut output = Vec::new();
     let mut sink = |chunk: &str| -> Result<(), OperationError> {
         output.extend_from_slice(chunk.as_bytes());
         Ok(())
     };
-    let mut stream = AdmitStream::new(
-        policy,
-        StreamEncoding::Utf8,
-        StreamOptions::new(),
-        &mut sink,
-    );
+    let mut stream = AdmitStream::new(policy, encoding, StreamOptions::new(), &mut sink);
     let mut start = 0;
-    for end in 1..bytes.len() {
-        if cuts & (1 << (end - 1)) != 0 {
-            stream.feed(&bytes[start..end]).unwrap();
-            start = end;
-        }
+    for &end in cuts {
+        stream.feed(&bytes[start..end]).unwrap();
+        start = end;
     }
-    if start < bytes.len() {
-        stream.feed(&bytes[start..]).unwrap();
-    }
+    stream.feed(&bytes[start..]).unwrap();
     let admission = stream.finish().unwrap();
     stream_record(&admission, output)
+}
+
+/// The stream's record for UTF-8 `bytes` fed as the chunks that end at each set bit of `cuts`
+/// (bit `i` cuts after byte `i + 1`) and at the end.
+fn stream(policy: &Policy, bytes: &[u8], cuts: u64) -> Record {
+    let at: Vec<usize> = (1..bytes.len())
+        .filter(|&end| cuts & (1 << (end - 1)) != 0)
+        .collect();
+    stream_at(policy, StreamEncoding::Utf8, bytes, &at)
 }
 
 /// Every string of `len` scalars from `alphabet`.
@@ -299,6 +331,7 @@ fn escaped(text: &str) -> String {
 /// Check every surface under `policy` on every text, and list the texts whose records differ.
 fn check(policy: &Policy) {
     let options = Options::for_max_input(64);
+    let utf16_options = Options::for_max_input(256);
     let mut differ: Vec<String> = Vec::new();
     let mut check_text = |text: &str, splits: &mut dyn Iterator<Item = u64>| {
         let input = Input::utf8_bytes(text.as_bytes());
@@ -318,7 +351,22 @@ fn check(policy: &Policy) {
                     "[{}] in chunks cut at {cuts:#b}:\n  admit:  {expected:?}\n  stream: {got:?}",
                     escaped(text)
                 ));
-                break;
+                return;
+            }
+        }
+        let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let input = Input::utf16_le_bytes(&utf16);
+        let expected = whole_record(&policy.admit(input, &utf16_options).unwrap());
+        let every_unit: Vec<usize> = (1..utf16.len()).collect();
+        for cuts in [&[][..], &every_unit] {
+            let got = stream_at(policy, StreamEncoding::Utf16Le, &utf16, cuts);
+            if got != expected {
+                differ.push(format!(
+                    "[{}] as UTF-16LE in {} chunks:\n  admit:  {expected:?}\n  stream: {got:?}",
+                    escaped(text),
+                    cuts.len() + 1
+                ));
+                return;
             }
         }
     };
@@ -579,26 +627,8 @@ fn blank_runs_across_scanner_widths() {
                     .map(|at| vec![at]),
             );
             for cuts in splits {
-                let mut output = Vec::new();
-                let mut sink = |chunk: &str| -> Result<(), OperationError> {
-                    output.extend_from_slice(chunk.as_bytes());
-                    Ok(())
-                };
-                let mut stream = AdmitStream::new(
-                    policy,
-                    StreamEncoding::Utf8,
-                    StreamOptions::new(),
-                    &mut sink,
-                );
-                let mut start = 0;
-                for &end in &cuts {
-                    stream.feed(&bytes[start..end]).unwrap();
-                    start = end;
-                }
-                stream.feed(&bytes[start..]).unwrap();
-                let admission = stream.finish().unwrap();
                 assert_eq!(
-                    stream_record(&admission, output),
+                    stream_at(policy, StreamEncoding::Utf8, bytes, &cuts),
                     expected,
                     "{label}: stream cut at {:?}",
                     &cuts[..cuts.len().min(8)]

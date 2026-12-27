@@ -123,4 +123,48 @@ fuzz_target!(|data: &[u8]| {
             "review() vs ReviewStream unskimmed whole mismatch enc={enc:?} medium={medium:?} shown={shown}"
         );
     }
+
+    // `review` is a `ReviewStream` too, so the only independent check of a UTF-16 location is the
+    // same text's UTF-8 review with each location in UTF-16 bytes.
+    if let (false, Ok(text)) = (case.tight, std::str::from_utf8(&bytes)) {
+        let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let opts = Options::for_max_input(utf16.len().max(1024) as u64);
+        let utf8 = review(Input::Utf8Bytes(&bytes), &req, &opts);
+        let le = review(Input::Utf16LeBytes(&utf16), &req, &opts);
+        let (Ok(ReviewOutcome::Complete(utf8)), Ok(ReviewOutcome::Complete(le))) = (utf8, le)
+        else {
+            panic!("UTF-8 or UTF-16LE review incomplete medium={medium:?} shown={shown}");
+        };
+        let at = |utf8: usize| 2 * text[..utf8].encode_utf16().count();
+        let in_utf16 = |r: std::ops::Range<usize>| at(r.start)..at(r.end);
+        assert_eq!(le.counts(), utf8.counts(), "UTF-16LE counts");
+        assert_eq!(
+            le.locations().total(),
+            utf8.locations().total(),
+            "UTF-16LE total"
+        );
+        for (want, got) in utf8.locations().items().iter().zip(le.locations().items()) {
+            assert_eq!(
+                (got.reason(), got.location(), got.line(), got.column()),
+                (
+                    want.reason(),
+                    in_utf16(want.location()),
+                    want.line(),
+                    want.column()
+                ),
+                "UTF-16LE location medium={medium:?} shown={shown}"
+            );
+            let odd = |l: &text_policy::inspection::review::ReviewLocation| {
+                l.word().map(|w| {
+                    w.odd()
+                        .items()
+                        .iter()
+                        .map(|o| o.location())
+                        .collect::<Vec<_>>()
+                })
+            };
+            let want_odd = odd(want).map(|v| v.into_iter().map(in_utf16).collect::<Vec<_>>());
+            assert_eq!(odd(got), want_odd, "UTF-16LE odd letters medium={medium:?}");
+        }
+    }
 });

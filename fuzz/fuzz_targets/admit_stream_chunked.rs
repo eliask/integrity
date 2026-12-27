@@ -3,9 +3,10 @@
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
 use text_policy::stream::{AdmitStream, StreamAdmission, StreamEncoding, StreamOptions};
-use text_policy::{Input, OperationError, Options, Policy};
+use text_policy::{Admission, Input, OperationError, Options, Policy};
 use text_policy_fuzz::{
-    FuzzEncoding, FuzzPolicy, expand_with_runs, split_by_cuts, stream_record, whole_record,
+    FuzzEncoding, FuzzPolicy, assert_kept_repairs_match, expand_with_runs, split_by_cuts,
+    stream_record, whole_record,
 };
 
 #[derive(Debug, Arbitrary)]
@@ -101,22 +102,13 @@ fuzz_target!(|data: &[u8]| {
         };
         let opts = Options::for_max_input(bytes.len().max(1024) as u64);
         if let (Ok(s_adm), Ok(w_adm)) = (whole_res, policy.admit_unskimmed(input, &opts)) {
-            let sr = stream_record(&s_adm, whole_out);
-            let wr = whole_record(&w_adm);
-            if enc == StreamEncoding::Utf8 {
-                assert_eq!(
-                    sr, wr,
-                    "AdmitStream vs admit_unskimmed mismatch policy={policy} enc={enc:?}"
-                );
-            } else {
-                // Known engine defect reported for ENGINE-RETHINK-2: AdmitStream reports decoded
-                // UTF-8 byte offsets in StreamLocation for UTF-16LE/BE instead of original bytes.
-                // Mask witness location bounds so other UTF-16 bugs are still caught.
-                assert_eq!(
-                    sr.without_witness_bounds(),
-                    wr.without_witness_bounds(),
-                    "AdmitStream vs admit_unskimmed (bounds masked) mismatch policy={policy} enc={enc:?}"
-                );
+            assert_eq!(
+                stream_record(&s_adm, whole_out),
+                whole_record(&w_adm),
+                "AdmitStream vs admit_unskimmed mismatch policy={policy} enc={enc:?}"
+            );
+            if let (StreamAdmission::Pass(s), Admission::Pass(w)) = (&s_adm, &w_adm) {
+                assert_kept_repairs_match(s, w);
             }
         }
     }

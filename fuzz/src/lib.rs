@@ -4,10 +4,11 @@ use std::ops::Range;
 use std::sync::OnceLock;
 
 use arbitrary::{Arbitrary, Unstructured};
-use text_policy::stream::{StreamAdmission, StreamEncoding, StreamLocation};
+use text_policy::stream::{StreamAccepted, StreamAdmission, StreamEncoding, StreamLocation};
 use text_policy::{
-    Action, Admission, BomMode, CheckPoint, Edition, LimitBounds, Location, Options, PackId,
-    PackSet, Policy, PolicyBuilder, PresetId, Reason, Repertoire, RuleId, Subject, Unit,
+    Accepted, Action, Admission, Attribution, BomMode, CheckPoint, Edition, LimitBounds, Location,
+    Options, PackId, PackSet, Policy, PolicyBuilder, PresetId, Reason, Repertoire, RuleId, Subject,
+    Unit,
 };
 
 #[allow(dead_code)]
@@ -496,7 +497,8 @@ impl FuzzEncoding {
     }
 }
 
-/// Canonical comparison record matching `text-policy/src/admission/surface_parity.rs`.
+/// Canonical comparison record, as `text-policy/src/admission/surface_parity.rs` keeps it but for
+/// repair sources, which `assert_kept_repairs_match` compares.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CanonicalRecord {
     Pass {
@@ -512,29 +514,6 @@ pub enum CanonicalRecord {
         witnesses: Vec<(Reason, Option<Range<u64>>)>,
         signature: Option<Range<usize>>,
     },
-}
-
-impl CanonicalRecord {
-    /// Mask witness location bounds for UTF-16 `AdmitStream` parity checks while the known
-    /// `StreamSink::map_to_original` UTF-16 offset bug (reported for ENGINE-RETHINK-2) is open.
-    pub fn without_witness_bounds(self) -> Self {
-        match self {
-            Self::Refuse {
-                at,
-                total,
-                counts,
-                witnesses,
-                signature,
-            } => Self::Refuse {
-                at,
-                total,
-                counts,
-                witnesses: witnesses.into_iter().map(|(r, _)| (r, None)).collect(),
-                signature,
-            },
-            pass => pass,
-        }
-    }
 }
 
 pub fn whole_record(admission: &Admission<'_>) -> CanonicalRecord {
@@ -635,6 +614,39 @@ pub fn stream_record(admission: &StreamAdmission, output: Vec<u8>) -> CanonicalR
                 witnesses,
                 signature: refused.ingress().consumed_signature(),
             }
+        }
+    }
+}
+
+/// Each repair the stream kept has the replaced range and source bounds of the whole-text
+/// ledger's repair in the same place among its rule's repairs. A truncated pass's last kept
+/// repair may stop short of the ledger's, which joins the edits the stream could not keep.
+pub fn assert_kept_repairs_match(stream: &StreamAccepted, whole: &Accepted<'_>) {
+    let wide = |range: Range<usize>| range.start as u64..range.end as u64;
+    for pass in stream.repairs() {
+        let ledger = whole
+            .repairs()
+            .iter()
+            .filter(|repair| repair.rule() == pass.rule)
+            .map(|repair| {
+                let source = match repair.source() {
+                    Attribution::Exact(range) | Attribution::Covering(range) => range,
+                    Attribution::Disjoint(spans) => spans.covering(),
+                };
+                (wide(repair.before()), wide(source))
+            });
+        let checked = pass.kept.len() - usize::from(pass.truncated && !pass.kept.is_empty());
+        for (kept, expected) in pass.kept.iter().take(checked).zip(ledger) {
+            let source = match &kept.source {
+                StreamLocation::Exact(range) | StreamLocation::Covering(range) => range.clone(),
+                other => panic!("{}: kept repair located {other:?}", pass.rule),
+            };
+            assert_eq!(
+                (kept.before.clone(), source),
+                expected,
+                "{}: kept repair",
+                pass.rule
+            );
         }
     }
 }

@@ -1323,9 +1323,180 @@ impl StreamPassState {
     }
 }
 
+/// Segments an [`IngressWindow`] keeps. Each but the latest holds 32 scalars or more, so the
+/// window locates at least the latest 8,160 scalars exactly, and any number in runs of one length.
+const INGRESS_WINDOW_SEGS: usize = 256;
+/// Scalars of a mixed segment, two bits of length each.
+const MIXED_SEG_SCALARS: u32 = 32;
+
+/// Scalars from decoded offset `dec`, `units` UTF-16 code units into the original: `count`
+/// scalars of one UTF-8 length `lens + 1` (`run`), or up to [`MIXED_SEG_SCALARS`] with each
+/// length minus one in two bits of `lens`, as [`IngressMap`] keeps them.
+#[derive(Clone, Copy)]
+struct IngressSeg {
+    dec: u64,
+    units: u64,
+    lens: u64,
+    count: u32,
+    run: bool,
+}
+
+/// UTF-16 code units of a scalar of `len` UTF-8 bytes.
+const fn utf16_units_of(len: u64) -> u64 {
+    if len == 4 { 2 } else { 1 }
+}
+
+/// Where the latest decoded text of a UTF-16 stream is in the original, so the stream locates a
+/// span the way [`IngressMap`] does for the whole text. An offset older than the window maps to
+/// the range it must lie in, since a scalar's UTF-16 units are between a third of its UTF-8 bytes
+/// and all of them. Its 8 KiB are allocated once and, like the engine's own state, not charged
+/// to working storage, so a check that holds nothing still needs none.
+struct IngressWindow {
+    segs: VecDeque<IngressSeg>,
+    end_dec: u64,
+    end_units: u64,
+}
+
+impl IngressWindow {
+    const fn new() -> Self {
+        Self {
+            segs: VecDeque::new(),
+            end_dec: 0,
+            end_units: 0,
+        }
+    }
+
+    /// Record the next decoded text, which the engine is about to read.
+    fn record(&mut self, text: &str) -> Result<(), Exhaustion> {
+        let bytes = text.as_bytes();
+        let len_at = |i: usize| match bytes.get(i) {
+            Some(&b) if b < 0x80 => 1,
+            Some(&b) if b < 0xE0 => 2,
+            Some(&b) if b < 0xF0 => 3,
+            Some(_) => 4,
+            None => 0,
+        };
+        let mut i = 0;
+        while i < bytes.len() {
+            let len = len_at(i);
+            let mut j = i + len;
+            while len_at(j) == len {
+                j += len;
+            }
+            self.push(len as u64, ((j - i) / len) as u64)?;
+            i = j;
+        }
+        Ok(())
+    }
+
+    /// Append `n` scalars of `len` UTF-8 bytes.
+    fn push(&mut self, len: u64, mut n: u64) -> Result<(), Exhaustion> {
+        while n > 0 {
+            let take = match self.segs.back_mut() {
+                Some(seg) if seg.run && seg.lens + 1 == len && seg.count < u32::MAX => {
+                    let take = u32::try_from(n)
+                        .unwrap_or(u32::MAX)
+                        .min(u32::MAX - seg.count);
+                    seg.count += take;
+                    u64::from(take)
+                }
+                Some(seg) if seg.run && seg.count < MIXED_SEG_SCALARS => {
+                    // A short run before a scalar of another length joins it in a mixed segment.
+                    let len_bits = seg.lens;
+                    seg.lens = (0..seg.count).fold(0, |acc, k| acc | (len_bits << (2 * k)));
+                    seg.run = false;
+                    continue;
+                }
+                Some(seg) if !seg.run && seg.count < MIXED_SEG_SCALARS => {
+                    let take = u32::try_from(n)
+                        .unwrap_or(u32::MAX)
+                        .min(MIXED_SEG_SCALARS - seg.count);
+                    for k in seg.count..seg.count + take {
+                        seg.lens |= (len - 1) << (2 * k);
+                    }
+                    seg.count += take;
+                    u64::from(take)
+                }
+                _ => {
+                    if self.segs.len() == INGRESS_WINDOW_SEGS {
+                        self.segs.pop_front();
+                    } else if self.segs.capacity() == 0 {
+                        self.segs
+                            .try_reserve_exact(INGRESS_WINDOW_SEGS)
+                            .map_err(|_| Exhaustion::AllocationFailed)?;
+                    }
+                    self.segs.push_back(IngressSeg {
+                        dec: self.end_dec,
+                        units: self.end_units,
+                        lens: len - 1,
+                        count: 0,
+                        run: true,
+                    });
+                    continue;
+                }
+            };
+            self.end_dec += take * len;
+            self.end_units += take * utf16_units_of(len);
+            n -= take;
+        }
+        Ok(())
+    }
+
+    /// The UTF-16 code units before decoded offset `dec`, and whether that is only a bound: the
+    /// lower one for a start, the upper one for an end (`is_end`).
+    fn units_at(&self, dec: u64, is_end: bool) -> (u64, bool) {
+        if dec >= self.end_dec {
+            return (self.end_units, dec > self.end_dec);
+        }
+        let Some(first) = self.segs.front().filter(|first| first.dec <= dec) else {
+            if dec == 0 {
+                return (0, false);
+            }
+            let (anchor_dec, anchor_units) = self
+                .segs
+                .front()
+                .map_or((self.end_dec, self.end_units), |seg| (seg.dec, seg.units));
+            let gap = anchor_dec - dec;
+            return if is_end {
+                (anchor_units.saturating_sub(gap.div_ceil(3)).min(dec), true)
+            } else {
+                (anchor_units.saturating_sub(gap).max(dec.div_ceil(3)), true)
+            };
+        };
+        let index = self.segs.partition_point(|seg| seg.dec <= dec) - 1;
+        let seg = self.segs.get(index).copied().unwrap_or(*first);
+        let mut at = seg.dec;
+        let mut units = seg.units;
+        let mut step_lens = seg.lens;
+        if seg.run {
+            let len = seg.lens + 1;
+            let whole = (dec - at) / len;
+            at += whole * len;
+            units += whole * utf16_units_of(len);
+        }
+        loop {
+            let len = if seg.run {
+                seg.lens + 1
+            } else {
+                (step_lens & 3) + 1
+            };
+            if dec == at {
+                return (units, false);
+            }
+            if dec < at + len {
+                return (units + if is_end { utf16_units_of(len) } else { 0 }, true);
+            }
+            at += len;
+            units += utf16_units_of(len);
+            step_lens >>= 2;
+        }
+    }
+}
+
 struct StreamSink<'w> {
     options: StreamOptions,
-    encoding: SourceEncoding,
+    /// For UTF-16 input, where the decoded text is in the original.
+    ingress: Option<IngressWindow>,
     sig_bytes: u64,
     prelim_len: usize,
     passes_len: usize,
@@ -1366,7 +1537,7 @@ impl<'w> StreamSink<'w> {
         }
         Self {
             options,
-            encoding,
+            ingress: (encoding != SourceEncoding::Utf8).then(IngressWindow::new),
             sig_bytes: 0,
             prelim_len: prelim_rules.len(),
             passes_len: len,
@@ -1420,15 +1591,15 @@ impl<'w> StreamSink<'w> {
             cur = mapped;
             approx |= a;
         }
-        // Adjust for UTF-8 BOM signature or approximate UTF-16 offset.
-        if self.encoding == SourceEncoding::Utf8 {
-            cur.start = cur.start.saturating_add(self.sig_bytes);
-            cur.end = cur.end.saturating_add(self.sig_bytes);
-        } else {
-            approx = true;
-            cur.start = cur.start.saturating_add(self.sig_bytes);
-            cur.end = cur.end.saturating_add(self.sig_bytes);
+        // A UTF-16 original holds two bytes per code unit of the decoded text before an offset.
+        if let Some(window) = &self.ingress {
+            let (start, approx_start) = window.units_at(cur.start, false);
+            let (end, approx_end) = window.units_at(cur.end, true);
+            cur = start.saturating_mul(2)..end.saturating_mul(2);
+            approx |= approx_start || approx_end;
         }
+        cur.start = cur.start.saturating_add(self.sig_bytes);
+        cur.end = cur.end.saturating_add(self.sig_bytes);
         if approx {
             StreamLocation::Covering(cur)
         } else {
@@ -3872,6 +4043,9 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                 Some(e) => e,
                 None => init_stream_engine(policy, options, encoding, sig_len, engine_opt, cb_opt)?,
             };
+            if let Some(window) = &mut engine.tail.sink.ingress {
+                window.record(chunk)?;
+            }
             let mut acct = Accounting::new(Some(storage));
             engine.feed_str(chunk, &mut acct)
         });
@@ -3965,6 +4139,9 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
                 Some(e) => e,
                 None => init_stream_engine(policy, options, encoding, sig_len, engine_opt, cb_opt)?,
             };
+            if let Some(window) = &mut engine.tail.sink.ingress {
+                window.record(chunk)?;
+            }
             let mut acct = Accounting::new(Some(storage));
             engine.feed_str(chunk, &mut acct)
         });

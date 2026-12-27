@@ -18,11 +18,11 @@ use std::fs;
 use std::path::Path;
 
 use text_policy::stream::{
-    AdmitStream, StreamAdmission, StreamEncoding, StreamOptions, StreamRefused,
+    AdmitStream, StreamAdmission, StreamEncoding, StreamLocation, StreamOptions, StreamRefused,
 };
 use text_policy::{
-    Action, Admission, CheckPoint, Edition, Input, OperationError, Options, PackId, PackSet,
-    Policy, PolicyBuilder, PresetId, Repertoire, Resource, RuleId, Subject,
+    Action, Admission, BomMode, CheckPoint, Edition, Input, Location, OperationError, Options,
+    PackId, PackSet, Policy, PolicyBuilder, PresetId, Repertoire, Resource, RuleId, Subject,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -686,6 +686,111 @@ fn streaming_seg_check_matches_check_segmentation_edge_cases() {
             (&[3..6, 9..15, 18..24], '\u{200C}'),
         ],
     );
+}
+
+/// The first violation's location from `AdmitStream` fed `bytes` in `chunk`-byte pieces, and
+/// from `Policy::admit` in the same form.
+fn utf16_locations(
+    policy: &Policy,
+    encoding: StreamEncoding,
+    bytes: &[u8],
+    chunk: usize,
+) -> (StreamLocation, StreamLocation) {
+    let input = match encoding {
+        StreamEncoding::Utf16Le => Input::Utf16LeBytes(bytes),
+        StreamEncoding::Utf16Be => Input::Utf16BeBytes(bytes),
+        other => panic!("not UTF-16: {other:?}"),
+    };
+    let options = Options::for_max_input(bytes.len() as u64);
+    let whole = match policy.admit(input, &options).expect("admit") {
+        Admission::Refuse(refused) => {
+            let wide = |range: std::ops::Range<usize>| range.start as u64..range.end as u64;
+            match refused.violations()[0].location() {
+                Location::Exact(range) => StreamLocation::Exact(wide(range)),
+                Location::Covering(range) => StreamLocation::Covering(wide(range)),
+                Location::Disjoint(spans) => {
+                    StreamLocation::Disjoint(spans.iter().map(wide).collect())
+                }
+                Location::WholeField => StreamLocation::WholeField,
+            }
+        }
+        Admission::Pass(_) => panic!("expected a refusal"),
+    };
+    let mut sink = |_: &str| -> Result<(), OperationError> { Ok(()) };
+    let mut stream = AdmitStream::new(policy, encoding, StreamOptions::new(), &mut sink);
+    for piece in bytes.chunks(chunk) {
+        stream.feed(piece).expect("feed");
+    }
+    match stream.finish().expect("finish") {
+        StreamAdmission::Refuse(refused) => (refused.violations()[0].location.clone(), whole),
+        StreamAdmission::Pass(_) => panic!("expected a stream refusal"),
+    }
+}
+
+/// `AdmitStream` locates a violation in a UTF-16 original in its bytes, as `Policy::admit` does.
+/// It used to add the signature to decoded UTF-8 offsets, so U+200B after two letters came out
+/// at `Covering(2..5)` instead of `Exact(4..6)`.
+#[test]
+fn utf16_stream_location_matches_original_byte_offsets() {
+    let policy = |bom| {
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .bom(bom)
+            .action(RuleId::INVISIBLES_V1, Action::Reject)
+            .build()
+            .expect("policy builds")
+    };
+    let texts = [
+        ("aa\u{200B}", BomMode::Text, 4..6),
+        ("\u{1F600}\u{4E00}\u{E9}a\u{200B}", BomMode::Text, 10..12),
+        (
+            "\u{FEFF}\u{1F600}\u{200B}",
+            BomMode::StripEncodedSignature,
+            6..8,
+        ),
+        ("\u{FEFF}\u{1F600}\u{200B}", BomMode::Text, 0..2),
+    ];
+    for (text, bom, expected) in texts {
+        let policy = policy(bom);
+        let le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let be: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        for (encoding, bytes) in [(StreamEncoding::Utf16Le, le), (StreamEncoding::Utf16Be, be)] {
+            for chunk in [1, 3, bytes.len()] {
+                let (stream, whole) = utf16_locations(&policy, encoding, &bytes, chunk);
+                let label = format!(
+                    "{encoding:?} {} in {chunk}-byte chunks",
+                    text.escape_unicode()
+                );
+                assert_eq!(whole, StreamLocation::Exact(expected.clone()), "{label}");
+                assert_eq!(stream, whole, "{label}");
+            }
+        }
+    }
+}
+
+/// A violation that starts further back than the stream keeps the UTF-16 correspondence for is
+/// located by a range that holds it, never one that misses it: a line-end run of alternating
+/// U+3000 and U+0020 fills a mixed segment every 32 scalars. Shorter, the run is exact.
+#[test]
+fn utf16_stream_location_covers_a_start_older_than_its_window() {
+    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Reject)
+        .build()
+        .expect("policy builds");
+    for (pairs, exact) in [(1_000, true), (8_000, false)] {
+        let text = format!("a{}\n", "\u{3000} ".repeat(pairs));
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let (stream, whole) = utf16_locations(&policy, StreamEncoding::Utf16Le, &bytes, 4_096);
+        let wide = 2..2 + 4 * pairs as u64;
+        assert_eq!(whole, StreamLocation::Exact(wide.clone()), "{pairs} pairs");
+        match stream {
+            StreamLocation::Exact(got) => assert!(exact && got == wide, "{pairs}: {got:?}"),
+            StreamLocation::Covering(got) => assert!(
+                !exact && got.start <= wide.start && got.end == wide.end,
+                "{pairs}: {got:?} does not hold {wide:?}"
+            ),
+            other => panic!("{pairs} pairs: {other:?}"),
+        }
+    }
 }
 
 /// Regression test: `AdmitStream` must keep coalescing adjacent repairs into the exact same pass

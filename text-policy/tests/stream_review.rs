@@ -385,6 +385,71 @@ fn chunk_invariance_pathological_and_utf16() {
     }
 }
 
+/// A UTF-16 input's review is its UTF-8 review with every location in UTF-16 bytes. `review` is a
+/// `ReviewStream` too, so only this checks where the stream says a UTF-16 location is.
+#[test]
+fn utf16_review_locations_are_the_utf8_ones_in_utf16_bytes() {
+    let mut texts = pathological_cases();
+    texts.push((
+        "astral_and_bmp",
+        "\u{1F600}a\u{202E} p\u{00AD}\u{0430}\u{00AD}ypal \u{E0068}\u{E0069} \u{008A}\r\n\u{4E00}\u{200B}\u{1F3F4}\u{E0078}\u{E007F} x\u{0301}\u{0301}"
+            .to_owned(),
+    ));
+    let options = Options::for_max_input(1 << 20);
+    let utf16_at = |text: &str, utf8: usize| 2 * text[..utf8].encode_utf16().count();
+    for (name, text) in &texts {
+        for medium in [Medium::File, Medium::String] {
+            let request = ReviewRequest::new(EDITION, medium).expect("request");
+            let utf8 = review(Input::utf8_bytes(text.as_bytes()), &request, &options);
+            let Ok(ReviewOutcome::Complete(utf8)) = utf8 else {
+                panic!("{name}: {utf8:?}");
+            };
+            let le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let be: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            for (encoding, bytes) in [(StreamEncoding::Utf16Le, le), (StreamEncoding::Utf16Be, be)]
+            {
+                let label = format!("{name} {medium:?} {encoding:?}");
+                let mut stream = ReviewStream::new(request, encoding, options);
+                for chunk in bytes.chunks(7) {
+                    stream.feed(chunk).expect("feed");
+                }
+                let Ok(ReviewOutcome::Complete(utf16)) = stream.finish() else {
+                    panic!("{label}: not complete");
+                };
+                assert_eq!(utf16.counts(), utf8.counts(), "{label}");
+                let (want, got) = (utf8.locations(), utf16.locations());
+                assert_eq!(got.total(), want.total(), "{label}");
+                assert_eq!(got.items().len(), want.items().len(), "{label}");
+                for (want, got) in want.items().iter().zip(got.items()) {
+                    let range = want.location();
+                    let expected = utf16_at(text, range.start)..utf16_at(text, range.end);
+                    assert_eq!(got.location(), expected, "{label}: {want:?}");
+                    assert_eq!(
+                        (got.reason(), got.line(), got.column()),
+                        (want.reason(), want.line(), want.column()),
+                        "{label}"
+                    );
+                    let letters = |l: &text_policy::inspection::review::ReviewLocation| {
+                        l.word().map(|w| {
+                            w.odd()
+                                .items()
+                                .iter()
+                                .map(|odd| odd.location())
+                                .collect::<Vec<_>>()
+                        })
+                    };
+                    let want_letters = letters(want).map(|odd| {
+                        odd.into_iter()
+                            .map(|r| utf16_at(text, r.start)..utf16_at(text, r.end))
+                            .collect::<Vec<_>>()
+                    });
+                    assert_eq!(letters(got), want_letters, "{label}: odd letters");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn chunk_invariance_vectors_fixtures_and_corpora() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
