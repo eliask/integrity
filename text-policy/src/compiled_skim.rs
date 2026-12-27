@@ -2014,6 +2014,28 @@ impl CompiledSkim {
                     }
                 }
 
+                // Fast peel for a single graphic ASCII byte followed directly by non-ASCII
+                // (avoids calling the 32-byte SIMD scanner on alternating-script words).
+                if !check_mixed
+                    && b0.wrapping_sub(33) <= 93
+                    && bytes
+                        .get(i + 1)
+                        .is_some_and(|&b1| b1 >= 0x80 && !(latin1_ok && b1 == 0xC3))
+                {
+                    crate::scan_meter::examined!(1);
+                    seen_non_ws = true;
+                    prev_sp = false;
+                    last_was_base_letter = b0.is_ascii_alphabetic();
+                    mark_run = 0;
+                    prev_ccc = 0;
+                    in_indic_cons = false;
+                    cluster_start = i;
+                    i += 1;
+                    scalars = scalars.saturating_add(1);
+                    graphemes = graphemes.saturating_add(1);
+                    continue;
+                }
+
                 // Unified SIMD/SWAR ASCII + 2-byte certified Latin-1 (0xC3) span scan.
                 while let Some(&b) = bytes.get(i) {
                     if ascii_ok
@@ -2124,6 +2146,54 @@ impl CompiledSkim {
             {
                 let allow_lf = certs.ascii_prose && !rej_lf;
                 let allow_ascii = certs.ascii_label;
+                // Fast peel for a single 2-byte Cyrillic letter followed by a different script
+                // (avoids calling the 32-byte SIMD scanner on alternating-script words).
+                if !check_mixed
+                    && let Some(&b1) = bytes.get(i + 1)
+                    && ((b0 == 0xD0 && ((0x90..=0xBF).contains(&b1) || b1 == 0x81))
+                        || (b0 == 0xD1 && ((0x80..=0x8F).contains(&b1) || b1 == 0x91)))
+                    && bytes.get(i + 2).is_some_and(|&b2| {
+                        b2 != 0xD0
+                            && b2 != 0xD1
+                            && b2 != 0xC2
+                            && b2 != 0xE2
+                            && !(allow_ascii
+                                && matches!(
+                                    b2,
+                                    b' ' | b'\n'
+                                        | b','
+                                        | b'-'
+                                        | b'.'
+                                        | b':'
+                                        | b';'
+                                        | b'!'
+                                        | b'?'
+                                        | b'('
+                                        | b')'
+                                        | b'"'
+                                        | b'\''
+                                        | b'0'..=b'9'
+                                ))
+                    })
+                {
+                    crate::scan_meter::examined!(2);
+                    if pending_lead_indent {
+                        leading_indent_runs = leading_indent_runs.saturating_add(1);
+                        pending_lead_indent = false;
+                    }
+                    used_fast_script = true;
+                    seen_non_ws = true;
+                    prev_sp = false;
+                    last_was_base_letter = true;
+                    mark_run = 3;
+                    prev_ccc = 0;
+                    in_indic_cons = false;
+                    cluster_start = i;
+                    i += 2;
+                    scalars = scalars.saturating_add(1);
+                    graphemes = graphemes.saturating_add(1);
+                    continue;
+                }
                 let mut take_s = 0u64;
                 while let Some(&x0) = bytes.get(i) {
                     if x0 == 0xD0

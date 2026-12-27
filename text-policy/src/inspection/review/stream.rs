@@ -3530,6 +3530,14 @@ impl ReviewStream {
         if !skim_enabled {
             return None;
         }
+        if state.shown > 0
+            && state
+                .main_tally
+                .as_ref()
+                .is_none_or(|t| t.best_heap.len() < t.shown)
+        {
+            return None;
+        }
         if state.dec_offset == 0
             || state.pending_boring_word.is_some()
             || state.pending_outer_ws.is_some()
@@ -4185,6 +4193,9 @@ impl ReviewState {
             false,
         );
         if res.consumed == 0 {
+            if prior_word.is_some_and(|w| w.failed) {
+                dispatcher.note_failed_word_skim();
+            }
             return (0, res.scanned);
         }
         let Some(tail_ctx) = res.tail else {
@@ -8374,6 +8385,16 @@ mod review_surface_parity {
             "a\u{0430}bbbbbbbb\u{4E2D}c".to_string(),
             format!("a\u{0430}{}0_{}b\u{0301} ", "b".repeat(64), "c".repeat(64)),
             "abcd\u{200B}efgh\n".repeat(40),
+            // Alternating mixed-script runs and non-boring same-script continuations after failure.
+            "a\u{0430}".repeat(128),
+            "aa\u{0430}\u{0430}".repeat(64),
+            "a\u{0430}11111".repeat(64),
+            format!(
+                "a\u{0430}{}{}",
+                "\u{0430}\u{0301}".repeat(64),
+                "\u{0431}".repeat(64)
+            ),
+            format!("{}\u{0430}{}", "a".repeat(256), "b".repeat(256)),
         ];
         for text in &cases {
             for &shown in &[0usize, 100] {

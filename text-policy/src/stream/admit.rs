@@ -3647,9 +3647,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         let mut bulk_from = 0usize;
         while !rest.is_empty() {
             let pos = text.len() - rest.len();
-            // `can_skim_boring` once per position serves the bulk path and the skim: the bulk path
-            // changes nothing when it takes nothing.
-            let mut skim_ok: Option<bool> = None;
+            // Resolve skim entry once per position so the bulk path and skim share it.
+            let mut skim_entry: Option<Option<Option<crate::compiled_skim::BoringWord>>> = None;
             if pos >= bulk_from
                 && self.tail.can_skim_boring
                 && self.tail.cand_pruned
@@ -3658,7 +3657,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 && self.tail.sink.is_candidate_saturated_at(self.lead.offset)
             {
                 let (consumed, scanned) =
-                    self.try_bulk_saturated_label(rest, !unrepaired, &mut skim_ok);
+                    self.try_bulk_saturated_label(rest, !unrepaired, &mut skim_entry);
                 if consumed > 0 {
                     rest = rest.get(consumed..).unwrap_or("");
                     skim_from = pos + consumed;
@@ -3669,7 +3668,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             }
             if pos >= skim_from
                 && self.tail.can_skim_boring
-                && skim_ok.unwrap_or_else(|| self.can_skim_boring())
+                && let Some(prior_word) = skim_entry.unwrap_or_else(|| self.skim_entry_word())
             {
                 let res = self.tail.policy.plan().skim.skim_boring_run(
                     self.edition,
@@ -3677,10 +3676,13 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                     self.tail.cand_offset == 0,
                     usize::try_from(self.tail.cand_offset).unwrap_or(0),
                     self.tail.last_char,
-                    self.tail.cand_dispatcher.boring_skim_word_state().flatten(),
+                    prior_word,
                     false,
                 );
                 skim_from = pos + res.scanned;
+                if res.consumed == 0 && prior_word.is_some_and(|w| w.failed) {
+                    self.tail.cand_dispatcher.note_failed_word_skim();
+                }
                 let worth_skim =
                     res.consumed > 0 && (self.tail.cand_offset == 0 || res.scalars >= 2);
                 if worth_skim
@@ -3718,12 +3720,12 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     /// certified 2-byte `0xC3` Latin-1, stopping at a whitespace byte (`'\n'`, `' '`, `'\t'`)
     /// preceded by safe state and followed by an ASCII graphic byte so `active_state_mask == 0`
     /// and `outer-whitespace@1` is exact. Returns `(consumed, scanned)`.
-    /// `skim_ok` receives `can_skim_boring` if this evaluates it, for the caller to reuse.
+    /// `skim_entry` receives `skim_entry_word()` if this evaluates it, for the caller to reuse.
     fn try_bulk_saturated_label(
         &mut self,
         rest: &str,
         keep: bool,
-        skim_ok: &mut Option<bool>,
+        skim_entry: &mut Option<Option<Option<crate::compiled_skim::BoringWord>>>,
     ) -> (usize, usize) {
         let policy = self.tail.policy;
         let certs = &policy.plan().skim.certs;
@@ -3746,12 +3748,11 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         {
             return (0, 1);
         }
-        let can_skim = self.can_skim_boring();
-        *skim_ok = Some(can_skim);
-        if !can_skim {
+        let entry = self.skim_entry_word();
+        *skim_entry = Some(entry);
+        let Some(open_word) = entry else {
             return (0, 1);
-        }
-        let open_word = self.tail.cand_dispatcher.boring_skim_word_state().flatten();
+        };
         if open_word.is_some_and(|bw| bw.failed || bw.sg != crate::compiled_skim::SG_LATIN) {
             return (0, 1);
         }
@@ -3978,14 +3979,14 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
     /// each grapheme check is settled, `non-nfc@1`'s repair holds at most a starter, and the only
     /// guard with state is optionally `mixed-script-words@1` in a non-forked single-script or
     /// Han/Kana word (or `blank@1` at offset 0).
-    fn can_skim_boring(&self) -> bool {
-        self.tail.cand_dispatcher.can_enter_boring_skim()
-            && (self.tail.cand_pruned
-                || self
-                    .tail
-                    .non_nfc
-                    .as_ref()
-                    .is_none_or(NonNfcRepair::is_ready_for_boring))
+    fn skim_entry_word(&self) -> Option<Option<crate::compiled_skim::BoringWord>> {
+        let entry = self.tail.cand_dispatcher.skim_entry_word()?;
+        let rest_ok = (self.tail.cand_pruned
+            || self
+                .tail
+                .non_nfc
+                .as_ref()
+                .is_none_or(NonNfcRepair::is_ready_for_boring))
             && self.segs.all_settled()
             && self
                 .stages
@@ -3998,7 +3999,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                     }
                     st.as_ref()
                         .is_none_or(|s| s.repair.is_idle(self.paste_debris.as_ref()))
-                })
+                });
+        rest_ok.then_some(entry)
     }
 
     /// Apply a skimmed boring prefix `run` to every stage, dispatcher, counter, and (if `keep`)
@@ -4296,7 +4298,7 @@ fn run_whole_slow<'a>(
         let mut start_pos = 0usize;
         if let Some(res) = initial_prefix
             && fast_path
-            && engine.can_skim_boring()
+            && engine.skim_entry_word().is_some()
             && let Some(prefix) = decoded.get(..res.consumed)
             && engine.skim_boring_run_apply(prefix, &res, true, acct)?
         {
