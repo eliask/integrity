@@ -229,6 +229,7 @@ impl Output {
 }
 
 impl Write for Output {
+    #[inline]
     fn write_str(&mut self, s: &str) -> fmt::Result {
         let s = self.guard.guard(s);
         if s.len() > self.cap.saturating_sub(self.text.len()) {

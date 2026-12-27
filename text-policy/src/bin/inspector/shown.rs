@@ -156,9 +156,11 @@ pub(super) fn escaped(out: &mut impl Write, c: char) -> fmt::Result {
 /// stop command processing. The `[` of a `##[` is written escaped, and in the text format, whose
 /// lines can start with a name or an excerpt, so is a `:` that starts a line, each in the
 /// format's notation: `\u{005B}` where a report shows input escaped, `\u005b` in a JSON string,
-/// the only place JSON can hold `##[`. The annotations' own commands are the only lines that
-/// start with `::`, and the runner reads them before it looks for `##[`, so they keep theirs and
-/// a `file=` name still names the file.
+/// the only place JSON can hold `##[`. JSON, JSON Lines and SARIF records always start with `{`
+/// (or JSON structure), so a `::` line-start command is impossible there and only `##[` is
+/// guarded. The annotations' own commands are the only lines that start with `::`, and the runner
+/// reads them before it looks for `##[`, so they keep theirs and a `file=` name still names the
+/// file.
 #[derive(Clone, Copy)]
 pub(super) struct CommandGuard {
     format: Format,
@@ -183,7 +185,60 @@ impl CommandGuard {
 
     /// `text` as it may follow what was written: unchanged unless it holds a `[` after `##` or,
     /// in the text format, a `:` that starts a line.
+    #[inline]
     pub(super) fn guard<'t>(&mut self, text: &'t str) -> Cow<'t, str> {
+        if matches!(self.format, Format::Json | Format::Jsonl | Format::Sarif) {
+            return self.guard_json(text);
+        }
+        self.guard_non_json(text)
+    }
+
+    /// JSON, JSON Lines and SARIF cannot begin a line with `::` after whitespace (each record
+    /// starts with JSON syntax such as `{`), so only legacy `##[` anywhere in a line needs
+    /// escaping. Constant structural fragments without `#` skip all scanning.
+    #[inline]
+    fn guard_json<'t>(&mut self, text: &'t str) -> Cow<'t, str> {
+        let bytes = text.as_bytes();
+        if bytes.is_empty() {
+            return Cow::Borrowed(text);
+        }
+        if (self.hashes < 2 || bytes.first() != Some(&b'[')) && !bytes.contains(&b'#') {
+            self.hashes = 0;
+            return Cow::Borrowed(text);
+        }
+        self.guard_json_slow(text)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn guard_json_slow<'t>(&mut self, text: &'t str) -> Cow<'t, str> {
+        let bytes = text.as_bytes();
+        let mut guarded: Option<String> = None;
+        let mut copied = 0usize;
+        // `#` (0x23) and `[` (0x5B) are ASCII and never occur inside multibyte UTF-8 sequences.
+        for (at, &b) in bytes.iter().enumerate() {
+            if b == b'[' && self.hashes >= 2 {
+                let owned = guarded
+                    .get_or_insert_with(|| String::with_capacity(text.len() + "\\u005b".len()));
+                owned.push_str(text.get(copied..at).unwrap_or_default());
+                owned.push_str("\\u005b");
+                copied = at + 1;
+                self.hashes = 0;
+            } else if b == b'#' {
+                self.hashes = (self.hashes + 1).min(2);
+            } else {
+                self.hashes = 0;
+            }
+        }
+        if let Some(mut owned) = guarded {
+            owned.push_str(text.get(copied..).unwrap_or_default());
+            Cow::Owned(owned)
+        } else {
+            Cow::Borrowed(text)
+        }
+    }
+
+    fn guard_non_json<'t>(&mut self, text: &'t str) -> Cow<'t, str> {
         let text_format = self.format == Format::Text;
         let bytes = text.as_bytes();
         let escapes = bytes.contains(&b'[') || (text_format && bytes.contains(&b':'));
@@ -195,10 +250,7 @@ impl CommandGuard {
         for (at, c) in text.char_indices() {
             let command = self.format == Format::Github && self.head == 2;
             let escape = match c {
-                '[' if self.hashes >= 2 && !command => Some(match self.format {
-                    Format::Json | Format::Jsonl | Format::Sarif => "\\u005b",
-                    Format::Text | Format::Github => "\\u{005B}",
-                }),
+                '[' if self.hashes >= 2 && !command => Some("\\u{005B}"),
                 ':' if text_format && self.blank => Some("\\u{003A}"),
                 _ => None,
             };
@@ -327,6 +379,27 @@ mod tests {
                 Format::Json,
                 &["{\"path\":\"##[x::\"}"],
                 "{\"path\":\"##\\u005bx::\"}",
+            ),
+            (
+                Format::Jsonl,
+                &["{\"a\":\"##[x\",\"b\":[1,2],\"c\":\"#[y\"}\n"],
+                "{\"a\":\"##\\u005bx\",\"b\":[1,2],\"c\":\"#[y\"}\n",
+            ),
+            (
+                Format::Jsonl,
+                &[
+                    "{\"a\":\"##",
+                    "[",
+                    "\",\"b\":\"#",
+                    "#[",
+                    "\",\"c\":\"##x[y\"}\n",
+                ],
+                "{\"a\":\"##\\u005b\",\"b\":\"##\\u005b\",\"c\":\"##x[y\"}\n",
+            ),
+            (
+                Format::Jsonl,
+                &["{\"a\":\"#", "", "#[x\",\"b\":\"\u{00E4}##[z\"}\n"],
+                "{\"a\":\"##\\u005bx\",\"b\":\"\u{00E4}##\\u005bz\"}\n",
             ),
             (Format::Sarif, &["##", "[", "##["], "##\\u005b##\\u005b"),
             // The annotations' commands keep their syntax and their names; the summary does not.
