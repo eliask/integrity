@@ -208,6 +208,11 @@ fn combining_marks_and_graphemes_cut_at_every_byte_offset() {
             "surrogate_mark",
             "\u{1F600}\u{0301}\u{0302}\u{1F1FA}\u{1F1F8}\u{0303}",
         ),
+        (
+            "tab_indent_and_runs",
+            "\t\thello\n\t  world\t\t\tend\n  \tmix\n\t\t\n\t\u{00A0}x\n\t\u{00E4}y\n",
+        ),
+        ("tab_leading_blank_eof", "a\n\t\t\t\r\n\t\u{200B}b\n\t\t"),
     ];
     let req = ReviewRequest::new(EDITION, Medium::File)
         .expect("req")

@@ -46,6 +46,42 @@ const CLEAN_ASCII = (
 
 const FINDING_DENSE = "a\u200B\u00A0\r\n".repeat(1200);
 
+function buildTabHtmlSample() {
+  const sentences = [
+    "Hyv\u00E4\u00E4 p\u00E4iv\u00E4\u00E4! \u00C4\u00E4nekoski, Jyv\u00E4skyl\u00E4 ja Oulu ovat suomalaisia kaupunkeja.",
+    "Tekstin eheyden tarkistus l\u00F6yt\u00E4\u00E4 piilotetut merkit nopeasti ja luotettavasti.",
+    "Sarkaimella sisennetty rakenne s\u00E4ilytt\u00E4\u00E4 tekstin luettavuuden ja rakenteen selke\u00E4n\u00E4.",
+    "K\u00E4sittely on deterministist\u00E4 sek\u00E4 tavu- ett\u00E4 merkkijonotasolla jokaisella koneella.",
+  ];
+  let out = "<!DOCTYPE html>\n<html>\n\t<body>\n";
+  for (let sec = 0; sec < 24; sec += 1) {
+    out += '\t\t<div class="section">\n';
+    out += '\t\t\t<div class="inner">\n';
+    out += "\t\t\t\t<ul>\n";
+    for (let j = 0; j < 6; j += 1) {
+      const s = sentences[(sec + j) % sentences.length];
+      out += "\t\t\t\t\t<li>\n";
+      out += `\t\t\t\t\t\t<p>${s}</p>\n`;
+      if (j % 2 === 0) {
+        const s2 = sentences[(sec + j + 1) % sentences.length];
+        out += '\t\t\t\t\t\t<div class="note">\n';
+        out += "\t\t\t\t\t\t\t<div>\n";
+        out += `\t\t\t\t\t\t\t\t<p>${s2}</p>\n`;
+        out += "\t\t\t\t\t\t\t</div>\n";
+        out += "\t\t\t\t\t\t</div>\n";
+      }
+      out += "\t\t\t\t\t</li>\n";
+    }
+    out += "\t\t\t\t</ul>\n";
+    out += "\t\t\t</div>\n";
+    out += "\t\t</div>\n";
+  }
+  out += "\t</body>\n</html>\n";
+  return out;
+}
+
+const TAB_HTML_SAMPLE = buildTabHtmlSample();
+
 const LABEL_12B = "Hello, world";
 
 // Budgets set to measured WASM fuel + 10% margin (rounded up to 1,000 fuel). The module built with
@@ -61,6 +97,7 @@ const BASELINE_BUDGETS = {
   label_12b_per_call: 10_000n,
   finding_dense_admit: 78_085_000n,
   finding_dense_review: 61_306_000n,
+  tab_html_review: 1_410_000n,
   flores_finnish_admit: 2_232_000n,
   flores_multilingual_admit: 5_431_000n,
 };
@@ -75,6 +112,7 @@ const SIMD_BUDGETS = {
   label_12b_per_call: 10_000n,
   finding_dense_admit: 77_457_000n,
   finding_dense_review: 60_605_000n,
+  tab_html_review: 629_000n,
   flores_finnish_admit: 1_334_000n,
   flores_multilingual_admit: 5_073_000n,
 };
@@ -115,6 +153,7 @@ async function checkWorkloads(wasm, BUDGETS) {
     const finBytes = enc.encode(FINNISH_SAMPLE);
     const multiBytes = enc.encode(MULTILINGUAL_SAMPLE);
     const denseBytes = enc.encode(FINDING_DENSE);
+    const tabHtmlBytes = enc.encode(TAB_HTML_SAMPLE);
     const labelBytes = enc.encode(LABEL_12B);
 
     checkBudget("clean_ascii_admit", measureFuel(tp, () => prose.admit(asciiBytes, opts)).fuel, BUDGETS.clean_ascii_admit);
@@ -134,6 +173,7 @@ async function checkWorkloads(wasm, BUDGETS) {
 
     checkBudget("finding_dense_admit", measureFuel(tp, () => prose.admit(denseBytes, opts)).fuel, BUDGETS.finding_dense_admit);
     checkBudget("finding_dense_review", measureFuel(tp, () => tp.review(edition, denseBytes, opts, { medium: "file", shown: 64 })).fuel, BUDGETS.finding_dense_review);
+    checkBudget("tab_html_review", measureFuel(tp, () => tp.review(edition, tabHtmlBytes, opts, { medium: "file", shown: 64 })).fuel, BUDGETS.tab_html_review);
 
     // Optional external FLORES-200 slice when present (never skips the self-contained budgets above).
     const finPath = FLORES_DIR && path.join(FLORES_DIR, "fin_Latn.dev");
