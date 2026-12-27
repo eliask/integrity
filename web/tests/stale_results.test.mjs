@@ -18,15 +18,68 @@ const WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/wasm-size/text_
 const REPAIRED = "note\u200Bbook"; // prose@1 repairs the zero-width space
 const REFUSED = "Report 2026\u0003 final"; // prose@1 refuses the control character
 
+/** Deterministic manual clock for DebuggerWorkerClient watchdog tests (no real-time waits). */
+function createManualClock() {
+  let now = 0;
+  let nextId = 1;
+  const timers = new Map();
+  return {
+    setTimeout(fn, ms) {
+      const id = nextId++;
+      timers.set(id, { at: now + ms, fn });
+      return id;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+    advance(ms) {
+      now += ms;
+      while (true) {
+        let dueId = null;
+        let due = null;
+        for (const [id, entry] of timers) {
+          if (entry.at <= now && (due === null || entry.at < due.at)) {
+            dueId = id;
+            due = entry;
+          }
+        }
+        if (dueId === null) break;
+        timers.delete(dueId);
+        due.fn();
+      }
+    },
+  };
+}
+
 /**
  * Workers over one engine whose replies `hold` can keep back; `held` lists them in order, each
  * delivered when the test calls it, as a late message from its worker would be.
+ * `waitForHeld(count)` resolves deterministically as soon as `held.length >= count`.
  */
 async function holdingWorkers() {
   const bridge = await WasmDemoBridge.instantiate(new Uint8Array(fs.readFileSync(WASM)));
   const handler = createWasmWorkerHandler({ bridge });
   const held = [];
-  const workers = { hold: () => false, held, ports: [] };
+  const waiters = [];
+  const notifyHeld = () => {
+    for (let i = waiters.length - 1; i >= 0; i -= 1) {
+      if (held.length >= waiters[i].count) {
+        waiters[i].resolve();
+        waiters.splice(i, 1);
+      }
+    }
+  };
+  const workers = {
+    hold: () => false,
+    held,
+    ports: [],
+    waitForHeld(count) {
+      if (held.length >= count) return Promise.resolve();
+      return new Promise((resolve) => {
+        waiters.push({ count, resolve });
+      });
+    },
+  };
   workers.factory = () => {
     const port = {
       terminated: false,
@@ -40,6 +93,7 @@ async function holdingWorkers() {
         const deliver = () => this.onmessage?.({ data: reply });
         if (workers.hold(request)) {
           held.push({ op: request.operation.op, key: request.operation.key, deliver });
+          notifyHeld();
           return;
         }
         queueMicrotask(() => {
@@ -55,15 +109,6 @@ async function holdingWorkers() {
   };
   workers.dispose = () => bridge.dispose();
   return workers;
-}
-
-/** Waits until `condition()` holds, letting queued work run in between. */
-async function until(condition, what) {
-  for (let i = 0; i < 2000; i += 1) {
-    if (condition()) return;
-    await new Promise((r) => setTimeout(r, 1));
-  }
-  assert.fail(`timed out waiting for ${what}`);
 }
 
 /**
@@ -101,7 +146,7 @@ test("a late result for the previous text is not shown for the new text", async 
     let holding = true;
     workers.hold = (msg) => holding && msg.operation.op === "evaluate";
     const started = session.init();
-    await until(() => workers.held.length === 1, "the first evaluation");
+    await workers.waitForHeld(1);
     holding = false;
     const typed = session.setTypedText(REFUSED);
     const from = seen.length;
@@ -137,7 +182,7 @@ test("a late result under the previous policy is not shown after a policy edit",
     let holding = true;
     workers.hold = (msg) => holding && msg.operation.op === "evaluate";
     const refused = session.setRuleAction(rule, "reject");
-    await until(() => workers.held.length === 1, "the evaluation under the edited policy");
+    await workers.waitForHeld(1);
     const refusePolicy = workers.held[0].key.policy;
     holding = false;
     const repaired = session.setRuleAction(rule, "repair");
@@ -161,22 +206,24 @@ test("a late result under the previous policy is not shown after a policy edit",
 
 test("a late reply from a replaced worker is not shown", async () => {
   const workers = await holdingWorkers();
-  const client = new DebuggerWorkerClient({ workerFactory: workers.factory, watchdogTimeoutMs: 50 });
+  const clock = createManualClock();
+  const client = new DebuggerWorkerClient({ workerFactory: workers.factory, watchdogTimeoutMs: 50, clock });
   const session = createDebuggerSession({ client, baseFieldId: "prose@1", initialText: REPAIRED });
   const seen = watch(session);
   try {
-    // The first worker never answers the first evaluation; the watchdog replaces it.
+    // The first worker never answers the first evaluation; the manual clock fires the watchdog.
     let holding = true;
     workers.hold = (msg) => holding && msg.operation.op === "evaluate";
     const started = session.init();
-    await until(() => workers.held.length === 1, "the first evaluation");
+    await workers.waitForHeld(1);
+    clock.advance(50);
     await started;
     assert.equal(client.workerEpoch, "2");
     assert.equal(session.getViewModel().phase, "error");
 
     // The reader checks another text on the new worker; its reply is held too.
     const typed = session.setTypedText(REFUSED);
-    await until(() => workers.held.length === 2, "the evaluation on the new worker");
+    await workers.waitForHeld(2);
     holding = false;
     // The first worker's reply arrives late, then the new worker's.
     const from = seen.length;

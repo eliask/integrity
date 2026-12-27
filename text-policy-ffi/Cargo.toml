@@ -40,3 +40,7 @@ required-features = ["edition-u18", "experimental"]
 [[test]]
 name = "ffi_oom"
 required-features = ["edition-u18", "experimental"]
+
+[[test]]
+name = "growth"
+required-features = ["edition-u18", "experimental"]

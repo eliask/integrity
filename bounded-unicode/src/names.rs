@@ -264,6 +264,7 @@ pub(crate) type HuffmanLut = [u16; 1 << NAME_LUT_BITS];
 /// for `symbols`, in code order: entry `p` is `symbol | length << 8` for the code that the
 /// `NAME_LUT_BITS`-bit prefix `p` of the stream starts with, or 0 when that code is longer.
 #[cfg(feature = "scalar-names")]
+#[cfg_attr(not(feature = "edition-u18"), allow(dead_code))] // Only an edition's names table calls it.
 #[allow(clippy::indexing_slicing, clippy::cast_possible_truncation)] // Compile time; `len <= 10`.
 pub(crate) const fn huffman_lut(counts: &[u8], symbols: &[u8]) -> HuffmanLut {
     let mut lut = [0u16; 1 << NAME_LUT_BITS];

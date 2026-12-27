@@ -126,7 +126,9 @@ test("the debugger after the third field trial", async () => {
       await cdp.evaluate(`document.querySelector('[data-role="${role}"]').focus()`);
       await cdp.send("Input.insertText", { text: value });
       await cdp.waitFor(`() => document.querySelector('[data-role="${role}"]').value === ${JSON.stringify(value)}`, role);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Deterministic barrier: flush microtasks and two animation frames so any synchronous or
+      // queued policy update has painted (replaces the 300 ms sleep).
+      await cdp.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => queueMicrotask(resolve))))");
       await incomplete(`after typing ${value}`);
     }
     // The limits wait for the pack choice and apply once it is complete.

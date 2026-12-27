@@ -39,13 +39,17 @@ async function open(options = {}) {
 }
 
 /** The view model once the cleaning of the current text and steps has come back. */
-async function settled(session) {
-  for (let i = 0; i < 200; i += 1) {
-    const vm = session.getViewModel();
-    if (vm.cleaning?.status !== "checking") return vm;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error("the cleaning never settled");
+function settled(session) {
+  const current = session.getViewModel();
+  if (current.cleaning?.status !== "checking") return Promise.resolve(current);
+  return new Promise((resolve) => {
+    const unsubscribe = session.subscribe((vm) => {
+      if (vm.cleaning?.status !== "checking") {
+        unsubscribe();
+        resolve(vm);
+      }
+    });
+  });
 }
 
 /** One warning of each review@1 reason of classes 1 to 4, as a short text. */

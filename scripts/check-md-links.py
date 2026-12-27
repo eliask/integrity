@@ -152,18 +152,31 @@ def check_private_paths(name, lines, problems):
             problems.append(f"{name}:{number}: private home directory path")
 
 
+def _batch_resolve_commits(repository, tokens, commits):
+    unknown = [token for token in dict.fromkeys(tokens) if token not in commits]
+    if not unknown:
+        return
+    query = "".join(f"{token}^{{commit}}\n" for token in unknown).encode("ascii")
+    result = subprocess.run(
+        ["git", "-C", str(repository), "cat-file", "--batch-check=%(objecttype)"],
+        input=query,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    lines = result.stdout.decode("ascii", errors="replace").splitlines()
+    if len(lines) != len(unknown):
+        raise RuntimeError(f"git cat-file returned {len(lines)} lines for {len(unknown)} queries")
+    for token, reply in zip(unknown, lines):
+        commits[token] = reply.strip() == "commit"
+
+
 def check_release_references(repository, name, lines, commits, problems):
-    for number, line in enumerate(lines, 1):
-        for token in dict.fromkeys(HEX_TOKEN.findall(line)):
-            if token not in commits:
-                result = subprocess.run(
-                    ["git", "-C", str(repository), "rev-parse", "--verify", "-q",
-                     "--end-of-options", f"{token}^{{commit}}"],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                )
-                if result.returncode not in (0, 1):
-                    result.check_returncode()
-                commits[token] = result.returncode == 0
+    per_line = [list(dict.fromkeys(HEX_TOKEN.findall(line))) for line in lines]
+    all_tokens = [token for tokens in per_line for token in tokens]
+    _batch_resolve_commits(repository, all_tokens, commits)
+    for number, tokens in enumerate(per_line, 1):
+        for token in tokens:
             if commits[token]:
                 problems.append(f"{name}:{number}: {token}: commit from this repository")
 
@@ -290,9 +303,15 @@ def self_test():
     head_sha = subprocess.check_output(
         ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
     ).strip()
+    blob_sha = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD:README.md"], text=True
+    ).strip()
     p = []
-    check_release_references(root, "ex.md", [head_sha], {}, p)
-    require(p, "commit from this repository", "local commit hash")
+    check_release_references(root, "ex.md", [head_sha, head_sha[:7], blob_sha], {}, p)
+    require(p, f"{head_sha}: commit from this repository", "full local commit hash")
+    require(p, f"{head_sha[:7]}: commit from this repository", "short local commit hash")
+    if any(blob_sha in item for item in p):
+        raise SystemExit(f"self-test: blob hash should not be flagged as a commit: {p!r}")
 
     print("check-md-links.py self-test passed.")
 
@@ -317,6 +336,12 @@ def main(argv=None):
         check_demo(root, files, problems)
 
         commits = {}
+        md_tokens = []
+        for name in sorted(files):
+            path = root / name
+            if path.suffix.lower() in MARKDOWN:
+                md_tokens.extend(HEX_TOKEN.findall(" ".join(decode_lines(path.read_bytes()))))
+        _batch_resolve_commits(root, md_tokens, commits)
         for name in sorted(files):
             check_file(name, known_paths, commits, problems)
     except (OSError, subprocess.CalledProcessError) as error:

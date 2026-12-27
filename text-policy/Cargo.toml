@@ -219,3 +219,15 @@ required-features = ["edition-u18", "emoji-data", "pack-latin-text"]
 [[test]]
 name = "streaming_cli"
 required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text", "pack-arabic-script"]
+
+[[test]]
+name = "growth"
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "ivd-data", "pack-latin-text"]
+
+[[test]]
+name = "utf16_chunk_edges"
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "ivd-data"]
+
+[[test]]
+name = "instruction_budgets"
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "ivd-data", "pack-latin-text"]

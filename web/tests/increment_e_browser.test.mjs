@@ -356,8 +356,20 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
         ta.setRangeText(${JSON.stringify(payload)}, 0, ta.value.length, 'start');
         ta.scrollTop = 0;
         ta.dispatchEvent(new Event('input', { bubbles: true }));
-        while (!document.querySelector('[data-part="decision"]')?.textContent || document.querySelector('[data-part="decision"]').textContent.includes('Checking')) {
-          await new Promise((r) => setTimeout(r, 15));
+        const ready = () => {
+          const text = document.querySelector('[data-part="decision"]')?.textContent ?? '';
+          return text.length > 0 && !text.includes('Checking');
+        };
+        if (!ready()) {
+          await new Promise((resolve) => {
+            const observer = new MutationObserver(() => {
+              if (ready()) {
+                observer.disconnect();
+                resolve();
+              }
+            });
+            observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+          });
         }
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const tDone = performance.now();
