@@ -281,9 +281,11 @@ Usage: text-inspect target terminal-output [--detail] [--format FORMAT] [--editi
        text-inspect target terminal-paste [--detail] [--format FORMAT] [--edition ID] FILE...
 
 terminal-output: what in the text can act on a terminal when a program prints it, as a log
-is: escape sequences (colour and cursor control, window titles, OSC 8 links, OSC 52 clipboard
-access, unfinished sequences), a CR without LF that overwrites the line, backspace and other
-control characters. LF, CRLF and TAB are ordinary.
+is: escape sequences, each named by what it does (colour, conceal, csi for cursor moves and
+erasing, mode, query, window, charset, title, notification, hyperlink, clipboard, osc,
+control-string, escape, escape-unfinished), SO and SI (charset), a CR without LF that
+overwrites the line (lone-cr), backspace, bell and other control characters, C1 controls,
+direction controls and malformed UTF-8. LF, CRLF and TAB are ordinary.
 terminal-paste: what in the text can act as input when pasted at a prompt: every line break,
 a final one included, runs a command; Ctrl+C, Ctrl+\\ and Ctrl+Z stop the reader; Ctrl+D ends
 its input; erase keys, TAB completion, escape sequences and a bracketed-paste end marker
