@@ -22,10 +22,17 @@ function codePoints(ranges) {
   return ranges.flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, i) => String.fromCodePoint(from + i)));
 }
 
-/** A text of `chars` over and over, cut to at most `units` UTF-16 units without splitting a pair. */
+/**
+ * A text of `chars` over and over, cut to at most `units` UTF-16 units without splitting a pair.
+ * When `chars` is longer than `units`, every k-th character is taken instead of the start, so each
+ * size has the same mix of characters and the growth check compares like with like.
+ */
 function filling(chars) {
+  const all = Array.from(chars);
   return (units) => {
-    const cut = chars.repeat(Math.ceil(units / chars.length)).slice(0, units);
+    const step = Math.ceil(chars.length / units);
+    const picked = step > 1 ? all.filter((_, i) => i % step === 0).join("") : chars;
+    const cut = picked.repeat(Math.ceil(units / picked.length)).slice(0, units);
     return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
   };
 }
