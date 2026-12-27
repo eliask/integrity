@@ -214,9 +214,12 @@ fn output_error(error: io::Error) -> (u8, String) {
     )
 }
 
-/// A JSON string with every non-ASCII character escaped.
+/// A JSON string with every non-ASCII character escaped, and the `[` of a `##[`, so that no line
+/// reads as a workflow command in a CI log.
 fn json_string(out: &mut impl Write, value: &str) -> io::Result<()> {
-    to_io(out, |out| records::string(out, value, true))
+    let mut escaped = String::new();
+    let _ = records::string(&mut escaped, value, true);
+    out.write_all(super::shown::guarded(super::Format::Json, &escaped).as_bytes())
 }
 
 enum Mode {

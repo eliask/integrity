@@ -350,8 +350,8 @@ Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF
 break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
 located by its byte offset too.
 --format text (the default), json (one document; for several inputs an envelope with
-\"results\"), jsonl (one document per input, per line), github (workflow annotations:
-::error for a refusal, ::warning for a review finding or an input not checked, or every one
+\"results\"), jsonl (one document per input, per line), github (workflow annotations: an
+error for a refusal, a warning for a review finding or an input not checked, or every one
 at --github-level warning or error; then a Markdown summary) or sarif (one SARIF 2.1.0 log,
 for code scanning; experimental); JSON reports have schema {SCHEMA}, and every error is a
 JSON document, a github ::error command or a SARIF log too, except an unknown --format value,

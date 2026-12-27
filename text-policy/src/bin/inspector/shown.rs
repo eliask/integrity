@@ -17,10 +17,13 @@
 //! The escaped notation is the library's: `\\` for a backslash, `\u{202E}` for a character and
 //! `\xFF` for a malformed byte.
 
+use std::borrow::Cow;
 use std::fmt::{self, Write};
 
 use bounded_unicode::ScalarClasses;
 use text_policy::Edition;
+
+use super::Format;
 
 /// The ISO 15924 codes of the right-to-left scripts, from the script metadata of CLDR, whose
 /// letters a terminal may reorder.
@@ -146,6 +149,138 @@ pub(super) fn escaped(out: &mut impl Write, c: char) -> fmt::Result {
     }
 }
 
+/// Keeps every line of a report from reading as a workflow command in a GitHub Actions log,
+/// which acts on any line of a job's output that starts with `::` after white space, and on a
+/// legacy `##[` anywhere in a line (`ActionCommand.TryParseV2` and `ActionCommand.TryParse` in
+/// actions/runner), so a file name or a line of a file could add annotations, mask the log or
+/// stop command processing. The `[` of a `##[` is written escaped, and in the text format, whose
+/// lines can start with a name or an excerpt, so is a `:` that starts a line, each in the
+/// format's notation: `\u{005B}` where a report shows input escaped, `\u005b` in a JSON string,
+/// the only place JSON can hold `##[`. The annotations' own commands are the only lines that
+/// start with `::`, and the runner reads them before it looks for `##[`, so they keep theirs and
+/// a `file=` name still names the file.
+#[derive(Clone, Copy)]
+pub(super) struct CommandGuard {
+    format: Format,
+    /// The `#` characters that end what was written, up to two.
+    hashes: u8,
+    /// Whether the line written so far holds nothing but spaces and tabs.
+    blank: bool,
+    /// How the line starts: 0 and 1 count the `:` that start it, 2 is a workflow command, 3 is
+    /// any other line.
+    head: u8,
+}
+
+impl CommandGuard {
+    pub(super) const fn new(format: Format) -> Self {
+        Self {
+            format,
+            hashes: 0,
+            blank: true,
+            head: 0,
+        }
+    }
+
+    /// `text` as it may follow what was written: unchanged unless it holds a `[` after `##` or,
+    /// in the text format, a `:` that starts a line.
+    pub(super) fn guard<'t>(&mut self, text: &'t str) -> Cow<'t, str> {
+        let text_format = self.format == Format::Text;
+        let bytes = text.as_bytes();
+        let escapes = bytes.contains(&b'[') || (text_format && bytes.contains(&b':'));
+        if !escapes {
+            self.skip(bytes);
+            return Cow::Borrowed(text);
+        }
+        let mut guarded: Option<String> = None;
+        for (at, c) in text.char_indices() {
+            let command = self.format == Format::Github && self.head == 2;
+            let escape = match c {
+                '[' if self.hashes >= 2 && !command => Some(match self.format {
+                    Format::Json | Format::Jsonl | Format::Sarif => "\\u005b",
+                    Format::Text | Format::Github => "\\u{005B}",
+                }),
+                ':' if text_format && self.blank => Some("\\u{003A}"),
+                _ => None,
+            };
+            self.step(c);
+            match (escape, &mut guarded) {
+                (Some(escape), None) => {
+                    let mut owned = String::with_capacity(text.len() + escape.len());
+                    owned.push_str(text.get(..at).unwrap_or_default());
+                    owned.push_str(escape);
+                    guarded = Some(owned);
+                }
+                (Some(escape), Some(owned)) => owned.push_str(escape),
+                (None, Some(owned)) => owned.push(c),
+                (None, None) => {}
+            }
+        }
+        guarded.map_or(Cow::Borrowed(text), Cow::Owned)
+    }
+
+    fn step(&mut self, c: char) {
+        self.hashes = if c == '#' {
+            (self.hashes + 1).min(2)
+        } else {
+            0
+        };
+        self.blank = match c {
+            '\n' => true,
+            ' ' | '\t' => self.blank,
+            _ => false,
+        };
+        self.head = match (self.head, c) {
+            (_, '\n') => 0,
+            (0, ':') => 1,
+            (1, ':') => 2,
+            (0 | 1, _) => 3,
+            (head, _) => head,
+        };
+    }
+
+    /// What `bytes`, which hold no character the guard escapes, leave behind: only the end of
+    /// what was written and the start of its last line matter.
+    fn skip(&mut self, bytes: &[u8]) {
+        let line = match bytes.iter().rposition(|&b| b == b'\n') {
+            Some(at) => {
+                self.step('\n');
+                bytes.get(at + 1..).unwrap_or_default()
+            }
+            None => bytes,
+        };
+        for &b in line.iter().take(2) {
+            if self.head >= 2 {
+                break;
+            }
+            self.head = match (self.head, b) {
+                (0, b':') => 1,
+                (1, b':') => 2,
+                _ => 3,
+            };
+        }
+        self.blank = self.blank && line.iter().all(|&b| b == b' ' || b == b'\t');
+        let trailing = line.iter().rev().take_while(|&&b| b == b'#').count();
+        let carried = if trailing == line.len() {
+            usize::from(self.hashes)
+        } else {
+            0
+        };
+        self.hashes = u8::try_from((carried + trailing).min(2)).unwrap_or(2);
+    }
+
+    /// Start again at the start of a line, as a new report does.
+    pub(super) const fn restart(&mut self) {
+        self.hashes = 0;
+        self.blank = true;
+        self.head = 0;
+    }
+}
+
+/// `text`, starting a line of output in `format`, as [`CommandGuard`] writes it.
+pub(super) fn guarded(format: Format, text: &str) -> Cow<'_, str> {
+    CommandGuard::new(format).guard(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +300,45 @@ mod tests {
         );
         assert_eq!(Shown::BROWSER.bytes(readable.as_bytes()), readable);
         assert_eq!(Shown::TERMINAL.bytes(b"ok\xFF"), "ok\\xFF");
+    }
+
+    /// Writes `pieces` one after another, as a report does, and gives what reached the output.
+    fn guard_all(format: Format, pieces: &[&str]) -> String {
+        let mut guard = CommandGuard::new(format);
+        pieces.iter().map(|piece| guard.guard(piece)).collect()
+    }
+
+    #[test]
+    fn no_line_reads_as_a_workflow_command_however_it_is_written() {
+        let cases = [
+            (
+                Format::Text,
+                &["::error::x: ok"][..],
+                "\\u{003A}:error::x: ok",
+            ),
+            (Format::Text, &["a\n  ", ":", ":x"], "a\n  \\u{003A}:x"),
+            (
+                Format::Text,
+                &["a #", "#", "[error]"],
+                "a ##\\u{005B}error]",
+            ),
+            (Format::Text, &["a: b [c] #[d]"], "a: b [c] #[d]"),
+            (
+                Format::Json,
+                &["{\"path\":\"##[x::\"}"],
+                "{\"path\":\"##\\u005bx::\"}",
+            ),
+            (Format::Sarif, &["##", "[", "##["], "##\\u005b##\\u005b"),
+            // The annotations' commands keep their syntax and their names; the summary does not.
+            (
+                Format::Github,
+                &["::warning file=##[x::m ##[y\n", "- refused: `##[x`\n"],
+                "::warning file=##[x::m ##[y\n- refused: `##\\u{005B}x`\n",
+            ),
+            (Format::Github, &[":", ":error::##[x"], "::error::##[x"),
+        ];
+        for (format, pieces, expected) in cases {
+            assert_eq!(guard_all(format, pieces), expected, "{pieces:?}");
+        }
     }
 }

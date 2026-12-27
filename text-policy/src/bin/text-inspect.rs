@@ -2705,10 +2705,14 @@ fn output_error(error: io::Error) -> Failure {
     Failure::Fatal(Problem::io("cannot write output", &error).into())
 }
 
-/// Write `line` to standard error. A standard error that cannot be written has no reader to
-/// tell, so the failure is ignored and the exit status still reports the outcome.
+/// Write `line` to standard error, as a line of the text format. A standard error that cannot
+/// be written has no reader to tell, so the failure is ignored and the exit status still reports
+/// the outcome.
 fn warn(line: impl std::fmt::Display) {
-    let _ = writeln!(io::stderr().lock(), "{line}");
+    let line = format!("{line}\n");
+    let _ = io::stderr()
+        .lock()
+        .write_all(shown::guarded(Format::Text, &line).as_bytes());
 }
 
 /// Standard output, written through a descriptor of its own so that a closed or read-only
@@ -6189,7 +6193,7 @@ fn finalize_slot(
         }
         Err(Failure::Skipped(reason)) => {
             if !discard_report(args) {
-                out = render::Output::new(usize::MAX);
+                out = render::Output::new(usize::MAX, args.format);
                 render::skipped(&mut out, args, check, source, &reason);
             }
             SlotResult {
@@ -6211,7 +6215,7 @@ fn finalize_slot(
         }
         Err(Failure::Input(problem)) => {
             if !discard_report(args) {
-                out = render::Output::new(usize::MAX);
+                out = render::Output::new(usize::MAX, args.format);
                 render::input_error(&mut out, args, check, source, &problem);
             }
             let stderr_line = (args.format == Format::Text)
@@ -6618,7 +6622,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                                     recycled.reset(args.report_bytes);
                                     recycled
                                 }
-                                None => render::Output::new(args.report_bytes),
+                                None => render::Output::new(args.report_bytes, args.format),
                             };
                             let res = run_one(&mut out, args, check, &source, None, &mut read_buf);
                             let mut slot = finalize_slot(
@@ -6767,7 +6771,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let mut paths = paths;
         let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
         let mut entry_buf = Vec::new();
-        let mut reused_out = render::Output::new(args.report_bytes);
+        let mut reused_out = render::Output::new(args.report_bytes, args.format);
         loop {
             let (path_ref, listed, file): (&OsStr, bool, Option<&changed_lines::ChangedFile>) =
                 match &changed {
@@ -6827,7 +6831,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             } else {
                 OsString::new()
             };
-            let out = std::mem::replace(&mut reused_out, render::Output::new(0));
+            let out = std::mem::replace(&mut reused_out, render::Output::new(0, args.format));
             let slot = finalize_slot(args, check, &source, path, listed, out, res);
             drop(source);
             let mut returned_out = None;
@@ -6864,7 +6868,9 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             let _ = render::error_field(&mut end, error);
         }
         end.push_str("}\n");
-        stdout.send(end.as_bytes()).map_err(fatal)?;
+        stdout
+            .send(shown::guarded(args.format, &end).as_bytes())
+            .map_err(fatal)?;
         if let Some(error) = stopped {
             return Err(CliError {
                 message: String::new(),
@@ -6907,7 +6913,9 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let fits =
             args.is_batch() || tally.sarif_bytes + end.len() + ended.len() <= args.report_bytes;
         end.push_str(if fits { &ended } else { &plain });
-        stdout.send(end.as_bytes()).map_err(fatal)?;
+        stdout
+            .send(shown::guarded(args.format, &end).as_bytes())
+            .map_err(fatal)?;
         if let Some(error) = stopped {
             return Err(CliError {
                 message: String::new(),
@@ -6922,7 +6930,9 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let _ = render::changed_lines_tally(&mut line, args, &tally);
         let _ = render::batch_summary(&mut line, args, check.label(), &tally);
         let _ = render::missing_hint(&mut line, args, &tally);
-        stdout.write_buffered(line.as_bytes()).map_err(fatal)?;
+        stdout
+            .write_buffered(shown::guarded(args.format, &line).as_bytes())
+            .map_err(fatal)?;
     }
     stdout.flush_all().map_err(fatal)?;
     Ok(tally.exit())
@@ -7029,7 +7039,7 @@ fn run(args: &Args, stdout: &mut Stdout) -> Result<u8, CliError> {
              text-inspect reads it, so it may already be empty; restore it, then {write}"
         )));
     }
-    let mut out = render::Output::new(args.report_bytes);
+    let mut out = render::Output::new(args.report_bytes, args.format);
     let status = match &args.operation {
         Operation::PrintPolicyString(policy_string) => {
             stdout
@@ -7178,7 +7188,7 @@ fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
         } else {
             diagnostic::github_error(&mut doc, None, &format!("text-inspect: {message}"))
         };
-        if stdout.send(doc.as_bytes()).is_ok() {
+        if stdout.send(shown::guarded(format, &doc).as_bytes()).is_ok() {
             return;
         }
     }
