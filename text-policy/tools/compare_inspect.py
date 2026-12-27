@@ -1740,6 +1740,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--old-ffi", help="Path to old libtext_policy_ffi.so for Medium::String/File review comparison.")
     parser.add_argument("--new-ffi", help="Path to new libtext_policy_ffi.so for Medium::String/File review comparison.")
     parser.add_argument("--ffi-binding-dir", default="text-policy-ffi/bindings/python")
+    parser.add_argument("--old-wasm", help="Path to old text_policy_ffi.wasm for JS/WASM admission/admitMany/review comparison.")
+    parser.add_argument("--new-wasm", help="Path to new text_policy_ffi.wasm for JS/WASM admission/admitMany/review comparison.")
+    parser.add_argument("--js-binding", default="text-policy-ffi/bindings/js/text-policy.mjs")
+    parser.add_argument("--ffi-admit", action="store_true", help="Also compare Python admit and admit_many across --old-ffi/--new-ffi.")
+    parser.add_argument("--utf16-edges", action="store_true", help="Include UTF-16LE/BE BOM+CRLF chunk-edge inputs in surface comparisons.")
     parser.add_argument("--report-out", help="Write full JSON report to this path.")
     parser.add_argument("--quiet-progress", action="store_true")
     parser.add_argument("extra", nargs=argparse.REMAINDER)
@@ -1996,6 +2001,77 @@ def main(argv: list[str] | None = None) -> int:
                 mediums=("string", "file"),
                 shown=args.findings,
             )
+
+    # 8. Python admit / admit_many, JS/WASM admit / admitMany / review, and UTF-16 chunk edges
+    if args.ffi_admit or (args.old_wasm and args.new_wasm) or args.utf16_edges:
+        surfaces_script = Path(__file__).resolve().parent / "compare_surfaces.py"
+        if surfaces_script.is_file():
+            import importlib.util
+
+            spec = importlib.util.spec_from_file_location("compare_surfaces", surfaces_script)
+            if spec and spec.loader:
+                cs = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(cs)
+                edge_inputs = cs.generate_utf16_edge_cases(cs.GATE_CHUNK_SIZES) if args.utf16_edges else []
+                core_inputs = cs.core_samples()
+                if args.ffi_admit and args.old_ffi and args.new_ffi:
+                    pin = subprocess.run(
+                        [str(args.new or args.old or cs.DEFAULT_CLI), "--print-policy-string", "--policy", "prose@1"],
+                        capture_output=True, text=True, check=True,
+                    ).stdout.strip()
+                    w_old = cs.Worker(
+                        [sys.executable, "-I", "-c", cs.PY_WORKER_CODE, str(args.ffi_binding_dir)],
+                        env=dict(os.environ, TEXT_POLICY_LIB=str(args.old_ffi), PYTHONDONTWRITEBYTECODE="1"),
+                    )
+                    w_new = cs.Worker(
+                        [sys.executable, "-I", "-c", cs.PY_WORKER_CODE, str(args.ffi_binding_dir)],
+                        env=dict(os.environ, TEXT_POLICY_LIB=str(args.new_ffi), PYTHONDONTWRITEBYTECODE="1"),
+                    )
+                    try:
+                        reqs = [
+                            {"op": "admit", "pin": pin, "mode": "bytes", "hex": b.hex(), "encoding": enc, "max_input": len(b)}
+                            for _, enc, b in (core_inputs + edge_inputs)
+                        ]
+                        ro = w_old.send_batch(reqs)
+                        rn = w_new.send_batch(reqs)
+                        for (lid, _, raw), o, n in zip(core_inputs + edge_inputs, ro, rn):
+                            if o == n:
+                                recorder.record_match("ffi-admit")
+                            else:
+                                diffs = diff_values(o, n)
+                                recorder.record_diff("ffi-admit", lid, _first_diff_detail(diffs, o, n), diffs, raw)
+                    finally:
+                        w_old.close()
+                        w_new.close()
+                if args.old_wasm and args.new_wasm:
+                    pin = subprocess.run(
+                        [str(args.new or args.old or cs.DEFAULT_CLI), "--print-policy-string", "--policy", "prose@1"],
+                        capture_output=True, text=True, check=True,
+                    ).stdout.strip()
+                    w_old = cs.Worker(["node", "-e", cs.NODE_WORKER_JS, str(args.js_binding), str(args.old_wasm)])
+                    w_new = cs.Worker(["node", "-e", cs.NODE_WORKER_JS, str(args.js_binding), str(args.new_wasm)])
+                    try:
+                        pool = core_inputs + edge_inputs
+                        reqs = [
+                            {"op": "admit", "pin": pin, "mode": "bytes", "hex": b.hex(), "encoding": enc, "max_input": len(b)}
+                            for _, enc, b in pool
+                        ] + [
+                            {"op": "review", "edition": EDITION_ID, "mode": "bytes", "hex": b.hex(), "encoding": enc, "medium": "file", "shown": args.findings, "max_input": len(b)}
+                            for _, enc, b in pool
+                        ]
+                        ro = w_old.send_batch(reqs)
+                        rn = w_new.send_batch(reqs)
+                        for idx, (o, n) in enumerate(zip(ro, rn)):
+                            lid, _, raw = pool[idx % len(pool)]
+                            corpus = "wasm-admit" if idx < len(pool) else "wasm-review"
+                            if o == n:
+                                recorder.record_match(corpus)
+                            else:
+                                diffs = diff_values(o, n)
+                                recorder.record_diff(corpus, lid, _first_diff_detail(diffs, o, n), diffs, raw)
+                    finally:
+                        w_old.close()
+                        w_new.close()
 
     summary = recorder.summary()
     if args.report_out:

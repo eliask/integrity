@@ -278,6 +278,8 @@ echo "== Reference cases in every client =="
 "${run_python[@]}" text-policy/tests/edition-matrix/run.py --self-test
 "${run_python[@]}" text-policy/tests/client-agreement/run.py --self-test
 "${run_python[@]}" text-policy/tests/client-agreement/run.py
+"${run_python[@]}" text-policy/tools/compare_surfaces.py --self-test
+"${run_python[@]}" text-policy/tools/compare_surfaces.py --gate-sample
 
 # The wheel and npm packages that ship the release binary hold it unchanged and run it.
 echo "== text-inspect packages =="
