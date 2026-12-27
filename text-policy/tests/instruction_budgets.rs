@@ -319,17 +319,17 @@ fn budget_worker() {
 // (id, max_ir, max_allocs): measured Callgrind Ir on x86-64 with AVX2 + 10% margin (rounded up to
 // 1,000 Ir), and measured allocations + 10% (rounded up).
 const BUDGETS: &[(&str, u64, u64)] = &[
-    ("clean_ascii_admit", 293_000, 0),
-    ("clean_ascii_review", 318_000, 0),
-    ("finnish_self_admit", 97_000, 0),
-    ("finnish_self_review", 124_000, 0),
-    ("multilingual_self_admit", 393_000, 0),
-    ("multilingual_self_review", 468_000, 0),
-    ("label_12b_x200", 272_000, 0),
+    ("clean_ascii_admit", 198_000, 0),
+    ("clean_ascii_review", 230_000, 0),
+    ("finnish_self_admit", 33_000, 0),
+    ("finnish_self_review", 62_000, 0),
+    ("multilingual_self_admit", 338_000, 0),
+    ("multilingual_self_review", 325_000, 0),
+    ("label_12b_x200", 193_000, 0),
     ("finding_dense_admit", 27_212_000, 70),
-    ("finding_dense_review", 39_362_000, 84),
-    ("flores_finnish_admit", 543_000, 14),
-    ("flores_multilingual_admit", 2_387_000, 11),
+    ("finding_dense_review", 32_524_000, 82),
+    ("flores_finnish_admit", 471_000, 14),
+    ("flores_multilingual_admit", 1_986_000, 11),
 ];
 
 #[test]

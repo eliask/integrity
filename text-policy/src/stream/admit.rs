@@ -20,8 +20,8 @@ use bounded_unicode::grapheme;
 use super::decoder::{DecodeError, StreamDecoder, StreamEncoding};
 use super::measure::{MeasureCounter, MeasureCounts};
 use super::repairs::{
-    NonNfcRepair, PrelimRepair, RepairChunk, RepairConflict, RepairContext, StreamingSegCheck,
-    prelim_bit, prelim_trigger_mask,
+    NonNfcRepair, PasteDebrisRepair, PrelimRepair, RepairChunk, RepairConflict, RepairContext,
+    StreamingSegCheck, prelim_bit, prelim_trigger_mask,
 };
 use crate::accounting::{Accounting, require_output_bytes};
 use crate::admission::{
@@ -397,6 +397,15 @@ pub(crate) trait AdmitSink {
 
     /// Whether the sink already recorded any candidate refusal.
     fn has_candidate_refusal(&self) -> bool;
+
+    /// True iff further candidate rule violations starting at or after original byte `orig_offset`
+    /// are saturated (cannot enter kept witnesses) and original offsets match identity mapping.
+    fn is_candidate_saturated_at(&self, _orig_offset: u64) -> bool {
+        false
+    }
+
+    /// Record `count` saturated candidate rule violations for `rule`.
+    fn record_bulk_candidate_rule(&mut self, _rule: RuleId, _count: u64) {}
 
     /// Notify the sink that `output_bytes` exceeded its configured cap during an edit at
     /// `stage_idx` (`0..=NFC_STAGE_ID`).
@@ -1156,6 +1165,15 @@ impl AdmitSink for WholeSink<'_> {
 
     fn has_candidate_refusal(&self) -> bool {
         self.candidate_violations.found()
+    }
+
+    fn is_candidate_saturated_at(&self, orig_offset: u64) -> bool {
+        self.ingress.is_utf8_identity() && self.candidate_violations.is_saturated_after(orig_offset)
+    }
+
+    fn record_bulk_candidate_rule(&mut self, rule: RuleId, count: u64) {
+        self.candidate_violations
+            .record_bulk(crate::admission::Subject::Rule(rule), count);
     }
 
     fn on_output_cap_exceeded(&mut self, stage_idx: usize) -> Result<(), Exhaustion> {
@@ -1951,6 +1969,28 @@ impl AdmitSink for StreamSink<'_> {
         self.refused_stage_order <= self.prelim_len + 1
     }
 
+    fn is_candidate_saturated_at(&self, orig_offset: u64) -> bool {
+        self.ingress.is_none()
+            && self.sig_bytes == 0
+            && self.refused_at == Some(CheckPoint::Candidate)
+            && self.kept_violations.len() >= WITNESSES
+            && self
+                .kept_violations
+                .last()
+                .is_some_and(|v| !v.location.is_whole_field() && v.location.start() < orig_offset)
+    }
+
+    fn record_bulk_candidate_rule(&mut self, rule: RuleId, count: u64) {
+        if count == 0 {
+            return;
+        }
+        let pos = crate::admission::Subject::Rule(rule).position();
+        if let Some(c) = self.counts.get_mut(pos) {
+            *c = c.saturating_add(count);
+        }
+        self.total_violations = self.total_violations.saturating_add(count);
+    }
+
     fn on_output_cap_exceeded(&mut self, _stage_idx: usize) -> Result<(), Exhaustion> {
         Err(Exhaustion::OutputBytes)
     }
@@ -2165,13 +2205,21 @@ impl StageState {
         }
     }
 
-    fn seed_if_needed(&mut self, repair: &mut PrelimRepair) {
+    fn seed_if_needed(
+        &mut self,
+        repair: &mut PrelimRepair,
+        paste_debris: &mut Option<PasteDebrisRepair>,
+    ) {
         if !self.needs_seed {
             return;
         }
         self.needs_seed = false;
         match repair {
-            PrelimRepair::PasteDebris(m) => m.seed_from_ctx(&self.ctx),
+            PrelimRepair::PasteDebris => {
+                if let Some(m) = paste_debris.as_mut() {
+                    m.seed_from_ctx(&self.ctx);
+                }
+            }
             PrelimRepair::WordJoiners(m) => m.seed_from_ctx(&self.ctx),
             PrelimRepair::LineEndWhitespace(m) => {
                 m.seed_boundaries(self.prefix_b, self.prefix_cluster_start);
@@ -2188,10 +2236,17 @@ struct PrelimStage {
 }
 
 impl PrelimStage {
-    fn new(edition: Edition, rule: RuleId, start_mode: Start) -> Option<Self> {
-        let repair = PrelimRepair::new(edition, rule, start_mode)?;
+    fn init_into(
+        slot: &mut Option<Self>,
+        edition: Edition,
+        rule: RuleId,
+        start_mode: Start,
+    ) -> bool {
+        let Some(repair) = PrelimRepair::new(edition, rule, start_mode) else {
+            return false;
+        };
         let needs_seg = rule != RuleId::CR_V1;
-        Some(Self {
+        *slot = Some(Self {
             repair,
             state: StageState {
                 rule,
@@ -2206,11 +2261,14 @@ impl PrelimStage {
                 prefix_b: edition.unicode().grapheme_boundaries(),
                 prefix_cluster_start: 0,
             },
-        })
+        });
+        true
     }
 
-    fn set_start(&mut self, start_mode: Start) {
-        if let PrelimRepair::PasteDebris(m) = &mut self.repair {
+    fn set_start(&mut self, start_mode: Start, paste_debris: &mut Option<PasteDebrisRepair>) {
+        if matches!(self.repair, PrelimRepair::PasteDebris)
+            && let Some(m) = paste_debris.as_mut()
+        {
             m.set_start_mode(start_mode);
         }
     }
@@ -2227,8 +2285,8 @@ impl PrelimStage {
 
     /// Whether this stage passes `trig`'s scalar through unchanged without running its repair.
     #[inline]
-    fn bypasses(&self, trig: u16) -> bool {
-        self.repair.is_idle() && (trig & self.state.bit) == 0
+    fn bypasses(&self, trig: u16, paste_debris: Option<&PasteDebrisRepair>) -> bool {
+        self.repair.is_idle(paste_debris) && (trig & self.state.bit) == 0
     }
 }
 
@@ -2983,6 +3041,7 @@ fn bypass_stage<S: AdmitSink>(
 fn run_stage<S: AdmitSink>(
     edition: Edition,
     stages: &mut [Option<PrelimStage>],
+    paste_debris: &mut Option<PasteDebrisRepair>,
     segs: &mut SegTable,
     rel: usize,
     stage_idx: usize,
@@ -3001,18 +3060,27 @@ fn run_stage<S: AdmitSink>(
     let s = state.in_offset;
     let e = s.saturating_add(ch.len_utf8() as u64);
     state.in_offset = e;
-    state.seed_if_needed(repair);
+    state.seed_if_needed(repair, paste_debris);
     let prev_non_mark = state.ctx.prev_non_mark;
     let mut pending = PendingConflicts::new();
-    let mut emit = |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-        handle_stage_chunk(edition, state, rest, segs, stage_idx, c, tail, a)
-    };
     let mut on_conflict =
         |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
             pending.push(conf);
             Ok(true)
         };
+    // The paste-debris stage borrows the engine's repair, and the stages after it see none;
+    // moving the repair out and back instead copied it twice per scalar.
+    let mut none_pd = None;
+    let (repair_pd, later_pd) = if matches!(repair, PrelimRepair::PasteDebris) {
+        (paste_debris, &mut none_pd)
+    } else {
+        (&mut none_pd, paste_debris)
+    };
+    let mut emit = |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
+        handle_stage_chunk(edition, state, rest, later_pd, segs, stage_idx, c, tail, a)
+    };
     repair.push_scalar(
+        repair_pd,
         ch,
         facts,
         s,
@@ -3044,6 +3112,7 @@ fn run_stage<S: AdmitSink>(
 fn forward_scalar_from<S: AdmitSink>(
     edition: Edition,
     stages: &mut [Option<PrelimStage>],
+    paste_debris: &mut Option<PasteDebrisRepair>,
     segs: &mut SegTable,
     base_idx: usize,
     ch: char,
@@ -3065,13 +3134,14 @@ fn forward_scalar_from<S: AdmitSink>(
         let Some(Some(stage)) = stages.get_mut(rel) else {
             continue;
         };
-        if stage.bypasses(trig) {
+        if stage.bypasses(trig, paste_debris.as_ref()) {
             bypass_stage(stage, segs, stage_idx, stage_start, ch, facts, tail, acct)?;
             continue;
         }
         return run_stage(
             edition,
             stages,
+            paste_debris,
             segs,
             rel,
             stage_idx,
@@ -3091,6 +3161,7 @@ fn forward_scalar_from<S: AdmitSink>(
 fn forward_input_scalar<S: AdmitSink>(
     edition: Edition,
     stages: &mut [Option<PrelimStage>],
+    paste_debris: &mut Option<PasteDebrisRepair>,
     segs: &mut SegTable,
     lead: &mut LeadState,
     synced: &mut u16,
@@ -3130,7 +3201,7 @@ fn forward_input_scalar<S: AdmitSink>(
                 continue;
             }
             materialize_from(stages, rel, lead, synced);
-        } else if stage.bypasses(trig) {
+        } else if stage.bypasses(trig, paste_debris.as_ref()) {
             if prior_unedited && lead.matches(&stage.state) {
                 stage.state.needs_seed = true;
                 *synced |= bit;
@@ -3145,6 +3216,7 @@ fn forward_input_scalar<S: AdmitSink>(
         run_stage(
             edition,
             stages,
+            paste_debris,
             segs,
             rel,
             rel,
@@ -3167,6 +3239,7 @@ fn forward_input_scalar<S: AdmitSink>(
 fn forward_from<S: AdmitSink>(
     edition: Edition,
     stages: &mut [Option<PrelimStage>],
+    paste_debris: &mut Option<PasteDebrisRepair>,
     segs: &mut SegTable,
     stage_idx: usize,
     chunk: RepairChunk<'_>,
@@ -3187,21 +3260,51 @@ fn forward_from<S: AdmitSink>(
         RepairChunk::Keep { text, .. } => {
             for ch in text.chars() {
                 let facts = ScalarFacts::of(edition, ch);
-                forward_scalar_from(edition, stages, segs, stage_idx, ch, facts, tail, acct)?;
+                forward_scalar_from(
+                    edition,
+                    stages,
+                    paste_debris,
+                    segs,
+                    stage_idx,
+                    ch,
+                    facts,
+                    tail,
+                    acct,
+                )?;
             }
             Ok(())
         }
         RepairChunk::KeepRepeat { scalar, count, .. } => {
             let facts = ScalarFacts::of(edition, scalar);
             for _ in 0..count {
-                forward_scalar_from(edition, stages, segs, stage_idx, scalar, facts, tail, acct)?;
+                forward_scalar_from(
+                    edition,
+                    stages,
+                    paste_debris,
+                    segs,
+                    stage_idx,
+                    scalar,
+                    facts,
+                    tail,
+                    acct,
+                )?;
             }
             Ok(())
         }
         RepairChunk::Edit { replacement, .. } => {
             for ch in replacement.chars() {
                 let facts = ScalarFacts::of(edition, ch);
-                forward_scalar_from(edition, stages, segs, stage_idx, ch, facts, tail, acct)?;
+                forward_scalar_from(
+                    edition,
+                    stages,
+                    paste_debris,
+                    segs,
+                    stage_idx,
+                    ch,
+                    facts,
+                    tail,
+                    acct,
+                )?;
             }
             Ok(())
         }
@@ -3213,6 +3316,7 @@ fn handle_stage_chunk<S: AdmitSink>(
     edition: Edition,
     stage: &mut StageState,
     rest: &mut [Option<PrelimStage>],
+    paste_debris: &mut Option<PasteDebrisRepair>,
     segs: &mut SegTable,
     stage_idx: usize,
     chunk: RepairChunk<'_>,
@@ -3232,7 +3336,16 @@ fn handle_stage_chunk<S: AdmitSink>(
                 stage.advance_prefix_str(edition, in_start, text);
             }
             stage.out_offset = stage.out_offset.saturating_add(text.len() as u64);
-            forward_from(edition, rest, segs, stage_idx + 1, chunk, tail, acct)
+            forward_from(
+                edition,
+                rest,
+                paste_debris,
+                segs,
+                stage_idx + 1,
+                chunk,
+                tail,
+                acct,
+            )
         }
         RepairChunk::KeepRepeat {
             in_start,
@@ -3251,7 +3364,16 @@ fn handle_stage_chunk<S: AdmitSink>(
             stage.out_offset = stage
                 .out_offset
                 .saturating_add(count.saturating_mul(scalar.len_utf8() as u64));
-            forward_from(edition, rest, segs, stage_idx + 1, chunk, tail, acct)
+            forward_from(
+                edition,
+                rest,
+                paste_debris,
+                segs,
+                stage_idx + 1,
+                chunk,
+                tail,
+                acct,
+            )
         }
         RepairChunk::Edit {
             in_start,
@@ -3265,7 +3387,7 @@ fn handle_stage_chunk<S: AdmitSink>(
             if in_start == 0 && !stage.edited_start {
                 stage.edited_start = true;
                 for d in rest.iter_mut().flatten() {
-                    d.set_start(Start::Later);
+                    d.set_start(Start::Later, paste_debris);
                 }
                 tail.set_start(Start::Later);
             }
@@ -3299,7 +3421,16 @@ fn handle_stage_chunk<S: AdmitSink>(
                 acct,
             )?;
             stage.out_offset = stage.out_offset.saturating_add(replacement.len() as u64);
-            forward_from(edition, rest, segs, stage_idx + 1, chunk, tail, acct)
+            forward_from(
+                edition,
+                rest,
+                paste_debris,
+                segs,
+                stage_idx + 1,
+                chunk,
+                tail,
+                acct,
+            )
         }
         RepairChunk::DeleteRepeat {
             in_start,
@@ -3310,7 +3441,7 @@ fn handle_stage_chunk<S: AdmitSink>(
             if in_start == 0 && !stage.edited_start {
                 stage.edited_start = true;
                 for d in rest.iter_mut().flatten() {
-                    d.set_start(Start::Later);
+                    d.set_start(Start::Later, paste_debris);
                 }
                 tail.set_start(Start::Later);
             }
@@ -3334,6 +3465,7 @@ pub(crate) struct AdmitEngine<'p, S: AdmitSink> {
     edition: Edition,
     stages: [Option<PrelimStage>; MAX_PRELIM],
     stages_len: usize,
+    paste_debris: Option<PasteDebrisRepair>,
     segs: SegTable,
     /// The state the stages in `synced` share.
     lead: LeadState,
@@ -3343,12 +3475,8 @@ pub(crate) struct AdmitEngine<'p, S: AdmitSink> {
 }
 
 impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
-    pub(crate) fn new(
-        policy: &'p Policy,
-        start_mode: Start,
-        fast_path_enabled: bool,
-        sink: S,
-    ) -> Self {
+    #[inline(always)]
+    fn new_empty(policy: &'p Policy, start_mode: Start, fast_path_enabled: bool, sink: S) -> Self {
         let plan = policy.plan();
         let edition = plan.edition;
         let repertoire = policy.repertoire();
@@ -3416,10 +3544,11 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         // Always count inline so skimmed runs never re-scan the entire output at finish.
         let count_deferred = false;
 
-        let mut engine = Self {
+        Self {
             edition,
             stages: [None, None, None, None, None, None, None, None, None, None],
             stages_len: 0,
+            paste_debris: None,
             segs: SegTable::new(),
             lead: LeadState::new(edition),
             synced: 0,
@@ -3449,20 +3578,37 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 can_skim_boring,
                 last_char: None,
             },
-        };
+        }
+    }
+
+    fn init_stages(&mut self) {
+        let edition = self.edition;
+        let start_mode = self.tail.start_mode;
         let mut enabled_prelim_mask = 0u16;
-        for rule in plan.prelim_repairs() {
+        for rule in self.tail.policy.plan().prelim_repairs() {
             enabled_prelim_mask |= prelim_bit(rule);
-            if let Some(stage) = PrelimStage::new(edition, rule, start_mode)
-                && let Some(slot) = engine.stages.get_mut(engine.stages_len)
+            if rule == RuleId::PASTE_DEBRIS_V1 {
+                self.paste_debris = Some(PasteDebrisRepair::new(edition, start_mode));
+            }
+            if let Some(slot) = self.stages.get_mut(self.stages_len)
+                && PrelimStage::init_into(slot, edition, rule, start_mode)
             {
-                *slot = Some(stage);
-                engine.stages_len += 1;
+                self.stages_len += 1;
             }
         }
-        engine.tail.enabled_prelim_mask = enabled_prelim_mask;
-        engine.tail.stages_len = engine.stages_len;
-        engine.synced = stage_mask(engine.stages_len);
+        self.tail.enabled_prelim_mask = enabled_prelim_mask;
+        self.tail.stages_len = self.stages_len;
+        self.synced = stage_mask(self.stages_len);
+    }
+
+    pub(crate) fn new(
+        policy: &'p Policy,
+        start_mode: Start,
+        fast_path_enabled: bool,
+        sink: S,
+    ) -> Self {
+        let mut engine = Self::new_empty(policy, start_mode, fast_path_enabled, sink);
+        engine.init_stages();
         engine
     }
 
@@ -3472,6 +3618,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         forward_input_scalar(
             self.edition,
             stages,
+            &mut self.paste_debris,
             &mut self.segs,
             &mut self.lead,
             &mut self.synced,
@@ -3497,9 +3644,33 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         let mut rest = text;
         // The skim waits until the scalars a skim gave back are fed (`BoringRunResult::scanned`).
         let mut skim_from = 0usize;
+        let mut bulk_from = 0usize;
         while !rest.is_empty() {
             let pos = text.len() - rest.len();
-            if pos >= skim_from && self.tail.can_skim_boring && self.can_skim_boring() {
+            // `can_skim_boring` once per position serves the bulk path and the skim: the bulk path
+            // changes nothing when it takes nothing.
+            let mut skim_ok: Option<bool> = None;
+            if pos >= bulk_from
+                && self.tail.can_skim_boring
+                && self.tail.cand_pruned
+                && self.lead.offset > 0
+                && self.tail.sink.has_candidate_refusal()
+                && self.tail.sink.is_candidate_saturated_at(self.lead.offset)
+            {
+                let (consumed, scanned) =
+                    self.try_bulk_saturated_label(rest, !unrepaired, &mut skim_ok);
+                if consumed > 0 {
+                    rest = rest.get(consumed..).unwrap_or("");
+                    skim_from = pos + consumed;
+                    bulk_from = pos + consumed;
+                    continue;
+                }
+                bulk_from = pos + scanned;
+            }
+            if pos >= skim_from
+                && self.tail.can_skim_boring
+                && skim_ok.unwrap_or_else(|| self.can_skim_boring())
+            {
                 let res = self.tail.policy.plan().skim.skim_boring_run(
                     self.edition,
                     rest.as_bytes(),
@@ -3525,6 +3696,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             let Some(ch) = chars.next() else {
                 break;
             };
+            crate::scan_meter::examined!(ch.len_utf8());
             if unrepaired {
                 self.tail.push_unrepaired_scalar(ch, acct)?;
                 self.tail.last_char = Some(ch);
@@ -3539,6 +3711,266 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             self.tail.sink.on_output_keep(text, false, acct)?;
         }
         Ok(())
+    }
+
+    /// Bulk saturated fast path for multi-line single-line-policy (`label@1`) inputs after
+    /// `candidate_violations` is saturated. Consumes ASCII `0x20..=0x7E`, `'\n'`, `'\t'`, and
+    /// certified 2-byte `0xC3` Latin-1, stopping at a whitespace byte (`'\n'`, `' '`, `'\t'`)
+    /// preceded by safe state and followed by an ASCII graphic byte so `active_state_mask == 0`
+    /// and `outer-whitespace@1` is exact. Returns `(consumed, scanned)`.
+    /// `skim_ok` receives `can_skim_boring` if this evaluates it, for the caller to reuse.
+    fn try_bulk_saturated_label(
+        &mut self,
+        rest: &str,
+        keep: bool,
+        skim_ok: &mut Option<bool>,
+    ) -> (usize, usize) {
+        let policy = self.tail.policy;
+        let certs = &policy.plan().skim.certs;
+        if !certs.ascii_label
+            || !certs.reject_lf
+            || certs.reject_space_lf
+            || !self.tail.cand_dispatcher.has_no_repertoire()
+        {
+            return (0, 1);
+        }
+        use crate::Action;
+        if policy.action(RuleId::CONTROLS_V1) != Action::Permit
+            || policy.action(RuleId::LINE_END_WHITESPACE_V1) != Action::Permit
+        {
+            return (0, 1);
+        }
+        let post_mask = self.tail.cand_post_mask;
+        if policy.action(RuleId::LINE_BREAKS_V1) != Action::Reject
+            || (post_mask & matchers::rule_bit(RuleId::LINE_BREAKS_V1)) != 0
+        {
+            return (0, 1);
+        }
+        let can_skim = self.can_skim_boring();
+        *skim_ok = Some(can_skim);
+        if !can_skim {
+            return (0, 1);
+        }
+        let open_word = self.tail.cand_dispatcher.boring_skim_word_state().flatten();
+        if open_word.is_some_and(|bw| bw.failed || bw.sg != crate::compiled_skim::SG_LATIN) {
+            return (0, 1);
+        }
+        let rej_rs = policy.action(RuleId::REPEATED_SPACES_V1) == Action::Reject
+            && (post_mask & matchers::rule_bit(RuleId::REPEATED_SPACES_V1)) == 0;
+        let rej_ctrl = policy.action(RuleId::CONTROLS_EXCEPT_LF_V1) == Action::Reject
+            && (post_mask & matchers::rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1)) == 0;
+        let latin1_ok = certs.latin1_c3;
+        // Do not start mid-horizontal-whitespace run (let Tier-2 finish the open run first).
+        if matches!(self.tail.last_char, Some(' ' | '\t')) {
+            return (0, 1);
+        }
+
+        let bytes = rest.as_bytes();
+        let mut i = 0usize;
+        let mut add_lf = 0u64;
+        let mut add_rs = 0u64;
+        let mut add_ctrl = 0u64;
+        let mut add_c3 = 0u64;
+
+        let mut safe_end = 0usize;
+        let mut safe_lf = 0u64;
+        let mut safe_rs = 0u64;
+        let mut safe_ctrl = 0u64;
+        let mut safe_c3 = 0u64;
+
+        let mut last_span_start = 0usize;
+        let mut last_span_end = 0usize;
+        let mut last_span_lf = 0u64;
+        let mut last_span_rs = 0u64;
+        let mut last_span_ctrl = 0u64;
+        let mut last_span_c3 = 0u64;
+
+        while let Some(&b) = bytes.get(i) {
+            if b == b' ' {
+                let mut k = 1usize;
+                while bytes.get(i + k) == Some(&b' ') {
+                    k += 1;
+                }
+                if bytes.get(i + k) == Some(&b'\t') {
+                    break;
+                }
+                if k >= 2 {
+                    if !rej_rs {
+                        break;
+                    }
+                    add_rs += 1;
+                }
+                i += k;
+                if bytes.get(i).is_some_and(u8::is_ascii_graphic) {
+                    safe_end = i;
+                    safe_lf = add_lf;
+                    safe_rs = add_rs;
+                    safe_ctrl = add_ctrl;
+                    safe_c3 = add_c3;
+                }
+                continue;
+            }
+            if b == b'\t' && rej_ctrl {
+                let mut k = 1usize;
+                while bytes.get(i + k) == Some(&b'\t') {
+                    k += 1;
+                }
+                if bytes.get(i + k) == Some(&b' ') {
+                    break;
+                }
+                add_ctrl += k as u64;
+                if k >= 2 {
+                    if !rej_rs {
+                        break;
+                    }
+                    add_rs += 1;
+                }
+                i += k;
+                if bytes.get(i).is_some_and(u8::is_ascii_graphic) {
+                    safe_end = i;
+                    safe_lf = add_lf;
+                    safe_rs = add_rs;
+                    safe_ctrl = add_ctrl;
+                    safe_c3 = add_c3;
+                }
+                continue;
+            }
+            if b < 0x80 || (latin1_ok && b == 0xC3) {
+                let sp = crate::simd::scan_ascii_span(
+                    bytes.get(i..).unwrap_or(&[]),
+                    true,
+                    false,
+                    latin1_ok,
+                    true,
+                    false,
+                    false,
+                );
+                if sp.consumed == 0 {
+                    break;
+                }
+                let mut take = sp.consumed;
+                if sp.end_sp {
+                    // Leave trailing `' '` for the `b == b' '` branch so multi-space runs are
+                    // counted accurately (`' '` is 1 byte = 1 scalar and not LF).
+                    take -= 1;
+                }
+                if take == 0 {
+                    break;
+                }
+                last_span_start = i;
+                add_lf += sp.lf_count;
+                add_c3 += (sp.consumed as u64).saturating_sub(sp.scalars);
+                i += take;
+                last_span_end = i;
+                last_span_lf = add_lf;
+                last_span_rs = add_rs;
+                last_span_ctrl = add_ctrl;
+                last_span_c3 = add_c3;
+                if bytes.get(i - 1) == Some(&b'\n')
+                    && bytes.get(i).is_some_and(u8::is_ascii_graphic)
+                {
+                    safe_end = i;
+                    safe_lf = add_lf;
+                    safe_rs = add_rs;
+                    safe_ctrl = add_ctrl;
+                    safe_c3 = add_c3;
+                }
+                continue;
+            }
+            break;
+        }
+
+        crate::scan_meter::examined!((i + 1).min(bytes.len()));
+        if last_span_end > safe_end && last_span_end > last_span_start {
+            let mut dropped_lf = 0u64;
+            let mut dropped_c3 = 0u64;
+            let mut p = last_span_end;
+            while p > last_span_start && p > safe_end {
+                crate::scan_meter::examined!(1);
+                if matches!(bytes.get(p - 1), Some(b'\n' | b' '))
+                    && bytes.get(p).is_some_and(u8::is_ascii_graphic)
+                {
+                    safe_end = p;
+                    safe_lf = last_span_lf.saturating_sub(dropped_lf);
+                    safe_c3 = last_span_c3.saturating_sub(dropped_c3);
+                    safe_rs = last_span_rs;
+                    safe_ctrl = last_span_ctrl;
+                    break;
+                }
+                p -= 1;
+                match bytes.get(p).copied() {
+                    Some(b'\n') => dropped_lf += 1,
+                    Some(0xC3) => dropped_c3 += 1,
+                    _ => {}
+                }
+            }
+        }
+
+        if safe_end == 0 {
+            return (0, i.max(1));
+        }
+        let Some(slice) = rest.get(..safe_end) else {
+            return (0, 1);
+        };
+        let Some(last_ch) = slice.chars().next_back() else {
+            return (0, 1);
+        };
+        let mut last3 = [None, None, None];
+        for (l3_len, ch) in slice.chars().rev().take(3).enumerate() {
+            if let Some(slot) = last3.get_mut(2 - l3_len) {
+                *slot = Some(ch);
+            }
+        }
+        let tail_ctx = crate::compiled_skim::BoringTailCtx {
+            last3,
+            prev_before_non_mark: last3[1],
+            last_char: last_ch,
+        };
+        let first_ch = slice.chars().next().unwrap_or(last_ch);
+        let len_u64 = safe_end as u64;
+        let scalars = len_u64.saturating_sub(safe_c3);
+
+        if keep {
+            self.tail.sink.on_candidate_keep(slice);
+        }
+        self.tail
+            .sink
+            .record_bulk_candidate_rule(RuleId::LINE_BREAKS_V1, safe_lf);
+        self.tail
+            .sink
+            .record_bulk_candidate_rule(RuleId::REPEATED_SPACES_V1, safe_rs);
+        self.tail
+            .sink
+            .record_bulk_candidate_rule(RuleId::CONTROLS_EXCEPT_LF_V1, safe_ctrl);
+
+        let new_lead_offset = self.lead.offset.saturating_add(len_u64);
+        self.lead.sync_boring_run(new_lead_offset, &tail_ctx);
+        for (rel, st) in self.stages.iter_mut().take(self.stages_len).enumerate() {
+            let Some(st) = st else { continue };
+            if self.synced & (1u16 << rel) != 0 {
+                st.sync_repair_boring_run(new_lead_offset);
+            } else {
+                st.state.in_offset = st.state.in_offset.saturating_add(len_u64);
+                st.state.out_offset = st.state.out_offset.saturating_add(len_u64);
+                st.state.ctx.sync_boring_run(true, &tail_ctx);
+                st.state.needs_seed = true;
+                st.sync_repair_boring_run(st.state.in_offset);
+                if st.state.needs_seg {
+                    let _ = st.state.prefix_b.starts_cluster(last_ch);
+                    st.state.prefix_cluster_start =
+                        st.state.in_offset.saturating_sub(last_ch.len_utf8() as u64);
+                }
+            }
+        }
+        self.segs.sync_boring_run(self.synced, len_u64, last_ch);
+        self.tail.cand_offset = self.tail.cand_offset.saturating_add(len_u64);
+        let cand_after = usize::try_from(self.tail.cand_offset).unwrap_or(0);
+        let _ = self
+            .tail
+            .cand_dispatcher
+            .sync_after_boring_run(cand_after, &tail_ctx, first_ch, scalars, None);
+        self.tail.last_char = Some(last_ch);
+        (safe_end, safe_end)
     }
 
     /// Whether every stage and the candidate guards would pass a boring run through unchanged and
@@ -3564,7 +3996,8 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                     if (self.synced & (1u16 << rel)) != 0 {
                         return true;
                     }
-                    st.as_ref().is_none_or(|s| s.repair.is_idle())
+                    st.as_ref()
+                        .is_none_or(|s| s.repair.is_idle(self.paste_debris.as_ref()))
                 })
     }
 
@@ -3696,16 +4129,46 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                 let stage_repair = &mut stage.repair;
                 let mut pending = PendingConflicts::new();
                 let segs = &mut self.segs;
-                let mut emit_stage =
-                    |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
-                        handle_stage_chunk(edition, stage_state, rest, segs, idx, c, tail, a)
-                    };
+                let paste_debris = &mut self.paste_debris;
                 let mut on_conflict =
                     |conf: RepairConflict, _a: &mut Accounting<'_>| -> Result<bool, Exhaustion> {
                         pending.push(conf);
                         Ok(true)
                     };
-                stage_repair.finish(acct, &mut emit_stage, &mut on_conflict)?;
+                if matches!(stage_repair, PrelimRepair::PasteDebris) {
+                    let mut none_pd = None;
+                    let mut emit_stage =
+                        |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
+                            handle_stage_chunk(
+                                edition,
+                                stage_state,
+                                rest,
+                                &mut none_pd,
+                                segs,
+                                idx,
+                                c,
+                                tail,
+                                a,
+                            )
+                        };
+                    stage_repair.finish(paste_debris, acct, &mut emit_stage, &mut on_conflict)?;
+                } else {
+                    let mut emit_stage =
+                        |c: RepairChunk<'_>, a: &mut Accounting<'_>| -> Result<(), Exhaustion> {
+                            handle_stage_chunk(
+                                edition,
+                                stage_state,
+                                rest,
+                                paste_debris,
+                                segs,
+                                idx,
+                                c,
+                                tail,
+                                a,
+                            )
+                        };
+                    stage_repair.finish(&mut None, acct, &mut emit_stage, &mut on_conflict)?;
+                }
                 if !pending.is_empty() {
                     pending.drain_into(idx, stage_rule, &mut tail.sink, acct)?;
                 }
@@ -3717,7 +4180,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
                     };
                     seg.finish(acct, &mut on_seg_conflict)?;
                 }
-                stage_repair.release(acct);
+                stage_repair.release(paste_debris, acct);
                 tail.sink.on_pass_finished(
                     idx,
                     stage_state.in_offset,
@@ -3754,27 +4217,34 @@ pub(crate) fn run_whole<'a>(
     acct: &mut Accounting<'_>,
 ) -> Result<(Admission<'a>, Vec<Violation>), Exhaustion> {
     let plan = policy.plan();
-    if fast_path
-        && let Some(cert) = plan
+    let initial_prefix = if fast_path {
+        match plan
             .skim
             .skim_whole_clean(plan, &decoded, options.output_bytes())?
-    {
-        return Ok((
-            Admission::Pass(Accepted::new(
-                decoded,
-                Counts {
-                    bytes: cert.bytes,
-                    scalars: cert.scalars,
-                    utf16_units: cert.utf16_units,
-                    graphemes: cert.graphemes,
-                    unicode_version: plan.edition.unicode_version(),
-                },
-                RepairLedger::default(),
-                input_info,
-            )),
-            Vec::new(),
-        ));
-    }
+        {
+            crate::compiled_skim::WholeCleanResult::Clean(cert) => {
+                return Ok((
+                    Admission::Pass(Accepted::new(
+                        decoded,
+                        Counts {
+                            bytes: cert.bytes,
+                            scalars: cert.scalars,
+                            utf16_units: cert.utf16_units,
+                            graphemes: cert.graphemes,
+                            unicode_version: plan.edition.unicode_version(),
+                        },
+                        RepairLedger::default(),
+                        input_info,
+                    )),
+                    Vec::new(),
+                ));
+            }
+            crate::compiled_skim::WholeCleanResult::Prefix(res) => Some(res),
+            crate::compiled_skim::WholeCleanResult::None => None,
+        }
+    } else {
+        None
+    };
 
     run_whole_slow(
         policy,
@@ -3784,12 +4254,14 @@ pub(crate) fn run_whole<'a>(
         start,
         options,
         fast_path,
+        initial_prefix,
         witnesses,
         acct,
     )
 }
 
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn run_whole_slow<'a>(
     policy: &Policy,
     input_info: IngressInfo,
@@ -3798,6 +4270,7 @@ fn run_whole_slow<'a>(
     start: Start,
     options: &Options,
     fast_path: bool,
+    initial_prefix: Option<crate::compiled_skim::BoringRunResult>,
     witnesses: usize,
     acct: &mut Accounting<'_>,
 ) -> Result<(Admission<'a>, Vec<Violation>), Exhaustion> {
@@ -3806,7 +4279,7 @@ fn run_whole_slow<'a>(
     let outcome = {
         // `skim_whole_clean` already checked the whole-text fast path above; the engine skims
         // boring runs unless the fast paths are off.
-        let mut engine = AdmitEngine::new(
+        let mut engine = AdmitEngine::new_empty(
             policy,
             start,
             fast_path,
@@ -3819,8 +4292,19 @@ fn run_whole_slow<'a>(
                 plan.repair_nfc,
             ),
         );
+        engine.init_stages();
+        let mut start_pos = 0usize;
+        if let Some(res) = initial_prefix
+            && fast_path
+            && engine.can_skim_boring()
+            && let Some(prefix) = decoded.get(..res.consumed)
+            && engine.skim_boring_run_apply(prefix, &res, true, acct)?
+        {
+            start_pos = res.consumed;
+        }
+        let rest = decoded.get(start_pos..).unwrap_or("");
         let run_res = engine
-            .feed_str(&decoded, acct)
+            .feed_str(rest, acct)
             .and_then(|()| engine.finish_in_place(acct));
         let measured = match run_res {
             Ok(m) => m,
@@ -4038,17 +4522,68 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
         let options = *options;
         let encoding = *encoding;
 
-        let dec_res = decoder.try_feed_with_sig(bytes, |chunk, sig_len| {
-            let engine = match engine_opt.as_mut() {
-                Some(e) => e,
-                None => init_stream_engine(policy, options, encoding, sig_len, engine_opt, cb_opt)?,
-            };
-            if let Some(window) = &mut engine.tail.sink.ingress {
-                window.record(chunk)?;
+        let mut tail_bytes = bytes;
+        let mut fast_enc_err = None;
+        if let Some(body) = decoder.resolve_bom_slice_utf8(bytes) {
+            if body.len() >= 16 {
+                let (validated, sp) =
+                    crate::simd::scan_ascii_span_str(body, true, true, true, false, false, false);
+                if sp.consumed > 0 {
+                    let sig_len = decoder.consumed_signature().map_or(0, |r| r.end);
+                    let fast_res = (|| -> Result<(), Exhaustion> {
+                        let engine = match engine_opt.as_mut() {
+                            Some(e) => e,
+                            None => init_stream_engine(
+                                policy, options, encoding, sig_len, engine_opt, cb_opt,
+                            )?,
+                        };
+                        if let Some(window) = &mut engine.tail.sink.ingress {
+                            window.record(validated)?;
+                        }
+                        let mut acct = Accounting::new(Some(storage));
+                        engine.feed_str(validated, &mut acct)
+                    })();
+                    match fast_res {
+                        Ok(()) => {
+                            decoder.advance_valid_utf8(sp.consumed);
+                            tail_bytes = body.get(sp.consumed..).unwrap_or(&[]);
+                        }
+                        Err(ex) => {
+                            if let Some(failure) = decoder.check_utf8_error(body) {
+                                fast_enc_err = Some(failure);
+                            } else {
+                                sink_err = Some(ex);
+                            }
+                            tail_bytes = &[];
+                        }
+                    }
+                } else {
+                    tail_bytes = body;
+                }
+            } else {
+                tail_bytes = body;
             }
-            let mut acct = Accounting::new(Some(storage));
-            engine.feed_str(chunk, &mut acct)
-        });
+        }
+
+        let dec_res = if let Some(failure) = fast_enc_err {
+            Err(DecodeError::Encoding(failure))
+        } else if sink_err.is_none() && !tail_bytes.is_empty() {
+            decoder.try_feed_with_sig(tail_bytes, |chunk, sig_len| {
+                let engine = match engine_opt.as_mut() {
+                    Some(e) => e,
+                    None => {
+                        init_stream_engine(policy, options, encoding, sig_len, engine_opt, cb_opt)?
+                    }
+                };
+                if let Some(window) = &mut engine.tail.sink.ingress {
+                    window.record(chunk)?;
+                }
+                let mut acct = Accounting::new(Some(storage));
+                engine.feed_str(chunk, &mut acct)
+            })
+        } else {
+            Ok(())
+        };
 
         if let Err(err) = dec_res {
             match err {

@@ -17,7 +17,7 @@ use crate::accounting::Accounting;
 use crate::coordinates::range_of;
 use crate::execution::StorageAccount;
 use crate::ingress::{IngressDecode, decode_ingress};
-use crate::location::Loc;
+use crate::location::{IngressMap, Loc};
 use crate::matchers::Start;
 use crate::{
     ConflictCause, Counts, Edition, EncodingErrorKind, Exhaustion, Input, Location, MatchKind,
@@ -748,6 +748,141 @@ fn run<'a>(
     let mut storage = StorageAccount::new(options.storage_bytes());
     let mut acct = Accounting::new(Some(&mut storage));
     let ingress_config = policy.plan().ingress;
+    // Fast whole-clean path for UTF-8 byte inputs: fold UTF-8 validation directly into the SIMD
+    // ASCII / certified 0xC3 Latin-1 scanner before falling back to `decode_ingress`.
+    if modes.fast_path
+        && let Input::Utf8Bytes(raw) = input
+    {
+        let plan = policy.plan();
+        let certs = &plan.skim.certs;
+        if certs.ascii_label || certs.ascii_prose {
+            let mut dec = crate::stream::StreamDecoder::utf8(ingress_config.bom);
+            if let Some(body) = dec.resolve_bom_slice_utf8(raw) {
+                let total_bytes = u64::try_from(body.len()).unwrap_or(u64::MAX);
+                let max_bytes_ok = plan
+                    .max_limits
+                    .get(Unit::Bytes as usize)
+                    .copied()
+                    .flatten()
+                    .is_none_or(|max| total_bytes <= max);
+                let allow_lf = certs.ascii_prose && !certs.reject_lf;
+                let allow_tab = certs.ascii_source;
+                let allow_latin1 = certs.latin1_c3;
+                let rej_dd = certs.reject_double_space;
+                let rej_sl = certs.reject_space_lf;
+                let rej_outer = certs.reject_outer_ws;
+                let edge_bad = (rej_outer
+                    && (matches!(body.first(), Some(b' ' | b'\n' | b'\t'))
+                        || matches!(body.last(), Some(b' ' | b'\n' | b'\t'))))
+                    || (rej_sl && matches!(body.last(), Some(b' ' | b'\t')));
+                if max_bytes_ok && !edge_bad {
+                    let (full_str, sp) = crate::simd::scan_ascii_span_or_full_str(
+                        body,
+                        allow_lf,
+                        allow_tab,
+                        allow_latin1,
+                        rej_dd,
+                        rej_sl,
+                        false,
+                    );
+                    if let Some(validated) = full_str
+                        && sp.consumed == body.len()
+                        && (!certs.reject_blank || sp.has_non_ws)
+                    {
+                        let vals = [total_bytes, sp.scalars, sp.scalars, sp.scalars];
+                        let mut limits_ok = true;
+                        for (idx, &val) in vals.iter().enumerate() {
+                            if plan
+                                .max_limits
+                                .get(idx)
+                                .copied()
+                                .flatten()
+                                .is_some_and(|max| val > max)
+                                || plan
+                                    .min_limits
+                                    .get(idx)
+                                    .copied()
+                                    .flatten()
+                                    .is_some_and(|min| val < min)
+                            {
+                                limits_ok = false;
+                                break;
+                            }
+                        }
+                        let sig = dec
+                            .consumed_signature()
+                            .and_then(|r| Span::new(ORIGINAL_SOURCE, r.start, r.end));
+                        if limits_ok {
+                            crate::accounting::require_output_bytes(
+                                total_bytes,
+                                options.output_bytes(),
+                            )
+                            .map_err(|ex| options.error(ex))?;
+                            let s = usize::try_from(sp.scalars).unwrap_or(usize::MAX);
+                            return Ok((
+                                Admission::Pass(Accepted::new(
+                                    Cow::Borrowed(validated),
+                                    Counts {
+                                        bytes: body.len(),
+                                        scalars: s,
+                                        utf16_units: s,
+                                        graphemes: s,
+                                        unicode_version: plan.edition.unicode_version(),
+                                    },
+                                    RepairLedger::default(),
+                                    IngressInfo::of(input, sig),
+                                )),
+                                Vec::new(),
+                            ));
+                        }
+                    }
+                    if let Some(body_str) = full_str
+                        && sp.consumed > 0
+                        && sp.consumed < body.len()
+                        && let Ok(decoded_len) = Offset::try_from(body_str.len())
+                    {
+                        let orig_info = input.source_info(ORIGINAL_SOURCE);
+                        let dec_info = SourceInfo::new(
+                            DECODED_SOURCE,
+                            SourceEncoding::Utf8,
+                            OffsetUnit::Bytes,
+                        );
+                        let sig = dec
+                            .consumed_signature()
+                            .and_then(|r| Span::new(ORIGINAL_SOURCE, r.start, r.end));
+                        let text_start = sig.map_or(0, |s| s.end());
+                        if let Some(ingress_map) = IngressMap::utf8_with_signature(
+                            orig_info,
+                            dec_info,
+                            decoded_len,
+                            text_start,
+                        ) {
+                            let start = if sig.is_some() {
+                                Start::Later
+                            } else {
+                                Start::Input
+                            };
+                            let ingress = IngressInfo::of(input, sig);
+                            return match crate::stream::admit::run_whole(
+                                policy,
+                                ingress,
+                                Cow::Borrowed(body_str),
+                                ingress_map,
+                                start,
+                                options,
+                                modes.fast_path,
+                                witnesses,
+                                &mut acct,
+                            ) {
+                                Ok(res) => Ok(res),
+                                Err(ex) => Err(options.error(ex)),
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
     let decoded = match decode_ingress(
         input,
         ingress_config,
@@ -883,6 +1018,29 @@ impl Violations {
 
     pub(crate) const fn found(&self) -> bool {
         self.found > 0
+    }
+
+    /// True iff no further violation starting at or after original byte `orig_start` can enter
+    /// `kept` (and `all` is not being collected).
+    #[inline]
+    pub(crate) fn is_saturated_after(&self, orig_start: u64) -> bool {
+        self.all.is_none()
+            && self.kept.len() >= self.limit
+            && self
+                .kept
+                .peek()
+                .is_some_and(|last| !last.key.whole_field && last.key.start < orig_start)
+    }
+
+    #[inline]
+    pub(crate) fn record_bulk(&mut self, subject: Subject, count: u64) {
+        if count == 0 {
+            return;
+        }
+        if let Some(slot) = self.counts.get_mut(subject.position()) {
+            *slot = slot.saturating_add(count);
+        }
+        self.found = self.found.saturating_add(count);
     }
 
     pub(crate) fn push(&mut self, reason: Reason, location: Loc) -> Result<(), Exhaustion> {

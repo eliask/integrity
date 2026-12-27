@@ -459,6 +459,47 @@ fn class_6_layout_is_described_only() {
     );
 }
 
+#[test]
+fn leading_ascii_indentation_is_not_reported_as_repeated_spaces() {
+    use Reason::*;
+    // Indentation followed by content on the same line: no `repeated-spaces` location,
+    // while the raw `repeated-spaces@1` rule match count stays intact.
+    let indented = run(Medium::File, "a\n  b\n    c\n");
+    assert_eq!(indented.outcome(), Outcome::Clear);
+    assert_eq!(indented.reason_count(RepeatedSpaces), 0);
+    assert_eq!(
+        indented
+            .rule_counts()
+            .find(|&(r, _)| r == RuleId::REPEATED_SPACES_V1)
+            .map(|(_, c)| c),
+        Some(2)
+    );
+    // CRLF before indentation.
+    let crlf_indented = run(Medium::File, "a\r\n    b\n");
+    assert_eq!(crlf_indented.reason_count(RepeatedSpaces), 0);
+    assert_eq!(crlf_indented.reason_count(LineEnding), 1);
+    // Leading spaces at byte 0 followed by content: OuterWhitespace remains, RepeatedSpaces omitted.
+    let at_start = string("  hello");
+    assert_eq!(reasons(&at_start), [OuterWhitespace]);
+    assert!(!mentions(&at_start, RepeatedSpaces));
+    // All-spaces blank line, trailing spaces at EOF, tab/NBSP mixed indent, and interior double space
+    // still report `repeated-spaces`.
+    assert!(mentions(&run(Medium::File, "a\n  \nb"), RepeatedSpaces));
+    assert!(mentions(&run(Medium::File, "a\n  \tb"), RepeatedSpaces));
+    assert!(mentions(
+        &run(Medium::File, "a\n  \u{00A0}b"),
+        RepeatedSpaces
+    ));
+    assert_eq!(
+        run(Medium::File, "a\n  b  c\n").reason_count(RepeatedSpaces),
+        1
+    );
+    assert_eq!(
+        run(Medium::File, "a\n  \u{200B}b\n").reason_count(RepeatedSpaces),
+        0
+    );
+}
+
 /// Whether any location has `reason`, as its primary reason or a secondary one.
 fn mentions(review: &Review, reason: Reason) -> bool {
     review

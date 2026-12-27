@@ -9,6 +9,7 @@ use super::{
     ReviewOutcome, ReviewRequest, TagText, Verdict, WordLetters,
 };
 use crate::admission::{Detail, IngressInfo};
+use crate::describe::ScalarNameCache;
 use crate::inspection::INSPECTION_FORMAT;
 use crate::{Edition, OperationError, Resource};
 
@@ -185,12 +186,13 @@ fn complete_locations(
     ingress_json(out, review.ingress())?;
     let total = review.locations().total();
     let truncated = u64::try_from(items.len()).map_or(true, |n| n < total);
+    let mut name_cache = ScalarNameCache::new(review.edition());
     out.write_str(",\"locations\":{\"items\":[")?;
     for (i, item) in items.iter().enumerate() {
         if i > 0 {
             out.write_char(',')?;
         }
-        location(out, review.edition(), item, ascii)?;
+        location(out, &mut name_cache, item, ascii)?;
     }
     write!(out, "],\"total\":{total},\"truncated\":{truncated}}}")?;
     write!(
@@ -231,7 +233,7 @@ fn complete_locations(
 /// "span":[S,E],"tags":{...}|null,"word":{...}|null}`.
 fn location(
     out: &mut (impl Write + ?Sized),
-    edition: Edition,
+    name_cache: &mut ScalarNameCache,
     location: &ReviewLocation,
     ascii: bool,
 ) -> fmt::Result {
@@ -243,9 +245,9 @@ fn location(
     match location.code_page_readings() {
         Some(readings) => {
             out.write_str("{\"cp850\":")?;
-            scalar_option(out, edition, readings.cp850())?;
+            scalar_option(out, name_cache, readings.cp850())?;
             out.write_str(",\"windows_1252\":")?;
-            scalar_option(out, edition, readings.windows_1252())?;
+            scalar_option(out, name_cache, readings.windows_1252())?;
             out.write_char('}')?;
         }
         None => out.write_str("null")?,
@@ -274,7 +276,7 @@ fn location(
     out.write_str("],\"scalars\":")?;
     detail(out, location.scalars(), |out, &scalar| {
         out.write_str("{\"name\":")?;
-        name(out, edition, scalar)?;
+        name(out, name_cache, scalar)?;
         write!(out, ",\"scalar\":{}}}", u32::from(scalar))
     })?;
     out.write_str(",\"secondary\":")?;
@@ -288,7 +290,7 @@ fn location(
     }
     out.write_str(",\"word\":")?;
     match location.word() {
-        Some(word) => word_letters(out, edition, word)?,
+        Some(word) => word_letters(out, name_cache, word)?,
         None => out.write_str("null")?,
     }
     out.write_char('}')
@@ -326,7 +328,7 @@ fn tag_text(out: &mut (impl Write + ?Sized), tags: &TagText, ascii: bool) -> fmt
 /// "scripts":[...],"span":[S,E]}],"total":N,"truncated":false}}`
 fn word_letters(
     out: &mut (impl Write + ?Sized),
-    edition: Edition,
+    name_cache: &mut ScalarNameCache,
     word: &WordLetters,
 ) -> fmt::Result {
     out.write_str("{\"majority\":")?;
@@ -342,7 +344,7 @@ fn word_letters(
     out.write_str(",\"odd\":")?;
     detail(out, word.odd(), |out, letter: &OddLetter| {
         out.write_str("{\"name\":")?;
-        name(out, edition, letter.scalar())?;
+        name(out, name_cache, letter.scalar())?;
         write!(
             out,
             ",\"scalar\":{},\"scripts\":[",
@@ -428,31 +430,34 @@ impl<W: Write + ?Sized> Write for JsonAsciiBody<'_, W> {
     }
 }
 
-/// A scalar's Unicode name, or its category label, or null, written without allocating.
-fn name(out: &mut (impl Write + ?Sized), edition: Edition, scalar: char) -> fmt::Result {
-    let mut writer = JsonAsciiBody { out, opened: false };
-    if edition
-        .unicode()
-        .write_scalar_display_name(scalar, &mut writer)?
-    {
-        if !writer.opened {
-            writer.out.write_char('"')?;
+/// A scalar's Unicode name, or its category label, or null, cached per distinct scalar.
+fn name(
+    out: &mut (impl Write + ?Sized),
+    name_cache: &mut ScalarNameCache,
+    scalar: char,
+) -> fmt::Result {
+    name_cache.with_display_name(scalar, |opt| match opt {
+        Some(display) => {
+            let mut writer = JsonAsciiBody { out, opened: false };
+            writer.write_str(display)?;
+            if !writer.opened {
+                writer.out.write_char('"')?;
+            }
+            writer.out.write_char('"')
         }
-        writer.out.write_char('"')
-    } else {
-        writer.out.write_str("null")
-    }
+        None => out.write_str("null"),
+    })
 }
 
 fn scalar_option(
     out: &mut (impl Write + ?Sized),
-    edition: Edition,
+    name_cache: &mut ScalarNameCache,
     scalar: Option<char>,
 ) -> fmt::Result {
     match scalar {
         Some(scalar) => {
             out.write_str("{\"name\":")?;
-            name(out, edition, scalar)?;
+            name(out, name_cache, scalar)?;
             write!(out, ",\"scalar\":{}}}", u32::from(scalar))
         }
         None => out.write_str("null"),

@@ -24,17 +24,17 @@ ROOT = Path(__file__).resolve().parents[1]
 # (relative path, required, raw budget bytes, gzip-9 budget bytes)
 # Measured size + 5% headroom, rounded up to 1 KiB.
 BUDGETS: tuple[tuple[str, bool, int, int], ...] = (
-    ("target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", True, 1_457_152, 631_808),
-    ("target/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm", True, 633_856, 246_784),
-    ("target/wasm-simd/wasm32-unknown-unknown/release/text_policy_ffi.wasm", True, 1_444_864, 629_760),
-    ("target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm", True, 628_736, 244_736),
-    ("target/extension-cargo/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm", True, 1_044_480, 399_360),
-    ("target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm", True, 1_243_136, 461_824),
-    ("target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm", True, 1_232_896, 458_752),
-    ("target/extension.zip", True, 591_872, 587_776),
+    ("target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", True, 1_525_760, 658_432),
+    ("target/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm", True, 661_504, 258_048),
+    ("target/wasm-simd/wasm32-unknown-unknown/release/text_policy_ffi.wasm", True, 1_522_688, 657_408),
+    ("target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm", True, 659_456, 257_024),
+    ("target/extension-cargo/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm", True, 1_100_800, 418_816),
+    ("target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm", True, 1_304_576, 483_328),
+    ("target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm", True, 1_296_384, 481_280),
+    ("target/extension.zip", True, 612_352, 606_208),
     ("target/extension/engine/scalar-names-u18.0.0-e18.0-cldr49-r1.bin", True, 415_744, 144_384),
-    ("target/release/text-inspect", False, 3_318_784, 1_546_240),
-    ("target/release/libtext_policy_ffi.so", False, 1_908_736, 927_744),
+    ("target/release/text-inspect", False, 3_471_360, 1_619_968),
+    ("target/release/libtext_policy_ffi.so", False, 2_008_064, 978_944),
 )
 
 

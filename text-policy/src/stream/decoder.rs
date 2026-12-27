@@ -218,6 +218,63 @@ impl StreamDecoder {
         None
     }
 
+    /// Resolve a UTF-8 slice for externally-validated SIMD/skim consumption when `self.carry_len == 0`.
+    /// Returns `Some(body)` if BOM state is already `Done` or resolved in-place without buffering.
+    #[inline]
+    pub(crate) fn resolve_bom_slice_utf8<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
+        if self.encoding != StreamEncoding::Utf8 || self.carry_len != 0 {
+            return None;
+        }
+        match self.bom {
+            BomState::Done => Some(bytes),
+            BomState::Pending { len: 0, .. } => self.resolve_bom_slice(bytes),
+            BomState::Pending { .. } => None,
+        }
+    }
+
+    /// Advance the input byte offset past `len` bytes that have already been strictly validated
+    /// as RFC 3629 UTF-8 by an external SIMD/skim classifier.
+    #[inline]
+    pub(crate) fn advance_valid_utf8(&mut self, len: usize) {
+        self.input_offset = self
+            .input_offset
+            .saturating_add(u64::try_from(len).unwrap_or(u64::MAX));
+    }
+
+    /// Check whether `bytes` contains an immediate RFC 3629 UTF-8 encoding error under the same
+    /// rules as [`Self::decode_utf8`], without advancing decoder state. Used on cold error paths
+    /// so `InvalidEncoding` takes precedence over a tight storage cap when a fast prefix fails
+    /// before reaching the invalid byte.
+    pub(crate) fn check_utf8_error(&self, bytes: &[u8]) -> Option<StreamEncodingFailure> {
+        if self.encoding != StreamEncoding::Utf8 || self.carry_len != 0 || bytes.is_empty() {
+            return None;
+        }
+        crate::scan_meter::examined!(bytes.len());
+        let split = utf8_trailing_split(bytes);
+        let head = bytes.get(..split).unwrap_or(&[]);
+        if !head.is_empty()
+            && let Err(err) = std::str::from_utf8(head)
+        {
+            let (start, end) = classify_utf8_error_at(bytes, err.valid_up_to());
+            return Some(StreamEncodingFailure::new(
+                self.input_offset.saturating_add(start as u64),
+                self.input_offset.saturating_add(end as u64),
+                EncodingErrorKind::InvalidUtf8,
+            ));
+        }
+        let tail = bytes.get(split..).unwrap_or(&[]);
+        if !tail.is_empty() && !is_valid_utf8_prefix(tail) {
+            let (start, end) = classify_utf8_error_at(tail, 0);
+            let base = self.input_offset.saturating_add(split as u64);
+            return Some(StreamEncodingFailure::new(
+                base.saturating_add(start as u64),
+                base.saturating_add(end as u64),
+                EncodingErrorKind::InvalidUtf8,
+            ));
+        }
+        None
+    }
+
     /// Fallible variant of [`Self::feed`] shared by both streaming and whole-text ingress.
     pub(crate) fn try_feed<E>(
         &mut self,
@@ -382,6 +439,7 @@ impl StreamDecoder {
     ) -> Result<(&str, Option<Range<u64>>), (StreamEncodingFailure, Option<Range<u64>>)> {
         let mut decoder = Self::utf8(bom);
         if bom == BomMode::Text {
+            crate::scan_meter::examined!(bytes.len());
             return match std::str::from_utf8(bytes) {
                 Ok(text) => Ok((text, None)),
                 Err(err) => {
@@ -399,6 +457,7 @@ impl StreamDecoder {
         }
         if let Some(body) = decoder.resolve_bom_slice(bytes) {
             let sig = decoder.consumed_signature();
+            crate::scan_meter::examined!(body.len());
             return match std::str::from_utf8(body) {
                 Ok(text) => Ok((text, sig)),
                 Err(err) => {
@@ -435,6 +494,7 @@ impl StreamDecoder {
             .as_ref()
             .map_or(0, |r| usize::try_from(r.end).unwrap_or(0));
         let body = bytes.get(start..).unwrap_or(&[]);
+        crate::scan_meter::examined!(body.len());
         match std::str::from_utf8(body) {
             Ok(text) => Ok((text, sig)),
             Err(err) => {
@@ -501,6 +561,7 @@ impl StreamDecoder {
                 bytes = bytes.get(1..).unwrap_or(&[]);
             }
             let seq = self.carry.get(..expected).unwrap_or(&[]);
+            crate::scan_meter::examined!(seq.len());
             let s = std::str::from_utf8(seq).map_err(|_| {
                 let (start, end) = classify_utf8_error_at(seq, 0);
                 DecodeError::Encoding(StreamEncodingFailure::new(
@@ -520,6 +581,7 @@ impl StreamDecoder {
 
         let split = utf8_trailing_split(bytes);
         let head = bytes.get(..split).unwrap_or(&[]);
+        crate::scan_meter::examined!(bytes.len());
         if !head.is_empty() {
             match std::str::from_utf8(head) {
                 Ok(text) => {
@@ -583,6 +645,7 @@ impl StreamDecoder {
         }
 
         while !bytes.is_empty() {
+            crate::scan_meter::examined!(2);
             let (b0, b1) = match self.odd_byte {
                 Some(prev) => {
                     let Some(&next) = bytes.first() else {

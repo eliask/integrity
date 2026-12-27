@@ -67,6 +67,14 @@ mod policy;
 mod policy_string;
 #[forbid(unsafe_code)]
 mod profile;
+// Fuzz targets read the restart guard's count; nothing else outside the crate does.
+#[doc(hidden)]
+#[forbid(unsafe_code)]
+#[cfg(feature = "unstable-fuzz-oracle")]
+pub mod scan_meter;
+#[forbid(unsafe_code)]
+#[cfg(not(feature = "unstable-fuzz-oracle"))]
+mod scan_meter;
 // The command, the tests and the debugger include this file too.
 #[forbid(unsafe_code)]
 #[allow(dead_code)]

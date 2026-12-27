@@ -1135,3 +1135,158 @@ fn span_executor_boundaries_and_latin1_c3_parity() {
         }
     }
 }
+
+// label@1's invisibles@1 needs both data features.
+#[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+#[test]
+fn label_saturated_bulk_matches_unskimmed() {
+    use std::fmt::Write as _;
+    let mut clean_lines = String::new();
+    let mut json_like = String::new();
+    let mut tabs_and_latin1 = String::new();
+    for i in 0..80 {
+        let _ = writeln!(clean_lines, "line number {i} with plain ascii words");
+        let _ = writeln!(
+            json_like,
+            "  {{\n    \"key_{i}\": \"val {i}\",\n      \"n\": {i}\n  }},"
+        );
+        let _ = writeln!(
+            tabs_and_latin1,
+            "\titem\t\t{i} \u{00E4}\u{00F6} \u{00D7}\u{00F7} tail  "
+        );
+    }
+    let mut nbsp_and_dash = String::new();
+    for i in 0..80 {
+        let _ = writeln!(
+            nbsp_and_dash,
+            "  row {i} \u{00A0} word \u{2013} next \u{00E4}nd tail"
+        );
+    }
+    let with_bom = format!("\u{FEFF}{json_like}");
+    let with_trailing = format!("{clean_lines}   \n\n");
+    let texts = [
+        ("clean_lines", clean_lines.as_str()),
+        ("json_like", json_like.as_str()),
+        ("tabs_and_latin1", tabs_and_latin1.as_str()),
+        ("nbsp_and_dash", nbsp_and_dash.as_str()),
+        ("with_bom", with_bom.as_str()),
+        ("with_trailing", with_trailing.as_str()),
+    ];
+
+    let ed = Edition::U18_0_2026;
+    let label = Policy::parse_or_expand("label@1", ed).unwrap();
+    let custom_policies = [
+        ("label@1", label.clone()),
+        (
+            "label+controls_all",
+            PolicyBuilder::new(ed)
+                .action(RuleId::LINE_BREAKS_V1, Action::Reject)
+                .action(RuleId::CONTROLS_V1, Action::Reject)
+                .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+                .build()
+                .unwrap(),
+        ),
+        (
+            "label_rs_permit",
+            label
+                .clone()
+                .into_builder()
+                .action(RuleId::REPEATED_SPACES_V1, Action::Permit)
+                .build()
+                .unwrap(),
+        ),
+        (
+            "label_ctrl_permit",
+            label
+                .clone()
+                .into_builder()
+                .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Permit)
+                .build()
+                .unwrap(),
+        ),
+        (
+            "label+line_end_ws_repair",
+            label
+                .clone()
+                .into_builder()
+                .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+                .build()
+                .unwrap(),
+        ),
+        (
+            "label+line_end_ws",
+            label
+                .clone()
+                .into_builder()
+                .action(RuleId::LINE_END_WHITESPACE_V1, Action::Reject)
+                .build()
+                .unwrap(),
+        ),
+    ];
+
+    let opts = Options::for_max_input(16384)
+        .with_output_bytes(16384)
+        .with_diagnostic(true);
+    let opts_nodiag = Options::for_max_input(16384).with_output_bytes(16384);
+
+    for (pname, policy) in &custom_policies {
+        for (tname, text) in &texts {
+            for (dname, o) in [("diag", &opts), ("nodiag", &opts_nodiag)] {
+                let exp_res =
+                    admit_with_modes(policy, Input::from(*text), o, Modes { fast_path: false })
+                        .unwrap();
+                let fast_res = admit_with_modes(policy, Input::from(*text), o, Modes::ALL).unwrap();
+                assert_eq!(
+                    whole_record(&fast_res),
+                    whole_record(&exp_res),
+                    "whole mismatch policy={pname} text={tname} {dname}"
+                );
+                let exp_diag = match &exp_res {
+                    Admission::Refuse(r) => r.diagnostic().map(|d| d.text().to_owned()),
+                    Admission::Pass(_) => None,
+                };
+                let fast_diag = match &fast_res {
+                    Admission::Refuse(r) => r.diagnostic().map(|d| d.text().to_owned()),
+                    Admission::Pass(_) => None,
+                };
+                assert_eq!(
+                    fast_diag, exp_diag,
+                    "diagnostic mismatch policy={pname} text={tname} {dname}"
+                );
+            }
+
+            let exp_nodiag = whole_record(
+                &admit_with_modes(
+                    policy,
+                    Input::from(*text),
+                    &opts_nodiag,
+                    Modes { fast_path: false },
+                )
+                .unwrap(),
+            );
+            let b = text.as_bytes();
+            for chunk_size in [1usize, 7, 13, 64, 257] {
+                let mut output = Vec::new();
+                let mut sink = |chunk: &str| -> Result<(), OperationError> {
+                    output.extend_from_slice(chunk.as_bytes());
+                    Ok(())
+                };
+                let mut s = AdmitStream::new(
+                    policy,
+                    StreamEncoding::Utf8,
+                    StreamOptions::new(),
+                    &mut sink,
+                );
+                for chunk in b.chunks(chunk_size) {
+                    s.feed(chunk).unwrap();
+                }
+                let admission = s.finish().unwrap();
+                assert_eq!(
+                    stream_record(&admission, output),
+                    exp_nodiag,
+                    "stream mismatch policy={pname} text={tname} chunk={chunk_size}"
+                );
+            }
+        }
+    }
+}

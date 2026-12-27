@@ -436,6 +436,21 @@ impl MixedScriptWordsMachine {
     pub(crate) fn seed_boring_word(&mut self, w: crate::compiled_skim::BoringWord) {
         use crate::compiled_skim::{SG_HAN, SG_KANA};
         let cache = sg_cache_for(self.edition, self.word_script_groups);
+        if w.failed {
+            let idx = usize::from(w.sg);
+            let Some(&s) = cache.scripts.get(idx) else {
+                return;
+            };
+            self.word = Some(WordState {
+                start: w.start,
+                last_end: w.last_end,
+                possible_scripts: None,
+                possible_groups: 0,
+                failed: true,
+                latest: Some(s),
+            });
+            return;
+        }
         let (possible_scripts, possible_groups, latest) = match w.sg {
             SG_HAN | SG_KANA => {
                 let mut ps = ScriptSet::EMPTY;
@@ -507,6 +522,40 @@ impl MixedScriptWordsMachine {
         }
         let w = self.word?;
         if w.failed {
+            let latest = w.latest?;
+            if latest == self.latin {
+                return Some(BoringWord::failed(w.start, w.last_end, SG_LATIN));
+            }
+            let cache = sg_cache_for(self.edition, self.word_script_groups);
+            for sg in [
+                SG_CYRILLIC,
+                SG_GREEK,
+                SG_ARAB_JOIN,
+                SG_DEVA,
+                SG_BENG,
+                SG_THAI,
+                SG_KHMR,
+                SG_HEBR,
+                SG_TIBT,
+                SG_ETHI,
+                SG_MYMR,
+                SG_HANG,
+                SG_TAML,
+                SG_MLYM,
+                SG_KNDA,
+                SG_TELU,
+                SG_SINH,
+                SG_GUJR,
+                SG_GURU,
+                SG_ORYA,
+                SG_GEOR,
+                SG_ARMN,
+                SG_LAOO,
+            ] {
+                if cache.scripts.get(usize::from(sg)) == Some(&latest) {
+                    return Some(BoringWord::failed(w.start, w.last_end, sg));
+                }
+            }
             return None;
         }
         let ps = w.possible_scripts?;

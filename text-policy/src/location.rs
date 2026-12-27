@@ -349,6 +349,11 @@ impl IngressMap {
         })
     }
 
+    #[inline]
+    pub(crate) const fn is_utf8_identity(&self) -> bool {
+        self.unit == 0 && self.signature_len == 0
+    }
+
     /// Start an incremental [`IngressMapBuilder`] for a UTF-16 original.
     pub(crate) fn builder(
         original: SourceInfo,

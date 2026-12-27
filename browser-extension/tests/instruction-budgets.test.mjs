@@ -52,31 +52,31 @@ const LABEL_12B = "Hello, world";
 // WebAssembly SIMD runs fewer instructions on prose and source (a SIMD instruction counts as one),
 // so it has budgets of its own.
 const BASELINE_BUDGETS = {
-  clean_ascii_admit: 1_337_000n,
-  clean_ascii_review: 1_436_000n,
-  finnish_self_admit: 424_000n,
-  finnish_self_review: 478_000n,
-  multilingual_self_admit: 1_029_000n,
-  multilingual_self_review: 1_178_000n,
+  clean_ascii_admit: 1_155_000n,
+  clean_ascii_review: 1_257_000n,
+  finnish_self_admit: 295_000n,
+  finnish_self_review: 353_000n,
+  multilingual_self_admit: 917_000n,
+  multilingual_self_review: 825_000n,
   label_12b_per_call: 10_000n,
   finding_dense_admit: 79_331_000n,
-  finding_dense_review: 79_518_000n,
+  finding_dense_review: 61_306_000n,
   flores_finnish_admit: 2_232_000n,
-  flores_multilingual_admit: 6_099_000n,
+  flores_multilingual_admit: 5_431_000n,
 };
 
 const SIMD_BUDGETS = {
-  clean_ascii_admit: 918_000n,
-  clean_ascii_review: 962_000n,
-  finnish_self_admit: 255_000n,
-  finnish_self_review: 302_000n,
-  multilingual_self_admit: 1_004_000n,
-  multilingual_self_review: 1_152_000n,
+  clean_ascii_admit: 727_000n,
+  clean_ascii_review: 725_000n,
+  finnish_self_admit: 125_000n,
+  finnish_self_review: 168_000n,
+  multilingual_self_admit: 860_000n,
+  multilingual_self_review: 764_000n,
   label_12b_per_call: 10_000n,
   finding_dense_admit: 78_635_000n,
-  finding_dense_review: 78_904_000n,
-  flores_finnish_admit: 1_338_000n,
-  flores_multilingual_admit: 5_922_000n,
+  finding_dense_review: 60_605_000n,
+  flores_finnish_admit: 1_334_000n,
+  flores_multilingual_admit: 5_073_000n,
 };
 
 function checkBudget(name, measured, budget) {

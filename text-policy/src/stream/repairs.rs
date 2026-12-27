@@ -577,7 +577,7 @@ pub(crate) struct PasteDebrisRepair {
     nj_debris_side: Option<char>,
     zwsp_before: Option<char>,
     zwsp_seen: bool,
-    inline: [DebrisItem; 8],
+    inline: [DebrisItem; 2],
     inline_len: usize,
     overflow: Vec<DebrisItem>,
     overflow_head: usize,
@@ -608,7 +608,7 @@ impl PasteDebrisRepair {
                 start: 0,
                 scalar: '\0',
                 count: 0,
-            }; 8],
+            }; 2],
             inline_len: 0,
             overflow: Vec::new(),
             overflow_head: 0,
@@ -1351,7 +1351,7 @@ struct WsRun {
 struct RleWsBuffer {
     start: u64,
     end: u64,
-    inline: [WsRun; 8],
+    inline: [WsRun; 2],
     inline_len: usize,
     overflow: String,
     overflow_cap: usize,
@@ -1365,7 +1365,7 @@ impl RleWsBuffer {
             inline: [WsRun {
                 scalar: ' ',
                 count: 0,
-            }; 8],
+            }; 2],
             inline_len: 0,
             overflow: String::new(),
             overflow_cap: 0,
@@ -2019,7 +2019,7 @@ pub(crate) enum PrelimRepair {
     Cr(CrRepair),
     SoftHyphens,
     DirectionMarks,
-    PasteDebris(PasteDebrisRepair),
+    PasteDebris,
     WordJoiners(WordJoinersRepair),
     SpaceVariants(SpaceVariantsRepair),
     HyphenVariants,
@@ -2029,14 +2029,12 @@ pub(crate) enum PrelimRepair {
 }
 
 impl PrelimRepair {
-    pub(crate) fn new(edition: Edition, rule: RuleId, start_mode: Start) -> Option<Self> {
+    pub(crate) fn new(edition: Edition, rule: RuleId, _start_mode: Start) -> Option<Self> {
         Some(match rule {
             RuleId::CR_V1 => Self::Cr(CrRepair::new()),
             RuleId::SOFT_HYPHENS_V1 => Self::SoftHyphens,
             RuleId::DIRECTION_MARKS_V1 => Self::DirectionMarks,
-            RuleId::PASTE_DEBRIS_V1 => {
-                Self::PasteDebris(PasteDebrisRepair::new(edition, start_mode))
-            }
+            RuleId::PASTE_DEBRIS_V1 => Self::PasteDebris,
             RuleId::WORD_JOINERS_V1 => Self::WordJoiners(WordJoinersRepair::new(edition)),
             RuleId::SPACE_VARIANTS_V1 => Self::SpaceVariants(SpaceVariantsRepair::new(edition)),
             RuleId::HYPHEN_VARIANTS_V1 => Self::HyphenVariants,
@@ -2050,10 +2048,10 @@ impl PrelimRepair {
     }
 
     #[inline]
-    pub(crate) fn is_idle(&self) -> bool {
+    pub(crate) fn is_idle(&self, paste_debris: Option<&PasteDebrisRepair>) -> bool {
         match self {
             Self::Cr(m) => m.is_idle(),
-            Self::PasteDebris(m) => m.is_idle(),
+            Self::PasteDebris => paste_debris.is_none_or(PasteDebrisRepair::is_idle),
             Self::WordJoiners(m) => m.is_idle(),
             Self::SpaceVariants(m) => m.is_idle(),
             Self::LineEndWhitespace(m) => m.is_idle(),
@@ -2067,6 +2065,7 @@ impl PrelimRepair {
 
     pub(crate) fn push_scalar(
         &mut self,
+        paste_debris: &mut Option<PasteDebrisRepair>,
         scalar: char,
         facts: ScalarFacts,
         in_start: u64,
@@ -2092,7 +2091,13 @@ impl PrelimRepair {
                     emit_keep_char(in_start, scalar, acct, emit)
                 }
             }
-            Self::PasteDebris(m) => m.push_scalar(scalar, in_start, in_end, acct, emit),
+            Self::PasteDebris => {
+                if let Some(m) = paste_debris.as_mut() {
+                    m.push_scalar(scalar, in_start, in_end, acct, emit)
+                } else {
+                    emit_keep_char(in_start, scalar, acct, emit)
+                }
+            }
             Self::WordJoiners(m) => m.push_scalar(scalar, in_start, in_end, acct, emit),
             Self::SpaceVariants(m) => {
                 m.push_scalar(scalar, in_start, in_end, ctx_prev_non_mark, acct, emit)
@@ -2127,13 +2132,20 @@ impl PrelimRepair {
 
     pub(crate) fn finish(
         &mut self,
+        paste_debris: &mut Option<PasteDebrisRepair>,
         acct: &mut Accounting<'_>,
         emit: &mut RepairSink<'_>,
         on_conflict: &mut ConflictCallback<'_>,
     ) -> Result<(), Exhaustion> {
         match self {
             Self::Cr(m) => m.finish(acct, emit),
-            Self::PasteDebris(m) => m.finish(acct, emit),
+            Self::PasteDebris => {
+                if let Some(m) = paste_debris.as_mut() {
+                    m.finish(acct, emit)
+                } else {
+                    Ok(())
+                }
+            }
             Self::WordJoiners(m) => m.finish(acct, emit),
             Self::SpaceVariants(m) => m.finish(acct, emit),
             Self::LineEndWhitespace(m) => m.finish(acct, emit, on_conflict),
@@ -2145,9 +2157,17 @@ impl PrelimRepair {
         }
     }
 
-    pub(crate) fn release(&mut self, acct: &mut Accounting<'_>) {
+    pub(crate) fn release(
+        &mut self,
+        paste_debris: &mut Option<PasteDebrisRepair>,
+        acct: &mut Accounting<'_>,
+    ) {
         match self {
-            Self::PasteDebris(m) => m.release(acct),
+            Self::PasteDebris => {
+                if let Some(m) = paste_debris.as_mut() {
+                    m.release(acct);
+                }
+            }
             Self::LineEndWhitespace(m) => m.release(acct),
             Self::OuterWhitespace(m) => m.release(acct),
             _ => {}

@@ -540,3 +540,4 @@ field/prose@1:latin-text@1 scalars=d6c1a1a40b1e REPERTOIRE (shared adds U+2015, 
 field/prose@1:latin-text@1 contexts=8ba4fe96d0a7 REPERTOIRE (shared adds U+2015, U+2264, U+2265) and Zs edge trimming (line-end-whitespace@1 trims TAB and Zs except U+1680)
 refusal/prose@1:latin-text@1 scalars=9a033e9de42a REPERTOIRE (conditional delegation; shared adds U+2015, U+2264, U+2265) and Zs edge trimming (U+000B, U+000C, U+0085, U+1680, U+2028, U+2029 remain refused)
 refusal/prose@1:latin-text@1 contexts=4faeae3f52bc REPERTOIRE (conditional delegation; shared adds U+2015, U+2264, U+2265) and Zs edge trimming (U+000B, U+000C, U+0085, U+1680, U+2028, U+2029 remain refused)
+review texts=6418b39afaec review@1 excludes line-leading pure ASCII U+0020 indentation (column 1, followed by non-whitespace non-line-break content) from repeated-spaces locations; raw repeated-spaces@1 rule match counts and all policy rules/presets are unchanged
