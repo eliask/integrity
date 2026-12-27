@@ -2384,6 +2384,7 @@ struct ReviewState {
     outer_ws_start: Option<StartInfo>,
     line_end_ws_start: Option<StartInfo>,
     repeated_spaces_start: Option<StartInfo>,
+    repeated_spaces_all_ascii_space: bool,
     detached_marks_start: Option<StartInfo>,
     excessive_marks_start: Option<StartInfo>,
     non_nfc_start: Option<StartInfo>,
@@ -2614,6 +2615,7 @@ impl ReviewStream {
                 outer_ws_start: None,
                 line_end_ws_start: None,
                 repeated_spaces_start: None,
+                repeated_spaces_all_ascii_space: false,
                 detached_marks_start: None,
                 excessive_marks_start: None,
                 non_nfc_start: None,
@@ -3220,6 +3222,7 @@ impl ReviewStream {
                     prev_non_mark,
                     prev_non_mark_is_letter,
                     prev_non_mark_is_non_cjk_ld,
+                    Some(scalar),
                     false,
                     a,
                 )
@@ -3439,6 +3442,7 @@ impl ReviewStream {
                     prev_non_mark,
                     prev_non_mark_is_letter,
                     prev_non_mark_is_non_cjk_ld,
+                    None,
                     true,
                     a,
                 )
@@ -3698,6 +3702,12 @@ impl ReviewState {
         let scale = self.orig_unit_scale;
         let count_u64 = res.scalars;
         let lf_total = res.lf_count;
+        if res.leading_indent_runs > 0 {
+            let src = source_of(RuleId::REPEATED_SPACES_V1) as usize;
+            if let Some(slot) = self.rule_counts.get_mut(src) {
+                *slot = slot.saturating_add(res.leading_indent_runs);
+            }
+        }
         let prev_line = self.line;
         let prev_col = self.column;
         let (new_line, new_col) = if lf_total > 0 {
@@ -4140,8 +4150,12 @@ impl ReviewState {
 
         if prev.repeated_spaces.map(|(s, _)| s) != post.repeated_spaces.map(|(s, _)| s) {
             self.repeated_spaces_start = post.repeated_spaces.map(|_| StartInfo::from_snap(snap));
+            self.repeated_spaces_all_ascii_space = post.repeated_spaces.is_some() && scalar == ' ';
         } else if let Some(info) = &mut self.repeated_spaces_start {
             info.push_scalar(scalar);
+            if scalar != ' ' {
+                self.repeated_spaces_all_ascii_space = false;
+            }
         }
 
         if prev.detached_marks != post.detached_marks {
@@ -4526,12 +4540,32 @@ impl ReviewState {
         prev_non_mark: Option<char>,
         prev_non_mark_is_letter: bool,
         prev_non_mark_is_non_cjk_ld: bool,
+        trigger_scalar: Option<char>,
         eof: bool,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
         let source = source_of(rule);
         if (source as usize) < RULES.len() {
             self.rule_counts[source as usize] = self.rule_counts[source as usize].saturating_add(1);
+        }
+
+        // Line-leading pure ASCII indentation (2+ U+0020 starting at column 1, followed by
+        // non-whitespace, non-line-break content) is layout, not a `repeated-spaces` review
+        // location. The raw `repeated-spaces@1` rule match count above is unchanged.
+        if rule == RuleId::REPEATED_SPACES_V1
+            && !eof
+            && let Some(next_ch) = trigger_scalar
+            && !crate::matchers::context::is_line_break(next_ch)
+            && self.repeated_spaces_all_ascii_space
+            && self
+                .repeated_spaces_start
+                .as_ref()
+                .is_some_and(|si| si.column == 1)
+        {
+            self.repeated_spaces_start = None;
+            self.repeated_spaces_all_ascii_space = false;
+            self.open_wide_tracks[2] = None;
+            return Ok(());
         }
 
         // The next event of a run of one rule on copies of one scalar makes its finding from the
@@ -6662,5 +6696,80 @@ mod review_surface_parity {
             REVIEW_MID_WORD_CONT_HITS.load(Relaxed) > 0,
             "expected REVIEW_MID_WORD_CONT_HITS > 0"
         );
+    }
+
+    #[test]
+    fn leading_indentation_parity_across_splits_and_encodings() {
+        let cases: &[&str] = &[
+            "a\n  b",
+            "a\r\n    b",
+            "  hello",
+            "   ",
+            "a\n  \nb",
+            "a\n\t  b",
+            "a\n  \tb",
+            "a\n  \u{00A0}b",
+            "a\n  b  c",
+            "a\n  \u{200B}b",
+            "a\n  \u{00E4}b",
+            "a\n  \u{0430}b",
+            "a\n  \u{4E2D}b",
+            "a\n  \u{0E1E}b",
+            "a\n  \u{2014}b",
+            "a\n  \u{0E1E}\n  \u{2014}\n  \u{0430}\n  \u{0628}\n  \u{4E2D}\n  \u{AC00}\n",
+            "{\n  \"k\": \"v\",\n    \"n\": [\n      1,\n      2\n    ]\n}\n",
+        ];
+        let long_json = format!(
+            "{{\n  \"a\": \"{}\",\n    \"b\": \"{}\",\n      \"c\": \"{}\"\n}}\n",
+            "x".repeat(40),
+            "y".repeat(50),
+            "z".repeat(40)
+        );
+        let mut all: Vec<&str> = cases.to_vec();
+        all.push(&long_json);
+        let long_sp = format!("a\n{}x\n{}y  z\n", " ".repeat(40), " ".repeat(70));
+        all.push(&long_sp);
+        let all_ws_eof = format!("a\n{}", " ".repeat(40));
+        all.push(&all_ws_eof);
+        let blank_long = format!("a\n{}\nb", " ".repeat(40));
+        all.push(&blank_long);
+
+        for &text in &all {
+            for &enc in &[
+                StreamEncoding::Utf8,
+                StreamEncoding::Utf16Le,
+                StreamEncoding::Utf16Be,
+            ] {
+                let expected = run_review_stream(text, enc, &[], false);
+                let got = run_review_stream(text, enc, &[], true);
+                assert_eq!(
+                    got, expected,
+                    "indent whole parity enc={enc:?} text={text:?}"
+                );
+                for &pat in &[
+                    &[1usize][..],
+                    &[2][..],
+                    &[3][..],
+                    &[4][..],
+                    &[13][..],
+                    &[32][..],
+                ] {
+                    let got_c = run_review_stream(text, enc, pat, true);
+                    assert_eq!(
+                        got_c, expected,
+                        "indent chunk parity enc={enc:?} pat={pat:?} text={text:?}"
+                    );
+                }
+            }
+        }
+        // Raw rule match counts MUST equal the unskimmed path and still count leading spaces.
+        let r = run_review_stream("a\n  b\n    c\n", StreamEncoding::Utf8, &[], true);
+        assert_eq!(r.reason_count(Reason::RepeatedSpaces), 0);
+        let raw_rs = r
+            .rule_counts()
+            .find(|&(rule, _)| rule == RuleId::REPEATED_SPACES_V1)
+            .map(|(_, c)| c)
+            .unwrap_or(0);
+        assert_eq!(raw_rs, 2);
     }
 }

@@ -160,6 +160,7 @@ pub(crate) struct BoringRunResult {
     pub(crate) scalars: u64,
     pub(crate) graphemes: u64,
     pub(crate) lf_count: u64,
+    pub(crate) leading_indent_runs: u64,
     pub(crate) seen_non_ws: bool,
     pub(crate) tail: Option<BoringTailCtx>,
     pub(crate) word: Option<BoringWord>,
@@ -172,6 +173,7 @@ impl BoringRunResult {
         scalars: 0,
         graphemes: 0,
         lf_count: 0,
+        leading_indent_runs: 0,
         seen_non_ws: false,
         tail: None,
         word: None,
@@ -241,6 +243,9 @@ pub(crate) struct SimdCerts {
     pub(crate) has_prelim_repairs: bool,
     /// Policy repairs `non-nfc@1`.
     pub(crate) repair_nfc: bool,
+    /// Review-only: treat line-leading `U+0020` runs followed by non-whitespace, non-LF content as
+    /// layout indentation rather than `repeated-spaces` locations (raw rule counts unchanged).
+    pub(crate) allow_leading_indent: bool,
 }
 
 /// Compatibility bitmask between script groups for `mixed-script-words@1` (fork-free subset).
@@ -535,6 +540,7 @@ fn derive_certs(raw: &[u8], flags: &RuleFlags) -> SimdCerts {
             || flags.check_detached_marks,
         has_prelim_repairs: flags.has_prelim_repairs,
         repair_nfc: flags.repair_nfc,
+        allow_leading_indent: flags.review_mode && flags.check_repeated_sp && !flags.check_lf,
     }
 }
 
@@ -616,6 +622,7 @@ struct SkimState {
     scalars: u64,
     graphemes: u64,
     lf_count: u64,
+    leading_indent_runs: u64,
     prev_sp: bool,
     seen_non_ws: bool,
     last_was_base_letter: bool,
@@ -672,6 +679,7 @@ impl CompiledSkim {
             backup_emoji_ascii: false,
             has_prelim_repairs: false,
             repair_nfc: false,
+            allow_leading_indent: false,
         },
     };
 
@@ -723,6 +731,7 @@ impl CompiledSkim {
                         || certs.check_detached_marks,
                     has_prelim_repairs: certs.has_prelim_repairs,
                     repair_nfc: certs.repair_nfc,
+                    allow_leading_indent: false,
                 };
                 if preset == PresetId::LABEL_V1 {
                     raw_certs.ascii_prose = false;
@@ -794,6 +803,7 @@ impl CompiledSkim {
                         backup_emoji_ascii: true,
                         has_prelim_repairs: flags.has_prelim_repairs,
                         repair_nfc: false,
+                        allow_leading_indent: true,
                     },
                 };
             }
@@ -1637,6 +1647,7 @@ impl CompiledSkim {
         st: SkimState,
         at_eof: bool,
         base_dec: usize,
+        prev_char: Option<char>,
         prior_word: Option<BoringWord>,
     ) -> BoringRunResult {
         if st.i == 0 {
@@ -1650,6 +1661,7 @@ impl CompiledSkim {
         let mut scalars = st.scalars;
         let mut graphemes = st.graphemes;
         let mut lf_count = st.lf_count;
+        let mut leading_indent_runs = st.leading_indent_runs;
         let mut seen_non_ws = st.seen_non_ws;
         let mut word = st.word;
 
@@ -1752,6 +1764,37 @@ impl CompiledSkim {
             if check_mixed {
                 word = self.recompute_word_at_end(edition, bytes, base_dec, end, prior_word);
             }
+            if leading_indent_runs > 0 {
+                // Subtract any line-leading space run (>= 2 U+0020) whose terminating non-space
+                // non-LF byte fell inside the backed-up suffix `end..raw_end`.
+                let mut prev_is_sp = end > 0 && bytes.get(end - 1) == Some(&b' ');
+                for p in end..raw_end {
+                    let Some(&b) = bytes.get(p) else {
+                        break;
+                    };
+                    if b == b' ' {
+                        prev_is_sp = true;
+                        continue;
+                    }
+                    if b != b'\n' && b != b'\t' && prev_is_sp {
+                        let mut s = p;
+                        let mut sp_count = 0usize;
+                        while s > 0 && bytes.get(s - 1) == Some(&b' ') {
+                            s -= 1;
+                            sp_count += 1;
+                        }
+                        let at_bol = if s > 0 {
+                            bytes.get(s - 1) == Some(&b'\n')
+                        } else {
+                            base_dec > 0 && prev_char == Some('\n')
+                        };
+                        if at_bol && sp_count >= 2 {
+                            leading_indent_runs = leading_indent_runs.saturating_sub(1);
+                        }
+                    }
+                    prev_is_sp = false;
+                }
+            }
         }
 
         if !at_eof {
@@ -1766,6 +1809,7 @@ impl CompiledSkim {
             scalars,
             graphemes,
             lf_count,
+            leading_indent_runs,
             seen_non_ws,
             tail,
             word,
@@ -1824,6 +1868,7 @@ impl CompiledSkim {
             scalars: 0,
             graphemes: 0,
             lf_count: 0,
+            leading_indent_runs: 0,
             prev_sp: prev_char.is_some_and(|c| c == ' ' || c == '\t'),
             seen_non_ws: !at_start,
             last_was_base_letter: false,
@@ -1844,6 +1889,7 @@ impl CompiledSkim {
         let mut scalars = st.scalars;
         let mut graphemes = st.graphemes;
         let mut lf_count = st.lf_count;
+        let mut leading_indent_runs = st.leading_indent_runs;
         let mut prev_sp = st.prev_sp;
         let mut seen_non_ws = st.seen_non_ws;
         let mut last_was_base_letter = st.last_was_base_letter;
@@ -1856,8 +1902,12 @@ impl CompiledSkim {
         let mut word = st.word;
         let mut ascii_bulk_dirty = st.ascii_bulk_dirty;
         let mut used_fast_script = st.used_fast_script;
+        let mut pending_lead_indent = false;
 
         'outer: while let Some(&b0) = bytes.get(i) {
+            if pending_lead_indent && b0 < 0x80 {
+                pending_lead_indent = false;
+            }
             // 1. Unified fast ASCII + certified Latin-1 (0xC3) SWAR span loop.
             let enter_latin1 = b0 == 0xC3
                 && certs.latin1_c3
@@ -1943,9 +1993,27 @@ impl CompiledSkim {
                         && !(at_start && i == 0 && rej_outer && matches!(b, b' ' | b'\n' | b'\t'))
                     {
                         let rem = bytes.get(i..).unwrap_or(&[]);
-                        let sp = crate::simd::scan_ascii_span(
-                            rem, allow_lf, allow_tab, latin1_ok, rej_dd, rej_sl, prev_sp,
-                        );
+                        let (sp, li_runs) =
+                            if certs.allow_leading_indent && !allow_tab && allow_lf && rej_dd {
+                                let prev_lf = if i > 0 {
+                                    bytes.get(i - 1) == Some(&b'\n')
+                                } else {
+                                    !at_start && prev_char == Some('\n')
+                                };
+                                let r = crate::simd::scan_ascii_span_indent(
+                                    rem, allow_lf, false, latin1_ok, rej_dd, rej_sl, prev_sp,
+                                    prev_lf,
+                                );
+                                (r.span, r.leading_indent_runs)
+                            } else {
+                                (
+                                    crate::simd::scan_ascii_span(
+                                        rem, allow_lf, allow_tab, latin1_ok, rej_dd, rej_sl,
+                                        prev_sp,
+                                    ),
+                                    0,
+                                )
+                            };
                         if sp.consumed > 0 {
                             #[cfg(test)]
                             if u64::try_from(sp.consumed).unwrap_or(u64::MAX) != sp.scalars {
@@ -1955,7 +2023,25 @@ impl CompiledSkim {
                             i += sp.consumed;
                             ascii_scalars += sp.scalars;
                             lf_count = lf_count.saturating_add(sp.lf_count);
+                            leading_indent_runs = leading_indent_runs.saturating_add(li_runs);
                             prev_sp = sp.end_sp;
+                            if certs.allow_leading_indent
+                                && sp.end_sp
+                                && bytes.get(i).is_some_and(|&nb| nb >= 0x80)
+                            {
+                                let mut s = i;
+                                while s > 0 && bytes.get(s - 1) == Some(&b' ') {
+                                    s -= 1;
+                                }
+                                let at_bol = if s > 0 {
+                                    bytes.get(s - 1) == Some(&b'\n')
+                                } else {
+                                    !at_start && prev_char == Some('\n')
+                                };
+                                pending_lead_indent = at_bol && (i - s) >= 2;
+                            } else {
+                                pending_lead_indent = false;
+                            }
                             if sp.has_non_ws {
                                 seen_non_ws = true;
                             }
@@ -2106,6 +2192,10 @@ impl CompiledSkim {
                     break;
                 }
                 if take_s > 0 {
+                    if pending_lead_indent {
+                        leading_indent_runs = leading_indent_runs.saturating_add(1);
+                        pending_lead_indent = false;
+                    }
                     used_fast_script = true;
                     scalars = scalars.saturating_add(take_s);
                     graphemes = graphemes.saturating_add(take_s);
@@ -2213,6 +2303,10 @@ impl CompiledSkim {
                     break;
                 }
                 if take_s > 0 {
+                    if pending_lead_indent {
+                        leading_indent_runs = leading_indent_runs.saturating_add(1);
+                        pending_lead_indent = false;
+                    }
                     used_fast_script = true;
                     scalars = scalars.saturating_add(take_s);
                     graphemes = graphemes.saturating_add(take_s);
@@ -2359,6 +2453,10 @@ impl CompiledSkim {
                     break;
                 }
                 if take_s > 0 {
+                    if pending_lead_indent {
+                        leading_indent_runs = leading_indent_runs.saturating_add(1);
+                        pending_lead_indent = false;
+                    }
                     used_fast_script = true;
                     scalars = scalars.saturating_add(take_s);
                     graphemes = graphemes.saturating_add(take_s);
@@ -2452,6 +2550,10 @@ impl CompiledSkim {
                     break;
                 }
                 if take_s > 0 {
+                    if pending_lead_indent {
+                        leading_indent_runs = leading_indent_runs.saturating_add(1);
+                        pending_lead_indent = false;
+                    }
                     used_fast_script = true;
                     scalars = scalars.saturating_add(take_s);
                     graphemes = graphemes.saturating_add(take_s);
@@ -2476,8 +2578,16 @@ impl CompiledSkim {
             st.word = word;
             st.ascii_bulk_dirty = ascii_bulk_dirty;
             st.used_fast_script = used_fast_script;
+            let prev_bmp_i = i;
             let exit_outer = self.skim_bmp_loop(edition, bytes, &mut st, at_start, base_dec);
             i = st.i;
+            if pending_lead_indent && i > prev_bmp_i {
+                leading_indent_runs = leading_indent_runs.saturating_add(1);
+                pending_lead_indent = false;
+            }
+            if pending_lead_indent && exit_outer {
+                pending_lead_indent = false;
+            }
             scalars = st.scalars;
             graphemes = st.graphemes;
             lf_count = st.lf_count;
@@ -2502,6 +2612,7 @@ impl CompiledSkim {
         st.scalars = scalars;
         st.graphemes = graphemes;
         st.lf_count = lf_count;
+        st.leading_indent_runs = leading_indent_runs;
         st.seen_non_ws = seen_non_ws;
         st.prev_sp = prev_sp;
         st.last_was_base_letter = last_was_base_letter;
@@ -2514,7 +2625,7 @@ impl CompiledSkim {
         st.word = word;
         st.ascii_bulk_dirty = ascii_bulk_dirty;
         st.used_fast_script = used_fast_script;
-        self.finalize_boring_run(edition, bytes, st, at_eof, base_dec, prior_word)
+        self.finalize_boring_run(edition, bytes, st, at_eof, base_dec, prev_char, prior_word)
     }
 
     /// Reconstruct the exact `BoringWord` ending at `end` in `bytes[..end]` after exit backup.
