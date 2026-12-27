@@ -105,10 +105,10 @@ const SIZES = [MAX_UNITS / 8, MAX_UNITS / 4, MAX_UNITS / 2, MAX_UNITS];
 const FUEL_SLACK = 1.25;
 const MEMORY_SLACK = 1.2;
 /**
- * Deterministic WASM instruction-count ceiling at 524,288 UTF-16 units (updated from measured
- * worst-case fuel + 20% headroom) and memory ceiling (43 MiB, 1.2x peak 34.8 MiB).
+ * Deterministic WASM instruction-count ceiling at 524,288 UTF-16 units (measured worst-case fuel
+ * + 20% headroom, rounded up) and memory ceiling (43 MiB, 1.2x peak 34.9 MiB).
  */
-const FUEL_CEILING = 11_800_000_000n; // measured worst 9,770,575,008 (decomposed-e) + 20% headroom
+const FUEL_CEILING = 11_200_000_000n; // measured worst 9,265,663,074 (hangul-jamo) + 20% headroom
 const MEMORY_CEILING = 43 * 2 ** 20;
 
 function text([, prefix, unit, suffix = ""], units) {

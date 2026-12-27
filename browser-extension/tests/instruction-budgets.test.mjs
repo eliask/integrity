@@ -15,10 +15,12 @@ import { instrumentWasm, measureFuel } from "./wasm-fuel.mjs";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FFI_WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm");
 const CLI = path.join(REPO_ROOT, "target/debug/text-inspect");
-const FLORES_DIR = "/corpora/flores-200/flores200_dataset/dev";
+// FLORES-200 dev under the corpora directory INTEGRITY_CORPORA names, when set, adds real Finnish
+// and multilingual text to the committed samples below.
+const FLORES_DIR = process.env.INTEGRITY_CORPORA ? path.join(process.env.INTEGRITY_CORPORA, "flores-200/flores200_dataset/dev") : null;
 
-// Self-contained committed Finnish-distribution and 10-script multilingual workloads so CI
-// without /corpora still checks every workload deterministically.
+// Self-contained committed Finnish-distribution and 10-script multilingual workloads so every run
+// checks every workload deterministically.
 const FINNISH_SAMPLE = (
   "Hyvää päivää! Äänekoski, Jyväskylä ja Oulu ovat suomalaisia kaupunkeja. " +
   "Tekstin eheyden tarkistus löytää piilotetut merkit nopeasti ja luotettavasti.\n"
@@ -47,17 +49,17 @@ const LABEL_12B = "Hello, world";
 
 // Budgets set to measured WASM fuel + 10% margin (rounded up to 1,000 fuel).
 const BUDGETS = {
-  clean_ascii_admit: 5_204_000n,
-  clean_ascii_review: 6_254_000n,
-  finnish_self_admit: 4_070_000n,
-  finnish_self_review: 5_125_000n,
-  multilingual_self_admit: 1_588_000n,
-  multilingual_self_review: 3_800_000n,
-  label_12b_per_call: 12_000n,
-  finding_dense_admit: 79_845_000n,
-  finding_dense_review: 80_486_000n,
-  flores_finnish_admit: 21_249_000n,
-  flores_multilingual_admit: 8_982_000n,
+  clean_ascii_admit: 1_337_000n,
+  clean_ascii_review: 1_436_000n,
+  finnish_self_admit: 424_000n,
+  finnish_self_review: 478_000n,
+  multilingual_self_admit: 1_029_000n,
+  multilingual_self_review: 1_178_000n,
+  label_12b_per_call: 10_000n,
+  finding_dense_admit: 79_331_000n,
+  finding_dense_review: 79_518_000n,
+  flores_finnish_admit: 2_232_000n,
+  flores_multilingual_admit: 6_099_000n,
 };
 
 function checkBudget(name, measured, budget) {
@@ -108,13 +110,13 @@ test("WASM instruction-count budgets hold for the five main workloads", async ()
     checkBudget("finding_dense_review", measureFuel(tp, () => tp.review(edition, denseBytes, opts, { medium: "file", shown: 64 })).fuel, BUDGETS.finding_dense_review);
 
     // Optional external FLORES-200 slice when present (never skips the self-contained budgets above).
-    const finPath = path.join(FLORES_DIR, "fin_Latn.dev");
-    if (fs.existsSync(finPath)) {
+    const finPath = FLORES_DIR && path.join(FLORES_DIR, "fin_Latn.dev");
+    if (finPath && fs.existsSync(finPath)) {
       const floresFin = new Uint8Array(fs.readFileSync(finPath)).subarray(0, 32768);
       checkBudget("flores_finnish_admit", measureFuel(tp, () => prose.admit(floresFin, opts)).fuel, BUDGETS.flores_finnish_admit);
     }
     const langs = ["eng_Latn.dev", "fin_Latn.dev", "ell_Grek.dev", "rus_Cyrl.dev", "arb_Arab.dev", "hin_Deva.dev", "zho_Hans.dev", "jpn_Jpan.dev", "kor_Hang.dev", "tha_Thai.dev"];
-    if (langs.every((f) => fs.existsSync(path.join(FLORES_DIR, f)))) {
+    if (FLORES_DIR && langs.every((f) => fs.existsSync(path.join(FLORES_DIR, f)))) {
       const slices = langs.map((f) => {
         const buf = new Uint8Array(fs.readFileSync(path.join(FLORES_DIR, f)));
         let end = Math.min(buf.length, 3200);

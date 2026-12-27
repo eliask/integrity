@@ -1,6 +1,7 @@
 //! Deterministic instruction-count (Callgrind `Ir`) and allocation-count budgets for the five
-//! main workloads: clean ASCII, Finnish (self-contained + optional FLORES-200), multilingual
-//! (self-contained + optional FLORES-200), a 12-byte label call, and a finding-dense input.
+//! main workloads: clean ASCII, Finnish, multilingual, a 12-byte label call, and a finding-dense
+//! input. With `INTEGRITY_CORPORA` set to the corpora directory, slices of FLORES-200 dev
+//! (`flores-200/flores200_dataset/dev/` under it) add real Finnish and multilingual text.
 //!
 //! Each budget is set from the measured value + 10% margin, and every run prints measured vs
 //! budget. When `valgrind` is absent (and `INTEGRITY_REQUIRE_CALLGRIND` is unset), the
@@ -20,7 +21,7 @@ mod support {
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use support::callgrind::{measure_ir, valgrind_or_skip};
@@ -32,7 +33,6 @@ use text_policy::{
 const EDITION: Edition = Edition::U18_0_2026;
 const WORKER_ENV: &str = "INTEGRITY_BUDGET_WORKER";
 const CALLGRIND_TIMEOUT: Duration = Duration::from_secs(120);
-const FLORES_DIR: &str = "/corpora/flores-200/flores200_dataset/dev";
 
 #[derive(Clone, Copy, Default)]
 struct Heap {
@@ -136,7 +136,8 @@ fn finding_dense() -> String {
 }
 
 fn flores_slice(files: &[&str], per_file_limit: usize) -> Option<Vec<u8>> {
-    let dir = Path::new(FLORES_DIR);
+    let dir = PathBuf::from(std::env::var_os("INTEGRITY_CORPORA")?)
+        .join("flores-200/flores200_dataset/dev");
     let mut out = Vec::new();
     for file in files {
         let path = dir.join(file);
@@ -315,19 +316,20 @@ fn budget_worker() {
     budget_workload_entry(&prepared);
 }
 
-// (id, max_ir, max_allocs) — measured Callgrind Ir + 10% margin (rounded up to 1,000 Ir).
+// (id, max_ir, max_allocs): measured Callgrind Ir on x86-64 with AVX2 + 10% margin (rounded up to
+// 1,000 Ir), and measured allocations + 10% (rounded up).
 const BUDGETS: &[(&str, u64, u64)] = &[
-    ("clean_ascii_admit", 288_000, 0),
-    ("clean_ascii_review", 313_000, 0),
-    ("finnish_self_admit", 568_000, 0),
-    ("finnish_self_review", 676_000, 0),
-    ("multilingual_self_admit", 449_000, 0),
-    ("multilingual_self_review", 1_540_000, 0),
-    ("label_12b_x200", 459_000, 0),
-    ("finding_dense_admit", 27_274_000, 70),
-    ("finding_dense_review", 39_969_000, 84),
-    ("flores_finnish_admit", 2_924_000, 14),
-    ("flores_multilingual_admit", 2_615_000, 12),
+    ("clean_ascii_admit", 293_000, 0),
+    ("clean_ascii_review", 318_000, 0),
+    ("finnish_self_admit", 97_000, 0),
+    ("finnish_self_review", 124_000, 0),
+    ("multilingual_self_admit", 393_000, 0),
+    ("multilingual_self_review", 468_000, 0),
+    ("label_12b_x200", 272_000, 0),
+    ("finding_dense_admit", 27_212_000, 70),
+    ("finding_dense_review", 39_362_000, 84),
+    ("flores_finnish_admit", 543_000, 14),
+    ("flores_multilingual_admit", 2_387_000, 11),
 ];
 
 #[test]
@@ -338,7 +340,7 @@ fn instruction_and_allocation_budgets() {
 
     for &(id, max_ir, max_allocs) in BUDGETS {
         let Some(prepared) = prepare(id) else {
-            eprintln!("NATIVE_BUDGET {id:28}  (optional corpus absent)");
+            eprintln!("NATIVE_BUDGET {id:28}  (INTEGRITY_CORPORA unset or missing FLORES-200)");
             continue;
         };
         HEAP.with(|c| {

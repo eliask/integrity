@@ -798,12 +798,12 @@ fn chunked_stream_long_word_growth() {
     }
 }
 
-/// Deterministic peak heap ceilings at 512 KiB (1.5 times the measured peaks).
+/// Deterministic peak heap ceilings at 512 KiB: 1.5 times the measured peaks, rounded up to a MiB.
 const CEILINGS: [(Entry, u64); 4] = [
-    (Entry::Admission, 9 << 20),
+    (Entry::Admission, 5 << 20),
     (Entry::Prose, 37 << 20),
     (Entry::Label, 20 << 20),
-    (Entry::Facts, 9 << 20),
+    (Entry::Facts, 4 << 20),
 ];
 
 #[test]
