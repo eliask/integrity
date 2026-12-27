@@ -442,7 +442,7 @@ A file check that finds something in a file that otherwise passed makes its outc
 attention, exit 1. Several inputs exit
 with the first status present in the order 2, 4, 3, 1, 0, and each keeps its own outcome.
 When the reader of standard output stops early, as head does, a report ends quietly with its
-outcome's exit status, and --write exits 2 quietly, since the accepted bytes were not all
+outcome's exit status, and --write and filter exit 2 quietly, since the text was not all
 delivered.
 ";
 

@@ -6,10 +6,13 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::indexing_slicing
+    clippy::indexing_slicing,
+    clippy::cast_precision_loss
 )]
 
 mod support {
+    #[allow(dead_code)]
+    pub mod callgrind;
     #[allow(dead_code)]
     pub mod inspector;
 }
@@ -316,4 +319,74 @@ fn a_reader_that_leaves_stops_the_filter_quietly() {
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stderr), "");
+}
+
+/// The Callgrind instructions `filter terminal-output` spends per byte of `input`, less those of
+/// an empty run, or `None` without valgrind.
+fn instructions_per_byte(input: &[u8]) -> Option<f64> {
+    let bin = Path::new(env!("CARGO_BIN_EXE_text-inspect"));
+    let run = |bytes: &[u8]| {
+        support::callgrind::measure_ir(
+            bin,
+            &["filter", "terminal-output"],
+            &[],
+            None,
+            Some(bytes),
+            Duration::from_secs(300),
+            &[0, 1],
+        )
+        .unwrap()
+    };
+    let empty = run(b"")?;
+    let full = run(input)?;
+    Some(full.saturating_sub(empty) as f64 / input.len() as f64)
+}
+
+/// Instructions per byte of clean log text: the scanner's two, and its call for each read.
+/// Measured 2.35 in the test build; the budget adds 10%.
+const CLEAN_BUDGET: f64 = 2.6;
+/// Instructions per byte of dense hostile text. Measured 119 in the test build; the budget adds
+/// 10%.
+const HOSTILE_BUDGET: f64 = 131.0;
+
+/// Absolute budgets, from what the work needs. Clean text costs the SIMD span scanner, about
+/// two instructions a byte, and is written without a copy. Dense hostile text, one replacement
+/// every four or five bytes, costs a fixed amount for each: reading the sequence, counting it and
+/// writing about eight bytes of rendering for each byte it replaces.
+#[test]
+fn clean_text_costs_the_scanner_and_each_replacement_a_bounded_amount() {
+    let mut clean = Vec::new();
+    while clean.len() < 1 << 20 {
+        clean.extend_from_slice(b"2026-12-27T08:00:00Z INFO worker GET /api/v1/items 200 OK\n");
+    }
+    let pieces: [&[u8]; 8] = [
+        b"\x1b[31m",
+        b"\x1b[?1049h",
+        b"\x1b]0;t\x07",
+        b"\x0e",
+        b"\r",
+        "\u{9b}".as_bytes(),
+        b"\xff",
+        b"ab",
+    ];
+    let mut hostile = Vec::new();
+    while hostile.len() < 1 << 18 {
+        hostile.extend_from_slice(pieces[hostile.len() % pieces.len()]);
+    }
+    let (Some(clean_cost), Some(hostile_cost)) = (
+        instructions_per_byte(&clean),
+        instructions_per_byte(&hostile),
+    ) else {
+        eprintln!("skipped: valgrind not available");
+        return;
+    };
+    eprintln!("filter: clean {clean_cost:.2} Ir/byte, hostile {hostile_cost:.1} Ir/byte");
+    assert!(
+        clean_cost <= CLEAN_BUDGET,
+        "clean text: {clean_cost:.2} Ir/byte"
+    );
+    assert!(
+        hostile_cost <= HOSTILE_BUDGET,
+        "hostile text: {hostile_cost:.1} Ir/byte"
+    );
 }
