@@ -719,6 +719,195 @@ fn skewed_sizes_jobs_determinism() {
     }
 }
 
+/// Run `args` in `dir` with standard output and error in files, so a large report never fills a
+/// pipe, and fail if it has not ended after two minutes, as a deadlock would not. With `fifo`, a
+/// named pipe among the inputs, a line is written to it after a pause.
+#[cfg(target_os = "linux")]
+fn run_bounded(dir: &Path, args: &[&str], fifo: Option<&Path>) -> (Option<i32>, Vec<u8>, Vec<u8>) {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let (out_path, err_path) = (dir.join(format!("out-{id}")), dir.join(format!("err-{id}")));
+    let mut child = Command::new(BIN)
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(File::create(&out_path).unwrap())
+        .stderr(File::create(&err_path).unwrap())
+        .spawn()
+        .unwrap();
+    let ended = std::thread::scope(|scope| {
+        if let Some(fifo) = fifo {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(1_500));
+                fs::write(fifo, "written late \u{202E}\n").unwrap();
+            });
+        }
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut ended = true;
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                ended = false;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // A reader of the pipe, held until the writer is done, so it never waits for one that
+        // has gone. O_NONBLOCK: open at once, writer or not.
+        let _reader = fifo.map(|fifo| {
+            fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(0o4000)
+                .open(fifo)
+        });
+        ended
+    });
+    assert!(ended, "text-inspect {args:?} did not end in two minutes");
+    let code = child.wait().unwrap().code();
+    (
+        code,
+        fs::read(out_path).unwrap(),
+        fs::read(err_path).unwrap(),
+    )
+}
+
+/// The reorder buffer of `--jobs` at its limits, with the output of `--jobs 1` each time: a
+/// first input that is not ready while the 9,000 after it finish, so the buffer fills its 8,192
+/// slots; one result over its 16 MiB byte budget behind it; and a huge first input followed by
+/// thousands of tiny ones. The first input is a named pipe that is written only after a pause,
+/// so the slots fill whatever the machine's speed.
+#[cfg(target_os = "linux")]
+#[test]
+fn jobs_reorder_buffer_at_its_limits() {
+    let dir = TempDir::new("jobs-limits");
+    // 46,000 warnings, each listed with its excerpt and what to do: over 16 MiB of report.
+    let line = format!("{}\u{200B}{}\n", "a".repeat(60), "b".repeat(60));
+    fs::write(dir.path().join("huge.txt"), line.repeat(46_000)).unwrap();
+    fs::write(dir.path().join("tiny.txt"), "ok\n").unwrap();
+    fs::write(dir.path().join("warn.txt"), "x\u{200B}\n").unwrap();
+    let mut slots = String::from("pending.fifo\n");
+    slots.push_str(&"tiny.txt\nwarn.txt\n".repeat(4_500));
+    slots.push_str("huge.txt\n");
+    slots.push_str(&"tiny.txt\n".repeat(10));
+    fs::write(dir.path().join("slots.txt"), slots).unwrap();
+    let mut first = String::from("huge.txt\n");
+    first.push_str(&"warn.txt\ntiny.txt\n".repeat(1_500));
+    fs::write(dir.path().join("first.txt"), first).unwrap();
+    let fifo = dir.path().join("pending.fifo");
+
+    let flags = ["--detail", "--findings", "100000", "--files-from"];
+    let mut reference = None;
+    for jobs in ["1", "4"] {
+        let _ = fs::remove_file(&fifo);
+        assert!(
+            Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut args = flags.to_vec();
+        args.extend(["slots.txt", "--jobs", jobs]);
+        let run = run_bounded(dir.path(), &args, Some(&fifo));
+        assert_eq!(
+            run.0,
+            Some(1),
+            "--jobs {jobs}: {}",
+            String::from_utf8_lossy(&run.2)
+        );
+        let huge = run
+            .1
+            .split(|&b| b == b'\n')
+            .filter(|l| l.starts_with(b"huge.txt:"))
+            .count();
+        assert_eq!(huge, 46_001, "--jobs {jobs}: the huge report is whole");
+        assert!(
+            run.1.len() > 16 << 20,
+            "the huge report passes the byte budget"
+        );
+        match &reference {
+            None => reference = Some(run),
+            Some(reference) => assert!(*reference == run, "--jobs {jobs} differs from --jobs 1"),
+        }
+    }
+    let mut args = flags.to_vec();
+    args.extend(["first.txt", "--format", "jsonl"]);
+    let one = run_bounded(dir.path(), &[&args[..], &["--jobs", "1"]].concat(), None);
+    let four = run_bounded(dir.path(), &[&args[..], &["--jobs", "4"]].concat(), None);
+    assert_eq!(
+        one.1
+            .split(|&b| b == b'\n')
+            .filter(|l| !l.is_empty())
+            .count(),
+        3_001
+    );
+    assert!(
+        one == four,
+        "a huge first input: --jobs 4 differs from --jobs 1"
+    );
+}
+
+/// The peak resident memory of a run in KiB, from the child's `VmHWM`, read until it ends, with
+/// its exit status; the reports go to `/dev/null`.
+#[cfg(target_os = "linux")]
+fn peak_rss_kib(dir: &Path, args: &[&str]) -> (Option<i32>, u64) {
+    let mut child = Command::new(BIN)
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let status = format!("/proc/{}/status", child.id());
+    let mut peak = 0;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while child.try_wait().unwrap().is_none() {
+        if let Some(kib) = fs::read_to_string(&status).ok().and_then(|text| {
+            let line = text.lines().find(|line| line.starts_with("VmHWM:"))?;
+            line.split_whitespace().nth(1)?.parse::<u64>().ok()
+        }) {
+            peak = peak.max(kib);
+        }
+        assert!(std::time::Instant::now() < deadline, "{args:?} did not end");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    (child.wait().unwrap().code(), peak)
+}
+
+/// `--jobs` holds what its reorder budget allows, whatever the number of large reports: each
+/// worker one result, 16 MiB of finished ones and the one past it. Before, every buffer that had
+/// held a large report was kept for reuse and a worker held a batch of results, so 48 reports of
+/// 2.4 MB took 86 MiB more than `--jobs 1`.
+#[cfg(target_os = "linux")]
+#[test]
+fn jobs_memory_stays_within_the_reorder_budget() {
+    let dir = TempDir::new("jobs-memory");
+    fs::write(dir.path().join("large.txt"), "a\u{200B}b\n".repeat(8_000)).unwrap();
+    fs::write(dir.path().join("tiny.txt"), "ok\n").unwrap();
+    let list = format!("large.txt\n{}", "tiny.txt\n".repeat(20)).repeat(48);
+    fs::write(dir.path().join("list.txt"), list).unwrap();
+    let args = [
+        "--format",
+        "jsonl",
+        "--findings",
+        "100000",
+        "--files-from",
+        "list.txt",
+    ];
+    let (one_code, one) = peak_rss_kib(dir.path(), &[&args[..], &["--jobs", "1"]].concat());
+    let (four_code, four) = peak_rss_kib(dir.path(), &[&args[..], &["--jobs", "4"]].concat());
+    assert_eq!((one_code, four_code), (Some(1), Some(1)));
+    // Four results of at most 4 MiB in progress, 16 MiB finished and one more, and the workers'
+    // read buffers and stacks.
+    let allowed = 4 * 4096 + 16_384 + 4096 + 4096;
+    assert!(
+        four < one + allowed,
+        "--jobs 4 peaked at {four} KiB, --jobs 1 at {one} KiB; allowed {allowed} KiB more"
+    );
+}
+
 /// Spawn `timeout 120 <cmd>` via Python `os.wait4` to capture exact child `ru_maxrss` (KiB).
 fn run_with_peak_rss_kib(args: &[&str]) -> (i32, u64, String, String) {
     let py = r#"

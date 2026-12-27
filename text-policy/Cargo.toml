@@ -125,6 +125,10 @@ name = "inspector_cli"
 required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text", "pack-arabic-script"]
 
 [[test]]
+name = "output_safety"
+required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text", "pack-arabic-script"]
+
+[[test]]
 name = "locations_and_provenance"
 required-features = ["edition-u18", "emoji-data", "ivd-data", "pack-latin-text"]
 

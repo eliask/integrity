@@ -33,7 +33,7 @@ use super::diff::{Diff, Hunk};
 use super::final_newline::{Finding as EndFinding, Mode as EndMode};
 use super::policy_label::{Detail, policy_label as shared_label};
 use super::records::{self, Style};
-use super::shown::{self as shown_mod, Shown};
+use super::shown::{self as shown_mod, CommandGuard, Shown};
 use super::terminal::Check;
 use super::{Args, CliError, Format, SCHEMA, Source, Status, Tally, Writing, change_list};
 
@@ -180,20 +180,23 @@ impl Stop {
     }
 }
 
-/// A report under construction, never longer than its cap.
+/// A report under construction in one format, never longer than its cap, none of whose lines
+/// reads as a workflow command in a CI log.
 pub(super) struct Output {
     text: String,
     cap: usize,
     /// Set when a write would pass the cap.
     exhausted: bool,
+    guard: CommandGuard,
 }
 
 impl Output {
-    pub(super) const fn new(cap: usize) -> Self {
+    pub(super) const fn new(cap: usize, format: Format) -> Self {
         Self {
             text: String::new(),
             cap,
             exhausted: false,
+            guard: CommandGuard::new(format),
         }
     }
 
@@ -201,15 +204,20 @@ impl Output {
         self.text.as_bytes()
     }
 
+    /// The bytes the report's buffer holds, written or not.
+    pub(super) fn capacity(&self) -> usize {
+        self.text.capacity()
+    }
+
     pub(super) fn reset(&mut self, cap: usize) {
-        self.text.clear();
         self.cap = cap;
-        self.exhausted = false;
+        self.clear();
     }
 
     fn clear(&mut self) {
         self.text.clear();
         self.exhausted = false;
+        self.guard.restart();
     }
 
     /// Replace the report with `text`, whatever the cap: for the one report too small to cut,
@@ -222,12 +230,13 @@ impl Output {
 
 impl Write for Output {
     fn write_str(&mut self, s: &str) -> fmt::Result {
+        let s = self.guard.guard(s);
         if s.len() > self.cap.saturating_sub(self.text.len()) {
             self.exhausted = true;
             return Err(fmt::Error);
         }
         self.text.try_reserve(s.len()).map_err(|_| fmt::Error)?;
-        self.text.push_str(s);
+        self.text.push_str(&s);
         Ok(())
     }
 }
@@ -441,7 +450,7 @@ pub(super) fn report(
             }
             let mut other = args.clone();
             other.format = format;
-            let mut scratch = Output::new(format_cap(cap, format));
+            let mut scratch = Output::new(format_cap(cap, format), format);
             if !attempt_as(&mut scratch, &other, head, cut(0))? {
                 every_format_fits = false;
                 break;
@@ -477,7 +486,7 @@ pub(super) fn report(
     });
     let stopped = head.with_status(status);
     if !attempt(out, stopped, None)? {
-        let mut whole = Output::new(usize::MAX);
+        let mut whole = Output::new(usize::MAX, args.format);
         let _ = write_head(&mut whole, args, stopped, false)
             .and_then(|()| write_paths(&mut whole, args, paths))
             .and_then(|()| {
@@ -2842,7 +2851,7 @@ impl WholeContext<'_> {
 /// bytes: `head`, its headline, then in a text report the change lines and the file check's
 /// finding that `-o` would print.
 pub(super) fn write_summary(args: &Args, head: &str, report_of: &AdmissionReport<'_>) -> String {
-    let mut out = Output::new(args.report_bytes);
+    let mut out = Output::new(args.report_bytes, args.format);
     let _ = writeln!(out, "{head}");
     if text(args) {
         let mut ctx = report_of.make_context(args, false);
@@ -5900,10 +5909,7 @@ pub(super) fn changed_lines_tally(out: &mut impl Write, args: &Args, tally: &Tal
         super::whole_check(args, &paths),
     );
     match args.format {
-        Format::Github => {
-            out.write_str("::notice title=text-inspect::")?;
-            writeln!(out, "{message}")
-        }
+        Format::Github => diagnostic::github_notice(out, &message),
         _ => writeln!(out, "{message}"),
     }
 }

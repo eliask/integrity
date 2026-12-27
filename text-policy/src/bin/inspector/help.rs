@@ -336,7 +336,7 @@ not valid UTF-8 is checked as text and refused with its encoding hint. Put --
 before a FILE that starts with -, but a FILE argument - is standard input even after --: name
 a file called - as ./-. --changed-lines DIFF checks the files a diff changes and
 reports only what is on the lines it adds (text-inspect help policy). --jobs N checks several
-files in parallel (one reused 64 KiB buffer per worker) and emits results strictly in input
+files in parallel (one reused read buffer per worker) and emits results strictly in input
 order, byte for byte identical to --jobs 1. Each input is checked on its own, with its own caps; one that cannot be read is
 reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
@@ -350,8 +350,8 @@ Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF
 break and a lone CR is not; a column counts Unicode scalars, TAB as one. Malformed input is
 located by its byte offset too.
 --format text (the default), json (one document; for several inputs an envelope with
-\"results\"), jsonl (one document per input, per line), github (workflow annotations:
-::error for a refusal, ::warning for a review finding or an input not checked, or every one
+\"results\"), jsonl (one document per input, per line), github (workflow annotations: an
+error for a refusal, a warning for a review finding or an input not checked, or every one
 at --github-level warning or error; then a Markdown summary) or sarif (one SARIF 2.1.0 log,
 for code scanning; experimental); JSON reports have schema {SCHEMA}, and every error is a
 JSON document, a github ::error command or a SARIF log too, except an unknown --format value,
@@ -473,12 +473,12 @@ Caps, each per input:
                 --input-bytes is given; inspect streams up to 4294967295 bytes (review@1's
                 32-bit span ceiling). Whole-input operations (anatomy, explain, compare,
                 target, clean and facts) keep the {DEFAULT_INPUT_BYTES}-byte default
-  --storage-bytes {storage}   working storage of inspect, measure, a policy check and
-                explain. Streaming operations default to {DEFAULT_STREAM_STORAGE_BYTES} bytes
+  --storage-bytes {storage}   working storage of inspect, a policy check and explain.
+                Streaming operations default to {DEFAULT_STREAM_STORAGE_BYTES} bytes
                 (4 MiB) regardless of input size; whole-input operations scale with
                 --input-bytes. It is charged as it is used, so inspect and a policy check
-                need none for a text with nothing to list or repair; anatomy, compare and the
-                terminal targets use none and do not take it
+                need none for a text with nothing to list or repair; measure, anatomy,
+                compare and the terminal targets use none and do not take it
   --output-bytes   bytes --write, -o or --in-place writes, and of each text made on the way
                 to it, such as a cleaned text; unbounded for streaming policy checks unless
                 --input-bytes or --output-bytes is given, and 4 per input byte otherwise

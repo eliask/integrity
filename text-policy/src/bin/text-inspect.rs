@@ -2324,7 +2324,12 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 json_cache,
             })
         }
-        "measure" => Operation::Batch(Check::Measure(selected_edition()?)),
+        "measure" => {
+            if storage_bytes.is_some() {
+                return Err(no_storage("measure", "a fixed set of counters bounds").into());
+            }
+            Operation::Batch(Check::Measure(selected_edition()?))
+        }
         "inspect" => Operation::Batch(Check::Inspect(selected_edition()?)),
         _ if has_policy => {
             let Selected { policy, label } = selectors.build()?;
@@ -2705,10 +2710,14 @@ fn output_error(error: io::Error) -> Failure {
     Failure::Fatal(Problem::io("cannot write output", &error).into())
 }
 
-/// Write `line` to standard error. A standard error that cannot be written has no reader to
-/// tell, so the failure is ignored and the exit status still reports the outcome.
+/// Write `line` to standard error, as a line of the text format. A standard error that cannot
+/// be written has no reader to tell, so the failure is ignored and the exit status still reports
+/// the outcome.
 fn warn(line: impl std::fmt::Display) {
-    let _ = writeln!(io::stderr().lock(), "{line}");
+    let line = format!("{line}\n");
+    let _ = io::stderr()
+        .lock()
+        .write_all(shown::guarded(Format::Text, &line).as_bytes());
 }
 
 /// Standard output, written through a descriptor of its own so that a closed or read-only
@@ -6189,7 +6198,7 @@ fn finalize_slot(
         }
         Err(Failure::Skipped(reason)) => {
             if !discard_report(args) {
-                out = render::Output::new(usize::MAX);
+                out = render::Output::new(usize::MAX, args.format);
                 render::skipped(&mut out, args, check, source, &reason);
             }
             SlotResult {
@@ -6211,7 +6220,7 @@ fn finalize_slot(
         }
         Err(Failure::Input(problem)) => {
             if !discard_report(args) {
-                out = render::Output::new(usize::MAX);
+                out = render::Output::new(usize::MAX, args.format);
                 render::input_error(&mut out, args, check, source, &problem);
             }
             let stderr_line = (args.format == Format::Text)
@@ -6430,6 +6439,9 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
 
         const MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
         const MAX_PENDING_SLOTS: usize = 8_192;
+        // The results a worker holds before it hands them over, and the largest report buffer
+        // kept for reuse.
+        const LOCAL_RESULT_BYTES: usize = 64 * 1024;
         const WRITER_DRAIN_MAX: usize = 64;
 
         struct Intake<'a> {
@@ -6491,6 +6503,31 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             for _ in 0..args.jobs {
                 scope.spawn(|| {
                     shown::use_edition(edition);
+                    // Move finished results into the reorder buffer, with the end of the inputs
+                    // when this worker found it, and wake the writer when it can emit.
+                    let commit =
+                        |done: &mut Vec<(u64, SlotResult)>,
+                         eof: Option<(u64, Option<CliError>)>| {
+                            let Ok(mut r) = results.lock() else {
+                                return;
+                            };
+                            let mut hit_emit = false;
+                            for (seq, slot) in done.drain(..) {
+                                r.pending_bytes = r.pending_bytes.saturating_add(slot_bytes(&slot));
+                                hit_emit |= seq == r.emit_seq;
+                                r.pending.insert(seq, slot);
+                            }
+                            if let Some((total, perr)) = eof {
+                                r.total_seq = Some(total);
+                                if perr.is_some() {
+                                    r.path_err = perr;
+                                }
+                                hit_emit = true;
+                            }
+                            if hit_emit {
+                                result_ready.notify_one();
+                            }
+                        };
                     let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
                     let mut local_outs: Vec<render::Output> = Vec::with_capacity(batch_max);
                     let mut local_batch: Vec<(
@@ -6599,6 +6636,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
 
                         // 4. Process batch lock-free.
                         local_done.clear();
+                        let mut local_bytes = 0usize;
                         let mut stopped_early = false;
                         for (seq, path, listed, file) in local_batch.drain(..) {
                             if stop_flag.load(Ordering::Acquire) {
@@ -6618,7 +6656,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                                     recycled.reset(args.report_bytes);
                                     recycled
                                 }
-                                None => render::Output::new(args.report_bytes),
+                                None => render::Output::new(args.report_bytes, args.format),
                             };
                             let res = run_one(&mut out, args, check, &source, None, &mut read_buf);
                             let mut slot = finalize_slot(
@@ -6632,34 +6670,22 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                             );
                             drop(source);
                             slot.path = path;
+                            local_bytes = local_bytes.saturating_add(slot_bytes(&slot));
                             local_done.push((seq, slot));
+                            // Large results go to the reorder buffer at once, where its budget
+                            // counts them, so a worker never holds a batch of them.
+                            if local_bytes >= LOCAL_RESULT_BYTES {
+                                commit(&mut local_done, None);
+                                local_bytes = 0;
+                            }
                         }
                         if stopped_early {
                             break;
                         }
 
-                        // 5. Commit the entire batch under a single results lock acquisition.
+                        // 5. Commit the rest of the batch under a single results lock acquisition.
                         let saw_eof = eof_info.is_some();
-                        if let Ok(mut r) = results.lock() {
-                            let mut hit_emit = false;
-                            for (seq, slot) in local_done.drain(..) {
-                                r.pending_bytes = r.pending_bytes.saturating_add(slot_bytes(&slot));
-                                if seq == r.emit_seq {
-                                    hit_emit = true;
-                                }
-                                r.pending.insert(seq, slot);
-                            }
-                            if let Some((total, perr)) = eof_info {
-                                r.total_seq = Some(total);
-                                if perr.is_some() {
-                                    r.path_err = perr;
-                                }
-                                hit_emit = true;
-                            }
-                            if hit_emit {
-                                result_ready.notify_one();
-                            }
-                        }
+                        commit(&mut local_done, eof_info);
                         if saw_eof {
                             break;
                         }
@@ -6675,8 +6701,11 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
                     let Ok(mut r) = results.lock() else {
                         break;
                     };
+                    // A buffer that grew for a large report is freed, not kept for the next.
                     for out in recycled.drain(..) {
-                        if r.free_outputs.len() < free_outputs_cap {
+                        if r.free_outputs.len() < free_outputs_cap
+                            && out.capacity() <= LOCAL_RESULT_BYTES
+                        {
                             r.free_outputs.push(out);
                         }
                     }
@@ -6767,7 +6796,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let mut paths = paths;
         let mut read_buf = vec![0u8; STREAM_CHUNK_BYTES + 1];
         let mut entry_buf = Vec::new();
-        let mut reused_out = render::Output::new(args.report_bytes);
+        let mut reused_out = render::Output::new(args.report_bytes, args.format);
         loop {
             let (path_ref, listed, file): (&OsStr, bool, Option<&changed_lines::ChangedFile>) =
                 match &changed {
@@ -6827,7 +6856,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             } else {
                 OsString::new()
             };
-            let out = std::mem::replace(&mut reused_out, render::Output::new(0));
+            let out = std::mem::replace(&mut reused_out, render::Output::new(0, args.format));
             let slot = finalize_slot(args, check, &source, path, listed, out, res);
             drop(source);
             let mut returned_out = None;
@@ -6864,7 +6893,9 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             let _ = render::error_field(&mut end, error);
         }
         end.push_str("}\n");
-        stdout.send(end.as_bytes()).map_err(fatal)?;
+        stdout
+            .send(shown::guarded(args.format, &end).as_bytes())
+            .map_err(fatal)?;
         if let Some(error) = stopped {
             return Err(CliError {
                 message: String::new(),
@@ -6907,7 +6938,9 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let fits =
             args.is_batch() || tally.sarif_bytes + end.len() + ended.len() <= args.report_bytes;
         end.push_str(if fits { &ended } else { &plain });
-        stdout.send(end.as_bytes()).map_err(fatal)?;
+        stdout
+            .send(shown::guarded(args.format, &end).as_bytes())
+            .map_err(fatal)?;
         if let Some(error) = stopped {
             return Err(CliError {
                 message: String::new(),
@@ -6922,7 +6955,9 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         let _ = render::changed_lines_tally(&mut line, args, &tally);
         let _ = render::batch_summary(&mut line, args, check.label(), &tally);
         let _ = render::missing_hint(&mut line, args, &tally);
-        stdout.write_buffered(line.as_bytes()).map_err(fatal)?;
+        stdout
+            .write_buffered(shown::guarded(args.format, &line).as_bytes())
+            .map_err(fatal)?;
     }
     stdout.flush_all().map_err(fatal)?;
     Ok(tally.exit())
@@ -7029,7 +7064,7 @@ fn run(args: &Args, stdout: &mut Stdout) -> Result<u8, CliError> {
              text-inspect reads it, so it may already be empty; restore it, then {write}"
         )));
     }
-    let mut out = render::Output::new(args.report_bytes);
+    let mut out = render::Output::new(args.report_bytes, args.format);
     let status = match &args.operation {
         Operation::PrintPolicyString(policy_string) => {
             stdout
@@ -7178,7 +7213,7 @@ fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
         } else {
             diagnostic::github_error(&mut doc, None, &format!("text-inspect: {message}"))
         };
-        if stdout.send(doc.as_bytes()).is_ok() {
+        if stdout.send(shown::guarded(format, &doc).as_bytes()).is_ok() {
             return;
         }
     }
