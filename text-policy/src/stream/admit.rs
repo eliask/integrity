@@ -3696,6 +3696,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             let Some(ch) = chars.next() else {
                 break;
             };
+            crate::scan_meter::examined!(ch.len_utf8());
             if unrepaired {
                 self.tail.push_unrepaired_scalar(ch, acct)?;
                 self.tail.last_char = Some(ch);
@@ -3879,11 +3880,13 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             break;
         }
 
+        crate::scan_meter::examined!((i + 1).min(bytes.len()));
         if last_span_end > safe_end && last_span_end > last_span_start {
             let mut dropped_lf = 0u64;
             let mut dropped_c3 = 0u64;
             let mut p = last_span_end;
             while p > last_span_start && p > safe_end {
+                crate::scan_meter::examined!(1);
                 if matches!(bytes.get(p - 1), Some(b'\n' | b' '))
                     && bytes.get(p).is_some_and(u8::is_ascii_graphic)
                 {

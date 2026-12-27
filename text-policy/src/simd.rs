@@ -154,6 +154,7 @@ fn swar_ascii8_ok(
 fn ascii_chunks(chunks: &[[u8; 32]], max: usize) -> usize {
     let mut n = 0usize;
     for chunk in chunks.iter().take(max) {
+        crate::scan_meter::examined!(32);
         let (words, _) = chunk.as_chunks::<8>();
         let mut any = 0u64;
         for word in words {
@@ -222,6 +223,7 @@ fn scan_ascii_chunk_loop(
         let mut chunk_bad = 0u8;
         let mut chunk_lf = 0u8;
         let mut chunk_non_ws = 0u8;
+        crate::scan_meter::examined!(32);
         for &b in first_chunk {
             chunk_bad |= is_outside(b) | bad_pair_fn(pb, b);
             chunk_lf = chunk_lf.wrapping_add(u8::from(b == b'\n'));
@@ -252,6 +254,7 @@ fn scan_ascii_chunk_loop(
             .copied()
             .unwrap_or(b'a');
         for (ci, chunk) in block.iter().enumerate() {
+            crate::scan_meter::examined!(32);
             let mut pb = chunk_prev;
             for (((b_dst, l_dst), n_dst), &b) in bad_acc
                 .iter_mut()
@@ -288,6 +291,7 @@ fn scan_ascii_chunk_loop(
                 .copied()
                 .unwrap_or(b'a');
             for chunk in block {
+                crate::scan_meter::examined!(32);
                 let mut chunk_bad = 0u8;
                 let mut chunk_lf = 0u8;
                 let mut chunk_nws = 0u8;
@@ -330,6 +334,8 @@ fn scan_tail_scalar(
     rej_dd: bool,
     rej_sl: bool,
 ) -> SpanScanResult {
+    #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+    let start = i;
     while let Some(&b) = bytes.get(i) {
         if b < 0x80 {
             if b == b' ' {
@@ -377,6 +383,7 @@ fn scan_tail_scalar(
             break;
         }
     }
+    crate::scan_meter::examined!(i - start + usize::from(i < bytes.len()));
 
     SpanScanResult {
         consumed: i,
@@ -433,6 +440,7 @@ fn skip_leading_indent(
     while bytes.get(end) == Some(&b' ') {
         end += 1;
     }
+    crate::scan_meter::examined!(end - pos + 3);
     let counted = match bytes.get(end) {
         Some(&b) if b > b' ' && b < 0x7F => true,
         Some(&0xC3) => {
@@ -537,6 +545,7 @@ pub(crate) fn scan_ascii_span_portable(
     while let Some(chunk) = bytes.get(i..i + 8)
         && let Ok(arr) = <[u8; 8]>::try_from(chunk)
     {
+        crate::scan_meter::examined!(8);
         let w = u64::from_le_bytes(arr);
         let Some((lfs, end_sp, nws)) =
             swar_ascii8_ok(w, allow_lf, allow_tab, rej_dd, rej_sl, prev_sp)
@@ -590,6 +599,7 @@ pub(crate) fn scan_ascii_span_portable(
     // than it gains (FLORES Finnish).
     loop {
         while let Some(&b) = bytes.get(i) {
+            crate::scan_meter::examined!(2);
             if b == 0xC3
                 && let Some(&b1) = bytes.get(i + 1)
                 && (b1 & 0xC0) == 0x80
@@ -608,6 +618,7 @@ pub(crate) fn scan_ascii_span_portable(
         while let Some(chunk) = bytes.get(i..i + 8)
             && let Ok(arr) = <[u8; 8]>::try_from(chunk)
         {
+            crate::scan_meter::examined!(8);
             let w = u64::from_le_bytes(arr);
             let Some((lfs, end_sp, nws)) =
                 swar_ascii8_ok(w, allow_lf, allow_tab, rej_dd, rej_sl, prev_sp)
@@ -625,6 +636,7 @@ pub(crate) fn scan_ascii_span_portable(
         }
         let mut ascii_advanced = false;
         while let Some(&b) = bytes.get(i) {
+            crate::scan_meter::examined!(1);
             if b >= 0x80 {
                 break;
             }
@@ -841,6 +853,7 @@ unsafe fn scan_avx2<const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
 
     loop {
         while let Some(chunk) = bytes.get(pos..pos + 32) {
+            crate::scan_meter::examined!(32);
             // SAFETY: `chunk` is a valid shared slice of exactly 32 bytes, and
             // `_mm256_loadu_si256` performs an unaligned 32-byte read with no alignment requirement.
             let v = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast::<__m256i>()) };
@@ -987,6 +1000,7 @@ unsafe fn scan_neon<const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
 
     loop {
         while let Some(chunk) = bytes.get(pos..pos + 16) {
+            crate::scan_meter::examined!(16);
             // SAFETY: `chunk` is a valid shared slice of exactly 16 bytes, and
             // `vld1q_u8` performs an unaligned 16-byte load on AArch64.
             let v = unsafe { vld1q_u8(chunk.as_ptr()) };
@@ -1118,6 +1132,7 @@ fn scan_wasm128<const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
 
     loop {
         while let Some(chunk) = bytes.get(pos..pos + 16) {
+            crate::scan_meter::examined!(16);
             // SAFETY: `chunk` is a valid shared slice of exactly 16 bytes, and
             // `v128_load` performs an unaligned 16-byte load in WebAssembly simd128.
             let v = unsafe { v128_load(chunk.as_ptr().cast::<v128>()) };
@@ -1478,6 +1493,8 @@ fn scan_script2b_tail_scalar(
     rej_dd: bool,
     rej_sl: bool,
 ) -> Script2bScanResult {
+    #[cfg(any(test, feature = "unstable-fuzz-oracle"))]
+    let start = i;
     while let Some(&b0) = bytes.get(i) {
         let is_pair = match kind {
             Script2bKind::Cyrillic => {
@@ -1538,6 +1555,7 @@ fn scan_script2b_tail_scalar(
         }
         break;
     }
+    crate::scan_meter::examined!(i - start + usize::from(i < bytes.len()));
     Script2bScanResult {
         consumed: i,
         scalars,
@@ -1680,6 +1698,7 @@ unsafe fn scan_script2b_avx2<const IS_CYRILLIC: bool>(
     let mut has_non_ws = false;
 
     while let Some(chunk) = bytes.get(pos..pos + 32) {
+        crate::scan_meter::examined!(32);
         // SAFETY: `chunk` is a valid shared slice of exactly 32 bytes, and
         // `_mm256_loadu_si256` performs an unaligned 32-byte read.
         let v = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast::<__m256i>()) };
@@ -1799,6 +1818,7 @@ unsafe fn scan_script2b_neon<const IS_CYRILLIC: bool>(
     let mut has_non_ws = false;
 
     while let Some(chunk) = bytes.get(pos..pos + 16) {
+        crate::scan_meter::examined!(16);
         // SAFETY: `chunk` is a valid shared slice of exactly 16 bytes, and
         // `vld1q_u8` performs an unaligned 16-byte load on AArch64.
         let v = unsafe { vld1q_u8(chunk.as_ptr()) };
@@ -1908,6 +1928,7 @@ fn scan_script2b_wasm128<const IS_CYRILLIC: bool>(
     let mut has_non_ws = false;
 
     while let Some(chunk) = bytes.get(pos..pos + 16) {
+        crate::scan_meter::examined!(16);
         // SAFETY: `chunk` is a valid shared slice of exactly 16 bytes, and
         // `v128_load` performs an unaligned 16-byte load in WebAssembly simd128.
         let v = unsafe { v128_load(chunk.as_ptr().cast::<v128>()) };
@@ -2122,7 +2143,10 @@ pub(crate) fn scan_ascii_span_str(
     // `0x97`/`0xB7`), so `prefix` is strictly valid RFC 3629 UTF-8.
     let s = unsafe { core::str::from_utf8_unchecked(prefix) };
     #[cfg(not(feature = "simd"))]
-    let s = core::str::from_utf8(prefix).unwrap_or("");
+    let s = {
+        crate::scan_meter::examined!(prefix.len());
+        core::str::from_utf8(prefix).unwrap_or("")
+    };
     (s, res)
 }
 
@@ -2155,19 +2179,28 @@ pub(crate) fn scan_ascii_span_or_full_str(
         // followed by `0x80..=0xBF`, excluding `0x97`/`0xB7`).
         let s = Some(unsafe { core::str::from_utf8_unchecked(bytes) });
         #[cfg(not(feature = "simd"))]
-        let s = core::str::from_utf8(bytes).ok();
+        let s = {
+            crate::scan_meter::examined!(bytes.len());
+            core::str::from_utf8(bytes).ok()
+        };
         return (s, res);
     }
     if res.consumed > 0
         && let Some(tail) = bytes.get(res.consumed..)
-        && core::str::from_utf8(tail).is_ok()
+        && {
+            crate::scan_meter::examined!(tail.len());
+            core::str::from_utf8(tail).is_ok()
+        }
     {
         #[cfg(feature = "simd")]
         // SAFETY: `bytes[..res.consumed]` was validated by `scan_ascii_span` and
         // `bytes[res.consumed..]` was validated by `core::str::from_utf8`.
         let s = Some(unsafe { core::str::from_utf8_unchecked(bytes) });
         #[cfg(not(feature = "simd"))]
-        let s = core::str::from_utf8(bytes).ok();
+        let s = {
+            crate::scan_meter::examined!(bytes.len());
+            core::str::from_utf8(bytes).ok()
+        };
         return (s, res);
     }
     (None, res)
@@ -2205,7 +2238,10 @@ pub(crate) fn scan_script2b_str(
     // and complete valid 2-byte Cyrillic/Arabic UTF-8 sequences.
     let s = unsafe { core::str::from_utf8_unchecked(prefix) };
     #[cfg(not(feature = "simd"))]
-    let s = core::str::from_utf8(prefix).unwrap_or("");
+    let s = {
+        crate::scan_meter::examined!(prefix.len());
+        core::str::from_utf8(prefix).unwrap_or("")
+    };
     (s, res)
 }
 

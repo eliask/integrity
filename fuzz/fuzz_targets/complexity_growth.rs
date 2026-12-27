@@ -52,8 +52,25 @@ fn make_input(prefix: &[u8], unit: &[u8], suffix: &[u8], target: usize) -> Strin
     out
 }
 
+/// Bytes the engine's scanning loops examined running `entry` on `text`: deterministic, so a
+/// restarting scan shows on every run, whatever the load.
+fn examined_once(policy: &Policy, entry: u8, medium: Medium, text: &str) -> u64 {
+    let _ = text_policy::scan_meter::take();
+    let _ = run_once(policy, entry, medium, text);
+    text_policy::scan_meter::take()
+}
+
 fn measure_once(policy: &Policy, entry: u8, medium: Medium, text: &str) -> Option<Duration> {
     let start = thread_cpu()?;
+    if !run_once(policy, entry, medium, text) {
+        return Some(Duration::ZERO);
+    }
+    let end = thread_cpu()?;
+    Some(end.saturating_sub(start))
+}
+
+/// Run `entry` on `text`; false if the review request cannot be built.
+fn run_once(policy: &Policy, entry: u8, medium: Medium, text: &str) -> bool {
     match entry % 3 {
         0 => {
             let opts = Options::for_max_input(text.len().max(1024) as u64);
@@ -76,7 +93,7 @@ fn measure_once(policy: &Policy, entry: u8, medium: Medium, text: &str) -> Optio
         }
         _ => {
             let Ok(req) = ReviewRequest::new(Edition::U18_0_2026, medium) else {
-                return Some(Duration::ZERO);
+                return false;
             };
             let opts = Options::for_max_input(text.len().max(1024) as u64);
             let mut stream = ReviewStream::new(req, StreamEncoding::Utf8, opts);
@@ -88,8 +105,7 @@ fn measure_once(policy: &Policy, entry: u8, medium: Medium, text: &str) -> Optio
             let _ = stream.finish();
         }
     }
-    let end = thread_cpu()?;
-    Some(end.saturating_sub(start))
+    true
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -115,6 +131,27 @@ fuzz_target!(|data: &[u8]| {
     let s3 = make_input(&case.prefix, &case.unit, &case.suffix, N3);
     if s2.len() < s1.len() * 3 / 2 || s3.len() < s2.len() * 3 / 2 {
         return;
+    }
+
+    // Linear work grows about 2x per doubling of the input; a scan that restarts from an earlier
+    // point grows about 4x.
+    let (e1, e2, e3) = (
+        examined_once(&policy, case.entry, medium, &s1),
+        examined_once(&policy, case.entry, medium, &s2),
+        examined_once(&policy, case.entry, medium, &s3),
+    );
+    let grows = |a: u64, b: u64| b as f64 / a.max(1) as f64;
+    if e3 > 1 << 20 && grows(e1, e2) > 3.2 && grows(e2, e3) > 3.2 {
+        panic!(
+            "bytes examined grow super-linearly: entry={} e1={e1} e2={e2} e3={e3} len1={} len2={} len3={} policy={policy} prefix={:?} unit={:?} suffix={:?}",
+            case.entry % 3,
+            s1.len(),
+            s2.len(),
+            s3.len(),
+            case.prefix,
+            case.unit,
+            case.suffix,
+        );
     }
 
     let (Some(t1), Some(t2), Some(t3)) = (

@@ -1678,6 +1678,7 @@ impl CompiledSkim {
         prev_char: Option<char>,
         prior_word: Option<BoringWord>,
     ) -> BoringRunResult {
+        crate::scan_meter::examined!(st.i + 1);
         if st.i == 0 {
             return BoringRunResult::EMPTY;
         }
@@ -1707,6 +1708,7 @@ impl CompiledSkim {
                 need_fixup = true;
             }
             while end > 0 {
+                crate::scan_meter::examined!(1);
                 let Some(&last_b) = bytes.get(end - 1) else {
                     break;
                 };
@@ -1753,6 +1755,7 @@ impl CompiledSkim {
         }
 
         if need_fixup {
+            crate::scan_meter::examined!(raw_end - end);
             if st.has_virama {
                 let mut pos = end;
                 let mut gb = edition.unicode().grapheme_boundaries();
@@ -1796,6 +1799,7 @@ impl CompiledSkim {
                 // Subtract any line-leading space run (>= 2 U+0020) whose terminating non-space
                 // non-LF byte fell inside the backed-up suffix `end..raw_end`.
                 let mut prev_is_sp = end > 0 && bytes.get(end - 1) == Some(&b' ');
+                crate::scan_meter::examined!(raw_end - end);
                 for p in end..raw_end {
                     let Some(&b) = bytes.get(p) else {
                         break;
@@ -1808,6 +1812,7 @@ impl CompiledSkim {
                         let mut s = p;
                         let mut sp_count = 0usize;
                         while s > 0 && bytes.get(s - 1) == Some(&b' ') {
+                            crate::scan_meter::examined!(1);
                             s -= 1;
                             sp_count += 1;
                         }
@@ -2158,6 +2163,7 @@ impl CompiledSkim {
                                     while wstart >= seg_start + 2
                                         && bytes.get(wstart - 1).is_some_and(|&b| b >= 0x80)
                                     {
+                                        crate::scan_meter::examined!(2);
                                         wstart -= 2;
                                     }
                                     if wstart == seg_start
@@ -2308,6 +2314,7 @@ impl CompiledSkim {
                                     while wstart >= seg_start + 2
                                         && bytes.get(wstart - 1).is_some_and(|&b| b >= 0x80)
                                     {
+                                        crate::scan_meter::examined!(2);
                                         wstart -= 2;
                                     }
                                     if wstart == seg_start
@@ -3276,6 +3283,7 @@ impl CompiledSkim {
                     break;
                 }
             }
+            crate::scan_meter::examined!(fi + 1);
             if fi == 0 {
                 return BoringRunResult::EMPTY;
             }
@@ -3289,6 +3297,7 @@ impl CompiledSkim {
                     let mut p = fend;
                     last_letter_rel = None;
                     while p > 0 {
+                        crate::scan_meter::examined!(1);
                         let Some((ch, sp)) = prev_utf8_char(bytes, p) else {
                             break;
                         };
@@ -3350,6 +3359,7 @@ impl CompiledSkim {
         let mut last_letter_end: Option<usize> = None;
         let mut seen_non_ascii_word = false;
         while pos > 0 {
+            crate::scan_meter::examined!(1);
             let Some(&b) = bytes.get(pos - 1) else {
                 break;
             };
@@ -3427,6 +3437,7 @@ impl CompiledSkim {
             let mut fwd = 0usize;
             while fwd < end {
                 let (ch, clen) = decode_utf8_bmp(bytes, fwd)?;
+                crate::scan_meter::examined!(clen);
                 let act = self.lookup_bmp(u32::from(ch));
                 if act == SKIM_HANGUL_SYL {
                     if let Some(bw) = &mut w {
@@ -3458,6 +3469,7 @@ impl CompiledSkim {
         let mut fwd = word_start;
         while fwd < end {
             let (ch, clen) = decode_utf8_bmp(bytes, fwd)?;
+            crate::scan_meter::examined!(clen);
             let act = self.lookup_bmp(u32::from(ch));
             if act == SKIM_HANGUL_SYL {
                 w = Some(match w {
@@ -3844,6 +3856,7 @@ fn compute_tail_ctx(skim: &CompiledSkim, bytes: &[u8], end: usize) -> Option<Bor
         let Some((ch, start_pos)) = prev_utf8_char(bytes, pos) else {
             break;
         };
+        crate::scan_meter::examined!(pos - start_pos);
         if count == 1 {
             last3[1] = Some(ch);
         } else if count == 2 {

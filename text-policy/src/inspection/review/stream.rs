@@ -2933,6 +2933,7 @@ impl ReviewStream {
                 let probe_len = rem_len_before.min(64);
                 let probe = rem.get(..probe_len).unwrap_or(&[]);
                 let checked = if validated.is_empty() {
+                    crate::scan_meter::examined!(probe_len);
                     std::str::from_utf8(probe)
                 } else {
                     Ok(validated)
@@ -2975,6 +2976,7 @@ impl ReviewStream {
                     Err(err) => {
                         let valid = err.valid_up_to();
                         let mut early_reenter = false;
+                        crate::scan_meter::examined!(valid);
                         if err.error_len().is_none()
                             && valid > 0
                             && let Some(ok_bytes) = rem.get(..valid)
@@ -3135,6 +3137,7 @@ impl ReviewStream {
         let mut batch = [0u8; 512];
         let mut batch_len = 0usize;
         for &unit in units {
+            crate::scan_meter::examined!(2);
             let unit_off = self.utf16_unit_offset;
             self.utf16_unit_offset = self.utf16_unit_offset.saturating_add(1);
             let ch = if let Some((hi, hi_off)) = self.utf16_pending_high.take() {
@@ -3361,6 +3364,7 @@ impl ReviewStream {
             // Only a step changes the dispatcher here, so each step's closing starts open the next.
             let mut open = dispatcher.open_wide_starts();
             while let Some(scalar) = chars.next() {
+                crate::scan_meter::examined!(scalar.len_utf8());
                 open = Self::step_scalar_tier2_parts(scalar, open, state, dispatcher, storage)?;
                 let rem = chars.as_str();
                 if rem.len() >= SKIM_REENTER_MIN && text.len() - rem.len() >= skim_from {
@@ -3425,6 +3429,7 @@ impl ReviewStream {
         let mut chars = chunk.chars();
         let mut open = dispatcher.open_wide_starts();
         while let Some(scalar) = chars.next() {
+            crate::scan_meter::examined!(scalar.len_utf8());
             open = Self::step_scalar_tier2_parts(scalar, open, state, dispatcher, storage)?;
             let stepped = chunk.len() - chars.as_str().len();
             let tail_len = rem.len().saturating_sub(stepped);
@@ -4196,6 +4201,7 @@ impl ReviewState {
         if usize::from(self.file_start_info.first_scalars_len) < SCALARS_CAP {
             let mut p = 0usize;
             while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(slice, p) {
+                crate::scan_meter::examined!(clen);
                 if usize::from(self.file_start_info.first_scalars_len) >= SCALARS_CAP {
                     break;
                 }
@@ -4223,6 +4229,8 @@ impl ReviewState {
                 .iter()
                 .filter(|&&b| (b & 0xC0) != 0x80)
                 .count();
+            // Back to the last LF, then forward over the last line again.
+            crate::scan_meter::examined!(2 * (slice.len() - last_lf));
             (
                 prev_line.saturating_add(lf_total),
                 1 + u64::try_from(cols_after).unwrap_or(0),
@@ -4239,6 +4247,7 @@ impl ReviewState {
             while s > min_rel && (slice[s] & 0xC0) == 0x80 {
                 s -= 1;
             }
+            crate::scan_meter::examined!(end_rel - s);
             let (ch, _) = crate::compiled_skim::decode_utf8_bmp(slice.get(..end_rel)?, s)?;
             let clen = ch.len_utf8();
             let after_scalars = slice[s..consumed]
@@ -4288,6 +4297,7 @@ impl ReviewState {
                 if usize::from(wa.start.first_scalars_len) < SCALARS_CAP {
                     let mut p = 0usize;
                     while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(slice, p) {
+                        crate::scan_meter::examined!(clen);
                         if usize::from(wa.start.first_scalars_len) >= SCALARS_CAP {
                             break;
                         }
@@ -4338,6 +4348,7 @@ impl ReviewState {
                 let mut first_ch_opt = None;
                 let mut wp = 0usize;
                 while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(wbytes, wp) {
+                    crate::scan_meter::examined!(clen);
                     wp += clen;
                     if first_ch_opt.is_none() {
                         let clen = ch.len_utf8();
@@ -4391,6 +4402,7 @@ impl ReviewState {
             while s > 0 && (slice[s] & 0xC0) == 0x80 {
                 s -= 1;
             }
+            crate::scan_meter::examined!(tail_start - s);
             tail_start = s;
             tail_scalars += 1;
         }
@@ -4420,6 +4432,7 @@ impl ReviewState {
         if let Some(tail_bytes) = slice.get(tail_start..consumed) {
             let mut p = 0usize;
             while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(tail_bytes, p) {
+                crate::scan_meter::examined!(clen);
                 p += clen;
                 let lo = if self.is_utf8 { clen as u64 } else { scale };
                 let snap = ScalarSnap {
@@ -4626,6 +4639,7 @@ impl ReviewState {
 
             if i >= len {
                 if !fired_any {
+                    crate::scan_meter::examined!(i);
                     return 0;
                 }
                 total_bytes = ck_i;
@@ -4848,6 +4862,7 @@ impl ReviewState {
                 continue;
             }
             if !fired_any {
+                crate::scan_meter::examined!(i + 1);
                 return 0;
             }
             total_bytes = ck_i;
@@ -4858,6 +4873,7 @@ impl ReviewState {
             add_rule_rs = ck_rule_rs;
             break;
         }
+        crate::scan_meter::examined!((i + 1).min(len));
 
         if !fired_any || total_bytes == 0 {
             return 0;
@@ -4924,6 +4940,7 @@ impl ReviewState {
             while s > 0 && (slice[s] & 0xC0) == 0x80 {
                 s -= 1;
             }
+            crate::scan_meter::examined!(tail_start - s);
             tail_start = s;
             tail_scalars += 1;
         }
@@ -4959,6 +4976,7 @@ impl ReviewState {
         if let Some(tail_bytes) = rest.get(tail_start..total_bytes) {
             let mut p = 0usize;
             while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(tail_bytes, p) {
+                crate::scan_meter::examined!(clen);
                 p += clen;
                 let lo = if is_utf8 { clen as u64 } else { scale };
                 self.push_recent(ScalarSnap {
