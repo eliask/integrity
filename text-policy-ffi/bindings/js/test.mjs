@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import * as binding from "./text-policy.mjs";
 import {
@@ -31,7 +31,15 @@ import {
 } from "./text-policy.mjs";
 
 const REPO_ROOT = new URL("../../../", import.meta.url);
-const WASM_URL = new URL("target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", REPO_ROOT);
+// The suite runs on the baseline modules, and again with TEXT_POLICY_TEST_WASM=simd on the modules
+// built with WebAssembly SIMD (the gate does both); the module paths below are the ones it uses.
+const BASELINE_WASM_URL = new URL("target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", REPO_ROOT);
+const SIMD_WASM_URL = new URL("target/wasm-simd/wasm32-unknown-unknown/release/text_policy_ffi.wasm", REPO_ROOT);
+const BASELINE_ADMIT_WASM_URL = new URL("target/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm", REPO_ROOT);
+const SIMD_ADMIT_WASM_URL = new URL("target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm", REPO_ROOT);
+const SIMD_RUN = process.env.TEXT_POLICY_TEST_WASM === "simd";
+const WASM_URL = SIMD_RUN ? SIMD_WASM_URL : BASELINE_WASM_URL;
+const SIMD_PROBE_URL = new URL("web/shared/wasm-simd.mjs", REPO_ROOT);
 const VECTORS_URL = new URL("text-policy/spec/vectors/semantic-core-1.json", REPO_ROOT);
 const README_URL = new URL("text-policy-ffi/README.md", REPO_ROOT);
 const POLICY_STRING_VECTORS_URL = new URL("text-policy/spec/vectors/vectors.json", REPO_ROOT);
@@ -159,9 +167,14 @@ test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
   assert.notEqual(tp.wasm.exports.tp_experimental_api(EXPERIMENTAL_ABI_VERSION), 0);
   assert.equal(tp.wasm.exports.tp_experimental_api(EXPERIMENTAL_ABI_VERSION - 1), 0);
 
-  // With no argument the binding loads text_policy_ffi.wasm beside itself, where a package puts
-  // it; this source directory has none.
-  await assert.rejects(loadTextPolicy(), (err) => err.code === "ENOENT" && err.path.endsWith("/js/text_policy_ffi.wasm"));
+  // With no argument the binding loads a module beside itself, where a package puts it; this source
+  // directory has none. It asks for the SIMD build where the engine validates SIMD, which Node does.
+  await assert.rejects(loadTextPolicy(), (err) => err.code === "ENOENT" && err.path.endsWith("/js/text_policy_ffi_simd.wasm"));
+  await assert.rejects(
+    loadTextPolicy(undefined, { simd: false }),
+    (err) => err.code === "ENOENT" && err.path.endsWith("/js/text_policy_ffi.wasm"),
+  );
+  assert.equal(tp.wasm.simd, null, "a module the caller supplied is not known to be either build");
   assert.equal((await loadTextPolicy(WASM_URL)).ABI_VERSION_MAJOR, 1);
   const compiled = new WebAssembly.Module(await readFile(WASM_URL));
   const tpFromModule = await loadTextPolicy(compiled);
@@ -704,6 +717,7 @@ test("the README's JavaScript reference names every call with its real parameter
   // list of the members, which must be the documented list.
   const probes = {
     "new tp.Options": (group) => new tp.Options(group),
+    loadTextPolicy: (group) => binding.loadTextPolicy(undefined, group),
     "tp.Policy.build": (group) => tp.Policy.build(group),
     "policy.admit": (group) => policy.admit("a", tp.Options.forMaxInput(8), group),
     "policy.admitMany": (group) => policy.admitMany(["a"], tp.Options.forMaxInput(8), group),
@@ -725,7 +739,7 @@ test("the README's JavaScript reference names every call with its real parameter
     assert.ok(probes[path] !== undefined, `no probe for the members of ${path}`);
     let message = "";
     try {
-      probes[path]({ probeMember: 1 });
+      await probes[path]({ probeMember: 1 });
     } catch (error) {
       message = error.message;
     }
@@ -2287,7 +2301,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
   const fullBinding = await import("./text-policy.mjs");
   const admitBinding = await import("./text-policy-admit.mjs");
   assert.deepEqual(Object.keys(admitBinding).sort(), Object.keys(fullBinding).sort());
-  const admitWasmUrl = new URL("target/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm", REPO_ROOT);
+  const admitWasmUrl = SIMD_RUN ? SIMD_ADMIT_WASM_URL : BASELINE_ADMIT_WASM_URL;
   const admit = await admitBinding.loadTextPolicy(await readFile(admitWasmUrl));
   assert.equal(admit.wasm.exports.tp_experimental_api(7), 0);
   assert.deepEqual(admit.editions(), [{ id: EDITION_ID, digest: EDITION_DIGEST }]);
@@ -2441,5 +2455,157 @@ test("admission-only WASM build via text-policy/admit", async () => {
     assert.deepEqual(asRecord(ivdAny), asRecord(fullIvdAny));
   } finally {
     anyPolicy.dispose();
+  }
+});
+
+/** A deterministic mix of what the span classifier meets: ASCII runs of every length around its 16- and 32-byte steps, controls, format characters, multi-byte text and malformed UTF-8. */
+function agreementInputs() {
+  const encoder = new TextEncoder();
+  const cases = [];
+  const run = (length) => "The quick brown fox, 12345; {a: [1, 2]} // ok\n".repeat(8).slice(0, length);
+  const odd = ["\u0003", "\u200B", "\u202E", "\u00A0", "\u00E9", "\u4E2D", "\u{1F600}", "\uFEFF", "\t", "\r\n", "\u0000", "\u007F", "\u2028"];
+  for (let length = 0; length <= 130; length += 1) {
+    cases.push(run(length));
+    odd.forEach((char, k) => {
+      const at = (length * 7 + k * 5) % (length + 1);
+      cases.push(run(length).slice(0, at) + char + run(length).slice(at));
+    });
+  }
+  cases.push("Hyv\u00E4\u00E4 p\u00E4iv\u00E4\u00E4! ".repeat(40), "\u0645\u0631\u062D\u0628\u0627 \u4E2D\u6587 \u0928\u092E\u0938\u094D\u0924\u0947 ".repeat(30));
+  const inputs = cases.map((text) => ["string", text]);
+  for (const text of cases.slice(0, 400)) inputs.push(["bytes", encoder.encode(text)]);
+  for (const bad of [[0x61, 0xff, 0x62], [0xed, 0xa0, 0x80], [0xe2, 0x82], [0xf0, 0x9f, 0x98]]) {
+    for (const prefix of [0, 15, 16, 17, 31, 32, 33, 64]) inputs.push(["bytes", Uint8Array.from([...encoder.encode("a".repeat(prefix)), ...bad])]);
+  }
+  return inputs;
+}
+
+/** What the calls make of `input` as plain data, so two engines' answers compare as JSON. */
+function answersFor(engine, input) {
+  const options = engine.Options.forMaxInput(4096);
+  const record = (call) => {
+    try {
+      return asRecord(call());
+    } catch (err) {
+      if (err instanceof TextPolicyError) return { error: err.status };
+      throw err;
+    }
+  };
+  const answers = {};
+  for (const preset of ["prose@1", "label@1", "source@1"]) {
+    const policy = engine.Policy.build({ edition: EDITION_ID, preset, repertoire: "any" });
+    try {
+      answers[preset] = record(() => policy.admit(input, options));
+    } finally {
+      policy.dispose();
+    }
+  }
+  answers.review = record(() => engine.review(EDITION_ID, input, options, { medium: "string" }));
+  answers.inspect = record(() => engine.inspect(EDITION_ID, input, options, {}));
+  return answers;
+}
+
+test("the baseline and SIMD modules give the same answers on every input", async () => {
+  const baseline = await loadTextPolicy(await readFile(BASELINE_WASM_URL));
+  const simd = await loadTextPolicy(await readFile(SIMD_WASM_URL));
+  const inputs = agreementInputs();
+  assert.ok(inputs.length > 2000);
+  const differing = [];
+  for (const [kind, input] of inputs) {
+    const a = JSON.stringify(answersFor(baseline, input));
+    const b = JSON.stringify(answersFor(simd, input));
+    if (a !== b) differing.push(`${kind} ${JSON.stringify(typeof input === "string" ? input.slice(0, 40) : [...input.slice(0, 20)])}`);
+  }
+  assert.deepEqual(differing, []);
+
+  const admitEntry = await import("./text-policy-admit.mjs");
+  const admitBaseline = await admitEntry.loadTextPolicy(await readFile(BASELINE_ADMIT_WASM_URL));
+  const admitSimd = await admitEntry.loadTextPolicy(await readFile(SIMD_ADMIT_WASM_URL));
+  const admitInputs = inputs.filter((_, at) => at % 5 === 0);
+  const admitOf = (engine, input) => {
+    const policy = engine.Policy.build({ edition: EDITION_ID, preset: "prose@1", repertoire: ["latin-text@1", "east-asian-text@1"] });
+    try {
+      return JSON.stringify(asRecord(policy.admit(input, engine.Options.forMaxInput(4096))));
+    } catch (err) {
+      if (err instanceof TextPolicyError) return `error ${err.status}`;
+      throw err;
+    } finally {
+      policy.dispose();
+    }
+  };
+  for (const [, input] of admitInputs) assert.equal(admitOf(admitSimd, input), admitOf(admitBaseline, input));
+});
+
+test("loading with no source picks the SIMD module where the engine validates SIMD, and the baseline module where it does not", async () => {
+  // A package directory: the binding beside both builds of each module, the probe module its
+  // shared source gives, and nothing else, as the release package lays them out.
+  const dir = await mkdtemp(join(tmpdir(), "text-policy-simd-"));
+  const nativeValidate = WebAssembly.validate;
+  try {
+    const here = (name) => new URL(name, import.meta.url);
+    await copyFile(here("text-policy.mjs"), join(dir, "text-policy.mjs"));
+    await copyFile(here("text-policy-admit.mjs"), join(dir, "text-policy-admit.mjs"));
+    await copyFile(SIMD_PROBE_URL, join(dir, "wasm-simd.mjs"));
+    const modules = {
+      "text_policy_ffi.wasm": BASELINE_WASM_URL,
+      "text_policy_ffi_simd.wasm": SIMD_WASM_URL,
+      "text_policy_ffi_admit.wasm": BASELINE_ADMIT_WASM_URL,
+      "text_policy_ffi_admit_simd.wasm": SIMD_ADMIT_WASM_URL,
+    };
+    const install = async (...names) => {
+      for (const name of Object.keys(modules)) await rm(join(dir, name), { force: true });
+      for (const name of names) await copyFile(modules[name], join(dir, name));
+    };
+    const full = await import(pathToFileURL(join(dir, "text-policy.mjs")).href);
+    const admit = await import(pathToFileURL(join(dir, "text-policy-admit.mjs")).href);
+    const probes = [];
+    const stubValidate = (answer) => {
+      WebAssembly.validate = (bytes) => {
+        probes.push(new Uint8Array(bytes));
+        return answer;
+      };
+    };
+    const decide = async (entry, options) => (await entry.loadTextPolicy(undefined, options)).wasm.simd;
+
+    // Only the module the engine can run is installed, so loading the other one would fail.
+    await install("text_policy_ffi_simd.wasm", "text_policy_ffi_admit_simd.wasm");
+    assert.equal(await decide(full), true);
+    assert.equal(await decide(admit), true);
+    await install("text_policy_ffi.wasm", "text_policy_ffi_admit.wasm");
+    await assert.rejects(decide(full), (err) => err.code === "ENOENT");
+    stubValidate(false);
+    try {
+      assert.equal(await decide(full), false);
+      assert.equal(await decide(admit), false);
+    } finally {
+      WebAssembly.validate = nativeValidate;
+    }
+    assert.equal(probes.length, 2);
+    for (const probe of probes) {
+      assert.deepEqual([...probe.slice(0, 4)], [0, 0x61, 0x73, 0x6d]);
+      assert.ok(probe.includes(0xfd), "the probe holds a SIMD instruction");
+      assert.equal(nativeValidate(probe), true, "the probe is a valid module on an engine with SIMD");
+    }
+
+    // The baseline module loaded this way works, and `simd: false` picks it where SIMD is supported.
+    await install("text_policy_ffi.wasm", "text_policy_ffi_admit.wasm");
+    stubValidate(false);
+    try {
+      const loaded = await full.loadTextPolicy();
+      assert.equal(loaded.editions()[0].id, EDITION_ID);
+    } finally {
+      WebAssembly.validate = nativeValidate;
+    }
+    await assert.rejects(full.loadTextPolicy(undefined, { simd: "no" }), TypeError);
+    await assert.rejects(full.loadTextPolicy(undefined, { simdd: false }), /has no member "simdd"; its members are simd/);
+    await assert.rejects(admit.loadTextPolicy(undefined, { simdd: false }), /its members are simd/);
+    assert.equal(await decide(full, { simd: false }), false);
+    assert.equal(await decide(admit, { simd: false }), false);
+    // An engine that supports SIMD never loads the baseline module when it holds the SIMD one.
+    await install("text_policy_ffi.wasm", "text_policy_ffi_simd.wasm");
+    assert.equal(await decide(full), true);
+  } finally {
+    WebAssembly.validate = nativeValidate;
+    await rm(dir, { recursive: true, force: true });
   }
 });

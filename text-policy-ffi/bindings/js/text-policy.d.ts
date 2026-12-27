@@ -797,6 +797,8 @@ export interface TextPolicy {
   transform(recipe: string, input: string | Bytes, options: Options, args?: { encoding?: EncodingName }): Transformed | MalformedInput;
   /** The module's memory, raw exports and allocator, for measurement and tests only. */
   wasm: {
+    /** Which module loaded: true for the WebAssembly SIMD build, false for the baseline build, null when the caller supplied the module. */
+    simd: boolean | null;
     memory: WebAssembly.Memory;
     exports: WebAssembly.Exports;
     alloc(size: number): number;
@@ -804,7 +806,14 @@ export interface TextPolicy {
   };
 }
 
-/** Load the WebAssembly module and return the API. */
+/** Options of `loadTextPolicy`. */
+export interface LoadOptions {
+  /** With no `source`: false loads the baseline module even where the engine supports WebAssembly SIMD. The default picks the SIMD build when the engine supports it. */
+  simd?: boolean;
+}
+
+/** Load the WebAssembly module and return the API. With no `source`, loads the SIMD build beside the module if the engine supports SIMD, and the baseline build otherwise. */
 export declare function loadTextPolicy(
   source?: Uint8Array | ArrayBuffer | Response | WebAssembly.Module | string | URL,
+  options?: LoadOptions,
 ): Promise<TextPolicy>;

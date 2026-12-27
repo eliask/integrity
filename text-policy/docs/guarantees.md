@@ -89,7 +89,7 @@ A pinned `tp1:` string gets the same decision, accepted text, repairs and violat
 - `escape`, the escaped notation of the inspector's reports
   - **Tier.** Integration: inspector output
   - **Tested in.** [conformance.rs](../tests/conformance.rs)
-- JavaScript: `wasm`, on what `loadTextPolicy` returns, with the module's `memory`, its raw `exports` and its allocator, `alloc` and `dealloc`, for measurement and tests
+- JavaScript: `wasm`, on what `loadTextPolicy` returns, with the module's `memory`, its raw `exports` and its allocator, `alloc` and `dealloc`, and `simd`, which build loaded, for measurement and tests
   - **Tier.** Integration: outside the compatibility promise
   - **Tested in.** [JS/WASM suite](../../text-policy-ffi/bindings/js/test.mjs)
 - `Admission::retained_heap_bytes`, only with the Cargo feature `unstable-retained-heap`
