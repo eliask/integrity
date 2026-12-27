@@ -378,10 +378,24 @@ fn write_body(
 
 /// The first 16 lowercase hex digits of SHA-256 over the body's bytes.
 fn write_check(body: &str, out: &mut impl fmt::Write) -> fmt::Result {
-    for byte in sha256(body.as_bytes()).iter().take(CHECK_LEN / 2) {
-        write!(out, "{byte:02x}")?;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = sha256(body.as_bytes());
+    let mut buf = [0u8; CHECK_LEN];
+    for (i, &byte) in digest.iter().take(CHECK_LEN / 2).enumerate() {
+        if let (Some(&hi), Some(&lo)) = (
+            HEX.get(usize::from(byte >> 4)),
+            HEX.get(usize::from(byte & 0x0f)),
+        ) {
+            if let Some(slot) = buf.get_mut(i * 2) {
+                *slot = hi;
+            }
+            if let Some(slot) = buf.get_mut(i * 2 + 1) {
+                *slot = lo;
+            }
+        }
     }
-    Ok(())
+    let s = std::str::from_utf8(&buf).map_err(|_| fmt::Error)?;
+    out.write_str(s)
 }
 
 struct FallibleString(String);
@@ -402,14 +416,31 @@ pub(crate) fn format_pinned(
     limits: &Limits,
     bom: BomMode,
 ) -> Result<String, fmt::Error> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut body = FallibleString(String::new());
+    body.0.try_reserve(512).map_err(|_| fmt::Error)?;
     write_body(edition, repertoire, rules, limits, bom, &mut body)?;
-    let mut check = FallibleString(String::new());
-    write_check(&body.0, &mut check)?;
-    let mut out = body;
-    out.write_char(':')?;
-    out.write_str(&check.0)?;
-    Ok(out.0)
+    let digest = sha256(body.0.as_bytes());
+    let mut suffix = [0u8; CHECK_LEN + 1];
+    if let Some(colon) = suffix.first_mut() {
+        *colon = b':';
+    }
+    for (i, &byte) in digest.iter().take(CHECK_LEN / 2).enumerate() {
+        if let (Some(&hi), Some(&lo)) = (
+            HEX.get(usize::from(byte >> 4)),
+            HEX.get(usize::from(byte & 0x0f)),
+        ) {
+            if let Some(slot) = suffix.get_mut(1 + i * 2) {
+                *slot = hi;
+            }
+            if let Some(slot) = suffix.get_mut(2 + i * 2) {
+                *slot = lo;
+            }
+        }
+    }
+    let check = std::str::from_utf8(&suffix).map_err(|_| fmt::Error)?;
+    body.write_str(check)?;
+    Ok(body.0)
 }
 
 /// Compares written bytes against an expected spelling without allocating.

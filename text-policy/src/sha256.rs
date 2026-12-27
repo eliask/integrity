@@ -196,49 +196,140 @@ impl fmt::Write for Sha256 {
     }
 }
 
-#[allow(clippy::indexing_slicing)] // All loop indices are statically bounded within `[u32; 64]` and `[u8; 64]`.
+#[allow(clippy::indexing_slicing)] // All indices are compile-time constants within `[u32; 16]`, `[u32; 64]`, and `[u8; 64]`.
 fn compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
-    let mut w = [0u32; 64];
-    for (slot, chunk) in w.iter_mut().take(16).zip(block.chunks_exact(4)) {
-        if let [b0, b1, b2, b3] = *chunk {
-            *slot = u32::from_be_bytes([b0, b1, b2, b3]);
-        }
-    }
-
-    for t in 16..64 {
-        let w15 = w[t - 15];
-        let w2 = w[t - 2];
-        let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
-        let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
-        w[t] = w[t - 16]
-            .wrapping_add(s0)
-            .wrapping_add(w[t - 7])
-            .wrapping_add(s1);
+    let mut w = [0u32; 16];
+    let (chunks, _) = block.as_chunks::<4>();
+    for (slot, chunk) in w.iter_mut().zip(chunks) {
+        *slot = u32::from_be_bytes(*chunk);
     }
 
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
 
-    for t in 0..64 {
-        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let ch = (e & f) ^ ((!e) & g);
-        let temp1 = h
-            .wrapping_add(s1)
-            .wrapping_add(ch)
-            .wrapping_add(SHA256_K[t])
-            .wrapping_add(w[t]);
-        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let maj = (a & b) ^ (a & c) ^ (b & c);
-        let temp2 = s0.wrapping_add(maj);
+    macro_rules! round {
+        ($t:expr, $wt:expr) => {{
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(SHA256_K[$t])
+                .wrapping_add($wt);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
 
-        h = g;
-        g = f;
-        f = e;
-        e = d.wrapping_add(temp1);
-        d = c;
-        c = b;
-        b = a;
-        a = temp1.wrapping_add(temp2);
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }};
     }
+
+    macro_rules! r16 {
+        ($t:expr) => {{
+            round!($t, w[$t]);
+        }};
+    }
+
+    macro_rules! r_ext {
+        ($t:expr) => {{
+            let w15 = w[($t + 1) & 15];
+            let w2 = w[($t + 14) & 15];
+            let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+            let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+            let wt = w[$t & 15]
+                .wrapping_add(s0)
+                .wrapping_add(w[($t + 9) & 15])
+                .wrapping_add(s1);
+            w[$t & 15] = wt;
+            round!($t, wt);
+        }};
+    }
+
+    macro_rules! r_ext_last {
+        ($t:expr) => {{
+            let w15 = w[($t + 1) & 15];
+            let w2 = w[($t + 14) & 15];
+            let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+            let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+            let wt = w[$t & 15]
+                .wrapping_add(s0)
+                .wrapping_add(w[($t + 9) & 15])
+                .wrapping_add(s1);
+            round!($t, wt);
+        }};
+    }
+
+    r16!(0);
+    r16!(1);
+    r16!(2);
+    r16!(3);
+    r16!(4);
+    r16!(5);
+    r16!(6);
+    r16!(7);
+    r16!(8);
+    r16!(9);
+    r16!(10);
+    r16!(11);
+    r16!(12);
+    r16!(13);
+    r16!(14);
+    r16!(15);
+
+    r_ext!(16);
+    r_ext!(17);
+    r_ext!(18);
+    r_ext!(19);
+    r_ext!(20);
+    r_ext!(21);
+    r_ext!(22);
+    r_ext!(23);
+    r_ext!(24);
+    r_ext!(25);
+    r_ext!(26);
+    r_ext!(27);
+    r_ext!(28);
+    r_ext!(29);
+    r_ext!(30);
+    r_ext!(31);
+    r_ext!(32);
+    r_ext!(33);
+    r_ext!(34);
+    r_ext!(35);
+    r_ext!(36);
+    r_ext!(37);
+    r_ext!(38);
+    r_ext!(39);
+    r_ext!(40);
+    r_ext!(41);
+    r_ext!(42);
+    r_ext!(43);
+    r_ext!(44);
+    r_ext!(45);
+    r_ext!(46);
+    r_ext!(47);
+    r_ext!(48);
+    r_ext!(49);
+    r_ext!(50);
+    r_ext!(51);
+    r_ext!(52);
+    r_ext!(53);
+    r_ext!(54);
+    r_ext!(55);
+    r_ext!(56);
+    r_ext!(57);
+    r_ext!(58);
+    r_ext!(59);
+    r_ext!(60);
+    r_ext!(61);
+    r_ext!(62);
+    r_ext_last!(63);
 
     let [s0, s1, s2, s3, s4, s5, s6, s7] = *state;
     *state = [

@@ -630,6 +630,15 @@ impl PolicyBuilder {
     }
 }
 
+#[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
+const STATIC_PINNED_LABEL_V1: &str = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:a717a31f08e95fdc";
+
+#[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
+const STATIC_PINNED_PROSE_V1: &str = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:e50d92423aff4c66";
+
+#[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
+const STATIC_PINNED_SOURCE_V1: &str = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e";
+
 /// An immutable, compiled policy. Its pinned `tp1:` string ([`Policy::as_str`]) is the whole
 /// policy: two policies are equal when their strings are equal.
 #[derive(Clone)]
@@ -640,7 +649,7 @@ pub struct Policy {
     limits: Limits,
     bom: BomMode,
     plan: CompiledPlan,
-    pinned: String,
+    pinned: std::borrow::Cow<'static, str>,
 }
 
 impl Policy {
@@ -651,9 +660,33 @@ impl Policy {
         limits: Limits,
         bom: BomMode,
     ) -> Result<Self, BuildError> {
-        let pinned =
-            crate::policy_string::format_pinned(edition, &repertoire, &rules, &limits, bom)
-                .map_err(|_| BuildError::AllocationFailed)?;
+        #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
+        let static_pinned: Option<&'static str> = if edition == Edition::U18_0_2026
+            && repertoire.is_unrestricted()
+            && limits == Limits::default()
+        {
+            if rules == PresetId::LABEL_V1.table() && bom == PresetId::LABEL_V1.bom() {
+                Some(STATIC_PINNED_LABEL_V1)
+            } else if rules == PresetId::PROSE_V1.table() && bom == PresetId::PROSE_V1.bom() {
+                Some(STATIC_PINNED_PROSE_V1)
+            } else if rules == PresetId::SOURCE_V1.table() && bom == PresetId::SOURCE_V1.bom() {
+                Some(STATIC_PINNED_SOURCE_V1)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        #[cfg(not(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data")))]
+        let static_pinned: Option<&'static str> = None;
+
+        let pinned = match static_pinned {
+            Some(s) => std::borrow::Cow::Borrowed(s),
+            None => std::borrow::Cow::Owned(
+                crate::policy_string::format_pinned(edition, &repertoire, &rules, &limits, bom)
+                    .map_err(|_| BuildError::AllocationFailed)?,
+            ),
+        };
         let plan = CompiledPlan::new(edition, &repertoire, &rules, &limits, bom)?;
         Ok(Self {
             edition,
@@ -973,5 +1006,26 @@ mod tests {
                 .unwrap_err(),
             BuildError::ConflictingLimits(Unit::Bytes)
         );
+    }
+
+    #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
+    #[test]
+    fn static_preset_pinned_strings_match_format_pinned() {
+        let ed = Edition::U18_0_2026;
+        for (preset, expected) in [
+            (PresetId::LABEL_V1, STATIC_PINNED_LABEL_V1),
+            (PresetId::PROSE_V1, STATIC_PINNED_PROSE_V1),
+            (PresetId::SOURCE_V1, STATIC_PINNED_SOURCE_V1),
+        ] {
+            let formatted = crate::policy_string::format_pinned(
+                ed,
+                &Repertoire::unrestricted(),
+                &preset.table(),
+                &Limits::default(),
+                preset.bom(),
+            )
+            .unwrap();
+            assert_eq!(formatted, expected, "preset {}", preset.as_str());
+        }
     }
 }

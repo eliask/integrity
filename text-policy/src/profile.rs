@@ -240,6 +240,50 @@ impl CompiledPlan {
         limits: &Limits,
         bom: BomMode,
     ) -> Result<Self, BuildError> {
+        #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
+        {
+            use crate::PresetId;
+            use std::sync::OnceLock;
+            if edition == Edition::U18_0_2026
+                && repertoire.is_unrestricted()
+                && *limits == Limits::default()
+            {
+                static LABEL_PLAN: OnceLock<CompiledPlan> = OnceLock::new();
+                static PROSE_PLAN: OnceLock<CompiledPlan> = OnceLock::new();
+                static SOURCE_PLAN: OnceLock<CompiledPlan> = OnceLock::new();
+                let slot = if *rules == PresetId::LABEL_V1.table()
+                    && bom == PresetId::LABEL_V1.bom()
+                {
+                    Some((&LABEL_PLAN, PresetId::LABEL_V1))
+                } else if *rules == PresetId::PROSE_V1.table() && bom == PresetId::PROSE_V1.bom() {
+                    Some((&PROSE_PLAN, PresetId::PROSE_V1))
+                } else if *rules == PresetId::SOURCE_V1.table() && bom == PresetId::SOURCE_V1.bom()
+                {
+                    Some((&SOURCE_PLAN, PresetId::SOURCE_V1))
+                } else {
+                    None
+                };
+                if let Some((cell, preset)) = slot {
+                    if let Some(plan) = cell.get() {
+                        return Ok(plan.clone());
+                    }
+                    let built = Self::build_uncached(edition, repertoire, rules, limits, bom)?;
+                    let _ = preset;
+                    return Ok(cell.get_or_init(|| built).clone());
+                }
+            }
+        }
+        Self::build_uncached(edition, repertoire, rules, limits, bom)
+    }
+
+    #[allow(clippy::indexing_slicing)] // Priorities 1..=ALL_MATCHERS.len() and Unit::ALL 0..4 are compile-time bounded.
+    fn build_uncached(
+        edition: Edition,
+        repertoire: &Repertoire,
+        rules: &RuleTable,
+        limits: &Limits,
+        bom: BomMode,
+    ) -> Result<Self, BuildError> {
         let mut rejects = [false; ALL_MATCHERS.len()];
         let mut repairs = [false; ALL_MATCHERS.len()];
         for (&rule, &action) in RuleId::ALL.iter().zip(rules) {
