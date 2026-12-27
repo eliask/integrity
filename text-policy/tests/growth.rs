@@ -13,6 +13,8 @@
 //! 6. Policy-string size (`Policy::parse` and CLI `--policy-string`)
 //! 7. Report size (`review::write_json`, CLI `--format json`, `--format text`, `--format sarif`)
 //! 8. Number of repairs (fixed input length, varying repair sites, including CLI `--write -`)
+//! 9. Skim and handover: long boring runs ending in a cold U+200B, and one long word across
+//!    1 KiB chunks (the classes whose memory `worst_case.rs` checks)
 //!
 //! The known quadratic (review time quadratic in locations kept) lives in
 //! `known_quadratic_review_locations_kept` and is `#[ignore]` until the engine fix lands.
@@ -209,6 +211,64 @@ fn zwsp_lines(lines: usize) -> String {
     "a\u{200B}b\n".repeat(lines)
 }
 
+/// A skim and handover class of `worst_case.rs`: `prefix`, then `unit` repeated, then a cold
+/// U+200B.
+struct SkimClass {
+    admit_id: &'static str,
+    review_id: &'static str,
+    prefix: &'static str,
+    unit: &'static str,
+}
+
+const fn skim(
+    admit_id: &'static str,
+    review_id: &'static str,
+    prefix: &'static str,
+    unit: &'static str,
+) -> SkimClass {
+    SkimClass {
+        admit_id,
+        review_id,
+        prefix,
+        unit,
+    }
+}
+
+const SKIM_CLASSES: [SkimClass; 6] = [
+    skim("skim_admit_spaces", "skim_review_spaces", "a", " "),
+    skim(
+        "skim_admit_cyrillic",
+        "skim_review_cyrillic",
+        "",
+        "\u{0430}",
+    ),
+    skim("skim_admit_arabic", "skim_review_arabic", "", "\u{0628}"),
+    skim("skim_admit_cjk", "skim_review_cjk", "", "\u{4E2D}"),
+    skim("skim_admit_hangul", "skim_review_hangul", "", "\u{AC00}"),
+    skim(
+        "skim_admit_devanagari",
+        "skim_review_devanagari",
+        "",
+        "\u{0915}\u{093E}",
+    ),
+];
+
+fn skim_text(class: &SkimClass, size: usize) -> String {
+    let cold = "\u{200B}";
+    let mut text = String::from(class.prefix);
+    while text.len() + class.unit.len() + cold.len() <= size {
+        text.push_str(class.unit);
+    }
+    text.push_str(cold);
+    text
+}
+
+fn long_word(size: usize) -> Vec<u8> {
+    let mut word = "d".repeat(size - 1);
+    word.push('u');
+    word.into_bytes()
+}
+
 fn run_stream_admit(policy: &Policy, bytes: &[u8], enc: StreamEncoding, chunks: usize, cap: usize) {
     let opts = StreamOptions::new()
         .with_storage_bytes(32 << 20)
@@ -274,6 +334,11 @@ enum Case {
     // 8. Number of repairs (fixed 32 KiB)
     RepairsAdmit,
     RepairsStreamAdmit,
+    // 9. Skim and handover (index into `SKIM_CLASSES`)
+    SkimAdmit(usize),
+    SkimReview(usize),
+    LongWordStreamAdmit,
+    LongWordStreamReview,
 }
 
 impl Case {
@@ -302,6 +367,10 @@ impl Case {
             Self::ReportReviewJson => "report_review_json",
             Self::RepairsAdmit => "repairs_admit",
             Self::RepairsStreamAdmit => "repairs_stream_admit",
+            Self::SkimAdmit(class) => SKIM_CLASSES[class].admit_id,
+            Self::SkimReview(class) => SKIM_CLASSES[class].review_id,
+            Self::LongWordStreamAdmit => "long_word_stream_admit",
+            Self::LongWordStreamReview => "long_word_stream_review",
         }
     }
 
@@ -330,7 +399,19 @@ impl Case {
             "report_review_json" => Self::ReportReviewJson,
             "repairs_admit" => Self::RepairsAdmit,
             "repairs_stream_admit" => Self::RepairsStreamAdmit,
-            other => panic!("unknown growth case: {other}"),
+            "long_word_stream_admit" => Self::LongWordStreamAdmit,
+            "long_word_stream_review" => Self::LongWordStreamReview,
+            other => SKIM_CLASSES
+                .iter()
+                .position(|c| c.admit_id == other)
+                .map(Self::SkimAdmit)
+                .or_else(|| {
+                    SKIM_CLASSES
+                        .iter()
+                        .position(|c| c.review_id == other)
+                        .map(Self::SkimReview)
+                })
+                .unwrap_or_else(|| panic!("unknown growth case: {other}")),
         }
     }
 }
@@ -580,6 +661,35 @@ fn prepare(case: &Case, size: usize) -> Prepared {
                 cap: 64,
             }
         }
+        Case::SkimAdmit(class) => {
+            let text = skim_text(&SKIM_CLASSES[*class], size);
+            Prepared::Admit {
+                policy: policy_prose(),
+                opts: Options::for_max_input(text.len() as u64).with_storage_bytes(32 << 20),
+                text,
+            }
+        }
+        Case::SkimReview(class) => {
+            let text = skim_text(&SKIM_CLASSES[*class], size);
+            Prepared::Review {
+                opts: Options::for_max_input(text.len() as u64).with_storage_bytes(32 << 20),
+                req: ReviewRequest::new(EDITION, Medium::File).unwrap().shown(64),
+                text,
+            }
+        }
+        Case::LongWordStreamAdmit => Prepared::StreamAdmit {
+            policy: policy_prose(),
+            bytes: long_word(size),
+            enc: StreamEncoding::Utf8,
+            chunks: size / 1_024,
+            cap: 64,
+        },
+        Case::LongWordStreamReview => Prepared::StreamReview {
+            bytes: long_word(size),
+            enc: StreamEncoding::Utf8,
+            chunks: size / 1_024,
+            shown: 64,
+        },
     }
 }
 
@@ -1100,6 +1210,17 @@ fn growth_report_size() {
         check_cli_series(&format!("cli_report_{fmt}"), &sizes, &cli_batch(jobs));
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn growth_skim_handover() {
+    let sizes = [4_096, 8_192, 16_384, 32_768];
+    let cases = (0..SKIM_CLASSES.len())
+        .flat_map(|class| [Case::SkimAdmit(class), Case::SkimReview(class)])
+        .chain([Case::LongWordStreamAdmit, Case::LongWordStreamReview]);
+    for case in cases {
+        check_series(case.id(), &measure_case_series(case, &sizes));
+    }
 }
 
 #[test]

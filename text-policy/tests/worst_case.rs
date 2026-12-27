@@ -13,14 +13,14 @@
 //! by this test's allocator, so they are the same on every run and machine: peak live bytes,
 //! total bytes allocated and allocation counts may grow at most 20% more than n log n per
 //! doubling, with floors of 64 KiB and 64 allocations so fixed overhead is not growth. Time is
-//! judged by instruction counts, which load does not change, in `tests/growth.rs`.
+//! judged by instruction counts, which load does not change: `tests/growth.rs` checks the skim
+//! and handover classes and the chunked long word, and `browser-extension/tests/worst-case.mjs`
+//! checks the extension's classes in WebAssembly.
 //!
-//! `worst_case_growth` runs 4 KiB to 32 KiB in the ordinary gate, in about three seconds. `worst_case_at_the_cap`
+//! `worst_case_growth` runs 4 KiB to 32 KiB in the ordinary gate, in about a second. `worst_case_at_the_cap`
 //! (ignored; `scripts/gate.sh --full` runs it in release) runs 64 KiB to 512 KiB and adds
-//! absolute ceilings at 512 KiB for each entry point. `storage_density_at_the_cap` (ignored too)
-//! finds the mandatory storage per input byte of the densest class at 512 KiB by bisection. The
-//! extension's WebAssembly inspection has the same checks in
-//! `browser-extension/tests/worst-case.mjs`.
+//! absolute heap ceilings at 512 KiB for each entry point. `storage_density_at_the_cap` (ignored
+//! too) finds the mandatory storage per input byte of the densest class at 512 KiB by bisection.
 #![allow(unsafe_code)] // The counting allocator.
 #![allow(
     clippy::cast_precision_loss,
