@@ -56,21 +56,19 @@ impl ChangedFile {
 /// binary, and a submodule (a gitlink, mode 160000), whose one changed line names a commit of
 /// another repository rather than text in this one, come with why they are not checked.
 pub(super) fn read(diff: &OsStr) -> Result<Vec<ChangedFile>, CliError> {
+    let unreadable = |error: &io::Error| {
+        CliError::from(Problem::io(
+            format_args!("cannot read --changed-lines {}", quote(diff)),
+            error,
+        ))
+    };
     let reader: Box<dyn Read> = if diff == "-" {
         Box::new(io::stdin())
     } else {
-        Box::new(File::open(diff).map_err(|error| {
-            CliError::io(format!(
-                "cannot read --changed-lines {} ({error})",
-                quote(diff)
-            ))
-        })?)
+        Box::new(File::open(diff).map_err(|error| unreadable(&error))?)
     };
     parse(BufReader::new(reader)).map_err(|why| match why {
-        Malformed::Io(error) => CliError::from(Problem::io(
-            format_args!("cannot read --changed-lines {}", quote(diff)),
-            &error,
-        )),
+        Malformed::Io(error) => unreadable(&error),
         Malformed::At(line, what) => CliError::usage(format!(
             "--changed-lines {}: line {line}: {what}; give the output of git diff, such as git \
              diff -U0 origin/main...HEAD",

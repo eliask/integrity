@@ -7001,15 +7001,19 @@ fn io_messages_leave_the_platform_number_to_json() {
         format!("cannot read \"missing.txt\" ({})", missing_message())
     );
     assert!(error.field("os_error").num() > 0);
-    let list = run(&["--format", "json", "--files-from", "nolist"]);
-    let doc = Json::parse(&list.stdout);
-    assert!(doc.field("error").field("os_error").num() > 0);
-    assert!(
-        !doc.field("error")
-            .field("message")
-            .text()
-            .contains("os error")
-    );
+    // Every input a run reads gets the same words: a list and a diff too.
+    for (option, value) in [("--files-from", "nolist"), ("--changed-lines", "nodiff")] {
+        let words = format!("cannot read {option} \"{value}\" ({})", missing_message());
+        let text_run = run(&["--policy", "source@1", option, value]);
+        let errors = String::from_utf8(text_run.stderr).unwrap();
+        assert_eq!(errors, format!("text-inspect: {words}\n"));
+        let json = run(&["--policy", "source@1", "--format", "json", option, value]);
+        let error = Json::parse(&json.stdout);
+        let error = error.field("error");
+        assert_eq!(error.field("kind").text(), "io");
+        assert_eq!(error.field("message").text(), words);
+        assert!(error.field("os_error").num() > 0);
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
