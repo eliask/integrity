@@ -846,8 +846,9 @@ Pasted input can submit a line without a separate user action. Example: `Line en
 A display path interprets text as terminal control data. Example: `\x1B in text displayed by a terminal app`
 
 - **Consequence.** The display can alter terminal state or generate input. [iTerm2 and Mintty terminal-response injection (CVE-2022-45872 and CVE-2022-47583)](<https://dgl.cx/2023/09/ansi-terminal-security>)
-- **Configuration.** Use the inspector’s escaped JSON detailed output. In the archived display probes, the conformance reader also rendered controls as text.
+- **Configuration.** To show such text on a terminal, pipe it through `text-inspect filter terminal-output`, which writes what a terminal would act on as escaped text. Report on it with the inspector’s escaped JSON detailed output. In the archived display probes, the conformance reader also rendered controls as text.
 - **Reproducer.** Gate-tested
+  - [a_<wbr>replacement_<wbr>exits_<wbr>1_<wbr>with_<wbr>a_<wbr>summary_<wbr>by_<wbr>kind in filter_cli.rs](../text-policy/tests/filter_cli.rs)
   - [malformed_<wbr>input_<wbr>to_<wbr>inspect_<wbr>keeps_<wbr>the_<wbr>escaped_<wbr>source in inspector_cli.rs](../text-policy/tests/inspector_cli.rs)
   - [Display probes](../paste/evidence/2026-12-14-conformance.md#routes)
 - **Limits.** These renderers cover their own output. The host terminal and every other output path need separate checks.

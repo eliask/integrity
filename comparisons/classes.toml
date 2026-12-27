@@ -1288,9 +1288,10 @@ class = "Output-side interpretation"
 description = "A display path interprets text as terminal control data."
 example = "\\x1B in text displayed by a terminal app"
 consequence = "The display can alter terminal state or generate input."
-handling = "Use the inspector’s escaped JSON detailed output. In the archived display probes, the conformance reader also rendered controls as text."
+handling = "To show such text on a terminal, pipe it through `text-inspect filter terminal-output`, which writes what a terminal would act on as escaped text. Report on it with the inspector’s escaped JSON detailed output. In the archived display probes, the conformance reader also rendered controls as text."
 status = "gate-tested"
 tests = [
+    { test = "text-policy/tests/filter_cli.rs::a_replacement_exits_1_with_a_summary_by_kind", bytes = "\\x1B" },
     { test = "text-policy/tests/inspector_cli.rs::malformed_input_to_inspect_keeps_the_escaped_source", bytes = "\\x1B" },
 ]
 incidents = [{ label = "iTerm2 and Mintty terminal-response injection (CVE-2022-45872 and CVE-2022-47583)", url = "https://dgl.cx/2023/09/ansi-terminal-security" }]

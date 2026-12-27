@@ -113,6 +113,10 @@ name = "coverage_inventory"
 required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text", "pack-arabic-script"]
 
 [[test]]
+name = "filter_cli"
+required-features = ["edition-u18"]
+
+[[test]]
 name = "facts_cli"
 required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin-text", "pack-greek-text", "pack-cyrillic-text", "pack-east-asian-text", "pack-arabic-script"]
 
