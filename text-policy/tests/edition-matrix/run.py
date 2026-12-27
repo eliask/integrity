@@ -193,8 +193,11 @@ def build(name: str) -> dict[str, Path]:
         str(HERE / "agent.c"), str(library), f"-Wl,-rpath,{library.parent}", "-o", str(out / "agent-c"),
     ])
     site = out / "site"
+    # The matrix checks what each binding makes of editions, which the SIMD builds do not touch (they
+    # change only the span classifier, and client-agreement and compare_surfaces compare them), so
+    # the site's SIMD slot holds the same module and debugger.mjs loads the baseline.
     run(["uv", "run", "--offline", "--no-project", "python", "-I", "scripts/build-debugger.py",
-         "--out", str(site), "--wasm", str(debugger_wasm)])
+         "--out", str(site), "--wasm", str(debugger_wasm), "--simd-wasm", str(debugger_wasm)])
     return {
         "library": library,
         "cli": target / "debug/text-inspect",

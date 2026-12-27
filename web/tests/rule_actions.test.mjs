@@ -3,8 +3,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import { CURATED_EXAMPLES, createDebuggerSession } from "../debugger/parts/engine-session.mjs";
@@ -12,11 +10,7 @@ import { presentRule } from "../debugger/present.mjs";
 import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const WASM = path.join(
-  REPO_ROOT,
-  "target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm",
-);
+import { WASM } from "./wasm-variant.mjs";
 
 const STATUS_LINES = [
   /^Refuses this text in (1 place|[2-9]\d* places|1\d+ places)\.$/,

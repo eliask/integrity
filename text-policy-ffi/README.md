@@ -130,7 +130,7 @@ inspection-experimental-3 [ 4, 1 ] 6
 { category: 'Lu', scalar: 67, script_set: 0, white_space: false }
 ```
 
-`loadTextPolicy()` loads the `text_policy_ffi.wasm` beside the module, which it finds as `new URL("./text_policy_ffi.wasm", import.meta.url)`; for another copy, pass its bytes, a `Response`, a `WebAssembly.Module`, or a path or URL. Free each policy with `dispose()`, or declare it with `using policy = tp.Policy.parse(pinned)` where the runtime has explicit resource management, as Node.js 24 does: the policy is freed when the block ends. The binding frees admission and inspection results itself.
+`loadTextPolicy()` loads a WebAssembly module beside the module, which it finds as `new URL("./text_policy_ffi_simd.wasm", import.meta.url)` or `new URL("./text_policy_ffi.wasm", import.meta.url)`: the first is built with WebAssembly SIMD and is faster, the second runs on engines without SIMD, and the two give identical results. A WebAssembly module cannot test for SIMD itself, so the loader first asks the engine to validate a few-byte module that holds one SIMD instruction, loads the SIMD build if it does, and downloads only the one it loads; `loadTextPolicy(undefined, { simd: false })` loads the baseline build, and `tp.wasm.simd` tells which one loaded. For another copy, pass its bytes, a `Response`, a `WebAssembly.Module`, or a path or URL, which loads as given. Free each policy with `dispose()`, or declare it with `using policy = tp.Policy.parse(pinned)` where the runtime has explicit resource management, as Node.js 24 does: the policy is freed when the block ends. The binding frees admission and inspection results itself.
 
 In a browser, the bare name `text-policy` needs a bundler or an import map, and the WebAssembly file must be served beside the module, or its URL passed to `loadTextPolicy`. Without a bundler, map the name to the module:
 
@@ -138,16 +138,18 @@ In a browser, the bare name `text-policy` needs a bundler or an import map, and 
 <script type="importmap">{ "imports": { "text-policy": "/node_modules/text-policy/text-policy.mjs" } }</script>
 ```
 
-A bundler must copy `text_policy_ffi.wasm` with the module; if yours does not follow `new URL(..., import.meta.url)`, copy the file to your static assets and call `loadTextPolicy(new URL("/assets/text_policy_ffi.wasm", location.href))`.
+A bundler must copy `text_policy_ffi.wasm` and `text_policy_ffi_simd.wasm` with the module; if yours does not follow `new URL(..., import.meta.url)`, copy the file to your static assets and call `loadTextPolicy(new URL("/assets/text_policy_ffi.wasm", location.href))`.
 
 #### Admission-only entry point (`text-policy/admit`)
 
-If you only need to parse pinned policies and admit text, import from `text-policy/admit` instead of `text-policy`. It loads `text_policy_ffi_admit.wasm`, built with `--profile wasm-size --no-default-features --features edition-u18`: all writing-system packs (including `arabic-script@1`), explicit scalar additions, emoji support and IVD sequence data are included, while inspection, review, cleaning, transforms, one-call `check`, batch `admitMany`, the catalogue (`describe`) and scalar names are omitted. Use the default `text-policy` entry point when you need any of those surfaces, or build `text-policy-ffi` directly with the Cargo features you need (`describe`, `experimental` and `scalar-names`).
+If you only need to parse pinned policies and admit text, import from `text-policy/admit` instead of `text-policy`. It loads `text_policy_ffi_admit_simd.wasm`, or `text_policy_ffi_admit.wasm` where the engine lacks SIMD, built with `--profile wasm-size --no-default-features --features edition-u18`: all writing-system packs (including `arabic-script@1`), explicit scalar additions, emoji support and IVD sequence data are included, while inspection, review, cleaning, transforms, one-call `check`, batch `admitMany`, the catalogue (`describe`) and scalar names are omitted. Use the default `text-policy` entry point when you need any of those surfaces, or build `text-policy-ffi` directly with the Cargo features you need (`describe`, `experimental` and `scalar-names`).
 
 | Entry point | WebAssembly file | Included |
 | --- | --- | --- |
 | `text-policy` | `text_policy_ffi.wasm` | Admission, catalogue, experimental tier, names |
 | `text-policy/admit` | `text_policy_ffi_admit.wasm` | Admission only (all packs, scalars, emoji, IVD) |
+
+Each also ships as a `_simd` build (`text_policy_ffi_simd.wasm`, `text_policy_ffi_admit_simd.wasm`) that the loader prefers, as above.
 
 With `text-policy/admit`, `tp.wasm.exports.tp_experimental_api(7)` returns `0`, a refusal's `findings` and `descriptions` are `null`, and `inspect`, `review`, `clean`, `transform`, `check`, `admitMany`, `scalarLabels`, `catalogue` and `explain` throw `TextPolicyError` with `STATUS_UNSUPPORTED`.
 
@@ -943,9 +945,9 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 
 `import { loadTextPolicy } from "text-policy"` and `const tp = await loadTextPolicy()`. A failed call throws `TextPolicyError`, whose `status` is one of the `STATUS_` constants and `statusName` that constant's name, such as `"STATUS_INPUT_TOO_LARGE"`; a policy string that does not parse also sets `kind`, one of the `POLICY_ERROR_` constants, `kindName`, that constant's name for a log line, such as `"POLICY_ERROR_UNSUPPORTED_EDITION"`, and `span`, the half-open `[start, end]` byte range that shows the defect, and `error.isUnavailable()` tells [unavailable from invalid](#tell-unavailable-from-invalid). An error about an edition sets `requestedEdition` and `installedEditions` as in Python, and a cap error `resource`, `limit`, `actual`, `actualExact` and `unit`; all are `null` otherwise. Arguments fail as Python's do, with a message that names the argument: a wrong type, such as `null` or a `String` object for the input, or an options object with a member its call does not take throws `TypeError`, so a misspelled option never goes unnoticed; a value of the right type that the module does not take, such as an unknown encoding name, a negative cap or a member a bounds object does not have, throws `TextPolicyError` with `STATUS_INVALID_ARGUMENT`, or `STATUS_UNSUPPORTED` for an ID it does not know. Each result's `outcome` is a name: `"pass"` or `"refuse"` for an admission, `"complete"` or `"invalid_encoding"` for an inspection or a cleaning, and `"clear"`, `"attention"` or `"invalid"` for a review; the `OUTCOME_`, `INSPECTION_`, `CLEANING_` and `REVIEW_` constants hold the same names. The package ships `text-policy.d.ts`, declarations of every export and record. Any call can also throw `STATUS_ALLOCATION_FAILED` or `STATUS_INTERNAL_ERROR`: it stopped. `tp` also holds every constant the module exports, and `TextPolicyError`.
 
-- **`loadTextPolicy(source)`**
-  - **Returns.** The API object `tp`. With no `source`, loads `text_policy_ffi.wasm` beside the module. Runs in Node.js and in browsers.
-  - **Throws.** `STATUS_UNSUPPORTED` for a module of another major version or an earlier minor version; `STATUS_INVALID_ARGUMENT` for one without text-policy's exports or a failed fetch. Errors reading or compiling the module pass through.
+- **`loadTextPolicy(source, { simd })`**
+  - **Returns.** The API object `tp`. With no `source`, loads `text_policy_ffi_simd.wasm` beside the module if the engine supports WebAssembly SIMD, and `text_policy_ffi.wasm` otherwise. Runs in Node.js and in browsers.
+  - **Throws.** `TypeError` for a member other than `simd` or a `simd` that is not a boolean; `STATUS_UNSUPPORTED` for a module of another major version or an earlier minor version; `STATUS_INVALID_ARGUMENT` for one without text-policy's exports or a failed fetch. Errors reading or compiling the module pass through.
 - **`tp.editions()`**
   - **Returns.** The installed editions, oldest first: an array of `{ id, digest }`
 - **`tp.catalogue()`**
@@ -1009,12 +1011,13 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 - **`tp.transform(recipe, input, options, { encoding })`**
   - **Returns.** Experimental: `{ outcome: "complete", proposed, changes, history, ingress }` or `{ outcome: "invalid_encoding", error, ingress, location }`, as in Python
   - **Throws.** As for `policy.clean`, less the check of the policy's edition
-- **`tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)`**
-  - **Returns.** The module's memory, its raw exports and its allocator, for measurement and tests, outside the compatibility promise
+- **`tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)`, `tp.wasm.simd`**
+  - **Returns.** The module's memory, its raw exports and its allocator, and whether the SIMD build loaded (`true`, `false`, or `null` for a module you passed), for measurement and tests, outside the compatibility promise
 
 The parameters, by name, with their types and defaults:
 
 - **`source`** (Bytes (`Uint8Array` or `ArrayBuffer`), a `Response`, a `WebAssembly.Module`, or a path or URL; optional): Where to load the module from
+- **`simd`** (`false`, or omitted for the engine's best): With no `source`, `false` loads the baseline module even where the engine supports SIMD
 - **`edition`, `repertoire`, `preset`, `refuseHiddenDeletions`, `bom`** (As in Python; `refuseHiddenDeletions` is `false` and `bom` is the preset's unless given): As in Python
 - **`actions`** (Object of rule ID to `"reject"`, `"repair"` or `"permit"`): As in Python
 - **`limits`** (Object of unit to `{ min, max }`): As in Python; a bound left out or `null` is open
@@ -1097,7 +1100,7 @@ The first gives `target/release/libtext_policy_ffi.so`, the second `target/wasm3
 Each binding is one file, [text_policy.py](bindings/python/text_policy.py) and [text-policy.mjs](bindings/js/text-policy.mjs), with its types beside it: `py.typed` and `text-policy.d.ts`.
 
 - **Python:** put `text_policy.py` where your code imports it, and name the library: `TEXT_POLICY_LIB=/path/to/target/release/libtext_policy_ffi.so python app.py`. Without `TEXT_POLICY_LIB`, the binding looks beside itself and then, while it is still in this repository, in its `target/`.
-- **JavaScript:** import `text-policy.mjs` by its path and pass the module, as `await loadTextPolicy("/path/to/text_policy_ffi.wasm")` in Node.js; or copy the `.wasm` beside the `.mjs`.
+- **JavaScript:** import `text-policy.mjs` by its path and pass the module, as `await loadTextPolicy("/path/to/text_policy_ffi.wasm")` in Node.js; or copy the `.wasm` beside the `.mjs` (and, to let the loader pick, the `_simd` build beside it, built with `CARGO_ENCODED_RUSTFLAGS=-Ctarget-feature=+simd128`).
 - **C:** compile and link against the build, as in `gcc -std=c11 -I text-policy-ffi/include app.c -L target/release -ltext_policy_ffi -Wl,-rpath,"$PWD/target/release"`. Link it with `-l`, not by its path, which a library without a SONAME leaves in the program as given: this library has none, so the program loads it by its own name, `libtext_policy_ffi.so`, and only the packaged library has one ([Library names](#what-stays-fixed)).
 
 ### Build the packages

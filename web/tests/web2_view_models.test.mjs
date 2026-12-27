@@ -5,8 +5,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import { createDebuggerSession } from "../debugger/parts/engine-session.mjs";
@@ -14,8 +12,7 @@ import { cleaningCommand } from "../debugger/cleaning.mjs";
 import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm");
+import { WASM } from "./wasm-variant.mjs";
 const bridge = await WasmDemoBridge.instantiate(new Uint8Array(fs.readFileSync(WASM)));
 const catalogue = bridge.getCatalogue();
 const handler = createWasmWorkerHandler({ bridge });

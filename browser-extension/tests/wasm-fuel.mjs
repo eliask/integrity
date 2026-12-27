@@ -363,6 +363,34 @@ function instrumentFunctionBody(body, fuelGlobalIndex) {
   return Uint8Array.from(out);
 }
 
+/**
+ * The number of WebAssembly SIMD (v128) instructions in a module's code: zero for a module that
+ * loads on an engine without SIMD, more for one built with `+simd128`.
+ */
+export function countSimdInstructions(wasm) {
+  const codeSec = parseSections(wasm).find((s) => s.id === 10);
+  if (!codeSec) return 0;
+  const code = codeSec.payload;
+  let [fnCount, pos] = readULEB(code, 0);
+  let simd = 0;
+  for (let i = 0; i < fnCount; i += 1) {
+    let size;
+    [size, pos] = readULEB(code, pos);
+    const body = code.subarray(pos, pos + size);
+    pos += size;
+    let at;
+    let localDecls;
+    [localDecls, at] = readULEB(body, 0);
+    for (let d = 0; d < localDecls; d += 1) at = skipLEB(body, at) + 1;
+    while (at < body.length) {
+      const op = body[at++];
+      if (op === 0xfd) simd += 1;
+      at = instructionEnd(body, op, at);
+    }
+  }
+  return simd;
+}
+
 function instrumentCodeSection(codePayload, fuelGlobalIndex) {
   let pos = 0;
   let fnCount;

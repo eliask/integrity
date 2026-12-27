@@ -1,13 +1,14 @@
 /**
  * Admission-only entry point for the text-policy WebAssembly module.
  *
- * Defaults to loading `text_policy_ffi_admit.wasm` beside this module: `Policy.parse`,
- * `Policy.build`, `policy.admit` and `editions`, with every writing-system pack, emoji support and
- * IVD sequence data, and without the inspection, review, transform, describe, check, batch
- * admission, catalogue or scalar-names surfaces. Use the default `text-policy` entry point when you
- * need those surfaces.
+ * Defaults to loading `text_policy_ffi_admit.wasm`, or its `_simd` build, beside this module:
+ * `Policy.parse`, `Policy.build`, `policy.admit` and `editions`, with every writing-system pack,
+ * emoji support and IVD sequence data, and without the inspection, review, transform, describe,
+ * check, batch admission, catalogue or scalar-names surfaces. Use the default `text-policy` entry
+ * point when you need those surfaces.
  */
 import { loadTextPolicy as loadFull } from "./text-policy.mjs";
+import { chooseWasmModule } from "./wasm-simd.mjs";
 
 export {
   ABI_VERSION_MAJOR,
@@ -56,9 +57,20 @@ export {
 } from "./text-policy.mjs";
 
 /**
- * Load the admission-only WebAssembly module (`text_policy_ffi_admit.wasm` by default) and return
- * the API.
+ * Load the admission-only WebAssembly module and return the API. As `text-policy`'s
+ * `loadTextPolicy`, with no `wasmSource` it loads `text_policy_ffi_admit_simd.wasm` beside this
+ * module if the engine supports WebAssembly SIMD, and `text_policy_ffi_admit.wasm` otherwise.
  */
-export async function loadTextPolicy(wasmSource = new URL("./text_policy_ffi_admit.wasm", import.meta.url)) {
-  return loadFull(wasmSource);
+export async function loadTextPolicy(wasmSource, options = {}) {
+  if (wasmSource !== undefined && wasmSource !== null) {
+    return loadFull(wasmSource, options);
+  }
+  const { source, simd } = chooseWasmModule(
+    new URL("./text_policy_ffi_admit.wasm", import.meta.url),
+    new URL("./text_policy_ffi_admit_simd.wasm", import.meta.url),
+    options?.simd,
+  );
+  const tp = await loadFull(source, options);
+  tp.wasm.simd = simd;
+  return tp;
 }

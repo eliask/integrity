@@ -6,10 +6,11 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { instrumentWasm, measureFuel } from "./wasm-fuel.mjs";
+import { countSimdInstructions, instrumentWasm, measureFuel } from "./wasm-fuel.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FFI_WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm");
+const FFI_SIMD_WASM = path.join(REPO_ROOT, "target/wasm-simd/wasm32-unknown-unknown/release/text_policy_ffi.wasm");
 
 /** Encode a tiny valid WASM module: `sum_to(n: i32) -> i32` using a loop. */
 function makeSumModule() {
@@ -57,8 +58,24 @@ test("wasm-fuel counts exact basic-block instructions on a loop module", async (
   assert.equal(f10 - f1, 81n);
 });
 
-test("wasm-fuel zero variance on tp_abi_version and admit", async () => {
-  const raw = fs.readFileSync(FFI_WASM);
+test("only the SIMD modules hold SIMD instructions", () => {
+  assert.equal(countSimdInstructions(fs.readFileSync(FFI_WASM)), 0);
+  assert.ok(countSimdInstructions(fs.readFileSync(FFI_SIMD_WASM)) > 0);
+  // The extension ships the SIMD module alone, which its manifest's minimum Firefox supports.
+  const packaged = path.join(REPO_ROOT, "target/extension/engine/text_policy_ffi.wasm");
+  assert.ok(countSimdInstructions(fs.readFileSync(packaged)) > 0);
+});
+
+// The SIMD module holds v128 instructions with immediates (memory arguments, lane indexes, 16-byte
+// constants); a meter that misreads one produces a module the engine refuses.
+for (const [name, wasm] of [["baseline module", FFI_WASM], ["SIMD module", FFI_SIMD_WASM]]) {
+  test(`wasm-fuel zero variance on tp_abi_version and admit (${name})`, async () => {
+    await checkZeroVariance(wasm);
+  });
+}
+
+async function checkZeroVariance(wasm) {
+  const raw = fs.readFileSync(wasm);
   const instrumented = instrumentWasm(raw);
   const { loadTextPolicy } = await import(new URL("../../text-policy-ffi/bindings/js/text-policy.mjs", import.meta.url));
   const tp = await loadTextPolicy(instrumented);
@@ -87,7 +104,7 @@ test("wasm-fuel zero variance on tp_abi_version and admit", async () => {
     hasWasmtime = false;
   }
   if (hasWasmtime) {
-    const out = execFileSync("wasmtime", ["run", "-W", "fuel=100", "--invoke", "tp_abi_version", FFI_WASM], { encoding: "utf8" }).trim();
+    const out = execFileSync("wasmtime", ["run", "-W", "fuel=100", "--invoke", "tp_abi_version", wasm], { encoding: "utf8" }).trim();
     assert.ok(Number(out) > 0);
   }
-});
+}

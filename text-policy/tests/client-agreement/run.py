@@ -13,6 +13,9 @@ it:
   the JavaScript binding a string, located in UTF-16 units;
   the debugger's engine  the page's text, located in UTF-16 units.
 
+The JavaScript binding and the debugger's engine each run twice, as their baseline WebAssembly
+module and as the module built with WebAssembly SIMD, and every client must agree.
+
 A text that starts with U+FEFF goes to every client as a file's bytes instead, since only a file
 has an encoding signature. Each client's outcome must be the reviewed one, and its violations and
 repairs, converted to UTF-8 bytes, must be text-inspect's. The debugger shows the accepted text but
@@ -35,6 +38,9 @@ CLI = ROOT / "target/debug/text-inspect"
 LIBRARY = ROOT / "target/debug/libtext_policy_ffi.so"
 BINDING_WASM = ROOT / "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm"
 DEBUGGER_WASM = ROOT / "target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm"
+# The same modules built with WebAssembly SIMD, which browsers and Node load where they can.
+BINDING_SIMD_WASM = ROOT / "target/wasm-simd/wasm32-unknown-unknown/release/text_policy_ffi.wasm"
+DEBUGGER_SIMD_WASM = ROOT / "target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm"
 PRESETS = ("prose@1", "label@1", "source@1")
 # Each fixture: its path, the column of the code points, and the first of the three outcomes.
 FIXTURES = (
@@ -223,7 +229,7 @@ def compare_case(case_id: str, text: str, preset: str, expected: str, raw_replie
     reference = decisions["text-inspect"]
     for client, decision in decisions.items():
         outcome = decision.outcome
-        if client == "debugger" and outcome.startswith("repair:?="):
+        if client.startswith("debugger") and outcome.startswith("repair:?="):
             # The debugger names no repair rules; compare the accepted text.
             outcome = expected.split("=")[0] + "=" + outcome.split("=", 1)[1]
         if outcome != expected:
@@ -258,6 +264,16 @@ def self_test() -> None:
         compare_case("bidi", text, "prose@1", "refuse:bidi-controls@1", wrong_outcome),
         "gives pass, reviewed refuse:bidi-controls@1",
         "wrong client outcome",
+    )
+
+    simd_differs = {
+        **agreeing,
+        "JavaScript (SIMD)": {"outcome": "pass", "unit": "utf16_units", "surviving_unit": "utf16_units", "accepted": text.encode("utf-8").hex(), "signature": False, "repairs": []},
+    }
+    require_failure(
+        compare_case("bidi", text, "prose@1", "refuse:bidi-controls@1", simd_differs),
+        "JavaScript (SIMD) gives pass",
+        "SIMD module disagrees",
     )
 
     wrong_span = {
@@ -297,7 +313,7 @@ def main() -> None:
     if sys.argv[1:] == ["--self-test"]:
         self_test()
         return
-    for artifact in (CLI, LIBRARY, BINDING_WASM, DEBUGGER_WASM):
+    for artifact in (CLI, LIBRARY, BINDING_WASM, BINDING_SIMD_WASM, DEBUGGER_WASM, DEBUGGER_SIMD_WASM):
         if not artifact.is_file():
             raise SystemExit(f"{artifact.relative_to(ROOT)} is missing; build the clients first")
     pins = {
@@ -312,7 +328,7 @@ def main() -> None:
         for _, text, index, _ in work
     )
     node = subprocess.run(
-        ["node", str(HERE / "clients.mjs"), str(BINDING_WASM), str(DEBUGGER_WASM)],
+        ["node", str(HERE / "clients.mjs"), str(BINDING_WASM), str(BINDING_SIMD_WASM), str(DEBUGGER_WASM), str(DEBUGGER_SIMD_WASM)],
         input=requests.encode("utf-8"), capture_output=True, check=False,
     )
     if node.returncode != 0:
@@ -326,7 +342,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as scratch:
         for (case_id, text, index, expected), reply in zip(work, replies):
             pin = pins[PRESETS[index]]
-            for reply_part in (reply["js"], reply["debugger"]):
+            for reply_part in (reply["js"], reply["js_simd"], reply["debugger"], reply["debugger_simd"]):
                 reply_part.setdefault("surviving_unit", "utf16_units")
             failures.extend(
                 compare_case(
@@ -338,13 +354,15 @@ def main() -> None:
                         "text-inspect": via_cli(pin, text, Path(scratch)),
                         "Python": via_python(pin, text),
                         "JavaScript": reply["js"],
+                        "JavaScript (SIMD)": reply["js_simd"],
                         "debugger": reply["debugger"],
+                        "debugger (SIMD)": reply["debugger_simd"],
                     },
                 )
             )
     print(
         f"{len(work) // 3} reference cases x 3 presets: text-inspect, the Python and JavaScript bindings and the "
-        f"debugger's engine {'agree' if not failures else 'disagree'}"
+        f"debugger's engine, the last two as baseline and SIMD modules, {'agree' if not failures else 'disagree'}"
     )
     if failures:
         raise SystemExit("\n".join(failures))

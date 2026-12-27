@@ -14,6 +14,7 @@ import { instrumentWasm, measureFuel } from "./wasm-fuel.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FFI_WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm");
+const FFI_SIMD_WASM = path.join(REPO_ROOT, "target/wasm-simd/wasm32-unknown-unknown/release/text_policy_ffi.wasm");
 const CLI = path.join(REPO_ROOT, "target/debug/text-inspect");
 // FLORES-200 dev under the corpora directory INTEGRITY_CORPORA names, when set, adds real Finnish
 // and multilingual text to the committed samples below.
@@ -47,8 +48,10 @@ const FINDING_DENSE = "a\u200B\u00A0\r\n".repeat(1200);
 
 const LABEL_12B = "Hello, world";
 
-// Budgets set to measured WASM fuel + 10% margin (rounded up to 1,000 fuel).
-const BUDGETS = {
+// Budgets set to measured WASM fuel + 10% margin (rounded up to 1,000 fuel). The module built with
+// WebAssembly SIMD runs fewer instructions on prose and source (a SIMD instruction counts as one),
+// so it has budgets of its own.
+const BASELINE_BUDGETS = {
   clean_ascii_admit: 1_337_000n,
   clean_ascii_review: 1_436_000n,
   finnish_self_admit: 424_000n,
@@ -62,14 +65,37 @@ const BUDGETS = {
   flores_multilingual_admit: 6_099_000n,
 };
 
+const SIMD_BUDGETS = {
+  clean_ascii_admit: 918_000n,
+  clean_ascii_review: 962_000n,
+  finnish_self_admit: 255_000n,
+  finnish_self_review: 302_000n,
+  multilingual_self_admit: 1_004_000n,
+  multilingual_self_review: 1_152_000n,
+  label_12b_per_call: 10_000n,
+  finding_dense_admit: 78_635_000n,
+  finding_dense_review: 78_904_000n,
+  flores_finnish_admit: 1_338_000n,
+  flores_multilingual_admit: 5_922_000n,
+};
+
 function checkBudget(name, measured, budget) {
   const pct = (Number(measured) * 100) / Number(budget);
   console.log(`WASM_BUDGET ${name.padEnd(28)} ${measured.toString().padStart(12)} / ${budget.toString().padStart(12)} fuel (${pct.toFixed(1)}%)`);
   assert.ok(measured <= budget, `${name}: measured ${measured} fuel exceeds budget ${budget} fuel`);
 }
 
-test("WASM instruction-count budgets hold for the five main workloads", async () => {
-  const raw = fs.readFileSync(FFI_WASM);
+for (const [name, wasm, budgets] of [
+  ["baseline module", FFI_WASM, BASELINE_BUDGETS],
+  ["SIMD module", FFI_SIMD_WASM, SIMD_BUDGETS],
+]) {
+  test(`WASM instruction-count budgets hold for the five main workloads (${name})`, async () => {
+    await checkWorkloads(wasm, budgets);
+  });
+}
+
+async function checkWorkloads(wasm, BUDGETS) {
+  const raw = fs.readFileSync(wasm);
   const { loadTextPolicy } = await import(new URL("../../text-policy-ffi/bindings/js/text-policy.mjs", import.meta.url));
   const tp = await loadTextPolicy(instrumentWasm(raw));
 
@@ -137,4 +163,4 @@ test("WASM instruction-count budgets hold for the five main workloads", async ()
     prose.dispose();
     label.dispose();
   }
-});
+}

@@ -26,6 +26,7 @@ const { handler } = await bootstrapPackagedWasmWorker({
   fetchFn,
   metaUrl: "/site/text-policy/build-meta.json",
   wasmUrl: `/site/text-policy/${meta.wasm_path}`,
+  simd: false,
 });
 let queue = Promise.resolve();
 const client = new DebuggerWorkerClient({

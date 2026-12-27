@@ -27,6 +27,8 @@
  * UTF-8 bytes of the repair pass's input.
  */
 
+import { chooseWasmModule } from "./wasm-simd.mjs";
+
 /** The admission ABI's major version this binding is written for: `TP_ABI_VERSION_MAJOR`. */
 export const ABI_VERSION_MAJOR = 1;
 /** The admission ABI's minor version this binding needs at least: `TP_ABI_VERSION_MINOR`. */
@@ -365,6 +367,7 @@ function choice(table, value, kind) {
 // keyword does in Python, so a misspelled or guessed name, such as `rules` for `actions`, is never
 // silently ignored. A bounds object is data, like Python's dict, so an unknown member of one
 // throws STATUS_INVALID_ARGUMENT instead.
+const LOAD_MEMBERS = ["simd"];
 const BUILD_MEMBERS = ["edition", "repertoire", "preset", "refuseHiddenDeletions", "actions", "limits", "bom"];
 const OPTIONS_MEMBERS = ["inputBytes", "outputBytes", "storageBytes"];
 const ADMIT_MEMBERS = ["encoding", "diagnostic"];
@@ -1803,10 +1806,7 @@ async function instantiateWasm(wasmSource) {
     return result.instance;
   }
 
-  let source = wasmSource;
-  if (source === undefined || source === null) {
-    source = new URL("./text_policy_ffi.wasm", import.meta.url);
-  }
+  const source = wasmSource;
 
   if (typeof process !== "undefined" && process.versions?.node) {
     const { readFile } = await import("node:fs/promises");
@@ -1833,11 +1833,26 @@ async function instantiateWasm(wasmSource) {
 
 /**
  * Instantiate the text-policy WebAssembly module and return the bound API surface. With no
- * argument, load `text_policy_ffi.wasm` beside this module; otherwise pass its bytes (a
- * Uint8Array or ArrayBuffer), a WebAssembly.Module, a fetch Response, or a path or URL. A module
- * of another ABI version is refused with STATUS_UNSUPPORTED.
+ * argument, load beside this module `text_policy_ffi_simd.wasm`, the build that uses WebAssembly
+ * SIMD, if the engine supports SIMD, and `text_policy_ffi.wasm` otherwise; `options.simd` set to
+ * false loads the baseline build whatever the engine supports (the two give identical results).
+ * Otherwise pass the module's bytes (a Uint8Array or ArrayBuffer), a WebAssembly.Module, a fetch
+ * Response, or a path or URL, which loads as given. A module of another ABI version is refused
+ * with STATUS_UNSUPPORTED.
  */
-export async function loadTextPolicy(wasmSource) {
+export async function loadTextPolicy(wasmSource, options = {}) {
+  checkMembers(plainObject(options, "the loadTextPolicy argument"), LOAD_MEMBERS, "the loadTextPolicy argument");
+  if (options.simd !== undefined && typeof options.simd !== "boolean") {
+    throw new TypeError(`simd must be true, false or omitted, got ${describe(options.simd)}`);
+  }
+  let simd = null;
+  if (wasmSource === undefined || wasmSource === null) {
+    ({ source: wasmSource, simd } = chooseWasmModule(
+      new URL("./text_policy_ffi.wasm", import.meta.url),
+      new URL("./text_policy_ffi_simd.wasm", import.meta.url),
+      options.simd,
+    ));
+  }
   const instance = await instantiateWasm(wasmSource);
   const rt = new WasmRuntime(instance);
 
@@ -1996,6 +2011,7 @@ export async function loadTextPolicy(wasmSource) {
       return rt.runRecipe(0, recipe, input, options, args, "transform");
     },
     wasm: {
+      simd,
       memory: rt.memory,
       exports: rt.exports,
       alloc(size) {

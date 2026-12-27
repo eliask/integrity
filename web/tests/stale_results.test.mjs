@@ -4,16 +4,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import { createDebuggerSession } from "../debugger/parts/engine-session.mjs";
 import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm");
+import { WASM } from "./wasm-variant.mjs";
 
 const REPAIRED = "note\u200Bbook"; // prose@1 repairs the zero-width space
 const REFUSED = "Report 2026\u0003 final"; // prose@1 refuses the control character

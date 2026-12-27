@@ -8,6 +8,10 @@ files zipped as target/extension.zip, and target/extension.SHA256SUMS, one line 
 packaged file. The package holds the extension sources, the text-policy JS binding and
 the text-policy WebAssembly module with only the extension's pinned Unicode edition.
 
+The module is built with WebAssembly SIMD (+simd128) and has no baseline twin: the manifest's
+minimum Firefox version (128) is far past the 89 that added SIMD, so a fallback could never run.
+The extension passes the module's bytes to the binding, which then loads them as given.
+
 The WebAssembly module is built in its own target directory with build paths
 remapped and its custom sections (debug info, names) removed, so the module bytes
 do not depend on where the repository or the Rust toolchain is installed.
@@ -33,6 +37,7 @@ SUMS = ROOT / "target/extension.SHA256SUMS"
 CARGO_TARGET = ROOT / "target/extension-cargo"
 WASM = CARGO_TARGET / "wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm"
 BINDING = ROOT / "text-policy-ffi/bindings/js/text-policy.mjs"
+SIMD_PROBE = ROOT / "web/shared/wasm-simd.mjs"
 NAMES_DECODER = ROOT / "web/shared/scalar-names.mjs"
 NAMES_GEN = ROOT / "scripts/scalar_names_asset.py"
 UCD_DIR = ROOT / "bounded-unicode/tools/ucd-18.0.0"
@@ -53,7 +58,9 @@ def build_wasm() -> None:
     remaps = [(sysroot, "/rust"), (str(ROOT), "/integrity"), (cargo_home, "/cargo")]
     env = dict(os.environ)
     env["CARGO_TARGET_DIR"] = str(CARGO_TARGET)
-    env["RUSTFLAGS"] = " ".join(f"--remap-path-prefix={src}={dst}" for src, dst in remaps)
+    env["RUSTFLAGS"] = " ".join(
+        [*(f"--remap-path-prefix={src}={dst}" for src, dst in remaps), "-Ctarget-feature=+simd128"]
+    )
     subprocess.run(
         [
             "cargo", "build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown",
@@ -112,6 +119,7 @@ def assemble() -> dict[str, bytes]:
         else:
             files[name] = path.read_bytes()
     files["engine/text-policy.mjs"] = BINDING.read_bytes()
+    files["engine/wasm-simd.mjs"] = SIMD_PROBE.read_bytes()
     files["engine/text_policy_ffi.wasm"] = strip_custom_sections(WASM.read_bytes())
     files["engine/scalar-names.mjs"] = NAMES_DECODER.read_bytes()
     files[f"engine/scalar-names-{EDITION_ID}.bin"] = generate_names_asset()

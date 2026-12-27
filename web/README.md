@@ -3,15 +3,17 @@
 The debugger is a local web page that shows what in a text deserves attention and what a field policy does to it. It runs the engine in your browser as WebAssembly, so no text leaves the page. Build the engine once, then assemble and serve the site:
 
 ```sh
-cargo build -p text-policy-debugger --target wasm32-unknown-unknown --release --locked
+cargo build -p text-policy-debugger --target wasm32-unknown-unknown --profile wasm-size --no-default-features --features edition-u18 --locked
+CARGO_TARGET_DIR=target/wasm-simd CARGO_ENCODED_RUSTFLAGS=-Ctarget-feature=+simd128 \
+  cargo build -p text-policy-debugger --target wasm32-unknown-unknown --profile wasm-size --no-default-features --features edition-u18 --locked
 uv run --offline --no-project python -I scripts/build-debugger.py --serve
 ```
 
 ## Run it locally
 
-The first command requires the `wasm32-unknown-unknown` Rust target (`rustup target add wasm32-unknown-unknown`). The second assembles the site into `target/debugger-site/` and serves it on `127.0.0.1`, printing an address such as `http://127.0.0.1:41873/text-policy/`. Open that address in a browser: opening `index.html` directly from disk fails because browsers block module and WebAssembly loads from `file:` URLs.
+The first two commands build the engine twice and need the `wasm32-unknown-unknown` Rust target (`rustup target add wasm32-unknown-unknown`): the page loads the build that uses WebAssembly SIMD, which is faster, when the browser supports SIMD, and the baseline build otherwise. They give identical results, and a browser downloads only the one it loads. The third assembles the site into `target/debugger-site/` and serves it on `127.0.0.1`, printing an address such as `http://127.0.0.1:41873/text-policy/`. Open that address in a browser: opening `index.html` directly from disk fails because browsers block module and WebAssembly loads from `file:` URLs.
 
-- **Options:** `--port 8000` sets a fixed port, `--out DIR` chooses another output folder, `--wasm FILE` uses an engine built elsewhere, and `--zip FILE` writes a deterministic offline archive. Without `--serve`, the script only assembles the site for any static file server on `127.0.0.1`.
+- **Options:** `--port 8000` sets a fixed port, `--out DIR` chooses another output folder, `--wasm FILE` and `--simd-wasm FILE` use engines built elsewhere, and `--zip FILE` writes a deterministic offline archive. Without `--serve`, the script only assembles the site for any static file server on `127.0.0.1`.
 - **After edits:** the site is a copy, not a live view of `web/`. Stop the server and run `build-debugger.py` again after editing files under `web/`.
 
 ## What the debugger shows

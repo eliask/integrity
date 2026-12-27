@@ -28,19 +28,21 @@ import {
 import { compilePolicyString } from "../debugger/policy.mjs";
 import { createDebuggerSession } from "../debugger/parts/engine-session.mjs";
 import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
-import { ProtocolError, validateFrame } from "../shared/protocol.mjs";
+import { ProtocolError, createSchema, validateFrame } from "../shared/protocol.mjs";
+import { BASELINE_WASM, SIMD_WASM, WASM } from "./wasm-variant.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
-const WASM_PATH = path.join(
-  REPO_ROOT,
-  "target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm",
-);
 const SPECIMENS_PATH = path.join(__dirname, "specimens.json");
 const specimensDoc = JSON.parse(fs.readFileSync(SPECIMENS_PATH, "utf8"));
 const FIXTURES = new Map(specimensDoc.fixtures.map((f) => [f.id, f]));
 
-const WASM_BYTES = fs.readFileSync(WASM_PATH);
+// The engine tests run on one module, chosen as wasm-variant.mjs says. The packaged-site tests
+// serve both modules, as a site holds them.
+const WASM_BYTES = fs.readFileSync(WASM);
+const BASELINE_BYTES = fs.readFileSync(BASELINE_WASM);
+const SIMD_BYTES = fs.readFileSync(SIMD_WASM);
+const servedModule = (url) => (String(url).endsWith("_simd.wasm") ? SIMD_BYTES : BASELINE_BYTES);
 const WASM_SHA256 = crypto.createHash("sha256").update(WASM_BYTES).digest("hex");
 const TEST_BUILD_ID = "a".repeat(64);
 const EDITION_ID = "u18.0.0-e18.0-cldr49-r1";
@@ -468,6 +470,8 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
     const manifest = JSON.parse(manifestA.toString("utf8"));
     assert.equal(manifest.protocol_version, "0.5");
     assert.ok(manifest.assets["text-policy/wasm/text_policy_debugger.wasm"]);
+    assert.ok(manifest.assets["text-policy/wasm/text_policy_debugger_simd.wasm"]);
+    assert.ok(manifest.assets["shared/wasm-simd.mjs"]);
     assert.ok(manifest.assets[`text-policy/names/${EDITION_ID}.bin`]);
     assert.ok(manifest.scalar_names?.[EDITION_ID]);
     assert.ok(manifest.assets["text-policy/index.html"]);
@@ -594,7 +598,11 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
       assert.equal(rWasm.status, 200);
       assert.match(rWasm.headers.get("content-type") ?? "", /application\/wasm/);
       const wasmBody = new Uint8Array(await rWasm.arrayBuffer());
-      assert.equal(wasmBody.byteLength, WASM_BYTES.byteLength);
+      assert.equal(wasmBody.byteLength, BASELINE_BYTES.byteLength);
+      const rSimd = await fetch(`${origin}/text-policy/wasm/text_policy_debugger_simd.wasm`, { headers: { connection: "close" } });
+      assert.equal(rSimd.status, 200);
+      assert.match(rSimd.headers.get("content-type") ?? "", /application\/wasm/);
+      assert.equal((await rSimd.arrayBuffer()).byteLength, SIMD_BYTES.byteLength);
     }
   } finally {
     if (serverProc && !serverProc.killed) {
@@ -633,11 +641,12 @@ test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/inva
     const validBoot = await bootstrapPackagedWasmWorker({
       metaUrl: "/text-policy/build-meta.json",
       wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
+      simdWasmUrl: "/text-policy/wasm/text_policy_debugger_simd.wasm",
       fetchFn: async (url) => {
         if (String(url).endsWith("build-meta.json")) {
           return new Response(metaBytes, { status: 200 });
         }
-        return new Response(WASM_BYTES, { status: 200 });
+        return new Response(servedModule(url), { status: 200 });
       },
     });
     assert.equal(validBoot.meta.build_id, metaObj.build_id);
@@ -649,11 +658,12 @@ test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/inva
       if (String(url).endsWith("build-meta.json")) {
         return new Response(metaBytes, { status: 200 });
       }
-      return new Response(WASM_BYTES, { status: 200 });
+      return new Response(servedModule(url), { status: 200 });
     };
     const sameBuild = await bootstrapPackagedWasmWorker({
       metaUrl: "/text-policy/build-meta.json",
       wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
+      simdWasmUrl: "/text-policy/wasm/text_policy_debugger_simd.wasm",
       fetchFn: packagedFetch,
       expectedBuild: metaObj.build_id,
     });
@@ -663,29 +673,112 @@ test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/inva
         bootstrapPackagedWasmWorker({
           metaUrl: "/text-policy/build-meta.json",
           wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
+          simdWasmUrl: "/text-policy/wasm/text_policy_debugger_simd.wasm",
           fetchFn: packagedFetch,
           expectedBuild: "e".repeat(64),
         }),
       /The debugger was updated after this page opened\. Reload the page/,
     );
 
-    // A build-meta.json that names other module bytes -> fails closed!
-    const badMetaBytes = Buffer.from(JSON.stringify({ ...metaObj, wasm_sha256: "0".repeat(64) }), "utf8");
-    await assert.rejects(
-      () =>
-        bootstrapPackagedWasmWorker({
-          metaUrl: "/text-policy/build-meta.json",
-          wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
-          fetchFn: async (url) => {
-            if (String(url).endsWith("build-meta.json")) {
-              return new Response(badMetaBytes, { status: 200 });
-            }
-            return new Response(WASM_BYTES, { status: 200 });
-          },
-        }),
-      /mismatch/,
-    );
+    // A build-meta.json that names other module bytes -> fails closed, for whichever module loads.
+    for (const [field, simd] of [["wasm_sha256", false], ["wasm_simd_sha256", true]]) {
+      const badMetaBytes = Buffer.from(JSON.stringify({ ...metaObj, [field]: "0".repeat(64) }), "utf8");
+      await assert.rejects(
+        () =>
+          bootstrapPackagedWasmWorker({
+            metaUrl: "/text-policy/build-meta.json",
+            wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
+            simdWasmUrl: "/text-policy/wasm/text_policy_debugger_simd.wasm",
+            simd,
+            fetchFn: async (url) => {
+              if (String(url).endsWith("build-meta.json")) {
+                return new Response(badMetaBytes, { status: 200 });
+              }
+              return new Response(servedModule(url), { status: 200 });
+            },
+          }),
+        /mismatch/,
+        field,
+      );
+    }
   } finally {
+    fs.rmSync(tmpSite, { recursive: true, force: true });
+  }
+});
+
+test("The worker loads the SIMD module where the engine validates SIMD and the baseline module where it does not", async () => {
+  const tmpSite = path.join(REPO_ROOT, "target/test-simd-loader-site");
+  const nativeValidate = WebAssembly.validate;
+  try {
+    execFileSync(
+      "uv",
+      ["run", "--offline", "--no-project", "python", "-I", "scripts/build-debugger.py", "--out", tmpSite],
+      { cwd: REPO_ROOT, stdio: "pipe" },
+    );
+    const metaBytes = fs.readFileSync(path.join(tmpSite, "text-policy/build-meta.json"));
+    const metaObj = JSON.parse(metaBytes.toString("utf8"));
+    assert.notEqual(metaObj.wasm_sha256, metaObj.wasm_simd_sha256);
+    const fetched = [];
+    const boot = async (extra = {}) => {
+      fetched.length = 0;
+      return bootstrapPackagedWasmWorker({
+        metaUrl: "/text-policy/build-meta.json",
+        wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
+        simdWasmUrl: "/text-policy/wasm/text_policy_debugger_simd.wasm",
+        fetchFn: async (url) => {
+          fetched.push(String(url));
+          return String(url).endsWith("build-meta.json")
+            ? new Response(metaBytes, { status: 200 })
+            : new Response(servedModule(url), { status: 200 });
+        },
+        ...extra,
+      });
+    };
+    const modulesFetched = () => fetched.filter((url) => url.endsWith(".wasm")).map((url) => url.split("/").pop());
+    const artifact = async (loaded) => {
+      const reply = loaded.handler({
+        schema: createSchema(),
+        request: "req-which",
+        worker_epoch: "1",
+        operation: { op: "capabilities" },
+      });
+      return reply.operation.capabilities.provider.adapter.artifact_sha256;
+    };
+
+    // This Node validates SIMD, so the page downloads only the SIMD module.
+    const simd = await boot();
+    assert.equal(simd.simd, true);
+    assert.deepEqual(modulesFetched(), ["text_policy_debugger_simd.wasm"]);
+    assert.equal(await artifact(simd), metaObj.wasm_simd_sha256);
+    simd.handler.dispose();
+
+    // An engine that rejects the probe loads only the baseline module.
+    const probes = [];
+    WebAssembly.validate = (bytes) => {
+      probes.push(new Uint8Array(bytes));
+      return false;
+    };
+    let baseline;
+    try {
+      baseline = await boot();
+    } finally {
+      WebAssembly.validate = nativeValidate;
+    }
+    assert.equal(probes.length, 1);
+    assert.ok(probes[0].includes(0xfd), "the probe holds a SIMD instruction");
+    assert.equal(nativeValidate(probes[0]), true, "the probe is a valid module here");
+    assert.equal(baseline.simd, false);
+    assert.deepEqual(modulesFetched(), ["text_policy_debugger.wasm"]);
+    assert.equal(await artifact(baseline), metaObj.wasm_sha256);
+    baseline.handler.dispose();
+
+    // `simd: false` forces the baseline module without asking the engine.
+    const forced = await boot({ simd: false });
+    assert.equal(forced.simd, false);
+    assert.deepEqual(modulesFetched(), ["text_policy_debugger.wasm"]);
+    forced.handler.dispose();
+  } finally {
+    WebAssembly.validate = nativeValidate;
     fs.rmSync(tmpSite, { recursive: true, force: true });
   }
 });
@@ -708,11 +801,12 @@ test("Lazy scalar names: bootstrap skips names, hydrates once on demand, caches,
     const boot = await bootstrapPackagedWasmWorker({
       metaUrl: "/text-policy/build-meta.json",
       wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
+      simdWasmUrl: "/text-policy/wasm/text_policy_debugger_simd.wasm",
       fetchFn: async (url) => {
         const u = String(url);
         fetched.push(u);
         if (u.endsWith("build-meta.json")) return new Response(metaBytes, { status: 200 });
-        if (u.endsWith("text_policy_debugger.wasm")) return new Response(WASM_BYTES, { status: 200 });
+        if (u.endsWith(".wasm")) return new Response(servedModule(u), { status: 200 });
         if (u.endsWith(namesRel)) {
           const body = tamperNames ? Buffer.from(namesBytes.map((b, i) => (i === namesBytes.length - 1 ? b ^ 1 : b))) : namesBytes;
           return new Response(body, { status: 200 });
@@ -823,10 +917,11 @@ test("Lazy scalar names: bootstrap skips names, hydrates once on demand, caches,
     const tamperedBoot = await bootstrapPackagedWasmWorker({
       metaUrl: "/text-policy/build-meta.json",
       wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
+      simdWasmUrl: "/text-policy/wasm/text_policy_debugger_simd.wasm",
       fetchFn: async (url) => {
         const u = String(url);
         if (u.endsWith("build-meta.json")) return new Response(metaBytes, { status: 200 });
-        if (u.endsWith("text_policy_debugger.wasm")) return new Response(WASM_BYTES, { status: 200 });
+        if (u.endsWith(".wasm")) return new Response(servedModule(u), { status: 200 });
         if (u.endsWith(namesRel)) {
           return new Response(
             Buffer.from(namesBytes.map((b, i) => (i === namesBytes.length - 1 ? b ^ 1 : b))),

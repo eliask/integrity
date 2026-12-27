@@ -5,7 +5,8 @@
  *   `WasmDemoBridge` (`capabilities`, `register-specimen`, `compile-policy`, `evaluate`,
  *   `inspect-range`, `read-value`, `review`, `clean`), plus `getCatalogue()`.
  * - When executing inside a real browser Web Worker (`WorkerGlobalScope`), loads
- *   `./wasm/text_policy_debugger.wasm` (single packaged asset path, zero `target/`
+ *   `./wasm/text_policy_debugger_simd.wasm` if the browser supports WebAssembly SIMD and
+ *   `./wasm/text_policy_debugger.wasm` otherwise (packaged asset paths, zero `target/`
  *   fallback), verifies `./build-meta.json` SHA-256 if present, configures
  *   `build_id` & `artifact_sha256`, and transfers `OutboundBuffer` bytes cleanly.
  *   A worker whose URL names a `build` (the client's, for every worker after its
@@ -24,6 +25,7 @@ import {
   encodeResponse,
 } from "../shared/protocol.mjs";
 import { decodeScalarNamesTable } from "../shared/scalar-names.mjs";
+import { chooseWasmModule } from "../shared/wasm-simd.mjs";
 import { loadWasmDemoBridgeFromUrl } from "./wasm-bridge.mjs";
 
 const MAX_BUILD_META_BYTES = 262_144; // 256 KiB
@@ -338,7 +340,12 @@ export async function loadPackagedBuildMetadata({
     !/^[0-9a-f]{64}$/.test(parsed.build_id) ||
     !Number.isSafeInteger(parsed.wasm_bytes) ||
     parsed.wasm_bytes <= 0 ||
-    parsed.wasm_path !== "./wasm/text_policy_debugger.wasm"
+    parsed.wasm_path !== "./wasm/text_policy_debugger.wasm" ||
+    typeof parsed.wasm_simd_sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(parsed.wasm_simd_sha256) ||
+    !Number.isSafeInteger(parsed.wasm_simd_bytes) ||
+    parsed.wasm_simd_bytes <= 0 ||
+    parsed.wasm_simd_path !== "./wasm/text_policy_debugger_simd.wasm"
   ) {
     throw new Error("build-meta.json is missing required verified build identity fields");
   }
@@ -367,14 +374,18 @@ export async function loadPackagedBuildMetadata({
 }
 
 /**
- * Loads the packaged engine and checks it against build-meta.json. With `expectedBuild`, the build
- * the page's first worker announced, a different build refuses to start, so a page never mixes
- * results of two builds.
+ * Loads the packaged engine and checks it against build-meta.json: the WebAssembly SIMD module if
+ * the browser supports SIMD, the baseline module otherwise (`simd: false` forces the baseline, for
+ * tests). The two give identical results. With `expectedBuild`, the build the page's first worker
+ * announced, a different build refuses to start, so a page never mixes results of two builds.
+ * Returns the handler, the build metadata and whether the SIMD module loaded.
  */
 export async function bootstrapPackagedWasmWorker({
   fetchFn = globalThis.fetch,
   metaUrl = new URL("./build-meta.json", import.meta.url),
   wasmUrl = new URL("./wasm/text_policy_debugger.wasm", import.meta.url),
+  simdWasmUrl = new URL("./wasm/text_policy_debugger_simd.wasm", import.meta.url),
+  simd = undefined,
   expectedBuild = null,
 } = {}) {
   const meta = await loadPackagedBuildMetadata({ fetchFn, metaUrl });
@@ -385,11 +396,13 @@ export async function bootstrapPackagedWasmWorker({
     err.code = "incompatible-build";
     throw err;
   }
-  // Single normal assembled asset path — zero target/ fallback in production.
-  const bridge = await loadWasmDemoBridgeFromUrl(wasmUrl, {
+  // Assembled asset paths only — zero target/ fallback in production.
+  const chosen = chooseWasmModule(wasmUrl, simdWasmUrl, simd);
+  const artifactSha256 = chosen.simd ? meta.wasm_simd_sha256 : meta.wasm_sha256;
+  const bridge = await loadWasmDemoBridgeFromUrl(chosen.source, {
     buildId: meta.build_id,
-    expectedSha256: meta.wasm_sha256,
-    maxBytes: meta.wasm_bytes,
+    expectedSha256: artifactSha256,
+    maxBytes: chosen.simd ? meta.wasm_simd_bytes : meta.wasm_bytes,
     fetchFn,
   });
 
@@ -444,12 +457,12 @@ export async function bootstrapPackagedWasmWorker({
       throw new Error(`Bootstrap capabilities check failed: ${capResp.error?.message ?? "unknown"}`);
     }
     const prov = capResp.operation.capabilities.provider;
-    if (prov.adapter?.build_id !== meta.build_id || prov.adapter?.artifact_sha256 !== meta.wasm_sha256) {
+    if (prov.adapter?.build_id !== meta.build_id || prov.adapter?.artifact_sha256 !== artifactSha256) {
       throw new Error(
         `Packaged provider mismatch against build-meta.json (build ${prov.adapter?.build_id} vs ${meta.build_id})`,
       );
     }
-    return { handler, meta };
+    return { handler, meta, simd: chosen.simd };
   } catch (err) {
     bridge.dispose();
     throw err;

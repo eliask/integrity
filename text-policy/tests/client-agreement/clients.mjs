@@ -1,11 +1,12 @@
 // The JavaScript binding and the debugger's engine, for the client-agreement check (run.py):
-//   node clients.mjs BINDING_WASM DEBUGGER_WASM < requests
+//   node clients.mjs BINDING_WASM BINDING_SIMD_WASM DEBUGGER_WASM DEBUGGER_SIMD_WASM < requests
 // Each request line is JSON: { "pin": a pinned tp1: string, "text": the input as a string,
 // "file": whether to give it as UTF-8 bytes, as a file is read, rather than as a string }. Each
-// reply line is JSON: { "js": ..., "debugger": ... }, each { outcome, accepted, unit, violations,
+// reply line is JSON: { "js": ..., "js_simd": ..., "debugger": ..., "debugger_simd": ... }, each { outcome, accepted, unit, violations,
 // repairs } with every location in the client's own unit: the binding counts UTF-16 units of a
 // string (bytes of a file) and the debugger's page text likewise; `repairs` is null where the
-// client gives none (the debugger shows the accepted text only).
+// client gives none (the debugger shows the accepted text only). The `_simd` clients run the modules
+// built with WebAssembly SIMD; the others run the baseline modules.
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -13,32 +14,17 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
-const [bindingWasm, debuggerWasm] = process.argv.slice(2);
+const [bindingWasm, bindingSimdWasm, debuggerWasm, debuggerSimdWasm] = process.argv.slice(2);
 
 const { loadTextPolicy } = await load("text-policy-ffi/bindings/js/text-policy.mjs");
 const tp = await loadTextPolicy(fs.readFileSync(bindingWasm));
-const bindingOptions = tp.Options.forMaxInput(4096);
+const tpSimd = await loadTextPolicy(fs.readFileSync(bindingSimdWasm));
 
 const { DebuggerWorkerClient } = await load("web/shared/worker-client.mjs");
 const { createSpecimen } = await load("web/shared/specimen.mjs");
 const { WasmDemoBridge } = await load("web/debugger/wasm-bridge.mjs");
 const { createWasmWorkerHandler } = await load("web/debugger/worker.mjs");
 const { deriveEvaluationViewModel } = await load("web/debugger/evaluation.mjs");
-const bridge = await WasmDemoBridge.instantiate(new Uint8Array(fs.readFileSync(debuggerWasm)));
-const handler = createWasmWorkerHandler({ bridge });
-const client = new DebuggerWorkerClient({
-  workerFactory: () => ({
-    onmessage: null,
-    onerror: null,
-    postMessage(message) {
-      const { response, buffers } = handler.handleWithBuffers(message);
-      const reply = buffers.length > 0 ? { ...response, outboundBuffers: buffers } : response;
-      queueMicrotask(() => this.onmessage?.({ data: reply }));
-    },
-    terminate() {},
-  }),
-});
-const capabilities = (await client.run({ op: "capabilities" })).response.operation.capabilities;
 
 const utf8 = (text) => new TextEncoder().encode(text);
 const hex = (bytes) => Buffer.from(bytes).toString("hex");
@@ -48,9 +34,9 @@ const spans = (location) =>
 const subject = (reason) =>
   reason.kind === "rule" ? reason.rule : reason.kind === "repair_conflict" ? `conflict:${reason.rule}` : reason.kind;
 
-function viaBinding(pin, text, file) {
+function viaBinding(tp, pin, text, file) {
   const policy = tp.Policy.parse(pin);
-  const result = policy.admit(file ? utf8(text) : text, bindingOptions);
+  const result = policy.admit(file ? utf8(text) : text, tp.Options.forMaxInput(4096));
   policy.dispose();
   if (result.outcome === tp.OUTCOME_PASS) {
     return {
@@ -80,7 +66,26 @@ function viaBinding(pin, text, file) {
 }
 
 let next = 0;
-async function viaDebugger(pin, text, file) {
+async function debuggerClient(wasm) {
+  const bridge = await WasmDemoBridge.instantiate(new Uint8Array(fs.readFileSync(wasm)));
+  const handler = createWasmWorkerHandler({ bridge });
+  const client = new DebuggerWorkerClient({
+    workerFactory: () => ({
+      onmessage: null,
+      onerror: null,
+      postMessage(message) {
+        const { response, buffers } = handler.handleWithBuffers(message);
+        const reply = buffers.length > 0 ? { ...response, outboundBuffers: buffers } : response;
+        queueMicrotask(() => this.onmessage?.({ data: reply }));
+      },
+      terminate() {},
+    }),
+  });
+  const capabilities = (await client.run({ op: "capabilities" })).response.operation.capabilities;
+  return (pin, text, file) => viaDebugger(client, capabilities, pin, text, file);
+}
+
+async function viaDebugger(client, capabilities, pin, text, file) {
   next += 1;
   const specimen = file
     ? createSpecimen({ id: `case-${next}`, kind: "bytes", data: utf8(text) })
@@ -131,7 +136,16 @@ async function viaDebugger(pin, text, file) {
   };
 }
 
+const debuggerBaseline = await debuggerClient(debuggerWasm);
+const debuggerSimd = await debuggerClient(debuggerSimdWasm);
+
 for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
   const { pin, text, file } = JSON.parse(line);
-  process.stdout.write(`${JSON.stringify({ js: viaBinding(pin, text, file), debugger: await viaDebugger(pin, text, file) })}\n`);
+  const reply = {
+    js: viaBinding(tp, pin, text, file),
+    js_simd: viaBinding(tpSimd, pin, text, file),
+    debugger: await debuggerBaseline(pin, text, file),
+    debugger_simd: await debuggerSimd(pin, text, file),
+  };
+  process.stdout.write(`${JSON.stringify(reply)}\n`);
 }

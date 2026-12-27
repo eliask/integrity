@@ -4,6 +4,7 @@ Usage:
   uv run --offline --no-project python -I scripts/build-debugger.py \\
     [--out target/debugger-site] \\
     [--wasm target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm] \\
+    [--simd-wasm target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm] \\
     [--ucd-dir bounded-unicode/tools/ucd-18.0.0 ...] \\
     [--zip target/text-policy-debugger-offline.zip] \\
     [--serve [--port 0]]
@@ -208,10 +209,12 @@ def assemble_site(
     repo_root: Path,
     out_dir: Path,
     wasm_path: Path,
+    simd_wasm_path: Path,
     ucd_dirs: list[Path] | None = None,
 ) -> dict[str, object]:
-    if not wasm_path.is_file():
-        raise FileNotFoundError(f"WASM binary not found: {wasm_path}")
+    for binary in (wasm_path, simd_wasm_path):
+        if not binary.is_file():
+            raise FileNotFoundError(f"WASM binary not found: {binary}")
     if ucd_dirs is None:
         ucd_dirs = sorted((repo_root / "bounded-unicode" / "tools").glob("ucd-*"))
 
@@ -253,11 +256,14 @@ def assemble_site(
             for mjs in sorted(parts_src.glob("*.mjs")):
                 shutil.copyfile(mjs, parts_dst / mjs.name)
 
-        # 4. Packaged WASM binary
+        # 4. Packaged WASM binaries: the baseline one, and the one built with WebAssembly SIMD
+        # that the worker loads instead where the browser supports SIMD.
         wasm_dst_dir = tp_dst / "wasm"
         wasm_dst_dir.mkdir(parents=True, exist_ok=True)
         wasm_dst = wasm_dst_dir / "text_policy_debugger.wasm"
+        simd_wasm_dst = wasm_dst_dir / "text_policy_debugger_simd.wasm"
         shutil.copyfile(wasm_path, wasm_dst)
+        shutil.copyfile(simd_wasm_path, simd_wasm_dst)
 
         # 4b. Lazy Unicode scalar-names binary assets (one per UCD edition directory)
         scalar_names_meta = generate_scalar_names(repo_root, ucd_dirs, tp_dst / "names")
@@ -268,6 +274,7 @@ def assemble_site(
         # 6. Deterministic build metadata & manifest (zero wall-clock timestamps)
         git_revision, git_dirty = read_git_state(repo_root)
         wasm_bytes, wasm_sha256 = sha256_file(wasm_dst)
+        simd_wasm_bytes, simd_wasm_sha256 = sha256_file(simd_wasm_dst)
 
         core_assets = collect_assets(stage_dir)
         build_id_payload = {
@@ -278,6 +285,7 @@ def assemble_site(
             "protocol_version": PROTOCOL_VERSION,
             "scalar_names": scalar_names_meta,
             "wasm_sha256": wasm_sha256,
+            "wasm_simd_sha256": simd_wasm_sha256,
         }
         build_id = sha256_bytes(b"text-policy-debugger:build:v1\0" + canonical_json_bytes(build_id_payload))
 
@@ -291,6 +299,9 @@ def assemble_site(
             "wasm_bytes": wasm_bytes,
             "wasm_path": "./wasm/text_policy_debugger.wasm",
             "wasm_sha256": wasm_sha256,
+            "wasm_simd_bytes": simd_wasm_bytes,
+            "wasm_simd_path": "./wasm/text_policy_debugger_simd.wasm",
+            "wasm_simd_sha256": simd_wasm_sha256,
         }
         write_deterministic_json(tp_dst / "build-meta.json", build_meta)
 
@@ -307,6 +318,11 @@ def assemble_site(
                 "bytes": wasm_bytes,
                 "path": "text-policy/wasm/text_policy_debugger.wasm",
                 "sha256": wasm_sha256,
+            },
+            "wasm_simd": {
+                "bytes": simd_wasm_bytes,
+                "path": "text-policy/wasm/text_policy_debugger_simd.wasm",
+                "sha256": simd_wasm_sha256,
             },
         }
         write_deterministic_json(stage_dir / "manifest.json", manifest)
@@ -390,7 +406,7 @@ def self_test(repo_root: Path) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         tmp = Path(scratch)
         require_missing(
-            lambda: assemble_site(repo_root, tmp / "site", tmp / "missing.wasm"),
+            lambda: assemble_site(repo_root, tmp / "site", tmp / "missing.wasm", tmp / "missing.wasm"),
             "WASM binary not found",
             "missing wasm",
         )
@@ -403,9 +419,16 @@ def self_test(repo_root: Path) -> None:
         )
         dummy_wasm = tmp / "dummy.wasm"
         dummy_wasm.write_bytes(b"\0asm\x01\0\0\0")
+        dummy_simd_wasm = tmp / "dummy-simd.wasm"
+        dummy_simd_wasm.write_bytes(b"\0asm\x01\0\0\0\0\x01\x00")
+        require_missing(
+            lambda: assemble_site(repo_root, tmp / "site", dummy_wasm, tmp / "missing-simd.wasm"),
+            "missing-simd.wasm",
+            "missing SIMD wasm",
+        )
         for label in ("a", "b"):
             site = tmp / f"site-{label}"
-            assemble_site(repo_root, site, dummy_wasm)
+            assemble_site(repo_root, site, dummy_wasm, dummy_simd_wasm)
             write_deterministic_zip(site, tmp / f"out-{label}.zip")
         for rel in ("manifest.json", "text-policy/build-meta.json"):
             if (tmp / "site-a" / rel).read_bytes() != (tmp / "site-b" / rel).read_bytes():
@@ -414,6 +437,10 @@ def self_test(repo_root: Path) -> None:
         expected_asset = tmp / "site-a" / "text-policy/names/u18.0.0-e18.0-cldr49-r1.bin"
         if not expected_asset.is_file() or "u18.0.0-e18.0-cldr49-r1" not in meta.get("scalar_names", {}):
             raise SystemExit("self-test: missing lazy scalar-names asset or build-meta entry")
+        if not meta.get("wasm_simd_sha256") or meta["wasm_simd_sha256"] == meta["wasm_sha256"]:
+            raise SystemExit("self-test: build-meta lacks a SIMD module entry distinct from the baseline")
+        if not (tmp / "site-a/text-policy/wasm/text_policy_debugger_simd.wasm").is_file():
+            raise SystemExit("self-test: the SIMD module was not packaged")
         if (tmp / "out-a.zip").read_bytes() != (tmp / "out-b.zip").read_bytes():
             raise SystemExit("self-test: offline ZIP was not deterministic across two builds")
     print("build-debugger.py self-test passed.")
@@ -438,6 +465,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=repo_root / "target" / "wasm32-unknown-unknown" / "wasm-size" / "text_policy_debugger.wasm",
         help="Path to compiled text_policy_debugger.wasm",
+    )
+    parser.add_argument(
+        "--simd-wasm",
+        type=Path,
+        default=repo_root / "target" / "wasm-simd" / "wasm32-unknown-unknown" / "wasm-size" / "text_policy_debugger.wasm",
+        help="Path to text_policy_debugger.wasm built with -C target-feature=+simd128",
     )
     parser.add_argument(
         "--ucd-dir",
@@ -470,16 +503,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     out_dir = args.out if args.out.is_absolute() else (repo_root / args.out)
     wasm_path = args.wasm if args.wasm.is_absolute() else (repo_root / args.wasm)
+    simd_wasm_path = args.simd_wasm if args.simd_wasm.is_absolute() else (repo_root / args.simd_wasm)
     ucd_dirs = (
         [p if p.is_absolute() else (repo_root / p) for p in args.ucd_dir]
         if args.ucd_dir
         else None
     )
 
-    manifest = assemble_site(repo_root, out_dir, wasm_path, ucd_dirs)
+    manifest = assemble_site(repo_root, out_dir, wasm_path, simd_wasm_path, ucd_dirs)
     print(
         f"Assembled {len(manifest['assets'])} assets -> {out_dir} "
-        f"(build_id={manifest['build_id'][:12]}, wasm={manifest['wasm']['bytes']} bytes)",
+        f"(build_id={manifest['build_id'][:12]}, wasm={manifest['wasm']['bytes']} bytes, "
+        f"simd wasm={manifest['wasm_simd']['bytes']} bytes)",
         flush=True,
     )
 

@@ -15,8 +15,9 @@ import { compilePolicyDraft } from "../debugger/policy.mjs";
 import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
 
+import { WASM } from "./wasm-variant.mjs";
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm");
 const NAMES_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tp-policy-names-"));
 const NAMES_BIN = path.join(NAMES_DIR, "u18.0.0-e18.0-cldr49-r1.bin");
 execFileSync(
