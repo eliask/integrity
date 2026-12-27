@@ -4912,9 +4912,16 @@ pub(super) fn review(
                 let range = location.location();
                 (range.start, range.end)
             });
+            let mut label_cache: BTreeMap<char, String> = BTreeMap::new();
             for location in ordered {
                 let mut message = String::new();
-                location_sample(&mut message, edition, location, !args.format.annotates())?;
+                location_sample_cached(
+                    &mut message,
+                    edition,
+                    location,
+                    !args.format.annotates(),
+                    &mut label_cache,
+                )?;
                 let secondary: Vec<&str> =
                     location.secondary().iter().map(ReviewReason::id).collect();
                 if !secondary.is_empty() {
@@ -5223,6 +5230,17 @@ fn location_sample(
     location: &ReviewLocation,
     decoded: bool,
 ) -> fmt::Result {
+    let mut cache = BTreeMap::new();
+    location_sample_cached(out, edition, location, decoded, &mut cache)
+}
+
+fn location_sample_cached(
+    out: &mut impl Write,
+    edition: Edition,
+    location: &ReviewLocation,
+    decoded: bool,
+    label_cache: &mut BTreeMap<char, String>,
+) -> fmt::Result {
     if let Some(tags) = location.tags().filter(|tags| tags.length() > 0) {
         write!(
             out,
@@ -5279,7 +5297,10 @@ fn location_sample(
         return out.write_str(&nfc_words(edition, scalars.items()));
     }
     if let Some(&first) = scalars.items().first() {
-        write!(out, "{}", scalar_label(edition, first))?;
+        let label = label_cache
+            .entry(first)
+            .or_insert_with(|| scalar_label(edition, first).to_string());
+        out.write_str(label)?;
         if scalars.total() > 1 {
             write!(out, " and {} more", scalars.total() - 1)?;
         }

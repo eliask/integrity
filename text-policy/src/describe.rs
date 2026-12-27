@@ -98,6 +98,124 @@ impl fmt::Write for Name<'_, '_> {
     }
 }
 
+const NAME_CACHE_SLOTS: usize = 64;
+const NAME_CACHE_MAX_BYTES: usize = 8_192;
+const NAME_CACHE_NONE: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+struct NameCacheSlot {
+    cp: u32,
+    start: u32,
+    /// Byte length in `buf`, or `NAME_CACHE_NONE` when the scalar has no display name.
+    len: u32,
+}
+
+impl NameCacheSlot {
+    const EMPTY: Self = Self {
+        cp: u32::MAX,
+        start: 0,
+        len: 0,
+    };
+}
+
+/// Bounded direct-mapped per-run cache of scalar display names. Allocates nothing until the
+/// first cache miss and stops caching once `buf` reaches [`NAME_CACHE_MAX_BYTES`].
+pub(crate) struct ScalarNameCache {
+    edition: Edition,
+    slots: [NameCacheSlot; NAME_CACHE_SLOTS],
+    buf: String,
+}
+
+impl ScalarNameCache {
+    pub(crate) const fn new(edition: Edition) -> Self {
+        Self {
+            edition,
+            slots: [NameCacheSlot::EMPTY; NAME_CACHE_SLOTS],
+            buf: String::new(),
+        }
+    }
+
+    #[inline]
+    fn slot_index(cp: u32) -> usize {
+        ((cp.wrapping_mul(0x9E37_79B1)) >> 26) as usize
+    }
+
+    /// Look up `scalar`'s display name (or `None` when the edition has none) and pass it to `f`.
+    /// On cache hit, decodes nothing and allocates nothing.
+    pub(crate) fn with_display_name<R>(
+        &mut self,
+        scalar: char,
+        f: impl FnOnce(Option<&str>) -> R,
+    ) -> R {
+        let cp = u32::from(scalar);
+        let idx = Self::slot_index(cp);
+        if let Some(slot) = self.slots.get(idx)
+            && slot.cp == cp
+        {
+            if slot.len == NAME_CACHE_NONE {
+                return f(None);
+            }
+            let start = slot.start as usize;
+            let end = start.saturating_add(slot.len as usize);
+            if let Some(cached) = self.buf.get(start..end) {
+                return f(Some(cached));
+            }
+        }
+        // Cache miss: decode into a small stack buffer without growing `self.buf` past its cap.
+        struct StackBuf {
+            bytes: [u8; 160],
+            len: usize,
+        }
+        impl fmt::Write for StackBuf {
+            fn write_str(&mut self, s: &str) -> fmt::Result {
+                let b = s.as_bytes();
+                let end = self.len.checked_add(b.len()).ok_or(fmt::Error)?;
+                let dst = self.bytes.get_mut(self.len..end).ok_or(fmt::Error)?;
+                dst.copy_from_slice(b);
+                self.len = end;
+                Ok(())
+            }
+        }
+        let mut stack = StackBuf {
+            bytes: [0u8; 160],
+            len: 0,
+        };
+        let has_name = self
+            .edition
+            .unicode()
+            .write_scalar_display_name(scalar, &mut stack)
+            .unwrap_or(false);
+        if !has_name {
+            if let Some(slot) = self.slots.get_mut(idx) {
+                *slot = NameCacheSlot {
+                    cp,
+                    start: 0,
+                    len: NAME_CACHE_NONE,
+                };
+            }
+            return f(None);
+        }
+        let decoded = stack
+            .bytes
+            .get(..stack.len)
+            .and_then(|b| str::from_utf8(b).ok());
+        let Some(name_str) = decoded else {
+            return f(None);
+        };
+        if self.buf.len().saturating_add(name_str.len()) <= NAME_CACHE_MAX_BYTES
+            && let (Ok(start), Ok(len)) =
+                (u32::try_from(self.buf.len()), u32::try_from(name_str.len()))
+            && self.buf.try_reserve(name_str.len()).is_ok()
+        {
+            self.buf.push_str(name_str);
+            if let Some(slot) = self.slots.get_mut(idx) {
+                *slot = NameCacheSlot { cp, start, len };
+            }
+        }
+        f(Some(name_str))
+    }
+}
+
 /// `U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word`: the first letter of a word that
 /// mixes writing systems outside the script most of its letters share, as
 /// [`Finding::word_letters`] or a review location's `word()` gives them: its [`scalar_label`],
