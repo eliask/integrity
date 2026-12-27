@@ -610,7 +610,6 @@ fn ffi_growth_suite() {
 }
 
 #[test]
-#[ignore = "known quadratic in review locations kept; fix is coming"]
 fn ffi_known_quadratic_review_locations_kept() {
     // Compare marginal cost above `shown = 0` so the fixed scan cost does not mask O(K^2).
     let use_cg = valgrind_or_skip().is_some();

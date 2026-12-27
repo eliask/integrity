@@ -16,8 +16,8 @@
 //! 9. Skim and handover: long boring runs ending in a cold U+200B, and one long word across
 //!    1 KiB chunks (the classes whose memory `worst_case.rs` checks)
 //!
-//! The known quadratic (review time quadratic in locations kept) lives in
-//! `known_quadratic_review_locations_kept` and is `#[ignore]` until the engine fix lands.
+//! `known_quadratic_review_locations_kept` holds review linear in the locations kept, which was
+//! quadratic.
 #![allow(unsafe_code)] // The counting allocator.
 #![allow(
     clippy::cast_precision_loss,
@@ -1039,7 +1039,6 @@ fn check_marginal_series(label: &str, baseline_ir: Option<u64>, points: &[Point]
 }
 
 #[test]
-#[ignore = "known quadratic in review locations kept; fix is coming"]
 fn known_quadratic_review_locations_kept() {
     let sizes = [1_024, 2_048, 4_096, 8_192];
     let base_rev = measure_case_ir(Case::CapReviewKnownQuadratic.id(), 0);

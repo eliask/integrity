@@ -76,6 +76,12 @@ mod tests {
         out.into_bytes()
     }
 
+    /// One word: `a` to half of `size`, then `separator`, then `b`, as the open-word cliff took.
+    fn halves(separator: &str, size: usize) -> Vec<u8> {
+        let half = (size - separator.len()) / 2;
+        format!("{}{separator}{}", "a".repeat(half), "b".repeat(half)).into_bytes()
+    }
+
     /// The shapes the week's quadratics took, and the growth suite's skim classes.
     fn shapes(size: usize) -> Vec<(&'static str, Vec<u8>)> {
         let zwsp = "\u{200B}";
@@ -108,6 +114,9 @@ mod tests {
                 shape("", "p\u{00E4}iv\u{00E4} ", "", size),
             ),
             ("one long word", shape("", "d", "u", size)),
+            ("long word split by a", halves("a", size)),
+            ("long word split by U+200B", halves("\u{200B}", size)),
+            ("long word turning Cyrillic", halves("\u{0430}", size)),
             (
                 "long word with U+200B",
                 shape("", "dddddddd\u{200B}", "", size),
