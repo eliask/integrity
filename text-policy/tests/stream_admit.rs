@@ -766,6 +766,43 @@ fn adjacent_repairs_keep_exact_total_when_kept_is_truncated() {
     }
 }
 
+/// A field of 32 or more whitespace bytes refuses under `blank@1`. An ASCII chunk scanner that
+/// counted any clean 32-byte chunk as non-blank let 32 spaces or line feeds pass, and 128 spaces
+/// under a 111-byte output cap stop on the cap instead of refusing.
+#[test]
+fn blank_field_of_32_or_more_whitespace_bytes_refuses() {
+    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        .action(RuleId::BLANK_V1, Action::Reject)
+        .build()
+        .expect("policy builds");
+    let spaces_32 = " ".repeat(32);
+    let lfs_32 = "\n".repeat(32);
+    let spaces_128 = " ".repeat(128);
+    let cases = [
+        ("32_spaces", spaces_32.as_str(), Options::for_max_input(64)),
+        ("32_lfs", lfs_32.as_str(), Options::for_max_input(64)),
+        (
+            "128_spaces_tight_output",
+            spaces_128.as_str(),
+            Options::for_max_input(128).with_output_bytes(111),
+        ),
+    ];
+    for (label, text, opts) in cases {
+        match policy.admit(Input::Str(text), &opts) {
+            Ok(Admission::Refuse(refused)) => {
+                assert_eq!(refused.at(), CheckPoint::Candidate, "{label}");
+                assert!(
+                    refused
+                        .counts()
+                        .any(|(subject, _)| subject == Subject::Rule(RuleId::BLANK_V1)),
+                    "{label}: {refused:?}"
+                );
+            }
+            other => panic!("{label}: expected a blank@1 refusal, got {other:?}"),
+        }
+    }
+}
+
 /// Verify `StreamSink::record_repair` stays truncated once `MAX_KEPT_REPLACEMENT_BYTES` (4 KiB)
 /// is exceeded while preserving exact repair `total` and accepted output bytes.
 #[test]

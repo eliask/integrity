@@ -500,6 +500,125 @@ fn mixed_script_words_after_nfc() {
     ]));
 }
 
+/// The rules a run of spaces, tabs and line feeds meets, each permitted by the blank sweep.
+const WHITESPACE_RULES: [RuleId; 6] = [
+    RuleId::LINE_BREAKS_V1,
+    RuleId::CONTROLS_V1,
+    RuleId::CONTROLS_EXCEPT_LF_V1,
+    RuleId::LINE_END_WHITESPACE_V1,
+    RuleId::OUTER_WHITESPACE_V1,
+    RuleId::REPEATED_SPACES_V1,
+];
+
+/// Runs of U+0020, U+000A and U+0009, alone and mixed, at lengths on each side of the ASCII span
+/// scanner's 8-, 16- and 32-byte steps, alone and with a letter before or after. A scanner that
+/// took a clean chunk for a non-blank one let 32 spaces pass `blank@1`. Whatever a chunk size
+/// does, every surface must give each text the unskimmed path's record, and a field made only of
+/// such a run must refuse under `blank@1`, also when the text would not fit the output cap.
+#[test]
+fn blank_runs_across_scanner_widths() {
+    const LENGTHS: [usize; 14] = [1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 128];
+    const PATTERNS: [&str; 7] = [" ", "\n", "\t", " \n", "\t ", " \t\n", "\n\n\t "];
+    let whitespace_repairs = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::BLANK_V1, Action::Reject)
+        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+        .build()
+        .unwrap();
+    #[allow(unused_mut)]
+    let mut policies = vec![
+        only(&[(RuleId::BLANK_V1, Action::Reject)]),
+        every_rule_but(Action::Reject, &WHITESPACE_RULES),
+        whitespace_repairs,
+    ];
+    #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
+    policies.push(preset("label@1"));
+
+    let mut texts: Vec<(String, bool)> = Vec::new();
+    for len in LENGTHS {
+        for pattern in PATTERNS {
+            let run: String = pattern.chars().cycle().take(len).collect();
+            texts.push((format!("a{run}"), false));
+            texts.push((format!("{run}a"), false));
+            texts.push((run, true));
+        }
+    }
+    let options = Options::for_max_input(256);
+    for policy in &policies {
+        for (text, blank) in &texts {
+            let label = format!("{} [{}]", policy.as_str(), escaped(text));
+            for input in [Input::Str(text), Input::utf8_bytes(text.as_bytes())] {
+                let admitted = policy.admit(input, &options).unwrap();
+                let full = admit_with_modes(policy, input, &options, Modes { fast_path: false });
+                assert_eq!(Ok(&admitted), full.as_ref(), "{label}: fast paths");
+            }
+            let admitted = policy.admit(Input::Str(text), &options).unwrap();
+            let expected = whole_record(&admitted);
+            if *blank {
+                let tight = options.with_output_bytes(text.len() as u64 - 1);
+                for outcome in [Ok(admitted), policy.admit(Input::Str(text), &tight)] {
+                    match outcome {
+                        Ok(Admission::Refuse(refused)) => assert!(
+                            refused
+                                .counts()
+                                .any(|(subject, _)| subject == Subject::Rule(RuleId::BLANK_V1)),
+                            "{label}: refused without blank@1: {refused:?}"
+                        ),
+                        // A repair can trim the run to nothing, which is not blank.
+                        Ok(Admission::Pass(accepted)) if accepted.as_str().is_empty() => {}
+                        other => panic!("{label}: expected a blank@1 refusal, got {other:?}"),
+                    }
+                }
+            }
+            let bytes = text.as_bytes();
+            let mut splits: Vec<Vec<usize>> = vec![Vec::new(), (1..bytes.len()).collect()];
+            splits.extend(
+                [1, 8, 16, 31, 32, 33, 64]
+                    .into_iter()
+                    .filter(|&at| at < bytes.len())
+                    .map(|at| vec![at]),
+            );
+            for cuts in splits {
+                let mut output = Vec::new();
+                let mut sink = |chunk: &str| -> Result<(), OperationError> {
+                    output.extend_from_slice(chunk.as_bytes());
+                    Ok(())
+                };
+                let mut stream = AdmitStream::new(
+                    policy,
+                    StreamEncoding::Utf8,
+                    StreamOptions::new(),
+                    &mut sink,
+                );
+                let mut start = 0;
+                for &end in &cuts {
+                    stream.feed(&bytes[start..end]).unwrap();
+                    start = end;
+                }
+                stream.feed(&bytes[start..]).unwrap();
+                let admission = stream.finish().unwrap();
+                assert_eq!(
+                    stream_record(&admission, output),
+                    expected,
+                    "{label}: stream cut at {:?}",
+                    &cuts[..cuts.len().min(8)]
+                );
+            }
+        }
+        let inputs = texts.iter().map(|(text, _)| Input::Str(text));
+        for ((text, _), batched) in texts.iter().zip(policy.admit_many(inputs, &options)) {
+            let alone = policy.admit(Input::Str(text), &options);
+            assert_eq!(
+                batched,
+                alone,
+                "{} [{}]: admit_many",
+                policy.as_str(),
+                escaped(text)
+            );
+        }
+    }
+}
+
 /// Multilingual boring runs (Cyrillic, Arabic/Persian, CJK Han+Kana+U+30FC, Hangul + Jamo,
 /// Devanagari, Khmer, precomposed U+00E9/U+0419) with mid-run findings across chunk boundaries.
 #[cfg(all(
