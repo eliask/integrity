@@ -1023,13 +1023,11 @@ impl CompiledSkim {
                 }
 
                 // Emoji starters: ASCII keycap/emoji bases (`0..=9`, `#`, `*`) are allowed with
-                // exit backup when `review_mode` or `!check_emoji`; all other emoji starters stay cold
-                // when `check_emoji`, `check_invisibles`, or `check_detached_marks`.
+                // exit backup (see `certs.backup_emoji_ascii` and `finalize_boring_run`); all other
+                // emoji starters stay cold when `check_emoji`, `check_invisibles`, or
+                // `check_detached_marks`.
                 let is_ascii_emoji_base = is_ascii_keycap_base(ch);
                 if flags.check_emoji && !is_ascii_emoji_base && unicode.is_emoji_starter(ch) {
-                    continue;
-                }
-                if flags.check_emoji && is_ascii_emoji_base && !flags.review_mode {
                     continue;
                 }
                 if !is_ascii_emoji_base
@@ -1047,6 +1045,9 @@ impl CompiledSkim {
                 // Simple, ordered, virama, neutral, and NFC_QC=Maybe combining marks (unrestricted
                 // repertoire only).
                 if props.is_mark() {
+                    if flags.check_emoji && cp == 0x20E3 {
+                        continue;
+                    }
                     if !restricted_rep
                         && !props.nfd_resets_mark_run()
                         && props.nfd_mark_count() == 1
