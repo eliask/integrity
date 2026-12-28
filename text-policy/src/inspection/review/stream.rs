@@ -2140,6 +2140,19 @@ struct PendingStyled {
     non_cjk_or_digit: bool,
 }
 
+/// Maximal run of letters with Unicode `<super>` or `<sub>` decomposition awaiting the first
+/// non-mark, non-super/sub-letter scalar after the run. Entries live in the reusable
+/// `ReviewState::super_sub_head` buffer capped at `self.shown.max(1)`.
+struct SuperSubRun {
+    before_is_index_base: bool,
+    before_is_letter: bool,
+    run_start_dec: usize,
+    run_end_dec: usize,
+    total_count: u64,
+    tail_first_dec: usize,
+    tail_count: u64,
+}
+
 /// A run of consecutive tabs inside a line-leading `[ \t]+` prefix awaiting the first scalar
 /// after the prefix to decide whether the prefix is layout indentation (discarded) or reported.
 #[derive(Clone, Copy)]
@@ -2788,6 +2801,9 @@ struct ReviewState {
     // Context trackers.
     pending_bom: Option<PendingLeadingBom>,
     pending_styled: Option<PendingStyled>,
+    super_sub_run: Option<SuperSubRun>,
+    super_sub_head: Vec<StreamFinding>,
+    super_sub_head_cap: usize,
     dir_mark_run: Option<DirMarkRun>,
     dir_mark_head: Vec<DirMarkEntry>,
     dir_mark_head_cap: usize,
@@ -3045,6 +3061,9 @@ impl ReviewStream {
                 leading_bom_is_shebang: false,
                 pending_bom: None,
                 pending_styled: None,
+                super_sub_run: None,
+                super_sub_head: Vec::new(),
+                super_sub_head_cap: 0,
                 dir_mark_run: None,
                 dir_mark_head: Vec::new(),
                 dir_mark_head_cap: 0,
@@ -4018,6 +4037,15 @@ impl ReviewStream {
             }
         }
 
+        // Flush any open SuperSubRun on the first non-mark scalar that is not itself a
+        // `<super>`/`<sub>` letter.
+        if state.super_sub_run.is_some() {
+            let cur_facts = ScalarFacts::of(state.edition, scalar);
+            if !cur_facts.is_mark() && !state.is_super_sub_letter(scalar, cur_facts) {
+                state.flush_super_sub_run(Some((scalar, cur_facts)), &mut acct)?;
+            }
+        }
+
         // Update DirMarkRun before dispatch so DIRECTION_MARKS_V1 / PASTE_DEBRIS_V1 events
         // emitted during this scalar attach directly to the open or just-closed run.
         if !is_ascii && is_direction_mark(scalar) {
@@ -4314,6 +4342,9 @@ impl ReviewStream {
             state.push_narrow_finding(f, &mut acct)?;
         }
 
+        // Flush any open SuperSubRun at EOF (`after = None`).
+        state.flush_super_sub_run(None, &mut acct)?;
+
         // Flush any open DirMarkRun at EOF (`after = None` -> DirectionMark).
         state.flush_dir_mark_run(false, &mut acct)?;
 
@@ -4366,6 +4397,7 @@ impl ReviewStream {
         state.resolve_pending_outer_ws(&mut acct)?;
         state.flush_safe_wide(true, true, &mut acct)?;
 
+        acct.release_tracked_vec(&mut state.super_sub_head, &mut state.super_sub_head_cap);
         acct.release_tracked_vec(&mut state.dir_mark_head, &mut state.dir_mark_head_cap);
         state.pow_tally.0.clear();
 
@@ -4509,6 +4541,7 @@ impl ReviewState {
     fn can_enter_skim(&self) -> bool {
         self.pending_bom.is_none()
             && self.pending_styled.is_none()
+            && self.super_sub_run.is_none()
             && self.dir_mark_run.is_none()
             && self.pending_lead_indent.is_none()
             && self.pending_zwnj_debris.is_empty()
@@ -4528,6 +4561,7 @@ impl ReviewState {
     fn can_enter_skim_mid_word(&self) -> bool {
         self.pending_bom.is_none()
             && self.pending_styled.is_none()
+            && self.super_sub_run.is_none()
             && self.dir_mark_run.is_none()
             && self.pending_lead_indent.is_none()
             && self.pending_zwnj_debris.is_empty()
@@ -5819,6 +5853,7 @@ impl ReviewState {
         if !dispatcher.is_only_outer_ws_and_blank()
             || self.pending_bom.is_some()
             || self.pending_styled.is_some()
+            || self.super_sub_run.is_some()
             || self.dir_mark_run.is_some()
             || self.pending_lead_indent.is_some()
             || !self.pending_zwnj_debris.is_empty()
@@ -6914,6 +6949,15 @@ impl ReviewState {
                     _ => return self.push_narrow_finding(base_f, acct),
                 },
                 MajorCategory::Letter | MajorCategory::Symbol => {
+                    if unicode.major_category(scalar) == MajorCategory::Letter
+                        && matches!(tag, DecompositionTag::Super | DecompositionTag::Sub)
+                    {
+                        self.push_super_sub_letter(base_f, prev_non_mark, acct)?;
+                        if eof {
+                            self.flush_super_sub_run(None, acct)?;
+                        }
+                        return Ok(());
+                    }
                     let is_letter = prev_non_mark.is_some_and(|p| {
                         self.edition.unicode().major_category(p) == MajorCategory::Letter
                     });
@@ -7930,6 +7974,153 @@ impl ReviewState {
         Ok(())
     }
 
+    fn is_super_sub_letter(&self, scalar: char, facts: ScalarFacts) -> bool {
+        facts.major_category() == MajorCategory::Letter
+            && matches!(
+                crate::range_value(self.edition.tables().styled_compatibility, scalar),
+                Some(DecompositionTag::Super | DecompositionTag::Sub)
+            )
+    }
+
+    fn is_index_base(&self, scalar: char) -> bool {
+        let unicode = self.edition.unicode();
+        matches!(
+            unicode.major_category(scalar),
+            MajorCategory::Letter | MajorCategory::Number
+        ) || unicode.general_category(scalar) == Some(GeneralCategory::Pe)
+    }
+
+    fn is_index_follower(&self, scalar: Option<char>, facts: Option<ScalarFacts>) -> bool {
+        let (Some(c), Some(f)) = (scalar, facts) else {
+            return true;
+        };
+        if f.classes.contains(Class::WhiteSpace) {
+            return true;
+        }
+        matches!(
+            self.edition.unicode().general_category(c),
+            Some(
+                GeneralCategory::Cc
+                    | GeneralCategory::Zs
+                    | GeneralCategory::Zl
+                    | GeneralCategory::Zp
+                    | GeneralCategory::Pd
+                    | GeneralCategory::Ps
+                    | GeneralCategory::Pe
+                    | GeneralCategory::Pi
+                    | GeneralCategory::Pf
+                    | GeneralCategory::Po
+                    | GeneralCategory::Sm
+            )
+        )
+    }
+
+    fn push_super_sub_letter(
+        &mut self,
+        finding: StreamFinding,
+        prev_non_mark: Option<char>,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let cap_keep = self.shown.max(1);
+        let dec_start = finding.dec_start_usize();
+        let dec_end = finding.dec_end_usize(&self.narrow_extras);
+        let run = match &mut self.super_sub_run {
+            Some(r) => r,
+            None => {
+                self.super_sub_head.clear();
+                let before_is_index_base = prev_non_mark.is_some_and(|p| self.is_index_base(p));
+                let before_is_letter = prev_non_mark.is_some_and(|p| {
+                    self.edition.unicode().major_category(p) == MajorCategory::Letter
+                });
+                self.super_sub_run = Some(SuperSubRun {
+                    before_is_index_base,
+                    before_is_letter,
+                    run_start_dec: dec_start,
+                    run_end_dec: dec_end,
+                    total_count: 0,
+                    tail_first_dec: 0,
+                    tail_count: 0,
+                });
+                match &mut self.super_sub_run {
+                    Some(r) => r,
+                    None => return Err(Exhaustion::Internal),
+                }
+            }
+        };
+        run.run_end_dec = dec_end;
+        run.total_count = run.total_count.saturating_add(1);
+        if self.super_sub_head.len() < cap_keep {
+            acct.push_tracked(
+                &mut self.super_sub_head,
+                &mut self.super_sub_head_cap,
+                finding,
+            )?;
+        } else {
+            if run.tail_count == 0 {
+                run.tail_first_dec = dec_start;
+            }
+            run.tail_count = run.tail_count.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    fn flush_super_sub_run(
+        &mut self,
+        after: Option<(char, ScalarFacts)>,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let Some(run) = self.super_sub_run.take() else {
+            return Ok(());
+        };
+        let after_is_letter =
+            after.is_some_and(|(_, f)| f.major_category() == MajorCategory::Letter);
+        let is_index = run.before_is_index_base
+            && self.is_index_follower(after.map(|(c, _)| c), after.map(|(_, f)| f));
+        let is_standalone_single =
+            run.total_count == 1 && !run.before_is_letter && !after_is_letter;
+        let reason = if is_index || is_standalone_single {
+            Reason::Typography
+        } else {
+            Reason::StyledLetter
+        };
+        let mut head = std::mem::take(&mut self.super_sub_head);
+        for mut f in head.drain(..) {
+            f.reason = reason;
+            self.push_narrow_finding(f, acct)?;
+        }
+        self.super_sub_head = head;
+        if self.super_sub_head_cap > 16 {
+            acct.release_tracked_vec(&mut self.super_sub_head, &mut self.super_sub_head_cap);
+        }
+        if run.tail_count > 0 {
+            self.has_any_narrow = true;
+            self.last_narrow_push_end = self.last_narrow_push_end.max(run.run_end_dec);
+            self.record_recent_narrow(run.tail_first_dec, run.run_end_dec, reason.class(), reason);
+            if self.open_wide_any {
+                for tr in self.open_wide_tracks.iter_mut().flatten() {
+                    tr.note_narrow_raw(run.tail_first_dec, run.run_end_dec, reason.class(), reason);
+                }
+                if let Some(tr) = &mut self.word_b_prev_track {
+                    tr.note_narrow_raw(run.tail_first_dec, run.run_end_dec, reason.class(), reason);
+                }
+            }
+            if let Some(pow) = &mut self.pending_outer_ws
+                && !pow.narrow_seen
+                && run.tail_first_dec >= pow.start_dec
+            {
+                pow.narrow_seen = true;
+                pow.collapsed_reasons = 0;
+                pow.collapsed_rules = 0;
+                self.flush_pow_in_place(acct)?;
+            }
+            let mt = self
+                .main_tally
+                .get_or_insert_with(|| StreamTally::new(self.shown))?;
+            mt.record_bulk(reason, run.tail_count)?;
+        }
+        Ok(())
+    }
+
     fn push_dir_mark(
         &mut self,
         scalar: char,
@@ -8453,6 +8644,9 @@ impl ReviewState {
         }
         if let Some(ps) = &self.pending_styled {
             wm = wm.min(ps.finding.dec_start_usize());
+        }
+        if let Some(ss) = &self.super_sub_run {
+            wm = wm.min(ss.run_start_dec);
         }
         if let Some(dm) = &self.dir_mark_run {
             wm = wm.min(dm.run_start_dec);
@@ -9173,6 +9367,7 @@ impl ReviewState {
             && self.narrow_queue.is_empty()
             && self.pending_zwnj_debris.is_empty()
             && self.pending_styled.is_none()
+            && self.super_sub_run.is_none()
         {
             self.narrow_extras.clear();
             if self.narrow_extras_cap > 16 {
@@ -9586,6 +9781,47 @@ mod review_surface_parity {
                             "layout parity mismatch label={label} enc={enc:?} shown={shown} pat={pat:?}"
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn super_sub_letter_index_parity_across_splits_and_encodings() {
+        let cases: &[&str] = &[
+            "A\u{1D40}",
+            "x\u{209A}",
+            "(A+B)\u{1D40}",
+            "2\u{207F}",
+            "x\u{1D62}\u{2C7C}",
+            "1\u{02E2}\u{1D57}",
+            "e\u{0301}\u{1D40}\u{0301} ",
+            "A\u{1D40}+B x\u{209A}=0",
+            "p\u{1D43}ypal",
+            "p\u{1D43}\u{02B8}pal",
+            "payp\u{1D43}_l",
+            "A\u{1D40}\u{200B}B",
+            " \u{1D43}\u{1D48}\u{1D50}\u{2071}\u{207F} ",
+            "A\u{1D40}\u{0301}p",
+        ];
+        let long_index = format!("x{}", "\u{1D40}".repeat(100));
+        let long_spoof = format!("x{}y", "\u{1D40}".repeat(100));
+        let mut all: Vec<&str> = cases.to_vec();
+        all.push(&long_index);
+        all.push(&long_spoof);
+        for &text in &all {
+            for &enc in &[
+                StreamEncoding::Utf8,
+                StreamEncoding::Utf16Le,
+                StreamEncoding::Utf16Be,
+            ] {
+                let expected = run_review_stream(text, enc, &[], false);
+                for &pat in &[&[][..], &[1][..], &[2][..], &[3][..], &[7][..]] {
+                    let got = run_review_stream(text, enc, pat, true);
+                    assert_eq!(
+                        got, expected,
+                        "super/sub parity mismatch enc={enc:?} pat={pat:?} text={text:?}"
+                    );
                 }
             }
         }

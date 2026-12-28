@@ -782,7 +782,7 @@ pub(crate) static REVIEW_REASONS: [Explanation; 43] = [
     },
     Explanation {
         id: "styled-letter",
-        explanation: "A styled letter that looks like an ordinary one but is a different character. Also covers mathematical digits and enclosed or punctuated digits beside a decimal digit or a non-CJK letter; standalone or beside Hangul, Han, kana or Bopomofo, enclosed or punctuated digits are ordinary typography.",
+        explanation: "A styled letter that looks like an ordinary one but is a different character. Also covers mathematical digits and enclosed or punctuated digits beside a decimal digit or a non-CJK letter; superscript/subscript letter indices (after a letter, digit or closing bracket and before end of token, punctuation other than underscore, or a mathematical operator), standalone styled letters, and enclosed or punctuated digits standalone or beside Hangul, Han, kana or Bopomofo are ordinary typography.",
         next_step: "Replace it with the ordinary character it stands for.",
         noun: "a styled letter",
         found: "contains a styled letter",

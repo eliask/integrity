@@ -1706,3 +1706,61 @@ fn repetitive_layout_conventions_summarize_with_exact_counts_and_departures() {
     assert_eq!(field(&lc[0], "locations").as_u64(), Some(20));
     assert_eq!(field(&lc[0], "uniform"), &json::JcsValue::Bool(false));
 }
+
+#[test]
+fn letter_indices_are_typography_while_embedded_and_font_letters_warn() {
+    use Reason::*;
+
+    // Genuine superscript/subscript letter indices -> Typography.
+    for text in [
+        "A\u{1D40}",
+        "x\u{209A}",
+        "(A+B)\u{1D40}",
+        "2\u{207F}",
+        "x\u{1D62}\u{2C7C}",
+        "1\u{02E2}\u{1D57}",
+        "e\u{0301}\u{1D40}",
+        "A\u{1D40}\u{0301} ",
+        "A\u{1D40}+B",
+        "x\u{209A},",
+        "x\u{209A}=0",
+        "x\u{209A}.",
+        "x\u{209A})",
+    ] {
+        let r = string(text);
+        assert_eq!(r.outcome(), Outcome::Clear, "{text:?}: {r:?}");
+        assert_eq!(r.reason_count(StyledLetter), 0, "{text:?}: {r:?}");
+        assert!(r.reason_count(Typography) >= 1, "{text:?}: {r:?}");
+    }
+
+    // Embedded, identifier-joined, multi-letter standalone, font, and symbol cases -> StyledLetter.
+    for text in [
+        "p\u{1D43}ypal",
+        "p\u{1D43}\u{02B8}pal",
+        "\u{1D43}bc",
+        "payp\u{1D43}_l",
+        "A\u{1D40}\u{200B}B",
+        " \u{1D43}\u{1D48}\u{1D50}\u{2071}\u{207F} ",
+        "p\u{1D41A}ypal",
+        "Word\u{2120}",
+        "a\u{1D7CE}b",
+        "A\u{1D40}\u{0301}p",
+    ] {
+        let r = string(text);
+        assert_eq!(r.outcome(), Outcome::Attention, "{text:?}: {r:?}");
+        assert!(r.reason_count(StyledLetter) >= 1, "{text:?}: {r:?}");
+    }
+
+    // Long run of 500 superscript letters under default caps -> exact count, bounded memory.
+    let long_index = format!("x{}", "\u{1D40}".repeat(500));
+    let r = string(&long_index);
+    assert_eq!(r.outcome(), Outcome::Clear);
+    assert_eq!(r.reason_count(Typography), 500);
+    assert_eq!(r.reason_count(StyledLetter), 0);
+
+    let long_spoof = format!("x{}y", "\u{1D40}".repeat(500));
+    let r = string(&long_spoof);
+    assert_eq!(r.outcome(), Outcome::Attention);
+    assert_eq!(r.reason_count(StyledLetter), 500);
+    assert_eq!(r.reason_count(Typography), 0);
+}

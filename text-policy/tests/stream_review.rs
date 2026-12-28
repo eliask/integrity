@@ -907,3 +907,22 @@ fn chunk_invariance_layout_conventions() {
         assert_utf8_chunk_invariant(label, text, Medium::File, 0);
     }
 }
+
+#[test]
+fn chunk_invariance_letter_indices() {
+    for (label, text) in [
+        ("idx_transpose", "A\u{1D40} + (A+B)\u{1D40}"),
+        ("idx_sub_pair", "x\u{1D62}\u{2C7C}=0"),
+        ("idx_marks", "e\u{0301}\u{1D40}\u{0301} "),
+        (
+            "idx_spoof",
+            "p\u{1D43}ypal p\u{1D43}\u{02B8}pal payp\u{1D43}_l",
+        ),
+        (
+            "idx_standalone_run",
+            " \u{1D43}\u{1D48}\u{1D50}\u{2071}\u{207F} ",
+        ),
+    ] {
+        assert_utf8_chunk_invariant(label, text, Medium::String, 64);
+    }
+}

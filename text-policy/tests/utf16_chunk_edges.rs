@@ -228,6 +228,7 @@ fn combining_marks_and_graphemes_cut_at_every_byte_offset() {
         ("crlf_with_lf_departure", format!("{}bare\n{}", "line\r\n".repeat(8), "line\r\n".repeat(4))),
         ("tsv_with_hdr_departure", format!("# \u{1F600}\n{}", "a\tb\tc\n".repeat(10))),
         ("aligned_py", format!("MAP = {{\n{}}}\n", "    'k':  1,  # ok\n".repeat(10))),
+        ("letter_indices", "A\u{1D40}+x\u{209A}=(A+B)\u{1D40} p\u{1D43}\u{02B8}pal \u{1F600}e\u{0301}\u{1D40}\u{0301} ".to_string()),
     ];
     let req = ReviewRequest::new(EDITION, Medium::File)
         .expect("req")
