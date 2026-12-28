@@ -1037,7 +1037,7 @@ fn json_policy(out: &mut impl Write, policy: &Policy, cut: Cut) -> fmt::Result {
     if cut.detail() {
         write!(
             out,
-            ",\"semantics\":\"core\",\"edition_digest\":\"{}\",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\",\"repertoire\":",
+            ",\"semantics\":\"core@1\",\"edition_digest\":\"{}\",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\",\"repertoire\":",
             ed.digest(),
             ed.unicode_version(),
             ed.emoji_version(),
@@ -1228,7 +1228,7 @@ pub(super) struct ReasonText<'a>(pub(super) &'a Reason, pub(super) Edition);
 impl fmt::Display for ReasonText<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (name, rule, kind) = match *self.0 {
-            Reason::Rule { id, kind } => (id.as_str(), Some(id), kind),
+            Reason::Rule { id, kind } => (id.family(), Some(id), kind),
             Reason::OutsideRepertoire { kind } => ("repertoire", None, kind),
             ref other => return write!(out, "{}", other.describe(self.1)),
         };
@@ -1247,7 +1247,7 @@ impl fmt::Display for ReasonText<'_> {
 fn violation_words(edition: Edition, reason: &Reason, conditions: bool) -> (String, String) {
     match *reason {
         Reason::Rule { id, kind } => (
-            id.as_str().to_owned(),
+            id.family().to_owned(),
             MatchText {
                 kind,
                 edition,
@@ -1386,7 +1386,7 @@ fn location_range(location: &Location<'_>) -> Option<Range<usize>> {
 pub(super) fn stage_words(out: &mut impl Write, at: CheckPoint) -> fmt::Result {
     match at {
         CheckPoint::Ingress => out.write_str("ingress"),
-        CheckPoint::Repair(rule) => write!(out, "the {rule} repair"),
+        CheckPoint::Repair(rule) => write!(out, "the {} repair", rule.family()),
         CheckPoint::Candidate => out.write_str("the candidate check"),
         CheckPoint::Output => out.write_str("the output check"),
         _ => out.write_str("an unknown stage"),
@@ -1395,7 +1395,7 @@ pub(super) fn stage_words(out: &mut impl Write, at: CheckPoint) -> fmt::Result {
 
 fn subject_words(out: &mut impl Write, subject: Subject) -> fmt::Result {
     match subject {
-        Subject::Rule(rule) => out.write_str(rule.as_str()),
+        Subject::Rule(rule) => out.write_str(rule.family()),
         Subject::Repertoire => out.write_str("repertoire"),
         Subject::Limit {
             unit,
@@ -2196,7 +2196,7 @@ fn stream_place_message(
     detail: bool,
 ) -> (String, Option<&'static str>) {
     let (id, mut message) = match &item.reason {
-        Reason::Rule { id: rule, .. } => (rule.as_str(), String::new()),
+        Reason::Rule { id: rule, .. } => (rule.family(), String::new()),
         Reason::Limit {
             unit,
             direction,
@@ -2205,7 +2205,7 @@ fn stream_place_message(
         } => ("limit", limit_words(*unit, *direction, *actual, *bound)),
         Reason::OutsideRepertoire { .. } => ("repertoire", String::new()),
         Reason::InvalidEncoding(kind) => ("encoding", format!("{kind}")),
-        Reason::RepairConflict { id: rule, .. } => (rule.as_str(), "repair conflict".to_owned()),
+        Reason::RepairConflict { id: rule, .. } => (rule.family(), "repair conflict".to_owned()),
         _ => ("policy", "policy violation".to_owned()),
     };
     let mut script = None;
@@ -3174,7 +3174,7 @@ fn repertoire_remedy(edition: Edition, scalar: char, script: &str) -> String {
                 })
                 .is_some_and(|admission| matches!(admission, Admission::Pass(_)))
         })
-        .map(PackId::as_str)
+        .map(PackId::family)
         .collect();
     // A character that many writing systems share, such as a comma, has no script to name.
     let what = match script {
@@ -3867,7 +3867,7 @@ pub(super) fn admission(
                                 "change",
                                 range.as_ref(),
                                 pos,
-                                item.rule.as_str(),
+                                item.rule.family(),
                                 &what,
                             )?;
                         }

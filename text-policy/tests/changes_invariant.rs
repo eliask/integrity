@@ -166,7 +166,7 @@ fn the_field_developers_overlapping_ledger_reconstructs() {
         .rules()
         .map(|r| r.as_str())
         .collect();
-    assert_eq!(cr, ["cr", "outer-whitespace"]);
+    assert_eq!(cr, ["cr@1", "outer-whitespace@1"]);
 }
 
 #[test]

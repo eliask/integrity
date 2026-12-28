@@ -1,16 +1,16 @@
 {
   "schema": 10,
   "operation": "admit",
-  "edition": "u18",
+  "edition": "u18.0r1",
   "label": "Selected checks (rejects tag-payloads)",
   "outcome": "refuse",
   "exit": 1,
   "path": "tags.input",
   "policy": {
-    "edition": "u18",
-    "policy_string": "tp1:u18:any:tag-payloads=reject:04ea6f27ccc02c99",
-    "semantics": "core",
-    "edition_digest": "07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a",
+    "edition": "u18.0r1",
+    "policy_string": "tp1:u18.0r1:any:tag-payloads@1=reject:348cd04f9b3fe81a",
+    "semantics": "core@1",
+    "edition_digest": "89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de",
     "unicode": "18.0.0",
     "emoji": "18.0",
     "cldr": "49",
@@ -19,7 +19,7 @@
     },
     "rules": [
       {
-        "id": "tag-payloads",
+        "id": "tag-payloads@1",
         "action": "reject"
       }
     ],
@@ -40,7 +40,7 @@
         "count": 1,
         "subject": {
           "kind": "rule",
-          "rule": "tag-payloads"
+          "rule": "tag-payloads@1"
         }
       }
     ],
@@ -76,7 +76,7 @@
               "kind": "tag_payload",
               "name": "tag payload"
             },
-            "rule": "tag-payloads"
+            "rule": "tag-payloads@1"
           }
         }
       ],
@@ -98,7 +98,7 @@
         },
         "message": "6 hidden tag letters (U+E0073 TAG LATIN SMALL LETTER S and 5 more) (decoded in the text report)",
         "rules": [
-          "tag-payloads"
+          "tag-payloads@1"
         ],
         "script": "Common"
       }

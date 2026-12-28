@@ -174,7 +174,7 @@ fn policy_with_explicit_scalars(count: usize) -> String {
         let cp = 0x4E00u32 + u32::try_from(i).unwrap() * 2;
         let _ = write!(rep, "u{cp:04x}");
     }
-    pinned(&format!("tp1:{}:{rep}:controls=reject", EDITION.id()))
+    pinned(&format!("tp1:{}:{rep}:controls@1=reject", EDITION.id()))
 }
 
 /// Build a UTF-8 buffer of fixed line structure containing `findings` occurrences of `needle`

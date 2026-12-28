@@ -684,7 +684,8 @@ fn not_installed(id: &str) -> String {
     )
 }
 
-/// The edition named by `--edition`, or the newest edition this build installs. An edition the
+/// The edition named by `--edition`, or the newest edition this build installs. Typed selectors
+/// (`u18`, `u18.0`, `u18.0r1`) resolve to the latest matching installed edition. An edition the
 /// build does not install is an error, never replaced by another.
 fn select_edition(id: Option<&OsStr>) -> Result<Edition, CliError> {
     let Some(raw) = id else {
@@ -693,7 +694,7 @@ fn select_edition(id: Option<&OsStr>) -> Result<Edition, CliError> {
     };
     let text = raw.to_string_lossy();
     raw.to_str()
-        .and_then(Edition::from_id)
+        .and_then(Edition::resolve)
         .ok_or_else(|| CliError::edition(&text, not_installed(&text)))
 }
 
@@ -940,21 +941,28 @@ fn list_or(items: &[&str]) -> String {
     }
 }
 
+fn is_positive_version(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    bytes.next().is_some_and(|b| matches!(b, b'1'..=b'9')) && bytes.all(|b| b.is_ascii_digit())
+}
+
 fn parse_rule(option: &str, value: &OsStr) -> Result<RuleId, String> {
     let id = value.to_str().unwrap_or_default();
-    id.parse::<RuleId>().map_err(|_| {
-        if let Some(bare) = id.strip_suffix("@1") {
-            if RuleId::from_id(bare).is_some() {
-                return invalid_value(option, value, format!("version 1 omits @1; use {bare}"));
-            }
-            let suggestion = did_you_mean(bare, RuleId::ALL.iter().map(RuleId::as_str));
+    RuleId::resolve(id).ok_or_else(|| {
+        if let Some((family, ver)) = id.split_once('@')
+            && is_positive_version(ver)
+            && let Some(latest) = RuleId::resolve(family)
+        {
             return invalid_value(
                 option,
                 value,
-                format!("version 1 omits @1; not a rule ID{suggestion} (text-inspect --help lists the rules)"),
+                format!(
+                    "rule version {id} is not available in this build (available: {})",
+                    latest.as_str()
+                ),
             );
         }
-        let suggestion = did_you_mean(id, RuleId::ALL.iter().map(RuleId::as_str));
+        let suggestion = did_you_mean(id, RuleId::ALL.iter().map(RuleId::family));
         invalid_value(
             option,
             value,
@@ -995,23 +1003,27 @@ fn parse_allow_scalar(text: &str) -> Result<char, String> {
 
 fn parse_allow(value: &OsStr) -> Result<AllowItem, String> {
     let text = value.to_str().ok_or_else(|| {
-        let ids: Vec<&str> = PackId::ALL.iter().map(PackId::as_str).collect();
+        let ids: Vec<&str> = PackId::ALL.iter().map(PackId::family).collect();
         invalid_value(
             "--allow",
             value,
             format!("expected {} or uXXXX[..uYYYY]", list_or(&ids)),
         )
     })?;
-    if let Ok(pack) = text.parse::<PackId>() {
+    if let Some(pack) = PackId::resolve(text) {
         return Ok(AllowItem::Pack(pack));
     }
-    if let Some(bare) = text.strip_suffix("@1")
-        && PackId::from_id(bare).is_some()
+    if let Some((family, ver)) = text.split_once('@')
+        && is_positive_version(ver)
+        && let Some(latest) = PackId::resolve(family)
     {
         return Err(invalid_value(
             "--allow",
             value,
-            format!("version 1 omits @1; use {bare}"),
+            format!(
+                "pack version {text} is not available in this build (available: {})",
+                latest.as_str()
+            ),
         ));
     }
     if text.contains("..")
@@ -1030,7 +1042,7 @@ fn parse_allow(value: &OsStr) -> Result<AllowItem, String> {
         };
         return Ok(AllowItem::Span(span));
     }
-    let ids: Vec<&str> = PackId::ALL.iter().map(PackId::as_str).collect();
+    let ids: Vec<&str> = PackId::ALL.iter().map(PackId::family).collect();
     let suggestion = did_you_mean(text, ids.iter().copied());
     Err(invalid_value(
         "--allow",
@@ -1277,11 +1289,22 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
             format!("invalid {what}: {kind} {}{suggestion}", at(token))
         }
         PolicyStringErrorKind::UnknownId => {
-            let ids = PresetId::ALL
-                .iter()
-                .map(PresetId::as_str)
-                .chain(RuleId::ALL.iter().map(RuleId::as_str))
-                .chain(PackId::ALL.iter().map(PackId::as_str));
+            let pinned = text.starts_with(b"tp1:");
+            let ids: Vec<&str> = if pinned {
+                PresetId::ALL
+                    .iter()
+                    .map(PresetId::as_str)
+                    .chain(RuleId::ALL.iter().map(RuleId::as_str))
+                    .chain(PackId::ALL.iter().map(PackId::as_str))
+                    .collect()
+            } else {
+                PresetId::ALL
+                    .iter()
+                    .map(PresetId::family)
+                    .chain(RuleId::ALL.iter().map(RuleId::family))
+                    .chain(PackId::ALL.iter().map(PackId::family))
+                    .collect()
+            };
             let suggestion = did_you_mean(&String::from_utf8_lossy(token), ids);
             format!(
                 "invalid {what}: {} {}{suggestion}",
@@ -1300,7 +1323,7 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
         // A second repertoire section, as `prose:latin-text:greek-text`.
         PolicyStringErrorKind::InvalidSyntax { expected }
             if expected.contains("KEY=VALUE")
-                && std::str::from_utf8(token).is_ok_and(|id| id.parse::<PackId>().is_ok()) =>
+                && std::str::from_utf8(token).is_ok_and(|id| PackId::resolve(id).is_some()) =>
         {
             format!(
                 "invalid {what}: {} {} is a second repertoire section; join packs with +, as \
@@ -1401,13 +1424,13 @@ fn policy_file_line(bytes: &[u8]) -> Result<(usize, &[u8]), String> {
 /// string than as a path: a policy string or short form, a versioned ID such as `prose@2`, or a
 /// bare word such as `prose`. `None` for what looks like a path.
 fn not_a_policy_file(text: &str) -> Option<String> {
-    let ids: Vec<&str> = PresetId::ALL.iter().map(PresetId::as_str).collect();
+    let ids: Vec<&str> = PresetId::ALL.iter().map(PresetId::family).collect();
     let first = text.split(':').next().unwrap_or_default();
     if text.contains(':')
         && (first.starts_with("tp")
             || first == "any"
-            || PresetId::from_id(first).is_some()
-            || PackId::from_id(first).is_some()
+            || PresetId::resolve(first).is_some()
+            || PackId::resolve(first).is_some()
             || looks_like_id(first))
     {
         return Some(
@@ -1419,10 +1442,14 @@ fn not_a_policy_file(text: &str) -> Option<String> {
     if !looks_like_id(text) && !word {
         return None;
     }
-    if let Some(bare) = text.strip_suffix("@1")
-        && PresetId::from_id(bare).is_some()
+    if let Some((family, ver)) = text.split_once('@')
+        && is_positive_version(ver)
+        && let Some(latest) = PresetId::resolve(family)
     {
-        return Some(format!("version 1 omits @1; use {bare}"));
+        return Some(format!(
+            "preset version {text} is not available in this build (available: {})",
+            latest.as_str()
+        ));
     }
     let suggestion = did_you_mean(text, ids.iter().copied());
     Some(format!(
@@ -1861,7 +1888,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 }
                 selectors.base = Some(if option == "--policy-string" {
                     Base::String(value)
-                } else if let Some(preset) = value.to_str().and_then(PresetId::from_id) {
+                } else if let Some(preset) = value.to_str().and_then(PresetId::resolve) {
                     Base::Preset(preset)
                 } else {
                     if let Some(why) = value
@@ -1921,8 +1948,10 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                     Some(&(_, used)) if used == action => {}
                     Some(&(_, used)) => {
                         return Err(format!(
-                            "--{} {rule} and {option} {rule} contradict each other; give one",
-                            used.as_str()
+                            "--{} {} and {option} {} contradict each other; give one",
+                            used.as_str(),
+                            rule.family(),
+                            rule.family(),
                         )
                         .into());
                     }
@@ -2383,7 +2412,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             {
                 let word = first.to_str().unwrap_or_default();
                 // A preset where the operation goes: the policy needs its option.
-                if PresetId::from_id(word).is_some() {
+                if PresetId::resolve(word).is_some() {
                     return Err(format!(
                         "{} is a preset, not an operation; give it with --policy: text-inspect \
                          --policy {word} FILE...",

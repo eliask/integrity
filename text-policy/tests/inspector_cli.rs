@@ -112,13 +112,13 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     assert_eq!(report.field("label").text(), "prose (latin-text)");
     assert_eq!(report.field("outcome").text(), "pass");
     let policy = report.field("policy");
-    assert_eq!(policy.field("semantics").text(), "core");
+    assert_eq!(policy.field("semantics").text(), "core@1");
     assert!(policy.get("label").is_none());
     assert!(policy.field("limits").list().is_empty());
     assert_eq!(policy.field("bom").text(), "text");
     assert_eq!(policy.field("repertoire").field("mode").text(), "packs");
     let packs = policy.field("repertoire").field("packs").list();
-    assert!(packs.iter().map(Json::text).eq(["latin-text"]));
+    assert!(packs.iter().map(Json::text).eq(["latin-text@1"]));
 
     let output = pipe(&[&args[..], &["--limit", "scalars=2"]].concat(), b"abc");
     assert_eq!(output.status.code(), Some(1));
@@ -197,7 +197,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
             .list()
             .iter()
             .map(Json::text)
-            .eq(["east-asian-text", "latin-text"])
+            .eq(["east-asian-text@1", "latin-text@1"])
     );
     let first = first_violation(&report);
     assert_eq!(first.field("location").field("span").span(), 5..8);
@@ -229,7 +229,7 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
             .field("reason")
             .field("rule")
             .text(),
-        "line-end-whitespace"
+        "line-end-whitespace@1"
     );
     let output = pipe(
         &["--policy", "label", "--repair", "non-nfc", "--format=json"],
@@ -881,7 +881,7 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("outcome").text(), "attention");
     let review = report.field("review");
-    assert_eq!(review.field("classification").text(), "review");
+    assert_eq!(review.field("classification").text(), "review@1");
     assert_eq!(review.field("medium").text(), "file");
     assert_eq!(review.field("counts").field("scalars").num(), 6);
     assert_eq!(review.field("warnings").num(), 2);
@@ -944,9 +944,9 @@ fn rejecting_bidi_controls_refuses_literal_controls_including_balanced_isolates(
         2
     );
     assert!(
-        violations(&report)
-            .iter()
-            .all(|violation| { violation.field("reason").field("rule").text() == "bidi-controls" })
+        violations(&report).iter().all(|violation| {
+            violation.field("reason").field("rule").text() == "bidi-controls@1"
+        })
     );
 
     let escaped = br#"let s = "\u{202E}abc";"#;
@@ -1266,7 +1266,7 @@ fn a_report_over_the_output_cap_cuts_optional_detail_and_says_so() {
     assert_eq!(report.field("path").text(), "<stdin>");
     let policy = report.field("policy");
     assert!(policy.field("policy_string").text().starts_with("tp1:"));
-    assert_eq!(policy.field("edition").text(), "u18");
+    assert_eq!(policy.field("edition").text(), "u18.0r1");
     // Optional fields go first: the source, the refused value, the decoded policy.
     assert!(policy.get("rules").is_none());
     assert!(report.get("source").is_none());
@@ -1612,7 +1612,7 @@ fn length_limits_report_the_bound_and_the_actual_length() {
         report.field("refusal").field("at").field("stage").text(),
         "candidate"
     );
-    assert_eq!(counted_rules(&report), ["controls"]);
+    assert_eq!(counted_rules(&report), ["controls@1"]);
     assert_eq!(report.field("refusal").field("counts").list().len(), 1);
 }
 
@@ -1633,7 +1633,7 @@ fn a_repaired_candidate_is_checked_and_the_refusal_keeps_no_repairs() {
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
     let first = first_violation(&report);
-    assert_eq!(first.field("reason").field("rule").text(), "line-breaks");
+    assert_eq!(first.field("reason").field("rule").text(), "line-breaks@1");
     assert_eq!(first.field("location").field("span").span(), 1..2);
     let diagnostic = report.field("refusal").field("diagnostic");
     assert_eq!(diagnostic.field("text").text(), "a\nb");
@@ -1738,8 +1738,8 @@ fn usage_errors_name_the_real_problem() {
         ),
         // A policy value that names no file and looks like a preset or a string gets a hint.
         (
-            &["--policy", "prose@1", file][..],
-            "version 1 omits @1; use prose",
+            &["--policy", "prose@2", file][..],
+            "is not available in this build",
         ),
         (
             &["--policy", "label:latin-text", file][..],
@@ -1789,7 +1789,7 @@ fn usage_errors_name_the_real_problem() {
         ),
         (
             &["--policy", "prose@2", file][..],
-            "not a preset; did you mean prose? (presets: label, prose or source)",
+            "preset version prose@2 is not available in this build (available: prose@1)",
         ),
         (&["--allow", "latin", file][..], "latin-text"),
         (
@@ -1861,7 +1861,7 @@ fn usage_errors_name_the_real_problem() {
     );
     assert!(stderr.contains("changed after it was pinned"), "{stderr}");
     // An intact pin, its checksum matching, that names an edition this build lacks.
-    let later = body.replacen("u18", "u99", 1);
+    let later = body.replacen("u18.0r1", "u99.0r1", 1);
     let unavailable = format!("{later}:{}", &sha256::sha256_hex(later.as_bytes())[..16]);
     let output = pipe(&["--policy-string", &unavailable, file], b"");
     assert_eq!(
@@ -1871,7 +1871,7 @@ fn usage_errors_name_the_real_problem() {
     );
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("edition \"u99\" is not installed in this build (installed: u18)"),
+        stderr.contains("edition \"u99.0r1\" is not installed in this build (installed: u18.0r1)"),
         "{stderr}"
     );
     // A line feed or byte-order mark copied with the pin is named once, without its escape.
@@ -2580,7 +2580,11 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
         assert_eq!(output.status.code(), Some(1), "label refusal on {input:?}");
         let report = Json::parse(&output.stdout);
         assert_eq!(report.field("outcome").text(), "refuse");
-        assert_eq!(counted_rules(&report), [expected_rule], "{input:?}");
+        assert_eq!(
+            counted_rules(&report),
+            [format!("{expected_rule}@1")],
+            "{input:?}"
+        );
     }
 
     // --policy prose passes multiline prose and refuses "a \u{0301} \n".
@@ -2607,7 +2611,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
     );
     assert_eq!(prose_refuse.status.code(), Some(1));
     let report = Json::parse(&prose_refuse.stdout);
-    assert_eq!(counted_rules(&report), ["detached-marks"]);
+    assert_eq!(counted_rules(&report), ["detached-marks@1"]);
 
     // --policy prose --allow latin-text accepts Hawaiian ʻokina and reports latin-text.
     let latin_v1 = pipe(
@@ -2637,7 +2641,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
         .field("repertoire")
         .field("packs")
         .list();
-    assert!(packs.iter().map(Json::text).eq(["latin-text"]));
+    assert!(packs.iter().map(Json::text).eq(["latin-text@1"]));
 
     // Invalid flag combinations fail with exit status 2.
     let policy_path = temp_file("policy-unrestricted-conflict.tp1");
@@ -2925,7 +2929,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     let repairs = report.field("accepted").field("repairs").list();
     assert_eq!(repairs.len(), 1);
     let r0 = repairs.first().unwrap();
-    assert_eq!(r0.field("rule").text(), "non-nfc");
+    assert_eq!(r0.field("rule").text(), "non-nfc@1");
     assert_eq!(r0.field("source").field("span").span(), 0..3);
     assert_eq!(r0.field("before").span(), 0..3);
     assert_eq!(r0.field("surviving").span(), 0..2);
@@ -3001,7 +3005,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert_eq!(listed.len(), 2);
     assert_eq!(
         listed.first().unwrap().field("reason").field("rule").text(),
-        "controls"
+        "controls@1"
     );
     assert_eq!(
         listed
@@ -3014,7 +3018,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     );
     assert_eq!(
         listed.get(1).unwrap().field("reason").field("rule").text(),
-        "bidi-controls"
+        "bidi-controls@1"
     );
     assert_eq!(
         listed
@@ -3740,9 +3744,9 @@ fn github_annotations_say_what_they_left_out_and_keep_every_status() {
     for (args, exit, message) in [
         (&["--quiet", "ctl.txt"][..], 2, "--quiet reports nothing"),
         (
-            &["--policy", "prose@1"][..],
+            &["--policy", "prose@2"][..],
             2,
-            "version 1 omits @1; use prose",
+            "is not available in this build",
         ),
         (&["--edition", "u99", "ctl.txt"][..], 4, "is not installed"),
         (&["anatomy", "ctl.txt"][..], 2, "writes no annotations"),
@@ -3807,7 +3811,7 @@ fn every_error_is_a_json_document_under_json_formats() {
         if kind == "edition_unavailable" {
             assert_eq!(error.field("requested_edition").text(), "u99");
             let installed = error.field("installed_editions").list();
-            assert!(installed.iter().map(Json::text).eq(["u18"]));
+            assert!(installed.iter().map(Json::text).eq(["u18.0r1"]));
         }
     }
     // The text format says the same on standard error, and an unavailable edition exits 4.
@@ -3882,7 +3886,7 @@ fn a_policy_is_a_base_changed_by_modifiers_in_a_fixed_order() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
-    assert!(text(&output).starts_with("tp1:u18:any:"));
+    assert!(text(&output).starts_with("tp1:u18.0r1:any:"));
     // --bom sets the BOM handling of the base.
     let output = pipe(
         &["--policy", "label", "--bom", "strip", "--format=json"],
@@ -6660,11 +6664,11 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     assert_eq!(runs[0].field("columnKind").text(), "unicodeCodePoints");
     let results = runs[0].field("results").list();
     assert_eq!(results.len(), 2);
-    assert_eq!(results[0].field("ruleId").text(), "bidi-controls");
+    assert_eq!(results[0].field("ruleId").text(), "bidi-controls@1");
     assert_eq!(results[0].field("level").text(), "error");
     assert_eq!(
         results[0].field("message").field("text").text(),
-        "U+202E RIGHT-TO-LEFT OVERRIDE (also invisibles)"
+        "U+202E RIGHT-TO-LEFT OVERRIDE (also invisibles@1)"
     );
     let location = &results[0].field("locations").list()[0].field("physicalLocation");
     assert_eq!(
@@ -6695,7 +6699,7 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     // A code-scanning viewer explains each rule the results name, in the catalogue's words.
     let rules = runs[0].field("tool").field("driver").field("rules").list();
     assert_eq!(rules.len(), 2);
-    assert_eq!(rules[0].field("id").text(), "bidi-controls");
+    assert_eq!(rules[0].field("id").text(), "bidi-controls@1");
     assert_eq!(rules[1].field("id").text(), "review-warnings");
     assert!(
         rules[0]
@@ -6897,7 +6901,7 @@ fn policy_json_counts_places_in_its_own_view_with_their_script() {
     assert_eq!(place.field("line").num(), 1);
     assert_eq!(place.field("column").num(), 11);
     let rules: Vec<&str> = place.field("rules").list().iter().map(Json::text).collect();
-    assert_eq!(rules, ["bidi-controls", "invisibles"]);
+    assert_eq!(rules, ["bidi-controls@1", "invisibles@1"]);
     assert_eq!(
         place.field("message").text(),
         "U+202E RIGHT-TO-LEFT OVERRIDE"
@@ -7155,9 +7159,9 @@ fn refusal_lines_name_characters_as_describe_does() {
         let mut builder = PolicyBuilder::new(edition);
         builder = match args[0].as_str() {
             "--allow" => builder.repertoire(Repertoire::packs(PackSet::single(
-                args[1].parse::<PackId>().unwrap(),
+                PackId::resolve(&args[1]).unwrap(),
             ))),
-            _ => builder.action(args[1].parse::<RuleId>().unwrap(), Action::Reject),
+            _ => builder.action(RuleId::resolve(&args[1]).unwrap(), Action::Reject),
         };
         let policy = builder.build().unwrap();
         let Admission::Refuse(refused) = policy
@@ -7890,11 +7894,11 @@ fn refuse_hidden_deletions_keeps_substitutions_and_refuses_invisibles() {
     .trim()
     .to_owned();
     assert!(prose_pin.starts_with("tp1:"), "{prose_pin}");
-    assert!(prose_pin.contains("paste-debris=reject"), "{prose_pin}");
-    assert!(prose_pin.contains("non-nfc=repair"), "{prose_pin}");
-    assert!(prose_pin.contains("cr=repair"), "{prose_pin}");
+    assert!(prose_pin.contains("paste-debris@1=reject"), "{prose_pin}");
+    assert!(prose_pin.contains("non-nfc@1=repair"), "{prose_pin}");
+    assert!(prose_pin.contains("cr@1=repair"), "{prose_pin}");
     assert!(
-        prose_pin.contains("line-end-whitespace=repair"),
+        prose_pin.contains("line-end-whitespace@1=repair"),
         "{prose_pin}"
     );
 
@@ -8153,13 +8157,13 @@ fn policy_pass_and_refusal_carry_review_note_with_reasons_in_json_jsonl_and_sari
 
 #[test]
 fn archival_audit_policy_pin_refuses_shy_and_mixed_script_eu_and_passes_finnish() {
-    const PIN: &str = "tp1:u18:latin-text:bidi-controls=reject,\
-        controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,\
-        excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,\
-        mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,\
-        object-replacements=reject,paste-debris=reject,private-use=reject,\
-        replacement-characters=reject,soft-hyphens=reject,tag-payloads=reject,\
-        unassigned=reject,word-joiners=reject:69ec4e8811d4a3bf";
+    const PIN: &str = "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,\
+        controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,\
+        excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,\
+        mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,\
+        object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,\
+        replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,\
+        unassigned@1=reject,word-joiners@1=reject:5424e3fbb5f7b7b1";
 
     let printed = text(&pipe(
         &[
@@ -8345,7 +8349,7 @@ fn cli_allow_accepts_scalar_spans_warns_and_never_overrides_rules() {
     );
     assert_eq!(printed.status.code(), Some(0), "{}", shown(&printed));
     assert!(
-        text(&printed).contains(":latin-text+u00b2..u00b3+u2212:"),
+        text(&printed).contains(":latin-text@1+u00b2..u00b3+u2212:"),
         "{}",
         shown(&printed)
     );
@@ -8427,7 +8431,11 @@ fn cli_allow_accepts_scalar_spans_warns_and_never_overrides_rules() {
     assert_eq!(ortho.status.code(), Some(1), "{}", shown(&ortho));
     let report = Json::parse(&ortho.stdout);
     let rules = counted_rules(&report);
-    assert!(rules.contains(&"styled-alphanumerics"), "{}", shown(&ortho));
+    assert!(
+        rules.contains(&"styled-alphanumerics@1"),
+        "{}",
+        shown(&ortho)
+    );
 }
 
 #[test]
@@ -8681,25 +8689,66 @@ fn refusal_text_output_adds_separate_review_line_after_causal_headline() {
 }
 
 #[test]
-fn naming_1_v1_hints_report_scope_edition_sarif_help_and_bom_strip() {
-    // 1. CLI @1 refusal hints (one-line bare-name hint, no acceptance).
+fn naming_1b_floating_inputs_exact_outputs_edition_resolution_sarif_and_bom_strip() {
+    // 1. Typed flags accept both bare family names and explicit @1, and refuse unavailable @2.
+    for args in [
+        &["--policy", "prose", "--print-policy-string"][..],
+        &["--policy", "prose@1", "--print-policy-string"][..],
+    ] {
+        let out = command().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", text(&out));
+        assert!(text(&out).starts_with("tp1:u18.0r1:any:"), "{args:?}");
+    }
+    let bare_out = command()
+        .args([
+            "--policy",
+            "prose",
+            "--allow",
+            "latin-text",
+            "--reject",
+            "emoji",
+            "--repair",
+            "cr",
+            "--print-policy-string",
+        ])
+        .output()
+        .unwrap();
+    let exact_out = command()
+        .args([
+            "--policy",
+            "prose@1",
+            "--allow",
+            "latin-text@1",
+            "--reject",
+            "emoji@1",
+            "--repair",
+            "cr@1",
+            "--print-policy-string",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(text(&bare_out), text(&exact_out));
+
     for (args, expected) in [
         (
-            &["--policy", "prose@1", "-"][..],
-            "version 1 omits @1; use prose",
+            &["--policy", "prose@2", "-"][..],
+            "is not available in this build",
         ),
         (
-            &["--policy", "prose", "--allow", "latin-text@1", "-"][..],
-            "version 1 omits @1; use latin-text",
+            &["--policy", "prose", "--allow", "latin-text@2", "-"][..],
+            "is not available in this build",
         ),
         (
-            &["--reject", "emoji@1", "-"][..],
-            "version 1 omits @1; use emoji",
+            &["--reject", "emoji@2", "-"][..],
+            "is not available in this build",
         ),
-        (&["--repair", "cr@1", "-"][..], "version 1 omits @1; use cr"),
         (
-            &["--policy", "prose", "--permit", "emoji@1", "-"][..],
-            "version 1 omits @1; use emoji",
+            &["--repair", "cr@2", "-"][..],
+            "is not available in this build",
+        ),
+        (
+            &["--policy", "prose", "--permit", "emoji@2", "-"][..],
+            "is not available in this build",
         ),
     ] {
         let out = pipe(args, b"ok");
@@ -8708,6 +8757,40 @@ fn naming_1_v1_hints_report_scope_edition_sarif_help_and_bom_strip() {
         assert!(
             stderr.contains(expected),
             "{args:?}: expected {expected:?}, got {stderr:?}"
+        );
+        assert!(
+            !stderr.contains("version 1 omits @1"),
+            "{args:?}: stale hint in {stderr:?}"
+        );
+    }
+
+    // 1b. Floating --edition selectors resolve via registry order; unknown editions are refused.
+    let exact_prose_out = command()
+        .args(["--policy", "prose", "--print-policy-string"])
+        .output()
+        .unwrap();
+    let exact_prose = text(&exact_prose_out);
+    for ed in ["u18", "u18.0", "u18.0r1"] {
+        let out = command()
+            .args([
+                "--edition",
+                ed,
+                "--policy",
+                "prose",
+                "--print-policy-string",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "--edition {ed}");
+        assert_eq!(text(&out), exact_prose, "--edition {ed}");
+    }
+    for ed in ["u19", "u18.0r2"] {
+        let out = pipe(&["--edition", ed, "--policy", "prose", "-"], b"ok");
+        assert_eq!(out.status.code(), Some(4), "--edition {ed}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("is not installed"),
+            "--edition {ed}: {stderr}"
         );
     }
 
@@ -8729,7 +8812,11 @@ fn naming_1_v1_hints_report_scope_edition_sarif_help_and_bom_strip() {
         json_args.extend_from_slice(extra);
         json_args.push("-");
         let j = Json::parse(&pipe(&json_args, b"ok").stdout);
-        assert_eq!(j.field("edition").text(), "u18", "json {extra:?}: {j:?}");
+        assert_eq!(
+            j.field("edition").text(),
+            "u18.0r1",
+            "json {extra:?}: {j:?}"
+        );
 
         let mut jsonl_args = vec!["--format", "jsonl", "--policy", "prose"];
         jsonl_args.extend_from_slice(extra);
@@ -8742,7 +8829,11 @@ fn naming_1_v1_hints_report_scope_edition_sarif_help_and_bom_strip() {
             .next()
             .unwrap();
         let jl = Json::parse(first_line.as_bytes());
-        assert_eq!(jl.field("edition").text(), "u18", "jsonl {extra:?}: {jl:?}");
+        assert_eq!(
+            jl.field("edition").text(),
+            "u18.0r1",
+            "jsonl {extra:?}: {jl:?}"
+        );
 
         let mut sarif_args = vec!["--format", "sarif", "--policy", "prose"];
         sarif_args.extend_from_slice(extra);
@@ -8753,13 +8844,13 @@ fn naming_1_v1_hints_report_scope_edition_sarif_help_and_bom_strip() {
                 .field("properties")
                 .field("edition")
                 .text(),
-            "u18",
+            "u18.0r1",
             "sarif {extra:?}: {s:?}"
         );
     }
 
-    // Batch JSON envelope carries edition.
-    let dir = temp_file("naming-1-batch");
+    // Batch JSON envelope carries exact edition.
+    let dir = temp_file("naming-1b-batch");
     let _ = std::fs::create_dir_all(&dir);
     std::fs::write(dir.join("a.txt"), "ok").unwrap();
     std::fs::write(dir.join("b.txt"), "ok").unwrap();
@@ -8769,11 +8860,11 @@ fn naming_1_v1_hints_report_scope_edition_sarif_help_and_bom_strip() {
         .output()
         .unwrap();
     let batch = Json::parse(&batch_out.stdout);
-    assert_eq!(batch.field("edition").text(), "u18", "batch: {batch:?}");
+    assert_eq!(batch.field("edition").text(), "u18.0r1", "batch: {batch:?}");
     let _ = std::fs::remove_dir_all(dir);
 
     // 4. SARIF repertoire finding uses repertoire:outside_repertoire, real catalogue help and
-    //    #writing-system-packs; bare rule ID uses #first-principles-rules.
+    //    #writing-system-packs; exact rule ID uses #first-principles-rules.
     let rep_sarif = Json::parse(
         &pipe(
             &[
@@ -8824,7 +8915,7 @@ fn naming_1_v1_hints_report_scope_edition_sarif_help_and_bom_strip() {
         .list();
     let bidi_rule = bidi_rules
         .iter()
-        .find(|r| r.field("id").text() == "bidi-controls")
+        .find(|r| r.field("id").text() == "bidi-controls@1")
         .unwrap();
     assert!(
         bidi_rule

@@ -14,7 +14,7 @@ use text_policy::{
 };
 
 fn edition() -> Edition {
-    Edition::from_id("u18").unwrap()
+    Edition::from_id("u18.0r1").unwrap()
 }
 
 fn refuse(policy: &Policy, text: &str) -> Refused {
@@ -58,7 +58,7 @@ fn one_character_found_by_three_reasons_is_one_finding() {
     assert_eq!(finding.scalar(), Some('\u{200B}'));
     assert_eq!(finding.name().as_deref(), Some("ZERO WIDTH SPACE"));
     let ids: Vec<_> = finding.reasons().map(catalogue::reason_id).collect();
-    assert_eq!(ids, ["invisibles", "paste-debris"]);
+    assert_eq!(ids, ["invisibles@1", "paste-debris@1"]);
     assert_eq!(
         finding.explanation().unwrap().next_step,
         catalogue::rule(RuleId::INVISIBLES).next_step
@@ -126,7 +126,7 @@ fn locations_shared_by_two_rules_count_once() {
     assert!(findings.is_truncated());
     for finding in findings.iter() {
         let ids: Vec<_> = finding.reasons().map(catalogue::reason_id).collect();
-        assert_eq!(ids, ["bidi-controls", "invisibles"]);
+        assert_eq!(ids, ["bidi-controls@1", "invisibles@1"]);
         assert_eq!(finding.secondary().count(), 1);
     }
 }
@@ -200,8 +200,8 @@ fn the_catalogue_json_lists_every_entry() {
     for needle in [
         "\"checks\":[{\"explanation\":",
         "\"editions\":[{\"digest\":",
-        "\"id\":\"latin-text\"",
-        "\"rules\":{\"bidi-controls\":\"reject\"",
+        "\"id\":\"latin-text@1\"",
+        "\"rules\":{\"bidi-controls@1\":\"reject\"",
         "\"id\":\"limit:max\"",
         "\"class\":1,\"explanation\":",
         "{\"can_repair\":false,\"content_label\":\"Hidden tag text\"",

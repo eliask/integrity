@@ -608,7 +608,7 @@ fn membership_snapshot(pack: PackId) -> String {
          # Scalar ranges include shared punctuation. Context checks for U+3000 and\n\
          # algorithmic Hangul composition are covered by separate tests.\n\
          # Marked spellings include NFD and other admitted forms.\n",
-        pack.as_str()
+        pack.family()
     );
     let mut scalars = (0..=0x10FFFF)
         .filter_map(char::from_u32)

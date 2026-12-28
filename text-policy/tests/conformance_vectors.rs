@@ -329,7 +329,7 @@ fn semantic_conformance_suite() -> Result<(), String> {
     )?;
     ensure_eq(
         &jcs_str(obj, "semantics", ctx)?,
-        &"core",
+        &"core@1",
         "semantic.semantics",
     )?;
     ensure_eq(

@@ -36,7 +36,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 EDITION_1 = ROOT / "bounded-unicode/tools/ucd-18.0.0"
-FIXTURE_ID = "u18r99"
+FIXTURE_ID = "u18.0r99"
 
 # The declared delta: (file, text that must occur exactly once, replacement). Each witness is
 # one of the differences the edition matrix checks.

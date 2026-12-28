@@ -186,6 +186,11 @@ enum PresetIdInner {
 
 /// A versioned preset: a fixed rule map that a builder can start from. A policy keeps no record
 /// of the preset it started from.
+///
+/// Constants such as [`PresetId::PROSE`] name the family's latest version in this build. When a v2
+/// ships, the bare constant moves to it and `PROSE_V1` is added for the old version.
+/// [`PresetId::from_id`] is exact (for example `"prose@1"`), while [`PresetId::resolve`] accepts
+/// either an exact versioned ID or a bare family name.
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub struct PresetId(PresetIdInner);
 
@@ -205,7 +210,17 @@ impl PresetId {
         }
     }
 
+    /// Exact versioned preset ID, such as `"prose@1"`.
     pub const fn as_str(&self) -> &'static str {
+        match self.0 {
+            PresetIdInner::Label => "label@1",
+            PresetIdInner::Prose => "prose@1",
+            PresetIdInner::Source => "source@1",
+        }
+    }
+
+    /// Bare preset family name, such as `"prose"`.
+    pub const fn family(&self) -> &'static str {
         match self.0 {
             PresetIdInner::Label => "label",
             PresetIdInner::Prose => "prose",
@@ -213,10 +228,26 @@ impl PresetId {
         }
     }
 
+    /// Look up a preset by its exact versioned ID, such as `"prose@1"`.
+    /// Bare names return `None`; use [`PresetId::resolve`] for typed inputs.
     pub const fn from_id(id: &str) -> Option<Self> {
         let mut cursor = Self::ALL;
         while let [candidate, rest @ ..] = cursor {
             if crate::str_eq(candidate.as_str(), id) {
+                return Some(*candidate);
+            }
+            cursor = rest;
+        }
+        None
+    }
+
+    /// Resolve a typed preset selector: an exact versioned ID such as `"prose@1"` selects that
+    /// version, and a bare family name such as `"prose"` selects the latest version in this
+    /// build.
+    pub const fn resolve(id: &str) -> Option<Self> {
+        let mut cursor = Self::ALL;
+        while let [candidate, rest @ ..] = cursor {
+            if crate::str_eq(candidate.as_str(), id) || crate::str_eq(candidate.family(), id) {
                 return Some(*candidate);
             }
             cursor = rest;
@@ -304,8 +335,8 @@ const PROSE_RULES: &[(RuleId, Action)] = &[
 
 const LABEL_RULES: &[(RuleId, Action)] = &[
     (RuleId::BIDI_CONTROLS, Action::Reject),
-    (RuleId::BLANK, Action::Reject),
     (RuleId::BLANK_SUBSTITUTES, Action::Reject),
+    (RuleId::BLANK, Action::Reject),
     (RuleId::CONTROLS_EXCEPT_LF, Action::Reject),
     (RuleId::CR, Action::Repair),
     (RuleId::DETACHED_MARKS, Action::Reject),
@@ -631,13 +662,13 @@ impl PolicyBuilder {
 }
 
 #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
-const STATIC_PINNED_LABEL: &str = "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:5b53fea638ad727b";
+const STATIC_PINNED_LABEL: &str = "tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:7d32fd8801cebadf";
 
 #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
-const STATIC_PINNED_PROSE: &str = "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject:2da6b50a338ec3af";
+const STATIC_PINNED_PROSE: &str = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:09cc4936f340a16a";
 
 #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
-const STATIC_PINNED_SOURCE: &str = "tp1:u18:any:bidi-controls=reject,blank-substitutes=reject,bom=strip,direction-marks=reject,invisibles=reject,nonstandard-separators=reject,object-replacements=reject,soft-hyphens=reject,source-controls=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:d14dc3ba7fa60d80";
+const STATIC_PINNED_SOURCE: &str = "tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:615a6fa49f0d92d9";
 
 /// An immutable, compiled policy. Its pinned `tp1:` string ([`Policy::as_str`]) is the whole
 /// policy: two policies are equal when their strings are equal.

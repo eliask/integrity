@@ -21,7 +21,7 @@
 # and, for a rule that repairs, the range its repair edits. `witness`, spelled
 # with Rust string escapes, is an input that gives exactly one violation at
 # `witness_span`, in UTF-8 bytes, when the rule alone is rejected under an
-# unrestricted repertoire (the repertoire's under `latin-text`); for a rule that
+# unrestricted repertoire (the repertoire's under `latin-text@1`); for a rule that
 # repairs, its repair alone edits the same range. The policies.md table shows
 # both, and text-policy/tests/catalogue_locations.rs checks them there.
 #
@@ -29,8 +29,8 @@
 # what they copied rather than which rule to set; the browser extension shows
 # it. A rule has one only where its title names the rule rather than the
 # characters. The extension names a control-character finding by the most
-# permissive control rule it matches, and `cr` names line endings, so
-# `controls-except-lf` is left with tabs and `controls-except-tab-lf` with
+# permissive control rule it matches, and `cr@1` names line endings, so
+# `controls-except-lf@1` is left with tabs and `controls-except-tab-lf@1` with
 # the other control characters.
 #
 # Field rules and actions live in `text-policy/src/policy.rs`. The docs field
@@ -58,7 +58,7 @@ doc_target = "text-policy/docs/policies.md#writing-system-packs"
 # ---------------------------------------------------------------------------
 
 [[fields]]
-id = "prose"
+id = "prose@1"
 title = "Multiline prose"
 summary = "For plain multiline text. Keeps spacing within lines and the author's choices about where words and numbers may break."
 description = "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants, soft hyphens and word joiners between visible characters. For CommonMark bodies, permit line-end whitespace."
@@ -89,12 +89,12 @@ kind = "negative"
 text = "Report \u0003 final"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "controls-except-lf"
+expect_rule = "controls-except-lf@1"
 expect_span = [7, 8]
 note = "Refuses non-LF ASCII control characters."
 
 [[fields]]
-id = "label"
+id = "label@1"
 title = "Single-line label"
 summary = "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one."
 description = "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, object placeholders and direction marks, which control reading order, and removes word joiners. An empty result passes unless a minimum length is set."
@@ -116,7 +116,7 @@ kind = "negative"
 text = "Line 1\nLine 2"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "line-breaks"
+expect_rule = "line-breaks@1"
 expect_span = [6, 7]
 note = "Refuses line breaks inside one-line labels."
 
@@ -127,12 +127,12 @@ kind = "negative"
 text = "One  two"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "repeated-spaces"
+expect_rule = "repeated-spaces@1"
 expect_span = [3, 5]
 note = "Refuses double interior spaces that collapse visually."
 
 [[fields]]
-id = "source"
+id = "source@1"
 title = "Literal source text"
 summary = "For source code, configuration and other files checked as they are stored. Refuses direction controls and marks, terminal controls and the hidden characters no writing system explains; changes nothing."
 description = "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Reads one encoding signature at the start of a file's bytes as its encoding, except directly before #!. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed, a carriage return before a line feed and a form feed alone on its line. No repairs, normalization, trimming, repertoire or length limit."
@@ -154,7 +154,7 @@ kind = "negative"
 text = "s = \"\u05E9\u05DC\u05D5\u05DD\u200F (hello)\""
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "direction-marks"
+expect_rule = "direction-marks@1"
 expect_span = [13, 16]
 note = "A reviewer cannot see a direction mark, so the preset refuses it; permit direction marks for right-to-left strings."
 
@@ -165,7 +165,7 @@ kind = "negative"
 text = "status = ok\rstatus = failed"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "source-controls"
+expect_rule = "source-controls@1"
 expect_span = [11, 12]
 note = "A lone carriage return lets a terminal print the second half over the first."
 
@@ -176,7 +176,7 @@ kind = "negative"
 text = "/* \u202E } if (admin) */"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "bidi-controls"
+expect_rule = "bidi-controls@1"
 expect_span = [3, 6]
 note = "Refuses the override that makes code read differently from how it compiles."
 
@@ -187,7 +187,7 @@ kind = "negative"
 text = "print(\"\u001B[31mred\")"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "source-controls"
+expect_rule = "source-controls@1"
 expect_span = [7, 8]
 note = "Refuses ESC, which a terminal treats as the start of a command."
 
@@ -196,7 +196,7 @@ note = "Refuses ESC, which a terminal treats as the start of a command."
 # ---------------------------------------------------------------------------
 
 [[packs]]
-id = "arabic-script"
+id = "arabic-script@1"
 title = "Arabic script"
 short_label = "Arabic script"
 summary = "Arabic-script letters allowed by UTS #39, Arabic-Indic digits, standard punctuation and the twelve basic combining marks."
@@ -224,7 +224,7 @@ expect_span = [0, 3]
 note = "Excludes compatibility presentation forms; suggested cleaning offers NFKC."
 
 [[packs]]
-id = "latin-text"
+id = "latin-text@1"
 title = "Latin text"
 short_label = "Latin text"
 summary = "Latin-script letters with precomposed spellings, ASCII digits, shared punctuation and ordinary symbols."
@@ -252,7 +252,7 @@ expect_span = [1, 3]
 note = "Rejects U+037E lookalike semicolon because packs check exact scalar membership."
 
 [[packs]]
-id = "greek-text"
+id = "greek-text@1"
 title = "Greek text"
 short_label = "Greek text"
 summary = "Modern and polytonic Greek letters and their decomposed spellings, plus shared punctuation and symbols."
@@ -289,7 +289,7 @@ expect_span = [0, 2]
 note = "Excludes the archaic digamma, which UTS #39 marks obsolete and modern or polytonic text does not use."
 
 [[packs]]
-id = "cyrillic-text"
+id = "cyrillic-text@1"
 title = "Cyrillic text"
 short_label = "Cyrillic text"
 summary = "Modern Cyrillic letters including Bulgarian and Macedonian grave accents and Russian stress marks, plus shared punctuation and symbols."
@@ -326,7 +326,7 @@ expect_span = [0, 2]
 note = "Rejects Latin e-acute when only Cyrillic is selected."
 
 [[packs]]
-id = "east-asian-text"
+id = "east-asian-text@1"
 title = "East Asian text: Han, kana and Hangul"
 short_label = "East Asian text"
 summary = "Han, Hiragana, Katakana, Hangul letters, U+3007, listed CJK punctuation, fullwidth forms and halfwidth katakana."
@@ -383,11 +383,11 @@ expect_span = [0, 4]
 note = "Excludes U+20BB7 outside the three Han source lists."
 
 # ---------------------------------------------------------------------------
-# Rules (all 31 RuleId::ALL in core matcher priority order)
+# Rules (all 31 RuleId::ALL in core@1 matcher priority order)
 # ---------------------------------------------------------------------------
 
 [[rules]]
-id = "tag-payloads"
+id = "tag-payloads@1"
 title = "Tag payload sequences"
 content_label = "Hidden tag text"
 summary = "Hidden text written in invisible tag characters, which software reads but people cannot see. The three RGI subdivision flags (England, Scotland and Wales), built from these characters, still pass."
@@ -417,7 +417,7 @@ kind = "negative"
 text = "\U0001F3F4\U000E0075\U000E0073\U000E0063\U000E0061\U000E007F"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "tag-payloads"
+expect_rule = "tag-payloads@1"
 expect_span = [4, 20]
 note = "Refuses non-RGI CLDR subdivision and region tag sequences such as usca, which render as a black flag plus invisible tags."
 
@@ -428,7 +428,7 @@ kind = "negative"
 text = "a\U000E0068\U000E0069"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "tag-payloads"
+expect_rule = "tag-payloads@1"
 expect_span = [1, 9]
 note = "Refuses unexplained tag scalars at their exact span."
 
@@ -439,12 +439,12 @@ kind = "negative"
 text = "x\U000E0001\U000E006A\U000E0061"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "tag-payloads"
+expect_rule = "tag-payloads@1"
 expect_span = [5, 13]
 note = "A language tag no longer excuses its payload: it can spell any hidden text."
 
 [[rules]]
-id = "emoji"
+id = "emoji@1"
 title = "Emoji"
 summary = "Emoji such as faces and flags, which look different on each system and can hide several characters behind one picture."
 next_step = "Remove the emoji, or describe it in words."
@@ -482,12 +482,12 @@ kind = "negative"
 text = "hi \U0001F600"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "emoji"
+expect_rule = "emoji@1"
 expect_span = [3, 7]
 note = "Rejects RGI emoji."
 
 [[rules]]
-id = "bidi-controls"
+id = "bidi-controls@1"
 title = "Direction controls"
 summary = "Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. Direction marks have a separate rule."
 next_step = "Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -525,12 +525,12 @@ kind = "negative"
 text = "\u202Etxt.exe"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "bidi-controls"
+expect_rule = "bidi-controls@1"
 expect_span = [0, 3]
 note = "Refuses U+202E override."
 
 [[rules]]
-id = "direction-marks"
+id = "direction-marks@1"
 title = "Direction marks"
 summary = "Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context; at the start of a file one can turn a whole paragraph around in a viewer."
 next_step = "Check how the text reads without the mark before removing it: it controls reading order, and removing it may change what readers see. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -572,12 +572,12 @@ action = "reject"
 text = "\u200F// note\nx = 1"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "direction-marks"
+expect_rule = "direction-marks@1"
 expect_span = [0, 3]
 note = "A leading mark can turn the first paragraph around in a viewer, so a reviewer reads another order."
 
 [[rules]]
-id = "invisibles"
+id = "invisibles@1"
 title = "Invisible characters"
 summary = "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule."
 next_step = "Remove the invisible character; if it is inside a word, retyping the word removes it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -615,7 +615,7 @@ kind = "negative"
 text = "\u0645\u06CC\u200C\u064E\u062E\u0648"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "invisibles"
+expect_rule = "invisibles@1"
 expect_span = [4, 7]
 note = "The vowel mark belongs before the joiner; after it, its display is undefined."
 
@@ -671,7 +671,7 @@ kind = "negative"
 text = "\U0001F99C\uFE0F\uFE0F"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "invisibles"
+expect_rule = "invisibles@1"
 expect_span = [4, 7]
 note = "A selector passes only when it ends the emoji, so each selector of a run is refused and a run cannot carry data."
 
@@ -682,7 +682,7 @@ kind = "negative"
 text = "pay\u200Cpal"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "invisibles"
+expect_rule = "invisibles@1"
 expect_span = [3, 6]
 note = "Latin is not a cursive script, so ZWNJ between its letters is refused."
 
@@ -693,12 +693,12 @@ kind = "negative"
 text = "note\u200Bbook"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "invisibles"
+expect_rule = "invisibles@1"
 expect_span = [4, 7]
 note = "Unjustified U+200B outside SEA word-break context is refused."
 
 [[rules]]
-id = "controls"
+id = "controls@1"
 title = "Control characters and line feeds"
 summary = "All control characters, including tab, line feed and carriage return, which terminals and programs can treat as commands."
 next_step = "Remove the control characters, including tabs and line breaks; inside a line, put the character a control stood for in its place. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -727,12 +727,12 @@ kind = "negative"
 text = "a\nb"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "controls"
+expect_rule = "controls@1"
 expect_span = [1, 2]
 note = "Refuses even LF when strict all-controls rule is selected."
 
 [[rules]]
-id = "controls-except-tab-lf"
+id = "controls-except-tab-lf@1"
 title = "Control characters except tabs"
 content_label = "Control characters"
 summary = "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass."
@@ -762,12 +762,12 @@ kind = "negative"
 text = "a\rb"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "controls-except-tab-lf"
+expect_rule = "controls-except-tab-lf@1"
 expect_span = [1, 2]
 note = "Refuses standalone CR unless Windows line-ending normalization is enabled."
 
 [[rules]]
-id = "controls-except-lf"
+id = "controls-except-lf@1"
 title = "Control characters"
 content_label = "Tabs"
 summary = "Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass."
@@ -797,12 +797,12 @@ kind = "negative"
 text = "a\u0003b"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "controls-except-lf"
+expect_rule = "controls-except-lf@1"
 expect_span = [1, 2]
 note = "Refuses terminal control characters such as U+0003 and U+001B."
 
 [[rules]]
-id = "styled-alphanumerics"
+id = "styled-alphanumerics@1"
 title = "Styled letters and digits"
 summary = "Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly."
 next_step = "Replace the styled letters and digits with ordinary ones."
@@ -831,7 +831,7 @@ kind = "negative"
 text = "\U0001D400bc"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "styled-alphanumerics"
+expect_rule = "styled-alphanumerics@1"
 expect_span = [0, 4]
 note = "Refuses styled math bold U+1D400."
 
@@ -842,7 +842,7 @@ kind = "negative"
 text = "Henry \u2167"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "styled-alphanumerics"
+expect_rule = "styled-alphanumerics@1"
 expect_span = [6, 9]
 note = "Refuses U+2167 ROMAN NUMERAL EIGHT, which reads as the letters VIII; write the letters."
 
@@ -853,12 +853,12 @@ kind = "negative"
 text = "Plan \u249C"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "styled-alphanumerics"
+expect_rule = "styled-alphanumerics@1"
 expect_span = [5, 8]
 note = "Refuses U+249C PARENTHESIZED LATIN SMALL LETTER A, which reads as (a); write the parentheses and the letter."
 
 [[rules]]
-id = "width-forms"
+id = "width-forms@1"
 title = "Fullwidth and halfwidth forms"
 summary = "Fullwidth and halfwidth letters, digits, punctuation and katakana, which look like their ordinary forms but compare as different text. Everyday in Japanese and Chinese writing, so refuse them only in identifier-like fields."
 next_step = "Replace the fullwidth or halfwidth characters with their ordinary forms."
@@ -887,12 +887,12 @@ kind = "negative"
 text = "\uFF50\uFF41\uFF59\uFF50\uFF41\uFF4C"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "width-forms"
+expect_rule = "width-forms@1"
 expect_span = [0, 3]
 note = "Looks like paypal but compares as different text."
 
 [[rules]]
-id = "private-use"
+id = "private-use@1"
 title = "Private-use characters"
 summary = "Characters whose look depends on a particular font or app, so readers elsewhere see something else."
 next_step = "Remove the character, or replace it with a standard one."
@@ -921,12 +921,12 @@ kind = "negative"
 text = "x\uE000y"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "private-use"
+expect_rule = "private-use@1"
 expect_span = [1, 4]
 note = "Refuses font-dependent Co private-use code points."
 
 [[rules]]
-id = "unassigned"
+id = "unassigned@1"
 title = "Unassigned and noncharacter codes"
 summary = "Character codes Unicode has not assigned or has reserved, which have no defined meaning as text."
 next_step = "Remove the character. It has no meaning as text. If it is meant as a sentinel in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -955,12 +955,12 @@ kind = "negative"
 text = "x\uFDD0y"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "unassigned"
+expect_rule = "unassigned@1"
 expect_span = [1, 4]
 note = "Refuses noncharacters and unassigned Cn scalars."
 
 [[rules]]
-id = "object-replacements"
+id = "object-replacements@1"
 title = "Object placeholders"
 summary = "Placeholders for an embedded object, such as an image, that copying left behind without the object."
 next_step = "Remove the placeholder, and add the missing object separately if it matters. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -989,12 +989,12 @@ kind = "negative"
 text = "See the chart \uFFFC below."
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "object-replacements"
+expect_rule = "object-replacements@1"
 expect_span = [14, 17]
 note = "The object it stands for is not in the text."
 
 [[rules]]
-id = "replacement-characters"
+id = "replacement-characters@1"
 title = "Replacement characters"
 summary = "Replacement characters (U+FFFD), which mean an earlier decoding step failed on some bytes and replaced them, so the original character is lost."
 next_step = "Recover the original text from its source with the right encoding, since the original character is lost. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -1023,12 +1023,12 @@ kind = "negative"
 text = "caf\uFFFD"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "replacement-characters"
+expect_rule = "replacement-characters@1"
 expect_span = [3, 6]
 note = "The original character was lost when an earlier decode substituted U+FFFD."
 
 [[rules]]
-id = "non-nfc"
+id = "non-nfc@1"
 title = "Spellings not in NFC"
 content_label = "Characters in a nonstandard spelling"
 summary = "Characters spelled other than in Unicode's standard form (NFC), which look the same but compare as different text. Usually NFC writes a letter and its accent as one character; for some, such as Hindi letters with a nukta, it writes them as two, so the text can grow."
@@ -1061,12 +1061,12 @@ action = "reject"
 text = "cafe\u0301"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "non-nfc"
+expect_rule = "non-nfc@1"
 expect_span = [3, 6]
 note = "When configured to Refuse, flags non-NFC segment starting at base scalar."
 
 [[rules]]
-id = "cr"
+id = "cr@1"
 title = "Windows line endings"
 summary = "Windows and old Mac line endings (CRLF and CR), which make the same text compare differently from text with plain line feeds."
 next_step = "Save the text with plain line feeds (LF) as line endings."
@@ -1098,12 +1098,12 @@ action = "reject"
 text = "a\r\nb"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "cr"
+expect_rule = "cr@1"
 expect_span = [1, 3]
 note = "When set to Refuse, flags the CRLF sequence."
 
 [[rules]]
-id = "line-breaks"
+id = "line-breaks@1"
 title = "Line breaks"
 summary = "Line breaks, which a one-line label cannot show and which can make one entry look like several."
 next_step = "Put the text on one line."
@@ -1132,12 +1132,12 @@ kind = "negative"
 text = "a\nb"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "line-breaks"
+expect_rule = "line-breaks@1"
 expect_span = [1, 2]
 note = "Refuses newline in one-line fields."
 
 [[rules]]
-id = "soft-hyphens"
+id = "soft-hyphens@1"
 title = "Soft hyphens"
 summary = "Invisible marks that tell a renderer where a word may break with a hyphen. They can also give the same displayed word another spelling for search or comparison."
 next_step = "Remove the soft hyphens. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -1169,12 +1169,12 @@ action = "reject"
 text = "hand\u00ADbook"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "soft-hyphens"
+expect_rule = "soft-hyphens@1"
 expect_span = [4, 6]
 note = "Refuses the soft hyphen at its original UTF-8 byte range."
 
 [[rules]]
-id = "paste-debris"
+id = "paste-debris@1"
 title = "Hidden paste characters"
 summary = "A byte-order mark at the start, word joiners beside a space or another invisible character, and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. A zero-width space that separates Thai, Khmer, Lao, Myanmar or Japanese kana words, or a zero-width space or word joiner between two Hangul compatibility jamo, passes, and of several zero-width spaces in a row there one is kept. A byte-order mark inside the text is left to the check for invisible characters, because it can be an old no-break space or the signature of a joined file."
 next_step = "Remove the hidden character. Retyping the word removes it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -1236,12 +1236,12 @@ action = "reject"
 text = "hand\u200Bbook"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "paste-debris"
+expect_rule = "paste-debris@1"
 expect_span = [4, 7]
 note = "Refuses the zero-width space inside a Latin word at its original UTF-8 byte range."
 
 [[rules]]
-id = "space-variants"
+id = "space-variants@1"
 title = "Look-alike spaces"
 summary = "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison, including a wide ideographic space with no Chinese, Japanese or Korean text beside it, which Japanese input methods type."
 next_step = "Replace the special space with an ordinary space. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -1273,7 +1273,7 @@ action = "reject"
 text = "a\u00A0b"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "space-variants"
+expect_rule = "space-variants@1"
 expect_span = [1, 3]
 note = "Flags non-ASCII space variant at its byte span."
 
@@ -1288,7 +1288,7 @@ expect_accepted = "John Smith \u7530\u4E2D\u3000\u592A\u90CE"
 note = "Folds the space a Japanese input method types between Latin words and keeps it between Japanese names."
 
 [[rules]]
-id = "hyphen-variants"
+id = "hyphen-variants@1"
 title = "Look-alike hyphens"
 summary = "Typographic hyphens, including the nonbreaking hyphen that keeps parts of a name or number on one line."
 next_step = "Replace the typographic hyphen with an ordinary hyphen (-)."
@@ -1320,12 +1320,12 @@ action = "reject"
 text = "re\u2010run"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "hyphen-variants"
+expect_rule = "hyphen-variants@1"
 expect_span = [2, 5]
 note = "Flags U+2010 when set to Refuse."
 
 [[rules]]
-id = "nonstandard-separators"
+id = "nonstandard-separators@1"
 title = "Nonstandard separators"
 summary = "Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data."
 next_step = "Replace the separator with an ordinary space or line break. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -1354,12 +1354,12 @@ kind = "negative"
 text = "a\u3000b"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "nonstandard-separators"
+expect_rule = "nonstandard-separators@1"
 expect_span = [1, 4]
 note = "Refuses ideographic space lacking adjacent CJK context."
 
 [[rules]]
-id = "line-end-whitespace"
+id = "line-end-whitespace@1"
 title = "Trailing spaces at line ends"
 summary = "Spaces or tabs at line ends, which the display hides and which can carry hidden data."
 next_step = "Remove the spaces or tabs at the ends of lines."
@@ -1391,12 +1391,12 @@ action = "reject"
 text = "abc  \ndef"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "line-end-whitespace"
+expect_rule = "line-end-whitespace@1"
 expect_span = [3, 5]
 note = "Permit line-end whitespace in CommonMark bodies so the parser receives the spaces that can make a hard line break."
 
 [[rules]]
-id = "outer-whitespace"
+id = "outer-whitespace@1"
 title = "Outer leading and trailing spaces"
 summary = "Spaces and line breaks around a label, which the display discards and which can carry hidden data."
 next_step = "Remove the spaces and line breaks at the start and end."
@@ -1428,12 +1428,12 @@ action = "reject"
 text = "  tag"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "outer-whitespace"
+expect_rule = "outer-whitespace@1"
 expect_span = [0, 2]
 note = "Flags outer whitespace run when set to Refuse."
 
 [[rules]]
-id = "repeated-spaces"
+id = "repeated-spaces@1"
 title = "Repeated interior spaces"
 summary = "Runs of two or more spaces inside a label, which display as one space and can carry hidden data."
 next_step = "Keep one space where there are several in a row."
@@ -1462,12 +1462,12 @@ kind = "negative"
 text = "a \u3000b"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "repeated-spaces"
+expect_rule = "repeated-spaces@1"
 expect_span = [1, 5]
 note = "Catches multi-character horizontal whitespace runs across ASCII and non-ASCII spaces."
 
 [[rules]]
-id = "detached-marks"
+id = "detached-marks@1"
 title = "Detached combining marks"
 summary = "Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols."
 next_step = "Remove the stray mark, or put it right after the letter it belongs to."
@@ -1496,7 +1496,7 @@ kind = "negative"
 text = " \u0301"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "detached-marks"
+expect_rule = "detached-marks@1"
 expect_span = [1, 3]
 note = "Marks cannot attach to whitespace."
 
@@ -1519,7 +1519,7 @@ expect_accepted = "a \u200Cb"
 note = "A non-joiner is a format character; the invisible-character and paste rules judge it."
 
 [[rules]]
-id = "excessive-marks"
+id = "excessive-marks@1"
 title = "Excessive combining marks"
 summary = "Stacks of seven or more marks on one letter, which can spill over neighboring lines."
 next_step = "Remove the extra marks."
@@ -1548,12 +1548,12 @@ kind = "negative"
 text = "a\u0301\u0301\u0301\u0301\u0301\u0301\u0301"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "excessive-marks"
+expect_rule = "excessive-marks@1"
 expect_span = [1, 15]
 note = "Flags the consecutive combining-mark run [1, 15) when seven or more marks appear."
 
 [[rules]]
-id = "blank"
+id = "blank@1"
 title = "Blank-only text"
 summary = "Text made only of spaces or blank-looking characters, which looks empty but counts as filled in. Empty text does not match."
 next_step = "Enter visible text, or leave the field empty."
@@ -1582,7 +1582,7 @@ kind = "negative"
 text = "   "
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "blank"
+expect_rule = "blank@1"
 expect_span = [0, 3]
 note = "Refuses nonempty blank strings across their full span."
 
@@ -1590,7 +1590,7 @@ note = "Refuses nonempty blank strings across their full span."
 id = "blank-trimmed-empty-pass"
 label = "Positive (boundary): whitespace trimmed to empty passes"
 kind = "positive"
-extra_repairs = ["outer-whitespace"]
+extra_repairs = ["outer-whitespace@1"]
 text = "   "
 expect_verdict = "pass"
 expect_accepted = ""
@@ -1600,7 +1600,7 @@ note = "Repairs run first: trimming edge spaces to empty avoids triggering blank
 id = "blank-required-min-limit-refuse"
 label = "Negative (boundary): trimmed empty fails required field minimum length"
 kind = "negative"
-extra_repairs = ["outer-whitespace"]
+extra_repairs = ["outer-whitespace@1"]
 min_bytes = 1
 text = "   "
 expect_verdict = "refuse"
@@ -1609,7 +1609,7 @@ expect_span = [0, 3]
 note = "Combine outer whitespace trimming with a minimum length limit to reject whitespace-only input in required fields."
 
 [[rules]]
-id = "blank-substitutes"
+id = "blank-substitutes@1"
 title = "Blank characters that are not spaces"
 summary = "Characters that show as empty space but are neither whitespace nor invisible formatting, such as the blank Braille pattern, used to fake an empty or spaced value. Each passes in the writing that uses it, such as Braille text."
 next_step = "Remove the blank character, and put an ordinary space between words. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -1638,7 +1638,7 @@ kind = "negative"
 text = "ab\U0001D159cd"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "blank-substitutes"
+expect_rule = "blank-substitutes@1"
 expect_span = [2, 6]
 note = "The null notehead has no look of its own; outside music it is a blank that trimming leaves."
 
@@ -1649,12 +1649,12 @@ kind = "negative"
 text = "\u2800"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "blank-substitutes"
+expect_rule = "blank-substitutes@1"
 expect_span = [0, 3]
 note = "Looks empty, is not whitespace, so trimming does not remove it."
 
 [[rules]]
-id = "mixed-script-words"
+id = "mixed-script-words@1"
 title = "Mixed-script words"
 summary = "Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a."
 next_step = "Retype the word in one writing system."
@@ -1701,7 +1701,7 @@ kind = "negative"
 text = "a1\u0430"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "mixed-script-words"
+expect_rule = "mixed-script-words@1"
 expect_span = [0, 4]
 note = "Digits and underscores do not end a word, so a1 with a Cyrillic a is one word."
 
@@ -1712,7 +1712,7 @@ kind = "negative"
 text = "g\u101Dogle"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "mixed-script-words"
+expect_rule = "mixed-script-words@1"
 expect_span = [0, 8]
 note = "Letters of a script written without spaces between letters of one other script stay in its word."
 
@@ -1723,12 +1723,12 @@ kind = "negative"
 text = "p\u0430ypal"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "mixed-script-words"
+expect_rule = "mixed-script-words@1"
 expect_span = [0, 7]
 note = "Refuses whole word at its span [0, 7) when Cyrillic and Latin mix in one word."
 
 [[rules]]
-id = "latin-ligatures"
+id = "latin-ligatures@1"
 title = "Latin ligatures"
 summary = "Latin ligatures such as fl written as one character, which read the same as their letters but compare and search as different text; copying from a PDF often brings them."
 next_step = "Type the letters separately."
@@ -1760,12 +1760,12 @@ action = "reject"
 text = "of\uFB01ce"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "latin-ligatures"
+expect_rule = "latin-ligatures@1"
 expect_span = [2, 5]
 note = "Flags U+FB01 when set to Refuse."
 
 [[rules]]
-id = "word-joiners"
+id = "word-joiners@1"
 title = "Word joiners"
 summary = "Invisible marks between two characters that ask a renderer never to break the line there, such as between a word and a plus sign, or on both sides of a thin space."
 next_step = "Remove the word joiner. Use a no-break space or a nonbreaking hyphen where a visible space or hyphen must stay with the word. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -1797,12 +1797,12 @@ action = "reject"
 text = "base\u2060+delta"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "word-joiners"
+expect_rule = "word-joiners@1"
 expect_span = [4, 7]
 note = "Refuses the word joiner at its original UTF-8 byte range."
 
 [[rules]]
-id = "source-controls"
+id = "source-controls@1"
 title = "Control characters except tabs and page breaks"
 summary = "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs, line breaks and a page break alone on its line pass."
 next_step = "Remove the control character, or, inside a line, put the character it stood for in its place. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
@@ -1831,7 +1831,7 @@ kind = "negative"
 text = "int a;\n \u000C\nint b;\n"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "source-controls"
+expect_rule = "source-controls@1"
 expect_span = [8, 9]
 note = "Only a form feed that is the whole of its line passes; anything beside it makes it an unexplained control."
 
@@ -1993,7 +1993,7 @@ next_step = "Re-decode the text from its real source encoding (such as Windows-1
 noun = "a C1 control character"
 found = "contains a C1 control character"
 
-# Not reasons of their own: a finding's explanation when invisibles matched a joiner before an
+# Not reasons of their own: a finding's explanation when invisibles@1 matched a joiner before an
 # Arabic vowel mark, or a zero-width space after the first of a run at a word break.
 [[reasons]]
 id = "match:mark_after_joiner"
@@ -2009,7 +2009,7 @@ next_step = "Keep one zero-width space between the words and remove the others. 
 noun = "a repeated zero-width space"
 found = "contains a repeated zero-width space"
 
-# Not reasons of their own either: a finding's explanation when invisibles matched a joiner or
+# Not reasons of their own either: a finding's explanation when invisibles@1 matched a joiner or
 # zero-width space in a spelling found in real text whose purpose no source documents.
 [[reasons]]
 id = "match:virama_joiner_pair"
@@ -2096,7 +2096,7 @@ title = "graphemes"
 explanation = "Graphemes (grapheme clusters) are what a reader sees as one character: an emoji, or a letter with its accents, counts once."
 
 # ---------------------------------------------------------------------------
-# The review reasons (text-policy/src/inspection/review.rs), in rank order. The label is the
+# The review@1 reasons (text-policy/src/inspection/review.rs), in rank order. The label is the
 # classification's own; these say what a reader is looking at and what to do.
 # ---------------------------------------------------------------------------
 

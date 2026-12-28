@@ -176,21 +176,21 @@ fn pack_configuration_and_frozen_identity() {
         .repertoire(Repertoire::packs(doubled))
         .build()
         .unwrap();
-    assert_eq!(pack_ids(&resolved), ["latin-text"]);
+    assert_eq!(pack_ids(&resolved), ["latin-text@1"]);
     assert!(resolved.rules().next().is_none());
 
     for (packs, ids) in [
         (
             european(),
-            &["cyrillic-text", "greek-text", "latin-text"][..],
+            &["cyrillic-text@1", "greek-text@1", "latin-text@1"][..],
         ),
         (
             multilingual(),
             &[
-                "cyrillic-text",
-                "east-asian-text",
-                "greek-text",
-                "latin-text",
+                "cyrillic-text@1",
+                "east-asian-text@1",
+                "greek-text@1",
+                "latin-text@1",
             ][..],
         ),
     ] {
@@ -239,7 +239,7 @@ fn pack_configuration_and_frozen_identity() {
         min: None,
         max: Some(3),
     };
-    for (field_id, id_str) in [(PresetId::PROSE, "prose"), (PresetId::LABEL, "label")] {
+    for (field_id, id_str) in [(PresetId::PROSE, "prose@1"), (PresetId::LABEL, "label@1")] {
         assert_eq!(PresetId::from_id(id_str), Some(field_id));
         let policy = PolicyBuilder::new(Edition::U18)
             .preset(field_id)
@@ -250,7 +250,7 @@ fn pack_configuration_and_frozen_identity() {
             .unwrap();
         let profile = policy.clone();
         assert_eq!(profile.preset().map(|f| f.as_str()), Some(id_str));
-        assert_eq!(pack_ids(&profile), ["latin-text"], "{id_str}");
+        assert_eq!(pack_ids(&profile), ["latin-text@1"], "{id_str}");
         assert_eq!(accepted(&profile, "abc").as_str(), "abc");
         assert_eq!(describe(&refuse(&profile, "éé")), "output: bytes:max field");
         assert_eq!(
@@ -269,7 +269,7 @@ fn pack_configuration_and_frozen_identity() {
             .build()
             .unwrap();
         assert_eq!(greek.preset(), policy.preset());
-        assert_eq!(pack_ids(&greek), ["greek-text"]);
+        assert_eq!(pack_ids(&greek), ["greek-text@1"]);
 
         let unrestricted = policy
             .clone()
@@ -646,7 +646,7 @@ fn cjk_fields_refuse_circled_kana() {
         ),
         (
             PresetId::LABEL,
-            "candidate: styled-alphanumerics [0,3), repertoire [0,3)",
+            "candidate: styled-alphanumerics@1 [0,3), repertoire [0,3)",
             Subject::Rule(RuleId::STYLED_ALPHANUMERICS),
             Reason::Rule {
                 id: RuleId::STYLED_ALPHANUMERICS,
@@ -689,7 +689,7 @@ fn mixed_script_checks_letter_and_mark_words() {
         .build()
         .unwrap();
     let refused = refuse(&label, "A pаypal");
-    assert_eq!(describe(&refused), "candidate: mixed-script-words [2,9)");
+    assert_eq!(describe(&refused), "candidate: mixed-script-words@1 [2,9)");
     assert_eq!(
         refused.violations()[0].reason(),
         &Reason::Rule {
@@ -702,7 +702,7 @@ fn mixed_script_checks_letter_and_mark_words() {
     let refused2 = refuse(&label, "x\u{200B}éа");
     assert_eq!(
         describe(&refused2),
-        "candidate: mixed-script-words [0,1)[4,8)"
+        "candidate: mixed-script-words@1 [0,1)[4,8)"
     );
     violation(
         &refused2,
@@ -769,7 +769,7 @@ fn mixed_script_checks_letter_and_mark_words() {
         assert_eq!(
             describe(&refuse(&standalone, input)),
             format!(
-                "candidate: mixed-script-words [{},{})",
+                "candidate: mixed-script-words@1 [{},{})",
                 range.start, range.end
             ),
             "{input:?}"
@@ -951,19 +951,19 @@ fn line_breaking_characters_follow_the_field_and_their_own_rules() {
         .unwrap();
     assert_eq!(
         describe(&refuse(&refusing, "hand\u{00AD}book")),
-        "candidate: soft-hyphens [4,6)"
+        "candidate: soft-hyphens@1 [4,6)"
     );
     // Removing it is checked like any repair: here it would attach the accent to the e.
     assert_eq!(
         describe(&refuse(&label, "e\u{00AD}\u{0301}")),
-        "repair:soft-hyphens: soft-hyphens [0,1)[3,5)"
+        "repair:soft-hyphens@1: soft-hyphens@1 [0,1)[3,5)"
     );
 
     // Keeping soft hyphens keeps the other invisible-character checks: prose refuses an
     // invisible operator and still deletes a zero-width space inside a Latin word.
     assert_eq!(
         describe(&refuse(&prose, "a\u{2062}b hand\u{00AD}book")),
-        "candidate: invisibles [1,4)"
+        "candidate: invisibles@1 [1,4)"
     );
     assert_eq!(
         accepted(&prose, "a\u{200B}b hand\u{00AD}book").as_str(),
@@ -1097,13 +1097,13 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::TAG_PAYLOADS, Reject),
         (RuleId::UNASSIGNED, Reject),
     ];
-    assert_eq!(prose_rules, expected_prose, "prose");
+    assert_eq!(prose_rules, expected_prose, "prose@1");
 
     let label_rules = PresetId::LABEL.expansion().to_vec();
     let expected_label = vec![
         (RuleId::BIDI_CONTROLS, Reject),
-        (RuleId::BLANK, Reject),
         (RuleId::BLANK_SUBSTITUTES, Reject),
+        (RuleId::BLANK, Reject),
         (RuleId::CONTROLS_EXCEPT_LF, Reject),
         (RuleId::CR, Repair),
         (RuleId::DETACHED_MARKS, Reject),
@@ -1129,7 +1129,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::UNASSIGNED, Reject),
         (RuleId::WORD_JOINERS, Repair),
     ];
-    assert_eq!(label_rules, expected_label, "label");
+    assert_eq!(label_rules, expected_label, "label@1");
 
     let source_rules = PresetId::SOURCE.expansion().to_vec();
     let expected_source = vec![
@@ -1145,15 +1145,15 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::UNASSIGNED, Reject),
         (RuleId::WORD_JOINERS, Reject),
     ];
-    assert_eq!(source_rules, expected_source, "source");
+    assert_eq!(source_rules, expected_source, "source@1");
 }
 
 #[test]
 fn frozen_profile_boundaries_and_refusals() {
-    let prose = field(PresetId::from_id("prose").unwrap());
-    let label = field(PresetId::from_id("label").unwrap());
-    assert_eq!(prose.preset().unwrap().as_str(), "prose");
-    assert_eq!(label.preset().unwrap().as_str(), "label");
+    let prose = field(PresetId::from_id("prose@1").unwrap());
+    let label = field(PresetId::from_id("label@1").unwrap());
+    assert_eq!(prose.preset().unwrap().as_str(), "prose@1");
+    assert_eq!(label.preset().unwrap().as_str(), "label@1");
 
     for (profile, input, output, rule) in [
         (
@@ -1193,13 +1193,13 @@ fn frozen_profile_boundaries_and_refusals() {
     }
 
     for (text, expected) in [
-        ("Å\nö", "candidate: line-breaks [2,3)"),
+        ("Å\nö", "candidate: line-breaks@1 [2,3)"),
         (
             "a\u{2028}b",
-            "candidate: line-breaks [1,4), nonstandard-separators [1,4)",
+            "candidate: line-breaks@1 [1,4), nonstandard-separators@1 [1,4)",
         ),
         // The repaired U+202F and the space after it.
-        ("Å\u{202F} ö", "candidate: repeated-spaces [2,6)"),
+        ("Å\u{202F} ö", "candidate: repeated-spaces@1 [2,6)"),
     ] {
         assert_eq!(describe(&refuse(&label, text)), expected, "{text:?}");
     }
@@ -1250,11 +1250,11 @@ fn multilingual_display_name_and_prose_corpus() {
 
     assert_eq!(
         label_unrestricted.preset(),
-        Some(PresetId::from_id("label").unwrap())
+        Some(PresetId::from_id("label@1").unwrap())
     );
     assert_eq!(
         prose_unrestricted.preset(),
-        Some(PresetId::from_id("prose").unwrap())
+        Some(PresetId::from_id("prose@1").unwrap())
     );
     assert_eq!(prose_latin.preset(), Some(PresetId::PROSE));
 

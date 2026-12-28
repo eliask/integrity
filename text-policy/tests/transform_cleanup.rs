@@ -167,7 +167,7 @@ case!(
         "14..17 <U+FB01> => fi [nfkc]",
         "58..59 <U+0003> => ] [replace=U+0003>U+005D]",
         "69..72 <U+FB00> => ff [nfkc]",
-        "82..84 <U+00AD> =>  [soft-hyphens]",
+        "82..84 <U+00AD> =>  [soft-hyphens@1]",
         "99..102 <U+FB02> => fl [nfkc]",
         "114..116 <U+00A0> =>   [nfkc]",
         "119..120 <U+000C> =>  [remove=U+000C]",
@@ -197,13 +197,13 @@ case!(
         "14..17 <U+FB01> => fi [nfkc]",
         "58..59 <U+0003> => ] [replace=U+0003>U+005D]",
         "69..72 <U+FB00> => ff [nfkc]",
-        "82..84 <U+00AD> =>  [soft-hyphens]",
+        "82..84 <U+00AD> =>  [soft-hyphens@1]",
         "99..102 <U+FB02> => fl [nfkc]",
         "114..116 <U+00A0> =>   [nfkc]",
         "119..120 <U+000C> =>  [remove=U+000C]",
         "138..140    =>   [collapse-spaces]",
         "144..146    =>   [collapse-spaces]",
-        "161..163    =>  [collapse-spaces line-end-whitespace]",
+        "161..163    =>  [collapse-spaces line-end-whitespace@1]",
     ],
 );
 
@@ -215,9 +215,9 @@ case!(
     runs [],
     "The efficient filter of the con-",
     [
-        "5..8 <U+FB03> => ffi [latin-ligatures]",
-        "14..17 <U+FB01> => fi [latin-ligatures]",
-        "33..34 <U+000A> =>  [outer-whitespace]",
+        "5..8 <U+FB03> => ffi [latin-ligatures@1]",
+        "14..17 <U+FB01> => fi [latin-ligatures@1]",
+        "33..34 <U+000A> =>  [outer-whitespace@1]",
     ],
 );
 
@@ -229,13 +229,13 @@ case!(
     runs[Replace(scalars(&['\u{2028}']), "\n".into())],
     "<U+201C>Hello,<U+201D> she said <U+2014> it<U+2019>s 10<U+2013>20 pages.<U+000A>Second line here third line   <U+000A>Line<U+000A>break here<U+000A>Fourth bonjour<U+00A0>!<U+000A>",
     [
-        "0..3 <U+FEFF> =>  [paste-debris]",
-        "50..52 <U+000D><U+000A> => <U+000A> [cr]",
-        "63..66 <U+200B> =>  [paste-debris]",
-        "85..87 <U+000D><U+000A> => <U+000A> [cr]",
+        "0..3 <U+FEFF> =>  [paste-debris@1]",
+        "50..52 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "63..66 <U+200B> =>  [paste-debris@1]",
+        "85..87 <U+000D><U+000A> => <U+000A> [cr@1]",
         "91..94 <U+2028> => <U+000A> [replace=U+2028>U+000A]",
-        "104..106 <U+000D><U+000A> => <U+000A> [cr]",
-        "123..125 <U+000D><U+000A> => <U+000A> [cr]",
+        "104..106 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "123..125 <U+000D><U+000A> => <U+000A> [cr@1]",
     ],
 );
 
@@ -250,19 +250,19 @@ case!(
     ],
     "\"Hello,\" she said -- it's 10-20 pages.<U+000A>Second line here third line<U+000A>Line<U+000A>break here<U+000A>Fourth bonjour<U+00A0>!<U+000A>",
     [
-        "0..3 <U+FEFF> =>  [paste-debris]",
+        "0..3 <U+FEFF> =>  [paste-debris@1]",
         "3..6 <U+201C> => \" [ascii-punctuation]",
         "12..15 <U+201D> => \" [ascii-punctuation]",
         "25..28 <U+2014> => -- [ascii-punctuation]",
         "31..34 <U+2019> => ' [ascii-punctuation]",
         "38..41 <U+2013> => - [ascii-punctuation]",
-        "50..52 <U+000D><U+000A> => <U+000A> [cr]",
-        "63..66 <U+200B> =>  [paste-debris]",
-        "82..85     =>  [line-end-whitespace]",
-        "85..87 <U+000D><U+000A> => <U+000A> [cr]",
+        "50..52 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "63..66 <U+200B> =>  [paste-debris@1]",
+        "82..85     =>  [line-end-whitespace@1]",
+        "85..87 <U+000D><U+000A> => <U+000A> [cr@1]",
         "91..94 <U+2028> => <U+000A> [replace=U+2028>U+000A]",
-        "104..106 <U+000D><U+000A> => <U+000A> [cr]",
-        "123..125 <U+000D><U+000A> => <U+000A> [cr]",
+        "104..106 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "123..125 <U+000D><U+000A> => <U+000A> [cr@1]",
     ],
 );
 
@@ -274,13 +274,13 @@ case!(
     runs [AsciiPunctuation],
     "\"Hello,\" she said -- it's 10-20 pages.",
     [
-        "0..3 <U+FEFF> =>  [paste-debris]",
+        "0..3 <U+FEFF> =>  [paste-debris@1]",
         "3..6 <U+201C> => \" [ascii-punctuation]",
         "12..15 <U+201D> => \" [ascii-punctuation]",
         "25..28 <U+2014> => -- [ascii-punctuation]",
         "31..34 <U+2019> => ' [ascii-punctuation]",
         "38..41 <U+2013> => - [ascii-punctuation]",
-        "50..52 <U+000D><U+000A> =>  [cr outer-whitespace]",
+        "50..52 <U+000D><U+000A> =>  [cr@1 outer-whitespace@1]",
     ],
 );
 
@@ -292,9 +292,9 @@ case!(
     runs [],
     "Title <U+2013> Site<U+000A><U+000A>  Read more <U+2026>  <U+000A>caf<U+00E9> caf<U+00E9><U+000A>Tab<U+0009>here<U+000A>",
     [
-        "14..17 <U+200B> =>  [paste-debris]",
-        "37..39 <U+00AD> =>  [soft-hyphens]",
-        "42..45 e<U+0301> => <U+00E9> [non-nfc]",
+        "14..17 <U+200B> =>  [paste-debris@1]",
+        "37..39 <U+00AD> =>  [soft-hyphens@1]",
+        "42..45 e<U+0301> => <U+00E9> [non-nfc@1]",
     ],
 );
 
@@ -307,11 +307,11 @@ case!(
     "Title - Site<U+000A><U+000A>  Read more ...<U+000A>caf<U+00E9> caf<U+00E9><U+000A>Tab<U+0009>here<U+000A>",
     [
         "6..9 <U+2013> => - [ascii-punctuation]",
-        "14..17 <U+200B> =>  [paste-debris]",
+        "14..17 <U+200B> =>  [paste-debris@1]",
         "31..34 <U+2026> => ... [ascii-punctuation]",
-        "34..36    =>  [line-end-whitespace]",
-        "37..39 <U+00AD> =>  [soft-hyphens]",
-        "42..45 e<U+0301> => <U+00E9> [non-nfc]",
+        "34..36    =>  [line-end-whitespace@1]",
+        "37..39 <U+00AD> =>  [soft-hyphens@1]",
+        "42..45 e<U+0301> => <U+00E9> [non-nfc@1]",
     ],
 );
 
@@ -324,8 +324,8 @@ case!(
     "Title - Site",
     [
         "6..9 <U+2013> => - [ascii-punctuation]",
-        "14..17 <U+200B> =>  [paste-debris]",
-        "17..18 <U+000A> =>  [outer-whitespace]",
+        "14..17 <U+200B> =>  [paste-debris@1]",
+        "17..18 <U+000A> =>  [outer-whitespace@1]",
     ],
 );
 
@@ -337,12 +337,12 @@ case!(
     runs [],
     "> Hi Bob,<U+000A>><U+000A>> Thanks <U+2014> see you.<U+000A>-- <U+000A>Alice <U+000A>",
     [
-        "9..11 <U+000D><U+000A> => <U+000A> [cr]",
-        "12..14 <U+000D><U+000A> => <U+000A> [cr]",
-        "35..37 <U+000D><U+000A> => <U+000A> [cr]",
-        "40..42 <U+000D><U+000A> => <U+000A> [cr]",
-        "48..51 <U+200B> =>  [paste-debris]",
-        "51..53 <U+000D><U+000A> => <U+000A> [cr]",
+        "9..11 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "12..14 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "35..37 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "40..42 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "48..51 <U+200B> =>  [paste-debris@1]",
+        "51..53 <U+000D><U+000A> => <U+000A> [cr@1]",
     ],
 );
 
@@ -354,15 +354,15 @@ case!(
     runs [AsciiPunctuation],
     "> Hi Bob,<U+000A>><U+000A>> Thanks -- see you.<U+000A>--<U+000A>Alice<U+000A>",
     [
-        "9..11 <U+000D><U+000A> => <U+000A> [cr]",
-        "12..14 <U+000D><U+000A> => <U+000A> [cr]",
+        "9..11 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "12..14 <U+000D><U+000A> => <U+000A> [cr@1]",
         "23..26 <U+2014> => -- [ascii-punctuation]",
-        "35..37 <U+000D><U+000A> => <U+000A> [cr]",
-        "39..40   =>  [line-end-whitespace]",
-        "40..42 <U+000D><U+000A> => <U+000A> [cr]",
-        "47..48   =>  [line-end-whitespace]",
-        "48..51 <U+200B> =>  [paste-debris]",
-        "51..53 <U+000D><U+000A> => <U+000A> [cr]",
+        "35..37 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "39..40   =>  [line-end-whitespace@1]",
+        "40..42 <U+000D><U+000A> => <U+000A> [cr@1]",
+        "47..48   =>  [line-end-whitespace@1]",
+        "48..51 <U+200B> =>  [paste-debris@1]",
+        "51..53 <U+000D><U+000A> => <U+000A> [cr@1]",
     ],
 );
 
@@ -373,7 +373,7 @@ case!(
     suggests [],
     runs [],
     "> Hi Bob,",
-    ["9..11 <U+000D><U+000A> =>  [cr outer-whitespace]",],
+    ["9..11 <U+000D><U+000A> =>  [cr@1 outer-whitespace@1]",],
 );
 
 case!(
@@ -406,7 +406,7 @@ case!(
     [
         "3..4 <U+0009> =>   [replace=U+0009>U+0020]",
         "11..12 <U+0009> =>   [replace=U+0009>U+0020]",
-        "18..19 <U+000A> =>  [outer-whitespace]",
+        "18..19 <U+000A> =>  [outer-whitespace@1]",
     ],
 );
 
@@ -438,7 +438,7 @@ case!(
     "Line one<U+000A>line two<U+000A>",
     [
         "8..9 <U+000B> => <U+000A> [replace=U+000B>U+000A]",
-        "17..18 <U+0007> =>  [replace=U+0007>U+0020 line-end-whitespace]",
+        "17..18 <U+0007> =>  [replace=U+0007>U+0020 line-end-whitespace@1]",
     ],
 );
 
@@ -461,7 +461,7 @@ case!(
     "Line one line two",
     [
         "8..9 <U+000B> =>   [replace=U+000B>U+000A replace=U+000A>U+0020]",
-        "17..19 <U+0007><U+000A> =>  [replace=U+0007>U+0020 replace=U+000A>U+0020 collapse-spaces outer-whitespace]",
+        "17..19 <U+0007><U+000A> =>  [replace=U+0007>U+0020 replace=U+000A>U+0020 collapse-spaces outer-whitespace@1]",
     ],
 );
 
@@ -473,9 +473,9 @@ case!(
     runs[Replace(scalars(&['\t']), " ".into())],
     "Title <U+2013> Site<U+000A><U+000A>  Read more <U+2026><U+000A><U+00AD>caf<U+00E9> caf<U+00E9><U+000A>Tab here<U+000A>",
     [
-        "14..17 <U+200B> =>  [paste-debris]",
-        "34..36    =>  [line-end-whitespace]",
-        "42..45 e<U+0301> => <U+00E9> [non-nfc]",
+        "14..17 <U+200B> =>  [paste-debris@1]",
+        "34..36    =>  [line-end-whitespace@1]",
+        "42..45 e<U+0301> => <U+00E9> [non-nfc@1]",
         "55..56 <U+0009> =>   [replace=U+0009>U+0020]",
     ],
 );

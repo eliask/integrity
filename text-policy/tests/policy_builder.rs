@@ -87,7 +87,7 @@ fn into_builder_replaces_only_what_it_sets() {
     assert_eq!(base.edition(), ED);
     assert_eq!(
         base.edition().digest(),
-        "07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a"
+        "89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de"
     );
     assert_eq!(base.clone().into_builder().build().unwrap(), base);
 
@@ -1147,7 +1147,7 @@ fn explicit_scalar_additions_coalesce_validate_and_warn() {
     assert!(
         policy
             .as_str()
-            .contains(":latin-text+u00b2..u00b3+u03bc+u2212:")
+            .contains(":latin-text@1+u00b2..u00b3+u03bc+u2212:")
     );
     assert_eq!(
         policy.repertoire().scalar_set().spans(),

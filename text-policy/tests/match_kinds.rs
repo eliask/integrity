@@ -212,8 +212,7 @@ fn documented_pairs() -> BTreeSet<(String, String)> {
             .split('`')
             .skip(1)
             .step_by(2)
-            .filter(|token| RuleId::from_id(token).is_some())
-            .map(str::to_owned)
+            .filter_map(|token| RuleId::resolve(token).map(|id| id.as_str().to_owned()))
             .collect();
         if produced_by.contains("the repertoire") {
             producers.push("repertoire".to_owned());
@@ -246,7 +245,9 @@ fn the_table_names_exactly_the_pairs_the_witnesses_show() {
         .iter()
         .flat_map(|&(policy, _, kinds)| {
             let producer = match policy.strip_prefix("any:") {
-                Some(rule) => rule.split('=').next().unwrap(),
+                Some(rule) => RuleId::resolve(rule.split('=').next().unwrap())
+                    .unwrap()
+                    .as_str(),
                 None => "repertoire",
             };
             kinds

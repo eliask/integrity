@@ -679,7 +679,7 @@ tp_status_t tp_policy_with_edition(
  * build it:
  *
  *     TpPolicyBuilder *b = NULL;
- *     tp_policy_builder_new(TP_STR("u18"), &b);
+ *     tp_policy_builder_new(TP_STR("u18.0r1"), &b);
  *     tp_policy_builder_preset(b, TP_STR("prose"));
  *     tp_policy_builder_action(b, TP_STR("emoji"), TP_ACTION_REJECT);
  *     tp_policy_builder_limit(b, TP_UNIT_GRAPHEMES, 0, 0, 1, 80);
@@ -1256,7 +1256,7 @@ typedef struct tp_experimental_v7_t {
      * Run the recipe in the `recipe_len` bytes at `recipe_ptr` over raw encoded
      * bytes, decoded strictly with a leading U+FEFF kept as text. A recipe is
      * its experimental text form, such as
-     * `tx-experimental-1:u18:remove=U+0003,collapse-spaces`:
+     * `tx-experimental-1:u18.0r1:remove=U+0003,collapse-spaces`:
      * the edition and the operations in the order they run; only the canonical
      * spelling parses. A transform is the caller's content decision, never a
      * repair the policy authorized, so the proposed text is never accepted

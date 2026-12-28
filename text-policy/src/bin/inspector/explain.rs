@@ -118,7 +118,7 @@ fn write_repair(
 ) -> fmt::Result {
     let pass = record.before();
     let source = record.source();
-    write!(out, "  repair   {} | orig ", record.rule().as_str())?;
+    write!(out, "  repair   {} | orig ", record.rule().family())?;
     write_attribution(out, &source)?;
     write!(out, " -> pass [{}..{})", pass.start, pass.end)?;
     match record.surviving() {

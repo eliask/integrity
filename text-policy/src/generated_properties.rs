@@ -2,9 +2,9 @@
 
 use crate::DecompositionTag;
 
-pub(super) const EDITION_ID: &str = "u18";
+pub(super) const EDITION_ID: &str = "u18.0r1";
 pub(super) const EDITION_DIGEST: &str =
-    "07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a";
+    "89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de";
 
 #[rustfmt::skip]
 pub(super) static STYLED_COMPATIBILITY: &[(u32, u32, Option<DecompositionTag>)] = &[

@@ -1,7 +1,7 @@
 {
   "schema": 10,
   "operation": "inspect",
-  "edition": "u18",
+  "edition": "u18.0r1",
   "outcome": "clear",
   "exit": 0,
   "path": "arabic.input",
@@ -44,7 +44,7 @@
         "warning": false
       }
     ],
-    "classification": "review",
+    "classification": "review@1",
     "counts": {
       "bytes": 8,
       "graphemes": 4,
@@ -52,8 +52,8 @@
       "utf16_units": 4
     },
     "edition": {
-      "digest": "07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a",
-      "id": "u18"
+      "digest": "89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de",
+      "id": "u18.0r1"
     },
     "format": "inspection-experimental-3",
     "ingress": {

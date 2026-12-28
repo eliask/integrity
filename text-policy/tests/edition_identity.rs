@@ -58,9 +58,17 @@ fn a_pinned_policy_reads_back_and_evaluates_under_its_own_edition() {
 
 #[test]
 fn an_edition_this_build_does_not_install_is_refused() {
-    let absent = "u99";
+    let absent = "u99.0r1";
     assert_eq!(Edition::from_id(absent), None);
-    let body = format!("tp1:{absent}:any:non-nfc=repair");
+    assert_eq!(Edition::resolve("u99"), None);
+    #[cfg(feature = "edition-u18")]
+    {
+        assert_eq!(Edition::resolve("u18"), Some(Edition::U18));
+        assert_eq!(Edition::resolve("u18.0"), Some(Edition::U18));
+        assert_eq!(Edition::resolve("u18.0r1"), Some(Edition::U18));
+    }
+    assert_eq!(Edition::resolve("u18.0r2"), None);
+    let body = format!("tp1:{absent}:any:non-nfc@1=repair");
     let check: String = sha256::sha256(body.as_bytes())
         .iter()
         .take(8)
@@ -70,4 +78,17 @@ fn an_edition_this_build_does_not_install_is_refused() {
     let error = Policy::parse(&pinned).unwrap_err();
     assert_eq!(error.kind(), PolicyStringErrorKind::UnsupportedEdition);
     assert_eq!(&pinned[error.span()], absent);
+
+    let short_body = "tp1:u99:any:non-nfc@1=repair";
+    let short_check: String = sha256::sha256(short_body.as_bytes())
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let short_pinned = format!("{short_body}:{short_check}");
+    let short_error = Policy::parse(&short_pinned).unwrap_err();
+    assert!(matches!(
+        short_error.kind(),
+        PolicyStringErrorKind::InvalidSyntax { .. }
+    ));
 }

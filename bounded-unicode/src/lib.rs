@@ -803,13 +803,13 @@ impl Hash for Edition {
 }
 
 impl Edition {
-    /// Pinned Unicode 18.0.0 / Emoji 18.0 / CLDR 49 edition (`u18`).
+    /// Pinned Unicode 18.0.0 / Emoji 18.0 / CLDR 49 edition (`u18.0r1`).
     #[cfg(feature = "edition-u18")]
     pub const U18: Self = Self {
         backend: &U18_BACKEND,
     };
 
-    /// The test-only fixture edition (`u18r99`), which only edition-matrix test
+    /// The test-only fixture edition (`u18.0r99`), which only edition-matrix test
     /// builds compile. [fixture_edition.rs](fixture_edition.rs)
     #[cfg(any(edition_fixture, edition_fixture_unicode_only))]
     pub const TEST_FIXTURE: Self = Self {
@@ -1734,10 +1734,10 @@ mod tests {
     #[test]
     fn u18_edition_identity_and_digest_parity() {
         let edition = Edition::U18;
-        assert_eq!(edition.id(), "u18");
+        assert_eq!(edition.id(), "u18.0r1");
         assert_eq!(
             edition.digest(),
-            "07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a"
+            "89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de"
         );
         assert_eq!(edition.unicode_version(), "18.0.0");
         assert_eq!(edition.emoji_version(), "18.0");
@@ -1746,7 +1746,7 @@ mod tests {
         assert!(
             edition
                 .manifest_json()
-                .ends_with(",\"id\":\"u18\",\"manifest_schema\":1,\"unicode\":\"18.0.0\"}")
+                .ends_with(",\"id\":\"u18.0r1\",\"manifest_schema\":1,\"unicode\":\"18.0.0\"}")
         );
     }
 

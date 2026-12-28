@@ -34,7 +34,7 @@ using BuilderPtr = std::unique_ptr<TpPolicyBuilder, BuilderDeleter>;
 using AdmissionPtr = std::unique_ptr<TpAdmission, AdmissionDeleter>;
 using InspectionPtr = std::unique_ptr<TpInspection, InspectionDeleter>;
 
-const std::string kEdition = "u18";
+const std::string kEdition = "u18.0r1";
 
 void require(bool cond, const char* msg) {
     if (!cond) {
@@ -119,12 +119,12 @@ int main() {
     tp_options_t options = TP_OPTIONS_INIT;
     require(tp_options_for_max_input(4096, &options) == TP_STATUS_OK, "options init");
 
-    const PolicyPtr label = preset_policy("label");
-    const PolicyPtr prose = preset_policy("prose");
+    const PolicyPtr label = preset_policy("label@1");
+    const PolicyPtr prose = preset_policy("prose@1");
 
     // The pinned string parses back to the same policy.
     const std::string pinned = policy_string(label.get());
-    require(pinned.rfind("tp1:u18:any:", 0) == 0, "pinned string prefix");
+    require(pinned.rfind("tp1:u18.0r1:any:", 0) == 0, "pinned string prefix");
     TpPolicy* parsed_raw = nullptr;
     require(
         tp_policy_parse(bytes(pinned), pinned.size(), &parsed_raw, nullptr, nullptr) == TP_STATUS_OK,
@@ -138,8 +138,8 @@ int main() {
     require(tp_admission_outcome(repaired.get()) == TP_OUTCOME_PASS, "label repair pass");
     require(accepted_utf8(repaired.get()) == "hi \xC3\xA9", "repaired utf8 output");
     const std::string repairs = admission_json(repaired.get());
-    require(repairs.find("\"rule\":\"outer-whitespace\"") != std::string::npos, "outer whitespace repair");
-    require(repairs.find("\"rule\":\"non-nfc\"") != std::string::npos, "non-nfc repair");
+    require(repairs.find("\"rule\":\"outer-whitespace@1\"") != std::string::npos, "outer whitespace repair");
+    require(repairs.find("\"rule\":\"non-nfc@1\"") != std::string::npos, "non-nfc repair");
 
     // A native UTF-16 lone surrogate is refused at ingress.
     const std::u16string bad_u16 = {u'a', static_cast<char16_t>(0xD800), u'b'};
@@ -164,7 +164,7 @@ int main() {
     const AdmissionPtr bad_vs = admit(prose.get(), "A\xEF\xB8\x80", options);
     require(tp_admission_outcome(bad_vs.get()) == TP_OUTCOME_REFUSE, "unregistered vs refuse");
     require(
-        admission_json(bad_vs.get()).find("\"rule\":\"invisibles\"") != std::string::npos,
+        admission_json(bad_vs.get()).find("\"rule\":\"invisibles@1\"") != std::string::npos,
         "unregistered vs violates invisibles");
 
     // An output cap below the repaired text stops the call with no admission.
@@ -197,7 +197,7 @@ int main() {
         return experimental->inspection_json(inspection.get(), buf, cap, len);
     });
     require(
-        counted.find("{\"feature\":\"rule/invisibles\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}")
+        counted.find("{\"feature\":\"rule/invisibles@1\",\"location\":{\"kind\":\"exact\",\"span\":[1,2]}")
             != std::string::npos,
         "zero width space in code units");
     require(counted.find("\"format\":\"" + format + "\"") != std::string::npos, "result carries the format");

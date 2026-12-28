@@ -595,3 +595,6 @@ field/source:any scalars=04942aed9a69 contexts=d2379131d44d texts=a0b1b2d152df s
 refusal/source:any scalars=bde4159f14d9 contexts=ab72d2fc01db texts=dade67017734 spellings=6ebb52b4aeaa NAMING-1: short edition ID u18, bare rule/pack/preset IDs, review: namespace (behaviour unchanged)
 field/source:latin-text scalars=acb82eea0bd5 contexts=3dbfe0f446de texts=263056a231fc spellings=cfa053ffaec5 NAMING-1: short edition ID u18, bare rule/pack/preset IDs, review: namespace (behaviour unchanged)
 refusal/source:latin-text scalars=0acf7c8c23ed contexts=cad720769623 texts=8accde67de8e spellings=d038e1ea7be5 NAMING-1: short edition ID u18, bare rule/pack/preset IDs, review: namespace (behaviour unchanged)
+refusal/label@1:latin-text@1 scalars=21c93f7c52fb contexts=8da059b72ec4 texts=0a90c29db940 spellings=78457003c754 NAMING-1B: exact @1 rule/pack/preset IDs with bare repertoire
+refusal/prose@1:latin-text@1 scalars=cfb3b56baef6 contexts=fa92ba13b4c9 texts=e6c3c47881bb spellings=8603a056aa06 NAMING-1B: exact @1 rule/pack/preset IDs with bare repertoire
+refusal/source@1:latin-text@1 scalars=f834d5c2bda6 contexts=b419d84ee7aa texts=8eaa561455a4 spellings=f159b2c01699 NAMING-1B: exact @1 rule/pack/preset IDs with bare repertoire

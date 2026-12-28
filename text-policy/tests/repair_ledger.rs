@@ -561,7 +561,7 @@ fn replay_rejects_all_invalid_ledgers() {
     );
 
     // UnselectedRule: non-repairable rule via RawReplayRecord
-    let raw_non_repair = replay_raw(&[RawReplayRecord::new("emoji", 0..4, "")], "😀", &policy);
+    let raw_non_repair = replay_raw(&[RawReplayRecord::new("emoji@1", 0..4, "")], "😀", &policy);
     assert_eq!(
         raw_non_repair,
         Err(ReplayError::UnselectedRule(RuleId::EMOJI))

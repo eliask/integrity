@@ -38,7 +38,7 @@ static void check(int cond, const char *what) {
     }
 }
 
-static const char *EDITION = "u18";
+static const char *EDITION = "u18.0r1";
 static const tp_experimental_v7_t *x;
 
 /* A text writer under test: `call` writes into (buf, cap, len). */
@@ -173,7 +173,7 @@ static tp_status_t diagnostic(const writer *w, uint8_t *buf, size_t cap, size_t 
     if (d->which == 0) {
         TpPolicy *policy = (TpPolicy *)1;
         tp_policy_error_t error = TP_POLICY_ERROR_INIT;
-        status = tp_policy_parse(TP_STR("tp1:u18:any:0000000000000000"), &policy, &error, &diag);
+        status = tp_policy_parse(TP_STR("tp1:u18.0r1:any:0000000000000000"), &policy, &error, &diag);
         check(policy == NULL && error.kind == TP_POLICY_ERROR_CHECKSUM_MISMATCH,
               "a damaged pin gives no policy and its kind, whatever the diagnostic buffer");
     } else if (d->which == 1) {
@@ -184,7 +184,7 @@ static tp_status_t diagnostic(const writer *w, uint8_t *buf, size_t cap, size_t 
         TpCleaning *cleaning = (TpCleaning *)1;
         tp_options_t options = TP_OPTIONS_INIT;
         tp_options_for_max_input(64, &options);
-        status = x->transform_bytes(TP_STR("tx-experimental-1:u18:remove=bogus"),
+        status = x->transform_bytes(TP_STR("tx-experimental-1:u18.0r1:remove=bogus"),
                                     TP_ENCODING_UTF8, TP_STR("ab"), &options, &cleaning, &diag);
         check(cleaning == NULL, "a recipe that does not parse gives no cleaning");
     }
@@ -288,7 +288,7 @@ int main(void) {
     check(x != NULL, "tier 7");
 
     /* Writers. */
-    TpPolicy *prose = build("prose", 0);
+    TpPolicy *prose = build("prose@1", 0);
     TpAdmission *refused = admit(prose, TP_ENCODING_UTF8, TP_STR("Caf\xc3\xa9\xe2\x80\xae"));
     writer writers[] = {
         {"tp_admission_json", admission_json, refused, 0},
@@ -374,7 +374,7 @@ int main(void) {
     check(tp_policy_builder_action(builder, TP_STR("emoji@9"), TP_ACTION_REJECT) == TP_STATUS_UNSUPPORTED, "setter");
     writer message = {"tp_policy_builder_message", builder_message, builder, 0};
     check_writer(&message, 0);
-    check(tp_policy_builder_action(builder, TP_STR("emoji"), TP_ACTION_REJECT) == TP_STATUS_OK, "setter");
+    check(tp_policy_builder_action(builder, TP_STR("emoji@1"), TP_ACTION_REJECT) == TP_STATUS_OK, "setter");
     size_t len = 99;
     check(tp_policy_builder_message(builder, NULL, 0, &len) == TP_STATUS_OK && len == 0,
           "no message after a setter succeeds: an empty text fits in 0 bytes");
@@ -417,7 +417,7 @@ int main(void) {
         char many[121];
         memset(many, 0x01, 120);
         many[120] = '\0';
-        TpPolicy *controls = build("prose", 0);
+        TpPolicy *controls = build("prose@1", 0);
         TpAdmission *lots = admit(controls, TP_ENCODING_UTF8, many, 120);
         tp_refusal_info_t info = TP_REFUSAL_INFO_INIT;
         check(tp_admission_refusal_info(lots, &info) == TP_STATUS_OK && info.kept == 64 && info.total == 120,
@@ -444,12 +444,12 @@ int main(void) {
         TpPolicyBuilder *b = NULL;
         TpPolicy *trailing = NULL;
         tp_policy_builder_new(TP_STR(EDITION), &b);
-        tp_policy_builder_action(b, TP_STR("line-end-whitespace"), TP_ACTION_REPAIR);
+        tp_policy_builder_action(b, TP_STR("line-end-whitespace@1"), TP_ACTION_REPAIR);
         tp_policy_builder_build(b, &trailing);
         tp_policy_builder_free(b);
         a = admit(trailing, TP_ENCODING_UTF8, TP_STR("a \xcc\x81"));
-        check_stage(a, TP_STAGE_REPAIR, "{\"at\":{\"rule\":\"line-end-whitespace\",\"stage\":\"repair\"}",
-                    "line-end-whitespace", TP_ENCODING_UTF8, TP_OFFSET_UNIT_BYTES);
+        check_stage(a, TP_STAGE_REPAIR, "{\"at\":{\"rule\":\"line-end-whitespace@1\",\"stage\":\"repair\"}",
+                    "line-end-whitespace@1", TP_ENCODING_UTF8, TP_OFFSET_UNIT_BYTES);
         tp_admission_free(a);
         tp_policy_free(trailing);
         a = admit(prose, TP_ENCODING_UTF16_LE, "a\0\x2e\x20", 4);
@@ -486,7 +486,7 @@ int main(void) {
         TpPolicyBuilder *b = NULL;
         TpPolicy *strip = NULL;
         tp_policy_builder_new(TP_STR(EDITION), &b);
-        tp_policy_builder_preset(b, TP_STR("prose"));
+        tp_policy_builder_preset(b, TP_STR("prose@1"));
         tp_policy_builder_bom(b, TP_BOM_STRIP);
         check(tp_policy_builder_build(b, &strip) == TP_STATUS_OK, "a policy that strips a signature");
         tp_policy_builder_free(b);

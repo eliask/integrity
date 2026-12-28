@@ -48,16 +48,16 @@ fn disabled_edition_u18_fails_loudly_when_a_policy_names_it() {
     assert_eq!(Edition::newest(), None);
     // A builder takes an edition, and this build has none to give it.
 
-    let u18 = pinned("tp1:u18:latin-text");
+    let u18 = pinned("tp1:u18.0r1:latin-text@1");
     assert_eq!(
         Policy::parse(&u18).unwrap_err().kind(),
         PolicyStringErrorKind::FeatureDisabled {
             feature: "edition-u18",
-            id: "u18",
+            id: "u18.0r1",
         }
     );
 
-    let other = pinned("tp1:u19:latin-text");
+    let other = pinned("tp1:u19.0r1:latin-text@1");
     assert_eq!(
         Policy::parse(&other).unwrap_err().kind(),
         PolicyStringErrorKind::UnsupportedEdition
@@ -175,14 +175,14 @@ fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
                 built.unwrap_err(),
                 BuildError::FeatureDisabled {
                     feature,
-                    id: "invisibles",
+                    id: "invisibles@1",
                 }
             );
             assert_eq!(
                 expanded.unwrap_err().kind(),
                 PolicyStringErrorKind::FeatureDisabled {
                     feature,
-                    id: "invisibles",
+                    id: "invisibles@1",
                 }
             );
         } else {
@@ -195,8 +195,14 @@ fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
     if cfg!(feature = "pack-latin-text") {
         let latin = || Repertoire::packs(PackId::LATIN_TEXT.into());
         for (built, expanded) in [
-            (build(PresetId::LABEL, latin()), expand("label:latin-text")),
-            (build(PresetId::PROSE, latin()), expand("prose:latin-text")),
+            (
+                build(PresetId::LABEL, latin()),
+                expand("label:latin-text@1"),
+            ),
+            (
+                build(PresetId::PROSE, latin()),
+                expand("prose:latin-text@1"),
+            ),
         ] {
             let policy = built.unwrap();
             assert_eq!(expanded.unwrap(), policy);
@@ -229,11 +235,11 @@ fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
         for (built, expanded) in [
             (
                 build(PresetId::LABEL, arabic()),
-                expand("label:arabic-script"),
+                expand("label:arabic-script@1"),
             ),
             (
                 build(PresetId::PROSE, arabic()),
-                expand("prose:arabic-script"),
+                expand("prose:arabic-script@1"),
             ),
         ] {
             let policy = built.unwrap();
@@ -302,12 +308,12 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
     if cfg!(feature = "pack-latin-text") {
         let latin = PackSet::single(PackId::LATIN_TEXT);
         bare_cases.push((
-            "latin-text+u1f3eb+u1f468".to_owned(),
+            "latin-text@1+u1f3eb+u1f468".to_owned(),
             Repertoire::packs_and_scalars(latin, zwj_pair.clone()),
             "latin-text+u1f468+u1f3eb",
         ));
         bare_cases.push((
-            "latin-text+u845b".to_owned(),
+            "latin-text@1+u845b".to_owned(),
             Repertoire::packs_and_scalars(latin, ivd_base.clone()),
             "latin-text+u845b",
         ));
@@ -325,7 +331,7 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
             .action(RuleId::INVISIBLES, Action::Reject)
             .build();
         let parsed = Policy::parse(pinned(&format!(
-            "tp1:{}:{canon}:invisibles=reject",
+            "tp1:{}:{canon}:invisibles@1=reject",
             edition.id()
         )));
         let expanded = Policy::parse_or_expand(format!("{short}:invisibles=reject"), edition);
@@ -341,7 +347,7 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
                     p_built.unwrap_err(),
                     BuildError::FeatureDisabled {
                         feature,
-                        id: "invisibles",
+                        id: "invisibles@1",
                     },
                     "{preset}:{short}"
                 );
@@ -349,7 +355,7 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
                     p_expanded.unwrap_err().kind(),
                     PolicyStringErrorKind::FeatureDisabled {
                         feature,
-                        id: "invisibles",
+                        id: "invisibles@1",
                     },
                     "{preset}:{short}"
                 );
@@ -361,11 +367,11 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
         if let Some(feature) = missing {
             let expected_build = BuildError::FeatureDisabled {
                 feature,
-                id: "invisibles",
+                id: "invisibles@1",
             };
             let expected_string = PolicyStringErrorKind::FeatureDisabled {
                 feature,
-                id: "invisibles",
+                id: "invisibles@1",
             };
             assert_eq!(built.unwrap_err(), expected_build, "{canon}");
             assert_eq!(derived.unwrap_err(), expected_build, "{canon}");
@@ -479,7 +485,7 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
             .repertoire(Repertoire::packs(packs))
             .build();
         let parsed = Policy::parse(pinned(&format!(
-            "tp1:{}:{pack_id}:controls=reject",
+            "tp1:{}:{pack_id}:controls@1=reject",
             edition.id()
         )));
         let expanded = Policy::parse_or_expand(format!("{pack_id}:controls=reject"), edition);
@@ -663,7 +669,7 @@ fn text_inspect_anatomy_respects_feature_availability_honestly() {
     let report = Json::parse(&out.stdout);
     assert_eq!(report.field("decode_status").text(), "complete");
 
-    assert_eq!(report.field("edition").text(), "u18");
+    assert_eq!(report.field("edition").text(), "u18.0r1");
     let avail = report.field("availability");
     assert_eq!(
         avail.field("anatomy"),
@@ -728,7 +734,7 @@ fn inspection_reports_missing_tables_and_data_instead_of_zero_counts() {
         );
         assert!(!missing.is_empty());
     }
-    let emoji = unavailable.contains(&("rule/emoji", "emoji-data"));
+    let emoji = unavailable.contains(&("rule/emoji@1", "emoji-data"));
     assert_eq!(emoji, !cfg!(feature = "emoji-data"));
     let invisibles_missing = if !cfg!(feature = "emoji-data") {
         Some("emoji-data")
@@ -739,10 +745,10 @@ fn inspection_reports_missing_tables_and_data_instead_of_zero_counts() {
     };
     let invisibles_entry = unavailable
         .iter()
-        .find(|(id, _)| *id == "rule/invisibles")
+        .find(|(id, _)| *id == "rule/invisibles@1")
         .map(|(_, missing)| *missing);
     assert_eq!(invisibles_entry, invisibles_missing);
-    let latin = unavailable.contains(&("repertoire/latin-text", "pack-latin-text"));
+    let latin = unavailable.contains(&("repertoire/latin-text@1", "pack-latin-text"));
     assert_eq!(latin, !cfg!(feature = "pack-latin-text"));
 }
 

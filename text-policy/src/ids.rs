@@ -103,6 +103,7 @@ pub enum RepairImpact {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct RuleDescriptor {
     id: &'static str,
+    family: &'static str,
     matcher_priority: u16,
     repair_priority: Option<u16>,
     impact: Option<RepairImpact>,
@@ -163,6 +164,11 @@ enum RuleIdInner {
 }
 
 /// Opaque versioned handle identifying a catalogue rule.
+///
+/// Constants such as [`RuleId::EMOJI`] name the family's latest version in this build. When a v2
+/// ships, `RuleId::EMOJI` moves to it and `RuleId::EMOJI_V1` is added for the old version.
+/// [`RuleId::from_id`] is exact (for example `"emoji@1"`), while [`RuleId::resolve`] accepts
+/// either an exact versioned ID or a bare family name (resolving bare names to latest).
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub struct RuleId(RuleIdInner);
 
@@ -238,22 +244,129 @@ impl RuleId {
         Self::REPLACEMENT_CHARACTERS,
     ];
 
+    /// Exact versioned rule ID, such as `"emoji@1"`.
     pub const fn as_str(&self) -> &'static str {
         self.descriptor().id
     }
 
-    #[allow(dead_code)]
-    pub(crate) const fn family(&self) -> &'static str {
-        // Version 1 rule IDs have no `@N` suffix, so the family name equals `as_str()`.
-        self.as_str()
+    /// Bare rule family name, such as `"emoji"`.
+    pub const fn family(&self) -> &'static str {
+        self.descriptor().family
     }
 
     pub(crate) const fn index(self) -> usize {
         self.0 as usize
     }
 
+    const fn cmp_bytes(mut a: &[u8], mut b: &[u8]) -> Ordering {
+        while let ([ah, at @ ..], [bh, bt @ ..]) = (a, b) {
+            if *ah < *bh {
+                return Ordering::Less;
+            }
+            if *ah > *bh {
+                return Ordering::Greater;
+            }
+            a = at;
+            b = bt;
+        }
+        if a.len() < b.len() {
+            Ordering::Less
+        } else if a.len() > b.len() {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    }
+
+    const fn lookup_sorted(table: &[(&str, RuleId)], id: &str) -> Option<Self> {
+        let needle = id.as_bytes();
+        let mut lo = 0usize;
+        let mut hi = table.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            #[allow(clippy::indexing_slicing)] // lo <= mid < hi <= table.len().
+            let (name, rule) = table[mid];
+            match Self::cmp_bytes(needle, name.as_bytes()) {
+                Ordering::Less => hi = mid,
+                Ordering::Greater => lo = mid + 1,
+                Ordering::Equal => return Some(rule),
+            }
+        }
+        None
+    }
+
+    /// Look up a rule by its exact versioned ID, such as `"emoji@1"`.
+    /// Bare names return `None`; use [`RuleId::resolve`] for typed inputs.
     pub const fn from_id(id: &str) -> Option<Self> {
         const RULES_BY_ID: [(&str, RuleId); 33] = [
+            ("bidi-controls@1", RuleId::BIDI_CONTROLS),
+            ("blank-substitutes@1", RuleId::BLANK_SUBSTITUTES),
+            ("blank@1", RuleId::BLANK),
+            ("controls-except-lf@1", RuleId::CONTROLS_EXCEPT_LF),
+            ("controls-except-tab-lf@1", RuleId::CONTROLS_EXCEPT_TAB_LF),
+            ("controls@1", RuleId::CONTROLS),
+            ("cr@1", RuleId::CR),
+            ("detached-marks@1", RuleId::DETACHED_MARKS),
+            ("direction-marks@1", RuleId::DIRECTION_MARKS),
+            ("emoji@1", RuleId::EMOJI),
+            ("excessive-marks@1", RuleId::EXCESSIVE_MARKS),
+            ("hyphen-variants@1", RuleId::HYPHEN_VARIANTS),
+            ("invisibles@1", RuleId::INVISIBLES),
+            ("latin-ligatures@1", RuleId::LATIN_LIGATURES),
+            ("line-breaks@1", RuleId::LINE_BREAKS),
+            ("line-end-whitespace@1", RuleId::LINE_END_WHITESPACE),
+            ("mixed-script-words@1", RuleId::MIXED_SCRIPT_WORDS),
+            ("non-nfc@1", RuleId::NON_NFC),
+            ("nonstandard-separators@1", RuleId::NONSTANDARD_SEPARATORS),
+            ("object-replacements@1", RuleId::OBJECT_REPLACEMENTS),
+            ("outer-whitespace@1", RuleId::OUTER_WHITESPACE),
+            ("paste-debris@1", RuleId::PASTE_DEBRIS),
+            ("private-use@1", RuleId::PRIVATE_USE),
+            ("repeated-spaces@1", RuleId::REPEATED_SPACES),
+            ("replacement-characters@1", RuleId::REPLACEMENT_CHARACTERS),
+            ("soft-hyphens@1", RuleId::SOFT_HYPHENS),
+            ("source-controls@1", RuleId::SOURCE_CONTROLS),
+            ("space-variants@1", RuleId::SPACE_VARIANTS),
+            ("styled-alphanumerics@1", RuleId::STYLED_ALPHANUMERICS),
+            ("tag-payloads@1", RuleId::TAG_PAYLOADS),
+            ("unassigned@1", RuleId::UNASSIGNED),
+            ("width-forms@1", RuleId::WIDTH_FORMS),
+            ("word-joiners@1", RuleId::WORD_JOINERS),
+        ];
+
+        const _: () = {
+            assert!(RULES_BY_ID.len() == RuleId::ALL.len());
+            let mut i = 1;
+            while i < RULES_BY_ID.len() {
+                #[allow(clippy::indexing_slicing)]
+                let ord =
+                    RuleId::cmp_bytes(RULES_BY_ID[i - 1].0.as_bytes(), RULES_BY_ID[i].0.as_bytes());
+                assert!(
+                    matches!(ord, Ordering::Less),
+                    "RULES_BY_ID must be strictly sorted"
+                );
+                i += 1;
+            }
+        };
+
+        Self::lookup_sorted(&RULES_BY_ID, id)
+    }
+
+    /// Resolve a typed rule selector: an exact versioned ID such as `"emoji@1"` selects that
+    /// version, and a bare family name such as `"emoji"` selects the family's latest version in
+    /// this build.
+    pub const fn resolve(id: &str) -> Option<Self> {
+        let bytes = id.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            #[allow(clippy::indexing_slicing)] // i < bytes.len().
+            if bytes[i] == b'@' {
+                return Self::from_id(id);
+            }
+            i += 1;
+        }
+
+        const RULES_BY_FAMILY: [(&str, RuleId); 33] = [
             ("bidi-controls", RuleId::BIDI_CONTROLS),
             ("blank", RuleId::BLANK),
             ("blank-substitutes", RuleId::BLANK_SUBSTITUTES),
@@ -289,284 +402,287 @@ impl RuleId {
             ("word-joiners", RuleId::WORD_JOINERS),
         ];
 
-        const fn cmp_bytes(mut a: &[u8], mut b: &[u8]) -> Ordering {
-            while let ([ah, at @ ..], [bh, bt @ ..]) = (a, b) {
-                if *ah < *bh {
-                    return Ordering::Less;
-                }
-                if *ah > *bh {
-                    return Ordering::Greater;
-                }
-                a = at;
-                b = bt;
-            }
-            if a.len() < b.len() {
-                Ordering::Less
-            } else if a.len() > b.len() {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        }
-
         const _: () = {
-            assert!(RULES_BY_ID.len() == RuleId::ALL.len());
+            assert!(RULES_BY_FAMILY.len() == RuleId::ALL.len());
             let mut i = 1;
-            while i < RULES_BY_ID.len() {
+            while i < RULES_BY_FAMILY.len() {
                 #[allow(clippy::indexing_slicing)]
-                let ord = cmp_bytes(RULES_BY_ID[i - 1].0.as_bytes(), RULES_BY_ID[i].0.as_bytes());
+                let ord = RuleId::cmp_bytes(
+                    RULES_BY_FAMILY[i - 1].0.as_bytes(),
+                    RULES_BY_FAMILY[i].0.as_bytes(),
+                );
                 assert!(
                     matches!(ord, Ordering::Less),
-                    "RULES_BY_ID must be strictly sorted"
+                    "RULES_BY_FAMILY must be strictly sorted"
                 );
                 i += 1;
             }
         };
 
-        let needle = id.as_bytes();
-        let mut lo = 0usize;
-        let mut hi = RULES_BY_ID.len();
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            #[allow(clippy::indexing_slicing)] // lo <= mid < hi <= RULES_BY_ID.len().
-            let (name, rule) = RULES_BY_ID[mid];
-            match cmp_bytes(needle, name.as_bytes()) {
-                Ordering::Less => hi = mid,
-                Ordering::Greater => lo = mid + 1,
-                Ordering::Equal => return Some(rule),
-            }
-        }
-        None
+        Self::lookup_sorted(&RULES_BY_FAMILY, id)
     }
 
     pub(crate) const fn descriptor(&self) -> &'static RuleDescriptor {
         match self.0 {
             RuleIdInner::TagPayloads => &RuleDescriptor {
-                id: "tag-payloads",
+                id: "tag-payloads@1",
+                family: "tag-payloads",
                 matcher_priority: 1,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::Emoji => &RuleDescriptor {
-                id: "emoji",
+                id: "emoji@1",
+                family: "emoji",
                 matcher_priority: 2,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::BidiControls => &RuleDescriptor {
-                id: "bidi-controls",
+                id: "bidi-controls@1",
+                family: "bidi-controls",
                 matcher_priority: 3,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::DirectionMarks => &RuleDescriptor {
-                id: "direction-marks",
+                id: "direction-marks@1",
+                family: "direction-marks",
                 matcher_priority: 4,
                 repair_priority: Some(3),
                 impact: Some(RepairImpact::Layout),
                 deletes_hidden: true,
             },
             RuleIdInner::Invisibles => &RuleDescriptor {
-                id: "invisibles",
+                id: "invisibles@1",
+                family: "invisibles",
                 matcher_priority: 5,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::Controls => &RuleDescriptor {
-                id: "controls",
+                id: "controls@1",
+                family: "controls",
                 matcher_priority: 6,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::ControlsExceptTabLf => &RuleDescriptor {
-                id: "controls-except-tab-lf",
+                id: "controls-except-tab-lf@1",
+                family: "controls-except-tab-lf",
                 matcher_priority: 7,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::ControlsExceptLf => &RuleDescriptor {
-                id: "controls-except-lf",
+                id: "controls-except-lf@1",
+                family: "controls-except-lf",
                 matcher_priority: 8,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::StyledAlphanumerics => &RuleDescriptor {
-                id: "styled-alphanumerics",
+                id: "styled-alphanumerics@1",
+                family: "styled-alphanumerics",
                 matcher_priority: 9,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::WidthForms => &RuleDescriptor {
-                id: "width-forms",
+                id: "width-forms@1",
+                family: "width-forms",
                 matcher_priority: 10,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::PrivateUse => &RuleDescriptor {
-                id: "private-use",
+                id: "private-use@1",
+                family: "private-use",
                 matcher_priority: 11,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::Unassigned => &RuleDescriptor {
-                id: "unassigned",
+                id: "unassigned@1",
+                family: "unassigned",
                 matcher_priority: 12,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::ObjectReplacements => &RuleDescriptor {
-                id: "object-replacements",
+                id: "object-replacements@1",
+                family: "object-replacements",
                 matcher_priority: 13,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::NonNfc => &RuleDescriptor {
-                id: "non-nfc",
+                id: "non-nfc@1",
+                family: "non-nfc",
                 matcher_priority: 14,
                 repair_priority: Some(11),
                 impact: Some(RepairImpact::Spelling),
                 deletes_hidden: false,
             },
             RuleIdInner::Cr => &RuleDescriptor {
-                id: "cr",
+                id: "cr@1",
+                family: "cr",
                 matcher_priority: 15,
                 repair_priority: Some(1),
                 impact: Some(RepairImpact::Spelling),
                 deletes_hidden: false,
             },
             RuleIdInner::LineBreaks => &RuleDescriptor {
-                id: "line-breaks",
+                id: "line-breaks@1",
+                family: "line-breaks",
                 matcher_priority: 16,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::SoftHyphens => &RuleDescriptor {
-                id: "soft-hyphens",
+                id: "soft-hyphens@1",
+                family: "soft-hyphens",
                 matcher_priority: 17,
                 repair_priority: Some(2),
                 impact: Some(RepairImpact::Layout),
                 deletes_hidden: true,
             },
             RuleIdInner::PasteDebris => &RuleDescriptor {
-                id: "paste-debris",
+                id: "paste-debris@1",
+                family: "paste-debris",
                 matcher_priority: 18,
                 repair_priority: Some(4),
                 impact: Some(RepairImpact::Layout),
                 deletes_hidden: true,
             },
             RuleIdInner::SpaceVariants => &RuleDescriptor {
-                id: "space-variants",
+                id: "space-variants@1",
+                family: "space-variants",
                 matcher_priority: 19,
                 repair_priority: Some(6),
                 impact: Some(RepairImpact::Layout),
                 deletes_hidden: false,
             },
             RuleIdInner::HyphenVariants => &RuleDescriptor {
-                id: "hyphen-variants",
+                id: "hyphen-variants@1",
+                family: "hyphen-variants",
                 matcher_priority: 20,
                 repair_priority: Some(7),
                 impact: Some(RepairImpact::Layout),
                 deletes_hidden: false,
             },
             RuleIdInner::NonstandardSeparators => &RuleDescriptor {
-                id: "nonstandard-separators",
+                id: "nonstandard-separators@1",
+                family: "nonstandard-separators",
                 matcher_priority: 21,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::LineEndWhitespace => &RuleDescriptor {
-                id: "line-end-whitespace",
+                id: "line-end-whitespace@1",
+                family: "line-end-whitespace",
                 matcher_priority: 22,
                 repair_priority: Some(8),
                 impact: Some(RepairImpact::DiscardedWhitespace),
                 deletes_hidden: false,
             },
             RuleIdInner::OuterWhitespace => &RuleDescriptor {
-                id: "outer-whitespace",
+                id: "outer-whitespace@1",
+                family: "outer-whitespace",
                 matcher_priority: 23,
                 repair_priority: Some(9),
                 impact: Some(RepairImpact::DiscardedWhitespace),
                 deletes_hidden: false,
             },
             RuleIdInner::RepeatedSpaces => &RuleDescriptor {
-                id: "repeated-spaces",
+                id: "repeated-spaces@1",
+                family: "repeated-spaces",
                 matcher_priority: 24,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::DetachedMarks => &RuleDescriptor {
-                id: "detached-marks",
+                id: "detached-marks@1",
+                family: "detached-marks",
                 matcher_priority: 25,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::ExcessiveMarks => &RuleDescriptor {
-                id: "excessive-marks",
+                id: "excessive-marks@1",
+                family: "excessive-marks",
                 matcher_priority: 26,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::Blank => &RuleDescriptor {
-                id: "blank",
+                id: "blank@1",
+                family: "blank",
                 matcher_priority: 27,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::BlankSubstitutes => &RuleDescriptor {
-                id: "blank-substitutes",
+                id: "blank-substitutes@1",
+                family: "blank-substitutes",
                 matcher_priority: 28,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::MixedScriptWords => &RuleDescriptor {
-                id: "mixed-script-words",
+                id: "mixed-script-words@1",
+                family: "mixed-script-words",
                 matcher_priority: 30,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::LatinLigatures => &RuleDescriptor {
-                id: "latin-ligatures",
+                id: "latin-ligatures@1",
+                family: "latin-ligatures",
                 matcher_priority: 31,
                 repair_priority: Some(10),
                 impact: Some(RepairImpact::Spelling),
                 deletes_hidden: false,
             },
             RuleIdInner::WordJoiners => &RuleDescriptor {
-                id: "word-joiners",
+                id: "word-joiners@1",
+                family: "word-joiners",
                 matcher_priority: 32,
                 repair_priority: Some(5),
                 impact: Some(RepairImpact::Layout),
                 deletes_hidden: true,
             },
             RuleIdInner::SourceControls => &RuleDescriptor {
-                id: "source-controls",
+                id: "source-controls@1",
+                family: "source-controls",
                 matcher_priority: 33,
                 repair_priority: None,
                 impact: None,
                 deletes_hidden: false,
             },
             RuleIdInner::ReplacementCharacters => &RuleDescriptor {
-                id: "replacement-characters",
+                id: "replacement-characters@1",
+                family: "replacement-characters",
                 matcher_priority: 34,
                 repair_priority: None,
                 impact: None,
@@ -677,11 +793,15 @@ mod catalogue_growth {
         assert!(IndexSet::<{ index_set_words(ENTRIES) }>::EMPTY.is_empty());
     }
 
+    /// The helper module compares ASCII byte slices lexicographically in `const fn`.
     #[test]
     fn descriptors_name_their_rule_and_give_every_repair_an_impact() {
         for &id in RuleId::ALL {
             let descriptor = id.descriptor();
             assert_eq!(RuleId::from_id(descriptor.id), Some(id));
+            assert_eq!(RuleId::resolve(descriptor.id), Some(id));
+            assert_eq!(RuleId::resolve(descriptor.family), Some(id));
+            assert_eq!(RuleId::from_id(descriptor.family), None);
             assert_eq!(
                 descriptor.is_repairable(),
                 descriptor.impact.is_some(),

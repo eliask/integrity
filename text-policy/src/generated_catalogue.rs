@@ -7,7 +7,7 @@ use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, U
 /// In `RuleId::ALL` order.
 pub(crate) static RULES: [RuleText; 33] = [
     RuleText {
-        id: "tag-payloads",
+        id: "tag-payloads@1",
         title: "Tag payload sequences",
         summary: "Hidden text written in invisible tag characters, which software reads but people cannot see. The three RGI subdivision flags (England, Scotland and Wales), built from these characters, still pass.",
         description: "Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences",
@@ -18,7 +18,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains hidden text in invisible tag characters",
     },
     RuleText {
-        id: "emoji",
+        id: "emoji@1",
         title: "Emoji",
         summary: "Emoji such as faces and flags, which look different on each system and can hide several characters behind one picture.",
         description: "Emoji sequences and emoji presentation scalars outside registered text-presentation pairs",
@@ -29,7 +29,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains an emoji",
     },
     RuleText {
-        id: "bidi-controls",
+        id: "bidi-controls@1",
         title: "Direction controls",
         summary: "Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. Direction marks have a separate rule.",
         description: "Embeddings, overrides, isolates and their terminators: Bidi_Control other than the direction marks U+200E, U+200F and U+061C",
@@ -40,7 +40,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a direction control",
     },
     RuleText {
-        id: "direction-marks",
+        id: "direction-marks@1",
         title: "Direction marks",
         summary: "Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context; at the start of a file one can turn a whole paragraph around in a viewer.",
         description: "U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK, wherever they stand",
@@ -51,7 +51,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a direction mark",
     },
     RuleText {
-        id: "invisibles",
+        id: "invisibles@1",
         title: "Invisible characters",
         summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.",
         description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala and other documented joiners before a virama, a Persian suffix after a number, a joined form at a word's start or end, and Arabic and documented Indic ligature control), Hebrew meteg, canonical-order CGJ, the Mongolian vowel separator before a word-final A or E, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own",
@@ -62,7 +62,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains an invisible character",
     },
     RuleText {
-        id: "controls",
+        id: "controls@1",
         title: "Control characters and line feeds",
         summary: "All control characters, including tab, line feed and carriage return, which terminals and programs can treat as commands.",
         description: "All Unicode control scalars (General_Category=Cc), including tab, LF, and CR",
@@ -73,7 +73,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a control character",
     },
     RuleText {
-        id: "controls-except-tab-lf",
+        id: "controls-except-tab-lf@1",
         title: "Control characters except tabs",
         summary: "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass.",
         description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF",
@@ -84,7 +84,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a control character",
     },
     RuleText {
-        id: "controls-except-lf",
+        id: "controls-except-lf@1",
         title: "Control characters",
         summary: "Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass.",
         description: "Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C",
@@ -95,7 +95,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a control character or tab",
     },
     RuleText {
-        id: "styled-alphanumerics",
+        id: "styled-alphanumerics@1",
         title: "Styled letters and digits",
         summary: "Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly.",
         description: "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, the Roman numerals U+2160 to U+217F, and the parenthesized, bracketed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A, except U+00B2 and U+00B3 as the exponent that ends a unit symbol, as in m U+00B2: after a letter, past combining marks, or a letter and a full stop, and before no digit, mark or letter of that letter's script",
@@ -106,7 +106,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a styled letter or digit",
     },
     RuleText {
-        id: "width-forms",
+        id: "width-forms@1",
         title: "Fullwidth and halfwidth forms",
         summary: "Fullwidth and halfwidth letters, digits, punctuation and katakana, which look like their ordinary forms but compare as different text. Everyday in Japanese and Chinese writing, so refuse them only in identifier-like fields.",
         description: "Scalars whose compatibility decomposition is tagged <wide> or <narrow>, except U+3000 IDEOGRAPHIC SPACE",
@@ -117,7 +117,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a fullwidth or halfwidth character",
     },
     RuleText {
-        id: "private-use",
+        id: "private-use@1",
         title: "Private-use characters",
         summary: "Characters whose look depends on a particular font or app, so readers elsewhere see something else.",
         description: "Unicode Private_Use scalars (General_Category=Co)",
@@ -128,7 +128,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a private-use character",
     },
     RuleText {
-        id: "unassigned",
+        id: "unassigned@1",
         title: "Unassigned and noncharacter codes",
         summary: "Character codes Unicode has not assigned or has reserved, which have no defined meaning as text.",
         description: "Unassigned scalars (General_Category=Cn), including Unicode noncharacters",
@@ -139,7 +139,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a code point with no character",
     },
     RuleText {
-        id: "object-replacements",
+        id: "object-replacements@1",
         title: "Object placeholders",
         summary: "Placeholders for an embedded object, such as an image, that copying left behind without the object.",
         description: "Each U+FFFC OBJECT REPLACEMENT CHARACTER",
@@ -150,7 +150,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains an object placeholder",
     },
     RuleText {
-        id: "non-nfc",
+        id: "non-nfc@1",
         title: "Spellings not in NFC",
         summary: "Characters spelled other than in Unicode's standard form (NFC), which look the same but compare as different text. Usually NFC writes a letter and its accent as one character; for some, such as Hindi letters with a nukta, it writes them as two, so the text can grow.",
         description: "Text segments that differ from their Unicode Normalization Form C (NFC) spelling",
@@ -161,7 +161,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "spells a character in a nonstandard way",
     },
     RuleText {
-        id: "cr",
+        id: "cr@1",
         title: "Windows line endings",
         summary: "Windows and old Mac line endings (CRLF and CR), which make the same text compare differently from text with plain line feeds.",
         description: "Carriage return (U+000D) alone or paired with line feed as CRLF",
@@ -172,7 +172,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a Windows line ending",
     },
     RuleText {
-        id: "line-breaks",
+        id: "line-breaks@1",
         title: "Line breaks",
         summary: "Line breaks, which a one-line label cannot show and which can make one entry look like several.",
         description: "Hard line-break sequences (CRLF, LF, VT, FF, CR, U+0085 NEL, U+2028 LS, U+2029 PS)",
@@ -183,7 +183,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a line break",
     },
     RuleText {
-        id: "soft-hyphens",
+        id: "soft-hyphens@1",
         title: "Soft hyphens",
         summary: "Invisible marks that tell a renderer where a word may break with a hyphen. They can also give the same displayed word another spelling for search or comparison.",
         description: "Each U+00AD SOFT HYPHEN",
@@ -194,7 +194,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a soft hyphen",
     },
     RuleText {
-        id: "paste-debris",
+        id: "paste-debris@1",
         title: "Hidden paste characters",
         summary: "A byte-order mark at the start, word joiners beside a space or another invisible character, and unwanted zero-width spaces that copying can leave inside text, and zero-width non-joiners beside a space, punctuation or a text boundary. A zero-width space that separates Thai, Khmer, Lao, Myanmar or Japanese kana words, or a zero-width space or word joiner between two Hangul compatibility jamo, passes, and of several zero-width spaces in a row there one is kept. A byte-order mark inside the text is left to the check for invisible characters, because it can be an old no-break space or the signature of a joined file.",
         description: "A byte-order mark (U+FEFF) that starts the text; word joiners (U+2060) outside word-joining context and not between two Hangul compatibility jamo; zero-width spaces (U+200B) outside Southeast Asian or Japanese kana word-break context, Hangul compatibility jamo separation, or a virama-to-letter boundary, and each after the first of a run in a word-break or jamo-separation context; and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text with no combining mark directly after them (except unresolved spellings); and each direction mark or soft hyphen that repeats the one before it, past U+200B and U+2060",
@@ -205,7 +205,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains an invisible character left by copying",
     },
     RuleText {
-        id: "space-variants",
+        id: "space-variants@1",
         title: "Look-alike spaces",
         summary: "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison, including a wide ideographic space with no Chinese, Japanese or Korean text beside it, which Japanese input methods type.",
         description: "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)",
@@ -216,7 +216,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a special space",
     },
     RuleText {
-        id: "hyphen-variants",
+        id: "hyphen-variants@1",
         title: "Look-alike hyphens",
         summary: "Typographic hyphens, including the nonbreaking hyphen that keeps parts of a name or number on one line.",
         description: "Unambiguous hyphen variants U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN",
@@ -227,7 +227,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a typographic hyphen",
     },
     RuleText {
-        id: "nonstandard-separators",
+        id: "nonstandard-separators@1",
         title: "Nonstandard separators",
         summary: "Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data.",
         description: "U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)",
@@ -238,7 +238,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a nonstandard separator",
     },
     RuleText {
-        id: "line-end-whitespace",
+        id: "line-end-whitespace@1",
         title: "Trailing spaces at line ends",
         summary: "Spaces or tabs at line ends, which the display hides and which can carry hidden data.",
         description: "Horizontal space runs (U+0009 CHARACTER TABULATION and General_Category=Zs except U+1680 OGHAM SPACE MARK) immediately before a hard line break or at field end",
@@ -249,7 +249,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "has spaces at the end of a line",
     },
     RuleText {
-        id: "outer-whitespace",
+        id: "outer-whitespace@1",
         title: "Outer leading and trailing spaces",
         summary: "Spaces and line breaks around a label, which the display discards and which can carry hidden data.",
         description: "Leading and trailing whitespace runs (TAB, LF, CR and General_Category=Zs except U+1680 OGHAM SPACE MARK) at the edges of a field",
@@ -260,7 +260,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "starts or ends with spaces",
     },
     RuleText {
-        id: "repeated-spaces",
+        id: "repeated-spaces@1",
         title: "Repeated interior spaces",
         summary: "Runs of two or more spaces inside a label, which display as one space and can carry hidden data.",
         description: "Runs of two or more consecutive horizontal whitespace characters",
@@ -271,7 +271,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "has more than one space in a row",
     },
     RuleText {
-        id: "detached-marks",
+        id: "detached-marks@1",
         title: "Detached combining marks",
         summary: "Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols.",
         description: "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence; U+200D between a base and its marks is passed over, and an emoji modifier (Emoji_Modifier, U+1F3FB to U+1F3FF) with no base stands as a symbol of its own, except directly after White_Space, whose grapheme cluster it extends",
@@ -282,7 +282,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a mark with no letter to attach to",
     },
     RuleText {
-        id: "excessive-marks",
+        id: "excessive-marks@1",
         title: "Excessive combining marks",
         summary: "Stacks of seven or more marks on one letter, which can spill over neighboring lines.",
         description: "Runs of seven or more consecutive combining marks (Mn, Mc, Me) in NFD",
@@ -293,7 +293,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "has too many marks stacked on one letter",
     },
     RuleText {
-        id: "blank",
+        id: "blank@1",
         title: "Blank-only text",
         summary: "Text made only of spaces or blank-looking characters, which looks empty but counts as filled in. Empty text does not match.",
         description: "Nonempty candidates consisting solely of characters that display blank: White_Space, Default_Ignorable_Code_Point (the Hangul fillers among them) and the blank characters that are not spaces (U+2800, U+1D159, U+13441, U+13442); empty text does not match",
@@ -304,7 +304,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains only blank characters",
     },
     RuleText {
-        id: "blank-substitutes",
+        id: "blank-substitutes@1",
         title: "Blank characters that are not spaces",
         summary: "Characters that show as empty space but are neither whitespace nor invisible formatting, such as the blank Braille pattern, used to fake an empty or spaced value. Each passes in the writing that uses it, such as Braille text.",
         description: "The characters the Unicode Standard says display blank that are neither White_Space nor Default_Ignorable_Code_Point: U+2800 BRAILLE PATTERN BLANK, except in a run that a non-blank Braille pattern (U+2801..=U+28FF) touches on either side; U+1D159 MUSICAL SYMBOL NULL NOTEHEAD, except before a combining mark; and U+13441 and U+13442 EGYPTIAN HIEROGLYPH FULL BLANK and HALF BLANK, except in a run that an Egyptian hieroglyph touches on either side",
@@ -315,7 +315,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a blank character that is not a space",
     },
     RuleText {
-        id: "mixed-script-words",
+        id: "mixed-script-words@1",
         title: "Mixed-script words",
         summary: "Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a.",
         description: "Letter-and-mark words, which numbers, underscores and transparent format characters (U+00AD, U+2060, U+200E, U+200F, U+061C) do not end, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too",
@@ -326,7 +326,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a word that mixes writing systems",
     },
     RuleText {
-        id: "latin-ligatures",
+        id: "latin-ligatures@1",
         title: "Latin ligatures",
         summary: "Latin ligatures such as fl written as one character, which read the same as their letters but compare and search as different text; copying from a PDF often brings them.",
         description: "U+FB00 LATIN SMALL LIGATURE FF through U+FB06 LATIN SMALL LIGATURE ST, the Latin ligatures of the Alphabetic Presentation Forms block",
@@ -337,7 +337,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a Latin ligature",
     },
     RuleText {
-        id: "word-joiners",
+        id: "word-joiners@1",
         title: "Word joiners",
         summary: "Invisible marks between two characters that ask a renderer never to break the line there, such as between a word and a plus sign, or on both sides of a thin space.",
         description: "Each U+2060 WORD JOINER whose neighbours are both neither White_Space nor Default_Ignorable_Code_Point, the following one not a combining mark, except between two Hangul compatibility jamo; and both U+2060 of the complete bracket U+2060 U+2009 U+2060 between two such characters, which keeps a thin space from breaking on either side",
@@ -348,7 +348,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a word joiner",
     },
     RuleText {
-        id: "source-controls",
+        id: "source-controls@1",
         title: "Control characters except tabs and page breaks",
         summary: "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs, line breaks and a page break alone on its line pass.",
         description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), CR paired in CRLF, and a form feed (U+000C) that is its line's only character, after the start of the text or a line feed and before a line feed, a CRLF or the end of the text",
@@ -359,7 +359,7 @@ pub(crate) static RULES: [RuleText; 33] = [
         found: "contains a control character",
     },
     RuleText {
-        id: "replacement-characters",
+        id: "replacement-characters@1",
         title: "Replacement characters",
         summary: "Replacement characters (U+FFFD), which mean an earlier decoding step failed on some bytes and replaced them, so the original character is lost.",
         description: "Each U+FFFD REPLACEMENT CHARACTER",
@@ -374,7 +374,7 @@ pub(crate) static RULES: [RuleText; 33] = [
 /// In `PresetId::ALL` order.
 pub(crate) static PRESETS: [PresetText; 3] = [
     PresetText {
-        id: "label",
+        id: "label@1",
         title: "Single-line label",
         summary: "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one.",
         description: "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, object placeholders and direction marks, which control reading order, and removes word joiners. An empty result passes unless a minimum length is set.",
@@ -382,7 +382,7 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         rules: PresetId::LABEL.expansion(),
     },
     PresetText {
-        id: "prose",
+        id: "prose@1",
         title: "Multiline prose",
         summary: "For plain multiline text. Keeps spacing within lines and the author's choices about where words and numbers may break.",
         description: "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants, soft hyphens and word joiners between visible characters. For CommonMark bodies, permit line-end whitespace.",
@@ -390,7 +390,7 @@ pub(crate) static PRESETS: [PresetText; 3] = [
         rules: PresetId::PROSE.expansion(),
     },
     PresetText {
-        id: "source",
+        id: "source@1",
         title: "Literal source text",
         summary: "For source code, configuration and other files checked as they are stored. Refuses direction controls and marks, terminal controls and the hidden characters no writing system explains; changes nothing.",
         description: "Checks the literal bytes: it cannot tell an identifier from a string or a comment. Reads one encoding signature at the start of a file's bytes as its encoding, except directly before #!. Refuses direction controls; direction marks; invisible characters that no writing system or emoji sequence explains; soft hyphens; word joiners; hidden tag text; the line and paragraph separators U+2028 and U+2029, and Ogham and ideographic spaces outside their scripts; object placeholders; blank characters that are not spaces, outside the writing that uses them; unassigned code points and noncharacters; and control characters other than tab, line feed, a carriage return before a line feed and a form feed alone on its line. No repairs, normalization, trimming, repertoire or length limit.",
@@ -402,35 +402,35 @@ pub(crate) static PRESETS: [PresetText; 3] = [
 /// In `PackId::ALL` order.
 pub(crate) static PACKS: [PackText; 5] = [
     PackText {
-        id: "arabic-script",
+        id: "arabic-script@1",
         title: "Arabic script",
         short_label: "Arabic script",
         summary: "Arabic-script letters allowed by UTS #39, Arabic-Indic digits, standard punctuation and the twelve basic combining marks.",
         description: "Script membership only, with no spelling judgments: admits the 155 Allowed Arabic Lo letters, Arabic-Indic and Extended Arabic-Indic digits, seven Unicode 18.0 section 9.2 punctuation characters, shared punctuation and symbols, and any sequence of the twelve basic combining marks U+064B..U+0655 and U+0670 on an admitted Arabic letter. Excludes tatweel (U+0640, add +u0640), presentation forms (fold with NFKC), and Quranic or Sindhi-specific marks.",
     },
     PackText {
-        id: "cyrillic-text",
+        id: "cyrillic-text@1",
         title: "Cyrillic text",
         short_label: "Cyrillic text",
         summary: "Modern Cyrillic letters including Bulgarian and Macedonian grave accents and Russian stress marks, plus shared punctuation and symbols.",
         description: "Admits allowed Cyrillic letters, Bulgarian and Macedonian grave-accented letters, a Russian vowel followed by a combining acute stress mark, and shared ASCII digits, punctuation and symbols; excludes non-Cyrillic letters and Restricted archaic forms.",
     },
     PackText {
-        id: "east-asian-text",
+        id: "east-asian-text@1",
         title: "East Asian text: Han, kana and Hangul",
         short_label: "East Asian text",
         summary: "Han, Hiragana, Katakana, Hangul letters, U+3007, listed CJK punctuation, fullwidth forms and halfwidth katakana.",
         description: "Admits common Han ideographs (Allowed, Unihan Core 2020, JIS X 0213), kana, Hangul syllables and jamo, U+3007, listed CJK punctuation, U+3012 and U+266A, the fullwidth forms of ASCII (U+FF01..=U+FF5E) and halfwidth katakana with their valid voiced spellings; excludes unlisted rare variants such as U+20BB7.",
     },
     PackText {
-        id: "greek-text",
+        id: "greek-text@1",
         title: "Greek text",
         short_label: "Greek text",
         summary: "Modern and polytonic Greek letters and their decomposed spellings, plus shared punctuation and symbols.",
         description: "Admits Greek letters allowed under the UTS #39 general security profile, the polytonic letters of the Greek Extended block, the decomposed spellings of both, and shared punctuation; excludes archaic letters such as U+03DD digamma and compatibility forms such as U+03D0.",
     },
     PackText {
-        id: "latin-text",
+        id: "latin-text@1",
         title: "Latin text",
         short_label: "Latin text",
         summary: "Latin-script letters with precomposed spellings, ASCII digits, shared punctuation and ordinary symbols.",

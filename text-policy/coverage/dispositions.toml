@@ -37,324 +37,324 @@ kind = "described"
 reason = "The crate's Class vocabulary. Each class equals a property feature except Class::Unassigned, which is Cn without the noncharacters."
 
 [[disposition]]
-predicate = "prop/gc/Cc"
+predicate = "prop/gc/Cc@1"
 kind = "rule"
-definition = "controls"
+definition = "controls@1"
 relation = "exact"
 
 [[disposition]]
-predicate = "prop/gc/Cc"
+predicate = "prop/gc/Cc@1"
 kind = "rule"
-definition = "controls-except-lf"
+definition = "controls-except-lf@1"
 relation = "superset"
 note = "LF passes."
 
 [[disposition]]
-predicate = "prop/gc/Cc"
+predicate = "prop/gc/Cc@1"
 kind = "rule"
-definition = "controls-except-tab-lf"
+definition = "controls-except-tab-lf@1"
 relation = "superset"
 note = "TAB and LF pass; CR passes inside CRLF."
 
 [[disposition]]
-predicate = "prop/gc/Cc"
+predicate = "prop/gc/Cc@1"
 kind = "rule"
-definition = "controls-except-tab-lf"
+definition = "controls-except-tab-lf@1"
 relation = "conditional"
 mechanism = "crlf"
 
 [[disposition]]
-predicate = "prop/gc/Cc"
+predicate = "prop/gc/Cc@1"
 kind = "rule"
-definition = "source-controls"
+definition = "source-controls@1"
 relation = "superset"
 note = "TAB and LF pass; CR passes inside CRLF; U+000C passes alone on its line, as it is when it is the whole text."
 
 [[disposition]]
-predicate = "prop/gc/Cc"
+predicate = "prop/gc/Cc@1"
 kind = "rule"
-definition = "source-controls"
+definition = "source-controls@1"
 relation = "conditional"
 mechanism = "page-break-line"
 
 [[disposition]]
-predicate = "prop/gc/Cc"
+predicate = "prop/gc/Cc@1"
 kind = "rule"
-definition = "cr"
+definition = "cr@1"
 relation = "superset"
 note = "CR alone or in CRLF."
 
 [[disposition]]
-predicate = "prop/gc/Cc"
+predicate = "prop/gc/Cc@1"
 kind = "rule"
-definition = "line-breaks"
+definition = "line-breaks@1"
 relation = "overlap"
 note = "LF, VT, FF, CR and NEL; CRLF counts once."
 
 [[disposition]]
-predicate = "prop/gc/Zl"
+predicate = "prop/gc/Zl@1"
 kind = "rule"
-definition = "line-breaks"
+definition = "line-breaks@1"
 relation = "subset"
 
 [[disposition]]
-predicate = "prop/gc/Zl"
+predicate = "prop/gc/Zl@1"
 kind = "rule"
-definition = "nonstandard-separators"
+definition = "nonstandard-separators@1"
 relation = "subset"
 
 [[disposition]]
-predicate = "prop/gc/Zp"
+predicate = "prop/gc/Zp@1"
 kind = "rule"
-definition = "nonstandard-separators"
+definition = "nonstandard-separators@1"
 relation = "subset"
 
 [[disposition]]
-predicate = "prop/gc/Zs"
+predicate = "prop/gc/Zs@1"
 kind = "rule"
-definition = "nonstandard-separators"
+definition = "nonstandard-separators@1"
 relation = "conditional"
 mechanism = "ogham-cjk-spacing"
 note = "U+1680 and U+3000 pass beside Ogham or CJK letters."
 
 [[disposition]]
-predicate = "prop/gc/Zs"
+predicate = "prop/gc/Zs@1"
 kind = "rule"
-definition = "space-variants"
+definition = "space-variants@1"
 relation = "superset"
 note = "U+0020 and U+1680 are not variants; U+3000 is one only with no CJK text beside it."
 
 [[disposition]]
-predicate = "prop/gc/Pd"
+predicate = "prop/gc/Pd@1"
 kind = "rule"
-definition = "hyphen-variants"
+definition = "hyphen-variants@1"
 relation = "superset"
 note = "Only U+2010 and U+2011."
 
 [[disposition]]
-predicate = "prop/White_Space"
+predicate = "prop/White_Space@1"
 kind = "rule"
-definition = "outer-whitespace"
+definition = "outer-whitespace@1"
 relation = "superset"
 note = "TAB, LF, CR and Zs except U+1680 OGHAM SPACE MARK; U+000B, U+000C, U+0085, U+1680, U+2028 and U+2029 stay for their own rules."
 
 [[disposition]]
-predicate = "prop/White_Space"
+predicate = "prop/White_Space@1"
 kind = "rule"
-definition = "line-end-whitespace"
+definition = "line-end-whitespace@1"
 relation = "superset"
 note = "Horizontal spaces only: TAB and Zs except U+1680 OGHAM SPACE MARK."
 
 [[disposition]]
-predicate = "prop/White_Space"
+predicate = "prop/White_Space@1"
 kind = "rule"
-definition = "repeated-spaces"
+definition = "repeated-spaces@1"
 relation = "conditional"
 mechanism = "whitespace-runs"
 
 [[disposition]]
-predicate = "prop/White_Space"
+predicate = "prop/White_Space@1"
 kind = "rule"
-definition = "blank"
+definition = "blank@1"
 relation = "subset"
 note = "With the rule's listed blank-looking scalars, such as U+2800 and U+3164."
 
 [[disposition]]
-predicate = "prop/White_Space"
+predicate = "prop/White_Space@1"
 kind = "rule"
-definition = "blank"
+definition = "blank@1"
 relation = "conditional"
 mechanism = "whole-field-blank"
 
 [[disposition]]
-predicate = "prop/Bidi_Control"
+predicate = "prop/Bidi_Control@1"
 kind = "rule"
-definition = "bidi-controls"
+definition = "bidi-controls@1"
 relation = "superset"
 note = "The direction marks U+200E, U+200F and U+061C have their own rule."
 
 [[disposition]]
-predicate = "prop/Bidi_Control"
+predicate = "prop/Bidi_Control@1"
 kind = "rule"
-definition = "direction-marks"
+definition = "direction-marks@1"
 relation = "superset"
-note = "The three direction marks; the other Bidi_Control scalars are bidi-controls's."
+note = "The three direction marks; the other Bidi_Control scalars are bidi-controls@1's."
 
 [[disposition]]
-predicate = "prop/gc/Cf"
+predicate = "prop/gc/Cf@1"
 kind = "rule"
-definition = "invisibles"
+definition = "invisibles@1"
 relation = "overlap"
-note = "U+00AD has its own rule, soft-hyphens, and the direction marks theirs, direction-marks."
+note = "U+00AD has its own rule, soft-hyphens@1, and the direction marks theirs, direction-marks@1."
 
 [[disposition]]
-predicate = "prop/Default_Ignorable_Code_Point"
+predicate = "prop/Default_Ignorable_Code_Point@1"
 kind = "rule"
-definition = "invisibles"
+definition = "invisibles@1"
 relation = "overlap"
-note = "Includes unassigned default-ignorable code points, which unassigned also matches. U+00AD has its own rule, soft-hyphens."
+note = "Includes unassigned default-ignorable code points, which unassigned@1 also matches. U+00AD has its own rule, soft-hyphens@1."
 
 [[disposition]]
-predicate = "prop/Default_Ignorable_Code_Point"
+predicate = "prop/Default_Ignorable_Code_Point@1"
 kind = "rule"
-definition = "invisibles"
+definition = "invisibles@1"
 relation = "conditional"
 mechanism = "invisible-contexts"
 
 [[disposition]]
-predicate = "prop/Join_Control"
+predicate = "prop/Join_Control@1"
 kind = "rule"
-definition = "invisibles"
+definition = "invisibles@1"
 relation = "subset"
 
 [[disposition]]
-predicate = "prop/Variation_Selector"
+predicate = "prop/Variation_Selector@1"
 kind = "rule"
-definition = "invisibles"
+definition = "invisibles@1"
 relation = "subset"
 
 [[disposition]]
-predicate = "prop/gc/Cf"
+predicate = "prop/gc/Cf@1"
 kind = "rule"
-definition = "soft-hyphens"
+definition = "soft-hyphens@1"
 relation = "superset"
 note = "Only U+00AD."
 
 [[disposition]]
-predicate = "prop/gc/Cf"
+predicate = "prop/gc/Cf@1"
 kind = "rule"
-definition = "paste-debris"
+definition = "paste-debris@1"
 relation = "superset"
 note = "U+200B, U+200C, U+2060 and U+FEFF."
 
 [[disposition]]
-predicate = "prop/gc/Cf"
+predicate = "prop/gc/Cf@1"
 kind = "rule"
-definition = "paste-debris"
+definition = "paste-debris@1"
 relation = "conditional"
 mechanism = "invisible-contexts"
 note = "U+200B passes between Southeast Asian letters, the first of a run there. U+200C matches only beside a space, punctuation or an end of the text, with no combining mark directly after it. U+2060 matches outside word-joining context."
 
 [[disposition]]
-predicate = "exempt/invisibles/*"
+predicate = "exempt/invisibles@1/*"
 kind = "described"
 mechanism = "invisible-contexts"
-reason = "Each counts the format characters invisibles passes in one context. Alone, no scalar has that context."
+reason = "Each counts the format characters invisibles@1 passes in one context. Alone, no scalar has that context."
 
 [[disposition]]
-predicate = "scalar/tag-payload"
+predicate = "scalar/tag-payload@1"
 kind = "rule"
-definition = "tag-payloads"
+definition = "tag-payloads@1"
 relation = "exact"
 
 [[disposition]]
-predicate = "scalar/tag-payload"
+predicate = "scalar/tag-payload@1"
 kind = "rule"
-definition = "tag-payloads"
+definition = "tag-payloads@1"
 relation = "conditional"
 mechanism = "tag-runs"
 
 [[disposition]]
-predicate = "scalar/language-tag"
+predicate = "scalar/language-tag@1"
 kind = "rule"
-definition = "invisibles"
+definition = "invisibles@1"
 relation = "subset"
 
 [[disposition]]
-predicate = "scalar/cancel-tag"
+predicate = "scalar/cancel-tag@1"
 kind = "rule"
-definition = "invisibles"
+definition = "invisibles@1"
 relation = "subset"
 
 [[disposition]]
-predicate = "prop/gc/Co"
+predicate = "prop/gc/Co@1"
 kind = "rule"
-definition = "private-use"
+definition = "private-use@1"
 relation = "exact"
 
 [[disposition]]
-predicate = "prop/gc/Cn"
+predicate = "prop/gc/Cn@1"
 kind = "rule"
-definition = "unassigned"
+definition = "unassigned@1"
 relation = "exact"
 note = "Includes the 66 noncharacters."
 
 [[disposition]]
 predicate = "class/Unassigned"
 kind = "rule"
-definition = "unassigned"
+definition = "unassigned@1"
 relation = "subset"
-note = "Class::Unassigned leaves out the noncharacters that unassigned matches."
+note = "Class::Unassigned leaves out the noncharacters that unassigned@1 matches."
 
 [[disposition]]
-predicate = "prop/Noncharacter_Code_Point"
+predicate = "prop/Noncharacter_Code_Point@1"
 kind = "rule"
-definition = "unassigned"
+definition = "unassigned@1"
 relation = "subset"
 
 [[disposition]]
-predicate = "prop/gc/So"
+predicate = "prop/gc/So@1"
 kind = "rule"
-definition = "emoji"
+definition = "emoji@1"
 relation = "overlap"
 
 [[disposition]]
-predicate = "rule/emoji"
+predicate = "rule/emoji@1"
 kind = "rule"
-definition = "emoji"
+definition = "emoji@1"
 relation = "conditional"
 mechanism = "emoji-sequences"
 
 [[disposition]]
-predicate = "rule/styled-alphanumerics"
+predicate = "rule/styled-alphanumerics@1"
 kind = "rule"
-definition = "styled-alphanumerics"
+definition = "styled-alphanumerics@1"
 relation = "exact"
 note = "Defined by compatibility decomposition tags, the Roman numerals U+2160 to U+217F and the enclosed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A; ordinary superscripts in units match."
 
 [[disposition]]
-predicate = "rule/non-nfc"
+predicate = "rule/non-nfc@1"
 kind = "rule"
-definition = "non-nfc"
+definition = "non-nfc@1"
 relation = "conditional"
 mechanism = "nfc-segments"
 
 [[disposition]]
-predicate = "prop/gc/Mn"
+predicate = "prop/gc/Mn@1"
 kind = "rule"
-definition = "detached-marks"
+definition = "detached-marks@1"
 relation = "subset"
 
 [[disposition]]
-predicate = "prop/gc/Mc"
+predicate = "prop/gc/Mc@1"
 kind = "rule"
-definition = "detached-marks"
+definition = "detached-marks@1"
 relation = "subset"
 
 [[disposition]]
-predicate = "prop/gc/Me"
+predicate = "prop/gc/Me@1"
 kind = "rule"
-definition = "detached-marks"
+definition = "detached-marks@1"
 relation = "subset"
 
 [[disposition]]
-predicate = "prop/gc/Mn"
+predicate = "prop/gc/Mn@1"
 kind = "rule"
-definition = "detached-marks"
+definition = "detached-marks@1"
 relation = "conditional"
 mechanism = "mark-attachment"
 
 [[disposition]]
-predicate = "prop/gc/Mn"
+predicate = "prop/gc/Mn@1"
 kind = "rule"
-definition = "excessive-marks"
+definition = "excessive-marks@1"
 relation = "conditional"
 mechanism = "mark-runs"
 
 [[disposition]]
 predicate = "prop/gc/L*"
 kind = "rule"
-definition = "mixed-script-words"
+definition = "mixed-script-words@1"
 relation = "conditional"
 mechanism = "mixed-script-words"
 
@@ -371,80 +371,80 @@ scope = "repertoire:any"
 reason = "Letters of every writing system pass an unrestricted repertoire; packs restrict them explicitly."
 
 [[disposition]]
-predicate = "prop/Deprecated"
+predicate = "prop/Deprecated@1"
 kind = "deferred"
 missing = "a Deprecated table in bounded-unicode (PropList.txt is pinned)"
 reason = "Candidate opt-in rule; some deprecated characters are legitimate historical spellings."
 
 [[disposition]]
-predicate = "rule/replacement-characters"
+predicate = "rule/replacement-characters@1"
 kind = "rule"
-definition = "replacement-characters"
+definition = "replacement-characters@1"
 relation = "exact"
 note = "U+FFFD alone."
 
 [[disposition]]
-predicate = "rule/object-replacements"
+predicate = "rule/object-replacements@1"
 kind = "rule"
-definition = "object-replacements"
+definition = "object-replacements@1"
 relation = "exact"
 note = "U+FFFC alone."
 
 [[disposition]]
-predicate = "rule/blank-substitutes"
+predicate = "rule/blank-substitutes@1"
 kind = "rule"
-definition = "blank-substitutes"
+definition = "blank-substitutes@1"
 relation = "conditional"
 mechanism = "braille-blanks"
 
 [[disposition]]
-predicate = "rule/latin-ligatures"
+predicate = "rule/latin-ligatures@1"
 kind = "rule"
-definition = "latin-ligatures"
+definition = "latin-ligatures@1"
 relation = "exact"
 note = "U+FB00 through U+FB06, the Latin ligatures of the Alphabetic Presentation Forms block."
 
 [[disposition]]
-predicate = "rule/word-joiners"
+predicate = "rule/word-joiners@1"
 kind = "rule"
-definition = "word-joiners"
+definition = "word-joiners@1"
 relation = "conditional"
 mechanism = "invisible-contexts"
-note = "U+2060 between two visible characters; alone it has no neighbours, so paste-debris matches it."
+note = "U+2060 between two visible characters; alone it has no neighbours, so paste-debris@1 matches it."
 
 [[disposition]]
-predicate = "rule/width-forms"
+predicate = "rule/width-forms@1"
 kind = "rule"
-definition = "width-forms"
+definition = "width-forms@1"
 relation = "exact"
-note = "The <wide> and <narrow> compatibility forms other than U+3000, which nonstandard-separators judges in context."
+note = "The <wide> and <narrow> compatibility forms other than U+3000, which nonstandard-separators@1 judges in context."
 
 [[disposition]]
-predicate = "prop/Decomposition_Type"
+predicate = "prop/Decomposition_Type@1"
 kind = "deferred"
 missing = "decomposition types and NFKC changes in the inspection tables"
 reason = "Compatibility lookalikes beyond the width forms, such as ligatures and the letterlike symbols, match no rule."
 
 [[disposition]]
-predicate = "prop/Identifier_Status"
+predicate = "prop/Identifier_Status@1"
 kind = "deferred"
 missing = "IdentifierType.txt in a separately pinned inspection-data supplement"
 reason = "Restricted identifiers are described, not refused."
 
 [[disposition]]
-predicate = "prop/Bidi_Class"
+predicate = "prop/Bidi_Class@1"
 kind = "deferred"
 missing = "DerivedBidiClass.txt and the bidi algorithm"
 reason = "Implicit reordering without controls needs destination analysis."
 
 [[disposition]]
-predicate = "prop/Emoji_Presentation"
+predicate = "prop/Emoji_Presentation@1"
 kind = "deferred"
 missing = "emoji property features from the pinned emoji-data.txt"
-reason = "emoji matches sequences; the emoji properties are not yet reported per scalar."
+reason = "emoji@1 matches sequences; the emoji properties are not yet reported per scalar."
 
 [[disposition]]
-predicate = "prop/Numeric_Type"
+predicate = "prop/Numeric_Type@1"
 kind = "deferred"
 missing = "derived numeric properties and decimal digit sets"
 reason = "Needed for a mixed-digit signal such as 1 followed by ARABIC-INDIC DIGIT TWO and 3."
@@ -455,44 +455,44 @@ reason = "Needed for a mixed-digit signal such as 1 followed by ARABIC-INDIC DIG
 [[mechanism]]
 id = "crlf"
 status = "matches only"
-facts = ["rule/cr", "rule/line-breaks", "rule/controls-except-tab-lf", "rule/source-controls"]
+facts = ["rule/cr@1", "rule/line-breaks@1", "rule/controls-except-tab-lf@1", "rule/source-controls@1"]
 tests = ["worked_ledgers_all_eight_through_real_engine", "controls_except_lf_refuses_tab_cr_and_all_cc_except_lf"]
 note = "CRLF counts as one line break."
 
 [[mechanism]]
 id = "page-break-line"
 status = "matches only"
-facts = ["rule/source-controls"]
+facts = ["rule/source-controls@1"]
 tests = ["source_controls_pass_a_form_feed_alone_on_its_line"]
 note = "A U+000C between the start of the text or a line feed and a line feed, a CRLF or the end of the text."
 
 [[mechanism]]
 id = "whitespace-runs"
 status = "exercised"
-facts = ["rule/line-end-whitespace", "rule/outer-whitespace", "rule/repeated-spaces"]
+facts = ["rule/line-end-whitespace@1", "rule/outer-whitespace@1", "rule/repeated-spaces@1"]
 tests = ["a_trailing_whitespace_run_counts_once_per_rule", "line_end_whitespace_matches_every_hard_break_and_field_end"]
 
 [[mechanism]]
 id = "whole-field-blank"
 status = "exercised"
-facts = ["rule/blank"]
+facts = ["rule/blank@1"]
 tests = ["blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_and_nonblank"]
 
 [[mechanism]]
 id = "invisible-contexts"
 status = "exercised"
 facts = [
-    "exempt/invisibles/virama-joiner",
-    "exempt/invisibles/joining-zwnj",
-    "exempt/invisibles/word-break-zwsp",
-    "exempt/invisibles/registered-variation",
-    "exempt/invisibles/emoji-sequence",
-    "exempt/invisibles/jamo-separator",
-    "exempt/invisibles/reordering-cgj",
-    "exempt/invisibles/meteg-joiner",
-    "exempt/invisibles/arabic-ligature-control",
-    "exempt/invisibles/indic-ligature-control",
-    "exempt/invisibles/vowel-separator",
+    "exempt/invisibles@1/virama-joiner",
+    "exempt/invisibles@1/joining-zwnj",
+    "exempt/invisibles@1/word-break-zwsp",
+    "exempt/invisibles@1/registered-variation",
+    "exempt/invisibles@1/emoji-sequence",
+    "exempt/invisibles@1/jamo-separator",
+    "exempt/invisibles@1/reordering-cgj",
+    "exempt/invisibles@1/meteg-joiner",
+    "exempt/invisibles@1/arabic-ligature-control",
+    "exempt/invisibles@1/indic-ligature-control",
+    "exempt/invisibles@1/vowel-separator",
 ]
 tests = [
     "every_case_has_its_reviewed_outcome",
@@ -510,60 +510,60 @@ tests = [
 [[mechanism]]
 id = "tag-runs"
 status = "matches only"
-facts = ["rule/tag-payloads", "exempt/invisibles/emoji-sequence"]
+facts = ["rule/tag-payloads@1", "exempt/invisibles@1/emoji-sequence"]
 tests = ["complete_flag_contexts_and_every_other_tag_payload", "arbitrary_text_without_tag_payload_passes_hidden_content"]
 note = "Flag tag sequences are counted; every other payload is a match."
 
 [[mechanism]]
 id = "braille-blanks"
 status = "exercised"
-facts = ["rule/blank-substitutes"]
+facts = ["rule/blank-substitutes@1"]
 tests = ["braille_blanks_pass_beside_braille_and_refuse_elsewhere"]
 
 [[mechanism]]
 id = "emoji-sequences"
 status = "matches only"
-facts = ["rule/emoji", "exempt/invisibles/emoji-sequence"]
+facts = ["rule/emoji@1", "exempt/invisibles@1/emoji-sequence"]
 tests = ["invisibles_respect_complete_emoji_and_joining_context"]
 note = "Registered sequences are matched, not yet enumerated as a registry."
 
 [[mechanism]]
 id = "nfc-segments"
 status = "exercised"
-facts = ["rule/non-nfc"]
+facts = ["rule/non-nfc@1"]
 tests = ["whole_and_segmented_nfc_follow_all_five_corpus_columns", "nfc_can_create_or_remove_an_invisibles_match"]
 
 [[mechanism]]
 id = "mark-attachment"
 status = "exercised"
-facts = ["rule/detached-marks"]
+facts = ["rule/detached-marks@1"]
 tests = ["detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_idempotence"]
 
 [[mechanism]]
 id = "mark-runs"
 status = "exercised"
-facts = ["rule/excessive-marks"]
+facts = ["rule/excessive-marks@1"]
 tests = ["an_excessive_mark_run_is_one_occurrence", "excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotonicity"]
 note = "One occurrence per run, however far it exceeds six marks; the run length is not yet a fact."
 
 [[mechanism]]
 id = "ogham-cjk-spacing"
 status = "matches only"
-facts = ["rule/nonstandard-separators"]
+facts = ["rule/nonstandard-separators@1"]
 tests = ["nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions"]
 note = "An ideographic space beside CJK text passes without a fact."
 
 [[mechanism]]
 id = "mixed-script-words"
 status = "exercised"
-facts = ["rule/mixed-script-words"]
+facts = ["rule/mixed-script-words@1"]
 tests = ["a_mixed_script_word_is_one_occurrence_over_the_word", "mixed_script_checks_letter_and_mark_words"]
 note = "A word is a run of letters and marks that also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script."
 
 [[mechanism]]
 id = "pack-spellings"
 status = "exercised"
-facts = ["repertoire/latin-text", "repertoire/greek-text", "repertoire/cyrillic-text", "repertoire/east-asian-text"]
+facts = ["repertoire/latin-text@1", "repertoire/greek-text@1", "repertoire/cyrillic-text@1", "repertoire/east-asian-text@1"]
 tests = ["generated_spellings_agree_with_pinned_inputs", "canonical_spellings_require_admitted_source_scalars"]
 
 [[mechanism]]

@@ -96,18 +96,9 @@ pub(crate) fn compile_policy_string(text: &str) -> PolicyCompileOutcome {
         Ok(policy) => PolicyCompileOutcome::Compiled(Box::new(policy)),
         Err(err) => {
             let span = err.span();
-            let message = {
-                let full = err.to_string();
-                if full.contains("is not accepted; use the bare name") {
-                    full.rsplit_once(" (bytes ")
-                        .map_or(full.clone(), |(head, _)| head.to_owned())
-                } else {
-                    err.kind().to_string()
-                }
-            };
             PolicyCompileOutcome::Invalid {
                 code: string_error_code(err.kind()),
-                message,
+                message: err.kind().to_string(),
                 location: Some(PolicyLocation {
                     unit: "utf8-byte",
                     start: span.start,
@@ -158,7 +149,7 @@ fn build_draft(draft: &JcsValue) -> Result<Policy, PolicyCompileOutcome> {
         None => newest_edition()?,
         Some(value) => {
             let id = str_member(value, "draft.edition")?;
-            Edition::from_id(id).ok_or_else(|| {
+            Edition::resolve(id).ok_or_else(|| {
                 invalid(
                     "unsupported-edition",
                     format!("edition {id} is not installed in this build"),
@@ -170,7 +161,7 @@ fn build_draft(draft: &JcsValue) -> Result<Policy, PolicyCompileOutcome> {
 
     if let Some(value) = obj.get("preset") {
         let id = str_member(value, "draft.preset")?;
-        let preset = PresetId::from_id(id)
+        let preset = PresetId::resolve(id)
             .ok_or_else(|| invalid("unknown-id", format!("unknown preset: {id}")))?;
         builder = builder.preset(preset);
     }
@@ -179,9 +170,16 @@ fn build_draft(draft: &JcsValue) -> Result<Policy, PolicyCompileOutcome> {
         let rules = value
             .as_object()
             .ok_or_else(|| invalid("wrong-type", "draft.rules must be an object"))?;
+        let mut seen_rules = std::collections::BTreeSet::new();
         for (id, action) in rules.entries() {
-            let rule = RuleId::from_id(id)
+            let rule = RuleId::resolve(id)
                 .ok_or_else(|| invalid("unknown-id", format!("unknown rule: {id}")))?;
+            if !seen_rules.insert(rule.family()) {
+                return Err(invalid(
+                    "duplicate",
+                    format!("duplicate rule family: {}", rule.family()),
+                ));
+            }
             let action = str_member(action, &format!("draft.rules.{id}"))?;
             let action = action.parse::<Action>().map_err(|_| {
                 invalid(
@@ -291,12 +289,18 @@ fn parse_repertoire(value: &JcsValue) -> Result<Repertoire, PolicyCompileOutcome
                 .as_array()
                 .ok_or_else(|| invalid("wrong-type", "draft.repertoire.packs must be an array"))?;
             let mut ids = Vec::new();
+            let mut seen_packs = std::collections::BTreeSet::new();
             for item in items {
                 let id = str_member(item, "draft.repertoire.packs[]")?;
-                ids.push(
-                    PackId::from_id(id)
-                        .ok_or_else(|| invalid("unknown-id", format!("unknown pack: {id}")))?,
-                );
+                let pack = PackId::resolve(id)
+                    .ok_or_else(|| invalid("unknown-id", format!("unknown pack: {id}")))?;
+                if !seen_packs.insert(pack.family()) {
+                    return Err(invalid(
+                        "duplicate",
+                        format!("duplicate pack family: {}", pack.family()),
+                    ));
+                }
+                ids.push(pack);
             }
             let pack_set =
                 PackSet::new(ids).map_err(|err| invalid(build_error_code(err), err.to_string()))?;

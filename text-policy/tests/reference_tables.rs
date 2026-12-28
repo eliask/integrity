@@ -358,7 +358,7 @@ fn contexts(text: &str) -> (Vec<InvisibleExemption>, Vec<&'static str>) {
         match feature.kind() {
             FeatureKind::InvisiblesExemption(exemption) => exemptions.push(exemption),
             FeatureKind::Rule(rule) => {
-                if let Some((own, _)) = OWN_RULES.iter().find(|(own, _)| *own == rule.as_str()) {
+                if let Some((own, _)) = OWN_RULES.iter().find(|(own, _)| *own == rule.family()) {
                     rules.push(*own);
                 }
             }
@@ -573,7 +573,7 @@ fn difference(before: &[char], after: &[char]) -> (Vec<char>, Vec<char>) {
 fn rule_list(rules: &str) -> String {
     rules
         .split('+')
-        .map(|rule| format!("`{rule}`"))
+        .map(|rule| format!("`{}`", rule.split('@').next().unwrap_or(rule)))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -716,7 +716,7 @@ fn incidence_cell(
         .chain(
             ran.own_rules
                 .iter()
-                .map(|rule| (format!("rule/{rule}"), format!("`{rule}`"))),
+                .map(|rule| (format!("rule/{rule}@1"), format!("`{rule}`"))),
         );
     let scope = if scripts.is_empty() {
         String::new()
@@ -1132,15 +1132,15 @@ fn every_pack_row_names_its_languages() {
         .and_then(|rest| rest.split("\n## ").next())
         .unwrap_or_else(|| panic!("policies.md has a Writing-system packs section"));
     for pack in text_policy::PackId::ALL {
-        let heading = format!("- **`{}`", pack.as_str());
+        let heading = format!("- **`{}`", pack.family());
         let row = packs
             .split("\n- **")
             .find(|row| format!("- **{row}").starts_with(&heading))
-            .unwrap_or_else(|| panic!("no row for {}", pack.as_str()));
+            .unwrap_or_else(|| panic!("no row for {}", pack.family()));
         assert!(
             row.contains("\n  - **Languages.** "),
             "the row for {} does not name its languages",
-            pack.as_str()
+            pack.family()
         );
     }
 }

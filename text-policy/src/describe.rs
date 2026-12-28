@@ -723,8 +723,8 @@ mod tests {
     fn words(input: Input<'_>) -> Vec<Result<String, DescribeError>> {
         let edition = Edition::U18;
         let policy = PolicyBuilder::new(edition)
-            .preset(crate::PresetId::from_id("label").unwrap())
-            .action(RuleId::from_id("paste-debris").unwrap(), Action::Reject)
+            .preset(crate::PresetId::from_id("label@1").unwrap())
+            .action(RuleId::from_id("paste-debris@1").unwrap(), Action::Reject)
             .build()
             .unwrap();
         let Ok(Admission::Refuse(refused)) = policy.admit(input, &Options::for_max_input(1 << 16))
@@ -747,7 +747,7 @@ mod tests {
         let text = "Jo\u{200B}hn";
         let want = format!(
             "{} (U+200B ZERO WIDTH SPACE) after 'Jo'",
-            found("invisibles")
+            found("invisibles@1")
         );
         let units: Vec<u16> = text.encode_utf16().collect();
         let le: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
@@ -787,7 +787,7 @@ mod tests {
         let text = "Pay p\u{0430}ypal";
         let want = format!(
             "{} (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'Pay p'",
-            found("mixed-script-words")
+            found("mixed-script-words@1")
         );
         let units: Vec<u16> = text.encode_utf16().collect();
         let le: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
@@ -807,7 +807,7 @@ mod tests {
     fn the_words_name_a_character_as_the_labels_do() {
         let edition = Edition::U18;
         let policy = PolicyBuilder::new(edition)
-            .preset(crate::PresetId::from_id("label").unwrap())
+            .preset(crate::PresetId::from_id("label@1").unwrap())
             .build()
             .unwrap();
         for text in [
@@ -897,8 +897,8 @@ mod tests {
         let text = "Jo\u{200B}hn";
         let edition = Edition::U18;
         let policy = PolicyBuilder::new(edition)
-            .preset(crate::PresetId::from_id("label").unwrap())
-            .action(RuleId::from_id("paste-debris").unwrap(), Action::Reject)
+            .preset(crate::PresetId::from_id("label@1").unwrap())
+            .action(RuleId::from_id("paste-debris@1").unwrap(), Action::Reject)
             .build()
             .unwrap();
         let Ok(Admission::Refuse(refused)) =

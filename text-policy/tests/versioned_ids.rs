@@ -34,11 +34,16 @@ fn rule_ids_round_trip_and_sort_lexically() {
     assert_eq!(RuleId::ALL.len(), 33);
     assert_eq!(RuleId::from_id("repertoire"), None);
     assert_eq!(RuleId::from_id("unknown"), None);
-    assert_eq!(RuleId::from_id("emoji@1"), None);
+    assert_eq!(RuleId::from_id("emoji"), None);
     assert_eq!(RuleId::from_id("emoji@2"), None);
     assert_eq!(RuleId::from_id(""), None);
+    assert_eq!(RuleId::from_id("emoji@1"), Some(RuleId::EMOJI));
+    assert_eq!(RuleId::resolve("emoji"), Some(RuleId::EMOJI));
+    assert_eq!(RuleId::resolve("emoji@1"), Some(RuleId::EMOJI));
+    assert_eq!(RuleId::resolve("emoji@2"), None);
     assert_eq!("repertoire".parse::<RuleId>(), Err(UnknownId));
-    assert_eq!("emoji@1".parse::<RuleId>(), Err(UnknownId));
+    assert_eq!("emoji".parse::<RuleId>(), Err(UnknownId));
+    assert_eq!("emoji@1".parse::<RuleId>(), Ok(RuleId::EMOJI));
 
     // Reserved names must never be registered as rules, packs or presets.
     for reserved in [
@@ -66,8 +71,8 @@ fn rule_ids_round_trip_and_sort_lexically() {
             preset.as_str()
         );
     }
-    // `blank` sorts before `blank-substitutes` without `@1`.
-    assert!(RuleId::BLANK < RuleId::BLANK_SUBSTITUTES);
+    // `blank-substitutes@1` sorts before `blank@1` in ASCII ('-' < '@').
+    assert!(RuleId::BLANK_SUBSTITUTES < RuleId::BLANK);
 
     let mut seen = HashSet::new();
     for &id in RuleId::ALL {

@@ -364,7 +364,7 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
                 match &admission {
                     Admission::Refuse(refused) => {
                         assert_eq!(refused.at(), CheckPoint::Candidate);
-                        assert_eq!(witnesses(refused), ["detached-marks E[2,4)"]);
+                        assert_eq!(witnesses(refused), ["detached-marks@1 E[2,4)"]);
                     }
                     other @ Admission::Pass(_) => {
                         return Err(format!(
@@ -413,7 +413,7 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
             );
             assert_eq!(
                 witnesses(&refused),
-                ["line-end-whitespace conflict D[0,1)[2,4)"]
+                ["line-end-whitespace@1 conflict D[0,1)[2,4)"]
             );
             assert_eq!(
                 refused
@@ -2768,7 +2768,7 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     assert!(accepted(&cjk_with_sep, "漢\u{3000}!")?.is_some());
     match admit(&cjk_with_sep, "!\u{3000}!")? {
         Admission::Refuse(refused) => {
-            assert_eq!(witnesses(&refused), ["nonstandard-separators E[1,4)"]);
+            assert_eq!(witnesses(&refused), ["nonstandard-separators@1 E[1,4)"]);
         }
         other @ Admission::Pass(_) => {
             return Err(format!(

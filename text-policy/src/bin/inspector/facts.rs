@@ -405,7 +405,7 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
     let edition = match edition {
         None => Edition::newest()
             .ok_or_else(|| unavailable_edition("this build installs no Unicode edition"))?,
-        Some(raw) => raw.to_str().and_then(Edition::from_id).ok_or_else(|| {
+        Some(raw) => raw.to_str().and_then(Edition::resolve).ok_or_else(|| {
             let installed: Vec<&str> = Edition::installed().iter().map(|ed| ed.id()).collect();
             unavailable_edition(format!(
                 "edition {} is not installed in this build (installed: {})",

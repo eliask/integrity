@@ -129,16 +129,16 @@ fn witnesses(refused: &Refused) -> Vec<String> {
         .map(|violation| {
             let subject = match *violation.reason() {
                 Reason::InvalidEncoding(_) => "encoding".to_owned(),
-                Reason::Rule { id, .. } => id.as_str().to_owned(),
+                Reason::Rule { id, .. } => id.family().to_owned(),
                 Reason::OutsideRepertoire { .. } => "repertoire".to_owned(),
                 Reason::RepairConflict {
                     id,
                     cause: ConflictCause::StillMatches,
-                } => format!("{id} still-matches"),
+                } => format!("{} still-matches", id.family()),
                 Reason::RepairConflict {
                     id,
                     cause: ConflictCause::ChangesGraphemeSegmentation,
-                } => format!("{id} segmentation"),
+                } => format!("{} segmentation", id.family()),
                 Reason::Limit {
                     unit,
                     direction,

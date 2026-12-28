@@ -52,7 +52,7 @@ pub use stream::ReviewStream;
 
 /// The classification this module implements. A change to which findings warrant attention
 /// changes this ID.
-pub const CLASSIFICATION: &str = "review";
+pub const CLASSIFICATION: &str = "review@1";
 
 /// Locations a review keeps by default.
 pub const DEFAULT_SHOWN: usize = 64;

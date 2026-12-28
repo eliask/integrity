@@ -118,7 +118,7 @@ fn rows() -> Vec<Row> {
                 .split_once("`**")
                 .unwrap_or_else(|| panic!("line {line}: expected the rule ID as code: {text:?}"));
             let rule = (id != "repertoire").then(|| {
-                RuleId::from_id(id).unwrap_or_else(|| panic!("line {line}: no rule {id}"))
+                RuleId::resolve(id).unwrap_or_else(|| panic!("line {line}: no rule {id}"))
             });
             open = Some((line, rule, None, false));
         } else if let Some(rest) = text.strip_prefix("  - **Location.** ") {

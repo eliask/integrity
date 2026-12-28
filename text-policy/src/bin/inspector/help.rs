@@ -353,8 +353,9 @@ reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
 --quiet and -o --output.
 Terms: a scalar is one Unicode code point other than a surrogate; a grapheme (cluster) is
-what a reader sees as one character, such as a letter with its accent or a flag. Version 1 IDs
-such as prose omit a suffix: what they check never changes, and a later change gets @2. A
+what a reader sees as one character, such as a letter with its accent or a flag. Typed names
+such as prose and emoji resolve to the latest version in this build; exact references such as
+emoji@1 or u18.0r1 select one version and are always written in pinned tp1: strings and JSON. A
 warning deserves a look and fails inspect (exit 1); a note, typography or layout, only
 describes. NFC is the composed form of a text, as e with its accent written as one character.
 Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF is one line
@@ -399,8 +400,9 @@ A policy is built in a fixed order: the edition, one base, the modifiers, then v
            newest edition. A short form is PRESET:REPERTOIRE:SETTINGS in that order, each part
            optional: packs joined by + and settings joined by commas, each in any order.
 --edition ID selects the Unicode edition of a preset, a short form or modifiers alone, and of
-           inspect, measure, anatomy and target. It defaults to the newest edition this build
-           installs. A pinned policy names its own edition.
+           inspect, measure, anatomy and target. Short selectors such as u18 or u18.0 resolve to
+           the latest matching installed edition; u18.0r1 is exact. It defaults to the newest
+           edition this build installs. A pinned policy names its own exact edition.
 --allow PACK, repeated, makes the repertoire that union of writing-system packs; --allow uXXXX
 or uXXXX..uYYYY adds explicit eligible scalar spans (or forms a bare scalar list with no packs).
 Without --allow
@@ -457,26 +459,25 @@ fn reference(out: &mut impl Write) -> io::Result<()> {
     writeln!(out, "Rules (* marks a rule that can repair)")?;
     let width = RuleId::ALL
         .iter()
-        .map(|rule| rule.as_str().len())
+        .map(|rule| rule.family().len())
         .max()
         .unwrap_or(0)
         + 2;
     for rule in RuleId::ALL {
-        let id = rule.as_str();
         let mark = if rule.repair_impact().is_some() {
             "*"
         } else {
             " "
         };
-        catalogue.entry(out, mark, id, width)?;
+        catalogue.entry(out, mark, rule.as_str(), rule.family(), width)?;
     }
     writeln!(out, "Presets, for --policy")?;
     for preset in PresetId::ALL {
-        catalogue.entry(out, " ", preset.as_str(), width)?;
+        catalogue.entry(out, " ", preset.as_str(), preset.family(), width)?;
     }
     writeln!(out, "Writing-system packs, for --allow")?;
     for pack in PackId::ALL {
-        catalogue.entry(out, " ", pack.as_str(), width)?;
+        catalogue.entry(out, " ", pack.as_str(), pack.family(), width)?;
     }
     write!(
         out,
@@ -538,10 +539,17 @@ impl Catalogue {
         Self(titles)
     }
 
-    fn entry(&self, out: &mut impl Write, mark: &str, id: &str, width: usize) -> io::Result<()> {
+    fn entry(
+        &self,
+        out: &mut impl Write,
+        mark: &str,
+        id: &str,
+        shown: &str,
+        width: usize,
+    ) -> io::Result<()> {
         match self.0.iter().find(|&&(found, _)| found == id) {
-            Some((_, title)) => writeln!(out, "  {mark} {id:width$}{title}"),
-            None => writeln!(out, "  {mark} {id}"),
+            Some((_, title)) => writeln!(out, "  {mark} {shown:width$}{title}"),
+            None => writeln!(out, "  {mark} {shown}"),
         }
     }
 }

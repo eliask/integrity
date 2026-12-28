@@ -350,7 +350,7 @@ impl Reason {
     /// ```
     /// use text_policy::{Admission, Edition, Policy};
     ///
-    /// let edition = Edition::from_id("u18").unwrap();
+    /// let edition = Edition::from_id("u18.0r1").unwrap();
     /// let policy = Policy::parse_or_expand("label:any", edition).unwrap();
     /// let options = policy.options_for_input(64);
     /// let Ok(Admission::Refuse(refused)) = policy.admit("Jo\u{202E}hn", &options) else {
@@ -391,7 +391,7 @@ impl fmt::Display for DescribedReason<'_> {
         };
         match *self.reason {
             Reason::InvalidEncoding(kind) => write!(out, "{kind}"),
-            Reason::Rule { id, kind } => matched(out, id.as_str(), kind),
+            Reason::Rule { id, kind } => matched(out, id.family(), kind),
             // The character, by code point and name: the kind's label alone names none.
             Reason::OutsideRepertoire { kind } => match kind.scalar() {
                 Some(scalar) => {
@@ -410,7 +410,7 @@ impl fmt::Display for DescribedReason<'_> {
                         "would change grapheme boundaries outside the repaired span"
                     }
                 };
-                write!(out, "{id} {msg}")
+                write!(out, "{} {msg}", id.family())
             }
             Reason::Limit {
                 unit,
@@ -1255,7 +1255,7 @@ mod tests {
         assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(
             witnesses(&refused),
-            ["controls E[0,1)", "bidi-controls E[2,5)"]
+            ["controls@1 E[0,1)", "bidi-controls@1 E[2,5)"]
         );
         assert_eq!(refused.total(), 2);
         assert!(!refused.is_truncated());
@@ -1270,7 +1270,7 @@ mod tests {
         ]);
         let refused = refuse(&repair, "\u{202E}a\u{200B}\u{0301}", &OPTIONS);
         assert_eq!(refused.at(), CheckPoint::Repair(RuleId::PASTE_DEBRIS));
-        assert_eq!(witnesses(&refused), ["paste-debris conflict D[3,4)[7,9)"]);
+        assert_eq!(witnesses(&refused), ["paste-debris@1 conflict D[3,4)[7,9)"]);
 
         // Every line whose line-end repair would change grapheme boundaries.
         let prose = field(PresetId::PROSE, PackSet::single(PackId::LATIN_TEXT));
@@ -1282,8 +1282,8 @@ mod tests {
         assert_eq!(
             witnesses(&refused),
             [
-                "line-end-whitespace conflict D[0,1)[2,4)",
-                "line-end-whitespace conflict D[5,6)[7,9)"
+                "line-end-whitespace@1 conflict D[0,1)[2,4)",
+                "line-end-whitespace@1 conflict D[5,6)[7,9)"
             ]
         );
 
@@ -1306,11 +1306,11 @@ mod tests {
         assert_eq!(
             witnesses(&refused),
             [
-                "line-end-whitespace E[4,8)",
-                "outer-whitespace E[4,8)",
-                "repeated-spaces E[4,8)",
-                "space-variants E[5,7)",
-                "controls E[7,8)",
+                "line-end-whitespace@1 E[4,8)",
+                "outer-whitespace@1 E[4,8)",
+                "repeated-spaces@1 E[4,8)",
+                "space-variants@1 E[5,7)",
+                "controls@1 E[7,8)",
             ]
         );
 
@@ -1323,7 +1323,7 @@ mod tests {
         let refused = refuse(&latin, "\u{0430}b", &OPTIONS);
         assert_eq!(
             witnesses(&refused),
-            ["repertoire E[0,2)", "mixed-script-words E[0,3)"]
+            ["repertoire E[0,2)", "mixed-script-words@1 E[0,3)"]
         );
     }
 
@@ -1355,7 +1355,7 @@ mod tests {
         assert_eq!(
             witnesses(&refused),
             [
-                "invisibles E[8,11)",
+                "invisibles@1 E[8,11)",
                 "bytes:max field",
                 "graphemes:min field"
             ]
@@ -1700,7 +1700,7 @@ mod tests {
         assert_eq!(refused.at(), CheckPoint::Output);
         assert_eq!(
             witnesses(&refused),
-            ["invisibles E[3,6)", "paste-debris conflict E[3,6)"]
+            ["invisibles@1 E[3,6)", "paste-debris@1 conflict E[3,6)"]
         );
         let multi = field(PresetId::PROSE, multilingual());
         refuse(&multi, witness, &options);

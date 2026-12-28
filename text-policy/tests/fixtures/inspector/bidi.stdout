@@ -1,4 +1,4 @@
-bidi.input: Selected checks (rejects bidi-controls): refused: 1 place | edition u18
+bidi.input: Selected checks (rejects bidi-controls): refused: 1 place | edition u18.0r1
   Review of the original input: 1 warning (run text-inspect bidi.input).
 bidi.input:1:2: error[bidi-controls]: U+202E RIGHT-TO-LEFT OVERRIDE
     é[[\u{202E}]]x

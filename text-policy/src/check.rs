@@ -276,7 +276,7 @@ mod tests {
     ];
 
     fn policies() -> Vec<Policy> {
-        let edition = Edition::from_id("u18").expect("installed");
+        let edition = Edition::from_id("u18.0r1").expect("installed");
         let mut policies: Vec<Policy> =
             ["label:any:graphemes=1..20", "prose:any", "label:latin-text"]
                 .iter()
@@ -411,7 +411,7 @@ mod tests {
     /// gives two lines; one failed limit gives one.
     #[test]
     fn every_failed_limit_is_a_message() {
-        let edition = Edition::from_id("u18").expect("installed");
+        let edition = Edition::from_id("u18.0r1").expect("installed");
         let policy = Policy::parse_or_expand("label:any:graphemes=3..5,utf16=..6", edition)
             .expect("a short form");
         let options = Options::for_max_input(4096);

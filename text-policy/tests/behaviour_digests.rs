@@ -1,6 +1,6 @@
 //! What every rule, writing-system pack and named field does to a fixed set of probe texts, as
 //! one SHA-256 per subject and probe group, committed in
-//! `coverage/u18/behaviour.txt`. A behaviour change changes a digest, and
+//! `coverage/u18.0r1/behaviour.txt`. A behaviour change changes a digest, and
 //! each committed digest needs a line in `behaviour-changes.txt` saying why it is what it is, so
 //! no behaviour changes silently.
 //!
@@ -92,10 +92,10 @@ use text_policy::{
     PolicyBuilder, PresetId, Reason, Repertoire, Violation,
 };
 
-const COVERAGE: &str = "coverage/u18";
+const COVERAGE: &str = "coverage/u18.0r1";
 /// The two files, as the repository names them in messages.
-const DIGESTS_FILE: &str = "text-policy/coverage/u18/behaviour.txt";
-const LOG_FILE: &str = "text-policy/coverage/u18/behaviour-changes.txt";
+const DIGESTS_FILE: &str = "text-policy/coverage/u18.0r1/behaviour.txt";
+const LOG_FILE: &str = "text-policy/coverage/u18.0r1/behaviour-changes.txt";
 
 /// Context scalars: Latin, Cyrillic, Arabic and Thai letters, a Devanagari virama, a CJK
 /// ideograph, space, line feed, carriage return, a combining mark, a zero-width joiner and an
@@ -378,7 +378,7 @@ fn fields() -> Vec<(String, Policy)> {
         for (name, repertoire) in [
             ("any", Repertoire::unrestricted()),
             (
-                "latin-text",
+                PackId::LATIN_TEXT.as_str(),
                 Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)),
             ),
         ] {
@@ -719,7 +719,7 @@ fn log_path() -> PathBuf {
 }
 
 const HEADER: &str = "\
-# Behaviour digests under u18: SUBJECT GROUP LINES SHA256.
+# Behaviour digests under u18.0r1: SUBJECT GROUP LINES SHA256.
 # text-policy/tests/behaviour_digests.rs defines them and how to update this file;
 # behaviour-changes.txt gives the reason for each.
 ";

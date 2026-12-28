@@ -166,7 +166,7 @@ fn escaped(text: &str) -> String {
 fn cell(outcome: &str) -> String {
     let rules = |list: &str| {
         list.split('+')
-            .map(|rule| format!("`{rule}`"))
+            .map(|rule| format!("`{}`", rule.split('@').next().unwrap_or(rule)))
             .collect::<Vec<_>>()
             .join(", ")
     };

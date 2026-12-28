@@ -124,15 +124,15 @@ impl FeatureKind {
     }
 }
 
-/// The stable identifier of a feature, such as `prop/gc/Cf`, `script/scx/Thai`,
-/// `rule/invisibles` or `exempt/invisibles/joining-zwnj`.
+/// The stable identifier of a feature, such as `prop/gc/Cf@1`, `script/scx/Thai@1`,
+/// `rule/invisibles@1` or `exempt/invisibles@1/joining-zwnj`.
 impl fmt::Display for FeatureKind {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::GeneralCategory(gc) => write!(out, "prop/gc/{}", gc.code()),
+            Self::GeneralCategory(gc) => write!(out, "prop/gc/{}@1", gc.code()),
             Self::Class(class) => out.write_str(class_feature_id(class).unwrap_or(class.name())),
-            Self::Script(script) => write!(out, "script/sc/{}", script.code()),
-            Self::ScriptExtension(script) => write!(out, "script/scx/{}", script.code()),
+            Self::Script(script) => write!(out, "script/sc/{}@1", script.code()),
+            Self::ScriptExtension(script) => write!(out, "script/scx/{}@1", script.code()),
             Self::Rule(rule) => write!(out, "rule/{}", rule.as_str()),
             Self::Repertoire(pack) => write!(out, "repertoire/{}", pack.as_str()),
             Self::InvisiblesExemption(exemption) => write!(
@@ -147,19 +147,19 @@ impl fmt::Display for FeatureKind {
 
 /// The identifier of a class feature, or `None` for a class that equals a `General_Category`
 /// value (`Cc`, `Cf`, `Co`) or is derived from two features. `Class::Unassigned` is `Cn` without
-/// noncharacters: `prop/gc/Cn` minus `prop/Noncharacter_Code_Point`.
+/// noncharacters: `prop/gc/Cn@1` minus `prop/Noncharacter_Code_Point@1`.
 const fn class_feature_id(class: Class) -> Option<&'static str> {
     match class {
         Class::Control | Class::Format | Class::PrivateUse | Class::Unassigned => None,
-        Class::Noncharacter => Some("prop/Noncharacter_Code_Point"),
-        Class::WhiteSpace => Some("prop/White_Space"),
-        Class::BidiControl => Some("prop/Bidi_Control"),
-        Class::JoinControl => Some("prop/Join_Control"),
-        Class::VariationSelector => Some("prop/Variation_Selector"),
-        Class::DefaultIgnorable => Some("prop/Default_Ignorable_Code_Point"),
-        Class::TagPayload => Some("scalar/tag-payload"),
-        Class::LanguageTag => Some("scalar/language-tag"),
-        Class::CancelTag => Some("scalar/cancel-tag"),
+        Class::Noncharacter => Some("prop/Noncharacter_Code_Point@1"),
+        Class::WhiteSpace => Some("prop/White_Space@1"),
+        Class::BidiControl => Some("prop/Bidi_Control@1"),
+        Class::JoinControl => Some("prop/Join_Control@1"),
+        Class::VariationSelector => Some("prop/Variation_Selector@1"),
+        Class::DefaultIgnorable => Some("prop/Default_Ignorable_Code_Point@1"),
+        Class::TagPayload => Some("scalar/tag-payload@1"),
+        Class::LanguageTag => Some("scalar/language-tag@1"),
+        Class::CancelTag => Some("scalar/cancel-tag@1"),
     }
 }
 
@@ -1397,7 +1397,7 @@ fn manifest_json(
                 ("digest", string(edition.digest())),
             ]),
         ),
-        ("semantics", string("core")),
+        ("semantics", string("core@1")),
         ("stage", string("decoded-original")),
         ("ingress", string("strict")),
         ("span_unit", string("utf8-bytes")),

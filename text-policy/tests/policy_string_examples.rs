@@ -201,7 +201,7 @@ fn every_negative_pinned_example_gives_its_error_and_range() {
             row.input
         );
     }
-    assert_eq!(rows.len(), 45);
+    assert_eq!(rows.len(), 49);
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn every_negative_short_form_example_gives_its_error_and_range() {
     for row in &rows {
         check(row, |input| Policy::parse_or_expand(input, Edition::U18));
     }
-    assert_eq!(rows.len(), 10);
+    assert_eq!(rows.len(), 11);
 }
 
 /// Pinned strings outside the error lists: in code spans and fenced blocks, a `tp1:` string

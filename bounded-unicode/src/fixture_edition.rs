@@ -1,4 +1,4 @@
-//! The test-only fixture edition, `u18r99`: edition 1's data with a small
+//! The test-only fixture edition, `u18.0r99`: edition 1's data with a small
 //! declared delta, which `text-policy/tests/edition-matrix/fixture.py` derives into the directory
 //! that `EDITION_FIXTURE_DIR` names. It exists to test adding, combining and half installing
 //! editions. Only `--cfg edition_fixture` or `--cfg edition_fixture_unicode_only` compiles it, so

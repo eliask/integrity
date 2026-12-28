@@ -101,7 +101,7 @@ int main(void) {
     check(x != NULL, "tier 7 table");
     {
         /* Experimental: a scalar's name, which tells U+00E9 from e and U+0301. */
-        const char *edition = "u18";
+        const char *edition = "u18.0r1";
         uint8_t name[128];
         size_t name_len = 0;
         check(x->scalar_name((const uint8_t *)edition, strlen(edition), 0xE9, name, sizeof name, &name_len) == TP_STATUS_OK,
@@ -135,7 +135,7 @@ int main(void) {
     size_t ed_written = 0;
     check(tp_editions_json((uint8_t *)ed_json, ed_len, &ed_written) == TP_STATUS_OK, "editions ok");
     ed_json[ed_written] = '\0';
-    check(strstr(ed_json, "u18") != NULL, "edition id present");
+    check(strstr(ed_json, "u18.0r1") != NULL, "edition id present");
     free(ed_json);
 
     /* 2. The strict reader refuses a short form with its kind, its bytes and a diagnostic. */
@@ -162,27 +162,27 @@ int main(void) {
     check(!tp_policy_error_is_unavailable(error.kind), "invalid syntax is not unavailable");
 
     /* An edition this build does not install: unavailable, and named in the error. */
-    const char *later = "tp1:u99:any:45b422f8237d3153";
+    const char *later = "tp1:u99.0r1:any:1b8c1916655cf837";
     check(
         tp_policy_parse(TP_STR(later), &bad_policy, &error, &diag) == TP_STATUS_POLICY_ERROR,
         "later edition refused"
     );
     check(error.kind == TP_POLICY_ERROR_UNSUPPORTED_EDITION, "unsupported edition kind");
     check(tp_policy_error_is_unavailable(error.kind) == 1, "an unsupported edition is unavailable");
-    check(error.edition_start == 4 && error.edition_end == 7, "the pin's edition range");
+    check(error.edition_start == 4 && error.edition_end == 11, "the pin's edition range");
     check(
         diag.status == TP_STATUS_OK && memmem(err_buf, diag.len, "u99", 3) != NULL,
         "the diagnostic names the edition"
     );
 
     /* 3. Build prose, which allows any character by default, stripping an encoded signature. */
-    const char *edition = "u18";
+    const char *edition = "u18.0r1";
     TpPolicyBuilder *builder = NULL;
     check(
         tp_policy_builder_new((const uint8_t *)edition, strlen(edition), &builder) == TP_STATUS_OK,
         "builder new"
     );
-    check(tp_policy_builder_preset(builder, TP_STR("prose")) == TP_STATUS_OK, "preset");
+    check(tp_policy_builder_preset(builder, TP_STR("prose@1")) == TP_STATUS_OK, "preset");
     check(
         tp_policy_builder_refuse_hidden_deletions(NULL) == TP_STATUS_INVALID_ARGUMENT,
         "refuse_hidden_deletions rejects null builder"
@@ -196,15 +196,15 @@ int main(void) {
             tp_policy_builder_new((const uint8_t *)edition, strlen(edition), &strict_builder) == TP_STATUS_OK,
             "strict builder new"
         );
-        check(tp_policy_builder_preset(strict_builder, TP_STR("label")) == TP_STATUS_OK, "strict preset");
+        check(tp_policy_builder_preset(strict_builder, TP_STR("label@1")) == TP_STATUS_OK, "strict preset");
         check(tp_policy_builder_refuse_hidden_deletions(strict_builder) == TP_STATUS_OK, "refuse hidden deletions");
         check(tp_policy_builder_build(strict_builder, &strict_policy) == TP_STATUS_OK, "strict build");
         check(tp_policy_string(strict_policy, &pin_ptr, &pin_len) == TP_STATUS_OK, "strict policy string");
         int saw_shy_reject = 0;
         int saw_space_repair = 0;
-        const char *shy_reject = "soft-hyphens=reject";
+        const char *shy_reject = "soft-hyphens@1=reject";
         const size_t shy_len = strlen(shy_reject);
-        const char *space_repair = "space-variants=repair";
+        const char *space_repair = "space-variants@1=repair";
         const size_t space_len = strlen(space_repair);
         for (size_t i = 0; i + shy_len <= pin_len; i++) {
             if (memcmp(pin_ptr + i, shy_reject, shy_len) == 0) {
@@ -216,8 +216,8 @@ int main(void) {
                 saw_space_repair = 1;
             }
         }
-        check(saw_shy_reject, "soft-hyphens=reject after refuse_hidden_deletions");
-        check(saw_space_repair, "space-variants=repair after refuse_hidden_deletions");
+        check(saw_shy_reject, "soft-hyphens@1=reject after refuse_hidden_deletions");
+        check(saw_space_repair, "space-variants@1=repair after refuse_hidden_deletions");
         tp_policy_free(strict_policy);
         tp_policy_builder_free(strict_builder);
     }
@@ -233,7 +233,7 @@ int main(void) {
         "the setter says why at the call"
     );
     check(
-        tp_policy_builder_action(builder, TP_STR("emoji"), TP_ACTION_REPAIR) == TP_STATUS_POLICY_ERROR,
+        tp_policy_builder_action(builder, TP_STR("emoji@1"), TP_ACTION_REPAIR) == TP_STATUS_POLICY_ERROR,
         "a repair for a rule without one is refused at the call"
     );
     TpPolicy *policy = NULL;
@@ -275,7 +275,7 @@ int main(void) {
 
     size_t pass_len = 0;
     char *pass_json = admission_json(passed, &pass_len);
-    check(strstr(pass_json, "\"rule\":\"non-nfc\"") != NULL, "pass repairs name non-nfc");
+    check(strstr(pass_json, "\"rule\":\"non-nfc@1\"") != NULL, "pass repairs name non-nfc");
     check(strstr(pass_json, "\"consumed_signature\":[0,3]") != NULL, "pass ingress consumed the signature");
     free(pass_json);
 
@@ -465,12 +465,12 @@ int main(void) {
             (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)rlo,
             strlen(rlo), TP_MEDIUM_STRING, 64, &options, &review
         ) == TP_STATUS_OK,
-        "review"
+        "review@1"
     );
     check(x->review_outcome(review) == TP_REVIEW_ATTENTION, "review outcome");
     char *reviewed = review_json(review);
     check(strstr(reviewed, "\"reason\":\"review:direction-override\"") != NULL, "review names the override");
-    check(strstr(reviewed, "\"classification\":\"review\"") != NULL, "review classification");
+    check(strstr(reviewed, "\"classification\":\"review@1\"") != NULL, "review classification");
     free(reviewed);
     x->review_free(review);
     TpReview *invalid_review = NULL;
@@ -523,7 +523,7 @@ int main(void) {
     const uint8_t *ps_ptr = NULL;
     size_t ps_len = 0;
     check(tp_policy_string(policy, &ps_ptr, &ps_len) == TP_STATUS_OK, "policy string ok");
-    const char *ps_prefix = "tp1:u18:any:bidi-controls=reject,bom=strip,";
+    const char *ps_prefix = "tp1:u18.0r1:any:bidi-controls@1=reject,bom=strip,";
     check(ps_len > strlen(ps_prefix) + 17, "policy string length");
     check(memcmp(ps_ptr, ps_prefix, strlen(ps_prefix)) == 0, "policy string prefix");
     check(ps_ptr[ps_len - 17] == ':', "checksum section");
@@ -610,7 +610,7 @@ int main(void) {
 
     /* 8. Clean a pasted command line: the recipe removes END OF TEXT, and prose accepts the rest.
        The proposed text is never accepted text; only the admission the cleaning lends gives that. */
-    const char *recipe = "tx-experimental-1:u18:remove=U+0003";
+    const char *recipe = "tx-experimental-1:u18.0r1:remove=U+0003";
     const char *pasted = "echo hi\x03 && rm -rf foo\n";
     TpCleaning *cleaned = NULL;
     check(
@@ -654,7 +654,7 @@ int main(void) {
     /* A recipe that does not parse is a policy error; malformed input is an outcome, never U+FFFD. */
     check(
         x->transform_bytes(
-            TP_STR("tx-experimental-1:u18:remove=bogus"), TP_ENCODING_UTF8, TP_STR("ab"),
+            TP_STR("tx-experimental-1:u18.0r1:remove=bogus"), TP_ENCODING_UTF8, TP_STR("ab"),
             &options, &cleaned, &diag
         ) == TP_STATUS_POLICY_ERROR && cleaned == NULL && diag.status == TP_STATUS_OK && diag.len > 0,
         "recipe syntax error"
@@ -689,7 +689,7 @@ int main(void) {
               "check a refusal");
         const char *refused = "{\"accepted\":false,\"changes\":[],\"checks_not_run\":[\"normalization\"],"
                               "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\","
-                              "\"offset_unit\":\"bytes\"},\"messages\":[{\"id\":\"bidi-controls\",\"next_step\":\"Remove the direction "
+                              "\"offset_unit\":\"bytes\"},\"messages\":[{\"id\":\"bidi-controls@1\",\"next_step\":\"Remove the direction "
                               "control: in code it can make the code read differently from how it runs, "
                               "and right-to-left text displays correctly without it. If it is meant in code or data, write it "
                               "as an escape of its code point, or name it, so readers see it.\",\"span\":[1,4],"
@@ -701,7 +701,7 @@ int main(void) {
               "check a pass");
         const char *passed = "{\"accepted\":true,\"changes\":[{\"operations\":[],\"original\":[2,3],\"output\":[2,2],"
                              "\"precision\":\"exact\",\"removed\":\" \",\"replacement\":\"\",\"rules\":"
-                             "[\"line-end-whitespace\"]}],\"checks_not_run\":[],"
+                             "[\"line-end-whitespace@1\"]}],\"checks_not_run\":[],"
                              "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\","
                              "\"offset_unit\":\"bytes\"},\"messages\":[],"
                              "\"text\":\"ok\\n\"}";
@@ -712,9 +712,9 @@ int main(void) {
     {
         TpPolicyBuilder *sb = NULL;
         TpPolicy *sp = NULL;
-        check(tp_policy_builder_new(TP_STR("u18"), &sb) == TP_STATUS_OK, "scalar builder new");
+        check(tp_policy_builder_new(TP_STR("u18.0r1"), &sb) == TP_STATUS_OK, "scalar builder new");
         check(tp_policy_builder_repertoire_scalar_range(sb, 0x2212, 0x2212) == TP_STATUS_OK, "add U+2212");
-        check(tp_policy_builder_repertoire_pack(sb, TP_STR("latin-text")) == TP_STATUS_OK, "add latin pack after scalar");
+        check(tp_policy_builder_repertoire_pack(sb, TP_STR("latin-text@1")) == TP_STATUS_OK, "add latin pack after scalar");
         check(tp_policy_builder_repertoire_scalar_range(sb, 0x0009, 0x0009) == TP_STATUS_POLICY_ERROR, "reject ineligible TAB");
         check(tp_policy_builder_build(sb, &sp) == TP_STATUS_OK, "build scalar policy");
         tp_policy_builder_free(sb);

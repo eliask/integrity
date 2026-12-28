@@ -240,7 +240,7 @@ fn doc_number_checks_reject_stale_versions_counts_and_pins() {
     #[cfg(feature = "edition-u18")]
     {
         let edition = text_policy::Edition::U18;
-        let bad_pin = "prose\ntp1:u18:any:0000000000000000\n";
+        let bad_pin = "prose\ntp1:u18.0r1:any:0000000000000000\n";
         assert!(check_destination_pins(bad_pin, edition).is_err());
         let good_pin = text_policy::Policy::parse_or_expand("prose", edition).unwrap();
         let bad_suffix = format!(

@@ -1,7 +1,7 @@
 {
   "editions": {
-    "real": "u18",
-    "fixture": "u18r99"
+    "real": "u18.0r1",
+    "fixture": "u18.0r99"
   },
   "installations": {
     "r1": {

@@ -42,7 +42,7 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
     let repertoire = policy.repertoire();
     let scalars = repertoire.scalar_set();
     if let Some(packs) = repertoire.pack_set() {
-        let mut pack_names: Vec<&str> = packs.iter().map(|pack| pack.as_str()).collect();
+        let mut pack_names: Vec<&str> = packs.iter().map(|pack| pack.family()).collect();
         if !scalars.is_empty() {
             let suffix = if scalars.len() <= 3 {
                 let parts: Vec<String> = scalars.iter().map(|s| format!("+{s}")).collect();
@@ -73,9 +73,9 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
         let modified = !length_words(policy).is_empty() || bom.is_some();
         extras.extend(bom);
         let name = if modified {
-            format!("{}, modified", preset.as_str())
+            format!("{}, modified", preset.family())
         } else {
-            preset.as_str().to_owned()
+            preset.family().to_owned()
         };
         return with_parts(&name, if full { &extras } else { &[] });
     }
@@ -95,7 +95,7 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
             changed.extend(bom_change(policy, preset));
             changed.extend(extras);
         }
-        return with_parts(&format!("{}, modified", preset.as_str()), &changed);
+        return with_parts(&format!("{}, modified", preset.family()), &changed);
     }
     if rules > 0 {
         let mut parts: Vec<String> = if !full || rules > NAMED_RULES {
@@ -103,7 +103,7 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
         } else {
             policy
                 .rules()
-                .map(|(rule, action)| format!("{} {}", verb(action), rule.as_str()))
+                .map(|(rule, action)| format!("{} {}", verb(action), rule.family()))
                 .collect()
         };
         parts.extend(extras);
@@ -139,7 +139,7 @@ fn changes(policy: &Policy, preset: PresetId) -> Vec<String> {
                 .find(|(listed, _)| *listed == rule)
                 .map_or(Action::Permit, |&(_, action)| action);
             let action = policy.action(rule);
-            (action != preset_action).then(|| format!("{} {}", verb(action), rule.as_str()))
+            (action != preset_action).then(|| format!("{} {}", verb(action), rule.family()))
         })
         .collect()
 }

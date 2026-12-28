@@ -336,7 +336,7 @@ fn the_recipe_text_form_round_trips_and_only_its_canonical_spelling_parses() {
     );
     assert_eq!(
         format!("tx-experimental-1:{id}:replace=U+0003>").parse::<Recipe>(),
-        Err(RecipeError::Syntax { at: 22 })
+        Err(RecipeError::Syntax { at: 26 })
     );
     assert_eq!(
         Recipe::new(

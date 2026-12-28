@@ -326,6 +326,11 @@ enum PackIdInner {
 }
 
 /// Opaque versioned handle identifying a writing-system repertoire pack.
+///
+/// Constants such as [`PackId::LATIN_TEXT`] name the family's latest version in this build. When a
+/// v2 ships, the bare constant moves to it and `LATIN_TEXT_V1` is added for the old version.
+/// [`PackId::from_id`] is exact (for example `"latin-text@1"`), while [`PackId::resolve`] accepts
+/// either an exact versioned ID or a bare family name.
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub struct PackId(PackIdInner);
 
@@ -345,7 +350,19 @@ impl PackId {
         Self::LATIN_TEXT,
     ];
 
+    /// Exact versioned pack ID, such as `"latin-text@1"`.
     pub const fn as_str(&self) -> &'static str {
+        match self.0 {
+            PackIdInner::ArabicScript => "arabic-script@1",
+            PackIdInner::LatinText => "latin-text@1",
+            PackIdInner::GreekText => "greek-text@1",
+            PackIdInner::CyrillicText => "cyrillic-text@1",
+            PackIdInner::EastAsianText => "east-asian-text@1",
+        }
+    }
+
+    /// Bare pack family name, such as `"latin-text"`.
+    pub const fn family(&self) -> &'static str {
         match self.0 {
             PackIdInner::ArabicScript => "arabic-script",
             PackIdInner::LatinText => "latin-text",
@@ -359,10 +376,26 @@ impl PackId {
         self.0 as usize
     }
 
+    /// Look up a pack by its exact versioned ID, such as `"latin-text@1"`.
+    /// Bare names return `None`; use [`PackId::resolve`] for typed inputs.
     pub const fn from_id(id: &str) -> Option<Self> {
         let mut cursor = Self::ALL;
         while let [candidate, rest @ ..] = cursor {
             if crate::str_eq(candidate.as_str(), id) {
+                return Some(*candidate);
+            }
+            cursor = rest;
+        }
+        None
+    }
+
+    /// Resolve a typed pack selector: an exact versioned ID such as `"latin-text@1"` selects that
+    /// version, and a bare family name such as `"latin-text"` selects the latest version in this
+    /// build.
+    pub const fn resolve(id: &str) -> Option<Self> {
+        let mut cursor = Self::ALL;
+        while let [candidate, rest @ ..] = cursor {
+            if crate::str_eq(candidate.as_str(), id) || crate::str_eq(candidate.family(), id) {
                 return Some(*candidate);
             }
             cursor = rest;
