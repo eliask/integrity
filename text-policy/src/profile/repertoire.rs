@@ -952,11 +952,31 @@ impl Repertoire {
             }
         };
         let set_range = |m: &mut [u64], lo: u32, hi: u32| {
+            if lo > hi || lo >= 0x10000 {
+                return;
+            }
             let end = hi.min(0xFFFF);
-            let mut cp = lo;
-            while cp <= end {
-                set_bit(m, cp);
-                cp += 1;
+            let lo_word = (lo >> 6) as usize;
+            let hi_word = (end >> 6) as usize;
+            let lo_bit = lo & 63;
+            let hi_bit = end & 63;
+            if lo_word == hi_word {
+                let bits = (u64::MAX >> (63 - (hi_bit - lo_bit))) << lo_bit;
+                if let Some(word) = m.get_mut(lo_word) {
+                    *word |= bits;
+                }
+                return;
+            }
+            if let Some(word) = m.get_mut(lo_word) {
+                *word |= u64::MAX << lo_bit;
+            }
+            if let Some(mid) = m.get_mut(lo_word + 1..hi_word) {
+                for word in mid {
+                    *word = u64::MAX;
+                }
+            }
+            if let Some(word) = m.get_mut(hi_word) {
+                *word |= u64::MAX >> (63 - hi_bit);
             }
         };
         let tables = edition.tables();
@@ -1035,14 +1055,16 @@ impl Repertoire {
                         set_bit(mask, cp);
                     }
                 }
-                for cp in 0u32..0x10000 {
-                    let idx = (cp >> 9) as usize;
-                    if let Some(&pid) = tables.east_asian_letters_index.get(idx)
+                for block in 0usize..128 {
+                    if let Some(&pid) = tables.east_asian_letters_index.get(block)
                         && let Some(page) = tables.east_asian_letters_pages.get(usize::from(pid))
-                        && let Some(&b) = page.get(((cp >> 3) & 63) as usize)
-                        && (b & (1u8 << (cp & 7))) != 0
+                        && let Some(dst) = mask.get_mut(block * 8..block * 8 + 8)
                     {
-                        set_bit(mask, cp);
+                        for (slot, chunk) in dst.iter_mut().zip(page.chunks_exact(8)) {
+                            if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+                                *slot |= u64::from_le_bytes(arr);
+                            }
+                        }
                     }
                 }
             }

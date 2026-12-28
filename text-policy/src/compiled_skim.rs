@@ -463,6 +463,7 @@ fn try_zeroed_vec<T: Copy>(len: usize, val: T) -> Result<Vec<T>, BuildError> {
 
 /// Build a 65536-bit BMP bitmap of admitted scalars for a restricted repertoire in O(table size),
 /// delegating to [`Repertoire::fill_bmp_mask`] so membership derives from one definition.
+#[cfg(test)]
 fn build_bmp_repertoire_mask(
     edition: Edition,
     repertoire: &Repertoire,
@@ -472,7 +473,74 @@ fn build_bmp_repertoire_mask(
     Ok(mask)
 }
 
-/// Deduplicate 64-byte leaf pages with a small open-addressing hash table.
+type InternedBase = (Box<[u16; 1024]>, Vec<[u8; 64]>);
+
+/// Deduplicate 64-byte leaf pages with a small open-addressing hash table, guaranteeing that
+/// page 0 is always the all-cold page `[0u8; 64]`.
+fn intern_pages_with_zero(raw: &[u8]) -> Result<InternedBase, BuildError> {
+    let mut top_vec = try_zeroed_vec(1024, 0u16)?;
+    let mut pages: Vec<[u8; 64]> = Vec::new();
+    pages
+        .try_reserve(1)
+        .map_err(|_| BuildError::AllocationFailed)?;
+    let zero_leaf = [0u8; 64];
+    pages.push(zero_leaf);
+    // Open-addressing hash table mapping leaf FNV-1a hash -> page index (+1; 0 = empty).
+    const SLOTS: usize = 2048;
+    let mut buckets = try_zeroed_vec(SLOTS, 0u16)?;
+    let hash_leaf = |leaf: &[u8; 64]| -> u32 {
+        let mut h = 0x811C_9DC5u32;
+        for &b in leaf {
+            h ^= u32::from(b);
+            h = h.wrapping_mul(0x0100_0193);
+        }
+        h
+    };
+    let zslot = (hash_leaf(&zero_leaf) as usize) & (SLOTS - 1);
+    if let Some(b) = buckets.get_mut(zslot) {
+        *b = 1;
+    }
+    for p in 0..1024usize {
+        let Some(slice) = raw.get(p * 64..(p + 1) * 64) else {
+            break;
+        };
+        let mut leaf = [0u8; 64];
+        leaf.copy_from_slice(slice);
+        let mut slot = (hash_leaf(&leaf) as usize) & (SLOTS - 1);
+        let page_id = loop {
+            let entry = buckets.get(slot).copied().unwrap_or(0);
+            if entry == 0 {
+                let id = u16::try_from(pages.len()).unwrap_or(0);
+                if pages.len() == pages.capacity() {
+                    pages
+                        .try_reserve(1)
+                        .map_err(|_| BuildError::AllocationFailed)?;
+                }
+                pages.push(leaf);
+                if let Some(b) = buckets.get_mut(slot) {
+                    *b = id.saturating_add(1);
+                }
+                break id;
+            }
+            let existing_idx = usize::from(entry - 1);
+            if pages.get(existing_idx).is_some_and(|x| x == &leaf) {
+                break u16::try_from(existing_idx).unwrap_or(0);
+            }
+            slot = (slot + 1) & (SLOTS - 1);
+        };
+        if let Some(t) = top_vec.get_mut(p) {
+            *t = page_id;
+        }
+    }
+    let top_slice = top_vec
+        .into_boxed_slice()
+        .try_into()
+        .map_err(|_| BuildError::AllocationFailed)?;
+    Ok((top_slice, pages))
+}
+
+/// Deduplicate 64-byte leaf pages with a small open-addressing hash table (used by test oracle).
+#[cfg(test)]
 fn intern_pages(raw: &[u8]) -> Result<(Vec<u16>, Vec<[u8; 64]>), BuildError> {
     let mut top = try_zeroed_vec(1024, 0u16)?;
     let mut pages: Vec<[u8; 64]> = Vec::new();
@@ -519,7 +587,564 @@ fn intern_pages(raw: &[u8]) -> Result<(Vec<u16>, Vec<[u8; 64]>), BuildError> {
     Ok((top, pages))
 }
 
-/// Derive UTF-8 byte-range SIMD certificates strictly from the compiled BMP table `raw`.
+const KILL_RULE_COUNT: usize = crate::policy::RULE_COUNT;
+const KILL_REVIEW_MODE_BIT: usize = KILL_RULE_COUNT;
+const KILL_RESTRICTED_MARKS_BIT: usize = KILL_RULE_COUNT + 1;
+const KILL_BITS: usize = KILL_RULE_COUNT + 2;
+
+const _: () = {
+    assert!(KILL_BITS <= 64);
+};
+
+const ALL_COLD_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
+    | rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
+    | rule_bit(RuleId::SOURCE_CONTROLS_V1)
+    | rule_bit(RuleId::CR_V1)
+    | rule_bit(RuleId::LINE_BREAKS_V1)
+    | rule_bit(RuleId::TAG_PAYLOADS_V1)
+    | rule_bit(RuleId::BLANK_SUBSTITUTES_V1)
+    | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
+    | rule_bit(RuleId::SPACE_VARIANTS_V1)
+    | rule_bit(RuleId::WORD_JOINERS_V1)
+    | rule_bit(RuleId::PASTE_DEBRIS_V1)
+    | rule_bit(RuleId::INVISIBLES_V1);
+
+#[derive(Clone, Copy)]
+struct BaseCerts {
+    printable_ok: bool,
+    lf_ok: bool,
+    tab_ok: bool,
+    latin1_c3: bool,
+    cyrillic_2b: bool,
+    greek_2b: bool,
+    arabic_2b: bool,
+    cjk_han_3b: bool,
+    cjk_kana_3b: bool,
+    hangul_3b: bool,
+}
+
+impl BaseCerts {
+    fn from_raw(raw: &[u8]) -> Self {
+        let at = |cp: u32| raw.get(cp as usize).copied().unwrap_or(SKIM_COLD);
+        let all_range = |lo: u32, hi: u32, pred: &dyn Fn(u8) -> bool| -> bool {
+            (lo..=hi).all(|cp| pred(at(cp)))
+        };
+        let is_printable_ascii =
+            |a: u8| matches!(a, SKIM_SPACE | SKIM_NONWORD | SKIM_JOIN_WORD | 32..=63);
+        let is_letter_sg = |a: u8, sg: u8| {
+            a == SKIM_LETTER_BASE + sg
+                || a == SKIM_INDIC_CONS_BASE + sg
+                || a == SKIM_LETTER_DECOMP_BASE + sg
+        };
+        let is_latin_plain_or_decomp =
+            |a: u8| a == SKIM_LETTER_BASE + SG_LATIN || a == SKIM_LETTER_DECOMP_BASE + SG_LATIN;
+        let is_arab = |a: u8| is_letter_sg(a, SG_ARAB_JOIN) || is_letter_sg(a, SG_ARAB_OTHER);
+
+        Self {
+            printable_ok: all_range(0x20, 0x7E, &is_printable_ascii),
+            lf_ok: at(0x0A) == SKIM_LF,
+            tab_ok: at(0x09) == SKIM_TAB,
+            latin1_c3: all_range(0x00C0, 0x00D6, &is_latin_plain_or_decomp)
+                && all_range(0x00D8, 0x00F6, &is_latin_plain_or_decomp)
+                && all_range(0x00F8, 0x00FF, &is_latin_plain_or_decomp),
+            cyrillic_2b: all_range(0x0410, 0x044F, &|a| is_letter_sg(a, SG_CYRILLIC))
+                && is_letter_sg(at(0x0401), SG_CYRILLIC)
+                && is_letter_sg(at(0x0451), SG_CYRILLIC),
+            greek_2b: all_range(0x0391, 0x03A1, &|a| is_letter_sg(a, SG_GREEK))
+                && all_range(0x03B1, 0x03BF, &|a| is_letter_sg(a, SG_GREEK))
+                && all_range(0x03C0, 0x03C9, &|a| is_letter_sg(a, SG_GREEK)),
+            arabic_2b: all_range(0x0621, 0x063A, &is_arab)
+                && all_range(0x0641, 0x064A, &is_arab)
+                && is_arab(at(0x067E))
+                && is_arab(at(0x0686))
+                && is_arab(at(0x0698))
+                && is_arab(at(0x06A9))
+                && is_arab(at(0x06AF))
+                && is_arab(at(0x06CC)),
+            cjk_han_3b: all_range(0x4E00, 0x9FFF, &|a| is_letter_sg(a, SG_HAN)),
+            cjk_kana_3b: all_range(0x3041, 0x3096, &|a| is_letter_sg(a, SG_KANA))
+                && all_range(0x30A1, 0x30FA, &|a| is_letter_sg(a, SG_KANA)),
+            hangul_3b: all_range(0xAC00, 0xD7A3, &|a| a == SKIM_HANGUL_SYL),
+        }
+    }
+}
+
+/// Bitmask for bits `lo_bit..=hi_bit` within a single 64-bit page word (`lo_bit <= hi_bit < 64`).
+const fn word_range_mask(lo_bit: u32, hi_bit: u32) -> u64 {
+    (u64::MAX >> (63 - (hi_bit - lo_bit))) << lo_bit
+}
+
+#[inline]
+fn range_untouched(killed: &[u64; 1024], lo_page: usize, hi_page: usize) -> bool {
+    let Some(slice) = killed.get(lo_page..=hi_page) else {
+        return false;
+    };
+    slice.iter().all(|&w| w == 0)
+}
+
+#[inline]
+fn page_untouched(killed: &[u64; 1024], page: usize, mask: u64) -> bool {
+    killed.get(page).is_some_and(|&w| (w & mask) == 0)
+}
+
+/// Derive UTF-8 byte-range SIMD certificates directly from [`BaseCerts`] and the policy's
+/// `killed` BMP bitset in O(word count) time.
+fn derive_certs_fast(base: &BaseCerts, killed: &[u64; 1024], flags: &RuleFlags) -> SimdCerts {
+    const ASCII_P0: u64 = word_range_mask(0x20, 0x3F);
+    const ASCII_P1: u64 = word_range_mask(0x00, 0x3E);
+    const LATIN1_P3: u64 = !((1u64 << (0xD7 - 0xC0)) | (1u64 << (0xF7 - 0xC0)));
+    const CYRL_P16: u64 = (1u64 << 0x01) | word_range_mask(0x10, 0x3F);
+    const CYRL_P17: u64 = word_range_mask(0x00, 0x0F) | (1u64 << 0x11);
+    const GREK_P14: u64 = word_range_mask(0x11, 0x21) | word_range_mask(0x31, 0x3F);
+    const GREK_P15: u64 = word_range_mask(0x00, 0x09);
+    const ARAB_P24: u64 = word_range_mask(0x21, 0x3A);
+    const ARAB_P25: u64 = word_range_mask(0x01, 0x0A) | (1u64 << 0x3E);
+    const ARAB_P26: u64 = (1u64 << 0x06) | (1u64 << 0x18) | (1u64 << 0x29) | (1u64 << 0x2F);
+    const ARAB_P27: u64 = 1u64 << 0x0C;
+    const KANA_P193: u64 = word_range_mask(0x01, 0x3F);
+    const KANA_P194: u64 = word_range_mask(0x00, 0x16) | word_range_mask(0x21, 0x3F);
+    const KANA_P195: u64 = word_range_mask(0x00, 0x3A);
+    const HANGUL_P862: u64 = word_range_mask(0x00, 0x23);
+
+    let printable_ok = base.printable_ok
+        && page_untouched(killed, 0, ASCII_P0)
+        && page_untouched(killed, 1, ASCII_P1);
+    let ascii_prose = printable_ok && base.lf_ok && page_untouched(killed, 0, 1u64 << 0x0A);
+    let ascii_source = ascii_prose && base.tab_ok && page_untouched(killed, 0, 1u64 << 0x09);
+    let ascii_label = printable_ok;
+    let latin1_c3 = base.latin1_c3 && page_untouched(killed, 3, LATIN1_P3);
+    let cyrillic_2b = base.cyrillic_2b
+        && page_untouched(killed, 16, CYRL_P16)
+        && page_untouched(killed, 17, CYRL_P17);
+    let greek_2b = base.greek_2b
+        && page_untouched(killed, 14, GREK_P14)
+        && page_untouched(killed, 15, GREK_P15);
+    let arabic_2b = base.arabic_2b
+        && page_untouched(killed, 24, ARAB_P24)
+        && page_untouched(killed, 25, ARAB_P25)
+        && page_untouched(killed, 26, ARAB_P26)
+        && page_untouched(killed, 27, ARAB_P27);
+    let cjk_han_3b = base.cjk_han_3b && range_untouched(killed, 312, 639);
+    let cjk_kana_3b = base.cjk_kana_3b
+        && page_untouched(killed, 193, KANA_P193)
+        && page_untouched(killed, 194, KANA_P194)
+        && page_untouched(killed, 195, KANA_P195);
+    let hangul_3b = base.hangul_3b
+        && range_untouched(killed, 688, 861)
+        && page_untouched(killed, 862, HANGUL_P862);
+
+    SimdCerts {
+        ascii_prose,
+        ascii_source,
+        ascii_label,
+        latin1_c3,
+        cyrillic_2b,
+        greek_2b,
+        arabic_2b,
+        cjk_han_3b,
+        cjk_kana_3b,
+        hangul_3b,
+        reject_double_space: flags.check_repeated_sp,
+        reject_space_lf: flags.check_line_end_ws,
+        reject_outer_ws: flags.check_outer_ws,
+        reject_lf: flags.check_lf,
+        reject_blank: flags.check_blank,
+        check_mixed_script: flags.check_mixed_script,
+        check_excessive_marks: flags.check_excessive_marks,
+        check_detached_marks: flags.check_detached_marks,
+        check_nfc: flags.check_nfc,
+        check_cr: flags.check_cr,
+        backup_emoji_ascii: flags.check_emoji
+            || flags.check_invisibles
+            || flags.check_detached_marks,
+        has_prelim_repairs: flags.has_prelim_repairs,
+        repair_nfc: flags.repair_nfc,
+        allow_leading_indent: flags.review_mode && flags.check_repeated_sp && !flags.check_lf,
+    }
+}
+
+struct ModeBase {
+    top: Box<[u16; 1024]>,
+    nonzero_mask: Box<[u64; 1024]>,
+    pages: Vec<[u8; 64]>,
+    certs: BaseCerts,
+}
+
+/// Per-edition base skim tables (`check_mixed_script = false` and `true`) plus sparse per-rule
+/// kill bitsets computed once per process.
+///
+/// Any policy's compiled skim table equals `base` masked by the union of its active rules' kill
+/// bitsets (and repertoire mask, if restricted), bit for bit.
+pub(crate) struct SkimBase {
+    modes: [ModeBase; 2],
+    kill_entries: Vec<(u16, u64)>,
+    kill_ranges: [(u32, u32); KILL_BITS],
+}
+
+impl SkimBase {
+    fn for_edition(edition: Edition) -> Result<&'static Self, BuildError> {
+        let cell = edition.skim_base_cell();
+        if let Some(base) = cell.get() {
+            return Ok(base);
+        }
+        let built = Self::try_build(edition)?;
+        Ok(cell.get_or_init(|| built))
+    }
+
+    #[inline]
+    fn kills_for(&self, bit: usize) -> &[(u16, u64)] {
+        let Some(&(start, end)) = self.kill_ranges.get(bit) else {
+            return &[];
+        };
+        self.kill_entries
+            .get(start as usize..end as usize)
+            .unwrap_or(&[])
+    }
+
+    fn try_build(edition: Edition) -> Result<Self, BuildError> {
+        let unicode = edition.unicode();
+        let named = ScriptRefs::from_edition(edition);
+        let mut raw0 = try_zeroed_vec(65536, SKIM_COLD)?;
+        let mut raw1 = try_zeroed_vec(65536, SKIM_COLD)?;
+        let mut nz0_vec = try_zeroed_vec(1024, 0u64)?;
+        let mut nz1_vec = try_zeroed_vec(1024, 0u64)?;
+        let mut per_rule: Vec<Vec<(u16, u64)>> = Vec::new();
+        per_rule
+            .try_reserve_exact(KILL_BITS)
+            .map_err(|_| BuildError::AllocationFailed)?;
+        for _ in 0..KILL_BITS {
+            per_rule.push(Vec::new());
+        }
+
+        let mut letter_range: Option<(u32, u32, ScriptSet)> = None;
+        let get_letter_scripts =
+            |cache: &mut Option<(u32, u32, ScriptSet)>, ch: char| -> Option<ScriptSet> {
+                let cp = u32::from(ch);
+                if let Some((lo, hi, set)) = *cache
+                    && cp >= lo
+                    && cp <= hi
+                {
+                    return Some(set);
+                }
+                let r = unicode.letter_scripts_range(ch);
+                *cache = r;
+                r.map(|(_, _, set)| set)
+            };
+
+        for w in 0u32..1024 {
+            let base_cp = w << 6;
+            let mut page_kills = [0u64; KILL_BITS];
+            let mut page_nz0 = 0u64;
+            let mut page_nz1 = 0u64;
+            for bit in 0u32..64 {
+                let cp = base_cp + bit;
+                if (0xD800..=0xDFFF).contains(&cp) || cp == 0xFEFF {
+                    continue;
+                }
+                let Some(ch) = char::from_u32(cp) else {
+                    continue;
+                };
+                let bit_mask = 1u64 << bit;
+                let (b0, b1, kill) = if cp == 0x20 {
+                    (SKIM_SPACE, SKIM_SPACE, 0u64)
+                } else if cp == 0x0A {
+                    (
+                        SKIM_LF,
+                        SKIM_LF,
+                        rule_bit(RuleId::CONTROLS_V1) | rule_bit(RuleId::LINE_BREAKS_V1),
+                    )
+                } else if cp == 0x09 {
+                    let k = (1u64 << KILL_REVIEW_MODE_BIT)
+                        | rule_bit(RuleId::CONTROLS_V1)
+                        | rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1)
+                        | rule_bit(RuleId::LINE_END_WHITESPACE_V1)
+                        | rule_bit(RuleId::OUTER_WHITESPACE_V1)
+                        | rule_bit(RuleId::REPEATED_SPACES_V1)
+                        | rule_bit(RuleId::BLANK_V1);
+                    (SKIM_TAB, SKIM_TAB, k)
+                } else {
+                    let props = unicode.scalar_props(ch);
+                    let sc = props.scalar_classes();
+                    let mc = props.major_category();
+
+                    let (c0, c1) = if props.is_mark() {
+                        if !props.nfd_resets_mark_run()
+                            && props.nfd_mark_count() == 1
+                            && !sc.contains(bounded_unicode::ScalarClasses::CF)
+                            && !sc.contains(bounded_unicode::ScalarClasses::DEFAULT_IGNORABLE)
+                        {
+                            let sg1 = if let Some(mscripts) = unicode.mark_scripts(ch) {
+                                classify_script_group(mscripts, &named, false).or_else(|| {
+                                    let (Some(arab), Some(syrc)) = (named.arab, named.syrc) else {
+                                        return None;
+                                    };
+                                    (mscripts == ScriptSet::from_scripts(&[arab, syrc]))
+                                        .then_some(SG_ARAB_JOIN)
+                                })
+                            } else {
+                                None
+                            };
+                            let is_ext = unicode.is_grapheme_extender_props(props);
+                            let is_neutral = props.is_grapheme_neutral();
+                            if props.is_nfc_quick_check_yes() && !props.can_compose_second() {
+                                if is_ext && !is_neutral {
+                                    if props.ccc_is_zero() {
+                                        (
+                                            SKIM_SIMPLE_MARK_BASE + SG_OTHER,
+                                            sg1.map_or(SKIM_COLD, |sg| SKIM_SIMPLE_MARK_BASE + sg),
+                                        )
+                                    } else if is_indic_linker(edition, ch) {
+                                        if unicode.combining_class(ch) == 9 {
+                                            (
+                                                SKIM_VIRAMA_BASE + SG_OTHER,
+                                                sg1.map_or(SKIM_COLD, |sg| SKIM_VIRAMA_BASE + sg),
+                                            )
+                                        } else {
+                                            (SKIM_COLD, SKIM_COLD)
+                                        }
+                                    } else {
+                                        (
+                                            SKIM_ORDERED_MARK_BASE + SG_OTHER,
+                                            sg1.map_or(SKIM_COLD, |sg| SKIM_ORDERED_MARK_BASE + sg),
+                                        )
+                                    }
+                                } else if !is_ext && is_neutral && props.ccc_is_zero() {
+                                    (
+                                        SKIM_NEUTRAL_MARK,
+                                        if sg1 == Some(SG_MYMR) {
+                                            SKIM_NEUTRAL_MARK
+                                        } else {
+                                            SKIM_COLD
+                                        },
+                                    )
+                                } else {
+                                    (SKIM_COLD, SKIM_COLD)
+                                }
+                            } else if !props.has_non_hangul_decomp()
+                                && is_ext
+                                && !is_neutral
+                                && !is_indic_linker(edition, ch)
+                            {
+                                (
+                                    SKIM_COMPOSE_MARK_BASE + SG_OTHER,
+                                    sg1.map_or(SKIM_COLD, |sg| SKIM_COMPOSE_MARK_BASE + sg),
+                                )
+                            } else {
+                                (SKIM_COLD, SKIM_COLD)
+                            }
+                        } else {
+                            (SKIM_COLD, SKIM_COLD)
+                        }
+                    } else if !props.ccc_is_zero() || unicode.is_grapheme_extender_props(props) {
+                        (SKIM_COLD, SKIM_COLD)
+                    } else if (0xAC00..=0xD7A3).contains(&cp) {
+                        (SKIM_HANGUL_SYL, SKIM_HANGUL_SYL)
+                    } else {
+                        let neutral = props.is_grapheme_neutral();
+                        if !neutral
+                            && (mc != MajorCategory::Letter || !is_indic_consonant(edition, ch))
+                        {
+                            (SKIM_COLD, SKIM_COLD)
+                        } else if mc == MajorCategory::Letter {
+                            let jt = props.joining_type();
+                            if jt == JoiningType::JoinCausing {
+                                (SKIM_COLD, SKIM_COLD)
+                            } else if let Some(lscripts) = get_letter_scripts(&mut letter_range, ch)
+                                && !lscripts.is_empty()
+                            {
+                                let is_arab_only = named
+                                    .arab
+                                    .is_some_and(|a| lscripts == ScriptSet::singleton(a));
+                                let sg0 = if is_arab_only {
+                                    if matches!(jt, JoiningType::Dual | JoiningType::Left) {
+                                        Some(SG_ARAB_JOIN)
+                                    } else {
+                                        Some(SG_ARAB_OTHER)
+                                    }
+                                } else {
+                                    classify_script_group(lscripts, &named, true)
+                                };
+                                let cls = |sg: u8| {
+                                    if props.nfd_mark_count() > 0 {
+                                        SKIM_LETTER_DECOMP_BASE + sg
+                                    } else if !neutral {
+                                        SKIM_INDIC_CONS_BASE + sg
+                                    } else {
+                                        SKIM_LETTER_BASE + sg
+                                    }
+                                };
+                                let c0 = sg0.map_or(SKIM_COLD, cls);
+                                let c1 = if is_greek_without_latin_lookalike(ch) {
+                                    SKIM_GREEK_DUAL
+                                } else if is_arab_only {
+                                    c0
+                                } else {
+                                    classify_script_group(lscripts, &named, false)
+                                        .map_or(SKIM_COLD, cls)
+                                };
+                                (c0, c1)
+                            } else {
+                                (SKIM_COLD, SKIM_COLD)
+                            }
+                        } else if !neutral {
+                            (SKIM_COLD, SKIM_COLD)
+                        } else if crate::matchers::joins_word(edition, ch)
+                            && !crate::matchers::is_word_transparent(ch)
+                        {
+                            (SKIM_JOIN_WORD, SKIM_JOIN_WORD)
+                        } else {
+                            (SKIM_NONWORD, SKIM_NONWORD)
+                        }
+                    };
+
+                    if c0 == SKIM_COLD && c1 == SKIM_COLD {
+                        continue;
+                    }
+
+                    let facts = ScalarFacts::of(edition, ch);
+                    let mut k = stateless_hits(edition, ch, facts, STATELESS_RULES_MASK);
+                    k |= stateful_trigger_mask(edition, ch, facts, ALL_COLD_STATEFUL_MASK);
+                    if sc.contains(bounded_unicode::ScalarClasses::CC)
+                        || crate::matchers::context::is_line_break(ch)
+                        || is_compatibility_note(edition, ch)
+                    {
+                        k |= 1u64 << KILL_REVIEW_MODE_BIT;
+                    }
+                    let ws_or_sep = sc.contains(bounded_unicode::ScalarClasses::WHITE_SPACE)
+                        || mc == MajorCategory::Separator;
+                    if ws_or_sep || line_end_whitespace_trigger(ch, facts) {
+                        k |= rule_bit(RuleId::LINE_END_WHITESPACE_V1);
+                    }
+                    if ws_or_sep || outer_whitespace_trigger(ch, facts) {
+                        k |= rule_bit(RuleId::OUTER_WHITESPACE_V1);
+                    }
+                    if ws_or_sep || repeated_spaces_trigger(ch, facts) {
+                        k |= rule_bit(RuleId::REPEATED_SPACES_V1);
+                    }
+                    if is_blank_rendering(ch, facts) {
+                        k |= rule_bit(RuleId::BLANK_V1);
+                    }
+                    if crate::matchers::styled_exponent_trigger(ch) {
+                        k |= rule_bit(RuleId::STYLED_ALPHANUMERICS_V1);
+                    }
+                    let is_ascii_emoji_base = is_ascii_keycap_base(ch);
+                    if !is_ascii_emoji_base && unicode.is_emoji_starter(ch) {
+                        k |= rule_bit(RuleId::EMOJI_V1)
+                            | rule_bit(RuleId::INVISIBLES_V1)
+                            | rule_bit(RuleId::DETACHED_MARKS_V1);
+                    }
+                    if props.is_mark() {
+                        if cp == 0x20E3 {
+                            k |= rule_bit(RuleId::EMOJI_V1);
+                        }
+                        k |= 1u64 << KILL_RESTRICTED_MARKS_BIT;
+                    } else {
+                        if props.nfd_mark_count() > 3 {
+                            k |= rule_bit(RuleId::EXCESSIVE_MARKS_V1);
+                        }
+                        if non_nfc_trigger(edition, ch, facts) {
+                            k |= rule_bit(RuleId::NON_NFC_V1);
+                        }
+                        if mc == MajorCategory::Letter && !takes_marks(edition, ch) {
+                            k |= rule_bit(RuleId::DETACHED_MARKS_V1);
+                        }
+                    }
+                    (c0, c1, k)
+                };
+
+                if b0 != SKIM_COLD {
+                    if let Some(slot) = raw0.get_mut(cp as usize) {
+                        *slot = b0;
+                    }
+                    page_nz0 |= bit_mask;
+                }
+                if b1 != SKIM_COLD {
+                    if let Some(slot) = raw1.get_mut(cp as usize) {
+                        *slot = b1;
+                    }
+                    page_nz1 |= bit_mask;
+                }
+                let mut rem = kill;
+                while rem != 0 {
+                    let kidx = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    if let Some(pk) = page_kills.get_mut(kidx) {
+                        *pk |= bit_mask;
+                    }
+                }
+            }
+            if let Some(slot) = nz0_vec.get_mut(w as usize) {
+                *slot = page_nz0;
+            }
+            if let Some(slot) = nz1_vec.get_mut(w as usize) {
+                *slot = page_nz1;
+            }
+            let page_u16 = u16::try_from(w).unwrap_or(0);
+            for (kidx, &kmask) in page_kills.iter().enumerate() {
+                if kmask != 0
+                    && let Some(list) = per_rule.get_mut(kidx)
+                {
+                    if list.len() == list.capacity() {
+                        list.try_reserve(1)
+                            .map_err(|_| BuildError::AllocationFailed)?;
+                    }
+                    list.push((page_u16, kmask));
+                }
+            }
+        }
+
+        let certs0 = BaseCerts::from_raw(&raw0);
+        let certs1 = BaseCerts::from_raw(&raw1);
+        let (top0, pages0) = intern_pages_with_zero(&raw0)?;
+        let (top1, pages1) = intern_pages_with_zero(&raw1)?;
+        let nz0 = nz0_vec
+            .into_boxed_slice()
+            .try_into()
+            .map_err(|_| BuildError::AllocationFailed)?;
+        let nz1 = nz1_vec
+            .into_boxed_slice()
+            .try_into()
+            .map_err(|_| BuildError::AllocationFailed)?;
+
+        let total_entries: usize = per_rule.iter().map(Vec::len).sum();
+        let mut kill_entries = Vec::new();
+        kill_entries
+            .try_reserve_exact(total_entries)
+            .map_err(|_| BuildError::AllocationFailed)?;
+        let mut kill_ranges = [(0u32, 0u32); KILL_BITS];
+        for (kidx, list) in per_rule.into_iter().enumerate() {
+            let start = u32::try_from(kill_entries.len()).unwrap_or(0);
+            kill_entries.extend(list);
+            let end = u32::try_from(kill_entries.len()).unwrap_or(0);
+            if let Some(slot) = kill_ranges.get_mut(kidx) {
+                *slot = (start, end);
+            }
+        }
+
+        Ok(Self {
+            modes: [
+                ModeBase {
+                    top: top0,
+                    nonzero_mask: nz0,
+                    pages: pages0,
+                    certs: certs0,
+                },
+                ModeBase {
+                    top: top1,
+                    nonzero_mask: nz1,
+                    pages: pages1,
+                    certs: certs1,
+                },
+            ],
+            kill_entries,
+            kill_ranges,
+        })
+    }
+}
+
+/// Derive UTF-8 byte-range SIMD certificates strictly from the compiled BMP table `raw`
+/// (used by the test oracle).
+#[cfg(test)]
 fn derive_certs(raw: &[u8], flags: &RuleFlags) -> SimdCerts {
     let at = |cp: u32| raw.get(cp as usize).copied().unwrap_or(SKIM_COLD);
     let all_range =
@@ -601,8 +1226,11 @@ struct RuleFlags {
     check_detached_marks: bool,
     check_nfc: bool,
     repair_nfc: bool,
+    #[cfg(test)]
     check_styled: bool,
+    #[cfg(test)]
     check_controls_all: bool,
+    #[cfg(test)]
     check_controls_no_lf: bool,
     check_cr: bool,
     check_lf: bool,
@@ -634,8 +1262,11 @@ impl RuleFlags {
             check_detached_marks: on(RuleId::DETACHED_MARKS_V1),
             check_nfc: on(RuleId::NON_NFC_V1),
             repair_nfc,
+            #[cfg(test)]
             check_styled: on(RuleId::STYLED_ALPHANUMERICS_V1),
+            #[cfg(test)]
             check_controls_all: on(RuleId::CONTROLS_V1),
+            #[cfg(test)]
             check_controls_no_lf: on(RuleId::CONTROLS_EXCEPT_LF_V1),
             check_cr: on(RuleId::CR_V1),
             check_lf: on(RuleId::LINE_BREAKS_V1),
@@ -888,9 +1519,190 @@ impl CompiledSkim {
         Self::try_compile(edition, &Repertoire::unrestricted(), &rules, true).unwrap_or(Self::EMPTY)
     }
 
-    /// Compile any `(repertoire, rules, review_mode)` into a 2-level BMP boring-class table,
-    /// using only fallible allocations.
+    /// Compile any `(repertoire, rules, review_mode)` into a 2-level BMP boring-class table by
+    /// masking the per-edition [`SkimBase`] with the active rules' sparse kill bitsets (and the
+    /// repertoire mask, if restricted), using only fallible allocations.
     pub(crate) fn try_compile(
+        edition: Edition,
+        repertoire: &Repertoire,
+        rules: &RuleTable,
+        review_mode: bool,
+    ) -> Result<Self, BuildError> {
+        let base = SkimBase::for_edition(edition)?;
+        let flags = RuleFlags::from_rules(rules, review_mode);
+        let restricted_rep = !repertoire.is_unrestricted();
+
+        let mut active_kill_bits = 0u64;
+        for (&rule, &action) in RuleId::ALL.iter().zip(rules.iter()) {
+            if action != Action::Permit {
+                active_kill_bits |= rule_bit(rule);
+            }
+        }
+        if flags.review_mode {
+            active_kill_bits |= 1u64 << KILL_REVIEW_MODE_BIT;
+        }
+        if restricted_rep {
+            active_kill_bits |= 1u64 << KILL_RESTRICTED_MARKS_BIT;
+        }
+
+        let mut killed = [0u64; 1024];
+        let mut rem_bits = active_kill_bits;
+        while rem_bits != 0 {
+            let kidx = rem_bits.trailing_zeros() as usize;
+            rem_bits &= rem_bits - 1;
+            for &(page, mask) in base.kills_for(kidx) {
+                if let Some(slot) = killed.get_mut(usize::from(page)) {
+                    *slot |= mask;
+                }
+            }
+        }
+        if restricted_rep {
+            let mut rep_mask = [0u64; 1024];
+            repertoire.fill_bmp_mask(edition, &mut rep_mask);
+            for (dst, &allowed) in killed.iter_mut().zip(rep_mask.iter()) {
+                *dst |= !allowed;
+            }
+        }
+
+        let mode_idx = usize::from(flags.check_mixed_script);
+        let mode = match base.modes.get(mode_idx) {
+            Some(m) => m,
+            None => return Err(BuildError::AllocationFailed),
+        };
+        let certs = derive_certs_fast(&mode.certs, &killed, &flags);
+
+        let mut top = try_zeroed_vec(1024, 0u16)?;
+        let pages = if !restricted_rep {
+            let mut pages = Vec::new();
+            pages
+                .try_reserve_exact(mode.pages.len())
+                .map_err(|_| BuildError::AllocationFailed)?;
+            pages.extend_from_slice(&mode.pages);
+            for p in 0..1024usize {
+                let nz = mode.nonzero_mask.get(p).copied().unwrap_or(0);
+                let eff = killed.get(p).copied().unwrap_or(0) & nz;
+                let base_id = mode.top.get(p).copied().unwrap_or(0);
+                let id = if eff == 0 {
+                    base_id
+                } else if eff == nz {
+                    0
+                } else {
+                    let mut leaf = mode
+                        .pages
+                        .get(usize::from(base_id))
+                        .copied()
+                        .unwrap_or([0u8; 64]);
+                    let mut bits = eff;
+                    while bits != 0 {
+                        let b = bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        if let Some(slot) = leaf.get_mut(b) {
+                            *slot = SKIM_COLD;
+                        }
+                    }
+                    let new_id = u16::try_from(pages.len()).unwrap_or(0);
+                    if pages.len() == pages.capacity() {
+                        pages
+                            .try_reserve(1)
+                            .map_err(|_| BuildError::AllocationFailed)?;
+                    }
+                    pages.push(leaf);
+                    new_id
+                };
+                if let Some(slot) = top.get_mut(p) {
+                    *slot = id;
+                }
+            }
+            pages
+        } else {
+            let mut pages = Vec::new();
+            pages
+                .try_reserve(32)
+                .map_err(|_| BuildError::AllocationFailed)?;
+            pages.push([0u8; 64]);
+            let mut remap_stack = [u16::MAX; 512];
+            let mut remap_heap: Vec<u16>;
+            let remap: &mut [u16] = if mode.pages.len() <= remap_stack.len() {
+                remap_stack.get_mut(..mode.pages.len()).unwrap_or(&mut [])
+            } else {
+                remap_heap = try_zeroed_vec(mode.pages.len(), u16::MAX)?;
+                &mut remap_heap
+            };
+            if let Some(z) = remap.get_mut(0) {
+                *z = 0;
+            }
+            for p in 0..1024usize {
+                let nz = mode.nonzero_mask.get(p).copied().unwrap_or(0);
+                if nz == 0 {
+                    continue;
+                }
+                let eff = killed.get(p).copied().unwrap_or(0) & nz;
+                if eff == nz {
+                    continue;
+                }
+                let base_id = mode.top.get(p).copied().unwrap_or(0);
+                let id = if eff == 0 {
+                    let cached = remap.get(usize::from(base_id)).copied().unwrap_or(u16::MAX);
+                    if cached != u16::MAX {
+                        cached
+                    } else {
+                        let leaf = mode
+                            .pages
+                            .get(usize::from(base_id))
+                            .copied()
+                            .unwrap_or([0u8; 64]);
+                        let new_id = u16::try_from(pages.len()).unwrap_or(0);
+                        if pages.len() == pages.capacity() {
+                            pages
+                                .try_reserve(1)
+                                .map_err(|_| BuildError::AllocationFailed)?;
+                        }
+                        pages.push(leaf);
+                        if let Some(slot) = remap.get_mut(usize::from(base_id)) {
+                            *slot = new_id;
+                        }
+                        new_id
+                    }
+                } else {
+                    let mut leaf = mode
+                        .pages
+                        .get(usize::from(base_id))
+                        .copied()
+                        .unwrap_or([0u8; 64]);
+                    let mut bits = eff;
+                    while bits != 0 {
+                        let b = bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        if let Some(slot) = leaf.get_mut(b) {
+                            *slot = SKIM_COLD;
+                        }
+                    }
+                    let new_id = u16::try_from(pages.len()).unwrap_or(0);
+                    if pages.len() == pages.capacity() {
+                        pages
+                            .try_reserve(1)
+                            .map_err(|_| BuildError::AllocationFailed)?;
+                    }
+                    pages.push(leaf);
+                    new_id
+                };
+                if let Some(slot) = top.get_mut(p) {
+                    *slot = id;
+                }
+            }
+            pages
+        };
+
+        Ok(Self {
+            top: Cow::Owned(top),
+            pages: Cow::Owned(pages),
+            certs,
+        })
+    }
+
+    /// Reference single-pass BMP table compiler kept as the test oracle only.
+    #[cfg(test)]
+    pub(crate) fn try_compile_oracle(
         edition: Edition,
         repertoire: &Repertoire,
         rules: &RuleTable,
@@ -4211,6 +5023,138 @@ mod tests {
             "certs mismatch for {}",
             policy.as_str()
         );
+    }
+
+    #[test]
+    fn fast_compile_matches_oracle_bit_for_bit() {
+        let ed = Edition::U18_0_2026;
+        let assert_eq_oracle =
+            |label: &str, rep: &Repertoire, rules: &RuleTable, review_mode: bool| {
+                let oracle = CompiledSkim::try_compile_oracle(ed, rep, rules, review_mode).unwrap();
+                let fast = CompiledSkim::try_compile(ed, rep, rules, review_mode).unwrap();
+                for cp in 0u32..0x10000 {
+                    assert_eq!(
+                        fast.lookup_bmp(cp),
+                        oracle.lookup_bmp(cp),
+                        "{label}: mismatch at U+{cp:04X}"
+                    );
+                }
+                assert_eq!(fast.certs, oracle.certs, "{label}: certs mismatch");
+            };
+
+        let unres = Repertoire::unrestricted();
+        let latin = Repertoire::packs(crate::PackSet::single(crate::PackId::LATIN_TEXT_V1));
+        let empty_rules = [Action::Permit; crate::policy::RULE_COUNT];
+
+        // Empty rule set.
+        assert_eq_oracle("empty/unrestricted", &unres, &empty_rules, false);
+        assert_eq_oracle("empty/latin", &latin, &empty_rules, false);
+        assert_eq_oracle("empty/review", &unres, &empty_rules, true);
+
+        // Every rule alone (Reject, and Repair where repairable), unrestricted and restricted.
+        for &rule in RuleId::ALL {
+            let mut rules = empty_rules;
+            if let Some(slot) = rules.get_mut(rule.index()) {
+                *slot = Action::Reject;
+            }
+            assert_eq_oracle(&format!("{rule}=reject/unres"), &unres, &rules, false);
+            assert_eq_oracle(&format!("{rule}=reject/latin"), &latin, &rules, false);
+            assert_eq_oracle(&format!("{rule}=reject/review"), &unres, &rules, true);
+            if rule.descriptor().is_repairable() {
+                if let Some(slot) = rules.get_mut(rule.index()) {
+                    *slot = Action::Repair;
+                }
+                assert_eq_oracle(&format!("{rule}=repair/unres"), &unres, &rules, false);
+                assert_eq_oracle(&format!("{rule}=repair/latin"), &latin, &rules, false);
+            }
+        }
+
+        // Every preset across unrestricted, each pack, and explicit scalar spans.
+        let scalar_rep = crate::PolicyBuilder::new(ed)
+            .repertoire_scalar_range('a', 'z')
+            .repertoire_scalar_range('0', '9')
+            .repertoire_scalar('\u{00E4}')
+            .build()
+            .unwrap()
+            .repertoire()
+            .clone();
+        let pack_and_scalar = crate::PolicyBuilder::new(ed)
+            .repertoire(latin.clone())
+            .repertoire_scalar_range('\u{0391}', '\u{03A1}')
+            .build()
+            .unwrap()
+            .repertoire()
+            .clone();
+        let repertoires: Vec<(&str, Repertoire)> = vec![
+            ("unrestricted", unres.clone()),
+            ("latin", latin.clone()),
+            (
+                "greek",
+                Repertoire::packs(crate::PackSet::single(crate::PackId::GREEK_TEXT_V1)),
+            ),
+            (
+                "cyrillic",
+                Repertoire::packs(crate::PackSet::single(crate::PackId::CYRILLIC_TEXT_V1)),
+            ),
+            (
+                "arabic",
+                Repertoire::packs(crate::PackSet::single(crate::PackId::ARABIC_SCRIPT_V1)),
+            ),
+            (
+                "east-asian",
+                Repertoire::packs(crate::PackSet::single(crate::PackId::EAST_ASIAN_TEXT_V1)),
+            ),
+            ("scalar-only", scalar_rep),
+            ("pack+scalar", pack_and_scalar),
+        ];
+        for &preset in PresetId::ALL {
+            let table = preset.table();
+            for (rname, rep) in &repertoires {
+                assert_eq_oracle(&format!("{preset}/{rname}"), rep, &table, false);
+            }
+        }
+
+        // review@1.
+        let mut review_rules = empty_rules;
+        for r in crate::inspection::review::RULES {
+            if let Some(s) = review_rules.get_mut(r.index()) {
+                *s = Action::Reject;
+            }
+        }
+        assert_eq_oracle("review@1", &unres, &review_rules, true);
+
+        // 128 seeded random combinations of rules, repertoires, and review_mode.
+        let mut rng = 0x5EED_C0DE_1234_5678u64;
+        let mut next = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        for i in 0..128usize {
+            let mut rules = empty_rules;
+            let base_choice = usize::try_from(next() % 4).unwrap();
+            if let Some(preset) = PresetId::ALL.get(base_choice) {
+                rules = preset.table();
+            }
+            for &rule in RuleId::ALL {
+                let next_action = match next() % 5 {
+                    0 => Some(Action::Reject),
+                    1 if rule.descriptor().is_repairable() => Some(Action::Repair),
+                    2 => Some(Action::Permit),
+                    _ => None,
+                };
+                if let Some(action) = next_action
+                    && let Some(slot) = rules.get_mut(rule.index())
+                {
+                    *slot = action;
+                }
+            }
+            let ridx = usize::try_from(next() % (repertoires.len() as u64)).unwrap();
+            let (rname, rep) = repertoires.get(ridx).unwrap();
+            let rev = (next() & 7) == 0;
+            assert_eq_oracle(&format!("rand-{i}/{rname}/rev={rev}"), rep, &rules, rev);
+        }
     }
 
     #[test]

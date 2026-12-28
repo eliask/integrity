@@ -84,6 +84,7 @@ pub(crate) struct PolicyTables {
 pub(crate) struct InstalledEdition {
     unicode: bounded_unicode::Edition,
     tables: PolicyTables,
+    skim_base: std::sync::OnceLock<crate::compiled_skim::SkimBase>,
 }
 
 impl InstalledEdition {
@@ -124,7 +125,11 @@ impl InstalledEdition {
             tables.word_script_groups.len() < u32::BITS as usize,
             "word script groups are tracked in a u32"
         );
-        Self { unicode, tables }
+        Self {
+            unicode,
+            tables,
+            skim_base: std::sync::OnceLock::new(),
+        }
     }
 }
 
@@ -463,6 +468,12 @@ impl Edition {
 
     pub(crate) const fn tables(self) -> &'static PolicyTables {
         &self.0.tables
+    }
+
+    pub(crate) const fn skim_base_cell(
+        self,
+    ) -> &'static std::sync::OnceLock<crate::compiled_skim::SkimBase> {
+        &self.0.skim_base
     }
 }
 
