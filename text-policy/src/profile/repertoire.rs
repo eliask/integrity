@@ -150,6 +150,18 @@ impl ScalarSet {
         self.spans.is_empty()
     }
 
+    pub(crate) fn try_clone(&self) -> Result<Self, BuildError> {
+        if self.spans.is_empty() {
+            return Ok(Self::empty());
+        }
+        let mut spans = Vec::new();
+        spans
+            .try_reserve_exact(self.spans.len())
+            .map_err(|_| BuildError::AllocationFailed)?;
+        spans.extend_from_slice(&self.spans);
+        Ok(Self { spans })
+    }
+
     pub fn contains(&self, scalar: char) -> bool {
         let cp = scalar as u32;
         let idx = self.spans.partition_point(|s| (s.start as u32) <= cp);
@@ -761,6 +773,18 @@ enum RepertoireInner {
 pub struct Repertoire(RepertoireInner);
 
 impl Repertoire {
+    pub(crate) fn try_clone(&self) -> Result<Self, BuildError> {
+        match &self.0 {
+            RepertoireInner::Unrestricted => Ok(Self::unrestricted()),
+            RepertoireInner::Restricted { packs, scalars } => {
+                Ok(Self(RepertoireInner::Restricted {
+                    packs: *packs,
+                    scalars: scalars.try_clone()?,
+                }))
+            }
+        }
+    }
+
     pub const fn unrestricted() -> Self {
         Self(RepertoireInner::Unrestricted)
     }
@@ -981,12 +1005,14 @@ impl Repertoire {
         };
         let tables = edition.tables();
         if let Some(packs) = self.pack_set() {
-            for cp in 0u32..128 {
-                if let Some(ch) = char::from_u32(cp)
-                    && shared(tables, ch)
-                {
-                    set_bit(mask, cp);
-                }
+            // Direct bitmasks for ASCII scalars in `shared`: `'\n' | ' '..='@' | '['..='`' | '{'..='~'`.
+            if let Some(w0) = mask.get_mut(0) {
+                *w0 |= (1u64 << 0x0A) | (u64::MAX << 0x20);
+            }
+            if let Some(w1) = mask.get_mut(1) {
+                *w1 |= (1u64 << 0)
+                    | (((1u64 << 6) - 1) << (0x5B - 0x40))
+                    | (((1u64 << 4) - 1) << (0x7B - 0x40));
             }
             for ch in tables.shared_symbols.chars() {
                 set_bit(mask, u32::from(ch));

@@ -653,13 +653,38 @@ fn probe_7_policy_compilation_oom_sweep() {
     let (built, build_stats) = run_with_probe(None, build);
     let pinned = built.unwrap().as_str().to_owned();
     assert!(build_stats.alloc_calls > 0);
-    for nth in 0..build_stats.alloc_calls {
+    // Warmed cache-hit sweep: every allocation failure returns AllocationFailed.
+    let (hit_ok, hit_stats) = run_with_probe(None, build);
+    assert!(hit_ok.is_ok());
+    assert!(hit_stats.alloc_calls > 0);
+    for nth in 0..hit_stats.alloc_calls {
         let (res, _) = run_with_probe(Some(nth), build);
         assert!(
             matches!(res, Err(BuildError::AllocationFailed)),
-            "build fail#{nth} returned unexpected result: {res:?}"
+            "warmed build fail#{nth} returned unexpected result: {res:?}"
         );
     }
+    // Distinct cache-miss sweep: caching is optional on OOM, so each allocation failure returns
+    // either Ok (when only the cache copy failed) or Err(BuildError::AllocationFailed), never aborting.
+    let build_miss = || {
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::LABEL_V1)
+            .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_TEXT_V1)))
+            .action(RuleId::EMOJI_V1, Action::Reject)
+            .build()
+    };
+    let (miss_ok, miss_stats) = run_with_probe(None, build_miss);
+    assert!(miss_ok.is_ok());
+    let mut miss_ooms = 0usize;
+    for nth in 0..miss_stats.alloc_calls {
+        let (res, _) = run_with_probe(Some(nth), build_miss);
+        match res {
+            Ok(_) => {}
+            Err(BuildError::AllocationFailed) => miss_ooms += 1,
+            Err(other) => panic!("miss build fail#{nth} returned unexpected result: {other:?}"),
+        }
+    }
+    assert!(miss_ooms > 0);
 
     // Reading a policy string under an allocation failure fails with `AllocationFailed`.
     fn sweep_reads(form: &str, read: impl Fn() -> Result<Policy, PolicyStringError>) {

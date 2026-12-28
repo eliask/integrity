@@ -247,14 +247,42 @@ impl RuleId {
     }
 
     pub const fn from_id(id: &str) -> Option<Self> {
-        let mut cursor = Self::ALL;
-        while let [candidate, rest @ ..] = cursor {
-            if crate::str_eq(candidate.as_str(), id) {
-                return Some(*candidate);
-            }
-            cursor = rest;
+        match id.as_bytes() {
+            b"bidi-controls@1" => Some(Self::BIDI_CONTROLS_V1),
+            b"blank-substitutes@1" => Some(Self::BLANK_SUBSTITUTES_V1),
+            b"blank@1" => Some(Self::BLANK_V1),
+            b"controls-except-lf@1" => Some(Self::CONTROLS_EXCEPT_LF_V1),
+            b"controls-except-tab-lf@1" => Some(Self::CONTROLS_EXCEPT_TAB_LF_V1),
+            b"controls@1" => Some(Self::CONTROLS_V1),
+            b"cr@1" => Some(Self::CR_V1),
+            b"detached-marks@1" => Some(Self::DETACHED_MARKS_V1),
+            b"direction-marks@1" => Some(Self::DIRECTION_MARKS_V1),
+            b"emoji@1" => Some(Self::EMOJI_V1),
+            b"excessive-marks@1" => Some(Self::EXCESSIVE_MARKS_V1),
+            b"hyphen-variants@1" => Some(Self::HYPHEN_VARIANTS_V1),
+            b"invisibles@1" => Some(Self::INVISIBLES_V1),
+            b"latin-ligatures@1" => Some(Self::LATIN_LIGATURES_V1),
+            b"line-breaks@1" => Some(Self::LINE_BREAKS_V1),
+            b"line-end-whitespace@1" => Some(Self::LINE_END_WHITESPACE_V1),
+            b"mixed-script-words@1" => Some(Self::MIXED_SCRIPT_WORDS_V1),
+            b"non-nfc@1" => Some(Self::NON_NFC_V1),
+            b"nonstandard-separators@1" => Some(Self::NONSTANDARD_SEPARATORS_V1),
+            b"object-replacements@1" => Some(Self::OBJECT_REPLACEMENTS_V1),
+            b"outer-whitespace@1" => Some(Self::OUTER_WHITESPACE_V1),
+            b"paste-debris@1" => Some(Self::PASTE_DEBRIS_V1),
+            b"private-use@1" => Some(Self::PRIVATE_USE_V1),
+            b"repeated-spaces@1" => Some(Self::REPEATED_SPACES_V1),
+            b"replacement-characters@1" => Some(Self::REPLACEMENT_CHARACTERS_V1),
+            b"soft-hyphens@1" => Some(Self::SOFT_HYPHENS_V1),
+            b"source-controls@1" => Some(Self::SOURCE_CONTROLS_V1),
+            b"space-variants@1" => Some(Self::SPACE_VARIANTS_V1),
+            b"styled-alphanumerics@1" => Some(Self::STYLED_ALPHANUMERICS_V1),
+            b"tag-payloads@1" => Some(Self::TAG_PAYLOADS_V1),
+            b"unassigned@1" => Some(Self::UNASSIGNED_V1),
+            b"width-forms@1" => Some(Self::WIDTH_FORMS_V1),
+            b"word-joiners@1" => Some(Self::WORD_JOINERS_V1),
+            _ => None,
         }
-        None
     }
 
     pub(crate) const fn descriptor(&self) -> &'static RuleDescriptor {

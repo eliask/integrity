@@ -248,6 +248,20 @@ impl<'a> Token<'a> {
         })
     }
 
+    fn split_once_char(self, sep: char) -> Option<(Self, Self)> {
+        let (left, right) = self.text.split_once(sep)?;
+        Some((
+            Token {
+                text: left,
+                start: self.start,
+            },
+            Token {
+                text: right,
+                start: self.start + left.len() + sep.len_utf8(),
+            },
+        ))
+    }
+
     fn split_once(self, sep: &str) -> Option<(Self, Self)> {
         let (left, right) = self.text.split_once(sep)?;
         Some((
@@ -302,33 +316,63 @@ impl Setting {
 }
 
 /// The settings of a policy, sorted by key in ASCII order.
+/// Merges the already-sorted `RULES_BY_ID` with the up-to-5 non-rule keys in ASCII order
+/// (`bom`, `bytes`, `graphemes`, `scalars`, `utf16`) without running a general sort.
 fn settings(rules: &RuleTable, limits: &Limits, bom: BomMode) -> ([Setting; MAX_SETTINGS], usize) {
-    let mut items = [Setting::Bom; MAX_SETTINGS];
-    let mut len = 0;
-    let mut push = |setting| {
-        if let Some(slot) = items.get_mut(len) {
-            *slot = setting;
-            len += 1;
+    let mut extras = [Setting::Bom; 5];
+    let mut extra_len = 0usize;
+    let mut push_extra = |s| {
+        if let Some(slot) = extras.get_mut(extra_len) {
+            *slot = s;
+            extra_len += 1;
         }
     };
-    for rule in RULES_BY_ID {
-        let action = rules.get(rule.index()).copied().unwrap_or_default();
-        if action != Action::Permit {
-            push(Setting::Rule(rule, action));
-        }
+    if matches!(bom, BomMode::StripEncodedSignature) {
+        push_extra(Setting::Bom);
     }
-    for unit in Unit::ALL {
+    for unit in [
+        Unit::Bytes,
+        Unit::Graphemes,
+        Unit::Scalars,
+        Unit::Utf16Units,
+    ] {
         let bounds = limits.get(unit);
         if !bounds.is_empty() {
-            push(Setting::Limit(unit, bounds));
+            push_extra(Setting::Limit(unit, bounds));
         }
     }
-    match bom {
-        BomMode::Text => {}
-        BomMode::StripEncodedSignature => push(Setting::Bom),
+
+    let mut items = [Setting::Bom; MAX_SETTINGS];
+    let mut len = 0usize;
+    let mut ei = 0usize;
+    for rule in RULES_BY_ID {
+        let action = rules.get(rule.index()).copied().unwrap_or_default();
+        if action == Action::Permit {
+            continue;
+        }
+        let rkey = rule.as_str();
+        while let Some(&extra) = extras.get(ei).filter(|_| ei < extra_len) {
+            if extra.key() < rkey {
+                if let Some(slot) = items.get_mut(len) {
+                    *slot = extra;
+                    len += 1;
+                }
+                ei += 1;
+            } else {
+                break;
+            }
+        }
+        if let Some(slot) = items.get_mut(len) {
+            *slot = Setting::Rule(rule, action);
+            len += 1;
+        }
     }
-    if let Some(sorted) = items.get_mut(..len) {
-        sorted.sort_unstable_by(|a, b| a.key().cmp(b.key()));
+    while ei < extra_len {
+        if let (Some(&extra), Some(slot)) = (extras.get(ei), items.get_mut(len)) {
+            *slot = extra;
+            len += 1;
+        }
+        ei += 1;
     }
     (items, len)
 }
@@ -468,7 +512,13 @@ impl<'a> Expect<'a> {
 
 impl fmt::Write for Expect<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        for byte in s.bytes() {
+        let bytes = s.as_bytes();
+        let end = self.pos.saturating_add(bytes.len());
+        if self.first_difference.is_none() && self.expected.get(self.pos..end) == Some(bytes) {
+            self.pos = end;
+            return Ok(());
+        }
+        for &byte in bytes {
             if self.first_difference.is_none() && self.expected.get(self.pos) != Some(&byte) {
                 self.first_difference = Some(self.pos);
             }
@@ -572,9 +622,24 @@ fn build_error(error: BuildError) -> PolicyStringErrorKind {
 
 type Sections<'a> = (Token<'a>, [Option<Token<'a>>; 6], usize);
 
-/// Check the alphabet and split the input into its `:`-separated sections.
+/// Check the alphabet and split the input into its `:`-separated sections in a single pass.
 fn sections(input: &[u8]) -> Result<Sections<'_>, PolicyStringError> {
-    if let Some(pos) = input.iter().position(|&b| !is_alphabet(b)) {
+    let mut colon_pos = [0usize; 5];
+    let mut colons = 0usize;
+    let mut bad_pos: Option<usize> = None;
+    for (i, &b) in input.iter().enumerate() {
+        if !is_alphabet(b) {
+            bad_pos = Some(i);
+            break;
+        }
+        if b == b':' {
+            if let Some(slot) = colon_pos.get_mut(colons) {
+                *slot = i;
+            }
+            colons += 1;
+        }
+    }
+    if let Some(pos) = bad_pos {
         let found = input
             .get(pos..)
             .and_then(|rest| rest.utf8_chunks().next())
@@ -604,12 +669,34 @@ fn sections(input: &[u8]) -> Result<Sections<'_>, PolicyStringError> {
     let text = std::str::from_utf8(input).unwrap_or_default();
     let whole = Token { text, start: 0 };
     let mut found: [Option<Token<'_>>; 6] = [None; 6];
-    let mut count = 0;
-    for section in whole.split(':') {
-        if let Some(slot) = found.get_mut(count) {
-            *slot = Some(section);
+    let count = colons + 1;
+    let stored = colons.min(colon_pos.len());
+    let mut start = 0usize;
+    for idx in 0..stored {
+        let end = colon_pos.get(idx).copied().unwrap_or(text.len());
+        if let Some(slot) = found.get_mut(idx) {
+            *slot = Some(Token {
+                text: text.get(start..end).unwrap_or_default(),
+                start,
+            });
         }
-        count += 1;
+        start = end + 1;
+    }
+    if stored < found.len() {
+        let end = if colons > colon_pos.len() {
+            // Find end of the 6th section when there are >6 sections.
+            text.get(start..)
+                .and_then(|rest| rest.find(':').map(|off| start + off))
+                .unwrap_or(text.len())
+        } else {
+            text.len()
+        };
+        if let Some(slot) = found.get_mut(stored) {
+            *slot = Some(Token {
+                text: text.get(start..end).unwrap_or_default(),
+                start,
+            });
+        }
     }
     Ok((whole, found, count))
 }
@@ -861,7 +948,7 @@ fn parse_settings(
     let mut previous: Option<&str> = None;
     for setting in token.split(',') {
         let (key, value) = setting
-            .split_once("=")
+            .split_once_char('=')
             .ok_or_else(|| setting.syntax("a KEY=VALUE setting"))?;
         // A short form takes its settings in any order, each key once; a pin spells them sorted.
         let repeated = match form {
@@ -1034,8 +1121,15 @@ fn parse_pinned(input: &[u8]) -> Result<Policy, PolicyStringError> {
             section_at(body, at),
         ));
     }
-    Policy::from_parts(edition, repertoire, parsed.rules, parsed.limits, parsed.bom)
-        .map_err(|error| whole.error(build_error(error)))
+    Policy::from_parts_with_pinned(
+        edition,
+        repertoire,
+        parsed.rules,
+        parsed.limits,
+        parsed.bom,
+        Some(whole.text),
+    )
+    .map_err(|error| whole.error(build_error(error)))
 }
 
 fn parse_short(input: &[u8], edition: Edition) -> Result<Policy, PolicyStringError> {

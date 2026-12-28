@@ -660,6 +660,17 @@ impl Policy {
         limits: Limits,
         bom: BomMode,
     ) -> Result<Self, BuildError> {
+        Self::from_parts_with_pinned(edition, repertoire, rules, limits, bom, None)
+    }
+
+    pub(crate) fn from_parts_with_pinned(
+        edition: Edition,
+        repertoire: Repertoire,
+        rules: RuleTable,
+        limits: Limits,
+        bom: BomMode,
+        known_pinned: Option<&str>,
+    ) -> Result<Self, BuildError> {
         #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
         let static_pinned: Option<&'static str> = if edition == Edition::U18_0_2026
             && repertoire.is_unrestricted()
@@ -680,14 +691,15 @@ impl Policy {
         #[cfg(not(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data")))]
         let static_pinned: Option<&'static str> = None;
 
-        let pinned = match static_pinned {
-            Some(s) => std::borrow::Cow::Borrowed(s),
-            None => std::borrow::Cow::Owned(
-                crate::policy_string::format_pinned(edition, &repertoire, &rules, &limits, bom)
-                    .map_err(|_| BuildError::AllocationFailed)?,
-            ),
-        };
-        let plan = CompiledPlan::new(edition, &repertoire, &rules, &limits, bom)?;
+        let (plan, pinned) = CompiledPlan::new_with_pinned(
+            edition,
+            &repertoire,
+            &rules,
+            &limits,
+            bom,
+            static_pinned,
+            known_pinned,
+        )?;
         Ok(Self {
             edition,
             repertoire,

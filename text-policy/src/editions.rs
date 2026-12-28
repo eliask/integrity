@@ -85,6 +85,7 @@ pub(crate) struct InstalledEdition {
     unicode: bounded_unicode::Edition,
     tables: PolicyTables,
     skim_base: std::sync::OnceLock<crate::compiled_skim::SkimBase>,
+    plan_cache: std::sync::Mutex<crate::profile::PlanCache>,
 }
 
 impl InstalledEdition {
@@ -129,6 +130,7 @@ impl InstalledEdition {
             unicode,
             tables,
             skim_base: std::sync::OnceLock::new(),
+            plan_cache: std::sync::Mutex::new(crate::profile::PlanCache::new()),
         }
     }
 }
@@ -474,6 +476,10 @@ impl Edition {
         self,
     ) -> &'static std::sync::OnceLock<crate::compiled_skim::SkimBase> {
         &self.0.skim_base
+    }
+
+    pub(crate) const fn plan_cache(self) -> &'static std::sync::Mutex<crate::profile::PlanCache> {
+        &self.0.plan_cache
     }
 }
 

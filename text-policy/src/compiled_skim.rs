@@ -321,14 +321,15 @@ pub(crate) const SCRIPT_COMPAT: [u32; SG_COUNT] = {
 #[derive(Clone)]
 pub(crate) struct CompiledSkim {
     pub(crate) top: Cow<'static, [u16]>,
-    pub(crate) pages: Cow<'static, [[u8; 64]]>,
+    pub(crate) base_pages: &'static [[u8; 64]],
+    pub(crate) extra_pages: Vec<[u8; 64]>,
     pub(crate) certs: SimdCerts,
 }
 
 impl std::fmt::Debug for CompiledSkim {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CompiledSkim")
-            .field("pages", &self.pages.len())
+            .field("pages", &(self.base_pages.len() + self.extra_pages.len()))
             .field("certs", &self.certs)
             .finish()
     }
@@ -685,6 +686,93 @@ fn range_untouched(killed: &[u64; 1024], lo_page: usize, hi_page: usize) -> bool
 #[inline]
 fn page_untouched(killed: &[u64; 1024], page: usize, mask: u64) -> bool {
     killed.get(page).is_some_and(|&w| (w & mask) == 0)
+}
+
+#[inline]
+fn range_all_alive(alive: &[u64; 1024], lo_page: usize, hi_page: usize) -> bool {
+    let Some(slice) = alive.get(lo_page..=hi_page) else {
+        return false;
+    };
+    slice.iter().all(|&w| w == u64::MAX)
+}
+
+#[inline]
+fn page_all_alive(alive: &[u64; 1024], page: usize, mask: u64) -> bool {
+    alive.get(page).is_some_and(|&w| (w & mask) == mask)
+}
+
+/// Cert derivation over an `alive` bitset (`1` = still boring) used for restricted repertoires.
+fn derive_certs_fast_alive(base: &BaseCerts, alive: &[u64; 1024], flags: &RuleFlags) -> SimdCerts {
+    const ASCII_P0: u64 = word_range_mask(0x20, 0x3F);
+    const ASCII_P1: u64 = word_range_mask(0x00, 0x3E);
+    const LATIN1_P3: u64 = !((1u64 << (0xD7 - 0xC0)) | (1u64 << (0xF7 - 0xC0)));
+    const CYRL_P16: u64 = (1u64 << 0x01) | word_range_mask(0x10, 0x3F);
+    const CYRL_P17: u64 = word_range_mask(0x00, 0x0F) | (1u64 << 0x11);
+    const GREK_P14: u64 = word_range_mask(0x11, 0x21) | word_range_mask(0x31, 0x3F);
+    const GREK_P15: u64 = word_range_mask(0x00, 0x09);
+    const ARAB_P24: u64 = word_range_mask(0x21, 0x3A);
+    const ARAB_P25: u64 = word_range_mask(0x01, 0x0A) | (1u64 << 0x3E);
+    const ARAB_P26: u64 = (1u64 << 0x06) | (1u64 << 0x18) | (1u64 << 0x29) | (1u64 << 0x2F);
+    const ARAB_P27: u64 = 1u64 << 0x0C;
+    const KANA_P193: u64 = word_range_mask(0x01, 0x3F);
+    const KANA_P194: u64 = word_range_mask(0x00, 0x16) | word_range_mask(0x21, 0x3F);
+    const KANA_P195: u64 = word_range_mask(0x00, 0x3A);
+    const HANGUL_P862: u64 = word_range_mask(0x00, 0x23);
+
+    let printable_ok = base.printable_ok
+        && page_all_alive(alive, 0, ASCII_P0)
+        && page_all_alive(alive, 1, ASCII_P1);
+    let ascii_prose = printable_ok && base.lf_ok && page_all_alive(alive, 0, 1u64 << 0x0A);
+    let ascii_source = ascii_prose && base.tab_ok && page_all_alive(alive, 0, 1u64 << 0x09);
+    let ascii_label = printable_ok;
+    let latin1_c3 = base.latin1_c3 && page_all_alive(alive, 3, LATIN1_P3);
+    let cyrillic_2b = base.cyrillic_2b
+        && page_all_alive(alive, 16, CYRL_P16)
+        && page_all_alive(alive, 17, CYRL_P17);
+    let greek_2b =
+        base.greek_2b && page_all_alive(alive, 14, GREK_P14) && page_all_alive(alive, 15, GREK_P15);
+    let arabic_2b = base.arabic_2b
+        && page_all_alive(alive, 24, ARAB_P24)
+        && page_all_alive(alive, 25, ARAB_P25)
+        && page_all_alive(alive, 26, ARAB_P26)
+        && page_all_alive(alive, 27, ARAB_P27);
+    let cjk_han_3b = base.cjk_han_3b && range_all_alive(alive, 312, 639);
+    let cjk_kana_3b = base.cjk_kana_3b
+        && page_all_alive(alive, 193, KANA_P193)
+        && page_all_alive(alive, 194, KANA_P194)
+        && page_all_alive(alive, 195, KANA_P195);
+    let hangul_3b = base.hangul_3b
+        && range_all_alive(alive, 688, 861)
+        && page_all_alive(alive, 862, HANGUL_P862);
+
+    SimdCerts {
+        ascii_prose,
+        ascii_source,
+        ascii_label,
+        latin1_c3,
+        cyrillic_2b,
+        greek_2b,
+        arabic_2b,
+        cjk_han_3b,
+        cjk_kana_3b,
+        hangul_3b,
+        reject_double_space: flags.check_repeated_sp,
+        reject_space_lf: flags.check_line_end_ws,
+        reject_outer_ws: flags.check_outer_ws,
+        reject_lf: flags.check_lf,
+        reject_blank: flags.check_blank,
+        check_mixed_script: flags.check_mixed_script,
+        check_excessive_marks: flags.check_excessive_marks,
+        check_detached_marks: flags.check_detached_marks,
+        check_nfc: flags.check_nfc,
+        check_cr: flags.check_cr,
+        backup_emoji_ascii: flags.check_emoji
+            || flags.check_invisibles
+            || flags.check_detached_marks,
+        has_prelim_repairs: flags.has_prelim_repairs,
+        repair_nfc: flags.repair_nfc,
+        allow_leading_indent: flags.review_mode && flags.check_repeated_sp && !flags.check_lf,
+    }
 }
 
 /// Derive UTF-8 byte-range SIMD certificates directly from [`BaseCerts`] and the policy's
@@ -1347,13 +1435,22 @@ impl SkimState {
 }
 
 impl CompiledSkim {
+    #[inline(always)]
+    fn page(&self, page_idx: usize) -> Option<&[u8; 64]> {
+        let base_len = self.base_pages.len();
+        if page_idx < base_len {
+            self.base_pages.get(page_idx)
+        } else {
+            self.extra_pages.get(page_idx - base_len)
+        }
+    }
+
     /// Fast 2-level paged BMP lookup (`cp < 0x10000`).
     #[inline(always)]
     pub(crate) fn lookup_bmp(&self, cp: u32) -> u8 {
         debug_assert!(cp < 0x10000);
         let page_idx = self.top.get((cp >> 6) as usize).copied().unwrap_or(0) as usize;
-        self.pages
-            .get(page_idx)
+        self.page(page_idx)
             .and_then(|page| page.get((cp & 0x3F) as usize))
             .copied()
             .unwrap_or(SKIM_COLD)
@@ -1362,7 +1459,8 @@ impl CompiledSkim {
     /// All-cold empty table requiring zero allocation (used on OOM fallback for review).
     pub(crate) const EMPTY: Self = Self {
         top: Cow::Borrowed(&[]),
-        pages: Cow::Borrowed(&[]),
+        base_pages: &[],
+        extra_pages: Vec::new(),
         certs: SimdCerts {
             ascii_prose: false,
             ascii_source: false,
@@ -1409,7 +1507,6 @@ impl CompiledSkim {
                 PresetId::SOURCE_V1 => (tables.skim_source_top, flags),
             };
             if let Some(top_slice) = top {
-                let pages = Cow::Borrowed(tables.skim_pages);
                 let top_cow = Cow::Borrowed(top_slice);
                 // Derive certs from the static preset flags directly (verified identical to raw
                 // derivation in unit tests).
@@ -1447,7 +1544,8 @@ impl CompiledSkim {
                 }
                 return Ok(Self {
                     top: top_cow,
-                    pages,
+                    base_pages: tables.skim_pages,
+                    extra_pages: Vec::new(),
                     certs: raw_certs,
                 });
             }
@@ -1486,7 +1584,8 @@ impl CompiledSkim {
                 let flags = RuleFlags::from_rules(&rules, true);
                 return Self {
                     top: Cow::Borrowed(top_slice),
-                    pages: Cow::Borrowed(tables.skim_pages),
+                    base_pages: tables.skim_pages,
+                    extra_pages: Vec::new(),
                     certs: SimdCerts {
                         ascii_prose: true,
                         ascii_source: false,
@@ -1519,9 +1618,38 @@ impl CompiledSkim {
         Self::try_compile(edition, &Repertoire::unrestricted(), &rules, true).unwrap_or(Self::EMPTY)
     }
 
+    /// Fallibly clone this compiled skim table without panicking on OOM.
+    pub(crate) fn try_clone(&self) -> Result<Self, BuildError> {
+        let top = match &self.top {
+            Cow::Borrowed(s) => Cow::Borrowed(*s),
+            Cow::Owned(v) => {
+                let mut copy = Vec::new();
+                copy.try_reserve_exact(v.len())
+                    .map_err(|_| BuildError::AllocationFailed)?;
+                copy.extend_from_slice(v);
+                Cow::Owned(copy)
+            }
+        };
+        let extra_pages = if self.extra_pages.is_empty() {
+            Vec::new()
+        } else {
+            let mut copy = Vec::new();
+            copy.try_reserve_exact(self.extra_pages.len())
+                .map_err(|_| BuildError::AllocationFailed)?;
+            copy.extend_from_slice(&self.extra_pages);
+            copy
+        };
+        Ok(Self {
+            top,
+            base_pages: self.base_pages,
+            extra_pages,
+            certs: self.certs,
+        })
+    }
+
     /// Compile any `(repertoire, rules, review_mode)` into a 2-level BMP boring-class table by
     /// masking the per-edition [`SkimBase`] with the active rules' sparse kill bitsets (and the
-    /// repertoire mask, if restricted), using only fallible allocations.
+    /// repertoire mask, if restricted), sharing unmodified leaf pages directly from `SkimBase`.
     pub(crate) fn try_compile(
         edition: Edition,
         repertoire: &Repertoire,
@@ -1545,131 +1673,112 @@ impl CompiledSkim {
             active_kill_bits |= 1u64 << KILL_RESTRICTED_MARKS_BIT;
         }
 
-        let mut killed = [0u64; 1024];
-        let mut rem_bits = active_kill_bits;
-        while rem_bits != 0 {
-            let kidx = rem_bits.trailing_zeros() as usize;
-            rem_bits &= rem_bits - 1;
-            for &(page, mask) in base.kills_for(kidx) {
-                if let Some(slot) = killed.get_mut(usize::from(page)) {
-                    *slot |= mask;
-                }
-            }
-        }
-        if restricted_rep {
-            let mut rep_mask = [0u64; 1024];
-            repertoire.fill_bmp_mask(edition, &mut rep_mask);
-            for (dst, &allowed) in killed.iter_mut().zip(rep_mask.iter()) {
-                *dst |= !allowed;
-            }
-        }
-
         let mode_idx = usize::from(flags.check_mixed_script);
         let mode = match base.modes.get(mode_idx) {
             Some(m) => m,
             None => return Err(BuildError::AllocationFailed),
         };
-        let certs = derive_certs_fast(&mode.certs, &killed, &flags);
+        let base_pages: &'static [[u8; 64]] = mode.pages.as_slice();
+        let base_len = base_pages.len();
+        let mut extra_pages: Vec<[u8; 64]> = Vec::new();
 
-        let mut top = try_zeroed_vec(1024, 0u16)?;
-        let pages = if !restricted_rep {
-            let mut pages = Vec::new();
-            pages
-                .try_reserve_exact(mode.pages.len())
-                .map_err(|_| BuildError::AllocationFailed)?;
-            pages.extend_from_slice(&mode.pages);
-            for p in 0..1024usize {
-                let nz = mode.nonzero_mask.get(p).copied().unwrap_or(0);
-                let eff = killed.get(p).copied().unwrap_or(0) & nz;
-                let base_id = mode.top.get(p).copied().unwrap_or(0);
-                let id = if eff == 0 {
-                    base_id
-                } else if eff == nz {
-                    0
-                } else {
-                    let mut leaf = mode
-                        .pages
-                        .get(usize::from(base_id))
-                        .copied()
-                        .unwrap_or([0u8; 64]);
-                    let mut bits = eff;
-                    while bits != 0 {
-                        let b = bits.trailing_zeros() as usize;
-                        bits &= bits - 1;
-                        if let Some(slot) = leaf.get_mut(b) {
-                            *slot = SKIM_COLD;
-                        }
+        let (top, certs) = if !restricted_rep {
+            let mut killed = [0u64; 1024];
+            let mut dirty = [0u64; 16];
+            let mut rem_bits = active_kill_bits;
+            while rem_bits != 0 {
+                let kidx = rem_bits.trailing_zeros() as usize;
+                rem_bits &= rem_bits - 1;
+                for &(page, mask) in base.kills_for(kidx) {
+                    let p = usize::from(page);
+                    if let Some(slot) = killed.get_mut(p) {
+                        *slot |= mask;
                     }
-                    let new_id = u16::try_from(pages.len()).unwrap_or(0);
-                    if pages.len() == pages.capacity() {
-                        pages
-                            .try_reserve(1)
-                            .map_err(|_| BuildError::AllocationFailed)?;
+                    if let Some(d) = dirty.get_mut(p >> 6) {
+                        *d |= 1u64 << (p & 63);
                     }
-                    pages.push(leaf);
-                    new_id
-                };
-                if let Some(slot) = top.get_mut(p) {
-                    *slot = id;
                 }
             }
-            pages
-        } else {
-            let mut pages = Vec::new();
-            pages
-                .try_reserve(32)
+            let certs = derive_certs_fast(&mode.certs, &killed, &flags);
+            let mut top = Vec::new();
+            top.try_reserve_exact(1024)
                 .map_err(|_| BuildError::AllocationFailed)?;
-            pages.push([0u8; 64]);
-            let mut remap_stack = [u16::MAX; 512];
-            let mut remap_heap: Vec<u16>;
-            let remap: &mut [u16] = if mode.pages.len() <= remap_stack.len() {
-                remap_stack.get_mut(..mode.pages.len()).unwrap_or(&mut [])
-            } else {
-                remap_heap = try_zeroed_vec(mode.pages.len(), u16::MAX)?;
-                &mut remap_heap
-            };
-            if let Some(z) = remap.get_mut(0) {
-                *z = 0;
-            }
-            for p in 0..1024usize {
-                let nz = mode.nonzero_mask.get(p).copied().unwrap_or(0);
-                if nz == 0 {
-                    continue;
-                }
-                let eff = killed.get(p).copied().unwrap_or(0) & nz;
-                if eff == nz {
-                    continue;
-                }
-                let base_id = mode.top.get(p).copied().unwrap_or(0);
-                let id = if eff == 0 {
-                    let cached = remap.get(usize::from(base_id)).copied().unwrap_or(u16::MAX);
-                    if cached != u16::MAX {
-                        cached
+            top.extend_from_slice(&*mode.top);
+            for (dw_idx, &dw) in dirty.iter().enumerate() {
+                let mut rem = dw;
+                while rem != 0 {
+                    let bit = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    let p = (dw_idx << 6) + bit;
+                    let nz = mode.nonzero_mask.get(p).copied().unwrap_or(0);
+                    let eff = killed.get(p).copied().unwrap_or(0) & nz;
+                    if eff == 0 {
+                        continue;
+                    }
+                    let id = if eff == nz {
+                        0
                     } else {
-                        let leaf = mode
-                            .pages
+                        let base_id = mode.top.get(p).copied().unwrap_or(0);
+                        let mut leaf = base_pages
                             .get(usize::from(base_id))
                             .copied()
                             .unwrap_or([0u8; 64]);
-                        let new_id = u16::try_from(pages.len()).unwrap_or(0);
-                        if pages.len() == pages.capacity() {
-                            pages
+                        let mut bits = eff;
+                        while bits != 0 {
+                            let b = bits.trailing_zeros() as usize;
+                            bits &= bits - 1;
+                            if let Some(slot) = leaf.get_mut(b) {
+                                *slot = SKIM_COLD;
+                            }
+                        }
+                        let new_id = u16::try_from(base_len + extra_pages.len()).unwrap_or(0);
+                        if extra_pages.len() == extra_pages.capacity() {
+                            extra_pages
                                 .try_reserve(1)
                                 .map_err(|_| BuildError::AllocationFailed)?;
                         }
-                        pages.push(leaf);
-                        if let Some(slot) = remap.get_mut(usize::from(base_id)) {
-                            *slot = new_id;
-                        }
+                        extra_pages.push(leaf);
                         new_id
+                    };
+                    if let Some(slot) = top.get_mut(p) {
+                        *slot = id;
                     }
+                }
+            }
+            (top, certs)
+        } else {
+            let mut alive = [0u64; 1024];
+            repertoire.fill_bmp_mask(edition, &mut alive);
+            let mut rem_bits = active_kill_bits;
+            while rem_bits != 0 {
+                let kidx = rem_bits.trailing_zeros() as usize;
+                rem_bits &= rem_bits - 1;
+                for &(page, mask) in base.kills_for(kidx) {
+                    if let Some(slot) = alive.get_mut(usize::from(page)) {
+                        *slot &= !mask;
+                    }
+                }
+            }
+            let certs = derive_certs_fast_alive(&mode.certs, &alive, &flags);
+            let mut top = try_zeroed_vec(1024, 0u16)?;
+            for (p, &a) in alive.iter().enumerate() {
+                if a == 0 {
+                    continue;
+                }
+                let nz = mode.nonzero_mask.get(p).copied().unwrap_or(0);
+                let surviving = a & nz;
+                if surviving == 0 {
+                    continue;
+                }
+                let base_id = mode.top.get(p).copied().unwrap_or(0);
+                let id = if surviving == nz {
+                    base_id
                 } else {
-                    let mut leaf = mode
-                        .pages
+                    let mut leaf = base_pages
                         .get(usize::from(base_id))
                         .copied()
                         .unwrap_or([0u8; 64]);
-                    let mut bits = eff;
+                    let mut bits = nz & !surviving;
                     while bits != 0 {
                         let b = bits.trailing_zeros() as usize;
                         bits &= bits - 1;
@@ -1677,25 +1786,26 @@ impl CompiledSkim {
                             *slot = SKIM_COLD;
                         }
                     }
-                    let new_id = u16::try_from(pages.len()).unwrap_or(0);
-                    if pages.len() == pages.capacity() {
-                        pages
+                    let new_id = u16::try_from(base_len + extra_pages.len()).unwrap_or(0);
+                    if extra_pages.len() == extra_pages.capacity() {
+                        extra_pages
                             .try_reserve(1)
                             .map_err(|_| BuildError::AllocationFailed)?;
                     }
-                    pages.push(leaf);
+                    extra_pages.push(leaf);
                     new_id
                 };
                 if let Some(slot) = top.get_mut(p) {
                     *slot = id;
                 }
             }
-            pages
+            (top, certs)
         };
 
         Ok(Self {
             top: Cow::Owned(top),
-            pages: Cow::Owned(pages),
+            base_pages,
+            extra_pages,
             certs,
         })
     }
@@ -2046,7 +2156,8 @@ impl CompiledSkim {
         let (top, pages) = intern_pages(&raw)?;
         Ok(Self {
             top: Cow::Owned(top),
-            pages: Cow::Owned(pages),
+            base_pages: &[],
+            extra_pages: pages,
             certs,
         })
     }
@@ -3818,11 +3929,11 @@ impl CompiledSkim {
                 let p36 = self
                     .top
                     .get(36)
-                    .and_then(|&idx| self.pages.get(usize::from(idx)));
+                    .and_then(|&idx| self.page(usize::from(idx)));
                 let p37 = self
                     .top
                     .get(37)
-                    .and_then(|&idx| self.pages.get(usize::from(idx)));
+                    .and_then(|&idx| self.page(usize::from(idx)));
                 let check_marks = certs.check_excessive_marks;
                 let mut take_s = 0u64;
                 let mut take_g = 0u64;
