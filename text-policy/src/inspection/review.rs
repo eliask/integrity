@@ -57,7 +57,7 @@ pub const CLASSIFICATION: &str = "review@1";
 /// Locations a review keeps by default.
 pub const DEFAULT_SHOWN: usize = 64;
 
-/// Departure locations kept for each summarized repetitive layout convention.
+/// Contiguous departing line ranges kept for each summarized repetitive layout convention.
 pub const LAYOUT_DEPARTURES_KEPT: usize = 8;
 
 /// Minimum lines required before a repetitive layout convention is summarized.
@@ -727,50 +727,78 @@ impl LayoutConventionKind {
     }
 }
 
-/// One departure from a summarized layout convention.
-#[derive(Clone, PartialEq, Eq)]
+/// One contiguous 1-based inclusive range of lines departing from a summarized layout
+/// convention (`start_line <= end_line`; a single line has `start_line == end_line`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LayoutDeparture {
-    location: Span,
-    line: u64,
-    column: u64,
+    start_line: u64,
+    end_line: u64,
 }
 
 impl LayoutDeparture {
-    /// Where the departure starts and ends, in the input's offset units.
-    pub fn location(&self) -> Range<usize> {
-        range_of(self.location)
+    /// The first 1-based line in the departing range.
+    pub const fn start_line(&self) -> u64 {
+        self.start_line
     }
 
-    /// The 1-based line of the departure, counting LF line feeds.
-    pub const fn line(&self) -> u64 {
-        self.line
+    /// The last 1-based line in the departing range, inclusive.
+    pub const fn end_line(&self) -> u64 {
+        self.end_line
     }
 
-    /// The 1-based column of the departure, in scalars from the start of the line.
-    pub const fn column(&self) -> u64 {
-        self.column
+    /// How many lines this contiguous range covers.
+    pub const fn line_count(&self) -> u64 {
+        self.end_line
+            .saturating_sub(self.start_line)
+            .saturating_add(1)
     }
 }
 
-impl fmt::Debug for LayoutDeparture {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.debug_struct("LayoutDeparture")
-            .field("location", &self.location())
-            .field("line", &self.line)
-            .field("column", &self.column)
-            .finish()
+/// The first [`LAYOUT_DEPARTURES_KEPT`] contiguous line ranges departing from a summarized
+/// layout convention, with the exact total number of departing lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutDepartures {
+    items: Vec<LayoutDeparture>,
+    total: u64,
+}
+
+impl LayoutDepartures {
+    pub(crate) const fn new(items: Vec<LayoutDeparture>, total: u64) -> Self {
+        Self { items, total }
+    }
+
+    /// The kept contiguous line ranges, in ascending order.
+    pub fn items(&self) -> &[LayoutDeparture] {
+        &self.items
+    }
+
+    /// The exact total number of departing lines, kept or not.
+    pub const fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// The total number of departing lines covered by [`Self::items`].
+    pub fn kept_lines(&self) -> u64 {
+        self.items
+            .iter()
+            .fold(0u64, |acc, dep| acc.saturating_add(dep.line_count()))
+    }
+
+    /// Whether departing lines were left out: [`Self::kept_lines`] is less than [`Self::total`].
+    pub fn is_truncated(&self) -> bool {
+        self.kept_lines() < self.total
     }
 }
 
 /// Summary of one repetitive layout convention, with exact counts and the first
-/// [`LAYOUT_DEPARTURES_KEPT`] departure locations.
+/// [`LAYOUT_DEPARTURES_KEPT`] contiguous departing line ranges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayoutConvention {
     kind: LayoutConventionKind,
     matching_lines: u64,
     total_lines: u64,
     locations: u64,
-    departures: Detail<LayoutDeparture>,
+    departures: LayoutDepartures,
 }
 
 impl LayoutConvention {
@@ -803,9 +831,9 @@ impl LayoutConvention {
         self.matching_lines == self.total_lines
     }
 
-    /// The first [`LAYOUT_DEPARTURES_KEPT`] departures, with their exact total. Always empty for
-    /// [`LayoutConventionKind::RepeatedSpaces`].
-    pub const fn departures(&self) -> &Detail<LayoutDeparture> {
+    /// The first [`LAYOUT_DEPARTURES_KEPT`] contiguous departing line ranges, with the exact total
+    /// number of departing lines. Always empty for [`LayoutConventionKind::RepeatedSpaces`].
+    pub const fn departures(&self) -> &LayoutDepartures {
         &self.departures
     }
 }

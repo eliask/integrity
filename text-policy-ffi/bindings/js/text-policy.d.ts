@@ -311,13 +311,12 @@ export interface ReviewReason {
   locations: number;
   reason: string;
 }
-/** One departure from a summarized layout convention. */
+/** One contiguous 1-based inclusive range of lines departing from a layout convention. */
 export interface ReviewLayoutDeparture {
-  column: number;
-  line: number;
-  span: number[];
+  end_line: number;
+  start_line: number;
 }
-/** The first departures from a summarized layout convention, with their exact total. */
+/** The first contiguous departing line ranges, with the exact total of departing lines. */
 export interface KeptReviewLayoutDepartures {
   items: ReviewLayoutDeparture[];
   total: number;

@@ -650,15 +650,14 @@ ReviewReason = TypedDict(
 
 
 class ReviewLayoutDeparture(TypedDict):
-    """One departure from a summarized layout convention."""
+    """One contiguous 1-based inclusive range of lines departing from a layout convention."""
 
-    column: int
-    line: int
-    span: list[int]
+    end_line: int
+    start_line: int
 
 
 class KeptReviewLayoutDepartures(TypedDict):
-    """The first departures from a summarized layout convention, with their exact total."""
+    """The first contiguous departing line ranges, with the exact total of departing lines."""
 
     items: list[ReviewLayoutDeparture]
     total: int
@@ -2531,9 +2530,6 @@ def _input_spans(record: dict[str, Any]) -> list[list[int]]:
     for key in ("violations", "occurrences", "characters"):
         for item in record.get(key, {}).get("items", ()):
             add(item["location"])
-    for conv in record.get("layout_conventions", ()):
-        for dep in conv.get("departures", {}).get("items", ()):
-            spans.append(dep["span"])
     for found in record.get("locations", {}).get("items", ()):
         spans.append(found["span"])
         if found["word"] is not None:

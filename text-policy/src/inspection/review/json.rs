@@ -5,8 +5,8 @@ use std::fmt::{self, Write};
 use std::ops::Range;
 
 use super::{
-    CLASSIFICATION, LayoutConvention, LayoutDeparture, OddLetter, PossibleBytes, Reasons, Review,
-    ReviewClass, ReviewLocation, ReviewOutcome, ReviewRequest, TagText, Verdict, WordLetters,
+    CLASSIFICATION, LayoutConvention, OddLetter, PossibleBytes, Reasons, Review, ReviewClass,
+    ReviewLocation, ReviewOutcome, ReviewRequest, TagText, Verdict, WordLetters,
 };
 use crate::admission::{Detail, IngressInfo};
 use crate::describe::ScalarNameCache;
@@ -239,20 +239,24 @@ fn complete_locations(
 /// `{"departures":{...},"kind":"...","label":"...","locations":N,"matching_lines":M,
 /// "reason":"...","total_lines":L,"uniform":B}` in JCS key order.
 fn layout_convention(out: &mut (impl Write + ?Sized), conv: &LayoutConvention) -> fmt::Result {
-    out.write_str("{\"departures\":")?;
-    detail(out, conv.departures(), |out, dep: &LayoutDeparture| {
+    let dep = conv.departures();
+    out.write_str("{\"departures\":{\"items\":[")?;
+    for (i, range) in dep.items().iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
         write!(
             out,
-            "{{\"column\":{},\"line\":{},\"span\":",
-            dep.column(),
-            dep.line()
+            "{{\"end_line\":{},\"start_line\":{}}}",
+            range.end_line(),
+            range.start_line()
         )?;
-        span(out, dep.location())?;
-        out.write_char('}')
-    })?;
+    }
     write!(
         out,
-        ",\"kind\":\"{}\",\"label\":\"{}\",\"locations\":{},\"matching_lines\":{},\"reason\":\"{}\",\"total_lines\":{},\"uniform\":{}}}",
+        "],\"total\":{},\"truncated\":{}}},\"kind\":\"{}\",\"label\":\"{}\",\"locations\":{},\"matching_lines\":{},\"reason\":\"{}\",\"total_lines\":{},\"uniform\":{}}}",
+        dep.total(),
+        dep.is_truncated(),
         conv.kind().id(),
         conv.kind().label(),
         conv.locations(),

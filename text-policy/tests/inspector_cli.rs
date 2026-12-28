@@ -8539,6 +8539,24 @@ fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
     let crlf_uniform = "k = v\r\n".repeat(12);
     let mut crlf_mixed = "k = v\r\n".repeat(10);
     crlf_mixed.push_str("bare\n");
+    let mut crlf_ranges = String::new();
+    for i in 1..=25 {
+        crlf_ranges.push_str(&format!("k = {i}"));
+        if i == 3 || (7..=9).contains(&i) {
+            crlf_ranges.push('\n');
+        } else {
+            crlf_ranges.push_str("\r\n");
+        }
+    }
+    let mut crlf_trunc = String::new();
+    for i in 1..=60 {
+        crlf_trunc.push_str(&format!("k = {i}"));
+        if matches!(i, 1 | 3 | 5 | 7 | 9 | 11 | 13 | 15 | 16 | 17 | 19) {
+            crlf_trunc.push('\n');
+        } else {
+            crlf_trunc.push_str("\r\n");
+        }
+    }
     let mut tsv = String::from("# header\n");
     tsv.push_str(&"en\tCODE\tvalue\n".repeat(12));
     let mut py = String::from("MAP = {\n");
@@ -8551,6 +8569,8 @@ fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
             ("page.html", html.as_bytes()),
             ("win-uniform.ini", crlf_uniform.as_bytes()),
             ("win-mixed.ini", crlf_mixed.as_bytes()),
+            ("win-ranges.ini", crlf_ranges.as_bytes()),
+            ("win-trunc.ini", crlf_trunc.as_bytes()),
             ("data.tsv", tsv.as_bytes()),
             ("aligned.py", py.as_bytes()),
         ],
@@ -8568,11 +8588,32 @@ fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
         win_m.contains("Layout: CRLF line endings (10 of 11 lines)"),
         "{win_m}"
     );
-    assert!(win_m.contains("1 LF departure: 11:5"), "{win_m}");
+    assert!(win_m.contains("1 LF line ending on line 11"), "{win_m}");
     let win_m_det = text(&run(&["--detail", "win-mixed.ini"])).to_owned();
     assert!(
-        win_m_det.contains("note[line-ending]: LF line ending"),
+        win_m_det.contains("win-mixed.ini:11: note[line-ending]: LF line ending"),
         "{win_m_det}"
+    );
+
+    let win_r = text(&run(&["win-ranges.ini"])).to_owned();
+    assert!(
+        win_r.contains("4 LF line endings on lines 3, 7-9"),
+        "{win_r}"
+    );
+    let win_r_det = text(&run(&["--detail", "win-ranges.ini"])).to_owned();
+    assert!(
+        win_r_det.contains("win-ranges.ini:3: note[line-ending]: LF line ending"),
+        "{win_r_det}"
+    );
+    assert!(
+        win_r_det.contains("win-ranges.ini:7-9: note[line-ending]: LF line endings"),
+        "{win_r_det}"
+    );
+
+    let win_t = text(&run(&["win-trunc.ini"])).to_owned();
+    assert!(
+        win_t.contains("11 LF line endings (first 10 on lines 1, 3, 5, 7, 9, 11, 13, 15-17)"),
+        "{win_t}"
     );
 
     let tsv_out = text(&run(&["data.tsv"])).to_owned();
@@ -8580,7 +8621,7 @@ fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
         tsv_out.contains("Layout: Structural tabs (12 of 13 lines, 24 tab runs)"),
         "{tsv_out}"
     );
-    assert!(tsv_out.contains("1 line without tabs: 1:1"), "{tsv_out}");
+    assert!(tsv_out.contains("1 line without tabs: line 1"), "{tsv_out}");
 
     let html_out = text(&run(&["page.html"])).to_owned();
     assert!(
@@ -8594,16 +8635,25 @@ fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
         "{py_out}"
     );
 
-    // JSON, JSONL, SARIF keep exact counts and layout_conventions.
-    let j = Json::parse(&run(&["--format", "json", "win-mixed.ini"]).stdout);
+    // JSON, JSONL, SARIF, GitHub keep exact counts and line-range layout_conventions.
+    let j = Json::parse(&run(&["--format", "json", "win-ranges.ini"]).stdout);
     let rev = j.field("review");
-    assert_eq!(rev.field("locations").field("total").num(), 10);
+    assert_eq!(rev.field("locations").field("total").num(), 21);
     let lc = &rev.field("layout_conventions").list()[0];
     assert_eq!(lc.field("kind").text(), "crlf-line-endings");
-    assert_eq!(lc.field("matching_lines").num(), 10);
-    assert_eq!(lc.field("total_lines").num(), 11);
+    assert_eq!(lc.field("matching_lines").num(), 21);
+    assert_eq!(lc.field("total_lines").num(), 25);
     assert_eq!(lc.field("uniform"), &Json::Bool(false));
-    assert_eq!(lc.field("departures").field("total").num(), 1);
+    assert_eq!(lc.field("departures").field("total").num(), 4);
+    assert_eq!(
+        lc.field("departures").field("truncated"),
+        &Json::Bool(false)
+    );
+    let dep_items = lc.field("departures").field("items").list();
+    assert_eq!(dep_items[0].field("start_line").num(), 3);
+    assert_eq!(dep_items[0].field("end_line").num(), 3);
+    assert_eq!(dep_items[1].field("start_line").num(), 7);
+    assert_eq!(dep_items[1].field("end_line").num(), 9);
 
     let jl = Json::parse(run(&["--format", "jsonl", "data.tsv"]).stdout.trim_ascii());
     assert_eq!(
@@ -8613,14 +8663,30 @@ fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
         "structural-tabs"
     );
 
-    let sarif = Json::parse(&run(&["--format", "sarif", "win-mixed.ini"]).stdout);
+    let sarif = Json::parse(&run(&["--format", "sarif", "win-ranges.ini"]).stdout);
     let results = sarif.field("runs").list()[0].field("results").list();
-    assert!(results.len() >= 2, "{results:?}");
+    assert_eq!(results.len(), 3, "{results:?}");
     assert_eq!(results[0].field("ruleId").text(), "line-ending");
     assert_eq!(
         results[0].field("properties").field("summarized"),
         &Json::Bool(true)
     );
+    let reg1 = results[1].field("locations").list()[0]
+        .field("physicalLocation")
+        .field("region");
+    assert_eq!(reg1.field("startLine").num(), 3);
+    assert!(reg1.get("startColumn").is_none(), "{reg1:?}");
+    let reg2 = results[2].field("locations").list()[0]
+        .field("physicalLocation")
+        .field("region");
+    assert_eq!(reg2.field("startLine").num(), 7);
+    assert_eq!(reg2.field("endLine").num(), 9);
+    assert!(reg2.get("startColumn").is_none(), "{reg2:?}");
+
+    let gh = text(&run(&["--format", "github", "win-ranges.ini"])).to_owned();
+    assert!(gh.contains(",line=3,title=line-ending::"), "{gh}");
+    assert!(gh.contains(",line=7,endLine=9,title=line-ending::"), "{gh}");
+    assert!(!gh.contains(",col="), "{gh}");
 
     let _ = std::fs::remove_dir_all(dir);
 }

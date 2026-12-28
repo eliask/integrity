@@ -226,7 +226,48 @@ fn combining_marks_and_graphemes_cut_at_every_byte_offset() {
         ("blank_tab_lines", "\t\t\n".repeat(12)),
         ("mixed_word", "a\u{0430}".repeat(24)),
         ("crlf_with_lf_departure", format!("{}bare\n{}", "line\r\n".repeat(8), "line\r\n".repeat(4))),
+        (
+            "crlf_ranges_and_astral",
+            format!(
+                "a\r\nb\r\n\u{1F600}\n{}\n\n\n{}",
+                "c\r\n".repeat(3),
+                "d\r\n".repeat(20)
+            ),
+        ),
+        (
+            "crlf_eighth_range",
+            (1..=65u64)
+                .map(|i| {
+                    if matches!(i, 1 | 3 | 5 | 7 | 9 | 11 | 13 | 15 | 16 | 17 | 18 | 20) {
+                        format!("x\u{1F600}{i}\n")
+                    } else {
+                        format!("x{i}\r\n")
+                    }
+                })
+                .collect::<String>(),
+        ),
+        (
+            "tsv_eighth_range",
+            (1..=65u64)
+                .map(|i| {
+                    if matches!(i, 1 | 3 | 5 | 7 | 9 | 11 | 13 | 15 | 16 | 17 | 18 | 20) {
+                        format!("# \u{1F600}{i}\n")
+                    } else {
+                        "a\tb\tc\n".to_string()
+                    }
+                })
+                .collect::<String>(),
+        ),
         ("tsv_with_hdr_departure", format!("# \u{1F600}\n{}", "a\tb\tc\n".repeat(10))),
+        (
+            "tab_then_boring_lfs",
+            format!(
+                "{}x\ty{}\n{}",
+                "a\tb\n".repeat(6),
+                "plain\n".repeat(4),
+                "a\tb\n".repeat(6)
+            ),
+        ),
         ("aligned_py", format!("MAP = {{\n{}}}\n", "    'k':  1,  # ok\n".repeat(10))),
         ("letter_indices", "A\u{1D40}+x\u{209A}=(A+B)\u{1D40} p\u{1D43}\u{02B8}pal \u{1F600}e\u{0301}\u{1D40}\u{0301} ".to_string()),
     ];

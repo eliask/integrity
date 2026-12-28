@@ -10,9 +10,9 @@ use std::ops::Range;
 
 use text_policy::changes::Changes;
 use text_policy::inspection::review::{
-    LayoutConvention, LayoutConventionKind, Reason as ReviewReason, Review, ReviewClass,
-    ReviewLocation, ReviewOutcome, ReviewRequest, write_complete_json_in_position_order,
-    write_json,
+    LayoutConvention, LayoutConventionKind, LayoutDeparture, Reason as ReviewReason, Review,
+    ReviewClass, ReviewLocation, ReviewOutcome, ReviewRequest,
+    write_complete_json_in_position_order, write_json,
 };
 use text_policy::stream::{
     MeasureCounts, StreamAccepted, StreamAdmission, StreamEncodingFailure, StreamLocation,
@@ -4839,46 +4839,78 @@ fn layout_convention_phrase(conv: &LayoutConvention) -> String {
     }
 }
 
-/// Indented departure summary line for a summarized layout convention, when any exist.
-fn layout_departure_summary(conv: &LayoutConvention) -> Option<String> {
-    let dep = conv.departures();
-    if dep.total() == 0 {
-        return None;
-    }
-    let places: Vec<String> = dep
-        .items()
-        .iter()
-        .map(|d| format!("{}:{}", d.line(), d.column()))
-        .collect();
-    let total_str = commas(dep.total());
-    let what = match conv.kind() {
-        LayoutConventionKind::CrlfLineEndings => {
-            format!("{total_str} LF departure{}", s(dep.total()))
-        }
-        LayoutConventionKind::StructuralTabs => {
-            format!("{total_str} line{} without tabs", s(dep.total()))
-        }
-        _ => format!("{total_str} departure{}", s(dep.total())),
-    };
-    if dep.is_truncated() {
-        Some(format!(
-            "{what} (first {}: {})",
-            dep.items().len(),
-            places.join(", ")
-        ))
+/// Format one contiguous departing line range as `N` or `S-E`.
+fn format_line_range(dep: &LayoutDeparture) -> String {
+    if dep.start_line() == dep.end_line() {
+        dep.start_line().to_string()
     } else {
-        Some(format!("{what}: {}", places.join(", ")))
+        format!("{}-{}", dep.start_line(), dep.end_line())
     }
 }
 
-/// Short label for one departure location.
-fn layout_departure_message(kind: LayoutConventionKind) -> &'static str {
-    match kind {
-        LayoutConventionKind::CrlfLineEndings => "LF line ending (departs from CRLF convention)",
+/// Indented departure summary line for a summarized layout convention, when any exist.
+fn layout_departure_summary(conv: &LayoutConvention) -> Option<String> {
+    let dep = conv.departures();
+    let total = dep.total();
+    if total == 0 {
+        return None;
+    }
+    let joined = dep
+        .items()
+        .iter()
+        .map(format_line_range)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let total_str = commas(total);
+    let kept_str = commas(dep.kept_lines());
+    Some(match conv.kind() {
+        LayoutConventionKind::CrlfLineEndings => {
+            if total == 1 {
+                format!("1 LF line ending on line {joined}")
+            } else if dep.is_truncated() {
+                format!("{total_str} LF line endings (first {kept_str} on lines {joined})")
+            } else {
+                format!("{total_str} LF line endings on lines {joined}")
+            }
+        }
         LayoutConventionKind::StructuralTabs => {
+            if total == 1 {
+                format!("1 line without tabs: line {joined}")
+            } else if dep.is_truncated() {
+                format!("{total_str} lines without tabs (first {kept_str}: lines {joined})")
+            } else {
+                format!("{total_str} lines without tabs: lines {joined}")
+            }
+        }
+        _ => {
+            if total == 1 {
+                format!("1 departure on line {joined}")
+            } else if dep.is_truncated() {
+                format!("{total_str} departures (first {kept_str} on lines {joined})")
+            } else {
+                format!("{total_str} departures on lines {joined}")
+            }
+        }
+    })
+}
+
+/// Short label for one departing line or line range.
+fn layout_departure_message(kind: LayoutConventionKind, plural: bool) -> &'static str {
+    match (kind, plural) {
+        (LayoutConventionKind::CrlfLineEndings, false) => {
+            "LF line ending (departs from CRLF convention)"
+        }
+        (LayoutConventionKind::CrlfLineEndings, true) => {
+            "LF line endings (depart from CRLF convention)"
+        }
+        (LayoutConventionKind::StructuralTabs, false) => {
             "line without tabs (departs from structural tab convention)"
         }
-        _ => "departure from layout convention",
+        (LayoutConventionKind::StructuralTabs, true) => {
+            "lines without tabs (depart from structural tab convention)"
+        }
+        (_, false) => "departure from layout convention",
+        (_, true) => "departures from layout convention",
     }
 }
 
@@ -5160,16 +5192,15 @@ pub(super) fn review(
                     &msg,
                     Some(&props),
                 )?;
-                let dep_msg = layout_departure_message(conv.kind());
                 for dep in conv.departures().items() {
-                    diagnostic::sarif_result(
+                    let dep_msg =
+                        layout_departure_message(conv.kind(), dep.start_line() < dep.end_line());
+                    diagnostic::sarif_result_lines(
                         out,
                         &source.display,
                         "note",
-                        Some(Position {
-                            line: dep.line(),
-                            column: dep.column(),
-                        }),
+                        dep.start_line(),
+                        dep.end_line(),
                         conv.reason().id(),
                         dep_msg,
                     )?;
@@ -5190,17 +5221,15 @@ pub(super) fn review(
                     conv.reason().id(),
                     &msg,
                 )?;
-                let dep_msg = layout_departure_message(conv.kind());
                 for dep in conv.departures().items() {
-                    diagnostic::line(
+                    let dep_msg =
+                        layout_departure_message(conv.kind(), dep.start_line() < dep.end_line());
+                    diagnostic::github_line_range(
                         out,
-                        diagnostic::Style::Github,
                         &source.display,
                         args.github_severity("notice"),
-                        Some(Position {
-                            line: dep.line(),
-                            column: dep.column(),
-                        }),
+                        dep.start_line(),
+                        dep.end_line(),
                         conv.reason().id(),
                         dep_msg,
                     )?;
@@ -5263,27 +5292,21 @@ pub(super) fn review(
                             writeln!(out, "    {dep_line}")?;
                         }
                         if args.detail && !conv.departures().items().is_empty() {
-                            let dep_msg = layout_departure_message(conv.kind());
                             for dep in conv.departures().items() {
-                                let loc = dep.location();
-                                let range_u64 = loc.start as u64..loc.end as u64;
-                                let pos = Position {
-                                    line: dep.line(),
-                                    column: dep.column(),
-                                };
-                                let omitted = ctx.write_finding(
+                                let dep_msg = layout_departure_message(
+                                    conv.kind(),
+                                    dep.start_line() < dep.end_line(),
+                                );
+                                diagnostic::text_line_range(
                                     out,
-                                    args,
+                                    text_style(args),
                                     &source.display,
                                     "note",
-                                    Some(&range_u64),
-                                    Some(pos),
+                                    dep.start_line(),
+                                    dep.end_line(),
                                     conv.reason().id(),
                                     dep_msg,
                                 )?;
-                                if omitted {
-                                    excerpt_omitted = true;
-                                }
                             }
                         }
                     }

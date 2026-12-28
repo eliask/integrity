@@ -2037,16 +2037,28 @@ class TestReview(unittest.TestCase):
         )
         self.assertEqual(record_types.errors(record, shape), [])
         self.assertNotEqual(record_types.errors({**record, "extra": 1}, shape), [])
-        # Astral character before a bare-LF departure verifies code-point span conversion.
+        # Astral character before a bare-LF departure verifies line-range records.
         crlf_text = "\U0001F600 line\n" + "key = val\r\n" * 6
         crlf_rev = tp.review(EDITION_ID, crlf_text, options, medium="file")
         assert isinstance(crlf_rev, tp.Review)
+        crlf_record = {key: value for key, value in dataclasses.asdict(crlf_rev).items() if key != "outcome"}
+        self.assertEqual(record_types.errors(crlf_record, shape), [])
         self.assertEqual(len(crlf_rev.layout_conventions), 1)
         conv = crlf_rev.layout_conventions[0]
         self.assertEqual(conv["kind"], "crlf-line-endings")
-        self.assertEqual(conv["departures"]["total"], 1)
-        dep_span = conv["departures"]["items"][0]["span"]
-        self.assertEqual(crlf_text[dep_span[0] : dep_span[1]], "\n")
+        self.assertEqual(
+            conv["departures"],
+            {"items": [{"start_line": 1, "end_line": 1}], "total": 1, "truncated": False},
+        )
+        ranged_crlf = "\U0001F600 a\n" + "b\n" + "c\n" + "key = val\r\n" * 15
+        ranged_rev = tp.review(EDITION_ID, ranged_crlf, options, medium="file")
+        assert isinstance(ranged_rev, tp.Review)
+        ranged_record = {key: value for key, value in dataclasses.asdict(ranged_rev).items() if key != "outcome"}
+        self.assertEqual(record_types.errors(ranged_record, shape), [])
+        self.assertEqual(
+            ranged_rev.layout_conventions[0]["departures"],
+            {"items": [{"start_line": 1, "end_line": 3}], "total": 3, "truncated": False},
+        )
         invalid = tp.review(EDITION_ID, b"a\xff", options)
         assert isinstance(invalid, tp.InvalidReview)
         invalid_record = {key: value for key, value in dataclasses.asdict(invalid).items() if key != "outcome"}

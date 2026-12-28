@@ -897,10 +897,31 @@ fn chunk_invariance_layout_conventions() {
     );
     let tsv = format!("# hdr\n# cmt\n{}", "en\tITEM\tvalue\n".repeat(12));
     let aligned_py = format!("MAP = {{\n{}}}\n", "    'k':  1,  # ok\n".repeat(12));
+    let eighth_lines = [1u64, 3, 5, 7, 9, 11, 13, 15, 16, 17, 18, 20];
+    let crlf_eighth = (1..=80u64)
+        .map(|i| {
+            if eighth_lines.contains(&i) {
+                format!("k{i}=v\n")
+            } else {
+                format!("k{i}=v\r\n")
+            }
+        })
+        .collect::<String>();
+    let tsv_eighth = (1..=80u64)
+        .map(|i| {
+            if eighth_lines.contains(&i) {
+                format!("# h{i}\n")
+            } else {
+                format!("a\tb{i}\tc\n")
+            }
+        })
+        .collect::<String>();
     for (label, text) in [
         ("lc_crlf_uniform", crlf_uniform.as_str()),
         ("lc_crlf_mixed", crlf_mixed.as_str()),
+        ("lc_crlf_eighth", crlf_eighth.as_str()),
         ("lc_tsv", tsv.as_str()),
+        ("lc_tsv_eighth", tsv_eighth.as_str()),
         ("lc_aligned_py", aligned_py.as_str()),
     ] {
         assert_utf8_chunk_invariant(label, text, Medium::File, 64);

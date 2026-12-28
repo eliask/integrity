@@ -1634,10 +1634,81 @@ fn repetitive_layout_conventions_summarize_with_exact_counts_and_departures() {
     assert_eq!(c.departures().total(), 10);
     assert!(c.departures().is_truncated());
     assert_eq!(c.departures().items().len(), 8);
-    assert_eq!(c.departures().items()[0].line(), 5);
-    assert_eq!(c.departures().items()[0].column(), 8);
-    assert_eq!(&mixed_crlf[c.departures().items()[0].location()], "\n");
-    assert_eq!(c.departures().items()[7].line(), 40);
+    assert_eq!(c.departures().kept_lines(), 8);
+    assert_eq!(c.departures().items()[0].start_line(), 5);
+    assert_eq!(c.departures().items()[0].end_line(), 5);
+    assert_eq!(c.departures().items()[0].line_count(), 1);
+    assert_eq!(c.departures().items()[7].start_line(), 40);
+    assert_eq!(c.departures().items()[7].end_line(), 40);
+
+    // 2b. Multi-line contiguous bare-LF ranges (lines 3 and 7-9) are not truncated.
+    let mut ranged_crlf = String::new();
+    for i in 1..=25 {
+        ranged_crlf.push_str(&format!("line {i:02}"));
+        if i == 3 || (7..=9).contains(&i) {
+            ranged_crlf.push('\n');
+        } else {
+            ranged_crlf.push_str("\r\n");
+        }
+    }
+    let r = run(Medium::File, &ranged_crlf);
+    let rc = &r.layout_conventions()[0];
+    assert_eq!(rc.kind(), LayoutConventionKind::CrlfLineEndings);
+    assert_eq!(rc.departures().total(), 4);
+    assert_eq!(rc.departures().kept_lines(), 4);
+    assert!(!rc.departures().is_truncated());
+    assert_eq!(
+        rc.departures()
+            .items()
+            .iter()
+            .map(|d| (d.start_line(), d.end_line()))
+            .collect::<Vec<_>>(),
+        vec![(3, 3), (7, 9)]
+    );
+    let rv = json_of(Medium::File, &Ok(ReviewOutcome::Complete(r)));
+    let dep_items = field(
+        field(
+            &field(&rv, "layout_conventions").as_array().unwrap()[0],
+            "departures",
+        ),
+        "items",
+    )
+    .as_array()
+    .unwrap();
+    assert_eq!(field(&dep_items[0], "start_line").as_u64(), Some(3));
+    assert_eq!(field(&dep_items[0], "end_line").as_u64(), Some(3));
+    assert_eq!(field(&dep_items[1], "start_line").as_u64(), Some(7));
+    assert_eq!(field(&dep_items[1], "end_line").as_u64(), Some(9));
+    assert_eq!(
+        field(
+            field(
+                &field(&rv, "layout_conventions").as_array().unwrap()[0],
+                "departures"
+            ),
+            "truncated"
+        ),
+        &json::JcsValue::Bool(false)
+    );
+
+    // 2c. More than 8 disjoint ranges where the 8th range spans multiple lines.
+    let lf_lines = [1u64, 3, 5, 7, 9, 11, 13, 15, 16, 17, 18, 20];
+    let mut cap_crlf = String::new();
+    for i in 1..=80u64 {
+        cap_crlf.push_str(&format!("k{i:02} = v"));
+        if lf_lines.contains(&i) {
+            cap_crlf.push('\n');
+        } else {
+            cap_crlf.push_str("\r\n");
+        }
+    }
+    let r = run(Medium::File, &cap_crlf);
+    let cc = &r.layout_conventions()[0];
+    assert_eq!(cc.departures().items().len(), 8);
+    assert_eq!(cc.departures().items()[7].start_line(), 15);
+    assert_eq!(cc.departures().items()[7].end_line(), 18);
+    assert_eq!(cc.departures().kept_lines(), 11);
+    assert_eq!(cc.departures().total(), 12);
+    assert!(cc.departures().is_truncated());
 
     // 3. 50/50 CRLF/LF: NOT summarized.
     let half = "a\r\nb\n".repeat(10);
@@ -1667,9 +1738,33 @@ fn repetitive_layout_conventions_summarize_with_exact_counts_and_departures() {
     assert_eq!(tc.matching_lines(), 11);
     assert_eq!(tc.total_lines(), 13);
     assert_eq!(tc.departures().total(), 2);
-    assert_eq!(tc.departures().items()[0].line(), 1);
-    assert_eq!(tc.departures().items()[0].column(), 1);
-    assert_eq!(tc.departures().items()[1].line(), 2);
+    assert_eq!(tc.departures().kept_lines(), 2);
+    assert!(!tc.departures().is_truncated());
+    assert_eq!(tc.departures().items().len(), 1);
+    assert_eq!(tc.departures().items()[0].start_line(), 1);
+    assert_eq!(tc.departures().items()[0].end_line(), 2);
+    // Structural tabs with trailing no-tab line without final LF (column > 1 at EOF).
+    let mut tsv_eof = String::from("# h1\n# h2\n");
+    for i in 1..=8 {
+        tsv_eof.push_str(&format!("en\titem{i}\tval{i}\n"));
+    }
+    tsv_eof.push_str("footer without tab");
+    let r_eof = run(Medium::File, &tsv_eof);
+    let te = &r_eof.layout_conventions()[0];
+    assert_eq!(te.kind(), LayoutConventionKind::StructuralTabs);
+    assert_eq!(te.matching_lines(), 8);
+    assert_eq!(te.total_lines(), 11);
+    assert_eq!(te.departures().total(), 3);
+    assert_eq!(te.departures().kept_lines(), 3);
+    assert!(!te.departures().is_truncated());
+    assert_eq!(
+        te.departures()
+            .items()
+            .iter()
+            .map(|d| (d.start_line(), d.end_line()))
+            .collect::<Vec<_>>(),
+        vec![(1, 2), (11, 11)]
+    );
     // Trailing tab carries LineEndWhitespace secondary so it stays in locations.items().
     assert!(
         r.locations()

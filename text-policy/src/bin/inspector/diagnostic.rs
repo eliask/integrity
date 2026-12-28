@@ -1025,6 +1025,80 @@ pub(super) fn sarif_result(
     sarif_result_with_properties(out, uri, severity, position, id, message, None)
 }
 
+/// One text diagnostic line for a 1-based line or inclusive line range without a column.
+pub(super) fn text_line_range(
+    out: &mut impl Write,
+    style: Style,
+    name: &str,
+    severity: &str,
+    start_line: u64,
+    end_line: u64,
+    id: &str,
+    message: &str,
+) -> fmt::Result {
+    out.write_str(name)?;
+    if start_line == end_line {
+        write!(out, ":{start_line}: ")?;
+    } else {
+        write!(out, ":{start_line}-{end_line}: ")?;
+    }
+    paint(out, style == Style::Colour, colour(severity), severity)?;
+    writeln!(out, "[{id}]: {message}")
+}
+
+/// One GitHub workflow command line for a 1-based line or inclusive line range without a column.
+pub(super) fn github_line_range(
+    out: &mut impl Write,
+    name: &str,
+    severity: &str,
+    start_line: u64,
+    end_line: u64,
+    id: &str,
+    message: &str,
+) -> fmt::Result {
+    write!(out, "::{severity} file=")?;
+    github_property(out, name)?;
+    write!(out, ",line={start_line}")?;
+    if start_line < end_line {
+        write!(out, ",endLine={end_line}")?;
+    }
+    out.write_str(",title=")?;
+    github_property(out, id)?;
+    out.write_str("::")?;
+    github_data(out, message)?;
+    out.write_char('\n')
+}
+
+/// One SARIF result for a 1-based line or inclusive line range without a column.
+pub(super) fn sarif_result_lines(
+    out: &mut impl Write,
+    uri: &str,
+    severity: &str,
+    start_line: u64,
+    end_line: u64,
+    id: &str,
+    message: &str,
+) -> fmt::Result {
+    write!(out, ",{{\"level\":\"{severity}\",")?;
+    if !uri.is_empty() {
+        out.write_str("\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":")?;
+        super::records::string(out, uri, true)?;
+        if start_line == end_line {
+            write!(out, "}},\"region\":{{\"startLine\":{start_line}}}}}}}],")?;
+        } else {
+            write!(
+                out,
+                "}},\"region\":{{\"endLine\":{end_line},\"startLine\":{start_line}}}}}}}],",
+            )?;
+        }
+    }
+    out.write_str("\"message\":{\"text\":")?;
+    super::records::string(out, message, true)?;
+    out.write_str("},\"ruleId\":")?;
+    super::records::string(out, id, true)?;
+    out.write_str("}\n")
+}
+
 /// Like [`sarif_result`], with an optional pre-serialized canonical JSON object for `properties`.
 pub(super) fn sarif_result_with_properties(
     out: &mut impl Write,
