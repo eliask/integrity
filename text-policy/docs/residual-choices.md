@@ -1,6 +1,6 @@
 # What can still look identical after a text check
 
-A text that passes `prose@1`, `label@1` or `source@1` can often be written in another way that a reader cannot tell from it, such as a no-break space for a space or a Cyrillic word for a Latin one. The choice between such spellings can carry hidden bits, a watermark or a fingerprint, and two texts that look the same can differ byte for byte. In 243 of 525 test sentences, a variant built from the choices `prose@1` keeps drew identically to the original in all five tested font configurations and carried 95 bits on average; under `label@1`, the strictest preset, 226 of 350 variants were identical, at 26 bits on average. If that matters, as it does for text a model reads code point by code point or for names that must compare equal when they look equal, a passing check is not enough: use the strictest preset the field allows, compare names by their UTS #39 skeleton rather than their bytes, and treat the rendering results below as measurements in one browser, not as bounds. [Field profiles](policies.md#field-profiles) · [Invisible characters that writing systems need](legitimate-invisibles.md) · [Hidden-text techniques](../../docs/hidden-text-techniques.md)
+A text that passes `prose`, `label` or `source` can often be written in another way that a reader cannot tell from it, such as a no-break space for a space or a Cyrillic word for a Latin one. The choice between such spellings can carry hidden bits, a watermark or a fingerprint, and two texts that look the same can differ byte for byte. In 243 of 525 test sentences, a variant built from the choices `prose` keeps drew identically to the original in all five tested font configurations and carried 95 bits on average; under `label`, the strictest preset, 226 of 350 variants were identical, at 26 bits on average. If that matters, as it does for text a model reads code point by code point or for names that must compare equal when they look equal, a passing check is not enough: use the strictest preset the field allows, compare names by their UTS #39 skeleton rather than their bytes, and treat the rendering results below as measurements in one browser, not as bounds. [Field profiles](policies.md#field-profiles) · [Invisible characters that writing systems need](legitimate-invisibles.md) · [Hidden-text techniques](../../docs/hidden-text-techniques.md)
 
 ## What each preset keeps
 
@@ -8,63 +8,63 @@ Each entry is a plain spelling and a variant that can display the same. **Kept**
 
 <!-- BEGIN GENERATED: admission -->
 - **U+00A0 NO-BREAK SPACE for a space**: plain `20 %`, variant `20\u{00A0}%`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`space-variants@1`). `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: Repairs to the plain spelling (`space-variants`). `source`: **Kept**.
 - **U+202F NARROW NO-BREAK SPACE for a space**: plain `20 %`, variant `20\u{202F}%`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`space-variants@1`). `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: Repairs to the plain spelling (`space-variants`). `source`: **Kept**.
 - **U+2009 THIN SPACE for a space**: plain `a b`, variant `a\u{2009}b`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`space-variants@1`). `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: Repairs to the plain spelling (`space-variants`). `source`: **Kept**.
 - **Two spaces for one**: plain `a b`, variant `a  b`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`repeated-spaces@1`). `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: Refuses (`repeated-spaces`). `source`: **Kept**.
 - **A space at the end**: plain `ab`, variant `ab `
-  - **Presets.** `prose@1`: Repairs to the plain spelling (`line-end-whitespace@1`). `label@1`: Repairs to the plain spelling (`outer-whitespace@1`). `source@1`: **Kept**.
+  - **Presets.** `prose`: Repairs to the plain spelling (`line-end-whitespace`). `label`: Repairs to the plain spelling (`outer-whitespace`). `source`: **Kept**.
 - **CRLF for LF**: plain `a\u{000A}b`, variant `a\u{000D}\u{000A}b`
-  - **Presets.** `prose@1`: Repairs to the plain spelling (`cr@1`). `label@1`: Refuses both. `source@1`: **Kept**.
+  - **Presets.** `prose`: Repairs to the plain spelling (`cr`). `label`: Refuses both. `source`: **Kept**.
 - **U+2011 NON-BREAKING HYPHEN for a hyphen**: plain `e-mail`, variant `e\u{2011}mail`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`hyphen-variants@1`). `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: Repairs to the plain spelling (`hyphen-variants`). `source`: **Kept**.
 - **U+A78C LATIN SMALL LETTER SALTILLO for an apostrophe**: plain `don't`, variant `don\u{A78C}t`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **A soft hyphen inside a word**: plain `example`, variant `ex\u{00AD}ample`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`soft-hyphens@1`). `source@1`: Refuses (`soft-hyphens@1`).
+  - **Presets.** `prose`: **Kept**. `label`: Repairs to the plain spelling (`soft-hyphens`). `source`: Refuses (`soft-hyphens`).
 - **Two soft hyphens for one**: plain `ex\u{00AD}ample`, variant `ex\u{00AD}\u{00AD}ample`
-  - **Presets.** `prose@1`: Repairs to the plain spelling (`paste-debris@1`). `label@1`: Repairs both to one spelling (`soft-hyphens@1`). `source@1`: Refuses both.
+  - **Presets.** `prose`: Repairs to the plain spelling (`paste-debris`). `label`: Repairs both to one spelling (`soft-hyphens`). `source`: Refuses both.
 - **U+200E LEFT-TO-RIGHT MARK beside a space in left-to-right text**: plain `a b`, variant `a\u{200E} b`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`direction-marks@1`). `source@1`: Refuses (`direction-marks@1`).
+  - **Presets.** `prose`: **Kept**. `label`: Refuses (`direction-marks`). `source`: Refuses (`direction-marks`).
 - **Two left-to-right marks for one**: plain `a\u{200E} b`, variant `a\u{200E}\u{200E} b`
-  - **Presets.** `prose@1`: Repairs to the plain spelling (`paste-debris@1`). `label@1`: Refuses both. `source@1`: Refuses both.
+  - **Presets.** `prose`: Repairs to the plain spelling (`paste-debris`). `label`: Refuses both. `source`: Refuses both.
 - **U+200C ZERO WIDTH NON-JOINER after a Persian letter that joins only on the right**: plain `\u{06A9}\u{0627}\u{0631}\u{0647}\u{0627}`, variant `\u{06A9}\u{0627}\u{0631}\u{200C}\u{0647}\u{0627}`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **U+200D ZERO WIDTH JOINER between two joining Arabic letters, which asks for no ligature**: plain `\u{0643}\u{062A}\u{0627}\u{0628}`, variant `\u{0643}\u{200D}\u{062A}\u{0627}\u{0628}`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **ZWJ ZWNJ ZWJ between two joining Arabic letters, the longer spelling of the same request**: plain `\u{0643}\u{062A}\u{0627}\u{0628}`, variant `\u{0643}\u{200D}\u{200C}\u{200D}\u{062A}\u{0627}\u{0628}`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **U+200B ZERO WIDTH SPACE between Khmer syllables**: plain `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{1787}\u{17B6}`, variant `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{200B}\u{1787}\u{17B6}`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **U+200B ZERO WIDTH SPACE between Thai words**: plain `\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}`, variant `\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{200B}\u{0E14}\u{0E35}`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **U+FE00 after a right single quotation mark, a registered variant**: plain `it\u{2019}s`, variant `it\u{2019}\u{FE00}s`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **U+FE0E, text style, after a digit**: plain `12`, variant `1\u{FE0E}2`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **U+FE0F after an emoji shown as emoji anyway**: plain `\u{1F99C}`, variant `\u{1F99C}\u{FE0F}`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **An ideographic variation selector after a Han character**: plain `\u{845B}`, variant `\u{845B}\u{E0100}`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **A Cyrillic letter for its Latin lookalike inside a word**: plain `paypal`, variant `p\u{0430}ypal`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`mixed-script-words@1`). `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: Refuses (`mixed-script-words`). `source`: **Kept**.
 - **A whole word in Cyrillic lookalikes**: plain `cop`, variant `\u{0441}\u{043E}\u{0440}`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **U+2167 ROMAN NUMERAL EIGHT for VIII**: plain `VIII`, variant `\u{2167}`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`styled-alphanumerics@1`). `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: Refuses (`styled-alphanumerics`). `source`: **Kept**.
 - **U+1D04 LATIN LETTER SMALL CAPITAL C for c**: plain `ice`, variant `i\u{1D04}e`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: **Kept**. `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: **Kept**. `source`: **Kept**.
 - **U+1D5BA MATHEMATICAL SANS-SERIF SMALL A for a**: plain `data`, variant `d\u{1D5BA}ta`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Refuses (`styled-alphanumerics@1`). `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: Refuses (`styled-alphanumerics`). `source`: **Kept**.
 - **U+FB01 LATIN SMALL LIGATURE FI for fi**: plain `file`, variant `\u{FB01}le`
-  - **Presets.** `prose@1`: **Kept**. `label@1`: Repairs to the plain spelling (`latin-ligatures@1`). `source@1`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: Repairs to the plain spelling (`latin-ligatures`). `source`: **Kept**.
 - **A decomposed accent for a precomposed letter**: plain `caf\u{00E9}`, variant `cafe\u{0301}`
-  - **Presets.** `prose@1`: Repairs to the plain spelling (`non-nfc@1`). `label@1`: Repairs to the plain spelling (`non-nfc@1`). `source@1`: **Kept**.
+  - **Presets.** `prose`: Repairs to the plain spelling (`non-nfc`). `label`: Repairs to the plain spelling (`non-nfc`). `source`: **Kept**.
 
-Of these 28 choices, `prose@1` keeps 23, `label@1` keeps 12 and `source@1` keeps 24.
+Of these 28 choices, `prose` keeps 23, `label` keeps 12 and `source` keeps 24.
 <!-- END GENERATED: admission -->
 
 ## Which of them look identical
@@ -146,10 +146,10 @@ No answer saw a move of 0.0625 em or less, so the threshold is just above it; at
 
 ### Isolated probes
 
-Each probe changes one place of a short text: every single character whose UTS #39 skeleton, the spelling Unicode's `confusables.txt` uses to compare lookalikes, equals a Latin letter's, a digit's or a punctuation mark's, every other space, the registered variation sequences, the joiners in the contexts `invisibles@1` allows, ligatures and canonical equivalents. A probe counts as identical when the preset keeps it and it rendered identically.
+Each probe changes one place of a short text: every single character whose UTS #39 skeleton, the spelling Unicode's `confusables.txt` uses to compare lookalikes, equals a Latin letter's, a digit's or a punctuation mark's, every other space, the registered variation sequences, the joiners in the contexts `invisibles` allows, ligatures and canonical equivalents. A probe counts as identical when the preset keeps it and it rendered identically.
 
 <!-- BEGIN GENERATED: isolated -->
-| Probes | Listed | Kept by `prose@1` | Kept by `label@1` | Kept by `source@1` | Identical in DejaVu Sans | Identical in all five |
+| Probes | Listed | Kept by `prose` | Kept by `label` | Kept by `source` | Identical in DejaVu Sans | Identical in all five |
 | --- | --- | --- | --- | --- | --- | --- |
 | A lookalike for a Latin letter | 1570 | 1570 | 271 | 1570 | 154 | 20 |
 | A lookalike for a digit | 297 | 297 | 171 | 297 | 10 | 0 |
@@ -167,48 +167,48 @@ Each probe changes one place of a short text: every single character whose UTS #
 | Line endings, tabs and spaces | 7 | 3 | 0 | 7 | 6 | 6 |
 <!-- END GENERATED: isolated -->
 
-Lookalike letters are the largest family and the least robust: of 1,570 single-character lookalikes for a Latin letter, which `prose@1` and `source@1` keep, 154 drew identically in DejaVu Sans and 20 in all five configurations, mostly Greek and Cyrillic capitals, with small letters such as U+03BF and U+04BB. The common Cyrillic U+0430, U+0435 and U+043E are identical in DejaVu Sans, Arimo and DejaVu Sans Mono but shift in Noto Sans and Noto Serif. `label@1` refuses another script's letter inside a Latin word, and of the 271 letter probes it keeps, none is identical in all five. What survives all five configurations for `label@1` is selectors after digits, symbols, quotation marks and some Han characters, zero-width spaces in Thai and Khmer, and non-joiners after an Arabic letter that does not join to the left or after an Arabic-script digit. [Every probe](evidence/residual/probes.tsv)
+Lookalike letters are the largest family and the least robust: of 1,570 single-character lookalikes for a Latin letter, which `prose` and `source` keep, 154 drew identically in DejaVu Sans and 20 in all five configurations, mostly Greek and Cyrillic capitals, with small letters such as U+03BF and U+04BB. The common Cyrillic U+0430, U+0435 and U+043E are identical in DejaVu Sans, Arimo and DejaVu Sans Mono but shift in Noto Sans and Noto Serif. `label` refuses another script's letter inside a Latin word, and of the 271 letter probes it keeps, none is identical in all five. What survives all five configurations for `label` is selectors after digits, symbols, quotation marks and some Han characters, zero-width spaces in Thai and Khmer, and non-joiners after an Arabic letter that does not join to the left or after an Arabic-script digit. [Every probe](evidence/residual/probes.tsv)
 
 ## In whole sentences
 
-An isolated probe says too little: a letter from another script ends the run of text a font kerns and shapes together, and an inserted character can do the same, so a choice identical in isolation can move its neighbours in a sentence. Each cover is one of the first 40 FLORES-200 dev sentences in English, French, German, Vietnamese, Russian, Greek, Thai, Khmer, Persian, Arabic, Hindi, Japanese, Chinese and Korean. Every place where a choice was identical in all five configurations in isolation, and kept by the preset, got a random choice, one class at a time and every class together; each variant was admitted again and drawn at 20 pixels. Covers the preset refuses or repairs are left out: `prose@1` repairs 29 of the 560 covers, `label@1` repairs 37 and refuses 6, and `source@1` refuses 15. Variants that drew the cover's own spelling at every place are left out too.
+An isolated probe says too little: a letter from another script ends the run of text a font kerns and shapes together, and an inserted character can do the same, so a choice identical in isolation can move its neighbours in a sentence. Each cover is one of the first 40 FLORES-200 dev sentences in English, French, German, Vietnamese, Russian, Greek, Thai, Khmer, Persian, Arabic, Hindi, Japanese, Chinese and Korean. Every place where a choice was identical in all five configurations in isolation, and kept by the preset, got a random choice, one class at a time and every class together; each variant was admitted again and drawn at 20 pixels. Covers the preset refuses or repairs are left out: `prose` repairs 29 of the 560 covers, `label` repairs 37 and refuses 6, and `source` refuses 15. Variants that drew the cover's own spelling at every place are left out too.
 
 The three statistics answer different questions. Attempted bits are the sum, over the places, of log2 of the number of choices, averaged over all variants; they say what an encoder tried to hide. The share identical in all five configurations says how often that worked. The mean bits of the identical variants say how much the working ones carried.
 
 <!-- BEGIN GENERATED: sentences -->
 | Preset | Choices | Variants | Identical in all five | Identical or shifted | Attempted bits, mean | Bits of the identical ones, mean |
 | --- | --- | --- | --- | --- | --- | --- |
-| `prose@1` | every class together | 525 | 243 (46%) | 294 | 107.6 | 95.4 |
-| `prose@1` | typographic spaces for a space | 452 | 452 (100%) | 452 | 17.7 | 17.7 |
-| `prose@1` | U+2010 or U+2011 for a hyphen | 36 | 35 (97%) | 35 | 2.1 | 2.0 |
-| `prose@1` | soft hyphens between letters | 292 | 154 (53%) | 199 | 68.9 | 55.1 |
-| `prose@1` | U+200E beside a space, at most one | 459 | 380 (83%) | 380 | 35.0 | 34.2 |
-| `prose@1` | U+200E beside a space, up to three | 460 | 381 (83%) | 381 | 69.8 | 68.2 |
-| `prose@1` | U+200C after a right-joining Arabic letter | 79 | 13 (16%) | 43 | 25.5 | 19.2 |
-| `prose@1` | U+200B between Thai or Khmer letters | 65 | 62 (95%) | 65 | 64.9 | 61.9 |
-| `prose@1` | variation selectors after registered bases | 277 | 207 (75%) | 213 | 13.0 | 8.2 |
-| `prose@1` | a Cyrillic or Greek letter for a Latin one | 225 | 192 (85%) | 212 | 12.7 | 12.5 |
-| `label@1` | every class together | 350 | 226 (65%) | 255 | 27.8 | 25.5 |
-| `label@1` | U+200C after a right-joining Arabic letter | 78 | 11 (14%) | 39 | 25.4 | 18.3 |
-| `label@1` | U+200B between Thai or Khmer letters | 64 | 61 (95%) | 63 | 65.4 | 63.1 |
-| `label@1` | variation selectors after registered bases | 261 | 182 (70%) | 193 | 13.5 | 7.6 |
-| `label@1` | a whole word in Cyrillic | 1 | 1 (100%) | 1 | 2.0 | 2.0 |
-| `source@1` | every class together | 545 | 368 (68%) | 423 | 46.4 | 43.0 |
-| `source@1` | typographic spaces for a space | 472 | 472 (100%) | 472 | 17.8 | 17.8 |
-| `source@1` | U+2010 or U+2011 for a hyphen | 40 | 38 (95%) | 39 | 2.1 | 2.0 |
-| `source@1` | U+200C after a right-joining Arabic letter | 79 | 10 (13%) | 37 | 25.5 | 16.6 |
-| `source@1` | U+200B between Thai or Khmer letters | 66 | 62 (94%) | 64 | 67.1 | 63.2 |
-| `source@1` | variation selectors after registered bases | 284 | 206 (73%) | 219 | 12.8 | 7.4 |
-| `source@1` | a Cyrillic or Greek letter for a Latin one | 220 | 183 (83%) | 203 | 13.0 | 12.7 |
-| `source@1` | a letter of another script | 10 | 5 (50%) | 5 | 1.3 | 1.4 |
-| `source@1` | decomposed accents | 269 | 269 (100%) | 269 | 13.5 | 13.5 |
-| `source@1` | a precomposed letter for its decomposition | 1 | 1 (100%) | 1 | 2.0 | 2.0 |
+| `prose` | every class together | 525 | 243 (46%) | 294 | 107.6 | 95.4 |
+| `prose` | typographic spaces for a space | 452 | 452 (100%) | 452 | 17.7 | 17.7 |
+| `prose` | U+2010 or U+2011 for a hyphen | 36 | 35 (97%) | 35 | 2.1 | 2.0 |
+| `prose` | soft hyphens between letters | 292 | 154 (53%) | 199 | 68.9 | 55.1 |
+| `prose` | U+200E beside a space, at most one | 459 | 380 (83%) | 380 | 35.0 | 34.2 |
+| `prose` | U+200E beside a space, up to three | 460 | 381 (83%) | 381 | 69.8 | 68.2 |
+| `prose` | U+200C after a right-joining Arabic letter | 79 | 13 (16%) | 43 | 25.5 | 19.2 |
+| `prose` | U+200B between Thai or Khmer letters | 65 | 62 (95%) | 65 | 64.9 | 61.9 |
+| `prose` | variation selectors after registered bases | 277 | 207 (75%) | 213 | 13.0 | 8.2 |
+| `prose` | a Cyrillic or Greek letter for a Latin one | 225 | 192 (85%) | 212 | 12.7 | 12.5 |
+| `label` | every class together | 350 | 226 (65%) | 255 | 27.8 | 25.5 |
+| `label` | U+200C after a right-joining Arabic letter | 78 | 11 (14%) | 39 | 25.4 | 18.3 |
+| `label` | U+200B between Thai or Khmer letters | 64 | 61 (95%) | 63 | 65.4 | 63.1 |
+| `label` | variation selectors after registered bases | 261 | 182 (70%) | 193 | 13.5 | 7.6 |
+| `label` | a whole word in Cyrillic | 1 | 1 (100%) | 1 | 2.0 | 2.0 |
+| `source` | every class together | 545 | 368 (68%) | 423 | 46.4 | 43.0 |
+| `source` | typographic spaces for a space | 472 | 472 (100%) | 472 | 17.8 | 17.8 |
+| `source` | U+2010 or U+2011 for a hyphen | 40 | 38 (95%) | 39 | 2.1 | 2.0 |
+| `source` | U+200C after a right-joining Arabic letter | 79 | 10 (13%) | 37 | 25.5 | 16.6 |
+| `source` | U+200B between Thai or Khmer letters | 66 | 62 (94%) | 64 | 67.1 | 63.2 |
+| `source` | variation selectors after registered bases | 284 | 206 (73%) | 219 | 12.8 | 7.4 |
+| `source` | a Cyrillic or Greek letter for a Latin one | 220 | 183 (83%) | 203 | 13.0 | 12.7 |
+| `source` | a letter of another script | 10 | 5 (50%) | 5 | 1.3 | 1.4 |
+| `source` | decomposed accents | 269 | 269 (100%) | 269 | 13.5 | 13.5 |
+| `source` | a precomposed letter for its decomposition | 1 | 1 (100%) | 1 | 2.0 | 2.0 |
 <!-- END GENERATED: sentences -->
 
 By language, identical variants of all variants:
 
 <!-- BEGIN GENERATED: sentence-languages -->
-| Language, choices under `prose@1` | U+200E beside a space, at most one | U+200C after a right-joining Arabic letter | variation selectors after registered bases | soft hyphens between letters | a Cyrillic or Greek letter for a Latin one |
+| Language, choices under `prose` | U+200E beside a space, at most one | U+200C after a right-joining Arabic letter | variation selectors after registered bases | soft hyphens between letters | a Cyrillic or Greek letter for a Latin one |
 | --- | --- | --- | --- | --- | --- |
 | English | 40/40 |  | 15/17 | 21/40 | 35/40 |
 | French | 40/40 |  | 21/24 | 30/40 | 34/40 |
@@ -230,7 +230,7 @@ What the whole sentences add to the isolated probes:
 
 - **Choices that are invisible on their own still show in context.** The non-joiner was identical in isolation after alef and dal, so the encoder put it after every right-joining Arabic letter, yet only 13 of 79 sentences stayed identical in all five configurations: the two DejaVu configurations drew all 79 identically, and the three that draw Arabic script with Noto Sans Arabic moved the neighbouring letters. A left-to-right mark beside a space was identical in every left-to-right sentence and in none of the 79 Persian and Arabic ones. Soft hyphens left 154 of 292 sentences identical.
 - **An implemented variation sequence breaks the selector channel for Han.** Inserting registered ideographic variants after Han characters kept 17 of 40 Japanese and 16 of 40 Chinese sentences identical; the other languages, with selectors only after digits, symbols and quotation marks, kept most.
-- **Spaces and decomposed accents are robust.** Every variant with typographic spaces for spaces under `prose@1` and `source@1`, and every decomposed variant under `source@1`, was identical in all five configurations.
+- **Spaces and decomposed accents are robust.** Every variant with typographic spaces for spaces under `prose` and `source`, and every decomposed variant under `source`, was identical in all five configurations.
 - **The presets are not ranked by these numbers.** Each preset admits different covers and keeps different choices, so the rows measure each preset's own channel on its own covers. [Results by class, language and configuration](evidence/residual/sentences.json)
 
 ## Choice information on a fixed cover
@@ -244,15 +244,15 @@ choice information = log2(number of distinct accepted, display-equivalent output
 Here display-equivalent means identical in all five configurations. Adding up log2 of the choices per place gives the same number only if the places are independent. On each cover below, every combination of the choices was admitted and drawn:
 
 <!-- BEGIN GENERATED: covers -->
-- **`prose@1`**
+- **`prose`**
   - **Cover.** `The cat sat on the mat.`
   - **Choice.** U+200E beside a space, at most one
   - **Places.** 10. **Distinct accepted variants.** 1024. **Identical in all five.** 1024. **Choice information.** 10 bits.
-- **`label@1`**
+- **`label`**
   - **Cover.** `\u{06A9}\u{0627}\u{0631}\u{0647}\u{0627}\u{06CC}\u{0020}\u{062F}\u{0631}\u{0633}\u{06CC}`
   - **Choice.** U+200C after a right-joining Arabic letter
   - **Places.** 5. **Distinct accepted variants.** 32. **Identical in all five.** 8. **Choice information.** 3 bits.
-- **`source@1`**
+- **`source`**
   - **Cover.** `\u{1780}\u{1798}\u{17D2}\u{1796}\u{17BB}\u{1787}\u{17B6}\u{1782}\u{17BA}\u{1787}\u{17B6}\u{1794}\u{17D2}\u{179A}\u{1791}\u{17C1}\u{179F}`
   - **Choice.** U+200B between Thai or Khmer letters
   - **Places.** 7. **Distinct accepted variants.** 128. **Identical in all five.** 128. **Choice information.** 7 bits.
@@ -283,7 +283,7 @@ Pairs that are identical on one line differ once the text wraps: the no-break sp
 A preset could close a choice by refusing or repairing it. The cost is the ordinary text that would then be refused or changed: the FLORES-200 sentences, of all 409,836 dev and devtest sentences in 204 language varieties, that contain the choice, and of those, how many each preset now accepts with the choice still in place. For a preset that already removes or refuses a choice, closing it costs nothing more. A sentence can contain several choices, and closing one can expose or remove another violation, so the counts are not additive.
 
 <!-- BEGIN GENERATED: cost -->
-| Choice | FLORES-200 sentences with it | Varieties | `prose@1` keeps it in | `label@1` keeps it in | `source@1` keeps it in |
+| Choice | FLORES-200 sentences with it | Varieties | `prose` keeps it in | `label` keeps it in | `source` keeps it in |
 | --- | --- | --- | --- | --- | --- |
 | U+00A0 | 1,492 | 48 | 1,438 | 0 | 1,491 |
 | U+202F | 39 | 2 | 39 | 0 | 39 |
@@ -305,7 +305,7 @@ A preset could close a choice by refusing or repairing it. The cost is the ordin
 | not NFC | 11,274 | 45 | 0 | 0 | 11,234 |
 <!-- END GENERATED: cost -->
 
-Closing the choices ordinary text uses would refuse or change real spellings: the no-break space is in 1,492 sentences, 305 of them Luxembourgish and 284 French; a zero-width space between Southeast Asian letters in 1,339, 1,303 of them Khmer; and non-NFC text in 11,274 sentences of 45 varieties, which `source@1` keeps as written. Repeated soft hyphens and repeated direction marks, which carry nothing a reader needs, occur in 0 and 2 sentences, and direction marks in text with no right-to-left letter in 15, all Finnish. No FLORES-200 sentence contains a variation selector, a Roman numeral character, a mathematical letter or a Latin ligature, so closing those costs nothing measurable here; FLORES-200 is edited translation, so a zero there is weak evidence for other fields. The non-joiner after a right-joining letter is in 31 sentences, 27 of them Persian. [Counts and examples](evidence/residual/cost.json) · [FLORES-200](https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/flores200/README.md)
+Closing the choices ordinary text uses would refuse or change real spellings: the no-break space is in 1,492 sentences, 305 of them Luxembourgish and 284 French; a zero-width space between Southeast Asian letters in 1,339, 1,303 of them Khmer; and non-NFC text in 11,274 sentences of 45 varieties, which `source` keeps as written. Repeated soft hyphens and repeated direction marks, which carry nothing a reader needs, occur in 0 and 2 sentences, and direction marks in text with no right-to-left letter in 15, all Finnish. No FLORES-200 sentence contains a variation selector, a Roman numeral character, a mathematical letter or a Latin ligature, so closing those costs nothing measurable here; FLORES-200 is edited translation, so a zero there is weak evidence for other fields. The non-joiner after a right-joining letter is in 31 sentences, 27 of them Persian. [Counts and examples](evidence/residual/cost.json) · [FLORES-200](https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/flores200/README.md)
 
 ## What identical pixels do not establish
 

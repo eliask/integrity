@@ -103,7 +103,7 @@ jobs:
         shell: bash
         run: |
           git ls-files -z -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' |
-            target/release/text-inspect --policy source@1 --skip-binary --files-from - --null \
+            target/release/text-inspect --policy source --skip-binary --files-from - --null \
               --format sarif > text-inspect.sarif || [ $? -eq 1 ]
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:

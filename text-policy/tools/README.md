@@ -104,7 +104,7 @@ The gate compares all eight regenerated files byte for byte, including the inspe
 Run the battery after every change to a rule, pack or preset, and commit its updated outcomes with the change. It admits three kinds of text at once, so a change cannot fix one side and silently break another, and it fails when any outcome differs from the recorded one:
 
 - **Threats:** attack samples and planted CI files, written as U+XXXX in [cases.json](battery/cases.json). Each lists the presets under which it must not pass unchanged.
-- **Usage:** the FLORES-200 sentences per language, under `prose@1` and `source@1` and under `prose@1` with the language's packs; the hand-made names per language under `label@1`, with and without packs; the constructed Japanese labels and posts; and the benign samples, each with the presets it must pass.
+- **Usage:** the FLORES-200 sentences per language, under `prose` and `source` and under `prose` with the language's packs; the hand-made names per language under `label`, with and without packs; the constructed Japanese labels and posts; and the benign samples, each with the presets it must pass.
 - **Expected outcomes:** every refusal and repair, per preset and pack combination, in [expected.json](battery/expected.json). A difference prints each sentence, name or sample that flipped, from what to what, and the counts per language with their denominators.
 
 It runs offline, outside CI, and reads the corpus that `corpus/prepare.py` writes, which it checks against its SHA-256. From the repository root:

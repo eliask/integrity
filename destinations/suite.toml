@@ -139,61 +139,61 @@ does = "Converts each CRLF and lone CR to a line feed."
 
 [component.prose]
 kind = "text-policy"
-label = "prose@1"
-does = "text-inspect --policy prose@1"
-args = ["--policy", "prose@1"]
-policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:e50d92423aff4c66"
+label = "prose"
+does = "text-inspect --policy prose"
+args = ["--policy", "prose"]
+policy = "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject:2da6b50a338ec3af"
 
 [component.prose-keep-line-end]
 kind = "text-policy"
-label = "prose@1 keeping line-end spaces"
-does = "text-inspect --policy-string prose@1:any:line-end-whitespace@1=permit"
-args = ["--policy-string", "prose@1:any:line-end-whitespace@1=permit"]
-policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:ed6ca8acabb0c479"
+label = "prose keeping line-end spaces"
+does = "text-inspect --policy-string prose:any:line-end-whitespace=permit"
+args = ["--policy-string", "prose:any:line-end-whitespace=permit"]
+policy = "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject:3d36cfc8b69c5316"
 
 [component.prose-refuse-line-end]
 kind = "text-policy"
-label = "prose@1 refusing line-end spaces"
-does = "text-inspect --policy-string prose@1:any:line-end-whitespace@1=reject"
-args = ["--policy-string", "prose@1:any:line-end-whitespace@1=reject"]
-policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:cdcf575dfc16e771"
+label = "prose refusing line-end spaces"
+does = "text-inspect --policy-string prose:any:line-end-whitespace=reject"
+args = ["--policy-string", "prose:any:line-end-whitespace=reject"]
+policy = "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject:c14f64b600550ebf"
 
-# The space, hyphen and soft-hyphen repairs that prose@1 made by default before it kept
+# The space, hyphen and soft-hyphen repairs that prose made by default before it kept
 # typography, kept so the narrow-column results can show why the default changed.
 [component.prose-repair-typography]
 kind = "text-policy"
-label = "prose@1 replacing space and hyphen variants, deleting soft hyphens"
-does = "text-inspect --policy-string prose@1:any:hyphen-variants@1=repair,soft-hyphens@1=repair,space-variants@1=repair"
-args = ["--policy-string", "prose@1:any:hyphen-variants@1=repair,soft-hyphens@1=repair,space-variants@1=repair"]
-policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:32488a08328d60bf"
+label = "prose replacing space and hyphen variants, deleting soft hyphens"
+does = "text-inspect --policy-string prose:any:hyphen-variants=repair,soft-hyphens=repair,space-variants=repair"
+args = ["--policy-string", "prose:any:hyphen-variants=repair,soft-hyphens=repair,space-variants=repair"]
+policy = "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,tag-payloads=reject,unassigned=reject:4cdb1e29b6d85eed"
 
 [component.label]
 kind = "text-policy"
-label = "label@1"
-does = "text-inspect --policy label@1"
-args = ["--policy", "label@1"]
-policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:a717a31f08e95fdc"
+label = "label"
+does = "text-inspect --policy label"
+args = ["--policy", "label"]
+policy = "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:5b53fea638ad727b"
 
 [component.label-min-1]
 kind = "text-policy"
-label = "label@1 with at least 1 character"
-does = "text-inspect --policy-string label@1:any:graphemes=1.."
-args = ["--policy-string", "label@1:any:graphemes=1.."]
-policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:ec80d67a7a5e7817"
+label = "label with at least 1 character"
+does = "text-inspect --policy-string label:any:graphemes=1.."
+args = ["--policy-string", "label:any:graphemes=1.."]
+policy = "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,graphemes=1..,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:e572c4308f4c1e45"
 
 [component.label-max-5-graphemes]
 kind = "text-policy"
-label = "label@1 up to 5 characters"
-does = "text-inspect --policy-string label@1:any:graphemes=..5"
-args = ["--policy-string", "label@1:any:graphemes=..5"]
-policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..5,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:7caf66396db6485b"
+label = "label up to 5 characters"
+does = "text-inspect --policy-string label:any:graphemes=..5"
+args = ["--policy-string", "label:any:graphemes=..5"]
+policy = "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,graphemes=..5,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:307b4be69f11aa61"
 
 [component.label-max-5-utf16]
 kind = "text-policy"
-label = "label@1 up to 5 UTF-16 units"
-does = "text-inspect --policy-string label@1:any:utf16=..5"
-args = ["--policy-string", "label@1:any:utf16=..5"]
-policy = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,utf16=..5,word-joiners@1=repair:6224da72c5c7df36"
+label = "label up to 5 UTF-16 units"
+does = "text-inspect --policy-string label:any:utf16=..5"
+args = ["--policy-string", "label:any:utf16=..5"]
+policy = "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,utf16=..5,word-joiners=repair:7dd80f61e04fd367"
 
 [component.strip-line-end-spaces]
 kind = "broken"

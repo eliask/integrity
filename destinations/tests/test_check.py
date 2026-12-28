@@ -313,7 +313,7 @@ class Cases(unittest.TestCase):
 
     def test_a_case_that_names_a_rule_is_refused(self):
         scratch = self.edited("markdown-line-breaks.toml", "the CommonMark spelling of a line break",
-                              "which line-end-whitespace@1 trims")
+                              "which line-end-whitespace trims")
         with self.assertRaisesRegex(check.SuiteError, "names no rule"):
             check.load_suite(scratch)
 

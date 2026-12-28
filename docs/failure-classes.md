@@ -6,9 +6,9 @@ Choose a configuration for your field and renderer, then use the failure classes
 
 ## Choose a configuration
 
-1. Use `prose@1` for multiline body text, `label@1` for compact single-line labels and display names, and `source@1` for literal source code and configuration files.
-2. Choose a repertoire. A policy allows any writing system unless it selects writing-system packs (`PackSet`, such as `latin-text@1`, which includes the Hawaiian ʻokina). Use a separate identifier policy, such as the UTS #39 identifier profile, for account identifiers, and inspect legal name records without repairs to preserve their exact spelling.
-3. Match the renderer. Use plain `prose@1` for multiline text shown as plain text, where LF makes a line break and interior spacing is visible, and permit `line-end-whitespace@1` for CommonMark bodies. `label@1` assumes trimmed edges and one visible space between words; for a required name, add a minimum of one grapheme.
+1. Use `prose` for multiline body text, `label` for compact single-line labels and display names, and `source` for literal source code and configuration files.
+2. Choose a repertoire. A policy allows any writing system unless it selects writing-system packs (`PackSet`, such as `latin-text`, which includes the Hawaiian ʻokina). Use a separate identifier policy, such as the UTS #39 identifier profile, for account identifiers, and inspect legal name records without repairs to preserve their exact spelling.
+3. Match the renderer. Use plain `prose` for multiline text shown as plain text, where LF makes a line break and interior spacing is visible, and permit `line-end-whitespace` for CommonMark bodies. `label` assumes trimmed edges and one visible space between words; for a required name, add a minimum of one grapheme.
 4. When the receiving platform counts length its own way, set limits in its `Unit` (`bytes`, `scalars`, `utf16`, or `graphemes`) and check the accepted text before anything shortens it. [Adapter guidance](../text-policy/docs/destinations.md) · [Destination results](../destinations/README.md)
 5. Set input, output and storage caps with `Options`.
 
@@ -27,7 +27,7 @@ Comparison candidates include `unicode-normalization`, ICU4X, ICU4C, Go `x/text`
 A refused spelling becomes an allowed one under NFC. Example: `\u{037E} → ;`
 
 - **Consequence.** Normalizing first can admit a character the field meant to refuse. [setuptools sdist exclusion bypass (CVE-2026-59890)](<https://github.com/pypa/setuptools/security/advisories/GHSA-h35f-9h28-mq5c>) (The advisory establishes the NFC/NFD mismatch on macOS and lists no fixed version.)
-- **Configuration.** With text-policy, `prose@1` or `label@1` with a pack checks `repertoire@1` before `non-nfc@1` repair.
+- **Configuration.** With text-policy, `prose` or `label` with a pack checks `repertoire` before `non-nfc` repair.
 - **Reproducer.** Gate-tested: [repairs_<wbr>run_<wbr>before_<wbr>the_<wbr>repertoire_<wbr>guard_<wbr>and_<wbr>nfc_<wbr>runs_<wbr>after_<wbr>it in field_profiles.rs](../text-policy/tests/field_profiles.rs)
 - **Limits.** A check on already normalized input cannot recover its original spelling. The pack guard can also refuse the Greek question mark in legitimate Greek text.
 
@@ -45,7 +45,7 @@ Compatibility normalization can introduce punctuation with a new meaning. Exampl
 Composition or mark reordering changes a context check. Example: `\u{0915}\u{0301}\u{094D}\u{200D}\u{0937}`
 
 - **Consequence.** A joiner can become prohibited or appear justified only after normalization.
-- **Configuration.** With text-policy, repair `non-nfc@1` and reject `invisibles@1` to check both spellings.
+- **Configuration.** With text-policy, repair `non-nfc` and reject `invisibles` to check both spellings.
 - **Reproducer.** Gate-tested: [nfc_<wbr>can_<wbr>create_<wbr>or_<wbr>remove_<wbr>an_<wbr>invisibles_<wbr>match in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Only selected rejection rules are enforced.
 
@@ -54,7 +54,7 @@ Composition or mark reordering changes a context check. Example: `\u{0915}\u{030
 A canonical decomposition can increase UTF-8 size. Example: `\u{0344} → \u{0308}\u{0301}`
 
 - **Consequence.** The normalized value exceeds the caller’s output allowance.
-- **Configuration.** With text-policy, repair `non-nfc@1` under an output cap. An over-cap result is an output capacity error with no text.
+- **Configuration.** With text-policy, repair `non-nfc` under an output cap. An over-cap result is an output capacity error with no text.
 - **Reproducer.** Gate-tested: [lossless_<wbr>recovery_<wbr>and_<wbr>budgets_<wbr>at_<wbr>every_<wbr>input_<wbr>boundary in conformance.rs](../text-policy/tests/conformance.rs)
 - **Limits.** Output size and normalizer working memory are separate limits.
 
@@ -67,28 +67,28 @@ Comparison candidates include PRECIS implementations such as Go `x/text/secure/p
 Overrides, embeddings, isolates and marks modify display order. Example: `\u{202E}, \u{202B}, \u{2067}, \u{200F}`
 
 - **Consequence.** Readers can see a different order from the underlying text. [Trojan Source (CVE-2021-42574)](<https://www.usenix.org/conference/usenixsecurity23/presentation/boucher>)
-- **Configuration.** `text-inspect FILE` warns on an override, embedding or isolate, and on a direction mark between two letters or digits. For source text, run `text-inspect --policy source@1 FILE`, which also refuses hidden characters and terminal controls, or `text-inspect --reject bidi-controls@1 FILE` for direction controls alone.
+- **Configuration.** `text-inspect FILE` warns on an override, embedding or isolate, and on a direction mark between two letters or digits. For source text, run `text-inspect --policy source FILE`, which also refuses hidden characters and terminal controls, or `text-inspect --reject bidi-controls FILE` for direction controls alone.
 - **Reproducer.** Gate-tested
   - [rejecting_<wbr>bidi_<wbr>controls_<wbr>refuses_<wbr>literal_<wbr>controls_<wbr>including_<wbr>balanced_<wbr>isolates in inspector_cli.rs](../text-policy/tests/inspector_cli.rs)
   - [class_<wbr>1_<wbr>direction_<wbr>formatting_<wbr>escape_<wbr>and_<wbr>controls in review.rs](../text-policy/tests/review.rs)
   - [a_<wbr>direction_<wbr>mark_<wbr>between_<wbr>letters_<wbr>or_<wbr>digits_<wbr>warns in review.rs](../text-policy/tests/review.rs)
-- **Limits.** Legitimate isolates are refused; direction marks pass --reject bidi-controls@1, while source@1 refuses them under direction-marks@1. Renderers still own bidi isolation.
+- **Limits.** Legitimate isolates are refused; direction marks pass --reject bidi-controls, while source refuses them under direction-marks. Renderers still own bidi isolation.
 
 ### Default ignorables
 
 Some scalars can remain in text while displaying nothing. Example: `\u{3164}`
 
 - **Consequence.** A visually blank field may contain data. [JavaScript blank-identifier demonstration](<https://certitude.consulting/blog/en/invisible-backdoor/>)
-- **Configuration.** With text-policy, reject `invisibles@1` for format and default-ignorable characters outside its exceptions.
+- **Configuration.** With text-policy, reject `invisibles` for format and default-ignorable characters outside its exceptions.
 - **Reproducer.** Gate-tested: [invisibles_<wbr>respect_<wbr>complete_<wbr>emoji_<wbr>and_<wbr>joining_<wbr>context in core_rules.rs](../text-policy/tests/core_rules.rs)
-- **Limits.** The rule checks Unicode properties and contexts. Visible prepended concatenation marks such as Arabic number signs (U+0600) pass invisibles@1 and all presets; specialist format controls such as interlinear annotation anchors (U+FFF9–U+FFFB) remain refused.
+- **Limits.** The rule checks Unicode properties and contexts. Visible prepended concatenation marks such as Arabic number signs (U+0600) pass invisibles and all presets; specialist format controls such as interlinear annotation anchors (U+FFF9–U+FFFB) remain refused.
 
 ### Zero-width characters
 
 Break hints and byte-order marks may survive copying. Example: `a\u{200B}b`
 
 - **Consequence.** Identical-looking values can compare unequal.
-- **Configuration.** With text-policy, reject `invisibles@1` or use `paste-debris@1` repair; both preserve a single U+200B in Southeast Asian and Japanese kana word-break contexts and between two Hangul compatibility jamo.
+- **Configuration.** With text-policy, reject `invisibles` or use `paste-debris` repair; both preserve a single U+200B in Southeast Asian and Japanese kana word-break contexts and between two Hangul compatibility jamo.
 - **Reproducer.** Gate-tested
   - [copy_<wbr>paste_<wbr>repairs_<wbr>are_<wbr>opt_<wbr>in_<wbr>and_<wbr>keep_<wbr>original_<wbr>ranges in core_rules.rs](../text-policy/tests/core_rules.rs)
   - [multilingual_<wbr>display_<wbr>name_<wbr>and_<wbr>prose_<wbr>corpus in field_profiles.rs](../text-policy/tests/field_profiles.rs)
@@ -99,7 +99,7 @@ Break hints and byte-order marks may survive copying. Example: `a\u{200B}b`
 Unicode tags can carry normally invisible text. Example: `Tag-encoded “secret” without a flag or language introducer`
 
 - **Consequence.** Reviewers can miss stored content. [Microsoft phishing campaign observations](<https://www.microsoft.com/en-us/security/blog/2026/09/03/ascii-smuggling-crosses-over-from-ai-prompt-injection-to-phishing-evasion/>)
-- **Configuration.** With text-policy, `tag-payloads@1` rejects every payload run outside a valid flag sequence, a payload after a language tag included. `invisibles@1` also rejects language tags.
+- **Configuration.** With text-policy, `tag-payloads` rejects every payload run outside a valid flag sequence, a payload after a language tag included. `invisibles` also rejects language tags.
 - **Reproducer.** Gate-tested
   - [complete_<wbr>flag_<wbr>contexts_<wbr>and_<wbr>every_<wbr>other_<wbr>tag_<wbr>payload in conformance.rs](../text-policy/tests/conformance.rs)
   - [invisibles_<wbr>respect_<wbr>complete_<wbr>emoji_<wbr>and_<wbr>joining_<wbr>context in core_rules.rs](../text-policy/tests/core_rules.rs)
@@ -110,7 +110,7 @@ Unicode tags can carry normally invisible text. Example: `Tag-encoded “secret�
 A selector can be attached without a registered presentation pair. Example: `A\u{FE0E}`
 
 - **Consequence.** The extra scalar can stay invisible through copying. [Butler’s variation-selector demonstration](<https://paulbutler.org/2025/smuggling-arbitrary-data-through-an-emoji/>) (The demonstration establishes survival through copying on the tested path. Wider tokenizer and UI coverage is unverified.)
-- **Configuration.** With text-policy, reject `invisibles@1`. Registered emoji presentation pairs, one U+FE0E or U+FE0F ending a cluster after any Emoji character, and registered standardized and ideographic variation sequences pass.
+- **Configuration.** With text-policy, reject `invisibles`. Registered emoji presentation pairs, one U+FE0E or U+FE0F ending a cluster after any Emoji character, and registered standardized and ideographic variation sequences pass.
 - **Reproducer.** Gate-tested: [invisibles_<wbr>respect_<wbr>complete_<wbr>emoji_<wbr>and_<wbr>joining_<wbr>context in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Unregistered variation selectors and selector runs are refused. Writing-system packs still admit only pack-defined spellings, so a pack can refuse a registered non-emoji variation sequence.
 
@@ -119,7 +119,7 @@ A selector can be attached without a registered presentation pair. Example: `A\u
 Joiners can occur outside an allowed writing context. Example: `a\u{200C}b`
 
 - **Consequence.** The text may keep a hidden distinction or change shaping.
-- **Configuration.** With text-policy, reject `invisibles@1`. Exceptions cover virama marks that suppress a vowel and non-joiners between letters of a cursive script such as Arabic.
+- **Configuration.** With text-policy, reject `invisibles`. Exceptions cover virama marks that suppress a vowel and non-joiners between letters of a cursive script such as Arabic.
 - **Reproducer.** Gate-tested: [invisibles_<wbr>respect_<wbr>complete_<wbr>emoji_<wbr>and_<wbr>joining_<wbr>context in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Repertoire packs impose additional restrictions. Orthographies outside these contexts need their own policy.
 
@@ -128,7 +128,7 @@ Joiners can occur outside an allowed writing context. Example: `a\u{200C}b`
 An unlisted joiner chain can contain an invisible format character. Example: `\u{1F469}\u{200D}\u{1F34F}`
 
 - **Consequence.** Renderers can disagree on the display of the sequence.
-- **Configuration.** With text-policy, reject `invisibles@1` for unlisted chains with prohibited invisibles.
+- **Configuration.** With text-policy, reject `invisibles` for unlisted chains with prohibited invisibles.
 - **Reproducer.** Gate-tested: [invisibles_<wbr>respect_<wbr>complete_<wbr>emoji_<wbr>and_<wbr>joining_<wbr>context in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** A sequence without a matched invisible can pass. The rule uses pinned Emoji 18 data.
 
@@ -141,7 +141,7 @@ Comparison candidates include `unicode-normalization`, ICU4X, ICU4C, Go `x/text`
 Long runs of combining marks can start without a base. Example: `\u{0301} × 100000`
 
 - **Consequence.** NFC scans, orders and compares a large run.
-- **Configuration.** With text-policy, rejecting or repairing `non-nfc@1` normalizes the run in working storage, checked against the storage cap at each allocation. The default caps for the run’s length admit it.
+- **Configuration.** With text-policy, rejecting or repairing `non-nfc` normalizes the run in working storage, checked against the storage cap at each allocation. The default caps for the run’s length admit it.
 - **Reproducer.** Gate-tested: [nfc_<wbr>reject_<wbr>and_<wbr>repair_<wbr>fit_<wbr>a_<wbr>long_<wbr>combining_<wbr>run_<wbr>in_<wbr>default_<wbr>storage in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Normalization scratch grows up to the storage cap, and the worst-case suites check its growth up to the input cap. There is no fixed-cap streaming normalizer.
 
@@ -150,7 +150,7 @@ Long runs of combining marks can start without a base. Example: `\u{0301} × 100
 In NFC, different canonical combining classes determine the order of marks. Example: `(\u{0315}\u{0300}) × 1024`
 
 - **Consequence.** Ordering the run consumes work before a verdict is available. [Related incident in Django URLField (CVE-2026-25673)](<https://www.djangoproject.com/weblog/2026/mar/03/security-releases/>) (The advisory documents slow NFKC on Windows.)
-- **Configuration.** With `non-nfc@1` repair, the storage cap bounds the ordering scratch. One byte below the smallest cap that completes, the fixture gives a storage capacity error with no result; at that cap it gives the canonically ordered output.
+- **Configuration.** With `non-nfc` repair, the storage cap bounds the ordering scratch. One byte below the smallest cap that completes, the fixture gives a storage capacity error with no result; at that cap it gives the canonically ordered output.
 - **Reproducer.** Gate-tested: [normalization_<wbr>budgets_<wbr>cover_<wbr>alternating_<wbr>classes_<wbr>and_<wbr>decomposition in conformance.rs](../text-policy/tests/conformance.rs)
 - **Limits.** The test measures the storage the whole repair needs. Individual normalization steps have no separate measurement.
 
@@ -159,7 +159,7 @@ In NFC, different canonical combining classes determine the order of marks. Exam
 One source scalar can produce multiple intermediate scalars. Example: `\u{0344} × 1024`
 
 - **Consequence.** Normalization scratch can exceed the source scalar count.
-- **Configuration.** With `non-nfc@1` repair, the storage cap bounds the decomposition scratch and the output cap bounds the decomposed text. An output cap one byte below its length gives an output capacity error with no text.
+- **Configuration.** With `non-nfc` repair, the storage cap bounds the decomposition scratch and the output cap bounds the decomposed text. An output cap one byte below its length gives an output capacity error with no text.
 - **Reproducer.** Gate-tested: [normalization_<wbr>budgets_<wbr>cover_<wbr>alternating_<wbr>classes_<wbr>and_<wbr>decomposition in conformance.rs](../text-policy/tests/conformance.rs)
 - **Limits.** The caps bound the whole repair. Individual normalization steps have no separate cap.
 
@@ -177,7 +177,7 @@ A single grapheme can contain many scalars, even with combining class zero. Exam
 Overlapping checks can produce many diagnostics. Example: `One \xFF followed by 100000 NULs`
 
 - **Consequence.** Retaining every finding can dominate memory or report size.
-- **Configuration.** With text-policy, a refusal keeps its first 64 violations with exact counts per rule, limit and repertoire, so its size does not grow with the input, and a malformed prefix refuses without storage.
+- **Configuration.** With text-policy, a refusal keeps its first 64 violations with exact counts per rule, limit and `repertoire`, so its size does not grow with the input, and a malformed prefix refuses without storage.
 - **Reproducer.** Gate-tested
   - [finding_<wbr>amplification_<wbr>refuses_<wbr>malformed_<wbr>bytes_<wbr>and_<wbr>caps_<wbr>retained_<wbr>findings in core_rules.rs](../text-policy/tests/core_rules.rs)
   - [lossless_<wbr>recovery_<wbr>and_<wbr>budgets_<wbr>at_<wbr>every_<wbr>input_<wbr>boundary in conformance.rs](../text-policy/tests/conformance.rs)
@@ -277,7 +277,7 @@ Comparison candidates include ICU SpoofChecker and `unicode-security`.
 A word mixes visually similar letters from different scripts. Example: `p\u{0430}ypal`
 
 - **Consequence.** A lookalike label may be taken for a trusted name. [Firefox mixed-script IDN display (CVE-2017-7764)](<https://www.mozilla.org/en-US/security/advisories/mfsa2017-15/#CVE-2017-7764>)
-- **Configuration.** With text-policy, `label@1` refuses `mixed-script-words@1`; add the rule to `prose@1` and other fields where a lookalike word would deceive.
+- **Configuration.** With text-policy, `label` refuses `mixed-script-words`; add the rule to `prose` and other fields where a lookalike word would deceive.
 - **Reproducer.** Gate-tested: [mixed_<wbr>script_<wbr>checks_<wbr>letter_<wbr>and_<wbr>mark_<wbr>words in field_profiles.rs](../text-policy/tests/field_profiles.rs)
 - **Limits.** The rule allows reviewed script combinations and does not compute visual similarity. A Thai, Lao, Khmer or Myanmar lookalike at the very start or end of a Latin word passes, because a word ends where those scripts meet another. Only writing-system packs close this today; UTS #39 confusable data could close it later.
 
@@ -304,7 +304,7 @@ Different characters within a script can look alike. Example: `Latin lowercase l
 Some letter and digit styles have distinct code points. Example: `\u{1D400}, \u{2460}`
 
 - **Consequence.** Literal matching can miss a decorated spelling. [Inboxfuscation Exchange rule experiment](<https://permiso.io/blog/inboxfuscation-because-rules-are-meant-to-be-broken>)
-- **Configuration.** With text-policy, `label@1` refuses `styled-alphanumerics@1`; add the rule to `prose@1` and other fields that can give up styled characters.
+- **Configuration.** With text-policy, `label` refuses `styled-alphanumerics`; add the rule to `prose` and other fields that can give up styled characters.
 - **Reproducer.** Gate-tested: [styled_<wbr>alphanumerics_<wbr>preserve_<wbr>scalar_<wbr>and_<wbr>decomposition_<wbr>tag in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Mathematical and phonetic text may need the styles. The rule covers selected decomposition tags.
 
@@ -313,16 +313,16 @@ Some letter and digit styles have distinct code points. Example: `\u{1D400}, \u{
 Width or other compatibility forms can differ from an expected literal. Example: `\u{FF21}, \u{FF71}`
 
 - **Consequence.** A comparison or parser may disagree with what a reader sees. [Node.js TLS and full-width IPv4 digits (CVE-2026-105483)](<https://nodejs.org/en/blog/vulnerability/october-2026-security-releases>)
-- **Configuration.** With text-policy, `width-forms@1` refuses the wide and narrow forms in a field that selects it, such as an identifier-like field, and `latin-text@1` excludes them. `east-asian-text@1` admits fullwidth ASCII forms and halfwidth katakana, which Japanese text uses.
+- **Configuration.** With text-policy, `width-forms` refuses the wide and narrow forms in a field that selects it, such as an identifier-like field, and `latin-text` excludes them. `east-asian-text` admits fullwidth ASCII forms and halfwidth katakana, which Japanese text uses.
 - **Reproducer.** Gate-tested: [object_<wbr>replacements_<wbr>width_<wbr>forms_<wbr>and_<wbr>source_<wbr>controls_<wbr>match_<wbr>their_<wbr>scalars in core_rules.rs](../text-policy/tests/core_rules.rs)
-- **Limits.** No preset selects width-forms@1. Some compatibility letters are allowed by design. This is a field policy and does not validate hosts or URLs.
+- **Limits.** No preset selects width-forms. Some compatibility letters are allowed by design. This is a field policy and does not validate hosts or URLs.
 
 ### Misleading combining marks
 
 Marks can obscure or visually modify a base. Example: `\u{00E9}\u{0301}`
 
 - **Consequence.** Distinct spellings can resemble the same text.
-- **Configuration.** With text-policy, `repertoire@1` limits stacks to admitted spellings in the selected pack, and `prose@1` and `label@1` enforce `excessive-marks@1` (refusing 7 or more consecutive NFD marks) even when Unrestricted.
+- **Configuration.** With text-policy, `repertoire` limits stacks to admitted spellings in the selected pack, and `prose` and label enforce `excessive-marks` (refusing 7 or more consecutive NFD marks) even when Unrestricted.
 - **Reproducer.** Gate-tested
   - [latin_<wbr>mark_<wbr>runs_<wbr>use_<wbr>admitted_<wbr>spellings_<wbr>and_<wbr>report_<wbr>original_<wbr>byte_<wbr>ranges in field_profiles.rs](../text-policy/tests/field_profiles.rs)
   - [multilingual_<wbr>display_<wbr>name_<wbr>and_<wbr>prose_<wbr>corpus in field_profiles.rs](../text-policy/tests/field_profiles.rs)
@@ -337,7 +337,7 @@ Comparison candidates include PRECIS including Go `x/text/secure/precis`, ICU Sp
 A field encounters letters outside its selected pack. Example: `Latin pack with \u{0430}`
 
 - **Consequence.** A spelling can fall outside the field contract.
-- **Configuration.** With text-policy, configure `repertoire@1` with the packs the field accepts (`latin-text@1` admits Hawaiian ʻokina), or use `prose@1` or `label@1` with Unrestricted for multilingual names.
+- **Configuration.** With text-policy, configure `repertoire` with the packs the field accepts (`latin-text` admits Hawaiian ʻokina), or use `prose` or `label` with Unrestricted for multilingual names.
 - **Reproducer.** Gate-tested
   - [frozen_<wbr>profile_<wbr>boundaries_<wbr>and_<wbr>refusals in field_profiles.rs](../text-policy/tests/field_profiles.rs)
   - [packs_<wbr>refuse_<wbr>characters_<wbr>outside_<wbr>their_<wbr>spelling_<wbr>and_<wbr>space_<wbr>rules in field_profiles.rs](../text-policy/tests/field_profiles.rs)
@@ -349,7 +349,7 @@ A field encounters letters outside its selected pack. Example: `Latin pack with 
 A detached mark or an unlisted stack has no admitted spelling. Example: `a\n\u{0301}x or x\u{0301}\u{0300}`
 
 - **Consequence.** A field can contain ambiguous or unsupported letter spellings.
-- **Configuration.** With text-policy, `repertoire@1` checks source scalars and canonical spellings in packs, and `prose@1` and `label@1` reject `detached-marks@1` even when Unrestricted.
+- **Configuration.** With text-policy, `repertoire` checks source scalars and canonical spellings in packs, and `prose` and label reject `detached-marks` even when Unrestricted.
 - **Reproducer.** Gate-tested
   - [latin_<wbr>mark_<wbr>runs_<wbr>use_<wbr>admitted_<wbr>spellings_<wbr>and_<wbr>report_<wbr>original_<wbr>byte_<wbr>ranges in field_profiles.rs](../text-policy/tests/field_profiles.rs)
   - [hard_<wbr>breaks_<wbr>detach_<wbr>mark_<wbr>runs_<wbr>and_<wbr>the_<wbr>first_<wbr>mark_<wbr>proves_<wbr>refusal in field_profiles.rs](../text-policy/tests/field_profiles.rs)
@@ -361,7 +361,7 @@ A detached mark or an unlisted stack has no admitted spelling. Example: `a\n\u{0
 A character’s meaning depends on a font or private agreement. Example: `\u{E000}`
 
 - **Consequence.** The same text can render as different glyphs elsewhere.
-- **Configuration.** With text-policy, reject `private-use@1`.
+- **Configuration.** With text-policy, reject `private-use`.
 - **Reproducer.** Gate-tested: [scalar_<wbr>rules_<wbr>report_<wbr>distinct_<wbr>findings in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Private agreements and specialist fonts can legitimately use these scalars.
 
@@ -370,7 +370,7 @@ A character’s meaning depends on a font or private agreement. Example: `\u{E00
 A scalar has no character assignment in the pinned data. Example: `\u{0378}`
 
 - **Consequence.** Readers can see a missing glyph or disagree across Unicode versions.
-- **Configuration.** With text-policy, reject `unassigned@1`.
+- **Configuration.** With text-policy, reject `unassigned`.
 - **Reproducer.** Gate-tested: [scalar_<wbr>rules_<wbr>report_<wbr>distinct_<wbr>findings in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Unicode upgrades can assign previously unassigned scalars.
 
@@ -379,7 +379,7 @@ A scalar has no character assignment in the pinned data. Example: `\u{0378}`
 A reserved scalar reaches a field used for interchange. Example: `\u{FDD0}`
 
 - **Consequence.** A downstream consumer can refuse it or interpret it as a sentinel.
-- **Configuration.** With text-policy, reject `unassigned@1`. Inspection names the noncharacter separately.
+- **Configuration.** With text-policy, reject `unassigned`. Inspection names the noncharacter separately.
 - **Reproducer.** Gate-tested: [scalar_<wbr>rules_<wbr>report_<wbr>distinct_<wbr>findings in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Protocols that use noncharacters internally need their own boundary.
 
@@ -428,7 +428,7 @@ A lone surrogate code unit arrives from a UTF-16 interface. Example: `UTF-16 0xD
 A valid Unicode scalar may terminate a downstream string. Example: `a\u{0000}b`
 
 - **Consequence.** A consumer can see only the prefix.
-- **Configuration.** With text-policy, reject `controls@1`.
+- **Configuration.** With text-policy, reject `controls`.
 - **Reproducer.** Gate-tested: [scalar_<wbr>rules_<wbr>report_<wbr>distinct_<wbr>findings in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** An accepted profile must match the downstream interface. Binary consumers can allow NUL.
 
@@ -450,7 +450,7 @@ Comparison candidates include PRECIS including Go `x/text/secure/precis`, DOMPur
 Control characters occur in a field intended as text. Example: `\u{0003}, \u{0085}, \u{007F}`
 
 - **Consequence.** A transport or renderer can treat a scalar as an action.
-- **Configuration.** With text-policy, reject `controls@1`, or `controls-except-tab-lf@1` where TAB, LF and CRLF are allowed.
+- **Configuration.** With text-policy, reject `controls`, or `controls-except-tab-lf` where TAB, LF and CRLF are allowed.
 - **Reproducer.** Gate-tested: [scalar_<wbr>rules_<wbr>report_<wbr>distinct_<wbr>findings in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Controls may be intentional in protocols. Terminal receivers can also assign actions to printable bytes.
 
@@ -459,7 +459,7 @@ Control characters occur in a field intended as text. Example: `\u{0003}, \u{008
 A text field contains terminal control syntax. Example: `\x1B[31m`
 
 - **Consequence.** Displaying the text can act on the terminal. [Active Record log escaping (CVE-2025-55193)](<https://discuss.rubyonrails.org/t/cve-2025-55193-ansi-escape-injection-in-active-record-logging/89669>)
-- **Configuration.** Reject `controls@1` at intake. To display the original bytes as text, run `text-inspect --format json --full-source -`.
+- **Configuration.** Reject `controls` at intake. To display the original bytes as text, run `text-inspect --format json --full-source -`.
 - **Reproducer.** Gate-tested
   - [scalar_<wbr>rules_<wbr>report_<wbr>distinct_<wbr>findings in core_rules.rs](../text-policy/tests/core_rules.rs)
   - [malformed_<wbr>input_<wbr>to_<wbr>inspect_<wbr>keeps_<wbr>the_<wbr>escaped_<wbr>source in inspector_cli.rs](../text-policy/tests/inspector_cli.rs)
@@ -470,7 +470,7 @@ A text field contains terminal control syntax. Example: `\x1B[31m`
 A single-line field contains an internal line break. Example: `a\u{2028}b`
 
 - **Consequence.** One record or label can display as multiple lines.
-- **Configuration.** With text-policy, use `label@1` or reject `line-breaks@1`.
+- **Configuration.** With text-policy, use `label` or reject `line-breaks`.
 - **Reproducer.** Gate-tested
   - [nfc_<wbr>lines_<wbr>and_<wbr>count_<wbr>units in conformance.rs](../text-policy/tests/conformance.rs)
   - [frozen_<wbr>profile_<wbr>boundaries_<wbr>and_<wbr>refusals in field_profiles.rs](../text-policy/tests/field_profiles.rs)
@@ -481,7 +481,7 @@ A single-line field contains an internal line break. Example: `a\u{2028}b`
 A line ending has more than one spelling. Example: `\r\n\r`
 
 - **Consequence.** Consumers can disagree about line counts and positions.
-- **Configuration.** With text-policy, repair `cr@1` to one LF per CR or CRLF.
+- **Configuration.** With text-policy, repair `cr` to one LF per CR or CRLF.
 - **Reproducer.** Gate-tested: [nfc_<wbr>lines_<wbr>and_<wbr>count_<wbr>units in conformance.rs](../text-policy/tests/conformance.rs)
 - **Limits.** Choose this only when CR does not carry a distinct meaning.
 
@@ -490,7 +490,7 @@ A line ending has more than one spelling. Example: `\r\n\r`
 A tab can expand or collapse depending on the renderer. Example: `a\tb`
 
 - **Consequence.** The visible spacing can differ from the stored text.
-- **Configuration.** With text-policy, `controls-except-lf@1` rejects remaining tabs in `prose@1` and `label@1` regardless of repertoire.
+- **Configuration.** With text-policy, `controls-except-lf` rejects remaining tabs in `prose` and label regardless of `repertoire`.
 - **Reproducer.** Gate-tested
   - [frozen_<wbr>profile_<wbr>boundaries_<wbr>and_<wbr>refusals in field_profiles.rs](../text-policy/tests/field_profiles.rs)
   - [multilingual_<wbr>display_<wbr>name_<wbr>and_<wbr>prose_<wbr>corpus in field_profiles.rs](../text-policy/tests/field_profiles.rs)
@@ -501,7 +501,7 @@ A tab can expand or collapse depending on the renderer. Example: `a\tb`
 A space controls where a renderer can break a line. Example: `10\u{00A0}000`
 
 - **Consequence.** Text can wrap differently from an ordinary-space spelling.
-- **Configuration.** With text-policy, `prose@1` keeps no-break spaces in displayed text, and `label@1` repairs `space-variants@1` for compact labels. Fold a comparison copy where the application treats them as ordinary spaces.
+- **Configuration.** With text-policy, `prose` keeps no-break spaces in displayed text, and label repairs `space-variants` for compact labels. Fold a comparison copy where the application treats them as ordinary spaces.
 - **Reproducer.** Gate-tested: [line_<wbr>breaking_<wbr>characters_<wbr>follow_<wbr>the_<wbr>field_<wbr>and_<wbr>their_<wbr>own_<wbr>rules in field_profiles.rs](../text-policy/tests/field_profiles.rs)
 - **Limits.** text-policy does not build the comparison copy.
 
@@ -510,7 +510,7 @@ A space controls where a renderer can break a line. Example: `10\u{00A0}000`
 Hyphen spellings can differ in line-breaking behavior. Example: `a\u{2011}b versus a-b`
 
 - **Consequence.** Lookalike values can compare unequal or wrap differently.
-- **Configuration.** With text-policy, `prose@1` keeps U+2010 and U+2011 in displayed text, and `label@1` repairs `hyphen-variants@1`. Fold a comparison copy where an ASCII hyphen is equivalent.
+- **Configuration.** With text-policy, `prose` keeps U+2010 and U+2011 in displayed text, and label repairs `hyphen-variants`. Fold a comparison copy where an ASCII hyphen is equivalent.
 - **Reproducer.** Gate-tested: [line_<wbr>breaking_<wbr>characters_<wbr>follow_<wbr>the_<wbr>field_<wbr>and_<wbr>their_<wbr>own_<wbr>rules in field_profiles.rs](../text-policy/tests/field_profiles.rs)
 - **Limits.** Folding removes the nonbreaking behavior of U+2011.
 
@@ -519,7 +519,7 @@ Hyphen spellings can differ in line-breaking behavior. Example: `a\u{2011}b vers
 Formatting hints remain when text is copied into a plain field. Example: `\u{FEFF}word, a\u{2060}b or a\u{200B}b`
 
 - **Consequence.** A hidden scalar can propagate into storage or comparison.
-- **Configuration.** With text-policy, repair `paste-debris@1` to delete a leading BOM (U+FEFF at the start of the text), word joiners outside word-joining context (which includes the thin-space bracket U+2060 U+2009 U+2060) and not between two Hangul compatibility jamo, U+200B outside Southeast Asian and Japanese kana word breaks, Hangul compatibility jamo separation, or a virama-to-letter boundary (a run in a word-break or jamo context keeps one), and U+200C beside a space, punctuation or text end with no combining mark after it (except unresolved spellings). Select `word-joiners@1` and `soft-hyphens@1` separately where a word joiner between two characters or a discretionary break is unwanted.
+- **Configuration.** With text-policy, repair `paste-debris` to delete a leading BOM (U+FEFF at the start of the text), word joiners outside word-joining context (which includes the thin-space bracket U+2060 U+2009 U+2060) and not between two Hangul compatibility jamo, U+200B outside Southeast Asian and Japanese kana word breaks, Hangul compatibility jamo separation, or a virama-to-letter boundary (a run in a word-break or jamo context keeps one), and U+200C beside a space, punctuation or text end with no combining mark after it (except unresolved spellings). Select `word-joiners` and `soft-hyphens` separately where a word joiner between two characters or a discretionary break is unwanted.
 - **Reproducer.** Gate-tested
   - [copy_<wbr>paste_<wbr>repairs_<wbr>are_<wbr>opt_<wbr>in_<wbr>and_<wbr>keep_<wbr>original_<wbr>ranges in core_rules.rs](../text-policy/tests/core_rules.rs)
   - [a_<wbr>non_<wbr>joiner_<wbr>beside_<wbr>a_<wbr>space_<wbr>punctuation_<wbr>or_<wbr>text_<wbr>end_<wbr>is_<wbr>paste_<wbr>debris in core_rules.rs](../text-policy/tests/core_rules.rs)
@@ -534,18 +534,18 @@ Comparison candidates include DOMPurify, ammonia, and pinned browser rendering f
 An interior run can contain multiple horizontal spaces. Example: `a\u{0020}\u{0020}b`
 
 - **Consequence.** A compact renderer may hide distinctions between values.
-- **Configuration.** With text-policy, `label@1` folds selected space variants, then rejects `repeated-spaces@1`.
+- **Configuration.** With text-policy, `label` folds selected space variants, then rejects `repeated-spaces`.
 - **Reproducer.** Gate-tested
   - [a_<wbr>run_<wbr>refusal_<wbr>is_<wbr>the_<wbr>same_<wbr>beside_<wbr>a_<wbr>later_<wbr>matcher in core_rules.rs](../text-policy/tests/core_rules.rs)
   - [frozen_<wbr>profile_<wbr>boundaries_<wbr>and_<wbr>refusals in field_profiles.rs](../text-policy/tests/field_profiles.rs)
-- **Limits.** prose@1 keeps interior spacing for renderers that show it.
+- **Limits.** prose keeps interior spacing for renderers that show it.
 
 ### Trailing whitespace
 
 Spaces are present before a break or at field end. Example: `a\u{0020}\u{0020}\nb`
 
 - **Consequence.** An invisible suffix can carry data or alter display. [Sucuri analysis of trailing tabs and spaces](<https://blog.sucuri.net/2021/02/whitespace-steganography-conceals-web-shell-in-php-malware.html>)
-- **Configuration.** With text-policy, `prose@1` repairs `line-end-whitespace@1` in plain fields whose renderer discards it. Permit `line-end-whitespace@1` in CommonMark source, where two trailing spaces can make a hard line break.
+- **Configuration.** With text-policy, `prose` repairs `line-end-whitespace` in plain fields whose renderer discards it. Permit `line-end-whitespace` in CommonMark source, where two trailing spaces can make a hard line break.
 - **Reproducer.** Gate-tested
   - [line_<wbr>end_<wbr>whitespace_<wbr>matches_<wbr>every_<wbr>hard_<wbr>break_<wbr>and_<wbr>field_<wbr>end in core_rules.rs](../text-policy/tests/core_rules.rs)
   - [frozen_<wbr>profile_<wbr>boundaries_<wbr>and_<wbr>refusals in field_profiles.rs](../text-policy/tests/field_profiles.rs)
@@ -556,7 +556,7 @@ Spaces are present before a break or at field end. Example: `a\u{0020}\u{0020}\n
 A label has padding before or after its visible content. Example: `\u{0020}label\u{0020}`
 
 - **Consequence.** Values can differ even when displayed identically.
-- **Configuration.** With text-policy, `label@1` repairs `outer-whitespace@1`.
+- **Configuration.** With text-policy, `label` repairs `outer-whitespace`.
 - **Reproducer.** Gate-tested: [frozen_<wbr>profile_<wbr>boundaries_<wbr>and_<wbr>refusals in field_profiles.rs](../text-policy/tests/field_profiles.rs)
 - **Limits.** Trimming can remove deliberate padding and can leave an empty value.
 
@@ -565,7 +565,7 @@ A label has padding before or after its visible content. Example: `\u{0020}label
 Different space characters can look alike in one renderer. Example: `a\u{2009}b versus a\u{0020}b`
 
 - **Consequence.** The spelling can carry extra data or compare unequal. [TREND’s Unicode space experiment](<https://arxiv.org/html/2502.12710v1>)
-- **Configuration.** With text-policy, `prose@1` keeps the variants in displayed text. Repair `space-variants@1` for the enumerated variants in labels or in a comparison copy.
+- **Configuration.** With text-policy, `prose` keeps the variants in displayed text. Repair `space-variants` for the enumerated variants in labels or in a comparison copy.
 - **Reproducer.** Gate-tested: [copy_<wbr>paste_<wbr>repairs_<wbr>are_<wbr>opt_<wbr>in_<wbr>and_<wbr>keep_<wbr>original_<wbr>ranges in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Folding loses some width and line-break distinctions. U+3000 has a separate policy.
 
@@ -574,7 +574,7 @@ Different space characters can look alike in one renderer. Example: `a\u{2009}b 
 Rendering can collapse spaces, tabs or line breaks. Example: `a\u{0020}\u{0020}b in default HTML flow`
 
 - **Consequence.** Different stored text can display the same way.
-- **Configuration.** With text-policy, use `label@1` for compact single-line labels with the documented whitespace assumptions.
+- **Configuration.** With text-policy, use `label` for compact single-line labels with the documented whitespace assumptions.
 - **Reproducer.** Gate-tested: [frozen_<wbr>profile_<wbr>boundaries_<wbr>and_<wbr>refusals in field_profiles.rs](../text-policy/tests/field_profiles.rs)
 - **Limits.** The test checks field behavior and does not measure renderer equivalence or hidden capacity.
 
@@ -583,7 +583,7 @@ Rendering can collapse spaces, tabs or line breaks. Example: `a\u{0020}\u{0020}b
 A full-width space appears without its required CJK context. Example: `Latin\u{3000}text`
 
 - **Consequence.** A field can retain an unexpected alternate space spelling.
-- **Configuration.** With text-policy, `east-asian-text@1` requires an immediate CJK pack letter or listed punctuation next to U+3000; `prose@1` and `source@1` refuse U+3000 outside CJK context under `nonstandard-separators@1` even when Unrestricted, while `label@1` replaces it with U+0020 via `space-variants@1` and still refuses U+1680, U+2028 and U+2029.
+- **Configuration.** With text-policy, `east-asian-text` requires an immediate CJK pack letter or listed punctuation next to U+3000; `prose` and source refuse U+3000 outside CJK context under `nonstandard-separators` even when Unrestricted, while `label` replaces it with U+0020 via `space-variants` and still refuses U+1680, U+2028 and U+2029.
 - **Reproducer.** Gate-tested
   - [packs_<wbr>refuse_<wbr>characters_<wbr>outside_<wbr>their_<wbr>spelling_<wbr>and_<wbr>space_<wbr>rules in field_profiles.rs](../text-policy/tests/field_profiles.rs)
   - [cjk_<wbr>labels_<wbr>accept_<wbr>japanese_<wbr>marks_<wbr>and_<wbr>name_<wbr>spellings in field_profiles.rs](../text-policy/tests/field_profiles.rs)
@@ -595,11 +595,11 @@ A full-width space appears without its required CJK context. Example: `Latin\u{3
 A field contains only whitespace and blank pattern characters such as Braille Pattern Blank. Example: `\u{2800}`
 
 - **Consequence.** An apparently empty label can pass non-empty display checks.
-- **Configuration.** With text-policy, `label@1` rejects `blank@1`, non-empty text that only looks blank, after trimming outer whitespace. For a required label add `.limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })`.
+- **Configuration.** With text-policy, `label` rejects `blank`, non-empty text that only looks blank, after trimming outer whitespace. For a required label add `.limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })`.
 - **Reproducer.** Gate-tested
   - [multilingual_<wbr>display_<wbr>name_<wbr>and_<wbr>prose_<wbr>corpus in field_profiles.rs](../text-policy/tests/field_profiles.rs)
   - [a_<wbr>minimum_<wbr>and_<wbr>a_<wbr>utf16_<wbr>maximum_<wbr>compose_<wbr>and_<wbr>round_<wbr>trip in field_profiles.rs](../text-policy/tests/field_profiles.rs)
-- **Limits.** The empty string does not match blank@1, so a required field needs the minimum.
+- **Limits.** The empty string does not match blank, so a required field needs the minimum.
 
 ## Length and boundaries
 
@@ -641,7 +641,7 @@ A cutoff can bisect a recognized entity or a destination field. Example: `Cut in
 - **Consequence.** The shortened value can parse or count differently.
 - **Configuration.** URL-aware and structured-field boundary detection are outside text-policy; apply ordinary unit boundaries and resolve structured field limits in the adapter.
 - **Reproducer.** Unsupported
-- **Limits.** Structured-field and URL-aware cutoffs require caller or adapter logic outside core@1.
+- **Limits.** Structured-field and URL-aware cutoffs require caller or adapter logic outside core.
 
 ### Invalidated offsets after repair
 
@@ -670,7 +670,7 @@ An edit can match only part of a grapheme. Example: `Leading space with \u{0301}
 Deleting a separator can merge graphemes. Example: `e\u{200B}\u{0301}`
 
 - **Consequence.** A mark can attach to a different base.
-- **Configuration.** With text-policy, `paste-debris@1` repair refuses changes to grapheme segmentation outside the edit.
+- **Configuration.** With text-policy, `paste-debris` repair refuses changes to grapheme segmentation outside the edit.
 - **Reproducer.** Gate-tested: [repair_<wbr>conflicts_<wbr>preserve_<wbr>boundaries_<wbr>at_<wbr>gaps_<wbr>and_<wbr>field_<wbr>edges in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Boundary checks do not establish preservation of all rendering behavior.
 
@@ -679,16 +679,16 @@ Deleting a separator can merge graphemes. Example: `e\u{200B}\u{0301}`
 Deletion can let previously separated regional indicators pair. Example: `\u{1F1EB}\u{1F600}\u{1F1EE}`
 
 - **Consequence.** The edit can create a flag or change adjacent pairs.
-- **Configuration.** Emoji deletion repair is outside `core@1` (`emoji@1` is reject-only).
+- **Configuration.** Emoji deletion repair is outside `core` (`emoji` is reject-only).
 - **Reproducer.** Unsupported
 - **Limits.** Host adapters performing emoji deletion must enforce grapheme-segmentation preservation.
 
 ### Changed joiner context
 
-Removing or reordering characters can change which characters surround a joiner. Example: `क\u{0301}\u{094D}\u{200D}ष normalized by non-nfc@1`
+Removing or reordering characters can change which characters surround a joiner. Example: `क\u{0301}\u{094D}\u{200D}ष normalized by non-nfc`
 
 - **Consequence.** A repaired field may gain or lose an allowed joining context.
-- **Configuration.** With text-policy, pair `non-nfc@1` repair with `invisibles@1` rejection so both the pre-NFC candidate and post-NFC output are checked.
+- **Configuration.** With text-policy, pair `non-nfc` repair with `invisibles` rejection so both the pre-NFC candidate and post-NFC output are checked.
 - **Reproducer.** Gate-tested: [nfc_<wbr>can_<wbr>create_<wbr>or_<wbr>remove_<wbr>an_<wbr>invisibles_<wbr>match in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** Early repairs deliberately run before the guard. Use inspection when the original context also matters.
 
@@ -697,7 +697,7 @@ Removing or reordering characters can change which characters surround a joiner.
 An edit can make a later rule match. Example: `a\u{0020}\u{200B}\u{0020}b after deleting U+200B`
 
 - **Consequence.** A candidate can violate the field even when individual edits are permitted.
-- **Configuration.** With text-policy, `label@1` deletes U+200B and then rejects the newly adjacent spaces under `repeated-spaces@1`.
+- **Configuration.** With text-policy, `label` deletes U+200B and then rejects the newly adjacent spaces under `repeated-spaces`.
 - **Reproducer.** Gate-tested: [deleting_<wbr>zero_<wbr>width_<wbr>space_<wbr>exposes_<wbr>a_<wbr>repeated_<wbr>space_<wbr>run in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** The final check enforces the rules selected for the field.
 
@@ -728,7 +728,7 @@ A font’s ToUnicode map from drawing codes to text is absent or incomplete. Exa
 A font drawing code is used as a Unicode value. Example: `Font code 3 for ] becomes \u{0003}`
 
 - **Consequence.** Pasted text can contain a control where the page shows punctuation.
-- **Configuration.** With text-policy, reject `controls@1` at intake. Fix the mapping at the PDF producer or extractor.
+- **Configuration.** With text-policy, reject `controls` at intake. Fix the mapping at the PDF producer or extractor.
 - **Reproducer.** Gate-tested
   - [scalar_<wbr>rules_<wbr>report_<wbr>distinct_<wbr>findings in core_rules.rs](../text-policy/tests/core_rules.rs)
   - [PDF fixes and extraction results](../paste/comparisons/text-extraction.md#choose-the-fix)
@@ -819,7 +819,7 @@ Comparison candidates include pinned browser rendering fixtures, the [terminal a
 A component changes text without showing the edit. Example: `a\u{200B}b → ab`
 
 - **Consequence.** A saved or pasted value can differ from the selection.
-- **Configuration.** With text-policy, opt into `paste-debris@1` repair and inspect its original-range edit record.
+- **Configuration.** With text-policy, opt into `paste-debris` repair and inspect its original-range edit record.
 - **Reproducer.** Gate-tested: [copy_<wbr>paste_<wbr>repairs_<wbr>are_<wbr>opt_<wbr>in_<wbr>and_<wbr>keep_<wbr>original_<wbr>ranges in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** A paste sender can still mutate elsewhere in the route. No end-to-end change disclosure.
 
@@ -855,6 +855,6 @@ A display path interprets text as terminal control data. Example: `\x1B in text 
 
 ## Gaps
 
-- Pick a pack or unrestricted field profile (`prose@1` or `label@1`) for the writing and renderer you support. Packs can refuse legitimate text, such as Yoruba tone spellings and rare Japanese name characters; keep the default unrestricted repertoire for multilingual display names and prose.
+- Pick a pack or unrestricted field profile (`prose` or `label`) for the writing and renderer you support. Packs can refuse legitimate text, such as Yoruba tone spellings and rare Japanese name characters; keep the default unrestricted repertoire for multilingual display names and prose.
 - Set input, output and storage caps for untrusted text. Fixed-cap streaming, display width and visual uniqueness are outside the current checks.
 - Paste guards and the experimental broker cover particular paths. Recipient binding across forwarders, cancellation and fresh keystrokes need end-to-end checks.

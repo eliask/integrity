@@ -1,33 +1,33 @@
 # What readers get from prose and name fields
 
-`prose@1` deletes the two trailing spaces that make a CommonMark line break, so readers see one line where the author wrote two. It keeps no-break spaces, nonbreaking hyphens and soft hyphens, so numbers and names stay on one line in narrow columns and long words break where the author marked them. `label@1` accepts a required name of three spaces, a no-break space or a zero-width space as an empty name, after the browser's `required` check has already let it through, and a form's `maxlength` cuts a name that is too long, even inside a character, before any server-side check sees it. Use the configurations below; each delivered every case for its kind of field. [Destination configurations](../text-policy/docs/destinations.md) gives ready-to-store pinned `tp1:` strings.
+`prose` deletes the two trailing spaces that make a CommonMark line break, so readers see one line where the author wrote two. It keeps no-break spaces, nonbreaking hyphens and soft hyphens, so numbers and names stay on one line in narrow columns and long words break where the author marked them. `label` accepts a required name of three spaces, a no-break space or a zero-width space as an empty name, after the browser's `required` check has already let it through, and a form's `maxlength` cuts a name that is too long, even inside a character, before any server-side check sees it. Use the configurations below; each delivered every case for its kind of field. [Destination configurations](../text-policy/docs/destinations.md) gives ready-to-store pinned `tp1:` strings.
 
 ## What to configure
 
-- **CommonMark body text:** `prose@1:any:line-end-whitespace@1=permit`. In Rust, add `.action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)` to the `prose@1` builder. (CommonMark is the standard Markdown specification where two trailing spaces make a line break.)
-- **Plain multiline text:** `prose@1:any`, the preset unchanged.
-- **Required display name:** `label@1:any:graphemes=1..`. In Rust, add `.limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })` to the `label@1` builder. (A grapheme cluster is what a reader sees as one character.) Use `label@1` without the minimum only where an empty name is valid.
-- **A field with `maxlength`:** check the text with a maximum in UTF-16 code units (the unit HTML `maxlength` counts) before it enters the field, for example `label@1:any:utf16=..5` for `maxlength="5"`, or `label@1:any:graphemes=1..,utf16=..5` when the field is also required. A server-side check cannot prevent silent truncation because the browser cuts the text before sending it.
+- **CommonMark body text:** `prose:any:line-end-whitespace=permit`. In Rust, add `.action(RuleId::LINE_END_WHITESPACE, Action::Permit)` to the `prose` builder. (CommonMark is the standard Markdown specification where two trailing spaces make a line break.)
+- **Plain multiline text:** `prose:any`, the preset unchanged.
+- **Required display name:** `label:any:graphemes=1..`. In Rust, add `.limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })` to the `label` builder. (A grapheme cluster is what a reader sees as one character.) Use `label` without the minimum only where an empty name is valid.
+- **A field with `maxlength`:** check the text with a maximum in UTF-16 code units (the unit HTML `maxlength` counts) before it enters the field, for example `label:any:utf16=..5` for `maxlength="5"`, or `label:any:graphemes=1..,utf16=..5` when the field is also required. A server-side check cannot prevent silent truncation because the browser cuts the text before sending it.
 
 `text-inspect --print-policy-string --policy-string SHORT_FORM` accepts these short forms and prints the full `tp1:` policy string to keep, since a short form follows the newest Unicode edition. [Policy strings](../text-policy/docs/inspector.md#policy-strings) · [Field profiles](../text-policy/docs/policies.md#field-profiles)
 
-To search or compare prose, fold a separate copy, for example with `space-variants@1`, `hyphen-variants@1` and `soft-hyphens@1` set to repair, and show readers the accepted text. [Copy-paste repairs](../text-policy/docs/policies.md#copy-paste-repairs-and-spacing)
+To search or compare prose, fold a separate copy, for example with `space-variants`, `hyphen-variants` and `soft-hyphens` set to repair, and show readers the accepted text. [Copy-paste repairs](../text-policy/docs/policies.md#copy-paste-repairs-and-spacing)
 
 ## Why the destination decides
 
-Two trailing spaces before a line feed are a line break in CommonMark and show nothing in plain text. A text policy sees the same bytes in both fields and cannot tell which one it is checking, so the field's configuration has to say. `prose@1` assumes plain text and deletes the spaces. Refusing them instead refuses valid posts, including one whose single trailing space does nothing. Keeping them leaves the decision to the CommonMark parser, which drops the spaces that make no break. Kept spaces stay in the stored source, where they can carry hidden data; readers of the rendered post never see them.
+Two trailing spaces before a line feed are a line break in CommonMark and show nothing in plain text. A text policy sees the same bytes in both fields and cannot tell which one it is checking, so the field's configuration has to say. `prose` assumes plain text and deletes the spaces. Refusing them instead refuses valid posts, including one whose single trailing space does nothing. Keeping them leaves the decision to the CommonMark parser, which drops the spaces that make no break. Kept spaces stay in the stored source, where they can carry hidden data; readers of the rendered post never see them.
 
-A no-break space or a nonbreaking hyphen tells the browser not to break the line there, and a soft hyphen tells it where a long word may break. Nothing else carries those instructions, so `prose@1` keeps all three. Replacing them with ordinary spaces and hyphens and deleting soft hyphens gives the same visible text one spelling for comparison, but the browser then breaks quantities and names wherever the column ends and lets long words run past it. A search or comparison can fold a copy of the text instead, leaving the author's spelling for display.
+A no-break space or a nonbreaking hyphen tells the browser not to break the line there, and a soft hyphen tells it where a long word may break. Nothing else carries those instructions, so `prose` keeps all three. Replacing them with ordinary spaces and hyphens and deleting soft hyphens gives the same visible text one spelling for comparison, but the browser then breaks quantities and names wherever the column ends and lets long words run past it. A search or comparison can fold a copy of the text instead, leaving the author's spelling for display.
 
 A length limit has to be counted in the destination's unit and applied before the destination acts. HTML's `maxlength` counts UTF-16 code units, where an emoji can take five units and an accented letter two, and Chromium cuts pasted text to fit without a word, even in the middle of an emoji sequence. A limit in characters lets such text through to be cut, and a check after sending sees only what is left.
 
-A required field needs its final value checked. The browser's `required` attribute treats only an empty value as missing, so it sends three spaces. `label@1` then trims them to nothing and accepts the empty result, because its blank rule matches only text that is not empty. A minimum length measures the final value, so it catches every blank spelling that the repairs reduce to nothing. The blank rule still refuses blank-looking characters that no repair removes, such as U+3164 HANGUL FILLER and U+2800 BRAILLE PATTERN BLANK.
+A required field needs its final value checked. The browser's `required` attribute treats only an empty value as missing, so it sends three spaces. `label` then trims them to nothing and accepts the empty result, because its blank rule matches only text that is not empty. A minimum length measures the final value, so it catches every blank spelling that the repairs reduce to nothing. The blank rule still refuses blank-looking characters that no repair removes, such as U+3164 HANGUL FILLER and U+2800 BRAILLE PATTERN BLANK.
 
 ## Markdown posts and plain text
 
 The results come from markdown-it-py and pandoc, two CommonMark parsers, and from Chromium showing the rendered post. [Components and observers](#components-and-observers)
 
-Keeping line-end spaces delivered all four CommonMark cases as written. `prose@1` showed the two-space break as one line, and refusing line-end spaces turned away two valid posts. Delivery is the right result for every case here, so a right row reads 4 delivered and 0 in both wrong columns.
+Keeping line-end spaces delivered all four CommonMark cases as written. `prose` showed the two-space break as one line, and refusing line-end spaces turned away two valid posts. Delivery is the right result for every case here, so a right row reads 4 delivered and 0 in both wrong columns.
 
 <!-- BEGIN TABLE: summary-markdown -->
 
@@ -36,9 +36,9 @@ Keeping line-end spaces delivered all four CommonMark cases as written. `prose@1
 | Pass-through | 4 | 0 | 0 | 0 | 0 | reference |
 | NFC only | 4 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
 | LF only | 4 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
-| prose@1 | 3 | 0 | 0 | 1 | 0 | fixed 0, broke 1 |
-| prose@1 keeping line-end spaces | 4 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
-| prose@1 refusing line-end spaces | 2 | 0 | 2 | 0 | 0 | fixed 0, broke 2 |
+| prose | 3 | 0 | 0 | 1 | 0 | fixed 0, broke 1 |
+| prose keeping line-end spaces | 4 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
+| prose refusing line-end spaces | 2 | 0 | 2 | 0 | 0 | fixed 0, broke 2 |
 
 <!-- END TABLE: summary-markdown -->
 
@@ -51,33 +51,33 @@ Each component's entry gives the result and the lines Chromium showed, with ` / 
   - **Pass-through.** **Pass**: `first` / `second`
   - **NFC only.** **Pass**: `first` / `second`
   - **LF only.** **Pass**: `first` / `second`
-  - **prose@1.** **Fail**: `first second`
-  - **prose@1 keeping line-end spaces.** **Pass**: `first` / `second`
-  - **prose@1 refusing line-end spaces.** **Refused, unnecessary**
+  - **prose.** **Fail**: `first second`
+  - **prose keeping line-end spaces.** **Pass**: `first` / `second`
+  - **prose refusing line-end spaces.** **Refused, unnecessary**
 - **`markdown-backslash-break`**
   - **Source.** `first\\⏎second`
   - **Pass-through.** **Pass**: `first` / `second`
   - **NFC only.** **Pass**: `first` / `second`
   - **LF only.** **Pass**: `first` / `second`
-  - **prose@1.** **Pass**: `first` / `second`
-  - **prose@1 keeping line-end spaces.** **Pass**: `first` / `second`
-  - **prose@1 refusing line-end spaces.** **Pass**: `first` / `second`
+  - **prose.** **Pass**: `first` / `second`
+  - **prose keeping line-end spaces.** **Pass**: `first` / `second`
+  - **prose refusing line-end spaces.** **Pass**: `first` / `second`
 - **`markdown-soft-break`**
   - **Source.** `first⏎second`
   - **Pass-through.** **Pass**: `first second`
   - **NFC only.** **Pass**: `first second`
   - **LF only.** **Pass**: `first second`
-  - **prose@1.** **Pass**: `first second`
-  - **prose@1 keeping line-end spaces.** **Pass**: `first second`
-  - **prose@1 refusing line-end spaces.** **Pass**: `first second`
+  - **prose.** **Pass**: `first second`
+  - **prose keeping line-end spaces.** **Pass**: `first second`
+  - **prose refusing line-end spaces.** **Pass**: `first second`
 - **`markdown-one-trailing-space`**
   - **Source.** `first␠⏎second`
   - **Pass-through.** **Pass**: `first second`
   - **NFC only.** **Pass**: `first second`
   - **LF only.** **Pass**: `first second`
-  - **prose@1.** **Pass**: `first second`
-  - **prose@1 keeping line-end spaces.** **Pass**: `first second`
-  - **prose@1 refusing line-end spaces.** **Refused, unnecessary**
+  - **prose.** **Pass**: `first second`
+  - **prose keeping line-end spaces.** **Pass**: `first second`
+  - **prose refusing line-end spaces.** **Refused, unnecessary**
 
 <!-- END TABLE: results-markdown -->
 
@@ -90,9 +90,9 @@ In plain text every component delivered both cases, except that refusing line-en
 | Pass-through | 2 | 0 | 0 | 0 | 0 | reference |
 | NFC only | 2 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
 | LF only | 2 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
-| prose@1 | 2 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
-| prose@1 keeping line-end spaces | 2 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
-| prose@1 refusing line-end spaces | 1 | 0 | 1 | 0 | 0 | fixed 0, broke 1 |
+| prose | 2 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
+| prose keeping line-end spaces | 2 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
+| prose refusing line-end spaces | 1 | 0 | 1 | 0 | 0 | fixed 0, broke 1 |
 
 <!-- END TABLE: summary-plain -->
 
@@ -103,23 +103,23 @@ In plain text every component delivered both cases, except that refusing line-en
   - **Pass-through.** **Pass**: `first` / `second`
   - **NFC only.** **Pass**: `first` / `second`
   - **LF only.** **Pass**: `first` / `second`
-  - **prose@1.** **Pass**: `first` / `second`
-  - **prose@1 keeping line-end spaces.** **Pass**: `first` / `second`
-  - **prose@1 refusing line-end spaces.** **Refused, unnecessary**
+  - **prose.** **Pass**: `first` / `second`
+  - **prose keeping line-end spaces.** **Pass**: `first` / `second`
+  - **prose refusing line-end spaces.** **Refused, unnecessary**
 - **`plain-lines`**
   - **Source.** `first⏎second`
   - **Pass-through.** **Pass**: `first` / `second`
   - **NFC only.** **Pass**: `first` / `second`
   - **LF only.** **Pass**: `first` / `second`
-  - **prose@1.** **Pass**: `first` / `second`
-  - **prose@1 keeping line-end spaces.** **Pass**: `first` / `second`
-  - **prose@1 refusing line-end spaces.** **Pass**: `first` / `second`
+  - **prose.** **Pass**: `first` / `second`
+  - **prose keeping line-end spaces.** **Pass**: `first` / `second`
+  - **prose refusing line-end spaces.** **Pass**: `first` / `second`
 
 <!-- END TABLE: results-plain -->
 
 ## No-break spaces and hyphens in narrow columns
 
-Chromium showed each text at 15 widths from 48 to 160 pixels and at 600. `prose@1` kept the quantity and the name on one line at every width and broke the long word at its soft hyphen in a 160-pixel column. Replacing the space and hyphen variants and deleting the soft hyphen, as the last row does, split the quantity at 6 widths and the name at 11, and the long word ran past the column. Delivery is right for all five cases, so a right row reads 5 delivered.
+Chromium showed each text at 15 widths from 48 to 160 pixels and at 600. `prose` kept the quantity and the name on one line at every width and broke the long word at its soft hyphen in a 160-pixel column. Replacing the space and hyphen variants and deleting the soft hyphen, as the last row does, split the quantity at 6 widths and the name at 11, and the long word ran past the column. Delivery is right for all five cases, so a right row reads 5 delivered.
 
 <!-- BEGIN TABLE: summary-narrow-prose -->
 
@@ -128,9 +128,9 @@ Chromium showed each text at 15 widths from 48 to 160 pixels and at 600. `prose@
 | Pass-through | 5 | 0 | 0 | 0 | 0 | reference |
 | NFC only | 5 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
 | LF only | 5 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
-| prose@1 | 5 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
-| prose@1 keeping line-end spaces | 5 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
-| prose@1 replacing space and hyphen variants, deleting soft hyphens | 2 | 0 | 0 | 3 | 0 | fixed 0, broke 3 |
+| prose | 5 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
+| prose keeping line-end spaces | 5 | 0 | 0 | 0 | 0 | fixed 0, broke 0 |
+| prose replacing space and hyphen variants, deleting soft hyphens | 2 | 0 | 0 | 3 | 0 | fixed 0, broke 3 |
 
 <!-- END TABLE: summary-narrow-prose -->
 
@@ -141,41 +141,41 @@ Chromium showed each text at 15 widths from 48 to 160 pixels and at 600. `prose@
   - **Pass-through.** **Pass**: `Total 10 000 EUR`
   - **NFC only.** **Pass**: `Total 10 000 EUR`
   - **LF only.** **Pass**: `Total 10 000 EUR`
-  - **prose@1.** **Pass**: `Total 10 000 EUR`
-  - **prose@1 keeping line-end spaces.** **Pass**: `Total 10 000 EUR`
-  - **prose@1 replacing space and hyphen variants, deleting soft hyphens.** **Fail**: split at 6 of 16 widths, as at 96 px: `Total 10` / `000 EUR`
+  - **prose.** **Pass**: `Total 10 000 EUR`
+  - **prose keeping line-end spaces.** **Pass**: `Total 10 000 EUR`
+  - **prose replacing space and hyphen variants, deleting soft hyphens.** **Fail**: split at 6 of 16 widths, as at 96 px: `Total 10` / `000 EUR`
 - **`quantity-ordinary-space`**
   - **Source.** `Total 10 000 EUR`
   - **Pass-through.** **Pass**: `Total 10 000 EUR`
   - **NFC only.** **Pass**: `Total 10 000 EUR`
   - **LF only.** **Pass**: `Total 10 000 EUR`
-  - **prose@1.** **Pass**: `Total 10 000 EUR`
-  - **prose@1 keeping line-end spaces.** **Pass**: `Total 10 000 EUR`
-  - **prose@1 replacing space and hyphen variants, deleting soft hyphens.** **Pass**: `Total 10 000 EUR`
+  - **prose.** **Pass**: `Total 10 000 EUR`
+  - **prose keeping line-end spaces.** **Pass**: `Total 10 000 EUR`
+  - **prose replacing space and hyphen variants, deleting soft hyphens.** **Pass**: `Total 10 000 EUR`
 - **`hyphenated-name-nonbreaking`**
   - **Source.** `Dear Jean\u{2011}Pierre Martin`
   - **Pass-through.** **Pass**: `Dear Jean-Pierre Martin`
   - **NFC only.** **Pass**: `Dear Jean-Pierre Martin`
   - **LF only.** **Pass**: `Dear Jean-Pierre Martin`
-  - **prose@1.** **Pass**: `Dear Jean-Pierre Martin`
-  - **prose@1 keeping line-end spaces.** **Pass**: `Dear Jean-Pierre Martin`
-  - **prose@1 replacing space and hyphen variants, deleting soft hyphens.** **Fail**: split at 11 of 16 widths, as at 128 px: `Dear Jean-` / `Pierre Martin`
+  - **prose.** **Pass**: `Dear Jean-Pierre Martin`
+  - **prose keeping line-end spaces.** **Pass**: `Dear Jean-Pierre Martin`
+  - **prose replacing space and hyphen variants, deleting soft hyphens.** **Fail**: split at 11 of 16 widths, as at 128 px: `Dear Jean-` / `Pierre Martin`
 - **`hyphenated-name-ascii`**
   - **Source.** `Dear Jean-Pierre Martin`
   - **Pass-through.** **Pass**: `Dear Jean-Pierre Martin`
   - **NFC only.** **Pass**: `Dear Jean-Pierre Martin`
   - **LF only.** **Pass**: `Dear Jean-Pierre Martin`
-  - **prose@1.** **Pass**: `Dear Jean-Pierre Martin`
-  - **prose@1 keeping line-end spaces.** **Pass**: `Dear Jean-Pierre Martin`
-  - **prose@1 replacing space and hyphen variants, deleting soft hyphens.** **Pass**: `Dear Jean-Pierre Martin`
+  - **prose.** **Pass**: `Dear Jean-Pierre Martin`
+  - **prose keeping line-end spaces.** **Pass**: `Dear Jean-Pierre Martin`
+  - **prose replacing space and hyphen variants, deleting soft hyphens.** **Pass**: `Dear Jean-Pierre Martin`
 - **`word-soft-hyphen`**
   - **Source.** `Donaudampfschiff\u{00AD}fahrt`
   - **Pass-through.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
   - **NFC only.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
   - **LF only.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
-  - **prose@1.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
-  - **prose@1 keeping line-end spaces.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
-  - **prose@1 replacing space and hyphen variants, deleting soft hyphens.** **Fail**: at 160 px: `Donaudampfschifffahrt`, wider than the column
+  - **prose.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
+  - **prose keeping line-end spaces.** **Pass**: at 160 px: `Donaudampfschiff-` / `fahrt`
+  - **prose replacing space and hyphen variants, deleting soft hyphens.** **Fail**: at 160 px: `Donaudampfschifffahrt`, wider than the column
 
 <!-- END TABLE: results-narrow-prose -->
 
@@ -183,7 +183,7 @@ Chromium showed each text at 15 widths from 48 to 160 pixels and at 600. `prose@
 
 A member list shows each stored name as a link. Chromium reported whether each published name left any ink on the screen and its accessible name, the name a screen reader announces. The six blank names should be refused and the three real names delivered, so a right row reads 3 delivered, 6 refused and 0 in both wrong columns.
 
-When the member types the name into a form, `label@1` with the one-character minimum kept all six blank names out and delivered all three real ones. `label@1` alone published three blank names, from three spaces, a no-break space and a zero-width space, each as an entry with no ink and an empty accessible name. The browser refused only the empty field.
+When the member types the name into a form, `label` with the one-character minimum kept all six blank names out and delivered all three real ones. `label` alone published three blank names, from three spaces, a no-break space and a zero-width space, each as an entry with no ink and an empty accessible name. The browser refused only the empty field.
 
 <!-- BEGIN TABLE: summary-label-form -->
 
@@ -192,8 +192,8 @@ When the member types the name into a form, `label@1` with the one-character min
 | Pass-through | 3 | 1 | 0 | 5 | 0 | reference |
 | NFC only | 3 | 1 | 0 | 5 | 0 | fixed 0, broke 0, not reached 1 |
 | LF only | 3 | 1 | 0 | 5 | 0 | fixed 0, broke 0, not reached 1 |
-| label@1 | 3 | 3 | 0 | 3 | 0 | fixed 2, broke 0, not reached 1 |
-| label@1 with at least 1 character | 3 | 6 | 0 | 0 | 0 | fixed 5, broke 0, not reached 1 |
+| label | 3 | 3 | 0 | 3 | 0 | fixed 2, broke 0, not reached 1 |
+| label with at least 1 character | 3 | 6 | 0 | 0 | 0 | fixed 5, broke 0, not reached 1 |
 
 <!-- END TABLE: summary-label-form -->
 
@@ -204,68 +204,68 @@ When the member types the name into a form, `label@1` with the one-character min
   - **Pass-through.** **Refused as required** by the browser
   - **NFC only.** **Refused as required** by the browser
   - **LF only.** **Refused as required** by the browser
-  - **label@1.** **Refused as required** by the browser
-  - **label@1 with at least 1 character.** **Refused as required** by the browser
+  - **label.** **Refused as required** by the browser
+  - **label with at least 1 character.** **Refused as required** by the browser
 - **`name-three-spaces`**
   - **Source.** `␠␠␠`
   - **Pass-through.** **Fail**: blank entry, empty accessible name
   - **NFC only.** **Fail**: blank entry, empty accessible name
   - **LF only.** **Fail**: blank entry, empty accessible name
-  - **label@1.** **Fail**: blank entry, empty accessible name
-  - **label@1 with at least 1 character.** **Refused as required**
+  - **label.** **Fail**: blank entry, empty accessible name
+  - **label with at least 1 character.** **Refused as required**
 - **`name-no-break-space`**
   - **Source.** `\u{00A0}`
   - **Pass-through.** **Fail**: blank entry, accessible name `\u{00A0}`
   - **NFC only.** **Fail**: blank entry, accessible name `\u{00A0}`
   - **LF only.** **Fail**: blank entry, accessible name `\u{00A0}`
-  - **label@1.** **Fail**: blank entry, empty accessible name
-  - **label@1 with at least 1 character.** **Refused as required**
+  - **label.** **Fail**: blank entry, empty accessible name
+  - **label with at least 1 character.** **Refused as required**
 - **`name-zero-width-space`**
   - **Source.** `\u{200B}`
   - **Pass-through.** **Fail**: blank entry, accessible name `\u{200B}`
   - **NFC only.** **Fail**: blank entry, accessible name `\u{200B}`
   - **LF only.** **Fail**: blank entry, accessible name `\u{200B}`
-  - **label@1.** **Fail**: blank entry, empty accessible name
-  - **label@1 with at least 1 character.** **Refused as required**
+  - **label.** **Fail**: blank entry, empty accessible name
+  - **label with at least 1 character.** **Refused as required**
 - **`name-hangul-filler`**
   - **Source.** `\u{3164}`
   - **Pass-through.** **Fail**: blank entry, accessible name `\u{3164}`
   - **NFC only.** **Fail**: blank entry, accessible name `\u{3164}`
   - **LF only.** **Fail**: blank entry, accessible name `\u{3164}`
-  - **label@1.** **Refused as required**
-  - **label@1 with at least 1 character.** **Refused as required**
+  - **label.** **Refused as required**
+  - **label with at least 1 character.** **Refused as required**
 - **`name-braille-blank`**
   - **Source.** `\u{2800}`
   - **Pass-through.** **Fail**: blank entry, accessible name `\u{2800}`
   - **NFC only.** **Fail**: blank entry, accessible name `\u{2800}`
   - **LF only.** **Fail**: blank entry, accessible name `\u{2800}`
-  - **label@1.** **Refused as required**
-  - **label@1 with at least 1 character.** **Refused as required**
+  - **label.** **Refused as required**
+  - **label with at least 1 character.** **Refused as required**
 - **`name-ordinary`**
   - **Source.** `Ada Lovelace`
   - **Pass-through.** **Pass**: `Ada Lovelace`
   - **NFC only.** **Pass**: `Ada Lovelace`
   - **LF only.** **Pass**: `Ada Lovelace`
-  - **label@1.** **Pass**: `Ada Lovelace`
-  - **label@1 with at least 1 character.** **Pass**: `Ada Lovelace`
+  - **label.** **Pass**: `Ada Lovelace`
+  - **label with at least 1 character.** **Pass**: `Ada Lovelace`
 - **`name-one-character`**
   - **Source.** `李`
   - **Pass-through.** **Pass**: `李`
   - **NFC only.** **Pass**: `李`
   - **LF only.** **Pass**: `李`
-  - **label@1.** **Pass**: `李`
-  - **label@1 with at least 1 character.** **Pass**: `李`
+  - **label.** **Pass**: `李`
+  - **label with at least 1 character.** **Pass**: `李`
 - **`name-padded`**
   - **Source.** `␠␠Ada␠␠`
   - **Pass-through.** **Pass**: `Ada`
   - **NFC only.** **Pass**: `Ada`
   - **LF only.** **Pass**: `Ada`
-  - **label@1.** **Pass**: `Ada`
-  - **label@1 with at least 1 character.** **Pass**: `Ada`
+  - **label.** **Pass**: `Ada`
+  - **label with at least 1 character.** **Pass**: `Ada`
 
 <!-- END TABLE: results-label-form -->
 
-When a program sends the name, no browser checks it, and `label@1` also published the empty name, four blank entries in all. The minimum again refused all six and delivered all three.
+When a program sends the name, no browser checks it, and `label` also published the empty name, four blank entries in all. The minimum again refused all six and delivered all three.
 
 <!-- BEGIN TABLE: summary-label-api -->
 
@@ -274,8 +274,8 @@ When a program sends the name, no browser checks it, and `label@1` also publishe
 | Pass-through | 3 | 0 | 0 | 6 | 0 | reference |
 | NFC only | 3 | 0 | 0 | 6 | 0 | fixed 0, broke 0 |
 | LF only | 3 | 0 | 0 | 6 | 0 | fixed 0, broke 0 |
-| label@1 | 3 | 2 | 0 | 4 | 0 | fixed 2, broke 0 |
-| label@1 with at least 1 character | 3 | 6 | 0 | 0 | 0 | fixed 6, broke 0 |
+| label | 3 | 2 | 0 | 4 | 0 | fixed 2, broke 0 |
+| label with at least 1 character | 3 | 6 | 0 | 0 | 0 | fixed 6, broke 0 |
 
 <!-- END TABLE: summary-label-api -->
 
@@ -286,64 +286,64 @@ When a program sends the name, no browser checks it, and `label@1` also publishe
   - **Pass-through.** **Fail**: blank entry, empty accessible name
   - **NFC only.** **Fail**: blank entry, empty accessible name
   - **LF only.** **Fail**: blank entry, empty accessible name
-  - **label@1.** **Fail**: blank entry, empty accessible name
-  - **label@1 with at least 1 character.** **Refused as required**
+  - **label.** **Fail**: blank entry, empty accessible name
+  - **label with at least 1 character.** **Refused as required**
 - **`name-three-spaces`**
   - **Source.** `␠␠␠`
   - **Pass-through.** **Fail**: blank entry, empty accessible name
   - **NFC only.** **Fail**: blank entry, empty accessible name
   - **LF only.** **Fail**: blank entry, empty accessible name
-  - **label@1.** **Fail**: blank entry, empty accessible name
-  - **label@1 with at least 1 character.** **Refused as required**
+  - **label.** **Fail**: blank entry, empty accessible name
+  - **label with at least 1 character.** **Refused as required**
 - **`name-no-break-space`**
   - **Source.** `\u{00A0}`
   - **Pass-through.** **Fail**: blank entry, accessible name `\u{00A0}`
   - **NFC only.** **Fail**: blank entry, accessible name `\u{00A0}`
   - **LF only.** **Fail**: blank entry, accessible name `\u{00A0}`
-  - **label@1.** **Fail**: blank entry, empty accessible name
-  - **label@1 with at least 1 character.** **Refused as required**
+  - **label.** **Fail**: blank entry, empty accessible name
+  - **label with at least 1 character.** **Refused as required**
 - **`name-zero-width-space`**
   - **Source.** `\u{200B}`
   - **Pass-through.** **Fail**: blank entry, accessible name `\u{200B}`
   - **NFC only.** **Fail**: blank entry, accessible name `\u{200B}`
   - **LF only.** **Fail**: blank entry, accessible name `\u{200B}`
-  - **label@1.** **Fail**: blank entry, empty accessible name
-  - **label@1 with at least 1 character.** **Refused as required**
+  - **label.** **Fail**: blank entry, empty accessible name
+  - **label with at least 1 character.** **Refused as required**
 - **`name-hangul-filler`**
   - **Source.** `\u{3164}`
   - **Pass-through.** **Fail**: blank entry, accessible name `\u{3164}`
   - **NFC only.** **Fail**: blank entry, accessible name `\u{3164}`
   - **LF only.** **Fail**: blank entry, accessible name `\u{3164}`
-  - **label@1.** **Refused as required**
-  - **label@1 with at least 1 character.** **Refused as required**
+  - **label.** **Refused as required**
+  - **label with at least 1 character.** **Refused as required**
 - **`name-braille-blank`**
   - **Source.** `\u{2800}`
   - **Pass-through.** **Fail**: blank entry, accessible name `\u{2800}`
   - **NFC only.** **Fail**: blank entry, accessible name `\u{2800}`
   - **LF only.** **Fail**: blank entry, accessible name `\u{2800}`
-  - **label@1.** **Refused as required**
-  - **label@1 with at least 1 character.** **Refused as required**
+  - **label.** **Refused as required**
+  - **label with at least 1 character.** **Refused as required**
 - **`name-ordinary`**
   - **Source.** `Ada Lovelace`
   - **Pass-through.** **Pass**: `Ada Lovelace`
   - **NFC only.** **Pass**: `Ada Lovelace`
   - **LF only.** **Pass**: `Ada Lovelace`
-  - **label@1.** **Pass**: `Ada Lovelace`
-  - **label@1 with at least 1 character.** **Pass**: `Ada Lovelace`
+  - **label.** **Pass**: `Ada Lovelace`
+  - **label with at least 1 character.** **Pass**: `Ada Lovelace`
 - **`name-one-character`**
   - **Source.** `李`
   - **Pass-through.** **Pass**: `李`
   - **NFC only.** **Pass**: `李`
   - **LF only.** **Pass**: `李`
-  - **label@1.** **Pass**: `李`
-  - **label@1 with at least 1 character.** **Pass**: `李`
+  - **label.** **Pass**: `李`
+  - **label with at least 1 character.** **Pass**: `李`
 - **`name-padded`**
   - **Source.** `␠␠Ada␠␠`
   - **Pass-through.** **Pass**: `Ada`
   - **NFC only.** **Pass**: `Ada`
   - **LF only.** **Pass**: `Ada`
-  - **label@1.** **Pass**: `Ada`
-  - **label@1 with at least 1 character.** **Pass**: `Ada`
+  - **label.** **Pass**: `Ada`
+  - **label with at least 1 character.** **Pass**: `Ada`
 
 <!-- END TABLE: results-label-api -->
 
@@ -360,9 +360,9 @@ When the check runs on what the browser sent, every configuration delivers only 
 | Pass-through | 1 | 0 | 0 | 3 | 0 | reference |
 | NFC only | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
 | LF only | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
-| label@1 | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
-| label@1 up to 5 characters | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
-| label@1 up to 5 UTF-16 units | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
+| label | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
+| label up to 5 characters | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
+| label up to 5 UTF-16 units | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
 
 <!-- END TABLE: summary-maxlength-server -->
 
@@ -373,37 +373,37 @@ When the check runs on what the browser sent, every configuration delivers only 
   - **Pass-through.** **Fail**: `Rene\u{0301}`
   - **NFC only.** **Fail**: `René`
   - **LF only.** **Fail**: `Rene\u{0301}`
-  - **label@1.** **Fail**: `René`
-  - **label@1 up to 5 characters.** **Fail**: `René`
-  - **label@1 up to 5 UTF-16 units.** **Fail**: `René`
+  - **label.** **Fail**: `René`
+  - **label up to 5 characters.** **Fail**: `René`
+  - **label up to 5 UTF-16 units.** **Fail**: `René`
 - **`length-composed-name`**
   - **Source.** `Renée`
   - **Pass-through.** **Pass**: `Renée`
   - **NFC only.** **Pass**: `Renée`
   - **LF only.** **Pass**: `Renée`
-  - **label@1.** **Pass**: `Renée`
-  - **label@1 up to 5 characters.** **Pass**: `Renée`
-  - **label@1 up to 5 UTF-16 units.** **Pass**: `Renée`
+  - **label.** **Pass**: `Renée`
+  - **label up to 5 characters.** **Pass**: `Renée`
+  - **label up to 5 UTF-16 units.** **Pass**: `Renée`
 - **`length-emoji-name`**
   - **Source.** `Li \u{1F469}\u{200D}\u{1F4BB}`
   - **Pass-through.** **Fail**: `Li \u{1F469}`
   - **NFC only.** **Fail**: `Li \u{1F469}`
   - **LF only.** **Fail**: `Li \u{1F469}`
-  - **label@1.** **Fail**: `Li \u{1F469}`
-  - **label@1 up to 5 characters.** **Fail**: `Li \u{1F469}`
-  - **label@1 up to 5 UTF-16 units.** **Fail**: `Li \u{1F469}`
+  - **label.** **Fail**: `Li \u{1F469}`
+  - **label up to 5 characters.** **Fail**: `Li \u{1F469}`
+  - **label up to 5 UTF-16 units.** **Fail**: `Li \u{1F469}`
 - **`length-long-name`**
   - **Source.** `Alexander`
   - **Pass-through.** **Fail**: `Alexa`
   - **NFC only.** **Fail**: `Alexa`
   - **LF only.** **Fail**: `Alexa`
-  - **label@1.** **Fail**: `Alexa`
-  - **label@1 up to 5 characters.** **Fail**: `Alexa`
-  - **label@1 up to 5 UTF-16 units.** **Fail**: `Alexa`
+  - **label.** **Fail**: `Alexa`
+  - **label up to 5 characters.** **Fail**: `Alexa`
+  - **label up to 5 UTF-16 units.** **Fail**: `Alexa`
 
 <!-- END TABLE: results-maxlength-server -->
 
-When the check runs before the text enters the field, `label@1` with a limit of 5 UTF-16 units gets all four right: composing the accent lets the decomposed name fit, and the two long names are refused. A limit of 5 characters lets the emoji name through, four characters but eight units, and the browser cuts it.
+When the check runs before the text enters the field, `label` with a limit of 5 UTF-16 units gets all four right: composing the accent lets the decomposed name fit, and the two long names are refused. A limit of 5 characters lets the emoji name through, four characters but eight units, and the browser cuts it.
 
 <!-- BEGIN TABLE: summary-maxlength-client -->
 
@@ -412,9 +412,9 @@ When the check runs before the text enters the field, `label@1` with a limit of 
 | Pass-through | 1 | 0 | 0 | 3 | 0 | reference |
 | NFC only | 2 | 0 | 0 | 2 | 0 | fixed 1, broke 0 |
 | LF only | 1 | 0 | 0 | 3 | 0 | fixed 0, broke 0 |
-| label@1 | 2 | 0 | 0 | 2 | 0 | fixed 1, broke 0 |
-| label@1 up to 5 characters | 2 | 1 | 0 | 1 | 0 | fixed 2, broke 0 |
-| label@1 up to 5 UTF-16 units | 2 | 2 | 0 | 0 | 0 | fixed 3, broke 0 |
+| label | 2 | 0 | 0 | 2 | 0 | fixed 1, broke 0 |
+| label up to 5 characters | 2 | 1 | 0 | 1 | 0 | fixed 2, broke 0 |
+| label up to 5 UTF-16 units | 2 | 2 | 0 | 0 | 0 | fixed 3, broke 0 |
 
 <!-- END TABLE: summary-maxlength-client -->
 
@@ -425,33 +425,33 @@ When the check runs before the text enters the field, `label@1` with a limit of 
   - **Pass-through.** **Fail**: `Rene\u{0301}`
   - **NFC only.** **Pass**: `Renée`
   - **LF only.** **Fail**: `Rene\u{0301}`
-  - **label@1.** **Pass**: `Renée`
-  - **label@1 up to 5 characters.** **Pass**: `Renée`
-  - **label@1 up to 5 UTF-16 units.** **Pass**: `Renée`
+  - **label.** **Pass**: `Renée`
+  - **label up to 5 characters.** **Pass**: `Renée`
+  - **label up to 5 UTF-16 units.** **Pass**: `Renée`
 - **`length-composed-name`**
   - **Source.** `Renée`
   - **Pass-through.** **Pass**: `Renée`
   - **NFC only.** **Pass**: `Renée`
   - **LF only.** **Pass**: `Renée`
-  - **label@1.** **Pass**: `Renée`
-  - **label@1 up to 5 characters.** **Pass**: `Renée`
-  - **label@1 up to 5 UTF-16 units.** **Pass**: `Renée`
+  - **label.** **Pass**: `Renée`
+  - **label up to 5 characters.** **Pass**: `Renée`
+  - **label up to 5 UTF-16 units.** **Pass**: `Renée`
 - **`length-emoji-name`**
   - **Source.** `Li \u{1F469}\u{200D}\u{1F4BB}`
   - **Pass-through.** **Fail**: `Li \u{1F469}`
   - **NFC only.** **Fail**: `Li \u{1F469}`
   - **LF only.** **Fail**: `Li \u{1F469}`
-  - **label@1.** **Fail**: `Li \u{1F469}`
-  - **label@1 up to 5 characters.** **Fail**: `Li \u{1F469}`
-  - **label@1 up to 5 UTF-16 units.** **Refused as required**
+  - **label.** **Fail**: `Li \u{1F469}`
+  - **label up to 5 characters.** **Fail**: `Li \u{1F469}`
+  - **label up to 5 UTF-16 units.** **Refused as required**
 - **`length-long-name`**
   - **Source.** `Alexander`
   - **Pass-through.** **Fail**: `Alexa`
   - **NFC only.** **Fail**: `Alexa`
   - **LF only.** **Fail**: `Alexa`
-  - **label@1.** **Fail**: `Alexa`
-  - **label@1 up to 5 characters.** **Refused as required**
-  - **label@1 up to 5 UTF-16 units.** **Refused as required**
+  - **label.** **Fail**: `Alexa`
+  - **label up to 5 characters.** **Refused as required**
+  - **label up to 5 UTF-16 units.** **Refused as required**
 
 <!-- END TABLE: results-maxlength-client -->
 
@@ -460,8 +460,8 @@ When the check runs before the text enters the field, `label@1` with a limit of 
 Each choice above carries specific gaps and conditions under which it should be revisited:
 
 - **CommonMark line breaks.** Keeping line-end spaces delivered 4 of 4 CommonMark cases and 2 of 2 plain-text cases; lists, code blocks and other Markdown dialects are untested. Revisit if the field uses a dialect where trailing spaces mean something else, or if stored line-end spaces turn out to carry hidden data that someone reading the source acts on.
-- **No-break characters and soft hyphens.** `prose@1` delivered 5 of 5 cases; copying shown text, in-page search with ASCII space, and fonts without a nonbreaking-hyphen glyph remain untested. Revisit if search or comparison over stored text cannot use a folded copy, or if browsers stop honouring these characters.
-- **Required names.** With `label@1:any:graphemes=1..` no blank name was published and 3 of 3 real names were delivered; blank-looking characters beyond the six tested and fonts that draw U+2800 visibly are untested. Drop the minimum when the destination itself refuses an empty stored name, or if the blank rule changes to match empty text.
+- **No-break characters and soft hyphens.** `prose` delivered 5 of 5 cases; copying shown text, in-page search with ASCII space, and fonts without a nonbreaking-hyphen glyph remain untested. Revisit if search or comparison over stored text cannot use a folded copy, or if browsers stop honouring these characters.
+- **Required names.** With `label:any:graphemes=1..` no blank name was published and 3 of 3 real names were delivered; blank-looking characters beyond the six tested and fonts that draw U+2800 visibly are untested. Drop the minimum when the destination itself refuses an empty stored name, or if the blank rule changes to match empty text.
 - **Length limits.** A UTF-16 maximum checked before the field got 4 of 4 cases right for `maxlength="5"`; other `maxlength` values, key-by-key typing, and other browsers are untested. Revisit if browsers stop truncating pastes or if the field drops `maxlength` and enforces the UTF-16 limit on the server.
 
 ## How a result is decided
@@ -688,14 +688,14 @@ The baselines and broken components are written in Python without text-policy. t
 | Pass-through | Stores the text unchanged. |
 | NFC only | Normalizes the text to Unicode Normalization Form C with Python's unicodedata. |
 | LF only | Converts each CRLF and lone CR to a line feed. |
-| prose@1 | `text-inspect --policy prose@1` |
-| prose@1 keeping line-end spaces | `text-inspect --policy-string prose@1:any:line-end-whitespace@1=permit` |
-| prose@1 refusing line-end spaces | `text-inspect --policy-string prose@1:any:line-end-whitespace@1=reject` |
-| prose@1 replacing space and hyphen variants, deleting soft hyphens | `text-inspect --policy-string prose@1:any:hyphen-variants@1=repair,soft-hyphens@1=repair,space-variants@1=repair` |
-| label@1 | `text-inspect --policy label@1` |
-| label@1 with at least 1 character | `text-inspect --policy-string label@1:any:graphemes=1..` |
-| label@1 up to 5 characters | `text-inspect --policy-string label@1:any:graphemes=..5` |
-| label@1 up to 5 UTF-16 units | `text-inspect --policy-string label@1:any:utf16=..5` |
+| prose | `text-inspect --policy prose` |
+| prose keeping line-end spaces | `text-inspect --policy-string prose:any:line-end-whitespace=permit` |
+| prose refusing line-end spaces | `text-inspect --policy-string prose:any:line-end-whitespace=reject` |
+| prose replacing space and hyphen variants, deleting soft hyphens | `text-inspect --policy-string prose:any:hyphen-variants=repair,soft-hyphens=repair,space-variants=repair` |
+| label | `text-inspect --policy label` |
+| label with at least 1 character | `text-inspect --policy-string label:any:graphemes=1..` |
+| label up to 5 characters | `text-inspect --policy-string label:any:graphemes=..5` |
+| label up to 5 UTF-16 units | `text-inspect --policy-string label:any:utf16=..5` |
 | Broken: strips line-end spaces | Deletes spaces and tabs before each line feed and at the end, whatever the format. |
 | Broken: doubles line feeds | Replaces each line feed with two, as a converter that turns lines into paragraphs does. |
 | Broken: joins lines | Replaces each line feed with a space. |

@@ -5,44 +5,44 @@ Choose the configuration for what the destination does with the text, store its 
 ## Configurations
 
 - **Plain multiline text**
-  - **Short form.** `prose@1:any`
+  - **Short form.** `prose:any`
   - **Why.** A line feed is a line break, and spaces before it show nothing.
 - **CommonMark body**
-  - **Short form.** `prose@1:any:line-end-whitespace@1=permit`
+  - **Short form.** `prose:any:line-end-whitespace=permit`
   - **Why.** Two spaces before a line feed make a hard line break, which trimming would delete.
 - **Required display name**
-  - **Short form.** `label@1:any:graphemes=1..`
-  - **Why.** `label@1` trims a blank name to an empty one, which the minimum refuses.
+  - **Short form.** `label:any:graphemes=1..`
+  - **Why.** `label` trims a blank name to an empty one, which the minimum refuses.
 - **Optional single-line label, where empty is a valid answer**
-  - **Short form.** `label@1:any`
+  - **Short form.** `label:any`
   - **Why.** The same repairs with no minimum.
 - **Required name in an HTML input with `maxlength="5"`**
-  - **Short form.** `label@1:any:graphemes=1..,utf16=..5`
+  - **Short form.** `label:any:graphemes=1..,utf16=..5`
   - **Why.** `maxlength` counts UTF-16 code units and cuts longer text without a word.
 - **Source file, configuration or code review in CI**
-  - **Short form.** `source@1:any`
+  - **Short form.** `source:any`
   - **Why.** It checks the stored bytes and changes nothing; it cannot tell an identifier from a string or a comment, so it refuses what is wrong anywhere: direction controls and marks, hidden characters, lone carriage returns and terminal controls.
 
-Store the pinned string, not the short form: a short form names no edition, and `text-inspect --print-policy-string --policy-string SHORT_FORM` expands it under the newest edition the build installs. The release packages do not include the inspector, `text-inspect`: build it from the source repository, or build the policy with a binding's builder, as below for Rust. In this build, with edition `u18.0.0-e18.0-cldr49-r1`, the six configurations are:
+Store the pinned string, not the short form: a short form names no edition, and `text-inspect --print-policy-string --policy-string SHORT_FORM` expands it under the newest edition the build installs. The release packages do not include the inspector, `text-inspect`: build it from the source repository, or build the policy with a binding's builder, as below for Rust. In this build, with edition `u18`, the six configurations are:
 
 ```text
-prose@1:any
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:e50d92423aff4c66
+prose:any
+tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject:2da6b50a338ec3af
 
-prose@1:any:line-end-whitespace@1=permit
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:ed6ca8acabb0c479
+prose:any:line-end-whitespace=permit
+tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject:3d36cfc8b69c5316
 
-label@1:any:graphemes=1..
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:ec80d67a7a5e7817
+label:any:graphemes=1..
+tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,graphemes=1..,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:e572c4308f4c1e45
 
-label@1:any
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:a717a31f08e95fdc
+label:any
+tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:5b53fea638ad727b
 
-label@1:any:graphemes=1..,utf16=..5
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,utf16=..5,word-joiners@1=repair:94705854baf14d81
+label:any:graphemes=1..,utf16=..5
+tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,graphemes=1..,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,utf16=..5,word-joiners=repair:47792e8f21d9fc90
 
-source@1:any
-tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e
+source:any
+tp1:u18:any:bidi-controls=reject,blank-substitutes=reject,bom=strip,direction-marks=reject,invisibles=reject,nonstandard-separators=reject,object-replacements=reject,soft-hyphens=reject,source-controls=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:d14dc3ba7fa60d80
 ```
 
 In Rust, the builder gives the same pinned strings:
@@ -50,16 +50,16 @@ In Rust, the builder gives the same pinned strings:
 ```rust
 use text_policy::{Action, Edition, LimitBounds, PolicyBuilder, PresetId, RuleId, Unit};
 
-let edition = Edition::U18_0_2026;
+let edition = Edition::U18;
 let plain_body = PolicyBuilder::new(edition)
-    .preset(PresetId::PROSE_V1)
+    .preset(PresetId::PROSE)
     .build()?;
 let commonmark_body = PolicyBuilder::new(edition)
-    .preset(PresetId::PROSE_V1)
-    .action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)
+    .preset(PresetId::PROSE)
+    .action(RuleId::LINE_END_WHITESPACE, Action::Permit)
     .build()?;
 let required_name = PolicyBuilder::new(edition)
-    .preset(PresetId::LABEL_V1)
+    .preset(PresetId::LABEL)
     .limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })
     .build()?;
 let name_for_maxlength_5 = required_name
@@ -68,19 +68,19 @@ let name_for_maxlength_5 = required_name
     .limit(Unit::Utf16Units, LimitBounds { min: None, max: Some(5) })
     .build()?;
 let source_file = PolicyBuilder::new(edition)
-    .preset(PresetId::SOURCE_V1)
+    .preset(PresetId::SOURCE)
     .build()?;
-assert!(commonmark_body.as_str().ends_with(":ed6ca8acabb0c479"));
-assert!(name_for_maxlength_5.as_str().ends_with(",utf16=..5,word-joiners@1=repair:94705854baf14d81"));
-assert!(source_file.as_str().ends_with(":0e6aaa61124fb07e"));
+assert!(commonmark_body.as_str().ends_with(":3d36cfc8b69c5316"));
+assert!(name_for_maxlength_5.as_str().ends_with(",utf16=..5,word-joiners=repair:47792e8f21d9fc90"));
+assert!(source_file.as_str().ends_with(":d14dc3ba7fa60d80"));
 ```
 
 In Chromium and two CommonMark parsers, each configuration got every case measured for its kind of field right: 4 of 4 CommonMark posts, 2 of 2 plain texts, 5 of 5 prose texts in narrow columns, and 9 of 9 required names, whether typed into a form or sent by a program. A five-unit UTF-16 maximum checked before the field got 4 of 4 names right, delivering the two that fit and refusing the two that do not; checked after sending, every configuration got 1 of 4 right. [Destination results](../../destinations/README.md) · [Cases and their sources](../../destinations/README.md#cases-and-their-sources) · [Why the destination decides](../../destinations/README.md#why-the-destination-decides) · [Field profiles](policies.md#field-profiles)
 
 ## Where to check
 
-- **On the accepted value, everywhere.** Length limits and the required minimum count the text after every repair and NFC, so three spaces, which `label@1` trims to nothing, fail the one-grapheme minimum. Publish and store only `accepted.as_str()`, never the original input or a refusal's diagnostic. [Admit text in Rust](design.md)
-- **Before entry, where the destination cuts.** A browser applies `maxlength` when text is pasted, before any script or server sees the whole value: in Chromium the decomposed Renée lost its final e, `Li \u{1F469}\u{200D}\u{1F4BB}` lost the joiner and the laptop, and Alexander became Alexa. In the page, check the complete proposed value, the field's text with the edit applied, and insert the accepted text rather than the original spelling, so that a decomposed name composed by `non-nfc@1` fits. The JavaScript binding runs the same pinned string in the page. [Names in a field with maxlength](../../destinations/README.md#names-in-a-field-with-maxlength) · [JavaScript and WebAssembly](../../text-policy-ffi/README.md)
+- **On the accepted value, everywhere.** Length limits and the required minimum count the text after every repair and NFC, so three spaces, which `label` trims to nothing, fail the one-grapheme minimum. Publish and store only `accepted.as_str()`, never the original input or a refusal's diagnostic. [Admit text in Rust](design.md)
+- **Before entry, where the destination cuts.** A browser applies `maxlength` when text is pasted, before any script or server sees the whole value: in Chromium the decomposed Renée lost its final e, `Li \u{1F469}\u{200D}\u{1F4BB}` lost the joiner and the laptop, and Alexander became Alexa. In the page, check the complete proposed value, the field's text with the edit applied, and insert the accepted text rather than the original spelling, so that a decomposed name composed by `non-nfc` fits. The JavaScript binding runs the same pinned string in the page. [Names in a field with maxlength](../../destinations/README.md#names-in-a-field-with-maxlength) · [JavaScript and WebAssembly](../../text-policy-ffi/README.md)
 - **Again on the server, with the same pinned string.** A program can send a value no page checked; with the required-name minimum, the server got 9 of 9 cases sent that way right. A server check cannot undo a cut that already happened, which is why the page checks first.
 
 These results cover pasted text in one Chromium field with `maxlength="5"`; typed text, other `maxlength` values and other browsers are untested. [Not covered yet](../../destinations/README.md#not-covered-yet)
@@ -97,4 +97,4 @@ A policy checks one field and knows nothing of the platform. Keep these in the a
 
 ### Preset IDs
 
-`prose@1`, `label@1` and `source@1` are field presets, not destination presets, and text-policy ships no destination presets. An adapter that versions a destination contract gives it its own identifier, such as `name@YYYY-MM` with `-rN` for a revision within a month, outside the policy string. [Policy string](../spec/policy-string-1.md)
+`prose`, `label` and `source` are field presets, not destination presets, and text-policy ships no destination presets. An adapter that versions a destination contract gives it its own identifier, such as `name@YYYY-MM` with `-rN` for a revision within a month, outside the policy string. [Policy string](../spec/policy-string-1.md)
