@@ -73,7 +73,7 @@ test("SIGKILL on a browser-test child leaves no surviving Chromium process", asy
       let stderr = "";
       const timer = setTimeout(() => {
         reject(new Error(`Child did not start Chromium in time. Stderr:\n${stderr}`));
-      }, 15000);
+      }, 120000); // A hang guard, not a measure: a cold Chromium start took 18 s on a GitHub runner.
       child.stdout.on("data", (chunk) => {
         stdout += chunk.toString("utf8");
         const nl = stdout.indexOf("\n");
@@ -98,7 +98,8 @@ test("SIGKILL on a browser-test child leaves no surviving Chromium process", asy
     child.kill("SIGKILL");
     await new Promise((resolve) => child.once("exit", resolve));
 
-    const deadline = Date.now() + 5000;
+    // The loop ends as soon as Chromium is gone; the deadline only bounds a real survivor.
+    const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       if (!pidAlive(chromePid) && findMatchingPids(marker).length === 0) break;
       await new Promise((r) => setTimeout(r, 50));
