@@ -136,7 +136,7 @@ test("an incomplete policy shows no policy and offers no copy; a complete one sh
       };
     })()`);
 
-    await click('[data-role="field-btn"][data-field-id="label"]');
+    await click('[data-role="field-btn"][data-field-id="label@1"]');
     await cdp.waitFor(`() => /^#tp1:/.test(location.hash)`, "the label policy");
     await click('[data-role="repertoire-mode-btn"][data-mode="pack-union"]');
     // With packs the policy is no longer the preset as it is, so the command names it by its string.

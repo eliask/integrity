@@ -250,7 +250,7 @@ test("every showcase case produces the warning and policy outcome its card claim
       assert.equal(vm.decision.kind, "none", `${sc.id}: should show no policy verdict`);
     } else {
       assert.equal(vm.policyPanel.fieldActive, true, `${sc.id}: should activate ${sc.policy}`);
-      assert.equal(vm.policyPanel.fieldId, sc.policy, `${sc.id}: fieldId`);
+      assert.equal(vm.policyPanel.fieldId, `${sc.policy}@1`, `${sc.id}: fieldId`);
     }
 
     switch (sc.id) {
@@ -338,7 +338,7 @@ test("applyFragment replaces existing editor text and updates policy", async () 
 
   const vm1 = await session.applyFragment("case=trojan-source");
   assert.equal(vm1.sourceText, getShowcaseCase("trojan-source").text);
-  assert.equal(vm1.policyPanel.fieldId, "source");
+  assert.equal(vm1.policyPanel.fieldId, "source@1");
   assert.equal(vm1.decision.kind, "refuse");
 
   const vm2 = await session.applyFragment("case=hidden-tag-text");

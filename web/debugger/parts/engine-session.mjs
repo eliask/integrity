@@ -326,7 +326,7 @@ export function createDebuggerSession(options = {}) {
       }
       if (!best || Object.keys(ruleOverrides).length < Object.keys(best.ruleOverrides).length) {
         best = {
-          baseFieldId: presetId === NO_FIELD ? NO_FIELD : presetId.split("@")[0],
+          baseFieldId: presetId,
           baseRules,
           ruleOverrides,
         };
@@ -726,7 +726,16 @@ export function createDebuggerSession(options = {}) {
       }
       if (disposed) return;
 
-      const baseRules = presetRules(baseFieldId);
+      // A host names presets and rules by family (`prose`, `bidi-controls`); the session keeps
+      // the catalogue's exact IDs from here on.
+      const fieldId = resolveCatalogueId(capabilities.catalogue.presets, baseFieldId);
+      const ruleOverrides = Object.fromEntries(
+        Object.entries(initialRuleOverrides).map(([id, action]) => [
+          resolveCatalogueId(capabilities.catalogue.rules, id),
+          action,
+        ]),
+      );
+      const baseRules = presetRules(fieldId);
       if (!baseRules) {
         dispatch({
           type: "EVAL_FAILED",
@@ -737,8 +746,9 @@ export function createDebuggerSession(options = {}) {
       }
       dispatch({
         type: "BOOTSTRAP_READY",
-        baseFieldId,
+        baseFieldId: fieldId,
         baseRules,
+        ruleOverrides,
         ...catalogueStateFromProtocol(capabilities.catalogue),
       });
       if (typeof options.initialFragment === "string" && options.initialFragment !== "") {
@@ -935,8 +945,12 @@ export function createDebuggerSession(options = {}) {
       }
     },
 
-    async selectFieldProfile(nextFieldId) {
+    async selectFieldProfile(requestedFieldId) {
       if (!capabilities) return latestVm;
+      const nextFieldId =
+        requestedFieldId === NO_FIELD
+          ? NO_FIELD
+          : resolveCatalogueId(capabilities.catalogue.presets, requestedFieldId);
       const nextBaseRules = presetRules(nextFieldId);
       if (disposed || !nextBaseRules) {
         return latestVm;

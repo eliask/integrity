@@ -75,7 +75,7 @@ test("the debugger names hidden characters, the odd letter, the policy and its l
 
     // W3: the odd letter of a mixed-script word is marked in the word and named in the panel.
     await type("see http://pаypal.com now");
-    await click('[data-role="field-btn"][data-field-id="label"]');
+    await click('[data-role="field-btn"][data-field-id="label@1"]');
     await chipsShow(["p[а]ypalMixed-script word"]);
     await click(".itd-marked-item-btn");
     await cdp.waitFor("() => !document.querySelector('[data-part=\"character-detail\"]').hidden", "the character panel");

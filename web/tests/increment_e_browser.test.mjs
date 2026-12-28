@@ -309,7 +309,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     // Permitting Excessive combining marks accepts the flood after one accent normalization.
     const setAction = (ruleId, action) =>
       cdp.evaluate(`(() => {
-        const sel = document.querySelector('select[data-rule-id="${ruleId}"]');
+        const sel = document.querySelector('select[data-rule-id="${ruleId}@1"]');
         sel.value = '${action}';
         sel.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
@@ -602,7 +602,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     await cdp.evaluate(`(() => {
       const det = document.querySelector('[data-role="other-rules"]');
       det.open = true;
-      const sel = document.querySelector('select[data-rule-id="emoji"]');
+      const sel = document.querySelector('select[data-rule-id="emoji@1"]');
       sel.value = 'reject';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -618,8 +618,8 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       stemCount: document.querySelectorAll('.itd-text-marker-line').length,
       boxCount: document.querySelectorAll('.itd-span-highlight-box').length,
       pipCount: document.querySelectorAll('.itd-text-marker-pip').length,
-      docHref: document.querySelector('[data-rule-row="emoji"] a.itd-doc-link')?.getAttribute('href') ?? '',
-      docText: document.querySelector('[data-rule-row="emoji"] a.itd-doc-link')?.textContent ?? '',
+      docHref: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.getAttribute('href') ?? '',
+      docText: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.textContent ?? '',
     })`);
     assert.equal(emojiCheck.btnTexts.length, 3);
     assert.equal(emojiCheck.pinCount, 3);

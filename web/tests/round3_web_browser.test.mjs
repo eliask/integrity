@@ -44,7 +44,7 @@ test("the debugger after the third field trial", async () => {
     // result from an earlier one with the same heading: the page passes through "Checking text..."
     // for each new text, policy or encoding.
     const trigger = () => cdp.evaluate("window.__checks = 0");
-    const pick = async (fieldId) => (await trigger(), click(`[data-role="field-btn"][data-field-id="${fieldId}"]`));
+    const pick = async (fieldId) => (await trigger(), click(`[data-role="field-btn"][data-field-id="${fieldId}@1"]`));
     const type = async (text) =>
       (await trigger(), cdp.evaluate(`(() => {
         const ta = document.querySelector('textarea[data-role="text-input"]');

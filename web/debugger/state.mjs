@@ -316,6 +316,9 @@ export function reduce(state, action) {
         ...state,
         baseFieldId: action.baseFieldId ?? state.baseFieldId,
         baseRules: Object.freeze({ ...(action.baseRules ?? {}) }),
+        ruleOverrides: action.ruleOverrides
+          ? Object.freeze({ ...action.ruleOverrides })
+          : state.ruleOverrides,
         catalogueFields: Object.freeze({ ...(action.catalogueFields ?? {}) }),
         catalogueFieldOrder: Object.freeze([...(action.catalogueFieldOrder ?? Object.keys(action.catalogueFields ?? {}))]),
         cataloguePacks: Object.freeze({ ...(action.cataloguePacks ?? {}) }),
@@ -1870,9 +1873,7 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
         examples: buildRuleExamplesVm(f.examples),
         // A link the engine refused applies no policy, so no profile is the one in force.
         selected:
-          (fid === activeFieldId ||
-            (fid !== "none" && fid.split("@")[0] === activeFieldId)) &&
-          !state.policyLinkError,
+          fid === activeFieldId && !state.policyLinkError,
       });
     }),
   );

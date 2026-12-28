@@ -90,7 +90,7 @@ test("the first screen inspects with review and selects no field policy", async 
     assert.equal(await read('[data-role="review-word"]'), "pаypal");
 
     // Choosing a field adds its verdict, named by the policy, below the inspection.
-    await cdp.evaluate(`document.querySelector('[data-role="field-btn"][data-field-id="label"]').click()`);
+    await cdp.evaluate(`document.querySelector('[data-role="field-btn"][data-field-id="label@1"]').click()`);
     await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'Refused as pasted'`, "the label verdict");
     assert.equal(await read('[data-role="decision-policy"]'), "Single-line label:");
     assert.match(await cdp.evaluate("location.hash"), /^#tp1:/);

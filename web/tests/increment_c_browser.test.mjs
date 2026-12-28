@@ -575,18 +575,18 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     );
     await cdp.send("Input.insertText", { text: "X" });
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"stored-text\"]')?.textContent === 'abcdX' && document.querySelector('select[data-rule-id=\"paste-debris\"]') !== null",
+      "() => document.querySelector('[data-role=\"stored-text\"]')?.textContent === 'abcdX' && document.querySelector('select[data-rule-id=\"paste-debris@1\"]') !== null",
       "live typing X settled",
     );
     await cdp.evaluate(`(() => {
       const ta = document.querySelector('textarea[data-role="text-input"]');
       ta.setSelectionRange(2, 4);
-      const sel = document.querySelector('select[data-rule-id="paste-debris"]');
+      const sel = document.querySelector('select[data-rule-id="paste-debris@1"]');
       sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused') && document.querySelector('select[data-rule-id=\"invisibles\"]') !== null",
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused') && document.querySelector('select[data-rule-id=\"invisibles@1\"]') !== null",
       "live rule toggle while textarea has selection",
     );
     const caretCheck = await cdp.evaluate(`(() => {

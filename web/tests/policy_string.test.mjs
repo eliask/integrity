@@ -132,7 +132,7 @@ test("the panel label follows the rule map while the preset stays the starting p
   await session.setRuleAction("line-end-whitespace", "reject");
   assert.equal(panel().applied.label, "Multiline prose, modified");
   assert.equal(panel().applied.labelNote, null);
-  assert.equal(panel().fieldId, "prose");
+  assert.equal(panel().fieldId, "prose@1");
   assert.match(panel().policyString, /,line-end-whitespace@1=reject,/);
 
   await session.setRuleAction("line-end-whitespace", "repair");

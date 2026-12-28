@@ -305,7 +305,7 @@ export async function openWithProsePolicy(cdp, pageUrl, exampleId = "zwsp-inside
   await cdp.send("Page.navigate", { url: "about:blank" });
   await cdp.send("Page.navigate", { url: `${pageUrl}#prose:any` });
   await cdp.waitFor(
-    `() => document.querySelector('[data-role="field-btn"][data-field-id="prose"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-role="review-headline"]')?.textContent === 'Nothing to inspect yet'`,
+    `() => document.querySelector('[data-role="field-btn"][data-field-id="prose@1"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-role="review-headline"]')?.textContent === 'Nothing to inspect yet'`,
     "the debugger with prose",
   );
   await cdp.evaluate(`(() => {

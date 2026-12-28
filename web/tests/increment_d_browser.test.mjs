@@ -131,13 +131,13 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     );
 
     // Switch field profile -> Single-line label (keeps current text, refuses LF)
-    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"label\"]').click()");
+    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"label@1\"]').click()");
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused') && document.querySelector('select[data-rule-id=\"line-breaks\"]') !== null",
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused') && document.querySelector('select[data-rule-id=\"line-breaks@1\"]') !== null",
       "Label refuses line break",
     );
     const labelCheck = await cdp.evaluate(`({
-      pressed: document.querySelector('[data-role="field-btn"][data-field-id="label"]').getAttribute('aria-pressed'),
+      pressed: document.querySelector('[data-role="field-btn"][data-field-id="label@1"]').getAttribute('aria-pressed'),
       decText: document.querySelector('[data-part="decision"]').textContent,
     })`);
     assert.equal(labelCheck.pressed, "true");
@@ -162,7 +162,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     // Permitting Repeated interior spaces alone still leaves the text refused by Line breaks.
     const setAction = (ruleId, action) =>
       cdp.evaluate(`(() => {
-        const sel = document.querySelector('select[data-rule-id="${ruleId}"]');
+        const sel = document.querySelector('select[data-rule-id="${ruleId}@1"]');
         sel.value = '${action}';
         sel.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
@@ -179,9 +179,9 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
 
     // --- 2. Example #5: Latin word containing a Cyrillic letter warns in the inspection under any
     // field, and the label refuses it ---
-    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose\"]').click()");
+    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').click()");
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose\"]').getAttribute('aria-pressed') === 'true'",
+      "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').getAttribute('aria-pressed') === 'true'",
       "Return to Multiline prose",
     );
     await cdp.evaluate(`(() => {
@@ -190,12 +190,12 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"review-warning\"][data-reason=\"mixed-script-word\"]') !== null && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
+      "() => document.querySelector('[data-role=\"review-warning\"][data-reason=\"review:mixed-script-word\"]') !== null && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
       "Example #5 warns in the inspection while Multiline prose accepts it",
     );
-    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"label\"]').click()");
+    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"label@1\"]').click()");
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"label\"]').getAttribute('aria-pressed') === 'true' && document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused') && document.querySelector('[data-part=\"decision\"]').textContent.includes('Mixed-script words')",
+      "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"label@1\"]').getAttribute('aria-pressed') === 'true' && document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused') && document.querySelector('[data-part=\"decision\"]').textContent.includes('Mixed-script words')",
       "Single-line label refuses Example #5",
     );
     await cdp.evaluate("document.querySelector('[data-role=\"jump-refusal\"]').click()");
@@ -214,9 +214,9 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     await capture("increment-d-mixed-script-1280x800");
 
     // Multiline prose permits mixed-script words.
-    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose\"]').click()");
+    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').click()");
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose\"]').getAttribute('aria-pressed') === 'true' && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
+      "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').getAttribute('aria-pressed') === 'true' && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
       "Multiline prose accepts the mixed-script example",
     );
 
@@ -254,11 +254,11 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     assert.equal(packCheck.hasFakeRepRow, false);
     assert.doesNotMatch(packCheck.decText, /Rejected by Repertoire/i);
     assert.deepEqual(packCheck.packs, [
-      { id: "latin-text", checked: true },
-      { id: "greek-text", checked: false },
-      { id: "cyrillic-text", checked: false },
-      { id: "east-asian-text", checked: false },
-      { id: "arabic-script", checked: false },
+      { id: "latin-text@1", checked: true },
+      { id: "greek-text@1", checked: false },
+      { id: "cyrillic-text@1", checked: false },
+      { id: "east-asian-text@1", checked: false },
+      { id: "arabic-script@1", checked: false },
     ]);
     assert.equal(packCheck.diffText, "Multiline prose, plus Allowed characters: Latin text");
     assert.match(packCheck.decText, /α \(U\+03B1 GREEK SMALL LETTER ALPHA\) isn't in the selected packs \(Latin text\)\./);
@@ -289,7 +289,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
 
     // Adding Greek text admits Greek alpha live!
     await cdp.evaluate(`(() => {
-      const cb = document.querySelector('[data-role="pack-checkbox"][data-pack-id="greek-text"]');
+      const cb = document.querySelector('[data-role="pack-checkbox"][data-pack-id="greek-text@1"]');
       cb.checked = true;
       cb.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -300,7 +300,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
 
     // Unchecking BOTH packs must never fall back to unrestricted: must show explicit Policy incomplete error
     await cdp.evaluate(`(() => {
-      const cb1 = document.querySelector('[data-role="pack-checkbox"][data-pack-id="latin-text"]');
+      const cb1 = document.querySelector('[data-role="pack-checkbox"][data-pack-id="latin-text@1"]');
       cb1.checked = false;
       cb1.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -309,7 +309,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       "Uncheck Latin leaves Greek only",
     );
     await cdp.evaluate(`(() => {
-      const cb2 = document.querySelector('[data-role="pack-checkbox"][data-pack-id="greek-text"]');
+      const cb2 = document.querySelector('[data-role="pack-checkbox"][data-pack-id="greek-text@1"]');
       cb2.checked = false;
       cb2.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -411,14 +411,14 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
 
     // Check Emoji rule has ONLY Off/Refuse + inspect its Examples & docs disclosure
     await cdp.evaluate(`(() => {
-      const emojiDet = document.querySelector('[data-rule-row="emoji"] details.itd-doc-disclosure');
+      const emojiDet = document.querySelector('[data-rule-row="emoji@1"] details.itd-doc-disclosure');
       emojiDet.open = true;
     })()`);
     const emojiMeta = await cdp.evaluate(`({
-      options: Array.from(document.querySelector('select[data-rule-id="emoji"]').options).map((o) => o.value),
-      docText: document.querySelector('[data-rule-row="emoji"] details.itd-doc-disclosure').textContent,
-      docHref: document.querySelector('[data-rule-row="emoji"] a.itd-doc-link')?.getAttribute('href') ?? '',
-      docLinkText: document.querySelector('[data-rule-row="emoji"] a.itd-doc-link')?.textContent ?? '',
+      options: Array.from(document.querySelector('select[data-rule-id="emoji@1"]').options).map((o) => o.value),
+      docText: document.querySelector('[data-rule-row="emoji@1"] details.itd-doc-disclosure').textContent,
+      docHref: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.getAttribute('href') ?? '',
+      docLinkText: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.textContent ?? '',
     })`);
     assert.deepEqual(emojiMeta.options, ["reject", "permit"]);
     assert.equal(
@@ -430,12 +430,12 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
 
     // Toggle Emoji -> Refuse live from Other rules -> stays open/moves to Affects this text + updates diff
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="emoji"]');
+      const sel = document.querySelector('select[data-rule-id="emoji@1"]');
       sel.value = 'reject';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused') && document.querySelector('[data-role=\"policy-rules-body\"] [data-rule-row=\"emoji\"]') !== null",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused') && document.querySelector('[data-role=\"policy-rules-body\"] [data-rule-row=\"emoji@1\"]') !== null",
       "Emoji refusal live from Other rules",
     );
     const emojiAfter = await cdp.evaluate(`({

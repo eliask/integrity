@@ -281,7 +281,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     // permit does not override the other rule.
     await setViewport(1280, 800);
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="bidi-controls"]');
+      const sel = document.querySelector('select[data-rule-id="bidi-controls@1"]');
       sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -290,7 +290,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       "F01 live refusal shift to Invisible characters",
     );
     assert.equal(
-      await cdp.evaluate("document.querySelector('[data-rule-row=\"bidi-controls\"] .itd-rule-effect')?.textContent"),
+      await cdp.evaluate("document.querySelector('[data-rule-row=\"bidi-controls@1\"] .itd-rule-effect')?.textContent"),
       "Permits these characters.",
     );
     const f01BidiOff = await captureNormalizedDom();
@@ -304,7 +304,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
 
     // Permitting Invisible characters as well accepts the text unchanged.
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="invisibles"]');
+      const sel = document.querySelector('select[data-rule-id="invisibles@1"]');
       sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -313,7 +313,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       "F01 accepted with both rules permitted",
     );
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="invisibles"]');
+      const sel = document.querySelector('select[data-rule-id="invisibles@1"]');
       sel.value = 'reject';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -348,7 +348,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     await capture("increment-b-ctrl-1280x800");
 
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="controls-except-lf"]');
+      const sel = document.querySelector('select[data-rule-id="controls-except-lf@1"]');
       sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -496,16 +496,16 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     // Live toggle off Direction controls & Invisible characters on dense-pasted-excerpt -> Accepted with repairs
     await setViewport(1280, 800);
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="bidi-controls"]');
+      const sel = document.querySelector('select[data-rule-id="bidi-controls@1"]');
       sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Invisible characters') && document.querySelector('select[data-rule-id=\"invisibles\"]') !== null",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Invisible characters') && document.querySelector('select[data-rule-id=\"invisibles@1\"]') !== null",
       "dense excerpt bidi off before toggling invisibles",
     );
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="invisibles"]');
+      const sel = document.querySelector('select[data-rule-id="invisibles@1"]');
       sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
