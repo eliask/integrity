@@ -3,23 +3,31 @@
 //! Each pinned policy compiles into a compact 2-level paged BMP table (`top[cp >> 6]` -> 64-byte
 //! leaf page) plus [`SimdCerts`] derived *directly* from that table. Unrestricted `prose@1`,
 //! `label@1`, `source@1`, and `review@1` load shared build-time static tables with zero startup
-//! cost and zero heap allocation; custom policies compile at construction via a fast single-pass
-//! BMP table builder.
+//! cost and zero heap allocation; custom policies derive their table from the build-time static
+//! per-edition [`StaticSkimBase`] and sparse kill bitsets with no per-process BMP scan.
 
 use std::borrow::Cow;
 
-use bounded_unicode::{JoiningType, MajorCategory, ScriptSet};
+use bounded_unicode::ScriptSet;
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
+use bounded_unicode::{JoiningType, MajorCategory};
 
 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 use crate::PresetId;
-use crate::matchers::core::{ScalarFacts, rule_bit};
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
+use crate::matchers::core::ScalarFacts;
+use crate::matchers::core::rule_bit;
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 use crate::matchers::dispatcher::stateful_trigger_mask;
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 use crate::matchers::scalars::{STATELESS_RULES_MASK, stateless_hits};
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 use crate::matchers::words::GREEK_WITHOUT_LATIN_LOOKALIKE;
+use crate::matchers::{MAX_CONSECUTIVE_NFD_MARKS, is_ascii_keycap_base};
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 use crate::matchers::{
-    MAX_CONSECUTIVE_NFD_MARKS, is_ascii_keycap_base, is_blank_rendering, is_compatibility_note,
-    line_end_whitespace_trigger, non_nfc_trigger, outer_whitespace_trigger,
-    repeated_spaces_trigger, takes_marks,
+    is_blank_rendering, is_compatibility_note, line_end_whitespace_trigger, non_nfc_trigger,
+    outer_whitespace_trigger, repeated_spaces_trigger, takes_marks,
 };
 use crate::policy::RuleTable;
 use crate::{Action, BuildError, Edition, Repertoire, RuleId};
@@ -335,13 +343,15 @@ impl std::fmt::Debug for CompiledSkim {
     }
 }
 
-/// Helper: check if `cp` is in `GREEK_WITHOUT_LATIN_LOOKALIKE`.
+/// Helper: check if `cp` is in `GREEK_WITHOUT_LATIN_LOOKALIKE` (used by test oracle).
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 #[inline]
 fn is_greek_without_latin_lookalike(ch: char) -> bool {
     GREEK_WITHOUT_LATIN_LOOKALIKE.contains(&ch)
 }
 
-/// Helper: check if `cp` is a BMP script group matching our fixed `0..32` alphabet.
+/// Helper: check if `cp` is a BMP script group matching our fixed `0..32` alphabet (used by test oracle).
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 fn classify_script_group(scripts: ScriptSet, named: &ScriptRefs, allow_other: bool) -> Option<u8> {
     macro_rules! single {
         ($field:ident, $sg:expr) => {
@@ -386,6 +396,7 @@ fn classify_script_group(scripts: ScriptSet, named: &ScriptRefs, allow_other: bo
     if allow_other { Some(SG_OTHER) } else { None }
 }
 
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 struct ScriptRefs {
     latn: Option<bounded_unicode::Script>,
     cyrl: Option<bounded_unicode::Script>,
@@ -417,6 +428,7 @@ struct ScriptRefs {
     laoo: Option<bounded_unicode::Script>,
 }
 
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 impl ScriptRefs {
     fn from_edition(edition: Edition) -> Self {
         let u = edition.unicode();
@@ -484,10 +496,12 @@ fn build_bmp_repertoire_mask(
     Ok(mask)
 }
 
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 type InternedBase = (Box<[u16; 1024]>, Vec<[u8; 64]>);
 
 /// Deduplicate 64-byte leaf pages with a small open-addressing hash table, guaranteeing that
-/// page 0 is always the all-cold page `[0u8; 64]`.
+/// page 0 is always the all-cold page `[0u8; 64]` (used by test oracle).
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 fn intern_pages_with_zero(raw: &[u8]) -> Result<InternedBase, BuildError> {
     let mut top_vec = try_zeroed_vec(1024, 0u16)?;
     let mut pages: Vec<[u8; 64]> = Vec::new();
@@ -611,12 +625,51 @@ fn intern_pages(raw: &[u8]) -> Result<(Vec<u16>, Vec<[u8; 64]>), BuildError> {
 const KILL_RULE_COUNT: usize = crate::policy::RULE_COUNT;
 const KILL_REVIEW_MODE_BIT: usize = KILL_RULE_COUNT;
 const KILL_RESTRICTED_MARKS_BIT: usize = KILL_RULE_COUNT + 1;
-const KILL_BITS: usize = KILL_RULE_COUNT + 2;
+const KILL_MIXED_SCRIPT_BIT: usize = KILL_RULE_COUNT + 2;
+const KILL_BITS: usize = KILL_RULE_COUNT + 3;
 
 const _: () = {
     assert!(KILL_BITS <= 64);
+    // Keep generator kill bit assignments locked to `RuleId::ALL`.
+    assert!(RuleId::TAG_PAYLOADS_V1.index() == 0);
+    assert!(RuleId::EMOJI_V1.index() == 1);
+    assert!(RuleId::BIDI_CONTROLS_V1.index() == 2);
+    assert!(RuleId::DIRECTION_MARKS_V1.index() == 3);
+    assert!(RuleId::INVISIBLES_V1.index() == 4);
+    assert!(RuleId::CONTROLS_V1.index() == 5);
+    assert!(RuleId::CONTROLS_EXCEPT_TAB_LF_V1.index() == 6);
+    assert!(RuleId::CONTROLS_EXCEPT_LF_V1.index() == 7);
+    assert!(RuleId::STYLED_ALPHANUMERICS_V1.index() == 8);
+    assert!(RuleId::WIDTH_FORMS_V1.index() == 9);
+    assert!(RuleId::PRIVATE_USE_V1.index() == 10);
+    assert!(RuleId::UNASSIGNED_V1.index() == 11);
+    assert!(RuleId::OBJECT_REPLACEMENTS_V1.index() == 12);
+    assert!(RuleId::NON_NFC_V1.index() == 13);
+    assert!(RuleId::CR_V1.index() == 14);
+    assert!(RuleId::LINE_BREAKS_V1.index() == 15);
+    assert!(RuleId::SOFT_HYPHENS_V1.index() == 16);
+    assert!(RuleId::PASTE_DEBRIS_V1.index() == 17);
+    assert!(RuleId::SPACE_VARIANTS_V1.index() == 18);
+    assert!(RuleId::HYPHEN_VARIANTS_V1.index() == 19);
+    assert!(RuleId::NONSTANDARD_SEPARATORS_V1.index() == 20);
+    assert!(RuleId::LINE_END_WHITESPACE_V1.index() == 21);
+    assert!(RuleId::OUTER_WHITESPACE_V1.index() == 22);
+    assert!(RuleId::REPEATED_SPACES_V1.index() == 23);
+    assert!(RuleId::DETACHED_MARKS_V1.index() == 24);
+    assert!(RuleId::EXCESSIVE_MARKS_V1.index() == 25);
+    assert!(RuleId::BLANK_V1.index() == 26);
+    assert!(RuleId::BLANK_SUBSTITUTES_V1.index() == 27);
+    assert!(RuleId::MIXED_SCRIPT_WORDS_V1.index() == 28);
+    assert!(RuleId::LATIN_LIGATURES_V1.index() == 29);
+    assert!(RuleId::WORD_JOINERS_V1.index() == 30);
+    assert!(RuleId::SOURCE_CONTROLS_V1.index() == 31);
+    assert!(RuleId::REPLACEMENT_CHARACTERS_V1.index() == 32);
+    assert!(KILL_REVIEW_MODE_BIT == 33);
+    assert!(KILL_RESTRICTED_MARKS_BIT == 34);
+    assert!(KILL_MIXED_SCRIPT_BIT == 35);
 };
 
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 const ALL_COLD_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
     | rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
     | rule_bit(RuleId::SOURCE_CONTROLS_V1)
@@ -630,7 +683,7 @@ const ALL_COLD_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
     | rule_bit(RuleId::PASTE_DEBRIS_V1)
     | rule_bit(RuleId::INVISIBLES_V1);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BaseCerts {
     printable_ok: bool,
     lf_ok: bool,
@@ -645,6 +698,22 @@ struct BaseCerts {
 }
 
 impl BaseCerts {
+    const fn from_bits(bits: u16) -> Self {
+        Self {
+            printable_ok: (bits & (1 << 0)) != 0,
+            lf_ok: (bits & (1 << 1)) != 0,
+            tab_ok: (bits & (1 << 2)) != 0,
+            latin1_c3: (bits & (1 << 3)) != 0,
+            cyrillic_2b: (bits & (1 << 4)) != 0,
+            greek_2b: (bits & (1 << 5)) != 0,
+            arabic_2b: (bits & (1 << 6)) != 0,
+            cjk_han_3b: (bits & (1 << 7)) != 0,
+            cjk_kana_3b: (bits & (1 << 8)) != 0,
+            hangul_3b: (bits & (1 << 9)) != 0,
+        }
+    }
+
+    #[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
     fn from_raw(raw: &[u8]) -> Self {
         let at = |cp: u32| raw.get(cp as usize).copied().unwrap_or(SKIM_COLD);
         let all_range = |lo: u32, hi: u32, pred: &dyn Fn(u8) -> bool| -> bool {
@@ -787,42 +856,203 @@ fn derive_certs_fast(
     }
 }
 
+/// Build-time static unified skim base table and 3-tier sparse kill bitsets for one edition.
+pub(crate) struct StaticSkimBase {
+    pub(crate) top: &'static [u16],
+    pub(crate) page_nonzero: &'static [u64],
+    pub(crate) ms_patch: &'static [(u16, u16)],
+    pub(crate) certs: [u16; 2],
+    pub(crate) full_runs: &'static [(u16, u16)],
+    pub(crate) full_offs: &'static [u16],
+    pub(crate) singles: &'static [u16],
+    pub(crate) single_offs: &'static [u16],
+    pub(crate) partial_pages: &'static [u16],
+    pub(crate) partial_masks: &'static [u64],
+    pub(crate) partial_offs: &'static [u16],
+}
+
+impl StaticSkimBase {
+    #[inline]
+    fn certs_for(&self, check_mixed_script: bool) -> BaseCerts {
+        let idx = usize::from(check_mixed_script);
+        BaseCerts::from_bits(self.certs.get(idx).copied().unwrap_or(0))
+    }
+
+    #[inline]
+    fn base_page_id(&self, page: usize, check_mixed_script: bool) -> u16 {
+        if check_mixed_script {
+            for &(mp, pid) in self.ms_patch {
+                if usize::from(mp) == page {
+                    return pid;
+                }
+            }
+        }
+        self.top.get(page).copied().unwrap_or(0)
+    }
+
+    #[inline]
+    fn slice_range(offs: &[u16], bit: usize) -> Option<std::ops::Range<usize>> {
+        let start = usize::from(offs.get(bit).copied()?);
+        let end = usize::from(offs.get(bit + 1).copied()?);
+        (start <= end).then_some(start..end)
+    }
+
+    fn apply_kills_unrestricted(
+        &self,
+        mut active_kill_bits: u64,
+        killed: &mut [u64; 1024],
+        dirty: &mut [u64; 16],
+    ) {
+        while active_kill_bits != 0 {
+            let bit = active_kill_bits.trailing_zeros() as usize;
+            active_kill_bits &= active_kill_bits - 1;
+            if let Some(range) = Self::slice_range(self.full_offs, bit)
+                && let Some(runs) = self.full_runs.get(range)
+            {
+                for &(lo, hi) in runs {
+                    for p in usize::from(lo)..=usize::from(hi) {
+                        if let Some(slot) = killed.get_mut(p) {
+                            *slot = u64::MAX;
+                        }
+                        if let Some(d) = dirty.get_mut(p >> 6) {
+                            *d |= 1u64 << (p & 63);
+                        }
+                    }
+                }
+            }
+            if let Some(range) = Self::slice_range(self.single_offs, bit)
+                && let Some(entries) = self.singles.get(range)
+            {
+                for &cp in entries {
+                    let p = usize::from(cp >> 6);
+                    let mask = 1u64 << (cp & 63);
+                    if let Some(slot) = killed.get_mut(p) {
+                        *slot |= mask;
+                    }
+                    if let Some(d) = dirty.get_mut(p >> 6) {
+                        *d |= 1u64 << (p & 63);
+                    }
+                }
+            }
+            if let Some(range) = Self::slice_range(self.partial_offs, bit)
+                && let Some(pages) = self.partial_pages.get(range.clone())
+                && let Some(masks) = self.partial_masks.get(range)
+            {
+                for (&page, &mask) in pages.iter().zip(masks.iter()) {
+                    let p = usize::from(page);
+                    if let Some(slot) = killed.get_mut(p) {
+                        *slot |= mask;
+                    }
+                    if let Some(d) = dirty.get_mut(p >> 6) {
+                        *d |= 1u64 << (p & 63);
+                    }
+                }
+            }
+        }
+    }
+
+    fn clear_kills_restricted(&self, mut active_kill_bits: u64, alive: &mut [u64; 1024]) {
+        while active_kill_bits != 0 {
+            let bit = active_kill_bits.trailing_zeros() as usize;
+            active_kill_bits &= active_kill_bits - 1;
+            if let Some(range) = Self::slice_range(self.full_offs, bit)
+                && let Some(runs) = self.full_runs.get(range)
+            {
+                for &(lo, hi) in runs {
+                    if let Some(dst) = alive.get_mut(usize::from(lo)..=usize::from(hi)) {
+                        dst.fill(0);
+                    }
+                }
+            }
+            if let Some(range) = Self::slice_range(self.single_offs, bit)
+                && let Some(entries) = self.singles.get(range)
+            {
+                for &cp in entries {
+                    let p = usize::from(cp >> 6);
+                    let mask = 1u64 << (cp & 63);
+                    if let Some(slot) = alive.get_mut(p) {
+                        *slot &= !mask;
+                    }
+                }
+            }
+            if let Some(range) = Self::slice_range(self.partial_offs, bit)
+                && let Some(pages) = self.partial_pages.get(range.clone())
+                && let Some(masks) = self.partial_masks.get(range)
+            {
+                for (&page, &mask) in pages.iter().zip(masks.iter()) {
+                    if let Some(slot) = alive.get_mut(usize::from(page)) {
+                        *slot &= !mask;
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
+    fn kill_word_for_test(&self, bit: usize, target_page: usize) -> u64 {
+        let mut mask = 0u64;
+        if let Some(range) = Self::slice_range(self.full_offs, bit)
+            && let Some(runs) = self.full_runs.get(range)
+        {
+            for &(lo, hi) in runs {
+                if (usize::from(lo)..=usize::from(hi)).contains(&target_page) {
+                    mask = u64::MAX;
+                }
+            }
+        }
+        if let Some(range) = Self::slice_range(self.single_offs, bit)
+            && let Some(entries) = self.singles.get(range)
+        {
+            for &cp in entries {
+                if usize::from(cp >> 6) == target_page {
+                    mask |= 1u64 << (cp & 63);
+                }
+            }
+        }
+        if let Some(range) = Self::slice_range(self.partial_offs, bit)
+            && let Some(pages) = self.partial_pages.get(range.clone())
+            && let Some(masks) = self.partial_masks.get(range)
+        {
+            for (&page, &m) in pages.iter().zip(masks.iter()) {
+                if usize::from(page) == target_page {
+                    mask |= m;
+                }
+            }
+        }
+        mask
+    }
+}
+
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 struct ModeBase {
     top: Box<[u16; 1024]>,
-    nonzero_mask: Box<[u64; 1024]>,
     pages: Vec<[u8; 64]>,
     certs: BaseCerts,
 }
 
-/// Per-edition base skim tables (`check_mixed_script = false` and `true`) plus sparse per-rule
-/// kill bitsets computed once per process.
-///
-/// Any policy's compiled skim table equals `base` masked by the union of its active rules' kill
-/// bitsets (and repertoire mask, if restricted), bit for bit.
-pub(crate) struct SkimBase {
+/// Reference runtime per-edition base skim table builder kept strictly as the test oracle.
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
+struct SkimBase {
     modes: [ModeBase; 2],
     kill_entries: Vec<(u16, u64)>,
     kill_ranges: [(u32, u32); KILL_BITS],
 }
 
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 impl SkimBase {
-    fn for_edition(edition: Edition) -> Result<&'static Self, BuildError> {
-        let cell = edition.skim_base_cell();
-        if let Some(base) = cell.get() {
-            return Ok(base);
-        }
-        let built = Self::try_build(edition)?;
-        Ok(cell.get_or_init(|| built))
-    }
-
-    #[inline]
-    fn kills_for(&self, bit: usize) -> &[(u16, u64)] {
+    fn kill_word(&self, bit: usize, target_page: usize) -> u64 {
         let Some(&(start, end)) = self.kill_ranges.get(bit) else {
-            return &[];
+            return 0;
         };
-        self.kill_entries
-            .get(start as usize..end as usize)
-            .unwrap_or(&[])
+        let Some(slice) = self.kill_entries.get(start as usize..end as usize) else {
+            return 0;
+        };
+        for &(page, mask) in slice {
+            if usize::from(page) == target_page {
+                return mask;
+            }
+        }
+        0
     }
 
     fn try_build(edition: Edition) -> Result<Self, BuildError> {
@@ -830,8 +1060,6 @@ impl SkimBase {
         let named = ScriptRefs::from_edition(edition);
         let mut raw0 = try_zeroed_vec(65536, SKIM_COLD)?;
         let mut raw1 = try_zeroed_vec(65536, SKIM_COLD)?;
-        let mut nz0_vec = try_zeroed_vec(1024, 0u64)?;
-        let mut nz1_vec = try_zeroed_vec(1024, 0u64)?;
         let mut per_rule: Vec<Vec<(u16, u64)>> = Vec::new();
         per_rule
             .try_reserve_exact(KILL_BITS)
@@ -858,8 +1086,6 @@ impl SkimBase {
         for w in 0u32..1024 {
             let base_cp = w << 6;
             let mut page_kills = [0u64; KILL_BITS];
-            let mut page_nz0 = 0u64;
-            let mut page_nz1 = 0u64;
             for bit in 0u32..64 {
                 let cp = base_cp + bit;
                 if (0xD800..=0xDFFF).contains(&cp) || cp == 0xFEFF {
@@ -908,19 +1134,20 @@ impl SkimBase {
                             } else {
                                 None
                             };
+                            let sg0 = sg1.unwrap_or(SG_OTHER);
                             let is_ext = unicode.is_grapheme_extender_props(props);
                             let is_neutral = props.is_grapheme_neutral();
                             if props.is_nfc_quick_check_yes() && !props.can_compose_second() {
                                 if is_ext && !is_neutral {
                                     if props.ccc_is_zero() {
                                         (
-                                            SKIM_SIMPLE_MARK_BASE + SG_OTHER,
+                                            SKIM_SIMPLE_MARK_BASE + sg0,
                                             sg1.map_or(SKIM_COLD, |sg| SKIM_SIMPLE_MARK_BASE + sg),
                                         )
                                     } else if is_indic_linker(edition, ch) {
                                         if unicode.combining_class(ch) == 9 {
                                             (
-                                                SKIM_VIRAMA_BASE + SG_OTHER,
+                                                SKIM_VIRAMA_BASE + sg0,
                                                 sg1.map_or(SKIM_COLD, |sg| SKIM_VIRAMA_BASE + sg),
                                             )
                                         } else {
@@ -928,7 +1155,7 @@ impl SkimBase {
                                         }
                                     } else {
                                         (
-                                            SKIM_ORDERED_MARK_BASE + SG_OTHER,
+                                            SKIM_ORDERED_MARK_BASE + sg0,
                                             sg1.map_or(SKIM_COLD, |sg| SKIM_ORDERED_MARK_BASE + sg),
                                         )
                                     }
@@ -950,7 +1177,7 @@ impl SkimBase {
                                 && !is_indic_linker(edition, ch)
                             {
                                 (
-                                    SKIM_COMPOSE_MARK_BASE + SG_OTHER,
+                                    SKIM_COMPOSE_MARK_BASE + sg0,
                                     sg1.map_or(SKIM_COLD, |sg| SKIM_COMPOSE_MARK_BASE + sg),
                                 )
                             } else {
@@ -1028,6 +1255,9 @@ impl SkimBase {
                     let facts = ScalarFacts::of(edition, ch);
                     let mut k = stateless_hits(edition, ch, facts, STATELESS_RULES_MASK);
                     k |= stateful_trigger_mask(edition, ch, facts, ALL_COLD_STATEFUL_MASK);
+                    if c0 != SKIM_COLD && c1 == SKIM_COLD {
+                        k |= 1u64 << KILL_MIXED_SCRIPT_BIT;
+                    }
                     if sc.contains(bounded_unicode::ScalarClasses::CC)
                         || crate::matchers::context::is_line_break(ch)
                         || is_compatibility_note(edition, ch)
@@ -1076,17 +1306,15 @@ impl SkimBase {
                     (c0, c1, k)
                 };
 
-                if b0 != SKIM_COLD {
-                    if let Some(slot) = raw0.get_mut(cp as usize) {
-                        *slot = b0;
-                    }
-                    page_nz0 |= bit_mask;
+                if b0 != SKIM_COLD
+                    && let Some(slot) = raw0.get_mut(cp as usize)
+                {
+                    *slot = b0;
                 }
-                if b1 != SKIM_COLD {
-                    if let Some(slot) = raw1.get_mut(cp as usize) {
-                        *slot = b1;
-                    }
-                    page_nz1 |= bit_mask;
+                if b1 != SKIM_COLD
+                    && let Some(slot) = raw1.get_mut(cp as usize)
+                {
+                    *slot = b1;
                 }
                 let mut rem = kill;
                 while rem != 0 {
@@ -1096,12 +1324,6 @@ impl SkimBase {
                         *pk |= bit_mask;
                     }
                 }
-            }
-            if let Some(slot) = nz0_vec.get_mut(w as usize) {
-                *slot = page_nz0;
-            }
-            if let Some(slot) = nz1_vec.get_mut(w as usize) {
-                *slot = page_nz1;
             }
             let page_u16 = u16::try_from(w).unwrap_or(0);
             for (kidx, &kmask) in page_kills.iter().enumerate() {
@@ -1121,14 +1343,6 @@ impl SkimBase {
         let certs1 = BaseCerts::from_raw(&raw1);
         let (top0, pages0) = intern_pages_with_zero(&raw0)?;
         let (top1, pages1) = intern_pages_with_zero(&raw1)?;
-        let nz0 = nz0_vec
-            .into_boxed_slice()
-            .try_into()
-            .map_err(|_| BuildError::AllocationFailed)?;
-        let nz1 = nz1_vec
-            .into_boxed_slice()
-            .try_into()
-            .map_err(|_| BuildError::AllocationFailed)?;
 
         let total_entries: usize = per_rule.iter().map(Vec::len).sum();
         let mut kill_entries = Vec::new();
@@ -1149,13 +1363,11 @@ impl SkimBase {
             modes: [
                 ModeBase {
                     top: top0,
-                    nonzero_mask: nz0,
                     pages: pages0,
                     certs: certs0,
                 },
                 ModeBase {
                     top: top1,
-                    nonzero_mask: nz1,
                     pages: pages1,
                     certs: certs1,
                 },
@@ -1378,6 +1590,7 @@ impl RuleFlags {
 
 /// Whether `ch` is an `InCB=Consonant` (given that it is already known not to be `InCB=Linker`
 /// or `InCB=Extend` and has `GCB=Other, EP=0`).
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 fn is_indic_consonant(edition: Edition, ch: char) -> bool {
     let mut b = edition.unicode().grapheme_boundaries();
     let _ = b.starts_cluster('\u{0915}');
@@ -1386,6 +1599,7 @@ fn is_indic_consonant(edition: Edition, ch: char) -> bool {
 }
 
 /// Whether `ch` is an `InCB=Linker` (given that it is a mark with `GCB=Extend/SpacingMark`).
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 fn is_indic_linker(edition: Edition, ch: char) -> bool {
     let mut b = edition.unicode().grapheme_boundaries();
     let _ = b.starts_cluster('\u{0915}');
@@ -1654,15 +1868,19 @@ impl CompiledSkim {
     }
 
     /// Compile any `(repertoire, rules, review_mode)` into a 2-level BMP boring-class table by
-    /// masking the per-edition [`SkimBase`] with the active rules' sparse kill bitsets (and the
-    /// repertoire mask, if restricted), sharing unmodified leaf pages directly from `SkimBase`.
+    /// masking the build-time static [`StaticSkimBase`] with the active rules' sparse kill bitsets
+    /// (and the repertoire mask, if restricted), sharing unmodified leaf pages directly from
+    /// `SKIM_PAGES`.
     pub(crate) fn try_compile(
         edition: Edition,
         repertoire: &Repertoire,
         rules: &RuleTable,
         review_mode: bool,
     ) -> Result<Self, BuildError> {
-        let base = SkimBase::for_edition(edition)?;
+        let tables = edition.tables();
+        let base = &tables.skim_base;
+        let base_pages = tables.skim_pages;
+        let base_len = base_pages.len();
         let flags = RuleFlags::from_rules(rules, review_mode);
         let restricted_rep = !repertoire.is_unrestricted();
 
@@ -1678,73 +1896,76 @@ impl CompiledSkim {
         if restricted_rep {
             active_kill_bits |= 1u64 << KILL_RESTRICTED_MARKS_BIT;
         }
+        if flags.check_mixed_script {
+            active_kill_bits |= 1u64 << KILL_MIXED_SCRIPT_BIT;
+        }
 
-        let mode_idx = usize::from(flags.check_mixed_script);
-        let mode = match base.modes.get(mode_idx) {
-            Some(m) => m,
-            None => return Err(BuildError::AllocationFailed),
-        };
-        let base_pages: &'static [[u8; 64]] = mode.pages.as_slice();
-        let base_len = base_pages.len();
+        let base_certs = base.certs_for(flags.check_mixed_script);
         let mut extra_pages: Vec<[u8; 64]> = Vec::new();
 
         let (top, certs) = if !restricted_rep {
             let mut killed = [0u64; 1024];
             let mut dirty = [0u64; 16];
-            let mut rem_bits = active_kill_bits;
-            while rem_bits != 0 {
-                let kidx = rem_bits.trailing_zeros() as usize;
-                rem_bits &= rem_bits - 1;
-                for &(page, mask) in base.kills_for(kidx) {
-                    let p = usize::from(page);
-                    if let Some(slot) = killed.get_mut(p) {
-                        *slot |= mask;
-                    }
-                    if let Some(d) = dirty.get_mut(p >> 6) {
-                        *d |= 1u64 << (p & 63);
-                    }
-                }
-            }
-            let certs = derive_certs_fast(&mode.certs, &killed, 0, &flags);
+            base.apply_kills_unrestricted(active_kill_bits, &mut killed, &mut dirty);
+            let certs = derive_certs_fast(&base_certs, &killed, 0, &flags);
             let mut top = Vec::new();
             top.try_reserve_exact(1024)
                 .map_err(|_| BuildError::AllocationFailed)?;
-            top.extend_from_slice(&*mode.top);
+            top.extend_from_slice(base.top);
+            if flags.check_mixed_script {
+                for &(page, pid) in base.ms_patch {
+                    if let Some(slot) = top.get_mut(usize::from(page)) {
+                        *slot = pid;
+                    }
+                }
+            }
             for (dw_idx, &dw) in dirty.iter().enumerate() {
                 let mut rem = dw;
                 while rem != 0 {
                     let bit = rem.trailing_zeros() as usize;
                     rem &= rem - 1;
                     let p = (dw_idx << 6) + bit;
-                    let nz = mode.nonzero_mask.get(p).copied().unwrap_or(0);
-                    let eff = killed.get(p).copied().unwrap_or(0) & nz;
-                    if eff == 0 {
+                    let base_id = top.get(p).copied().unwrap_or(0);
+                    if base_id == 0 {
                         continue;
                     }
-                    let id = if eff == nz {
+                    let km = killed.get(p).copied().unwrap_or(0);
+                    let id = if km == u64::MAX {
                         0
                     } else {
-                        let base_id = mode.top.get(p).copied().unwrap_or(0);
-                        let mut leaf = base_pages
+                        let nz = base
+                            .page_nonzero
                             .get(usize::from(base_id))
                             .copied()
-                            .unwrap_or([0u8; 64]);
-                        let mut bits = eff;
-                        while bits != 0 {
-                            let b = bits.trailing_zeros() as usize;
-                            bits &= bits - 1;
-                            if let Some(slot) = leaf.get_mut(b) {
-                                *slot = SKIM_COLD;
+                            .unwrap_or(0);
+                        let eff = km & nz;
+                        if eff == 0 {
+                            continue;
+                        }
+                        if eff == nz {
+                            0
+                        } else {
+                            let Some(base_leaf) = base_pages.get(usize::from(base_id)) else {
+                                continue;
+                            };
+                            let mut leaf = *base_leaf;
+                            let mut bits = eff;
+                            while bits != 0 {
+                                let b = bits.trailing_zeros() as usize;
+                                bits &= bits - 1;
+                                if let Some(slot) = leaf.get_mut(b) {
+                                    *slot = SKIM_COLD;
+                                }
                             }
+                            let new_id = u16::try_from(base_len + extra_pages.len()).unwrap_or(0);
+                            if extra_pages.len() == extra_pages.capacity() {
+                                extra_pages
+                                    .try_reserve(extra_pages.len().max(32))
+                                    .map_err(|_| BuildError::AllocationFailed)?;
+                            }
+                            extra_pages.push(leaf);
+                            new_id
                         }
-                        let new_id = u16::try_from(base_len + extra_pages.len()).unwrap_or(0);
-                        if extra_pages.len() == extra_pages.capacity() {
-                            extra_pages
-                                .try_reserve(1)
-                                .map_err(|_| BuildError::AllocationFailed)?;
-                        }
-                        extra_pages.push(leaf);
-                        new_id
                     };
                     if let Some(slot) = top.get_mut(p) {
                         *slot = id;
@@ -1755,35 +1976,33 @@ impl CompiledSkim {
         } else {
             let mut alive = [0u64; 1024];
             repertoire.fill_bmp_mask(edition, &mut alive);
-            let mut rem_bits = active_kill_bits;
-            while rem_bits != 0 {
-                let kidx = rem_bits.trailing_zeros() as usize;
-                rem_bits &= rem_bits - 1;
-                for &(page, mask) in base.kills_for(kidx) {
-                    if let Some(slot) = alive.get_mut(usize::from(page)) {
-                        *slot &= !mask;
-                    }
-                }
-            }
-            let certs = derive_certs_fast(&mode.certs, &alive, u64::MAX, &flags);
+            base.clear_kills_restricted(active_kill_bits, &mut alive);
+            let certs = derive_certs_fast(&base_certs, &alive, u64::MAX, &flags);
             let mut top = try_zeroed_vec(1024, 0u16)?;
             for (p, &a) in alive.iter().enumerate() {
                 if a == 0 {
                     continue;
                 }
-                let nz = mode.nonzero_mask.get(p).copied().unwrap_or(0);
+                let base_id = base.base_page_id(p, flags.check_mixed_script);
+                if base_id == 0 {
+                    continue;
+                }
+                let nz = base
+                    .page_nonzero
+                    .get(usize::from(base_id))
+                    .copied()
+                    .unwrap_or(0);
                 let surviving = a & nz;
                 if surviving == 0 {
                     continue;
                 }
-                let base_id = mode.top.get(p).copied().unwrap_or(0);
                 let id = if surviving == nz {
                     base_id
                 } else {
-                    let mut leaf = base_pages
-                        .get(usize::from(base_id))
-                        .copied()
-                        .unwrap_or([0u8; 64]);
+                    let Some(base_leaf) = base_pages.get(usize::from(base_id)) else {
+                        continue;
+                    };
+                    let mut leaf = *base_leaf;
                     let mut bits = nz & !surviving;
                     while bits != 0 {
                         let b = bits.trailing_zeros() as usize;
@@ -1795,7 +2014,7 @@ impl CompiledSkim {
                     let new_id = u16::try_from(base_len + extra_pages.len()).unwrap_or(0);
                     if extra_pages.len() == extra_pages.capacity() {
                         extra_pages
-                            .try_reserve(1)
+                            .try_reserve(extra_pages.len().max(32))
                             .map_err(|_| BuildError::AllocationFailed)?;
                     }
                     extra_pages.push(leaf);
@@ -2015,18 +2234,23 @@ impl CompiledSkim {
                         && props.nfd_mark_count() == 1
                         && !sc.contains(bounded_unicode::ScalarClasses::CF)
                         && !sc.contains(bounded_unicode::ScalarClasses::DEFAULT_IGNORABLE)
-                        && let Some(sg) = if !flags.check_mixed_script {
-                            Some(SG_OTHER)
-                        } else if let Some(mscripts) = unicode.mark_scripts(ch) {
-                            classify_script_group(mscripts, &named, false).or_else(|| {
-                                let (Some(arab), Some(syrc)) = (named.arab, named.syrc) else {
-                                    return None;
-                                };
-                                (mscripts == ScriptSet::from_scripts(&[arab, syrc]))
-                                    .then_some(SG_ARAB_JOIN)
-                            })
-                        } else {
-                            None
+                        && let Some(sg) = {
+                            let sg1 = if let Some(mscripts) = unicode.mark_scripts(ch) {
+                                classify_script_group(mscripts, &named, false).or_else(|| {
+                                    let (Some(arab), Some(syrc)) = (named.arab, named.syrc) else {
+                                        return None;
+                                    };
+                                    (mscripts == ScriptSet::from_scripts(&[arab, syrc]))
+                                        .then_some(SG_ARAB_JOIN)
+                                })
+                            } else {
+                                None
+                            };
+                            if !flags.check_mixed_script {
+                                Some(sg1.unwrap_or(SG_OTHER))
+                            } else {
+                                sg1
+                            }
                         }
                         && let Some(slot) = raw.get_mut(cp as usize)
                     {
@@ -5776,5 +6000,126 @@ mod tests {
             "expected InvalidEncoding refusal under storage_bytes=0, got {sa_res:?}"
         );
         let _ = out_a;
+    }
+}
+
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
+mod static_base_tests {
+    #![allow(clippy::panic, clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn static_skim_base_matches_oracle_bit_for_bit() {
+        let installed = Edition::installed();
+        assert!(!installed.is_empty());
+        let emoji_bits = [
+            RuleId::EMOJI_V1.index(),
+            RuleId::INVISIBLES_V1.index(),
+            RuleId::DETACHED_MARKS_V1.index(),
+        ];
+        for &edition in installed {
+            let oracle = SkimBase::try_build(edition).unwrap();
+            let tables = edition.tables();
+            let static_base = &tables.skim_base;
+            let pages = tables.skim_pages;
+            let has_emoji = edition.unicode().has_emoji_data();
+
+            assert_eq!(
+                pages.first().copied(),
+                Some([0u8; 64]),
+                "edition {edition}: SKIM_PAGES[0] must be all-cold"
+            );
+            assert_eq!(
+                static_base.top.len(),
+                1024,
+                "edition {edition}: SKIM_BASE_TOP must have 1024 entries"
+            );
+            for (p, &pid) in static_base.top.iter().enumerate() {
+                assert!(
+                    usize::from(pid) < static_base.page_nonzero.len(),
+                    "edition {edition}: SKIM_BASE_TOP[{p}] = {pid} outside page_nonzero ({})",
+                    static_base.page_nonzero.len()
+                );
+            }
+            for &(p, pid) in static_base.ms_patch {
+                assert!(
+                    usize::from(pid) < static_base.page_nonzero.len(),
+                    "edition {edition}: SKIM_BASE_MS_PATCH page {p} pid {pid} outside page_nonzero ({})",
+                    static_base.page_nonzero.len()
+                );
+            }
+            for (pid, &nz) in static_base.page_nonzero.iter().enumerate() {
+                let leaf = pages.get(pid).unwrap();
+                let mut exp = 0u64;
+                for (i, &b) in leaf.iter().enumerate() {
+                    if b != 0 {
+                        exp |= 1u64 << i;
+                    }
+                }
+                assert_eq!(
+                    nz, exp,
+                    "edition {edition}: SKIM_BASE_PAGE_NONZERO[{pid}] mismatch (got 0x{nz:016X}, exp 0x{exp:016X})"
+                );
+            }
+
+            for mode_idx in 0..2usize {
+                let check_ms = mode_idx == 1;
+                let oracle_mode = oracle.modes.get(mode_idx).unwrap();
+                for cp in 0u32..0x10000 {
+                    let p = (cp >> 6) as usize;
+                    let off = (cp & 0x3F) as usize;
+                    let got_pid = static_base.base_page_id(p, check_ms) as usize;
+                    let mut got = pages
+                        .get(got_pid)
+                        .and_then(|leaf| leaf.get(off))
+                        .copied()
+                        .unwrap();
+                    if check_ms
+                        && (static_base.kill_word_for_test(KILL_MIXED_SCRIPT_BIT, p)
+                            & (1u64 << off))
+                            != 0
+                    {
+                        got = SKIM_COLD;
+                    }
+                    let exp_pid = oracle_mode.top.get(p).copied().unwrap() as usize;
+                    let exp = oracle_mode
+                        .pages
+                        .get(exp_pid)
+                        .and_then(|leaf| leaf.get(off))
+                        .copied()
+                        .unwrap();
+                    assert_eq!(
+                        got, exp,
+                        "edition {edition} mode {mode_idx}: base mismatch at U+{cp:04X}"
+                    );
+                }
+                assert_eq!(
+                    static_base.certs_for(check_ms),
+                    oracle_mode.certs,
+                    "edition {edition} mode {mode_idx}: BaseCerts mismatch"
+                );
+            }
+
+            for bit in 0..KILL_BITS {
+                let is_emoji_bit = emoji_bits.contains(&bit);
+                for page in 0..1024usize {
+                    let got = static_base.kill_word_for_test(bit, page);
+                    let exp = oracle.kill_word(bit, page);
+                    if has_emoji || !is_emoji_bit {
+                        assert_eq!(
+                            got, exp,
+                            "edition {edition} kill bit {bit} page {page}: got 0x{got:016X}, exp 0x{exp:016X}"
+                        );
+                    } else {
+                        assert_eq!(
+                            got & exp,
+                            exp,
+                            "edition {edition} (no emoji-data) kill bit {bit} page {page}: static missing bits from oracle (got 0x{got:016X}, exp 0x{exp:016X})"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
