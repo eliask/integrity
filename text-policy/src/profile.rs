@@ -231,49 +231,319 @@ pub(crate) struct CompiledPlan {
     pub(crate) skim: crate::compiled_skim::CompiledSkim,
 }
 
+/// Maximum number of non-preset compiled plans retained per edition.
+pub(crate) const PLAN_CACHE_CAP: usize = 32;
+
+struct PlanCacheEntry {
+    hash: u64,
+    last_used: u64,
+    rules: RuleTable,
+    repertoire: Repertoire,
+    plan: CompiledPlan,
+    last_limits: Limits,
+    last_bom: BomMode,
+    last_pinned: String,
+}
+
+/// Bounded LRU cache of compiled plans keyed by `(rules, repertoire)` (limits and BOM are applied
+/// on clone without rebuilding skim tables).
+pub(crate) struct PlanCache {
+    entries: Vec<PlanCacheEntry>,
+    clock: u64,
+}
+
+impl PlanCache {
+    pub(crate) const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            clock: 0,
+        }
+    }
+
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "ivd-data"
+    ))]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn lookup_and_clone(
+        &mut self,
+        hash: u64,
+        rules: &RuleTable,
+        repertoire: &Repertoire,
+        limits: &Limits,
+        bom: BomMode,
+        need_pinned: bool,
+    ) -> Result<Option<(CompiledPlan, Option<String>)>, BuildError> {
+        for entry in &mut self.entries {
+            if entry.hash == hash && entry.rules == *rules && entry.repertoire == *repertoire {
+                self.clock = self.clock.wrapping_add(1);
+                entry.last_used = self.clock;
+                let plan = entry.plan.try_clone()?;
+                let pinned = if need_pinned && entry.last_limits == *limits && entry.last_bom == bom
+                {
+                    let mut s = String::new();
+                    s.try_reserve_exact(entry.last_pinned.len())
+                        .map_err(|_| BuildError::AllocationFailed)?;
+                    s.push_str(&entry.last_pinned);
+                    Some(s)
+                } else {
+                    None
+                };
+                return Ok(Some((plan, pinned)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn insert(
+        &mut self,
+        hash: u64,
+        rules: RuleTable,
+        repertoire: Repertoire,
+        plan: CompiledPlan,
+        last_limits: Limits,
+        last_bom: BomMode,
+        last_pinned: String,
+    ) {
+        self.clock = self.clock.wrapping_add(1);
+        let stamp = self.clock;
+        // Avoid duplicating an entry built concurrently by another thread.
+        for entry in &mut self.entries {
+            if entry.hash == hash && entry.rules == rules && entry.repertoire == repertoire {
+                entry.last_used = stamp;
+                return;
+            }
+        }
+        let new_entry = PlanCacheEntry {
+            hash,
+            last_used: stamp,
+            rules,
+            repertoire,
+            plan,
+            last_limits,
+            last_bom,
+            last_pinned,
+        };
+        if self.entries.len() < PLAN_CACHE_CAP {
+            if self.entries.try_reserve(1).is_err() {
+                return;
+            }
+            self.entries.push(new_entry);
+            return;
+        }
+        // Cache is full: evict the least-recently-used entry.
+        let mut target_idx = 0usize;
+        let mut oldest = u64::MAX;
+        for (idx, entry) in self.entries.iter().enumerate() {
+            if entry.last_used < oldest {
+                oldest = entry.last_used;
+                target_idx = idx;
+            }
+        }
+        if let Some(slot) = self.entries.get_mut(target_idx) {
+            *slot = new_entry;
+        }
+    }
+}
+
+fn fallible_copy_str(s: &str) -> Result<String, BuildError> {
+    let mut owned = String::new();
+    owned
+        .try_reserve_exact(s.len())
+        .map_err(|_| BuildError::AllocationFailed)?;
+    owned.push_str(s);
+    Ok(owned)
+}
+
+fn build_pinned(
+    edition: Edition,
+    repertoire: &Repertoire,
+    rules: &RuleTable,
+    limits: &Limits,
+    bom: BomMode,
+    static_pinned: Option<&'static str>,
+    known_pinned: Option<&str>,
+) -> Result<std::borrow::Cow<'static, str>, BuildError> {
+    match (static_pinned, known_pinned) {
+        (Some(s), _) => Ok(std::borrow::Cow::Borrowed(s)),
+        (None, Some(s)) => fallible_copy_str(s).map(std::borrow::Cow::Owned),
+        (None, None) => {
+            crate::policy_string::format_pinned(edition, repertoire, rules, limits, bom)
+                .map(std::borrow::Cow::Owned)
+                .map_err(|_| BuildError::AllocationFailed)
+        }
+    }
+}
+
+/// Deterministic FNV-1a hash of `(rules, repertoire)` without `RandomState` startup cost.
+fn hash_plan_key(rules: &RuleTable, repertoire: &Repertoire) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    struct Fnv1a(u64);
+    impl Hasher for Fnv1a {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for &b in bytes {
+                self.0 ^= u64::from(b);
+                self.0 = self.0.wrapping_mul(0x0100_0000_01B3);
+            }
+        }
+    }
+
+    let mut hasher = Fnv1a(0xCBF2_9CE4_8422_2325);
+    rules.hash(&mut hasher);
+    repertoire.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl CompiledPlan {
+    fn try_clone(&self) -> Result<Self, BuildError> {
+        Ok(Self {
+            edition: self.edition,
+            ingress: self.ingress,
+            delegated: self.delegated,
+            prelim_repairs: self.prelim_repairs,
+            prelim_repairs_len: self.prelim_repairs_len,
+            repair_nfc: self.repair_nfc,
+            candidate_matchers: self.candidate_matchers,
+            candidate_matchers_len: self.candidate_matchers_len,
+            postcondition_matchers: self.postcondition_matchers,
+            postcondition_matchers_len: self.postcondition_matchers_len,
+            output_matchers_after_nfc: self.output_matchers_after_nfc,
+            output_matchers_after_nfc_len: self.output_matchers_after_nfc_len,
+            max_limits: self.max_limits,
+            min_limits: self.min_limits,
+            prelim_ascii_triggers: self.prelim_ascii_triggers,
+            skim: self.skim.try_clone()?,
+        })
+    }
+
+    #[allow(clippy::indexing_slicing)] // Unit::ALL indices are 0..4.
+    fn apply_limits_and_bom(&mut self, limits: &Limits, bom: BomMode) {
+        self.ingress = IngressConfig { bom };
+        for unit in Unit::ALL {
+            let bounds = limits.get(unit);
+            self.max_limits[unit as usize] = bounds.max;
+            self.min_limits[unit as usize] = bounds.min;
+        }
+    }
+
     #[allow(clippy::indexing_slicing)] // Priorities 1..=ALL_MATCHERS.len() and Unit::ALL 0..4 are compile-time bounded.
-    pub(crate) fn new(
+    pub(crate) fn new_with_pinned(
         edition: Edition,
         repertoire: &Repertoire,
         rules: &RuleTable,
         limits: &Limits,
         bom: BomMode,
-    ) -> Result<Self, BuildError> {
+        static_pinned: Option<&'static str>,
+        known_pinned: Option<&str>,
+    ) -> Result<(Self, std::borrow::Cow<'static, str>), BuildError> {
         #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
         {
             use crate::PresetId;
             use std::sync::OnceLock;
-            if edition == Edition::U18_0_2026
-                && repertoire.is_unrestricted()
-                && *limits == Limits::default()
-            {
+            if edition == Edition::U18_0_2026 && repertoire.is_unrestricted() {
                 static LABEL_PLAN: OnceLock<CompiledPlan> = OnceLock::new();
                 static PROSE_PLAN: OnceLock<CompiledPlan> = OnceLock::new();
                 static SOURCE_PLAN: OnceLock<CompiledPlan> = OnceLock::new();
-                let slot = if *rules == PresetId::LABEL_V1.table()
-                    && bom == PresetId::LABEL_V1.bom()
-                {
+                let slot = if *rules == PresetId::LABEL_V1.table() {
                     Some((&LABEL_PLAN, PresetId::LABEL_V1))
-                } else if *rules == PresetId::PROSE_V1.table() && bom == PresetId::PROSE_V1.bom() {
+                } else if *rules == PresetId::PROSE_V1.table() {
                     Some((&PROSE_PLAN, PresetId::PROSE_V1))
-                } else if *rules == PresetId::SOURCE_V1.table() && bom == PresetId::SOURCE_V1.bom()
-                {
+                } else if *rules == PresetId::SOURCE_V1.table() {
                     Some((&SOURCE_PLAN, PresetId::SOURCE_V1))
                 } else {
                     None
                 };
                 if let Some((cell, preset)) = slot {
-                    if let Some(plan) = cell.get() {
-                        return Ok(plan.clone());
-                    }
-                    let built = Self::build_uncached(edition, repertoire, rules, limits, bom)?;
-                    let _ = preset;
-                    return Ok(cell.get_or_init(|| built).clone());
+                    let pinned = build_pinned(
+                        edition,
+                        repertoire,
+                        rules,
+                        limits,
+                        bom,
+                        static_pinned,
+                        known_pinned,
+                    )?;
+                    let mut plan = if let Some(cached) = cell.get() {
+                        cached.try_clone()?
+                    } else {
+                        let built = Self::build_uncached(
+                            edition,
+                            repertoire,
+                            rules,
+                            &Limits::default(),
+                            preset.bom(),
+                        )?;
+                        let cached = cell.get_or_init(|| built);
+                        cached.try_clone()?
+                    };
+                    plan.apply_limits_and_bom(limits, bom);
+                    return Ok((plan, pinned));
                 }
             }
         }
-        Self::build_uncached(edition, repertoire, rules, limits, bom)
+
+        let need_pinned = static_pinned.is_none() && known_pinned.is_none();
+        let hash = hash_plan_key(rules, repertoire);
+        {
+            let mut cache = match edition.plan_cache().lock() {
+                Ok(guard) => guard,
+                Err(poison) => poison.into_inner(),
+            };
+            if let Some((mut plan, cached_pinned)) =
+                cache.lookup_and_clone(hash, rules, repertoire, limits, bom, need_pinned)?
+            {
+                drop(cache);
+                plan.apply_limits_and_bom(limits, bom);
+                let pinned = match (static_pinned, known_pinned, cached_pinned) {
+                    (Some(s), _, _) => std::borrow::Cow::Borrowed(s),
+                    (None, _, Some(s)) => std::borrow::Cow::Owned(s),
+                    _ => build_pinned(
+                        edition,
+                        repertoire,
+                        rules,
+                        limits,
+                        bom,
+                        static_pinned,
+                        known_pinned,
+                    )?,
+                };
+                return Ok((plan, pinned));
+            }
+        }
+
+        // Build outside the lock so concurrent threads do not serialize compilation.
+        let pinned = build_pinned(
+            edition,
+            repertoire,
+            rules,
+            limits,
+            bom,
+            static_pinned,
+            known_pinned,
+        )?;
+        let built = Self::build_uncached(edition, repertoire, rules, limits, bom)?;
+        if let (Ok(rep_copy), Ok(mut plan_copy), Ok(pinned_copy)) = (
+            repertoire.try_clone(),
+            built.try_clone(),
+            fallible_copy_str(&pinned),
+        ) {
+            plan_copy.apply_limits_and_bom(&Limits::default(), BomMode::Text);
+            let mut cache = match edition.plan_cache().lock() {
+                Ok(guard) => guard,
+                Err(poison) => poison.into_inner(),
+            };
+            cache.insert(hash, *rules, rep_copy, plan_copy, *limits, bom, pinned_copy);
+        }
+        Ok((built, pinned))
     }
 
     #[allow(clippy::indexing_slicing)] // Priorities 1..=ALL_MATCHERS.len() and Unit::ALL 0..4 are compile-time bounded.
@@ -933,6 +1203,99 @@ mod tests {
         };
         assert_eq!(disabled.disabled_feature(), Some(("emoji-data", "emoji@1")));
         assert_eq!(super::BuildError::EmptyPacks.disabled_feature(), None);
+    }
+
+    #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
+    #[test]
+    fn plan_cache_reuses_entries_stays_bounded_and_is_thread_safe() {
+        let ed = Edition::U18_0_2026;
+        let opts = Options::for_max_input(256);
+
+        // Reuse across identical (rules, repertoire), even with different limits and BOM.
+        let p1 = PolicyBuilder::new(ed)
+            .preset(crate::PresetId::PROSE_V1)
+            .action(RuleId::EMOJI_V1, Action::Reject)
+            .build()
+            .unwrap();
+        let p2 = PolicyBuilder::new(ed)
+            .preset(crate::PresetId::PROSE_V1)
+            .action(RuleId::EMOJI_V1, Action::Reject)
+            .bom(BomMode::StripEncodedSignature)
+            .limit(
+                Unit::Bytes,
+                crate::LimitBounds {
+                    min: None,
+                    max: Some(10),
+                },
+            )
+            .build()
+            .unwrap();
+        assert_eq!(p1.bom(), BomMode::Text);
+        assert_eq!(p2.bom(), BomMode::StripEncodedSignature);
+        assert!(matches!(
+            p1.admit("hello world!", &opts).unwrap(),
+            Admission::Pass(_)
+        ));
+        assert!(matches!(
+            p2.admit("hello world!", &opts).unwrap(),
+            Admission::Refuse(_)
+        ));
+        assert!(matches!(
+            p2.admit("\u{FEFF}ok", &opts).unwrap(),
+            Admission::Pass(_)
+        ));
+
+        // Strict boundedness across PLAN_CACHE_CAP * 4 distinct rule sets.
+        let rules_pool: Vec<RuleId> = RuleId::ALL.to_vec();
+        for i in 0..(PLAN_CACHE_CAP * 4) {
+            let mut b = PolicyBuilder::new(ed).repertoire(Repertoire::unrestricted());
+            for (bit, &rule) in rules_pool.iter().take(10).enumerate() {
+                if ((i >> bit) & 1) != 0 {
+                    b = b.action(rule, Action::Reject);
+                }
+            }
+            let p = b.build().unwrap();
+            let _ = p.admit("test", &opts).unwrap();
+            let cache_len = match ed.plan_cache().lock() {
+                Ok(g) => g.len(),
+                Err(e) => e.into_inner().len(),
+            };
+            assert!(
+                cache_len <= PLAN_CACHE_CAP,
+                "cache exceeded cap: {cache_len} > {PLAN_CACHE_CAP}"
+            );
+        }
+
+        // Concurrent multi-threaded builds with overlapping and distinct custom rule sets.
+        let mut handles = Vec::new();
+        for t in 0..8usize {
+            handles.push(std::thread::spawn(move || {
+                for i in 0..32usize {
+                    let seed = (t * 7 + i) % 48;
+                    let mut b = PolicyBuilder::new(ed).repertoire(Repertoire::unrestricted());
+                    for (bit, &rule) in RuleId::ALL.iter().take(8).enumerate() {
+                        if ((seed >> bit) & 1) != 0 {
+                            b = b.action(rule, Action::Reject);
+                        }
+                    }
+                    let p = b.build().unwrap();
+                    let expected = crate::Policy::parse(p.as_str()).unwrap();
+                    assert_eq!(p.as_str(), expected.as_str());
+                    assert_eq!(
+                        p.admit("hello \u{200B}world", &opts).unwrap(),
+                        expected.admit("hello \u{200B}world", &opts).unwrap()
+                    );
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let cache_len = match ed.plan_cache().lock() {
+            Ok(g) => g.len(),
+            Err(e) => e.into_inner().len(),
+        };
+        assert!(cache_len <= PLAN_CACHE_CAP);
     }
 
     #[cfg(feature = "edition-u18")]

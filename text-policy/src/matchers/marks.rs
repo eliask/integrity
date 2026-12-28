@@ -172,6 +172,7 @@ fn is_non_mark_variation_pair(edition: Edition, prev_scalar: Option<char>, scala
 
 /// Whether a combining mark right after `scalar` attaches to it as to a plain base, with no
 /// keycap or emoji variation sequence to finish.
+#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 pub(crate) fn takes_marks(edition: Edition, scalar: char) -> bool {
     matches!(
         attach_state_after_base(edition, scalar),

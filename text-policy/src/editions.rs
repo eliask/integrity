@@ -68,8 +68,8 @@ pub(crate) struct PolicyTables {
     pub(crate) cyrillic_marked: &'static [u32],
     #[cfg(feature = "pack-east-asian-text")]
     pub(crate) east_asian_marked: &'static [u32],
-    #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
     pub(crate) skim_pages: &'static [[u8; 64]],
+    pub(crate) skim_base: crate::compiled_skim::StaticSkimBase,
     #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
     pub(crate) skim_prose_top: Option<&'static [u16]>,
     #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
@@ -84,6 +84,7 @@ pub(crate) struct PolicyTables {
 pub(crate) struct InstalledEdition {
     unicode: bounded_unicode::Edition,
     tables: PolicyTables,
+    plan_cache: std::sync::Mutex<crate::profile::PlanCache>,
 }
 
 impl InstalledEdition {
@@ -124,7 +125,11 @@ impl InstalledEdition {
             tables.word_script_groups.len() < u32::BITS as usize,
             "word script groups are tracked in a u32"
         );
-        Self { unicode, tables }
+        Self {
+            unicode,
+            tables,
+            plan_cache: std::sync::Mutex::new(crate::profile::PlanCache::new()),
+        }
     }
 }
 
@@ -334,8 +339,20 @@ macro_rules! install {
                 cyrillic_marked: crate::$tables::CYRILLIC_MARKED,
                 #[cfg(feature = "pack-east-asian-text")]
                 east_asian_marked: crate::$tables::EAST_ASIAN_MARKED,
-                #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
                 skim_pages: crate::$tables::SKIM_PAGES,
+                skim_base: crate::compiled_skim::StaticSkimBase {
+                    top: crate::$tables::SKIM_BASE_TOP,
+                    page_nonzero: crate::$tables::SKIM_BASE_PAGE_NONZERO,
+                    ms_patch: crate::$tables::SKIM_BASE_MS_PATCH,
+                    certs: crate::$tables::SKIM_BASE_CERTS,
+                    full_runs: crate::$tables::SKIM_KILL_FULL_RUNS,
+                    full_offs: crate::$tables::SKIM_KILL_FULL_OFFS,
+                    singles: crate::$tables::SKIM_KILL_SINGLES,
+                    single_offs: crate::$tables::SKIM_KILL_SINGLE_OFFS,
+                    partial_pages: crate::$tables::SKIM_KILL_PARTIAL_PAGES,
+                    partial_masks: crate::$tables::SKIM_KILL_PARTIAL_MASKS,
+                    partial_offs: crate::$tables::SKIM_KILL_PARTIAL_OFFS,
+                },
                 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
                 skim_prose_top: Some(crate::$tables::SKIM_PROSE_TOP),
                 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
@@ -463,6 +480,10 @@ impl Edition {
 
     pub(crate) const fn tables(self) -> &'static PolicyTables {
         &self.0.tables
+    }
+
+    pub(crate) const fn plan_cache(self) -> &'static std::sync::Mutex<crate::profile::PlanCache> {
+        &self.0.plan_cache
     }
 }
 

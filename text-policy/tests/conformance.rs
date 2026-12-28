@@ -16,7 +16,7 @@ use text_policy::inspection::{
 };
 use text_policy::{
     Action, Admission, BuildError, CheckPoint, Class, DecompositionTag, Diagnostic, Direction,
-    EncodingErrorKind, Input, LimitBounds, Location, MatchKind, OperationError, Options,
+    EncodingErrorKind, Input, LimitBounds, Location, MatchKind, OperationError, Options, Policy,
     PolicyBuilder, PresetId, Reason, Refused, Repertoire, Resource, RuleId, Unit, escape,
 };
 use unicode_normalization::UnicodeNormalization;
@@ -82,14 +82,30 @@ fn complete(input: Input<'_>, features: FeatureSelection) -> Inspection {
     }
 }
 
+use std::sync::{Mutex, OnceLock};
+
+fn single_rule_policy(rule: RuleId, action: Action) -> Policy {
+    static CACHE: OnceLock<Mutex<Vec<(RuleId, Action, Policy)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = match cache.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    if let Some((_, _, policy)) = guard.iter().find(|(r, a, _)| *r == rule && *a == action) {
+        return policy.clone();
+    }
+    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(rule, action)
+        .build()
+        .unwrap();
+    guard.push((rule, action, policy.clone()));
+    policy
+}
+
 /// Admission of `input` by a policy that rejects only `rule`.
 fn checked(input: &[u8], rule: RuleId, options: Options) -> Result<Admission<'_>, OperationError> {
-    PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::unrestricted())
-        .action(rule, Action::Reject)
-        .build()
-        .unwrap()
-        .admit(Input::utf8_bytes(input), &options)
+    single_rule_policy(rule, Action::Reject).admit(Input::utf8_bytes(input), &options)
 }
 
 fn refused(admission: Admission<'_>) -> Refused {
@@ -142,12 +158,7 @@ fn refusals(text: &str, rule: RuleId) -> Vec<(Range<usize>, MatchKind)> {
 
 /// Admission of `input` by a policy that repairs only `edit`.
 fn edited(input: &str, edit: RuleId, options: Options) -> Result<Admission<'_>, OperationError> {
-    PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::unrestricted())
-        .action(edit, Action::Repair)
-        .build()
-        .unwrap()
-        .admit(Input::str(input), &options)
+    single_rule_policy(edit, Action::Repair).admit(Input::str(input), &options)
 }
 
 fn hidden_passes(text: &str) -> bool {

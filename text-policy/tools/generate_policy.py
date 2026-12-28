@@ -743,9 +743,80 @@ def _emoji_bmp_starters(data):
     return starters
 
 
+def _emit_u16_pairs(out, name, pairs, per_line=8, cfg=None):
+    if cfg is not None:
+        out.write(f"\n#[cfg({cfg})]\n")
+    else:
+        out.write("\n")
+    out.write(f"#[rustfmt::skip]\npub(super) static {name}: &[(u16, u16)] = &[\n")
+    for off in range(0, len(pairs), per_line):
+        chunk = ", ".join(f"({a}, {b})" for a, b in pairs[off:off + per_line])
+        out.write(f"    {chunk},\n")
+    out.write("];\n")
+
+
+def _base_certs_bits(raw):
+    def is_printable_ascii(a):
+        return a in (1, 4, 5) or 32 <= a <= 63
+
+    def is_letter_sg(a, sg):
+        return a in (32 + sg, 64 + sg, 96 + sg)
+
+    def is_latin_plain_or_decomp(a):
+        return a in (32 + 0, 96 + 0)
+
+    def is_arab(a):
+        return is_letter_sg(a, 3) or is_letter_sg(a, 4)
+
+    def all_range(lo, hi, pred):
+        return all(pred(raw[cp]) for cp in range(lo, hi + 1))
+
+    bits = 0
+    if all_range(0x20, 0x7E, is_printable_ascii):
+        bits |= 1 << 0
+    if raw[0x0A] == 2:
+        bits |= 1 << 1
+    if raw[0x09] == 3:
+        bits |= 1 << 2
+    if (
+        all_range(0x00C0, 0x00D6, is_latin_plain_or_decomp)
+        and all_range(0x00D8, 0x00F6, is_latin_plain_or_decomp)
+        and all_range(0x00F8, 0x00FF, is_latin_plain_or_decomp)
+    ):
+        bits |= 1 << 3
+    if (
+        all_range(0x0410, 0x044F, lambda a: is_letter_sg(a, 1))
+        and is_letter_sg(raw[0x0401], 1)
+        and is_letter_sg(raw[0x0451], 1)
+    ):
+        bits |= 1 << 4
+    if (
+        all_range(0x0391, 0x03A1, lambda a: is_letter_sg(a, 2))
+        and all_range(0x03B1, 0x03BF, lambda a: is_letter_sg(a, 2))
+        and all_range(0x03C0, 0x03C9, lambda a: is_letter_sg(a, 2))
+    ):
+        bits |= 1 << 5
+    if (
+        all_range(0x0621, 0x063A, is_arab)
+        and all_range(0x0641, 0x064A, is_arab)
+        and all(is_arab(raw[cp]) for cp in (0x067E, 0x0686, 0x0698, 0x06A9, 0x06AF, 0x06CC))
+    ):
+        bits |= 1 << 6
+    if all_range(0x4E00, 0x9FFF, lambda a: is_letter_sg(a, 5)):
+        bits |= 1 << 7
+    if (
+        all_range(0x3041, 0x3096, lambda a: is_letter_sg(a, 6))
+        and all_range(0x30A1, 0x30FA, lambda a: is_letter_sg(a, 6))
+    ):
+        bits |= 1 << 8
+    if all_range(0xAC00, 0xD7A3, lambda a: a == 6):
+        bits |= 1 << 9
+    return bits
+
+
 def compiled_skim_tables(data, out, unicode_data, masks, styled):
-    """Emit shared 64-byte leaf pages and 1024-entry top maps for prose@1, label@1, source@1,
-    and review@1, gated on emoji-data + ivd-data."""
+    """Emit shared 64-byte leaf pages, unified base skim tables with sparse kill bitsets, and
+    1024-entry top maps for prose@1, label@1, source@1, and review@1."""
     from generate_properties import joining_values, normalization_row_fields, scripts as gp_scripts
 
     aliases, primary, extensions = gp_scripts(data)
@@ -825,20 +896,237 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
     ws_bit = CLASSES["White_Space"]
     tag_bit = CLASSES["Tag_Payload"]
 
-    pages = []
-    page_map = {}
+    # Guarantee page 0 is always the all-cold page [0u8; 64].
+    zero_page = bytes(64)
+    pages = [zero_page]
+    page_map = {zero_page: 0}
+
+    def intern_block(blk):
+        pid = page_map.get(blk)
+        if pid is None:
+            pid = len(pages)
+            page_map[blk] = pid
+            pages.append(blk)
+        return pid
 
     def intern(raw):
-        top = []
-        for p in range(1024):
-            blk = bytes(raw[p * 64:(p + 1) * 64])
-            pid = page_map.get(blk)
-            if pid is None:
-                pid = len(pages)
-                page_map[blk] = pid
-                pages.append(blk)
-            top.append(pid)
-        return top
+        return [intern_block(bytes(raw[p * 64:(p + 1) * 64])) for p in range(1024)]
+
+    def mark_sg1(cp):
+        opts = extensions.get(cp, frozenset((primary[cp],))) - {"Zyyy", "Zinh"}
+        if len(opts) == 1:
+            s = next(iter(opts))
+            if s in sg_map:
+                return sg_map[s]
+        elif opts == frozenset(("Hira", "Kana")):
+            return 6
+        elif opts == frozenset(("Arab", "Syrc")):
+            return 3
+        return None
+
+    def build_base_and_kills():
+        # RuleId::ALL bit indices 0..33, plus:
+        # 33 = KILL_REVIEW_MODE_BIT, 34 = KILL_RESTRICTED_MARKS_BIT, 35 = KILL_MIXED_SCRIPT_BIT.
+        kill_bits = 36
+        raw0 = bytearray(65536)
+        raw1 = bytearray(65536)
+        kills = [{} for _ in range(kill_bits)]
+
+        def add_kill(bit, cp):
+            p = cp >> 6
+            kills[bit][p] = kills[bit].get(p, 0) | (1 << (cp & 63))
+
+        for cp in range(65536):
+            if 0xD800 <= cp <= 0xDFFF or cp == 0xFEFF:
+                continue
+            if cp == 0x20:
+                raw0[cp] = raw1[cp] = 1
+                continue
+            if cp == 0x0A:
+                raw0[cp] = raw1[cp] = 2
+                add_kill(5, cp)   # CONTROLS_V1
+                add_kill(15, cp)  # LINE_BREAKS_V1
+                continue
+            if cp == 0x09:
+                raw0[cp] = raw1[cp] = 3
+                for b in (5, 7, 21, 22, 23, 26, 33):
+                    add_kill(b, cp)
+                continue
+
+            m = masks[cp]
+            mc = major[cp]
+            is_ext = gb[cp] in (9, 11)
+            is_neutral = (gb[cp] == 0 and ep[cp] == 0 and incb[cp] == 0)
+
+            b0 = 0
+            b1 = 0
+            if marks[cp]:
+                if (
+                    nfd_resets[cp] == 0 and nfd_marks[cp] == 1
+                    and not (m & (cf_bit | di_bit))
+                ):
+                    sg1 = mark_sg1(cp)
+                    sg0 = sg1 if sg1 is not None else 31
+                    if ny[cp] == 0 and can_compose_second[cp] == 0:
+                        if is_ext and not is_neutral:
+                            if ccc_idx[cp] == 0:
+                                b0 = 128 + sg0
+                                b1 = 128 + sg1 if sg1 is not None else 0
+                            elif incb[cp] == 1:
+                                if unicode_ccc[cp] == 9:
+                                    b0 = 192 + sg0
+                                    b1 = 192 + sg1 if sg1 is not None else 0
+                            else:
+                                b0 = 160 + sg0
+                                b1 = 160 + sg1 if sg1 is not None else 0
+                        elif not is_ext and is_neutral and ccc_idx[cp] == 0:
+                            b0 = 8
+                            b1 = 8 if sg1 == 14 else 0
+                    elif not has_decomp[cp] and is_ext and not is_neutral and incb[cp] != 1:
+                        b0 = 224 + sg0
+                        b1 = 224 + sg1 if sg1 is not None else 0
+            elif ccc_idx[cp] or is_ext:
+                continue
+            elif 0xAC00 <= cp <= 0xD7A3:
+                b0 = b1 = 6
+            elif not is_neutral and (
+                mc != 1 or not (gb[cp] == 0 and ep[cp] == 0 and incb[cp] == 3)
+            ):
+                continue
+            elif mc == 1:
+                if joining[cp] == 1:
+                    continue
+                opts = extensions.get(cp, frozenset((primary[cp],))) - {"Zyyy", "Zinh"}
+                if not opts:
+                    continue
+                is_arab = (opts == {"Arab"})
+                if is_arab:
+                    sg0 = 3 if joining[cp] in (2, 3) else 4
+                elif len(opts) == 1 and next(iter(opts)) in sg_map:
+                    sg0 = sg_map[next(iter(opts))]
+                elif opts == {"Hira", "Kana"}:
+                    sg0 = 6
+                else:
+                    sg0 = 31
+
+                def cls(sg):
+                    if nfd_marks[cp] > 0:
+                        return 96 + sg
+                    if not is_neutral:
+                        return 64 + sg
+                    return 32 + sg
+
+                b0 = cls(sg0)
+                if cp in greek_no_lookalike:
+                    b1 = 7
+                elif is_arab:
+                    b1 = b0
+                else:
+                    sg1 = None
+                    if len(opts) == 1 and next(iter(opts)) in sg_map:
+                        sg1 = sg_map[next(iter(opts))]
+                    elif opts == {"Hira", "Kana"}:
+                        sg1 = 6
+                    b1 = cls(sg1) if sg1 is not None else 0
+            elif not is_neutral:
+                continue
+            elif mc == 3 or cp in (0x5F, 0xFF3F):
+                b0 = b1 = 5
+            else:
+                b0 = b1 = 4
+
+            if b0 == 0 and b1 == 0:
+                continue
+            raw0[cp] = b0
+            raw1[cp] = b1
+
+            if b0 != 0 and b1 == 0:
+                add_kill(35, cp)  # KILL_MIXED_SCRIPT_BIT
+
+            # Stateless rule hits
+            if m & cc_bit:
+                add_kill(5, cp)   # CONTROLS_V1
+                if cp != 0x0A:
+                    add_kill(7, cp)  # CONTROLS_EXCEPT_LF_V1
+                    if cp not in (0x09, 0x0D):
+                        add_kill(6, cp)  # CONTROLS_EXCEPT_TAB_LF_V1
+                if cp not in (0x09, 0x0A):
+                    add_kill(31, cp)  # SOURCE_CONTROLS_V1
+                add_kill(33, cp)  # KILL_REVIEW_MODE_BIT
+            if cp == 0x0D:
+                add_kill(6, cp)   # CONTROLS_EXCEPT_TAB_LF_V1
+                add_kill(14, cp)  # CR_V1
+            if (m & bidi_bit) and cp not in (0x200E, 0x200F, 0x061C):
+                add_kill(2, cp)   # BIDI_CONTROLS_V1
+            if cp in (0x200E, 0x200F, 0x061C):
+                add_kill(3, cp)   # DIRECTION_MARKS_V1
+            if m & co_bit:
+                add_kill(10, cp)  # PRIVATE_USE_V1
+            if m & (cn_bit | nc_bit):
+                add_kill(11, cp)  # UNASSIGNED_V1
+            if cp == 0x00AD:
+                add_kill(16, cp)  # SOFT_HYPHENS_V1
+            if cp in (0x2010, 0x2011):
+                add_kill(19, cp)  # HYPHEN_VARIANTS_V1
+            if cp == 0xFFFC:
+                add_kill(12, cp)  # OBJECT_REPLACEMENTS_V1
+            if cp == 0xFFFD:
+                add_kill(32, cp)  # REPLACEMENT_CHARACTERS_V1
+            if width[cp] and cp != 0x3000:
+                add_kill(9, cp)   # WIDTH_FORMS_V1
+            if 0xFB00 <= cp <= 0xFB06:
+                add_kill(29, cp)  # LATIN_LIGATURES_V1
+            if styled[cp] or cp in (0xB2, 0xB3):
+                add_kill(8, cp)   # STYLED_ALPHANUMERICS_V1
+
+            # Stateful cold triggers & review mode
+            if cp in (0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029):
+                add_kill(15, cp)  # LINE_BREAKS_V1
+                add_kill(33, cp)  # KILL_REVIEW_MODE_BIT
+            if compat_notes[cp] or (cp >= 0x80 and cp in (0xB2, 0xB3)):
+                add_kill(33, cp)  # KILL_REVIEW_MODE_BIT
+            if m & tag_bit:
+                add_kill(0, cp)   # TAG_PAYLOADS_V1
+            if cp == 0x2800:
+                add_kill(27, cp)  # BLANK_SUBSTITUTES_V1
+                add_kill(26, cp)  # BLANK_V1
+            if cp in (0x2028, 0x2029, 0x1680, 0x3000):
+                add_kill(20, cp)  # NONSTANDARD_SEPARATORS_V1
+            if cp in (0x00A0, 0x202F, 0x205F, 0x3000) or 0x2000 <= cp <= 0x200A:
+                add_kill(18, cp)  # SPACE_VARIANTS_V1
+            if cp == 0x2060:
+                add_kill(30, cp)  # WORD_JOINERS_V1
+            if cp in (0xFEFF, 0x200B, 0x200C, 0x2060, 0x00AD, 0x200E, 0x200F, 0x061C):
+                add_kill(17, cp)  # PASTE_DEBRIS_V1
+            if m & (cf_bit | di_bit):
+                add_kill(4, cp)   # INVISIBLES_V1
+                add_kill(26, cp)  # BLANK_V1
+            if (m & ws_bit) or mc == 6:
+                add_kill(21, cp)  # LINE_END_WHITESPACE_V1
+                add_kill(22, cp)  # OUTER_WHITESPACE_V1
+                add_kill(23, cp)  # REPEATED_SPACES_V1
+            if m & ws_bit:
+                add_kill(26, cp)  # BLANK_V1
+
+            is_ascii_emoji_base = cp in (0x23, 0x2A, *range(0x30, 0x3A))
+            if not is_ascii_emoji_base and cp in emoji_starters:
+                add_kill(1, cp)   # EMOJI_V1
+                add_kill(4, cp)   # INVISIBLES_V1
+                add_kill(24, cp)  # DETACHED_MARKS_V1
+
+            if marks[cp]:
+                if cp == 0x20E3:
+                    add_kill(1, cp)   # EMOJI_V1
+                add_kill(34, cp)      # KILL_RESTRICTED_MARKS_BIT
+            else:
+                if nfd_marks[cp] > 3:
+                    add_kill(25, cp)  # EXCESSIVE_MARKS_V1
+                if ny[cp] or can_compose_second[cp]:
+                    add_kill(13, cp)  # NON_NFC_V1
+                if mc == 1 and (m & (ws_bit | di_bit)):
+                    add_kill(24, cp)  # DETACHED_MARKS_V1
+
+        return raw0, raw1, kills
 
     def build(
         check_ms, check_exc_marks, check_det_marks, check_nfc, check_styled,
@@ -907,18 +1195,8 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
                     nfd_resets[cp] == 0 and nfd_marks[cp] == 1
                     and not (m & (cf_bit | di_bit))
                 ):
-                    opts = extensions.get(cp, frozenset((primary[cp],)))
-                    sg = None
-                    if not check_ms:
-                        sg = 31
-                    elif len(opts) == 1:
-                        s = next(iter(opts))
-                        if s in sg_map:
-                            sg = sg_map[s]
-                    elif opts == frozenset(("Hira", "Kana")):
-                        sg = 6
-                    elif opts == frozenset(("Arab", "Syrc")):
-                        sg = 3
+                    sg1 = mark_sg1(cp)
+                    sg = (sg1 if sg1 is not None else 31) if not check_ms else sg1
                     if sg is not None:
                         if ny[cp] == 0 and can_compose_second[cp] == 0:
                             if is_ext and not is_neutral:
@@ -930,7 +1208,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
                                     raw[cp] = 160 + sg
                             elif (
                                 not is_ext and is_neutral and ccc_idx[cp] == 0
-                                and (not check_ms or opts == frozenset(("Mymr",)))
+                                and (not check_ms or sg1 == 14)
                             ):
                                 raw[cp] = 8
                         elif (
@@ -985,6 +1263,25 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
                 raw[cp] = 4
         return intern(raw)
 
+    # Unified SkimBase (mode0 with unified marks + ms_patch for mode1 + 3-tier kills).
+    # Intern base and ms_patch pages first so every base page ID sits in 0..base_page_count,
+    # allowing a compact SKIM_BASE_PAGE_NONZERO slice while preset tables still deduplicate.
+    raw0, raw1, kills = build_base_and_kills()
+    base_top = intern(raw0)
+
+    ms_patch = []
+    for p in range(1024):
+        base_cp = p * 64
+        if any(raw1[cp] != 0 and raw1[cp] != raw0[cp] for cp in range(base_cp, base_cp + 64)):
+            pid1 = intern_block(bytes(raw1[base_cp:base_cp + 64]))
+            ms_patch.append((p, pid1))
+
+    base_page_count = len(pages)
+    base_page_nonzero = [
+        sum((1 << i) for i, b in enumerate(leaf) if b)
+        for leaf in pages[:base_page_count]
+    ]
+
     # prose@1
     prose_top = build(
         check_ms=False, check_exc_marks=True, check_det_marks=True, check_nfc=True,
@@ -1021,22 +1318,79 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
         check_nonstd=True, check_blank_sub=True, check_emoji=True, check_repl=True,
         check_pua=True, review_mode=True,
     )
+
+    cert0 = _base_certs_bits(raw0)
+    cert1 = _base_certs_bits(raw1)
+
+    full_runs = []
+    full_offs = [0]
+    singles = []
+    single_offs = [0]
+    partial_pages = []
+    partial_masks = []
+    partial_offs = [0]
+    all_ones = (1 << 64) - 1
+    for kmap in kills:
+        full_p = sorted(p for p, km in kmap.items() if km == all_ones)
+        for p in full_p:
+            if full_runs and len(full_runs) > full_offs[-1] and p == full_runs[-1][1] + 1:
+                full_runs[-1] = (full_runs[-1][0], p)
+            else:
+                full_runs.append((p, p))
+        full_offs.append(len(full_runs))
+        for p in sorted(kmap):
+            km = kmap[p]
+            if km == all_ones:
+                continue
+            if km & (km - 1) == 0:
+                bit = km.bit_length() - 1
+                singles.append((p << 6) | bit)
+            else:
+                partial_pages.append(p)
+                partial_masks.append(km)
+        single_offs.append(len(singles))
+        partial_offs.append(len(partial_pages))
+
     assert len(pages) <= 65536
-    cfg = 'all(feature = "emoji-data", feature = "ivd-data")'
-    out.write(f"\n#[cfg({cfg})]\n#[rustfmt::skip]\npub(super) static SKIM_PAGES: &[[u8; 64]] = &[\n")
+    assert pages[0] == zero_page
+    assert len(full_runs) <= 65535 and len(singles) <= 65535 and len(partial_pages) <= 65535
+
+    out.write("\n#[rustfmt::skip]\npub(super) static SKIM_PAGES: &[[u8; 64]] = &[\n")
     for leaf in pages:
         out.write("    [\n")
         for off in range(0, 64, 16):
             out.write("        " + ", ".join(f"{b}" for b in leaf[off:off + 16]) + ",\n")
         out.write("    ],\n")
     out.write("];\n")
+
+    preset_cfg = 'all(feature = "emoji-data", feature = "ivd-data")'
     for name, top in (
         ("SKIM_PROSE_TOP", prose_top),
         ("SKIM_LABEL_TOP", label_top),
         ("SKIM_SOURCE_TOP", source_top),
         ("SKIM_REVIEW_TOP", review_top),
     ):
-        chunked_table(out, name, "u16", (f"{v}" for v in top), 16, cfg=cfg)
+        chunked_table(out, name, "u16", (f"{v}" for v in top), 16, cfg=preset_cfg)
+
+    chunked_table(out, "SKIM_BASE_TOP", "u16", (f"{v}" for v in base_top), 16)
+    chunked_table(
+        out,
+        "SKIM_BASE_PAGE_NONZERO",
+        "u64",
+        (f"0x{v:016X}" for v in base_page_nonzero),
+        4,
+    )
+    _emit_u16_pairs(out, "SKIM_BASE_MS_PATCH", ms_patch, per_line=8)
+    out.write(
+        f"\npub(super) const SKIM_BASE_CERTS: [u16; 2] = [0x{cert0:04X}, 0x{cert1:04X}];\n"
+    )
+    _emit_u16_pairs(out, "SKIM_KILL_FULL_RUNS", full_runs, per_line=8)
+    chunked_table(out, "SKIM_KILL_FULL_OFFS", "u16", (f"{v}" for v in full_offs), 16)
+    chunked_table(out, "SKIM_KILL_SINGLES", "u16", (f"0x{v:04X}" for v in singles), 12)
+    chunked_table(out, "SKIM_KILL_SINGLE_OFFS", "u16", (f"{v}" for v in single_offs), 16)
+    chunked_table(out, "SKIM_KILL_PARTIAL_PAGES", "u16", (f"{v}" for v in partial_pages), 16)
+    chunked_table(out, "SKIM_KILL_PARTIAL_MASKS", "u64", (f"0x{v:016X}" for v in partial_masks), 4)
+    chunked_table(out, "SKIM_KILL_PARTIAL_OFFS", "u16", (f"{v}" for v in partial_offs), 16)
 
 
 def generate(data, out):

@@ -210,6 +210,32 @@ fn flores_slice(files: &[&str], per_file_limit: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
+const CUSTOM_TP1_PIN: &str = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..200,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:8012f16765137f0e";
+
+fn custom_policy_a() -> Policy {
+    PolicyBuilder::new(EDITION)
+        .preset(PresetId::PROSE_V1)
+        .action(RuleId::EMOJI_V1, Action::Reject)
+        .build()
+        .unwrap()
+}
+
+fn custom_policy_b() -> Policy {
+    PolicyBuilder::new(EDITION)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+        .action(RuleId::EMOJI_V1, Action::Reject)
+        .build()
+        .unwrap()
+}
+
+enum BuildCase {
+    First,
+    Repeat,
+    Second,
+    ParseTp1,
+}
+
 #[allow(clippy::large_enum_variant)]
 enum Prepared {
     Admit {
@@ -223,6 +249,7 @@ enum Prepared {
         req: ReviewRequest,
         opts: Options,
     },
+    BuildPolicy(BuildCase),
 }
 
 fn prepare(id: &str) -> Option<Prepared> {
@@ -354,6 +381,19 @@ fn prepare(id: &str) -> Option<Prepared> {
                 iters: 1,
             }
         }
+        "policy_build_first" => Prepared::BuildPolicy(BuildCase::First),
+        "policy_build_repeat" => {
+            std::hint::black_box(custom_policy_a());
+            Prepared::BuildPolicy(BuildCase::Repeat)
+        }
+        "policy_build_second" => {
+            std::hint::black_box(custom_policy_a());
+            Prepared::BuildPolicy(BuildCase::Second)
+        }
+        "policy_parse_tp1" => {
+            std::hint::black_box(custom_policy_a());
+            Prepared::BuildPolicy(BuildCase::ParseTp1)
+        }
         other => panic!("unknown budget workload: {other}"),
     })
 }
@@ -376,6 +416,14 @@ fn budget_workload_entry(prepared: &Prepared) {
             let res = review(Input::Utf8Bytes(bytes), req, opts).unwrap();
             std::hint::black_box(res);
         }
+        Prepared::BuildPolicy(case) => {
+            let policy = match case {
+                BuildCase::First | BuildCase::Repeat => custom_policy_a(),
+                BuildCase::Second => custom_policy_b(),
+                BuildCase::ParseTp1 => Policy::parse(CUSTOM_TP1_PIN).unwrap(),
+            };
+            std::hint::black_box(policy);
+        }
     }
 }
 
@@ -391,6 +439,10 @@ fn budget_worker() {
 // (id, max_ir, max_allocs): measured Callgrind Ir on x86-64 with AVX2 + 10% margin (rounded up to
 // 1,000 Ir), and measured allocations + 10% (rounded up).
 const BUDGETS: &[(&str, u64, u64)] = &[
+    ("policy_build_first", 91_000, 11),
+    ("policy_build_repeat", 15_000, 4),
+    ("policy_build_second", 100_000, 8),
+    ("policy_parse_tp1", 122_000, 10),
     ("clean_ascii_admit", 198_000, 0),
     ("clean_ascii_review", 230_000, 0),
     ("finnish_self_admit", 33_000, 0),
@@ -608,6 +660,7 @@ fn ratio_workload_entry(prepared: &Prepared) {
             let res = review(Input::Utf8Bytes(bytes), req, opts).unwrap();
             std::hint::black_box(res);
         }
+        Prepared::BuildPolicy(_) => panic!("build workload used in ratio check"),
     }
 }
 

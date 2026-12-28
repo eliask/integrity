@@ -247,12 +247,83 @@ impl RuleId {
     }
 
     pub const fn from_id(id: &str) -> Option<Self> {
-        let mut cursor = Self::ALL;
-        while let [candidate, rest @ ..] = cursor {
-            if crate::str_eq(candidate.as_str(), id) {
-                return Some(*candidate);
+        const RULES_BY_ID: [(&str, RuleId); 33] = [
+            ("bidi-controls@1", RuleId::BIDI_CONTROLS_V1),
+            ("blank-substitutes@1", RuleId::BLANK_SUBSTITUTES_V1),
+            ("blank@1", RuleId::BLANK_V1),
+            ("controls-except-lf@1", RuleId::CONTROLS_EXCEPT_LF_V1),
+            (
+                "controls-except-tab-lf@1",
+                RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
+            ),
+            ("controls@1", RuleId::CONTROLS_V1),
+            ("cr@1", RuleId::CR_V1),
+            ("detached-marks@1", RuleId::DETACHED_MARKS_V1),
+            ("direction-marks@1", RuleId::DIRECTION_MARKS_V1),
+            ("emoji@1", RuleId::EMOJI_V1),
+            ("excessive-marks@1", RuleId::EXCESSIVE_MARKS_V1),
+            ("hyphen-variants@1", RuleId::HYPHEN_VARIANTS_V1),
+            ("invisibles@1", RuleId::INVISIBLES_V1),
+            ("latin-ligatures@1", RuleId::LATIN_LIGATURES_V1),
+            ("line-breaks@1", RuleId::LINE_BREAKS_V1),
+            ("line-end-whitespace@1", RuleId::LINE_END_WHITESPACE_V1),
+            ("mixed-script-words@1", RuleId::MIXED_SCRIPT_WORDS_V1),
+            ("non-nfc@1", RuleId::NON_NFC_V1),
+            (
+                "nonstandard-separators@1",
+                RuleId::NONSTANDARD_SEPARATORS_V1,
+            ),
+            ("object-replacements@1", RuleId::OBJECT_REPLACEMENTS_V1),
+            ("outer-whitespace@1", RuleId::OUTER_WHITESPACE_V1),
+            ("paste-debris@1", RuleId::PASTE_DEBRIS_V1),
+            ("private-use@1", RuleId::PRIVATE_USE_V1),
+            ("repeated-spaces@1", RuleId::REPEATED_SPACES_V1),
+            (
+                "replacement-characters@1",
+                RuleId::REPLACEMENT_CHARACTERS_V1,
+            ),
+            ("soft-hyphens@1", RuleId::SOFT_HYPHENS_V1),
+            ("source-controls@1", RuleId::SOURCE_CONTROLS_V1),
+            ("space-variants@1", RuleId::SPACE_VARIANTS_V1),
+            ("styled-alphanumerics@1", RuleId::STYLED_ALPHANUMERICS_V1),
+            ("tag-payloads@1", RuleId::TAG_PAYLOADS_V1),
+            ("unassigned@1", RuleId::UNASSIGNED_V1),
+            ("width-forms@1", RuleId::WIDTH_FORMS_V1),
+            ("word-joiners@1", RuleId::WORD_JOINERS_V1),
+        ];
+
+        const fn cmp_bytes(mut a: &[u8], mut b: &[u8]) -> Ordering {
+            while let ([ah, at @ ..], [bh, bt @ ..]) = (a, b) {
+                if *ah < *bh {
+                    return Ordering::Less;
+                }
+                if *ah > *bh {
+                    return Ordering::Greater;
+                }
+                a = at;
+                b = bt;
             }
-            cursor = rest;
+            if a.len() < b.len() {
+                Ordering::Less
+            } else if a.len() > b.len() {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        }
+
+        let needle = id.as_bytes();
+        let mut lo = 0usize;
+        let mut hi = RULES_BY_ID.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            #[allow(clippy::indexing_slicing)] // lo <= mid < hi <= RULES_BY_ID.len().
+            let (name, rule) = RULES_BY_ID[mid];
+            match cmp_bytes(needle, name.as_bytes()) {
+                Ordering::Less => hi = mid,
+                Ordering::Greater => lo = mid + 1,
+                Ordering::Equal => return Some(rule),
+            }
         }
         None
     }
