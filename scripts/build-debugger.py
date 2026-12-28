@@ -441,6 +441,17 @@ def self_test(repo_root: Path) -> None:
             raise SystemExit("self-test: build-meta lacks a SIMD module entry distinct from the baseline")
         if not (tmp / "site-a/text-policy/wasm/text_policy_debugger_simd.wasm").is_file():
             raise SystemExit("self-test: the SIMD module was not packaged")
+        if not (tmp / "site-a/shared/cases.mjs").is_file() or "shared/cases.mjs" not in json.loads(
+            (tmp / "site-a/manifest.json").read_text(encoding="utf-8")
+        ).get("assets", {}):
+            raise SystemExit("self-test: shared/cases.mjs was not packaged or listed in manifest.json")
+        if "./text-policy/#case=trojan-source" not in (tmp / "site-a/index.html").read_text(encoding="utf-8"):
+            raise SystemExit("self-test: landing page lacks showcase case links")
+        with zipfile.ZipFile(tmp / "out-a.zip") as zf:
+            names = set(zf.namelist())
+        for expected_zip in ("index.html", "shared/cases.mjs", "text-policy/index.html"):
+            if expected_zip not in names:
+                raise SystemExit(f"self-test: offline ZIP missing {expected_zip}")
         if (tmp / "out-a.zip").read_bytes() != (tmp / "out-b.zip").read_bytes():
             raise SystemExit("self-test: offline ZIP was not deterministic across two builds")
     print("build-debugger.py self-test passed.")

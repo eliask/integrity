@@ -261,7 +261,8 @@ function nextEvalState(state, evalSeq, patch = {}) {
     if (
       (patch.example !== undefined && patch.example !== null) ||
       srcKind === "pasted" ||
-      srcKind === "file"
+      srcKind === "file" ||
+      srcKind === "case"
     ) {
       nextActiveLine = null;
     } else if (typeof state.activeLineIndex === "number") {
@@ -365,6 +366,7 @@ export function reduce(state, action) {
         ...state,
         evalSeq: action.evalSeq ?? state.evalSeq + 1,
         phase: "error",
+        ...(action.inputSource ? { inputSource: action.inputSource } : {}),
         review: null,
         evaluationVm: null,
         anatomyFrame: null,
@@ -2119,6 +2121,11 @@ function buildSourceBadge(state, sourceMap) {
       return "Pasted text · CRLF preserved";
     }
     return "Pasted text";
+  }
+  if (src.kind === "case") {
+    return sourceMap.hasCrLineEndings
+      ? `Case: ${src.title} · CRLF preserved`
+      : `Case: ${src.title}`;
   }
   if (src.kind === "typed") {
     return sourceMap.hasCrLineEndings ? "CR/CRLF preserved" : null;

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Integrity — Text &amp; Policy Investigation</title>
+  <title>Integrity -- See hidden, control, and lookalike text</title>
   <link rel="icon" href="data:,">
   <style>
     :root {
@@ -13,7 +13,9 @@
       --muted: #4b5563;
       --card: #ffffff;
       --border: #d1d5db;
+      --code-bg: #f1f5f9;
       --accent: #0f4c81;
+      --tag-bg: #eef2f6;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -22,91 +24,506 @@
         --muted: #9ca3af;
         --card: #1a212b;
         --border: #2f3b4a;
+        --code-bg: #0d1218;
         --accent: #6cb4ff;
+        --tag-bg: #232c38;
       }
     }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     body {
       margin: 0;
-      padding: 2rem 1.25rem;
+      padding: 2rem 1.25rem 3rem;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       background: var(--bg);
       color: var(--fg);
       line-height: 1.55;
     }
     main {
-      max-width: 52rem;
+      max-width: 64rem;
       margin: 0 auto;
     }
-    h1 { font-size: 1.75rem; margin: 0 0 0.75rem; }
-    p { margin: 0 0 1rem; }
-    .routes {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
-      gap: 1rem;
-      margin: 1.5rem 0;
+    header {
+      margin-bottom: 1.75rem;
     }
-    .route-card {
+    h1 {
+      font-size: 1.9rem;
+      line-height: 1.2;
+      margin: 0 0 0.6rem;
+    }
+    h2 {
+      font-size: 1.3rem;
+      margin: 2.25rem 0 0.6rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid var(--border);
+    }
+    h3 {
+      font-size: 1.05rem;
+      margin: 0;
+    }
+    p { margin: 0 0 0.85rem; }
+    a {
+      color: var(--accent);
+      text-decoration: underline;
+    }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88rem;
+    }
+    code {
+      background: var(--code-bg);
+      padding: 0.1rem 0.3rem;
+      border-radius: 0.25rem;
+    }
+    pre {
+      margin: 0.5rem 0 0.9rem;
+      padding: 0.85rem 1rem;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 0.45rem;
+      overflow-x: auto;
+      line-height: 1.45;
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+      border-radius: 0;
+    }
+    .lead {
+      max-width: 48rem;
+      font-size: 1.05rem;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem 1.25rem;
+      margin: 1rem 0 0.5rem;
+    }
+    .cta-primary {
+      display: inline-block;
+      padding: 0.5rem 0.95rem;
+      background: var(--accent);
+      color: #ffffff;
+      border-radius: 0.4rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    @media (prefers-color-scheme: dark) {
+      .cta-primary { color: #0b1016; }
+    }
+    .privacy {
+      font-size: 0.9rem;
+      color: var(--muted);
+      margin-bottom: 0;
+    }
+    .cases {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(17.5rem, 1fr));
+      gap: 1rem;
+      margin: 1.25rem 0 0;
+    }
+    .case-card {
+      display: flex;
+      flex-direction: column;
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 0.5rem;
-      padding: 1rem 1.25rem;
+      padding: 1rem 1.15rem;
+      min-width: 0;
     }
-    .route-card h2 {
-      font-size: 1.1rem;
-      margin: 0 0 0.4rem;
+    .case-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 0.5rem;
+      flex-wrap: wrap;
     }
-    .route-link {
+    .policy-tag {
       display: inline-block;
-      margin-top: 0.5rem;
-      color: var(--accent);
-      font-weight: 600;
-      text-decoration: underline;
-    }
-    .status-tag {
-      display: inline-block;
-      font-size: 0.8rem;
-      padding: 0.1rem 0.45rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      padding: 0.1rem 0.4rem;
       border: 1px solid var(--border);
       border-radius: 0.25rem;
+      background: var(--tag-bg);
+      color: var(--fg);
+      white-space: nowrap;
+    }
+    .case-claim {
+      font-size: 0.94rem;
+      margin: 0 0 0.75rem;
+      overflow-wrap: anywhere;
+    }
+    .filter-output {
+      font-size: 0.78rem;
+      margin: 0 0 0.75rem;
+      padding: 0.6rem 0.75rem;
+    }
+    .case-actions {
+      margin-top: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      padding-top: 0.4rem;
+    }
+    .case-open {
+      font-weight: 600;
+    }
+    .case-source {
+      font-size: 0.84rem;
       color: var(--muted);
-      margin-left: 0.4rem;
-      vertical-align: middle;
+    }
+    .links-row {
+      font-size: 0.92rem;
+      color: var(--muted);
+      margin: 0.35rem 0 0;
+    }
+    .lib-list {
+      margin: 0.5rem 0 0.75rem;
+      padding-left: 1.25rem;
+    }
+    .lib-list li {
+      margin-bottom: 0.65rem;
+    }
+    .table-wrap {
+      overflow-x: auto;
+      margin: 0.5rem 0 0.9rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.45rem 0.65rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    td.num, th.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
     .note {
-      font-size: 0.92rem;
+      font-size: 0.9rem;
       color: var(--muted);
       border-top: 1px solid var(--border);
       padding-top: 1rem;
-      margin-top: 1.5rem;
+      margin-top: 2.25rem;
     }
   </style>
 </head>
 <body>
   <main>
-    <h1>Integrity</h1>
-    <p>
-      Inspect exact byte and UTF-16 sequences, Unicode anatomy, and deterministic
-      <code>text-policy</code> evaluations locally in your browser via WebAssembly.
-    </p>
+    <header>
+      <h1>Integrity</h1>
+      <p class="lead">
+        Hidden, reordered, control, and lookalike characters slip through copy-paste, logs, and
+        form inputs, changing what a terminal runs, what a reviewer reads, or what a field stores.
+        Pick any case below to inspect it locally with <code>text-policy</code> in one click, or
+        open the empty debugger to paste your own text.
+      </p>
+      <div class="cta-row">
+        <a class="cta-primary" href="./text-policy/">Open empty debugger</a>
+        <a href="https://github.com/eliask/integrity/blob/master/README.md">Project overview</a>
+      </div>
+      <p class="privacy">
+        Everything runs locally in your browser via WebAssembly. No text leaves the page, nothing is
+        stored, and there are no third-party assets, fonts, or analytics.
+      </p>
+    </header>
 
-    <section class="routes" aria-label="Available tools">
-      <article class="route-card">
-        <h2>
-          Text policy debugger
-        </h2>
-        <p>
-          Inspect exact characters, hidden formatting controls, and field-policy
-          decisions locally in your browser via WebAssembly.
-        </p>
-        <a class="route-link" href="./text-policy/">Open ./text-policy/ debugger</a>
-      </article>
+    <section aria-labelledby="gallery-heading">
+      <h2 id="gallery-heading" style="margin-top: 0; border-top: none; padding-top: 0;">One-click cases</h2>
+      <div class="cases" aria-label="Cases">
+        <article class="case-card" data-case-id="trojan-source">
+          <div class="case-head">
+            <h3>Trojan Source</h3>
+            <span class="policy-tag">source@1</span>
+          </div>
+          <p class="case-claim">A right-to-left override (U+202E) makes a file name display as exe.png while it is stored as gnp.exe; the debugger shows both orders and source@1 refuses it.</p>
+          <div class="case-actions">
+            <a class="case-open" data-role="case-link" href="./text-policy/#case=trojan-source">Open in debugger</a>
+            <a class="case-source" data-role="case-source" href="https://www.usenix.org/conference/usenixsecurity23/presentation/boucher">Source: Trojan Source (CVE-2021-42574)</a>
+          </div>
+        </article>
+
+        <article class="case-card" data-case-id="lookalike-letters">
+          <div class="case-head">
+            <h3>Lookalike letters</h3>
+            <span class="policy-tag">label@1</span>
+          </div>
+          <p class="case-claim">Replacing Latin a with Cyrillic U+0430 in paypal creates a lookalike name that passes visual inspection; the debugger marks the Cyrillic letter and label@1 refuses the mixed-script word.</p>
+          <div class="case-actions">
+            <a class="case-open" data-role="case-link" href="./text-policy/#case=lookalike-letters">Open in debugger</a>
+            <a class="case-source" data-role="case-source" href="https://www.xudongz.com/blog/2017/idn-phishing/">Source: Xudong Zheng, Phishing with Unicode Domains (2017)</a>
+          </div>
+        </article>
+
+        <article class="case-card" data-case-id="hidden-tag-text">
+          <div class="case-head">
+            <h3>Hidden tag-character text</h3>
+            <span class="policy-tag">review@1</span>
+          </div>
+          <p class="case-claim">Invisible Unicode tag characters (U+E0000 block) hide instructions inside ordinary prose for parsers or language models; the debugger decodes the hidden text and marks it &quot;do not follow&quot;.</p>
+          <div class="case-actions">
+            <a class="case-open" data-role="case-link" href="./text-policy/#case=hidden-tag-text">Open in debugger</a>
+            <a class="case-source" data-role="case-source" href="https://www.microsoft.com/en-us/security/blog/2026/09/03/ascii-smuggling-crosses-over-from-ai-prompt-injection-to-phishing-evasion/">Source: Microsoft Threat Intelligence, ASCII smuggling (2026)</a>
+          </div>
+        </article>
+
+        <article class="case-card" data-case-id="paste-incident">
+          <div class="case-head">
+            <h3>The paste incident</h3>
+            <span class="policy-tag">review@1</span>
+          </div>
+          <p class="case-claim">Text copied from a PDF can carry U+0003 where the page shows ], which a terminal reads as Ctrl+C so the shell runs the following pasted line; the debugger flags U+0003 END OF TEXT with its line and column.</p>
+          <div class="case-actions">
+            <a class="case-open" data-role="case-link" href="./text-policy/#case=paste-incident">Open in debugger</a>
+            <a class="case-source" data-role="case-source" href="https://github.com/eliask/integrity/blob/master/paste/cases/pdf-to-terminal.md">Source: PDF-to-terminal incident record</a>
+          </div>
+        </article>
+
+        <article class="case-card" data-case-id="statute-invisibles">
+          <div class="case-head">
+            <h3>Zero-width space and accent in a statute</h3>
+            <span class="policy-tag">prose@1</span>
+          </div>
+          <p class="case-claim">Legal prose copied from a document can carry a zero-width space (U+200B) and a decomposed accent (e + U+0301) that break search and comparison; prose@1 repairs both and shows the cleaned text alongside the original.</p>
+          <div class="case-actions">
+            <a class="case-open" data-role="case-link" href="./text-policy/#case=statute-invisibles">Open in debugger</a>
+            <a class="case-source" data-role="case-source" href="https://github.com/eliask/integrity/blob/master/text-policy/docs/evidence/corpus/incidence.md#findings">Source: Rule incidence in multilingual text</a>
+          </div>
+        </article>
+
+        <article class="case-card" data-case-id="detached-mark">
+          <div class="case-head">
+            <h3>Detached combining mark in a statute</h3>
+            <span class="policy-tag">prose@1</span>
+          </div>
+          <p class="case-claim">A stray combining accent after a space (U+0301) has no base letter to attach to, so viewers render it unpredictably; unlike a zero-width space, prose@1 refuses it instead of guessing which letter was meant.</p>
+          <div class="case-actions">
+            <a class="case-open" data-role="case-link" href="./text-policy/#case=detached-mark">Open in debugger</a>
+            <a class="case-source" data-role="case-source" href="https://github.com/eliask/integrity/blob/master/docs/failure-classes.md#invalid-mark-combinations">Source: Invalid mark combinations</a>
+          </div>
+        </article>
+
+        <article class="case-card" data-case-id="terminal-escapes">
+          <div class="case-head">
+            <h3>Terminal escapes</h3>
+            <span class="policy-tag">review@1</span>
+          </div>
+          <p class="case-claim">Untrusted log output with a screen-clear (ESC [ 2 J) and an OSC 52 clipboard write (ESC ] 52 ; c ; ...) can clear history or overwrite your clipboard when printed; the debugger flags the escape and bell controls, and text-inspect filter terminal-output turns them into inert escaped text.</p>
+          <pre class="filter-output" aria-label="Filtered output"><code>INFO login ok\u{001B}[2J\u{001B}]52;c;aGVsbG8=\u{0007}
+text-inspect: filter replaced clipboard 1, csi 1</code></pre>
+          <div class="case-actions">
+            <a class="case-open" data-role="case-link" href="./text-policy/#case=terminal-escapes">Open in debugger</a>
+            <a class="case-source" data-role="case-source" href="https://dgl.cx/2023/09/ansi-terminal-security">Source: David Leadbeater, ANSI terminal security in 2023</a>
+          </div>
+        </article>
+
+        <article class="case-card" data-case-id="variation-selectors">
+          <div class="case-head">
+            <h3>Variation-selector smuggling</h3>
+            <span class="policy-tag">review@1</span>
+          </div>
+          <p class="case-claim">Unregistered variation selectors (U+E0100 block) attached to an emoji look invisible to readers while encoding arbitrary hidden bytes; the debugger flags the run and shows its possible byte reading.</p>
+          <div class="case-actions">
+            <a class="case-open" data-role="case-link" href="./text-policy/#case=variation-selectors">Open in debugger</a>
+            <a class="case-source" data-role="case-source" href="https://paulbutler.org/2025/smuggling-arbitrary-data-through-an-emoji/">Source: Butler&apos;s variation-selector demonstration (2025)</a>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="cli-heading">
+      <h2 id="cli-heading">Command-line inspector (<code>text-inspect</code>)</h2>
+      <p>
+        Build <code>text-inspect</code> once from a fresh clone with Rust 1.95 or newer to review
+        files, enforce a pinned field policy, or preview a cleaned copy. Exit status 1 means
+        something matched.
+      </p>
+      <pre><code>cargo build --release --locked -p text-policy --bin text-inspect
+target/release/text-inspect paste/try/demo.txt
+target/release/text-inspect --policy source@1 paste/try/demo.txt
+target/release/text-inspect clean --policy prose@1 --remove U+0003 paste/try/demo.txt</code></pre>
+      <p class="links-row">
+        Docs:
+        <a href="https://github.com/eliask/integrity/blob/master/text-policy/docs/inspector.md">Inspector guide</a>
+        &middot;
+        <a href="https://github.com/eliask/integrity/blob/master/text-policy/docs/cleaning.md">Cleaning</a>
+        &middot;
+        <a href="https://github.com/eliask/integrity/blob/master/text-policy/docs/recipes.md">Recipes</a>
+      </p>
+    </section>
+
+    <section aria-labelledby="filter-heading">
+      <h2 id="filter-heading">Terminal filter</h2>
+      <p>
+        Pipe untrusted logs through <code>filter terminal-output</code> so escape sequences print as
+        inert text, alias it for daily use, or run the clipboard through
+        <code>filter terminal-paste</code> before pasting into a shell.
+      </p>
+      <pre><code>printf 'INFO login ok\033[2J\033]52;c;aGVsbG8=\007\n' | target/release/text-inspect filter terminal-output
+alias safecat="$PWD/target/release/text-inspect filter terminal-output"
+wl-paste --no-newline | target/release/text-inspect filter terminal-paste | wl-copy
+xclip -o -selection clipboard | target/release/text-inspect filter terminal-paste | xclip -selection clipboard
+pbpaste | target/release/text-inspect filter terminal-paste | pbcopy</code></pre>
+      <p class="links-row">
+        Docs:
+        <a href="https://github.com/eliask/integrity/blob/master/text-policy/docs/terminal-state.md">What breaks a terminal</a>
+        &middot;
+        <a href="https://github.com/eliask/integrity/blob/master/text-policy/docs/recipes.md#view-untrusted-output-safely">View untrusted output safely</a>
+        &middot;
+        <a href="https://github.com/eliask/integrity/blob/master/text-policy/docs/recipes.md#filter-the-clipboard-before-you-paste">Filter the clipboard</a>
+      </p>
+    </section>
+
+    <section aria-labelledby="libs-heading">
+      <h2 id="libs-heading">Libraries (Rust, C, Python, JavaScript / WebAssembly)</h2>
+      <p>
+        Every binding runs the same engine and reads the same pinned <code>tp1:</code> policy
+        strings with zero third-party runtime dependencies.
+      </p>
+      <ul class="lib-list">
+        <li>
+          <strong>Rust:</strong> depend on <code>text-policy</code> by path and call
+          <code>admit</code>:
+          <pre><code>PolicyBuilder::new(Edition::U18_0_2026).preset(PresetId::LABEL_V1).build()?.admit("p\u{0430}ypal", &amp;Options::for_max_input(1024))?</code></pre>
+        </li>
+        <li>
+          <strong>C (ABI 1.0):</strong> build the shared library, link with <code>-ltext_policy_ffi</code>,
+          and call <code>tp_admit_bytes</code>:
+          <pre><code>cargo build -p text-policy-ffi --release --locked
+gcc -std=c11 -I text-policy-ffi/include app.c -L target/release -ltext_policy_ffi -Wl,-rpath,"$PWD/target/release"
+tp_admit_bytes(policy, TP_ENCODING_UTF8, TP_STR(value), &amp;options, 0, &amp;admission)</code></pre>
+        </li>
+        <li>
+          <strong>Python (3.11+):</strong> build the shared library above and call
+          <code>Policy.admit</code>:
+          <pre><code>PYTHONPATH=text-policy-ffi/bindings/python TEXT_POLICY_LIB=target/release/libtext_policy_ffi.so \
+  python3 -c 'import text_policy as tp; p = tp.Policy.build(edition="u18.0.0-e18.0-cldr49-r1", preset="label@1"); print(p.admit("p\u0430ypal", p.options_for_text(256)))'</code></pre>
+        </li>
+        <li>
+          <strong>JavaScript / WebAssembly (Node 18+ or browser):</strong> build the WebAssembly
+          module and call <code>policy.admit</code>:
+          <pre><code>cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked
+node --input-type=module -e 'import { loadTextPolicy } from "./text-policy-ffi/bindings/js/text-policy.mjs"; const tp = await loadTextPolicy("./target/wasm32-unknown-unknown/release/text_policy_ffi.wasm"); const p = tp.Policy.build({ edition: "u18.0.0-e18.0-cldr49-r1", preset: "label@1" }); console.log(p.admit("p\u0430ypal", p.optionsForText(256)).outcome); p.dispose();'</code></pre>
+        </li>
+      </ul>
+      <p class="links-row">
+        Docs:
+        <a href="https://github.com/eliask/integrity/blob/master/text-policy/README.md#use-it-in-rust">Rust guide</a>
+        &middot;
+        <a href="https://github.com/eliask/integrity/blob/master/text-policy/docs/design.md">Rust API details</a>
+        &middot;
+        <a href="https://github.com/eliask/integrity/blob/master/text-policy-ffi/README.md">C, Python, and JavaScript guide</a>
+      </p>
+    </section>
+
+    <section aria-labelledby="ext-heading">
+      <h2 id="ext-heading">Firefox extension</h2>
+      <p>
+        Check text automatically whenever you copy or cut in Firefox 128 or newer using the same
+        <code>review@1</code> engine compiled to WebAssembly.
+      </p>
+      <pre><code>uv run --offline --no-project python -I scripts/build-extension.py</code></pre>
+      <p>
+        Open <code>about:debugging#/runtime/this-firefox</code>, choose <strong>Load Temporary
+        Add-on</strong>, and select <code>target/extension/manifest.json</code>.
+      </p>
+      <p class="links-row">
+        Docs:
+        <a href="https://github.com/eliask/integrity/blob/master/browser-extension/README.md">Firefox extension guide</a>
+      </p>
+    </section>
+
+    <section aria-labelledby="speed-heading">
+      <h2 id="speed-heading">Measured speed</h2>
+      <p>
+        Instruction counts are enforced in CI with Callgrind <code>Ir</code> (native x86-64 with
+        AVX2) and deterministic WebAssembly fuel, each budgeted at measured cost plus 10% headroom
+        at commit <code>045e8879</code>.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Workload</th>
+              <th class="num">Size</th>
+              <th class="num">Native budget</th>
+              <th class="num">Allocs</th>
+              <th class="num">WASM SIMD</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Clean ASCII, <code>prose@1</code> admit</td>
+              <td class="num">65,570 B</td>
+              <td class="num">&lt;= 3.02 Ir/B</td>
+              <td class="num">0</td>
+              <td class="num">&lt;= 11.1 fuel/B</td>
+            </tr>
+            <tr>
+              <td>Clean ASCII, <code>review@1</code></td>
+              <td class="num">65,570 B</td>
+              <td class="num">&lt;= 3.51 Ir/B</td>
+              <td class="num">0</td>
+              <td class="num">&lt;= 11.1 fuel/B</td>
+            </tr>
+            <tr>
+              <td>FLORES-200 Finnish, <code>prose@1</code> admit</td>
+              <td class="num">32,768 B</td>
+              <td class="num">&lt;= 14.37 Ir/B</td>
+              <td class="num">&lt;= 14</td>
+              <td class="num">&lt;= 40.7 fuel/B</td>
+            </tr>
+            <tr>
+              <td>FLORES-200 10-script, <code>prose@1</code> admit</td>
+              <td class="num">32,000 B</td>
+              <td class="num">&lt;= 61.44 Ir/B</td>
+              <td class="num">&lt;= 11</td>
+              <td class="num">&lt;= 158.2 fuel/B</td>
+            </tr>
+            <tr>
+              <td>12-byte <code>label@1</code> (<code>latin-text@1</code>)</td>
+              <td class="num">12 B</td>
+              <td class="num">&lt;= 965 Ir/call</td>
+              <td class="num">0</td>
+              <td class="num">&lt;= 10,000 fuel/call</td>
+            </tr>
+            <tr>
+              <td>Mixed-script word, <code>review@1</code></td>
+              <td class="num">12,000 B</td>
+              <td class="num">&lt;= 37.17 Ir/B</td>
+              <td class="num">&lt;= 14</td>
+              <td class="num">&lt;= 101.9 fuel/B</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <pre><code>INTEGRITY_REQUIRE_CALLGRIND=1 cargo test -p text-policy --release --locked --test instruction_budgets -- --nocapture</code></pre>
+      <p class="links-row">
+        Sources:
+        <a href="https://github.com/eliask/integrity/blob/master/text-policy/tests/instruction_budgets.rs">Native instruction budgets</a>
+        &middot;
+        <a href="https://github.com/eliask/integrity/blob/master/browser-extension/tests/instruction-budgets.test.mjs">WebAssembly fuel budgets</a>
+      </p>
     </section>
 
     <p class="note">
-      Privacy posture: Text and policies are checked locally in your browser using
-      WebAssembly. Nothing is sent over the network or saved to browser storage.
+      Privacy posture: Text and policies are checked locally in your browser using WebAssembly.
+      Nothing is sent over the network or saved to browser storage.
+      <a href="https://github.com/eliask/integrity/blob/master/web/README.md">Debugger documentation</a>
+      &middot;
+      <a href="https://github.com/eliask/integrity/blob/master/README.md">Repository README</a>
     </p>
   </main>
 </body>

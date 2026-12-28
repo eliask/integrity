@@ -5,6 +5,7 @@
  * one or many independent debugger part sets sharing a single WebAssembly worker.
  */
 
+import { getShowcaseCase, parseDebuggerFragment } from "../../shared/cases.mjs";
 import {
   createSpecimen,
   MAX_SPECIMEN_BYTES,
@@ -724,6 +725,11 @@ export function createDebuggerSession(options = {}) {
         baseRules,
         ...catalogueStateFromProtocol(capabilities.catalogue),
       });
+      if (typeof options.initialFragment === "string" && options.initialFragment !== "") {
+        await this.applyFragment(options.initialFragment);
+        return;
+      }
+
       if (options.initialPolicyString) {
         await this.applyLinkPolicy(options.initialPolicyString);
       }
@@ -734,6 +740,54 @@ export function createDebuggerSession(options = {}) {
       } else {
         await this.setTypedText(options.initialText ?? "", { origin: "initial" });
       }
+    },
+
+    async loadShowcaseCase(caseId) {
+      if (!capabilities || disposed) return latestVm;
+      const sc = getShowcaseCase(caseId);
+      if (!sc) {
+        dispatch({
+          type: "INPUT_ERROR",
+          message: `Unknown example case "${caseId}".`,
+          inputSource: Object.freeze({ kind: "unknown-case", id: caseId }),
+        });
+        return latestVm;
+      }
+      await this.applyLinkPolicy(sc.policy ?? "", { run: false });
+      if (disposed) return latestVm;
+      const expectedPolicyPinned = sc.policy ? (state.policy?.pinned ?? null) : null;
+      const specimen = createSpecimen({
+        id: `${sessionId}-case-${sc.id}`,
+        revision: nextRevision(),
+        kind: "utf16-units",
+        data: stringToUtf16Units(sc.text),
+      });
+      return startWithSpecimen({
+        specimen,
+        example: null,
+        inputSource: Object.freeze({
+          kind: "case",
+          id: sc.id,
+          title: sc.title,
+          policy: sc.policy ?? null,
+          expectedPolicyPinned,
+        }),
+      });
+    },
+
+    async applyFragment(rawFragment) {
+      const parsed = parseDebuggerFragment(rawFragment);
+      if (parsed.kind === "case" || parsed.kind === "unknown-case") {
+        return this.loadShowcaseCase(parsed.caseId);
+      }
+      await this.applyLinkPolicy(parsed.policyString);
+      if (!state.specimen) {
+        if (options.initialExampleId) {
+          return this.selectExample(options.initialExampleId);
+        }
+        return this.setTypedText(options.initialText ?? "", { origin: "initial" });
+      }
+      return latestVm;
     },
 
     async selectExample(exampleId) {
@@ -992,7 +1046,7 @@ export function createDebuggerSession(options = {}) {
      * which selects the default field: no field policy, unless the host chose one. Otherwise the engine reads the string; a refused one
      * suspends checking until the policy is edited or reset.
      */
-    async applyLinkPolicy(policyString) {
+    async applyLinkPolicy(policyString, { run = true } = {}) {
       if (!capabilities || disposed) return latestVm;
       policyEdits += 1;
       const edits = policyEdits;
@@ -1050,8 +1104,8 @@ export function createDebuggerSession(options = {}) {
         ...restored,
         policy: check,
       });
-      // Before the first text is chosen there is nothing to check yet.
-      if (!state.specimen) return latestVm;
+      // Before the first text is chosen, or when a caller loads a case next, do not run yet.
+      if (!run || !state.specimen) return latestVm;
       scheduleRun();
       return waitForSettled(evalSeq);
     },

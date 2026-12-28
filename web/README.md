@@ -45,7 +45,7 @@ When a field refuses text (such as `U+0003 END OF TEXT` or hidden tag text), the
 ## Layout
 
 - `debugger/` holds the page code: `state.mjs` maps engine results to view state, `present.mjs` holds policy wording, `review.mjs` inspection wording, `cleaning.mjs` cleaning-card wording, and `parts/` draws each region. Rule matching, review classification and cleaning suggestions come only from the engine.
-- The URL fragment (`#tp1:...`) carries only the chosen field policy, never the text, so pasted text stays out of addresses, browser history and server logs. Opening a link with a policy selects it. To share a text, send it with the policy string.
+- The URL fragment carries either a built-in gallery case (`#case=<id>`, which loads the case text and its suggested policy) or a chosen field policy (`#tp1:...`). Pasted or typed text still never enters addresses, browser history, or server logs. Opening a link with a policy selects it. To share a text, send it with the policy string.
 - `shared/` holds page-independent modules: request and reply protocol, spans and coordinates, text storage, and the worker client.
 - `index.html` is the landing page.
 
