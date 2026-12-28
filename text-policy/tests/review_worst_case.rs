@@ -144,7 +144,7 @@ const CLASSES: [ClassSpec; 18] = [
         suffix: "",
     },
     ClassSpec::Repeat {
-        name: "review:mixed-script-word",
+        name: "mixed-script-word",
         prefix: "",
         unit: "a\u{0430}",
         suffix: "",
