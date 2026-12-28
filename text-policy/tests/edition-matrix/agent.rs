@@ -8,8 +8,10 @@
 //!   inspect EDITION HEX
 //!   scalars EDITION EDITION   (Rust only: every scalar whose facts differ between two editions)
 //!
-//! Fields are separated by tabs; HEX is the input's UTF-8 bytes. The C, Python and JavaScript
-//! agents beside this file answer the same requests through their bindings.
+//! Fields are separated by tabs; HEX is the input's UTF-8 bytes. Editions, presets, packs and
+//! rules are typed names, resolved as the bindings resolve them: a bare name selects the latest
+//! version this build has. The C, Python and JavaScript agents beside this file answer the same
+//! requests through their bindings.
 #![forbid(unsafe_code)]
 
 #[allow(dead_code)]
@@ -78,22 +80,22 @@ fn build(fields: &[&str]) -> Option<String> {
     let [edition, preset, repertoire, actions, limits, bom] = fields else {
         return None;
     };
-    let Some(edition) = Edition::from_id(edition) else {
+    let Some(edition) = Edition::resolve(edition) else {
         return Some(UNSUPPORTED.to_owned());
     };
     let mut builder = PolicyBuilder::new(edition);
     if *preset != "-" {
-        builder = builder.preset(PresetId::from_id(preset)?);
+        builder = builder.preset(PresetId::resolve(preset)?);
     }
     builder = builder.repertoire(if *repertoire == "any" {
         Repertoire::unrestricted()
     } else {
-        let packs: Option<Vec<PackId>> = repertoire.split(',').map(PackId::from_id).collect();
+        let packs: Option<Vec<PackId>> = repertoire.split(',').map(PackId::resolve).collect();
         Repertoire::packs(PackSet::new(packs?).ok()?)
     });
     for setting in actions.split(',').filter(|_| *actions != "-") {
         let (rule, action) = setting.split_once('=')?;
-        builder = builder.action(RuleId::from_id(rule)?, action.parse::<Action>().ok()?);
+        builder = builder.action(RuleId::resolve(rule)?, action.parse::<Action>().ok()?);
     }
     for limit in limits.split(',').filter(|_| *limits != "-") {
         let mut parts = limit.split(':');
@@ -174,7 +176,7 @@ fn admit(pin: &str, input: &[u8]) -> Option<String> {
 }
 
 fn inspect(edition: &str, input: &[u8]) -> Option<String> {
-    let Some(edition) = Edition::from_id(edition) else {
+    let Some(edition) = Edition::resolve(edition) else {
         return Some(UNSUPPORTED.to_owned());
     };
     let request = InspectionRequest::new(edition)
@@ -233,7 +235,7 @@ fn facts(edition: Edition, scalar: char) -> String {
 }
 
 fn scalar_differences(first: &str, second: &str) -> Option<String> {
-    let (Some(first), Some(second)) = (Edition::from_id(first), Edition::from_id(second)) else {
+    let (Some(first), Some(second)) = (Edition::resolve(first), Edition::resolve(second)) else {
         return Some(UNSUPPORTED.to_owned());
     };
     let differing: Vec<String> = (0..=0x10_FFFF_u32)

@@ -169,13 +169,12 @@ def build(name: str) -> dict[str, Path]:
     cargo = ["cargo", "build", "--locked", "--offline"]
     run([*cargo, "-p", "text-policy-ffi", *ffi_features], env)
     run([*cargo, "-p", "text-policy", "--bin", "text-inspect", "--example", "edition_matrix_agent", *policy_features], env)
-    # Reuse r1's already-built FFI WASM when present; build debugger and non-r1 WASM with dev
-    # non-LTO (much faster than release LTO with identical semantics). Do not reuse gate.sh's
-    # wasm-size debugger build because it disables `scalar-names`.
+    # r1 shares the gate's release FFI WASM (cargo rebuilds it only when stale); build debugger
+    # and non-r1 WASM with dev non-LTO (much faster than release LTO with identical semantics).
+    # Do not reuse gate.sh's wasm-size debugger build because it disables `scalar-names`.
     if name == "r1":
         ffi_wasm = target / "wasm32-unknown-unknown/release/text_policy_ffi.wasm"
-        if not ffi_wasm.is_file():
-            run([*cargo, "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release", *ffi_features], env)
+        run([*cargo, "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release", *ffi_features], env)
         debugger_wasm = target / "wasm32-unknown-unknown/debug/text_policy_debugger.wasm"
         run([*cargo, "-p", "text-policy-debugger", "--target", "wasm32-unknown-unknown", *debugger_features], env)
     else:
@@ -554,11 +553,9 @@ def check_cli(cases, pins, installs) -> None:
             stderr = said(result)
             sections = pin.split(":")
             ids = sections[2].split("+") + (sections[3].split(",") if len(sections) == 5 else [])
-            rep_parts = sections[2].split("+")
-            needs_invisibles_tables = sections[2] == "any" or any("@" not in part for part in rep_parts)
             missing = [
                 d for d in left_out
-                if (d != "invisibles" or needs_invisibles_tables)
+                if (d != "invisibles@1" or sections[2] == "any")
                 and (d in ids or any(i.startswith(f"{d}=") for i in ids))
             ]
             if missing:
@@ -735,7 +732,7 @@ def self_test() -> None:
             # Consumer checks: binding disagreement + installation drift between combined and r1.
             req = [f"admit\t{pin_real}\t6869"]
             ok_reply = json.dumps({"policy": pin_real, "accepted": "6869", "record": {"repairs": []}})
-            bad_reply = json.dumps({"policy": pin_real, "accepted": "6869", "record": {"repairs": [{"rule": "cr", "surviving": None}]}})
+            bad_reply = json.dumps({"policy": pin_real, "accepted": "6869", "record": {"repairs": [{"rule": "cr@1", "surviving": None}]}})
             drift_reply = json.dumps({"policy": pin_real, "accepted": "6869", "record": {"repairs": [], "diagnostic": {"text": "x"}}})
             cons_replies = {
                 "r1": {"rust": [ok_reply], "c": [ok_reply], "python": [bad_reply], "js": [ok_reply]},
