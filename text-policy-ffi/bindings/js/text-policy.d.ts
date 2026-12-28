@@ -311,19 +311,19 @@ export interface ReviewReason {
   locations: number;
   reason: string;
 }
-/** A rule's raw matches in a review, several of which can fall on one location. */
+/** One departure from a summarized layout convention. */
 export interface ReviewLayoutDeparture {
   column: number;
   line: number;
-  span: [number, number];
+  span: number[];
 }
-
+/** The first departures from a summarized layout convention, with their exact total. */
 export interface KeptReviewLayoutDepartures {
   items: ReviewLayoutDeparture[];
   total: number;
   truncated: boolean;
 }
-
+/** Summary of one repetitive layout convention, with exact counts and kept departures. */
 export interface ReviewLayoutConvention {
   departures: KeptReviewLayoutDepartures;
   kind: "crlf-line-endings" | "structural-tabs" | "repeated-spaces";
@@ -334,7 +334,7 @@ export interface ReviewLayoutConvention {
   total_lines: number;
   uniform: boolean;
 }
-
+/** A rule's raw matches in a review, several of which can fall on one location. */
 export interface ReviewRule {
   matches: number;
   rule: string;
