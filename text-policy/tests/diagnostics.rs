@@ -14,7 +14,7 @@ use text_policy::{
 };
 
 fn edition() -> Edition {
-    Edition::from_id("u18.0.0-e18.0-cldr49-r1").unwrap()
+    Edition::from_id("u18.0r1").unwrap()
 }
 
 fn refuse(policy: &Policy, text: &str) -> Refused {
@@ -32,9 +32,9 @@ fn refuse(policy: &Policy, text: &str) -> Refused {
 
 fn username() -> Policy {
     PolicyBuilder::new(edition())
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Reject)
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .action(RuleId::PASTE_DEBRIS, Action::Reject)
         .limit(
             Unit::Graphemes,
             LimitBounds {
@@ -61,7 +61,7 @@ fn one_character_found_by_three_reasons_is_one_finding() {
     assert_eq!(ids, ["invisibles@1", "paste-debris@1"]);
     assert_eq!(
         finding.explanation().unwrap().next_step,
-        catalogue::rule(RuleId::INVISIBLES_V1).next_step
+        catalogue::rule(RuleId::INVISIBLES).next_step
     );
 }
 
@@ -70,7 +70,7 @@ fn a_candidate_refusal_says_the_length_limits_were_not_checked() {
     let policy = username();
     let refused = refuse(&policy, &format!("{}\u{200B}", "x".repeat(30)));
     let not_run: Vec<_> = refused.checks_not_run(&policy).iter().collect();
-    // label@1 normalizes to NFC, which runs after the candidate check.
+    // label normalizes to NFC, which runs after the candidate check.
     assert_eq!(not_run, [Check::Normalization, Check::Limits]);
     assert_eq!(catalogue::check(Check::Limits).title, "Length limits");
     // An output refusal ran everything.
@@ -114,7 +114,7 @@ fn an_ingress_refusal_leaves_every_check_of_the_policy_unrun() {
 #[test]
 fn locations_shared_by_two_rules_count_once() {
     let policy = PolicyBuilder::new(edition())
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .build()
         .unwrap();
     let refused = refuse(&policy, &"\u{202E}".repeat(500));
@@ -133,9 +133,9 @@ fn locations_shared_by_two_rules_count_once() {
 
 #[test]
 fn a_grapheme_conflict_names_the_character_whose_removal_causes_it() {
-    // prose@1 deletes U+200B, which would attach the accent to the e.
+    // prose deletes U+200B, which would attach the accent to the e.
     let policy = PolicyBuilder::new(edition())
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .build()
         .unwrap();
     let refused = refuse(&policy, "e\u{200B}\u{0301}");
@@ -145,7 +145,7 @@ fn a_grapheme_conflict_names_the_character_whose_removal_causes_it() {
     assert!(matches!(
         finding.primary(),
         Some(Reason::RepairConflict {
-            id: RuleId::PASTE_DEBRIS_V1,
+            id: RuleId::PASTE_DEBRIS,
             ..
         })
     ));
@@ -214,7 +214,7 @@ fn the_catalogue_json_lists_every_entry() {
 #[test]
 fn a_policy_without_repairs_sizes_output_from_the_decoded_input() {
     let rejecting = PolicyBuilder::new(edition())
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
         .build()
         .unwrap();
     let options = rejecting.options_for_input(4096);
@@ -237,7 +237,7 @@ fn a_policy_without_repairs_sizes_output_from_the_decoded_input() {
     ));
     // A policy that repairs keeps the general caps.
     let repairing = PolicyBuilder::new(edition())
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .build()
         .unwrap();
     assert_eq!(
@@ -249,8 +249,8 @@ fn a_policy_without_repairs_sizes_output_from_the_decoded_input() {
 /// The example in docs/design.md, "Tell the person what to do".
 #[test]
 fn the_design_guide_example_runs() {
-    let name = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let name = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .limit(
             Unit::Graphemes,
             LimitBounds {
@@ -263,7 +263,7 @@ fn the_design_guide_example_runs() {
     let typed = "Al\u{202E}ice and a long tail of text";
     let Admission::Refuse(refused) = name.admit(typed, &name.options_for_input(1024)).unwrap()
     else {
-        panic!("label@1 refuses U+202E");
+        panic!("label refuses U+202E");
     };
     let findings = refused.findings(name.edition());
     assert_eq!(findings.len(), 1);
@@ -336,9 +336,9 @@ fn the_ffi_guide_rust_workflow_runs() -> Result<(), Box<dyn std::error::Error>> 
 
 #[test]
 fn a_byte_order_mark_at_the_start_says_to_strip_it_as_a_signature() {
-    // source@1 reads a file's signature as its encoding; checked literally, its U+FEFF is text.
+    // source reads a file's signature as its encoding; checked literally, its U+FEFF is text.
     let source = PolicyBuilder::new(edition())
-        .preset(PresetId::SOURCE_V1)
+        .preset(PresetId::SOURCE)
         .build()
         .unwrap();
     assert!(matches!(
@@ -377,7 +377,7 @@ fn a_line_end_trim_conflict_names_the_character_it_would_attach_and_its_place() 
     // Trimming the space at the end would attach the skin-tone swatch to the a; the refusal
     // names the swatch at its place, not the a, and the decision stays a refusal.
     let policy = PolicyBuilder::new(edition())
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .build()
         .unwrap();
     let text = "a \u{1F3FB}";
@@ -387,7 +387,7 @@ fn a_line_end_trim_conflict_names_the_character_it_would_attach_and_its_place() 
     assert!(matches!(
         finding.primary(),
         Some(Reason::RepairConflict {
-            id: RuleId::LINE_END_WHITESPACE_V1,
+            id: RuleId::LINE_END_WHITESPACE,
             ..
         })
     ));
@@ -417,8 +417,8 @@ fn a_line_end_trim_conflict_names_the_character_it_would_attach_and_its_place() 
 #[test]
 fn an_emoji_outside_the_packs_names_the_repertoire_that_takes_it() {
     let latin = PolicyBuilder::new(edition())
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
         .build()
         .unwrap();
     let refused = refuse(&latin, "Ada \u{1F469}\u{200D}\u{1F4BB} \u{0434}");

@@ -7,19 +7,19 @@ use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use crate::accounting::Accounting;
 use crate::{Exhaustion, MatchKind};
 
-/// Trigger predicate for `cr@1`.
+/// Trigger predicate for `cr`.
 #[inline]
 pub(crate) const fn cr_trigger(scalar: char) -> bool {
     scalar == '\r'
 }
 
-/// Trigger predicate for `line-breaks@1`.
+/// Trigger predicate for `line-breaks`.
 #[inline]
 pub(crate) const fn line_breaks_trigger(scalar: char) -> bool {
     is_line_break(scalar)
 }
 
-/// Resumable state machine for `cr@1` (replaces CR/CRLF with LF) and `line-breaks@1` (also
+/// Resumable state machine for `cr` (replaces CR/CRLF with LF) and `line-breaks` (also
 /// matches every other hard line break).
 #[derive(Clone, Copy)]
 pub(crate) struct LineBreaksMachine {
@@ -104,7 +104,7 @@ impl LineBreaksMachine {
     }
 }
 
-/// Trigger predicate for `line-end-whitespace@1`.
+/// Trigger predicate for `line-end-whitespace`.
 #[inline]
 pub(crate) const fn line_end_whitespace_trigger(scalar: char, facts: ScalarFacts) -> bool {
     facts.is_line_end_space(scalar)
@@ -240,7 +240,7 @@ impl RuleMachine for OuterWhitespaceMachine {
     }
 }
 
-/// Trigger predicate for `repeated-spaces@1`.
+/// Trigger predicate for `repeated-spaces`.
 #[inline]
 pub(crate) const fn repeated_spaces_trigger(scalar: char, facts: ScalarFacts) -> bool {
     facts.is_horizontal_whitespace(scalar)
@@ -318,7 +318,7 @@ enum BlankState {
 }
 
 /// A nonempty text of characters that display blank only: whitespace, default ignorable code
-/// points, and the blank glyphs of `blank-substitutes@1`.
+/// points, and the blank glyphs of `blank-substitutes`.
 #[derive(Clone, Copy)]
 pub(crate) struct BlankMachine {
     state: BlankState,

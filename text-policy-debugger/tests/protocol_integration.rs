@@ -367,7 +367,7 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
         )
     );
 
-    // Every review@1 reason, with the library's explanation and next step.
+    // Every review reason, with the library's explanation and next step.
     let review_reasons = cat_obj.get("review_reasons").unwrap().as_array().unwrap();
     assert_eq!(
         review_reasons.len(),
@@ -394,7 +394,7 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
 #[test]
 fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_marks() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::U18_0_2026;
+    let ed = text_policy::Edition::U18;
 
     // 1. Tiny hostile: Control 0x03 + invalid UTF-8 0xFF 0xFE (F07)
     let _ = register_bytes(&mut engine, "f07", "1", "1", b"\x03\xff\xfe");
@@ -407,7 +407,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
     let refused = parse_json(&engine.handle_json_only(&envelope(
         "anat-absent",
         "1",
-        &op_f07("u99.0.0-e99.0-cldr99-r1", "run-absent"),
+        &op_f07("u99", "run-absent"),
     )));
     assert_eq!(at(&refused, &["status"]).as_str(), Some("error"));
     assert_eq!(
@@ -416,7 +416,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
     );
     assert_eq!(
         at(&refused, &["error", "message"]).as_str(),
-        Some("edition u99.0.0-e99.0-cldr99-r1 is not installed in this build")
+        Some("edition u99 is not installed in this build")
     );
     let insp_f07 = envelope("anat-f07", "1", &op_f07(ed.id(), "run-f07"));
     let res = parse_json(&engine.handle_json_only(&insp_f07));
@@ -507,7 +507,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
     let insp_f04 = envelope(
         "anat-f04",
         "1",
-        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-f04\",\"specimen\":{\"id\":\"f04\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"native-utf16\"},\"analysis_options\":{}},\"range\":{\"value\":\"val-f04-r1-orig\",\"space\":\"space-f04-r1-orig\",\"start\":0,\"end\":3},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0r1\",\"key\":{\"run\":\"run-f04\",\"specimen\":{\"id\":\"f04\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"native-utf16\"},\"analysis_options\":{}},\"range\":{\"value\":\"val-f04-r1-orig\",\"space\":\"space-f04-r1-orig\",\"start\":0,\"end\":3},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
     );
     let res = parse_json(&engine.handle_json_only(&insp_f04));
     let items_f04 = res
@@ -556,7 +556,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-ae",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-ae\",\"specimen\":{{\"id\":\"ae\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-ae-r1-orig\",\"space\":\"space-ae-r1-orig\",\"start\":0,\"end\":{ae_len}}},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0r1\",\"key\":{{\"run\":\"run-ae\",\"specimen\":{{\"id\":\"ae\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-ae-r1-orig\",\"space\":\"space-ae-r1-orig\",\"start\":0,\"end\":{ae_len}}},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_ae));
@@ -632,7 +632,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-10k",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k\",\"space\":\"space-10k\",\"start\":0,\"end\":{marks_len}}},\"budget\":{{\"retained_bytes\":\"4194304\",\"serialized_bytes\":\"262144\",\"page_items\":256}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0r1\",\"key\":{{\"run\":\"run-10k\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k\",\"space\":\"space-10k\",\"start\":0,\"end\":{marks_len}}},\"budget\":{{\"retained_bytes\":\"4194304\",\"serialized_bytes\":\"262144\",\"page_items\":256}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_10k));
@@ -676,7 +676,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-10k-tight",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k-tight\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k-t\",\"space\":\"space-10k-t\",\"start\":0,\"end\":{marks_len}}},\"budget\":{{\"retained_bytes\":\"256\",\"serialized_bytes\":\"262144\",\"page_items\":256}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0r1\",\"key\":{{\"run\":\"run-10k-tight\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k-t\",\"space\":\"space-10k-t\",\"start\":0,\"end\":{marks_len}}},\"budget\":{{\"retained_bytes\":\"256\",\"serialized_bytes\":\"262144\",\"page_items\":256}}}}"
         ),
     );
     let tight_res = parse_json(&engine.handle_json_only(&insp_10k_tight));
@@ -738,10 +738,10 @@ fn label_of(result: &JcsValue) -> &str {
 #[test]
 fn compile_policy_reads_policy_strings_and_reports_each_part() {
     let mut engine = DemoEngine::new();
-    let ed = Edition::U18_0_2026;
+    let ed = Edition::U18;
 
     // A short form expands under the newest edition, and its pinned string reads back as itself.
-    let short = "label@1:greek-text@1+latin-text@1:graphemes=..80";
+    let short = "label:greek-text+latin-text:graphemes=..80";
     let res = compile_policy_string(&mut engine, short);
     assert_eq!(at(&res, &["kind"]).as_str(), Some("compiled"));
     let pinned = pinned_of(&res).to_owned();
@@ -771,7 +771,7 @@ fn compile_policy_reads_policy_strings_and_reports_each_part() {
         ]
     );
     // A length limit changes the preset, as text-inspect labels it.
-    assert_eq!(label_of(&res), "label@1, modified");
+    assert_eq!(label_of(&res), "label, modified");
     assert_eq!(
         at(policy, &["repertoire"]).to_canonical_string(),
         r#"{"mode":"packs","packs":["greek-text@1","latin-text@1"]}"#
@@ -783,7 +783,7 @@ fn compile_policy_reads_policy_strings_and_reports_each_part() {
     assert_eq!(at(policy, &["edition"]).as_str(), Some(ed.id()));
     assert_eq!(at(policy, &["bom"]).as_str(), Some("text"));
     let rules = at(policy, &["rules"]).as_object().unwrap();
-    assert_eq!(rules.len(), PresetId::LABEL_V1.expansion().len());
+    assert_eq!(rules.len(), PresetId::LABEL.expansion().len());
 
     // A refusal names the reader's error and the bytes that show it.
     let mut bad = pinned.clone();
@@ -795,29 +795,24 @@ fn compile_policy_reads_policy_strings_and_reports_each_part() {
         (bad.as_str(), "checksum-mismatch", check_start, bad.len()),
         (tp2.as_str(), "unsupported-version", 0, 3),
         (
-            "tp1:u19.0.0-e19.0-cldr50-r1:any:c6815be1306675fc",
+            "tp1:u19.0r1:any:82327488fa0410cb",
             "unsupported-edition",
             4,
+            11,
+        ),
+        (
+            "label:latin-text+latin-text:graphemes=..80",
+            "duplicate",
+            17,
             27,
         ),
         (
-            "label@1:latin-text@1+latin-text@1:graphemes=..80",
-            "duplicate",
-            21,
-            33,
-        ),
-        (
-            "prose@1:any:line-end-whitespace@1=repair",
+            "prose:any:line-end-whitespace=repair",
             "redundant-setting",
-            12,
-            40,
+            10,
+            36,
         ),
-        (
-            "prose@1:greek-text@1 latin-text@1",
-            "invalid-syntax",
-            20,
-            21,
-        ),
+        ("prose:greek-text latin-text", "invalid-syntax", 16, 17),
     ];
     for (input, code, start, end) in cases {
         let res = compile_policy_string(&mut engine, input);
@@ -854,49 +849,46 @@ fn compile_policy_reads_policy_strings_and_reports_each_part() {
 #[test]
 fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
     let mut engine = DemoEngine::new();
-    let ed = Edition::U18_0_2026;
+    let ed = Edition::U18;
 
     // A preset with packs is the policy its short form spells.
     let prose = compile_policy_draft(
         &mut engine,
-        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin-text@1"]}}"#,
+        r#"{"preset":"prose","repertoire":{"mode":"packs","packs":["latin-text"]}}"#,
     );
-    assert_eq!(label_of(&prose), "prose@1");
-    let short = compile_policy_string(&mut engine, "prose@1:latin-text@1");
+    assert_eq!(label_of(&prose), "prose");
+    let short = compile_policy_string(&mut engine, "prose:latin-text");
     assert_eq!(pinned_of(&prose), pinned_of(&short));
 
     // A few edits away from the preset are that preset, modified; an edit back to its exact
     // expansion is the preset.
     let edited = compile_policy_draft(
         &mut engine,
-        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin-text@1"]},"rules":{"line-end-whitespace@1":"reject"}}"#,
+        r#"{"preset":"prose","repertoire":{"mode":"packs","packs":["latin-text"]},"rules":{"line-end-whitespace":"reject"}}"#,
     );
-    assert_eq!(label_of(&edited), "prose@1, modified");
-    let short = compile_policy_string(
-        &mut engine,
-        "prose@1:latin-text@1:line-end-whitespace@1=reject",
-    );
+    assert_eq!(label_of(&edited), "prose, modified");
+    let short = compile_policy_string(&mut engine, "prose:latin-text:line-end-whitespace=reject");
     assert_eq!(pinned_of(&edited), pinned_of(&short));
     let back = compile_policy_draft(
         &mut engine,
-        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin-text@1"]},"rules":{"line-end-whitespace@1":"repair"}}"#,
+        r#"{"preset":"prose","repertoire":{"mode":"packs","packs":["latin-text"]},"rules":{"line-end-whitespace":"repair"}}"#,
     );
     assert_eq!(back, prose);
     let removed = compile_policy_draft(
         &mut engine,
-        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin-text@1"]},"rules":{"cr@1":"permit"}}"#,
+        r#"{"preset":"prose","repertoire":{"mode":"packs","packs":["latin-text"]},"rules":{"cr":"permit"}}"#,
     );
-    assert_eq!(label_of(&removed), "prose@1, modified");
+    assert_eq!(label_of(&removed), "prose, modified");
     assert!(
         at(&removed, &["policy", "rules"])
             .as_object()
             .unwrap()
-            .get("cr@1")
+            .get("cr")
             .is_none()
     );
 
     // The same rules without a preset are the same policy.
-    let rules: Vec<String> = PresetId::PROSE_V1
+    let rules: Vec<String> = PresetId::PROSE
         .expansion()
         .iter()
         .map(|(rule, action)| format!("\"{rule}\":\"{action}\""))
@@ -904,7 +896,7 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
     let spelled = compile_policy_draft(
         &mut engine,
         &format!(
-            r#"{{"repertoire":{{"mode":"packs","packs":["latin-text@1"]}},"rules":{{{}}}}}"#,
+            r#"{{"repertoire":{{"mode":"packs","packs":["latin-text"]}},"rules":{{{}}}}}"#,
             rules.join(",")
         ),
     );
@@ -914,7 +906,7 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
     let limited = compile_policy_draft(
         &mut engine,
         &format!(
-            r#"{{"bom":"strip-encoded-signature","edition":"{}","limits":{{"bytes":{{"min":0}},"graphemes":{{"max":80}},"scalars":{{}}}},"repertoire":{{"mode":"unrestricted"}}}}"#,
+            r#"{{"bom":"strip","edition":"{}","limits":{{"bytes":{{"min":0}},"graphemes":{{"max":80}},"scalars":{{}}}},"repertoire":{{"mode":"unrestricted"}}}}"#,
             ed.id()
         ),
     );
@@ -927,10 +919,7 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
         at(policy, &["limits"]).to_canonical_string(),
         r#"{"bytes":{"min":0},"graphemes":{"max":80}}"#
     );
-    assert_eq!(
-        at(policy, &["bom"]).as_str(),
-        Some("strip-encoded-signature")
-    );
+    assert_eq!(at(policy, &["bom"]).as_str(), Some("strip"));
     assert_eq!(
         at(policy, &["repertoire"]).to_canonical_string(),
         r#"{"mode":"unrestricted"}"#
@@ -949,12 +938,12 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
             "Length only (1 to 40 graphemes)",
         ),
         (
-            r#"{"repertoire":{"mode":"packs","packs":["latin-text@1"]}}"#,
-            "Writing systems only (latin-text@1)",
+            r#"{"repertoire":{"mode":"packs","packs":["latin-text"]}}"#,
+            "Writing systems only (latin-text)",
         ),
         (
-            r#"{"repertoire":{"mode":"packs","packs":["latin-text@1"]},"rules":{"bidi-controls@1":"reject","invisibles@1":"reject"}}"#,
-            "Selected checks (2 rules, latin-text@1)",
+            r#"{"repertoire":{"mode":"packs","packs":["latin-text"]},"rules":{"bidi-controls":"reject","invisibles":"reject"}}"#,
+            "Selected checks (2 rules, latin-text)",
         ),
     ] {
         assert_eq!(
@@ -970,7 +959,7 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
             "empty-packs",
         ),
         (
-            r#"{"repertoire":{"mode":"unrestricted"},"rules":{"bidi-controls@1":"repair"}}"#,
+            r#"{"repertoire":{"mode":"unrestricted"},"rules":{"bidi-controls":"repair"}}"#,
             "no-repair",
         ),
         (r#"{"repertoire":{"packs":[]}}"#, "invalid-value"),
@@ -979,19 +968,19 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
             "conflicting-limits",
         ),
         (
-            r#"{"repertoire":{"mode":"unrestricted"},"rules":{"nothing@1":"reject"}}"#,
+            r#"{"repertoire":{"mode":"unrestricted"},"rules":{"nothing":"reject"}}"#,
             "unknown-id",
         ),
         (
-            r#"{"preset":"custom@1","repertoire":{"mode":"unrestricted"}}"#,
+            r#"{"preset":"custom","repertoire":{"mode":"unrestricted"}}"#,
             "unknown-id",
         ),
         (
-            r#"{"repertoire":{"mode":"unrestricted"},"rules":{"emoji@1":"off"}}"#,
+            r#"{"repertoire":{"mode":"unrestricted"},"rules":{"emoji":"off"}}"#,
             "invalid-value",
         ),
         (
-            r#"{"edition":"u19.0.0-e19.0-cldr50-r1","repertoire":{"mode":"unrestricted"}}"#,
+            r#"{"edition":"u19","repertoire":{"mode":"unrestricted"}}"#,
             "unsupported-edition",
         ),
         (
@@ -1010,7 +999,7 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
 #[test]
 fn compile_policy_supports_scalar_additions_and_warnings() {
     let mut engine = DemoEngine::new();
-    let res = compile_policy_string(&mut engine, "prose@1:latin-text@1+u0430+u2160..u216f");
+    let res = compile_policy_string(&mut engine, "prose:latin-text+u0430+u2160..u216f");
     assert_eq!(at(&res, &["kind"]).as_str(), Some("compiled"));
     let rep = at(&res, &["policy", "repertoire"]);
     assert_eq!(at(rep, &["mode"]).as_str(), Some("packs"));
@@ -1034,7 +1023,7 @@ fn compile_policy_supports_scalar_additions_and_warnings() {
     assert_eq!(
         compile_policy_draft(
             &mut engine,
-            r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin-text@1"],"scalars":["u0430","u2160..u216f"]}}"#
+            r#"{"preset":"prose","repertoire":{"mode":"packs","packs":["latin-text"],"scalars":["u0430","u2160..u216f"]}}"#
         ),
         res
     );
@@ -1047,7 +1036,7 @@ fn compile_policy_supports_scalar_additions_and_warnings() {
         at(&bare, &["policy", "repertoire", "mode"]).as_str(),
         Some("scalars")
     );
-    let bad = compile_policy_string(&mut engine, "latin-text@1+u037e");
+    let bad = compile_policy_string(&mut engine, "latin-text+u037e");
     assert_eq!(at(&bad, &["kind"]).as_str(), Some("invalid"));
     assert_eq!(
         at(&bad, &["code"]).as_str(),
@@ -1058,7 +1047,7 @@ fn compile_policy_supports_scalar_additions_and_warnings() {
 #[test]
 fn a_run_names_its_policy_by_the_pinned_string() {
     let mut engine = DemoEngine::new();
-    let ed = Edition::U18_0_2026;
+    let ed = Edition::U18;
     let cb = default_core_options_json(4096);
     register_bytes(
         &mut engine,
@@ -1079,7 +1068,7 @@ fn a_run_names_its_policy_by_the_pinned_string() {
 
     // An engine that never compiled the policy reads it from the pinned string, and the frame
     // names the policy by the same string.
-    let pinned = Policy::parse_or_expand("prose@1:any", ed).unwrap();
+    let pinned = Policy::parse_or_expand("prose:any", ed).unwrap();
     let res = evaluate(&JcsValue::String(pinned.as_str().to_owned()).to_canonical_string());
     assert_eq!(at(&res, &["status"]).as_str(), Some("ok"));
     let evaluation = &at(&res, &["operation", "frame", "evaluations"])
@@ -1092,7 +1081,7 @@ fn a_run_names_its_policy_by_the_pinned_string() {
 
     // Only the pinned string names a policy: not a short form or a policy object.
     for policy in [
-        "\"prose@1:any\"".to_owned(),
+        "\"prose:any\"".to_owned(),
         format!("{{\"pinned\":\"{}\"}}", pinned.as_str()),
     ] {
         let res = evaluate(&policy);
@@ -1108,7 +1097,7 @@ fn a_run_names_its_policy_by_the_pinned_string() {
 fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
     let mut engine = DemoEngine::new();
 
-    let policy_ident = run_key_policy(&mut engine, "prose@1:latin-text@1");
+    let policy_ident = run_key_policy(&mut engine, "prose:latin-text");
 
     // 1. Pass with repairs: "a\r\ne\u{0301}" -> "a\n\u{00e9}" (CRLF -> LF, many-to-one e + U+0301 -> U+00E9)
     let pass_input = b"a\r\ne\xcc\x81"; // bytes: 0..1 'a', 1..3 "\r\n", 3..6 "e\u{0301}"
@@ -1172,8 +1161,8 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         .unwrap();
     assert_eq!(acc_buf.bytes, "a\n\u{00e9}".as_bytes());
 
-    // The pass carries the accepted text's counts, and its ledger page the two repairs (cr@1 and
-    // non-nfc@1) in the shared repair record form, in repair order.
+    // The pass carries the accepted text's counts, and its ledger page the two repairs (cr and
+    // non-nfc) in the shared repair record form, in repair order.
     let core_counts = at(&eval_json, &["operation", "frame", "evaluations"])
         .as_array()
         .unwrap()[0]
@@ -1403,7 +1392,7 @@ fn native_c_abi_smoke() {
 fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() {
     let mut engine = DemoEngine::new();
 
-    let policy_ident = run_key_policy(&mut engine, "prose@1:latin-text@1");
+    let policy_ident = run_key_policy(&mut engine, "prose:latin-text");
 
     let big_len = 300_000usize;
     let big_bytes = vec![b'a'; big_len];
@@ -1587,7 +1576,7 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_the_original() 
     );
 
     // 6. ("imm-1", "1") still holds the original b"alpha", as an evaluation of it shows
-    let policy_ident = run_key_policy(&mut engine, "prose@1:latin-text@1");
+    let policy_ident = run_key_policy(&mut engine, "prose:latin-text");
     let cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"storage_bytes\":\"65536\"}";
 
     let eval_imm = envelope(
@@ -1634,7 +1623,7 @@ fn policy_cache_cap_and_refusal_record() {
 
     // 2. A refusal frame carries the refusal record: the stage that failed, the exact count per
     // subject, and the violations in order with their total. It carries no refused text.
-    let pol0_ident = run_key_policy(&mut engine, "any:bidi-controls@1=reject");
+    let pol0_ident = run_key_policy(&mut engine, "any:bidi-controls=reject");
     let _ = register_bytes(
         &mut engine,
         "f01-opt",
@@ -1687,7 +1676,7 @@ fn policy_cache_cap_and_refusal_record() {
 fn inspect_range_keeps_nothing_and_read_value_refreshes_lru() {
     let mut engine = DemoEngine::new();
     register_bytes(&mut engine, "spec-lru", "1", "1", b"Cafe\xcc\x81");
-    let pol_ident = run_key_policy(&mut engine, "prose@1:any");
+    let pol_ident = run_key_policy(&mut engine, "prose:any");
     let cb = default_core_options_json(4096);
 
     let eval_req = |run_id: &str| {
@@ -1736,7 +1725,7 @@ fn inspect_range_keeps_nothing_and_read_value_refreshes_lru() {
             &format!("anat-req-{i}"),
             "1",
             &format!(
-                "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"anat-1-{i}\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-spec-lru-1-orig\",\"space\":\"space-spec-lru-1-orig-utf8-raw\",\"start\":0,\"end\":6}},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":32}}}}"
+                "{{\"op\":\"inspect-range\",\"edition\":\"u18.0r1\",\"key\":{{\"run\":\"anat-1-{i}\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-spec-lru-1-orig\",\"space\":\"space-spec-lru-1-orig-utf8-raw\",\"start\":0,\"end\":6}},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":32}}}}"
             ),
         );
         let anat_res = parse_json(&engine.handle_json_only(&req));
@@ -1830,7 +1819,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     let insp_req = envelope(
         "anat-mal-e1",
         "1",
-        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-mal-e1\",\"specimen\":{\"id\":\"mal-e1\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0r1\",\"key\":{\"run\":\"run-mal-e1\",\"specimen\":{\"id\":\"mal-e1\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
     );
     let res = parse_json(&engine.handle_json_only(&insp_req));
     let items = res
@@ -1918,7 +1907,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     assert_eq!(lp_name, Some("LEFT PARENTHESIS"));
 
     // Admission evaluation STILL stops strictly at first invalid byte [1, 2)
-    let pol_ident = run_key_policy(&mut engine, "prose@1:any");
+    let pol_ident = run_key_policy(&mut engine, "prose:any");
     let cb = default_core_options_json(65536);
     let eval_req = envelope(
         "eval-mal-e1",
@@ -1951,7 +1940,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     let insp_u16 = envelope(
         "anat-u16",
         "1",
-        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-u16-mal\",\"specimen\":{\"id\":\"mal-u16\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0r1\",\"key\":{\"run\":\"run-u16-mal\",\"specimen\":{\"id\":\"mal-u16\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
     );
     let res_u16 = parse_json(&engine.handle_json_only(&insp_u16));
     let u16_items = res_u16
@@ -1995,7 +1984,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     let insp_u16_tiny = envelope(
         "anat-u16-tiny",
         "1",
-        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-u16-tiny\",\"specimen\":{\"id\":\"mal-u16\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10},\"budget\":{\"retained_bytes\":\"100\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0r1\",\"key\":{\"run\":\"run-u16-tiny\",\"specimen\":{\"id\":\"mal-u16\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10},\"budget\":{\"retained_bytes\":\"100\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
     );
     let res_tiny = parse_json(&engine.handle_json_only(&insp_u16_tiny));
     let tiny_items = res_tiny
@@ -2044,7 +2033,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     let win_req = envelope(
         "anat-win",
         "1",
-        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-win-32k\",\"specimen\":{\"id\":\"win-32k\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-win-32k-r1-orig\",\"space\":\"space-win-32k-r1-orig\",\"start\":23998,\"end\":24003},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":16}}",
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0r1\",\"key\":{\"run\":\"run-win-32k\",\"specimen\":{\"id\":\"win-32k\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{\"display_scan\":\"resume-malformed\"}},\"range\":{\"value\":\"val-win-32k-r1-orig\",\"space\":\"space-win-32k-r1-orig\",\"start\":23998,\"end\":24003},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":16}}",
     );
     let win_res = parse_json(&engine.handle_json_only(&win_req));
     let win_items = win_res
@@ -2089,7 +2078,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     let bad_scan = envelope(
         "anat-bad-scan",
         "1",
-        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"run-bad-scan\",\"specimen\":{\"id\":\"mal-e1\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{\"display_scan\":\"bogus\"}},\"range\":{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0r1\",\"key\":{\"run\":\"run-bad-scan\",\"specimen\":{\"id\":\"mal-e1\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{\"display_scan\":\"bogus\"}},\"range\":{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":64}}",
     );
     let bad_res = parse_json(&engine.handle_json_only(&bad_scan));
     assert_eq!(
@@ -2118,7 +2107,7 @@ fn at<'a>(value: &'a JcsValue, path: &[&str]) -> &'a JcsValue {
 #[test]
 fn violations_and_characters_past_their_limits_keep_exact_totals() {
     let mut engine = DemoEngine::new();
-    let policy_ident = run_key_policy(&mut engine, "prose@1:latin-text@1");
+    let policy_ident = run_key_policy(&mut engine, "prose:latin-text");
     let cb = default_core_options_json(65_536);
 
     // 300 right-to-left overrides, each refused by the direction-control rule, the
@@ -2191,7 +2180,7 @@ fn replies_carry_only_what_the_page_reads() {
         ["artifact_sha256", "build_id"]
     );
 
-    let compiled = compile_policy_string(&mut engine, "prose@1:any");
+    let compiled = compile_policy_string(&mut engine, "prose:any");
     assert_eq!(
         members(at(&compiled, &["policy"])),
         [
@@ -2206,9 +2195,9 @@ fn replies_carry_only_what_the_page_reads() {
     );
     assert_eq!(
         at(&compiled, &["policy", "edition"]).as_str(),
-        Some(Edition::U18_0_2026.id())
+        Some(Edition::U18.id())
     );
-    let policy = run_key_policy(&mut engine, "prose@1:any");
+    let policy = run_key_policy(&mut engine, "prose:any");
 
     let registered = register_bytes(&mut engine, "s", "1", "1", "a\u{200B}b".as_bytes());
     assert_eq!(members(&registered), envelope_members);
@@ -2274,7 +2263,7 @@ fn replies_carry_only_what_the_page_reads() {
     let anatomy = parse_json(&engine.handle_json_only(&envelope(
         "a",
         "1",
-        "{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{\"run\":\"anat-m\",\"specimen\":{\"id\":\"s\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{}},\"range\":{\"value\":\"val-s-r1-orig\",\"space\":\"space-s-r1-orig\",\"start\":0,\"end\":5},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":8}}",
+        "{\"op\":\"inspect-range\",\"edition\":\"u18.0r1\",\"key\":{\"run\":\"anat-m\",\"specimen\":{\"id\":\"s\",\"revision\":\"1\"},\"interpretation\":{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"},\"analysis_options\":{}},\"range\":{\"value\":\"val-s-r1-orig\",\"space\":\"space-s-r1-orig\",\"start\":0,\"end\":5},\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"page_items\":8}}",
     )));
     assert_eq!(members(&anatomy), envelope_members);
     let frame = at(&anatomy, &["operation", "frame"]);
@@ -2332,7 +2321,7 @@ fn review_reply(
     shown: usize,
 ) -> JcsValue {
     let cb = default_core_options_json(MAX_SPECIMEN_BYTES as u64);
-    let edition = Edition::U18_0_2026.id();
+    let edition = Edition::U18.id();
     parse_json(&engine.handle_json_only(&envelope(
         "r",
         "1",
@@ -2377,7 +2366,7 @@ fn review_answers_what_deserves_attention_with_no_policy() {
     // Ranked by class: the override first, in UTF-16 units of the specimen.
     assert_eq!(
         at(&items[0], &["reason"]).as_str(),
-        Some("direction-override")
+        Some("review:direction-override")
     );
     let rlo = text.encode_utf16().position(|u| u == 0x202E).unwrap() as u64;
     assert_eq!(
@@ -2386,7 +2375,7 @@ fn review_answers_what_deserves_attention_with_no_policy() {
     );
     assert_eq!(
         at(&items[1], &["reason"]).as_str(),
-        Some("zero-width-space")
+        Some("review:zero-width-space")
     );
 
     // A file's leading byte-order mark is its signature; a copied string's is hidden spacing.
@@ -2436,7 +2425,7 @@ fn clean_reply(
     core_options: &str,
 ) -> text_policy_debugger::EngineReply {
     let policy = run_key_policy(engine, policy);
-    let edition = Edition::U18_0_2026.id();
+    let edition = Edition::U18.id();
     engine.handle_json(
         &envelope(
             "c",
@@ -2462,7 +2451,7 @@ fn clean_gives_accepted_or_proposed_text_with_its_changes() {
         &mut engine,
         "etx",
         native,
-        "prose@1:any",
+        "prose:any",
         "remove=controls-except-tab-line-endings",
         &cb,
     );
@@ -2511,7 +2500,7 @@ fn clean_gives_accepted_or_proposed_text_with_its_changes() {
         &mut engine,
         "cyr",
         native,
-        "label@1:any",
+        "label:any",
         "remove=controls-except-tab-line-endings",
         &cb,
     );
@@ -2530,12 +2519,12 @@ fn clean_gives_accepted_or_proposed_text_with_its_changes() {
             "text"
         ]
     );
-    let policy = Policy::parse_or_expand("label@1:any", Edition::U18_0_2026).unwrap();
+    let policy = Policy::parse_or_expand("label:any", Edition::U18).unwrap();
     let Ok(text_policy::Admission::Refuse(refused)) = policy.admit(
         text_policy::Input::Str("p\u{430}ypal"),
         &Options::for_max_input(4096),
     ) else {
-        panic!("label@1 refuses a mixed-script word");
+        panic!("label refuses a mixed-script word");
     };
     let expected: Vec<&str> = refused
         .checks_not_run(&policy)
@@ -2551,11 +2540,11 @@ fn clean_gives_accepted_or_proposed_text_with_its_changes() {
     assert_eq!(listed, expected);
     // Each finding in the library's own words, which name the odd letter, keyed by its place.
     let words: Vec<String> = refused
-        .findings(Edition::U18_0_2026)
+        .findings(Edition::U18)
         .iter()
         .map(|finding| {
             finding
-                .describe(Edition::U18_0_2026, text_policy::Input::Str("p\u{430}ypal"))
+                .describe(Edition::U18, text_policy::Input::Str("p\u{430}ypal"))
                 .unwrap()
         })
         .collect();
@@ -2591,7 +2580,7 @@ fn clean_gives_accepted_or_proposed_text_with_its_changes() {
         &mut engine,
         "etx",
         native,
-        "prose@1:any",
+        "prose:any",
         "collapse-spaces",
         tiny,
     );
@@ -2611,7 +2600,7 @@ fn clean_gives_accepted_or_proposed_text_with_its_changes() {
         &mut engine,
         "etx",
         native,
-        "prose@1:any",
+        "prose:any",
         "remove=nothing",
         &cb,
     );
@@ -2634,7 +2623,7 @@ fn a_suggestion_names_a_character_the_policy_accepts_elsewhere() {
         "1",
         "int a;\n\u{C}\nint b;\n\u{C}x\u{1B}\n".as_bytes(),
     );
-    let policy_ident = run_key_policy(&mut engine, "source@1");
+    let policy_ident = run_key_policy(&mut engine, "source");
     let reply = parse_json(&engine.handle_json_only(&envelope(
         "e",
         "1",
@@ -2665,7 +2654,7 @@ fn a_refusal_lists_the_checks_it_did_not_run() {
     let mut engine = DemoEngine::new();
     let cb = default_core_options_json(4096);
     register_bytes(&mut engine, "rlo", "1", "1", "\u{202E}txt.exe".as_bytes());
-    let policy_string = "label@1:any:graphemes=..64";
+    let policy_string = "label:any:graphemes=..64";
     let policy_ident = run_key_policy(&mut engine, policy_string);
     let reply = parse_json(&engine.handle_json_only(&envelope(
         "e",
@@ -2709,12 +2698,12 @@ fn a_refusal_lists_the_checks_it_did_not_run() {
         .map(|c| c.as_str().unwrap())
         .collect();
     assert!(listed.contains(&"limits"), "{listed:?}");
-    let policy = Policy::parse_or_expand(policy_string, Edition::U18_0_2026).unwrap();
+    let policy = Policy::parse_or_expand(policy_string, Edition::U18).unwrap();
     let Ok(text_policy::Admission::Refuse(refused)) = policy.admit(
         text_policy::Input::Utf8Bytes("\u{202E}txt.exe".as_bytes()),
         &Options::for_max_input(4096),
     ) else {
-        panic!("label@1 refuses an override");
+        panic!("label refuses an override");
     };
     let expected: Vec<&str> = refused
         .checks_not_run(&policy)

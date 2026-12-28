@@ -41,20 +41,33 @@ const NO_RESTRICTIONS_LABEL = "No field restrictions";
 
 /**
  * The engine's policy label in the page's words: each rule, preset and pack ID it names becomes
- * the name the page shows for it, so "prose@1, modified (rejects emoji@1)" reads "Multiline
+ * the name the page shows for it, so "prose, modified (rejects emoji)" reads "Multiline
  * prose, modified (rejects Emoji)". Longer IDs go first, so no ID is replaced inside another.
  */
 function readerPolicyLabel(label, state) {
   let text = label;
-  const ruleIds = Object.keys(state.catalogueRules ?? {}).sort((a, b) => b.length - a.length);
-  for (const ruleId of ruleIds) {
-    text = text.split(ruleId).join(presentRule(ruleId, state.catalogueRules).name);
+  const replacements = [];
+  for (const ruleId of Object.keys(state.catalogueRules ?? {})) {
+    const name = presentRule(ruleId, state.catalogueRules).name;
+    replacements.push([ruleId, name]);
+    const family = ruleId.split("@")[0];
+    if (family !== ruleId) replacements.push([family, name]);
   }
   for (const fieldId of Object.keys(state.catalogueFields ?? {})) {
-    text = text.split(fieldId).join(presentFieldProfile(fieldId, state.catalogueFields).name);
+    const name = presentFieldProfile(fieldId, state.catalogueFields).name;
+    replacements.push([fieldId, name]);
+    const family = fieldId.split("@")[0];
+    if (family !== fieldId) replacements.push([family, name]);
   }
   for (const packId of Object.keys(state.cataloguePacks ?? {})) {
-    text = text.split(packId).join(presentPack(packId, state.cataloguePacks).shortLabel);
+    const name = presentPack(packId, state.cataloguePacks).shortLabel;
+    replacements.push([packId, name]);
+    const family = packId.split("@")[0];
+    if (family !== packId) replacements.push([family, name]);
+  }
+  replacements.sort((a, b) => b[0].length - a[0].length);
+  for (const [key, value] of replacements) {
+    text = text.split(key).join(value);
   }
   return text;
 }
@@ -113,7 +126,7 @@ export function createInitialState(initial = {}) {
     }),
     policyDraftError: null,
     // Length limits ({ bytes: { min, max }, ... }), the BOM mode and the edition ID; a null BOM
-    // mode is the field preset's own (source@1 strips a file's signature, the others keep it as
+    // mode is the field preset's own (source strips a file's signature, the others keep it as
     // text), and a null edition the newest. Only a restored link sets them; Reset clears them.
     limits: Object.freeze({}),
     bom: null,
@@ -138,7 +151,7 @@ export function createInitialState(initial = {}) {
     displayWindowStart: 0,
     sourceMap: buildSourceMap(null),
     policy: null,
-    // The engine's review@1 result for the text: what deserves attention, with no policy.
+    // The engine's review result for the text: what deserves attention, with no policy.
     review: null,
     evaluationVm: null,
     anatomyFrame: null,
@@ -184,7 +197,7 @@ export function catalogueStateFromProtocol(catalogue) {
   for (const reason of catalogue.reasons) {
     catalogueReasons[reason.id] = { explanation: reason.explanation, nextStep: reason.next_step };
   }
-  // What each review@1 warning means and what to do about it, by its reason ID.
+  // What each review warning means and what to do about it, by its reason ID.
   const catalogueReviewReasons = {};
   for (const reason of catalogue.review_reasons ?? []) {
     catalogueReviewReasons[reason.id] = { explanation: reason.explanation, nextStep: reason.next_step };
@@ -303,6 +316,9 @@ export function reduce(state, action) {
         ...state,
         baseFieldId: action.baseFieldId ?? state.baseFieldId,
         baseRules: Object.freeze({ ...(action.baseRules ?? {}) }),
+        ruleOverrides: action.ruleOverrides
+          ? Object.freeze({ ...action.ruleOverrides })
+          : state.ruleOverrides,
         catalogueFields: Object.freeze({ ...(action.catalogueFields ?? {}) }),
         catalogueFieldOrder: Object.freeze([...(action.catalogueFieldOrder ?? Object.keys(action.catalogueFields ?? {}))]),
         cataloguePacks: Object.freeze({ ...(action.cataloguePacks ?? {}) }),
@@ -1113,7 +1129,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
     });
   }
 
-  // Also surface decomposed combining marks as structure when non-nfc@1 is off or refused elsewhere
+  // Also surface decomposed combining marks as structure when non-nfc is off or refused elsewhere
   for (const cluster of clusters) {
     if (handledClusterKeys.has(keyFor(cluster.start, cluster.end))) continue;
     if (overlapsClaimed(cluster.start, cluster.end)) continue;
@@ -1782,7 +1798,7 @@ function formatLimits(limits) {
 
 const BOM_MODE_TEXT = Object.freeze({
   text: "Checked as text",
-  "strip-encoded-signature": "Removed from the start of encoded bytes",
+  "strip": "Removed from the start of encoded bytes",
 });
 
 /**
@@ -1856,7 +1872,8 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
         docTarget: f.docTarget,
         examples: buildRuleExamplesVm(f.examples),
         // A link the engine refused applies no policy, so no profile is the one in force.
-        selected: fid === activeFieldId && !state.policyLinkError,
+        selected:
+          fid === activeFieldId && !state.policyLinkError,
       });
     }),
   );

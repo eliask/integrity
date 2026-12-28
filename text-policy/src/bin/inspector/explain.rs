@@ -118,7 +118,7 @@ fn write_repair(
 ) -> fmt::Result {
     let pass = record.before();
     let source = record.source();
-    write!(out, "  repair   {} | orig ", record.rule().as_str())?;
+    write!(out, "  repair   {} | orig ", record.rule().family())?;
     write_attribution(out, &source)?;
     write!(out, " -> pass [{}..{})", pass.start, pass.end)?;
     match record.surviving() {
@@ -178,7 +178,9 @@ pub(super) fn run_explain(
     encoding: InputEncoding,
 ) -> Result<Status, Failure> {
     let display = super::display_of(file, args);
-    let head = Head::explain(label, Status::Pass).with_display(&display);
+    let head = Head::explain(label, Status::Pass)
+        .with_edition(policy.edition())
+        .with_display(&display);
     let input = super::read(file, super::input_cap(args.caps)).map_err(Failure::fatal)?;
     if let Err(error) = super::admit(input.len(), args.caps) {
         let error = super::with_size(error, super::file_size(file));

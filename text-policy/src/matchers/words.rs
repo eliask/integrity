@@ -1,4 +1,4 @@
-//! `mixed-script-words@1`: words whose letters no single script, or allowed combination of
+//! `mixed-script-words`: words whose letters no single script, or allowed combination of
 //! scripts, covers.
 
 use std::ops::Range;
@@ -66,11 +66,11 @@ fn adjust_greek_scripts(latin: ScriptSet, scalar: char, scripts: ScriptSet) -> S
     }
 }
 
-/// Transparent format characters that do not end a word for `mixed-script-words@1` or the
+/// Transparent format characters that do not end a word for `mixed-script-words` or the
 /// review's word scan: soft hyphen, word joiner and the three direction marks. These are the
-/// non-mark format characters governed by `soft-hyphens@1`, `word-joiners@1` and
-/// `direction-marks@1` (which `prose@1` permits); combining marks stay in words via `is_mark`,
-/// U+200B ends words, and U+200C/U+200D are governed by `invisibles@1`.
+/// non-mark format characters governed by `soft-hyphens`, `word-joiners` and
+/// `direction-marks` (which `prose` permits); combining marks stay in words via `is_mark`,
+/// U+200B ends words, and U+200C/U+200D are governed by `invisibles`.
 pub(crate) const fn is_word_transparent(scalar: char) -> bool {
     matches!(
         scalar,
@@ -103,7 +103,7 @@ fn script_change_ends_word(
         && !(previous.is_subset_of(restrictive) && next.is_subset_of(restrictive))
 }
 
-/// Trigger predicate for `mixed-script-words@1`.
+/// Trigger predicate for `mixed-script-words`.
 #[inline]
 pub(crate) const fn mixed_script_words_trigger(facts: ScalarFacts) -> bool {
     matches!(facts.major_category(), MajorCategory::Letter) || facts.is_mark()
@@ -253,7 +253,7 @@ impl UnspacedFork {
     }
 }
 
-/// Resumable `RuleMachine` for `mixed-script-words@1`.
+/// Resumable `RuleMachine` for `mixed-script-words`.
 pub(crate) struct MixedScriptWordsMachine {
     edition: Edition,
     word_script_groups: &'static [ScriptSet],

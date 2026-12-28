@@ -7,7 +7,7 @@
  * earlier minor version, throws STATUS_UNSUPPORTED before any other call.
  *
  * `inspect` counts what a text contains under one edition, `review` classifies what in it
- * deserves attention with `review@1`, a refusal's `findings` group its violations by location,
+ * deserves attention with `review`, a refusal's `findings` group its violations by location,
  * its `descriptions` put each finding in words, `policy.check` gives what a form shows in one
  * call, `scalarLabels` names characters, and `transform` and `policy.clean` run a recipe of
  * transforms the caller chose. All are experimental: the binding checks that the module
@@ -170,7 +170,7 @@ const EXPERIMENTAL_EXPORTS = [
 ];
 
 const SCALAR_HEX_RE = /^u([0-9a-f]{4}|[1-9a-f][0-9a-f]{4,5})$/;
-const SCALAR_LIKE_RE = /^u[0-9a-fA-F]/;
+const SCALAR_LIKE_RE = /^u[0-9a-fA-F]+$/;
 
 function parseScalarSpan(item) {
   if (typeof item !== "string" || item.includes("@") || (!SCALAR_LIKE_RE.test(item) && !item.includes(".."))) {
@@ -1741,7 +1741,7 @@ class WasmPolicy {
 
   /**
    * Experimental: run `recipe`, a recipe's text form such as
-   * "tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003", over `input`, then admit the
+   * "tx-experimental-1:u18.0r1:remove=U+0003", over `input`, then admit the
    * whole proposed text under this policy: `clean(recipe, input, options, { encoding })`.
    * Returns `{ outcome: "complete", proposed, admission, changes, history, ingress }`, where
    * `admission` is a pass or refusal as `admit` gives them, with ranges in UTF-16 code units of
@@ -1911,7 +1911,7 @@ export async function loadTextPolicy(wasmSource, options = {}) {
       /**
        * Parse a pinned `tp1:` string, as `policyString()` gives it, from a string or from the
        * bytes of a policy file as a Uint8Array. Every other spelling is refused, including a
-       * short form such as `prose@1:any`, with a TextPolicyError whose `kind` says what is wrong
+       * short form such as `prose:any`, with a TextPolicyError whose `kind` says what is wrong
        * and `span` which bytes show it; make a new policy with `build`.
        */
       parse(pinned) {
@@ -1919,12 +1919,12 @@ export async function loadTextPolicy(wasmSource, options = {}) {
       },
       /**
        * Build a policy: `{ edition, repertoire, preset, actions, limits, bom }`.
-       * `repertoire` is "any" or pack IDs such as ["latin-text@1"]. `preset`, such as "prose@1",
+       * `repertoire` is "any" or pack IDs such as ["latin-text"]. `preset`, such as "prose",
        * gives the starting rules; `actions` then sets each named rule to "reject", "repair" or
        * "permit", which removes it. `limits` maps a unit ("bytes", "scalars", "utf16" or
        * "graphemes") to inclusive bounds such as `{ max: 80 }`. `bom` is "text" or "strip",
        * which removes an exact initial signature of the declared encoding; left out, it is the
-       * preset's, "strip" for source@1 and "text" otherwise. Any other
+       * preset's, "strip" for source and "text" otherwise. Any other
        * member throws a TypeError, and in a bounds object STATUS_INVALID_ARGUMENT.
        */
       build(options) {
@@ -1945,7 +1945,7 @@ export async function loadTextPolicy(wasmSource, options = {}) {
     },
     /**
      * `{ explanation, nextStep }` for a rule ID, a reason ID such as a finding reason's `id`, or a
-     * `review@1` reason; null for an ID this module does not know, such as one from a later
+     * `review` reason; null for an ID this module does not know, such as one from a later
      * release: show the ID as it is.
      */
     explain(id) {
@@ -1967,7 +1967,7 @@ export async function loadTextPolicy(wasmSource, options = {}) {
      * `inspect(edition, input, options, { encoding, rules, packs, occurrences,
      * occurrencesPerFeature, characters, skipPlainWhitespace, scalars })`. Experimental: the
      * result has the format `INSPECTION_FORMAT`. Scalar properties and scripts are always
-     * counted. `rules` names the rules whose matches are counted, such as `["controls@1"]`; null
+     * counted. `rules` names the rules whose matches are counted, such as `["controls"]`; null
      * (the default) counts every rule and `[]` none. `packs` (true unless false) also counts each
      * pack's repertoire matches. Each rule and pack counted runs a matcher over the text. The
      * detail counts keep that many occurrences in all and of each feature, that many characters
@@ -1983,7 +1983,7 @@ export async function loadTextPolicy(wasmSource, options = {}) {
       return rt.inspect(edition, input, options, request);
     },
     /**
-     * Classify what in `input` deserves a reader's attention with `review@1`, under the installed
+     * Classify what in `input` deserves a reader's attention with `review`, under the installed
      * `edition`, with no policy: `review(edition, input, options, { encoding, medium, shown })`.
      * Experimental: the result has the format `INSPECTION_FORMAT`. `medium` is "string" (the
      * default), where a leading U+FEFF is hidden spacing, or "file", where it is the file's

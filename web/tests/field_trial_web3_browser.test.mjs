@@ -47,7 +47,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     await viewport(1280);
     await open();
 
-    // I5, G-p2a: prose@1 accepts the look-alike link, and neither card shows green beside the warning.
+    // I5, G-p2a: prose accepts the look-alike link, and neither card shows green beside the warning.
     await click('[data-role="field-btn"][data-field-id="prose@1"]');
     await type(CYRILLIC_LINK);
     await settled("Accepted unchanged; the review still warns: 1", "Accepted; the review still warns: 1");
@@ -91,7 +91,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     // G-3b: with no policy, the override's card says how the text is stored and displayed.
     await click('[data-role="field-btn"][data-field-id="none"]');
     await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'No field policy selected'`, "no policy");
-    assert.deepEqual(await readAll('[data-role="review-warning"][data-reason="direction-override"] [data-role="review-note"]'), [
+    assert.deepEqual(await readAll('[data-role="review-warning"][data-reason="review:direction-override"] [data-role="review-note"]'), [
       'Stored as "gnp.exe", but most viewers display it as "exe.png".',
     ]);
     assert.equal(await read('[data-role="active-line-label"], .itd-active-line-label'), "Logical order (as stored)");
@@ -99,7 +99,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     // A single character after the override reads the same either way, so there is no sentence.
     await type("Invoice from \u202Ey");
     await cdp.waitFor(`() => document.querySelector('[data-role="review-detail"]')?.textContent.startsWith('15 characters') && document.querySelector('[data-role="review-warning"]') !== null`, "the one-character override");
-    assert.equal(await read('[data-role="review-warning"][data-reason="direction-override"] [data-role="review-note"]'), null);
+    assert.equal(await read('[data-role="review-warning"][data-reason="review:direction-override"] [data-role="review-note"]'), null);
 
     // G-9b: chip text is at least 12 px, measured on every chip a dense text draws.
     await type(`a\tb${"\u200B".repeat(150)}x\u202Ey\u0003`);
@@ -157,7 +157,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
 
     // A length limit makes the preset modified, in every label, as text-inspect says.
     await cdp.send("Page.navigate", { url: "about:blank" });
-    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/text-policy/#label@1:any:utf16=..4` });
+    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/text-policy/#label:any:utf16=..4` });
     await cdp.waitFor(`() => document.querySelector('[data-role="review-headline"]')?.textContent === 'Nothing to inspect yet'`, "the limited label");
     await type("Hello");
     await cdp.waitFor(`() => document.querySelector('[data-role="decision-policy"]')?.textContent === 'Single-line label, modified:'`, "the modified label");

@@ -1,18 +1,18 @@
-# Coverage audit for edition u18.0.0-e18.0-cldr49-r1
+# Coverage audit for edition u18.0r1
 
 Every one of the 1,112,064 Unicode scalar values has exactly one `General_Category`, one raw `Script` and a nonempty `Script_Extensions` set. Every population that inspection reports now has a reviewed disposition, which the gate re-checks against the engine on each commit. The gaps that remain are listed under [Deferred](#deferred). Fullwidth lookalikes, mixed digit sets and a Braille blank inside a word pass every preset today.
 
 ## How the audit works
 
-`text-inspect facts --inventory` inspects every scalar value as a one-scalar text and writes [inventory.json](inventory.json). Each scalar feature gets a population of scalar values with the feature. Each rule, pack and exemption gets its singleton population: the scalars it reports when the scalar is the whole text. For a rule that looks only at the scalar, such as `controls@1`, that is the rule's whole population. For a contextual rule such as `invisibles@1` it describes only the scalar on its own, since the same scalar can pass or match next to other text. Each population is stored with its count, its number of ranges and a fingerprint. The fingerprint is the SHA-256 of its range listing, one `START..END` line per range in uppercase hexadecimal.
+`text-inspect facts --inventory` inspects every scalar value as a one-scalar text and writes [inventory.json](inventory.json). Each scalar feature gets a population of scalar values with the feature. Each rule, pack and exemption gets its singleton population: the scalars it reports when the scalar is the whole text. For a rule that looks only at the scalar, such as `controls`, that is the rule's whole population. For a contextual rule such as `invisibles` it describes only the scalar on its own, since the same scalar can pass or match next to other text. Each population is stored with its count, its number of ranges and a fingerprint. The fingerprint is the SHA-256 of its range listing, one `START..END` line per range in uppercase hexadecimal.
 
 The gate holds the audit in four ways. The test `committed_inventory_is_reproducible` regenerates the inventory and compares it byte for byte. `category_script_and_extension_counts_match_the_ucd_files` recounts categories, scripts and script extensions from the pinned UCD files with its own parser. The catalogue checker recomputes each relation in [dispositions.toml](../dispositions.toml) from the inventory. It also fails when a population or catalogue rule lacks a disposition, when a cited test is missing, or when a deferred predicate becomes inspectable. [Inventory test](../../tests/coverage_inventory.rs) · [Catalogue checker](../../../scripts/check-policy-catalogue.py)
 
-To list a population's ranges, pass its ID: `text-inspect facts --ranges prop/gc/Cf@1`. After a Unicode or definition change, regenerate the inventory, review its diff and run the checker with `--write` to update the tables below.
+To list a population's ranges, pass its ID: `text-inspect facts --ranges prop/gc/Cf`. After a Unicode or definition change, regenerate the inventory, review its diff and run the checker with `--write` to update the tables below.
 
 ```sh
 cargo run --release --locked -p text-policy --bin text-inspect -- facts --inventory \
-  > text-policy/coverage/u18.0.0-e18.0-cldr49-r1/inventory.json
+  > text-policy/coverage/u18.0r1/inventory.json
 uv run --offline --no-project python -I scripts/check-policy-catalogue.py --write
 ```
 
@@ -23,7 +23,7 @@ uv run --offline --no-project python -I scripts/check-policy-catalogue.py --writ
 | --- | ---: |
 | Scalar values | 1,112,064 |
 | Assigned (General_Category other than Cn) | 310,341 |
-| Unassigned (Cn), matched by `unassigned@1` | 801,723 |
+| Unassigned (Cn), matched by `unassigned` | 801,723 |
 | Noncharacters, part of Cn | 66 |
 | `Class::Unassigned`: Cn without noncharacters | 801,657 |
 | Private use (Co) | 137,468 |
@@ -36,7 +36,7 @@ uv run --offline --no-project python -I scripts/check-policy-catalogue.py --writ
 
 ## Classes
 
-The crate's `Class` vocabulary names the scalars that inspection observations describe. Each class has the same population as one inspection feature except `Class::Unassigned`. It leaves out the 66 noncharacters, which are unassigned (`Cn`) and which `unassigned@1` matches, so inspection reports them as `prop/Noncharacter_Code_Point@1` rather than as a separate class.
+The crate's `Class` vocabulary names the scalars that inspection observations describe. Each class has the same population as one inspection feature except `Class::Unassigned`. It leaves out the 66 noncharacters, which are unassigned (`Cn`) and which `unassigned` matches, so inspection reports them as `prop/Noncharacter_Code_Point` rather than as a separate class.
 
 <!-- BEGIN TABLE: coverage-classes -->
 | Class | Name | Scalars | Same population as |
@@ -58,7 +58,7 @@ The crate's `Class` vocabulary names the scalars that inspection observations de
 
 ## What each rule matches alone
 
-Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match nothing alone. The exemptions are empty by definition, because only a neighbour can supply their context. A pack row counts the scalars the pack refuses on their own.
+Rules whose matches depend on neighbours, such as `repeated-spaces`, match nothing alone. The exemptions are empty by definition, because only a neighbour can supply their context. A pack row counts the scalars the pack refuses on their own.
 
 <!-- BEGIN TABLE: coverage-singletons -->
 | Feature | Scalars alone | Ranges | Largest categories |

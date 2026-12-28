@@ -17,7 +17,7 @@ type Failure = (Range<usize>, EncodingErrorKind);
 
 /// A policy that accepts any valid text unchanged, handling a leading byte-order mark as `bom`.
 fn accept_all(bom: BomMode) -> Policy {
-    PolicyBuilder::new(Edition::U18_0_2026)
+    PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .bom(bom)
         .build()
@@ -105,7 +105,7 @@ fn input_constructors_metadata_and_from_impls() {
     {
         use text_policy::inspection::{InspectionOutcome, InspectionRequest, inspect};
         let unpaired = [b'a', 0x00, 0x3D, 0xD8, b'b', 0x00];
-        let request = InspectionRequest::new(Edition::U18_0_2026).unwrap();
+        let request = InspectionRequest::new(Edition::U18).unwrap();
         let InspectionOutcome::InvalidEncoding(failure, ingress) =
             inspect(Input::utf16_le_bytes(&unpaired), &request, &OPTIONS).unwrap()
         else {
@@ -275,7 +275,7 @@ fn bom_swapped_double_and_text_preservation() {
 
 /// A signature directly before `#!` is never consumed, in any byte encoding: the system runs a
 /// script with the interpreter it names only when its first bytes are `#!`, so the U+FEFF stays
-/// text, which source@1 refuses. Anywhere else one signature is consumed and a second is text.
+/// text, which source refuses. Anywhere else one signature is consumed and a second is text.
 #[test]
 fn a_signature_before_a_shebang_stays_text() {
     let strip = BomMode::StripEncodedSignature;
@@ -304,8 +304,8 @@ fn a_signature_before_a_shebang_stays_text() {
         OPTIONS,
     );
     assert_eq!((text.as_ref(), signature), ("\u{FEFF}#!", Some(0..3)));
-    let source = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(text_policy::PresetId::SOURCE_V1)
+    let source = PolicyBuilder::new(Edition::U18)
+        .preset(text_policy::PresetId::SOURCE)
         .build()
         .unwrap();
     assert_eq!(source.bom(), strip);
@@ -313,15 +313,15 @@ fn a_signature_before_a_shebang_stays_text() {
         .admit(Input::utf8_bytes(b"\xEF\xBB\xBF#!/bin/sh\n"), &OPTIONS)
         .unwrap()
     else {
-        panic!("a signature before #! passed source@1");
+        panic!("a signature before #! passed source");
     };
     assert_eq!(
         refused.violations().first().unwrap().reason(),
         &Reason::Rule {
-            id: RuleId::INVISIBLES_V1,
+            id: RuleId::INVISIBLES,
             kind: text_policy::MatchKind::Scalar {
                 scalar: '\u{FEFF}',
-                classes: Edition::U18_0_2026.classes('\u{FEFF}'),
+                classes: Edition::U18.classes('\u{FEFF}'),
             },
         }
     );
@@ -360,7 +360,7 @@ fn a_signature_before_a_shebang_stays_text() {
     );
 
     // `transform::clean` uses the same invalid-encoding signature rule as `Policy::admit`.
-    let recipe = text_policy::transform::Recipe::new(Edition::U18_0_2026, vec![]).unwrap();
+    let recipe = text_policy::transform::Recipe::new(Edition::U18, vec![]).unwrap();
     let Err(text_policy::transform::TransformError::InvalidEncoding(err, ingress)) =
         text_policy::transform::clean(
             &recipe,
@@ -377,10 +377,10 @@ fn a_signature_before_a_shebang_stays_text() {
 
 #[test]
 fn supplementary_scalar_attributes_to_its_utf16_code_units() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .bom(BomMode::StripEncodedSignature)
-        .action(RuleId::EMOJI_V1, Action::Reject)
+        .action(RuleId::EMOJI, Action::Reject)
         .build()
         .unwrap();
     let refusal_location = |input: Input<'_>| match profile.admit(input, &OPTIONS).unwrap() {
@@ -392,7 +392,7 @@ fn supplementary_scalar_attributes_to_its_utf16_code_units() {
             assert!(matches!(
                 violation.reason(),
                 Reason::Rule {
-                    id: RuleId::EMOJI_V1,
+                    id: RuleId::EMOJI,
                     ..
                 }
             ));
@@ -521,7 +521,7 @@ fn caps_give_errors_not_encoding_failures() {
         use text_policy::inspection::{
             FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
         };
-        let request = InspectionRequest::new(Edition::U18_0_2026)
+        let request = InspectionRequest::new(Edition::U18)
             .unwrap()
             .features(FeatureSelection::PROPERTIES);
         let complete = |input: Input<'_>, output: u64| {

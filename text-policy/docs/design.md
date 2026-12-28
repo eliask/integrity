@@ -10,7 +10,9 @@
 | `Err(OperationError::Capacity { resource, limit })` | The call needed more output or storage than its cap | Publish nothing; no decision was made |
 | `Err(OperationError::AllocationFailed)` or `Err(OperationError::Internal)` | An allocation or an internal check failed | Publish nothing; no decision was made |
 
-Admission runs strict decoding, each repair the policy selects with that repair's structural checks, a check of the candidate the repairs leave, canonical normalization (NFC) when the policy repairs `non-nfc@1`, and a check of the output. It stops at the first check that fails and reports every violation there; it never repairs or normalizes a refused text to look for more. In `InputTooLarge`, `limit` is the input cap and `size` the input's length in bytes, an `Option<u64>` that is `None` only when the caller stopped reading past the cap. [Refusals](../spec/core-1.md#refusals)
+Admission runs strict decoding, each repair the policy selects with that repair's structural checks, a check of the candidate the repairs leave, canonical normalization (NFC) when the policy repairs `non-nfc`, and a check of the output. It stops at the first check that fails and reports every violation there; it never repairs or normalizes a refused text to look for more. In `InputTooLarge`, `limit` is the input cap and `size` the input's length in bytes, an `Option<u64>` that is `None` only when the caller stopped reading past the cap. [Refusals](../spec/core-1.md#refusals)
+
+**Exact where stored, floating where typed.** Stored, compared and machine-read names (pins, JSON, JSONL, SARIF, digests, vectors and `from_id`) are exact: every rule and pack carries `@N`, and every edition is `u<major>.<minor>r<rev>` (for example `emoji@1`, `u18.0r1`). Names typed or read by people (short forms, CLI flags, presets, debugger inputs, `--edition`, human text output and Rust constants such as `RuleId::EMOJI`) float to the latest version this build has; when a v2 ships, `RuleId::EMOJI` moves to it and `RuleId::EMOJI_V1` is added for version 1. Letting a bare name mean version 1 forever repeats Finlex's mistake, where `foolaw` returns the original enactment while `foolaw@yyyymmdd` names a version, so readers silently get stale text. [Policy string 1](../spec/policy-string-1.md)
 
 ## What borrows what
 
@@ -40,13 +42,13 @@ Every range is half-open and zero-based. Ranges into the text the caller holds a
 
 ## Read repairs made over several passes
 
-Each repair rule runs as its own pass, in a fixed order from `cr@1` to `non-nfc@1`, and adjacent edits of one pass are one repair. Here `label@1` gets a name pasted after a no-break space, a zero-width space and another no-break space, with a no-break space inside the name:
+Each repair rule runs as its own pass, in a fixed order from `cr` to `non-nfc`, and adjacent edits of one pass are one repair. Here `label` gets a name pasted after a no-break space, a zero-width space and another no-break space, with a no-break space inside the name:
 
 ```rust
 use text_policy::{Admission, Attribution, Edition, Options, PolicyBuilder, PresetId};
 
-let label = PolicyBuilder::new(Edition::U18_0_2026)
-    .preset(PresetId::LABEL_V1)
+let label = PolicyBuilder::new(Edition::U18)
+    .preset(PresetId::LABEL)
     .build()?;
 // Call `.refuse_hidden_deletions()` after `.preset(...)` (and before explicit `.action(...)` overrides)
 // to turn hidden-character deletion repairs into refusals while keeping substituting and
@@ -54,7 +56,7 @@ let label = PolicyBuilder::new(Edition::U18_0_2026)
 // to freeze the policy.
 let original = "\u{00A0}\u{200B}\u{00A0}Ada\u{00A0}Lovelace";
 let Admission::Pass(accepted) = label.admit(original, &Options::for_max_input(1024))? else {
-    unreachable!("label@1 accepts this name");
+    unreachable!("label accepts this name");
 };
 assert_eq!(accepted.as_str(), "Ada Lovelace");
 
@@ -73,13 +75,13 @@ for repair in accepted.repairs() {
 ```
 
 ```text
-paste-debris@1 replaced bytes 2..5 of its pass's input with ""; from ["\u{200b}"]; survives as None
-space-variants@1 replaced bytes 0..4 of its pass's input with "  "; from ["\u{a0}", "\u{a0}"]; survives as None
-space-variants@1 replaced bytes 7..9 of its pass's input with " "; from ["\u{a0}"]; survives as Some(" ")
-outer-whitespace@1 replaced bytes 0..2 of its pass's input with ""; from ["\u{a0}", "\u{a0}"]; survives as None
+paste-debris replaced bytes 2..5 of its pass's input with ""; from ["\u{200b}"]; survives as None
+space-variants replaced bytes 0..4 of its pass's input with "  "; from ["\u{a0}", "\u{a0}"]; survives as None
+space-variants replaced bytes 7..9 of its pass's input with " "; from ["\u{a0}"]; survives as Some(" ")
+outer-whitespace replaced bytes 0..2 of its pass's input with ""; from ["\u{a0}", "\u{a0}"]; survives as None
 ```
 
-`paste-debris@1` deleted the zero-width space, which brought the two no-break spaces together, so `space-variants@1` replaced them in one repair whose source is disjoint: bytes `0..2` and `5..7` of the original, with the deleted space between them. `outer-whitespace@1` then trimmed that replacement, and its source is the same two ranges. A deletion never survives, and the two spaces `space-variants@1` wrote did not survive either; `surviving()` returning `None` does not by itself mean that nothing survived.
+`paste-debris` deleted the zero-width space, which brought the two no-break spaces together, so `space-variants` replaced them in one repair whose source is disjoint: bytes `0..2` and `5..7` of the original, with the deleted space between them. `outer-whitespace` then trimmed that replacement, and its source is the same two ranges. A deletion never survives, and the two spaces `space-variants` wrote did not survive either; `surviving()` returning `None` does not by itself mean that nothing survived.
 
 Replay the passes in order, applying each pass's `before` ranges to that pass's input without shifting them, to rebuild the accepted text. Replay checks reconstruction, not authorization: only evaluating the policy again shows that these were the repairs it authorizes. text-policy does not move a caller's own ranges, such as mentions or links, through repairs; the records give each pass's replaced ranges and replacements, which is what carrying a range through them needs. [Repair replay](../spec/core-1.md#repair-replay) · [Provenance and surviving spans](../spec/core-1.md#provenance-and-surviving-spans)
 
@@ -90,15 +92,15 @@ Pass JavaScript, Java or Windows strings as `Input::utf16_units`. Original locat
 ```rust
 use text_policy::{Admission, Attribution, Edition, Input, Location, OffsetUnit, Options, PolicyBuilder, PresetId};
 
-let label = PolicyBuilder::new(Edition::U18_0_2026)
-    .preset(PresetId::LABEL_V1)
+let label = PolicyBuilder::new(Edition::U18)
+    .preset(PresetId::LABEL)
     .build()?;
 // The emoji takes two code units, the no-break space one.
 let units: Vec<u16> = "\u{1F600}\u{00A0}Ada".encode_utf16().collect();
 let caps = Options::for_max_input(2 * 1024); // 1,024 code units
 
 let Admission::Pass(accepted) = label.admit(Input::utf16_units(&units), &caps)? else {
-    unreachable!("label@1 accepts this name");
+    unreachable!("label accepts this name");
 };
 assert_eq!(accepted.ingress().offset_unit(), OffsetUnit::Utf16Units);
 assert_eq!(accepted.as_str(), "\u{1F600} Ada");
@@ -112,7 +114,7 @@ assert_eq!(&accepted.as_str()[4..5], " ");
 // The same text with a direction control is refused, located in code units too.
 let units: Vec<u16> = "\u{1F600}\u{202E}Ada".encode_utf16().collect();
 let Admission::Refuse(refused) = label.admit(Input::utf16_units(&units), &caps)? else {
-    unreachable!("label@1 refuses U+202E");
+    unreachable!("label refuses U+202E");
 };
 assert_eq!(refused.violations()[0].location(), Location::Exact(2..3));
 ```
@@ -126,23 +128,23 @@ A refusal holds every violation at the check that failed: exact counts for each 
 ```rust
 use text_policy::{Admission, CheckPoint, Edition, Location, Options, PolicyBuilder, PresetId, RuleId, Subject};
 
-let prose = PolicyBuilder::new(Edition::U18_0_2026)
-    .preset(PresetId::PROSE_V1)
+let prose = PolicyBuilder::new(Edition::U18)
+    .preset(PresetId::PROSE)
     .build()?;
 let draft = "Total: 12\u{0003} EUR\r\n"; // END OF TEXT, a control, pasted into a draft
 let caps = Options::for_max_input(4096).with_diagnostic(true);
 
 let Admission::Refuse(refused) = prose.admit(draft, &caps)? else {
-    unreachable!("prose@1 refuses U+0003");
+    unreachable!("prose refuses U+0003");
 };
 assert_eq!(refused.at(), CheckPoint::Candidate);
 assert_eq!(refused.total(), 1);
-assert_eq!(refused.count(Subject::Rule(RuleId::CONTROLS_EXCEPT_LF_V1)), 1);
+assert_eq!(refused.count(Subject::Rule(RuleId::CONTROLS_EXCEPT_LF)), 1);
 let first = &refused.violations()[0];
 assert_eq!(first.location(), Location::Exact(9..10)); // bytes of `draft`
-println!("{}", first.reason().describe(prose.edition())); // controls-except-lf@1 matched END OF TEXT
+println!("{}", first.reason().describe(prose.edition())); // controls-except-lf matched END OF TEXT
 
-// The diagnostic is the text the failing check saw: here the candidate, after `cr@1`
+// The diagnostic is the text the failing check saw: here the candidate, after `cr`
 // repaired the line ending. It still holds the control. Log it; never publish it.
 let diagnostic = refused.diagnostic().expect("asked for, and within the output cap");
 assert_eq!(diagnostic.at(), CheckPoint::Candidate);
@@ -153,21 +155,21 @@ The diagnostic looks like a cleaned-up draft, but it is text the policy refused.
 
 ### Tell the person what to do
 
-To show a refusal to the person who typed the text, group it with `refused.findings(policy.edition())`, which is experimental: one `Finding` per location, where the record can list several violations for one character. A zero width space in a name that rejects `paste-debris@1` is one finding with three reasons, not three problems. Each finding gives its location in the input's units, its primary reason (the first in catalogue order) and the others, the character with its Unicode name, and `explanation()`, a sentence on what was found and one on what to do from the shared catalogue. `refused.checks_not_run(&policy)` names the checks of the policy that the refusal never reached, because admission stops at the first stage that fails, so a form can say that length was not checked yet instead of implying the text meets it. A check appears only when the policy has it: `repairs` only when a later repair pass did not run, `rules` only with a rejected rule or a pack, `normalization` only when the policy repairs `non-nfc@1`, and `limits` only with a length bound. An empty set means nothing the policy checks was skipped:
+To show a refusal to the person who typed the text, group it with `refused.findings(policy.edition())`, which is experimental: one `Finding` per location, where the record can list several violations for one character. A zero width space in a name that rejects `paste-debris` is one finding with three reasons, not three problems. Each finding gives its location in the input's units, its primary reason (the first in catalogue order) and the others, the character with its Unicode name, and `explanation()`, a sentence on what was found and one on what to do from the shared catalogue. `refused.checks_not_run(&policy)` names the checks of the policy that the refusal never reached, because admission stops at the first stage that fails, so a form can say that length was not checked yet instead of implying the text meets it. A check appears only when the policy has it: `repairs` only when a later repair pass did not run, `rules` only with a rejected rule or a pack, `normalization` only when the policy repairs `non-nfc`, and `limits` only with a length bound. An empty set means nothing the policy checks was skipped:
 
 ```rust
 use text_policy::{Admission, Check, Edition, LimitBounds, Options, PolicyBuilder, PresetId, Unit, catalogue};
 
-let name = PolicyBuilder::new(Edition::U18_0_2026)
-    .preset(PresetId::LABEL_V1)
+let name = PolicyBuilder::new(Edition::U18)
+    .preset(PresetId::LABEL)
     .limit(Unit::Graphemes, LimitBounds { min: Some(1), max: Some(20) })
     .build()?;
 let typed = "Al\u{202E}ice and a long tail of text"; // a direction override, and 30 graphemes
 let Admission::Refuse(refused) = name.admit(typed, &name.options_for_input(1024))? else {
-    unreachable!("label@1 refuses U+202E");
+    unreachable!("label refuses U+202E");
 };
 let findings = refused.findings(name.edition());
-assert_eq!(findings.len(), 1); // bidi-controls@1 and invisibles@1 at bytes 2..5
+assert_eq!(findings.len(), 1); // bidi-controls and invisibles at bytes 2..5
 let finding = findings.get(0).expect("one finding");
 let explanation = finding.explanation().expect("a reason");
 println!("{} at {:?}: {}", finding.name().unwrap_or_default(), finding.location(), explanation.explanation);
@@ -229,7 +231,7 @@ use text_policy::{Edition, Options};
 
 // A TAB, 150 zero-width spaces and a right-to-left override, from a file, showing 2 locations.
 let text = format!("a\tb{}x\u{202E}y", "\u{200B}".repeat(150));
-let request = ReviewRequest::new(Edition::U18_0_2026, Medium::File)?.shown(2);
+let request = ReviewRequest::new(Edition::U18, Medium::File)?.shown(2);
 let ReviewOutcome::Complete(review) = review(text.as_str(), &request, &Options::for_max_input(4096))? else {
     unreachable!("valid UTF-8");
 };
@@ -264,7 +266,7 @@ A match is classified in its context, so real writing passes without a warning:
 
 Direction marks, U+2800, U+FFFC, controls, TAB and U+FEFF are classified from their scalar facts, whichever rule matches them, so moving a scalar between rules does not change its class. The other reasons come from the rules in `RULES`.
 
-A location is the matches that overlap, a run of tag characters, a run of variation selectors, or a run of consecutive tabs. Line-leading ASCII space, tab, and mixed space/tab indentation followed by content on the same line is treated as layout indentation and omitted from `repeated-spaces` and `tab` locations (raw `repeated-spaces@1` rule match counts stay unchanged).
+A location is the matches that overlap, a run of tag characters, a run of variation selectors, or a run of consecutive tabs. Line-leading ASCII space, tab, and mixed space/tab indentation followed by content on the same line is treated as layout indentation and omitted from `repeated-spaces` and `tab` locations (raw `repeated-spaces` rule match counts stay unchanged).
 
 When a text follows one repetitive layout convention throughout, review summarizes it once in `layout_conventions` with exact counts and keeps at most `LAYOUT_DEPARTURES_KEPT` (8) contiguous 1-based inclusive departing line ranges (`start_line..=end_line`) in bounded memory on a single stream. `departures.total` counts all departing lines, and `departures.truncated` is true when the lines covered by the kept ranges are fewer than `total`. A line is a sequence of scalars terminated by LF (`U+000A`) or CRLF (`U+000D` `U+000A`), or by end of input when at least one scalar follows the last line break (`total_lines = crlf_lines + lf_lines + (column > 1)` at EOF):
 
@@ -278,7 +280,7 @@ A location's detail gives its extent in the input's units, its 1-based line and 
 
 `write_json(out, &request, &result, ascii)` writes the one JSON form the command, the debugger and the extension read, for every verdict. It always has `classification` (`review@1`), `edition` (`id` and `digest`), `format` (`inspection-experimental-3`, the tag every inspection result carries), `medium` and `outcome`. A completed review adds `classes`, `counts`, `ingress`, `layout_conventions`, `locations` (`items`, `total`, `truncated`), `reasons` (each with its class, label and count), `rules` and `warnings`; a review that gave no result adds `error`, `limit` and, for invalid input, `location`. [`review` in review.rs](../src/inspection/review.rs) · [Tests](../tests/review.rs)
 
-To count what a text contains instead, `inspection::inspect(input, &request, &caps)` counts what a text contains under one edition, with no policy and no repairs: its lengths, a count for each feature of the edition's vocabulary (general categories, character classes, scripts, each selected rule's matches, each pack's failures and the exemptions of `invisibles@1`), and one entry per distinct `Script_Extensions` value. It needs the default `anatomy` feature: without it, `InspectionRequest::new` returns `BuildError::FeatureDisabled` naming `anatomy`. Detail is kept only on request, bounded by counts, and never changes a count:
+To count what a text contains instead, `inspection::inspect(input, &request, &caps)` counts what a text contains under one edition, with no policy and no repairs: its lengths, a count for each feature of the edition's vocabulary (general categories, character classes, scripts, each selected rule's matches, each pack's failures and the exemptions of `invisibles`), and one entry per distinct `Script_Extensions` value. It needs the default `anatomy` feature: without it, `InspectionRequest::new` returns `BuildError::FeatureDisabled` naming `anatomy`. Detail is kept only on request, bounded by counts, and never changes a count:
 
 ```rust
 use text_policy::inspection::{
@@ -290,8 +292,8 @@ use text_policy::{Edition, Options, RuleId};
 // Written for one format; a release that changes the format changes this tag.
 assert_eq!(INSPECTION_FORMAT, "inspection-experimental-3");
 
-let request = InspectionRequest::new(Edition::U18_0_2026)?
-    .features(FeatureSelection::PROPERTIES.with_rule(RuleId::INVISIBLES_V1))
+let request = InspectionRequest::new(Edition::U18)?
+    .features(FeatureSelection::PROPERTIES.with_rule(RuleId::INVISIBLES))
     .detail(DetailRequest::NONE.occurrences(100, 10).scalars(2));
 let text = "pay\u{200C}pal"; // a zero-width non-joiner inside a Latin word
 let InspectionOutcome::Complete(inspection) = inspect(text, &request, &Options::for_max_input(4096))? else {
@@ -300,7 +302,7 @@ let InspectionOutcome::Complete(inspection) = inspect(text, &request, &Options::
 let invisibles = inspection
     .features()
     .iter()
-    .find(|feature| feature.kind() == FeatureKind::Rule(RuleId::INVISIBLES_V1))
+    .find(|feature| feature.kind() == FeatureKind::Rule(RuleId::INVISIBLES))
     .expect("selected");
 assert_eq!(invisibles.count(), 1);
 assert_eq!(inspection.occurrences().items()[0].location(), 3..6); // bytes of `text`

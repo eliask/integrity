@@ -18,7 +18,7 @@ const VECTORS = JSON.parse(
   fs.readFileSync(path.join(REPO_ROOT, "text-policy/spec/vectors/vectors.json"), "utf8"),
 ).policy_strings;
 const PINNED = /^tp1:[a-z0-9.-]+:[^:]+(:[^:]+)?:[0-9a-f]{16}$/;
-const PROSE_ANY = VECTORS.short["prose@1:any"].pinned;
+const PROSE_ANY = VECTORS.short["prose:any"].pinned;
 const PROSE_LATIN = VECTORS.valid["prose-latin"].string;
 
 // What a reader of the page sees of the policy, and what the address bar holds.
@@ -95,7 +95,7 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     };
     const setRule = async (ruleId, action) => {
       await cdp.evaluate(`(() => {
-        const sel = document.querySelector('select[data-rule-id="${ruleId}"]');
+        const sel = document.querySelector('select[data-rule-id="${ruleId}@1"]');
         sel.value = '${action}';
         sel.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
@@ -151,9 +151,9 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     assert.equal(preset.field, "prose@1");
     assert.deepEqual(
       [preset.label, preset.repertoire, preset.limits, preset.bom, preset.edition],
-      ["Multiline prose", "Any writing system", "No limit", "Checked as text", "u18.0.0-e18.0-cldr49-r1"],
+      ["Multiline prose", "Any writing system", "No limit", "Checked as text", "u18.0r1"],
     );
-    measure("preset link (prose@1, any writing system)", preset.href);
+    measure("preset link (prose, any writing system)", preset.href);
 
     // A pinned link with packs and a limit: restored as it is, URL untouched.
     const label = VECTORS.valid["label-latin-greek-max-80"];
@@ -182,7 +182,7 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     await checkSizes("restored");
 
     // A short-form link: resolved and rewritten to the pinned form. The `+` between packs survives.
-    const short = VECTORS.short["label@1:greek-text@1+latin-text@1:graphemes=..80"];
+    const short = VECTORS.short["label:greek-text+latin-text:graphemes=..80"];
     assert.match(short.short, /\+/);
     const opened = await open(short.short, "short link");
     assert.equal(opened.hash, `#${short.pinned}`);
@@ -224,11 +224,11 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
       "tp2 link",
     );
     const edition = VECTORS.invalid["edition-unsupported"].string;
-    const otherEdition = await expectRefused(edition, /^Edition is not supported by this build\. At: u19\.0\.0-e19\.0-cldr50-r1$/, "other edition");
+    const otherEdition = await expectRefused(edition, /^Edition is not supported by this build\. At: u19\.0r1$/, "other edition");
     // Never opened under this build's edition: the reader is told which edition it has.
     assert.equal(
       otherEdition.linkErrorEditions,
-      "This debugger has only edition u18.0.0-e18.0-cldr49-r1. To check text with the link's edition, open the link in a debugger that has it.",
+      "This debugger has only edition u18.0r1. To check text with the link's edition, open the link in a debugger that has it.",
     );
 
     // Reset clears the refusal and the link: the page is back to no field policy.
@@ -248,7 +248,7 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     assert.equal(chosen.verdict, "Accepted unchanged");
     assert.equal(chosen.policyString, PROSE_ANY);
     // The command that checks files with this policy: a preset as it is is named, as the CLI does.
-    assert.match(chosen.stringPart, /Equivalent command: text-inspect --policy prose@1 FILE/);
+    assert.match(chosen.stringPart, /Equivalent command: text-inspect --policy prose FILE/);
     // The reader learns what the edition is and that the string and the link keep it.
     assert.match(chosen.stringPart, /Both name the Unicode edition, the character data the policy checks with/);
 
@@ -264,7 +264,7 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     assert.equal(packs.repertoire, "Latin text");
 
     // An edited preset: a rule edit makes the policy the preset, modified, and the link follows.
-    await setRule("emoji@1", "reject");
+    await setRule("emoji", "reject");
     await cdp.waitFor("() => location.hash.includes(',emoji@1=reject,')", "rule edit");
     await settle("rule edit");
     const edited = await read();
@@ -272,17 +272,17 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     assert.match(edited.policyString, PINNED);
     assert.equal(edited.label, "Multiline prose, modified");
     assert.equal(edited.field, "prose@1", "the preset stays the starting point");
-    measure("edited preset (prose@1 with Latin, emoji refused)", edited.href);
+    measure("edited preset (prose with Latin, emoji refused)", edited.href);
     await checkSizes("edited");
 
     // Editing back to the preset's exact expansion names the preset again.
-    await setRule("emoji@1", "permit");
+    await setRule("emoji", "permit");
     await cdp.waitFor(`() => location.hash === ${JSON.stringify(`#${PROSE_LATIN}`)}`, "edit back");
     await settle("edit back");
     const back = await read();
     assert.equal(back.policyString, PROSE_LATIN);
     assert.equal(back.label, "Multiline prose");
-    measure("edited back to the exact expansion (prose@1 with Latin)", back.href);
+    measure("edited back to the exact expansion (prose with Latin)", back.href);
 
     // Editing the fragment applies the policy it names, or refuses it in place.
     await cdp.evaluate(`location.hash = ${JSON.stringify(short.short)}`);

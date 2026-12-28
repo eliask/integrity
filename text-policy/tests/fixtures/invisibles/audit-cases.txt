@@ -1,11 +1,11 @@
 # Invisible and format characters in context: the audit's cases with their sources, each
 # legitimate spelling paired with a nearby case that does not qualify. Expected outcomes are
 # written by hand from the reviewed decisions and are never regenerated from the implementation;
-# tests/reference_tables.rs checks them under unrestricted prose@1, label@1 and source@1 and then
+# tests/reference_tables.rs checks them under unrestricted prose, label and source and then
 # renders docs/legitimate-invisibles.md from them.
 #
 # Columns, separated by |:
-#   id | kind | pair | group | use | source | code points | prose@1 | label@1 | source@1 | later
+#   id | kind | pair | group | use | source | code points | prose | label | source | later
 # kind, the evidence for the spelling: documented (supported by the cited standard or
 #   orthographic source), practice (independently corroborated real use with its function
 #   verified; independent sources, not sentence counts, so one translation team's corpus is not

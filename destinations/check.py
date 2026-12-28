@@ -49,6 +49,14 @@ SHOWN_AS = str.maketrans({"\u00a0": " ", "\u2011": "-", "\u00ad": "-"})
 ROUTES = ("direct", "form", "client")
 COMPONENT_KINDS = ("baseline", "text-policy", "broken")
 RULE_ID = re.compile(r"[a-z][a-z0-9-]*@[0-9]")
+CATALOGUE_IDS = frozenset(
+    entry["id"].split("@", 1)[0]
+    for section in ("rules", "packs", "fields")
+    for entry in tomllib.loads((ROOT / "text-policy/catalogue.toml").read_text(encoding="utf-8")).get(section, [])
+)
+BARE_RULE_ID = re.compile(
+    r"\b(?:" + "|".join(re.escape(i) for i in sorted(CATALOGUE_IDS, key=len, reverse=True) if "-" in i) + r")\b"
+)
 # Characters escaped in tables because a reader cannot see them or tell them from another.
 LOOK_ALIKE = {0x115F, 0x1160, 0x2010, 0x2011, 0x2800, 0x3164, 0xFFA0}
 
@@ -80,6 +88,13 @@ def load_suite(directory=SUITE):
         if RULE_ID.search(text) or "text-policy" in text.lower():
             raise SuiteError(f"{path.name}: a case states what the reader needs and names no rule or library")
         experiments.append(tomllib.loads(text))
+        parsed = experiments[-1]
+        prose = [parsed.get("title", ""), parsed.get("question", ""), parsed.get("why", "")]
+        for case in parsed.get("case", []):
+            for key in ("intent", "description", "note", "refusal_because"):
+                prose.append(case.get(key, ""))
+        if any(BARE_RULE_ID.search(s) for s in prose if isinstance(s, str)):
+            raise SuiteError(f"{path.name}: a case states what the reader needs and names no rule or library")
     validate(suite, experiments)
     return suite, experiments
 

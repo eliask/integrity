@@ -719,9 +719,9 @@ mod tests {
         }
     }
 
-    /// Every finding of `input` under `label@1` with `paste-debris@1` rejected, in words.
+    /// Every finding of `input` under `label` with `paste-debris` rejected, in words.
     fn words(input: Input<'_>) -> Vec<Result<String, DescribeError>> {
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         let policy = PolicyBuilder::new(edition)
             .preset(crate::PresetId::from_id("label@1").unwrap())
             .action(RuleId::from_id("paste-debris@1").unwrap(), Action::Reject)
@@ -805,7 +805,7 @@ mod tests {
 
     #[test]
     fn the_words_name_a_character_as_the_labels_do() {
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         let policy = PolicyBuilder::new(edition)
             .preset(crate::PresetId::from_id("label@1").unwrap())
             .build()
@@ -843,7 +843,7 @@ mod tests {
     /// private use, unassigned code points and spaces other than U+0020.
     #[test]
     fn the_excerpt_escapes_the_whole_safety_set() {
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         let data = edition.unicode();
         for c in (0..=0x10FFFFu32).filter_map(char::from_u32) {
             let classes = data.scalar_classes(c);
@@ -880,7 +880,7 @@ mod tests {
     }
 
     fn edition_classes_nonempty(c: char) -> bool {
-        !Edition::U18_0_2026.classes(c).is_empty()
+        !Edition::U18.classes(c).is_empty()
     }
 
     #[test]
@@ -895,7 +895,7 @@ mod tests {
     #[test]
     fn another_input_is_refused() {
         let text = "Jo\u{200B}hn";
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         let policy = PolicyBuilder::new(edition)
             .preset(crate::PresetId::from_id("label@1").unwrap())
             .action(RuleId::from_id("paste-debris@1").unwrap(), Action::Reject)

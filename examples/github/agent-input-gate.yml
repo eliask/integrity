@@ -1,14 +1,14 @@
 # Check the text an agent job will read before the agent runs, and give the agent exactly the
 # checked text. An issue, comment or pull request body can carry instructions a reviewer cannot
-# see, in tag characters or invisible characters; source@1 refuses them, with direction controls
-# and terminal controls. The policy is source@1:any:bom=text, source@1 reading a leading U+FEFF
+# see, in tag characters or invisible characters; source refuses them, with direction controls
+# and terminal controls. The policy is source:any:bom=text, source reading a leading U+FEFF
 # as text, so it is refused like any other: the agent reads the files as text, not as files with
 # an encoding signature.
 #
-# source@1 also refuses some ordinary writing, which issue authors may use:
+# source also refuses some ordinary writing, which issue authors may use:
 # - direction marks (U+200E, U+200F, U+061C), which Arabic, Hebrew and Persian text uses beside
 #   numbers and Latin names; to accept them and still refuse direction controls, use
-#   --policy-string source@1:any:bom=text,direction-marks@1=permit;
+#   --policy-string source:any:bom=text,direction-marks=permit;
 # - a zero width non-joiner before a space or at the end of a word, as Persian and Kannada text
 #   can have, a soft hyphen and an interior U+FEFF, which are refused as invisible characters.
 #
@@ -59,7 +59,7 @@ jobs:
           printf '%s' "$TITLE" > title.txt
           printf '%s' "$BODY" > body.txt
           printf '%s' "$COMMENT" > comment.txt
-          text-inspect --policy-string source@1:any:bom=text --format github \
+          text-inspect --policy-string source:any:bom=text --format github \
             title.txt body.txt comment.txt
       # Runs only when the check passed. The policy changes nothing and reads every byte as
       # text, so these files are the checked values byte for byte.

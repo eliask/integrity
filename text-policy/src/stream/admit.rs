@@ -845,7 +845,7 @@ pub(crate) enum WholeOutcome {
     Refuse(crate::Refused, Vec<Violation>),
 }
 
-static EMPTY_PASS: Pass = Pass::new(RuleId::CR_V1);
+static EMPTY_PASS: Pass = Pass::new(RuleId::CR);
 
 impl AdmitSink for WholeSink<'_> {
     type OutGuard<'p> = ();
@@ -1548,7 +1548,7 @@ impl<'w> StreamSink<'w> {
         }
         if repair_nfc && let Some(slot) = passes.get_mut(len) {
             *slot = Some(StreamPassState::new(
-                RuleId::NON_NFC_V1,
+                RuleId::NON_NFC,
                 options.kept_repairs_cap,
             ));
             len += 1;
@@ -2249,7 +2249,7 @@ impl PrelimStage {
         let Some(repair) = PrelimRepair::new(edition, rule, start_mode) else {
             return false;
         };
-        let needs_seg = rule != RuleId::CR_V1;
+        let needs_seg = rule != RuleId::CR;
         *slot = Some(Self {
             repair,
             state: StageState {
@@ -2768,7 +2768,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
                 }
                 self.sink.on_pass_edit(
                     NFC_STAGE_ID,
-                    RuleId::NON_NFC_V1,
+                    RuleId::NON_NFC,
                     in_start,
                     in_end,
                     out_start,
@@ -2822,7 +2822,7 @@ impl<'p, S: AdmitSink> PipelineTail<'p, S> {
         self.sink.on_candidate_keep(s);
 
         // If candidate refused, stop feeding NonNfcRepair and output immediately (bounds 2M
-        // combining marks under prose@1 / label@1 in O(1)!).
+        // combining marks under prose / label in O(1)!).
         if self.sink.has_candidate_refusal()
             || self.cand_dispatcher.has_guaranteed_excessive_marks()
         {
@@ -3029,9 +3029,9 @@ fn bypass_stage<S: AdmitSink>(
             };
         seg.push_keep(s, ch.encode_utf8(&mut buf), acct, &mut on_conflict)?;
     }
-    // `line-end-whitespace@1` reseeds its mark check from the prefix even after it has edited.
+    // `line-end-whitespace` reseeds its mark check from the prefix even after it has edited.
     if stage.state.needs_seg
-        && (!stage.state.any_edit || rule == RuleId::LINE_END_WHITESPACE_V1)
+        && (!stage.state.any_edit || rule == RuleId::LINE_END_WHITESPACE)
         && stage.state.prefix_b.starts_cluster_props(facts.props)
     {
         stage.state.prefix_cluster_start = s;
@@ -3105,7 +3105,7 @@ fn run_stage<S: AdmitSink>(
         &mut on_conflict,
     )?;
     state.ctx.advance(ch, facts.is_mark(), stage_start);
-    // Once `line-end-whitespace@1` has edited, its output no longer tracks the prefix of its
+    // Once `line-end-whitespace` has edited, its output no longer tracks the prefix of its
     // input, so the prefix it reseeds from on waking comes from its own mark check whenever it
     // goes idle.
     if state.any_edit
@@ -3601,7 +3601,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         let mut enabled_prelim_mask = 0u16;
         for rule in self.tail.policy.plan().prelim_repairs() {
             enabled_prelim_mask |= prelim_bit(rule);
-            if rule == RuleId::PASTE_DEBRIS_V1 {
+            if rule == RuleId::PASTE_DEBRIS {
                 self.paste_debris = Some(PasteDebrisRepair::new(edition, start_mode));
             }
             if let Some(slot) = self.stages.get_mut(self.stages_len)
@@ -3759,11 +3759,11 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         Ok(())
     }
 
-    /// Bulk saturated fast path for multi-line single-line-policy (`label@1`) inputs after
+    /// Bulk saturated fast path for multi-line single-line-policy (`label`) inputs after
     /// `candidate_violations` is saturated. Consumes ASCII `0x20..=0x7E`, `'\n'`, `'\t'`, and
     /// certified 2-byte `0xC3` Latin-1, stopping at a whitespace byte (`'\n'`, `' '`, `'\t'`)
     /// preceded by safe state and followed by an ASCII graphic byte so `active_state_mask == 0`
-    /// and `outer-whitespace@1` is exact. Returns `(consumed, scanned)`.
+    /// and `outer-whitespace` is exact. Returns `(consumed, scanned)`.
     /// `skim_entry` receives `skim_entry_word()` if this evaluates it, for the caller to reuse.
     fn try_bulk_saturated_label(
         &mut self,
@@ -3796,14 +3796,14 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             return (0, 1);
         }
         use crate::Action;
-        if policy.action(RuleId::CONTROLS_V1) != Action::Permit
-            || policy.action(RuleId::LINE_END_WHITESPACE_V1) != Action::Permit
+        if policy.action(RuleId::CONTROLS) != Action::Permit
+            || policy.action(RuleId::LINE_END_WHITESPACE) != Action::Permit
         {
             return (0, 1);
         }
         let post_mask = self.tail.cand_post_mask;
-        if policy.action(RuleId::LINE_BREAKS_V1) != Action::Reject
-            || (post_mask & matchers::rule_bit(RuleId::LINE_BREAKS_V1)) != 0
+        if policy.action(RuleId::LINE_BREAKS) != Action::Reject
+            || (post_mask & matchers::rule_bit(RuleId::LINE_BREAKS)) != 0
         {
             return (0, 1);
         }
@@ -3815,10 +3815,10 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         if open_word.is_some_and(|bw| bw.failed || bw.sg != crate::compiled_skim::SG_LATIN) {
             return (0, 1);
         }
-        let rej_rs = policy.action(RuleId::REPEATED_SPACES_V1) == Action::Reject
-            && (post_mask & matchers::rule_bit(RuleId::REPEATED_SPACES_V1)) == 0;
-        let rej_ctrl = policy.action(RuleId::CONTROLS_EXCEPT_LF_V1) == Action::Reject
-            && (post_mask & matchers::rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1)) == 0;
+        let rej_rs = policy.action(RuleId::REPEATED_SPACES) == Action::Reject
+            && (post_mask & matchers::rule_bit(RuleId::REPEATED_SPACES)) == 0;
+        let rej_ctrl = policy.action(RuleId::CONTROLS_EXCEPT_LF) == Action::Reject
+            && (post_mask & matchers::rule_bit(RuleId::CONTROLS_EXCEPT_LF)) == 0;
         let latin1_ok = certs.latin1_c3;
 
         let bytes = rest.as_bytes();
@@ -3991,13 +3991,13 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         }
         self.tail
             .sink
-            .record_bulk_candidate_rule(RuleId::LINE_BREAKS_V1, safe_lf);
+            .record_bulk_candidate_rule(RuleId::LINE_BREAKS, safe_lf);
         self.tail
             .sink
-            .record_bulk_candidate_rule(RuleId::REPEATED_SPACES_V1, safe_rs);
+            .record_bulk_candidate_rule(RuleId::REPEATED_SPACES, safe_rs);
         self.tail
             .sink
-            .record_bulk_candidate_rule(RuleId::CONTROLS_EXCEPT_LF_V1, safe_ctrl);
+            .record_bulk_candidate_rule(RuleId::CONTROLS_EXCEPT_LF, safe_ctrl);
 
         let new_lead_offset = self.lead.offset.saturating_add(len_u64);
         self.lead.sync_boring_run(new_lead_offset, &tail_ctx);
@@ -4031,9 +4031,9 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
 
     /// Whether every stage and the candidate guards would pass a boring run through unchanged and
     /// come out of it in a state [`sync_state_boring_run`] can set: each repair holds nothing,
-    /// each grapheme check is settled, `non-nfc@1`'s repair holds at most a starter, and the only
-    /// guard with state is optionally `mixed-script-words@1` in a non-forked single-script or
-    /// Han/Kana word (or `blank@1` at offset 0).
+    /// each grapheme check is settled, `non-nfc`'s repair holds at most a starter, and the only
+    /// guard with state is optionally `mixed-script-words` in a non-forked single-script or
+    /// Han/Kana word (or `blank` at offset 0).
     #[inline(always)]
     fn skim_entry_word(&self) -> Option<Option<crate::compiled_skim::BoringWord>> {
         let entry = self.tail.cand_dispatcher.skim_entry_word()?;
@@ -4412,7 +4412,7 @@ fn init_stream_engine<'p, 'w, 'e>(
     let Some(cb) = cb_opt.take() else {
         return Err(Exhaustion::Internal);
     };
-    let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
+    let mut prelim_rules = [RuleId::CR; MAX_PRELIM];
     let mut prelim_len = 0usize;
     for rule in policy.plan().prelim_repairs() {
         if let Some(slot) = prelim_rules.get_mut(prelim_len) {
@@ -4488,7 +4488,7 @@ impl<'p, 'w> AdmitStream<'p, 'w> {
             } else {
                 Start::Input
             };
-            let mut prelim_rules = [RuleId::CR_V1; MAX_PRELIM];
+            let mut prelim_rules = [RuleId::CR; MAX_PRELIM];
             let mut prelim_len = 0usize;
             for rule in self.policy.plan().prelim_repairs() {
                 if let Some(slot) = prelim_rules.get_mut(prelim_len) {

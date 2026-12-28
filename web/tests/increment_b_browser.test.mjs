@@ -83,20 +83,20 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
   );
 
   const bidiCatalogue = {
-    fields: { "prose@1": { title: "Multiline prose" } },
-    rules: { "bidi-controls@1": { title: "Direction controls", supportsRepair: false } },
+    fields: { "prose": { title: "Multiline prose" } },
+    rules: { "bidi-controls": { title: "Direction controls", supportsRepair: false } },
   };
   assert.equal(
-    formatPolicyDifference("prose@1", { "bidi-controls@1": "permit" }, null, bidiCatalogue),
+    formatPolicyDifference("prose", { "bidi-controls": "permit" }, null, bidiCatalogue),
     "Multiline prose, plus Direction controls set to Permit",
   );
 
   let st = createInitialState();
   st = reduce(st, {
     type: "BOOTSTRAP_READY",
-    baseFieldId: "prose@1",
-    baseRules: { "bidi-controls@1": "reject", "invisibles@1": "reject" },
-    catalogueRules: { "bidi-controls@1": { supportsRepair: false } },
+    baseFieldId: "prose",
+    baseRules: { "bidi-controls": "reject", "invisibles": "reject" },
+    catalogueRules: { "bidi-controls": { supportsRepair: false } },
   });
   st = reduce(st, {
     type: "EVAL_STARTED",
@@ -104,9 +104,9 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
     example: { id: "bidi-override-filename", title: "F01" },
     specimen: createSpecimen({ kind: "bytes", data: f01Bytes }),
   });
-  st = reduce(st, { type: "POLICY_RULE_CHANGED", evalSeq: 3, ruleId: "bidi-controls@1", nextAction: "permit" });
+  st = reduce(st, { type: "POLICY_RULE_CHANGED", evalSeq: 3, ruleId: "bidi-controls", nextAction: "permit" });
   assert.equal(st.phase, "checking");
-  assert.equal(st.ruleOverrides["bidi-controls@1"], "permit");
+  assert.equal(st.ruleOverrides["bidi-controls"], "permit");
 
   // A delayed result for the old evalSeq must be dropped
   st = reduce(st, { type: "EVAL_SETTLED", evalSeq: 2, evaluationVm: { verdictKind: "pass" } });
@@ -426,7 +426,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       assert.match(denseGeom.rulesText, /Direction controls/);
       assert.match(denseGeom.rulesText, /Invisible characters/);
       assert.match(denseGeom.rulesText, /Hidden paste characters/);
-      // prose@1 keeps the no-break spaces, so no rule it selects affects them.
+      // prose keeps the no-break spaces, so no rule it selects affects them.
       assert.doesNotMatch(denseGeom.rulesText, /Look-alike spaces/);
       await capture(`increment-b-dense-${w}x${h}`);
     }

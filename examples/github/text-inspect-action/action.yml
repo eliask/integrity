@@ -13,7 +13,7 @@ name: text-inspect
 description: Fail a pull request that adds hidden characters, direction controls or terminal controls.
 inputs:
   policy:
-    description: A preset or a policy file. Empty means .text-policy as the base commit has it, else source@1.
+    description: A preset or a policy file. Empty means .text-policy as the base commit has it, else source.
     default: ''
   base:
     description: The commit to compare with. Empty means the pull request's base.
@@ -48,7 +48,7 @@ runs:
         # the same bytes, the check names that one, so the commands it prints run in a clone.
         policy=$POLICY
         if [ -z "$policy" ]; then
-          policy=source@1
+          policy=source
           if git cat-file -e "$BASE:.text-policy" 2>/dev/null; then
             policy="$RUNNER_TEMP/base.text-policy"
             git show "$BASE:.text-policy" > "$policy"

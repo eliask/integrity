@@ -12,7 +12,7 @@
 //! [`Vocabulary::feature_digest`] identifies the exact vocabulary, so a consumer trained on one
 //! edition's features cannot silently read another's.
 //!
-//! [`review`] classifies what deserves a reader's attention in a text: the `review@1` warning
+//! [`review`] classifies what deserves a reader's attention in a text: the `review` warning
 //! classification that the command's default inspection, the debugger and the extension share.
 
 use std::collections::BinaryHeap;
@@ -73,7 +73,7 @@ pub enum FeatureKind {
     Rule(RuleId),
     /// Completed matches of the repertoire matcher with exactly this pack selected.
     Repertoire(PackId),
-    /// Format or default-ignorable scalars that `invisibles@1` passes because of their context.
+    /// Format or default-ignorable scalars that `invisibles` passes because of their context.
     InvisiblesExemption(InvisibleExemption),
 }
 
@@ -138,7 +138,7 @@ impl fmt::Display for FeatureKind {
             Self::InvisiblesExemption(exemption) => write!(
                 out,
                 "exempt/{}/{}",
-                RuleId::INVISIBLES_V1.as_str(),
+                RuleId::INVISIBLES.as_str(),
                 exemption.id()
             ),
         }
@@ -190,7 +190,7 @@ pub struct Feature {
 }
 
 impl Feature {
-    /// Stable identifier, such as `prop/gc/Cf@1`, `script/scx/Thai@1` or `rule/invisibles@1`.
+    /// Stable identifier, such as `prop/gc/Cf`, `script/scx/Thai` or `rule/invisibles`.
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -267,7 +267,7 @@ impl Vocabulary {
                 });
             }
         }
-        if let Err(error) = check_rule_feature(RuleId::INVISIBLES_V1) {
+        if let Err(error) = check_rule_feature(RuleId::INVISIBLES) {
             for exemption in InvisibleExemption::ALL {
                 unavailable.push(UnavailableFeature {
                     id: FeatureKind::InvisiblesExemption(exemption).to_string(),
@@ -347,7 +347,7 @@ impl FeatureSelection {
         packs: false,
     };
 
-    /// Also count `rule`'s matches, and for `invisibles@1` its exemptions.
+    /// Also count `rule`'s matches, and for `invisibles` its exemptions.
     #[must_use]
     pub fn with_rule(mut self, rule: RuleId) -> Self {
         if let Some(slot) = self.rules.get_mut(rule.index()) {
@@ -378,7 +378,7 @@ impl FeatureSelection {
         match kind {
             FeatureKind::Rule(rule) => self.has_rule(rule),
             FeatureKind::Repertoire(_) => self.packs,
-            FeatureKind::InvisiblesExemption(_) => self.has_rule(RuleId::INVISIBLES_V1),
+            FeatureKind::InvisiblesExemption(_) => self.has_rule(RuleId::INVISIBLES),
             _ => true,
         }
     }
@@ -818,7 +818,7 @@ impl Layout {
             }
         }
         let mut exemptions = [None; InvisibleExemption::ALL.len()];
-        if check_rule_feature(RuleId::INVISIBLES_V1).is_ok() {
+        if check_rule_feature(RuleId::INVISIBLES).is_ok() {
             for exemption in InvisibleExemption::ALL {
                 if let Some(slot) = exemptions.get_mut(exemption.index()) {
                     *slot = Some(len);
@@ -1126,7 +1126,7 @@ struct Occurrences {
 }
 
 /// A kept occurrence, ordered by its feature's place in the vocabulary and then by when its
-/// matcher reported it. Each matcher reports in text order, but `invisibles@1` reports the
+/// matcher reported it. Each matcher reports in text order, but `invisibles` reports the
 /// exemptions, which come last in the vocabulary, during its own run.
 struct Kept {
     feature: usize,

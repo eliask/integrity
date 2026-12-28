@@ -6,6 +6,6 @@
   name: text-inspect
   description: Refuse direction controls, hidden characters, tag text and terminal controls.
   entry: text-inspect --skip-binary
-  args: [--policy, source@1, --]
+  args: [--policy, source, --]
   language: system
   types: [text]

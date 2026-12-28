@@ -1,4 +1,4 @@
-# FLORES-200 dev and devtest, archive SHA-256 b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6; facts under u18.0.0-e18.0-cldr49-r1.
+# FLORES-200 dev and devtest, archive SHA-256 b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6; facts under u18.0r1.
 variety	ace_Arab	2009
 variety	ace_Latn	2009
 variety	acm_Arab	2009
@@ -204,19 +204,19 @@ variety	zho_Hant	2009
 variety	zsm_Latn	2009
 variety	zul_Latn	2009
 feature	ace_Arab	rule/direction-marks@1	39	44
-feature	ace_Arab	exempt/invisibles@1/joining-zwnj	96	124
+feature	ace_Arab	exempt/invisibles/joining-zwnj	96	124
 feature	afr_Latn	rule/space-variants@1	1	1
 feature	ajp_Arab	rule/direction-marks@1	5	8
 feature	aka_Latn	rule/space-variants@1	1	1
 feature	apc_Arab	rule/direction-marks@1	2	2
 feature	arz_Arab	rule/space-variants@1	1	1
 feature	asm_Beng	rule/space-variants@1	17	17
-feature	asm_Beng	exempt/invisibles@1/virama-joiner	9	10
+feature	asm_Beng	exempt/invisibles/virama-joiner	9	10
 feature	awa_Deva	rule/space-variants@1	11	14
 feature	bam_Latn	rule/space-variants@1	3	3
 feature	ban_Latn	rule/space-variants@1	11	11
 feature	bel_Cyrl	rule/space-variants@1	18	21
-feature	ben_Beng	exempt/invisibles@1/virama-joiner	6	6
+feature	ben_Beng	exempt/invisibles/virama-joiner	6	6
 feature	bjn_Latn	rule/space-variants@1	3	4
 feature	bul_Cyrl	rule/space-variants@1	10	22
 feature	cat_Latn	rule/space-variants@1	1	2
@@ -230,9 +230,9 @@ feature	fin_Latn	rule/space-variants@1	1	1
 feature	fon_Latn	rule/space-variants@1	1	1
 feature	fra_Latn	rule/space-variants@1	332	671
 feature	glg_Latn	rule/space-variants@1	63	88
-feature	hin_Deva	exempt/invisibles@1/virama-joiner	3	3
+feature	hin_Deva	exempt/invisibles/virama-joiner	3	3
 feature	hne_Deva	rule/space-variants@1	12	12
-feature	hne_Deva	exempt/invisibles@1/virama-joiner	93	106
+feature	hne_Deva	exempt/invisibles/virama-joiner	93	106
 feature	hrv_Latn	rule/space-variants@1	249	351
 feature	hun_Latn	rule/space-variants@1	13	16
 feature	ilo_Latn	rule/space-variants@1	31	34
@@ -240,46 +240,46 @@ feature	ind_Latn	rule/soft-hyphens@1	5	5
 feature	isl_Latn	rule/space-variants@1	1	1
 feature	kab_Latn	rule/space-variants@1	2	4
 feature	kam_Latn	rule/space-variants@1	1	1
-feature	kan_Knda	exempt/invisibles@1/virama-joiner	481	733
+feature	kan_Knda	exempt/invisibles/virama-joiner	481	733
 feature	kbp_Latn	rule/soft-hyphens@1	3	3
 feature	kbp_Latn	rule/space-variants@1	82	100
 feature	khk_Cyrl	rule/space-variants@1	28	30
-feature	khm_Khmr	exempt/invisibles@1/word-break-zwsp	1299	16629
-feature	lao_Laoo	exempt/invisibles@1/word-break-zwsp	1	1
+feature	khm_Khmr	exempt/invisibles/word-break-zwsp	1299	16629
+feature	lao_Laoo	exempt/invisibles/word-break-zwsp	1	1
 feature	ltg_Latn	rule/space-variants@1	1	2
 feature	ltz_Latn	rule/space-variants@1	322	511
 feature	lus_Latn	rule/space-variants@1	4	7
 feature	lvs_Latn	rule/space-variants@1	232	309
-feature	mal_Mlym	exempt/invisibles@1/virama-joiner	407	632
-feature	mar_Deva	exempt/invisibles@1/virama-joiner	44	45
-feature	mar_Deva	exempt/invisibles@1/indic-ligature-control	20	21
-feature	min_Arab	exempt/invisibles@1/joining-zwnj	7	8
+feature	mal_Mlym	exempt/invisibles/virama-joiner	407	632
+feature	mar_Deva	exempt/invisibles/virama-joiner	44	45
+feature	mar_Deva	exempt/invisibles/indic-ligature-control	20	21
+feature	min_Arab	exempt/invisibles/joining-zwnj	7	8
 feature	mlt_Latn	rule/space-variants@1	105	132
-feature	mni_Beng	exempt/invisibles@1/virama-joiner	4	4
+feature	mni_Beng	exempt/invisibles/virama-joiner	4	4
 feature	mos_Latn	rule/space-variants@1	26	35
-feature	mya_Mymr	exempt/invisibles@1/virama-joiner	1	1
+feature	mya_Mymr	exempt/invisibles/virama-joiner	1	1
 feature	nno_Latn	rule/space-variants@1	36	40
 feature	npi_Deva	rule/space-variants@1	2	2
-feature	npi_Deva	exempt/invisibles@1/virama-joiner	66	69
+feature	npi_Deva	exempt/invisibles/virama-joiner	66	69
 feature	nus_Latn	rule/space-variants@1	1	2
-feature	ory_Orya	exempt/invisibles@1/virama-joiner	248	356
-feature	pbt_Arab	exempt/invisibles@1/joining-form-zwj	1	1
-feature	pes_Arab	exempt/invisibles@1/joining-zwnj	1437	3349
-feature	prs_Arab	exempt/invisibles@1/joining-zwnj	49	74
+feature	ory_Orya	exempt/invisibles/virama-joiner	248	356
+feature	pbt_Arab	exempt/invisibles/joining-form-zwj	1	1
+feature	pes_Arab	exempt/invisibles/joining-zwnj	1437	3349
+feature	prs_Arab	exempt/invisibles/joining-zwnj	49	74
 feature	rus_Cyrl	rule/space-variants@1	2	2
 feature	sag_Latn	rule/space-variants@1	3	5
-feature	san_Deva	exempt/invisibles@1/virama-joiner	1	1
-feature	shn_Mymr	exempt/invisibles@1/word-break-zwsp	30	40
+feature	san_Deva	exempt/invisibles/virama-joiner	1	1
+feature	shn_Mymr	exempt/invisibles/word-break-zwsp	30	40
 feature	sin_Sinh	rule/space-variants@1	8	9
-feature	sin_Sinh	exempt/invisibles@1/virama-joiner	1336	2666
+feature	sin_Sinh	exempt/invisibles/virama-joiner	1336	2666
 feature	slk_Latn	rule/space-variants@1	24	37
 feature	slv_Latn	rule/space-variants@1	17	22
 feature	snd_Arab	rule/direction-marks@1	1	1
 feature	tat_Cyrl	rule/space-variants@1	7	13
-feature	tel_Telu	exempt/invisibles@1/virama-joiner	284	438
+feature	tel_Telu	exempt/invisibles/virama-joiner	284	438
 feature	tgk_Cyrl	rule/soft-hyphens@1	1	1
 feature	tgl_Latn	rule/soft-hyphens@1	3	3
-feature	tha_Thai	exempt/invisibles@1/word-break-zwsp	5	8
+feature	tha_Thai	exempt/invisibles/word-break-zwsp	5	8
 feature	tsn_Latn	rule/space-variants@1	8	10
 feature	uig_Arab	rule/direction-marks@1	5	5
 feature	ukr_Cyrl	rule/space-variants@1	2	2

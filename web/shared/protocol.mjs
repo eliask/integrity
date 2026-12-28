@@ -532,7 +532,7 @@ function validateCompiledPolicy(policy, label = "policy") {
     if (bounds.min !== undefined) assertIndex(bounds.min, `${label}.limits.${unit}.min`);
     if (bounds.max !== undefined) assertIndex(bounds.max, `${label}.limits.${unit}.max`);
   }
-  assertEnum(policy.bom, ["text", "strip-encoded-signature"], "unknown-bom-mode", `${label}.bom`);
+  assertEnum(policy.bom, ["text", "strip"], "unknown-bom-mode", `${label}.bom`);
   assertNonEmptyString(policy.edition, `${label}.edition`);
   return policy;
 }
@@ -854,7 +854,7 @@ const VALID_SUGGESTED_OPERATIONS = Object.freeze(["remove", "replace", "collapse
  */
 function validateSuggestion(suggestion, label) {
   assertPlainObject(suggestion, label);
-  if (suggestion.bom !== null) assertEnum(suggestion.bom, ["strip-encoded-signature", "text"], "invalid-shape", `${label}.bom`);
+  if (suggestion.bom !== null) assertEnum(suggestion.bom, ["strip", "text"], "invalid-shape", `${label}.bom`);
   assertEnum(suggestion.trial, VALID_SUGGESTION_TRIALS, "invalid-shape", `${label}.trial`);
   if (suggestion.recipe !== null) assertNonEmptyString(suggestion.recipe, `${label}.recipe`);
   for (const key of ["in_line", "manual", "names", "operations", "spelled"]) {
@@ -1068,7 +1068,7 @@ function validateRequestOperation(op) {
       validateDebugBudget(op.budget, "operation.budget");
       return op;
     case "review":
-      // What in a specimen deserves attention under review@1, with no policy.
+      // What in a specimen deserves attention under review, with no policy.
       validateAnalysisKey(op.key, "operation.key");
       assertNonEmptyString(op.edition, "operation.edition");
       assertEnum(op.medium, ["file", "string"], "invalid-value", "operation.medium");
@@ -1163,7 +1163,7 @@ function validateResponseOperation(op, limits = PROTOCOL_LIMITS) {
 const VALID_REVIEW_OUTCOMES = Object.freeze(["clear", "attention", "invalid", "not-evaluated", "stopped"]);
 
 /**
- * A review@1 result as text-policy writes it: its classification, edition, format and outcome,
+ * A review result as text-policy writes it: its classification, edition, format and outcome,
  * and for a completed review the counts, the shown locations and the reasons.
  */
 function validateReview(review, label = "operation.review") {

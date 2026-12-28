@@ -1,6 +1,6 @@
 // Run after scripts/build-extension.py: these tests load the packaged engine and WebAssembly
 // module from target/extension, the files the extension ships. Every decision about the text is
-// the engine's review@1 review; these tests check that the extension shows it faithfully.
+// the engine's review review; these tests check that the extension shows it faithfully.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -179,7 +179,7 @@ test("a copied text's one trailing line feed is not outer whitespace", () => {
   assert.deepEqual(reasons(view), []);
   assert.equal(view.loud, false);
   // A second one is.
-  assert.deepEqual(reasons(check("First paragraph.\n\n").view), [["outer-whitespace", 1]]);
+  assert.deepEqual(reasons(check("First paragraph.\n\n").view), [["review:outer-whitespace", 1]]);
 });
 
 test("moderator samples: each warns with the right place first", async () => {
@@ -236,7 +236,7 @@ test("a right-to-left override says how the file name displays", async () => {
 test("counts are exact, and each item counts its places, so no footer counts the places drawn", async () => {
   const text = `${"​".repeat(150)}x‮`;
   const { view } = check(text);
-  assert.deepEqual(reasons(view), [["direction-override", 1], ["zero-width-space", 150]]);
+  assert.deepEqual(reasons(view), [["review:direction-override", 1], ["review:zero-width-space", 150]]);
   assert.equal(view.headline, "Direction override: U+202E RIGHT-TO-LEFT OVERRIDE");
   const { popup } = await copied(text);
   assert.ok(popup.includes("Hidden spacing (150)"), popup.join("\n"));
@@ -251,7 +251,7 @@ test("counts are exact, and each item counts its places, so no footer counts the
 
 test("a control comes before hidden spacing, whatever comes first in the text", () => {
   const { view } = check("pay​pal \u001B[2J");
-  assert.deepEqual(reasons(view), [["escape", 1], ["zero-width-space", 1]]);
+  assert.deepEqual(reasons(view), [["review:escape", 1], ["review:zero-width-space", 1]]);
   assert.match(view.headline, /^Escape character: U\+001B ESCAPE$/);
 });
 
@@ -259,20 +259,20 @@ test("direction marks describe at an edge or beside a space, and warn between le
   for (const text of ["שלום‏", "comment ‏ rlm in comment", "abc ؜def"]) {
     const { view } = check(text);
     assert.equal(view.loud, false, text);
-    assert.deepEqual(reasons(view)[0], ["direction-mark", 1], text);
+    assert.deepEqual(reasons(view)[0], ["review:direction-mark", 1], text);
     assert.equal(view.items[0].level, "quiet");
   }
   for (const text of ["ab‎cd", "1‏2", "ملف photo.png‏x.exe"]) {
     const { view } = check(text);
     assert.equal(view.loud, true, text);
-    assert.deepEqual(reasons(view)[0], ["direction-mark-in-word", 1], text);
+    assert.deepEqual(reasons(view)[0], ["review:direction-mark-in-word", 1], text);
   }
 });
 
 test("U+2800 warns as a blank substitute outside Braille, and is Braille text inside it", () => {
   const blank = check("ab⠀cd");
   assert.equal(blank.view.loud, true);
-  assert.deepEqual(reasons(blank.view), [["blank-substitute", 1]]);
+  assert.deepEqual(reasons(blank.view), [["review:blank-substitute", 1]]);
   assert.equal(check("⠀").view.loud, true);
   const braille = check("⠓⠑⠀⠺⠕");
   assert.equal(braille.view.loud, false);
@@ -282,17 +282,17 @@ test("U+2800 warns as a blank substitute outside Braille, and is Braille text in
 test("U+FFFC is an object placeholder warning", () => {
   const { view } = check("see ￼ here");
   assert.equal(view.loud, true);
-  assert.deepEqual(reasons(view), [["object-placeholder", 1]]);
+  assert.deepEqual(reasons(view), [["review:object-placeholder", 1]]);
 });
 
 test("ordinary typography and Persian non-joiners are described without a warning", () => {
   const typography = check("Area: 12 m², water is H₂O, and ℝ is the reals");
   assert.equal(typography.view.loud, false);
-  assert.deepEqual(reasons(typography.view), [["typography", 3]]);
+  assert.deepEqual(reasons(typography.view), [["review:typography", 3]]);
   assert.deepEqual(typography.view.items[0].samples.map((s) => s.drawn).sort(), ["²", "₂", "ℝ"].sort());
   const persian = check("می ‌روم");
   assert.equal(persian.view.loud, false);
-  assert.deepEqual(reasons(persian.view), [["boundary-non-joiner", 1]]);
+  assert.deepEqual(reasons(persian.view), [["review:boundary-non-joiner", 1]]);
   // A styled letter inside a word and a non-joiner in a Latin word still warn.
   assert.equal(check("p\u{1D41A}ypal").view.loud, true);
   assert.equal(check("pay‌pal").view.loud, true);
@@ -300,7 +300,7 @@ test("ordinary typography and Persian non-joiners are described without a warnin
 
 test("French no-break spaces are named in the headline, in the name style of every tool", () => {
   const { view } = check("Prix : 10 €, « oui »");
-  assert.deepEqual(reasons(view), [["space-variant", 4]]);
+  assert.deepEqual(reasons(view), [["review:space-variant", 4]]);
   assert.deepEqual(view.items[0].samples.map((s) => [s.label, s.name, s.count]), [["U+00A0", "NO-BREAK SPACE", 4]]);
   assert.equal(view.headline, "No warnings · Latin text · U+00A0 NO-BREAK SPACE ×4");
 });
@@ -308,7 +308,7 @@ test("French no-break spaces are named in the headline, in the name style of eve
 test("a copied string's leading U+FEFF is an invisible character", () => {
   const { view } = check("﻿# title");
   assert.equal(view.loud, true);
-  assert.deepEqual(reasons(view), [["invisible", 1]]);
+  assert.deepEqual(reasons(view), [["review:invisible", 1]]);
 });
 
 test("text is described by script", () => {
@@ -403,7 +403,7 @@ test("the paste box keeps the line endings of what was pasted", async () => {
   const pasted = spliceKeepingLineEndings("", 0, 0, "one\r\ntwo\r\n");
   assert.equal(pasted, "one\r\ntwo\r\n");
   assert.equal(textToCheck(asTextareaValue(pasted), pasted), pasted);
-  assert.deepEqual(reasons(check(pasted).view), [["line-ending", 2]]);
+  assert.deepEqual(reasons(check(pasted).view), [["review:line-ending", 2]]);
   assert.deepEqual(reasons(check(asTextareaValue(pasted)).view), []);
   // A second paste lands in the right place of a text that has CRLF before it.
   const second = spliceKeepingLineEndings(pasted, 4, 4, "X\r\n");
@@ -414,12 +414,12 @@ test("the paste box keeps the line endings of what was pasted", async () => {
 
 test("each item says what it means, and a warning what to do, in the engine catalogue's words", () => {
   const { view } = check("pay‮lad.exe and m²");
-  const override = view.items.find((item) => item.reason === "direction-override");
-  const words = tp.explain("direction-override");
+  const override = view.items.find((item) => item.reason === "review:direction-override");
+  const words = tp.explain("review:direction-override");
   assert.deepEqual([override.explanation, override.nextStep], [words.explanation, words.nextStep]);
   // A described item explains itself but asks for nothing.
-  const typography = view.items.find((item) => item.reason === "typography");
-  assert.equal(typography.explanation, tp.explain("typography").explanation);
+  const typography = view.items.find((item) => item.reason === "review:typography");
+  assert.equal(typography.explanation, tp.explain("review:typography").explanation);
   assert.equal(typography.nextStep, null);
 });
 

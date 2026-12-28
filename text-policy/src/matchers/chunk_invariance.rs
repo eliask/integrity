@@ -87,7 +87,7 @@ impl RecordedEvent {
 fn available_rules_mask(edition: Edition) -> u64 {
     let mut mask = FUSED_RULES_MASK;
     if !edition.unicode().has_emoji_data() {
-        mask &= !rule_bit(RuleId::EMOJI_V1);
+        mask &= !rule_bit(RuleId::EMOJI);
     }
     mask
 }
@@ -560,11 +560,11 @@ fn corpus_samples() -> Vec<(String, String)> {
 
     // Small text fixtures (<= 4 KiB UTF-8 prefix each).
     for name in [
-        "arabic-script@1.txt",
-        "cyrillic-text@1.txt",
-        "east-asian-text@1.txt",
-        "greek-text@1.txt",
-        "latin-text@1.txt",
+        "arabic-script.txt",
+        "cyrillic-text.txt",
+        "east-asian-text.txt",
+        "greek-text.txt",
+        "latin-text.txt",
         "preset-matrix.txt",
         "residual-choices.txt",
     ] {
@@ -623,13 +623,13 @@ fn build_restricted_repertoire() -> Option<Repertoire> {
         Some(set) => set.insert(pack),
     };
     if cfg!(feature = "pack-arabic-script") {
-        add_pack(PackId::ARABIC_SCRIPT_V1);
+        add_pack(PackId::ARABIC_SCRIPT);
     }
     if cfg!(feature = "pack-east-asian-text") {
-        add_pack(PackId::EAST_ASIAN_TEXT_V1);
+        add_pack(PackId::EAST_ASIAN_TEXT);
     }
     if cfg!(feature = "pack-latin-text") {
-        add_pack(PackId::LATIN_TEXT_V1);
+        add_pack(PackId::LATIN_TEXT);
     }
     let mut scalars = ScalarSet::empty();
     scalars
@@ -647,10 +647,10 @@ fn build_restricted_repertoire() -> Option<Repertoire> {
 
 #[test]
 fn chunk_invariance_pathological_all_rules_and_presets() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let inputs = pathological_inputs();
 
-    // Every single available core@1 rule individually under both Start::Input and Start::Later.
+    // Every single available core rule individually under both Start::Input and Start::Later.
     let available = available_rules_mask(edition);
     for (name, text) in &inputs {
         for &rule in RuleId::ALL {
@@ -671,9 +671,9 @@ fn chunk_invariance_pathological_all_rules_and_presets() {
         }
     }
 
-    // Presets (source@1, prose@1, label@1).
+    // Presets (source, prose, label).
     for (name, text) in &inputs {
-        for preset in [PresetId::SOURCE_V1, PresetId::PROSE_V1, PresetId::LABEL_V1] {
+        for preset in [PresetId::SOURCE, PresetId::PROSE, PresetId::LABEL] {
             let mask = rule_mask_from_table(edition, &preset.table());
             for start in [Start::Input, Start::Later] {
                 assert_chunk_invariant(
@@ -690,7 +690,7 @@ fn chunk_invariance_pathological_all_rules_and_presets() {
 
     // All available rules + restricted repertoire (delegated & non-delegated).
     if let Some(rep) = build_restricted_repertoire() {
-        let all_table = PresetId::LABEL_V1.table();
+        let all_table = PresetId::LABEL.table();
         for (del_name, delegated) in [
             ("delegated-label", DelegatedClasses::from_rules(&all_table)),
             ("delegated-none", DelegatedClasses::NONE),
@@ -713,17 +713,17 @@ fn chunk_invariance_pathological_all_rules_and_presets() {
 
 #[test]
 fn chunk_invariance_vectors_fixtures_and_corpora() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let samples = corpus_samples();
     assert!(!samples.is_empty(), "expected at least one corpus sample");
 
     let available = available_rules_mask(edition);
     let rep = build_restricted_repertoire();
-    let label_table = PresetId::LABEL_V1.table();
+    let label_table = PresetId::LABEL.table();
     let delegated_label = DelegatedClasses::from_rules(&label_table);
 
     for (name, text) in &samples {
-        for preset in [PresetId::SOURCE_V1, PresetId::PROSE_V1, PresetId::LABEL_V1] {
+        for preset in [PresetId::SOURCE, PresetId::PROSE, PresetId::LABEL] {
             let mask = rule_mask_from_table(edition, &preset.table());
             assert_chunk_invariant(
                 &format!("{name}/{}", preset.as_str()),
@@ -749,7 +749,7 @@ fn chunk_invariance_vectors_fixtures_and_corpora() {
 
 #[test]
 fn chunk_invariance_crosses_64kib_boundary() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let available = available_rules_mask(edition);
     // Mixed multi-byte/stateful block repeated past 64 KiB (bounded at ~70 KiB).
     let block = "alpha\u{00E9} \u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645} \
@@ -773,7 +773,7 @@ fn chunk_invariance_crosses_64kib_boundary() {
     assert!(s64k.len() >= 2, "expected at least two 64 KiB chunks");
 
     let rep = build_restricted_repertoire();
-    let label_table = PresetId::LABEL_V1.table();
+    let label_table = PresetId::LABEL.table();
     let delegated_label = DelegatedClasses::from_rules(&label_table);
     let rep_arg = rep.as_ref().map(|r| (r, delegated_label));
 

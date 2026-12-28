@@ -89,10 +89,10 @@
     <div class="row">
       <label for="policy-select">Policy:</label>
       <select id="policy-select">
-        <option value="prose-unrestricted">prose@1 (unrestricted)</option>
-        <option value="label-unrestricted">label@1 (unrestricted)</option>
-        <option value="prose-latin">prose@1 (latin-text@1)</option>
-        <option value="label-latin">label@1 (latin-text@1)</option>
+        <option value="prose-unrestricted">prose (unrestricted)</option>
+        <option value="label-unrestricted">label (unrestricted)</option>
+        <option value="prose-latin">prose (latin-text)</option>
+        <option value="label-latin">label (latin-text)</option>
       </select>
       <button type="button" id="run-btn">Admit and inspect</button>
     </div>
@@ -160,10 +160,10 @@
     let builtPolicies = new Map();
 
     const POLICY_OPTIONS = {
-      "prose-unrestricted": { preset: "prose@1", repertoire: "any" },
-      "label-unrestricted": { preset: "label@1", repertoire: "any" },
-      "prose-latin": { preset: "prose@1", repertoire: ["latin-text@1"] },
-      "label-latin": { preset: "label@1", repertoire: ["latin-text@1"] },
+      "prose-unrestricted": { preset: "prose", repertoire: "any" },
+      "label-unrestricted": { preset: "label", repertoire: "any" },
+      "prose-latin": { preset: "prose", repertoire: ["latin-text"] },
+      "label-latin": { preset: "label", repertoire: ["latin-text"] },
     };
 
     function escapeVisible(str) {

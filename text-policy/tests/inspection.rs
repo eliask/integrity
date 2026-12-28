@@ -16,7 +16,7 @@ use text_policy::{
 
 /// Every feature, keeping up to `spans` occurrences of each.
 fn plan(spans: usize) -> InspectionRequest {
-    InspectionRequest::new(Edition::U18_0_2026)
+    InspectionRequest::new(Edition::U18)
         .unwrap()
         .detail(DetailRequest::NONE.occurrences(usize::MAX, spans))
 }
@@ -177,7 +177,7 @@ fn a_trailing_whitespace_run_counts_once_per_rule() {
     ] {
         assert_eq!(spans(&inspection, rule), [(4, 8)], "{rule}");
     }
-    // U+1680 is excluded from line-end-whitespace@1 and outer-whitespace@1.
+    // U+1680 is excluded from line-end-whitespace and outer-whitespace.
     let ogham = inspect_text(&plan, "word \u{1680}\t");
     assert_eq!(spans(&ogham, "rule/repeated-spaces@1"), [(4, 9)]);
     for rule in ["rule/line-end-whitespace@1", "rule/outer-whitespace@1"] {
@@ -270,7 +270,7 @@ fn finding_spans(
     rule_or_pack: Result<RuleId, PackId>,
     text: &str,
 ) -> Option<BTreeSet<(usize, usize)>> {
-    let builder = PolicyBuilder::new(Edition::U18_0_2026);
+    let builder = PolicyBuilder::new(Edition::U18);
     let builder = match rule_or_pack {
         Ok(rule) => builder
             .action(rule, Action::Reject)
@@ -350,7 +350,7 @@ fn counts_do_not_depend_on_retained_spans() {
 }
 
 /// The occurrences kept within a cap are the first of the whole list, by feature in vocabulary
-/// order and then by location, although `invisibles@1` reports its exemptions, which come last,
+/// order and then by location, although `invisibles` reports its exemptions, which come last,
 /// before the rules after it run.
 #[test]
 fn kept_occurrences_are_the_first_by_feature_whatever_order_they_are_found_in() {
@@ -366,17 +366,17 @@ fn kept_occurrences_are_the_first_by_feature_whatever_order_they_are_found_in() 
             .collect()
     };
     let capped = |occurrences| {
-        InspectionRequest::new(Edition::U18_0_2026)
+        InspectionRequest::new(Edition::U18)
             .unwrap()
             .detail(DetailRequest::NONE.occurrences(occurrences, usize::MAX))
     };
     // Arabic letters joined across a non-joiner, three times, with a trailing space. The
-    // exemptions are reported before outer-whitespace@1 runs.
+    // exemptions are reported before outer-whitespace runs.
     let text = "\u{0628}\u{200C}\u{0628} ".repeat(3);
     let two = capped(2).features(
         FeatureSelection::PROPERTIES
-            .with_rule(RuleId::INVISIBLES_V1)
-            .with_rule(RuleId::OUTER_WHITESPACE_V1),
+            .with_rule(RuleId::INVISIBLES)
+            .with_rule(RuleId::OUTER_WHITESPACE),
     );
     let two = inspect_text(&two, &text);
     assert_eq!(
@@ -448,7 +448,7 @@ fn budgets_and_encoding_give_explicit_outcomes() {
 
 #[test]
 fn vocabulary_comes_from_the_rule_registry_and_edition_data() {
-    let plan = Vocabulary::new(Edition::U18_0_2026).unwrap();
+    let plan = Vocabulary::new(Edition::U18).unwrap();
     let rules: Vec<&str> = plan
         .features()
         .iter()
@@ -467,7 +467,7 @@ fn vocabulary_comes_from_the_rule_registry_and_edition_data() {
         ids.iter()
             .all(|id| id.bytes().all(|b| b.is_ascii_graphic()))
     );
-    let scripts = Edition::U18_0_2026.unicode().raw_scripts().count();
+    let scripts = Edition::U18.unicode().raw_scripts().count();
     let count_kind =
         |pred: fn(FeatureKind) -> bool| plan.features().iter().filter(|f| pred(f.kind())).count();
     assert_eq!(count_kind(|k| matches!(k, FeatureKind::Script(_))), scripts);
@@ -495,9 +495,7 @@ fn vocabulary_comes_from_the_rule_registry_and_edition_data() {
         at += manifest[at..].find(&needle).unwrap();
     }
     assert_eq!(
-        Vocabulary::new(Edition::U18_0_2026)
-            .unwrap()
-            .feature_digest(),
+        Vocabulary::new(Edition::U18).unwrap().feature_digest(),
         plan.feature_digest()
     );
     // The published corpus counts were made with this vocabulary, and the corpus report

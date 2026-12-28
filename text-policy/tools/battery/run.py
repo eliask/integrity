@@ -37,23 +37,23 @@ RUNNER = ROOT / "target/release/examples/battery_runner"
 
 # Preset names used in cases.json, and the policy each stands for.
 PRESETS = {
-    "prose": "prose@1:any",
-    "label": "label@1:any",
-    "source": "source@1:any",
-    # source@1 for right-to-left text, as policies.md recommends: direction marks pass.
-    "source-rtl": "source@1:any:direction-marks@1=permit",
-    "label-latin": "label@1:latin-text@1",
+    "prose": "prose:any",
+    "label": "label:any",
+    "source": "source:any",
+    # source for right-to-left text, as policies.md recommends: direction marks pass.
+    "source-rtl": "source:any:direction-marks=permit",
+    "label-latin": "label:latin-text",
 }
 # The packs a field for each language selects, where packs cover the language.
 LANGUAGE_PACKS = {
-    "eng": "latin-text@1",
-    "fra": "latin-text@1",
-    "vie": "latin-text@1",
-    "yor": "latin-text@1",
-    "rus": "cyrillic-text@1",
-    "ell": "greek-text@1",
-    "jpn": "east-asian-text@1+latin-text@1",
-    "kor": "east-asian-text@1+latin-text@1",
+    "eng": "latin-text",
+    "fra": "latin-text",
+    "vie": "latin-text",
+    "yor": "latin-text",
+    "rus": "cyrillic-text",
+    "ell": "greek-text",
+    "jpn": "east-asian-text+latin-text",
+    "kor": "east-asian-text+latin-text",
 }
 
 
@@ -79,21 +79,21 @@ def plan(cases, corpus):
     runs = []
     for record in corpus:
         lang, text = record["language"], record["text"].encode("utf-8")
-        policies = ["prose@1:any", "source@1:any"]
+        policies = ["prose:any", "source:any"]
         if lang in LANGUAGE_PACKS:
-            policies.append("prose@1:" + LANGUAGE_PACKS[lang])
+            policies.append("prose:" + LANGUAGE_PACKS[lang])
         for policy in policies:
             runs.append(("corpus", policy, lang, record["id"], text))
     for name in cases["names"]:
-        policies = ["label@1:any"]
+        policies = ["label:any"]
         if name["lang"] in LANGUAGE_PACKS:
-            policies.append("label@1:" + LANGUAGE_PACKS[name["lang"]])
+            policies.append("label:" + LANGUAGE_PACKS[name["lang"]])
         if "label-latin" in name.get("refuse", []) + name.get("pass", []):
             policies.append(PRESETS["label-latin"])
         for policy in policies:
             runs.append(("names", policy, name["lang"], name["id"], scalars(name)))
     for item in cases["japanese"]:
-        preset = "label@1" if item["kind"] == "label" else "prose@1"
+        preset = "label" if item["kind"] == "label" else "prose"
         for packs in ("any", LANGUAGE_PACKS["jpn"]):
             runs.append(("japanese", f"{preset}:{packs}", item["kind"], item["id"], scalars(item)))
     for sample in cases["samples"]:

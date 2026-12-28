@@ -547,7 +547,7 @@ impl<'i> Builder<'i> {
     }
 }
 
-/// The spaces `collapse-spaces` counts: U+0020, the width spaces `space-variants@1` turns into
+/// The spaces `collapse-spaces` counts: U+0020, the width spaces `space-variants` turns into
 /// one, and U+3000 IDEOGRAPHIC SPACE.
 const fn is_collapsed_space(c: char) -> bool {
     matches!(
@@ -557,8 +557,8 @@ const fn is_collapsed_space(c: char) -> bool {
 }
 
 /// What `collapse-spaces` takes into a run of spaces: the invisible characters that
-/// `paste-debris@1` and `soft-hyphens@1` delete beside a space. A U+200C directly before a
-/// combining mark is not among them, as `paste-debris@1` keeps it, nor a U+FEFF, which it deletes
+/// `paste-debris` and `soft-hyphens` delete beside a space. A U+200C directly before a
+/// combining mark is not among them, as `paste-debris` keeps it, nor a U+FEFF, which it deletes
 /// only at the start of the text.
 const fn is_deleted_beside_spaces(c: char) -> bool {
     matches!(c, '\u{00AD}' | '\u{200B}' | '\u{200C}' | '\u{2060}')

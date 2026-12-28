@@ -1,10 +1,10 @@
-//! Resumable, chunk-invariant streaming implementations of all 11 `core@1` repair rules plus
+//! Resumable, chunk-invariant streaming implementations of all 11 `core` repair rules plus
 //! `LineEndMarksCheck` and lazy `StreamingSegCheck`.
 //!
 //! Each repair machine emits [`RepairChunk`] events (`Keep`, `KeepRepeat`, `Edit`, `DeleteRepeat`)
 //! in strictly ascending input-offset order. Mandatory lookahead buffers for the non-constant
-//! cases (`non-nfc@1`, deferred `paste-debris@1` non-joiners, heterogeneous `line-end-whitespace@1`
-//! and `outer-whitespace@1`) are charged to [`Accounting`] before allocating and fail closed on
+//! cases (`non-nfc`, deferred `paste-debris` non-joiners, heterogeneous `line-end-whitespace`
+//! and `outer-whitespace`) are charged to [`Accounting`] before allocating and fail closed on
 //! capacity exhaustion.
 
 use std::ops::Range;
@@ -39,7 +39,7 @@ pub(crate) enum RepairChunk<'a> {
         count: u64,
     },
     /// Replacement of `in_start..in_end` with `replacement`. `prefix` and `suffix` are unchanged
-    /// edge byte lengths (nonzero only for `non-nfc@1`).
+    /// edge byte lengths (nonzero only for `non-nfc`).
     Edit {
         in_start: u64,
         in_end: u64,
@@ -269,45 +269,43 @@ pub(crate) fn prelim_trigger_mask(
         return 0;
     }
     let mut mask = 0u16;
-    if (enabled_prelim & prelim_bit(RuleId::CR_V1)) != 0 && cr_trigger(scalar) {
-        mask |= prelim_bit(RuleId::CR_V1);
+    if (enabled_prelim & prelim_bit(RuleId::CR)) != 0 && cr_trigger(scalar) {
+        mask |= prelim_bit(RuleId::CR);
     }
-    if (enabled_prelim & prelim_bit(RuleId::SOFT_HYPHENS_V1)) != 0 && is_soft_hyphen(scalar) {
-        mask |= prelim_bit(RuleId::SOFT_HYPHENS_V1);
+    if (enabled_prelim & prelim_bit(RuleId::SOFT_HYPHENS)) != 0 && is_soft_hyphen(scalar) {
+        mask |= prelim_bit(RuleId::SOFT_HYPHENS);
     }
-    if (enabled_prelim & prelim_bit(RuleId::DIRECTION_MARKS_V1)) != 0
-        && is_direction_mark_pub(scalar)
+    if (enabled_prelim & prelim_bit(RuleId::DIRECTION_MARKS)) != 0 && is_direction_mark_pub(scalar)
     {
-        mask |= prelim_bit(RuleId::DIRECTION_MARKS_V1);
+        mask |= prelim_bit(RuleId::DIRECTION_MARKS);
     }
-    if (enabled_prelim & prelim_bit(RuleId::PASTE_DEBRIS_V1)) != 0 && paste_debris_trigger(scalar) {
-        mask |= prelim_bit(RuleId::PASTE_DEBRIS_V1);
+    if (enabled_prelim & prelim_bit(RuleId::PASTE_DEBRIS)) != 0 && paste_debris_trigger(scalar) {
+        mask |= prelim_bit(RuleId::PASTE_DEBRIS);
     }
-    if (enabled_prelim & prelim_bit(RuleId::WORD_JOINERS_V1)) != 0 && word_joiners_trigger(scalar) {
-        mask |= prelim_bit(RuleId::WORD_JOINERS_V1);
+    if (enabled_prelim & prelim_bit(RuleId::WORD_JOINERS)) != 0 && word_joiners_trigger(scalar) {
+        mask |= prelim_bit(RuleId::WORD_JOINERS);
     }
-    if (enabled_prelim & prelim_bit(RuleId::SPACE_VARIANTS_V1)) != 0
-        && space_variants_trigger(scalar)
+    if (enabled_prelim & prelim_bit(RuleId::SPACE_VARIANTS)) != 0 && space_variants_trigger(scalar)
     {
-        mask |= prelim_bit(RuleId::SPACE_VARIANTS_V1);
+        mask |= prelim_bit(RuleId::SPACE_VARIANTS);
     }
-    if (enabled_prelim & prelim_bit(RuleId::HYPHEN_VARIANTS_V1)) != 0 && is_hyphen_variant(scalar) {
-        mask |= prelim_bit(RuleId::HYPHEN_VARIANTS_V1);
+    if (enabled_prelim & prelim_bit(RuleId::HYPHEN_VARIANTS)) != 0 && is_hyphen_variant(scalar) {
+        mask |= prelim_bit(RuleId::HYPHEN_VARIANTS);
     }
-    if (enabled_prelim & prelim_bit(RuleId::LINE_END_WHITESPACE_V1)) != 0
+    if (enabled_prelim & prelim_bit(RuleId::LINE_END_WHITESPACE)) != 0
         && line_end_whitespace_trigger(scalar, facts)
     {
-        mask |= prelim_bit(RuleId::LINE_END_WHITESPACE_V1);
+        mask |= prelim_bit(RuleId::LINE_END_WHITESPACE);
     }
-    if (enabled_prelim & prelim_bit(RuleId::OUTER_WHITESPACE_V1)) != 0
+    if (enabled_prelim & prelim_bit(RuleId::OUTER_WHITESPACE)) != 0
         && outer_whitespace_trigger(scalar, facts)
     {
-        mask |= prelim_bit(RuleId::OUTER_WHITESPACE_V1);
+        mask |= prelim_bit(RuleId::OUTER_WHITESPACE);
     }
-    if (enabled_prelim & prelim_bit(RuleId::LATIN_LIGATURES_V1)) != 0
+    if (enabled_prelim & prelim_bit(RuleId::LATIN_LIGATURES)) != 0
         && is_latin_ligature(edition, scalar)
     {
-        mask |= prelim_bit(RuleId::LATIN_LIGATURES_V1);
+        mask |= prelim_bit(RuleId::LATIN_LIGATURES);
     }
     mask
 }
@@ -316,16 +314,16 @@ pub(crate) fn prelim_trigger_mask(
 #[inline]
 pub(crate) const fn prelim_bit(rule: RuleId) -> u16 {
     match rule {
-        RuleId::CR_V1 => 1 << 0,
-        RuleId::SOFT_HYPHENS_V1 => 1 << 1,
-        RuleId::DIRECTION_MARKS_V1 => 1 << 2,
-        RuleId::PASTE_DEBRIS_V1 => 1 << 3,
-        RuleId::WORD_JOINERS_V1 => 1 << 4,
-        RuleId::SPACE_VARIANTS_V1 => 1 << 5,
-        RuleId::HYPHEN_VARIANTS_V1 => 1 << 6,
-        RuleId::LINE_END_WHITESPACE_V1 => 1 << 7,
-        RuleId::OUTER_WHITESPACE_V1 => 1 << 8,
-        RuleId::LATIN_LIGATURES_V1 => 1 << 9,
+        RuleId::CR => 1 << 0,
+        RuleId::SOFT_HYPHENS => 1 << 1,
+        RuleId::DIRECTION_MARKS => 1 << 2,
+        RuleId::PASTE_DEBRIS => 1 << 3,
+        RuleId::WORD_JOINERS => 1 << 4,
+        RuleId::SPACE_VARIANTS => 1 << 5,
+        RuleId::HYPHEN_VARIANTS => 1 << 6,
+        RuleId::LINE_END_WHITESPACE => 1 << 7,
+        RuleId::OUTER_WHITESPACE => 1 << 8,
+        RuleId::LATIN_LIGATURES => 1 << 9,
         _ => 0,
     }
 }
@@ -465,7 +463,7 @@ impl RepairContext {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 1. CR_V1
+// 1. CR
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -532,7 +530,7 @@ impl CrRepair {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 4. PASTE_DEBRIS_V1 (metered FIFO queue for deferred Case 2 non-joiner runs)
+// 4. PASTE_DEBRIS (metered FIFO queue for deferred Case 2 non-joiner runs)
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -1152,7 +1150,7 @@ impl PasteDebrisRepair {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 5. WORD_JOINERS_V1
+// 5. WORD_JOINERS
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -1255,7 +1253,7 @@ impl WordJoinersRepair {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 6. SPACE_VARIANTS_V1
+// 6. SPACE_VARIANTS
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -1494,7 +1492,7 @@ impl RleWsBuffer {
     }
 }
 
-/// `line-end-whitespace@1` repair with embedded O(1) `LineEndMarksCheck`.
+/// `line-end-whitespace` repair with embedded O(1) `LineEndMarksCheck`.
 pub(crate) struct LineEndWhitespaceRepair {
     buf: RleWsBuffer,
     marks_check: LineEndMarksCheck,
@@ -1584,7 +1582,7 @@ struct PendingLineEndConflict {
     attached_char: char,
 }
 
-/// O(1) streaming check for grapheme-boundary changes on `line-end-whitespace@1`.
+/// O(1) streaming check for grapheme-boundary changes on `line-end-whitespace`.
 pub(crate) struct LineEndMarksCheck {
     boundaries: grapheme::Boundaries,
     cluster_start: u64,
@@ -1715,7 +1713,7 @@ impl LineEndMarksCheck {
     }
 }
 
-/// `outer-whitespace@1` repair. Leading run is tracked in O(1); trailing run uses `RleWsBuffer`.
+/// `outer-whitespace` repair. Leading run is tracked in O(1); trailing run uses `RleWsBuffer`.
 pub(crate) struct OuterWhitespaceRepair {
     seen_non_ws: bool,
     leading_end: u64,
@@ -1792,7 +1790,7 @@ impl OuterWhitespaceRepair {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 11. NON_NFC_V1 (zero-alloc single NFC_QC=Yes starter bypass + metered Case 1 buffer)
+// 11. NON_NFC (zero-alloc single NFC_QC=Yes starter bypass + metered Case 1 buffer)
 // ---------------------------------------------------------------------------------------------
 
 pub(crate) struct NonNfcRepair {
@@ -1810,7 +1808,7 @@ pub(crate) struct NonNfcRepair {
 
 impl NonNfcRepair {
     /// Whether this repair holds at most a starter, which a following ASCII byte would release
-    /// Whether `non-nfc@1`'s repair holds at most a starter, so a boring run passes through
+    /// Whether `non-nfc`'s repair holds at most a starter, so a boring run passes through
     /// unchanged.
     #[inline]
     pub(crate) const fn is_ready_for_boring(&self) -> bool {
@@ -2031,18 +2029,18 @@ pub(crate) enum PrelimRepair {
 impl PrelimRepair {
     pub(crate) fn new(edition: Edition, rule: RuleId, _start_mode: Start) -> Option<Self> {
         Some(match rule {
-            RuleId::CR_V1 => Self::Cr(CrRepair::new()),
-            RuleId::SOFT_HYPHENS_V1 => Self::SoftHyphens,
-            RuleId::DIRECTION_MARKS_V1 => Self::DirectionMarks,
-            RuleId::PASTE_DEBRIS_V1 => Self::PasteDebris,
-            RuleId::WORD_JOINERS_V1 => Self::WordJoiners(WordJoinersRepair::new(edition)),
-            RuleId::SPACE_VARIANTS_V1 => Self::SpaceVariants(SpaceVariantsRepair::new(edition)),
-            RuleId::HYPHEN_VARIANTS_V1 => Self::HyphenVariants,
-            RuleId::LINE_END_WHITESPACE_V1 => {
+            RuleId::CR => Self::Cr(CrRepair::new()),
+            RuleId::SOFT_HYPHENS => Self::SoftHyphens,
+            RuleId::DIRECTION_MARKS => Self::DirectionMarks,
+            RuleId::PASTE_DEBRIS => Self::PasteDebris,
+            RuleId::WORD_JOINERS => Self::WordJoiners(WordJoinersRepair::new(edition)),
+            RuleId::SPACE_VARIANTS => Self::SpaceVariants(SpaceVariantsRepair::new(edition)),
+            RuleId::HYPHEN_VARIANTS => Self::HyphenVariants,
+            RuleId::LINE_END_WHITESPACE => {
                 Self::LineEndWhitespace(LineEndWhitespaceRepair::new(edition))
             }
-            RuleId::OUTER_WHITESPACE_V1 => Self::OuterWhitespace(OuterWhitespaceRepair::new()),
-            RuleId::LATIN_LIGATURES_V1 => Self::LatinLigatures(edition),
+            RuleId::OUTER_WHITESPACE => Self::OuterWhitespace(OuterWhitespaceRepair::new()),
+            RuleId::LATIN_LIGATURES => Self::LatinLigatures(edition),
             _ => return None,
         })
     }
@@ -2207,7 +2205,7 @@ struct PendingAfterConflict {
 }
 
 /// Exact streaming grapheme-boundary conflict checker for one preliminary repair pass (except
-/// `CR_V1` and `NON_NFC_V1`, which never alter boundaries).
+/// `CR` and `NON_NFC`, which never alter boundaries).
 ///
 /// Activated lazily at the first edit of the pass, seeded from the shared `grapheme::Boundaries`
 /// of the unedited prefix.

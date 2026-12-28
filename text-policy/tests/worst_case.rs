@@ -2,8 +2,8 @@
 //! and every run completes with the verdict and counts the input implies.
 //!
 //! Twenty-three input classes, each one unit repeated to the target size between a fixed prefix
-//! and suffix, run through four entry points: admission with every rule refusing, `prose@1` with an
-//! unrestricted repertoire, `label@1` with `latin-text@1`, and inspection facts. Each runs on the text
+//! and suffix, run through four entry points: admission with every rule refusing, `prose` with an
+//! unrestricted repertoire, `label` with `latin-text`, and inspection facts. Each runs on the text
 //! as UTF-8 and as native UTF-16, keeping a refusal's diagnostic, and within the default caps for
 //! the 512 KiB operational cap (1 MiB as UTF-16). Every class must complete within them, so the
 //! default storage ceiling admits the worst class at the cap. A run of CRs is the densest
@@ -150,7 +150,7 @@ const CLASSES: [Class; 23] = [
         suffix: "a",
     },
     // The skim reads each run to the invisible and gives all of it back: line feeds on the way
-    // in, and letters that decompose in the output that non-nfc@1's repair writes.
+    // in, and letters that decompose in the output that non-nfc's repair writes.
     Class {
         name: "lines-before-zwsp",
         prefix: "",
@@ -268,9 +268,9 @@ impl Text {
 enum Entry {
     /// Admission with every catalogue rule refusing.
     Admission,
-    /// `prose@1` with an unrestricted repertoire, which repairs.
+    /// `prose` with an unrestricted repertoire, which repairs.
     Prose,
-    /// `label@1` with `latin-text@1`.
+    /// `label` with `latin-text`.
     Label,
     /// Inspection facts with four spans per feature, as `text-inspect facts` keeps.
     Facts,
@@ -282,8 +282,8 @@ impl Entry {
     const fn name(self) -> &'static str {
         match self {
             Self::Admission => "admission",
-            Self::Prose => "prose@1:any",
-            Self::Label => "label@1:latin-text@1",
+            Self::Prose => "prose:any",
+            Self::Label => "label:latin-text",
             Self::Facts => "facts",
         }
     }
@@ -323,18 +323,18 @@ use Entry::{Admission, Facts, Label, Prose};
 const EXPECTED: [Expected; 92] = [
     expect("mark-run", Admission, "refuse non-nfc@1", 0, 2),
     expect("mark-run", Prose, "refuse excessive-marks@1", 0, 1),
-    expect("mark-run", Label, "refuse repertoire@1", 0, 2),
+    expect("mark-run", Label, "refuse repertoire", 0, 2),
     expect("mark-run", Facts, "complete", 0, 2),
     expect("unsorted-marks", Admission, "refuse non-nfc@1", 0, 2),
     expect("unsorted-marks", Prose, "refuse excessive-marks@1", 0, 1),
-    expect("unsorted-marks", Label, "refuse repertoire@1", 0, 2),
+    expect("unsorted-marks", Label, "refuse repertoire", 0, 2),
     expect("unsorted-marks", Facts, "complete", 0, 2),
     expect("zwsp-every-char", Admission, "refuse invisibles@1", 2, 1),
     expect("zwsp-every-char", Prose, "pass", 0, 1),
     expect("zwsp-every-char", Label, "pass", 0, 1),
     expect("zwsp-every-char", Facts, "complete", 2, 1),
     expect("nbsp-repairs", Admission, "refuse space-variants@1", 1, 2),
-    // prose@1 keeps no-break spaces; only the last one, at the end of the text, is trimmed.
+    // prose keeps no-break spaces; only the last one, at the end of the text, is trimmed.
     expect("nbsp-repairs", Prose, "pass", 0, 1),
     expect("nbsp-repairs", Label, "pass", 1, 1),
     expect("nbsp-repairs", Facts, "complete", 1, 2),
@@ -374,7 +374,7 @@ const EXPECTED: [Expected; 92] = [
     expect("rlo-runs", Facts, "complete", 2, 0),
     expect("emoji-zwj-chain", Admission, "refuse emoji@1", 2, 0),
     expect("emoji-zwj-chain", Prose, "refuse invisibles@1", 1, 0),
-    expect("emoji-zwj-chain", Label, "refuse repertoire@1", 2, 0),
+    expect("emoji-zwj-chain", Label, "refuse repertoire", 2, 0),
     expect("emoji-zwj-chain", Facts, "complete", 2, 0),
     expect("tag-run", Admission, "refuse tag-payloads@1", 0, 3),
     expect("tag-run", Prose, "refuse tag-payloads@1", 0, 2),
@@ -386,7 +386,7 @@ const EXPECTED: [Expected; 92] = [
     expect("decomposed-e", Facts, "complete", 1, 2),
     expect("hangul-jamo", Admission, "refuse non-nfc@1", 1, 0),
     expect("hangul-jamo", Prose, "pass", 0, 1),
-    expect("hangul-jamo", Label, "refuse repertoire@1", 2, 0),
+    expect("hangul-jamo", Label, "refuse repertoire", 2, 0),
     expect("hangul-jamo", Facts, "complete", 1, 0),
     expect(
         "repeated-spaces",
@@ -415,7 +415,7 @@ const EXPECTED: [Expected; 92] = [
     expect("spaces-before-crs", Facts, "complete", 7, 0),
     expect("lines-before-zwsp", Admission, "refuse controls@1", 2, 4),
     expect("lines-before-zwsp", Prose, "pass", 0, 1),
-    // label@1 trims the line feeds as outer whitespace and deletes the invisible.
+    // label trims the line feeds as outer whitespace and deletes the invisible.
     expect("lines-before-zwsp", Label, "pass", 0, 2),
     expect("lines-before-zwsp", Facts, "complete", 2, 4),
     expect(
@@ -446,19 +446,19 @@ const EXPECTED: [Expected; 92] = [
         2,
     ),
     expect("cyrillic-before-zwsp", Prose, "pass", 0, 1),
-    expect("cyrillic-before-zwsp", Label, "refuse repertoire@1", 1, 0),
+    expect("cyrillic-before-zwsp", Label, "refuse repertoire", 1, 0),
     expect("cyrillic-before-zwsp", Facts, "complete", 0, 2),
     expect("arabic-before-zwsp", Admission, "refuse invisibles@1", 0, 2),
     expect("arabic-before-zwsp", Prose, "pass", 0, 1),
-    expect("arabic-before-zwsp", Label, "refuse repertoire@1", 1, 0),
+    expect("arabic-before-zwsp", Label, "refuse repertoire", 1, 0),
     expect("arabic-before-zwsp", Facts, "complete", 0, 2),
     expect("cjk-before-zwsp", Admission, "refuse invisibles@1", 0, 2),
     expect("cjk-before-zwsp", Prose, "pass", 0, 1),
-    expect("cjk-before-zwsp", Label, "refuse repertoire@1", 1, 0),
+    expect("cjk-before-zwsp", Label, "refuse repertoire", 1, 0),
     expect("cjk-before-zwsp", Facts, "complete", 0, 2),
     expect("hangul-before-zwsp", Admission, "refuse invisibles@1", 0, 2),
     expect("hangul-before-zwsp", Prose, "pass", 0, 1),
-    expect("hangul-before-zwsp", Label, "refuse repertoire@1", 1, 0),
+    expect("hangul-before-zwsp", Label, "refuse repertoire", 1, 0),
     expect("hangul-before-zwsp", Facts, "complete", 0, 2),
     expect(
         "devanagari-before-zwsp",
@@ -468,7 +468,7 @@ const EXPECTED: [Expected; 92] = [
         2,
     ),
     expect("devanagari-before-zwsp", Prose, "pass", 0, 1),
-    expect("devanagari-before-zwsp", Label, "refuse repertoire@1", 1, 0),
+    expect("devanagari-before-zwsp", Label, "refuse repertoire", 1, 0),
     expect("devanagari-before-zwsp", Facts, "complete", 0, 2),
 ];
 
@@ -482,7 +482,7 @@ struct Engine {
 
 impl Engine {
     fn new() -> Self {
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         let mut builder = PolicyBuilder::new(edition).repertoire(Repertoire::unrestricted());
         for &rule in RuleId::ALL {
             builder = builder.action(rule, Action::Reject);
@@ -496,10 +496,10 @@ impl Engine {
         };
         Self {
             admission: builder.build().unwrap(),
-            prose: field(PresetId::PROSE_V1, Repertoire::unrestricted()),
+            prose: field(PresetId::PROSE, Repertoire::unrestricted()),
             label: field(
-                PresetId::LABEL_V1,
-                Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)),
+                PresetId::LABEL,
+                Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)),
             ),
             facts: InspectionRequest::new(edition)
                 .unwrap()
@@ -536,7 +536,7 @@ impl Engine {
             Ok(text_policy::Admission::Refuse(refused)) => {
                 let first = match refused.violations()[0].reason().subject() {
                     Subject::Rule(rule) => rule.as_str().to_owned(),
-                    Subject::Repertoire => "repertoire@1".to_owned(),
+                    Subject::Repertoire => "repertoire".to_owned(),
                     other => format!("{other:?}"),
                 };
                 (format!("refuse {first}"), refused.total())
@@ -720,11 +720,11 @@ fn chunked_stream_long_word_growth() {
     use text_policy::inspection::review::{Medium, ReviewOutcome, ReviewRequest, ReviewStream};
     use text_policy::stream::{AdmitStream, StreamAdmission, StreamEncoding, StreamOptions};
 
-    let policy = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let policy = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .build()
         .unwrap();
-    let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File).unwrap();
+    let req = ReviewRequest::new(Edition::U18, Medium::File).unwrap();
     let sizes = [4_096usize, 8_192, 16_384, 32_768];
     let chunk_bytes = 1_024usize;
 
@@ -872,7 +872,7 @@ impl Text {
 /// Every repairable rule repairing and every other rule refusing: the policy that needs the most
 /// mandatory storage.
 fn repair_everything() -> Policy {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let mut builder = PolicyBuilder::new(edition).repertoire(Repertoire::unrestricted());
     for &rule in RuleId::ALL {
         let action = if rule.repair_impact().is_some() {
@@ -938,7 +938,7 @@ fn storage_density_at_the_cap() {
         let class = classes().find(|class| class.name == densest).unwrap();
         let text = class.text(bytes, encoding);
         // Under single-pass streaming admission, `repair-everything` refuses `spaces-before-crs`
-        // at Candidate (`line-breaks@1=reject`) and prunes output/ledger storage, while `prose@1:any`
+        // at Candidate (`line-breaks=reject`) and prunes output/ledger storage, while `prose:any`
         // accepts it and builds both; take the peak density across the tested policies on `densest`.
         let need = policies
             .iter()

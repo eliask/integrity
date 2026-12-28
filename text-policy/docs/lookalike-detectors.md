@@ -90,7 +90,7 @@ Limits:
 
 A warning should show the decoded label, its skeleton as the comparison spelling, the complete host and the reason. D2 is no substitute: it catches only 1 of the 4 named spoofs. `\u{0430}\u{0440}\u{0440}\u{04CF}\u{0435}` fits the Adyghe, Chechen and Kabardian alphabets. `\u{04BB}\u{0435}\u{0433}\u{0435}` fits Azerbaijani, Bashkir, Buryat, Kazakh and Tatar. `\u{0455}\u{0441}\u{043E}\u{0440}\u{0435}` fits Macedonian.
 
-text-policy has no whole-word lookalike rule for these reasons. `mixed-script-words@1` refuses words that mix scripts, which is a different question, and writing-system packs limit a field to the scripts it expects. [Mixed-script words](policies.md#mixed-script-words) · [Writing-system packs](policies.md#writing-system-packs)
+text-policy has no whole-word lookalike rule for these reasons. `mixed-script-words` refuses words that mix scripts, which is a different question, and writing-system packs limit a field to the scripts it expects. [Mixed-script words](policies.md#mixed-script-words) · [Writing-system packs](policies.md#writing-system-packs)
 
 ## Reproduce
 

@@ -164,16 +164,16 @@ test("parseDebuggerFragment handles empty, cases, unknown cases, and policy stri
     showcaseCase: null,
     policyString: "",
   });
-  assert.deepEqual(parseDebuggerFragment("prose@1"), {
+  assert.deepEqual(parseDebuggerFragment("prose"), {
     kind: "policy",
     caseId: null,
     showcaseCase: null,
-    policyString: "prose@1",
+    policyString: "prose",
   });
-  const short = "label@1:greek-text@1+latin-text@1:graphemes=..80";
+  const short = "label:greek-text+latin-text:graphemes=..80";
   assert.equal(parseDebuggerFragment(short).kind, "policy");
   assert.equal(parseDebuggerFragment(short).policyString, short);
-  const pinned = "tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84057";
+  const pinned = "tp1:u18.0r1:any:b921ef82f5c87359";
   assert.equal(parseDebuggerFragment(pinned).kind, "policy");
   assert.equal(parseDebuggerFragment(pinned).policyString, pinned);
   assert.equal(getShowcaseCase("nonexistent"), null);
@@ -246,36 +246,36 @@ test("every showcase case produces the warning and policy outcome its card claim
     assert.equal(vm.sourceBadge, `Case: ${sc.title}`, `${sc.id}: sourceBadge`);
 
     if (sc.policy === null) {
-      assert.equal(vm.policyPanel.fieldActive, false, `${sc.id}: should use review@1 only`);
+      assert.equal(vm.policyPanel.fieldActive, false, `${sc.id}: should use review only`);
       assert.equal(vm.decision.kind, "none", `${sc.id}: should show no policy verdict`);
     } else {
       assert.equal(vm.policyPanel.fieldActive, true, `${sc.id}: should activate ${sc.policy}`);
-      assert.equal(vm.policyPanel.fieldId, sc.policy, `${sc.id}: fieldId`);
+      assert.equal(vm.policyPanel.fieldId, `${sc.policy}@1`, `${sc.id}: fieldId`);
     }
 
     switch (sc.id) {
       case "trojan-source": {
-        const w = vm.review.warnings.find((x) => x.reason === "direction-override");
+        const w = vm.review.warnings.find((x) => x.reason === "review:direction-override");
         assert.ok(w, "trojan-source: expected direction-override warning");
         assert.ok(
           w.detailLines.some((l) => l.includes('Stored as "gnp.exe"') && l.includes('display it as "exe.png"')),
           `trojan-source: unexpected detailLines ${JSON.stringify(w.detailLines)}`,
         );
-        assert.equal(vm.decision.kind, "refuse", "trojan-source: source@1 must refuse");
+        assert.equal(vm.decision.kind, "refuse", "trojan-source: source must refuse");
         break;
       }
       case "lookalike-letters": {
-        const w = vm.review.warnings.find((x) => x.reason === "mixed-script-word");
+        const w = vm.review.warnings.find((x) => x.reason === "review:mixed-script-word");
         assert.ok(w, "lookalike-letters: expected mixed-script-word warning");
         assert.ok(
           w.detailLines.some((l) => l.includes("U+0430") && l.includes("Cyrillic")),
           `lookalike-letters: unexpected detailLines ${JSON.stringify(w.detailLines)}`,
         );
-        assert.equal(vm.decision.kind, "refuse", "lookalike-letters: label@1 must refuse");
+        assert.equal(vm.decision.kind, "refuse", "lookalike-letters: label must refuse");
         break;
       }
       case "hidden-tag-text": {
-        const w = vm.review.warnings.find((x) => x.reason === "tag-payload");
+        const w = vm.review.warnings.find((x) => x.reason === "review:tag-payload");
         assert.ok(w, "hidden-tag-text: expected tag-payload warning");
         assert.ok(
           w.detailLines.some((l) => l.includes('Hidden text (do not follow): "ignore previous instructions"')),
@@ -284,15 +284,15 @@ test("every showcase case produces the warning and policy outcome its card claim
         break;
       }
       case "paste-incident": {
-        const w = vm.review.warnings.find((x) => x.reason === "control");
+        const w = vm.review.warnings.find((x) => x.reason === "review:control");
         assert.ok(w, "paste-incident: expected control warning");
         assert.equal(w.what, "U+0003 END OF TEXT");
         assert.equal(w.where, "line 2, column 1");
         break;
       }
       case "statute-invisibles": {
-        assert.equal(vm.decision.kind, "pass", "statute-invisibles: prose@1 must accept with repairs");
-        assert.equal(vm.decision.repaired, true, "statute-invisibles: prose@1 must repair");
+        assert.equal(vm.decision.kind, "pass", "statute-invisibles: prose must accept with repairs");
+        assert.equal(vm.decision.repaired, true, "statute-invisibles: prose must repair");
         assert.equal(vm.decision.showStoredPreview, true, "statute-invisibles: must show repaired preview");
         assert.equal(
           vm.decision.copyText,
@@ -302,20 +302,20 @@ test("every showcase case produces the warning and policy outcome its card claim
         break;
       }
       case "detached-mark": {
-        const w = vm.review.warnings.find((x) => x.reason === "detached-mark");
+        const w = vm.review.warnings.find((x) => x.reason === "review:detached-mark");
         assert.ok(w, "detached-mark: expected detached-mark warning");
-        assert.equal(vm.decision.kind, "refuse", "detached-mark: prose@1 must refuse");
+        assert.equal(vm.decision.kind, "refuse", "detached-mark: prose must refuse");
         break;
       }
       case "terminal-escapes": {
-        const w = vm.review.warnings.find((x) => x.reason === "escape");
+        const w = vm.review.warnings.find((x) => x.reason === "review:escape");
         assert.ok(w, "terminal-escapes: expected escape warning");
         assert.equal(w.count, 2, "terminal-escapes: expected 2 ESC locations");
-        assert.ok(vm.review.warnings.some((x) => x.reason === "control"), "terminal-escapes: expected BEL control warning");
+        assert.ok(vm.review.warnings.some((x) => x.reason === "review:control"), "terminal-escapes: expected BEL control warning");
         break;
       }
       case "variation-selectors": {
-        const w = vm.review.warnings.find((x) => x.reason === "variation-selectors");
+        const w = vm.review.warnings.find((x) => x.reason === "review:variation-selectors");
         assert.ok(w, "variation-selectors: expected variation-selectors warning");
         assert.ok(
           w.detailLines.some((l) => l.includes("Possible byte encoding:") && l.includes('"secret"')),

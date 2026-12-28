@@ -16,7 +16,7 @@ fn is_expected(ctx: &str, ex: &ExampleDoc, reason: &Reason) -> bool {
             let want_rule = ex
                 .expect_rule
                 .unwrap_or_else(|| panic!("{ctx}/{}: missing expect_rule", ex.id));
-            if want_rule == "repertoire@1" {
+            if want_rule == "repertoire" {
                 matches!(reason, Reason::OutsideRepertoire { .. })
             } else {
                 let expected_id: RuleId = want_rule.parse().unwrap();
@@ -113,7 +113,7 @@ fn verify_example(ctx: &str, policy: &Policy, ex: &ExampleDoc) {
 fn catalogue_preset_examples_match_engine() {
     for preset_doc in CATALOGUE_FIELD_DOCS {
         let preset = PresetId::from_id(preset_doc.id).unwrap();
-        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        let policy = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()
@@ -128,7 +128,7 @@ fn catalogue_preset_examples_match_engine() {
 fn catalogue_pack_examples_match_engine() {
     for pack_doc in CATALOGUE_PACK_DOCS {
         let pack_id: PackId = pack_doc.id.parse().unwrap();
-        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        let policy = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::packs(PackSet::single(pack_id)))
             .build()
             .unwrap();
@@ -156,7 +156,7 @@ fn catalogue_rule_examples_match_engine() {
                 "repair" => Action::Repair,
                 _ => Action::Reject,
             };
-            let mut builder = PolicyBuilder::new(Edition::U18_0_2026)
+            let mut builder = PolicyBuilder::new(Edition::U18)
                 .repertoire(Repertoire::unrestricted())
                 .action(rule_id, action);
             for extra in ex.extra_repairs {

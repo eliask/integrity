@@ -86,7 +86,7 @@ Inputs and caps: --files-from PATH (one path per line, or NUL-ended with --null)
 const INSPECT: &str = "\
 Usage: text-inspect [inspect] [--detail] [--format FORMAT] [--final-newline[=MODE]] [FILE...]
 
-Say what in each file deserves attention, with no policy: review@1 classifies direction
+Say what in each file deserves attention, with no policy: review classifies direction
 controls and other control characters, hidden content (tag characters, unexplained variation
 selectors, joiners, zero-width spaces), deceptive spelling (mixed-script words, styled
 lookalikes, blank substitutes, direction marks between letters) and other unusual text
@@ -144,10 +144,10 @@ const POLICY: &str = "\
 Usage: text-inspect POLICY [MODIFIER...] [-o PATH [--overwrite] | --in-place | --write]
                     [--require-unchanged] [--final-newline[=MODE]] [--detail] [FILE...]
 POLICY is one base, changed by any MODIFIER:
-  --policy PRESET       prose@1 (multiline text), label@1 (names and labels) or source@1
+  --policy PRESET       prose (multiline text), label (names and labels) or source
                         (source code)
-  --policy FILE         the pinned tp1: string in FILE (./prose@1 for a file of that name)
-  --policy-string STR   a pinned tp1: string, or a short form such as label@1:latin-text@1
+  --policy FILE         the pinned tp1: string in FILE (./prose for a file of that name)
+  --policy-string STR   a pinned tp1: string, or a short form such as label:latin-text
   (no base)             only what the modifiers select
 MODIFIER, applied after the base whatever the order, each subject once:
   --allow ITEM...  a writing-system pack or explicit scalar span uXXXX[..uYYYY] (repeatable)
@@ -157,15 +157,15 @@ MODIFIER, applied after the base whatever the order, each subject once:
   --reject RULE, --repair RULE, --permit RULE    set one rule's action; --permit removes it
   --limit UNIT=BOUND    UNIT=MAX, MIN..MAX, MIN.. or ..MAX in bytes, scalars, utf16 or
                         graphemes; limits count the accepted output
-  --bom text|strip-encoded-signature             what a leading U+FEFF is
+  --bom text|strip             what a leading U+FEFF is
   --edition ID          the Unicode edition of a preset, short form or modifiers alone
 
-Check each file as a field with this policy would. source@1 checks the literal bytes and
+Check each file as a field with this policy would. source checks the literal bytes and
 cannot tell an identifier from a string or a comment. It refuses direction controls and
 direction marks (at the edges too), invisible characters no writing system needs, soft
 hyphens, tag text, U+2028 and U+2029, object placeholders, Braille blanks, unassigned code
 points and control characters other than tab, LF and CRLF; it changes nothing. Each file
-gets a headline that names the policy by what it checks (a preset, \"prose@1, modified
+gets a headline that names the policy by what it checks (a preset, \"prose, modified
 (...)\", \"Selected checks (...)\", \"Writing systems only (...)\", \"Length only (...)\" or
 \"No field restrictions\") and says \"requirements met\", \"accepted with N repairs (the
 output differs)\" or \"refused\" with the number of places and the matches per rule, and the
@@ -196,10 +196,10 @@ those files whole, and a file refused only there passes (outcome pass-on-changed
 top of the repository.
 
 Examples:
-  text-inspect --policy prose@1 notes.txt
-  text-inspect --policy label@1 --allow latin-text@1 --limit graphemes=1..64 name.txt
-  text-inspect --policy prose@1 -o clean.txt draft.txt
-  git diff -U0 origin/main...HEAD | text-inspect --policy source@1 --changed-lines -
+  text-inspect --policy prose notes.txt
+  text-inspect --policy label --allow latin-text --limit graphemes=1..64 name.txt
+  text-inspect --policy prose -o clean.txt draft.txt
+  git diff -U0 origin/main...HEAD | text-inspect --policy source --changed-lines -
 text-inspect --help lists the rule, preset and pack IDs.
 ";
 
@@ -224,24 +224,24 @@ TRANSFORM, run in the order given, each once over the text the previous one left
 SELECTOR is U+XXXX scalars joined by + (such as U+0003+U+000C), controls,
 controls-except-line-endings, controls-except-tab-line-endings, direction-controls,
 direction-marks (every one, edges included), invalid-tags (hidden tag text, each run whole) or
-unexpected-invisibles (what invisibles@1 refuses; joiners, emoji sequences and registered
+unexpected-invisibles (what invisibles refuses; joiners, emoji sequences and registered
 variation sequences stay).
 
 Transform each file as you choose, then check the whole result against POLICY (text-inspect
 help policy): the policy alone decides whether it is accepted. Without -o, --in-place or
 --write nothing is written: the report is a preview, one line per change in position order,
 PATH:LINE:COL: change[WHO]: what changed, naming the transform as typed, such as
-change[--remove U+0003], or the policy's repair that made it, such as change[cr@1]. With no TRANSFORM, the preview shows the policy's own repairs. A text the policy still
+change[--remove U+0003], or the policy's repair that made it, such as change[cr]. With no TRANSFORM, the preview shows the policy's own repairs. A text the policy still
 refuses gets its violations and nothing is written. --require-unchanged makes a preview that
 would change the text fail (outcome changed, exit 1), for CI checks. Malformed input is
 refused before any transform.
 
 Examples:
-  text-inspect clean --policy prose@1 --remove U+0003 draft.txt
-  text-inspect clean --policy prose@1 draft.txt
-  text-inspect clean --policy prose@1 --replace U+2028=LF -o clean.txt draft.txt
-  text-inspect clean --policy label@1 --collapse-spaces --in-place names.txt
-  text-inspect clean --policy prose@1 --remove controls-except-tab-line-endings \\
+  text-inspect clean --policy prose --remove U+0003 draft.txt
+  text-inspect clean --policy prose draft.txt
+  text-inspect clean --policy prose --replace U+2028=LF -o clean.txt draft.txt
+  text-inspect clean --policy label --collapse-spaces --in-place names.txt
+  text-inspect clean --policy prose --remove controls-except-tab-line-endings \\
     --remove unexpected-invisibles -o cleaned.txt pasted.txt
 ";
 
@@ -256,9 +256,9 @@ half-open byte range of the file. With --encoding utf16le or utf16be, orig range
 of the file, and counts and the other ranges count UTF-8 bytes of the decoded text.
 
 Examples:
-  text-inspect explain --policy prose@1 draft.txt
+  text-inspect explain --policy prose draft.txt
   text-inspect explain --policy name.policy --range 0..16 name.txt
-  text-inspect explain --encoding utf16le --policy label@1 export.txt
+  text-inspect explain --encoding utf16le --policy label export.txt
 ";
 
 const COMPARE: &str = "\
@@ -298,7 +298,7 @@ The headline names the most serious finding, and the next line says what it can 
 words; --detail lists every finding with the terminal terms. Exit 1 when anything was found.
 To make what a target finds inert as the text streams past, filter it (text-inspect help
 filter). To refuse literal direction controls in source code, check it against a policy: the
-source@1 preset (--policy source@1), or --reject bidi-controls@1 for direction controls alone.
+source preset (--policy source), or --reject bidi-controls for direction controls alone.
 
 Examples:
   text-inspect target terminal-output app.log
@@ -309,7 +309,7 @@ const OVERVIEW: &str = "\
 text-inspect: inspect text, check it against a text policy, or compare two texts.
 
 Usage:
-  text-inspect [inspect] [FILE...]           what in the text deserves attention (review@1)
+  text-inspect [inspect] [FILE...]           what in the text deserves attention (review)
   text-inspect measure [FILE...]             check the text and count it
   text-inspect anatomy [FILE|-]              every scalar with its bytes and properties
   text-inspect POLICY [-o PATH | --in-place | --write] [FILE...]
@@ -320,7 +320,7 @@ Usage:
                                              or written with -o, --in-place or --write
   text-inspect explain POLICY [FILE|-]       the check, with the bytes behind each finding
   text-inspect --print-policy-string POLICY  print the policy's pinned tp1: string, as
-                                             --print-policy-string --policy prose@1
+                                             --print-policy-string --policy prose
   text-inspect compare BEFORE AFTER          byte equality, and each place the texts differ
   text-inspect target terminal-output FILE... what the text can do printed to a terminal
   text-inspect target terminal-paste FILE...  what the text can do pasted at a prompt
@@ -353,8 +353,9 @@ reported and the others are still checked.
 Options take a value as --option VALUE or --option=VALUE. -h is --help, -V --version, -q
 --quiet and -o --output.
 Terms: a scalar is one Unicode code point other than a surrogate; a grapheme (cluster) is
-what a reader sees as one character, such as a letter with its accent or a flag. The @1 in an
-ID such as prose@1 is its version: what it checks never changes, and a change gets @2. A
+what a reader sees as one character, such as a letter with its accent or a flag. Typed names
+such as prose and emoji resolve to the latest version in this build; exact references such as
+emoji@1 or u18.0r1 select one version and are always written in pinned tp1: strings and JSON. A
 warning deserves a look and fails inspect (exit 1); a note, typography or layout, only
 describes. NFC is the composed form of a text, as e with its accent written as one character.
 Locations are PATH:LINE:COL, a line and a column from 1. LF ends a line, so CRLF is one line
@@ -392,32 +393,33 @@ const POLICY_REFERENCE: &str = "\
 A policy is built in a fixed order: the edition, one base, the modifiers, then validation.
 --policy PRESET starts from a preset's rules; --policy FILE reads a pinned tp1: string from
            FILE, on a line that ends in LF, CRLF or nothing; the file may add blank lines and
-           lines that start with #. A value that names a preset is the preset; write ./prose@1
+           lines that start with #. A value that names a preset is the preset; write ./prose
            for a file of that name.
---policy-string STRING takes a pinned tp1: string exactly, or a short form such as label@1:any
-           or prose@1:any:line-end-whitespace@1=reject, which uses --edition or this build's
+--policy-string STRING takes a pinned tp1: string exactly, or a short form such as label:any
+           or prose:any:line-end-whitespace=reject, which uses --edition or this build's
            newest edition. A short form is PRESET:REPERTOIRE:SETTINGS in that order, each part
            optional: packs joined by + and settings joined by commas, each in any order.
 --edition ID selects the Unicode edition of a preset, a short form or modifiers alone, and of
-           inspect, measure, anatomy and target. It defaults to the newest edition this build
-           installs. A pinned policy names its own edition.
+           inspect, measure, anatomy and target. Short selectors such as u18 or u18.0 resolve to
+           the latest matching installed edition; u18.0r1 is exact. It defaults to the newest
+           edition this build installs. A pinned policy names its own exact edition.
 --allow PACK, repeated, makes the repertoire that union of writing-system packs; --allow uXXXX
 or uXXXX..uYYYY adds explicit eligible scalar spans (or forms a bare scalar list with no packs).
 Without --allow
            the repertoire is the base's, unrestricted for a preset.
 --refuse-hidden-deletions turns repairing rules that delete default-ignorable or format (Cf)
-           characters (direction-marks@1, paste-debris@1, soft-hyphens@1, word-joiners@1) into
+           characters (direction-marks, paste-debris, soft-hyphens, word-joiners) into
            refusals before any explicit --reject, --repair or --permit overrides, leaving
            substituting and whitespace-trimming repairs intact; --print-policy-string spells out
            every action explicitly.
 --reject, --repair and --permit set one rule's action; two different actions for one rule
-           are an error. --limit sets a unit's bounds once; --bom sets BOM handling, which source@1
-           sets to strip-encoded-signature.
+           are an error. --limit sets a unit's bounds once; --bom sets BOM handling, which source
+           sets to strip.
 A policy changed by modifiers is labelled modified; JSON reports and --print-policy-string give
 its pinned string.
-Repairs run in fixed core@1 order: cr@1, soft-hyphens@1, direction-marks@1, paste-debris@1,
-word-joiners@1, space-variants@1, hyphen-variants@1, line-end-whitespace@1,
-outer-whitespace@1, latin-ligatures@1, non-nfc@1. Rejected rules guard the candidate before NFC
+Repairs run in fixed core order: cr, soft-hyphens, direction-marks, paste-debris,
+word-joiners, space-variants, hyphen-variants, line-end-whitespace,
+outer-whitespace, latin-ligatures, non-nfc. Rejected rules guard the candidate before NFC
 and every selected rule must pass on the output.
 Outcomes (JSON \"outcome\" and exit status):
   clear          0  inspect found nothing that warns
@@ -457,26 +459,25 @@ fn reference(out: &mut impl Write) -> io::Result<()> {
     writeln!(out, "Rules (* marks a rule that can repair)")?;
     let width = RuleId::ALL
         .iter()
-        .map(|rule| rule.as_str().len())
+        .map(|rule| rule.family().len())
         .max()
         .unwrap_or(0)
         + 2;
     for rule in RuleId::ALL {
-        let id = rule.as_str();
         let mark = if rule.repair_impact().is_some() {
             "*"
         } else {
             " "
         };
-        catalogue.entry(out, mark, id, width)?;
+        catalogue.entry(out, mark, rule.as_str(), rule.family(), width)?;
     }
     writeln!(out, "Presets, for --policy")?;
     for preset in PresetId::ALL {
-        catalogue.entry(out, " ", preset.as_str(), width)?;
+        catalogue.entry(out, " ", preset.as_str(), preset.family(), width)?;
     }
     writeln!(out, "Writing-system packs, for --allow")?;
     for pack in PackId::ALL {
-        catalogue.entry(out, " ", pack.as_str(), width)?;
+        catalogue.entry(out, " ", pack.as_str(), pack.family(), width)?;
     }
     write!(
         out,
@@ -484,7 +485,7 @@ fn reference(out: &mut impl Write) -> io::Result<()> {
 Caps, each per input:
   --input-bytes {DEFAULT_INPUT_BYTES}   bytes of the input; a longer one is not evaluated.
                 measure and policy checks stream inputs of any size with no input cap unless
-                --input-bytes is given; inspect streams up to 4294967295 bytes (review@1's
+                --input-bytes is given; inspect streams up to 4294967295 bytes (review's
                 32-bit span ceiling). Whole-input operations (anatomy, explain, compare,
                 target, clean and facts) keep the {DEFAULT_INPUT_BYTES}-byte default
   --storage-bytes {storage}   working storage of inspect, a policy check and explain.
@@ -500,7 +501,7 @@ Caps, each per input:
                 ({DEFAULT_STREAM_REPORT_BYTES} bytes for streaming checks without --input-bytes)
   --findings {DEFAULT_FINDINGS}   entries listed per list; a refusal keeps at most its first {WITNESSES}
                 violations
-Streamed reports for inputs over 64 KiB keep exact verdicts, counts, review@1 locations,
+Streamed reports for inputs over 64 KiB keep exact verdicts, counts, review locations,
 refusal stage/counts/first-64 violations with places, bounded --detail excerpts on regular
 files, exact repair_count with bounded per-pass repairs, review_note, --final-newline,
 --changed-lines filtering on regular files, and staged -o/--in-place/--write. They omit
@@ -538,10 +539,17 @@ impl Catalogue {
         Self(titles)
     }
 
-    fn entry(&self, out: &mut impl Write, mark: &str, id: &str, width: usize) -> io::Result<()> {
+    fn entry(
+        &self,
+        out: &mut impl Write,
+        mark: &str,
+        id: &str,
+        shown: &str,
+        width: usize,
+    ) -> io::Result<()> {
         match self.0.iter().find(|&&(found, _)| found == id) {
-            Some((_, title)) => writeln!(out, "  {mark} {id:width$}{title}"),
-            None => writeln!(out, "  {mark} {id}"),
+            Some((_, title)) => writeln!(out, "  {mark} {shown:width$}{title}"),
+            None => writeln!(out, "  {mark} {shown}"),
         }
     }
 }

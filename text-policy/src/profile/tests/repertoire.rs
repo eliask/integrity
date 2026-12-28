@@ -76,10 +76,10 @@ struct Reference {
 }
 
 const PACKS: [PackId; 4] = [
-    PackId::LATIN_TEXT_V1,
-    PackId::GREEK_TEXT_V1,
-    PackId::CYRILLIC_TEXT_V1,
-    PackId::EAST_ASIAN_TEXT_V1,
+    PackId::LATIN_TEXT,
+    PackId::GREEK_TEXT,
+    PackId::CYRILLIC_TEXT,
+    PackId::EAST_ASIAN_TEXT,
 ];
 const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 const PACK_SCRIPTS: [&[&str]; 4] = [
@@ -303,7 +303,7 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
                 spelling
             })
             .collect();
-        if PACKS[pack] == PackId::CYRILLIC_TEXT_V1 {
+        if PACKS[pack] == PackId::CYRILLIC_TEXT {
             // Russian stress: a vowel followed by U+0301.
             reference.marked[pack].extend(
                 "аеиоуыэюяАЕИОУЫЭЮЯ"
@@ -433,16 +433,16 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, MatchK
 #[test]
 fn canonical_spellings_require_admitted_source_scalars() {
     for (pack, input, nfc) in [
-        (PackId::GREEK_TEXT_V1, "α\u{0345}\u{0301}", "ᾴ"),
-        (PackId::GREEK_TEXT_V1, "ϊ\u{0301}", "ΐ"),
-        (PackId::LATIN_TEXT_V1, "a\u{0302}\u{0323}", "ậ"),
-        (PackId::LATIN_TEXT_V1, "â\u{0323}", "ậ"),
-        (PackId::LATIN_TEXT_V1, "Å\u{0301}", "Ǻ"),
+        (PackId::GREEK_TEXT, "α\u{0345}\u{0301}", "ᾴ"),
+        (PackId::GREEK_TEXT, "ϊ\u{0301}", "ΐ"),
+        (PackId::LATIN_TEXT, "a\u{0302}\u{0323}", "ậ"),
+        (PackId::LATIN_TEXT, "â\u{0323}", "ậ"),
+        (PackId::LATIN_TEXT, "Å\u{0301}", "Ǻ"),
     ] {
         assert!(matches(&pack.into(), input).is_empty(), "{input:?}");
-        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        let policy = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::packs(pack.into()))
-            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::NON_NFC, Action::Repair)
             .build()
             .unwrap();
         assert_eq!(accept(&policy, input).as_str(), nfc, "{input:?}");
@@ -450,62 +450,62 @@ fn canonical_spellings_require_admitted_source_scalars() {
 
     for (pack, input, kind) in [
         (
-            PackId::GREEK_TEXT_V1,
+            PackId::GREEK_TEXT,
             "Ω",
             MatchKind::OutsideRepertoire { scalar: 'Ω' },
         ),
         (
-            PackId::LATIN_TEXT_V1,
+            PackId::LATIN_TEXT,
             "Å",
             MatchKind::OutsideRepertoire { scalar: 'Å' },
         ),
         (
-            PackId::LATIN_TEXT_V1,
+            PackId::LATIN_TEXT,
             "K",
             MatchKind::OutsideRepertoire { scalar: 'K' },
         ),
         (
-            PackId::LATIN_TEXT_V1,
+            PackId::LATIN_TEXT,
             "e\u{0340}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::LATIN_TEXT_V1,
+            PackId::LATIN_TEXT,
             "e\u{0341}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::LATIN_TEXT_V1,
+            PackId::LATIN_TEXT,
             "i\u{0344}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::GREEK_TEXT_V1,
+            PackId::GREEK_TEXT,
             "α\u{0340}\u{0345}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::GREEK_TEXT_V1,
+            PackId::GREEK_TEXT,
             "α\u{0341}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::GREEK_TEXT_V1,
+            PackId::GREEK_TEXT,
             "Ω\u{0343}\u{0345}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::GREEK_TEXT_V1,
+            PackId::GREEK_TEXT,
             "ι\u{0344}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::CYRILLIC_TEXT_V1,
+            PackId::CYRILLIC_TEXT,
             "и\u{0340}",
             MatchKind::UnsupportedSpelling,
         ),
         (
-            PackId::CYRILLIC_TEXT_V1,
+            PackId::CYRILLIC_TEXT,
             "г\u{0341}",
             MatchKind::UnsupportedSpelling,
         ),
@@ -521,9 +521,9 @@ fn canonical_spellings_require_admitted_source_scalars() {
         let nfd = REFERENCE.nfd(input.chars());
         assert!(matches(&pack.into(), &nfd).is_empty(), "{pack:?}: {nfd:?}");
         assert_eq!(matches(&pack.into(), input), [(0..input.len(), kind)]);
-        let admission = PolicyBuilder::new(Edition::U18_0_2026)
+        let admission = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::packs(pack.into()))
-            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::NON_NFC, Action::Repair)
             .build()
             .unwrap()
             .admit(input, &FULL)
@@ -556,13 +556,13 @@ fn canonical_spellings_require_admitted_source_scalars() {
 fn generated_membership_agrees_with_pinned_inputs_for_every_scalar() {
     for scalar in (0..=0x10FFFF).filter_map(char::from_u32) {
         assert_eq!(
-            Edition::U18_0_2026.unicode().is_mark(scalar),
+            Edition::U18.unicode().is_mark(scalar),
             REFERENCE.marks[scalar as usize],
             "{scalar:?}"
         );
         for (i, pack) in PACKS.into_iter().enumerate() {
             assert_eq!(
-                pack.contains(Edition::U18_0_2026, scalar),
+                pack.contains(Edition::U18, scalar),
                 REFERENCE.members[i][scalar as usize],
                 "{pack:?}: {scalar:?}"
             );
@@ -573,10 +573,10 @@ fn generated_membership_agrees_with_pinned_inputs_for_every_scalar() {
 #[test]
 fn pack_membership_matches_snapshots() {
     let fixtures = [
-        include_str!("../../../tests/fixtures/latin-text@1.txt"),
-        include_str!("../../../tests/fixtures/greek-text@1.txt"),
-        include_str!("../../../tests/fixtures/cyrillic-text@1.txt"),
-        include_str!("../../../tests/fixtures/east-asian-text@1.txt"),
+        include_str!("../../../tests/fixtures/latin-text.txt"),
+        include_str!("../../../tests/fixtures/greek-text.txt"),
+        include_str!("../../../tests/fixtures/cyrillic-text.txt"),
+        include_str!("../../../tests/fixtures/east-asian-text.txt"),
     ];
     let mut delta = String::new();
     for (pack, expected) in PACKS.into_iter().zip(fixtures) {
@@ -608,11 +608,11 @@ fn membership_snapshot(pack: PackId) -> String {
          # Scalar ranges include shared punctuation. Context checks for U+3000 and\n\
          # algorithmic Hangul composition are covered by separate tests.\n\
          # Marked spellings include NFD and other admitted forms.\n",
-        pack.as_str()
+        pack.family()
     );
     let mut scalars = (0..=0x10FFFF)
         .filter_map(char::from_u32)
-        .filter(|&ch| pack.contains(Edition::U18_0_2026, ch))
+        .filter(|&ch| pack.contains(Edition::U18, ch))
         .map(u32::from)
         .peekable();
     while let Some(first) = scalars.next() {
@@ -627,7 +627,7 @@ fn membership_snapshot(pack: PackId) -> String {
         snapshot.push('\n');
     }
     snapshot.push_str("\n# Marked spellings\n");
-    for spelling in pack.marked_spellings(Edition::U18_0_2026) {
+    for spelling in pack.marked_spellings(Edition::U18) {
         for (i, ch) in spelling.chars().enumerate() {
             if i != 0 {
                 snapshot.push(' ');
@@ -656,14 +656,14 @@ fn snapshot_entries(snapshot: &str) -> BTreeSet<String> {
 #[test]
 fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
     let multilingual = PackSet::new([
-        PackId::LATIN_TEXT_V1,
-        PackId::GREEK_TEXT_V1,
-        PackId::CYRILLIC_TEXT_V1,
-        PackId::EAST_ASIAN_TEXT_V1,
+        PackId::LATIN_TEXT,
+        PackId::GREEK_TEXT,
+        PackId::CYRILLIC_TEXT,
+        PackId::EAST_ASIAN_TEXT,
     ])
     .unwrap();
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let profile = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::packs(multilingual))
         .build()
         .unwrap();
@@ -676,19 +676,19 @@ fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
 #[cfg(feature = "emoji-data")]
 #[test]
 fn repertoire_delegates_controls_whitespace_and_non_pcm_format_characters() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let tab_policy = PolicyBuilder::new(edition)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
-        .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Permit)
-        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .action(RuleId::CONTROLS_EXCEPT_LF, Action::Permit)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(accept(&tab_policy, "a\tb\n").as_str(), "a\tb\n");
 
     let source_latin = PolicyBuilder::new(edition)
-        .preset(PresetId::SOURCE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .preset(PresetId::SOURCE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
     assert_eq!(
@@ -697,8 +697,8 @@ fn repertoire_delegates_controls_whitespace_and_non_pcm_format_characters() {
     );
 
     let prose_cjk = PolicyBuilder::new(edition)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT.into()))
         .build()
         .unwrap();
     assert_eq!(
@@ -707,8 +707,8 @@ fn repertoire_delegates_controls_whitespace_and_non_pcm_format_characters() {
     );
 
     let prose_latin = PolicyBuilder::new(edition)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
     assert_eq!(
@@ -716,7 +716,7 @@ fn repertoire_delegates_controls_whitespace_and_non_pcm_format_characters() {
         "base\u{2060}+delta"
     );
 
-    // Variation selectors and Prepended_Concatenation_Marks stay under repertoire@1.
+    // Variation selectors and Prepended_Concatenation_Marks stay under repertoire.
     for refused_ch in ['\u{FE0F}', '\u{E0100}', '\u{0600}'] {
         let input = format!("a{refused_ch}");
         let Admission::Refuse(refused) = prose_latin.admit(input.as_str(), &FULL).unwrap() else {
@@ -741,7 +741,7 @@ fn repertoire_delegates_controls_whitespace_and_non_pcm_format_characters() {
 #[cfg(feature = "emoji-data")]
 #[test]
 fn repertoire_delegates_only_when_policy_governs_class() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let assert_outside = |policy: &Policy, input: &str, expected: char| {
         let Admission::Refuse(refused) = policy.admit(input, &FULL).unwrap() else {
             panic!(
@@ -778,13 +778,13 @@ fn repertoire_delegates_only_when_policy_governs_class() {
         );
     };
 
-    // Minimal policy (latin-text@1 with no controls, separator or invisibles rule) refuses
+    // Minimal policy (latin-text with no controls, separator or invisibles rule) refuses
     // U+180E, a tag character and U+0007 as outside the repertoire.
     let minimal = PolicyBuilder::new(edition)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
-        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
-        .action(RuleId::UNASSIGNED_V1, Action::Reject)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
+        .action(RuleId::NON_NFC, Action::Repair)
+        .action(RuleId::UNASSIGNED, Action::Reject)
         .build()
         .unwrap();
     for ch in ['\u{180E}', '\u{E0061}', '\u{0007}'] {
@@ -795,13 +795,13 @@ fn repertoire_delegates_only_when_policy_governs_class() {
     // a tag character, U+0007, and interior U+2028/U+3000 as outside the repertoire.
     let custom = PolicyBuilder::new(edition)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::CYRILLIC_TEXT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::CYRILLIC_TEXT, PackId::LATIN_TEXT]).unwrap(),
         ))
-        .action(RuleId::EMOJI_V1, Action::Reject)
-        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
-        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
-        .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
-        .action(RuleId::UNASSIGNED_V1, Action::Reject)
+        .action(RuleId::EMOJI, Action::Reject)
+        .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
+        .action(RuleId::OUTER_WHITESPACE, Action::Repair)
+        .action(RuleId::REPEATED_SPACES, Action::Reject)
+        .action(RuleId::UNASSIGNED, Action::Reject)
         .limit(
             crate::Unit::Bytes,
             crate::LimitBounds {
@@ -815,12 +815,12 @@ fn repertoire_delegates_only_when_policy_governs_class() {
         assert_outside(&custom, &format!("a{ch}b"), ch);
     }
 
-    // Presets with latin-text@1 still delegate all three classes with no duplicate repertoire
+    // Presets with latin-text still delegate all three classes with no duplicate repertoire
     // refusals.
-    for preset in [PresetId::LABEL_V1, PresetId::PROSE_V1, PresetId::SOURCE_V1] {
+    for preset in [PresetId::LABEL, PresetId::PROSE, PresetId::SOURCE] {
         let policy = PolicyBuilder::new(edition)
             .preset(preset)
-            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
             .build()
             .unwrap();
         for ch in ['\u{180E}', '\u{E0061}', '\u{0007}', '\u{202E}', '\u{2028}'] {
@@ -843,89 +843,85 @@ fn repertoire_delegates_only_when_policy_governs_class() {
         }
     }
     let prose_latin = PolicyBuilder::new(edition)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
     for kept in ["base\u{2060}+delta", "hand\u{00AD}book", "10\u{00A0}000"] {
         assert_eq!(accept(&prose_latin, kept).as_str(), kept);
     }
 
-    // controls-except-tab-lf@1 with latin-text@1 admits TAB and refuses U+0007 once by the rule.
+    // controls-except-tab-lf with latin-text admits TAB and refuses U+0007 once by the rule.
     let except_tab_lf = PolicyBuilder::new(edition)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
-        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(accept(&except_tab_lf, "a\tb\n").as_str(), "a\tb\n");
-    assert_rule_only(
-        &except_tab_lf,
-        "a\u{0007}b",
-        RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
-    );
+    assert_rule_only(&except_tab_lf, "a\u{0007}b", RuleId::CONTROLS_EXCEPT_TAB_LF);
 
-    // controls@1 with latin-text@1 refuses TAB once, by the rule.
+    // controls with latin-text refuses TAB once, by the rule.
     let all_controls = PolicyBuilder::new(edition)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
-        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .action(RuleId::CONTROLS, Action::Reject)
         .build()
         .unwrap();
-    assert_rule_only(&all_controls, "a\tb", RuleId::CONTROLS_V1);
+    assert_rule_only(&all_controls, "a\tb", RuleId::CONTROLS);
 
     // Narrow rules delegate only the exact subset they govern and do not leak other classes.
     let single_rule = |rule: RuleId| {
         PolicyBuilder::new(edition)
-            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
             .action(rule, Action::Reject)
             .build()
             .unwrap()
     };
 
-    let bidi = single_rule(RuleId::BIDI_CONTROLS_V1);
-    assert_rule_only(&bidi, "a\u{202E}b", RuleId::BIDI_CONTROLS_V1);
+    let bidi = single_rule(RuleId::BIDI_CONTROLS);
+    assert_rule_only(&bidi, "a\u{202E}b", RuleId::BIDI_CONTROLS);
     for ch in ['\u{180E}', '\u{E0061}', '\u{0007}'] {
         assert_outside(&bidi, &format!("a{ch}b"), ch);
     }
 
-    let dir_marks = single_rule(RuleId::DIRECTION_MARKS_V1);
-    assert_rule_only(&dir_marks, "a\u{200F}b", RuleId::DIRECTION_MARKS_V1);
+    let dir_marks = single_rule(RuleId::DIRECTION_MARKS);
+    assert_rule_only(&dir_marks, "a\u{200F}b", RuleId::DIRECTION_MARKS);
     assert_outside(&dir_marks, "a\u{180E}b", '\u{180E}');
 
-    let soft_hyphens = single_rule(RuleId::SOFT_HYPHENS_V1);
-    assert_rule_only(&soft_hyphens, "a\u{00AD}b", RuleId::SOFT_HYPHENS_V1);
+    let soft_hyphens = single_rule(RuleId::SOFT_HYPHENS);
+    assert_rule_only(&soft_hyphens, "a\u{00AD}b", RuleId::SOFT_HYPHENS);
     for ch in ['\u{202E}', '\u{180E}'] {
         assert_outside(&soft_hyphens, &format!("a{ch}b"), ch);
     }
 
-    let word_joiners = single_rule(RuleId::WORD_JOINERS_V1);
-    assert_rule_only(&word_joiners, "a\u{2060}b", RuleId::WORD_JOINERS_V1);
+    let word_joiners = single_rule(RuleId::WORD_JOINERS);
+    assert_rule_only(&word_joiners, "a\u{2060}b", RuleId::WORD_JOINERS);
     assert_outside(&word_joiners, "a\u{180E}b", '\u{180E}');
 
-    let tag_payloads = single_rule(RuleId::TAG_PAYLOADS_V1);
-    assert_rule_only(&tag_payloads, "a\u{E0061}b", RuleId::TAG_PAYLOADS_V1);
+    let tag_payloads = single_rule(RuleId::TAG_PAYLOADS);
+    assert_rule_only(&tag_payloads, "a\u{E0061}b", RuleId::TAG_PAYLOADS);
     for ch in ['\u{202E}', '\u{180E}', '\u{E007F}'] {
         assert_outside(&tag_payloads, &format!("a{ch}b"), ch);
     }
 
-    let space_variants = single_rule(RuleId::SPACE_VARIANTS_V1);
-    assert_rule_only(&space_variants, "a\u{00A0}b", RuleId::SPACE_VARIANTS_V1);
+    let space_variants = single_rule(RuleId::SPACE_VARIANTS);
+    assert_rule_only(&space_variants, "a\u{00A0}b", RuleId::SPACE_VARIANTS);
     for ch in ['\u{2028}', '\u{0009}'] {
         assert_outside(&space_variants, &format!("a{ch}b"), ch);
     }
 
-    let line_breaks = single_rule(RuleId::LINE_BREAKS_V1);
-    assert_rule_only(&line_breaks, "a\u{2028}b", RuleId::LINE_BREAKS_V1);
+    let line_breaks = single_rule(RuleId::LINE_BREAKS);
+    assert_rule_only(&line_breaks, "a\u{2028}b", RuleId::LINE_BREAKS);
     for ch in ['\u{3000}', '\u{0009}'] {
         assert_outside(&line_breaks, &format!("a{ch}b"), ch);
     }
 
-    let separators = single_rule(RuleId::NONSTANDARD_SEPARATORS_V1);
-    assert_rule_only(&separators, "a\u{2028}b", RuleId::NONSTANDARD_SEPARATORS_V1);
+    let separators = single_rule(RuleId::NONSTANDARD_SEPARATORS);
+    assert_rule_only(&separators, "a\u{2028}b", RuleId::NONSTANDARD_SEPARATORS);
     assert_eq!(
         accept(&separators, "10\u{00A0}000").as_str(),
         "10\u{00A0}000"
     );
-    // Cc precedence over White_Space: U+0009 and U+000B are refused by repertoire@1.
+    // Cc precedence over White_Space: U+0009 and U+000B are refused by repertoire.
     for ch in ['\u{0009}', '\u{000B}'] {
         assert_outside(&separators, &format!("a{ch}b"), ch);
     }
@@ -993,7 +989,7 @@ fn enumerate_marked_spellings(pack: usize) -> BTreeSet<String> {
 fn generated_spellings_agree_with_pinned_inputs() {
     for (i, pack) in PACKS.into_iter().enumerate() {
         let expected = enumerate_marked_spellings(i);
-        let spellings = pack.marked_spellings(Edition::U18_0_2026);
+        let spellings = pack.marked_spellings(Edition::U18);
         assert_eq!(
             spellings
                 .iter()
@@ -1002,16 +998,16 @@ fn generated_spellings_agree_with_pinned_inputs() {
             expected.iter().map(String::as_str).collect::<BTreeSet<_>>(),
             "{pack:?}"
         );
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::packs(pack.into()))
-            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::NON_NFC, Action::Repair)
             .build()
             .unwrap();
         for spelling in expected.iter().chain(
             REFERENCE
                 .hangul
                 .iter()
-                .filter(|_| pack == PackId::EAST_ASIAN_TEXT_V1),
+                .filter(|_| pack == PackId::EAST_ASIAN_TEXT),
         ) {
             let nfc: String = spelling.nfc().collect();
             assert_eq!(
@@ -1035,7 +1031,7 @@ fn cjk_pack_excludes_unihan_compatibility_variants_with_singleton_decompositions
         if let Some(mapping) = REFERENCE.decomposition.get(&ch) {
             assert_eq!(mapping.len(), 1, "{ch:?}");
             assert!(
-                !PackId::EAST_ASIAN_TEXT_V1.contains(Edition::U18_0_2026, ch),
+                !PackId::EAST_ASIAN_TEXT.contains(Edition::U18, ch),
                 "{ch:?}"
             );
             excluded += 1;
@@ -1044,7 +1040,7 @@ fn cjk_pack_excludes_unihan_compatibility_variants_with_singleton_decompositions
     assert_eq!(excluded, 86);
     // Both letters are unified ideographs in the compatibility block.
     for ch in ['\u{FA11}', '\u{FA1F}'] {
-        assert!(PackId::EAST_ASIAN_TEXT_V1.contains(Edition::U18_0_2026, ch));
+        assert!(PackId::EAST_ASIAN_TEXT.contains(Edition::U18, ch));
         assert!(!REFERENCE.decomposition.contains_key(&ch));
     }
 }
@@ -1073,9 +1069,9 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
         "銫鋇鑭鈰鐠釹鉕釤銪釓鋱鏑鈥鉺銩鐿鎦鉿鉭鎢錸鋨銥鉑金汞鉈鉛鉍釙砈氡",
         "鍅鐳錒釷鏷鈾錼鈽鋂鋦鉳鉲鑀鐨鍆鍩鐒鑪𨧀𨭎𨨏𨭆䥑鐽錀鎶鉨鈇鏌鉝鿬鿫",
     );
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
+    let profile = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT.into()))
         .build()
         .unwrap();
     for (names, expected_additions) in [
@@ -1115,13 +1111,13 @@ fn shared_includes_horizontal_bar_and_inequalities_and_excludes_minus_sign() {
     for &pack in PackId::ALL {
         for ch in ['\u{2015}', '\u{2264}', '\u{2265}'] {
             assert!(
-                pack.contains(Edition::U18_0_2026, ch),
+                pack.contains(Edition::U18, ch),
                 "{pack:?} should admit U+{:04X}",
                 u32::from(ch)
             );
         }
         assert!(
-            !pack.contains(Edition::U18_0_2026, '\u{2212}'),
+            !pack.contains(Edition::U18, '\u{2212}'),
             "{pack:?} must keep U+2212 outside shared"
         );
     }
@@ -1129,11 +1125,11 @@ fn shared_includes_horizontal_bar_and_inequalities_and_excludes_minus_sign() {
 
 #[test]
 fn arabic_script_v1_matches_snapshot_and_membership_rules() {
-    let expected = include_str!("../../../tests/fixtures/arabic-script@1.txt");
-    let actual = membership_snapshot(PackId::ARABIC_SCRIPT_V1);
+    let expected = include_str!("../../../tests/fixtures/arabic-script.txt");
+    let actual = membership_snapshot(PackId::ARABIC_SCRIPT);
     assert_eq!(
         actual, expected,
-        "arabic-script@1 membership snapshot differs"
+        "arabic-script membership snapshot differs"
     );
 
     // Exactly 155 Arabic Lo letters beyond shared + 20 digits + 7 section 9.2 punctuation.
@@ -1141,17 +1137,17 @@ fn arabic_script_v1_matches_snapshot_and_membership_rules() {
         .filter_map(char::from_u32)
         .filter(|&c| {
             matches!(c, '\n' | ' '..='@' | '['..='`' | '{'..='~' | '\u{2010}' | '\u{2011}')
-                || Edition::U18_0_2026.tables().shared_symbols.contains(c)
+                || Edition::U18.tables().shared_symbols.contains(c)
         })
         .count();
     let arabic_count = (0..=0x10FFFF)
         .filter_map(char::from_u32)
-        .filter(|&c| PackId::ARABIC_SCRIPT_V1.contains(Edition::U18_0_2026, c))
+        .filter(|&c| PackId::ARABIC_SCRIPT.contains(Edition::U18, c))
         .count();
     assert_eq!(arabic_count, shared_count + 155 + 20 + 7);
 
-    let policy = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+    let policy = PolicyBuilder::new(Edition::U18)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT.into()))
         .build()
         .unwrap();
     let options = Options::for_max_input(4096);
@@ -1185,8 +1181,8 @@ fn arabic_script_v1_matches_snapshot_and_membership_rules() {
     }
 
     // Tatweel opted in explicitly via +u0640.
-    let with_tatweel = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+    let with_tatweel = PolicyBuilder::new(Edition::U18)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT.into()))
         .repertoire_scalar('\u{0640}')
         .build()
         .unwrap();
@@ -1198,11 +1194,11 @@ fn arabic_script_v1_matches_snapshot_and_membership_rules() {
 
 #[test]
 fn latin_v1_admits_okina_and_modifier_letter_apostrophe() {
-    assert!(PackId::LATIN_TEXT_V1.contains(Edition::U18_0_2026, '\u{02BB}'));
-    assert!(PackId::LATIN_TEXT_V1.contains(Edition::U18_0_2026, '\u{02BC}'));
+    assert!(PackId::LATIN_TEXT.contains(Edition::U18, '\u{02BB}'));
+    assert!(PackId::LATIN_TEXT.contains(Edition::U18, '\u{02BC}'));
 
-    let latin = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let latin = PolicyBuilder::new(Edition::U18)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
     for word in ["Hawai\u{02BB}i", "O\u{02BB}ahu", "a\u{02BC}b"] {
@@ -1213,7 +1209,7 @@ fn latin_v1_admits_okina_and_modifier_letter_apostrophe() {
 #[cfg(feature = "emoji-data")]
 #[test]
 fn conditional_delegation_with_zs_edge_whitespace_rules() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let assert_outside = |policy: &Policy, input: &str, expected: char| {
         let Admission::Refuse(refused) = policy.admit(input, &FULL).unwrap() else {
             panic!(
@@ -1249,15 +1245,15 @@ fn conditional_delegation_with_zs_edge_whitespace_rules() {
     };
 
     // Edge-only whitespace rules repair edge Zs (except U+1680) in preliminary repair, so they
-    // pass repertoire@1, while leaving interior Zs and edge controls/separators undelegated.
+    // pass repertoire, while leaving interior Zs and edge controls/separators undelegated.
     let line_end_only = PolicyBuilder::new(edition)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
-        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
         .build()
         .unwrap();
     let outer_only = PolicyBuilder::new(edition)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
-        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .action(RuleId::OUTER_WHITESPACE, Action::Repair)
         .build()
         .unwrap();
     for edge_trimmed in ["a\u{00A0}", "a\u{2009}", "a\u{3000}"] {
@@ -1277,13 +1273,13 @@ fn conditional_delegation_with_zs_edge_whitespace_rules() {
         assert_outside(&outer_only, &input, ch);
     }
 
-    // Adding nonstandard-separators@1 delegates non-Cc, non-Cf White_Space (U+1680, U+2028,
-    // U+2029), while Cc precedence keeps U+000B/U+000C/U+0085 under repertoire@1 until a controls
+    // Adding nonstandard-separators delegates non-Cc, non-Cf White_Space (U+1680, U+2028,
+    // U+2029), while Cc precedence keeps U+000B/U+000C/U+0085 under repertoire until a controls
     // rule is active.
     let with_sep = PolicyBuilder::new(edition)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
-        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
-        .action(RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
+        .action(RuleId::NONSTANDARD_SEPARATORS, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(accept(&with_sep, "a\u{00A0}").as_str(), "a");
@@ -1293,7 +1289,7 @@ fn conditional_delegation_with_zs_edge_whitespace_rules() {
         assert_rules_only(
             &with_sep,
             &format!("a{ch}"),
-            &[RuleId::NONSTANDARD_SEPARATORS_V1],
+            &[RuleId::NONSTANDARD_SEPARATORS],
         );
     }
     for ch in ['\u{000B}', '\u{000C}', '\u{0085}'] {
@@ -1301,10 +1297,10 @@ fn conditional_delegation_with_zs_edge_whitespace_rules() {
     }
 
     let with_sep_and_ctrl = PolicyBuilder::new(edition)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
-        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
-        .action(RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject)
-        .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .action(RuleId::OUTER_WHITESPACE, Action::Repair)
+        .action(RuleId::NONSTANDARD_SEPARATORS, Action::Reject)
+        .action(RuleId::CONTROLS_EXCEPT_LF, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(
@@ -1315,26 +1311,26 @@ fn conditional_delegation_with_zs_edge_whitespace_rules() {
         assert_rules_only(
             &with_sep_and_ctrl,
             &format!("a{ch}"),
-            &[RuleId::NONSTANDARD_SEPARATORS_V1],
+            &[RuleId::NONSTANDARD_SEPARATORS],
         );
     }
     for ch in ['\u{000B}', '\u{000C}', '\u{0085}'] {
         assert_rules_only(
             &with_sep_and_ctrl,
             &format!("a{ch}"),
-            &[RuleId::CONTROLS_EXCEPT_LF_V1],
+            &[RuleId::CONTROLS_EXCEPT_LF],
         );
     }
 
-    // Presets with latin-text@1: no duplicate repertoire@1 refusals at edges.
+    // Presets with latin-text: no duplicate repertoire refusals at edges.
     let prose_latin = PolicyBuilder::new(edition)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
     let label_latin = PolicyBuilder::new(edition)
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
     for trimmed in ["a\u{00A0}", "a\u{2009}", "a\u{3000}"] {
@@ -1345,31 +1341,27 @@ fn conditional_delegation_with_zs_edge_whitespace_rules() {
         assert_rules_only(
             &prose_latin,
             &format!("a{ch}"),
-            &[RuleId::NONSTANDARD_SEPARATORS_V1],
+            &[RuleId::NONSTANDARD_SEPARATORS],
         );
     }
     for ch in ['\u{2028}', '\u{2029}'] {
         assert_rules_only(
             &label_latin,
             &format!("a{ch}"),
-            &[RuleId::LINE_BREAKS_V1, RuleId::NONSTANDARD_SEPARATORS_V1],
+            &[RuleId::LINE_BREAKS, RuleId::NONSTANDARD_SEPARATORS],
         );
     }
-    assert_rules_only(
-        &label_latin,
-        "a\u{1680}",
-        &[RuleId::NONSTANDARD_SEPARATORS_V1],
-    );
+    assert_rules_only(&label_latin, "a\u{1680}", &[RuleId::NONSTANDARD_SEPARATORS]);
     for ch in ['\u{000B}', '\u{000C}', '\u{0085}'] {
         assert_rules_only(
             &prose_latin,
             &format!("a{ch}"),
-            &[RuleId::CONTROLS_EXCEPT_LF_V1],
+            &[RuleId::CONTROLS_EXCEPT_LF],
         );
         assert_rules_only(
             &label_latin,
             &format!("a{ch}"),
-            &[RuleId::CONTROLS_EXCEPT_LF_V1, RuleId::LINE_BREAKS_V1],
+            &[RuleId::CONTROLS_EXCEPT_LF, RuleId::LINE_BREAKS],
         );
     }
 }
@@ -1377,12 +1369,12 @@ fn conditional_delegation_with_zs_edge_whitespace_rules() {
 #[cfg(feature = "emoji-data")]
 #[test]
 fn rgi_only_flag_tags_with_explicit_scalar_additions() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     // Tag characters are non-PCM Cf, so Gate 4 rejects explicit additions via both builder and
     // policy-string parsing.
     assert!(matches!(
         PolicyBuilder::new(edition)
-            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
             .repertoire_scalar_range('\u{E0020}', '\u{E007F}')
             .build(),
         Err(BuildError::IneligibleRepertoireScalar('\u{E0020}'))
@@ -1390,22 +1382,22 @@ fn rgi_only_flag_tags_with_explicit_scalar_additions() {
     for single in ['\u{E0061}', '\u{E007F}'] {
         assert!(matches!(
             PolicyBuilder::new(edition)
-                .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+                .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
                 .repertoire_scalar(single)
                 .build(),
             Err(BuildError::IneligibleRepertoireScalar(c)) if c == single
         ));
     }
     assert_eq!(
-        Policy::parse_or_expand("prose@1:latin-text@1+ue0020..ue007f", edition)
+        Policy::parse_or_expand("prose:latin-text+ue0020..ue007f", edition)
             .unwrap_err()
             .kind(),
         crate::PolicyStringErrorKind::InvalidRepertoireScalar
     );
 
     // Adding U+1F3F4 (waving black flag base) succeeds; RGI subdivision flags pass under
-    // prose@1 while non-RGI CLDR flags are refused by tag-payloads@1 and invisibles@1 (with no
-    // duplicate repertoire@1 refusal on U+1F3F4 or delegated Cf tags).
+    // prose while non-RGI CLDR flags are refused by tag-payloads and invisibles (with no
+    // duplicate repertoire refusal on U+1F3F4 or delegated Cf tags).
     let flag = |id: &str| {
         let mut s = String::from("\u{1F3F4}");
         for b in id.bytes() {
@@ -1414,7 +1406,7 @@ fn rgi_only_flag_tags_with_explicit_scalar_additions() {
         s.push('\u{E007F}');
         s
     };
-    let prose_flag = Policy::parse_or_expand("prose@1:latin-text@1+u1f3f4", edition).unwrap();
+    let prose_flag = Policy::parse_or_expand("prose:latin-text+u1f3f4", edition).unwrap();
     for rgi in ["gbeng", "gbsct", "gbwls"] {
         let text = flag(rgi);
         assert_eq!(accept(&prose_flag, &text).as_str(), text, "{rgi}");
@@ -1433,54 +1425,45 @@ fn rgi_only_flag_tags_with_explicit_scalar_additions() {
             })
             .collect();
         assert!(
-            rules.contains(&RuleId::TAG_PAYLOADS_V1),
+            rules.contains(&RuleId::TAG_PAYLOADS),
             "{non_rgi}: {rules:?}"
         );
-        assert!(
-            rules.contains(&RuleId::INVISIBLES_V1),
-            "{non_rgi}: {rules:?}"
-        );
+        assert!(rules.contains(&RuleId::INVISIBLES), "{non_rgi}: {rules:?}");
     }
 
-    // Under label@1:latin-text@1+u1f3f4 (which omits emoji@1), RGI flags pass while non-RGI flags
-    // are refused by tag-payloads@1 and invisibles@1. Adding emoji@1=reject refuses RGI flags via
-    // emoji@1 and non-RGI flags via emoji@1 (on U+1F3F4), tag-payloads@1, and invisibles@1.
-    let label_flag = Policy::parse_or_expand("label@1:latin-text@1+u1f3f4", edition).unwrap();
+    // Under label:latin-text+u1f3f4 (which omits emoji), RGI flags pass while non-RGI flags
+    // are refused by tag-payloads and invisibles. Adding emoji=reject refuses RGI flags via
+    // emoji and non-RGI flags via emoji (on U+1F3F4), tag-payloads, and invisibles.
+    let label_flag = Policy::parse_or_expand("label:latin-text+u1f3f4", edition).unwrap();
     let rgi_text = flag("gbeng");
     assert_eq!(accept(&label_flag, rgi_text.as_str()).as_str(), rgi_text);
     let label_emoji_flag =
-        Policy::parse_or_expand("label@1:latin-text@1+u1f3f4:emoji@1=reject", edition).unwrap();
+        Policy::parse_or_expand("label:latin-text+u1f3f4:emoji=reject", edition).unwrap();
     let Admission::Refuse(refused_rgi) = label_emoji_flag.admit(rgi_text.as_str(), &FULL).unwrap()
     else {
-        panic!("expected emoji@1 refusal for RGI flag under label@1 with emoji@1=reject");
+        panic!("expected emoji refusal for RGI flag under label with emoji=reject");
     };
     assert_eq!(refused_rgi.violations().len(), 1);
     assert!(matches!(
         refused_rgi.violations()[0].reason(),
-        Reason::Rule { id, .. } if *id == RuleId::EMOJI_V1
+        Reason::Rule { id, .. } if *id == RuleId::EMOJI
     ));
 
     let usca_text = flag("usca");
     let Admission::Refuse(refused_usca) =
         label_emoji_flag.admit(usca_text.as_str(), &FULL).unwrap()
     else {
-        panic!("expected refusal for usca under label@1 with emoji@1=reject");
+        panic!("expected refusal for usca under label with emoji=reject");
     };
     let usca_rules: Vec<RuleId> = refused_usca
         .violations()
         .iter()
         .map(|v| match v.reason() {
             Reason::Rule { id, .. } => *id,
-            other => panic!("unexpected violation for usca under label@1: {other:?}"),
+            other => panic!("unexpected violation for usca under label: {other:?}"),
         })
         .collect();
-    assert!(usca_rules.contains(&RuleId::EMOJI_V1), "{usca_rules:?}");
-    assert!(
-        usca_rules.contains(&RuleId::TAG_PAYLOADS_V1),
-        "{usca_rules:?}"
-    );
-    assert!(
-        usca_rules.contains(&RuleId::INVISIBLES_V1),
-        "{usca_rules:?}"
-    );
+    assert!(usca_rules.contains(&RuleId::EMOJI), "{usca_rules:?}");
+    assert!(usca_rules.contains(&RuleId::TAG_PAYLOADS), "{usca_rules:?}");
+    assert!(usca_rules.contains(&RuleId::INVISIBLES), "{usca_rules:?}");
 }

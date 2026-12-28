@@ -40,7 +40,7 @@ pub struct CheckMessage {
     pub text: String,
     /// The catalogue's next step for the primary reason: what the person can do.
     pub next_step: &'static str,
-    /// The primary reason's catalogue ID, such as `invisibles@1` or `limit:min`: key
+    /// The primary reason's catalogue ID, such as `invisibles` or `limit:min`: key
     /// translations by it.
     pub id: &'static str,
     /// Where the finding is, in the input's units, the covering range of a disjoint location;
@@ -276,15 +276,12 @@ mod tests {
     ];
 
     fn policies() -> Vec<Policy> {
-        let edition = Edition::from_id("u18.0.0-e18.0-cldr49-r1").expect("installed");
-        let mut policies: Vec<Policy> = [
-            "label@1:any:graphemes=1..20",
-            "prose@1:any",
-            "label@1:latin-text@1",
-        ]
-        .iter()
-        .map(|short| Policy::parse_or_expand(short, edition).expect("a short form"))
-        .collect();
+        let edition = Edition::from_id("u18.0r1").expect("installed");
+        let mut policies: Vec<Policy> =
+            ["label:any:graphemes=1..20", "prose:any", "label:latin-text"]
+                .iter()
+                .map(|short| Policy::parse_or_expand(short, edition).expect("a short form"))
+                .collect();
         let label = &policies[0];
         let mut builder = label.clone().into_builder();
         for (rule, action) in label.rules() {
@@ -414,8 +411,8 @@ mod tests {
     /// gives two lines; one failed limit gives one.
     #[test]
     fn every_failed_limit_is_a_message() {
-        let edition = Edition::from_id("u18.0.0-e18.0-cldr49-r1").expect("installed");
-        let policy = Policy::parse_or_expand("label@1:any:graphemes=3..5,utf16=..6", edition)
+        let edition = Edition::from_id("u18.0r1").expect("installed");
+        let policy = Policy::parse_or_expand("label:any:graphemes=3..5,utf16=..6", edition)
             .expect("a short form");
         let options = Options::for_max_input(4096);
         let checked = check(&policy, "abcdefgh", &options).expect("a result");

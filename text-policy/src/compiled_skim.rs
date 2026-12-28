@@ -1,8 +1,8 @@
 //! Compiled-policy boring-class table and derived UTF-8 byte-range SIMD certificates.
 //!
 //! Each pinned policy compiles into a compact 2-level paged BMP table (`top[cp >> 6]` -> 64-byte
-//! leaf page) plus [`SimdCerts`] derived *directly* from that table. Unrestricted `prose@1`,
-//! `label@1`, `source@1`, and `review@1` load shared build-time static tables with zero startup
+//! leaf page) plus [`SimdCerts`] derived *directly* from that table. Unrestricted `prose`,
+//! `label`, `source`, and `review` load shared build-time static tables with zero startup
 //! cost and zero heap allocation; custom policies derive their table from the build-time static
 //! per-edition [`StaticSkimBase`] and sparse kill bitsets with no per-process BMP scan.
 
@@ -276,38 +276,38 @@ pub(crate) struct SimdCerts {
     pub(crate) cjk_kana_3b: bool,
     /// `EA B0..=BF 80..=BF`, `EB..=EC 80..=BF 80..=BF`, `ED 80..=9E 80..=BF` (up to `U+D7A3`) are boring Hangul.
     pub(crate) hangul_3b: bool,
-    /// `0x20 0x20` forbidden (`repeated-spaces@1` active).
+    /// `0x20 0x20` forbidden (`repeated-spaces` active).
     pub(crate) reject_double_space: bool,
-    /// `0x20 0x0A` forbidden (`line-end-whitespace@1` active).
+    /// `0x20 0x0A` forbidden (`line-end-whitespace` active).
     pub(crate) reject_space_lf: bool,
-    /// Leading/trailing whitespace forbidden (`outer-whitespace@1` active).
+    /// Leading/trailing whitespace forbidden (`outer-whitespace` active).
     pub(crate) reject_outer_ws: bool,
-    /// `U+000A` forbidden (`line-breaks@1` active).
+    /// `U+000A` forbidden (`line-breaks` active).
     pub(crate) reject_lf: bool,
-    /// `blank@1` active (must not skim a blank-only field without noting non-blank).
+    /// `blank` active (must not skim a blank-only field without noting non-blank).
     pub(crate) reject_blank: bool,
-    /// `mixed-script-words@1` active (must track word script group).
+    /// `mixed-script-words` active (must track word script group).
     pub(crate) check_mixed_script: bool,
-    /// `excessive-marks@1` active (must cap combining mark run at 6).
+    /// `excessive-marks` active (must cap combining mark run at 6).
     pub(crate) check_excessive_marks: bool,
-    /// `detached-marks@1` active (must ensure simple marks attach to a base).
+    /// `detached-marks` active (must ensure simple marks attach to a base).
     pub(crate) check_detached_marks: bool,
-    /// `non-nfc@1` active (must guard NFC starter boundary before cold scalar).
+    /// `non-nfc` active (must guard NFC starter boundary before cold scalar).
     pub(crate) check_nfc: bool,
-    /// `cr@1` active (used for source CR/LF fast path).
+    /// `cr` active (used for source CR/LF fast path).
     pub(crate) check_cr: bool,
     /// Must back up 1 byte over trailing ASCII `'0'..='9' | '#' | '*'` before cold/chunk boundary.
     pub(crate) backup_emoji_ascii: bool,
     /// Policy has preliminary repair passes.
     pub(crate) has_prelim_repairs: bool,
-    /// Policy repairs `non-nfc@1`.
+    /// Policy repairs `non-nfc`.
     pub(crate) repair_nfc: bool,
     /// Review-only: treat line-leading `U+0020` runs followed by non-whitespace, non-LF content as
     /// layout indentation rather than `repeated-spaces` locations (raw rule counts unchanged).
     pub(crate) allow_leading_indent: bool,
 }
 
-/// Compatibility bitmask between script groups for `mixed-script-words@1` (fork-free subset).
+/// Compatibility bitmask between script groups for `mixed-script-words` (fork-free subset).
 ///
 /// Only scripts guaranteed not to fork or reject when adjacent are marked compatible:
 /// each group with itself, `ArabJoin <-> ArabOther`, and `Hani <-> Kana`.
@@ -631,57 +631,57 @@ const KILL_BITS: usize = KILL_RULE_COUNT + 3;
 const _: () = {
     assert!(KILL_BITS <= 64);
     // Keep generator kill bit assignments locked to `RuleId::ALL`.
-    assert!(RuleId::TAG_PAYLOADS_V1.index() == 0);
-    assert!(RuleId::EMOJI_V1.index() == 1);
-    assert!(RuleId::BIDI_CONTROLS_V1.index() == 2);
-    assert!(RuleId::DIRECTION_MARKS_V1.index() == 3);
-    assert!(RuleId::INVISIBLES_V1.index() == 4);
-    assert!(RuleId::CONTROLS_V1.index() == 5);
-    assert!(RuleId::CONTROLS_EXCEPT_TAB_LF_V1.index() == 6);
-    assert!(RuleId::CONTROLS_EXCEPT_LF_V1.index() == 7);
-    assert!(RuleId::STYLED_ALPHANUMERICS_V1.index() == 8);
-    assert!(RuleId::WIDTH_FORMS_V1.index() == 9);
-    assert!(RuleId::PRIVATE_USE_V1.index() == 10);
-    assert!(RuleId::UNASSIGNED_V1.index() == 11);
-    assert!(RuleId::OBJECT_REPLACEMENTS_V1.index() == 12);
-    assert!(RuleId::NON_NFC_V1.index() == 13);
-    assert!(RuleId::CR_V1.index() == 14);
-    assert!(RuleId::LINE_BREAKS_V1.index() == 15);
-    assert!(RuleId::SOFT_HYPHENS_V1.index() == 16);
-    assert!(RuleId::PASTE_DEBRIS_V1.index() == 17);
-    assert!(RuleId::SPACE_VARIANTS_V1.index() == 18);
-    assert!(RuleId::HYPHEN_VARIANTS_V1.index() == 19);
-    assert!(RuleId::NONSTANDARD_SEPARATORS_V1.index() == 20);
-    assert!(RuleId::LINE_END_WHITESPACE_V1.index() == 21);
-    assert!(RuleId::OUTER_WHITESPACE_V1.index() == 22);
-    assert!(RuleId::REPEATED_SPACES_V1.index() == 23);
-    assert!(RuleId::DETACHED_MARKS_V1.index() == 24);
-    assert!(RuleId::EXCESSIVE_MARKS_V1.index() == 25);
-    assert!(RuleId::BLANK_V1.index() == 26);
-    assert!(RuleId::BLANK_SUBSTITUTES_V1.index() == 27);
-    assert!(RuleId::MIXED_SCRIPT_WORDS_V1.index() == 28);
-    assert!(RuleId::LATIN_LIGATURES_V1.index() == 29);
-    assert!(RuleId::WORD_JOINERS_V1.index() == 30);
-    assert!(RuleId::SOURCE_CONTROLS_V1.index() == 31);
-    assert!(RuleId::REPLACEMENT_CHARACTERS_V1.index() == 32);
+    assert!(RuleId::TAG_PAYLOADS.index() == 0);
+    assert!(RuleId::EMOJI.index() == 1);
+    assert!(RuleId::BIDI_CONTROLS.index() == 2);
+    assert!(RuleId::DIRECTION_MARKS.index() == 3);
+    assert!(RuleId::INVISIBLES.index() == 4);
+    assert!(RuleId::CONTROLS.index() == 5);
+    assert!(RuleId::CONTROLS_EXCEPT_TAB_LF.index() == 6);
+    assert!(RuleId::CONTROLS_EXCEPT_LF.index() == 7);
+    assert!(RuleId::STYLED_ALPHANUMERICS.index() == 8);
+    assert!(RuleId::WIDTH_FORMS.index() == 9);
+    assert!(RuleId::PRIVATE_USE.index() == 10);
+    assert!(RuleId::UNASSIGNED.index() == 11);
+    assert!(RuleId::OBJECT_REPLACEMENTS.index() == 12);
+    assert!(RuleId::NON_NFC.index() == 13);
+    assert!(RuleId::CR.index() == 14);
+    assert!(RuleId::LINE_BREAKS.index() == 15);
+    assert!(RuleId::SOFT_HYPHENS.index() == 16);
+    assert!(RuleId::PASTE_DEBRIS.index() == 17);
+    assert!(RuleId::SPACE_VARIANTS.index() == 18);
+    assert!(RuleId::HYPHEN_VARIANTS.index() == 19);
+    assert!(RuleId::NONSTANDARD_SEPARATORS.index() == 20);
+    assert!(RuleId::LINE_END_WHITESPACE.index() == 21);
+    assert!(RuleId::OUTER_WHITESPACE.index() == 22);
+    assert!(RuleId::REPEATED_SPACES.index() == 23);
+    assert!(RuleId::DETACHED_MARKS.index() == 24);
+    assert!(RuleId::EXCESSIVE_MARKS.index() == 25);
+    assert!(RuleId::BLANK.index() == 26);
+    assert!(RuleId::BLANK_SUBSTITUTES.index() == 27);
+    assert!(RuleId::MIXED_SCRIPT_WORDS.index() == 28);
+    assert!(RuleId::LATIN_LIGATURES.index() == 29);
+    assert!(RuleId::WORD_JOINERS.index() == 30);
+    assert!(RuleId::SOURCE_CONTROLS.index() == 31);
+    assert!(RuleId::REPLACEMENT_CHARACTERS.index() == 32);
     assert!(KILL_REVIEW_MODE_BIT == 33);
     assert!(KILL_RESTRICTED_MARKS_BIT == 34);
     assert!(KILL_MIXED_SCRIPT_BIT == 35);
 };
 
 #[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
-const ALL_COLD_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
-    | rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
-    | rule_bit(RuleId::SOURCE_CONTROLS_V1)
-    | rule_bit(RuleId::CR_V1)
-    | rule_bit(RuleId::LINE_BREAKS_V1)
-    | rule_bit(RuleId::TAG_PAYLOADS_V1)
-    | rule_bit(RuleId::BLANK_SUBSTITUTES_V1)
-    | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
-    | rule_bit(RuleId::SPACE_VARIANTS_V1)
-    | rule_bit(RuleId::WORD_JOINERS_V1)
-    | rule_bit(RuleId::PASTE_DEBRIS_V1)
-    | rule_bit(RuleId::INVISIBLES_V1);
+const ALL_COLD_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF)
+    | rule_bit(RuleId::STYLED_ALPHANUMERICS)
+    | rule_bit(RuleId::SOURCE_CONTROLS)
+    | rule_bit(RuleId::CR)
+    | rule_bit(RuleId::LINE_BREAKS)
+    | rule_bit(RuleId::TAG_PAYLOADS)
+    | rule_bit(RuleId::BLANK_SUBSTITUTES)
+    | rule_bit(RuleId::NONSTANDARD_SEPARATORS)
+    | rule_bit(RuleId::SPACE_VARIANTS)
+    | rule_bit(RuleId::WORD_JOINERS)
+    | rule_bit(RuleId::PASTE_DEBRIS)
+    | rule_bit(RuleId::INVISIBLES);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BaseCerts {
@@ -1101,16 +1101,16 @@ impl SkimBase {
                     (
                         SKIM_LF,
                         SKIM_LF,
-                        rule_bit(RuleId::CONTROLS_V1) | rule_bit(RuleId::LINE_BREAKS_V1),
+                        rule_bit(RuleId::CONTROLS) | rule_bit(RuleId::LINE_BREAKS),
                     )
                 } else if cp == 0x09 {
                     let k = (1u64 << KILL_REVIEW_MODE_BIT)
-                        | rule_bit(RuleId::CONTROLS_V1)
-                        | rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1)
-                        | rule_bit(RuleId::LINE_END_WHITESPACE_V1)
-                        | rule_bit(RuleId::OUTER_WHITESPACE_V1)
-                        | rule_bit(RuleId::REPEATED_SPACES_V1)
-                        | rule_bit(RuleId::BLANK_V1);
+                        | rule_bit(RuleId::CONTROLS)
+                        | rule_bit(RuleId::CONTROLS_EXCEPT_LF)
+                        | rule_bit(RuleId::LINE_END_WHITESPACE)
+                        | rule_bit(RuleId::OUTER_WHITESPACE)
+                        | rule_bit(RuleId::REPEATED_SPACES)
+                        | rule_bit(RuleId::BLANK);
                     (SKIM_TAB, SKIM_TAB, k)
                 } else {
                     let props = unicode.scalar_props(ch);
@@ -1267,40 +1267,40 @@ impl SkimBase {
                     let ws_or_sep = sc.contains(bounded_unicode::ScalarClasses::WHITE_SPACE)
                         || mc == MajorCategory::Separator;
                     if ws_or_sep || line_end_whitespace_trigger(ch, facts) {
-                        k |= rule_bit(RuleId::LINE_END_WHITESPACE_V1);
+                        k |= rule_bit(RuleId::LINE_END_WHITESPACE);
                     }
                     if ws_or_sep || outer_whitespace_trigger(ch, facts) {
-                        k |= rule_bit(RuleId::OUTER_WHITESPACE_V1);
+                        k |= rule_bit(RuleId::OUTER_WHITESPACE);
                     }
                     if ws_or_sep || repeated_spaces_trigger(ch, facts) {
-                        k |= rule_bit(RuleId::REPEATED_SPACES_V1);
+                        k |= rule_bit(RuleId::REPEATED_SPACES);
                     }
                     if is_blank_rendering(ch, facts) {
-                        k |= rule_bit(RuleId::BLANK_V1);
+                        k |= rule_bit(RuleId::BLANK);
                     }
                     if crate::matchers::styled_exponent_trigger(ch) {
-                        k |= rule_bit(RuleId::STYLED_ALPHANUMERICS_V1);
+                        k |= rule_bit(RuleId::STYLED_ALPHANUMERICS);
                     }
                     let is_ascii_emoji_base = is_ascii_keycap_base(ch);
                     if !is_ascii_emoji_base && unicode.is_emoji_starter(ch) {
-                        k |= rule_bit(RuleId::EMOJI_V1)
-                            | rule_bit(RuleId::INVISIBLES_V1)
-                            | rule_bit(RuleId::DETACHED_MARKS_V1);
+                        k |= rule_bit(RuleId::EMOJI)
+                            | rule_bit(RuleId::INVISIBLES)
+                            | rule_bit(RuleId::DETACHED_MARKS);
                     }
                     if props.is_mark() {
                         if cp == 0x20E3 {
-                            k |= rule_bit(RuleId::EMOJI_V1);
+                            k |= rule_bit(RuleId::EMOJI);
                         }
                         k |= 1u64 << KILL_RESTRICTED_MARKS_BIT;
                     } else {
                         if props.nfd_mark_count() > 3 {
-                            k |= rule_bit(RuleId::EXCESSIVE_MARKS_V1);
+                            k |= rule_bit(RuleId::EXCESSIVE_MARKS);
                         }
                         if non_nfc_trigger(edition, ch, facts) {
-                            k |= rule_bit(RuleId::NON_NFC_V1);
+                            k |= rule_bit(RuleId::NON_NFC);
                         }
                         if mc == MajorCategory::Letter && !takes_marks(edition, ch) {
-                            k |= rule_bit(RuleId::DETACHED_MARKS_V1);
+                            k |= rule_bit(RuleId::DETACHED_MARKS);
                         }
                     }
                     (c0, c1, k)
@@ -1531,12 +1531,12 @@ impl RuleFlags {
         let has_prelim_repairs = crate::profile::PRELIMINARY_REPAIR_ORDER
             .iter()
             .any(|&r| rules.get(r.index()).copied() == Some(Action::Repair));
-        let repair_nfc = rules.get(RuleId::NON_NFC_V1.index()).copied() == Some(Action::Repair);
+        let repair_nfc = rules.get(RuleId::NON_NFC.index()).copied() == Some(Action::Repair);
         Self {
-            check_mixed_script: on(RuleId::MIXED_SCRIPT_WORDS_V1),
-            check_excessive_marks: on(RuleId::EXCESSIVE_MARKS_V1),
-            check_detached_marks: on(RuleId::DETACHED_MARKS_V1),
-            check_nfc: on(RuleId::NON_NFC_V1),
+            check_mixed_script: on(RuleId::MIXED_SCRIPT_WORDS),
+            check_excessive_marks: on(RuleId::EXCESSIVE_MARKS),
+            check_detached_marks: on(RuleId::DETACHED_MARKS),
+            check_nfc: on(RuleId::NON_NFC),
             repair_nfc,
             #[cfg(all(
                 test,
@@ -1549,7 +1549,7 @@ impl RuleFlags {
                 feature = "pack-cyrillic-text",
                 feature = "pack-east-asian-text"
             ))]
-            check_styled: on(RuleId::STYLED_ALPHANUMERICS_V1),
+            check_styled: on(RuleId::STYLED_ALPHANUMERICS),
             #[cfg(all(
                 test,
                 feature = "edition-u18",
@@ -1561,7 +1561,7 @@ impl RuleFlags {
                 feature = "pack-cyrillic-text",
                 feature = "pack-east-asian-text"
             ))]
-            check_controls_all: on(RuleId::CONTROLS_V1),
+            check_controls_all: on(RuleId::CONTROLS),
             #[cfg(all(
                 test,
                 feature = "edition-u18",
@@ -1573,15 +1573,15 @@ impl RuleFlags {
                 feature = "pack-cyrillic-text",
                 feature = "pack-east-asian-text"
             ))]
-            check_controls_no_lf: on(RuleId::CONTROLS_EXCEPT_LF_V1),
-            check_cr: on(RuleId::CR_V1),
-            check_lf: on(RuleId::LINE_BREAKS_V1),
-            check_line_end_ws: on(RuleId::LINE_END_WHITESPACE_V1),
-            check_outer_ws: on(RuleId::OUTER_WHITESPACE_V1),
-            check_repeated_sp: on(RuleId::REPEATED_SPACES_V1),
-            check_blank: on(RuleId::BLANK_V1),
-            check_invisibles: on(RuleId::INVISIBLES_V1),
-            check_emoji: on(RuleId::EMOJI_V1),
+            check_controls_no_lf: on(RuleId::CONTROLS_EXCEPT_LF),
+            check_cr: on(RuleId::CR),
+            check_lf: on(RuleId::LINE_BREAKS),
+            check_line_end_ws: on(RuleId::LINE_END_WHITESPACE),
+            check_outer_ws: on(RuleId::OUTER_WHITESPACE),
+            check_repeated_sp: on(RuleId::REPEATED_SPACES),
+            check_blank: on(RuleId::BLANK),
+            check_invisibles: on(RuleId::INVISIBLES),
+            check_emoji: on(RuleId::EMOJI),
             has_prelim_repairs,
             review_mode,
         }
@@ -1722,9 +1722,9 @@ impl CompiledSkim {
             let tables = edition.tables();
             let flags = RuleFlags::from_rules(rules, false);
             let (top, certs) = match preset {
-                PresetId::PROSE_V1 => (tables.skim_prose_top, flags),
-                PresetId::LABEL_V1 => (tables.skim_label_top, flags),
-                PresetId::SOURCE_V1 => (tables.skim_source_top, flags),
+                PresetId::PROSE => (tables.skim_prose_top, flags),
+                PresetId::LABEL => (tables.skim_label_top, flags),
+                PresetId::SOURCE => (tables.skim_source_top, flags),
             };
             if let Some(top_slice) = top {
                 let top_cow = Cow::Borrowed(top_slice);
@@ -1732,11 +1732,11 @@ impl CompiledSkim {
                 // derivation in unit tests).
                 let mut raw_certs = SimdCerts {
                     ascii_prose: true,
-                    ascii_source: preset == PresetId::SOURCE_V1,
+                    ascii_source: preset == PresetId::SOURCE,
                     ascii_label: true,
                     latin1_c3: true,
                     cyrillic_2b: true,
-                    greek_2b: preset != PresetId::LABEL_V1,
+                    greek_2b: preset != PresetId::LABEL,
                     arabic_2b: true,
                     cjk_han_3b: true,
                     cjk_kana_3b: true,
@@ -1758,7 +1758,7 @@ impl CompiledSkim {
                     repair_nfc: certs.repair_nfc,
                     allow_leading_indent: false,
                 };
-                if preset == PresetId::LABEL_V1 {
+                if preset == PresetId::LABEL {
                     raw_certs.ascii_prose = false;
                     raw_certs.greek_2b = false;
                 }
@@ -1789,7 +1789,7 @@ impl CompiledSkim {
         Self::try_for_policy(edition, repertoire, rules).expect("compile skim table")
     }
 
-    /// Return the compiled skim table for `review@1`.
+    /// Return the compiled skim table for `review`.
     pub(crate) fn for_review(edition: Edition) -> Self {
         let mut rules = [Action::Permit; crate::policy::RULE_COUNT];
         for rule in crate::inspection::review::RULES {
@@ -2077,18 +2077,18 @@ impl CompiledSkim {
             }
         }
         let cold_stateful_mask = enabled_stateful
-            & (rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
-                | rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
-                | rule_bit(RuleId::SOURCE_CONTROLS_V1)
-                | rule_bit(RuleId::CR_V1)
-                | rule_bit(RuleId::LINE_BREAKS_V1)
-                | rule_bit(RuleId::TAG_PAYLOADS_V1)
-                | rule_bit(RuleId::BLANK_SUBSTITUTES_V1)
-                | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
-                | rule_bit(RuleId::SPACE_VARIANTS_V1)
-                | rule_bit(RuleId::WORD_JOINERS_V1)
-                | rule_bit(RuleId::PASTE_DEBRIS_V1)
-                | rule_bit(RuleId::INVISIBLES_V1));
+            & (rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF)
+                | rule_bit(RuleId::STYLED_ALPHANUMERICS)
+                | rule_bit(RuleId::SOURCE_CONTROLS)
+                | rule_bit(RuleId::CR)
+                | rule_bit(RuleId::LINE_BREAKS)
+                | rule_bit(RuleId::TAG_PAYLOADS)
+                | rule_bit(RuleId::BLANK_SUBSTITUTES)
+                | rule_bit(RuleId::NONSTANDARD_SEPARATORS)
+                | rule_bit(RuleId::SPACE_VARIANTS)
+                | rule_bit(RuleId::WORD_JOINERS)
+                | rule_bit(RuleId::PASTE_DEBRIS)
+                | rule_bit(RuleId::INVISIBLES));
         let _ = tables;
 
         // Pre-test script range cursor for fast O(1) amortized script lookups across BMP.
@@ -2193,12 +2193,12 @@ impl CompiledSkim {
                         && (sc.contains(bounded_unicode::ScalarClasses::WHITE_SPACE)
                             || mc == MajorCategory::Separator))
                     // The skim counts every scalar but a space, LF or tab as ink, so under
-                    // `blank@1` whatever the rule reads as blank stays cold.
+                    // `blank` whatever the rule reads as blank stays cold.
                     || (flags.check_blank && is_blank_rendering(ch, facts))
                 {
                     continue;
                 }
-                // `styled-alphanumerics@1` handles U+00B2 / U+00B3 statefully.
+                // `styled-alphanumerics` handles U+00B2 / U+00B3 statefully.
                 if flags.check_styled && crate::matchers::styled_exponent_trigger(ch) {
                     continue;
                 }
@@ -2298,7 +2298,7 @@ impl CompiledSkim {
                 }
 
                 // The skim attaches the marks after every letter it passes, so under
-                // `detached-marks@1` a letter the rule attaches no mark to stays cold.
+                // `detached-marks` a letter the rule attaches no mark to stays cold.
                 if flags.check_detached_marks
                     && mc == MajorCategory::Letter
                     && !takes_marks(edition, ch)
@@ -5039,7 +5039,7 @@ impl CompiledSkim {
             }
         }
         // The source scan passes CR before LF, where CR is cold in the table, so it runs only
-        // where `cr@1` is off. Reuses `scan_ascii_span` and steps CRLF pairs in place.
+        // where `cr` is off. Reuses `scan_ascii_span` and steps CRLF pairs in place.
         let (scalars, utf16_units, graphemes) = if certs.ascii_source
             && !certs.check_cr
             && !certs.reject_outer_ws
@@ -5378,7 +5378,7 @@ mod tests {
 
     #[test]
     fn fast_compile_matches_oracle_bit_for_bit() {
-        let ed = Edition::U18_0_2026;
+        let ed = Edition::U18;
         let assert_eq_oracle =
             |label: &str, rep: &Repertoire, rules: &RuleTable, review_mode: bool| {
                 let oracle = CompiledSkim::try_compile_oracle(ed, rep, rules, review_mode).unwrap();
@@ -5394,7 +5394,7 @@ mod tests {
             };
 
         let unres = Repertoire::unrestricted();
-        let latin = Repertoire::packs(crate::PackSet::single(crate::PackId::LATIN_TEXT_V1));
+        let latin = Repertoire::packs(crate::PackSet::single(crate::PackId::LATIN_TEXT));
         let empty_rules = [Action::Permit; crate::policy::RULE_COUNT];
 
         // Empty rule set.
@@ -5441,19 +5441,19 @@ mod tests {
             ("latin", latin.clone()),
             (
                 "greek",
-                Repertoire::packs(crate::PackSet::single(crate::PackId::GREEK_TEXT_V1)),
+                Repertoire::packs(crate::PackSet::single(crate::PackId::GREEK_TEXT)),
             ),
             (
                 "cyrillic",
-                Repertoire::packs(crate::PackSet::single(crate::PackId::CYRILLIC_TEXT_V1)),
+                Repertoire::packs(crate::PackSet::single(crate::PackId::CYRILLIC_TEXT)),
             ),
             (
                 "arabic",
-                Repertoire::packs(crate::PackSet::single(crate::PackId::ARABIC_SCRIPT_V1)),
+                Repertoire::packs(crate::PackSet::single(crate::PackId::ARABIC_SCRIPT)),
             ),
             (
                 "east-asian",
-                Repertoire::packs(crate::PackSet::single(crate::PackId::EAST_ASIAN_TEXT_V1)),
+                Repertoire::packs(crate::PackSet::single(crate::PackId::EAST_ASIAN_TEXT)),
             ),
             ("scalar-only", scalar_rep),
             ("pack+scalar", pack_and_scalar),
@@ -5465,14 +5465,14 @@ mod tests {
             }
         }
 
-        // review@1.
+        // review.
         let mut review_rules = empty_rules;
         for r in crate::inspection::review::RULES {
             if let Some(s) = review_rules.get_mut(r.index()) {
                 *s = Action::Reject;
             }
         }
-        assert_eq_oracle("review@1", &unres, &review_rules, true);
+        assert_eq_oracle("review", &unres, &review_rules, true);
 
         // 128 seeded random combinations of rules, repertoires, and review_mode.
         let mut rng = 0x5EED_C0DE_1234_5678u64;
@@ -5510,8 +5510,8 @@ mod tests {
 
     #[test]
     fn static_preset_and_review_tables_equal_runtime_compile() {
-        let ed = Edition::U18_0_2026;
-        for name in ["prose@1", "label@1", "source@1"] {
+        let ed = Edition::U18;
+        for name in ["prose", "label", "source"] {
             let p = Policy::parse_or_expand(name, ed).unwrap();
             assert_skim_matches_runtime(&p);
         }
@@ -5535,14 +5535,14 @@ mod tests {
 
     #[test]
     fn repertoire_fill_bmp_mask_matches_machine() {
-        let ed = Edition::U18_0_2026;
+        let ed = Edition::U18;
         let reps = [
-            Repertoire::packs(crate::PackSet::single(crate::PackId::LATIN_TEXT_V1)),
-            Repertoire::packs(crate::PackSet::single(crate::PackId::GREEK_TEXT_V1)),
-            Repertoire::packs(crate::PackSet::single(crate::PackId::CYRILLIC_TEXT_V1)),
-            Repertoire::packs(crate::PackSet::single(crate::PackId::ARABIC_SCRIPT_V1)),
-            Repertoire::packs(crate::PackSet::single(crate::PackId::EAST_ASIAN_TEXT_V1)),
-            Policy::parse_or_expand("prose@1:latin-text@1+east-asian-text@1", ed)
+            Repertoire::packs(crate::PackSet::single(crate::PackId::LATIN_TEXT)),
+            Repertoire::packs(crate::PackSet::single(crate::PackId::GREEK_TEXT)),
+            Repertoire::packs(crate::PackSet::single(crate::PackId::CYRILLIC_TEXT)),
+            Repertoire::packs(crate::PackSet::single(crate::PackId::ARABIC_SCRIPT)),
+            Repertoire::packs(crate::PackSet::single(crate::PackId::EAST_ASIAN_TEXT)),
+            Policy::parse_or_expand("prose:latin-text+east-asian-text", ed)
                 .unwrap()
                 .repertoire()
                 .clone(),
@@ -5588,7 +5588,7 @@ mod tests {
 
     #[test]
     fn consolidated_predicates_agree_over_all_scalars() {
-        let ed = Edition::U18_0_2026;
+        let ed = Edition::U18;
         let all_prelim = crate::profile::PRELIMINARY_REPAIR_ORDER
             .iter()
             .fold(0u16, |m, &r| m | crate::stream::repairs::prelim_bit(r));
@@ -5612,43 +5612,43 @@ mod tests {
             // `prelim_trigger_mask` agrees with every authoritative rule predicate.
             let pm = crate::stream::repairs::prelim_trigger_mask(ed, ch, facts, all_prelim);
             assert_eq!(
-                (pm & crate::stream::repairs::prelim_bit(RuleId::CR_V1)) != 0,
+                (pm & crate::stream::repairs::prelim_bit(RuleId::CR)) != 0,
                 crate::matchers::cr_trigger(ch)
             );
             assert_eq!(
-                (pm & crate::stream::repairs::prelim_bit(RuleId::SOFT_HYPHENS_V1)) != 0,
+                (pm & crate::stream::repairs::prelim_bit(RuleId::SOFT_HYPHENS)) != 0,
                 crate::matchers::is_soft_hyphen(ch)
             );
             assert_eq!(
-                (pm & crate::stream::repairs::prelim_bit(RuleId::DIRECTION_MARKS_V1)) != 0,
+                (pm & crate::stream::repairs::prelim_bit(RuleId::DIRECTION_MARKS)) != 0,
                 crate::matchers::is_direction_mark_pub(ch)
             );
             assert_eq!(
-                (pm & crate::stream::repairs::prelim_bit(RuleId::PASTE_DEBRIS_V1)) != 0,
+                (pm & crate::stream::repairs::prelim_bit(RuleId::PASTE_DEBRIS)) != 0,
                 crate::matchers::paste_debris_trigger(ch)
             );
             assert_eq!(
-                (pm & crate::stream::repairs::prelim_bit(RuleId::WORD_JOINERS_V1)) != 0,
+                (pm & crate::stream::repairs::prelim_bit(RuleId::WORD_JOINERS)) != 0,
                 crate::matchers::word_joiners_trigger(ch)
             );
             assert_eq!(
-                (pm & crate::stream::repairs::prelim_bit(RuleId::SPACE_VARIANTS_V1)) != 0,
+                (pm & crate::stream::repairs::prelim_bit(RuleId::SPACE_VARIANTS)) != 0,
                 crate::matchers::space_variants_trigger(ch)
             );
             assert_eq!(
-                (pm & crate::stream::repairs::prelim_bit(RuleId::HYPHEN_VARIANTS_V1)) != 0,
+                (pm & crate::stream::repairs::prelim_bit(RuleId::HYPHEN_VARIANTS)) != 0,
                 crate::matchers::is_hyphen_variant(ch)
             );
             assert_eq!(
-                (pm & crate::stream::repairs::prelim_bit(RuleId::LINE_END_WHITESPACE_V1)) != 0,
+                (pm & crate::stream::repairs::prelim_bit(RuleId::LINE_END_WHITESPACE)) != 0,
                 crate::matchers::line_end_whitespace_trigger(ch, facts)
             );
             assert_eq!(
-                (pm & crate::stream::repairs::prelim_bit(RuleId::OUTER_WHITESPACE_V1)) != 0,
+                (pm & crate::stream::repairs::prelim_bit(RuleId::OUTER_WHITESPACE)) != 0,
                 crate::matchers::outer_whitespace_trigger(ch, facts)
             );
             assert_eq!(
-                (pm & crate::stream::repairs::prelim_bit(RuleId::LATIN_LIGATURES_V1)) != 0,
+                (pm & crate::stream::repairs::prelim_bit(RuleId::LATIN_LIGATURES)) != 0,
                 crate::matchers::is_latin_ligature(ed, ch)
             );
 
@@ -5699,7 +5699,7 @@ mod tests {
     fn latin1_c3_certificate_and_coverage_counters() {
         use std::sync::atomic::Ordering::Relaxed;
 
-        let ed = Edition::U18_0_2026;
+        let ed = Edition::U18;
         let skim = CompiledSkim::for_review(ed);
         assert!(skim.certs.latin1_c3);
         for cp in 0x0080u32..=0x00FF {
@@ -5724,11 +5724,11 @@ mod tests {
         assert_eq!(res.consumed, text.len());
         assert!(SKIM_LATIN1_C3_HITS.load(Relaxed) > 0);
 
-        // All-space 8+ byte blocks under blank@1 must keep seen_non_ws == false.
+        // All-space 8+ byte blocks under blank must keep seen_non_ws == false.
         let label = CompiledSkim::for_policy(
             ed,
             &crate::Repertoire::unrestricted(),
-            &PresetId::LABEL_V1.table(),
+            &PresetId::LABEL.table(),
         );
         let sp16 = "                ";
         let res_sp = label.skim_boring_run(ed, sp16.as_bytes(), true, 0, None, None, true);
@@ -5751,7 +5751,7 @@ mod tests {
         use crate::stream::StreamEncoding;
         use crate::{Input, Options, Policy};
 
-        let ed = Edition::U18_0_2026;
+        let ed = Edition::U18;
         let samples = [
             // Cyrillic with guillemets, dashes, Yo, digits, and Latin boundary.
             "\u{041F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}, \u{00AB}\u{043C}\u{0438}\u{0440}\u{00BB} \u{2014} \u{0451}\u{043B}\u{043A}\u{0430} 123 hello \u{0442}\u{0435}\u{0441}\u{0442}\u{0301}x\n",
@@ -5774,7 +5774,7 @@ mod tests {
             let got_rev = review(sample, &req, &opts).unwrap();
             assert_eq!(got_rev, exp_rev, "review mismatch for {sample:?}");
 
-            for preset in ["prose@1", "label@1", "source@1"] {
+            for preset in ["prose", "label", "source"] {
                 let pol = Policy::parse_or_expand(preset, ed).unwrap();
                 let exp = crate::admission::admit_with_modes(
                     &pol,
@@ -5829,10 +5829,10 @@ mod tests {
         use crate::stream::{AdmitStream, StreamEncoding, StreamOptions};
         use crate::{Input, OperationError, Options, Policy};
 
-        let ed = Edition::U18_0_2026;
+        let ed = Edition::U18;
         let opts = Options::for_max_input(16384).with_output_bytes(16384);
 
-        // 1. WholeCleanResult::Prefix hand-off parity on prose@1, label@1, source@1.
+        // 1. WholeCleanResult::Prefix hand-off parity on prose, label, source.
         let prefix_texts = [
             format!("{} \u{202E} tail", "a".repeat(64)),
             format!("{}\u{202E} tail", "hello world ".repeat(45)),
@@ -5841,7 +5841,7 @@ mod tests {
             format!("{}   ", "clean word ".repeat(10)),
             format!("{}\u{00E4} \u{00F6}\u{200B}", "a".repeat(90)),
         ];
-        for preset in ["prose@1", "label@1", "source@1"] {
+        for preset in ["prose", "label", "source"] {
             let pol = Policy::parse_or_expand(preset, ed).unwrap();
             for text in &prefix_texts {
                 let exp = admit_with_modes(
@@ -5896,7 +5896,7 @@ mod tests {
             "\u{65E5}\u{672C}\u{8A9E}".as_bytes(),
         ];
         let req = ReviewRequest::new(ed, Medium::File).unwrap().shown(100);
-        let label = Policy::parse_or_expand("label@1", ed).unwrap();
+        let label = Policy::parse_or_expand("label", ed).unwrap();
         let nbsp_sat = format!("a{}b", "\u{00A0}x".repeat(120));
         let zwsp_sat = format!("a{}b", "\u{200B}x\n".repeat(120));
         let mut all_prefixes: Vec<Vec<u8>> = prefixes.iter().map(|p| p.to_vec()).collect();
@@ -5979,7 +5979,7 @@ mod tests {
                 data.len()
             );
         }
-        let label = Policy::parse_or_expand("label@1", ed).unwrap();
+        let label = Policy::parse_or_expand("label", ed).unwrap();
         let adm_tight_data = [a80.as_bytes(), b"\x08\xff"].concat();
         let mut out_a = 0usize;
         let mut sink_a = |s: &str| -> Result<(), OperationError> {
@@ -6014,9 +6014,9 @@ mod static_base_tests {
         let installed = Edition::installed();
         assert!(!installed.is_empty());
         let emoji_bits = [
-            RuleId::EMOJI_V1.index(),
-            RuleId::INVISIBLES_V1.index(),
-            RuleId::DETACHED_MARKS_V1.index(),
+            RuleId::EMOJI.index(),
+            RuleId::INVISIBLES.index(),
+            RuleId::DETACHED_MARKS.index(),
         ];
         for &edition in installed {
             let oracle = SkimBase::try_build(edition).unwrap();

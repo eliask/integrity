@@ -368,9 +368,9 @@ macro_rules! install {
 
 #[cfg(feature = "edition-u18")]
 install!(
-    U18_0_0_E18_0_CLDR49_R1,
-    U18_0_0_E18_0_CLDR49_R1_GROUPS,
-    bounded_unicode::Edition::U18_0_2026,
+    U18,
+    U18_GROUPS,
+    bounded_unicode::Edition::U18,
     generated_properties
 );
 
@@ -386,14 +386,14 @@ install!(
 /// The installed editions, oldest first.
 static INSTALLED: &[Edition] = &[
     #[cfg(feature = "edition-u18")]
-    Edition(&U18_0_0_E18_0_CLDR49_R1),
+    Edition(&U18),
     #[cfg(edition_fixture)]
     Edition(&TEST_FIXTURE),
 ];
 
 /// Every edition this crate has tables for, oldest first, with the Cargo feature that installs
 /// it, so that a policy naming one this build leaves out can say which feature to enable.
-const KNOWN: &[(&str, &str)] = &[("u18.0.0-e18.0-cldr49-r1", "edition-u18")];
+const KNOWN: &[(&str, &str)] = &[("u18.0r1", "edition-u18")];
 
 /// The edition ID and the Cargo feature that would install it, if this crate knows the edition
 /// `id` but this build leaves it out.
@@ -404,19 +404,69 @@ pub(crate) fn disabled_feature(id: &str) -> Option<(&'static str, &'static str)>
     KNOWN.iter().find(|(known, _)| *known == id).copied()
 }
 
+/// Parsed components of an edition ID or selector (`u<major>[.<minor>][r<rev>]`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct EditionSelector<'a> {
+    major: &'a str,
+    minor: Option<&'a str>,
+    rev: Option<&'a str>,
+}
+
+fn is_uint(s: &str) -> bool {
+    s == "0" || is_positive(s)
+}
+
+fn is_positive(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    bytes.next().is_some_and(|b| matches!(b, b'1'..=b'9')) && bytes.all(|b| b.is_ascii_digit())
+}
+
+fn parse_edition_selector(spec: &str) -> Option<EditionSelector<'_>> {
+    let rest = spec.strip_prefix('u')?;
+    if let Some((ver, rev)) = rest.split_once('r') {
+        let (major, minor) = ver.split_once('.')?;
+        if !is_positive(major) || !is_uint(minor) || !is_positive(rev) {
+            return None;
+        }
+        return Some(EditionSelector {
+            major,
+            minor: Some(minor),
+            rev: Some(rev),
+        });
+    }
+    if let Some((major, minor)) = rest.split_once('.') {
+        if !is_positive(major) || !is_uint(minor) {
+            return None;
+        }
+        return Some(EditionSelector {
+            major,
+            minor: Some(minor),
+            rev: None,
+        });
+    }
+    is_positive(rest).then_some(EditionSelector {
+        major: rest,
+        minor: None,
+        rev: None,
+    })
+}
+
 /// A pinned Unicode, Emoji and CLDR edition installed in this build, with text-policy's tables
 /// for it.
 ///
 /// Editions come only from the installed set: [`Edition::installed`], [`Edition::from_id`],
-/// [`Edition::newest`] or a named constant. A policy, inspection or count runs with exactly
-/// its edition's data and explains its results with that edition's names, categories and scripts.
+/// [`Edition::resolve`], [`Edition::newest`] or a named constant. A policy, inspection or count
+/// runs with exactly its edition's data and explains its results with that edition's names,
+/// categories and scripts.
 #[derive(Clone, Copy)]
 pub struct Edition(&'static InstalledEdition);
 
 impl Edition {
-    /// Unicode 18.0.0, Emoji 18.0 and CLDR 49 (`u18.0.0-e18.0-cldr49-r1`).
+    /// Unicode 18.0.0, Emoji 18.0 and CLDR 49 (`u18.0r1`).
+    ///
+    /// Named constants like `U18` refer to the latest revision of that major edition in this build.
     #[cfg(feature = "edition-u18")]
-    pub const U18_0_2026: Self = Self(&U18_0_0_E18_0_CLDR49_R1);
+    pub const U18: Self = Self(&U18);
 
     /// Every edition installed in this build, oldest first.
     pub fn installed() -> &'static [Self] {
@@ -424,18 +474,38 @@ impl Edition {
     }
 
     /// The newest installed edition: the default for interactive use when the user names none.
-    /// Stored policies always name their edition.
+    /// Stored policies always name their exact edition.
     pub fn newest() -> Option<Self> {
         INSTALLED.last().copied()
     }
 
-    /// The installed edition with canonical ID `id`. An edition this build does not install has
-    /// no fallback.
+    /// The installed edition with exact canonical ID `id` (such as `"u18.0r1"`). An edition this
+    /// build does not install has no fallback. Short selectors such as `"u18"` return `None`; use
+    /// [`Edition::resolve`] for typed inputs.
     pub fn from_id(id: &str) -> Option<Self> {
         INSTALLED.iter().copied().find(|edition| edition.id() == id)
     }
 
-    /// Canonical edition ID, such as `u18.0.0-e18.0-cldr49-r1`.
+    /// Resolve a typed edition selector against the installed editions in registry order (latest
+    /// installed last):
+    ///
+    /// - `"u18.0r1"` selects that exact edition (same as [`Edition::from_id`]);
+    /// - `"u18.0"` selects the latest installed revision of major 18, minor 0;
+    /// - `"u18"` selects the latest installed edition with major 18.
+    pub fn resolve(spec: &str) -> Option<Self> {
+        let sel = parse_edition_selector(spec)?;
+        if sel.rev.is_some() {
+            return Self::from_id(spec);
+        }
+        INSTALLED.iter().rev().copied().find(|edition| {
+            let Some(ed) = parse_edition_selector(edition.id()) else {
+                return false;
+            };
+            ed.major == sel.major && (sel.minor.is_none() || ed.minor == sel.minor)
+        })
+    }
+
+    /// Canonical exact edition ID, such as `u18.0r1`.
     pub const fn id(self) -> &'static str {
         self.0.unicode.id()
     }
@@ -524,7 +594,21 @@ mod tests {
             assert_eq!(disabled_feature(edition.id()), None);
         }
         assert_eq!(Edition::newest(), Edition::installed().last().copied());
-        assert_eq!(Edition::from_id("u99.0.0-e99.0-cldr99-r1"), None);
-        assert_eq!(disabled_feature("u99.0.0-e99.0-cldr99-r1"), None);
+        assert_eq!(Edition::from_id("u99.0r1"), None);
+        assert_eq!(Edition::from_id("u18"), None);
+        assert_eq!(Edition::from_id("u18.0"), None);
+        assert_eq!(Edition::from_id("u18r1"), None);
+        assert_eq!(disabled_feature("u99.0r1"), None);
+        #[cfg(feature = "edition-u18")]
+        {
+            assert_eq!(Edition::from_id("u18.0r1"), Some(Edition::U18));
+            assert_eq!(Edition::resolve("u18.0r1"), Some(Edition::U18));
+            assert_eq!(Edition::resolve("u18.0"), Some(Edition::U18));
+            assert_eq!(Edition::resolve("u18"), Some(Edition::U18));
+            assert_eq!(Edition::resolve("u18.0r2"), None);
+            assert_eq!(Edition::resolve("u18r1"), None);
+            assert_eq!(Edition::resolve("u19"), None);
+            assert_eq!(Edition::resolve("u018"), None);
+        }
     }
 }

@@ -106,7 +106,7 @@ fn run_16mib(
     expect_outcome: Outcome,
     expect_zero_alloc: bool,
 ) {
-    let request = ReviewRequest::new(Edition::U18_0_2026, Medium::File).expect("request");
+    let request = ReviewRequest::new(Edition::U18, Medium::File).expect("request");
     let options = Options::for_max_input((SIXTEEN_MIB + 1024) as u64);
 
     // Pre-build a 64 KiB repeating chunk outside the allocation measurement window.

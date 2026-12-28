@@ -1,5 +1,5 @@
-//! `nonstandard-separators@1`: line and paragraph separators, and the Ogham and ideographic
-//! spaces outside the script they belong to; and `space-variants@1`, which replaces the spaces
+//! `nonstandard-separators`: line and paragraph separators, and the Ogham and ideographic
+//! spaces outside the script they belong to; and `space-variants`, which replaces the spaces
 //! that differ only in width, an ideographic space outside CJK text among them.
 
 use bounded_unicode::ScriptSet;
@@ -18,13 +18,13 @@ fn is_ogham_letter(edition: Edition, ogham: ScriptSet, scalar: char) -> bool {
             .is_some_and(|scripts| scripts.intersects(ogham))
 }
 
-/// Trigger predicate for `nonstandard-separators@1`.
+/// Trigger predicate for `nonstandard-separators`.
 #[inline]
 pub(crate) const fn nonstandard_separators_trigger(scalar: char) -> bool {
     matches!(scalar, '\u{2028}' | '\u{2029}' | '\u{1680}' | '\u{3000}')
 }
 
-/// Trigger predicate for `space-variants@1`.
+/// Trigger predicate for `space-variants`.
 #[inline]
 pub(crate) const fn space_variants_trigger(scalar: char) -> bool {
     matches!(
@@ -48,8 +48,8 @@ enum SepState {
     },
 }
 
-/// Resumable `RuleMachine` for both `nonstandard-separators@1` (`separators = true`) and
-/// `space-variants@1` (`separators = false`).
+/// Resumable `RuleMachine` for both `nonstandard-separators` (`separators = true`) and
+/// `space-variants` (`separators = false`).
 pub(crate) struct SeparatorsMachine {
     edition: Edition,
     separators: bool,

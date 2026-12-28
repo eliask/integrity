@@ -15,7 +15,7 @@ def flagged(markdown):
 PROSE = (
     "| Class | Consequence | Configuration | Reproducer | Limits |\n| --- | --- | --- | --- | --- |\n"
     "| Starterless mark floods | NFC scans, orders and compares a large run. | With text-policy, rejecting or "
-    "repairing `non-nfc@1` normalizes the run in working storage, checked against the storage cap. | "
+    "repairing `non-nfc` normalizes the run in working storage, checked against the storage cap. | "
     "Gate-tested: nfc_reject_and_repair_fit_a_long_combining_run in core_rules.rs | Normalization scratch "
     "grows up to the storage cap, and the worst-case suites check its growth. |\n"
 )
@@ -32,7 +32,7 @@ class TableTests(unittest.TestCase):
         self.assertEqual(flagged("intro\n\n" + PROSE), [3])
 
     def test_a_long_first_column_beside_numbers_wraps_without_failing(self):
-        label = "prose@1 replacing space and hyphen variants, deleting soft hyphens"
+        label = "prose replacing space and hyphen variants, deleting soft hyphens"
         table = f"| Case | Right | Wrong |\n| --- | ---: | ---: |\n| {label} | 2 | 3 |\n"
         self.assertEqual(flagged(table), [])
 

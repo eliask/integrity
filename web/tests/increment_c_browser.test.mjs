@@ -133,8 +133,8 @@ test("Req 15 absence-claim guard across every kind of violation, incomplete, err
     },
     {
       name: "rule",
-      v: violation(candidate, { kind: "exact", span: [0, 1] }, { kind: "rule", match: scalarA, rule: "controls@1" }),
-      subject: { kind: "rule", rule: "controls@1" },
+      v: violation(candidate, { kind: "exact", span: [0, 1] }, { kind: "rule", match: scalarA, rule: "controls" }),
+      subject: { kind: "rule", rule: "controls" },
     },
     {
       name: "repertoire",
@@ -144,11 +144,11 @@ test("Req 15 absence-claim guard across every kind of violation, incomplete, err
     {
       name: "repair-conflict",
       v: violation(
-        { rule: "controls@1", stage: "repair" },
+        { rule: "controls", stage: "repair" },
         { kind: "disjoint", spans: [[0, 1], [2, 3]] },
-        { cause: "changes_grapheme_segmentation", kind: "repair_conflict", rule: "controls@1" },
+        { cause: "changes_grapheme_segmentation", kind: "repair_conflict", rule: "controls" },
       ),
-      subject: { kind: "rule", rule: "controls@1" },
+      subject: { kind: "rule", rule: "controls" },
     },
     {
       name: "max-limit",
@@ -165,14 +165,14 @@ test("Req 15 absence-claim guard across every kind of violation, incomplete, err
   // Rule text comes only from the engine catalogue; supply the entry this case names.
   const catalogue = {
     catalogueRules: {
-      "controls@1": {
+      "controls": {
         title: "All control characters",
         summary: "All control characters.",
         description: "General_Category=Cc",
         supportsRepair: false,
       },
     },
-    catalogueRuleOrder: ["controls@1"],
+    catalogueRuleOrder: ["controls"],
   };
   for (const rc of refusalCases) {
     const activeSpec = rc.spec ?? spec;
@@ -333,7 +333,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     const sessA = createDebuggerSession({
       client,
       sessionId: "embed-a",
-      baseFieldId: "prose@1",
+      baseFieldId: "prose",
       initialText: "note\\u200Bbook",
     });
     const textA = createMarkedTextView(document.getElementById("mount-a-text"), {
@@ -351,9 +351,9 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     const sessB = createDebuggerSession({
       client,
       sessionId: "embed-b",
-      baseFieldId: "prose@1",
+      baseFieldId: "prose",
       initialText: "\\u202Etxt.exe",
-      initialRuleOverrides: { "bidi-controls@1": "permit" },
+      initialRuleOverrides: { "bidi-controls": "permit" },
     });
     const textB = createMarkedTextView(document.getElementById("mount-b-text"), {
       showControls: false,

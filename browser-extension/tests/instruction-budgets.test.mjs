@@ -89,7 +89,7 @@ const LABEL_12B = "Hello, world";
 // Budgets set to measured WASM fuel + 10% margin (rounded up to 1,000 fuel). The module built with
 // WebAssembly SIMD runs fewer instructions on prose and source (a SIMD instruction counts as one),
 // so it has budgets of its own.
-const CUSTOM_TP1_PIN = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..200,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:8012f16765137f0e";
+const CUSTOM_TP1_PIN = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..200,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:67980573bb80934d";
 
 const BASELINE_BUDGETS = {
   clean_ascii_admit: 1_155_000n,
@@ -151,11 +151,11 @@ async function checkWorkloads(wasm, BUDGETS) {
   const { loadTextPolicy } = await import(new URL("../../text-policy-ffi/bindings/js/text-policy.mjs", import.meta.url));
   const tp = await loadTextPolicy(instrumentWasm(raw));
 
-  const prosePin = execFileSync(CLI, ["--print-policy-string", "--policy", "prose@1"], { encoding: "utf8" }).trim();
-  const labelPin = execFileSync(CLI, ["--print-policy-string", "--policy", "label@1"], { encoding: "utf8" }).trim();
+  const prosePin = execFileSync(CLI, ["--print-policy-string", "--policy", "prose"], { encoding: "utf8" }).trim();
+  const labelPin = execFileSync(CLI, ["--print-policy-string", "--policy", "label"], { encoding: "utf8" }).trim();
   const prose = tp.Policy.parse(prosePin);
   const label = tp.Policy.parse(labelPin);
-  const edition = "u18.0.0-e18.0-cldr49-r1";
+  const edition = "u18.0r1";
   const opts = tp.Options.forMaxInput(256 * 1024);
 
   try {

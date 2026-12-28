@@ -246,13 +246,13 @@ fn large_file_inspect_streaming() {
 fn large_file_policy_streaming() {
     let dir = TempDir::new("policy");
 
-    // 9 MiB clean file passes source@1, prose@1, and --reject invisibles@1.
+    // 9 MiB clean file passes source, prose, and --reject invisibles.
     let clean_path = dir.path().join("clean.txt");
     write_repeated(&clean_path, b"clean policy line\n", 9 * 1024 * 1024);
     for args in [
-        &["--policy", "source@1"][..],
-        &["--policy", "prose@1"][..],
-        &["--reject", "invisibles@1"][..],
+        &["--policy", "source"][..],
+        &["--policy", "prose"][..],
+        &["--reject", "invisibles"][..],
     ] {
         let out = run_cli(&[args, &[clean_path.to_str().unwrap()]].concat());
         assert_eq!(
@@ -263,7 +263,7 @@ fn large_file_policy_streaming() {
         );
     }
 
-    // > 64 KiB file with bidi override at end: prose@1 refuses with excerpt in all 5 formats.
+    // > 64 KiB file with bidi override at end: prose refuses with excerpt in all 5 formats.
     let bad_path = dir.path().join("bad.txt");
     {
         let mut f = File::create(&bad_path).unwrap();
@@ -275,7 +275,7 @@ fn large_file_policy_streaming() {
     for fmt in ["text", "json", "jsonl", "github", "sarif"] {
         let out = run_cli(&[
             "--policy",
-            "prose@1",
+            "prose",
             "--detail",
             "--format",
             fmt,
@@ -289,7 +289,7 @@ fn large_file_policy_streaming() {
         }
     }
 
-    // > 64 KiB file with ZWSP at end: --reject invisibles@1 refuses.
+    // > 64 KiB file with ZWSP at end: --reject invisibles refuses.
     let inv_path = dir.path().join("inv.txt");
     {
         let mut f = File::create(&inv_path).unwrap();
@@ -300,7 +300,7 @@ fn large_file_policy_streaming() {
     }
     let inv_out = run_cli(&[
         "--reject",
-        "invisibles@1",
+        "invisibles",
         "--detail",
         inv_path.to_str().unwrap(),
     ]);
@@ -314,7 +314,7 @@ fn large_file_policy_streaming() {
     // --full-source on > 64 KiB notes omission clearly.
     let fs_out = run_cli(&[
         "--policy",
-        "prose@1",
+        "prose",
         "--full-source",
         clean_path.to_str().unwrap(),
     ]);
@@ -326,7 +326,7 @@ fn large_file_policy_streaming() {
     );
 
     // --changed-lines filters violations outside added lines on > 64 KiB file.
-    // Use source@1 (no repairs, no limits) so a candidate refusal is decided, not undecided.
+    // Use source (no repairs, no limits) so a candidate refusal is decided, not undecided.
     let diff_path = dir.path().join("diff.patch");
     fs::write(
         &diff_path,
@@ -338,7 +338,7 @@ fn large_file_policy_streaming() {
     .unwrap();
     let cl = run_cli(&[
         "--policy",
-        "source@1",
+        "source",
         "--changed-lines",
         diff_path.to_str().unwrap(),
     ]);
@@ -352,12 +352,12 @@ fn large_file_policy_streaming() {
 
     // Streamed stdin > 64 KiB works for pass and refuse.
     let big_stdin = "clean stdin line\n".repeat(5_000);
-    let pass_in = pipe_cli(&["--policy", "prose@1"], big_stdin.as_bytes());
+    let pass_in = pipe_cli(&["--policy", "prose"], big_stdin.as_bytes());
     assert_eq!(pass_in.status.code(), Some(0));
 
     let mut bad_stdin = big_stdin;
     bad_stdin.push_str("oops\u{202E}end\n");
-    let ref_in = pipe_cli(&["--policy", "prose@1", "--detail"], bad_stdin.as_bytes());
+    let ref_in = pipe_cli(&["--policy", "prose", "--detail"], bad_stdin.as_bytes());
     assert_eq!(ref_in.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&ref_in.stdout).contains("excerpts unavailable"),
@@ -365,10 +365,10 @@ fn large_file_policy_streaming() {
         String::from_utf8_lossy(&ref_in.stdout)
     );
 
-    // Single-line > 64 KiB label@1 check passes.
+    // Single-line > 64 KiB label check passes.
     let single_path = dir.path().join("label.txt");
     write_repeated(&single_path, b"a", 100_000);
-    let lbl = run_cli(&["--policy", "label@1", single_path.to_str().unwrap()]);
+    let lbl = run_cli(&["--policy", "label", single_path.to_str().unwrap()]);
     assert_eq!(lbl.status.code(), Some(0));
 }
 
@@ -383,7 +383,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
     let out_file = dir.path().join("out.txt");
     let pass = run_cli(&[
         "--policy",
-        "prose@1",
+        "prose",
         "-o",
         out_file.to_str().unwrap(),
         clean_path.to_str().unwrap(),
@@ -399,7 +399,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
     let lf_len = write_repeated(&lf_path, b"01234567890123456789\n", lf_reps * 21);
     let crlf_pass = run_cli(&[
         "--policy",
-        "prose@1",
+        "prose",
         "--line-endings",
         "crlf",
         "-o",
@@ -418,7 +418,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
     let u16_len = write_repeated(&u16_path, &u16_unit, 80_000);
     let u16_write = run_cli(&[
         "--policy",
-        "prose@1",
+        "prose",
         "--encoding",
         "utf16le",
         "--write",
@@ -442,7 +442,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
     // -o on refusal publishes nothing and leaves no temp files.
     let ref_o = run_cli(&[
         "--policy",
-        "prose@1",
+        "prose",
         "-o",
         bad_out.to_str().unwrap(),
         bad_path.to_str().unwrap(),
@@ -452,7 +452,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
     assert!(!has_temp_files(dir.path()));
 
     // --write on refusal emits 0 bytes to stdout.
-    let ref_w = run_cli(&["--policy", "prose@1", "--write", bad_path.to_str().unwrap()]);
+    let ref_w = run_cli(&["--policy", "prose", "--write", bad_path.to_str().unwrap()]);
     assert_eq!(ref_w.status.code(), Some(1));
     assert!(ref_w.stdout.is_empty());
 
@@ -463,7 +463,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
     let req_out = dir.path().join("req-never.txt");
     let req = run_cli(&[
         "--policy",
-        "prose@1",
+        "prose",
         "--require-unchanged",
         "-o",
         req_out.to_str().unwrap(),
@@ -477,7 +477,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
     let cap_out = dir.path().join("cap-never.txt");
     let cap_in = run_cli(&[
         "--policy",
-        "prose@1",
+        "prose",
         "--input-bytes",
         "70000",
         "-o",
@@ -490,7 +490,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
 
     let cap_o = run_cli(&[
         "--policy",
-        "prose@1",
+        "prose",
         "--output-bytes",
         "70000",
         "-o",
@@ -503,7 +503,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
 
     let cap_w = run_cli(&[
         "--policy",
-        "prose@1",
+        "prose",
         "--output-bytes",
         "70000",
         "--write",
@@ -519,7 +519,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
         let before = fs::read(&crlf_path).unwrap();
         let refused = run_cli(&[
             "--policy",
-            "prose@1",
+            "prose",
             "--in-place",
             crlf_path.to_str().unwrap(),
         ]);
@@ -539,7 +539,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
         let bad_before = fs::read(&bad_path).unwrap();
         let ref_ip = run_cli(&[
             "--policy",
-            "prose@1",
+            "prose",
             "--in-place",
             bad_path.to_str().unwrap(),
         ]);
@@ -552,7 +552,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
         let (ino_before, mtime_before) = (m.ino(), m.modified().unwrap());
         let ip_same = run_cli(&[
             "--policy",
-            "source@1",
+            "source",
             "--in-place",
             clean_path.to_str().unwrap(),
         ]);
@@ -564,7 +564,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
         // --in-place with CRLF repair replaces atomically with exact repaired length.
         let ip_rep = run_cli(&[
             "--policy",
-            "prose@1",
+            "prose",
             "--in-place",
             crlf_path.to_str().unwrap(),
         ]);
@@ -578,7 +578,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
         // Symlink and hard-link refusals preserved for --in-place.
         let sym = dir.path().join("sym.txt");
         std::os::unix::fs::symlink(&clean_path, &sym).unwrap();
-        let sym_res = run_cli(&["--policy", "source@1", "--in-place", sym.to_str().unwrap()]);
+        let sym_res = run_cli(&["--policy", "source", "--in-place", sym.to_str().unwrap()]);
         assert_eq!(sym_res.status.code(), Some(2));
         assert!(String::from_utf8_lossy(&sym_res.stderr).contains("symbolic link"));
 
@@ -586,7 +586,7 @@ fn falsifier7_staged_writing_publishes_nothing_on_refusal_or_stop() {
         let h2 = dir.path().join("hard2.txt");
         fs::write(&h1, b"hello\n").unwrap();
         fs::hard_link(&h1, &h2).unwrap();
-        let h_res = run_cli(&["--policy", "source@1", "--in-place", h1.to_str().unwrap()]);
+        let h_res = run_cli(&["--policy", "source", "--in-place", h1.to_str().unwrap()]);
         assert_eq!(h_res.status.code(), Some(2));
         assert!(String::from_utf8_lossy(&h_res.stderr).contains("hard links"));
     }
@@ -624,8 +624,8 @@ fn falsifier7_jobs_determinism() {
     let modes: &[&[&str]] = &[
         &["measure"],
         &["inspect"],
-        &["--policy", "prose@1"],
-        &["--policy", "source@1", "--skip-binary"],
+        &["--policy", "prose"],
+        &["--policy", "source", "--skip-binary"],
     ];
     for mode in modes {
         for fmt in ["text", "json", "jsonl", "github", "sarif"] {
@@ -657,7 +657,7 @@ fn falsifier7_jobs_determinism() {
         Some(2)
     );
     assert_eq!(
-        run_cli(&["--jobs", "2", "explain", "--policy", "prose@1", f0])
+        run_cli(&["--jobs", "2", "explain", "--policy", "prose", f0])
             .status
             .code(),
         Some(2)
@@ -693,7 +693,7 @@ fn skewed_sizes_jobs_determinism() {
     for fmt in ["jsonl", "text"] {
         let out1 = run_cli(&[
             "--policy",
-            "source@1",
+            "source",
             "--format",
             fmt,
             "--files-from",
@@ -704,7 +704,7 @@ fn skewed_sizes_jobs_determinism() {
         ]);
         let out4 = run_cli(&[
             "--policy",
-            "source@1",
+            "source",
             "--format",
             fmt,
             "--files-from",
@@ -1038,12 +1038,12 @@ fn one_gib_ordinary_text_vmhwm() {
     for (label, args) in [
         ("measure", vec!["measure", "--format=json", p]),
         ("inspect", vec!["inspect", "--format=json", p]),
-        ("prose@1", vec!["--policy", "prose@1", "--format=json", p]),
+        ("prose", vec!["--policy", "prose", "--format=json", p]),
         (
-            "prose@1+final-newline",
+            "prose+final-newline",
             vec![
                 "--policy",
-                "prose@1",
+                "prose",
                 "--final-newline=one",
                 "--format=json",
                 p,
@@ -1076,7 +1076,7 @@ fn one_gib_single_line_vmhwm() {
     for (label, args) in [
         ("measure", vec!["measure", "--format=json", p]),
         ("inspect", vec!["inspect", "--format=json", p]),
-        ("prose@1", vec!["--policy", "prose@1", "--format=json", p]),
+        ("prose", vec!["--policy", "prose", "--format=json", p]),
     ] {
         let (code, rss_kib, stdout, stderr) = run_with_peak_rss_kib(&args);
         println!(
@@ -1093,7 +1093,7 @@ fn one_gib_single_line_vmhwm() {
 }
 
 #[test]
-#[ignore = "compares invisibles@1 parity and peak RSS against rg"]
+#[ignore = "compares invisibles parity and peak RSS against rg"]
 fn invisibles_parity_against_rg() {
     let dir = TempDir::new("rg-parity");
     let path = dir.path().join("invis.txt");
@@ -1112,7 +1112,7 @@ fn invisibles_parity_against_rg() {
     let p = path.to_str().unwrap();
 
     let (ti_code, ti_rss, ti_out, _) =
-        run_with_peak_rss_kib(&["--reject", "invisibles@1", "--format=json", p]);
+        run_with_peak_rss_kib(&["--reject", "invisibles", "--format=json", p]);
     assert_eq!(ti_code, 1);
     assert!(
         ti_out.contains(&format!("\"count\":{expected_lines}")),
@@ -1130,7 +1130,7 @@ fn invisibles_parity_against_rg() {
         .unwrap();
     assert_eq!(rg_count, expected_lines);
     println!(
-        "invisibles@1 parity vs rg: lines={expected_lines} text-inspect ru_maxrss={ti_rss} KiB ({}.{:02} MiB)",
+        "invisibles parity vs rg: lines={expected_lines} text-inspect ru_maxrss={ti_rss} KiB ({}.{:02} MiB)",
         ti_rss / 1024,
         (ti_rss % 1024) * 100 / 1024
     );

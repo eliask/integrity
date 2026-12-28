@@ -697,7 +697,7 @@ pub(crate) fn inspection_kept(
 }
 
 /// `{"may_stand_for_character":true?,"operations":[N,...],"original":[S,E],"output":[S,E],
-/// "precision":"exact","removed":"...","replacement":"...","rules":["cr@1",...]}`: one net
+/// "precision":"exact","removed":"...","replacement":"...","rules":["cr",...]}`: one net
 /// change. Ranges are UTF-8 bytes of the original and of the result; `operations` are positions
 /// in the recipe. `may_stand_for_character` is present, as `true`, only for a removed control
 /// that may have stood for a character (`Change::may_stand_for_character`).

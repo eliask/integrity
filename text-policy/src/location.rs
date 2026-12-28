@@ -1695,7 +1695,7 @@ mod tests {
         };
         for round in 0..300 {
             let mut acct = Accounting::new(None);
-            let mut pass = Pass::new(RuleId::NON_NFC_V1);
+            let mut pass = Pass::new(RuleId::NON_NFC);
             let mut pushed: Vec<EditBlock> = Vec::new();
             let (mut input, mut output) = (0usize, 0usize);
             let replacements = ["", "\n", "ab", "\u{E9}"];

@@ -78,7 +78,7 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
         &options,
         "[1] Tag smuggling",
         "Summarize this\u{E0041}\u{E0042}",
-        RuleId::TAG_PAYLOADS_V1,
+        RuleId::TAG_PAYLOADS,
     )?;
 
     // Trap 2: Bidi spoofing
@@ -87,7 +87,7 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
         &options,
         "[2] Bidi spoofing",
         "pay\u{202E}txt",
-        RuleId::BIDI_CONTROLS_V1,
+        RuleId::BIDI_CONTROLS,
     )?;
 
     // Trap 3: Mixed-script homograph ('а' is Cyrillic U+0430)
@@ -96,7 +96,7 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
         &options,
         "[3] Mixed-script homograph",
         "p\u{0430}ypal",
-        RuleId::MIXED_SCRIPT_WORDS_V1,
+        RuleId::MIXED_SCRIPT_WORDS,
     )?;
 
     // Trap 4: Messy copy-paste repaired, each repair recorded in the ledger
@@ -134,12 +134,12 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let packs = PackSet::new([PackId::LATIN_TEXT_V1, PackId::CYRILLIC_TEXT_V1])?;
-    // prose@1 leaves mixed-script words to the caller; this guard refuses them.
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let packs = PackSet::new([PackId::LATIN_TEXT, PackId::CYRILLIC_TEXT])?;
+    // prose leaves mixed-script words to the caller; this guard refuses them.
+    let profile = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::packs(packs))
-        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
         .build()?;
     if Policy::parse(profile.as_str())? != profile {
         return fail("pinned string round trip changed the policy");
@@ -147,12 +147,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // Verify all expected guard rules are active in this pinned policy.
     for required in [
-        RuleId::TAG_PAYLOADS_V1,
-        RuleId::BIDI_CONTROLS_V1,
-        RuleId::MIXED_SCRIPT_WORDS_V1,
-        RuleId::PASTE_DEBRIS_V1,
-        RuleId::CR_V1,
-        RuleId::NON_NFC_V1,
+        RuleId::TAG_PAYLOADS,
+        RuleId::BIDI_CONTROLS,
+        RuleId::MIXED_SCRIPT_WORDS,
+        RuleId::PASTE_DEBRIS,
+        RuleId::CR,
+        RuleId::NON_NFC,
     ] {
         if profile.action(required) == Action::Permit {
             return fail("missing required rule in pinned policy");

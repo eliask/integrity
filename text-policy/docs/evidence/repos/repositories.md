@@ -1,6 +1,6 @@
 # Text policy on real repositories
 
-Run as a pull-request check with `source@1`, `text-inspect` refused 103 of 28,113 commits in eleven flagship repositories. 79 of those changed only test fixtures or test inputs: 54 with hidden or control characters in UTF-8 files, and 25 with files that are not UTF-8. The other 24 were 21 UTF-8 commits that added doubled zero-width spaces and control characters to translations, a byte order mark before `#!`, or controls and form feeds in generated and GNU-style files, with a few deliberate characters in documentation and data, plus 3 commits touching legacy-encoded non-test files (GCC gettext catalogues, one together with testsuite files, and vendored C# sources). Check each pull request at the top of its checkout with `git diff -U0 origin/main...HEAD | text-inspect --policy source@1 --changed-lines -`, and leave fixture directories and legacy-encoded paths out of the diff with a git pathspec such as `-- . ':!tests/fixtures'`.
+Run as a pull-request check with `source`, `text-inspect` refused 103 of 28,113 commits in eleven flagship repositories. 79 of those changed only test fixtures or test inputs: 54 with hidden or control characters in UTF-8 files, and 25 with files that are not UTF-8. The other 24 were 21 UTF-8 commits that added doubled zero-width spaces and control characters to translations, a byte order mark before `#!`, or controls and form feeds in generated and GNU-style files, with a few deliberate characters in documentation and data, plus 3 commits touching legacy-encoded non-test files (GCC gettext catalogues, one together with testsuite files, and vendored C# sources). Check each pull request at the top of its checkout with `git diff -U0 origin/main...HEAD | text-inspect --policy source --changed-lines -`, and leave fixture directories and legacy-encoded paths out of the diff with a git pathspec such as `-- . ':!tests/fixtures'`.
 
 On 24 repositories chosen to span writing systems, the same rules found real defects, such as Akan annotations in CLDR spelled with a Greek epsilon and 718 Odia LibreOffice messages containing an unassigned code point. They misjudged some ordinary spellings, such as the Mongolian vowel separator, a word-final virama with a zero-width non-joiner in South Indian translations and superscript unit symbols in labels, which round 5 has since decided, and they refuse right-to-left formatting patterns as labels. Each finding below names its repository, file, commit and the command that shows it.
 
@@ -37,15 +37,15 @@ The commands on this page name a clone as `ROOT/clones/NAME.git`, as `run` creat
 
 **Unicode-spanning repositories.** The candidates came from four categories: projects that keep their translations in git, language-data repositories, text libraries for particular writing systems, and emoji and font repositories. 50 were chosen from the four categories by hand and 40 came from a research report's catalogue; each was measured on a shallow clone before it could count, and `sources.toml` marks which came from where. A file counts as text in a script when it holds at least 100 characters of that script and at most four scripts do, which keeps code charts and test tables from counting. The greedy choice repeatedly added the candidate covering the most new scripts and (script, feature) pairs, until no candidate added one; it chose 24. This set is a stress grid for the rules, not a sample: its counts say where the rules meet real text, never how often a repository has a problem.
 
-**Pull-request replays.** Every non-merge commit is checked as a pull request: `git --attr-source=COMMIT diff -U0 PARENT COMMIT` with `--changed-lines` and no `--skip-binary`, on the files the commit adds or modifies, as committed. Passing `--attr-source=COMMIT` makes bare clones read each commit's `.gitattributes` just as a checkout does, so files git records as binary (including PHP's `pear/install-pear-nozlib.phar`, Organic Maps's `*.bin` style files, and Nextcloud's `/dist/*` and `/core/css/*.css*`) are left out with a skipped notice rather than diffed as text. A refused commit is one where the policy refuses a place on a line the commit adds, or where decoding stops before rules run on a file that is not UTF-8 (even if the non-UTF-8 byte is on an unchanged line). Flagship repositories replay every non-merge commit between their two tags with `source@1`; Unicode-spanning repositories replay every commit since 2025-12-24T00:00Z with `source@1`. Compared with earlier replays that passed `--skip-binary`, 28 more flagship commits fail, every one for a file that is not UTF-8 (20 of them with the non-UTF-8 byte on an unchanged line): 25 change only test fixtures or test inputs (17 in PHP, including Big5, CP1251 and EUC-JP tests under `ext/*/tests/` and Shift_JIS in `ext/gd/libgd/gdtestft.c`; 2 GCC testsuite files; 2 Go `testdata/` files; 2 git `t/t4201-shortlog.sh` commits; 1 Roslyn Shift_JIS F# test resource; 1 Node.js WPT PDF fixture with no NUL byte), 1 mixes a gettext catalogue with testsuite files (GCC `254a858ae7ae`: `libstdc++-v3/po/fr.po` plus 11 testsuite files), and 2 change only non-test files (GCC `a0a6eb605fdc`: `libcpp/po/ca.po` in Latin-1 and `libcpp/po/el.po` in ISO-8859-7; GCC `7a79219383c8`: `zlib/contrib/dotzlib/DotZLib/*.cs` with a Latin-1 copyright byte). In the Unicode-spanning repositories, 7 more Firefox commits fail for Hunspell dictionaries with non-UTF-8 bytes (ISO-8859-2 `pl.aff`/`pl.dic` and `sl.aff`/`sl.dic`, `hu.aff`/`hu.dic`, and ISO-8859-1 `xh.dic` and `en-US.dic` copies under `ja/`, `ja-JP-mac/` and `zh-TW/`; `hu.aff` declares `SET UTF-8` but carries Latin-1/2 bytes in its comment header). Honoring `.gitattributes` drops Nextcloud from 224 refused and 135 stopped to 23 refused and 0 stopped (every dropped commit touched only `/dist/*` or `/core/css/*`, which its `.gitattributes` marks `binary`), and round 5's Mongolian vowel separator rule newly accepts `kaunghtetsan275/ricelang` `b52aaa1f7f63` (`demo/server.py` line 254).
+**Pull-request replays.** Every non-merge commit is checked as a pull request: `git --attr-source=COMMIT diff -U0 PARENT COMMIT` with `--changed-lines` and no `--skip-binary`, on the files the commit adds or modifies, as committed. Passing `--attr-source=COMMIT` makes bare clones read each commit's `.gitattributes` just as a checkout does, so files git records as binary (including PHP's `pear/install-pear-nozlib.phar`, Organic Maps's `*.bin` style files, and Nextcloud's `/dist/*` and `/core/css/*.css*`) are left out with a skipped notice rather than diffed as text. A refused commit is one where the policy refuses a place on a line the commit adds, or where decoding stops before rules run on a file that is not UTF-8 (even if the non-UTF-8 byte is on an unchanged line). Flagship repositories replay every non-merge commit between their two tags with `source`; Unicode-spanning repositories replay every commit since 2025-12-24T00:00Z with `source`. Compared with earlier replays that passed `--skip-binary`, 28 more flagship commits fail, every one for a file that is not UTF-8 (20 of them with the non-UTF-8 byte on an unchanged line): 25 change only test fixtures or test inputs (17 in PHP, including Big5, CP1251 and EUC-JP tests under `ext/*/tests/` and Shift_JIS in `ext/gd/libgd/gdtestft.c`; 2 GCC testsuite files; 2 Go `testdata/` files; 2 git `t/t4201-shortlog.sh` commits; 1 Roslyn Shift_JIS F# test resource; 1 Node.js WPT PDF fixture with no NUL byte), 1 mixes a gettext catalogue with testsuite files (GCC `254a858ae7ae`: `libstdc++-v3/po/fr.po` plus 11 testsuite files), and 2 change only non-test files (GCC `a0a6eb605fdc`: `libcpp/po/ca.po` in Latin-1 and `libcpp/po/el.po` in ISO-8859-7; GCC `7a79219383c8`: `zlib/contrib/dotzlib/DotZLib/*.cs` with a Latin-1 copyright byte). In the Unicode-spanning repositories, 7 more Firefox commits fail for Hunspell dictionaries with non-UTF-8 bytes (ISO-8859-2 `pl.aff`/`pl.dic` and `sl.aff`/`sl.dic`, `hu.aff`/`hu.dic`, and ISO-8859-1 `xh.dic` and `en-US.dic` copies under `ja/`, `ja-JP-mac/` and `zh-TW/`; `hu.aff` declares `SET UTF-8` but carries Latin-1/2 bytes in its comment header). Honoring `.gitattributes` drops Nextcloud from 224 refused and 135 stopped to 23 refused and 0 stopped (every dropped commit touched only `/dist/*` or `/core/css/*`, which its `.gitattributes` marks `binary`), and round 5's Mongolian vowel separator rule newly accepts `kaunghtetsan275/ricelang` `b52aaa1f7f63` (`demo/server.py` line 254).
 
-**Whole-tree scans.** Every regular file of the pinned tree is checked with `source@1`, `prose@1` and the default review. A file with a NUL byte or bytes that are not UTF-8 is skipped, and one over the 8 MiB input cap is not evaluated; the tables count both separately.
+**Whole-tree scans.** Every regular file of the pinned tree is checked with `source`, `prose` and the default review. A file with a NUL byte or bytes that are not UTF-8 is skipped, and one over the 8 MiB input cap is not evaluated; the tables count both separately.
 
-**Extracted values.** `prose@1` and `label@1` are field policies, so on whole XML or JSON files they mostly report tabs and line breaks. For the Unicode-spanning repositories, the human-readable values were also extracted and admitted one by one: CLDR and SIL locale data, gettext `msgstr`, JSON message files, Android strings, Fluent and properties files, and Google Fonts language data. Exemplar sets and other character lists count as character inventories, and keyboard definitions are kept apart, since neither is text a person wrote. 22,553,680 values, 8,247,772 of them distinct, were admitted through the C library.
+**Extracted values.** `prose` and `label` are field policies, so on whole XML or JSON files they mostly report tabs and line breaks. For the Unicode-spanning repositories, the human-readable values were also extracted and admitted one by one: CLDR and SIL locale data, gettext `msgstr`, JSON message files, Android strings, Fluent and properties files, and Google Fonts language data. Exemplar sets and other character lists count as character inventories, and keyboard definitions are kept apart, since neither is text a person wrote. 22,553,680 values, 8,247,772 of them distinct, were admitted through the C library.
 
 ## Flagship repositories
 
-Commits counts the commits checked, without those that only delete files or change nothing a text check reads. Refused and Stopped count commits, Stopped meaning a file over the 8 MiB input cap ended the check; no replay failed. Files, Files refused and Too large count the files of the tree at the later tag under `source@1`.
+Commits counts the commits checked, without those that only delete files or change nothing a text check reads. Refused and Stopped count commits, Stopped meaning a file over the 8 MiB input cap ended the check; no replay failed. Files, Files refused and Too large count the files of the tree at the later tag under `source`.
 
 <!-- BEGIN TABLE: flagship -->
 | Language | Repository | Release tags | Commits | Refused | Stopped | Files | Files refused | Too large |
@@ -83,7 +83,7 @@ The 28 flagship refusals that come from non-UTF-8 files break down into:
 ## Unicode-spanning repositories
 
 <!-- BEGIN TABLE: unicode -->
-| Step | Repository | Pinned commit | Commits checked | Refused | Stopped at a cap | Files in the tree | Refused by `source@1` | Refused by `prose@1` |
+| Step | Repository | Pinned commit | Commits checked | Refused | Stopped at a cap | Files in the tree | Refused by `source` | Refused by `prose` |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | [unicode-org/cldr](https://github.com/unicode-org/cldr) | `c8f03665aafd` | 764 | 45 | 6 | 7,272 | 269 | 4,600 |
 | 2 | [virtualvinodh/aksharamukha-python](https://github.com/virtualvinodh/aksharamukha-python) | `09df29813a7a` | 12 | 4 | 4 | 855 | 31 | 70 |
@@ -111,132 +111,132 @@ The 28 flagship refusals that come from non-UTF-8 files break down into:
 | 24 | [organicmaps/organicmaps](https://github.com/organicmaps/organicmaps) | `7af3aab267f6` | 2,156 | 19 | 0 | 11,620 | 17 | 1,373 |
 <!-- END TABLE: unicode -->
 
-## Extracted values under prose@1 and label@1
+## Extracted values under prose and label
 
-Groups of at least 150 distinct values, by the script of the letters around the finding. Repaired values were accepted with the named change. Left out: `prose@1` repairs, character inventories, keyboard definitions, and line breaks and spacing, which paragraph-long values make expected label refusals rather than misjudgments.
+Groups of at least 150 distinct values, by the script of the letters around the finding. Repaired values were accepted with the named change. Left out: `prose` repairs, character inventories, keyboard definitions, and line breaks and spacing, which paragraph-long values make expected label refusals rather than misjudgments.
 
 <!-- BEGIN TABLE: values -->
 | Policy | Decision | Rule | Kind of value | Script around it | Distinct values | Occurrences | Repositories |
 | --- | --- | --- | --- | --- | ---: | ---: | ---: |
-| `label@1` | refused | `mixed-script-words@1` | localization | Cyrillic | 8,312 | 9,156 | 6 |
-| `label@1` | refused | `mixed-script-words@1` | locale data | Greek | 7,089 | 7,622 | 3 |
-| `label@1` | refused | `direction-marks@1` | localization | Hebrew | 3,766 | 4,515 | 4 |
-| `label@1` | refused | `mixed-script-words@1` | locale data | Cyrillic | 3,460 | 4,359 | 3 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Latin | 2,115 | 2,278 | 4 |
-| `label@1` | refused | `mixed-script-words@1` | locale data | Latin | 1,705 | 1,908 | 3 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Devanagari | 1,597 | 2,841 | 5 |
-| `label@1` | refused | `styled-alphanumerics@1` | locale data | ASCII only | 1,554 | 64,638 | 3 |
-| `label@1` | refused | `bidi-controls@1` | localization | Hebrew | 1,233 | 1,394 | 2 |
-| `label@1` | refused | `invisibles@1` | localization | Hebrew | 1,233 | 1,394 | 2 |
-| `label@1` | refused | `controls-except-lf@1` | localization | Latin | 1,074 | 1,161 | 4 |
-| `label@1` | refused | `direction-marks@1` | locale data | Arabic | 935 | 3,639 | 3 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Arabic | 825 | 1,100 | 5 |
-| `label@1` | refused | `invisibles@1` | localization | Arabic | 816 | 981 | 4 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Tibetan | 813 | 974 | 1 |
-| `label@1` | refused | `direction-marks@1` | localization | Arabic | 725 | 845 | 3 |
-| `label@1` | refused | `unassigned@1` | localization | Oriya | 717 | 751 | 1 |
-| `label@1` | refused | `detached-marks@1` | locale data | Arabic | 658 | 1,072 | 3 |
-| `label@1` | refused | `controls-except-lf@1` | localization | ASCII only | 586 | 1,152 | 4 |
-| `label@1` | refused | `styled-alphanumerics@1` | localization | Latin | 553 | 596 | 4 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Greek | 542 | 607 | 5 |
-| `label@1` | refused | `styled-alphanumerics@1` | locale data | Cyrillic | 531 | 3,318 | 3 |
-| `label@1` | refused | `invisibles@1` | localization | Malayalam | 433 | 536 | 3 |
-| `label@1` | refused | `bidi-controls@1` | localization | Arabic | 420 | 516 | 3 |
-| `label@1` | refused | `direction-marks@1` | locale data | none nearby | 400 | 22,523 | 3 |
-| `label@1` | refused | `styled-alphanumerics@1` | locale data | Latin | 384 | 746 | 3 |
-| `label@1` | refused | `invisibles@1` | localization | Sinhala | 383 | 544 | 3 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Ethiopic | 330 | 356 | 2 |
-| `label@1` | refused | `styled-alphanumerics@1` | localization | ASCII only | 315 | 447 | 2 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Oriya | 274 | 426 | 3 |
-| `label@1` | refused | `controls-except-lf@1` | localization | Arabic | 271 | 309 | 3 |
-| `label@1` | refused | `controls-except-lf@1` | localization | none nearby | 264 | 287 | 3 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Bengali | 261 | 469 | 3 |
-| `label@1` | refused | `detached-marks@1` | locale data | Devanagari | 252 | 285 | 3 |
-| `label@1` | refused | `invisibles@1` | locale data | Kannada | 249 | 252 | 3 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Telugu | 235 | 378 | 4 |
-| `label@1` | refused | `direction-marks@1` | locale data | ASCII only | 234 | 5,490 | 3 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Armenian | 213 | 319 | 4 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Ol Chiki | 210 | 265 | 3 |
-| `label@1` | refused | `styled-alphanumerics@1` | locale data | Devanagari | 205 | 418 | 3 |
-| `label@1` | refused | `mixed-script-words@1` | localization | Georgian | 190 | 337 | 3 |
-| `label@1` | refused | `styled-alphanumerics@1` | locale data | Ethiopic | 186 | 555 | 3 |
-| `label@1` | refused | `styled-alphanumerics@1` | locale data | Arabic | 181 | 6,604 | 3 |
-| `label@1` | refused | `direction-marks@1` | localization | ASCII only | 180 | 205 | 3 |
-| `label@1` | refused | `invisibles@1` | locale data | Malayalam | 178 | 183 | 3 |
-| `label@1` | refused | `invisibles@1` | localization | ASCII only | 176 | 331 | 2 |
-| `label@1` | refused | `invisibles@1` | locale data | Mongolian | 172 | 172 | 2 |
-| `label@1` | refused | `bidi-controls@1` | localization | ASCII only | 171 | 326 | 1 |
-| `label@1` | refused | `invisibles@1` | locale data | Devanagari | 167 | 210 | 3 |
-| `label@1` | refused | `styled-alphanumerics@1` | locale data | Armenian | 163 | 243 | 3 |
-| `label@1` | refused | `mixed-script-words@1` | locale data | Hebrew | 162 | 581 | 3 |
-| `label@1` | refused | `direction-marks@1` | localization | Cyrillic | 159 | 163 | 2 |
-| `label@1` | repaired | `paste-debris@1` | localization | Khmer | 28,137 | 32,463 | 3 |
-| `label@1` | repaired | `non-nfc@1` | localization | Bengali | 16,681 | 29,214 | 3 |
-| `label@1` | repaired | `space-variants@1` | localization | Khmer | 15,759 | 17,650 | 2 |
-| `label@1` | repaired | `space-variants@1` | localization | Latin | 15,284 | 20,188 | 5 |
-| `label@1` | repaired | `space-variants@1` | locale data | none nearby | 12,092 | 1,459,222 | 3 |
-| `label@1` | repaired | `space-variants@1` | localization | none nearby | 7,781 | 12,436 | 5 |
-| `label@1` | repaired | `non-nfc@1` | localization | Gurmukhi | 6,192 | 7,644 | 2 |
-| `label@1` | repaired | `space-variants@1` | locale data | ASCII only | 5,578 | 161,894 | 3 |
-| `label@1` | repaired | `space-variants@1` | locale data | Latin | 5,516 | 51,455 | 3 |
-| `label@1` | repaired | `space-variants@1` | locale data | Cyrillic | 3,667 | 25,079 | 3 |
-| `label@1` | repaired | `non-nfc@1` | localization | Myanmar | 3,262 | 4,824 | 2 |
-| `label@1` | repaired | `space-variants@1` | localization | ASCII only | 3,193 | 4,140 | 5 |
-| `label@1` | repaired | `paste-debris@1` | locale data | Oriya | 2,995 | 3,178 | 3 |
-| `label@1` | repaired | `space-variants@1` | localization | Cyrillic | 2,120 | 2,331 | 4 |
-| `label@1` | repaired | `non-nfc@1` | localization | Tamil | 1,723 | 2,001 | 2 |
-| `label@1` | repaired | `hyphen-variants@1` | locale data | Latin | 1,674 | 1,832 | 3 |
-| `label@1` | repaired | `non-nfc@1` | localization | Arabic | 1,186 | 1,655 | 3 |
-| `label@1` | repaired | `paste-debris@1` | locale data | Kannada | 978 | 1,094 | 3 |
-| `label@1` | repaired | `space-variants@1` | locale data | Arabic | 646 | 6,325 | 3 |
-| `label@1` | repaired | `paste-debris@1` | localization | Javanese | 641 | 674 | 1 |
-| `label@1` | repaired | `paste-debris@1` | localization | Kannada | 617 | 775 | 4 |
-| `label@1` | repaired | `space-variants@1` | locale data | Devanagari | 550 | 1,720 | 3 |
-| `label@1` | repaired | `space-variants@1` | locale data | Bengali | 412 | 1,066 | 3 |
-| `label@1` | repaired | `paste-debris@1` | localization | Arabic | 374 | 455 | 5 |
-| `label@1` | repaired | `space-variants@1` | localization | Arabic | 351 | 407 | 4 |
-| `label@1` | repaired | `non-nfc@1` | localization | Combining | 332 | 503 | 4 |
-| `label@1` | repaired | `paste-debris@1` | localization | Malayalam | 308 | 364 | 3 |
-| `label@1` | repaired | `paste-debris@1` | locale data | Khmer | 291 | 306 | 3 |
-| `label@1` | repaired | `paste-debris@1` | localization | Tai | 262 | 265 | 1 |
-| `label@1` | repaired | `non-nfc@1` | localization | Devanagari | 253 | 322 | 3 |
-| `label@1` | repaired | `space-variants@1` | locale data | Ethiopic | 243 | 775 | 3 |
-| `label@1` | repaired | `hyphen-variants@1` | locale data | none nearby | 229 | 2,535 | 2 |
-| `label@1` | repaired | `paste-debris@1` | localization | Myanmar | 226 | 326 | 3 |
-| `label@1` | repaired | `space-variants@1` | locale data | Gujarati | 211 | 401 | 3 |
-| `label@1` | repaired | `paste-debris@1` | locale data | Lao | 202 | 331 | 3 |
-| `label@1` | repaired | `space-variants@1` | locale data | Han | 201 | 944 | 3 |
-| `label@1` | repaired | `hyphen-variants@1` | localization | Latin | 201 | 213 | 4 |
-| `label@1` | repaired | `space-variants@1` | locale data | Khmer | 182 | 228 | 3 |
-| `label@1` | repaired | `paste-debris@1` | localization | Lao | 167 | 227 | 3 |
-| `label@1` | repaired | `non-nfc@1` | language data | Combining | 165 | 165 | 1 |
-| `prose@1` | refused | `invisibles@1` | localization | Hebrew | 1,233 | 1,394 | 2 |
-| `prose@1` | refused | `bidi-controls@1` | localization | Hebrew | 1,233 | 1,394 | 2 |
-| `prose@1` | refused | `controls-except-lf@1` | localization | Latin | 1,156 | 1,248 | 4 |
-| `prose@1` | refused | `invisibles@1` | localization | Arabic | 816 | 981 | 4 |
-| `prose@1` | refused | `unassigned@1` | localization | Oriya | 717 | 751 | 1 |
-| `prose@1` | refused | `detached-marks@1` | locale data | Arabic | 658 | 1,072 | 3 |
-| `prose@1` | refused | `controls-except-lf@1` | localization | ASCII only | 627 | 1,198 | 4 |
-| `prose@1` | refused | `invisibles@1` | localization | Malayalam | 433 | 536 | 3 |
-| `prose@1` | refused | `bidi-controls@1` | localization | Arabic | 420 | 516 | 3 |
-| `prose@1` | refused | `invisibles@1` | localization | Sinhala | 383 | 544 | 3 |
-| `prose@1` | refused | `controls-except-lf@1` | localization | Arabic | 289 | 327 | 3 |
-| `prose@1` | refused | `controls-except-lf@1` | localization | none nearby | 268 | 291 | 3 |
-| `prose@1` | refused | `detached-marks@1` | locale data | Devanagari | 252 | 285 | 3 |
-| `prose@1` | refused | `invisibles@1` | locale data | Kannada | 249 | 252 | 3 |
-| `prose@1` | refused | `invisibles@1` | locale data | Malayalam | 178 | 183 | 3 |
-| `prose@1` | refused | `invisibles@1` | localization | ASCII only | 176 | 331 | 2 |
-| `prose@1` | refused | `invisibles@1` | locale data | Mongolian | 172 | 172 | 2 |
-| `prose@1` | refused | `bidi-controls@1` | localization | ASCII only | 171 | 326 | 1 |
-| `prose@1` | refused | `invisibles@1` | locale data | Devanagari | 167 | 210 | 3 |
-| `prose@1` | refused | `controls-except-lf@1` | localization | Cyrillic | 153 | 195 | 3 |
+| `label` | refused | `mixed-script-words` | localization | Cyrillic | 8,312 | 9,156 | 6 |
+| `label` | refused | `mixed-script-words` | locale data | Greek | 7,089 | 7,622 | 3 |
+| `label` | refused | `direction-marks` | localization | Hebrew | 3,766 | 4,515 | 4 |
+| `label` | refused | `mixed-script-words` | locale data | Cyrillic | 3,460 | 4,359 | 3 |
+| `label` | refused | `mixed-script-words` | localization | Latin | 2,115 | 2,278 | 4 |
+| `label` | refused | `mixed-script-words` | locale data | Latin | 1,705 | 1,908 | 3 |
+| `label` | refused | `mixed-script-words` | localization | Devanagari | 1,597 | 2,841 | 5 |
+| `label` | refused | `styled-alphanumerics` | locale data | ASCII only | 1,554 | 64,638 | 3 |
+| `label` | refused | `bidi-controls` | localization | Hebrew | 1,233 | 1,394 | 2 |
+| `label` | refused | `invisibles` | localization | Hebrew | 1,233 | 1,394 | 2 |
+| `label` | refused | `controls-except-lf` | localization | Latin | 1,074 | 1,161 | 4 |
+| `label` | refused | `direction-marks` | locale data | Arabic | 935 | 3,639 | 3 |
+| `label` | refused | `mixed-script-words` | localization | Arabic | 825 | 1,100 | 5 |
+| `label` | refused | `invisibles` | localization | Arabic | 816 | 981 | 4 |
+| `label` | refused | `mixed-script-words` | localization | Tibetan | 813 | 974 | 1 |
+| `label` | refused | `direction-marks` | localization | Arabic | 725 | 845 | 3 |
+| `label` | refused | `unassigned` | localization | Oriya | 717 | 751 | 1 |
+| `label` | refused | `detached-marks` | locale data | Arabic | 658 | 1,072 | 3 |
+| `label` | refused | `controls-except-lf` | localization | ASCII only | 586 | 1,152 | 4 |
+| `label` | refused | `styled-alphanumerics` | localization | Latin | 553 | 596 | 4 |
+| `label` | refused | `mixed-script-words` | localization | Greek | 542 | 607 | 5 |
+| `label` | refused | `styled-alphanumerics` | locale data | Cyrillic | 531 | 3,318 | 3 |
+| `label` | refused | `invisibles` | localization | Malayalam | 433 | 536 | 3 |
+| `label` | refused | `bidi-controls` | localization | Arabic | 420 | 516 | 3 |
+| `label` | refused | `direction-marks` | locale data | none nearby | 400 | 22,523 | 3 |
+| `label` | refused | `styled-alphanumerics` | locale data | Latin | 384 | 746 | 3 |
+| `label` | refused | `invisibles` | localization | Sinhala | 383 | 544 | 3 |
+| `label` | refused | `mixed-script-words` | localization | Ethiopic | 330 | 356 | 2 |
+| `label` | refused | `styled-alphanumerics` | localization | ASCII only | 315 | 447 | 2 |
+| `label` | refused | `mixed-script-words` | localization | Oriya | 274 | 426 | 3 |
+| `label` | refused | `controls-except-lf` | localization | Arabic | 271 | 309 | 3 |
+| `label` | refused | `controls-except-lf` | localization | none nearby | 264 | 287 | 3 |
+| `label` | refused | `mixed-script-words` | localization | Bengali | 261 | 469 | 3 |
+| `label` | refused | `detached-marks` | locale data | Devanagari | 252 | 285 | 3 |
+| `label` | refused | `invisibles` | locale data | Kannada | 249 | 252 | 3 |
+| `label` | refused | `mixed-script-words` | localization | Telugu | 235 | 378 | 4 |
+| `label` | refused | `direction-marks` | locale data | ASCII only | 234 | 5,490 | 3 |
+| `label` | refused | `mixed-script-words` | localization | Armenian | 213 | 319 | 4 |
+| `label` | refused | `mixed-script-words` | localization | Ol Chiki | 210 | 265 | 3 |
+| `label` | refused | `styled-alphanumerics` | locale data | Devanagari | 205 | 418 | 3 |
+| `label` | refused | `mixed-script-words` | localization | Georgian | 190 | 337 | 3 |
+| `label` | refused | `styled-alphanumerics` | locale data | Ethiopic | 186 | 555 | 3 |
+| `label` | refused | `styled-alphanumerics` | locale data | Arabic | 181 | 6,604 | 3 |
+| `label` | refused | `direction-marks` | localization | ASCII only | 180 | 205 | 3 |
+| `label` | refused | `invisibles` | locale data | Malayalam | 178 | 183 | 3 |
+| `label` | refused | `invisibles` | localization | ASCII only | 176 | 331 | 2 |
+| `label` | refused | `invisibles` | locale data | Mongolian | 172 | 172 | 2 |
+| `label` | refused | `bidi-controls` | localization | ASCII only | 171 | 326 | 1 |
+| `label` | refused | `invisibles` | locale data | Devanagari | 167 | 210 | 3 |
+| `label` | refused | `styled-alphanumerics` | locale data | Armenian | 163 | 243 | 3 |
+| `label` | refused | `mixed-script-words` | locale data | Hebrew | 162 | 581 | 3 |
+| `label` | refused | `direction-marks` | localization | Cyrillic | 159 | 163 | 2 |
+| `label` | repaired | `paste-debris` | localization | Khmer | 28,137 | 32,463 | 3 |
+| `label` | repaired | `non-nfc` | localization | Bengali | 16,681 | 29,214 | 3 |
+| `label` | repaired | `space-variants` | localization | Khmer | 15,759 | 17,650 | 2 |
+| `label` | repaired | `space-variants` | localization | Latin | 15,284 | 20,188 | 5 |
+| `label` | repaired | `space-variants` | locale data | none nearby | 12,092 | 1,459,222 | 3 |
+| `label` | repaired | `space-variants` | localization | none nearby | 7,781 | 12,436 | 5 |
+| `label` | repaired | `non-nfc` | localization | Gurmukhi | 6,192 | 7,644 | 2 |
+| `label` | repaired | `space-variants` | locale data | ASCII only | 5,578 | 161,894 | 3 |
+| `label` | repaired | `space-variants` | locale data | Latin | 5,516 | 51,455 | 3 |
+| `label` | repaired | `space-variants` | locale data | Cyrillic | 3,667 | 25,079 | 3 |
+| `label` | repaired | `non-nfc` | localization | Myanmar | 3,262 | 4,824 | 2 |
+| `label` | repaired | `space-variants` | localization | ASCII only | 3,193 | 4,140 | 5 |
+| `label` | repaired | `paste-debris` | locale data | Oriya | 2,995 | 3,178 | 3 |
+| `label` | repaired | `space-variants` | localization | Cyrillic | 2,120 | 2,331 | 4 |
+| `label` | repaired | `non-nfc` | localization | Tamil | 1,723 | 2,001 | 2 |
+| `label` | repaired | `hyphen-variants` | locale data | Latin | 1,674 | 1,832 | 3 |
+| `label` | repaired | `non-nfc` | localization | Arabic | 1,186 | 1,655 | 3 |
+| `label` | repaired | `paste-debris` | locale data | Kannada | 978 | 1,094 | 3 |
+| `label` | repaired | `space-variants` | locale data | Arabic | 646 | 6,325 | 3 |
+| `label` | repaired | `paste-debris` | localization | Javanese | 641 | 674 | 1 |
+| `label` | repaired | `paste-debris` | localization | Kannada | 617 | 775 | 4 |
+| `label` | repaired | `space-variants` | locale data | Devanagari | 550 | 1,720 | 3 |
+| `label` | repaired | `space-variants` | locale data | Bengali | 412 | 1,066 | 3 |
+| `label` | repaired | `paste-debris` | localization | Arabic | 374 | 455 | 5 |
+| `label` | repaired | `space-variants` | localization | Arabic | 351 | 407 | 4 |
+| `label` | repaired | `non-nfc` | localization | Combining | 332 | 503 | 4 |
+| `label` | repaired | `paste-debris` | localization | Malayalam | 308 | 364 | 3 |
+| `label` | repaired | `paste-debris` | locale data | Khmer | 291 | 306 | 3 |
+| `label` | repaired | `paste-debris` | localization | Tai | 262 | 265 | 1 |
+| `label` | repaired | `non-nfc` | localization | Devanagari | 253 | 322 | 3 |
+| `label` | repaired | `space-variants` | locale data | Ethiopic | 243 | 775 | 3 |
+| `label` | repaired | `hyphen-variants` | locale data | none nearby | 229 | 2,535 | 2 |
+| `label` | repaired | `paste-debris` | localization | Myanmar | 226 | 326 | 3 |
+| `label` | repaired | `space-variants` | locale data | Gujarati | 211 | 401 | 3 |
+| `label` | repaired | `paste-debris` | locale data | Lao | 202 | 331 | 3 |
+| `label` | repaired | `space-variants` | locale data | Han | 201 | 944 | 3 |
+| `label` | repaired | `hyphen-variants` | localization | Latin | 201 | 213 | 4 |
+| `label` | repaired | `space-variants` | locale data | Khmer | 182 | 228 | 3 |
+| `label` | repaired | `paste-debris` | localization | Lao | 167 | 227 | 3 |
+| `label` | repaired | `non-nfc` | language data | Combining | 165 | 165 | 1 |
+| `prose` | refused | `invisibles` | localization | Hebrew | 1,233 | 1,394 | 2 |
+| `prose` | refused | `bidi-controls` | localization | Hebrew | 1,233 | 1,394 | 2 |
+| `prose` | refused | `controls-except-lf` | localization | Latin | 1,156 | 1,248 | 4 |
+| `prose` | refused | `invisibles` | localization | Arabic | 816 | 981 | 4 |
+| `prose` | refused | `unassigned` | localization | Oriya | 717 | 751 | 1 |
+| `prose` | refused | `detached-marks` | locale data | Arabic | 658 | 1,072 | 3 |
+| `prose` | refused | `controls-except-lf` | localization | ASCII only | 627 | 1,198 | 4 |
+| `prose` | refused | `invisibles` | localization | Malayalam | 433 | 536 | 3 |
+| `prose` | refused | `bidi-controls` | localization | Arabic | 420 | 516 | 3 |
+| `prose` | refused | `invisibles` | localization | Sinhala | 383 | 544 | 3 |
+| `prose` | refused | `controls-except-lf` | localization | Arabic | 289 | 327 | 3 |
+| `prose` | refused | `controls-except-lf` | localization | none nearby | 268 | 291 | 3 |
+| `prose` | refused | `detached-marks` | locale data | Devanagari | 252 | 285 | 3 |
+| `prose` | refused | `invisibles` | locale data | Kannada | 249 | 252 | 3 |
+| `prose` | refused | `invisibles` | locale data | Malayalam | 178 | 183 | 3 |
+| `prose` | refused | `invisibles` | localization | ASCII only | 176 | 331 | 2 |
+| `prose` | refused | `invisibles` | locale data | Mongolian | 172 | 172 | 2 |
+| `prose` | refused | `bidi-controls` | localization | ASCII only | 171 | 326 | 1 |
+| `prose` | refused | `invisibles` | locale data | Devanagari | 167 | 210 | 3 |
+| `prose` | refused | `controls-except-lf` | localization | Cyrillic | 153 | 195 | 3 |
 <!-- END TABLE: values -->
 
 ## File census
 
-Text files in the scanned trees, by case. `source@1` accepts a leading byte order mark unless it comes before `#!` or the file has another refusal, and a form feed alone on its line.
+Text files in the scanned trees, by case. `source` accepts a leading byte order mark unless it comes before `#!` or the file has another refusal, and a form feed alone on its line.
 
-Byte order marks, as files: a leading one and whether `source@1` accepts the file, a doubled one, one before `#!`, and one inside the file:
+Byte order marks, as files: a leading one and whether `source` accepts the file, a doubled one, one before `#!`, and one inside the file:
 
 <!-- BEGIN TABLE: census-bom -->
 | Repository | Leading BOM | Accepted | Refused | Doubled | Before `#!` | Inside |
@@ -324,13 +324,13 @@ Each of these is a positive control: `repo_corpus.py controls` checks that the b
 
 - **Where:** microsoft/TypeScript, `tsc/internal/diagnostics/loc/pl-PL.generated.json` line 1442, `ko-KR.generated.json` line 638 and `zh-TW.generated.json` line 1628, at v7.1.2 (`715a8bf8d11b6ffac48be74167ea8caefa09e7a7`).
 - **What:** a U+0083 NO BREAK HERE control before a quoted placeholder in a Polish compiler message, a doubled U+200B ZERO WIDTH SPACE inside a Korean message, and a U+200B inside quotes before `{0}` in a Chinese one. Users see these messages.
-- **Command:** `git -C ROOT/clones/microsoft_TypeScript.git show 715a8bf8d11b6ffac48be74167ea8caefa09e7a7:tsc/internal/diagnostics/loc/pl-PL.generated.json | text-inspect --policy source@1 --stdin-filename pl-PL.generated.json -`
+- **Command:** `git -C ROOT/clones/microsoft_TypeScript.git show 715a8bf8d11b6ffac48be74167ea8caefa09e7a7:tsc/internal/diagnostics/loc/pl-PL.generated.json | text-inspect --policy source --stdin-filename pl-PL.generated.json -`
 
 ### A doubled zero-width space across projects
 
 - **Where:** git/git `po/ga.po` line 18198 at v2.98.0 (`dec13ab65fd1479d0d70a320aeac692fd289dcf2`); GNU Bash `po/pt_BR.po` line 4656 at bash-5.3 (`b8c60bc9ca365f8261fa97900b6fa939f6ebc303`); GCC `gcc/po/sv.po` and a comment in `gcc/config/xtensa/xtensa.cc`; dotnet/roslyn Portuguese `.xlf` files; CLDR Lao and Marathi annotations.
 - **What:** U+200B U+200B in the middle of an ordinary sentence, in Irish, Portuguese, Swedish, Korean and English text alike. The pair has no role in any of these languages.
-- **Command:** `git -C ROOT/clones/git_git.git show dec13ab65fd1479d0d70a320aeac692fd289dcf2:po/ga.po | text-inspect --policy source@1 --stdin-filename ga.po -`
+- **Command:** `git -C ROOT/clones/git_git.git show dec13ab65fd1479d0d70a320aeac692fd289dcf2:po/ga.po | text-inspect --policy source --stdin-filename ga.po -`
 
 ### A Cyrillic letter in a file name
 
@@ -341,31 +341,31 @@ Each of these is a positive control: `repo_corpus.py controls` checks that the b
 ### Akan spelled with Greek and Cyrillic letters
 
 - **Where:** unicode-org/cldr `common/annotations/ak.xml`, for example lines 17 and 149, at `c8f03665aafde887915b11c43f249acab9af3758`.
-- **What:** Akan emoji names write the open e as U+03B5 GREEK SMALL LETTER EPSILON or U+0511 CYRILLIC SMALL LETTER REVERSED ZE instead of U+025B LATIN SMALL LETTER OPEN E. They look the same and sort, search and spell-check differently. `label@1` refuses each as a mixed-script word. Akan's three CLDR files have 8,669 places where such a letter touches a Latin one, most of the Greek and Cyrillic mixed-script groups in the values table; Kabyle has 32 more.
-- **Command:** `git -C ROOT/clones/unicode-org_cldr.git show c8f03665aafde887915b11c43f249acab9af3758:common/annotations/ak.xml | sed -n 17p | sed -E 's/.*>([^<]*)<.*/\1/' | tr -d '\n' | text-inspect --policy label@1 -`
+- **What:** Akan emoji names write the open e as U+03B5 GREEK SMALL LETTER EPSILON or U+0511 CYRILLIC SMALL LETTER REVERSED ZE instead of U+025B LATIN SMALL LETTER OPEN E. They look the same and sort, search and spell-check differently. `label` refuses each as a mixed-script word. Akan's three CLDR files have 8,669 places where such a letter touches a Latin one, most of the Greek and Cyrillic mixed-script groups in the values table; Kabyle has 32 more.
+- **Command:** `git -C ROOT/clones/unicode-org_cldr.git show c8f03665aafde887915b11c43f249acab9af3758:common/annotations/ak.xml | sed -n 17p | sed -E 's/.*>([^<]*)<.*/\1/' | tr -d '\n' | text-inspect --policy label -`
 
 ### An unassigned code point in Odia messages
 
 - **Where:** LibreOffice/translations `source/or/`, for example `source/or/basctl/messages.po` line 41, at `da48e72c31464c0c6193df2502a680aedc086bcc`.
 - **What:** 718 distinct Odia messages end sentences with U+0B64, which is unassigned in the Oriya block, instead of U+0964 DEVANAGARI DANDA, which Odia uses. Fonts show nothing or a box.
-- **Command:** `git -C ROOT/clones/LibreOffice_translations.git show da48e72c31464c0c6193df2502a680aedc086bcc:source/or/basctl/messages.po | text-inspect --policy source@1 --stdin-filename messages.po -`
+- **Command:** `git -C ROOT/clones/LibreOffice_translations.git show da48e72c31464c0c6193df2502a680aedc086bcc:source/or/basctl/messages.po | text-inspect --policy source --stdin-filename messages.po -`
 
 ### Stray joiners and selectors in CLDR
 
 - **Where:** unicode-org/cldr at `c8f03665aafde887915b11c43f249acab9af3758`: `common/annotations/my.xml` line 737, `common/main/mn_Mong_MN.xml` line 61, `docs/ldml/tr35-collation.md` line 209, `common/annotations/ne.xml` line 265 and `common/annotations/si.xml` line 1680.
 - **What:** U+FFFC OBJECT REPLACEMENT CHARACTER at the end of a Burmese annotation; a doubled U+180B MONGOLIAN FREE VARIATION SELECTOR ONE; a doubled U+FE0F VARIATION SELECTOR-16 in the collation specification; U+200D ZERO WIDTH JOINER between a Nepali vowel sign and a letter, and after a Sinhala independent vowel, where no joining is defined.
-- **Command:** `git -C ROOT/clones/unicode-org_cldr.git show c8f03665aafde887915b11c43f249acab9af3758:common/annotations/my.xml | text-inspect --policy source@1 --stdin-filename my.xml -`
+- **Command:** `git -C ROOT/clones/unicode-org_cldr.git show c8f03665aafde887915b11c43f249acab9af3758:common/annotations/my.xml | text-inspect --policy source --stdin-filename my.xml -`
 
 ### Other defects in text
 
 - **Where:** python/cpython `Doc/glossary.rst` line 326 at v3.15.0 (`d220409a13b77de7a6c30abe16ea90db01528edc`); git/git `Documentation/RelNotes/2.3.0.adoc` line 98 at v2.98.0; CLDR `common/main/mzn.xml` line 30 and `common/main/bqi.xml` line 2677.
 - **What:** "key U+00AD value" in the glossary, which renders as "keyvalue"; U+3000 IDEOGRAPHIC SPACE at the end of an English line; an Arabic kasra after a space in Mazanderani, with no letter to sit on; a doubled U+200C ZERO WIDTH NON-JOINER in Bakhtiari.
-- **Command:** `git -C ROOT/clones/python_cpython.git show d220409a13b77de7a6c30abe16ea90db01528edc:Doc/glossary.rst | text-inspect --policy source@1 --stdin-filename glossary.rst -`
+- **Command:** `git -C ROOT/clones/python_cpython.git show d220409a13b77de7a6c30abe16ea90db01528edc:Doc/glossary.rst | text-inspect --policy source --stdin-filename glossary.rst -`
 
 ### A byte order mark before #! and inside files
 
 - **Where:** nodejs/node `deps/v8/third_party/ittapi/buildall.py` at v26.0.0 (`1eaf8a9bd9b665c104bc49f1890e962dddc87d8c`); dotnet/roslyn `eng/snap.cs` at v11.0.0 (`3a38d0c1ca5f8d11dcbb01400ec26eff6d51f609`); keymanapp/keyboards `legacy/a/amazigh_lat/source/help/amazigh_lat.php` line 7 at `4f5c68440d57f6df93837e12f9e29fd70b71874a`.
-- **What:** a signature before `#!` stops the kernel from recognising the script, so running it directly fails or hands it to the wrong interpreter; `source@1` refuses it and the review names it `bom-before-shebang`. The Keyman help page has a second U+FEFF at line 7, inside the file, where it does nothing but hide.
+- **What:** a signature before `#!` stops the kernel from recognising the script, so running it directly fails or hands it to the wrong interpreter; `source` refuses it and the review names it `bom-before-shebang`. The Keyman help page has a second U+FEFF at line 7, inside the file, where it does nothing but hide.
 - **Command:** `git -C ROOT/clones/nodejs_node.git show 1eaf8a9bd9b665c104bc49f1890e962dddc87d8c:deps/v8/third_party/ittapi/buildall.py | text-inspect --stdin-filename buildall.py -`
 
 ## Deliberate content
@@ -374,7 +374,7 @@ These refusals are correct about the text and wrong about the intent; a reposito
 
 - **Test fixtures:** compiler and error-snapshot output with ESC colour codes (TypeScript baselines, Node.js snapshots), encoding tables with C1 controls (Node.js `test/fixtures/encoding`), ISO-2022-JP samples (git, CPython), Unicode conformance data (`NormalizationTest.txt`, `emoji-data.txt` with reserved code points in GCC, the JDK and CLDR).
 - **Generated files:** formatted manual pages with backspace overstrike (Bash `doc/bash.0`), `configure` scripts using BEL as an awk separator (CPython, GCC, Bash), Perl and assembly sources with form feeds followed by code (OpenSSL in Node.js).
-- **Locale data:** CLDR's direction marks inside date, number and list patterns (`ar.xml`, `fa.xml`, `he.xml`, also in the JDK's copy under `make/data/cldr`), soft hyphens that mark where long city names may break (`de.xml`, `nl.xml`), U+2060 WORD JOINER in list patterns (`en.xml`), and date skeletons such as `MMMM` beside letters of another script, which `label@1` reads as mixed-script words.
+- **Locale data:** CLDR's direction marks inside date, number and list patterns (`ar.xml`, `fa.xml`, `he.xml`, also in the JDK's copy under `make/data/cldr`), soft hyphens that mark where long city names may break (`de.xml`, `nl.xml`), U+2060 WORD JOINER in list patterns (`en.xml`), and date skeletons such as `MMMM` beside letters of another script, which `label` reads as mixed-script words.
 - **Keyboards and inventories:** keyboard definitions that emit joiners, direction controls and prepended concatenation marks, and exemplar sets that list combining marks on their own.
 - **Legacy-encoded files:** non-UTF-8 text files that git diffs as text fail the pull-request check even when the non-UTF-8 byte is on an unchanged line, because decoding stops before rules run. Examples are PHP tests in Big5, CP1251, EUC-JP and Shift_JIS, GCC gettext catalogues in Latin-1 and ISO-8859-7 (`libcpp/po/{ca,el}.po`, `libstdc++-v3/po/fr.po`), GCC's vendored `zlib/contrib/dotzlib/DotZLib/*.cs` (Latin-1 copyright byte), Firefox Hunspell dictionaries (`pl.aff`/`pl.dic` and `sl.aff`/`sl.dic` in ISO-8859-2; `hu.aff`/`hu.dic` with non-UTF-8 bytes despite `SET UTF-8` in `hu.aff`; `xh.dic` and `en-US.dic` copies in ISO-8859-1), Go and git test data, Roslyn's Shift_JIS F# test resource, and Node.js's 618-byte WPT PDF fixture (no NUL byte).
 - **Ahead of the edition:** CLDR's script metadata and Keyman's experimental keyboards use code points that Unicode 18 leaves unassigned, such as U+16D93 and the U+16E00 range.
@@ -386,22 +386,22 @@ Western and CJK first, then Persian, Arabic and Hebrew, then Indic and the rest.
 ### Superscript units in labels
 
 - **Where:** unicode-org/cldr `common/main/af.xml` line 7783 (`myl` followed by U+00B2 SUPERSCRIPT TWO), `ba.xml` line 13871 (metres per second squared in Cyrillic), `kgp.xml` line 1817 (U+207F).
-- **What:** `label@1` refuses U+00B2, U+00B3 and U+207F as styled letters and digits in unit names: 5,592 distinct values across CLDR, its JSON form, SIL's locale data, LibreOffice and MediaWiki. Superscript digits are the ordinary spelling of square and cubic units, and `prose@1` accepts them.
-- **Proposal:** let `label@1` admit U+00B2, U+00B3 and U+00B9 directly after a letter, as unit exponents, the spelling CLDR's own unit names use; keep refusing the other styled forms.
-- **Since round 5:** `label@1` accepts U+00B2 and U+00B3 that end a unit symbol, the context The Unicode Standard 18.0 names in section 22.4, which newly accepts 5,112 distinct values of these members, abbreviated units such as Afrikaans `vt.` with U+00B2 included. U+00B9 and U+207F stay refused. [Styled alphanumerics](../../policies.md#styled-alphanumerics)
-- **Command:** `git -C ROOT/clones/unicode-org_cldr.git show c8f03665aafde887915b11c43f249acab9af3758:common/main/af.xml | sed -n 7783p | sed -E 's/.*>([^<]*)<.*/\1/' | tr -d '\n' | text-inspect --policy label@1 -`
+- **What:** `label` refuses U+00B2, U+00B3 and U+207F as styled letters and digits in unit names: 5,592 distinct values across CLDR, its JSON form, SIL's locale data, LibreOffice and MediaWiki. Superscript digits are the ordinary spelling of square and cubic units, and `prose` accepts them.
+- **Proposal:** let `label` admit U+00B2, U+00B3 and U+00B9 directly after a letter, as unit exponents, the spelling CLDR's own unit names use; keep refusing the other styled forms.
+- **Since round 5:** `label` accepts U+00B2 and U+00B3 that end a unit symbol, the context The Unicode Standard 18.0 names in section 22.4, which newly accepts 5,112 distinct values of these members, abbreviated units such as Afrikaans `vt.` with U+00B2 included. U+00B9 and U+207F stay refused. [Styled alphanumerics](../../policies.md#styled-alphanumerics)
+- **Command:** `git -C ROOT/clones/unicode-org_cldr.git show c8f03665aafde887915b11c43f249acab9af3758:common/main/af.xml | sed -n 7783p | sed -E 's/.*>([^<]*)<.*/\1/' | tr -d '\n' | text-inspect --policy label -`
 
 ### Right-to-left formatting patterns in labels
 
 - **Where:** unicode-org/cldr `common/main/he.xml` line 242, `ar.xml` line 1578, `common/annotationsDerived/fa.xml` line 77; LibreOffice/translations `source/he/basctl/messages.po` line 89.
-- **What:** `label@1` refuses U+200E and U+200F rather than deleting them: 6,723 distinct values in eight repositories, among them 3,587 LibreOffice messages, 1,102 CLDR values, mostly date and number patterns, and 957 Firefox strings. Hebrew LibreOffice messages wrap a quoted placeholder in U+200F U+202A ... U+202C U+200F, a right-to-left mark around a left-to-right embedding; `prose@1` and `source@1` refuse the embedding in 1,251 distinct values in LibreOffice, Firefox and MediaWiki.
+- **What:** `label` refuses U+200E and U+200F rather than deleting them: 6,723 distinct values in eight repositories, among them 3,587 LibreOffice messages, 1,102 CLDR values, mostly date and number patterns, and 957 Firefox strings. Hebrew LibreOffice messages wrap a quoted placeholder in U+200F U+202A ... U+202C U+200F, a right-to-left mark around a left-to-right embedding; `prose` and `source` refuse the embedding in 1,251 distinct values in LibreOffice, Firefox and MediaWiki.
 - **Proposal:** none for labels, where refusing the marks prevents silent reordering. For localization values, a scoped override: a field that holds translated messages could allow direction marks and embeddings, while overrides and isolates stay refused.
 
 ### Word-final virama with a zero-width non-joiner
 
 - **Where:** unicode-org/cldr `common/annotations/kn.xml` line 1718 and `common/annotations/ml.xml` line 1122; mozilla-l10n/firefox-l10n Malayalam files.
-- **What:** Kannada, Malayalam, Bengali, Odia and Telugu text often ends a word with a virama followed by U+200C. From RULES4C to round 5, `prose@1` and `label@1` refused it where it had been deleted before: 754 distinct values in eight repositories, 185 of them in CLDR. The Unicode Standard defines the sequence only between consonants, to show an explicit virama.
-- **Status:** since round 5, `prose@1` and `label@1` remove it as paste debris, on written sources: Indic keyboard specifications delete it before a space or punctuation, The Unicode Standard gives it no function at a word end, and shaping every such word with and without it changed nothing. `source@1` refuses it. [Written sources](../indic/written-sources.md#word-final-virama--zwnj-kannada-malayalam-odia-telugu-bengali-devanagari) · [Invisible characters that writing systems need](../../legitimate-invisibles.md) · [Unicode 18 core specification, section 12.1, Explicit Virama](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/#G57332) · [L2/05-372](https://www.unicode.org/L2/L2005/05372-pai-chillu.pdf)
+- **What:** Kannada, Malayalam, Bengali, Odia and Telugu text often ends a word with a virama followed by U+200C. From RULES4C to round 5, `prose` and `label` refused it where it had been deleted before: 754 distinct values in eight repositories, 185 of them in CLDR. The Unicode Standard defines the sequence only between consonants, to show an explicit virama.
+- **Status:** since round 5, `prose` and `label` remove it as paste debris, on written sources: Indic keyboard specifications delete it before a space or punctuation, The Unicode Standard gives it no function at a word end, and shaping every such word with and without it changed nothing. `source` refuses it. [Written sources](../indic/written-sources.md#word-final-virama--zwnj-kannada-malayalam-odia-telugu-bengali-devanagari) · [Invisible characters that writing systems need](../../legitimate-invisibles.md) · [Unicode 18 core specification, section 12.1, Explicit Virama](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-12/#G57332) · [L2/05-372](https://www.unicode.org/L2/L2005/05372-pai-chillu.pdf)
 
 ### The Mongolian vowel separator
 
@@ -409,12 +409,12 @@ Western and CJK first, then Persian, Arabic and Hebrew, then Indic and the rest.
 - **What:** U+180E MONGOLIAN VOWEL SEPARATOR before a word-final A or E is standard Traditional Mongolian spelling. Before round 5 every policy refused it as an invisible character: 385 distinct values in CLDR, SIL's locale data, Google Fonts' language data and MediaWiki.
 - **Proposal:** accept U+180E between a Mongolian letter, optionally followed by a free variation selector, and a final U+1820 or U+1821. [Unicode 18 core specification, section 13.5, Special Shaping for Separated Vowels](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/#G27934)
 - **Since round 5:** every preset accepts U+180E between a Hudum letter, optionally with a free variation selector, and a word-final U+1820 or U+1821, which newly accepts 78 of these distinct values. Before a separated suffix it stays refused, since the standard names no suffix. [Invisibles and format characters](../../policies.md#invisibles-and-format-characters)
-- **Command:** `git -C ROOT/clones/unicode-org_cldr.git show c8f03665aafde887915b11c43f249acab9af3758:common/main/mn_Mong_MN.xml | text-inspect --policy source@1 --stdin-filename mn_Mong_MN.xml -`
+- **Command:** `git -C ROOT/clones/unicode-org_cldr.git show c8f03665aafde887915b11c43f249acab9af3758:common/main/mn_Mong_MN.xml | text-inspect --policy source --stdin-filename mn_Mong_MN.xml -`
 
 ### Form feed that is not alone on its line
 
 - **Where:** GCC `gcc/ira.cc` (indented), `gcc/algol68/Make-lang.in`, OpenSSL Perl sources in Node.js; see the census table.
-- **What:** `source@1` accepts a form feed alone on its line; GNU sources also indent it, follow it with spaces, or put code after it, and those are still refused.
+- **What:** `source` accepts a form feed alone on its line; GNU sources also indent it, follow it with spaces, or put code after it, and those are still refused.
 - **Proposal:** none yet. The census separates the cases so the next round can decide whether an indented form feed or one with trailing spaces counts as alone.
 
 ## What recent rule changes did
@@ -423,78 +423,78 @@ Each table lists the repositories where a check's result changed on the same inp
 
 ### RULES4C: unresolved joiners and interior U+FEFF
 
-RULES4C refuses an interior U+FEFF and unresolved Indic, Ol Chiki and Sinhala joiners instead of deleting them, and accepts documented pre-virama joiners, the Marathi candra-A spelling and an Arabic ZWJ between joining letters. No flagship's `source@1` result changed; `prose@1` refuses a few more files there, where a joiner it used to delete now stays. In the Unicode-spanning repositories, `source@1` accepts 18 more files and 9 more commits, and `prose@1` refuses 234 more files and accepts 10, most of them Firefox and LibreOffice translations with the Indic joiners described [above](#word-final-virama-with-a-zero-width-non-joiner). Rerunning the replay comparison without `--skip-binary` and with `--attr-source=COMMIT` left every row unchanged (those historical builds predate the incomplete-decoding fix, so non-UTF-8 bytes on unchanged lines still passed there).
+RULES4C refuses an interior U+FEFF and unresolved Indic, Ol Chiki and Sinhala joiners instead of deleting them, and accepts documented pre-virama joiners, the Marathi candra-A spelling and an Arabic ZWJ between joining letters. No flagship's `source` result changed; `prose` refuses a few more files there, where a joiner it used to delete now stays. In the Unicode-spanning repositories, `source` accepts 18 more files and 9 more commits, and `prose` refuses 234 more files and accepts 10, most of them Firefox and LibreOffice translations with the Indic joiners described [above](#word-final-virama-with-a-zero-width-non-joiner). Rerunning the replay comparison without `--skip-binary` and with `--attr-source=COMMIT` left every row unchanged (those historical builds predate the incomplete-decoding fix, so non-UTF-8 bytes on unchanged lines still passed there).
 
 <!-- BEGIN TABLE: compare-rules4c -->
 | Repository | Check | Newly accepted | Newly refused |
 | --- | --- | ---: | ---: |
-| microsoft/TypeScript | `prose@1`, files in the tree | 0 | 13 |
-| nodejs/node | `prose@1`, files in the tree | 0 | 5 |
-| dotnet/roslyn | `prose@1`, files in the tree | 0 | 3 |
-| php/php-src | `prose@1`, files in the tree | 0 | 1 |
-| gcc.gnu.org/git/gcc | `prose@1`, files in the tree | 0 | 4 |
-| unicode-org/cldr | `source@1`, files in the tree | 1 | 0 |
-| unicode-org/cldr | `prose@1`, files in the tree | 0 | 2 |
+| microsoft/TypeScript | `prose`, files in the tree | 0 | 13 |
+| nodejs/node | `prose`, files in the tree | 0 | 5 |
+| dotnet/roslyn | `prose`, files in the tree | 0 | 3 |
+| php/php-src | `prose`, files in the tree | 0 | 1 |
+| gcc.gnu.org/git/gcc | `prose`, files in the tree | 0 | 4 |
+| unicode-org/cldr | `source`, files in the tree | 1 | 0 |
+| unicode-org/cldr | `prose`, files in the tree | 0 | 2 |
 | unicode-org/cldr | review, files warned | 1 | 0 |
-| unicode-org/cldr | `source@1`, commits replayed | 3 | 0 |
-| virtualvinodh/aksharamukha-python | `prose@1`, files in the tree | 0 | 4 |
-| keymanapp/keyboards | `source@1`, files in the tree | 5 | 0 |
-| keymanapp/keyboards | `prose@1`, files in the tree | 0 | 7 |
-| keymanapp/keyboards | `source@1`, commits replayed | 1 | 0 |
-| LibreOffice/translations | `prose@1`, files in the tree | 0 | 44 |
-| unicode-org/cldr-json | `source@1`, files in the tree | 4 | 0 |
-| unicode-org/cldr-json | `prose@1`, files in the tree | 4 | 18 |
+| unicode-org/cldr | `source`, commits replayed | 3 | 0 |
+| virtualvinodh/aksharamukha-python | `prose`, files in the tree | 0 | 4 |
+| keymanapp/keyboards | `source`, files in the tree | 5 | 0 |
+| keymanapp/keyboards | `prose`, files in the tree | 0 | 7 |
+| keymanapp/keyboards | `source`, commits replayed | 1 | 0 |
+| LibreOffice/translations | `prose`, files in the tree | 0 | 44 |
+| unicode-org/cldr-json | `source`, files in the tree | 4 | 0 |
+| unicode-org/cldr-json | `prose`, files in the tree | 4 | 18 |
 | unicode-org/cldr-json | review, files warned | 4 | 0 |
-| wikimedia/mediawiki | `source@1`, files in the tree | 2 | 0 |
-| wikimedia/mediawiki | `prose@1`, files in the tree | 0 | 1 |
-| wikimedia/mediawiki | `source@1`, commits replayed | 2 | 0 |
-| hermitdave/FrequencyWords | `prose@1`, files in the tree | 0 | 1 |
-| google/language-resources | `prose@1`, files in the tree | 0 | 1 |
-| nextcloud/server | `prose@1`, files in the tree | 0 | 2 |
-| mozilla-l10n/firefox-l10n | `source@1`, files in the tree | 4 | 0 |
-| mozilla-l10n/firefox-l10n | `prose@1`, files in the tree | 4 | 121 |
+| wikimedia/mediawiki | `source`, files in the tree | 2 | 0 |
+| wikimedia/mediawiki | `prose`, files in the tree | 0 | 1 |
+| wikimedia/mediawiki | `source`, commits replayed | 2 | 0 |
+| hermitdave/FrequencyWords | `prose`, files in the tree | 0 | 1 |
+| google/language-resources | `prose`, files in the tree | 0 | 1 |
+| nextcloud/server | `prose`, files in the tree | 0 | 2 |
+| mozilla-l10n/firefox-l10n | `source`, files in the tree | 4 | 0 |
+| mozilla-l10n/firefox-l10n | `prose`, files in the tree | 4 | 121 |
 | mozilla-l10n/firefox-l10n | review, files warned | 4 | 0 |
-| PyThaiNLP/pythainlp | `prose@1`, files in the tree | 0 | 2 |
-| Ezhil-Language-Foundation/open-tamil | `prose@1`, files in the tree | 0 | 1 |
-| rosettatype/hyperglot | `prose@1`, files in the tree | 0 | 1 |
-| organicmaps/organicmaps | `source@1`, files in the tree | 2 | 0 |
-| organicmaps/organicmaps | `prose@1`, files in the tree | 2 | 3 |
+| PyThaiNLP/pythainlp | `prose`, files in the tree | 0 | 2 |
+| Ezhil-Language-Foundation/open-tamil | `prose`, files in the tree | 0 | 1 |
+| rosettatype/hyperglot | `prose`, files in the tree | 0 | 1 |
+| organicmaps/organicmaps | `source`, files in the tree | 2 | 0 |
+| organicmaps/organicmaps | `prose`, files in the tree | 2 | 3 |
 | organicmaps/organicmaps | review, files warned | 2 | 0 |
-| organicmaps/organicmaps | `source@1`, commits replayed | 3 | 0 |
+| organicmaps/organicmaps | `source`, commits replayed | 3 | 0 |
 <!-- END TABLE: compare-rules4c -->
 
 ### RULES4B: leading signature, lone form feed and direction marks in labels
 
-RULES4B lets `source@1` read one leading signature (never one before `#!`) and pass a form feed alone on its line, and makes `label@1` refuse direction marks. These repositories had finished on the earlier build when it merged. Rerunning the replay comparison without `--skip-binary` and with `--attr-source=COMMIT` matched every previously completed row and completed Roslyn's replay, which had not finished before (179 newly accepted commits from leading signatures). Those historical builds also predate the incomplete-decoding fix.
+RULES4B lets `source` read one leading signature (never one before `#!`) and pass a form feed alone on its line, and makes `label` refuse direction marks. These repositories had finished on the earlier build when it merged. Rerunning the replay comparison without `--skip-binary` and with `--attr-source=COMMIT` matched every previously completed row and completed Roslyn's replay, which had not finished before (179 newly accepted commits from leading signatures). Those historical builds also predate the incomplete-decoding fix.
 
 <!-- BEGIN TABLE: compare-rules4b -->
 | Repository | Check | Newly accepted | Newly refused |
 | --- | --- | ---: | ---: |
-| microsoft/TypeScript | `source@1`, files in the tree | 825 | 0 |
-| python/cpython | `source@1`, files in the tree | 164 | 0 |
-| python/cpython | `source@1`, commits replayed | 2 | 0 |
-| nodejs/node | `source@1`, files in the tree | 38 | 0 |
-| openjdk/jdk | `source@1`, files in the tree | 2 | 0 |
-| dotnet/roslyn | `source@1`, files in the tree | 19,141 | 0 |
+| microsoft/TypeScript | `source`, files in the tree | 825 | 0 |
+| python/cpython | `source`, files in the tree | 164 | 0 |
+| python/cpython | `source`, commits replayed | 2 | 0 |
+| nodejs/node | `source`, files in the tree | 38 | 0 |
+| openjdk/jdk | `source`, files in the tree | 2 | 0 |
+| dotnet/roslyn | `source`, files in the tree | 19,141 | 0 |
 | dotnet/roslyn | review, files warned | 1 | 0 |
-| dotnet/roslyn | `source@1`, commits replayed | 179 | 0 |
-| php/php-src | `source@1`, files in the tree | 3 | 0 |
-| php/php-src | `prose@1`, files in the tree | 1 | 0 |
+| dotnet/roslyn | `source`, commits replayed | 179 | 0 |
+| php/php-src | `source`, files in the tree | 3 | 0 |
+| php/php-src | `prose`, files in the tree | 1 | 0 |
 | php/php-src | review, files warned | 1 | 0 |
-| git.savannah.gnu.org/git/bash | `source@1`, files in the tree | 6 | 0 |
-| gcc.gnu.org/git/gcc | `source@1`, files in the tree | 797 | 0 |
-| gcc.gnu.org/git/gcc | `prose@1`, files in the tree | 2 | 0 |
+| git.savannah.gnu.org/git/bash | `source`, files in the tree | 6 | 0 |
+| gcc.gnu.org/git/gcc | `source`, files in the tree | 797 | 0 |
+| gcc.gnu.org/git/gcc | `prose`, files in the tree | 2 | 0 |
 | gcc.gnu.org/git/gcc | review, files warned | 1 | 0 |
-| gcc.gnu.org/git/gcc | `source@1`, commits replayed | 13 | 0 |
-| git/git | `source@1`, files in the tree | 8 | 0 |
-| unicode-org/cldr | `source@1`, files in the tree | 11 | 0 |
-| unicode-org/cldr | `prose@1`, files in the tree | 3 | 0 |
+| gcc.gnu.org/git/gcc | `source`, commits replayed | 13 | 0 |
+| git/git | `source`, files in the tree | 8 | 0 |
+| unicode-org/cldr | `source`, files in the tree | 11 | 0 |
+| unicode-org/cldr | `prose`, files in the tree | 3 | 0 |
 | unicode-org/cldr | review, files warned | 7 | 0 |
-| unicode-org/cldr | `source@1`, commits replayed | 1 | 0 |
-| keymanapp/keyboards | `source@1`, files in the tree | 1,959 | 0 |
-| keymanapp/keyboards | `prose@1`, files in the tree | 26 | 0 |
+| unicode-org/cldr | `source`, commits replayed | 1 | 0 |
+| keymanapp/keyboards | `source`, files in the tree | 1,959 | 0 |
+| keymanapp/keyboards | `prose`, files in the tree | 26 | 0 |
 | keymanapp/keyboards | review, files warned | 26 | 0 |
-| keymanapp/keyboards | `source@1`, commits replayed | 136 | 0 |
+| keymanapp/keyboards | `source`, commits replayed | 136 | 0 |
 <!-- END TABLE: compare-rules4b -->
 
 ## How the tool behaved

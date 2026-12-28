@@ -44,7 +44,7 @@ test("the debugger after the third field trial", async () => {
     // result from an earlier one with the same heading: the page passes through "Checking text..."
     // for each new text, policy or encoding.
     const trigger = () => cdp.evaluate("window.__checks = 0");
-    const pick = async (fieldId) => (await trigger(), click(`[data-role="field-btn"][data-field-id="${fieldId}"]`));
+    const pick = async (fieldId) => (await trigger(), click(`[data-role="field-btn"][data-field-id="${fieldId}@1"]`));
     const type = async (text) =>
       (await trigger(), cdp.evaluate(`(() => {
         const ta = document.querySelector('textarea[data-role="text-input"]');
@@ -93,7 +93,7 @@ test("the debugger after the third field trial", async () => {
 
     // 3r-502: repairs were made and the review warns about the pasted text, so the cleaning card is
     // not green and does not say the field accepts the text as it is.
-    await pick("prose@1");
+    await pick("prose");
     await type("Free\u200B gift\u200B card\u200B click\u200B here");
     await verdict("Accepted with 4 repairs");
     assert.equal(await read('[data-role="clean-heading"]'), "Accepted with repairs");
@@ -108,7 +108,7 @@ test("the debugger after the third field trial", async () => {
 
     // 3r-601: typing a limit while no pack is ticked leaves the policy incomplete, with nothing to copy.
     await open();
-    await pick("label@1");
+    await pick("label");
     await click('[data-role="repertoire-mode-btn"][data-mode="pack-union"]');
     await click('[data-role="pack-checkbox"]');
     const incomplete = async (when) => {
@@ -137,24 +137,24 @@ test("the debugger after the third field trial", async () => {
 
     // 3a-025, 3a-027: advice names this page's controls, never a command-line flag.
     await open();
-    await pick("prose@1");
+    await pick("prose");
     await paste("Join\uFEFFed file");
     await verdict("Refused as pasted");
     await noFlags("an interior U+FEFF");
     assert.match(await read('[data-role="clean-advice"]'), /delete it from the text if it is a signature/);
-    await pick("label@1");
+    await pick("label");
     await paste("Hello\u200F world");
     await verdict("Refused as pasted");
     await noFlags("a direction mark");
     assert.match(await read('[data-role="clean-advice"]'), /set Direction marks to Repair in the rule list below/);
-    await pick("prose@1");
+    await pick("prose");
     await paste("see [3\u0003 on");
     await verdict("Refused as pasted");
     await noFlags("a control inside a line");
 
     // 3d-010: the count of violations is "rule matches", never "places".
     await open();
-    await pick("label@1");
+    await pick("label");
     await type("a\u202E".repeat(300));
     await verdict("Refused as pasted");
     await cdp.waitFor(`() => document.querySelector('[data-role="result-violations-note"]')`, "the note");
@@ -165,7 +165,7 @@ test("the debugger after the third field trial", async () => {
 
     // 3d-013: a file is refused "as the file is", a pasted text "as pasted".
     await open();
-    await pick("label@1");
+    await pick("label");
     await openFile("rlo.txt", Buffer.from("name\u202Egnp.exe\n", "utf8"));
     await verdict("Refused as the file is");
     assert.match(await read('[data-part="decision"]'), /would not store the file's text as it is/);
@@ -175,7 +175,7 @@ test("the debugger after the third field trial", async () => {
 
     // 3a-028: the empty line after a final line break says so, instead of numbering past the count.
     await open();
-    await pick("prose@1");
+    await pick("prose");
     await type("Hello there.\n");
     await cdp.waitFor(`() => /1 line/.test(document.querySelector('[data-role="review-detail"]')?.textContent ?? '')`, "the count");
     assert.match(await read('[data-part="marked-text"]'), /Empty line 2, after the last line break/);
@@ -183,7 +183,7 @@ test("the debugger after the third field trial", async () => {
 
     // 3r-503: a pack says it limits writing systems, not look-alikes inside one.
     await open();
-    await pick("label@1");
+    await pick("label");
     await click('[data-role="repertoire-mode-btn"][data-mode="pack-union"]');
     assert.match(await read('[data-role="pack-limit-note"]'), /does not stop a look-alike inside one system, such as a dotless i \(U\+0131\)/);
 
@@ -204,7 +204,7 @@ test("the debugger after the third field trial", async () => {
     const utf16le = (text, bom) => Buffer.concat([bom ? Buffer.from([0xff, 0xfe]) : Buffer.alloc(0), Buffer.from(text, "utf16le")]);
     const utf16be = (text) => Buffer.from(utf16le(text, false)).swap16();
     await open();
-    await pick("prose@1");
+    await pick("prose");
     await openFile("bom.txt", utf16le("Hi\u200B x\n", true));
     await verdict("Accepted with 2 repairs");
     assert.equal(await cdp.evaluate(`document.querySelector('[data-role="file-encoding"]').value`), "utf-16le");

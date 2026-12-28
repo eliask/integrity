@@ -1,8 +1,8 @@
 {"format":"inspection-inventory-experimental-1",
 "inspection_format":"inspection-experimental-3",
-"edition":"u18.0.0-e18.0-cldr49-r1",
-"edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-"feature_digest":"3ab9c5501aafbc4ff19272d0a5b1fcddd9588f32b9991bc3717965bd6d90a8ea",
+"edition":"u18.0r1",
+"edition_digest":"89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de",
+"feature_digest":"f3902c27b4cb09a1ac8cb747e70a37b34bad6339df73f6e7d5bfadff2a926b09",
 "scalars":1112064,
 "features":[
 {"id":"prop/gc/Lu@1","scalars":1906,"ranges":673,"fingerprint":"1ee26ccd398349b23329e942795eddffa9552df4406776428ea8b0f94d1c3ab9"},

@@ -277,7 +277,7 @@ pub(super) struct Head<'a> {
     /// The JSON `operation`: `inspect`, `measure`, `anatomy`, `explain`, `admit`, `compare` or
     /// `target`.
     operation: &'static str,
-    /// The JSON `label`: what a policy check or target checked, such as `prose@1`,
+    /// The JSON `label`: what a policy check or target checked, such as `prose`,
     /// `Selected checks (1 rule)` or `terminal-paste`.
     label: Option<&'a str>,
     /// The word after the input in the human headline, if any.
@@ -287,6 +287,8 @@ pub(super) struct Head<'a> {
     pub(super) status: Status,
     /// A file check found something, which fails a check that otherwise passed.
     file_finding: bool,
+    /// The edition this report ran under (emitted at report scope in JSON/JSONL/SARIF).
+    edition: Option<Edition>,
     /// The input a stopped report is about, with its JSON key: the one over the input cap.
     pub(super) subject: Option<(&'a str, &'a OsStr)>,
 }
@@ -301,6 +303,7 @@ impl<'a> Head<'a> {
             display: None,
             status,
             file_finding: false,
+            edition: None,
             subject: None,
         }
     }
@@ -348,6 +351,13 @@ impl<'a> Head<'a> {
     const fn with_file_finding(self, file_finding: bool) -> Self {
         Self {
             file_finding,
+            ..self
+        }
+    }
+
+    pub(super) const fn with_edition(self, edition: Edition) -> Self {
+        Self {
+            edition: Some(edition),
             ..self
         }
     }
@@ -433,7 +443,7 @@ pub(super) fn report(
     };
     // A SARIF log wraps the results in its head and end, which count against the cap too.
     let cap = out.cap;
-    out.cap = format_cap(cap, args.format);
+    out.cap = format_cap(cap, args.format, head.edition);
     let attempt =
         |out: &mut Output, head: Head<'_>, cut: Option<Cut>| attempt_as(out, args, head, cut);
     let cut = |items| {
@@ -452,7 +462,7 @@ pub(super) fn report(
             }
             let mut other = args.clone();
             other.format = format;
-            let mut scratch = Output::new(format_cap(cap, format), format);
+            let mut scratch = Output::new(format_cap(cap, format, head.edition), format);
             if !attempt_as(&mut scratch, &other, head, cut(0))? {
                 every_format_fits = false;
                 break;
@@ -511,12 +521,12 @@ pub(super) const MANDATORY_BOUND: usize = 1 << 20;
 
 /// The room a report of `format` has under a report cap of `cap` bytes: a SARIF log of one input
 /// spends some on its head and end, around its results.
-fn format_cap(cap: usize, format: Format) -> usize {
+fn format_cap(cap: usize, format: Format, edition: Option<Edition>) -> usize {
     if format != Format::Sarif {
         return cap;
     }
     let mut frame = String::new();
-    let _ = sarif_head(&mut frame).and_then(|()| sarif_end(&mut frame, 1, None, &[]));
+    let _ = sarif_head(&mut frame).and_then(|()| sarif_end(&mut frame, 1, None, &[], edition));
     cap.saturating_sub(frame.len())
 }
 
@@ -586,6 +596,9 @@ fn write_head(out: &mut Output, args: &Args, head: Head<'_>, cut: bool) -> fmt::
             if let Some(label) = head.label {
                 out.write_str(",\"label\":")?;
                 records::string(out, label, true)?;
+            }
+            if let Some(edition) = head.edition {
+                write!(out, ",\"edition\":\"{}\"", edition.id())?;
             }
             write!(
                 out,
@@ -855,9 +868,8 @@ pub(super) fn comma(out: &mut (impl Write + ?Sized), i: usize) -> fmt::Result {
     if i > 0 { out.write_char(',') } else { Ok(()) }
 }
 
-/// `,"edition":"ID"` and, as optional detail, its digest and data versions.
+/// Optional edition detail (digest and data versions); `edition` itself is always at report scope.
 pub(super) fn json_edition(out: &mut impl Write, edition: Edition, cut: Cut) -> fmt::Result {
-    write!(out, ",\"edition\":\"{}\"", edition.id())?;
     if cut.detail() {
         write!(
             out,
@@ -1120,8 +1132,8 @@ pub(super) fn write_policy_human(
 }
 
 /// What a match is: `U+202E RIGHT-TO-LEFT OVERRIDE`, a styled letter with its kind, or the
-/// kind's label, such as `outer whitespace`, with what the context rules of `invisibles@1`,
-/// `nonstandard-separators@1` and the repertoire required.
+/// kind's label, such as `outer whitespace`, with what the context rules of `invisibles`,
+/// `nonstandard-separators` and the repertoire required.
 struct MatchText {
     kind: MatchKind,
     edition: Edition,
@@ -1216,14 +1228,14 @@ pub(super) struct ReasonText<'a>(pub(super) &'a Reason, pub(super) Edition);
 impl fmt::Display for ReasonText<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (name, rule, kind) = match *self.0 {
-            Reason::Rule { id, kind } => (id.as_str(), Some(id), kind),
-            Reason::OutsideRepertoire { kind } => ("repertoire@1", None, kind),
+            Reason::Rule { id, kind } => (id.family(), Some(id), kind),
+            Reason::OutsideRepertoire { kind } => ("repertoire", None, kind),
             ref other => return write!(out, "{}", other.describe(self.1)),
         };
         let text = MatchText {
             kind,
             edition: self.1,
-            invisibles: rule == Some(RuleId::INVISIBLES_V1),
+            invisibles: rule == Some(RuleId::INVISIBLES),
             conditions: true,
         };
         write!(out, "{name} matched {text}")
@@ -1235,17 +1247,17 @@ impl fmt::Display for ReasonText<'_> {
 fn violation_words(edition: Edition, reason: &Reason, conditions: bool) -> (String, String) {
     match *reason {
         Reason::Rule { id, kind } => (
-            id.as_str().to_owned(),
+            id.family().to_owned(),
             MatchText {
                 kind,
                 edition,
-                invisibles: id == RuleId::INVISIBLES_V1,
+                invisibles: id == RuleId::INVISIBLES,
                 conditions,
             }
             .to_string(),
         ),
         Reason::OutsideRepertoire { kind } => (
-            "repertoire@1".to_owned(),
+            "repertoire".to_owned(),
             MatchText {
                 kind,
                 edition,
@@ -1288,7 +1300,7 @@ fn limit_words(unit: Unit, direction: Direction, actual: u64, bound: u64) -> Str
 }
 
 /// A reason as programs store it, the same in every client: a rule's ID, such as
-/// `invisibles@1`, or the library's `kind:member` ID, such as `invalid_encoding:invalid_utf8` or
+/// `invisibles`, or the library's `kind:member` ID, such as `invalid_encoding:invalid_utf8` or
 /// `limit:max`. The text report and GitHub titles show shorter display names, such as `encoding`.
 fn machine_id(reason: &Reason) -> &'static str {
     match reason {
@@ -1374,7 +1386,7 @@ fn location_range(location: &Location<'_>) -> Option<Range<usize>> {
 pub(super) fn stage_words(out: &mut impl Write, at: CheckPoint) -> fmt::Result {
     match at {
         CheckPoint::Ingress => out.write_str("ingress"),
-        CheckPoint::Repair(rule) => write!(out, "the {rule} repair"),
+        CheckPoint::Repair(rule) => write!(out, "the {} repair", rule.family()),
         CheckPoint::Candidate => out.write_str("the candidate check"),
         CheckPoint::Output => out.write_str("the output check"),
         _ => out.write_str("an unknown stage"),
@@ -1383,8 +1395,8 @@ pub(super) fn stage_words(out: &mut impl Write, at: CheckPoint) -> fmt::Result {
 
 fn subject_words(out: &mut impl Write, subject: Subject) -> fmt::Result {
     match subject {
-        Subject::Rule(rule) => out.write_str(rule.as_str()),
-        Subject::Repertoire => out.write_str("repertoire@1"),
+        Subject::Rule(rule) => out.write_str(rule.family()),
+        Subject::Repertoire => out.write_str("repertoire"),
         Subject::Limit {
             unit,
             direction: Direction::Min,
@@ -1395,7 +1407,7 @@ fn subject_words(out: &mut impl Write, subject: Subject) -> fmt::Result {
     }
 }
 
-/// ` at ingress: 2 violations (controls@1 1; bidi-controls@1 1)`: where admission
+/// ` at ingress: 2 violations (controls 1; bidi-controls 1)`: where admission
 /// failed, and the exact count of violations per subject. A length limit gives the measured
 /// length and the bound instead, `graphemes: 31, maximum 20`, since it counts once.
 pub(super) fn human_refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
@@ -1407,7 +1419,7 @@ pub(super) fn human_refusal_counts(out: &mut impl Write, refused: &Refused) -> f
     refusal_counts(out, refused)
 }
 
-/// `: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)`, the counts of
+/// `: 1 place (rule matches: bidi-controls 1; invisibles 1)`, the counts of
 /// [`human_refusal_counts`]: one character is one place, however many rules it breaks, and the
 /// rule matches are labelled as such. A refusal that kept only its first matches, of several
 /// rules, counts at least the places it knows of.
@@ -1475,7 +1487,7 @@ fn refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
     out.write_char(')')
 }
 
-/// `: 5 places (rule matches: bidi-controls@1 1; line-breaks@1 3)`: how many places a refusal
+/// `: 5 places (rule matches: bidi-controls 1; line-breaks 3)`: how many places a refusal
 /// lists, the number a reader counts in the lines below, then what each rule matched, worded so
 /// it does not read as the same count. A length limit gives the measured length and the bound,
 /// `graphemes: 31, maximum 20`. A tally that only repeats the place count under one rule is left
@@ -2184,16 +2196,16 @@ fn stream_place_message(
     detail: bool,
 ) -> (String, Option<&'static str>) {
     let (id, mut message) = match &item.reason {
-        Reason::Rule { id: rule, .. } => (rule.as_str(), String::new()),
+        Reason::Rule { id: rule, .. } => (rule.family(), String::new()),
         Reason::Limit {
             unit,
             direction,
             bound,
             actual,
         } => ("limit", limit_words(*unit, *direction, *actual, *bound)),
-        Reason::OutsideRepertoire { .. } => ("repertoire@1", String::new()),
+        Reason::OutsideRepertoire { .. } => ("repertoire", String::new()),
         Reason::InvalidEncoding(kind) => ("encoding", format!("{kind}")),
-        Reason::RepairConflict { id: rule, .. } => (rule.as_str(), "repair conflict".to_owned()),
+        Reason::RepairConflict { id: rule, .. } => (rule.family(), "repair conflict".to_owned()),
         _ => ("policy", "policy violation".to_owned()),
     };
     let mut script = None;
@@ -2557,7 +2569,7 @@ fn undecided_for_refusal(
         CheckPoint::Candidate => {
             let output_checks = policy
                 .rules()
-                .any(|(rule, action)| action == Action::Repair && rule != RuleId::CR_V1);
+                .any(|(rule, action)| action == Action::Repair && rule != RuleId::CR);
             let limits = [
                 Unit::Bytes,
                 Unit::Scalars,
@@ -2687,7 +2699,7 @@ pub(super) struct Hint {
     pub(super) unchecked: bool,
 }
 
-/// `mixed-script-words@1 (1 place)`, ...: what a refusal holds, by the subject of each place.
+/// `mixed-script-words (1 place)`, ...: what a refusal holds, by the subject of each place.
 pub(super) fn still_refused(edition: Edition, refused: &Refused) -> Vec<String> {
     let mut tally: Vec<(String, usize)> = Vec::new();
     for found in refused.findings(edition).iter() {
@@ -2805,7 +2817,7 @@ impl WholeContext<'_> {
             let mut words = change_list::describe(edition, change.removed(), change.replacement());
             // What the change does to what a reader sees, where the names alone do not say.
             let mut rules = change.rules();
-            if rules.next() == Some(RuleId::NON_NFC_V1) && rules.next().is_none() {
+            if rules.next() == Some(RuleId::NON_NFC) && rules.next().is_none() {
                 words.push_str(", which looks the same, spelled in NFC");
             }
             if range.start == 0 && change.removed() == "\u{FEFF}" && policy.bom() == BomMode::Text {
@@ -2909,7 +2921,7 @@ const TALLY_AFTER: usize = 20;
 /// The most kinds a tally names.
 const TALLY_KINDS: usize = 10;
 
-/// `  300 changes [cr@1]: replaced U+000D U+000A with U+000A LINE FEED (LF)`: each kind of change,
+/// `  300 changes [cr]: replaced U+000D U+000A with U+000A LINE FEED (LF)`: each kind of change,
 /// what made it and what it did, most frequent first, so a long list reads at a glance.
 fn tally_changes(
     out: &mut impl Write,
@@ -3038,7 +3050,7 @@ impl Naming<'_> {
                     let _ = write!(message, " at byte {} (\"{}\")", range.start, escape(bytes));
                 }
             }
-            // A repair can change what the input held there, as cr@1 turns CR LF into LF: the
+            // A repair can change what the input held there, as cr turns CR LF into LF: the
             // input's characters are named too.
             _ if kind
                 .and_then(MatchKind::scalar)
@@ -3143,7 +3155,7 @@ fn nfc_form(edition: Edition, chars: &[char]) -> String {
         )
 }
 
-/// `; --allow cyrillic-text@1 adds it`, or that no pack covers it: how a field could take a
+/// `; --allow cyrillic-text adds it`, or that no pack covers it: how a field could take a
 /// character outside its repertoire.
 fn repertoire_remedy(edition: Edition, scalar: char, script: &str) -> String {
     let mut text = [0u8; 4];
@@ -3162,7 +3174,7 @@ fn repertoire_remedy(edition: Edition, scalar: char, script: &str) -> String {
                 })
                 .is_some_and(|admission| matches!(admission, Admission::Pass(_)))
         })
-        .map(PackId::as_str)
+        .map(PackId::family)
         .collect();
     // A character that many writing systems share, such as a comma, has no script to name.
     let what = match script {
@@ -3172,13 +3184,13 @@ fn repertoire_remedy(edition: Edition, scalar: char, script: &str) -> String {
     match covering.as_slice() {
         // No pack includes emoji: name the repertoire that takes them.
         [] if PolicyBuilder::new(edition)
-            .action(RuleId::EMOJI_V1, Action::Reject)
+            .action(RuleId::EMOJI, Action::Reject)
             .build()
             .ok()
             .and_then(|policy| policy.admit(Input::str(text), &Options::for_max_input(4)).ok())
             .is_some_and(|admission| matches!(admission, Admission::Refuse(_))) =>
         {
-            "; no pack includes emoji: a policy whose repertoire is any, such as label@1:any, takes it"
+            "; no pack includes emoji: a policy whose repertoire is any, such as label:any, takes it"
                 .to_owned()
         }
         [] => format!(
@@ -3855,7 +3867,7 @@ pub(super) fn admission(
                                 "change",
                                 range.as_ref(),
                                 pos,
-                                item.rule.as_str(),
+                                item.rule.family(),
                                 &what,
                             )?;
                         }
@@ -3989,7 +4001,14 @@ pub(super) fn admission(
                         },
                         &match (args.format, group.reasons.get(1..)) {
                             (Format::Sarif, Some(rest)) if !rest.is_empty() => {
-                                format!("{} (also {})", group.message, rest.join(", "))
+                                format!(
+                                    "{} (also {})",
+                                    group.message,
+                                    rest.iter()
+                                        .map(|id| diagnostic::shown_id(id))
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                )
                             }
                             _ => group.message.clone(),
                         },
@@ -4173,7 +4192,7 @@ pub(super) fn admission(
                 } => {
                     let breakdown = reasons
                         .iter()
-                        .map(|(id, count)| format!("{id}: {count}"))
+                        .map(|(id, count)| format!("{}: {count}", diagnostic::shown_id(id)))
                         .collect::<Vec<_>>()
                         .join(", ");
                     format!(
@@ -4381,20 +4400,16 @@ fn limited_counts(
 
 /// What to do about a refused direction mark, which no cleaning removes in one command: check how
 /// the text reads without it and, where removing it is right, choose that on purpose with the
-/// policy's repair; under a policy that repairs nothing, such as `source@1`, the suggestion's
+/// policy's repair; under a policy that repairs nothing, such as `source`, the suggestion's
 /// `action` permits marks instead, for reviewed localization data.
 fn direction_mark_hint(args: &Args, action: text_policy::Action, source: &Source<'_>) -> String {
     let repairs = action == text_policy::Action::Repair;
     let mut words: Vec<&[u8]> = vec![b"text-inspect"];
-    // The policy options as given, less any action they set for direction-marks@1.
+    // The policy options as given, less any action they set for direction-marks.
     let mut given = args.policy_args.iter().peekable();
     while let Some(arg) = given.next() {
         let action = matches!(arg.to_str(), Some("--reject" | "--repair" | "--permit"));
-        if action
-            && given
-                .peek()
-                .is_some_and(|rule| *rule == "direction-marks@1")
-        {
+        if action && given.peek().is_some_and(|rule| *rule == "direction-marks") {
             given.next();
             continue;
         }
@@ -4406,7 +4421,7 @@ fn direction_mark_hint(args: &Args, action: text_policy::Action, source: &Source
         } else {
             b"--permit"
         },
-        b"direction-marks@1",
+        b"direction-marks",
     ]);
     let input = args.input_words();
     words.extend(input.iter().map(Vec::as_slice));
@@ -4914,7 +4929,7 @@ fn layout_departure_message(kind: LayoutConventionKind, plural: bool) -> &'stati
     }
 }
 
-/// The unified report of `inspect`: the `review@1` classification of the file, or its encoding
+/// The unified report of `inspect`: the `review` classification of the file, or its encoding
 /// failure. A human report gives one line per warning reason with its first location and its
 /// count, the described classes in one line each, and how many warning locations it showed;
 /// `--detail` lists every location kept, with an excerpt. JSON carries the review record as
@@ -5580,8 +5595,7 @@ pub(super) fn terminal(
             let omitted = check.total - u64::try_from(kept).unwrap_or(u64::MAX);
             write!(
                 out,
-                ",\"edition\":\"{}\",\"rules_version\":{},\"scanned\":[0,{}],\"total\":{},\"omitted_findings\":{omitted},\"kinds\":[",
-                edition.id(),
+                ",\"rules_version\":{},\"scanned\":[0,{}],\"total\":{},\"omitted_findings\":{omitted},\"kinds\":[",
                 super::terminal::RULES_VERSION,
                 bytes.len(),
                 check.total,
@@ -6048,6 +6062,7 @@ pub(super) fn input_error(
                 out.write_str(",\"label\":")?;
                 records::string(out, label, true)?;
             }
+            write!(out, ",\"edition\":\"{}\"", check.edition().id())?;
             out.write_str(
                 ",\"outcome\":\"error\",\"exit\":2,\"error\":{\"kind\":\"io\",\"message\":",
             )?;
@@ -6101,6 +6116,7 @@ pub(super) fn skipped(
                 out.write_str(",\"label\":")?;
                 records::string(out, label, true)?;
             }
+            write!(out, ",\"edition\":\"{}\"", check.edition().id())?;
             out.write_str(",\"outcome\":\"skipped\",\"exit\":0,\"skipped\":")?;
             records::string(out, reason, true)?;
             write_paths(out, args, &source.paths())?;
@@ -6214,8 +6230,10 @@ pub(super) fn sarif_rule_ids(report: &[u8], ids: &mut Vec<String>) {
 
 /// The guide that explains a rule ID, a review reason or another ID a SARIF result names.
 fn rule_help(id: &str) -> &'static str {
-    if id.contains('@') {
+    if RuleId::from_id(id).is_some() {
         "https://github.com/eliask/integrity/blob/master/text-policy/docs/policies.md#first-principles-rules"
+    } else if id.starts_with("repertoire:") {
+        "https://github.com/eliask/integrity/blob/master/text-policy/docs/policies.md#writing-system-packs"
     } else {
         "https://github.com/eliask/integrity/blob/master/text-policy/docs/inspector.md"
     }
@@ -6236,7 +6254,7 @@ fn rule_descriptor(out: &mut impl Write, id: &str) -> fmt::Result {
                 "Read the note; it names the option that lists more.",
             ),
             "review-warnings" => (
-                "The default review@1 check warns or did not finish.",
+                "The default review check warns or did not finish.",
                 "Run text-inspect on the file without --policy to inspect the review warnings.",
             ),
             _ => ("A finding of text-inspect.", "See the inspector guide."),
@@ -6261,6 +6279,7 @@ pub(super) fn sarif_end(
     exit: u8,
     error: Option<&str>,
     rules: &[String],
+    edition: Option<Edition>,
 ) -> fmt::Result {
     write!(
         out,
@@ -6285,7 +6304,11 @@ pub(super) fn sarif_end(
         records::string(out, &format!("text-inspect: {message}"), true)?;
         out.write_str("}}]")?;
     }
-    out.write_str("}]}]}\n")
+    out.write_str("}]")?;
+    if let Some(edition) = edition {
+        write!(out, ",\"properties\":{{\"edition\":\"{}\"}}", edition.id())?;
+    }
+    out.write_str("}]}\n")
 }
 
 /// `checked 3 inputs: 1 refused, 1 repaired, 1 passed`: the last line of a batch's text report,

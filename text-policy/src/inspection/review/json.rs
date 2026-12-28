@@ -74,7 +74,7 @@ pub fn write_json(
     }
 }
 
-/// `{"classification":"review@1","edition":{...}`
+/// `{"classification":"review","edition":{...}`
 fn header(out: &mut (impl Write + ?Sized), edition: Edition) -> fmt::Result {
     write!(
         out,
@@ -568,7 +568,7 @@ mod tests {
         use crate::inspection::review::{Medium, ReviewOutcome, ReviewRequest, review};
         use crate::{Edition, Input, Options};
 
-        let request = ReviewRequest::new(Edition::U18_0_2026, Medium::File).unwrap();
+        let request = ReviewRequest::new(Edition::U18, Medium::File).unwrap();
         let input = "a\u{200B}b\u{0007}c\u{202E}d\u{00A0}e\u{FFFD}f\u{0085}g";
         let ReviewOutcome::Complete(rev) =
             review(Input::str(input), &request, &Options::for_max_input(1024)).unwrap()

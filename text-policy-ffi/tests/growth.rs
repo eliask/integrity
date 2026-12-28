@@ -27,7 +27,7 @@ use std::time::Duration;
 use callgrind::{measure_ir, valgrind_or_skip};
 use text_policy_ffi::*;
 
-const EDITION: &str = "u18.0.0-e18.0-cldr49-r1";
+const EDITION: &str = "u18.0r1";
 const WORKER_ENV: &str = "INTEGRITY_FFI_GROWTH_WORKER";
 const CALLGRIND_TIMEOUT: Duration = Duration::from_secs(120);
 const HEAP_FLOOR: u64 = 65_536;

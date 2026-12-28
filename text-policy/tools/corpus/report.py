@@ -137,7 +137,7 @@ def fixture_table(results_path):
     return "\n".join(out)
 
 
-FIELDS = ("prose@1", "label@1")
+FIELDS = ("prose", "label")
 DECISION_ROWS = (("unchanged", "Passed unchanged"), ("repaired", "Passed with repairs"), ("refused", "Refused"))
 
 
@@ -149,7 +149,7 @@ def read_outcomes(path):
 def rule_order(manifest):
     """Rule IDs in vocabulary order, then the repertoire, for ordering rows."""
     rules = [f["id"].removeprefix("rule/") for f in manifest["features"] if f["id"].startswith("rule/")]
-    return [*rules, "repertoire@1"]
+    return [*rules, "repertoire"]
 
 
 def ordered(ids, order):
@@ -249,7 +249,7 @@ def fixture_outcome_table(outcomes):
         return {"unchanged": "passes", "incomplete": "could not finish"}[result["decision"]]
 
     shown = {"warning": "warns", "quiet": "names", "plain": "names", "incomplete": "could not finish"}
-    out = ["| Fixture | `prose@1` | `label@1` | Extension headline |", "| --- | --- | --- | --- |"]
+    out = ["| Fixture | `prose` | `label` | Extension headline |", "| --- | --- | --- | --- |"]
     for o in outcomes:
         if not o["id"].startswith("fixtures/"):
             continue
@@ -301,7 +301,7 @@ def main():
             "prevalence": incidence_table(summary, manifest, per_scalars=True),
             "fixtures": fixture_table(args.fixture_results),
             "decisions": decision_table(outcomes, manifest, columns, "any"),
-            "decisions-latin": decision_table(outcomes, manifest, latin, "latin-text@1"),
+            "decisions-latin": decision_table(outcomes, manifest, latin, "latin-text"),
             "notifications": notification_table(outcomes, columns),
             "warnings": headline_table(outcomes, columns),
             "fixture-outcomes": fixture_outcome_table(outcomes),

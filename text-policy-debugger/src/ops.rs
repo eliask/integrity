@@ -737,7 +737,7 @@ impl DemoEngine {
             })
     }
 
-    /// What in a registered specimen deserves attention, under `review@1`: the review's JSON, in
+    /// What in a registered specimen deserves attention, under `review`: the review's JSON, in
     /// the input's units, for every verdict, including a review that could not finish. Nothing
     /// is retained.
     fn op_review(
@@ -749,7 +749,7 @@ impl DemoEngine {
         core_options: ParsedCoreOptions,
         shown: usize,
     ) -> Result<EngineReply, RequestError> {
-        let edition = Edition::from_id(edition).ok_or_else(|| {
+        let edition = Edition::resolve(edition).ok_or_else(|| {
             RequestError::new(
                 &req.request_id,
                 &req.worker_epoch,
@@ -862,7 +862,7 @@ impl DemoEngine {
     ) -> Result<EngineReply, RequestError> {
         // The range is explained with the data of the edition the caller names: the edition of
         // the result beside it.
-        let edition = Edition::from_id(edition).ok_or_else(|| {
+        let edition = Edition::resolve(edition).ok_or_else(|| {
             RequestError::new(
                 &req.request_id,
                 &req.worker_epoch,
@@ -1626,8 +1626,8 @@ mod tests {
     #[test]
     fn a_run_larger_than_the_byte_ceiling_is_not_retained() {
         let ceiling = usize::try_from(MAX_RETAINED_RUN_BYTES).unwrap_or(usize::MAX);
-        let edition = Edition::U18_0_2026;
-        let Ok(policy) = Policy::parse_or_expand("prose@1:any", edition) else {
+        let edition = Edition::U18;
+        let Ok(policy) = Policy::parse_or_expand("prose:any", edition) else {
             panic!("the prose preset compiles");
         };
         let Ok(admission) = policy

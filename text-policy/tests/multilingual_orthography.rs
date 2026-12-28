@@ -1,5 +1,5 @@
-//! Multilingual orthographic coverage under unrestricted `prose@1` and `label@1`,
-//! plus explicit `latin-text@1` vs `Repertoire::unrestricted()` boundary checks.
+//! Multilingual orthographic coverage under unrestricted `prose` and `label`,
+//! plus explicit `latin-text` vs `Repertoire::unrestricted()` boundary checks.
 #![forbid(unsafe_code)]
 #![allow(clippy::panic, clippy::unwrap_used)]
 
@@ -109,15 +109,15 @@ const CASES: &[OrthographyCase] = &[
 
 #[test]
 fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
-    for field_id in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    for field_id in [PresetId::PROSE, PresetId::LABEL] {
+        let profile = PolicyBuilder::new(Edition::U18)
             .preset(field_id)
             .repertoire(Repertoire::unrestricted())
             .build()
             .unwrap();
 
         for case in CASES {
-            let expected = if field_id == PresetId::PROSE_V1 {
+            let expected = if field_id == PresetId::PROSE {
                 case.expected_prose
             } else {
                 case.expected_label
@@ -164,13 +164,13 @@ fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
 
 #[test]
 fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
-    for field_id in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
-        let restricted = PolicyBuilder::new(Edition::U18_0_2026)
+    for field_id in [PresetId::PROSE, PresetId::LABEL] {
+        let restricted = PolicyBuilder::new(Edition::U18)
             .preset(field_id)
-            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
             .build()
             .unwrap();
-        let unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
+        let unrestricted = PolicyBuilder::new(Edition::U18)
             .preset(field_id)
             .repertoire(Repertoire::unrestricted())
             .build()
@@ -202,7 +202,7 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
                     );
                 }
                 other @ Admission::Pass(_) => panic!(
-                    "expected Refusal under latin-text@1 for `{label}` (`{field_id}`), got {other:?}"
+                    "expected Refusal under latin-text for `{label}` (`{field_id}`), got {other:?}"
                 ),
             }
 

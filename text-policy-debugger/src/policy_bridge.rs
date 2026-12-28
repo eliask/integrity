@@ -149,7 +149,7 @@ fn build_draft(draft: &JcsValue) -> Result<Policy, PolicyCompileOutcome> {
         None => newest_edition()?,
         Some(value) => {
             let id = str_member(value, "draft.edition")?;
-            Edition::from_id(id).ok_or_else(|| {
+            Edition::resolve(id).ok_or_else(|| {
                 invalid(
                     "unsupported-edition",
                     format!("edition {id} is not installed in this build"),
@@ -161,7 +161,7 @@ fn build_draft(draft: &JcsValue) -> Result<Policy, PolicyCompileOutcome> {
 
     if let Some(value) = obj.get("preset") {
         let id = str_member(value, "draft.preset")?;
-        let preset = PresetId::from_id(id)
+        let preset = PresetId::resolve(id)
             .ok_or_else(|| invalid("unknown-id", format!("unknown preset: {id}")))?;
         builder = builder.preset(preset);
     }
@@ -170,9 +170,16 @@ fn build_draft(draft: &JcsValue) -> Result<Policy, PolicyCompileOutcome> {
         let rules = value
             .as_object()
             .ok_or_else(|| invalid("wrong-type", "draft.rules must be an object"))?;
+        let mut seen_rules = std::collections::BTreeSet::new();
         for (id, action) in rules.entries() {
-            let rule = RuleId::from_id(id)
+            let rule = RuleId::resolve(id)
                 .ok_or_else(|| invalid("unknown-id", format!("unknown rule: {id}")))?;
+            if !seen_rules.insert(rule.family()) {
+                return Err(invalid(
+                    "duplicate",
+                    format!("duplicate rule family: {}", rule.family()),
+                ));
+            }
             let action = str_member(action, &format!("draft.rules.{id}"))?;
             let action = action.parse::<Action>().map_err(|_| {
                 invalid(
@@ -202,12 +209,9 @@ fn build_draft(draft: &JcsValue) -> Result<Policy, PolicyCompileOutcome> {
 
     if let Some(value) = obj.get("bom") {
         let mode = str_member(value, "draft.bom")?;
-        let mode = mode.parse::<BomMode>().map_err(|_| {
-            invalid(
-                "invalid-value",
-                "draft.bom must be text or strip-encoded-signature",
-            )
-        })?;
+        let mode = mode
+            .parse::<BomMode>()
+            .map_err(|_| invalid("invalid-value", "draft.bom must be text or strip"))?;
         builder = builder.bom(mode);
     }
 
@@ -285,12 +289,18 @@ fn parse_repertoire(value: &JcsValue) -> Result<Repertoire, PolicyCompileOutcome
                 .as_array()
                 .ok_or_else(|| invalid("wrong-type", "draft.repertoire.packs must be an array"))?;
             let mut ids = Vec::new();
+            let mut seen_packs = std::collections::BTreeSet::new();
             for item in items {
                 let id = str_member(item, "draft.repertoire.packs[]")?;
-                ids.push(
-                    PackId::from_id(id)
-                        .ok_or_else(|| invalid("unknown-id", format!("unknown pack: {id}")))?,
-                );
+                let pack = PackId::resolve(id)
+                    .ok_or_else(|| invalid("unknown-id", format!("unknown pack: {id}")))?;
+                if !seen_packs.insert(pack.family()) {
+                    return Err(invalid(
+                        "duplicate",
+                        format!("duplicate pack family: {}", pack.family()),
+                    ));
+                }
+                ids.push(pack);
             }
             let pack_set =
                 PackSet::new(ids).map_err(|err| invalid(build_error_code(err), err.to_string()))?;

@@ -13,7 +13,7 @@ Because it reads files whole, it is stricter than the pull-request check, which 
 set -uo pipefail
 status=0
 while IFS= read -r -d '' path; do
-  git show ":$path" | text-inspect --policy source@1 --stdin-filename "$path" - || status=1
+  git show ":$path" | text-inspect --policy source --stdin-filename "$path" - || status=1
 done < <(git diff --cached --name-only --diff-filter=ACMR -z \
            -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' |
          xargs -0 -r git grep --cached -I -l -z -e '' --)
@@ -23,12 +23,12 @@ exit "$status"
 A refused commit shows the file, line and column:
 
 ```text
-trojan.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)
-trojan.rs:1:11: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE
-  to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls trojan.rs
+trojan.rs: source: refused: 1 place (rule matches: bidi-controls 1; invisibles 1)
+trojan.rs:1:11: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+  to preview a cleaning: text-inspect clean --policy source --remove direction-controls trojan.rs
 ```
 
-`source@1` reads the literal bytes: an escape spelling such as `\u202E` in a string passes, and it cannot tell an identifier from a string or a comment.
+`source` reads the literal bytes: an escape spelling such as `\u202E` in a string passes, and it cannot tell an identifier from a string or a comment.
 
 ## Check a pull request
 
@@ -36,14 +36,14 @@ Copy [examples/github/text-inspect.yml](../../examples/github/text-inspect.yml) 
 
 ```sh
 git diff -U0 "$BASE"...HEAD > change.diff
-text-inspect --policy source@1 --changed-lines change.diff --format github
+text-inspect --policy source --changed-lines change.diff --format github
 ```
 
-`--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. Replayed this way over 28,113 commits in eleven repositories, `source@1` refused 103 of them. [Repository results](evidence/repos/repositories.md) The workflow writes a summary to the job's summary page: the policy, the counts, and each file that did not pass or was not checked. It takes its status from `text-inspect` itself, not from a pipeline, so the step fails in any shell. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
+`--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. Replayed this way over 28,113 commits in eleven repositories, `source` refused 103 of them. [Repository results](evidence/repos/repositories.md) The workflow writes a summary to the job's summary page: the policy, the counts, and each file that did not pass or was not checked. It takes its status from `text-inspect` itself, not from a pipeline, so the step fails in any shell. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
 
-To choose another policy for the whole repository, commit a policy file named `.text-policy` at its top: the workflow, the action and the hook below use it in place of `source@1`. The workflow and the action read it from the pull request's base commit, so a pull request cannot change the policy that judges it: one that changes `.text-policy` gets a notice, the lines it adds there are checked like any file's, and the new policy takes effect after merge. A pull request can still change the workflow file itself, so have code owners review `.github/`. Write it with `text-inspect --print-policy-string --policy source@1 --reject styled-alphanumerics@1 > .text-policy`, for example, for Python source, where a styled letter names the same identifier as its plain one.
+To choose another policy for the whole repository, commit a policy file named `.text-policy` at its top: the workflow, the action and the hook below use it in place of `source`. The workflow and the action read it from the pull request's base commit, so a pull request cannot change the policy that judges it: one that changes `.text-policy` gets a notice, the lines it adds there are checked like any file's, and the new policy takes effect after merge. A pull request can still change the workflow file itself, so have code owners review `.github/`. Write it with `text-inspect --print-policy-string --policy source --reject styled-alphanumerics > .text-policy`, for example, for Python source, where a styled letter names the same identifier as its plain one.
 
-`source@1` reads a U+FEFF at the start of a file as the file's encoding signature, not as text, so a pull request that adds a file starting with one passes; the review shows it only as a layout note. A repository that wants no byte-order marks reads it as text, which refuses it, by adding `--bom text` to the policy it writes: `text-inspect --print-policy-string --policy source@1 --bom text > .text-policy`. An old file that starts with one is then counted on other lines, as any old finding is.
+`source` reads a U+FEFF at the start of a file as the file's encoding signature, not as text, so a pull request that adds a file starting with one passes; the review shows it only as a layout note. A repository that wants no byte-order marks reads it as text, which refuses it, by adding `--bom text` to the policy it writes: `text-inspect --print-policy-string --policy source --bom text > .text-policy`. An old file that starts with one is then counted on other lines, as any old finding is.
 
 ## Leave out files that hold such characters on purpose
 
@@ -57,19 +57,19 @@ Some files carry controls and hidden characters on purpose. Leave them out with 
 
 ```sh
 git ls-files -z -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/*.log' |
-  text-inspect --policy source@1 --skip-binary --files-from - --null --format github
+  text-inspect --policy source --skip-binary --files-from - --null --format github
 ```
 
 ## Check localization data with direction marks
 
-Translations and locale data for Arabic, Persian, Hebrew and other right-to-left languages put direction marks (U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK) into values on purpose, to fix the reading order of numbers, punctuation and names beside right-to-left words. `source@1` refuses them, because the same marks in code can reorder what a reviewer reads. Check the reviewed localization directories with their own policy, which permits the three marks and still refuses direction controls, and the rest of the repository with `source@1`, leaving out the same fixtures and snapshots as the pull-request check, so adopting this recipe does not undo that one:
+Translations and locale data for Arabic, Persian, Hebrew and other right-to-left languages put direction marks (U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK) into values on purpose, to fix the reading order of numbers, punctuation and names beside right-to-left words. `source` refuses them, because the same marks in code can reorder what a reviewer reads. Check the reviewed localization directories with their own policy, which permits the three marks and still refuses direction controls, and the rest of the repository with `source`, leaving out the same fixtures and snapshots as the pull-request check, so adopting this recipe does not undo that one:
 
 ```sh
 git diff -U0 "$BASE"...HEAD -- . ':(exclude,glob)locales/**' \
   ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' > code.diff
 git diff -U0 "$BASE"...HEAD -- ':(glob)locales/**' > locales.diff
-text-inspect --policy source@1 --changed-lines code.diff --format github
-text-inspect --policy-string source@1:any:direction-marks@1=permit --changed-lines locales.diff --format github
+text-inspect --policy source --changed-lines code.diff --format github
+text-inspect --policy-string source:any:direction-marks=permit --changed-lines locales.diff --format github
 ```
 
 Use it for directories of translation catalogues and locale formatting data that a reader of the language reviews, such as `locales/`, `po/` or CLDR's `common/main/`. Don't use it for code or configuration, and don't choose the directories by the characters they contain, a file extension or a guessed language: a direction mark that nobody reviewed is exactly what the default refuses. The review still warns about a direction mark between two letters or digits, where it can make `photo.png` followed by U+200F and `x.exe` read as another name. [Direction marks](policies.md#direction-marks)
@@ -103,19 +103,19 @@ pre-commit:
       exclude:
         - "**/fixtures/**"
         - "**/__snapshots__/**"
-      run: text-inspect --policy source@1 --skip-binary -- {staged_files}
+      run: text-inspect --policy source --skip-binary -- {staged_files}
 ```
 
 A commit with a hidden character is refused with the file, line and column, as above.
 
 ### treefmt
 
-[treefmt](https://treefmt.com) runs a formatter over the files you choose and writes the result. With `text-inspect clean` it removes the invisible characters that `source@1` refuses:
+[treefmt](https://treefmt.com) runs a formatter over the files you choose and writes the result. With `text-inspect clean` it removes the invisible characters that `source` refuses:
 
 ```toml
 [formatter.text-inspect]
 command = "text-inspect"
-options = ["clean", "--policy", "source@1", "--remove", "unexpected-invisibles", "--in-place"]
+options = ["clean", "--policy", "source", "--remove", "unexpected-invisibles", "--in-place"]
 includes = ["*"]
 # treefmt cannot tell binary files, so list them; also leave out what the pull-request check leaves out.
 excludes = ["*.png", "*.bin", "**/fixtures/**", "**/__snapshots__/**"]
@@ -131,14 +131,14 @@ excludes = ["*.png", "*.bin", "**/fixtures/**", "**/__snapshots__/**"]
 One process checks every tracked file and annotates each finding on the pull request:
 
 ```sh
-git ls-files -z | text-inspect --policy source@1 --skip-binary --files-from - --null --format github
+git ls-files -z | text-inspect --policy source --skip-binary --files-from - --null --format github
 ```
 
 In a GitHub Actions workflow, after checking out the repository and installing Rust:
 
 ```yaml
 - run: cargo build --release --locked -p text-policy --bin text-inspect
-- run: git ls-files -z | target/release/text-inspect --policy source@1 --skip-binary --files-from - --null --format github
+- run: git ls-files -z | target/release/text-inspect --policy source --skip-binary --files-from - --null --format github
 ```
 
 `--skip-binary` follows git's definition of binary: it probes the first 8,000 bytes and leaves unchecked, without reading the rest, each file with a NUL byte there (such as images and archives), and each entry that is not a regular file (such as a symbolic link to a directory), naming each in a warning with exit 0. A file with no NUL byte in its first 8,000 bytes that is not valid UTF-8 is checked as text and refused with its encoding hint, so legacy-encoded text files are caught rather than hidden. A source file with a stray NUL byte in its first 8,000 bytes is skipped too, so a repository that must catch NUL bytes leaves `--skip-binary` out. To leave out files that hold such characters on purpose, add pathspecs, as [above](#leave-out-files-that-hold-such-characters-on-purpose). A file longer than 8 MiB is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file. An empty list exits 0 with the notice `checked 0 inputs (the --files-from list is empty)`, since a change with no files to check is normal; run the step with `set -o pipefail`, as GitHub's `bash` does, so a `git ls-files` that fails fails the step too.
@@ -161,7 +161,7 @@ jobs:
       - run: cargo build --release --locked -p text-policy --bin text-inspect
       - run: |
           git ls-files -z -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' |
-            target/release/text-inspect --policy source@1 --skip-binary --files-from - --null \
+            target/release/text-inspect --policy source --skip-binary --files-from - --null \
               --format sarif > text-inspect.sarif || [ $? -eq 1 ]
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
@@ -183,7 +183,7 @@ lint:
       commands:
         - name: lint
           output: sarif
-          run: text-inspect --policy source@1 --skip-binary --format sarif ${target}
+          run: text-inspect --policy source --skip-binary --format sarif ${target}
           success_codes: [0, 1]
           batch: true
           disable_upstream: true
@@ -201,10 +201,10 @@ lint:
 ```text
 bad.rs:1:1
  1:1   low   the review warns about 1 place (zero-width-space: 1; run text-inspect bad.rs)  text-inspect/review-warnings
- 1:16  high  U+200B ZERO WIDTH SPACE                                                        text-inspect/invisibles@1
+ 1:16  high  U+200B ZERO WIDTH SPACE                                                        text-inspect/invisibles
 ```
 
-Without `--all`, `trunk check` reports only what changed since the upstream branch, as it does for any linter. To use the repository's policy file, write `--policy .text-policy` in place of `--policy source@1`.
+Without `--all`, `trunk check` reports only what changed since the upstream branch, as it does for any linter. To use the repository's policy file, write `--policy .text-policy` in place of `--policy source`.
 
 ### reviewdog
 
@@ -212,7 +212,7 @@ Without `--all`, `trunk check` reports only what changed since the upstream bran
 
 ```sh
 set -o pipefail
-git grep -I -l -z -e '' | text-inspect --policy source@1 --files-from - --null --format sarif |
+git grep -I -l -z -e '' | text-inspect --policy source --files-from - --null --format sarif |
   reviewdog -f=sarif -name=text-inspect -reporter=local -filter-mode=nofilter
 ```
 
@@ -221,68 +221,68 @@ Run locally, reviewdog prints each result as the SARIF JSON of that result, with
 ## Check a display name
 
 ```sh
-printf '%s' "$name" | text-inspect --policy label@1 --limit graphemes=1..64 --write -
+printf '%s' "$name" | text-inspect --policy label --limit graphemes=1..64 --write -
 ```
 
-`label@1` takes one line in any writing system. It repairs what is safe to repair, such as a no-break space or spaces around the name, and refuses what is not, such as a Cyrillic letter in a Latin word, direction controls or invisible characters; the limit requires one to 64 characters. `--write` prints the accepted name alone, here `Ada Lovelace` for `\u{00A0}Ada Lovelace `, and nothing for a refusal:
+`label` takes one line in any writing system. It repairs what is safe to repair, such as a no-break space or spaces around the name, and refuses what is not, such as a Cyrillic letter in a Latin word, direction controls or invisible characters; the limit requires one to 64 characters. `--write` prints the accepted name alone, here `Ada Lovelace` for `\u{00A0}Ada Lovelace `, and nothing for a refusal:
 
 ```text
-<stdin>: label@1, modified (1 to 64 graphemes): refused: 1 place; length limits not checked
-<stdin>:1:1: error[mixed-script-words@1]: U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word
+<stdin>: label, modified (1 to 64 graphemes): refused: 1 place; length limits not checked
+<stdin>:1:1: error[mixed-script-words]: U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word
 ```
 
-Add `--allow latin-text@1` to accept Latin letters only. A display name is not an account identifier: for usernames, use an identifier profile such as the UTS #39 identifier profile. [Choose a field profile](../README.md#choose-a-field-profile)
+Add `--allow latin-text` to accept Latin letters only. A display name is not an account identifier: for usernames, use an identifier profile such as the UTS #39 identifier profile. [Choose a field profile](../README.md#choose-a-field-profile)
 
 ## Check a comment body
 
 ```sh
-text-inspect --policy prose@1 --limit graphemes=..10000 -o comment.txt comment-draft.txt
+text-inspect --policy prose --limit graphemes=..10000 -o comment.txt comment-draft.txt
 ```
 
-`prose@1` takes multiline text in any writing system: it turns CR and CRLF into LF, removes paste debris and line-end spaces, normalizes to NFC, and refuses control characters, direction controls and hidden characters. `-o` writes the accepted text to a new file only when the check passes. Store the policy's pinned string, from `--print-policy-string --policy prose@1 --limit graphemes=..10000`, wherever the comment is checked again. [Field profiles and rules](policies.md)
+`prose` takes multiline text in any writing system: it turns CR and CRLF into LF, removes paste debris and line-end spaces, normalizes to NFC, and refuses control characters, direction controls and hidden characters. `-o` writes the accepted text to a new file only when the check passes. Store the policy's pinned string, from `--print-policy-string --policy prose --limit graphemes=..10000`, wherever the comment is checked again. [Field profiles and rules](policies.md)
 
 ## Check text for a language model
 
-Check each piece of text by who supplied it: instructions the operator wrote under the experimental `instructions` recipe below, and user requests, files, retrieved documents and tool results under `source@1` with the review beside it. Your application decides which text counts as instructions. No check can give text that role or make it harmless to obey: ordinary ASCII can carry an instruction the model should ignore.
+Check each piece of text by who supplied it: instructions the operator wrote under the experimental `instructions` recipe below, and user requests, files, retrieved documents and tool results under `source` with the review beside it. Your application decides which text counts as instructions. No check can give text that role or make it harmless to obey: ordinary ASCII can carry an instruction the model should ignore.
 
 | Text | Check | On a finding |
 | --- | --- | --- |
 | Instructions the operator wrote or approved | The `instructions` recipe | Refuse until corrected or reviewed |
 | Tool names, role names and routing keys | The application's own grammar and an exact list | Refuse |
-| User requests, with whatever they paste | `source@1`, and the review | Refuse hidden content; show the review's warnings |
-| Files, retrieved documents, issue bodies, comments and tool results | `source@1`, and the review | Withhold refused text; show the review's warnings |
+| User requests, with whatever they paste | `source`, and the review | Refuse hidden content; show the review's warnings |
+| Files, retrieved documents, issue bodies, comments and tool results | `source`, and the review | Withhold refused text; show the review's warnings |
 
-The `instructions` recipe is `source@1` with five more rules, which refuse a Latin word with a letter of another writing system in it, styled and fullwidth letters, long runs of combining marks and private-use characters. Data may keep those; text that carries authority should not:
+The `instructions` recipe is `source` with five more rules, which refuse a Latin word with a letter of another writing system in it, styled and fullwidth letters, long runs of combining marks and private-use characters. Data may keep those; text that carries authority should not:
 
 ```sh
-text-inspect --policy source@1 --reject mixed-script-words@1 --reject styled-alphanumerics@1 \
-  --reject width-forms@1 --reject excessive-marks@1 --reject private-use@1 instructions.txt
+text-inspect --policy source --reject mixed-script-words --reject styled-alphanumerics \
+  --reject width-forms --reject excessive-marks --reject private-use instructions.txt
 ```
 
-Its report names it by what it checks, `Selected checks (16 rules)`, not `source@1`, since a policy more than three rules from a preset has no preset name:
+Its report names it by what it checks, `Selected checks (16 rules)`, not `source`, since a policy more than three rules from a preset has no preset name:
 
 ```text
 instructions.txt: Selected checks (16 rules): requirements met
 ```
 
-It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical, technical and East Asian writing uses, which `source@1` passes: fullwidth letters and punctuation, superscript and subscript digits, as in a chemical formula (a superscript two or three that ends a unit symbol, as in square metres, passes), circled digits, unit signs such as the kilogram sign and Roman numeral characters. An operator who writes instructions in Japanese leaves out `--reject width-forms@1`, as a deliberate part of the stored policy, and the rest are still refused. The suggested cleaning for a superscript is `--nfkc`, which writes the plain digit and so changes what the text says; the report says so.
+It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical, technical and East Asian writing uses, which `source` passes: fullwidth letters and punctuation, superscript and subscript digits, as in a chemical formula (a superscript two or three that ends a unit symbol, as in square metres, passes), circled digits, unit signs such as the kilogram sign and Roman numeral characters. An operator who writes instructions in Japanese leaves out `--reject width-forms`, as a deliberate part of the stored policy, and the rest are still refused. The suggested cleaning for a superscript is `--nfkc`, which writes the plain digit and so changes what the text says; the report says so.
 
-The recipe does not make text unambiguous, and neither does any preset. It refuses a Cyrillic letter inside a Latin word, but passes a whole word of lookalike letters, such as the Cyrillic spelling of `cop`, and a single Cyrillic letter standing as a word. It also keeps most choices between spellings that display alike, among them a no-break, narrow or thin space for a space, a doubled space, a hyphen or apostrophe lookalike, a variation selector after a digit or an emoji, a joiner in Persian or Arabic, and a decomposed accent for a composed one. A writer can hide bits in such choices, and a model that reads code points reads them; the review does not warn about them either. [What can still look identical after a text check](residual-choices.md) lists 28 such choices and what each preset does with them. `label@1` closes the most of them, but it takes one line and refuses line breaks, so no preset closes them for multi-line instructions. For those, keep the text the operator approved, have a reviewer read it as characters (`text-inspect anatomy FILE` lists each one), and hand the model the approved bytes unchanged, never a copy that someone retyped or an editor rewrote.
+The recipe does not make text unambiguous, and neither does any preset. It refuses a Cyrillic letter inside a Latin word, but passes a whole word of lookalike letters, such as the Cyrillic spelling of `cop`, and a single Cyrillic letter standing as a word. It also keeps most choices between spellings that display alike, among them a no-break, narrow or thin space for a space, a doubled space, a hyphen or apostrophe lookalike, a variation selector after a digit or an emoji, a joiner in Persian or Arabic, and a decomposed accent for a composed one. A writer can hide bits in such choices, and a model that reads code points reads them; the review does not warn about them either. [What can still look identical after a text check](residual-choices.md) lists 28 such choices and what each preset does with them. `label` closes the most of them, but it takes one line and refuses line breaks, so no preset closes them for multi-line instructions. For those, keep the text the operator approved, have a reviewer read it as characters (`text-inspect anatomy FILE` lists each one), and hand the model the approved bytes unchanged, never a copy that someone retyped or an editor rewrote.
 
 For data, run the policy and the review on the same file:
 
 ```sh
-text-inspect --policy source@1 retrieved.txt
+text-inspect --policy source retrieved.txt
 text-inspect retrieved.txt
 ```
 
-`source@1` refuses direction controls and marks, invisible characters that no writing system or emoji sequence explains, soft hyphens, word joiners, hidden tag text, U+2028 and U+2029, Ogham and ideographic spaces outside their scripts, object placeholders, blank characters that are not spaces, unassigned code points, noncharacters, and control characters other than tab, line feed, CRLF and a form feed alone on its line. It reads a byte-order mark at the start of a file as the file's encoding, unless `#!` follows it. It passes the invisible characters a spelling needs, such as a Persian non-joiner inside a word or a Khmer word break, so it does not refuse all hidden characters; the review shows what deserves a look without refusing it, such as a word that mixes writing systems. Right-to-left data that uses direction marks is refused, and the review shows each mark; a field whose writers you trust to use them gets its own pinned policy, such as `--permit direction-marks@1`, which still refuses direction controls. [What source@1 refuses](policies.md#field-profiles) · [The review](design.md#inspect-a-text-experimental)
+`source` refuses direction controls and marks, invisible characters that no writing system or emoji sequence explains, soft hyphens, word joiners, hidden tag text, U+2028 and U+2029, Ogham and ideographic spaces outside their scripts, object placeholders, blank characters that are not spaces, unassigned code points, noncharacters, and control characters other than tab, line feed, CRLF and a form feed alone on its line. It reads a byte-order mark at the start of a file as the file's encoding, unless `#!` follows it. It passes the invisible characters a spelling needs, such as a Persian non-joiner inside a word or a Khmer word break, so it does not refuse all hidden characters; the review shows what deserves a look without refusing it, such as a word that mixes writing systems. Right-to-left data that uses direction marks is refused, and the review shows each mark; a field whose writers you trust to use them gets its own pinned policy, such as `--permit direction-marks`, which still refuses direction controls. [What source refuses](policies.md#field-profiles) · [The review](design.md#inspect-a-text-experimental)
 
 The application owns the boundary between instructions and data:
 
 - Check the exact value the model receives, after any extraction or decoding, and every file the agent opens later, not only the first request. A check of each segment does not cover a value made by joining them: check the joined value too.
 - Withhold refused or unchecked text, and keep the review's findings with the file or segment they came from, for the operator. Forward to the model only the accepted text and the decision, never a report: a report decodes hidden text and quotes excerpts and commands, for people.
-- A gate in CI must pass on the whole of each value: `--changed-lines` reports only the lines a diff adds and `--skip-binary` skips a file with a NUL byte, so either can exit 0 on text the policy refuses. [examples/github/agent-input-gate.yml](../../examples/github/agent-input-gate.yml) checks an issue's text and gives the agent job those files, with no second fetch. It checks with `source@1:any:bom=text`, which reads a leading U+FEFF as text and refuses it, since the agent reads it as text too.
+- A gate in CI must pass on the whole of each value: `--changed-lines` reports only the lines a diff adds and `--skip-binary` skips a file with a NUL byte, so either can exit 0 on text the policy refuses. [examples/github/agent-input-gate.yml](../../examples/github/agent-input-gate.yml) checks an issue's text and gives the agent job those files, with no second fetch. It checks with `source:any:bom=text`, which reads a leading U+FEFF as text and refuses it, since the agent reads it as text too.
 
 To read what hidden tag characters spell, run `text-inspect prompt.txt`; the text is labelled as text not to follow:
 
@@ -299,15 +299,15 @@ GitHub annotations and SARIF give only the length of hidden tag text and of a ru
 OCR and automated text extraction introduce Cyrillic and Greek lookalikes inside Latin words (such as U+0415 CYRILLIC CAPITAL LETTER IE in `EU`), C1 control characters (U+0080 to U+009F) from legacy code pages read as Latin-1, U+FFFD replacement characters where bytes were lost, and stray invisible characters. Constrain extracted text with a pinned field policy whenever you know its writing system, and run the inspector beside it when more than one script is allowed or no pack is selected. Almost no text is unconstrained, therefore constrain it.
 
 ```sh
-text-inspect --policy prose@1 --allow latin-text@1 extracted.txt
+text-inspect --policy prose --allow latin-text extracted.txt
 text-inspect extracted.txt
 ```
 
-Store the pinned string from `--print-policy-string --policy prose@1 --allow latin-text@1` so every run checks the same rules; repeat `--allow` for any additional writing system the corpus actually contains (such as `greek-text@1`, `cyrillic-text@1`, or `east-asian-text@1`).
+Store the pinned string from `--print-policy-string --policy prose --allow latin-text` so every run checks the same rules; repeat `--allow` for any additional writing system the corpus actually contains (such as `greek-text`, `cyrillic-text`, or `east-asian-text`).
 
 - **What fails.** Exit status 1 fails either command: `refuse` when the policy rejects a character or rule violation, `attention` when the inspector warns (including `c1-control`, `replacement-character`, `mixed-script-word`, and hidden characters), and `invalid` when the bytes are not valid UTF-8. Exit status 3 means the file exceeded a cap and was not checked completely.
-- **When a pinned policy beats the inspector.** An unconstrained inspection only flags words that mix scripts: it passes a whole word spelled in Cyrillic lookalikes or a single stray Cyrillic letter standing alone. A field policy with writing-system packs (`prose@1` with `--allow latin-text@1`) refuses any Cyrillic or Greek letter outright, as well as C1 control characters, stray invisibles, and U+FFFD REPLACEMENT CHARACTER (which no pack covers), so unexpected scripts and lost bytes cannot slip through unnoticed.
-- **When to keep the inspector beside the policy.** `prose@1` and `label@1` refuse U+FFFD REPLACEMENT CHARACTER through `replacement-characters@1`, including unrestricted `prose@1` (without `--allow`), while `source@1` leaves U+FFFD to the review ([Replacement characters](policies.md#replacement-characters)). A field that allows both Latin and Cyrillic still passes a mixed-script word such as Cyrillic U+0415 inside `EU`. Running `text-inspect extracted.txt` alongside the policy check catches mixed-script words (`mixed-script-word`) and exits 1.
+- **When a pinned policy beats the inspector.** An unconstrained inspection only flags words that mix scripts: it passes a whole word spelled in Cyrillic lookalikes or a single stray Cyrillic letter standing alone. A field policy with writing-system packs (`prose` with `--allow latin-text`) refuses any Cyrillic or Greek letter outright, as well as C1 control characters, stray invisibles, and U+FFFD REPLACEMENT CHARACTER (which no pack covers), so unexpected scripts and lost bytes cannot slip through unnoticed.
+- **When to keep the inspector beside the policy.** `prose` and `label` refuse U+FFFD REPLACEMENT CHARACTER through `replacement-characters`, including unrestricted `prose` (without `--allow`), while `source` leaves U+FFFD to the review ([Replacement characters](policies.md#replacement-characters)). A field that allows both Latin and Cyrillic still passes a mixed-script word such as Cyrillic U+0415 inside `EU`. Running `text-inspect extracted.txt` alongside the policy check catches mixed-script words (`mixed-script-word`) and exits 1.
 
 ## Clean pasted text
 
@@ -315,8 +315,8 @@ Text copied from a PDF or a word processor can carry characters a field refuses,
 
 ```sh
 xclip -o -selection clipboard > pasted.txt
-text-inspect --policy prose@1 pasted.txt
-text-inspect clean --policy prose@1 --remove U+000C --replace U+0003=U+005D \
+text-inspect --policy prose pasted.txt
+text-inspect clean --policy prose --remove U+000C --replace U+0003=U+005D \
   -o cleaned.txt pasted.txt && xclip -i -selection clipboard cleaned.txt
 ```
 
@@ -399,30 +399,30 @@ It cannot catch what acts before zsh reads the paste. Ctrl+C still interrupts th
 
 ## Audit archival text
 
-Default `prose@1` omits `soft-hyphens@1`, `direction-marks@1`, `word-joiners@1` and `mixed-script-words@1`, and silently deletes paste debris, so an archive cannot rely on `prose@1` alone to witness raw invisible characters or catch lookalike letters. Check archival text against the pinned policy below, which starts from `prose@1` with `--refuse-hidden-deletions`, rejects those four rules, and restricts the repertoire to `latin-text@1`. Store and run the pinned `tp1:` string rather than the preset flags so upgrades cannot change its meaning.
+Default `prose` omits `soft-hyphens`, `direction-marks`, `word-joiners` and `mixed-script-words`, and silently deletes paste debris, so an archive cannot rely on `prose` alone to witness raw invisible characters or catch lookalike letters. Check archival text against the pinned policy below, which starts from `prose` with `--refuse-hidden-deletions`, rejects those four rules, and restricts the repertoire to `latin-text`. Store and run the pinned `tp1:` string rather than the preset flags so upgrades cannot change its meaning.
 
 ```sh
-text-inspect --print-policy-string --policy prose@1 --refuse-hidden-deletions \
-  --reject soft-hyphens@1 --reject direction-marks@1 --reject word-joiners@1 \
-  --reject mixed-script-words@1 --allow latin-text@1
+text-inspect --print-policy-string --policy prose --refuse-hidden-deletions \
+  --reject soft-hyphens --reject direction-marks --reject word-joiners \
+  --reject mixed-script-words --allow latin-text
 ```
 
-That prints this pinned policy string (19 rules, `latin-text@1`, under `u18.0.0-e18.0-cldr49-r1`):
+That prints this pinned policy string (19 rules, `latin-text`, under `u18.0r1`):
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:9dd415c549f9d645
+tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:5424e3fbb5f7b7b1
 ```
 
 - **Refuses a soft hyphen (U+00AD):**
 
   ```sh
-  PIN='tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:9dd415c549f9d645'
+  PIN='tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:5424e3fbb5f7b7b1'
   printf '%b' 'hand\u00ADbook\n' | text-inspect --policy-string "$PIN" -
   ```
 
   ```text
-  <stdin>: Selected checks (19 rules, latin-text@1): refused: 1 place
-  <stdin>:1:5: error[soft-hyphens@1]: U+00AD SOFT HYPHEN
+  <stdin>: Selected checks (19 rules, latin-text): refused: 1 place
+  <stdin>:1:5: error[soft-hyphens]: U+00AD SOFT HYPHEN
   ```
 
 - **Refuses Cyrillic U+0415 in `EU`:**
@@ -432,9 +432,9 @@ tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-
   ```
 
   ```text
-  <stdin>: Selected checks (19 rules, latin-text@1): refused: 2 places (rule matches: repertoire@1 1; mixed-script-words@1 1)
-  <stdin>:1:1: error[repertoire@1]: U+0415 CYRILLIC CAPITAL LETTER IE outside the selected repertoire; --allow cyrillic-text@1 adds Cyrillic, or accept any writing system
-  <stdin>:1:1: error[mixed-script-words@1]: U+0055 LATIN CAPITAL LETTER U (Latin) in a Cyrillic word
+  <stdin>: Selected checks (19 rules, latin-text): refused: 2 places (rule matches: repertoire 1; mixed-script-words 1)
+  <stdin>:1:1: error[repertoire]: U+0415 CYRILLIC CAPITAL LETTER IE outside the selected repertoire; --allow cyrillic-text adds Cyrillic, or accept any writing system
+  <stdin>:1:1: error[mixed-script-words]: U+0055 LATIN CAPITAL LETTER U (Latin) in a Cyrillic word
   ```
 
 - **Passes ordinary Finnish legal text (with thin-space U+2009 and section sign U+00A7):**
@@ -444,31 +444,31 @@ tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-
   ```
 
   ```text
-  <stdin>: Selected checks (19 rules, latin-text@1): requirements met
+  <stdin>: Selected checks (19 rules, latin-text): requirements met
   ```
 
-- **What stays repairing.** `--refuse-hidden-deletions` flips only the four repairs that delete default-ignorable or format (`Cf`) characters (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`, `word-joiners@1`). `cr@1`, `line-end-whitespace@1` and `non-nfc@1` stay repairing, and typographic spaces such as U+2009 THIN SPACE stay intact because `prose@1` does not enable `space-variants@1`. [Repair priority](../spec/core-1.md#repair-priority)
-- **Multilingual archives.** Repeat `--allow` for additional writing-system packs the archive actually holds (such as `greek-text@1` or `cyrillic-text@1`) and pin the resulting string; `mixed-script-words@1=reject` still refuses a Cyrillic U+0415 inside `EU` even when both packs are allowed.
+- **What stays repairing.** `--refuse-hidden-deletions` flips only the four repairs that delete default-ignorable or format (`Cf`) characters (`direction-marks`, `paste-debris`, `soft-hyphens`, `word-joiners`). `cr`, `line-end-whitespace` and `non-nfc` stay repairing, and typographic spaces such as U+2009 THIN SPACE stay intact because `prose` does not enable `space-variants`. [Repair priority](../spec/core-1.md#repair-priority)
+- **Multilingual archives.** Repeat `--allow` for additional writing-system packs the archive actually holds (such as `greek-text` or `cyrillic-text`) and pin the resulting string; `mixed-script-words=reject` still refuses a Cyrillic U+0415 inside `EU` even when both packs are allowed.
 - **Machine-readable audit logs.** Under `--format json`, `--format jsonl` or `--format sarif`, `review_note` appears on non-ingress refusals as well as passes and carries sorted warning reason IDs and counts, so a CI wrapper sees `replacement-character` alongside any other refusal in a single run. [Machine-readable output](inspector.md#machine-readable-output)
 
 ## Refuse a byte-order mark in sourced shell scripts and agent inputs
 
-`source@1` defaults to `bom=strip`, which refuses a leading U+FEFF only directly before `#!`. On a file without a shebang, such as a sourced shell script `env.sh`, `source@1` strips the leading U+FEFF and passes the file, while `bash` reads those three bytes as part of the first command name and fails with `command not found`. Raw-byte checks under `source@1` and checks of already-decoded strings also disagree on whether a leading U+FEFF is refused.
+`source` defaults to `bom=strip`, which refuses a leading U+FEFF only directly before `#!`. On a file without a shebang, such as a sourced shell script `env.sh`, `source` strips the leading U+FEFF and passes the file, while `bash` reads those three bytes as part of the first command name and fails with `command not found`. Raw-byte checks under `source` and checks of already-decoded strings also disagree on whether a leading U+FEFF is refused.
 
-Use `source@1:any:bom=text` (or `text-inspect --policy source@1 --bom text`) for shell scripts that may be sourced and for agent inputs:
+Use `source:any:bom=text` (or `text-inspect --policy source --bom text`) for shell scripts that may be sourced and for agent inputs:
 
 ```sh
 printf '\357\273\277export FOO=1\n' > env.sh
 bash -c 'source ./env.sh'
 # ./env.sh: line 1: <U+FEFF>export: command not found
 
-text-inspect --policy-string source@1:any:bom=text env.sh
+text-inspect --policy-string source:any:bom=text env.sh
 ```
 
 ```text
-env.sh: source@1, modified (reads a byte-order mark as text): refused: 1 place
-env.sh:1:1: error[invisibles@1]: U+FEFF ZERO WIDTH NO-BREAK SPACE
-  to check it with the byte-order mark read as the file's signature: text-inspect --policy-string source@1:any:bom=text --bom strip-encoded-signature env.sh
+env.sh: source, modified (reads a byte-order mark as text): refused: 1 place
+env.sh:1:1: error[invisibles]: U+FEFF ZERO WIDTH NO-BREAK SPACE
+  to check it with the byte-order mark read as the file's signature: text-inspect --policy-string source:any:bom=text --bom strip env.sh
 ```
 
-`text-inspect --policy source@1 --bom text env.sh` selects the same rule set. The preset `source@1` itself is unchanged.
+`text-inspect --policy source --bom text env.sh` selects the same rule set. The preset `source` itself is unchanged.

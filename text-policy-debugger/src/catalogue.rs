@@ -185,7 +185,7 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         write_str(out, entry.next_step)?;
         out.write_char('}')?;
     }
-    // What each `review@1` reason means and what to do about it, keyed by its reason ID.
+    // What each `review` reason means and what to do about it, keyed by its reason ID.
     out.write_str("],\"review_reasons\":[")?;
     for (idx, &reason) in review::Reason::ALL.iter().enumerate() {
         if idx > 0 {

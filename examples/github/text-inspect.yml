@@ -3,7 +3,7 @@
 # adds is annotated on that line as an error and fails the check; findings on lines it did not
 # touch are counted in one notice, with the command that shows them, and do not fail it. A file
 # the check could not read as text, such as one git diff records as binary, is named in a warning.
-# The policy is .text-policy as the base commit has it, else source@1, so a pull request cannot
+# The policy is .text-policy as the base commit has it, else source, so a pull request cannot
 # change the check that judges it. Guide: text-policy/docs/recipes.md#check-a-pull-request in
 # eliask/integrity.
 name: text-inspect
@@ -39,7 +39,7 @@ jobs:
           # after merge, and the lines the change adds to it are checked like any file's. The
           # base's copy goes to RUNNER_TEMP, outside the checkout; where the checkout's copy has
           # the same bytes, the check names that one, so the commands it prints run in a clone.
-          policy=source@1
+          policy=source
           if git cat-file -e "$BASE:.text-policy" 2>/dev/null; then
             policy="$RUNNER_TEMP/base.text-policy"
             git show "$BASE:.text-policy" > "$policy"

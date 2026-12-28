@@ -34,7 +34,7 @@ using BuilderPtr = std::unique_ptr<TpPolicyBuilder, BuilderDeleter>;
 using AdmissionPtr = std::unique_ptr<TpAdmission, AdmissionDeleter>;
 using InspectionPtr = std::unique_ptr<TpInspection, InspectionDeleter>;
 
-const std::string kEdition = "u18.0.0-e18.0-cldr49-r1";
+const std::string kEdition = "u18.0r1";
 
 void require(bool cond, const char* msg) {
     if (!cond) {
@@ -124,7 +124,7 @@ int main() {
 
     // The pinned string parses back to the same policy.
     const std::string pinned = policy_string(label.get());
-    require(pinned.rfind("tp1:u18.0.0-e18.0-cldr49-r1:any:", 0) == 0, "pinned string prefix");
+    require(pinned.rfind("tp1:u18.0r1:any:", 0) == 0, "pinned string prefix");
     TpPolicy* parsed_raw = nullptr;
     require(
         tp_policy_parse(bytes(pinned), pinned.size(), &parsed_raw, nullptr, nullptr) == TP_STATUS_OK,
@@ -132,7 +132,7 @@ int main() {
     const PolicyPtr parsed(parsed_raw);
     require(policy_string(parsed.get()) == pinned, "pinned string round trip");
 
-    // UTF-8 repairs under label@1.
+    // UTF-8 repairs under label.
     const std::string repair_input = "  hi e\xCC\x81  ";
     const AdmissionPtr repaired = admit(label.get(), repair_input, options);
     require(tp_admission_outcome(repaired.get()) == TP_OUTCOME_PASS, "label repair pass");
@@ -155,7 +155,7 @@ int main() {
         admission_json(lone.get()).find("\"error\":\"unpaired_high_surrogate\"") != std::string::npos,
         "lone surrogate refusal");
 
-    // Registered non-emoji variation sequences pass prose@1; an unregistered selector does not.
+    // Registered non-emoji variation sequences pass prose; an unregistered selector does not.
     for (const char* valid_vs : {"0\xEF\xB8\x80", "\xE3\x90\x82\xF3\xA0\x84\x80", "\xE2\x80\x98\xEF\xB8\x80"}) {
         require(
             tp_admission_outcome(admit(prose.get(), valid_vs, options).get()) == TP_OUTCOME_PASS,
@@ -165,7 +165,7 @@ int main() {
     require(tp_admission_outcome(bad_vs.get()) == TP_OUTCOME_REFUSE, "unregistered vs refuse");
     require(
         admission_json(bad_vs.get()).find("\"rule\":\"invisibles@1\"") != std::string::npos,
-        "unregistered vs violates invisibles@1");
+        "unregistered vs violates invisibles");
 
     // An output cap below the repaired text stops the call with no admission.
     tp_options_t short_output = options;

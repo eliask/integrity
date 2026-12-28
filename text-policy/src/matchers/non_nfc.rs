@@ -1,4 +1,4 @@
-//! `non-nfc@1`: stream-safe 64-scalar window with O(1) canonical-order + composition fallback
+//! `non-nfc`: stream-safe 64-scalar window with O(1) canonical-order + composition fallback
 //! for match-only callers, and metered `normalization_changes` replacement emission for repairs.
 
 use bounded_unicode::NormalizationScratch;
@@ -11,13 +11,13 @@ use crate::{Edition, Exhaustion, MatchKind};
 
 const NON_NFC_SMALL_CAP: usize = 64;
 
-/// Conservative trigger predicate for `non-nfc@1`.
+/// Conservative trigger predicate for `non-nfc`.
 #[inline]
 pub(crate) fn non_nfc_trigger(_edition: Edition, _scalar: char, facts: ScalarFacts) -> bool {
     !facts.props.is_nfc_starter_yes() || facts.props.can_compose_second()
 }
 
-/// Resumable match-only `RuleMachine` for `non-nfc@1`.
+/// Resumable match-only `RuleMachine` for `non-nfc`.
 ///
 /// Single `NFC_QC=Yes` starters never wake the machine (0 heap allocations on already-NFC text).
 /// Segments up to 64 scalars are checked with one reused metered buffer and

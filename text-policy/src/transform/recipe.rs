@@ -36,7 +36,7 @@ pub enum Selector {
     /// Each run of tag characters (U+E0001 and U+E0020..U+E007F) that is not a valid flag tag
     /// sequence, as one unit.
     InvalidTags,
-    /// What `invisibles@1` matches: format and default-ignorable characters that no context
+    /// What `invisibles` matches: format and default-ignorable characters that no context
     /// justifies. Joiners in their scripts, emoji sequences and registered variation sequences
     /// are kept, and so is a U+FEFF anywhere but at the start of the text, which can be an old
     /// no-break space or the signature of a joined file, and a joiner or zero-width space in a
@@ -109,13 +109,13 @@ pub enum Operation {
     /// Write the replacement in place of each match. Adjacent matches each get one.
     Replace(Selector, String),
     /// Replace each run of spaces holding two or more with one U+0020 SPACE. The spaces are
-    /// U+0020, the no-break and width spaces `space-variants@1` replaces and U+3000; a run also
+    /// U+0020, the no-break and width spaces `space-variants` replaces and U+3000; a run also
     /// takes in U+00AD, U+200B, U+200C, U+2060 and U+FEFF between them, which a policy's repairs
     /// delete there, so no repair leaves two spaces behind. It runs after every other operation
     /// of its recipe, so the result does not depend on where the recipe lists it.
     CollapseSpaces,
     /// Apply only the Unicode `<wide>` and `<narrow>` decomposition mappings, then NFC. U+3000
-    /// IDEOGRAPHIC SPACE stays, as `width-forms@1` lets it.
+    /// IDEOGRAPHIC SPACE stays, as `width-forms` lets it.
     FoldWidth,
     /// Apply NFKC: every compatibility mapping, then NFC. It folds ligatures, but also turns
     /// superscripts into plain digits, NO-BREAK SPACE into a space, `™` into `TM` and more.

@@ -1,4 +1,4 @@
-//! Inspect bytes, measure text, apply a `core@1` publication policy, or compare originals.
+//! Inspect bytes, measure text, apply a `core` publication policy, or compare originals.
 #![forbid(unsafe_code)]
 #![cfg_attr(all(target_arch = "wasm32", target_os = "unknown"), no_main)]
 #![cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -431,7 +431,7 @@ struct Args {
 
 impl Args {
     /// Input cap for streaming operations: explicit `--input-bytes` when set; otherwise
-    /// `u32::MAX` for `inspect` (`review@1` uses 32-bit spans) and unbounded for `measure` and
+    /// `u32::MAX` for `inspect` (`review` uses 32-bit spans) and unbounded for `measure` and
     /// policy checks.
     const fn stream_input_limit(&self, is_inspect: bool) -> u64 {
         match self.explicit_input_bytes {
@@ -509,6 +509,13 @@ enum Check {
 }
 
 impl Check {
+    fn edition(&self) -> Edition {
+        match self {
+            Self::Inspect(edition) | Self::Measure(edition) | Self::Target(_, edition) => *edition,
+            Self::Policy { policy, .. } => policy.edition(),
+        }
+    }
+
     const fn operation(&self) -> &'static str {
         match self {
             Self::Inspect(_) => "inspect",
@@ -677,7 +684,8 @@ fn not_installed(id: &str) -> String {
     )
 }
 
-/// The edition named by `--edition`, or the newest edition this build installs. An edition the
+/// The edition named by `--edition`, or the newest edition this build installs. Typed selectors
+/// (`u18`, `u18.0`, `u18.0r1`) resolve to the latest matching installed edition. An edition the
 /// build does not install is an error, never replaced by another.
 fn select_edition(id: Option<&OsStr>) -> Result<Edition, CliError> {
     let Some(raw) = id else {
@@ -686,7 +694,7 @@ fn select_edition(id: Option<&OsStr>) -> Result<Edition, CliError> {
     };
     let text = raw.to_string_lossy();
     raw.to_str()
-        .and_then(Edition::from_id)
+        .and_then(Edition::resolve)
         .ok_or_else(|| CliError::edition(&text, not_installed(&text)))
 }
 
@@ -818,14 +826,10 @@ fn edit_distance(a: &str, b: &str) -> usize {
 fn closest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     let word = word.to_ascii_lowercase();
     let letters = word.trim_start_matches('-').len();
-    // An ID without its version: `mixed-script@1` names the start of `mixed-script-words@1`.
-    let stem = |id: &str| id.split('@').next().unwrap_or(id).to_owned();
-    let word_stem = stem(&word);
     candidates
         .into_iter()
         .filter_map(|candidate| {
-            let prefix = candidate.starts_with(word.as_str())
-                || (word.contains('@') && stem(candidate).starts_with(word_stem.as_str()));
+            let prefix = candidate.starts_with(word.as_str());
             let distance = if letters >= 3 && prefix {
                 0
             } else {
@@ -915,7 +919,7 @@ fn missing_value(option: &str) -> String {
         "--allow" => "a pack ID or scalar span (uXXXX or uXXXX..uYYYY)",
         "--reject" | "--repair" | "--permit" => "a rule ID",
         "--limit" => "UNIT=BOUND",
-        "--bom" => "text or strip-encoded-signature",
+        "--bom" => "text or strip",
         "--remove" => "a selector, such as U+0003 or controls",
         "--replace" => "SELECTOR=WITH, such as U+2028=LF",
         _ => "a number",
@@ -937,10 +941,28 @@ fn list_or(items: &[&str]) -> String {
     }
 }
 
+fn is_positive_version(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    bytes.next().is_some_and(|b| matches!(b, b'1'..=b'9')) && bytes.all(|b| b.is_ascii_digit())
+}
+
 fn parse_rule(option: &str, value: &OsStr) -> Result<RuleId, String> {
     let id = value.to_str().unwrap_or_default();
-    id.parse::<RuleId>().map_err(|_| {
-        let suggestion = did_you_mean(id, RuleId::ALL.iter().map(RuleId::as_str));
+    RuleId::resolve(id).ok_or_else(|| {
+        if let Some((family, ver)) = id.split_once('@')
+            && is_positive_version(ver)
+            && let Some(latest) = RuleId::resolve(family)
+        {
+            return invalid_value(
+                option,
+                value,
+                format!(
+                    "rule version {id} is not available in this build (available: {})",
+                    latest.as_str()
+                ),
+            );
+        }
+        let suggestion = did_you_mean(id, RuleId::ALL.iter().map(RuleId::family));
         invalid_value(
             option,
             value,
@@ -981,17 +1003,34 @@ fn parse_allow_scalar(text: &str) -> Result<char, String> {
 
 fn parse_allow(value: &OsStr) -> Result<AllowItem, String> {
     let text = value.to_str().ok_or_else(|| {
-        let ids: Vec<&str> = PackId::ALL.iter().map(PackId::as_str).collect();
+        let ids: Vec<&str> = PackId::ALL.iter().map(PackId::family).collect();
         invalid_value(
             "--allow",
             value,
             format!("expected {} or uXXXX[..uYYYY]", list_or(&ids)),
         )
     })?;
-    if let Ok(pack) = text.parse::<PackId>() {
+    if let Some(pack) = PackId::resolve(text) {
         return Ok(AllowItem::Pack(pack));
     }
-    if text.starts_with('u') && !text.contains('@') {
+    if let Some((family, ver)) = text.split_once('@')
+        && is_positive_version(ver)
+        && let Some(latest) = PackId::resolve(family)
+    {
+        return Err(invalid_value(
+            "--allow",
+            value,
+            format!(
+                "pack version {text} is not available in this build (available: {})",
+                latest.as_str()
+            ),
+        ));
+    }
+    if text.contains("..")
+        || text.strip_prefix('u').is_some_and(|rest| {
+            !rest.is_empty() && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    {
         let span = if let Some((lo_s, hi_s)) = text.split_once("..") {
             let lo = parse_allow_scalar(lo_s).map_err(|e| invalid_value("--allow", value, e))?;
             let hi = parse_allow_scalar(hi_s).map_err(|e| invalid_value("--allow", value, e))?;
@@ -1003,7 +1042,7 @@ fn parse_allow(value: &OsStr) -> Result<AllowItem, String> {
         };
         return Ok(AllowItem::Span(span));
     }
-    let ids: Vec<&str> = PackId::ALL.iter().map(PackId::as_str).collect();
+    let ids: Vec<&str> = PackId::ALL.iter().map(PackId::family).collect();
     let suggestion = did_you_mean(text, ids.iter().copied());
     Err(invalid_value(
         "--allow",
@@ -1176,7 +1215,7 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
     let message = match error.kind() {
         _ if text.is_empty() => format!(
             "invalid {what}: it is empty; expected a pinned tp1: string or a short form such as \
-             prose@1:any"
+             prose:any"
         ),
         PolicyStringErrorKind::UnsupportedEdition => {
             let id = String::from_utf8_lossy(token);
@@ -1239,7 +1278,7 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
                 span.start, span.end
             )
         }
-        // A misspelled action, as `emoji@1=rejet`.
+        // A misspelled action, as `emoji=rejet`.
         kind @ PolicyStringErrorKind::InvalidSyntax { expected }
             if expected.contains("reject") && !token.is_empty() =>
         {
@@ -1250,11 +1289,22 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
             format!("invalid {what}: {kind} {}{suggestion}", at(token))
         }
         PolicyStringErrorKind::UnknownId => {
-            let ids = PresetId::ALL
-                .iter()
-                .map(PresetId::as_str)
-                .chain(RuleId::ALL.iter().map(RuleId::as_str))
-                .chain(PackId::ALL.iter().map(PackId::as_str));
+            let pinned = text.starts_with(b"tp1:");
+            let ids: Vec<&str> = if pinned {
+                PresetId::ALL
+                    .iter()
+                    .map(PresetId::as_str)
+                    .chain(RuleId::ALL.iter().map(RuleId::as_str))
+                    .chain(PackId::ALL.iter().map(PackId::as_str))
+                    .collect()
+            } else {
+                PresetId::ALL
+                    .iter()
+                    .map(PresetId::family)
+                    .chain(RuleId::ALL.iter().map(RuleId::family))
+                    .chain(PackId::ALL.iter().map(PackId::family))
+                    .collect()
+            };
             let suggestion = did_you_mean(&String::from_utf8_lossy(token), ids);
             format!(
                 "invalid {what}: {} {}{suggestion}",
@@ -1267,22 +1317,22 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
             let at = settings_colon(text).unwrap_or_default();
             format!(
                 "invalid {what}: settings are joined by commas, not colons, but a colon joins two \
-                 at byte {at}; write prose@1:any:emoji@1=reject,bidi-controls@1=reject"
+                 at byte {at}; write prose:any:emoji=reject,bidi-controls=reject"
             )
         }
-        // A second repertoire section, as `prose@1:latin-text@1:greek-text@1`.
+        // A second repertoire section, as `prose:latin-text:greek-text`.
         PolicyStringErrorKind::InvalidSyntax { expected }
             if expected.contains("KEY=VALUE")
-                && std::str::from_utf8(token).is_ok_and(|id| id.parse::<PackId>().is_ok()) =>
+                && std::str::from_utf8(token).is_ok_and(|id| PackId::resolve(id).is_some()) =>
         {
             format!(
                 "invalid {what}: {} {} is a second repertoire section; join packs with +, as \
-                 latin-text@1+greek-text@1",
+                 latin-text+greek-text",
                 String::from_utf8_lossy(token),
                 at(token)
             )
         }
-        // A setting the base already has, as `prose@1:any:cr@1=repair`.
+        // A setting the base already has, as `prose:any:cr=repair`.
         kind @ PolicyStringErrorKind::RedundantSetting if !text.starts_with(b"tp") => {
             format!(
                 "invalid {what}: {kind} {}: the start already has that action, and a short form \
@@ -1304,7 +1354,7 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
             format!(
                 "invalid {what}: {kind} {}; a short form is PRESET:REPERTOIRE:SETTINGS in that \
                  order, with packs joined by + and settings by commas, as in \
-                 prose@1:latin-text@1:emoji@1=reject,bidi-controls@1=reject",
+                 prose:latin-text:emoji=reject,bidi-controls=reject",
                 at(token)
             )
         }
@@ -1374,9 +1424,15 @@ fn policy_file_line(bytes: &[u8]) -> Result<(usize, &[u8]), String> {
 /// string than as a path: a policy string or short form, a versioned ID such as `prose@2`, or a
 /// bare word such as `prose`. `None` for what looks like a path.
 fn not_a_policy_file(text: &str) -> Option<String> {
-    let ids: Vec<&str> = PresetId::ALL.iter().map(PresetId::as_str).collect();
+    let ids: Vec<&str> = PresetId::ALL.iter().map(PresetId::family).collect();
     let first = text.split(':').next().unwrap_or_default();
-    if text.contains(':') && (first.starts_with("tp") || first == "any" || looks_like_id(first)) {
+    if text.contains(':')
+        && (first.starts_with("tp")
+            || first == "any"
+            || PresetId::resolve(first).is_some()
+            || PackId::resolve(first).is_some()
+            || looks_like_id(first))
+    {
         return Some(
             "a policy string, not a preset or a file; give it with --policy-string".to_owned(),
         );
@@ -1386,17 +1442,16 @@ fn not_a_policy_file(text: &str) -> Option<String> {
     if !looks_like_id(text) && !word {
         return None;
     }
-    let names = ids.iter().map(|id| id.split('@').next().unwrap_or(id));
-    let suggestion = match did_you_mean(text, ids.iter().copied()) {
-        found if !found.is_empty() => found,
-        _ => closest(text, names).map_or_else(String::new, |name| {
-            let id = ids
-                .iter()
-                .find(|id| id.starts_with(&format!("{name}@")))
-                .unwrap_or(&name);
-            format!("; did you mean {id}?")
-        }),
-    };
+    if let Some((family, ver)) = text.split_once('@')
+        && is_positive_version(ver)
+        && let Some(latest) = PresetId::resolve(family)
+    {
+        return Some(format!(
+            "preset version {text} is not available in this build (available: {})",
+            latest.as_str()
+        ));
+    }
+    let suggestion = did_you_mean(text, ids.iter().copied());
     Some(format!(
         "not a preset{suggestion} (presets: {}) and no file of that name",
         list_or(&ids)
@@ -1833,7 +1888,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 }
                 selectors.base = Some(if option == "--policy-string" {
                     Base::String(value)
-                } else if let Some(preset) = value.to_str().and_then(PresetId::from_id) {
+                } else if let Some(preset) = value.to_str().and_then(PresetId::resolve) {
                     Base::Preset(preset)
                 } else {
                     if let Some(why) = value
@@ -1873,14 +1928,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 once(selectors.bom.is_some())?;
                 selectors.bom = Some(match value.to_str() {
                     Some("text") => BomMode::Text,
-                    Some("strip-encoded-signature") => BomMode::StripEncodedSignature,
+                    Some("strip") => BomMode::StripEncodedSignature,
                     _ => {
-                        return Err(invalid_value(
-                            option,
-                            &value,
-                            "expected text or strip-encoded-signature",
-                        )
-                        .into());
+                        return Err(invalid_value(option, &value, "expected text or strip").into());
                     }
                 });
             }
@@ -1898,8 +1948,10 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                     Some(&(_, used)) if used == action => {}
                     Some(&(_, used)) => {
                         return Err(format!(
-                            "--{} {rule} and {option} {rule} contradict each other; give one",
-                            used.as_str()
+                            "--{} {} and {option} {} contradict each other; give one",
+                            used.as_str(),
+                            rule.family(),
+                            rule.family(),
                         )
                         .into());
                     }
@@ -2047,7 +2099,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             let example = word
                 .to_str()
                 .filter(|word| looks_like_id(word))
-                .unwrap_or("prose@1");
+                .unwrap_or("prose");
             return Err(format!(
                 "--print-policy-string takes no input path or operation; give the policy with \
                  --policy or --policy-string, as text-inspect --print-policy-string --policy {}",
@@ -2121,13 +2173,13 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
     if options.changed_lines.is_some() {
         let refused = if !operation.is_empty() {
             Some(format!(
-                "applies to a policy check, not {operation}: text-inspect --policy source@1 \
+                "applies to a policy check, not {operation}: text-inspect --policy source \
                  --changed-lines DIFF"
             ))
         } else if !has_policy {
             Some(
                 "needs a policy, since it reports what a policy refuses on the lines the diff \
-                 adds: text-inspect --policy source@1 --changed-lines DIFF"
+                 adds: text-inspect --policy source --changed-lines DIFF"
                     .to_owned(),
             )
         } else if !paths.is_empty() || files_from.is_some() {
@@ -2360,7 +2412,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             {
                 let word = first.to_str().unwrap_or_default();
                 // A preset where the operation goes: the policy needs its option.
-                if PresetId::from_id(word).is_some() {
+                if PresetId::resolve(word).is_some() {
                     return Err(format!(
                         "{} is a preset, not an operation; give it with --policy: text-inspect \
                          --policy {word} FILE...",
@@ -3704,7 +3756,7 @@ fn review_note_from_outcome(
 }
 
 /// Returns `true` iff every byte in `bytes` belongs to `{TAB, LF, 0x20..=0x7E}` or forms a
-/// complete `CR LF` pair (carrying a trailing `CR` in `prev_cr`). On such text, `review@1`
+/// complete `CR LF` pair (carrying a trailing `CR` in `prev_cr`). On such text, `review`
 /// guarantees zero class 1..=4 warnings (only typography/layout classes 5..=6 can match).
 fn is_review_warning_free_ascii(bytes: &[u8], prev_cr: &mut bool) -> bool {
     let mut start = 0usize;
@@ -3936,7 +3988,9 @@ fn run_admission_maybe_stream(
     stdout: Option<&mut Stdout>,
     read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
-    let head = Head::labelled("admit", label, Status::Pass).with_display(&source.display);
+    let head = Head::labelled("admit", label, Status::Pass)
+        .with_edition(policy.edition())
+        .with_display(&source.display);
     let input_limit = args.stream_input_limit(false);
     let opened = open_and_read_first(
         source,
@@ -4004,7 +4058,9 @@ fn run_admission_stream(
     mut opened: OpenedStream,
     read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
-    let head = Head::labelled("admit", label, Status::Pass).with_display(&source.display);
+    let head = Head::labelled("admit", label, Status::Pass)
+        .with_edition(policy.edition())
+        .with_display(&source.display);
     let input_limit = args.stream_input_limit(false);
     let output_limit = args.stream_output_limit();
     let stream_opts = args.stream_options().with_output_bytes(
@@ -4474,7 +4530,8 @@ fn run_admission_stream(
             std::fmt::Write::write_str(out, &line).unwrap_or(());
         } else if args.format.json() {
             let line = format!(
-                "{{\"schema\":{SCHEMA},\"operation\":\"admit\",\"outcome\":\"refuse\",\"exit\":1,\"error\":{{\"kind\":\"policy\",\"message\":\"{msg}\"}}}}\n"
+                "{{\"schema\":{SCHEMA},\"operation\":\"admit\",\"edition\":\"{}\",\"outcome\":\"refuse\",\"exit\":1,\"error\":{{\"kind\":\"policy\",\"message\":\"{msg}\"}}}}\n",
+                policy.edition().id()
             );
             std::fmt::Write::write_str(out, &line).unwrap_or(());
             msg.clear();
@@ -4669,7 +4726,9 @@ fn run_admission_whole(
     preloaded: Option<(&[u8], Option<write::Identity>)>,
 ) -> Result<Checked, Failure> {
     let operation = if recipe.is_some() { "clean" } else { "admit" };
-    let head = Head::labelled(operation, label, Status::Pass).with_display(&source.display);
+    let head = Head::labelled(operation, label, Status::Pass)
+        .with_edition(policy.edition())
+        .with_display(&source.display);
     let (input, identity): (std::borrow::Cow<'_, [u8]>, Option<write::Identity>) = match preloaded {
         Some((bytes, id)) => (std::borrow::Cow::Borrowed(bytes), id),
         None => match args.writing {
@@ -5262,7 +5321,7 @@ fn suggest(
             words.push(arg.as_encoded_bytes().to_vec());
         }
         if suggestion.ingress() == Some(BomMode::StripEncodedSignature) {
-            words.extend([b"--bom".to_vec(), b"strip-encoded-signature".to_vec()]);
+            words.extend([b"--bom".to_vec(), b"strip".to_vec()]);
         }
         // The input options, so the command reads the input as the check did.
         words.extend(args.input_words());
@@ -5322,7 +5381,7 @@ fn suggest(
                     words.push(arg.as_encoded_bytes().to_vec());
                 }
                 if suggestion.ingress() == Some(BomMode::StripEncodedSignature) {
-                    words.extend([b"--bom".to_vec(), b"strip-encoded-signature".to_vec()]);
+                    words.extend([b"--bom".to_vec(), b"strip".to_vec()]);
                 }
                 words.extend(args.input_words());
                 if prior.is_some() {
@@ -5376,7 +5435,7 @@ fn suggest(
     })
 }
 
-/// Review what in `file` deserves attention: `review@1` over the file as it is.
+/// Review what in `file` deserves attention: `review` over the file as it is.
 /// Inputs <= 64 KiB use the whole-buffer report; inputs > 64 KiB stream in constant memory.
 fn run_review(
     out: &mut render::Output,
@@ -5385,7 +5444,9 @@ fn run_review(
     edition: Edition,
     read_buf: &mut Vec<u8>,
 ) -> Result<Checked, Failure> {
-    let head = Head::file("inspect", Status::Clear).with_display(&source.display);
+    let head = Head::file("inspect", Status::Clear)
+        .with_edition(edition)
+        .with_display(&source.display);
     let input_limit = args.stream_input_limit(true);
     let mut opened = open_and_read_first(source, input_limit, false, read_buf)?;
     if opened.over_limit {
@@ -5696,7 +5757,9 @@ fn run_measure(
     edition: Edition,
     read_buf: &mut Vec<u8>,
 ) -> Result<Status, Failure> {
-    let head = Head::plain("measure", Status::Pass).with_display(&source.display);
+    let head = Head::plain("measure", Status::Pass)
+        .with_edition(edition)
+        .with_display(&source.display);
     let input_limit = args.stream_input_limit(false);
     let mut opened = open_and_read_first(source, input_limit, false, read_buf)?;
     if opened.over_limit {
@@ -5868,7 +5931,9 @@ fn run_target(
     direction: terminal::Direction,
     edition: Edition,
 ) -> Result<Checked, Failure> {
-    let head = Head::labelled("target", direction.id(), Status::Pass).with_display(&source.display);
+    let head = Head::labelled("target", direction.id(), Status::Pass)
+        .with_edition(edition)
+        .with_display(&source.display);
     let bytes = source.read(input_cap(args.caps))?;
     match admit(bytes.len(), args.caps) {
         Ok(()) => {
@@ -6422,9 +6487,16 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         Failure::Input(problem) => problem.into(),
         Failure::Skipped(message) => CliError::io(message),
     };
+    let edition = check.edition();
     if envelope {
         stdout
-            .write_buffered(format!("{{\"schema\":{SCHEMA},\"results\":[").as_bytes())
+            .write_buffered(
+                format!(
+                    "{{\"schema\":{SCHEMA},\"edition\":\"{}\",\"results\":[",
+                    edition.id()
+                )
+                .as_bytes(),
+            )
             .map_err(fatal)?;
     }
     if sarif {
@@ -6440,10 +6512,6 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         && (changed.as_ref().is_some_and(|c| c.len() > 1)
             || (changed.is_none() && (args.inputs.list.is_some() || args.inputs.paths.len() > 1)));
 
-    let edition = match check {
-        Check::Inspect(edition) | Check::Measure(edition) | Check::Target(_, edition) => *edition,
-        Check::Policy { policy, .. } => policy.edition(),
-    };
     shown::use_edition(edition);
     let mut stopped: Option<CliError> = None;
 
@@ -7057,6 +7125,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             exit,
             stopped.as_ref().map(|error| error.message.as_str()),
             &tally.sarif_rules,
+            Some(edition),
         );
         let mut plain = String::new();
         let _ = render::sarif_end(
@@ -7064,6 +7133,7 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
             exit,
             stopped.as_ref().map(|error| error.message.as_str()),
             &[],
+            Some(edition),
         );
         let fits =
             args.is_batch() || tally.sarif_bytes + end.len() + ended.len() <= args.report_bytes;
@@ -7338,8 +7408,15 @@ fn report_error(format: Format, error: &CliError, stdout: Option<&mut Stdout>) {
         let _ = if format.json() {
             render::error_document(&mut doc, error)
         } else if format == Format::Sarif {
-            render::sarif_head(&mut doc)
-                .and_then(|()| render::sarif_end(&mut doc, error.exit, Some(&error.message), &[]))
+            render::sarif_head(&mut doc).and_then(|()| {
+                render::sarif_end(
+                    &mut doc,
+                    error.exit,
+                    Some(&error.message),
+                    &[],
+                    Edition::newest(),
+                )
+            })
         } else {
             diagnostic::github_error(&mut doc, None, &format!("text-inspect: {message}"))
         };

@@ -1,4 +1,4 @@
-//! Consolidated `core@1` rule, pipeline, resource cap, and boundary tests.
+//! Consolidated `core` rule, pipeline, resource cap, and boundary tests.
 #![forbid(unsafe_code)]
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
@@ -45,26 +45,26 @@ const OUTER_WHITESPACE: &[char] = &[
 ];
 
 const ALL_REPAIRS: [RuleId; 11] = [
-    RuleId::CR_V1,
-    RuleId::SOFT_HYPHENS_V1,
-    RuleId::DIRECTION_MARKS_V1,
-    RuleId::PASTE_DEBRIS_V1,
-    RuleId::WORD_JOINERS_V1,
-    RuleId::SPACE_VARIANTS_V1,
-    RuleId::HYPHEN_VARIANTS_V1,
-    RuleId::LINE_END_WHITESPACE_V1,
-    RuleId::OUTER_WHITESPACE_V1,
-    RuleId::LATIN_LIGATURES_V1,
-    RuleId::NON_NFC_V1,
+    RuleId::CR,
+    RuleId::SOFT_HYPHENS,
+    RuleId::DIRECTION_MARKS,
+    RuleId::PASTE_DEBRIS,
+    RuleId::WORD_JOINERS,
+    RuleId::SPACE_VARIANTS,
+    RuleId::HYPHEN_VARIANTS,
+    RuleId::LINE_END_WHITESPACE,
+    RuleId::OUTER_WHITESPACE,
+    RuleId::LATIN_LIGATURES,
+    RuleId::NON_NFC,
 ];
 
-/// A policy under `Edition::U18_0_2026` with an unrestricted repertoire and these rule actions,
+/// A policy under `Edition::U18` with an unrestricted repertoire and these rule actions,
 /// set in the order given.
 fn unrestricted_policy(actions: impl IntoIterator<Item = (RuleId, Action)>) -> Policy {
     actions
         .into_iter()
         .fold(
-            PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted()),
+            PolicyBuilder::new(Edition::U18).repertoire(Repertoire::unrestricted()),
             |builder, (rule, action)| builder.action(rule, action),
         )
         .build()
@@ -120,7 +120,7 @@ fn refuse<'a>(policy: &Policy, input: impl Into<Input<'a>>) -> Refused {
     refuse_with(policy, input, &FULL.with_diagnostic(true))
 }
 
-/// Each kept violation as `SUBJECT LOCATION`, such as `controls@1 E[0,1)`. A repair conflict adds
+/// Each kept violation as `SUBJECT LOCATION`, such as `controls E[0,1)`. A repair conflict adds
 /// its cause after the rule, and a limit its bound and actual length: `bytes:max=6:8 field`.
 fn witnesses(refused: &Refused) -> Vec<String> {
     refused
@@ -129,16 +129,16 @@ fn witnesses(refused: &Refused) -> Vec<String> {
         .map(|violation| {
             let subject = match *violation.reason() {
                 Reason::InvalidEncoding(_) => "encoding".to_owned(),
-                Reason::Rule { id, .. } => id.as_str().to_owned(),
-                Reason::OutsideRepertoire { .. } => "repertoire@1".to_owned(),
+                Reason::Rule { id, .. } => id.family().to_owned(),
+                Reason::OutsideRepertoire { .. } => "repertoire".to_owned(),
                 Reason::RepairConflict {
                     id,
                     cause: ConflictCause::StillMatches,
-                } => format!("{id} still-matches"),
+                } => format!("{} still-matches", id.family()),
                 Reason::RepairConflict {
                     id,
                     cause: ConflictCause::ChangesGraphemeSegmentation,
-                } => format!("{id} segmentation"),
+                } => format!("{} segmentation", id.family()),
                 Reason::Limit {
                     unit,
                     direction,
@@ -194,9 +194,9 @@ fn exact(start: usize, end: usize) -> Place {
 /// Latin, Greek and Cyrillic.
 fn european() -> PackSet {
     PackSet::new([
-        PackId::LATIN_TEXT_V1,
-        PackId::GREEK_TEXT_V1,
-        PackId::CYRILLIC_TEXT_V1,
+        PackId::LATIN_TEXT,
+        PackId::GREEK_TEXT,
+        PackId::CYRILLIC_TEXT,
     ])
     .unwrap()
 }
@@ -204,7 +204,7 @@ fn european() -> PackSet {
 fn scalar_kind(scalar: char) -> MatchKind {
     MatchKind::Scalar {
         scalar,
-        classes: Edition::U18_0_2026.classes(scalar),
+        classes: Edition::U18.classes(scalar),
     }
 }
 
@@ -233,7 +233,7 @@ impl Meter for NoopMeter {
 
 fn clusters(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    Edition::U18_0_2026
+    Edition::U18
         .unicode()
         .grapheme_clusters(text, true, |start, cluster| {
             out.push(start..start + cluster.len());
@@ -332,7 +332,7 @@ fn independent_cr_matches(input: &str) -> Vec<Range<usize>> {
 }
 
 fn is_se_asian_zwsp_context(prev: Option<char>, rest: &str) -> bool {
-    let edition = Edition::U18_0_2026.unicode();
+    let edition = Edition::U18.unicode();
     let se_asian = edition
         .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
         .unwrap();
@@ -383,7 +383,7 @@ fn independent_scalar_matches(input: &str, pred: impl Fn(char) -> bool) -> Vec<R
         .collect()
 }
 
-/// The width spaces, and each U+3000 that `nonstandard-separators@1` reports outside CJK text.
+/// The width spaces, and each U+3000 that `nonstandard-separators` reports outside CJK text.
 fn independent_space_variants(input: &str) -> Vec<Range<usize>> {
     let mut spans = independent_scalar_matches(input, |c| {
         matches!(
@@ -392,7 +392,7 @@ fn independent_space_variants(input: &str) -> Vec<Range<usize>> {
         )
     });
     spans.extend(
-        inspected_matches(RuleId::NONSTANDARD_SEPARATORS_V1, input)
+        inspected_matches(RuleId::NONSTANDARD_SEPARATORS, input)
             .into_iter()
             .filter(|(_, kind)| *kind == MatchKind::IdeographicSpaceContext)
             .map(|(span, _)| span),
@@ -410,7 +410,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             .collect()
     };
 
-    if rule == RuleId::CR_V1 {
+    if rule == RuleId::CR {
         return independent_cr_matches(input)
             .into_iter()
             .map(|r| {
@@ -423,7 +423,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             })
             .collect();
     }
-    if rule == RuleId::LINE_BREAKS_V1 {
+    if rule == RuleId::LINE_BREAKS {
         let mut out = Vec::new();
         let mut i = 0;
         let bytes = input.as_bytes();
@@ -444,7 +444,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
         }
         return out;
     }
-    if rule == RuleId::PASTE_DEBRIS_V1 {
+    if rule == RuleId::PASTE_DEBRIS {
         return independent_paste_debris_matches(input)
             .into_iter()
             .map(|r| {
@@ -453,7 +453,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             })
             .collect();
     }
-    if rule == RuleId::SPACE_VARIANTS_V1 {
+    if rule == RuleId::SPACE_VARIANTS {
         return independent_space_variants(input)
             .into_iter()
             .map(|r| {
@@ -462,19 +462,19 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             })
             .collect();
     }
-    if rule == RuleId::HYPHEN_VARIANTS_V1 {
+    if rule == RuleId::HYPHEN_VARIANTS {
         return scalar_findings(|c| matches!(c, '\u{2010}' | '\u{2011}'));
     }
-    if rule == RuleId::SOFT_HYPHENS_V1 {
+    if rule == RuleId::SOFT_HYPHENS {
         return scalar_findings(|c| c == '\u{00AD}');
     }
-    if rule == RuleId::LINE_END_WHITESPACE_V1 {
+    if rule == RuleId::LINE_END_WHITESPACE {
         return independent_line_ends(input)
             .into_iter()
             .map(|r| (r, MatchKind::LineEndWhitespace))
             .collect();
     }
-    if rule == RuleId::OUTER_WHITESPACE_V1 {
+    if rule == RuleId::OUTER_WHITESPACE {
         let white_space = |c| OUTER_WHITESPACE.contains(&c);
         let start = input.len() - input.trim_start_matches(white_space).len();
         let end = input.trim_end_matches(white_space).len().max(start);
@@ -484,7 +484,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             .map(|r| (r, MatchKind::OuterWhitespace))
             .collect();
     }
-    if rule == RuleId::REPEATED_SPACES_V1 {
+    if rule == RuleId::REPEATED_SPACES {
         let scalars: Vec<_> = input.char_indices().collect();
         return scalars
             .chunk_by(|&(_, a), &(_, b)| HORIZONTAL.contains(&a) == HORIZONTAL.contains(&b))
@@ -496,11 +496,11 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             })
             .collect();
     }
-    if rule == RuleId::CONTROLS_V1 {
-        return scalar_findings(|c| Edition::U18_0_2026.classes(c).contains(Class::Control));
+    if rule == RuleId::CONTROLS {
+        return scalar_findings(|c| Edition::U18.classes(c).contains(Class::Control));
     }
-    if rule == RuleId::SOURCE_CONTROLS_V1 {
-        // As controls-except-tab-lf@1, less each form feed that is its line's only character.
+    if rule == RuleId::SOURCE_CONTROLS {
+        // As controls-except-tab-lf, less each form feed that is its line's only character.
         let lines: Vec<Range<usize>> = {
             let mut lines = Vec::new();
             let mut start = 0;
@@ -519,12 +519,12 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
                 line.start == at && (text == "\u{000C}" || text == "\u{000C}\r")
             })
         };
-        return independent_rule_matches(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, input)
+        return independent_rule_matches(RuleId::CONTROLS_EXCEPT_TAB_LF, input)
             .into_iter()
             .filter(|(range, _)| !(input[range.clone()] == *"\u{000C}" && alone(range.start)))
             .collect();
     }
-    if rule == RuleId::CONTROLS_EXCEPT_TAB_LF_V1 {
+    if rule == RuleId::CONTROLS_EXCEPT_TAB_LF {
         let mut out = Vec::new();
         let mut i = 0;
         let bytes = input.as_bytes();
@@ -534,28 +534,26 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
                 i += 2;
                 continue;
             }
-            if Edition::U18_0_2026.classes(ch).contains(Class::Control)
-                && !matches!(ch, '\t' | '\n')
-            {
+            if Edition::U18.classes(ch).contains(Class::Control) && !matches!(ch, '\t' | '\n') {
                 out.push((i..i + ch.len_utf8(), scalar_kind(ch)));
             }
             i += ch.len_utf8();
         }
         return out;
     }
-    if rule == RuleId::BIDI_CONTROLS_V1 {
+    if rule == RuleId::BIDI_CONTROLS {
         return scalar_findings(|c| {
-            Edition::U18_0_2026.classes(c).contains(Class::BidiControl)
+            Edition::U18.classes(c).contains(Class::BidiControl)
                 && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}')
         });
     }
-    if rule == RuleId::DIRECTION_MARKS_V1 {
+    if rule == RuleId::DIRECTION_MARKS {
         return scalar_findings(|c| matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}'));
     }
-    if rule == RuleId::OBJECT_REPLACEMENTS_V1 {
+    if rule == RuleId::OBJECT_REPLACEMENTS {
         return scalar_findings(|c| c == '\u{FFFC}');
     }
-    if rule == RuleId::BLANK_SUBSTITUTES_V1 {
+    if rule == RuleId::BLANK_SUBSTITUTES {
         // The blank glyphs, by the writing that uses each: Braille, Egyptian hieroglyphs and
         // musical notation.
         #[derive(Clone, Copy, PartialEq)]
@@ -610,22 +608,22 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
         }
         return out;
     }
-    if rule == RuleId::PRIVATE_USE_V1 {
-        return scalar_findings(|c| Edition::U18_0_2026.classes(c).contains(Class::PrivateUse));
+    if rule == RuleId::PRIVATE_USE {
+        return scalar_findings(|c| Edition::U18.classes(c).contains(Class::PrivateUse));
     }
-    if rule == RuleId::UNASSIGNED_V1 {
+    if rule == RuleId::UNASSIGNED {
         return scalar_findings(|c| {
-            let cl = Edition::U18_0_2026.classes(c);
+            let cl = Edition::U18.classes(c);
             cl.contains(Class::Unassigned) || cl.contains(Class::Noncharacter)
         });
     }
-    if rule == RuleId::NON_NFC_V1 {
+    if rule == RuleId::NON_NFC {
         let nfc: String = input.nfc().collect();
         if nfc == input {
             return Vec::new();
         }
         let mut out = Vec::new();
-        Edition::U18_0_2026
+        Edition::U18
             .unicode()
             .normalization_changes(input, true, &mut NoopMeter, |change, _| {
                 let start = change.start();
@@ -644,7 +642,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
 
 /// The matches of `rule` on `input` that inspection reports.
 fn inspected_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)> {
-    let request = InspectionRequest::new(Edition::U18_0_2026)
+    let request = InspectionRequest::new(Edition::U18)
         .unwrap()
         .features(FeatureSelection::PROPERTIES.with_rule(rule))
         .detail(DetailRequest::NONE.occurrences(usize::MAX, usize::MAX));
@@ -664,7 +662,7 @@ fn inspected_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)
 /// The number of matches of the repertoire of `packs` alone on `input`: the violations of a
 /// policy with that repertoire and no rules.
 fn repertoire_matches(policy: &Policy, packs: &PackSet, input: &str) -> u64 {
-    let mut builder = PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::packs(*packs));
+    let mut builder = PolicyBuilder::new(Edition::U18).repertoire(Repertoire::packs(*packs));
     // Mirror active rules as Reject so conditional delegation matches `policy` without mutating
     // `input` via preliminary repairs.
     for (rule, _) in policy.rules() {
@@ -724,26 +722,26 @@ impl ReferenceField {
     /// Apply `rule`'s repair, or fail its stage when it would change grapheme boundaries.
     fn repair(&mut self, rule: RuleId) -> Result<(), CheckPoint> {
         let input = &self.candidate;
-        let edits: Vec<Range<usize>> = if rule == RuleId::NON_NFC_V1 {
-            independent_rule_matches(RuleId::NON_NFC_V1, input)
+        let edits: Vec<Range<usize>> = if rule == RuleId::NON_NFC {
+            independent_rule_matches(RuleId::NON_NFC, input)
                 .into_iter()
                 .map(|(r, _)| r)
                 .collect()
-        } else if rule == RuleId::CR_V1 {
+        } else if rule == RuleId::CR {
             independent_cr_matches(input)
-        } else if rule == RuleId::PASTE_DEBRIS_V1 {
+        } else if rule == RuleId::PASTE_DEBRIS {
             independent_paste_debris_matches(input)
-        } else if rule == RuleId::DIRECTION_MARKS_V1 {
+        } else if rule == RuleId::DIRECTION_MARKS {
             independent_scalar_matches(input, |c| matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}'))
-        } else if rule == RuleId::SPACE_VARIANTS_V1 {
+        } else if rule == RuleId::SPACE_VARIANTS {
             independent_space_variants(input)
-        } else if rule == RuleId::HYPHEN_VARIANTS_V1 {
+        } else if rule == RuleId::HYPHEN_VARIANTS {
             independent_scalar_matches(input, |c| matches!(c, '\u{2010}' | '\u{2011}'))
-        } else if rule == RuleId::SOFT_HYPHENS_V1 {
+        } else if rule == RuleId::SOFT_HYPHENS {
             independent_scalar_matches(input, |c| c == '\u{00AD}')
-        } else if rule == RuleId::LINE_END_WHITESPACE_V1 {
+        } else if rule == RuleId::LINE_END_WHITESPACE {
             independent_line_ends(input)
-        } else if rule == RuleId::OUTER_WHITESPACE_V1 {
+        } else if rule == RuleId::OUTER_WHITESPACE {
             let white_space = |c| OUTER_WHITESPACE.contains(&c);
             let start = input.len() - input.trim_start_matches(white_space).len();
             let end = input.trim_end_matches(white_space).len().max(start);
@@ -755,7 +753,7 @@ impl ReferenceField {
             panic!("unexpected repair rule: {rule}");
         };
 
-        if rule == RuleId::LINE_END_WHITESPACE_V1 && line_end_marks_conflict(input) {
+        if rule == RuleId::LINE_END_WHITESPACE && line_end_marks_conflict(input) {
             return Err(CheckPoint::Repair(rule));
         }
 
@@ -766,13 +764,13 @@ impl ReferenceField {
         let (mut original_end, mut revised_end) = (0, 0);
 
         for edit_span in &edits {
-            let replacement = if rule == RuleId::CR_V1 {
+            let replacement = if rule == RuleId::CR {
                 "\n".to_owned()
-            } else if rule == RuleId::SPACE_VARIANTS_V1 {
+            } else if rule == RuleId::SPACE_VARIANTS {
                 " ".to_owned()
-            } else if rule == RuleId::HYPHEN_VARIANTS_V1 {
+            } else if rule == RuleId::HYPHEN_VARIANTS {
                 "-".to_owned()
-            } else if rule == RuleId::NON_NFC_V1 {
+            } else if rule == RuleId::NON_NFC {
                 input[edit_span.clone()].nfc().collect()
             } else {
                 String::new()
@@ -781,7 +779,7 @@ impl ReferenceField {
             revised_end += edit_span.start - original_end + replacement.len();
             original_end = edit_span.end;
 
-            let (prefix, suffix) = if rule == RuleId::NON_NFC_V1 {
+            let (prefix, suffix) = if rule == RuleId::NON_NFC {
                 let old = &input[edit_span.clone()];
                 let prefix = old
                     .chars()
@@ -837,13 +835,13 @@ fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
     let has_reject = |r: RuleId| policy.action(r) == Action::Reject;
 
     for rule in [
-        RuleId::CR_V1,
-        RuleId::SOFT_HYPHENS_V1,
-        RuleId::PASTE_DEBRIS_V1,
-        RuleId::SPACE_VARIANTS_V1,
-        RuleId::HYPHEN_VARIANTS_V1,
-        RuleId::LINE_END_WHITESPACE_V1,
-        RuleId::OUTER_WHITESPACE_V1,
+        RuleId::CR,
+        RuleId::SOFT_HYPHENS,
+        RuleId::PASTE_DEBRIS,
+        RuleId::SPACE_VARIANTS,
+        RuleId::HYPHEN_VARIANTS,
+        RuleId::LINE_END_WHITESPACE,
+        RuleId::OUTER_WHITESPACE,
     ] {
         if has_repair(rule)
             && let Err(at) = field.repair(rule)
@@ -856,11 +854,11 @@ fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
     }
 
     // The rules and repertoire a stage checks that match `text`, in catalogue order, with the
-    // repertoire just before `mixed-script-words@1`.
+    // repertoire just before `mixed-script-words`.
     let matches = |text: &str, include_repairs: bool| -> Vec<(Subject, Option<u64>)> {
         let mut found = Vec::new();
         for &rule in RuleId::ALL {
-            if rule == RuleId::MIXED_SCRIPT_WORDS_V1
+            if rule == RuleId::MIXED_SCRIPT_WORDS
                 && let Some(packs) = policy.repertoire().pack_set()
             {
                 let count = repertoire_matches(policy, packs, text);
@@ -886,9 +884,9 @@ fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
         };
     }
 
-    if has_repair(RuleId::NON_NFC_V1) {
+    if has_repair(RuleId::NON_NFC) {
         field
-            .repair(RuleId::NON_NFC_V1)
+            .repair(RuleId::NON_NFC)
             .unwrap_or_else(|_| panic!("NFC changed grapheme boundaries in {input:?}"));
     }
 
@@ -935,9 +933,9 @@ fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
 #[test]
 fn reference_single_field_matches_compiled_evaluator() {
     let policies = vec![
-        PolicyBuilder::new(Edition::U18_0_2026)
-            .preset(PresetId::PROSE_V1)
-            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+        PolicyBuilder::new(Edition::U18)
+            .preset(PresetId::PROSE)
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
             .limit(
                 Unit::Graphemes,
                 LimitBounds {
@@ -947,8 +945,8 @@ fn reference_single_field_matches_compiled_evaluator() {
             )
             .build()
             .unwrap(),
-        PolicyBuilder::new(Edition::U18_0_2026)
-            .preset(PresetId::LABEL_V1)
+        PolicyBuilder::new(Edition::U18)
+            .preset(PresetId::LABEL)
             .repertoire(Repertoire::packs(european()))
             .limit(
                 Unit::Scalars,
@@ -966,22 +964,22 @@ fn reference_single_field_matches_compiled_evaluator() {
             )
             .build()
             .unwrap(),
-        PolicyBuilder::new(Edition::U18_0_2026)
+        PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
-            .action(RuleId::CR_V1, Action::Repair)
-            .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
-            .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-            .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
-            .action(RuleId::HYPHEN_VARIANTS_V1, Action::Repair)
-            .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
-            .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
-            .action(RuleId::NON_NFC_V1, Action::Repair)
-            .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
-            .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-            .action(RuleId::INVISIBLES_V1, Action::Reject)
-            .action(RuleId::CONTROLS_V1, Action::Reject)
-            .action(RuleId::STYLED_ALPHANUMERICS_V1, Action::Reject)
-            .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+            .action(RuleId::CR, Action::Repair)
+            .action(RuleId::SOFT_HYPHENS, Action::Repair)
+            .action(RuleId::PASTE_DEBRIS, Action::Repair)
+            .action(RuleId::SPACE_VARIANTS, Action::Repair)
+            .action(RuleId::HYPHEN_VARIANTS, Action::Repair)
+            .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
+            .action(RuleId::OUTER_WHITESPACE, Action::Repair)
+            .action(RuleId::NON_NFC, Action::Repair)
+            .action(RuleId::TAG_PAYLOADS, Action::Reject)
+            .action(RuleId::BIDI_CONTROLS, Action::Reject)
+            .action(RuleId::INVISIBLES, Action::Reject)
+            .action(RuleId::CONTROLS, Action::Reject)
+            .action(RuleId::STYLED_ALPHANUMERICS, Action::Reject)
+            .action(RuleId::REPEATED_SPACES, Action::Reject)
             .limit(
                 Unit::Utf16Units,
                 LimitBounds {
@@ -998,12 +996,12 @@ fn reference_single_field_matches_compiled_evaluator() {
             )
             .build()
             .unwrap(),
-        PolicyBuilder::new(Edition::U18_0_2026)
-            .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
-            .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
-            .action(RuleId::NON_NFC_V1, Action::Repair)
-            .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
-            .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        PolicyBuilder::new(Edition::U18)
+            .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT.into()))
+            .action(RuleId::SPACE_VARIANTS, Action::Repair)
+            .action(RuleId::NON_NFC, Action::Repair)
+            .action(RuleId::CONTROLS_EXCEPT_TAB_LF, Action::Reject)
+            .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
             .build()
             .unwrap(),
     ];
@@ -1053,28 +1051,28 @@ fn reference_single_field_matches_compiled_evaluator() {
 #[test]
 fn violations_follow_source_position_and_catalogue_order_not_builder_order() {
     for rules in [
-        [RuleId::OUTER_WHITESPACE_V1, RuleId::HYPHEN_VARIANTS_V1],
-        [RuleId::HYPHEN_VARIANTS_V1, RuleId::OUTER_WHITESPACE_V1],
+        [RuleId::OUTER_WHITESPACE, RuleId::HYPHEN_VARIANTS],
+        [RuleId::HYPHEN_VARIANTS, RuleId::OUTER_WHITESPACE],
     ] {
         let profile = unrestricted_policy(rules.map(|rule| (rule, Action::Reject)));
         let refused = refuse(&profile, " \u{2011}");
         assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(
             witnesses(&refused),
-            ["outer-whitespace@1 E[0,1)", "hyphen-variants@1 E[1,4)"]
+            ["outer-whitespace E[0,1)", "hyphen-variants E[1,4)"]
         );
     }
 
     for rules in [
-        [RuleId::CONTROLS_V1, RuleId::BIDI_CONTROLS_V1],
-        [RuleId::BIDI_CONTROLS_V1, RuleId::CONTROLS_V1],
+        [RuleId::CONTROLS, RuleId::BIDI_CONTROLS],
+        [RuleId::BIDI_CONTROLS, RuleId::CONTROLS],
     ] {
         let profile = unrestricted_policy(rules.map(|rule| (rule, Action::Reject)));
         let refused = refuse(&profile, "\0\u{202E}x");
         assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(
             witnesses(&refused),
-            ["controls@1 E[0,1)", "bidi-controls@1 E[1,4)"]
+            ["controls E[0,1)", "bidi-controls E[1,4)"]
         );
     }
 }
@@ -1083,78 +1081,78 @@ fn violations_follow_source_position_and_catalogue_order_not_builder_order() {
 fn a_run_refusal_is_the_same_beside_a_later_matcher() {
     let tail = " ".repeat(1_000);
     let marks = "\u{0301}".repeat(1_000);
-    let latin = Repertoire::packs(PackId::LATIN_TEXT_V1.into());
+    let latin = Repertoire::packs(PackId::LATIN_TEXT.into());
 
     let cases = [
         (
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .repertoire(Repertoire::unrestricted())
-                .action(RuleId::OUTER_WHITESPACE_V1, Action::Reject)
+                .action(RuleId::OUTER_WHITESPACE, Action::Reject)
                 .build()
                 .unwrap(),
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .repertoire(Repertoire::unrestricted())
-                .action(RuleId::OUTER_WHITESPACE_V1, Action::Reject)
-                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+                .action(RuleId::OUTER_WHITESPACE, Action::Reject)
+                .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
                 .build()
                 .unwrap(),
             format!("{tail}p\u{0430}"),
-            Subject::Rule(RuleId::OUTER_WHITESPACE_V1),
+            Subject::Rule(RuleId::OUTER_WHITESPACE),
         ),
         (
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .repertoire(Repertoire::unrestricted())
-                .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+                .action(RuleId::REPEATED_SPACES, Action::Reject)
                 .build()
                 .unwrap(),
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .repertoire(Repertoire::unrestricted())
-                .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
-                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+                .action(RuleId::REPEATED_SPACES, Action::Reject)
+                .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
                 .build()
                 .unwrap(),
             format!("a{tail}p\u{0430}"),
-            Subject::Rule(RuleId::REPEATED_SPACES_V1),
+            Subject::Rule(RuleId::REPEATED_SPACES),
         ),
         (
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .repertoire(latin.clone())
                 .build()
                 .unwrap(),
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .repertoire(latin.clone())
-                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+                .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
                 .build()
                 .unwrap(),
             format!("{marks}a"),
             Subject::Repertoire,
         ),
         (
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .repertoire(latin.clone())
                 .build()
                 .unwrap(),
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .repertoire(latin)
-                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+                .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
                 .build()
                 .unwrap(),
             format!("a{marks}b"),
             Subject::Repertoire,
         ),
         (
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .repertoire(Repertoire::unrestricted())
-                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+                .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
                 .build()
                 .unwrap(),
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .repertoire(Repertoire::unrestricted())
-                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+                .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
                 .build()
                 .unwrap(),
             format!("p\u{0430}{marks}b"),
-            Subject::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
+            Subject::Rule(RuleId::MIXED_SCRIPT_WORDS),
         ),
     ];
 
@@ -1168,7 +1166,7 @@ fn a_run_refusal_is_the_same_beside_a_later_matcher() {
             "{subject:?}"
         );
 
-        // Beside mixed-script-words@1 the run's violations are the same, at the same stage.
+        // Beside mixed-script-words the run's violations are the same, at the same stage.
         let both = refuse(&both_policy, input.as_str());
         assert_eq!(both.at(), only.at(), "{subject:?}");
         for (counted, count) in only.counts() {
@@ -1190,7 +1188,7 @@ fn nfc_reject_and_repair_fit_a_long_combining_run_in_default_storage() {
     let defaults = Options::for_max_input(input.len() as u64);
 
     for action in [Action::Reject, Action::Repair] {
-        let profile = unrestricted_policy([(RuleId::NON_NFC_V1, action)]);
+        let profile = unrestricted_policy([(RuleId::NON_NFC, action)]);
         let admit = |options: Options| profile.admit(Input::str(&input), &options);
 
         // The already-NFC run passes under the default caps.
@@ -1235,19 +1233,19 @@ fn repairs_preflight_output_capacity_before_materialization() {
     }
 
     let cases = [
-        (RuleId::NON_NFC_V1, expanding.as_str(), 1u64),
-        (RuleId::NON_NFC_V1, generated.as_str(), 8u64),
-        (RuleId::CR_V1, "\ra\r", 2u64),
-        (RuleId::SOFT_HYPHENS_V1, "a\u{00AD}bc\u{00AD}", 2u64),
-        (RuleId::PASTE_DEBRIS_V1, "\u{FEFF}a\u{2060}bc", 2u64),
-        (RuleId::SPACE_VARIANTS_V1, "\u{00A0}abc\u{2003}", 3u64),
-        (RuleId::HYPHEN_VARIANTS_V1, "\u{2010}abc\u{2011}", 3u64),
-        (RuleId::LINE_END_WHITESPACE_V1, "a \nb ", 2u64),
-        (RuleId::OUTER_WHITESPACE_V1, " abc ", 2u64),
+        (RuleId::NON_NFC, expanding.as_str(), 1u64),
+        (RuleId::NON_NFC, generated.as_str(), 8u64),
+        (RuleId::CR, "\ra\r", 2u64),
+        (RuleId::SOFT_HYPHENS, "a\u{00AD}bc\u{00AD}", 2u64),
+        (RuleId::PASTE_DEBRIS, "\u{FEFF}a\u{2060}bc", 2u64),
+        (RuleId::SPACE_VARIANTS, "\u{00A0}abc\u{2003}", 3u64),
+        (RuleId::HYPHEN_VARIANTS, "\u{2010}abc\u{2011}", 3u64),
+        (RuleId::LINE_END_WHITESPACE, "a \nb ", 2u64),
+        (RuleId::OUTER_WHITESPACE, " abc ", 2u64),
     ];
 
     for (rule, input, cap) in cases {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
             .action(rule, Action::Repair)
             .build()
@@ -1267,9 +1265,9 @@ fn repairs_preflight_output_capacity_before_materialization() {
 
 #[test]
 fn decision_monotonicity_across_input_output_and_storage_caps() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let profile = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -1351,10 +1349,10 @@ fn decision_monotonicity_across_input_output_and_storage_caps() {
 #[test]
 fn all_units_measure_the_final_output() {
     // Repaired "e\u{0301} 😀\r\n" -> "é 😀\n": 8 bytes, 4 scalars, 5 utf16, 4 graphemes.
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -1401,17 +1399,17 @@ fn all_units_measure_the_final_output() {
 
 #[test]
 fn mandatory_refusal_evidence_precedes_optional_reporting() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
         .build()
         .unwrap();
 
     let input = "\r\u{202E}";
     let full = refuse(&profile, input);
     assert_eq!(full.at(), CheckPoint::Candidate);
-    assert_eq!(witnesses(&full), ["bidi-controls@1 E[1,4)"]);
+    assert_eq!(witnesses(&full), ["bidi-controls E[1,4)"]);
     assert_eq!(full.diagnostic().unwrap().text(), "\n\u{202E}");
 
     // At the smallest storage cap that decides without the refused text, asking for it changes
@@ -1428,11 +1426,11 @@ fn mandatory_refusal_evidence_precedes_optional_reporting() {
 #[test]
 fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     let rules = [
-        RuleId::SOFT_HYPHENS_V1,
-        RuleId::PASTE_DEBRIS_V1,
-        RuleId::SPACE_VARIANTS_V1,
-        RuleId::HYPHEN_VARIANTS_V1,
-        RuleId::OUTER_WHITESPACE_V1,
+        RuleId::SOFT_HYPHENS,
+        RuleId::PASTE_DEBRIS,
+        RuleId::SPACE_VARIANTS,
+        RuleId::HYPHEN_VARIANTS,
+        RuleId::OUTER_WHITESPACE,
     ];
     let repair = unrestricted_policy(rules.map(|rule| (rule, Action::Repair)));
     let reject = unrestricted_policy(rules.map(|rule| (rule, Action::Reject)));
@@ -1454,14 +1452,14 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     assert_eq!(
         ledger_pairs,
         [
-            (RuleId::SOFT_HYPHENS_V1, "\u{00AD}"),
-            (RuleId::PASTE_DEBRIS_V1, "\u{FEFF}"),
-            (RuleId::PASTE_DEBRIS_V1, "\u{2060}"),
-            (RuleId::SPACE_VARIANTS_V1, "\u{00A0}"),
-            (RuleId::SPACE_VARIANTS_V1, "\u{2009}"),
-            (RuleId::HYPHEN_VARIANTS_V1, "\u{2011}"),
-            (RuleId::OUTER_WHITESPACE_V1, "\t "),
-            (RuleId::OUTER_WHITESPACE_V1, " \n"),
+            (RuleId::SOFT_HYPHENS, "\u{00AD}"),
+            (RuleId::PASTE_DEBRIS, "\u{FEFF}"),
+            (RuleId::PASTE_DEBRIS, "\u{2060}"),
+            (RuleId::SPACE_VARIANTS, "\u{00A0}"),
+            (RuleId::SPACE_VARIANTS, "\u{2009}"),
+            (RuleId::HYPHEN_VARIANTS, "\u{2011}"),
+            (RuleId::OUTER_WHITESPACE, "\t "),
+            (RuleId::OUTER_WHITESPACE, " \n"),
         ]
     );
 
@@ -1472,29 +1470,29 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     assert_eq!(
         witnesses(&refused),
         [
-            "paste-debris@1 E[0,3)",
-            "soft-hyphens@1 E[7,9)",
-            "paste-debris@1 E[19,22)",
-            "space-variants@1 E[25,27)",
-            "space-variants@1 E[36,39)",
-            "hyphen-variants@1 E[42,45)",
-            "outer-whitespace@1 E[49,51)",
+            "paste-debris E[0,3)",
+            "soft-hyphens E[7,9)",
+            "paste-debris E[19,22)",
+            "space-variants E[25,27)",
+            "space-variants E[36,39)",
+            "hyphen-variants E[42,45)",
+            "outer-whitespace E[49,51)",
         ]
     );
 
-    // Single U+200B between Southeast Asian letters/marks is preserved by paste-debris@1
-    // and invisibles@1, while U+200B beside non-SE-Asian text is deleted/rejected.
+    // Single U+200B between Southeast Asian letters/marks is preserved by paste-debris
+    // and invisibles, while U+200B beside non-SE-Asian text is deleted/rejected.
     let thai = "สวัสดี\u{200B}ครับ";
-    let passthrough = PolicyBuilder::new(Edition::U18_0_2026)
+    let passthrough = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
     assert_eq!(accept(&passthrough, thai).as_str(), thai);
     assert_eq!(accept(&repair, thai).as_str(), thai);
 
-    let invisibles = PolicyBuilder::new(Edition::U18_0_2026)
+    let invisibles = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::INVISIBLES, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(accept(&invisibles, thai).as_str(), thai);
@@ -1513,7 +1511,7 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     assert_eq!(inv_ref.at(), CheckPoint::Candidate);
     assert_eq!(
         witnesses(&inv_ref),
-        [format!("invisibles@1 E[{end},{})", end + 3)]
+        [format!("invisibles E[{end},{})", end + 3)]
     );
 
     assert_eq!(accept(&repair, "東\u{3000}京").as_str(), "東\u{3000}京");
@@ -1521,13 +1519,13 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
 
 #[test]
 fn line_end_whitespace_matches_every_hard_break_and_field_end() {
-    let rule = RuleId::LINE_END_WHITESPACE_V1;
-    let reject = PolicyBuilder::new(Edition::U18_0_2026)
+    let rule = RuleId::LINE_END_WHITESPACE;
+    let reject = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .action(rule, Action::Reject)
         .build()
         .unwrap();
-    let repair = PolicyBuilder::new(Edition::U18_0_2026)
+    let repair = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .action(rule, Action::Repair)
         .build()
@@ -1544,8 +1542,8 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
         assert_eq!(
             witnesses(&refused),
             [
-                "line-end-whitespace@1 E[1,6)".to_owned(),
-                format!("line-end-whitespace@1 E[{},{end})", end - 1),
+                "line-end-whitespace E[1,6)".to_owned(),
+                format!("line-end-whitespace E[{},{end})", end - 1),
             ]
         );
 
@@ -1558,7 +1556,7 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
         );
     }
 
-    // Horizontal Zs spaces (except U+1680) are trimmed by line-end-whitespace@1; U+1680 is not.
+    // Horizontal Zs spaces (except U+1680) are trimmed by line-end-whitespace; U+1680 is not.
     for ch in ['\u{00A0}', '\u{2009}', '\u{202F}', '\u{3000}'] {
         let line = format!("a{ch}\n");
         let _ = refuse(&reject, line.as_str());
@@ -1568,8 +1566,8 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
     assert!(passes(&reject, ogham_line));
     assert_eq!(accept(&repair, ogham_line).as_str(), ogham_line);
 
-    let outer_reject = unrestricted_policy([(RuleId::OUTER_WHITESPACE_V1, Action::Reject)]);
-    let outer_repair = unrestricted_policy([(RuleId::OUTER_WHITESPACE_V1, Action::Repair)]);
+    let outer_reject = unrestricted_policy([(RuleId::OUTER_WHITESPACE, Action::Reject)]);
+    let outer_repair = unrestricted_policy([(RuleId::OUTER_WHITESPACE, Action::Repair)]);
     for ch in [
         '\u{000B}', '\u{000C}', '\u{0085}', '\u{1680}', '\u{2028}', '\u{2029}',
     ] {
@@ -1610,22 +1608,22 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
 
 #[test]
 fn edge_and_line_end_repairs_do_not_launder_exotic_controls_or_separators() {
-    let label_any = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let label_any = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .build()
         .unwrap();
-    let label_latin = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let label_latin = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
-    let prose_any = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let prose_any = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .build()
         .unwrap();
-    let prose_latin = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let prose_latin = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
 
@@ -1686,12 +1684,12 @@ fn edge_and_line_end_repairs_do_not_launder_exotic_controls_or_separators() {
 #[test]
 fn preliminary_repairs_expose_later_matches_in_fixed_order() {
     let rules = [
-        RuleId::CR_V1,
-        RuleId::PASTE_DEBRIS_V1,
-        RuleId::SPACE_VARIANTS_V1,
-        RuleId::HYPHEN_VARIANTS_V1,
-        RuleId::LINE_END_WHITESPACE_V1,
-        RuleId::OUTER_WHITESPACE_V1,
+        RuleId::CR,
+        RuleId::PASTE_DEBRIS,
+        RuleId::SPACE_VARIANTS,
+        RuleId::HYPHEN_VARIANTS,
+        RuleId::LINE_END_WHITESPACE,
+        RuleId::OUTER_WHITESPACE,
     ];
     let reversed: Vec<RuleId> = rules.into_iter().rev().collect();
     let profile = unrestricted_policy(reversed.iter().map(|&rule| (rule, Action::Repair)));
@@ -1706,13 +1704,13 @@ fn preliminary_repairs_expose_later_matches_in_fixed_order() {
     assert_eq!(
         ledger_rules,
         [
-            RuleId::CR_V1,
-            RuleId::PASTE_DEBRIS_V1,
-            RuleId::SPACE_VARIANTS_V1,
-            RuleId::HYPHEN_VARIANTS_V1,
-            RuleId::LINE_END_WHITESPACE_V1,
-            RuleId::LINE_END_WHITESPACE_V1,
-            RuleId::OUTER_WHITESPACE_V1,
+            RuleId::CR,
+            RuleId::PASTE_DEBRIS,
+            RuleId::SPACE_VARIANTS,
+            RuleId::HYPHEN_VARIANTS,
+            RuleId::LINE_END_WHITESPACE,
+            RuleId::LINE_END_WHITESPACE,
+            RuleId::OUTER_WHITESPACE,
         ]
     );
 }
@@ -1722,7 +1720,7 @@ fn policy_builder_rejects_unsupported_actions() {
     for &rule in RuleId::ALL {
         if rule.repair_impact().is_none() {
             assert_eq!(
-                PolicyBuilder::new(Edition::U18_0_2026)
+                PolicyBuilder::new(Edition::U18)
                     .repertoire(Repertoire::unrestricted())
                     .action(rule, Action::Repair)
                     .build(),
@@ -1734,41 +1732,41 @@ fn policy_builder_rejects_unsupported_actions() {
 
 #[test]
 fn matches_at_one_span_follow_catalogue_order_whatever_the_detail_kept() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::INVISIBLES, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::INVISIBLES, Action::Reject)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
     let refused = refuse(&profile, "\u{2067}");
     assert_eq!(refused.at(), CheckPoint::Candidate);
     assert_eq!(
         witnesses(&refused),
-        ["bidi-controls@1 E[0,3)", "invisibles@1 E[0,3)"]
+        ["bidi-controls E[0,3)", "invisibles E[0,3)"]
     );
     // Without the refused text the violations are the same.
     let without = refuse_with(&profile, "\u{2067}", &FULL);
     assert_eq!(without.diagnostic(), None);
     assert_eq!(without.violations(), refused.violations());
 
-    let cr_profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let cr_profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::LINE_BREAKS_V1, Action::Reject)
-        .action(RuleId::CR_V1, Action::Reject)
-        .action(RuleId::CONTROLS_V1, Action::Reject)
-        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .action(RuleId::LINE_BREAKS, Action::Reject)
+        .action(RuleId::CR, Action::Reject)
+        .action(RuleId::CONTROLS, Action::Reject)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF, Action::Reject)
         .build()
         .unwrap();
     let refused = refuse(&cr_profile, "\r");
     assert_eq!(
         witnesses(&refused),
         [
-            "controls@1 E[0,1)",
-            "controls-except-tab-lf@1 E[0,1)",
-            "cr@1 E[0,1)",
-            "line-breaks@1 E[0,1)",
+            "controls E[0,1)",
+            "controls-except-tab-lf E[0,1)",
+            "cr E[0,1)",
+            "line-breaks E[0,1)",
         ]
     );
 }
@@ -1778,7 +1776,7 @@ fn scalar_rules_report_distinct_findings() {
     /// The kept violations of a policy rejecting `rule` alone, each with its location, if it
     /// refuses `text`.
     fn eval_rule(rule: RuleId, text: &str) -> Result<(), Vec<(Place, Reason)>> {
-        let p = PolicyBuilder::new(Edition::U18_0_2026)
+        let p = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
             .action(rule, Action::Reject)
             .build()
@@ -1796,35 +1794,35 @@ fn scalar_rules_report_distinct_findings() {
         }
     }
 
-    assert!(eval_rule(RuleId::BIDI_CONTROLS_V1, "שלום سلام").is_ok());
+    assert!(eval_rule(RuleId::BIDI_CONTROLS, "שלום سلام").is_ok());
     assert_eq!(
-        eval_rule(RuleId::BIDI_CONTROLS_V1, "é\u{2067}سلام"),
+        eval_rule(RuleId::BIDI_CONTROLS, "é\u{2067}سلام"),
         Err(vec![(
             exact(2, 5),
             Reason::Rule {
-                id: RuleId::BIDI_CONTROLS_V1,
+                id: RuleId::BIDI_CONTROLS,
                 kind: scalar_kind('\u{2067}'),
             }
         )])
     );
 
-    assert!(eval_rule(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, "\té\n\r\n").is_ok());
+    assert!(eval_rule(RuleId::CONTROLS_EXCEPT_TAB_LF, "\té\n\r\n").is_ok());
     for (rule, text, range, scalar) in [
-        (RuleId::CONTROLS_EXCEPT_TAB_LF_V1, "é\r", 2..3, '\r'),
-        (RuleId::CONTROLS_EXCEPT_TAB_LF_V1, "é\rX\n", 2..3, '\r'),
+        (RuleId::CONTROLS_EXCEPT_TAB_LF, "é\r", 2..3, '\r'),
+        (RuleId::CONTROLS_EXCEPT_TAB_LF, "é\rX\n", 2..3, '\r'),
         (
-            RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
+            RuleId::CONTROLS_EXCEPT_TAB_LF,
             "é\u{0085}",
             2..4,
             '\u{0085}',
         ),
-        (RuleId::CONTROLS_V1, "é\0", 2..3, '\0'),
-        (RuleId::CONTROLS_V1, "é\x03", 2..3, '\x03'),
-        (RuleId::CONTROLS_V1, "é\x1B[31m", 2..3, '\x1B'),
-        (RuleId::CONTROLS_V1, "é\x7f", 2..3, '\x7f'),
-        (RuleId::CONTROLS_V1, "é\r\n", 2..3, '\r'),
-        (RuleId::CONTROLS_V1, "\t", 0..1, '\t'),
-        (RuleId::CONTROLS_V1, "\n", 0..1, '\n'),
+        (RuleId::CONTROLS, "é\0", 2..3, '\0'),
+        (RuleId::CONTROLS, "é\x03", 2..3, '\x03'),
+        (RuleId::CONTROLS, "é\x1B[31m", 2..3, '\x1B'),
+        (RuleId::CONTROLS, "é\x7f", 2..3, '\x7f'),
+        (RuleId::CONTROLS, "é\r\n", 2..3, '\r'),
+        (RuleId::CONTROLS, "\t", 0..1, '\t'),
+        (RuleId::CONTROLS, "\n", 0..1, '\n'),
     ] {
         // The refusal lists every match the independent matcher finds, this one first.
         let found = eval_rule(rule, text).unwrap_err();
@@ -1856,32 +1854,32 @@ fn scalar_rules_report_distinct_findings() {
             "é\u{E000}",
             '\u{E000}',
             Class::PrivateUse,
-            RuleId::PRIVATE_USE_V1,
-            RuleId::UNASSIGNED_V1,
+            RuleId::PRIVATE_USE,
+            RuleId::UNASSIGNED,
         ),
         (
             "é\u{0378}",
             '\u{0378}',
             Class::Unassigned,
-            RuleId::UNASSIGNED_V1,
-            RuleId::PRIVATE_USE_V1,
+            RuleId::UNASSIGNED,
+            RuleId::PRIVATE_USE,
         ),
         (
             "é\u{FDD0}",
             '\u{FDD0}',
             Class::Noncharacter,
-            RuleId::UNASSIGNED_V1,
-            RuleId::PRIVATE_USE_V1,
+            RuleId::UNASSIGNED,
+            RuleId::PRIVATE_USE,
         ),
         (
             "é\u{10FFFF}",
             '\u{10FFFF}',
             Class::Noncharacter,
-            RuleId::UNASSIGNED_V1,
-            RuleId::PRIVATE_USE_V1,
+            RuleId::UNASSIGNED,
+            RuleId::PRIVATE_USE,
         ),
     ] {
-        let classes = Edition::U18_0_2026.classes(scalar);
+        let classes = Edition::U18.classes(scalar);
         assert!(classes.contains(class));
         assert_eq!(
             eval_rule(rule, text),
@@ -1896,16 +1894,16 @@ fn scalar_rules_report_distinct_findings() {
         assert!(eval_rule(other, text).is_ok());
     }
 
-    for rule in [RuleId::PRIVATE_USE_V1, RuleId::UNASSIGNED_V1] {
+    for rule in [RuleId::PRIVATE_USE, RuleId::UNASSIGNED] {
         assert!(eval_rule(rule, "שלום سلام\u{FFFD}").is_ok());
     }
 }
 
 #[test]
 fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::STYLED_ALPHANUMERICS_V1, Action::Reject)
+        .action(RuleId::STYLED_ALPHANUMERICS, Action::Reject)
         .build()
         .unwrap();
     assert!(passes(&profile, "ª º ™ ℹ Ĳ ﬁ Ａ"));
@@ -1941,7 +1939,7 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
         assert_rule_refusal(
             &refused,
             CheckPoint::Candidate,
-            RuleId::STYLED_ALPHANUMERICS_V1,
+            RuleId::STYLED_ALPHANUMERICS,
             exact(2, draft.len()),
             MatchKind::StyledCompatibility { scalar, tag },
             &draft,
@@ -1952,9 +1950,9 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
 
 #[test]
 fn invisibles_respect_complete_emoji_and_joining_context() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::INVISIBLES, Action::Reject)
         .build()
         .unwrap();
 
@@ -2057,7 +2055,7 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         assert_rule_refusal(
             &refused,
             CheckPoint::Candidate,
-            RuleId::INVISIBLES_V1,
+            RuleId::INVISIBLES,
             exact(range.start, range.end),
             kind,
             draft,
@@ -2067,21 +2065,21 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
 
 #[test]
 fn nfc_can_create_or_remove_an_invisibles_match() {
-    let check = PolicyBuilder::new(Edition::U18_0_2026)
+    let check = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::INVISIBLES, Action::Reject)
         .build()
         .unwrap();
-    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+    let policy = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::INVISIBLES, Action::Reject)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
     let profile = policy.clone();
-    let nfc_only = PolicyBuilder::new(Edition::U18_0_2026)
+    let nfc_only = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
 
@@ -2113,7 +2111,7 @@ fn nfc_can_create_or_remove_an_invisibles_match() {
         assert_eq!(refused.at(), at, "{draft:?}");
         assert_eq!(
             witnesses(&refused),
-            [format!("invisibles@1 E[{},{})", range.start, range.end)]
+            [format!("invisibles E[{},{})", range.start, range.end)]
         );
         let diagnostic = refused.diagnostic().unwrap();
         assert_eq!(diagnostic.at(), at);
@@ -2122,40 +2120,40 @@ fn nfc_can_create_or_remove_an_invisibles_match() {
 
     let with_breaks = policy
         .into_builder()
-        .action(RuleId::LINE_BREAKS_V1, Action::Reject)
+        .action(RuleId::LINE_BREAKS, Action::Reject)
         .build()
         .unwrap();
     let refused = refuse(&with_breaks, "क\u{0301}\u{094D}\u{200D}\n");
     assert_eq!(refused.at(), CheckPoint::Candidate);
-    assert_eq!(witnesses(&refused), ["line-breaks@1 E[11,12)"]);
+    assert_eq!(witnesses(&refused), ["line-breaks E[11,12)"]);
 }
 
 #[test]
 fn deleting_zero_width_space_exposes_a_repeated_space_run() {
     let input = "a \u{200B} b";
-    let check_only = PolicyBuilder::new(Edition::U18_0_2026)
+    let check_only = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+        .action(RuleId::REPEATED_SPACES, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(accept(&check_only, input).as_str(), input);
 
-    let repaired = PolicyBuilder::new(Edition::U18_0_2026)
+    let repaired = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-        .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
+        .action(RuleId::REPEATED_SPACES, Action::Reject)
         .build()
         .unwrap();
-    let label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
 
     for profile in [repaired, label] {
         let refused = refuse(&profile, input);
         assert_eq!(refused.at(), CheckPoint::Candidate);
-        assert_eq!(witnesses(&refused), ["repeated-spaces@1 D[1,2)[5,6)"]);
+        assert_eq!(witnesses(&refused), ["repeated-spaces D[1,2)[5,6)"]);
         assert_eq!(
             Place::location(refused.violations()[0].location()),
             Place::Disjoint(vec![1..2, 5..6])
@@ -2168,19 +2166,19 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
 fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
     for (rule, input, expected_location) in [
         (
-            RuleId::PASTE_DEBRIS_V1,
+            RuleId::PASTE_DEBRIS,
             "e\u{200B}\u{0301}",
             Place::Disjoint(vec![0..1, 4..6]),
         ),
-        (RuleId::OUTER_WHITESPACE_V1, " \u{0301}a", exact(0, 3)),
-        (RuleId::OUTER_WHITESPACE_V1, "a\u{0600} ", exact(1, 4)),
+        (RuleId::OUTER_WHITESPACE, " \u{0301}a", exact(0, 3)),
+        (RuleId::OUTER_WHITESPACE, "a\u{0600} ", exact(1, 4)),
         (
-            RuleId::LINE_END_WHITESPACE_V1,
+            RuleId::LINE_END_WHITESPACE,
             "a \u{0301}\n",
             Place::Disjoint(vec![0..1, 2..4]),
         ),
     ] {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
             .action(rule, Action::Repair)
             .build()
@@ -2208,11 +2206,11 @@ fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
 
 #[test]
 fn multipass_repairs_and_refusals_attribute_to_original_input() {
-    let profile_pass = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile_pass = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
         .build()
         .unwrap();
     let input = "\r\nx\u{200B}\u{2126}\u{0958}";
@@ -2230,37 +2228,37 @@ fn multipass_repairs_and_refusals_attribute_to_original_input() {
     assert_eq!(
         attrs,
         [
-            (RuleId::CR_V1, Place::Exact(0..2)),
-            (RuleId::PASTE_DEBRIS_V1, Place::Exact(3..6)),
-            (RuleId::NON_NFC_V1, Place::Disjoint(vec![2..3, 6..12])),
+            (RuleId::CR, Place::Exact(0..2)),
+            (RuleId::PASTE_DEBRIS, Place::Exact(3..6)),
+            (RuleId::NON_NFC, Place::Disjoint(vec![2..3, 6..12])),
         ]
     );
 
-    let profile_refuse = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile_refuse = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::REPEATED_SPACES, Action::Reject)
         .build()
         .unwrap();
     let refused = refuse(&profile_refuse, "a\r\nb  c");
     assert_eq!(refused.at(), CheckPoint::Candidate);
     assert_eq!(refused.diagnostic().unwrap().text(), "a\nb  c");
-    assert_eq!(witnesses(&refused), ["repeated-spaces@1 E[4,6)"]);
+    assert_eq!(witnesses(&refused), ["repeated-spaces E[4,6)"]);
 }
 
 #[test]
 fn candidate_guard_precedes_nfc() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
-        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF, Action::Reject)
         .build()
         .unwrap();
     // The candidate check fails before NFC runs, so the refused text is the candidate.
     let refused = refuse(&profile, "\r\0e\u{0301}");
     assert_eq!(refused.at(), CheckPoint::Candidate);
-    assert_eq!(witnesses(&refused), ["controls-except-tab-lf@1 E[1,2)"]);
+    assert_eq!(witnesses(&refused), ["controls-except-tab-lf E[1,2)"]);
     let diagnostic = refused.diagnostic().unwrap();
     assert_eq!(diagnostic.at(), CheckPoint::Candidate);
     assert_eq!(diagnostic.text(), "\n\0e\u{0301}");
@@ -2268,9 +2266,9 @@ fn candidate_guard_precedes_nfc() {
 
 #[test]
 fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -2328,7 +2326,7 @@ fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
         )));
     }
 
-    let cluster_boundary = PolicyBuilder::new(Edition::U18_0_2026)
+    let cluster_boundary = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .limit(
             Unit::Graphemes,
@@ -2358,10 +2356,10 @@ fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
 
 #[test]
 fn equivalent_policy_construction_has_identical_string_and_outcome() {
-    let p1 = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let p1 = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::LATIN_TEXT_V1, PackId::GREEK_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::LATIN_TEXT, PackId::GREEK_TEXT]).unwrap(),
         ))
         .limit(
             Unit::Graphemes,
@@ -2380,8 +2378,8 @@ fn equivalent_policy_construction_has_identical_string_and_outcome() {
         .build()
         .unwrap();
 
-    let p2 = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let p2 = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -2397,7 +2395,7 @@ fn equivalent_policy_construction_has_identical_string_and_outcome() {
             },
         )
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::GREEK_TEXT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::GREEK_TEXT, PackId::LATIN_TEXT]).unwrap(),
         ))
         .build()
         .unwrap();
@@ -2405,8 +2403,8 @@ fn equivalent_policy_construction_has_identical_string_and_outcome() {
     let p3 = p1
         .clone()
         .into_builder()
-        .action(RuleId::CR_V1, Action::Permit)
-        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::CR, Action::Permit)
+        .action(RuleId::CR, Action::Repair)
         .build()
         .unwrap();
 
@@ -2447,7 +2445,7 @@ fn inclusive_minima_and_maxima_use_configured_units() {
         let over_text = atom.repeat(count + 1);
         let under_text = atom.repeat(count - 1);
 
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
             .limit(
                 unit,
@@ -2484,9 +2482,9 @@ fn inclusive_minima_and_maxima_use_configured_units() {
 
 #[test]
 fn storage_and_input_boundaries_fail_one_byte_before_completion() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let profile = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -2555,9 +2553,9 @@ fn storage_and_input_boundaries_fail_one_byte_before_completion() {
 
 #[test]
 fn finding_amplification_refuses_malformed_bytes_and_caps_retained_findings() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::CONTROLS, Action::Reject)
         .build()
         .unwrap();
 
@@ -2579,7 +2577,7 @@ fn finding_amplification_refuses_malformed_bytes_and_caps_retained_findings() {
     let refused = refuse_with(&profile, nuls.as_str(), &options);
     assert_eq!(refused.at(), CheckPoint::Candidate);
     assert_eq!(refused.total(), 1_000);
-    assert_eq!(refused.count(Subject::Rule(RuleId::CONTROLS_V1)), 1_000);
+    assert_eq!(refused.count(Subject::Rule(RuleId::CONTROLS)), 1_000);
     assert!(refused.is_truncated());
     assert_eq!(refused.violations().len(), WITNESSES);
     for (at, violation) in (0usize..).zip(refused.violations()) {
@@ -2593,7 +2591,7 @@ fn eval_unrestricted_reject(rule: RuleId) -> Policy {
 
 #[test]
 fn source_controls_pass_a_form_feed_alone_on_its_line() {
-    let profile = eval_unrestricted_reject(RuleId::SOURCE_CONTROLS_V1);
+    let profile = eval_unrestricted_reject(RuleId::SOURCE_CONTROLS);
     for ok in [
         "\u{000C}",
         "\u{000C}\n",
@@ -2608,7 +2606,7 @@ fn source_controls_pass_a_form_feed_alone_on_its_line() {
         assert_eq!(accept(&profile, ok).as_str(), ok, "{ok:?}");
     }
     // Indentation, trailing spaces, a second form feed on the line, a lone CR beside it, text on
-    // the line and the other controls are refused, as controls-except-tab-lf@1 refuses them.
+    // the line and the other controls are refused, as controls-except-tab-lf refuses them.
     for (bad, range, scalar) in [
         (" \u{000C}\n", 1..2, '\u{000C}'),
         ("\u{000C} \n", 0..1, '\u{000C}'),
@@ -2624,7 +2622,7 @@ fn source_controls_pass_a_form_feed_alone_on_its_line() {
         assert_rule_refusal(
             &refused,
             CheckPoint::Candidate,
-            RuleId::SOURCE_CONTROLS_V1,
+            RuleId::SOURCE_CONTROLS,
             exact(range.start, range.end),
             scalar_kind(scalar),
             bad,
@@ -2641,8 +2639,8 @@ fn source_controls_pass_a_form_feed_alone_on_its_line() {
         "a\r\u{000C}\r\n",
     ] {
         assert_eq!(
-            independent_rule_matches(RuleId::SOURCE_CONTROLS_V1, input),
-            inspected_matches(RuleId::SOURCE_CONTROLS_V1, input),
+            independent_rule_matches(RuleId::SOURCE_CONTROLS, input),
+            inspected_matches(RuleId::SOURCE_CONTROLS, input),
             "{input:?}"
         );
     }
@@ -2650,7 +2648,7 @@ fn source_controls_pass_a_form_feed_alone_on_its_line() {
 
 #[test]
 fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
-    let profile = eval_unrestricted_reject(RuleId::CONTROLS_EXCEPT_LF_V1);
+    let profile = eval_unrestricted_reject(RuleId::CONTROLS_EXCEPT_LF);
 
     for ok in ["", "hello\nworld\n", "a b c"] {
         assert_eq!(accept(&profile, ok).as_str(), ok);
@@ -2669,7 +2667,7 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
         assert_rule_refusal(
             &refused,
             CheckPoint::Candidate,
-            RuleId::CONTROLS_EXCEPT_LF_V1,
+            RuleId::CONTROLS_EXCEPT_LF,
             exact(range.start, range.end),
             scalar_kind(scalar),
             bad,
@@ -2677,10 +2675,10 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
         assert_eq!(refused.total(), 1, "{bad:?}");
     }
 
-    let with_cr = PolicyBuilder::new(Edition::U18_0_2026)
+    let with_cr = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::CONTROLS_EXCEPT_LF, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(accept(&with_cr, "a\r\nb\rc").as_str(), "a\nb\nc");
@@ -2689,7 +2687,7 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
 
 #[test]
 fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions() {
-    let profile = eval_unrestricted_reject(RuleId::NONSTANDARD_SEPARATORS_V1);
+    let profile = eval_unrestricted_reject(RuleId::NONSTANDARD_SEPARATORS);
 
     for ok in [
         "",
@@ -2737,7 +2735,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             1..4,
             MatchKind::Scalar {
                 scalar: '\u{2028}',
-                classes: Edition::U18_0_2026.classes('\u{2028}'),
+                classes: Edition::U18.classes('\u{2028}'),
             },
         ),
         (
@@ -2745,7 +2743,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             1..4,
             MatchKind::Scalar {
                 scalar: '\u{2029}',
-                classes: Edition::U18_0_2026.classes('\u{2029}'),
+                classes: Edition::U18.classes('\u{2029}'),
             },
         ),
         (
@@ -2753,7 +2751,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             0..3,
             MatchKind::Scalar {
                 scalar: '\u{1680}',
-                classes: Edition::U18_0_2026.classes('\u{1680}'),
+                classes: Edition::U18.classes('\u{1680}'),
             },
         ),
         (
@@ -2761,7 +2759,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             1..4,
             MatchKind::Scalar {
                 scalar: '\u{1680}',
-                classes: Edition::U18_0_2026.classes('\u{1680}'),
+                classes: Edition::U18.classes('\u{1680}'),
             },
         ),
         (
@@ -2769,7 +2767,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             3..6,
             MatchKind::Scalar {
                 scalar: '\u{1680}',
-                classes: Edition::U18_0_2026.classes('\u{1680}'),
+                classes: Edition::U18.classes('\u{1680}'),
             },
         ),
         (
@@ -2777,7 +2775,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             6..9,
             MatchKind::Scalar {
                 scalar: '\u{1680}',
-                classes: Edition::U18_0_2026.classes('\u{1680}'),
+                classes: Edition::U18.classes('\u{1680}'),
             },
         ),
         ("\u{3000}", 0..3, MatchKind::IdeographicSpaceContext),
@@ -2819,7 +2817,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         assert_rule_refusal(
             &refused,
             CheckPoint::Candidate,
-            RuleId::NONSTANDARD_SEPARATORS_V1,
+            RuleId::NONSTANDARD_SEPARATORS,
             exact(range.start, range.end),
             kind,
             bad,
@@ -2829,7 +2827,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
 
 #[test]
 fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotonicity() {
-    let profile = eval_unrestricted_reject(RuleId::EXCESSIVE_MARKS_V1);
+    let profile = eval_unrestricted_reject(RuleId::EXCESSIVE_MARKS);
 
     for ok in [
         "",
@@ -2863,7 +2861,7 @@ fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotoni
         assert_rule_refusal(
             &refused,
             CheckPoint::Candidate,
-            RuleId::EXCESSIVE_MARKS_V1,
+            RuleId::EXCESSIVE_MARKS,
             exact(range.start, range.end),
             MatchKind::ExcessiveMarks,
             bad,
@@ -2877,7 +2875,7 @@ fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotoni
         assert_rule_refusal(
             &ref16,
             CheckPoint::Candidate,
-            RuleId::EXCESSIVE_MARKS_V1,
+            RuleId::EXCESSIVE_MARKS,
             exact(expected_u16_start, expected_u16_end),
             MatchKind::ExcessiveMarks,
             bad,
@@ -2916,7 +2914,7 @@ fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotoni
 
 #[test]
 fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_idempotence() {
-    let profile = eval_unrestricted_reject(RuleId::DETACHED_MARKS_V1);
+    let profile = eval_unrestricted_reject(RuleId::DETACHED_MARKS);
 
     for ok in [
         "",
@@ -2979,7 +2977,7 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         assert_rule_refusal(
             &refused,
             CheckPoint::Candidate,
-            RuleId::DETACHED_MARKS_V1,
+            RuleId::DETACHED_MARKS,
             exact(range.start, range.end),
             MatchKind::InvalidMarkSequence,
             bad,
@@ -2987,22 +2985,22 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         assert_eq!(refused.total(), 1, "{bad:?}");
     }
 
-    // Unrestricted prose@1 combination: line-end-whitespace@1 + detached-marks@1
+    // Unrestricted prose combination: line-end-whitespace + detached-marks
     // refuses "a \u{0301} \n" instead of accepting "a \u{0301}\n".
-    let prose_like = PolicyBuilder::new(Edition::U18_0_2026)
+    let prose_like = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
-        .action(RuleId::DETACHED_MARKS_V1, Action::Reject)
+        .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
+        .action(RuleId::DETACHED_MARKS, Action::Reject)
         .build()
         .unwrap();
     let refused = refuse(&prose_like, "a \u{0301} \n");
     assert_eq!(refused.at(), CheckPoint::Candidate);
-    assert_eq!(witnesses(&refused), ["detached-marks@1 E[2,4)"]);
+    assert_eq!(witnesses(&refused), ["detached-marks E[2,4)"]);
 
-    // Non-Mn/Mc/Me GCB Extend/SpacingMark scalars are refused when detached under unrestricted prose@1,
+    // Non-Mn/Mc/Me GCB Extend/SpacingMark scalars are refused when detached under unrestricted prose,
     // while valid attached forms pass and stay idempotent.
-    let prose_unr = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let prose_unr = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -3015,13 +3013,13 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
     ] {
         let refused = refuse(&prose_unr, witness);
         assert!(
-            refused.count(Subject::Rule(RuleId::DETACHED_MARKS_V1)) > 0,
+            refused.count(Subject::Rule(RuleId::DETACHED_MARKS)) > 0,
             "{witness:?}: {:?}",
             witnesses(&refused)
         );
     }
     let ref_ff9f = refuse(&profile, " \u{FF9F}");
-    assert_eq!(witnesses(&ref_ff9f), ["detached-marks@1 E[1,4)"]);
+    assert_eq!(witnesses(&ref_ff9f), ["detached-marks E[1,4)"]);
     // A skin-tone swatch alone, not after white space, is a symbol of its own.
     for ok in [
         "กำ",
@@ -3043,16 +3041,16 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
 
 #[test]
 fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbors() {
-    let combined = PolicyBuilder::new(Edition::U18_0_2026)
+    let combined = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
+        .action(RuleId::INVISIBLES, Action::Reject)
         .build()
         .unwrap();
-    let invis = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
-    let debris = PolicyBuilder::new(Edition::U18_0_2026)
+    let invis = eval_unrestricted_reject(RuleId::INVISIBLES);
+    let debris = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
         .build()
         .unwrap();
 
@@ -3068,7 +3066,7 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         assert_eq!(accept(&invis, ok).as_str(), ok);
     }
 
-    // A run of U+200B at a word break keeps its first; invisibles@1 refuses the rest as a
+    // A run of U+200B at a word break keeps its first; invisibles refuses the rest as a
     // repeated word break.
     for (input, repaired, repeated) in [
         ("ไทย\u{200B}\u{200B}ลาว", "ไทย\u{200B}ลาว", vec![(12, 15)]),
@@ -3095,13 +3093,13 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
             .collect();
         assert_eq!(kinds, repeated, "{input:?}");
     }
-    // A U+FEFF inside the text ends the run: it stays for invisibles@1, which refuses it, and
+    // A U+FEFF inside the text ends the run: it stays for invisibles, which refuses it, and
     // the zero-width spaces on either side of it stand beside it, at no word break.
     let refused = refuse(&combined, "ไทย\u{200B}\u{FEFF}\u{200B}ลาว");
     assert_rule_refusal(
         &refused,
         CheckPoint::Candidate,
-        RuleId::INVISIBLES_V1,
+        RuleId::INVISIBLES,
         exact(12, 15),
         scalar_kind('\u{FEFF}'),
         "ไทย\u{200B}\u{FEFF}\u{200B}ลาว",
@@ -3124,7 +3122,7 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         assert_rule_refusal(
             &refused,
             CheckPoint::Candidate,
-            RuleId::INVISIBLES_V1,
+            RuleId::INVISIBLES,
             exact(first_bad_zwsp.start, first_bad_zwsp.end),
             scalar_kind('\u{200B}'),
             input,
@@ -3132,7 +3130,7 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
     }
 
     // A BOM that starts the text is deleted even in Thai text, and a word joiner between two
-    // letters is word-joiners@1's and stays. A BOM inside the text is refused. A soft hyphen is
+    // letters is word-joiners's and stays. A BOM inside the text is refused. A soft hyphen is
     // not paste debris: it stays, and beside a U+200B it is the neighbour, so that U+200B is no
     // word break.
     assert_eq!(
@@ -3140,13 +3138,13 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         "ส\u{00AD}ค\u{2060}กข"
     );
     refuse(&combined, "ส\u{00AD}ค\u{2060}ก\u{FEFF}ข");
-    // With soft-hyphens@1 repaired as well, its pass runs first, so the paste repair sees the
+    // With soft-hyphens repaired as well, its pass runs first, so the paste repair sees the
     // Thai letters on both sides of the U+200B.
-    let shy_first = PolicyBuilder::new(Edition::U18_0_2026)
+    let shy_first = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::SOFT_HYPHENS, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
+        .action(RuleId::INVISIBLES, Action::Reject)
         .build()
         .unwrap();
     for (input, kept, removed) in [
@@ -3159,37 +3157,37 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         assert_eq!(accept(&combined, input).as_str(), kept, "{input:?}");
         assert_eq!(accept(&shy_first, input).as_str(), removed, "{input:?}");
     }
-    // invisibles@1 does not match the soft hyphen, which leaves the U+200B outside a word break.
+    // invisibles does not match the soft hyphen, which leaves the U+200B outside a word break.
     let ref_shy_zwsp = refuse(&invis, "ก\u{00AD}\u{200B}ข");
-    assert_eq!(witnesses(&ref_shy_zwsp), ["invisibles@1 E[5,8)"]);
+    assert_eq!(witnesses(&ref_shy_zwsp), ["invisibles E[5,8)"]);
     // Refusing soft hyphens as well refuses both, in text order.
-    let strict = PolicyBuilder::new(Edition::U18_0_2026)
+    let strict = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::SOFT_HYPHENS_V1, Action::Reject)
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::SOFT_HYPHENS, Action::Reject)
+        .action(RuleId::INVISIBLES, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(
         witnesses(&refuse(&strict, "ก\u{00AD}\u{200B}ข")),
-        ["soft-hyphens@1 E[3,5)", "invisibles@1 E[5,8)"]
+        ["soft-hyphens E[3,5)", "invisibles E[5,8)"]
     );
 
     // Deleting U+200B before a Thai combining mark changes grapheme segmentation.
     let conflict = refuse(&debris, "ส\u{200B}\u{0E35}");
-    assert_eq!(conflict.at(), CheckPoint::Repair(RuleId::PASTE_DEBRIS_V1));
+    assert_eq!(conflict.at(), CheckPoint::Repair(RuleId::PASTE_DEBRIS));
     assert!(conflict.violations().iter().all(|violation| {
         violation.reason()
             == &Reason::RepairConflict {
-                id: RuleId::PASTE_DEBRIS_V1,
+                id: RuleId::PASTE_DEBRIS,
                 cause: ConflictCause::ChangesGraphemeSegmentation,
             }
     }));
 
-    // paste-debris@1 runs before outer-whitespace@1 so "\u{200B} a" trims to "a".
-    let label_repairs = PolicyBuilder::new(Edition::U18_0_2026)
+    // paste-debris runs before outer-whitespace so "\u{200B} a" trims to "a".
+    let label_repairs = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
+        .action(RuleId::OUTER_WHITESPACE, Action::Repair)
         .build()
         .unwrap();
     assert_eq!(accept(&label_repairs, "\u{200B} a").as_str(), "a");
@@ -3197,17 +3195,17 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
 
 #[test]
 fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
-    let debris = eval_unrestricted_reject(RuleId::PASTE_DEBRIS_V1);
-    let detached = eval_unrestricted_reject(RuleId::DETACHED_MARKS_V1);
-    let prose = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let debris = eval_unrestricted_reject(RuleId::PASTE_DEBRIS);
+    let detached = eval_unrestricted_reject(RuleId::DETACHED_MARKS);
+    let prose = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
 
     // Persian spellings from the corpus pilot: after the Arabic comma, after tanwin before a
     // space, at the start of a word, after a closing guillemet and at the ends of the text.
-    // A non-joiner is a format character, not a combining mark, so detached-marks@1 passes
+    // A non-joiner is a format character, not a combining mark, so detached-marks passes
     // over it wherever it stands.
     type Spans = &'static [(usize, usize)];
     let cases: [(&str, Spans, &str); 7] = [
@@ -3253,13 +3251,13 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
     }
 
     // A kept soft hyphen is a neighbour like any other character, so a non-joiner before it is
-    // no debris: prose@1, which keeps soft hyphens, refuses the non-joiner as an invisible.
-    // label@1 removes the soft hyphen in an earlier pass and then deletes the non-joiner.
+    // no debris: prose, which keeps soft hyphens, refuses the non-joiner as an invisible.
+    // label removes the soft hyphen in an earlier pass and then deletes the non-joiner.
     let shy = "\u{0628}\u{200C}\u{00AD} \u{0628}";
     assert!(passes(&debris, shy));
-    assert_eq!(witnesses(&refuse(&prose, shy)), ["invisibles@1 E[2,5)"]);
-    let label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    assert_eq!(witnesses(&refuse(&prose, shy)), ["invisibles E[2,5)"]);
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -3271,7 +3269,7 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
     let final_virama = "\u{0915}\u{094D}\u{200C} \u{0937}";
     assert_eq!(
         witnesses(&refuse(&debris, final_virama)),
-        ["paste-debris@1 E[6,9)"]
+        ["paste-debris E[6,9)"]
     );
     assert_eq!(
         accept(&prose, final_virama).as_str(),
@@ -3291,16 +3289,16 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
 
     // Deleting the non-joiner would leave the prepended number sign attached to the space.
     let conflict = refuse(&prose, "\u{0600}\u{200C} ");
-    assert_eq!(conflict.at(), CheckPoint::Repair(RuleId::PASTE_DEBRIS_V1));
+    assert_eq!(conflict.at(), CheckPoint::Repair(RuleId::PASTE_DEBRIS));
     assert_eq!(
         witnesses(&conflict),
-        ["paste-debris@1 segmentation D[0,2)[5,6)"]
+        ["paste-debris segmentation D[0,2)[5,6)"]
     );
 }
 
 #[test]
 fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_and_nonblank() {
-    let profile = eval_unrestricted_reject(RuleId::BLANK_V1);
+    let profile = eval_unrestricted_reject(RuleId::BLANK);
 
     for ok in ["", "\u{2800}x", " x ", "a\u{200B}b"] {
         assert_eq!(accept(&profile, ok).as_str(), ok, "{ok:?}");
@@ -3320,7 +3318,7 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
         assert_rule_refusal(
             &refused,
             CheckPoint::Candidate,
-            RuleId::BLANK_V1,
+            RuleId::BLANK,
             exact(0, blank.len()),
             MatchKind::BlankField,
             blank,
@@ -3332,18 +3330,18 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
         assert_rule_refusal(
             &ref16,
             CheckPoint::Candidate,
-            RuleId::BLANK_V1,
+            RuleId::BLANK,
             exact(0, utf16.len()),
             MatchKind::BlankField,
             blank,
         );
     }
 
-    // After outer-whitespace@1 trims "   " to "", blank@1 does not match "".
-    let trimmed = PolicyBuilder::new(Edition::U18_0_2026)
+    // After outer-whitespace trims "   " to "", blank does not match "".
+    let trimmed = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
-        .action(RuleId::BLANK_V1, Action::Reject)
+        .action(RuleId::OUTER_WHITESPACE, Action::Repair)
+        .action(RuleId::BLANK, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(accept(&trimmed, "   ").as_str(), "");
@@ -3355,19 +3353,19 @@ fn assumption_removal_and_cross_rule_interactions() {
     // 1. Assumption-removal: each structural guard enforces its guarantee under
     //    Repertoire::unrestricted() with no packs and no sibling rules, and removing
     //    that single rule drops only its own guarantee.
-    let unrestricted_empty = PolicyBuilder::new(Edition::U18_0_2026)
+    let unrestricted_empty = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
     for (rule, witness) in [
-        (RuleId::CONTROLS_EXCEPT_LF_V1, "a\tb"),
-        (RuleId::NONSTANDARD_SEPARATORS_V1, "  \u{3000}\u{3000}abc"),
+        (RuleId::CONTROLS_EXCEPT_LF, "a\tb"),
+        (RuleId::NONSTANDARD_SEPARATORS, "  \u{3000}\u{3000}abc"),
         (
-            RuleId::EXCESSIVE_MARKS_V1,
+            RuleId::EXCESSIVE_MARKS,
             "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
         ),
-        (RuleId::DETACHED_MARKS_V1, " \u{0301}"),
-        (RuleId::BLANK_V1, "\u{2800}"),
+        (RuleId::DETACHED_MARKS, " \u{0301}"),
+        (RuleId::BLANK, "\u{2800}"),
     ] {
         let isolated = eval_unrestricted_reject(rule);
         let refused = refuse(&isolated, witness);
@@ -3386,27 +3384,27 @@ fn assumption_removal_and_cross_rule_interactions() {
 
     // 2. Cross-rule interactions:
     // (a) NFC × joiners: reordering can violate or preserve virama-joiner context.
-    let nfc_invis = PolicyBuilder::new(Edition::U18_0_2026)
+    let nfc_invis = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::NON_NFC, Action::Repair)
+        .action(RuleId::INVISIBLES, Action::Reject)
         .build()
         .unwrap();
     let after_nfc = refuse(&nfc_invis, "\u{0915}\u{0301}\u{094D}\u{200D}");
     assert_eq!(after_nfc.at(), CheckPoint::Output);
-    assert_eq!(witnesses(&after_nfc), ["invisibles@1 E[8,11)"]);
+    assert_eq!(witnesses(&after_nfc), ["invisibles E[8,11)"]);
     let before_nfc = refuse(&nfc_invis, "\u{0915}\u{094D}\u{0334}\u{200D}");
     assert_eq!(before_nfc.at(), CheckPoint::Candidate);
-    assert_eq!(witnesses(&before_nfc), ["invisibles@1 E[8,11)"]);
+    assert_eq!(witnesses(&before_nfc), ["invisibles E[8,11)"]);
     for valid in ["\u{0915}\u{094D}\u{200D}\u{0937}", "می\u{200C}خواهم"] {
         assert_eq!(accept(&nfc_invis, valid).as_str(), valid);
     }
 
-    // (b) NFC × detached marks: "=\u{0338}" passes detached-marks@1 and normalizes to "≠".
-    let nfc_detached = PolicyBuilder::new(Edition::U18_0_2026)
+    // (b) NFC × detached marks: "=\u{0338}" passes detached-marks and normalizes to "≠".
+    let nfc_detached = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
-        .action(RuleId::DETACHED_MARKS_V1, Action::Reject)
+        .action(RuleId::NON_NFC, Action::Repair)
+        .action(RuleId::DETACHED_MARKS, Action::Reject)
         .build()
         .unwrap();
     let eq_acc = accept(&nfc_detached, "=\u{0338}");
@@ -3416,12 +3414,12 @@ fn assumption_removal_and_cross_rule_interactions() {
     assert!(eq_re.repairs().is_empty());
 
     // (c) Variants × detached marks and variation selectors × detached marks.
-    let variants_detached = PolicyBuilder::new(Edition::U18_0_2026)
+    let variants_detached = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
-        .action(RuleId::HYPHEN_VARIANTS_V1, Action::Repair)
-        .action(RuleId::DETACHED_MARKS_V1, Action::Reject)
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::SPACE_VARIANTS, Action::Repair)
+        .action(RuleId::HYPHEN_VARIANTS, Action::Repair)
+        .action(RuleId::DETACHED_MARKS, Action::Reject)
+        .action(RuleId::INVISIBLES, Action::Reject)
         .build()
         .unwrap();
     for ok in [
@@ -3438,15 +3436,15 @@ fn assumption_removal_and_cross_rule_interactions() {
         assert_eq!(refused.at(), CheckPoint::Candidate, "{bad:?}");
         assert_eq!(
             witnesses(&refused),
-            [format!("detached-marks@1 E{mark}")],
+            [format!("detached-marks E{mark}")],
             "{bad:?}"
         );
     }
     // Registered non-emoji standardized and IVD variation sequences pass both
-    // detached-marks@1 and invisibles@1 (as well as unrestricted prose@1 and label@1),
+    // detached-marks and invisibles (as well as unrestricted prose and label),
     // while unregistered bases, chained selectors, and trailing marks are still refused.
-    let detached_only = eval_unrestricted_reject(RuleId::DETACHED_MARKS_V1);
-    let invis_only = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
+    let detached_only = eval_unrestricted_reject(RuleId::DETACHED_MARKS);
+    let invis_only = eval_unrestricted_reject(RuleId::INVISIBLES);
     for seq in [
         "0\u{FE00}",
         "\u{3402}\u{E0100}",
@@ -3463,19 +3461,19 @@ fn assumption_removal_and_cross_rule_interactions() {
         let refused = refuse(&invis_only, bad);
         assert_eq!(
             witnesses(&refused),
-            [format!("invisibles@1 E{selector}")],
+            [format!("invisibles E{selector}")],
             "{bad:?}"
         );
     }
     let ref_trailing = refuse(&detached_only, "\u{2018}\u{FE00}\u{0301}");
-    assert_eq!(witnesses(&ref_trailing), ["detached-marks@1 E[6,8)"]);
+    assert_eq!(witnesses(&ref_trailing), ["detached-marks E[6,8)"]);
 
     // (d) Blank × trimming × min_limit.
-    let label_trim_blank_min = PolicyBuilder::new(Edition::U18_0_2026)
+    let label_trim_blank_min = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
-        .action(RuleId::BLANK_V1, Action::Reject)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
+        .action(RuleId::OUTER_WHITESPACE, Action::Repair)
+        .action(RuleId::BLANK, Action::Reject)
         .limit(
             text_policy::Unit::Scalars,
             LimitBounds {
@@ -3485,7 +3483,7 @@ fn assumption_removal_and_cross_rule_interactions() {
         )
         .build()
         .unwrap();
-    // The repairs empty these fields; blank@1 does not match the empty output, the minimum does.
+    // The repairs empty these fields; blank does not match the empty output, the minimum does.
     for emptied in ["   ", "\u{200B}"] {
         let refused = refuse(&label_trim_blank_min, emptied);
         assert_eq!(refused.at(), CheckPoint::Output, "{emptied:?}");
@@ -3497,7 +3495,7 @@ fn assumption_removal_and_cross_rule_interactions() {
     }
     let refused_braille = refuse(&label_trim_blank_min, " \u{2800} ");
     assert_eq!(refused_braille.at(), CheckPoint::Candidate);
-    assert_eq!(witnesses(&refused_braille), ["blank@1 E[1,4)"]);
+    assert_eq!(witnesses(&refused_braille), ["blank E[1,4)"]);
 }
 
 /// NFC can break the context that exempts a joiner after a virama, or a zero width space between
@@ -3517,7 +3515,7 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
         )
     };
     let field = |preset: PresetId| {
-        let with_nfc = PolicyBuilder::new(Edition::U18_0_2026)
+        let with_nfc = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()
@@ -3525,14 +3523,14 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
         let without_nfc = with_nfc
             .clone()
             .into_builder()
-            .action(RuleId::NON_NFC_V1, Action::Permit)
+            .action(RuleId::NON_NFC, Action::Permit)
             .build()
             .unwrap();
         (with_nfc, without_nfc)
     };
     // The violation the output check must find: a rule match, or a repair that still matches.
-    let invisible = (RuleId::INVISIBLES_V1, None);
-    let debris_again = (RuleId::PASTE_DEBRIS_V1, Some(ConflictCause::StillMatches));
+    let invisible = (RuleId::INVISIBLES, None);
+    let debris_again = (RuleId::PASTE_DEBRIS, Some(ConflictCause::StillMatches));
     // A joiner after a virama: reordering puts a mark of a higher class after the virama, or
     // composition absorbs the Sinhala virama (U+0DD9 U+0DCA is U+0DDA).
     let virama: &[&str] = &[
@@ -3558,12 +3556,12 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
         "\u{0345}\u{0303}\u{200B}\u{0E01}",
     ];
 
-    let nfc_invisibles = custom(&[RuleId::NON_NFC_V1], &[RuleId::INVISIBLES_V1]);
-    let invisibles = custom(&[], &[RuleId::INVISIBLES_V1]);
-    let nfc_debris = custom(&[RuleId::PASTE_DEBRIS_V1, RuleId::NON_NFC_V1], &[]);
-    let debris = custom(&[RuleId::PASTE_DEBRIS_V1], &[]);
-    let (prose, prose_without_nfc) = field(PresetId::PROSE_V1);
-    let (label, label_without_nfc) = field(PresetId::LABEL_V1);
+    let nfc_invisibles = custom(&[RuleId::NON_NFC], &[RuleId::INVISIBLES]);
+    let invisibles = custom(&[], &[RuleId::INVISIBLES]);
+    let nfc_debris = custom(&[RuleId::PASTE_DEBRIS, RuleId::NON_NFC], &[]);
+    let debris = custom(&[RuleId::PASTE_DEBRIS], &[]);
+    let (prose, prose_without_nfc) = field(PresetId::PROSE);
+    let (label, label_without_nfc) = field(PresetId::LABEL);
 
     type Expected = (RuleId, Option<ConflictCause>);
     let mut cases: Vec<(&Policy, &Policy, &str, Expected)> = Vec::new();
@@ -3610,10 +3608,10 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
 
 #[test]
 fn direction_marks_match_everywhere_and_repair_by_removal() {
-    let marks = unrestricted_policy([(RuleId::DIRECTION_MARKS_V1, Action::Reject)]);
-    let repair = unrestricted_policy([(RuleId::DIRECTION_MARKS_V1, Action::Repair)]);
-    let bidi = unrestricted_policy([(RuleId::BIDI_CONTROLS_V1, Action::Reject)]);
-    let invisibles = unrestricted_policy([(RuleId::INVISIBLES_V1, Action::Reject)]);
+    let marks = unrestricted_policy([(RuleId::DIRECTION_MARKS, Action::Reject)]);
+    let repair = unrestricted_policy([(RuleId::DIRECTION_MARKS, Action::Repair)]);
+    let bidi = unrestricted_policy([(RuleId::BIDI_CONTROLS, Action::Reject)]);
+    let invisibles = unrestricted_policy([(RuleId::INVISIBLES, Action::Reject)]);
     for mark in ['\u{200E}', '\u{200F}', '\u{061C}'] {
         // At either edge: a leading mark can turn a viewer's paragraph around.
         for (text, span) in [
@@ -3626,7 +3624,7 @@ fn direction_marks_match_everywhere_and_repair_by_removal() {
             assert_rule_refusal(
                 &refuse(&marks, text.as_str()),
                 CheckPoint::Candidate,
-                RuleId::DIRECTION_MARKS_V1,
+                RuleId::DIRECTION_MARKS,
                 span,
                 scalar_kind(mark),
                 &text,
@@ -3638,7 +3636,7 @@ fn direction_marks_match_everywhere_and_repair_by_removal() {
         assert_rule_refusal(
             &refuse(&marks, inside.as_str()),
             CheckPoint::Candidate,
-            RuleId::DIRECTION_MARKS_V1,
+            RuleId::DIRECTION_MARKS,
             exact(18, 18 + mark.len_utf8()),
             scalar_kind(mark),
             &inside,
@@ -3654,16 +3652,16 @@ fn direction_marks_match_everywhere_and_repair_by_removal() {
         assert!(passes(&bidi, inside.as_str()), "{inside:?}");
         assert!(passes(&invisibles, inside.as_str()), "{inside:?}");
     }
-    // label@1 rejects the rule: a mark controls reading order, so removing it could change what
+    // label rejects the rule: a mark controls reading order, so removing it could change what
     // readers see, and the refusal says so. A field that chooses the repair removes it.
-    let label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
     let refused = refuse(&label, "\u{05D3}\u{05D5}\u{05D3}\u{200F}  ");
-    assert_eq!(witnesses(&refused), ["direction-marks@1 E[6,9)"]);
-    let findings = refused.findings(Edition::U18_0_2026);
+    assert_eq!(witnesses(&refused), ["direction-marks E[6,9)"]);
+    let findings = refused.findings(Edition::U18);
     let explanation = findings.get(0).unwrap().explanation().unwrap();
     assert!(
         explanation.next_step.contains("controls reading order"),
@@ -3672,11 +3670,11 @@ fn direction_marks_match_everywhere_and_repair_by_removal() {
     );
     assert_eq!(
         witnesses(&refuse(&label, "a\u{200F}b")),
-        ["direction-marks@1 E[1,4)"]
+        ["direction-marks E[1,4)"]
     );
     let chosen = label
         .into_builder()
-        .action(RuleId::DIRECTION_MARKS_V1, Action::Repair)
+        .action(RuleId::DIRECTION_MARKS, Action::Repair)
         .build()
         .unwrap();
     let accepted = accept(&chosen, "\u{05D3}\u{05D5}\u{05D3}\u{200F}  ");
@@ -3685,7 +3683,7 @@ fn direction_marks_match_everywhere_and_repair_by_removal() {
 
 #[test]
 fn braille_blanks_pass_beside_braille_and_refuse_elsewhere() {
-    let blanks = unrestricted_policy([(RuleId::BLANK_SUBSTITUTES_V1, Action::Reject)]);
+    let blanks = unrestricted_policy([(RuleId::BLANK_SUBSTITUTES, Action::Reject)]);
     for text in [
         "\u{2813}\u{2811}\u{2800}\u{283A}",
         "\u{2813}\u{2800}\u{2800}\u{2800}\u{283A}",
@@ -3699,27 +3697,27 @@ fn braille_blanks_pass_beside_braille_and_refuse_elsewhere() {
         assert!(passes(&blanks, text), "{text:?}");
     }
     for (text, spans) in [
-        ("\u{2800}", vec!["blank-substitutes@1 E[0,3)"]),
-        ("a\u{2800}b", vec!["blank-substitutes@1 E[1,4)"]),
+        ("\u{2800}", vec!["blank-substitutes E[0,3)"]),
+        ("a\u{2800}b", vec!["blank-substitutes E[1,4)"]),
         (
             "\u{2800}\u{2800} x",
-            vec!["blank-substitutes@1 E[0,3)", "blank-substitutes@1 E[3,6)"],
+            vec!["blank-substitutes E[0,3)", "blank-substitutes E[3,6)"],
         ),
-        ("\u{2813} \u{2800}", vec!["blank-substitutes@1 E[4,7)"]),
+        ("\u{2813} \u{2800}", vec!["blank-substitutes E[4,7)"]),
         // A null notehead with no mark to carry, and Egyptian blanks outside hieroglyphs.
-        ("ab\u{1D159}cd", vec!["blank-substitutes@1 E[2,6)"]),
+        ("ab\u{1D159}cd", vec!["blank-substitutes E[2,6)"]),
         (
             "\u{1D159}\u{1D159}\u{1D165}",
-            vec!["blank-substitutes@1 E[0,4)"],
+            vec!["blank-substitutes E[0,4)"],
         ),
         (
             "a\u{13441}\u{13442}b",
-            vec!["blank-substitutes@1 E[1,5)", "blank-substitutes@1 E[5,9)"],
+            vec!["blank-substitutes E[1,5)", "blank-substitutes E[5,9)"],
         ),
     ] {
         assert_eq!(witnesses(&refuse(&blanks, text)), spans, "{text:?}");
         assert_eq!(
-            independent_rule_matches(RuleId::BLANK_SUBSTITUTES_V1, text).len(),
+            independent_rule_matches(RuleId::BLANK_SUBSTITUTES, text).len(),
             spans.len(),
             "{text:?}"
         );
@@ -3728,17 +3726,17 @@ fn braille_blanks_pass_beside_braille_and_refuse_elsewhere() {
 
 /// The blank-rendering class is whitespace, the default ignorables and the cited blank glyphs.
 /// The glyphs are neither of the first two, and the only default ignorable letters, the Hangul
-/// fillers, are refused by `invisibles@1`.
+/// fillers, are refused by `invisibles`.
 #[test]
 fn the_blank_glyphs_are_neither_whitespace_nor_default_ignorable() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     for glyph in ['\u{2800}', '\u{1D159}', '\u{13441}', '\u{13442}'] {
         let classes = edition.classes(glyph);
         assert!(!classes.contains(Class::WhiteSpace), "{glyph:?}");
         assert!(!classes.contains(Class::DefaultIgnorable), "{glyph:?}");
     }
-    let invisibles = unrestricted_policy([(RuleId::INVISIBLES_V1, Action::Reject)]);
-    let blank = unrestricted_policy([(RuleId::BLANK_V1, Action::Reject)]);
+    let invisibles = unrestricted_policy([(RuleId::INVISIBLES, Action::Reject)]);
+    let blank = unrestricted_policy([(RuleId::BLANK, Action::Reject)]);
     for filler in ['\u{115F}', '\u{1160}', '\u{3164}', '\u{FFA0}'] {
         assert!(edition.classes(filler).contains(Class::DefaultIgnorable));
         let text = format!("a{filler}b");
@@ -3752,47 +3750,47 @@ fn the_blank_glyphs_are_neither_whitespace_nor_default_ignorable() {
 
 #[test]
 fn object_replacements_width_forms_and_source_controls_match_their_scalars() {
-    let objects = unrestricted_policy([(RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject)]);
+    let objects = unrestricted_policy([(RuleId::OBJECT_REPLACEMENTS, Action::Reject)]);
     assert_eq!(
         witnesses(&refuse(&objects, "See \u{FFFC} here")),
-        ["object-replacements@1 E[4,7)"]
+        ["object-replacements E[4,7)"]
     );
     assert!(passes(&objects, "\u{FFFD}\u{FFFB}"));
 
-    let replacements = unrestricted_policy([(RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject)]);
+    let replacements = unrestricted_policy([(RuleId::REPLACEMENT_CHARACTERS, Action::Reject)]);
     assert_eq!(
         witnesses(&refuse(&replacements, "caf\u{FFFD}")),
-        ["replacement-characters@1 E[3,6)"]
+        ["replacement-characters E[3,6)"]
     );
     assert!(passes(&replacements, "\u{FFFC}\u{FFFB}"));
     for &preset in PresetId::ALL {
-        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        let policy = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .build()
             .unwrap();
-        if preset == PresetId::SOURCE_V1 {
+        if preset == PresetId::SOURCE {
             assert!(passes(&policy, "a\u{FFFD}b"), "{preset}");
             let strict = policy
                 .into_builder()
-                .action(RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject)
+                .action(RuleId::REPLACEMENT_CHARACTERS, Action::Reject)
                 .build()
                 .unwrap();
             assert_eq!(
                 witnesses(&refuse(&strict, "a\u{FFFD}b")),
-                ["replacement-characters@1 E[1,4)"],
-                "{preset} with replacement-characters@1=reject"
+                ["replacement-characters E[1,4)"],
+                "{preset} with replacement-characters=reject"
             );
         } else {
             assert_eq!(
                 witnesses(&refuse(&policy, "a\u{FFFD}b")),
-                ["replacement-characters@1 E[1,4)"],
+                ["replacement-characters E[1,4)"],
                 "{preset}"
             );
         }
     }
 
     // Every <wide> and <narrow> form but U+3000.
-    let width = unrestricted_policy([(RuleId::WIDTH_FORMS_V1, Action::Reject)]);
+    let width = unrestricted_policy([(RuleId::WIDTH_FORMS, Action::Reject)]);
     assert!(passes(&width, "\u{5C71}\u{7530}\u{3000}\u{592A}\u{90CE}"));
     for scalar in [
         '\u{FF01}', '\u{FF21}', '\u{FF5E}', '\u{FF71}', '\u{FF9E}', '\u{FFA0}', '\u{FFE0}',
@@ -3802,7 +3800,7 @@ fn object_replacements_width_forms_and_source_controls_match_their_scalars() {
         assert_rule_refusal(
             &refuse(&width, text.as_str()),
             CheckPoint::Candidate,
-            RuleId::WIDTH_FORMS_V1,
+            RuleId::WIDTH_FORMS,
             exact(1, 4),
             scalar_kind(scalar),
             &text,
@@ -3815,8 +3813,8 @@ fn object_replacements_width_forms_and_source_controls_match_their_scalars() {
 
 #[test]
 fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
-    let source = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::SOURCE_V1)
+    let source = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::SOURCE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -3833,30 +3831,30 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         assert!(accepted.repairs().is_empty());
     }
     for (text, refused) in [
-        ("x = \"\u{202E}admin\"", "bidi-controls@1 E[5,8)"),
-        ("user\u{200B} = 1", "invisibles@1 E[4,7)"),
-        ("x\u{E0061}\u{E0062}", "tag-payloads@1 E[1,9)"),
-        ("print(\"\u{001B}[31m\")", "source-controls@1 E[7,8)"),
+        ("x = \"\u{202E}admin\"", "bidi-controls E[5,8)"),
+        ("user\u{200B} = 1", "invisibles E[4,7)"),
+        ("x\u{E0061}\u{E0062}", "tag-payloads E[1,9)"),
+        ("print(\"\u{001B}[31m\")", "source-controls E[7,8)"),
         // Everything a reviewer calls hidden: direction marks, soft hyphens, the JavaScript line
         // terminators, object placeholders, Braille blanks, unassigned code points and
         // noncharacters, and a lone CR.
-        ("a\u{200E}b", "direction-marks@1 E[1,4)"),
+        ("a\u{200E}b", "direction-marks E[1,4)"),
         // A direction mark at the very start or end, too.
-        ("\u{200F}// note", "direction-marks@1 E[0,3)"),
+        ("\u{200F}// note", "direction-marks E[0,3)"),
         (
             "\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{200F}",
-            "direction-marks@1 E[8,11)",
+            "direction-marks E[8,11)",
         ),
-        ("a\u{200F}b", "direction-marks@1 E[1,4)"),
-        ("a\u{061C}b", "direction-marks@1 E[1,3)"),
-        ("a\u{00AD}b", "soft-hyphens@1 E[1,3)"),
-        ("a\u{2028}b", "nonstandard-separators@1 E[1,4)"),
-        ("a\u{2029}b", "nonstandard-separators@1 E[1,4)"),
-        ("a\u{FFFC}b", "object-replacements@1 E[1,4)"),
-        ("a\u{2800}b", "blank-substitutes@1 E[1,4)"),
-        ("a\u{0378}b", "unassigned@1 E[1,3)"),
-        ("a\u{FFFE}b", "unassigned@1 E[1,4)"),
-        ("ok\rfailed", "source-controls@1 E[2,3)"),
+        ("a\u{200F}b", "direction-marks E[1,4)"),
+        ("a\u{061C}b", "direction-marks E[1,3)"),
+        ("a\u{00AD}b", "soft-hyphens E[1,3)"),
+        ("a\u{2028}b", "nonstandard-separators E[1,4)"),
+        ("a\u{2029}b", "nonstandard-separators E[1,4)"),
+        ("a\u{FFFC}b", "object-replacements E[1,4)"),
+        ("a\u{2800}b", "blank-substitutes E[1,4)"),
+        ("a\u{0378}b", "unassigned E[1,3)"),
+        ("a\u{FFFE}b", "unassigned E[1,4)"),
+        ("ok\rfailed", "source-controls E[2,3)"),
     ] {
         assert!(
             witnesses(&refuse(&source, text)).contains(&refused.to_owned()),
@@ -3867,7 +3865,7 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
 
 #[test]
 fn detached_marks_pass_over_format_extenders() {
-    let detached = unrestricted_policy([(RuleId::DETACHED_MARKS_V1, Action::Reject)]);
+    let detached = unrestricted_policy([(RuleId::DETACHED_MARKS, Action::Reject)]);
     // Tag characters and U+200C extend a cluster but are format characters, which other rules
     // judge; a variation selector and a halfwidth voicing mark are not. An emoji modifier with no
     // base is a skin-tone swatch of its own, as a CLDR annotation key writes it.
@@ -3886,28 +3884,25 @@ fn detached_marks_pass_over_format_extenders() {
         assert!(passes(&detached, text), "{text:?}");
     }
     for (text, span) in [
-        ("! \u{0301}", "detached-marks@1 E[2,4)"),
-        ("! \u{FE0F}", "detached-marks@1 E[2,5)"),
-        (" \u{FF9E}", "detached-marks@1 E[1,4)"),
+        ("! \u{0301}", "detached-marks E[2,4)"),
+        ("! \u{FE0F}", "detached-marks E[2,5)"),
+        (" \u{FF9E}", "detached-marks E[1,4)"),
         // The swatch exemption covers the modifier alone, not a mark or selector before it, and
         // not one directly after white space, whose grapheme cluster it extends.
-        (" \u{0301}\u{1F3FB}", "detached-marks@1 E[1,3)"),
-        (" \u{1F3FB}", "detached-marks@1 E[1,5)"),
-        ("a\u{00A0}\u{1F3FB}", "detached-marks@1 E[3,7)"),
-        ("!\u{E0068}\u{0301}", "detached-marks@1 E[5,7)"),
+        (" \u{0301}\u{1F3FB}", "detached-marks E[1,3)"),
+        (" \u{1F3FB}", "detached-marks E[1,5)"),
+        ("a\u{00A0}\u{1F3FB}", "detached-marks E[3,7)"),
+        ("!\u{E0068}\u{0301}", "detached-marks E[5,7)"),
     ] {
         assert_eq!(witnesses(&refuse(&detached, text)), [span], "{text:?}");
     }
     // A field that refuses emoji still refuses the swatch.
-    let emoji = unrestricted_policy([(RuleId::EMOJI_V1, Action::Reject)]);
-    assert_eq!(
-        witnesses(&refuse(&emoji, "(\u{1F3FB})")),
-        ["emoji@1 E[1,5)"]
-    );
+    let emoji = unrestricted_policy([(RuleId::EMOJI, Action::Reject)]);
+    assert_eq!(witnesses(&refuse(&emoji, "(\u{1F3FB})")), ["emoji E[1,5)"]);
 }
 
 /// The 13 prepended concatenation marks (`Prepended_Concatenation_Mark`, PropList.txt) are visible
-/// signs that span what follows them, so `invisibles@1` passes them alone and in context, and every
+/// signs that span what follows them, so `invisibles` passes them alone and in context, and every
 /// preset keeps them unchanged; their general category stays Cf. U+070F SYRIAC ABBREVIATION MARK
 /// is an overline stroke over the letters after it: HarfBuzz draws it with Noto Sans Syriac alone
 /// and over two letters, so it is no invisible misuse either.
@@ -3928,10 +3923,10 @@ fn prepended_concatenation_marks_are_visible_signs() {
         '\u{110BD}',
         '\u{110CD}',
     ];
-    let invisibles = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
+    let invisibles = eval_unrestricted_reject(RuleId::INVISIBLES);
     for mark in marks {
         assert!(
-            Edition::U18_0_2026.classes(mark).contains(Class::Format),
+            Edition::U18.classes(mark).contains(Class::Format),
             "{mark:?}"
         );
         for text in [
@@ -3941,7 +3936,7 @@ fn prepended_concatenation_marks_are_visible_signs() {
         ] {
             assert!(passes(&invisibles, text.as_str()), "{text:?}");
             assert!(
-                inspected_matches(RuleId::INVISIBLES_V1, &text).is_empty(),
+                inspected_matches(RuleId::INVISIBLES, &text).is_empty(),
                 "{text:?}"
             );
         }
@@ -3949,7 +3944,7 @@ fn prepended_concatenation_marks_are_visible_signs() {
     // Every preset keeps them, alone and in context: an Arabic year sign before digits, a Syriac
     // abbreviation over two letters and a Kaithi number sign before a letter.
     for preset in PresetId::ALL {
-        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        let policy = PolicyBuilder::new(Edition::U18)
             .preset(*preset)
             .build()
             .unwrap();
@@ -3965,15 +3960,15 @@ fn prepended_concatenation_marks_are_visible_signs() {
     // Other format characters are still invisible.
     assert_eq!(
         witnesses(&refuse(&invisibles, "\u{0661}\u{200B}\u{0662}")),
-        ["invisibles@1 E[2,5)"]
+        ["invisibles E[2,5)"]
     );
 }
 
 #[test]
 fn joiners_pass_where_an_orthography_writes_them_and_nowhere_else() {
     let invisibles = unrestricted_policy([
-        (RuleId::INVISIBLES_V1, Action::Reject),
-        (RuleId::DETACHED_MARKS_V1, Action::Reject),
+        (RuleId::INVISIBLES, Action::Reject),
+        (RuleId::DETACHED_MARKS, Action::Reject),
     ]);
     for text in [
         // Bengali ra-phala, and ZWJ before the virama after another consonant.
@@ -3996,42 +3991,42 @@ fn joiners_pass_where_an_orthography_writes_them_and_nowhere_else() {
     for (text, refused) in [
         // ZWJ before a Bengali consonant, before another script's virama, or after a Latin
         // letter.
-        ("\u{09B0}\u{200D}\u{09AF}", "invisibles@1 E[3,6)"),
-        ("a\u{200D}\u{09CD}", "invisibles@1 E[1,4)"),
+        ("\u{09B0}\u{200D}\u{09AF}", "invisibles E[3,6)"),
+        ("a\u{200D}\u{09CD}", "invisibles E[1,4)"),
         // ZWNJ after an ASCII digit, or after an Arabic digit before a Latin letter.
-        ("12\u{200C}ab", "invisibles@1 E[2,5)"),
-        ("\u{0661}\u{200C}a", "invisibles@1 E[2,5)"),
+        ("12\u{200C}ab", "invisibles E[2,5)"),
+        ("\u{0661}\u{200C}a", "invisibles E[2,5)"),
         // ZWJ before a letter that does not join, between a right-joining letter and a letter,
         // before a Latin letter, after a right-joining letter at a word end, or after a
         // Latin letter.
-        ("\u{06A9}\u{200D}\u{0621}", "invisibles@1 E[2,5)"),
-        ("\u{062F}\u{200D}\u{0645}", "invisibles@1 E[2,5)"),
-        ("\u{06A9}\u{200D}b", "invisibles@1 E[2,5)"),
-        ("\u{062F}\u{200D}", "invisibles@1 E[2,5)"),
-        ("pay\u{200D}", "invisibles@1 E[3,6)"),
+        ("\u{06A9}\u{200D}\u{0621}", "invisibles E[2,5)"),
+        ("\u{062F}\u{200D}\u{0645}", "invisibles E[2,5)"),
+        ("\u{06A9}\u{200D}b", "invisibles E[2,5)"),
+        ("\u{062F}\u{200D}", "invisibles E[2,5)"),
+        ("pay\u{200D}", "invisibles E[3,6)"),
     ] {
         assert_eq!(witnesses(&refuse(&invisibles, text)), [refused], "{text:?}");
     }
     // A doubled ZWJ between joining letters is no ligature control: both are refused.
     assert_eq!(
         witnesses(&refuse(&invisibles, "\u{06A9}\u{200D}\u{200D}\u{062A}")),
-        ["invisibles@1 E[2,5)", "invisibles@1 E[5,8)"]
+        ["invisibles E[2,5)", "invisibles E[5,8)"]
     );
 }
 
 #[test]
 fn mixed_script_words_join_across_digits_and_underscores_and_admit_greek_symbols() {
-    let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)]);
+    let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)]);
     for (text, refused) in [
-        ("a1\u{0430}", "mixed-script-words@1 E[0,4)"),
-        ("abc2\u{0430} x", "mixed-script-words@1 E[0,6)"),
-        ("v_\u{0430}", "mixed-script-words@1 E[0,4)"),
+        ("a1\u{0430}", "mixed-script-words E[0,4)"),
+        ("abc2\u{0430} x", "mixed-script-words E[0,6)"),
+        ("v_\u{0430}", "mixed-script-words E[0,4)"),
         // The word ends at its last letter, not after the digits that follow it.
-        ("\u{0430}b12 x", "mixed-script-words@1 E[0,3)"),
+        ("\u{0430}b12 x", "mixed-script-words E[0,3)"),
         // Omicron looks like o.
-        ("g\u{03BF}ogle", "mixed-script-words@1 E[0,7)"),
+        ("g\u{03BF}ogle", "mixed-script-words E[0,7)"),
         // A listed Greek letter counts as Latin, not as Cyrillic.
-        ("\u{0394}\u{0434}", "mixed-script-words@1 E[0,4)"),
+        ("\u{0394}\u{0434}", "mixed-script-words E[0,4)"),
     ] {
         assert_eq!(witnesses(&refuse(&mixed, text)), [refused], "{text:?}");
     }
@@ -4053,27 +4048,27 @@ fn mixed_script_words_join_across_digits_and_underscores_and_admit_greek_symbols
 
 #[test]
 fn mixed_script_words_see_through_transparent_characters() {
-    let prose_any = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+    let prose_any = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
         .build()
         .unwrap();
-    let prose_lat_cyr = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let prose_lat_cyr = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::LATIN_TEXT_V1, PackId::CYRILLIC_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::LATIN_TEXT, PackId::CYRILLIC_TEXT]).unwrap(),
         ))
-        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
         .build()
         .unwrap();
-    let label_any = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let label_any = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .build()
         .unwrap();
-    let label_lat_cyr = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let label_lat_cyr = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::LATIN_TEXT_V1, PackId::CYRILLIC_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::LATIN_TEXT, PackId::CYRILLIC_TEXT]).unwrap(),
         ))
         .build()
         .unwrap();
@@ -4081,7 +4076,7 @@ fn mixed_script_words_see_through_transparent_characters() {
     for ch in ['\u{00AD}', '\u{2060}', '\u{200E}', '\u{200F}', '\u{061C}'] {
         let word = format!("p{ch}\u{0430}{ch}ypal");
         let end = word.len();
-        let expected = format!("mixed-script-words@1 E[0,{end})");
+        let expected = format!("mixed-script-words E[0,{end})");
         assert_eq!(
             witnesses(&refuse(&prose_any, word.as_str())),
             std::slice::from_ref(&expected),
@@ -4106,11 +4101,11 @@ fn mixed_script_words_see_through_transparent_characters() {
                 .any(|v| matches!(
                     v.reason(),
                     Reason::Rule {
-                        id: RuleId::MIXED_SCRIPT_WORDS_V1,
+                        id: RuleId::MIXED_SCRIPT_WORDS,
                         ..
                     }
                 )),
-            "label@1:any should refuse mixed-script-words@1 for {word:?}"
+            "label:any should refuse mixed-script-words for {word:?}"
         );
         assert!(
             refuse(&label_lat_cyr, word.as_str())
@@ -4119,11 +4114,11 @@ fn mixed_script_words_see_through_transparent_characters() {
                 .any(|v| matches!(
                     v.reason(),
                     Reason::Rule {
-                        id: RuleId::MIXED_SCRIPT_WORDS_V1,
+                        id: RuleId::MIXED_SCRIPT_WORDS,
                         ..
                     }
                 )),
-            "label@1:lat+cyr should refuse mixed-script-words@1 for {word:?}"
+            "label:lat+cyr should refuse mixed-script-words for {word:?}"
         );
     }
 
@@ -4131,7 +4126,7 @@ fn mixed_script_words_see_through_transparent_characters() {
     let padded = "\u{00AD}p\u{0430}ypal\u{00AD}";
     assert_eq!(
         witnesses(&refuse(&prose_any, padded)),
-        ["mixed-script-words@1 E[2,9)"]
+        ["mixed-script-words E[2,9)"]
     );
     assert!(passes(&prose_any, "hand\u{00AD}book"));
     assert!(passes(&prose_lat_cyr, "hand\u{00AD}book"));
@@ -4139,23 +4134,23 @@ fn mixed_script_words_see_through_transparent_characters() {
 
 #[test]
 fn mixed_script_words_do_not_end_at_digit_or_underscore_after_unspaced_lookalike() {
-    let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)]);
-    let label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)]);
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .build()
         .unwrap();
-    let prose_mixed = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+    let prose_mixed = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
         .build()
         .unwrap();
 
     for (word, label_expected) in [
-        ("g\u{101D}1ogle", "mixed-script-words@1 E[0,9)"),
-        ("p\u{101D}_ypal", "mixed-script-words@1 E[0,9)"),
-        ("g\u{101D}\u{00AD}ogle", "mixed-script-words@1 D[0,4)[6,10)"),
+        ("g\u{101D}1ogle", "mixed-script-words E[0,9)"),
+        ("p\u{101D}_ypal", "mixed-script-words E[0,9)"),
+        ("g\u{101D}\u{00AD}ogle", "mixed-script-words D[0,4)[6,10)"),
     ] {
-        let expected = format!("mixed-script-words@1 E[0,{})", word.len());
+        let expected = format!("mixed-script-words E[0,{})", word.len());
         assert_eq!(
             witnesses(&refuse(&mixed, word)),
             std::slice::from_ref(&expected),
@@ -4185,8 +4180,8 @@ fn mixed_script_words_do_not_end_at_digit_or_underscore_after_unspaced_lookalike
 
 #[test]
 fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
-    let label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .build()
         .unwrap();
     for (text, accepted) in [
@@ -4208,13 +4203,13 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
     ] {
         assert_eq!(accept(&label, text).as_str(), accepted, "{text:?}");
     }
-    // Two of them leave two spaces, which label@1 refuses.
+    // Two of them leave two spaces, which label refuses.
     assert_eq!(
         witnesses(&refuse(&label, "a\u{3000}\u{3000}b")),
-        ["repeated-spaces@1 E[1,7)"]
+        ["repeated-spaces E[1,7)"]
     );
-    let prose = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let prose = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .build()
         .unwrap();
     assert_eq!(
@@ -4227,14 +4222,14 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
     );
     assert_eq!(
         witnesses(&refuse(&prose, "John\u{3000}Smith")),
-        ["nonstandard-separators@1 E[4,7)"]
+        ["nonstandard-separators E[4,7)"]
     );
     assert_eq!(
         witnesses(&refuse(&prose, "C\u{3000}2")),
-        ["nonstandard-separators@1 E[1,4)"]
+        ["nonstandard-separators E[1,4)"]
     );
-    let source = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::SOURCE_V1)
+    let source = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::SOURCE)
         .build()
         .unwrap();
     assert_eq!(
@@ -4249,7 +4244,7 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
 /// keeps.
 #[test]
 fn unresolved_spellings_are_refused_never_deleted() {
-    let debris = eval_unrestricted_reject(RuleId::PASTE_DEBRIS_V1);
+    let debris = eval_unrestricted_reject(RuleId::PASTE_DEBRIS);
     let cases: [(&str, MatchKind, (usize, usize)); 6] = [
         // Both joiners after a virama are one match, at a word end too.
         (
@@ -4285,8 +4280,8 @@ fn unresolved_spellings_are_refused_never_deleted() {
     ];
     for (text, kind, (start, end)) in cases {
         assert!(passes(&debris, text), "{text:?}");
-        for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1] {
-            let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        for preset in [PresetId::PROSE, PresetId::LABEL, PresetId::SOURCE] {
+            let policy = PolicyBuilder::new(Edition::U18)
                 .preset(preset)
                 .repertoire(Repertoire::unrestricted())
                 .build()
@@ -4299,7 +4294,7 @@ fn unresolved_spellings_are_refused_never_deleted() {
                     matches!(
                         v.reason(),
                         Reason::Rule {
-                            id: RuleId::INVISIBLES_V1,
+                            id: RuleId::INVISIBLES,
                             ..
                         }
                     )
@@ -4308,7 +4303,7 @@ fn unresolved_spellings_are_refused_never_deleted() {
             assert_eq!(
                 first.reason(),
                 &Reason::Rule {
-                    id: RuleId::INVISIBLES_V1,
+                    id: RuleId::INVISIBLES,
                     kind
                 },
                 "{preset}: {text:?}"
@@ -4321,14 +4316,14 @@ fn unresolved_spellings_are_refused_never_deleted() {
         }
     }
     // A run of non-joiners after a Sinhala vowel sign: each is one occurrence of the spelling.
-    let prose = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let prose = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
     assert_eq!(
         witnesses(&refuse(&prose, "\u{0DB1}\u{0DD0}\u{200C}\u{200C}\u{0D9F}")),
-        ["invisibles@1 E[6,9)", "invisibles@1 E[9,12)"]
+        ["invisibles E[6,9)", "invisibles E[9,12)"]
     );
     // Every occurrence counts, past the 64 a refusal keeps, and none is deleted.
     let many = "\u{0D2E}\u{0D41}\u{0D24}\u{0D7D}\u{200C} ".repeat(70);
@@ -4340,13 +4335,13 @@ fn unresolved_spellings_are_refused_never_deleted() {
 /// A non-joiner after a virama at the end of a word is paste debris: the NLCI WinScript keyboards
 /// for nine Indic scripts and the Malar keyboards delete one typed before a space or punctuation,
 /// and The Unicode Standard (12.1, "Dead Consonants") shows a word-final dead consonant with its
-/// virama and no joiner. `prose@1` and `label@1` remove it, `source@1` refuses it, and inside a
+/// virama and no joiner. `prose` and `label` remove it, `source` refuses it, and inside a
 /// word, before a consonant, it is the documented explicit virama and passes everywhere.
 #[test]
 fn a_non_joiner_after_a_word_final_virama_is_removed() {
     let [prose, label, source] =
-        [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1].map(|preset| {
-            PolicyBuilder::new(Edition::U18_0_2026)
+        [PresetId::PROSE, PresetId::LABEL, PresetId::SOURCE].map(|preset| {
+            PolicyBuilder::new(Edition::U18)
                 .preset(preset)
                 .repertoire(Repertoire::unrestricted())
                 .build()
@@ -4389,7 +4384,7 @@ fn a_non_joiner_after_a_word_final_virama_is_removed() {
         assert_eq!(
             first.reason(),
             &Reason::Rule {
-                id: RuleId::INVISIBLES_V1,
+                id: RuleId::INVISIBLES,
                 kind: scalar_kind('\u{200C}'),
             },
             "{text:?}"
@@ -4412,15 +4407,15 @@ fn a_non_joiner_after_a_word_final_virama_is_removed() {
     );
 }
 
-/// `paste-debris@1` keeps one of a run of the same direction mark or of soft hyphens, also across
-/// a U+200B or U+2060 it deletes between them, so `prose@1` repairs the run and its output passes
-/// again unchanged; a run of different direction marks stays as written, `label@1` refuses the
-/// mark that is left and `source@1` refuses every one.
+/// `paste-debris` keeps one of a run of the same direction mark or of soft hyphens, also across
+/// a U+200B or U+2060 it deletes between them, so `prose` repairs the run and its output passes
+/// again unchanged; a run of different direction marks stays as written, `label` refuses the
+/// mark that is left and `source` refuses every one.
 #[test]
 fn a_run_of_one_direction_mark_or_of_soft_hyphens_keeps_one() {
     let [prose, label, source] =
-        [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1].map(|preset| {
-            PolicyBuilder::new(Edition::U18_0_2026)
+        [PresetId::PROSE, PresetId::LABEL, PresetId::SOURCE].map(|preset| {
+            PolicyBuilder::new(Edition::U18)
                 .preset(preset)
                 .repertoire(Repertoire::unrestricted())
                 .build()
@@ -4444,9 +4439,9 @@ fn a_run_of_one_direction_mark_or_of_soft_hyphens_keeps_one() {
         assert_eq!(
             witnesses(&refuse(&source, text))[0].split(' ').next(),
             Some(if text.contains('\u{00AD}') {
-                "soft-hyphens@1"
+                "soft-hyphens"
             } else {
-                "direction-marks@1"
+                "direction-marks"
             }),
             "{text:?}"
         );
@@ -4460,21 +4455,21 @@ fn a_run_of_one_direction_mark_or_of_soft_hyphens_keeps_one() {
     ] {
         assert!(passes(&prose, text), "{text:?}");
     }
-    // label@1 deletes the second and refuses the first.
+    // label deletes the second and refuses the first.
     assert_eq!(
         witnesses(&refuse(&label, "a\u{200E}\u{200E}b")),
-        ["direction-marks@1 E[1,4)"]
+        ["direction-marks E[1,4)"]
     );
 }
 
-/// A superscript two or three that ends a unit symbol passes `styled-alphanumerics@1`, so
-/// `label@1` accepts it: The Unicode Standard calls it "common legacy practice when referring to
+/// A superscript two or three that ends a unit symbol passes `styled-alphanumerics`, so
+/// `label` accepts it: The Unicode Standard calls it "common legacy practice when referring to
 /// units of area and volume in general texts" (section 22.4). After a digit, inside a word, before
 /// a digit or as any other superscript digit, it is still refused.
 #[test]
 fn a_superscript_two_or_three_ending_a_unit_symbol_passes() {
-    let label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -4504,7 +4499,7 @@ fn a_superscript_two_or_three_ending_a_unit_symbol_passes() {
         assert_eq!(
             witnesses(&refuse(&label, text))
                 .iter()
-                .filter(|w| w.starts_with("styled-alphanumerics@1"))
+                .filter(|w| w.starts_with("styled-alphanumerics"))
                 .map(String::as_str)
                 .collect::<Vec<_>>()
                 .first()
@@ -4522,14 +4517,14 @@ fn a_superscript_two_or_three_ending_a_unit_symbol_passes() {
 /// refused.
 #[test]
 fn a_mongolian_vowel_separator_before_a_final_vowel_passes() {
-    let presets = [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1].map(|preset| {
-        PolicyBuilder::new(Edition::U18_0_2026)
+    let presets = [PresetId::PROSE, PresetId::LABEL, PresetId::SOURCE].map(|preset| {
+        PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()
             .unwrap()
     });
-    let inspect_rule = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
+    let inspect_rule = eval_unrestricted_reject(RuleId::INVISIBLES);
     for text in [
         "\u{182C}\u{1820}\u{1828}\u{180E}\u{1820}",
         "\u{1832}\u{1823}\u{182D}\u{180E}\u{1820} \u{1820}\u{182A}",
@@ -4557,7 +4552,7 @@ fn a_mongolian_vowel_separator_before_a_final_vowel_passes() {
             assert!(
                 witnesses(&refuse(policy, text))
                     .iter()
-                    .any(|w| w.starts_with("invisibles@1")),
+                    .any(|w| w.starts_with("invisibles")),
                 "{text:?}"
             );
         }
@@ -4568,8 +4563,8 @@ fn a_mongolian_vowel_separator_before_a_final_vowel_passes() {
 /// scripts pass every preset unchanged, and the same joiners beside other letters are refused.
 #[test]
 fn documented_indic_joiners_pass_and_their_near_misses_are_refused() {
-    let presets = [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1].map(|preset| {
-        PolicyBuilder::new(Edition::U18_0_2026)
+    let presets = [PresetId::PROSE, PresetId::LABEL, PresetId::SOURCE].map(|preset| {
+        PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()
@@ -4629,16 +4624,16 @@ fn documented_indic_joiners_pass_and_their_near_misses_are_refused() {
 #[test]
 fn southeast_asian_word_breaks_after_the_feff_and_virama_decisions() {
     let policy = |preset| {
-        PolicyBuilder::new(Edition::U18_0_2026)
+        PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()
             .unwrap()
     };
     let (prose, label, source) = (
-        policy(PresetId::PROSE_V1),
-        policy(PresetId::LABEL_V1),
-        policy(PresetId::SOURCE_V1),
+        policy(PresetId::PROSE),
+        policy(PresetId::LABEL),
+        policy(PresetId::SOURCE),
     );
     for text in [
         "\u{1780}\u{17D2}\u{200B}\u{1781}",
@@ -4676,7 +4671,7 @@ fn southeast_asian_word_breaks_after_the_feff_and_virama_decisions() {
             assert!(
                 witnesses(&refuse(policy, text))
                     .iter()
-                    .any(|w| w.starts_with("invisibles@1")),
+                    .any(|w| w.starts_with("invisibles")),
                 "{policy}: {text:?}"
             );
         }
@@ -4686,17 +4681,17 @@ fn southeast_asian_word_breaks_after_the_feff_and_virama_decisions() {
 #[test]
 fn refuse_hidden_deletions_refuses_only_hidden_deletions_and_keeps_substitutions() {
     let hidden_deletions = [
-        RuleId::DIRECTION_MARKS_V1,
-        RuleId::PASTE_DEBRIS_V1,
-        RuleId::SOFT_HYPHENS_V1,
-        RuleId::WORD_JOINERS_V1,
+        RuleId::DIRECTION_MARKS,
+        RuleId::PASTE_DEBRIS,
+        RuleId::SOFT_HYPHENS,
+        RuleId::WORD_JOINERS,
     ];
     for &preset in PresetId::ALL {
-        let base = PolicyBuilder::new(Edition::U18_0_2026)
+        let base = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .build()
             .unwrap();
-        let strict = PolicyBuilder::new(Edition::U18_0_2026)
+        let strict = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .refuse_hidden_deletions()
             .build()
@@ -4711,102 +4706,87 @@ fn refuse_hidden_deletions_refuses_only_hidden_deletions_and_keeps_substitutions
             };
             assert_eq!(strict.action(rule), expected, "{preset}: {rule}");
         }
-        if preset == PresetId::SOURCE_V1 {
+        if preset == PresetId::SOURCE {
             assert_eq!(strict, base);
         }
     }
 
-    // Thin space in a section number passes under label@1 + refuse_hidden_deletions().
-    let label_strict = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    // Thin space in a section number passes under label + refuse_hidden_deletions().
+    let label_strict = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .refuse_hidden_deletions()
         .build()
         .unwrap();
+    assert_eq!(label_strict.action(RuleId::SPACE_VARIANTS), Action::Repair);
+    assert_eq!(label_strict.action(RuleId::HYPHEN_VARIANTS), Action::Repair);
+    assert_eq!(label_strict.action(RuleId::LATIN_LIGATURES), Action::Repair);
     assert_eq!(
-        label_strict.action(RuleId::SPACE_VARIANTS_V1),
+        label_strict.action(RuleId::OUTER_WHITESPACE),
         Action::Repair
     );
-    assert_eq!(
-        label_strict.action(RuleId::HYPHEN_VARIANTS_V1),
-        Action::Repair
-    );
-    assert_eq!(
-        label_strict.action(RuleId::LATIN_LIGATURES_V1),
-        Action::Repair
-    );
-    assert_eq!(
-        label_strict.action(RuleId::OUTER_WHITESPACE_V1),
-        Action::Repair
-    );
-    assert_eq!(label_strict.action(RuleId::NON_NFC_V1), Action::Repair);
-    assert_eq!(label_strict.action(RuleId::CR_V1), Action::Repair);
-    assert_eq!(label_strict.action(RuleId::PASTE_DEBRIS_V1), Action::Reject);
-    assert_eq!(label_strict.action(RuleId::SOFT_HYPHENS_V1), Action::Reject);
-    assert_eq!(label_strict.action(RuleId::WORD_JOINERS_V1), Action::Reject);
+    assert_eq!(label_strict.action(RuleId::NON_NFC), Action::Repair);
+    assert_eq!(label_strict.action(RuleId::CR), Action::Repair);
+    assert_eq!(label_strict.action(RuleId::PASTE_DEBRIS), Action::Reject);
+    assert_eq!(label_strict.action(RuleId::SOFT_HYPHENS), Action::Reject);
+    assert_eq!(label_strict.action(RuleId::WORD_JOINERS), Action::Reject);
     assert_eq!(
         accept(&label_strict, "12\u{2009}b\u{00A7}").as_str(),
         "12 b\u{00A7}"
     );
     assert_eq!(
         witnesses(&refuse(&label_strict, "hand\u{00AD}book")),
-        ["soft-hyphens@1 E[4,6)"]
+        ["soft-hyphens E[4,6)"]
     );
 
-    // Custom policy repairing direction-marks@1 and soft-hyphens@1 flips both to reject.
-    let custom_strict = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
-        .action(RuleId::DIRECTION_MARKS_V1, Action::Repair)
+    // Custom policy repairing direction-marks and soft-hyphens flips both to reject.
+    let custom_strict = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .action(RuleId::SOFT_HYPHENS, Action::Repair)
+        .action(RuleId::DIRECTION_MARKS, Action::Repair)
         .refuse_hidden_deletions()
         .build()
         .unwrap();
+    assert_eq!(custom_strict.action(RuleId::SOFT_HYPHENS), Action::Reject);
     assert_eq!(
-        custom_strict.action(RuleId::SOFT_HYPHENS_V1),
+        custom_strict.action(RuleId::DIRECTION_MARKS),
         Action::Reject
     );
+    assert_eq!(custom_strict.action(RuleId::PASTE_DEBRIS), Action::Reject);
+    assert_eq!(custom_strict.action(RuleId::CR), Action::Repair);
     assert_eq!(
-        custom_strict.action(RuleId::DIRECTION_MARKS_V1),
-        Action::Reject
-    );
-    assert_eq!(
-        custom_strict.action(RuleId::PASTE_DEBRIS_V1),
-        Action::Reject
-    );
-    assert_eq!(custom_strict.action(RuleId::CR_V1), Action::Repair);
-    assert_eq!(
-        custom_strict.action(RuleId::LINE_END_WHITESPACE_V1),
+        custom_strict.action(RuleId::LINE_END_WHITESPACE),
         Action::Repair
     );
-    assert_eq!(custom_strict.action(RuleId::NON_NFC_V1), Action::Repair);
+    assert_eq!(custom_strict.action(RuleId::NON_NFC), Action::Repair);
     assert_eq!(
         witnesses(&refuse(&custom_strict, "hand\u{00AD}book")),
-        ["soft-hyphens@1 E[4,6)"]
+        ["soft-hyphens E[4,6)"]
     );
     assert_eq!(accept(&custom_strict, "e\u{0301}").as_str(), "\u{00E9}");
 
     // Explicit overrides after refuse_hidden_deletions() take effect.
-    let keep_shy = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let keep_shy = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .refuse_hidden_deletions()
-        .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
+        .action(RuleId::SOFT_HYPHENS, Action::Repair)
         .build()
         .unwrap();
-    assert_eq!(keep_shy.action(RuleId::SOFT_HYPHENS_V1), Action::Repair);
-    assert_eq!(keep_shy.action(RuleId::PASTE_DEBRIS_V1), Action::Reject);
+    assert_eq!(keep_shy.action(RuleId::SOFT_HYPHENS), Action::Repair);
+    assert_eq!(keep_shy.action(RuleId::PASTE_DEBRIS), Action::Reject);
     assert_eq!(accept(&keep_shy, "hand\u{00AD}book").as_str(), "handbook");
     assert_eq!(
         witnesses(&refuse(&keep_shy, "Jo\u{200B}hn")),
-        ["invisibles@1 E[2,5)", "paste-debris@1 E[2,5)"]
+        ["invisibles E[2,5)", "paste-debris E[2,5)"]
     );
 }
 
 #[test]
 fn mixed_script_words_through_alm_with_arabic_script_pack() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let arab_only = PolicyBuilder::new(edition)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
-        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT.into()))
+        .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
         .build()
         .unwrap();
     // Pure Arabic words (and Arabic-Indic digits) containing U+061C pass.
@@ -4818,11 +4798,11 @@ fn mixed_script_words_through_alm_with_arabic_script_pack() {
     }
 
     let arab_latin = PolicyBuilder::new(edition)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::ARABIC_SCRIPT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::ARABIC_SCRIPT, PackId::LATIN_TEXT]).unwrap(),
         ))
-        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
         .build()
         .unwrap();
     // U+061C's Script_Extensions (Arab Syrc Thaa) does not trigger a false mix in Latin or Arabic.
@@ -4833,7 +4813,7 @@ fn mixed_script_words_through_alm_with_arabic_script_pack() {
     assert!(passes(&arab_latin, "pay\u{061C}pal"));
     // Arabic + Latin joined by U+061C is refused as one whole mixed-script word.
     for mixed in ["\u{0633}\u{0644}\u{061C}abc", "a\u{061C}\u{0633}\u{0644}"] {
-        let expected = format!("mixed-script-words@1 E[0,{})", mixed.len());
+        let expected = format!("mixed-script-words E[0,{})", mixed.len());
         assert_eq!(
             witnesses(&refuse(&arab_latin, mixed)),
             [expected],
@@ -4841,25 +4821,25 @@ fn mixed_script_words_through_alm_with_arabic_script_pack() {
         );
     }
 
-    // Under label@1:arabic-script@1,latin-text@1, direction-marks@1 and mixed-script-words@1
-    // both refuse with no duplicate repertoire@1 refusal on U+061C.
+    // Under label:arabic-script,latin-text, direction-marks and mixed-script-words
+    // both refuse with no duplicate repertoire refusal on U+061C.
     let label_arab_latin = PolicyBuilder::new(edition)
-        .preset(PresetId::LABEL_V1)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::ARABIC_SCRIPT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::ARABIC_SCRIPT, PackId::LATIN_TEXT]).unwrap(),
         ))
         .build()
         .unwrap();
     let label_refused = refuse(&label_arab_latin, "\u{0633}\u{0644}\u{061C}abc");
     assert_eq!(
         witnesses(&label_refused),
-        ["mixed-script-words@1 E[0,9)", "direction-marks@1 E[4,6)"]
+        ["mixed-script-words E[0,9)", "direction-marks E[4,6)"]
     );
 
-    // Without invisibles@1 or direction-marks@1, U+061C is refused by repertoire@1.
+    // Without invisibles or direction-marks, U+061C is refused by repertoire.
     let no_cf_rule = PolicyBuilder::new(edition)
-        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
-        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT.into()))
+        .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(
@@ -4867,6 +4847,6 @@ fn mixed_script_words_through_alm_with_arabic_script_pack() {
             &no_cf_rule,
             "\u{0633}\u{0644}\u{061C}\u{0627}\u{0645}"
         )),
-        ["repertoire@1 E[4,6)"]
+        ["repertoire E[4,6)"]
     );
 }

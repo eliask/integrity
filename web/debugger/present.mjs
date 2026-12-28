@@ -341,13 +341,26 @@ export function overrideDisplaySentence(afterText) {
   return `Stored as "${quoted(stored)}${cut}", but most viewers display it as "${cut}${quoted(displayed)}".`;
 }
 
+function lookupByFamily(map, id) {
+  if (!map || id == null) return null;
+  if (Object.hasOwn(map, id)) return map[id];
+  const family = String(id).split("@")[0];
+  for (const [key, value] of Object.entries(map)) {
+    if (key.split("@")[0] === family) return value;
+  }
+  return null;
+}
+
 export function presentFieldProfile(fieldId, catalogueFields = null) {
-  const entry = catalogueFields?.[fieldId] ?? null;
-  const fallback = FIELD_TITLES_FALLBACK[fieldId] ?? null;
+  const entry = lookupByFamily(catalogueFields, fieldId);
+  const fallback =
+    FIELD_TITLES_FALLBACK[fieldId] ??
+    FIELD_TITLES_FALLBACK[String(fieldId ?? "").split("@")[0]] ??
+    null;
   if (entry) {
     return Object.freeze({
       id: fieldId,
-      name: entry.title ?? fallback?.name ?? String(fieldId),
+      name: entry.title ?? fallback?.name ?? String(fieldId).replace(/@\d+$/, ""),
       summary: entry.summary ?? fallback?.summary ?? "",
       description: entry.description ?? entry.summary ?? "",
       docTarget: entry.doc_target ?? entry.docTarget ?? null,
@@ -376,11 +389,11 @@ export function presentFieldProfile(fieldId, catalogueFields = null) {
 }
 
 export function presentPack(packId, cataloguePacks = null) {
-  const entry = cataloguePacks?.[packId] ?? null;
+  const entry = lookupByFamily(cataloguePacks, packId);
   if (entry) {
     return Object.freeze({
       id: packId,
-      title: entry.title ?? entry.shortLabel ?? entry.short_label ?? String(packId),
+      title: entry.title ?? entry.shortLabel ?? entry.short_label ?? String(packId).replace(/@\d+$/, ""),
       shortLabel: entry.shortLabel ?? entry.short_label ?? entry.title ?? String(packId).replace(/@\d+$/, ""),
       summary: entry.summary ?? entry.description ?? "",
       description: entry.description ?? entry.summary ?? "",
@@ -402,7 +415,7 @@ export function presentPack(packId, cataloguePacks = null) {
 
 /** The catalogue is the only source of rule text, so an unknown rule is an error, not a guess. */
 export function presentRule(ruleId, catalogueRules) {
-  const entry = catalogueRules?.[ruleId];
+  const entry = lookupByFamily(catalogueRules, ruleId);
   if (!entry) {
     throw new Error(`No catalogue entry for rule ${String(ruleId)}`);
   }
@@ -428,15 +441,18 @@ export function formatActionLabel(action) {
 }
 
 /**
- * The `text-inspect` option that names the applied policy: `--policy label@1` for a preset
+ * The `text-inspect` option that names the applied policy: `--policy label` for a preset
  * as it is, else `--policy-string` with the pinned string, which names any policy exactly. A
  * preset as it is has its own rules, any writing system, no length limit and the default
  * byte-order mark handling. Null when there is no complete policy.
  */
 export function cliPolicyArgument(policy, catalogueFields) {
   if (!policy?.pinned) return null;
+  const isPreset = Object.keys(catalogueFields ?? {}).some(
+    (id) => id === policy.label || id.split("@")[0] === policy.label,
+  );
   const unmodified =
-    Object.hasOwn(catalogueFields ?? {}, policy.label) &&
+    isPreset &&
     policy.repertoire?.mode !== "packs" &&
     Object.values(policy.limits ?? {}).every((bounds) => bounds?.min == null && bounds?.max == null);
   return unmodified ? `--policy ${policy.label}` : `--policy-string '${policy.pinned}'`;

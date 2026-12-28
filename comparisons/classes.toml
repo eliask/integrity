@@ -2,7 +2,7 @@
 # Regenerate with uv run --offline --no-project python -I scripts/check-catalogue.py --write.
 
 gaps = [
-    "Pick a pack or unrestricted field profile (`prose@1` or `label@1`) for the writing and renderer you support. Packs can refuse legitimate text, such as Yoruba tone spellings and rare Japanese name characters; keep the default unrestricted repertoire for multilingual display names and prose.",
+    "Pick a pack or unrestricted field profile (`prose` or `label`) for the writing and renderer you support. Packs can refuse legitimate text, such as Yoruba tone spellings and rare Japanese name characters; keep the default unrestricted repertoire for multilingual display names and prose.",
     "Set input, output and storage caps for untrusted text. Fixed-cap streaming, display width and visual uniqueness are outside the current checks.",
     "Paste guards and the experimental broker cover particular paths. Recipient binding across forwarders, cancellation and fresh keystrokes need end-to-end checks.",
 ]
@@ -29,14 +29,14 @@ class = "Canonical-equivalence laundering"
 description = "A refused spelling becomes an allowed one under NFC."
 example = "\\u{037E} → ;"
 consequence = "Normalizing first can admit a character the field meant to refuse."
-handling = "With text-policy, prose@1 or label@1 with a pack checks repertoire@1 before non-nfc@1 repair."
+handling = "With text-policy, `prose` or `label` with a pack checks `repertoire` before non-nfc repair."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/field_profiles.rs::repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it", rule = "repertoire@1", scalar = "U+037E" },
+    { test = "text-policy/tests/field_profiles.rs::repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it", rule = "repertoire", scalar = "U+037E" },
 ]
 checks = [
-    { args = ["--policy", "prose@1", "--allow", "latin-text@1"], input = "\\u{037E}", outcome = "refuse", rule = "repertoire@1" },
-    { args = ["--policy", "label@1", "--allow", "latin-text@1"], input = "\\u{037E}", outcome = "refuse", rule = "repertoire@1" },
+    { args = ["--policy", "prose", "--allow", "latin-text"], input = "\\u{037E}", outcome = "refuse", rule = "repertoire" },
+    { args = ["--policy", "label", "--allow", "latin-text"], input = "\\u{037E}", outcome = "refuse", rule = "repertoire" },
 ]
 incidents = [{ label = "setuptools sdist exclusion bypass (CVE-2026-59890)", url = "https://github.com/pypa/setuptools/security/advisories/GHSA-h35f-9h28-mq5c", limitation = "The advisory establishes the NFC/NFD mismatch on macOS and lists no fixed version." }]
 gaps = "A check on already normalized input cannot recover its original spelling. The pack guard can also refuse the Greek question mark in legitimate Greek text."
@@ -61,7 +61,7 @@ class = "Changed context after NFC"
 description = "Composition or mark reordering changes a context check."
 example = "\\u{0915}\\u{0301}\\u{094D}\\u{200D}\\u{0937}"
 consequence = "A joiner can become prohibited or appear justified only after normalization."
-handling = "With text-policy, repair non-nfc@1 and reject invisibles@1 to check both spellings."
+handling = "With text-policy, repair non-nfc and reject `invisibles` to check both spellings."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::nfc_can_create_or_remove_an_invisibles_match", rule = "invisibles@1" },
@@ -75,7 +75,7 @@ class = "NFC output expansion"
 description = "A canonical decomposition can increase UTF-8 size."
 example = "\\u{0344} → \\u{0308}\\u{0301}"
 consequence = "The normalized value exceeds the caller’s output allowance."
-handling = "With text-policy, repair non-nfc@1 under an output cap. An over-cap result is an output capacity error with no text."
+handling = "With text-policy, repair non-nfc under an output cap. An over-cap result is an output capacity error with no text."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::lossless_recovery_and_budgets_at_every_input_boundary", rule = "non-nfc@1", scalar = "U+0344" },
@@ -89,7 +89,7 @@ class = "Bidi controls"
 description = "Overrides, embeddings, isolates and marks modify display order."
 example = "\\u{202E}, \\u{202B}, \\u{2067}, \\u{200F}"
 consequence = "Readers can see a different order from the underlying text."
-handling = "`text-inspect FILE` warns on an override, embedding or isolate, and on a direction mark between two letters or digits. For source text, run `text-inspect --policy source@1 FILE`, which also refuses hidden characters and terminal controls, or `text-inspect --reject bidi-controls@1 FILE` for direction controls alone."
+handling = "`text-inspect FILE` warns on an override, embedding or isolate, and on a direction mark between two letters or digits. For source text, run `text-inspect --policy source FILE`, which also refuses hidden characters and terminal controls, or `text-inspect --reject bidi-controls FILE` for direction controls alone."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/inspector_cli.rs::rejecting_bidi_controls_refuses_literal_controls_including_balanced_isolates", rule = "bidi-controls@1", scalar = "U+202E" },
@@ -98,13 +98,13 @@ tests = [
 ]
 checks = [
     { args = [], input = "a\\u{200F}b", outcome = "attention" },
-    { args = ["--policy", "source@1"], input = "a\\u{200F}b", outcome = "refuse", rule = "direction-marks@1" },
-    { args = ["--policy", "source@1"], input = "a\\u{202E}b", outcome = "refuse", rule = "bidi-controls@1" },
-    { args = ["--reject", "bidi-controls@1"], input = "a\\u{200F}b", outcome = "pass" },
-    { args = ["--reject", "bidi-controls@1"], input = "\\u{2066}a\\u{2069}", outcome = "refuse", rule = "bidi-controls@1" },
+    { args = ["--policy", "source"], input = "a\\u{200F}b", outcome = "refuse", rule = "direction-marks@1" },
+    { args = ["--policy", "source"], input = "a\\u{202E}b", outcome = "refuse", rule = "bidi-controls@1" },
+    { args = ["--reject", "bidi-controls"], input = "a\\u{200F}b", outcome = "pass" },
+    { args = ["--reject", "bidi-controls"], input = "\\u{2066}a\\u{2069}", outcome = "refuse", rule = "bidi-controls@1" },
 ]
 incidents = [{ label = "Trojan Source (CVE-2021-42574)", url = "https://www.usenix.org/conference/usenixsecurity23/presentation/boucher" }]
-gaps = "Legitimate isolates are refused; direction marks pass --reject bidi-controls@1, while source@1 refuses them under direction-marks@1. Renderers still own bidi isolation."
+gaps = "Legitimate isolates are refused; direction marks pass --reject bidi-controls, while source refuses them under direction-marks. Renderers still own bidi isolation."
 
 [[classes]]
 family = "Contextual invisibles"
@@ -112,19 +112,19 @@ class = "Default ignorables"
 description = "Some scalars can remain in text while displaying nothing."
 example = "\\u{3164}"
 consequence = "A visually blank field may contain data."
-handling = "With text-policy, reject invisibles@1 for format and default-ignorable characters outside its exceptions."
+handling = "With text-policy, reject `invisibles` for format and default-ignorable characters outside its exceptions."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+3164" },
 ]
 checks = [
-    { args = ["--reject", "invisibles@1"], input = "\\u{3164}", outcome = "refuse", rule = "invisibles@1" },
-    { args = ["--reject", "invisibles@1"], input = "\\u{0600}123", outcome = "pass" },
-    { args = ["--policy", "source@1"], input = "\\u{0600}123", outcome = "pass" },
-    { args = ["--reject", "invisibles@1"], input = "a\\u{FFF9}b", outcome = "refuse", rule = "invisibles@1" },
+    { args = ["--reject", "invisibles"], input = "\\u{3164}", outcome = "refuse", rule = "invisibles@1" },
+    { args = ["--reject", "invisibles"], input = "\\u{0600}123", outcome = "pass" },
+    { args = ["--policy", "source"], input = "\\u{0600}123", outcome = "pass" },
+    { args = ["--reject", "invisibles"], input = "a\\u{FFF9}b", outcome = "refuse", rule = "invisibles@1" },
 ]
 incidents = [{ label = "JavaScript blank-identifier demonstration", url = "https://certitude.consulting/blog/en/invisible-backdoor/" }]
-gaps = "The rule checks Unicode properties and contexts. Visible prepended concatenation marks such as Arabic number signs (U+0600) pass invisibles@1 and all presets; specialist format controls such as interlinear annotation anchors (U+FFF9–U+FFFB) remain refused."
+gaps = "The rule checks Unicode properties and contexts. Visible prepended concatenation marks such as Arabic number signs (U+0600) pass invisibles and all presets; specialist format controls such as interlinear annotation anchors (U+FFF9–U+FFFB) remain refused."
 
 [[classes]]
 family = "Contextual invisibles"
@@ -132,20 +132,20 @@ class = "Zero-width characters"
 description = "Break hints and byte-order marks may survive copying."
 example = "a\\u{200B}b"
 consequence = "Identical-looking values can compare unequal."
-handling = "With text-policy, reject invisibles@1 or use paste-debris@1 repair; both preserve a single U+200B in Southeast Asian and Japanese kana word-break contexts and between two Hangul compatibility jamo."
+handling = "With text-policy, reject `invisibles` or use paste-debris repair; both preserve a single U+200B in Southeast Asian and Japanese kana word-break contexts and between two Hangul compatibility jamo."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "invisibles@1", scalar = "U+200B" },
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", id = "label@1", scalar = "U+200B" },
 ]
 checks = [
-    { args = ["--reject", "invisibles@1"], input = "a\\u{200B}b", outcome = "refuse", rule = "invisibles@1" },
-    { args = ["--repair", "paste-debris@1"], input = "a\\u{200B}b", outcome = "pass", repaired_by = "paste-debris@1", accepted = "ab" },
-    { args = ["--reject", "invisibles@1"], input = "\\u{0E01}\\u{200B}\\u{0E02}", outcome = "pass" },
-    { args = ["--reject", "invisibles@1"], input = "\\u{65E5}\\u{672C}\\u{8A9E}\\u{200B}\\u{306E}", outcome = "pass" },
-    { args = ["--repair", "paste-debris@1"], input = "\\u{65E5}\\u{200B}\\u{200B}\\u{306E}", outcome = "pass", repaired_by = "paste-debris@1", accepted = "\\u{65E5}\\u{200B}\\u{306E}" },
-    { args = ["--reject", "invisibles@1"], input = "\\u{3131}\\u{200B}\\u{3134}", outcome = "pass" },
-    { args = ["--repair", "paste-debris@1"], input = "\\u{3131}\\u{200B}\\u{200B}\\u{3134}", outcome = "pass", repaired_by = "paste-debris@1", accepted = "\\u{3131}\\u{200B}\\u{3134}" },
+    { args = ["--reject", "invisibles"], input = "a\\u{200B}b", outcome = "refuse", rule = "invisibles@1" },
+    { args = ["--repair", "paste-debris"], input = "a\\u{200B}b", outcome = "pass", repaired_by = "paste-debris@1", accepted = "ab" },
+    { args = ["--reject", "invisibles"], input = "\\u{0E01}\\u{200B}\\u{0E02}", outcome = "pass" },
+    { args = ["--reject", "invisibles"], input = "\\u{65E5}\\u{672C}\\u{8A9E}\\u{200B}\\u{306E}", outcome = "pass" },
+    { args = ["--repair", "paste-debris"], input = "\\u{65E5}\\u{200B}\\u{200B}\\u{306E}", outcome = "pass", repaired_by = "paste-debris@1", accepted = "\\u{65E5}\\u{200B}\\u{306E}" },
+    { args = ["--reject", "invisibles"], input = "\\u{3131}\\u{200B}\\u{3134}", outcome = "pass" },
+    { args = ["--repair", "paste-debris"], input = "\\u{3131}\\u{200B}\\u{200B}\\u{3134}", outcome = "pass", repaired_by = "paste-debris@1", accepted = "\\u{3131}\\u{200B}\\u{3134}" },
 ]
 incidents = []
 gaps = "Thai, Khmer, Lao, Myanmar and Japanese kana word breaks, and Hangul compatibility jamo separation, keep one U+200B in context."
@@ -156,16 +156,16 @@ class = "Tag payloads"
 description = "Unicode tags can carry normally invisible text."
 example = "Tag-encoded “secret” without a flag or language introducer"
 consequence = "Reviewers can miss stored content."
-handling = "With text-policy, tag-payloads@1 rejects every payload run outside a valid flag sequence, a payload after a language tag included. invisibles@1 also rejects language tags."
+handling = "With text-policy, tag-payloads rejects every payload run outside a valid flag sequence, a payload after a language tag included. `invisibles` also rejects language tags."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::complete_flag_contexts_and_every_other_tag_payload", rule = "tag-payloads@1" },
     { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+E0001" },
 ]
 checks = [
-    { args = ["--reject", "tag-payloads@1"], input = "\\u{1F3F4}\\u{E0067}\\u{E0062}\\u{E0073}\\u{E0063}\\u{E0074}\\u{E007F}", outcome = "pass" },
-    { args = ["--reject", "invisibles@1"], input = "\\u{1F3F4}\\u{E0067}\\u{E0062}\\u{E0073}\\u{E0063}\\u{E0074}\\u{E007F}", outcome = "pass" },
-    { args = ["--reject", "tag-payloads@1"], input = "x\\u{E0001}\\u{E006A}\\u{E0061}", outcome = "refuse", rule = "tag-payloads@1" },
+    { args = ["--reject", "tag-payloads"], input = "\\u{1F3F4}\\u{E0067}\\u{E0062}\\u{E0073}\\u{E0063}\\u{E0074}\\u{E007F}", outcome = "pass" },
+    { args = ["--reject", "invisibles"], input = "\\u{1F3F4}\\u{E0067}\\u{E0062}\\u{E0073}\\u{E0063}\\u{E0074}\\u{E007F}", outcome = "pass" },
+    { args = ["--reject", "tag-payloads"], input = "x\\u{E0001}\\u{E006A}\\u{E0061}", outcome = "refuse", rule = "tag-payloads@1" },
 ]
 incidents = [{ label = "Microsoft phishing campaign observations", url = "https://www.microsoft.com/en-us/security/blog/2026/09/03/ascii-smuggling-crosses-over-from-ai-prompt-injection-to-phishing-evasion/" }]
 gaps = "Valid flag sequences pass both rules."
@@ -176,18 +176,18 @@ class = "Variation selectors"
 description = "A selector can be attached without a registered presentation pair."
 example = "A\\u{FE0E}"
 consequence = "The extra scalar can stay invisible through copying."
-handling = "With text-policy, reject invisibles@1. Registered emoji presentation pairs, one U+FE0E or U+FE0F ending a cluster after any Emoji character, and registered standardized and ideographic variation sequences pass."
+handling = "With text-policy, reject `invisibles`. Registered emoji presentation pairs, one U+FE0E or U+FE0F ending a cluster after any Emoji character, and registered standardized and ideographic variation sequences pass."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+FE0E" },
 ]
 checks = [
-    { args = ["--reject", "invisibles@1"], input = "A\\u{FE0E}", outcome = "refuse", rule = "invisibles@1" },
-    { args = ["--reject", "invisibles@1"], input = "\\u{908A}\\u{E0100}", outcome = "pass" },
-    { args = ["--policy", "source@1"], input = "\\u{908A}\\u{E0100}", outcome = "pass" },
-    { args = ["--reject", "invisibles@1"], input = "0\\u{FE00}", outcome = "pass" },
-    { args = ["--reject", "invisibles@1"], input = "\\u{1F99C}\\u{FE0F}", outcome = "pass" },
-    { args = ["--policy", "prose@1", "--allow", "east-asian-text@1"], input = "\\u{908A}\\u{E0100}", outcome = "refuse", rule = "repertoire@1" },
+    { args = ["--reject", "invisibles"], input = "A\\u{FE0E}", outcome = "refuse", rule = "invisibles@1" },
+    { args = ["--reject", "invisibles"], input = "\\u{908A}\\u{E0100}", outcome = "pass" },
+    { args = ["--policy", "source"], input = "\\u{908A}\\u{E0100}", outcome = "pass" },
+    { args = ["--reject", "invisibles"], input = "0\\u{FE00}", outcome = "pass" },
+    { args = ["--reject", "invisibles"], input = "\\u{1F99C}\\u{FE0F}", outcome = "pass" },
+    { args = ["--policy", "prose", "--allow", "east-asian-text"], input = "\\u{908A}\\u{E0100}", outcome = "refuse", rule = "repertoire" },
 ]
 incidents = [{ label = "Butler’s variation-selector demonstration", url = "https://paulbutler.org/2025/smuggling-arbitrary-data-through-an-emoji/", limitation = "The demonstration establishes survival through copying on the tested path. Wider tokenizer and UI coverage is unverified." }]
 gaps = "Unregistered variation selectors and selector runs are refused. Writing-system packs still admit only pack-defined spellings, so a pack can refuse a registered non-emoji variation sequence."
@@ -198,14 +198,14 @@ class = "Unexplained joiners"
 description = "Joiners can occur outside an allowed writing context."
 example = "a\\u{200C}b"
 consequence = "The text may keep a hidden distinction or change shaping."
-handling = "With text-policy, reject invisibles@1. Exceptions cover virama marks that suppress a vowel and non-joiners between letters of a cursive script such as Arabic."
+handling = "With text-policy, reject `invisibles`. Exceptions cover virama marks that suppress a vowel and non-joiners between letters of a cursive script such as Arabic."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+200C" },
 ]
 checks = [
-    { args = ["--reject", "invisibles@1"], input = "a\\u{200C}b", outcome = "refuse", rule = "invisibles@1" },
-    { args = ["--reject", "invisibles@1"], input = "\\u{0645}\\u{06CC}\\u{200C}\\u{062E}\\u{0648}", outcome = "pass" },
+    { args = ["--reject", "invisibles"], input = "a\\u{200C}b", outcome = "refuse", rule = "invisibles@1" },
+    { args = ["--reject", "invisibles"], input = "\\u{0645}\\u{06CC}\\u{200C}\\u{062E}\\u{0648}", outcome = "pass" },
 ]
 incidents = []
 gaps = "Repertoire packs impose additional restrictions. Orthographies outside these contexts need their own policy."
@@ -216,13 +216,13 @@ class = "Malformed emoji sequences"
 description = "An unlisted joiner chain can contain an invisible format character."
 example = "\\u{1F469}\\u{200D}\\u{1F34F}"
 consequence = "Renderers can disagree on the display of the sequence."
-handling = "With text-policy, reject invisibles@1 for unlisted chains with prohibited invisibles."
+handling = "With text-policy, reject `invisibles` for unlisted chains with prohibited invisibles."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+1F34F" },
 ]
 checks = [
-    { args = ["--reject", "invisibles@1"], input = "\\u{1F469}\\u{200D}\\u{1F34F}", outcome = "refuse", rule = "invisibles@1" },
+    { args = ["--reject", "invisibles"], input = "\\u{1F469}\\u{200D}\\u{1F34F}", outcome = "refuse", rule = "invisibles@1" },
 ]
 incidents = []
 gaps = "A sequence without a matched invisible can pass. The rule uses pinned Emoji 18 data."
@@ -233,7 +233,7 @@ class = "Starterless mark floods"
 description = "Long runs of combining marks can start without a base."
 example = "\\u{0301} × 100000"
 consequence = "NFC scans, orders and compares a large run."
-handling = "With text-policy, rejecting or repairing non-nfc@1 normalizes the run in working storage, checked against the storage cap at each allocation. The default caps for the run’s length admit it."
+handling = "With text-policy, rejecting or repairing non-nfc normalizes the run in working storage, checked against the storage cap at each allocation. The default caps for the run’s length admit it."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::nfc_reject_and_repair_fit_a_long_combining_run_in_default_storage", rule = "non-nfc@1", scalar = "U+0301" },
@@ -247,7 +247,7 @@ class = "Alternating combining classes"
 description = "In NFC, different canonical combining classes determine the order of marks."
 example = "(\\u{0315}\\u{0300}) × 1024"
 consequence = "Ordering the run consumes work before a verdict is available."
-handling = "With non-nfc@1 repair, the storage cap bounds the ordering scratch. One byte below the smallest cap that completes, the fixture gives a storage capacity error with no result; at that cap it gives the canonically ordered output."
+handling = "With non-nfc repair, the storage cap bounds the ordering scratch. One byte below the smallest cap that completes, the fixture gives a storage capacity error with no result; at that cap it gives the canonically ordered output."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::normalization_budgets_cover_alternating_classes_and_decomposition", rule = "non-nfc@1", scalar = "U+0315" },
@@ -261,7 +261,7 @@ class = "Decomposition expansion"
 description = "One source scalar can produce multiple intermediate scalars."
 example = "\\u{0344} × 1024"
 consequence = "Normalization scratch can exceed the source scalar count."
-handling = "With non-nfc@1 repair, the storage cap bounds the decomposition scratch and the output cap bounds the decomposed text. An output cap one byte below its length gives an output capacity error with no text."
+handling = "With non-nfc repair, the storage cap bounds the decomposition scratch and the output cap bounds the decomposed text. An output cap one byte below its length gives an output capacity error with no text."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::normalization_budgets_cover_alternating_classes_and_decomposition", rule = "non-nfc@1", scalar = "U+0344" },
@@ -289,7 +289,7 @@ class = "Finding amplification"
 description = "Overlapping checks can produce many diagnostics."
 example = "One \\xFF followed by 100000 NULs"
 consequence = "Retaining every finding can dominate memory or report size."
-handling = "With text-policy, a refusal keeps its first 64 violations with exact counts per rule, limit and repertoire, so its size does not grow with the input, and a malformed prefix refuses without storage."
+handling = "With text-policy, a refusal keeps its first 64 violations with exact counts per rule, limit and `repertoire`, so its size does not grow with the input, and a malformed prefix refuses without storage."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::finding_amplification_refuses_malformed_bytes_and_caps_retained_findings", bytes = "\\xFF" },
@@ -415,14 +415,14 @@ class = "Mixed-script homoglyphs"
 description = "A word mixes visually similar letters from different scripts."
 example = "p\\u{0430}ypal"
 consequence = "A lookalike label may be taken for a trusted name."
-handling = "With text-policy, label@1 refuses mixed-script-words@1; add the rule to prose@1 and other fields where a lookalike word would deceive."
+handling = "With text-policy, `label` refuses mixed-script-words; add the rule to `prose` and other fields where a lookalike word would deceive."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::mixed_script_checks_letter_and_mark_words", rule = "mixed-script-words@1" },
 ]
 checks = [
-    { args = ["--policy", "label@1"], input = "p\\u{0430}ypal", outcome = "refuse", rule = "mixed-script-words@1" },
-    { args = ["--policy", "prose@1"], input = "p\\u{0430}ypal", outcome = "pass" },
+    { args = ["--policy", "label"], input = "p\\u{0430}ypal", outcome = "refuse", rule = "mixed-script-words@1" },
+    { args = ["--policy", "prose"], input = "p\\u{0430}ypal", outcome = "pass" },
 ]
 incidents = [{ label = "Firefox mixed-script IDN display (CVE-2017-7764)", url = "https://www.mozilla.org/en-US/security/advisories/mfsa2017-15/#CVE-2017-7764" }]
 gaps = "The rule allows reviewed script combinations and does not compute visual similarity. A Thai, Lao, Khmer or Myanmar lookalike at the very start or end of a Latin word passes, because a word ends where those scripts meet another. Only writing-system packs close this today; UTS #39 confusable data could close it later."
@@ -455,14 +455,14 @@ class = "Styled alphanumerics"
 description = "Some letter and digit styles have distinct code points."
 example = "\\u{1D400}, \\u{2460}"
 consequence = "Literal matching can miss a decorated spelling."
-handling = "With text-policy, label@1 refuses styled-alphanumerics@1; add the rule to prose@1 and other fields that can give up styled characters."
+handling = "With text-policy, `label` refuses styled-alphanumerics; add the rule to `prose` and other fields that can give up styled characters."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::styled_alphanumerics_preserve_scalar_and_decomposition_tag", rule = "styled-alphanumerics@1", scalar = "U+2460" },
 ]
 checks = [
-    { args = ["--policy", "label@1"], input = "\\u{1D400}", outcome = "refuse", rule = "styled-alphanumerics@1" },
-    { args = ["--policy", "prose@1"], input = "\\u{1D400}", outcome = "pass" },
+    { args = ["--policy", "label"], input = "\\u{1D400}", outcome = "refuse", rule = "styled-alphanumerics@1" },
+    { args = ["--policy", "prose"], input = "\\u{1D400}", outcome = "pass" },
 ]
 incidents = [{ label = "Inboxfuscation Exchange rule experiment", url = "https://permiso.io/blog/inboxfuscation-because-rules-are-meant-to-be-broken" }]
 gaps = "Mathematical and phonetic text may need the styles. The rule covers selected decomposition tags."
@@ -473,20 +473,20 @@ class = "Full-width and compatibility forms"
 description = "Width or other compatibility forms can differ from an expected literal."
 example = "\\u{FF21}, \\u{FF71}"
 consequence = "A comparison or parser may disagree with what a reader sees."
-handling = "With text-policy, width-forms@1 refuses the wide and narrow forms in a field that selects it, such as an identifier-like field, and latin-text@1 excludes them. east-asian-text@1 admits fullwidth ASCII forms and halfwidth katakana, which Japanese text uses."
+handling = "With text-policy, width-forms refuses the wide and narrow forms in a field that selects it, such as an identifier-like field, and latin-text excludes them. east-asian-text admits fullwidth ASCII forms and halfwidth katakana, which Japanese text uses."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::object_replacements_width_forms_and_source_controls_match_their_scalars", rule = "width-forms@1", scalar = "U+FF71" },
 ]
 checks = [
-    { args = ["--reject", "width-forms@1"], input = "\\u{FF21}", outcome = "refuse", rule = "width-forms@1" },
-    { args = ["--policy", "prose@1"], input = "\\u{FF21}", outcome = "pass" },
-    { args = ["--policy", "label@1"], input = "\\u{FF21}", outcome = "pass" },
-    { args = ["--policy", "source@1"], input = "\\u{FF21}", outcome = "pass" },
-    { args = ["--policy", "prose@1", "--allow", "east-asian-text@1"], input = "\\u{FF21}", outcome = "pass" },
+    { args = ["--reject", "width-forms"], input = "\\u{FF21}", outcome = "refuse", rule = "width-forms@1" },
+    { args = ["--policy", "prose"], input = "\\u{FF21}", outcome = "pass" },
+    { args = ["--policy", "label"], input = "\\u{FF21}", outcome = "pass" },
+    { args = ["--policy", "source"], input = "\\u{FF21}", outcome = "pass" },
+    { args = ["--policy", "prose", "--allow", "east-asian-text"], input = "\\u{FF21}", outcome = "pass" },
 ]
 incidents = [{ label = "Node.js TLS and full-width IPv4 digits (CVE-2026-105483)", url = "https://nodejs.org/en/blog/vulnerability/october-2026-security-releases" }]
-gaps = "No preset selects width-forms@1. Some compatibility letters are allowed by design. This is a field policy and does not validate hosts or URLs."
+gaps = "No preset selects width-forms. Some compatibility letters are allowed by design. This is a field policy and does not validate hosts or URLs."
 
 [[classes]]
 family = "Visual deception"
@@ -494,16 +494,16 @@ class = "Misleading combining marks"
 description = "Marks can obscure or visually modify a base."
 example = "\\u{00E9}\\u{0301}"
 consequence = "Distinct spellings can resemble the same text."
-handling = "With text-policy, repertoire@1 limits stacks to admitted spellings in the selected pack, and prose@1 and label@1 enforce excessive-marks@1 (refusing 7 or more consecutive NFD marks) even when Unrestricted."
+handling = "With text-policy, `repertoire` limits stacks to admitted spellings in the selected pack, and `prose` and label enforce excessive-marks (refusing 7 or more consecutive NFD marks) even when Unrestricted."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/field_profiles.rs::latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges", rule = "repertoire@1", scalar = "U+0301" },
+    { test = "text-policy/tests/field_profiles.rs::latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges", rule = "repertoire", scalar = "U+0301" },
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "excessive-marks@1" },
 ]
 checks = [
-    { args = ["--policy", "prose@1"], input = "a\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}", outcome = "pass" },
-    { args = ["--policy", "prose@1"], input = "a\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}", outcome = "refuse", rule = "excessive-marks@1" },
-    { args = ["--policy", "label@1"], input = "a\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}", outcome = "refuse", rule = "excessive-marks@1" },
+    { args = ["--policy", "prose"], input = "a\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}", outcome = "pass" },
+    { args = ["--policy", "prose"], input = "a\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}", outcome = "refuse", rule = "excessive-marks@1" },
+    { args = ["--policy", "label"], input = "a\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}\\u{0301}", outcome = "refuse", rule = "excessive-marks@1" },
 ]
 incidents = []
 gaps = "A field that selects packs can refuse legitimate marks outside their spellings, and up to six marks can still alter appearance when unrestricted."
@@ -514,16 +514,16 @@ class = "Unsupported scripts and spellings"
 description = "A field encounters letters outside its selected pack."
 example = "Latin pack with \\u{0430}"
 consequence = "A spelling can fall outside the field contract."
-handling = "With text-policy, configure repertoire@1 with the packs the field accepts (latin-text@1 admits Hawaiian ʻokina), or use prose@1 or label@1 with Unrestricted for multilingual names."
+handling = "With text-policy, configure `repertoire` with the packs the field accepts (latin-text admits Hawaiian ʻokina), or use `prose` or `label` with Unrestricted for multilingual names."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", rule = "repertoire@1", scalar = "U+0430" },
-    { test = "text-policy/tests/field_profiles.rs::packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1" },
+    { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", rule = "repertoire", scalar = "U+0430" },
+    { test = "text-policy/tests/field_profiles.rs::packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire" },
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", id = "label@1" },
 ]
 checks = [
-    { args = ["--policy", "prose@1", "--allow", "latin-text@1"], input = "Hawai\\u{02BB}i", outcome = "pass" },
-    { args = ["--policy", "prose@1", "--allow", "latin-text@1"], input = "\\u{0430}", outcome = "refuse", rule = "repertoire@1" },
+    { args = ["--policy", "prose", "--allow", "latin-text"], input = "Hawai\\u{02BB}i", outcome = "pass" },
+    { args = ["--policy", "prose", "--allow", "latin-text"], input = "\\u{0430}", outcome = "refuse", rule = "repertoire" },
 ]
 incidents = []
 gaps = "The packs omit rare characters such as the Japanese name character 𠮷 and multi-scalar spellings such as Yoruba ẹ́; use an unrestricted field where needed."
@@ -534,16 +534,16 @@ class = "Invalid mark combinations"
 description = "A detached mark or an unlisted stack has no admitted spelling."
 example = "a\\n\\u{0301}x or x\\u{0301}\\u{0300}"
 consequence = "A field can contain ambiguous or unsupported letter spellings."
-handling = "With text-policy, repertoire@1 checks source scalars and canonical spellings in packs, and prose@1 and label@1 reject detached-marks@1 even when Unrestricted."
+handling = "With text-policy, `repertoire` checks source scalars and canonical spellings in packs, and `prose` and label reject detached-marks even when Unrestricted."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/field_profiles.rs::latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges", rule = "repertoire@1" },
+    { test = "text-policy/tests/field_profiles.rs::latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges", rule = "repertoire" },
     { test = "text-policy/tests/field_profiles.rs::hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal", scalar = "U+0301" },
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "detached-marks@1" },
 ]
 checks = [
-    { args = ["--policy", "prose@1"], input = "a\\n\\u{0301}x", outcome = "refuse", rule = "detached-marks@1" },
-    { args = ["--policy", "label@1"], input = "\\u{0301}x", outcome = "refuse", rule = "detached-marks@1" },
+    { args = ["--policy", "prose"], input = "a\\n\\u{0301}x", outcome = "refuse", rule = "detached-marks@1" },
+    { args = ["--policy", "label"], input = "\\u{0301}x", outcome = "refuse", rule = "detached-marks@1" },
 ]
 incidents = []
 gaps = "Stand-alone marks and some valid scholarly spellings outside base+mark structure need a custom policy."
@@ -554,13 +554,13 @@ class = "Private-use scalars"
 description = "A character’s meaning depends on a font or private agreement."
 example = "\\u{E000}"
 consequence = "The same text can render as different glyphs elsewhere."
-handling = "With text-policy, reject private-use@1."
+handling = "With text-policy, reject private-use."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "private-use@1", scalar = "U+E000" },
 ]
 checks = [
-    { args = ["--reject", "private-use@1"], input = "\\u{E000}", outcome = "refuse", rule = "private-use@1" },
+    { args = ["--reject", "private-use"], input = "\\u{E000}", outcome = "refuse", rule = "private-use@1" },
 ]
 incidents = []
 gaps = "Private agreements and specialist fonts can legitimately use these scalars."
@@ -571,13 +571,13 @@ class = "Unassigned scalars"
 description = "A scalar has no character assignment in the pinned data."
 example = "\\u{0378}"
 consequence = "Readers can see a missing glyph or disagree across Unicode versions."
-handling = "With text-policy, reject unassigned@1."
+handling = "With text-policy, reject `unassigned`."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "unassigned@1", scalar = "U+0378" },
 ]
 checks = [
-    { args = ["--reject", "unassigned@1"], input = "\\u{0378}", outcome = "refuse", rule = "unassigned@1" },
+    { args = ["--reject", "unassigned"], input = "\\u{0378}", outcome = "refuse", rule = "unassigned@1" },
 ]
 incidents = []
 gaps = "Unicode upgrades can assign previously unassigned scalars."
@@ -588,13 +588,13 @@ class = "Noncharacters"
 description = "A reserved scalar reaches a field used for interchange."
 example = "\\u{FDD0}"
 consequence = "A downstream consumer can refuse it or interpret it as a sentinel."
-handling = "With text-policy, reject unassigned@1. Inspection names the noncharacter separately."
+handling = "With text-policy, reject `unassigned`. Inspection names the noncharacter separately."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "unassigned@1", scalar = "U+FDD0" },
 ]
 checks = [
-    { args = ["--reject", "unassigned@1"], input = "\\u{FDD0}", outcome = "refuse", rule = "unassigned@1" },
+    { args = ["--reject", "unassigned"], input = "\\u{FDD0}", outcome = "refuse", rule = "unassigned@1" },
 ]
 incidents = []
 gaps = "Protocols that use noncharacters internally need their own boundary."
@@ -611,7 +611,7 @@ tests = [
     { test = "text-policy/tests/conformance.rs::lossless_recovery_and_budgets_at_every_input_boundary", bytes = "\\xC0\\xAF" },
 ]
 checks = [
-    { args = ["--policy", "prose@1"], input = "\\xC0\\xAF", outcome = "refuse" },
+    { args = ["--policy", "prose"], input = "\\xC0\\xAF", outcome = "refuse" },
 ]
 incidents = [{ label = "protobufjs minimal decoder overlong UTF-8 (CVE-2026-44288)", url = "https://github.com/protobufjs/protobuf.js/security/advisories/GHSA-q6x5-8v7m-xcrf" }]
 gaps = "Call before converting from bytes with a lossy decoder."
@@ -664,13 +664,13 @@ class = "Embedded NUL"
 description = "A valid Unicode scalar may terminate a downstream string."
 example = "a\\u{0000}b"
 consequence = "A consumer can see only the prefix."
-handling = "With text-policy, reject controls@1."
+handling = "With text-policy, reject `controls`."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "controls@1" },
 ]
 checks = [
-    { args = ["--reject", "controls@1"], input = "a\\u{0000}b", outcome = "refuse", rule = "controls@1" },
+    { args = ["--reject", "controls"], input = "a\\u{0000}b", outcome = "refuse", rule = "controls@1" },
 ]
 incidents = []
 gaps = "An accepted profile must match the downstream interface. Binary consumers can allow NUL."
@@ -695,15 +695,15 @@ class = "C0, C1 and DEL"
 description = "Control characters occur in a field intended as text."
 example = "\\u{0003}, \\u{0085}, \\u{007F}"
 consequence = "A transport or renderer can treat a scalar as an action."
-handling = "With text-policy, reject controls@1, or controls-except-tab-lf@1 where TAB, LF and CRLF are allowed."
+handling = "With text-policy, reject `controls`, or controls-except-tab-lf where TAB, LF and CRLF are allowed."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "controls-except-tab-lf@1" },
 ]
 checks = [
-    { args = ["--reject", "controls-except-tab-lf@1"], input = "a\\tb\\nc\\r\\nd", outcome = "pass" },
-    { args = ["--reject", "controls-except-tab-lf@1"], input = "\\u{0003}", outcome = "refuse", rule = "controls-except-tab-lf@1" },
-    { args = ["--reject", "controls@1"], input = "\\u{0003}\\u{0085}\\u{007F}", outcome = "refuse", rule = "controls@1" },
+    { args = ["--reject", "controls-except-tab-lf"], input = "a\\tb\\nc\\r\\nd", outcome = "pass" },
+    { args = ["--reject", "controls-except-tab-lf"], input = "\\u{0003}", outcome = "refuse", rule = "controls-except-tab-lf@1" },
+    { args = ["--reject", "controls"], input = "\\u{0003}\\u{0085}\\u{007F}", outcome = "refuse", rule = "controls@1" },
 ]
 incidents = []
 gaps = "Controls may be intentional in protocols. Terminal receivers can also assign actions to printable bytes."
@@ -714,14 +714,14 @@ class = "Terminal escapes"
 description = "A text field contains terminal control syntax."
 example = "\\x1B[31m"
 consequence = "Displaying the text can act on the terminal."
-handling = "Reject controls@1 at intake. To display the original bytes as text, run `text-inspect --format json --full-source -`."
+handling = "Reject `controls` at intake. To display the original bytes as text, run `text-inspect --format json --full-source -`."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "controls@1", bytes = "\\x1B" },
     { test = "text-policy/tests/inspector_cli.rs::malformed_input_to_inspect_keeps_the_escaped_source", bytes = "\\x1B" },
 ]
 checks = [
-    { args = ["--reject", "controls@1"], input = "\\x1B[31m", outcome = "refuse", rule = "controls@1" },
+    { args = ["--reject", "controls"], input = "\\x1B[31m", outcome = "refuse", rule = "controls@1" },
 ]
 incidents = [{ label = "Active Record log escaping (CVE-2025-55193)", url = "https://discuss.rubyonrails.org/t/cve-2025-55193-ansi-escape-injection-in-active-record-logging/89669" }]
 gaps = "This does not escape other display paths or change how a terminal interprets its own output stream."
@@ -732,14 +732,14 @@ class = "Unexpected hard breaks"
 description = "A single-line field contains an internal line break."
 example = "a\\u{2028}b"
 consequence = "One record or label can display as multiple lines."
-handling = "With text-policy, use label@1 or reject line-breaks@1."
+handling = "With text-policy, use `label` or reject line-breaks."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::nfc_lines_and_count_units", rule = "line-breaks@1", scalar = "U+2028" },
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "label@1", scalar = "U+2028" },
 ]
 checks = [
-    { args = ["--policy", "label@1"], input = "a\\u{2028}b", outcome = "refuse", rule = "line-breaks@1" },
+    { args = ["--policy", "label"], input = "a\\u{2028}b", outcome = "refuse", rule = "line-breaks@1" },
 ]
 incidents = []
 gaps = "Multiline fields need a different policy. Edge whitespace repair can remove edge breaks."
@@ -750,13 +750,13 @@ class = "CR and CRLF ambiguity"
 description = "A line ending has more than one spelling."
 example = "\\r\\n\\r"
 consequence = "Consumers can disagree about line counts and positions."
-handling = "With text-policy, repair cr@1 to one LF per CR or CRLF."
+handling = "With text-policy, repair `cr` to one LF per CR or CRLF."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::nfc_lines_and_count_units", rule = "cr@1" },
 ]
 checks = [
-    { args = ["--repair", "cr@1"], input = "\\r\\n\\r", outcome = "pass", repaired_by = "cr@1", accepted = "\\n\\n" },
+    { args = ["--repair", "cr"], input = "\\r\\n\\r", outcome = "pass", repaired_by = "cr@1", accepted = "\\n\\n" },
 ]
 incidents = []
 gaps = "Choose this only when CR does not carry a distinct meaning."
@@ -767,16 +767,16 @@ class = "Tabs"
 description = "A tab can expand or collapse depending on the renderer."
 example = "a\\tb"
 consequence = "The visible spacing can differ from the stored text."
-handling = "With text-policy, controls-except-lf@1 rejects remaining tabs in prose@1 and label@1 regardless of repertoire."
+handling = "With text-policy, controls-except-lf rejects remaining tabs in `prose` and label regardless of `repertoire`."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", rule = "controls-except-lf@1" },
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "controls-except-lf@1" },
 ]
 checks = [
-    { args = ["--policy", "prose@1"], input = "a\\tb", outcome = "refuse", rule = "controls-except-lf@1" },
-    { args = ["--policy", "label@1"], input = "a\\tb", outcome = "refuse", rule = "controls-except-lf@1" },
-    { args = ["--policy", "label@1"], input = "\\tab\\t", outcome = "pass", repaired_by = "outer-whitespace@1", accepted = "ab" },
+    { args = ["--policy", "prose"], input = "a\\tb", outcome = "refuse", rule = "controls-except-lf@1" },
+    { args = ["--policy", "label"], input = "a\\tb", outcome = "refuse", rule = "controls-except-lf@1" },
+    { args = ["--policy", "label"], input = "\\tab\\t", outcome = "pass", repaired_by = "outer-whitespace@1", accepted = "ab" },
 ]
 incidents = []
 gaps = "Tabs in indentation or tabular data need another profile. Line-end or label edge trimming can remove edge tabs first."
@@ -787,14 +787,14 @@ class = "Nonbreaking spaces"
 description = "A space controls where a renderer can break a line."
 example = "10\\u{00A0}000"
 consequence = "Text can wrap differently from an ordinary-space spelling."
-handling = "With text-policy, prose@1 keeps no-break spaces in displayed text, and label@1 repairs space-variants@1 for compact labels. Fold a comparison copy where the application treats them as ordinary spaces."
+handling = "With text-policy, `prose` keeps no-break spaces in displayed text, and label repairs space-variants for compact labels. Fold a comparison copy where the application treats them as ordinary spaces."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::line_breaking_characters_follow_the_field_and_their_own_rules", rule = "space-variants@1", scalar = "U+00A0" },
 ]
 checks = [
-    { args = ["--policy", "prose@1"], input = "10\\u{00A0}000", outcome = "pass", accepted = "10\\u{00A0}000" },
-    { args = ["--policy", "label@1"], input = "10\\u{00A0}000", outcome = "pass", repaired_by = "space-variants@1", accepted = "10 000" },
+    { args = ["--policy", "prose"], input = "10\\u{00A0}000", outcome = "pass", accepted = "10\\u{00A0}000" },
+    { args = ["--policy", "label"], input = "10\\u{00A0}000", outcome = "pass", repaired_by = "space-variants@1", accepted = "10 000" },
 ]
 incidents = []
 gaps = "text-policy does not build the comparison copy."
@@ -805,14 +805,14 @@ class = "Hyphen variants"
 description = "Hyphen spellings can differ in line-breaking behavior."
 example = "a\\u{2011}b versus a-b"
 consequence = "Lookalike values can compare unequal or wrap differently."
-handling = "With text-policy, prose@1 keeps U+2010 and U+2011 in displayed text, and label@1 repairs hyphen-variants@1. Fold a comparison copy where an ASCII hyphen is equivalent."
+handling = "With text-policy, `prose` keeps U+2010 and U+2011 in displayed text, and label repairs hyphen-variants. Fold a comparison copy where an ASCII hyphen is equivalent."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::line_breaking_characters_follow_the_field_and_their_own_rules", rule = "hyphen-variants@1", scalar = "U+2011" },
 ]
 checks = [
-    { args = ["--policy", "prose@1"], input = "a\\u{2011}b", outcome = "pass", accepted = "a\\u{2011}b" },
-    { args = ["--policy", "label@1"], input = "a\\u{2011}b", outcome = "pass", repaired_by = "hyphen-variants@1", accepted = "a-b" },
+    { args = ["--policy", "prose"], input = "a\\u{2011}b", outcome = "pass", accepted = "a\\u{2011}b" },
+    { args = ["--policy", "label"], input = "a\\u{2011}b", outcome = "pass", repaired_by = "hyphen-variants@1", accepted = "a-b" },
 ]
 incidents = []
 gaps = "Folding removes the nonbreaking behavior of U+2011."
@@ -823,7 +823,7 @@ class = "Paste debris"
 description = "Formatting hints remain when text is copied into a plain field."
 example = "\\u{FEFF}word, a\\u{2060}b or a\\u{200B}b"
 consequence = "A hidden scalar can propagate into storage or comparison."
-handling = "With text-policy, repair paste-debris@1 to delete a leading BOM (U+FEFF at the start of the text), word joiners outside word-joining context (which includes the thin-space bracket U+2060 U+2009 U+2060) and not between two Hangul compatibility jamo, U+200B outside Southeast Asian and Japanese kana word breaks, Hangul compatibility jamo separation, or a virama-to-letter boundary (a run in a word-break or jamo context keeps one), and U+200C beside a space, punctuation or text end with no combining mark after it (except unresolved spellings). Select word-joiners@1 and soft-hyphens@1 separately where a word joiner between two characters or a discretionary break is unwanted."
+handling = "With text-policy, repair paste-debris to delete a leading BOM (U+FEFF at the start of the text), word joiners outside word-joining context (which includes the thin-space bracket U+2060 U+2009 U+2060) and not between two Hangul compatibility jamo, U+200B outside Southeast Asian and Japanese kana word breaks, Hangul compatibility jamo separation, or a virama-to-letter boundary (a run in a word-break or jamo context keeps one), and U+200C beside a space, punctuation or text end with no combining mark after it (except unresolved spellings). Select word-joiners and soft-hyphens separately where a word joiner between two characters or a discretionary break is unwanted."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+2060" },
@@ -831,14 +831,14 @@ tests = [
     { test = "text-policy/tests/core_rules.rs::a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris", rule = "paste-debris@1", scalar = "U+200C" },
 ]
 checks = [
-    { args = ["--policy", "prose@1"], input = "\\u{FEFF}word", outcome = "pass", repaired_by = "paste-debris@1", accepted = "word" },
-    { args = ["--policy", "prose@1"], input = "a\\u{FEFF}b", outcome = "refuse", rule = "invisibles@1" },
-    { args = ["--policy", "prose@1"], input = "a\\u{2060}\\u{2009}\\u{2060}b", outcome = "pass", accepted = "a\\u{2060}\\u{2009}\\u{2060}b" },
-    { args = ["--policy", "label@1"], input = "a\\u{2060}\\u{2009}\\u{2060}b", outcome = "pass", repaired_by = "word-joiners@1", accepted = "a b" },
-    { args = ["--policy", "prose@1"], input = "a\\u{2060}b", outcome = "pass", accepted = "a\\u{2060}b" },
-    { args = ["--policy", "label@1"], input = "a\\u{2060}b", outcome = "pass", repaired_by = "word-joiners@1", accepted = "ab" },
-    { args = ["--policy", "prose@1"], input = "a\\u{00AD}b", outcome = "pass", accepted = "a\\u{00AD}b" },
-    { args = ["--policy", "label@1"], input = "a\\u{00AD}b", outcome = "pass", repaired_by = "soft-hyphens@1", accepted = "ab" },
+    { args = ["--policy", "prose"], input = "\\u{FEFF}word", outcome = "pass", repaired_by = "paste-debris@1", accepted = "word" },
+    { args = ["--policy", "prose"], input = "a\\u{FEFF}b", outcome = "refuse", rule = "invisibles@1" },
+    { args = ["--policy", "prose"], input = "a\\u{2060}\\u{2009}\\u{2060}b", outcome = "pass", accepted = "a\\u{2060}\\u{2009}\\u{2060}b" },
+    { args = ["--policy", "label"], input = "a\\u{2060}\\u{2009}\\u{2060}b", outcome = "pass", repaired_by = "word-joiners@1", accepted = "a b" },
+    { args = ["--policy", "prose"], input = "a\\u{2060}b", outcome = "pass", accepted = "a\\u{2060}b" },
+    { args = ["--policy", "label"], input = "a\\u{2060}b", outcome = "pass", repaired_by = "word-joiners@1", accepted = "ab" },
+    { args = ["--policy", "prose"], input = "a\\u{00AD}b", outcome = "pass", accepted = "a\\u{00AD}b" },
+    { args = ["--policy", "label"], input = "a\\u{00AD}b", outcome = "pass", repaired_by = "soft-hyphens@1", accepted = "ab" },
 ]
 incidents = []
 gaps = "Deletion can remove deliberate break hints or word-joining behavior."
@@ -849,18 +849,18 @@ class = "Repetition"
 description = "An interior run can contain multiple horizontal spaces."
 example = "a\\u{0020}\\u{0020}b"
 consequence = "A compact renderer may hide distinctions between values."
-handling = "With text-policy, label@1 folds selected space variants, then rejects repeated-spaces@1."
+handling = "With text-policy, `label` folds selected space variants, then rejects repeated-spaces."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::a_run_refusal_is_the_same_beside_a_later_matcher", rule = "repeated-spaces@1" },
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "label@1", rule = "repeated-spaces@1" },
 ]
 checks = [
-    { args = ["--policy", "label@1"], input = "a  b", outcome = "refuse", rule = "repeated-spaces@1" },
-    { args = ["--policy", "prose@1"], input = "a  b", outcome = "pass", accepted = "a  b" },
+    { args = ["--policy", "label"], input = "a  b", outcome = "refuse", rule = "repeated-spaces@1" },
+    { args = ["--policy", "prose"], input = "a  b", outcome = "pass", accepted = "a  b" },
 ]
 incidents = []
-gaps = "prose@1 keeps interior spacing for renderers that show it."
+gaps = "prose keeps interior spacing for renderers that show it."
 
 [[classes]]
 family = "Hidden whitespace"
@@ -868,15 +868,15 @@ class = "Trailing whitespace"
 description = "Spaces are present before a break or at field end."
 example = "a\\u{0020}\\u{0020}\\nb"
 consequence = "An invisible suffix can carry data or alter display."
-handling = "With text-policy, prose@1 repairs line-end-whitespace@1 in plain fields whose renderer discards it. Permit line-end-whitespace@1 in CommonMark source, where two trailing spaces can make a hard line break."
+handling = "With text-policy, `prose` repairs line-end-whitespace in plain fields whose renderer discards it. Permit line-end-whitespace in CommonMark source, where two trailing spaces can make a hard line break."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::line_end_whitespace_matches_every_hard_break_and_field_end", rule = "line-end-whitespace@1" },
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "prose@1", rule = "line-end-whitespace@1" },
 ]
 checks = [
-    { args = ["--policy", "prose@1"], input = "a  \\nb", outcome = "pass", repaired_by = "line-end-whitespace@1", accepted = "a\\nb" },
-    { args = ["--policy", "prose@1", "--permit", "line-end-whitespace@1"], input = "a  \\nb", outcome = "pass", accepted = "a  \\nb" },
+    { args = ["--policy", "prose"], input = "a  \\nb", outcome = "pass", repaired_by = "line-end-whitespace@1", accepted = "a\\nb" },
+    { args = ["--policy", "prose", "--permit", "line-end-whitespace"], input = "a  \\nb", outcome = "pass", accepted = "a  \\nb" },
 ]
 incidents = [{ label = "Sucuri analysis of trailing tabs and spaces", url = "https://blog.sucuri.net/2021/02/whitespace-steganography-conceals-web-shell-in-php-malware.html" }]
 gaps = "Permitted trailing spaces stay in the stored source, where they can carry data. HTML may keep some spacing visible."
@@ -887,13 +887,13 @@ class = "Outer whitespace"
 description = "A label has padding before or after its visible content."
 example = "\\u{0020}label\\u{0020}"
 consequence = "Values can differ even when displayed identically."
-handling = "With text-policy, label@1 repairs outer-whitespace@1."
+handling = "With text-policy, `label` repairs outer-whitespace."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "label@1", rule = "outer-whitespace@1" },
 ]
 checks = [
-    { args = ["--policy", "label@1"], input = " label ", outcome = "pass", repaired_by = "outer-whitespace@1", accepted = "label" },
+    { args = ["--policy", "label"], input = " label ", outcome = "pass", repaired_by = "outer-whitespace@1", accepted = "label" },
 ]
 incidents = []
 gaps = "Trimming can remove deliberate padding and can leave an empty value."
@@ -904,14 +904,14 @@ class = "Interchangeable space variants"
 description = "Different space characters can look alike in one renderer."
 example = "a\\u{2009}b versus a\\u{0020}b"
 consequence = "The spelling can carry extra data or compare unequal."
-handling = "With text-policy, prose@1 keeps the variants in displayed text. Repair space-variants@1 for the enumerated variants in labels or in a comparison copy."
+handling = "With text-policy, `prose` keeps the variants in displayed text. Repair space-variants for the enumerated variants in labels or in a comparison copy."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "space-variants@1", scalar = "U+2009" },
 ]
 checks = [
-    { args = ["--policy", "prose@1"], input = "a\\u{2009}b", outcome = "pass", accepted = "a\\u{2009}b" },
-    { args = ["--repair", "space-variants@1"], input = "a\\u{2009}b", outcome = "pass", repaired_by = "space-variants@1", accepted = "a b" },
+    { args = ["--policy", "prose"], input = "a\\u{2009}b", outcome = "pass", accepted = "a\\u{2009}b" },
+    { args = ["--repair", "space-variants"], input = "a\\u{2009}b", outcome = "pass", repaired_by = "space-variants@1", accepted = "a b" },
 ]
 incidents = [{ label = "TREND’s Unicode space experiment", url = "https://arxiv.org/html/2502.12710v1" }]
 gaps = "Folding loses some width and line-break distinctions. U+3000 has a separate policy."
@@ -922,7 +922,7 @@ class = "Renderer-dependent collapse"
 description = "Rendering can collapse spaces, tabs or line breaks."
 example = "a\\u{0020}\\u{0020}b in default HTML flow"
 consequence = "Different stored text can display the same way."
-handling = "With text-policy, use label@1 for compact single-line labels with the documented whitespace assumptions."
+handling = "With text-policy, use `label` for compact single-line labels with the documented whitespace assumptions."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "label@1", rule = "repeated-spaces@1" },
@@ -936,19 +936,19 @@ class = "Inappropriate ideographic spaces"
 description = "A full-width space appears without its required CJK context."
 example = "Latin\\u{3000}text"
 consequence = "A field can retain an unexpected alternate space spelling."
-handling = "With text-policy, east-asian-text@1 requires an immediate CJK pack letter or listed punctuation next to U+3000; prose@1 and source@1 refuse U+3000 outside CJK context under nonstandard-separators@1 even when Unrestricted, while label@1 replaces it with U+0020 via space-variants@1 and still refuses U+1680, U+2028 and U+2029."
+handling = "With text-policy, east-asian-text requires an immediate CJK pack letter or listed punctuation next to U+3000; `prose` and source refuse U+3000 outside CJK context under nonstandard-separators even when Unrestricted, while `label` replaces it with U+0020 via space-variants and still refuses U+1680, U+2028 and U+2029."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/field_profiles.rs::packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1", scalar = "U+3000" },
+    { test = "text-policy/tests/field_profiles.rs::packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire", scalar = "U+3000" },
     { test = "text-policy/tests/field_profiles.rs::cjk_labels_accept_japanese_marks_and_name_spellings", scalar = "U+3000" },
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "nonstandard-separators@1", scalar = "U+3000" },
 ]
 checks = [
-    { args = ["--policy", "prose@1"], input = "Latin\\u{3000}text", outcome = "refuse", rule = "nonstandard-separators@1" },
-    { args = ["--policy", "source@1"], input = "Latin\\u{3000}text", outcome = "refuse", rule = "nonstandard-separators@1" },
-    { args = ["--policy", "label@1"], input = "Latin\\u{3000}text", outcome = "pass", repaired_by = "space-variants@1", accepted = "Latin text" },
-    { args = ["--policy", "label@1"], input = "a\\u{1680}b", outcome = "refuse", rule = "nonstandard-separators@1" },
-    { args = ["--policy", "label@1", "--allow", "east-asian-text@1"], input = "Latin\\u{3000}text", outcome = "refuse", rule = "repertoire@1" },
+    { args = ["--policy", "prose"], input = "Latin\\u{3000}text", outcome = "refuse", rule = "nonstandard-separators@1" },
+    { args = ["--policy", "source"], input = "Latin\\u{3000}text", outcome = "refuse", rule = "nonstandard-separators@1" },
+    { args = ["--policy", "label"], input = "Latin\\u{3000}text", outcome = "pass", repaired_by = "space-variants@1", accepted = "Latin text" },
+    { args = ["--policy", "label"], input = "a\\u{1680}b", outcome = "refuse", rule = "nonstandard-separators@1" },
+    { args = ["--policy", "label", "--allow", "east-asian-text"], input = "Latin\\u{3000}text", outcome = "refuse", rule = "repertoire" },
 ]
 incidents = []
 gaps = "Japanese indent use is supported in context. Deliberate full-width space in mixed text can be refused."
@@ -959,19 +959,19 @@ class = "Blank-only fields"
 description = "A field contains only whitespace and blank pattern characters such as Braille Pattern Blank."
 example = "\\u{2800}"
 consequence = "An apparently empty label can pass non-empty display checks."
-handling = "With text-policy, label@1 rejects blank@1, non-empty text that only looks blank, after trimming outer whitespace. For a required label add `.limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })`."
+handling = "With text-policy, `label` rejects `blank`, non-empty text that only looks blank, after trimming outer whitespace. For a required label add `.limit(Unit::Graphemes, LimitBounds { min: Some(1), max: None })`."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "blank@1", scalar = "U+2800" },
-    { test = "text-policy/tests/field_profiles.rs::a_minimum_and_a_utf16_maximum_compose_and_round_trip", id = "label@1" },
+    { test = "text-policy/tests/field_profiles.rs::a_minimum_and_a_utf16_maximum_compose_and_round_trip", id = "label" },
 ]
 checks = [
-    { args = ["--policy", "label@1"], input = "\\u{2800}", outcome = "refuse", rule = "blank@1" },
-    { args = ["--policy", "label@1"], input = "", outcome = "pass", accepted = "" },
-    { args = ["--policy", "label@1", "--limit", "graphemes=1.."], input = "", outcome = "refuse" },
+    { args = ["--policy", "label"], input = "\\u{2800}", outcome = "refuse", rule = "blank@1" },
+    { args = ["--policy", "label"], input = "", outcome = "pass", accepted = "" },
+    { args = ["--policy", "label", "--limit", "graphemes=1.."], input = "", outcome = "refuse" },
 ]
 incidents = []
-gaps = "The empty string does not match blank@1, so a required field needs the minimum."
+gaps = "The empty string does not match blank, so a required field needs the minimum."
 
 [[classes]]
 family = "Length and boundaries"
@@ -1022,7 +1022,7 @@ consequence = "The shortened value can parse or count differently."
 handling = "URL-aware and structured-field boundary detection are outside text-policy; apply ordinary unit boundaries and resolve structured field limits in the adapter."
 status = "unsupported"
 incidents = []
-gaps = "Structured-field and URL-aware cutoffs require caller or adapter logic outside core@1."
+gaps = "Structured-field and URL-aware cutoffs require caller or adapter logic outside core."
 
 [[classes]]
 family = "Length and boundaries"
@@ -1055,7 +1055,7 @@ class = "Joining formerly separate clusters"
 description = "Deleting a separator can merge graphemes."
 example = "e\\u{200B}\\u{0301}"
 consequence = "A mark can attach to a different base."
-handling = "With text-policy, paste-debris@1 repair refuses changes to grapheme segmentation outside the edit."
+handling = "With text-policy, paste-debris repair refuses changes to grapheme segmentation outside the edit."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::repair_conflicts_preserve_boundaries_at_gaps_and_field_edges", rule = "paste-debris@1", scalar = "U+200B" },
@@ -1069,7 +1069,7 @@ class = "Regional-indicator re-pairing"
 description = "Deletion can let previously separated regional indicators pair."
 example = "\\u{1F1EB}\\u{1F600}\\u{1F1EE}"
 consequence = "The edit can create a flag or change adjacent pairs."
-handling = "Emoji deletion repair is outside core@1 (emoji@1 is reject-only)."
+handling = "Emoji deletion repair is outside `core` (`emoji` is reject-only)."
 status = "unsupported"
 incidents = []
 gaps = "Host adapters performing emoji deletion must enforce grapheme-segmentation preservation."
@@ -1078,9 +1078,9 @@ gaps = "Host adapters performing emoji deletion must enforce grapheme-segmentati
 family = "Repair integrity"
 class = "Changed joiner context"
 description = "Removing or reordering characters can change which characters surround a joiner."
-example = "क\\u{0301}\\u{094D}\\u{200D}ष normalized by non-nfc@1"
+example = "क\\u{0301}\\u{094D}\\u{200D}ष normalized by non-nfc"
 consequence = "A repaired field may gain or lose an allowed joining context."
-handling = "With text-policy, pair non-nfc@1 repair with invisibles@1 rejection so both the pre-NFC candidate and post-NFC output are checked."
+handling = "With text-policy, pair non-nfc repair with `invisibles` rejection so both the pre-NFC candidate and post-NFC output are checked."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::nfc_can_create_or_remove_an_invisibles_match", rule = "invisibles@1" },
@@ -1094,13 +1094,13 @@ class = "Newly exposed violations"
 description = "An edit can make a later rule match."
 example = "a\\u{0020}\\u{200B}\\u{0020}b after deleting U+200B"
 consequence = "A candidate can violate the field even when individual edits are permitted."
-handling = "With text-policy, label@1 deletes U+200B and then rejects the newly adjacent spaces under repeated-spaces@1."
+handling = "With text-policy, `label` deletes U+200B and then rejects the newly adjacent spaces under repeated-spaces."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::deleting_zero_width_space_exposes_a_repeated_space_run", rule = "repeated-spaces@1", scalar = "U+200B" },
 ]
 checks = [
-    { args = ["--policy", "label@1"], input = "a \\u{200B} b", outcome = "refuse", rule = "repeated-spaces@1" },
+    { args = ["--policy", "label"], input = "a \\u{200B} b", outcome = "refuse", rule = "repeated-spaces@1" },
 ]
 incidents = []
 gaps = "The final check enforces the rules selected for the field."
@@ -1137,7 +1137,7 @@ class = "Font codes mistaken for characters"
 description = "A font drawing code is used as a Unicode value."
 example = "Font code 3 for ] becomes \\u{0003}"
 consequence = "Pasted text can contain a control where the page shows punctuation."
-handling = "With text-policy, reject controls@1 at intake. Fix the mapping at the PDF producer or extractor."
+handling = "With text-policy, reject `controls` at intake. Fix the mapping at the PDF producer or extractor."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "controls@1", bytes = "\\x03" },
@@ -1248,7 +1248,7 @@ class = "Silent mutation"
 description = "A component changes text without showing the edit."
 example = "a\\u{200B}b → ab"
 consequence = "A saved or pasted value can differ from the selection."
-handling = "With text-policy, opt into paste-debris@1 repair and inspect its original-range edit record."
+handling = "With text-policy, opt into paste-debris repair and inspect its original-range edit record."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+200B" },

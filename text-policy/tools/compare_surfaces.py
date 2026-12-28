@@ -350,7 +350,7 @@ REVIEW_OUTCOME_NAMES = {
 
 
 def normalize_review_summary(record: dict[str, Any]) -> dict[str, Any]:
-    """Extract the canonical cross-surface review@1 record (invariant to Python/JS/CLI wrappers)."""
+    """Extract the canonical cross-surface review record (invariant to Python/JS/CLI wrappers)."""
     outcome = record.get("outcome")
     if isinstance(outcome, int):
         outcome = REVIEW_OUTCOME_NAMES.get(outcome, f"unknown({outcome})")
@@ -663,7 +663,7 @@ def main(argv: list[str] | None = None) -> int:
             [str(args.cli), "--print-policy-string", "--policy", preset],
             capture_output=True, text=True, check=True,
         ).stdout.strip()
-        for preset in ("prose@1", "label@1")
+        for preset in ("prose", "label")
     }
 
     samples = core_samples()
@@ -778,7 +778,7 @@ def main(argv: list[str] | None = None) -> int:
                     compare_records(f"review/{medium}/{name}", "python_review", pr, others, failures)
 
             # 3. UTF-16LE / UTF-16BE chunk-edge cases across Python admit/admit_many/review, JS/WASM admit/admitMany/review, and CLI (bounded subset)
-            pin = pins["prose@1"]
+            pin = pins["prose"]
             edge_reqs_py_a = [
                 {"op": "admit", "pin": pin, "mode": "bytes", "hex": raw.hex(), "encoding": enc, "max_input": len(raw)}
                 for _, enc, raw in utf16_edges

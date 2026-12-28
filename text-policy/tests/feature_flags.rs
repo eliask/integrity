@@ -36,9 +36,9 @@ fn catalogue_identifiers_always_parse_regardless_of_enabled_features() {
         assert_eq!(preset.as_str().parse::<PresetId>(), Ok(preset));
         assert_eq!(PresetId::from_id(preset.as_str()), Some(preset));
     }
-    assert!("unknown-rule@1".parse::<RuleId>().is_err());
-    assert!("unknown-pack@1".parse::<PackId>().is_err());
-    assert!("unknown-preset@1".parse::<PresetId>().is_err());
+    assert!("unknown-rule".parse::<RuleId>().is_err());
+    assert!("unknown-pack".parse::<PackId>().is_err());
+    assert!("unknown-preset".parse::<PresetId>().is_err());
 }
 
 #[cfg(not(feature = "edition-u18"))]
@@ -48,16 +48,16 @@ fn disabled_edition_u18_fails_loudly_when_a_policy_names_it() {
     assert_eq!(Edition::newest(), None);
     // A builder takes an edition, and this build has none to give it.
 
-    let u18 = pinned("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1");
+    let u18 = pinned("tp1:u18.0r1:latin-text@1");
     assert_eq!(
         Policy::parse(&u18).unwrap_err().kind(),
         PolicyStringErrorKind::FeatureDisabled {
             feature: "edition-u18",
-            id: "u18.0.0-e18.0-cldr49-r1",
+            id: "u18.0r1",
         }
     );
 
-    let other = pinned("tp1:u19.0.0-e19.0-cldr50-r1:latin-text@1");
+    let other = pinned("tp1:u19.0r1:latin-text@1");
     assert_eq!(
         Policy::parse(&other).unwrap_err().kind(),
         PolicyStringErrorKind::UnsupportedEdition
@@ -67,7 +67,7 @@ fn disabled_edition_u18_fails_loudly_when_a_policy_names_it() {
 #[cfg(feature = "edition-u18")]
 #[test]
 fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     assert_eq!(
         edition.unicode().has_emoji_data(),
         cfg!(feature = "emoji-data")
@@ -76,11 +76,11 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
 
     let base = PolicyBuilder::new(edition)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::CONTROLS, Action::Reject)
         .build()
         .unwrap();
 
-    for rule_id in [RuleId::INVISIBLES_V1, RuleId::EMOJI_V1] {
+    for rule_id in [RuleId::INVISIBLES, RuleId::EMOJI] {
         let built = PolicyBuilder::new(edition)
             .repertoire(Repertoire::unrestricted())
             .action(rule_id, Action::Reject)
@@ -98,7 +98,7 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
 
         let missing = if !cfg!(feature = "emoji-data") {
             Some("emoji-data")
-        } else if rule_id == RuleId::INVISIBLES_V1 && !cfg!(feature = "ivd-data") {
+        } else if rule_id == RuleId::INVISIBLES && !cfg!(feature = "ivd-data") {
             Some("ivd-data")
         } else {
             None
@@ -131,7 +131,7 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
 
     // Unknown rule IDs must stay UnknownId rather than FeatureDisabled.
     assert_eq!(
-        Policy::parse_or_expand("any:nonexistent-rule@1=reject", edition)
+        Policy::parse_or_expand("any:nonexistent-rule=reject", edition)
             .unwrap_err()
             .kind(),
         PolicyStringErrorKind::UnknownId
@@ -141,7 +141,7 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
 #[cfg(feature = "edition-u18")]
 #[test]
 fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let build = |preset, repertoire| {
         PolicyBuilder::new(edition)
             .preset(preset)
@@ -152,12 +152,12 @@ fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
 
     let any_cases = [
         (
-            build(PresetId::LABEL_V1, Repertoire::unrestricted()),
-            expand("label@1:any"),
+            build(PresetId::LABEL, Repertoire::unrestricted()),
+            expand("label:any"),
         ),
         (
-            build(PresetId::PROSE_V1, Repertoire::unrestricted()),
-            expand("prose@1:any"),
+            build(PresetId::PROSE, Repertoire::unrestricted()),
+            expand("prose:any"),
         ),
     ];
 
@@ -190,18 +190,18 @@ fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
         }
     }
 
-    // Non-East-Asian packs accept neither emoji nor Han IVS, so prose@1/label@1 build and admit
+    // Non-East-Asian packs accept neither emoji nor Han IVS, so prose/label build and admit
     // even when emoji-data and ivd-data are both disabled.
     if cfg!(feature = "pack-latin-text") {
-        let latin = || Repertoire::packs(PackId::LATIN_TEXT_V1.into());
+        let latin = || Repertoire::packs(PackId::LATIN_TEXT.into());
         for (built, expanded) in [
             (
-                build(PresetId::LABEL_V1, latin()),
-                expand("label@1:latin-text@1"),
+                build(PresetId::LABEL, latin()),
+                expand("label:latin-text@1"),
             ),
             (
-                build(PresetId::PROSE_V1, latin()),
-                expand("prose@1:latin-text@1"),
+                build(PresetId::PROSE, latin()),
+                expand("prose:latin-text@1"),
             ),
         ] {
             let policy = built.unwrap();
@@ -211,9 +211,9 @@ fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
                 policy.admit("Caf\u{00E9}", &options).unwrap(),
                 Admission::Pass(_)
             ));
-            // `paste-debris@1` repairs U+200B inside a Latin word; `invisibles@1` refuses U+2061.
+            // `paste-debris` repairs U+200B inside a Latin word; `invisibles` refuses U+2061.
             let Admission::Pass(repaired) = policy.admit("a\u{200B}b", &options).unwrap() else {
-                panic!("expected paste-debris@1 to repair U+200B in {policy}");
+                panic!("expected paste-debris to repair U+200B in {policy}");
             };
             assert_eq!(repaired.as_str(), "ab");
             assert!(matches!(
@@ -223,23 +223,23 @@ fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
         }
     }
 
-    // east-asian-text@1 implies ivd-data.
+    // east-asian-text implies ivd-data.
     if cfg!(feature = "pack-east-asian-text") {
         assert!(edition.unicode().has_ivd_data());
     }
 
-    // arabic-script@1 pack-only accepts neither emoji nor Han IVS, so prose@1/label@1 build and
+    // arabic-script pack-only accepts neither emoji nor Han IVS, so prose/label build and
     // admit Arabic text even when emoji-data and ivd-data are both disabled.
     if cfg!(feature = "pack-arabic-script") {
-        let arabic = || Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into());
+        let arabic = || Repertoire::packs(PackId::ARABIC_SCRIPT.into());
         for (built, expanded) in [
             (
-                build(PresetId::LABEL_V1, arabic()),
-                expand("label@1:arabic-script@1"),
+                build(PresetId::LABEL, arabic()),
+                expand("label:arabic-script@1"),
             ),
             (
-                build(PresetId::PROSE_V1, arabic()),
-                expand("prose@1:arabic-script@1"),
+                build(PresetId::PROSE, arabic()),
+                expand("prose:arabic-script@1"),
             ),
         ] {
             let policy = built.unwrap();
@@ -261,7 +261,7 @@ fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
 #[cfg(feature = "edition-u18")]
 #[test]
 fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let options = Options::for_max_input(64);
     let missing = if !cfg!(feature = "emoji-data") {
         Some("emoji-data")
@@ -276,7 +276,7 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
             Repertoire::scalars(ScalarSet::from_spans([ScalarSpan::single('\u{03B1}')]).unwrap())
                 .unwrap(),
         )
-        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::CONTROLS, Action::Reject)
         .build()
         .unwrap();
     let zwj_pair = ScalarSet::from_spans([
@@ -287,7 +287,7 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
     let ivd_base = ScalarSet::from_spans([ScalarSpan::single('\u{845B}')]).unwrap();
     let greek_alpha = ScalarSet::from_spans([ScalarSpan::single('\u{03B1}')]).unwrap();
 
-    // Bare explicit scalar additions with invisibles@1=reject and presets.
+    // Bare explicit scalar additions with invisibles=reject and presets.
     let mut bare_cases: Vec<(String, Repertoire, &str)> = vec![
         (
             "u1f3eb+u1f468".to_owned(),
@@ -306,37 +306,37 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
         ),
     ];
     if cfg!(feature = "pack-latin-text") {
-        let latin = PackSet::single(PackId::LATIN_TEXT_V1);
+        let latin = PackSet::single(PackId::LATIN_TEXT);
         bare_cases.push((
             "latin-text@1+u1f3eb+u1f468".to_owned(),
             Repertoire::packs_and_scalars(latin, zwj_pair.clone()),
-            "latin-text@1+u1f468+u1f3eb",
+            "latin-text+u1f468+u1f3eb",
         ));
         bare_cases.push((
             "latin-text@1+u845b".to_owned(),
             Repertoire::packs_and_scalars(latin, ivd_base.clone()),
-            "latin-text@1+u845b",
+            "latin-text+u845b",
         ));
     }
 
     for (canon, rep, short) in &bare_cases {
         let built = PolicyBuilder::new(edition)
             .repertoire(rep.clone())
-            .action(RuleId::INVISIBLES_V1, Action::Reject)
+            .action(RuleId::INVISIBLES, Action::Reject)
             .build();
         let derived = base_bare
             .clone()
             .into_builder()
             .repertoire(rep.clone())
-            .action(RuleId::INVISIBLES_V1, Action::Reject)
+            .action(RuleId::INVISIBLES, Action::Reject)
             .build();
         let parsed = Policy::parse(pinned(&format!(
             "tp1:{}:{canon}:invisibles@1=reject",
             edition.id()
         )));
-        let expanded = Policy::parse_or_expand(format!("{short}:invisibles@1=reject"), edition);
+        let expanded = Policy::parse_or_expand(format!("{short}:invisibles=reject"), edition);
 
-        for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
+        for preset in [PresetId::PROSE, PresetId::LABEL] {
             let p_built = PolicyBuilder::new(edition)
                 .preset(preset)
                 .repertoire(rep.clone())
@@ -385,11 +385,11 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
         }
     }
 
-    // When both features are enabled, the ZWJ emoji pair passes invisibles@1.
+    // When both features are enabled, the ZWJ emoji pair passes invisibles.
     if missing.is_none() {
         let policy = PolicyBuilder::new(edition)
             .repertoire(Repertoire::scalars(zwj_pair).unwrap())
-            .action(RuleId::INVISIBLES_V1, Action::Reject)
+            .action(RuleId::INVISIBLES, Action::Reject)
             .build()
             .unwrap();
         assert!(matches!(
@@ -400,15 +400,15 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
         ));
     }
 
-    // Explicit scalar additions WITHOUT invisibles@1 always build even when both features are off.
+    // Explicit scalar additions WITHOUT invisibles always build even when both features are off.
     let smile = ScalarSet::from_spans([ScalarSpan::single('\u{1F600}')]).unwrap();
     let bare_no_inv = PolicyBuilder::new(edition)
         .repertoire(Repertoire::scalars(smile.clone()).unwrap())
-        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::CONTROLS, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(
-        Policy::parse_or_expand("u1f600:controls@1=reject", edition).unwrap(),
+        Policy::parse_or_expand("u1f600:controls=reject", edition).unwrap(),
         bare_no_inv
     );
     assert!(matches!(
@@ -418,14 +418,14 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
     if cfg!(feature = "pack-latin-text") {
         let pack_no_inv = PolicyBuilder::new(edition)
             .repertoire(Repertoire::packs_and_scalars(
-                PackSet::single(PackId::LATIN_TEXT_V1),
+                PackSet::single(PackId::LATIN_TEXT),
                 smile,
             ))
-            .action(RuleId::CONTROLS_V1, Action::Reject)
+            .action(RuleId::CONTROLS, Action::Reject)
             .build()
             .unwrap();
         assert_eq!(
-            Policy::parse_or_expand("latin-text@1+u1f600:controls@1=reject", edition).unwrap(),
+            Policy::parse_or_expand("latin-text+u1f600:controls=reject", edition).unwrap(),
             pack_no_inv
         );
         assert!(matches!(
@@ -438,36 +438,36 @@ fn explicit_scalar_additions_enforce_invisibles_emoji_and_ivd_dependencies() {
 #[cfg(feature = "edition-u18")]
 #[test]
 fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let base = PolicyBuilder::new(edition)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::CONTROLS, Action::Reject)
         .build()
         .unwrap();
 
     let cases = [
         (
-            PackId::ARABIC_SCRIPT_V1,
+            PackId::ARABIC_SCRIPT,
             cfg!(feature = "pack-arabic-script"),
             "pack-arabic-script",
         ),
         (
-            PackId::LATIN_TEXT_V1,
+            PackId::LATIN_TEXT,
             cfg!(feature = "pack-latin-text"),
             "pack-latin-text",
         ),
         (
-            PackId::GREEK_TEXT_V1,
+            PackId::GREEK_TEXT,
             cfg!(feature = "pack-greek-text"),
             "pack-greek-text",
         ),
         (
-            PackId::CYRILLIC_TEXT_V1,
+            PackId::CYRILLIC_TEXT,
             cfg!(feature = "pack-cyrillic-text"),
             "pack-cyrillic-text",
         ),
         (
-            PackId::EAST_ASIAN_TEXT_V1,
+            PackId::EAST_ASIAN_TEXT,
             cfg!(feature = "pack-east-asian-text"),
             "pack-east-asian-text",
         ),
@@ -477,7 +477,7 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
         let packs = PackSet::single(pack_id);
         let built = PolicyBuilder::new(edition)
             .repertoire(Repertoire::packs(packs))
-            .action(RuleId::CONTROLS_V1, Action::Reject)
+            .action(RuleId::CONTROLS, Action::Reject)
             .build();
         let derived = base
             .clone()
@@ -488,7 +488,7 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
             "tp1:{}:{pack_id}:controls@1=reject",
             edition.id()
         )));
-        let expanded = Policy::parse_or_expand(format!("{pack_id}:controls@1=reject"), edition);
+        let expanded = Policy::parse_or_expand(format!("{pack_id}:controls=reject"), edition);
 
         if enabled {
             let built = built.unwrap_or_else(|error| {
@@ -515,7 +515,7 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
 
     // Genuinely unknown pack IDs still produce UnknownId.
     assert_eq!(
-        Policy::parse_or_expand("martian@1:controls@1=reject", edition)
+        Policy::parse_or_expand("martian:controls=reject", edition)
             .unwrap_err()
             .kind(),
         PolicyStringErrorKind::UnknownId
@@ -525,13 +525,13 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
 #[cfg(feature = "edition-u18")]
 #[test]
 fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
-        .action(RuleId::CONTROLS_V1, Action::Reject)
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-        .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
+        .action(RuleId::CONTROLS, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::TAG_PAYLOADS, Action::Reject)
         .build()
         .unwrap();
     let options = Options::for_max_input(64);
@@ -549,13 +549,13 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
     assert_eq!(accepted.as_str(), "hié");
     assert_eq!(accepted.repairs().len(), 1);
 
-    // CR repair runs before controls@1 rejects the resulting LF.
+    // CR repair runs before controls rejects the resulting LF.
     let cr = refused(Input::Str("hi\re\u{0301}"));
     assert_eq!(cr.at(), CheckPoint::Candidate);
     assert!(cr.violations().iter().any(|violation| matches!(
         violation.reason(),
         Reason::Rule {
-            id: RuleId::CONTROLS_V1,
+            id: RuleId::CONTROLS,
             ..
         }
     )));
@@ -568,25 +568,22 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
     assert!(matches!(
         violation.reason(),
         Reason::Rule {
-            id: RuleId::BIDI_CONTROLS_V1,
+            id: RuleId::BIDI_CONTROLS,
             ..
         }
     ));
-    let desc = violation.reason().describe(Edition::U18_0_2026).to_string();
+    let desc = violation.reason().describe(Edition::U18).to_string();
     if cfg!(feature = "scalar-names") {
         assert!(desc.contains("RIGHT-TO-LEFT OVERRIDE"), "got: {desc}");
     } else {
-        assert_eq!(desc, "bidi-controls@1 matched U+202E");
+        assert_eq!(desc, "bidi-controls matched U+202E");
     }
 
     let ctrl = refused(Input::Str("a\x07b"));
     let [ctrl_violation] = ctrl.violations() else {
         panic!("expected one violation, got {ctrl:?}");
     };
-    let ctrl_desc = ctrl_violation
-        .reason()
-        .describe(Edition::U18_0_2026)
-        .to_string();
+    let ctrl_desc = ctrl_violation.reason().describe(Edition::U18).to_string();
     if cfg!(feature = "scalar-names") {
         assert!(ctrl_desc.contains("BELL"), "got: {ctrl_desc}");
     } else {
@@ -597,15 +594,15 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
 #[cfg(feature = "edition-u18")]
 #[test]
 fn common_rules_without_emoji_data_work_under_minimal_edition() {
-    let mut builder = PolicyBuilder::new(Edition::U18_0_2026)
+    let mut builder = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair);
+        .action(RuleId::PASTE_DEBRIS, Action::Repair);
     for rule in [
-        RuleId::CONTROLS_EXCEPT_LF_V1,
-        RuleId::NONSTANDARD_SEPARATORS_V1,
-        RuleId::DETACHED_MARKS_V1,
-        RuleId::EXCESSIVE_MARKS_V1,
-        RuleId::BLANK_V1,
+        RuleId::CONTROLS_EXCEPT_LF,
+        RuleId::NONSTANDARD_SEPARATORS,
+        RuleId::DETACHED_MARKS,
+        RuleId::EXCESSIVE_MARKS,
+        RuleId::BLANK,
     ] {
         builder = builder.action(rule, Action::Reject);
     }
@@ -627,17 +624,17 @@ fn common_rules_without_emoji_data_work_under_minimal_edition() {
     }
 
     for (bad, expected_rule) in [
-        ("a\tb", RuleId::CONTROLS_EXCEPT_LF_V1),
-        ("a\u{1680}b", RuleId::NONSTANDARD_SEPARATORS_V1),
-        ("a\u{3000}b", RuleId::NONSTANDARD_SEPARATORS_V1),
-        ("#\u{FE0F}\u{20E3}\u{0301}", RuleId::DETACHED_MARKS_V1),
-        ("a \u{0301}\n", RuleId::DETACHED_MARKS_V1),
-        ("!\u{0301}", RuleId::DETACHED_MARKS_V1),
+        ("a\tb", RuleId::CONTROLS_EXCEPT_LF),
+        ("a\u{1680}b", RuleId::NONSTANDARD_SEPARATORS),
+        ("a\u{3000}b", RuleId::NONSTANDARD_SEPARATORS),
+        ("#\u{FE0F}\u{20E3}\u{0301}", RuleId::DETACHED_MARKS),
+        ("a \u{0301}\n", RuleId::DETACHED_MARKS),
+        ("!\u{0301}", RuleId::DETACHED_MARKS),
         (
             "a\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}",
-            RuleId::EXCESSIVE_MARKS_V1,
+            RuleId::EXCESSIVE_MARKS,
         ),
-        ("\u{2800}", RuleId::BLANK_V1),
+        ("\u{2800}", RuleId::BLANK),
     ] {
         let Admission::Refuse(refused) = profile.admit(bad, &options).unwrap() else {
             panic!("expected Refuse on {bad:?}");
@@ -672,7 +669,7 @@ fn text_inspect_anatomy_respects_feature_availability_honestly() {
     let report = Json::parse(&out.stdout);
     assert_eq!(report.field("decode_status").text(), "complete");
 
-    assert_eq!(report.field("edition").text(), "u18.0.0-e18.0-cldr49-r1");
+    assert_eq!(report.field("edition").text(), "u18.0r1");
     let avail = report.field("availability");
     assert_eq!(
         avail.field("anatomy"),
@@ -713,13 +710,13 @@ fn text_inspect_anatomy_respects_feature_availability_honestly() {
 #[test]
 fn inspection_reports_missing_tables_and_data_instead_of_zero_counts() {
     use text_policy::inspection::Vocabulary;
-    let plan = Vocabulary::new(Edition::U18_0_2026);
+    let plan = Vocabulary::new(Edition::U18);
     if !cfg!(feature = "anatomy") {
         assert_eq!(
             plan.unwrap_err(),
             BuildError::FeatureDisabled {
                 feature: "anatomy",
-                id: Edition::U18_0_2026.id(),
+                id: Edition::U18.id(),
             }
         );
         return;
@@ -764,7 +761,7 @@ fn inspection_without_anatomy_fails_as_a_disabled_feature() {
     use support::inspector::pipe;
     use text_policy::inspection::{InspectionOutcome, InspectionRequest, inspect};
 
-    let request = InspectionRequest::new(Edition::U18_0_2026);
+    let request = InspectionRequest::new(Edition::U18);
     let cli = pipe(&["--format=json", "-"], b"a\xE2\x80\x8Bb");
     if cfg!(feature = "anatomy") {
         let outcome = inspect("a", &request.unwrap(), &Options::for_max_input(16)).unwrap();
@@ -776,7 +773,7 @@ fn inspection_without_anatomy_fails_as_a_disabled_feature() {
         request.unwrap_err(),
         BuildError::FeatureDisabled {
             feature: "anatomy",
-            id: Edition::U18_0_2026.id(),
+            id: Edition::U18.id(),
         }
     );
     assert_eq!(cli.status.code(), Some(2));

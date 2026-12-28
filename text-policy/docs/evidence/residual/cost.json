@@ -28,17 +28,17 @@
     "fon_Latn:devtest:331"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 2513,
      "refused": 0,
      "removed": 0
     },
-    "label@1": {
+    "label": {
      "kept": 30,
      "refused": 2483,
      "removed": 0
     },
-    "source@1": {
+    "source": {
      "kept": 2513,
      "refused": 0,
      "removed": 0
@@ -72,17 +72,17 @@
     "glg_Latn:devtest:103"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 1438,
      "refused": 0,
      "removed": 54
     },
-    "label@1": {
+    "label": {
      "kept": 0,
      "refused": 48,
      "removed": 1444
     },
-    "source@1": {
+    "source": {
      "kept": 1491,
      "refused": 1,
      "removed": 0
@@ -116,17 +116,17 @@
     "tgk_Cyrl:devtest:907"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 12,
      "refused": 0,
      "removed": 0
     },
-    "label@1": {
+    "label": {
      "kept": 0,
      "refused": 2,
      "removed": 10
     },
-    "source@1": {
+    "source": {
      "kept": 0,
      "refused": 12,
      "removed": 0
@@ -160,17 +160,17 @@
     "tha_Thai:devtest:680"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 1334,
      "refused": 1,
      "removed": 4
     },
-    "label@1": {
+    "label": {
      "kept": 1325,
      "refused": 10,
      "removed": 4
     },
-    "source@1": {
+    "source": {
      "kept": 714,
      "refused": 625,
      "removed": 0
@@ -200,17 +200,17 @@
     "pes_Arab:devtest:128"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 31,
      "refused": 0,
      "removed": 0
     },
-    "label@1": {
+    "label": {
      "kept": 31,
      "refused": 0,
      "removed": 0
     },
-    "source@1": {
+    "source": {
      "kept": 29,
      "refused": 2,
      "removed": 0
@@ -244,17 +244,17 @@
     "ltz_Latn:devtest:385"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 55,
      "refused": 0,
      "removed": 0
     },
-    "label@1": {
+    "label": {
      "kept": 0,
      "refused": 0,
      "removed": 55
     },
-    "source@1": {
+    "source": {
      "kept": 55,
      "refused": 0,
      "removed": 0
@@ -280,17 +280,17 @@
     "ltz_Latn:devtest:266"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 39,
      "refused": 0,
      "removed": 0
     },
-    "label@1": {
+    "label": {
      "kept": 0,
      "refused": 1,
      "removed": 38
     },
-    "source@1": {
+    "source": {
      "kept": 39,
      "refused": 0,
      "removed": 0
@@ -324,17 +324,17 @@
     "ajp_Arab:devtest:159"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 67,
      "refused": 0,
      "removed": 0
     },
-    "label@1": {
+    "label": {
      "kept": 0,
      "refused": 67,
      "removed": 0
     },
-    "source@1": {
+    "source": {
      "kept": 0,
      "refused": 67,
      "removed": 0
@@ -356,17 +356,17 @@
     "fin_Latn:devtest:863"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 15,
      "refused": 0,
      "removed": 0
     },
-    "label@1": {
+    "label": {
      "kept": 0,
      "refused": 15,
      "removed": 0
     },
-    "source@1": {
+    "source": {
      "kept": 0,
      "refused": 15,
      "removed": 0
@@ -400,17 +400,17 @@
     "asm_Beng:devtest:2"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 0,
      "refused": 33,
      "removed": 11241
     },
-    "label@1": {
+    "label": {
      "kept": 0,
      "refused": 411,
      "removed": 10863
     },
-    "source@1": {
+    "source": {
      "kept": 11234,
      "refused": 40,
      "removed": 0
@@ -432,17 +432,17 @@
     "fra_Latn:devtest:121"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 64,
      "refused": 0,
      "removed": 0
     },
-    "label@1": {
+    "label": {
      "kept": 0,
      "refused": 0,
      "removed": 64
     },
-    "source@1": {
+    "source": {
      "kept": 64,
      "refused": 0,
      "removed": 0
@@ -467,17 +467,17 @@
     "ace_Arab:dev:162"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 0,
      "refused": 0,
      "removed": 2
     },
-    "label@1": {
+    "label": {
      "kept": 0,
      "refused": 2,
      "removed": 0
     },
-    "source@1": {
+    "source": {
      "kept": 0,
      "refused": 2,
      "removed": 0
@@ -511,17 +511,17 @@
     "swe_Latn:devtest:120"
    ],
    "presets": {
-    "prose@1": {
+    "prose": {
      "kept": 5494,
      "refused": 91,
      "removed": 551
     },
-    "label@1": {
+    "label": {
      "kept": 0,
      "refused": 5553,
      "removed": 583
     },
-    "source@1": {
+    "source": {
      "kept": 6025,
      "refused": 111,
      "removed": 0

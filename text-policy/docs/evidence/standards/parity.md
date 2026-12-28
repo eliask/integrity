@@ -1,20 +1,20 @@
 # Parity with PRECIS and UTS #39
 
-PRECIS and UTS #39 judge an identifier's characters one at a time and leave the hard parts of their own domain to each service: look-alike letters, words that mix scripts, and which Unicode version applies. The libraries that implement PRECIS disagree on the same names, because its registered tables stopped at Unicode 6.3 and each library has picked its own version since. `label@1` and `prose@1` stay their own profiles, and text-policy adds no `precis-*` profiles: almost no software is a PRECIS peer to agree with.
+PRECIS and UTS #39 judge an identifier's characters one at a time and leave the hard parts of their own domain to each service: look-alike letters, words that mix scripts, and which Unicode version applies. The libraries that implement PRECIS disagree on the same names, because its registered tables stopped at Unicode 6.3 and each library has picked its own version since. `label` and `prose` stay their own profiles, and text-policy adds no `precis-*` profiles: almost no software is a PRECIS peer to agree with.
 
 PRECIS is practically dead. Its IETF working group closed in 2017, its registered tables have stayed at Unicode 6.3 since, and drafts to move it to Unicode 12, 13 and 14 expired unadopted. XMPP, the protocol that requires it for addresses, still mostly runs stringprep, its predecessor fixed at Unicode 3.2: of the servers and clients surveyed in July 2026, only one client uses PRECIS. text-policy keeps PRECIS's ideas, character classes derived from Unicode properties and preparation kept apart from comparison, and adds what PRECIS leaves out: context, writing systems, one pinned Unicode version in every client, and refusals that name the character and its place. [PRECIS working group](https://datatracker.ietf.org/wg/precis/about/) · [Unicode 14 draft](https://datatracker.ietf.org/doc/html/draft-nemoto-precis-unicode14-00) · [XMPP address survey](https://op-co.de/blog/posts/emoji_xmpp_address/)
 
 ## What the standards leave unsolved
 
-- **Look-alike letters are left to each service.** RFC 8264 section 12.5: PRECIS "does nothing to map similar-looking characters together, nor does it prohibit some characters because they look like others"; instead, an application service "SHOULD define a policy" naming the scripts it allows. PRECIS `Nickname` accepted 1,747 FLORES-200 sentences with a letter of another script inside a Latin word, such as Cyrillic U+0450 in `lag U+0450 e`; `label@1` refuses them. [RFC 8264, section 12.5](https://www.rfc-editor.org/rfc/rfc8264.html#section-12.5)
+- **Look-alike letters are left to each service.** RFC 8264 section 12.5: PRECIS "does nothing to map similar-looking characters together, nor does it prohibit some characters because they look like others"; instead, an application service "SHOULD define a policy" naming the scripts it allows. PRECIS `Nickname` accepted 1,747 FLORES-200 sentences with a letter of another script inside a Latin word, such as Cyrillic U+0450 in `lag U+0450 e`; `label` refuses them. [RFC 8264, section 12.5](https://www.rfc-editor.org/rfc/rfc8264.html#section-12.5)
 - **The registered tables stopped at Unicode 6.3.** The IANA "PRECIS Derived Property Value" registry is "based on Unicode 6.3.0" and was last updated on 2017-10-06. RFC 8264 section 13.5 says the normalization questions raised with Unicode 7.0 "have yet to be settled". So each library picks its own version: 6.3.0, about 12 to 13, 15.0.0, 17.0.0, whatever the host has, or three at once inside one Rust crate. Agreement between implementations, the reason PRECIS exists, does not hold: `precis-core` classifies 73,006 code points differently from Unicode 18.0. [IANA registry](https://www.iana.org/assignments/precis-tables/precis-tables.xhtml) · [RFC 8264, section 13.5](https://www.rfc-editor.org/rfc/rfc8264.html#section-13.5)
 - **The libraries have bugs in the algorithm itself.** Go applies the bidi rule to left-to-right names and refuses 42 of the 1,657 test names, such as Chinese, Korean and Telugu names that start with a digit or a bracket. Go and Rust lowercase a final Greek sigma wrongly. The Rust crates refuse Bengali U+09DF and Hangul jamo that normalization makes valid. A JavaScript library crashes on ordinary Hebrew. Python's `precis-i18n` differs only by its Unicode version, but its profile named `Nickname` lowercases, which RFC 8266 enforcement does not. [Root causes](#root-causes-of-non-version-precis-bugs)
 - **A refusal often cannot say what to fix.** Go returns an error with no character or position; Rust names only the first refused character.
 - **The character classes come from domain names.** PRECIS inherits IDNA2008's exceptions and context rules (RFC 5892), written for DNS labels. `Nickname` refuses Arabic tatweel U+0640 (1,089 FLORES-200 sentences), the Greek ano teleia, which normalizes to U+00B7 (159), ZWNJ after a right-joining Arabic letter (78), Bengali ra-phala ZWJ (12) and every emoji ZWJ sequence among the repository values (20 of 20).
-- **`Nickname` rewrites what was written.** Its NFKC turns `35 U+2070 W.` into `350 W.`; `label@1` refuses the 205 such sentences instead of changing a number.
+- **`Nickname` rewrites what was written.** Its NFKC turns `35 U+2070 W.` into `350 W.`; `label` refuses the 205 such sentences instead of changing a number.
 - **UTS #39 restriction levels judge whole strings.** A space or punctuation mark makes a string `Unrestricted`, as 97.4% of FLORES-200 sentences are, so the levels mean something only for single-token identifiers. UTS #39 itself is current: Unicode publishes its data with every version, 18.0.0 here.
 
-PRECIS gets the foundation right: character classes derived from Unicode properties rather than a hand list, and preparation, enforcement and comparison kept apart. One of its stricter rules also has a reason: a ZWNJ after a right-joining Arabic letter changes no shape, so two names that differ only by it look the same. `label@1` keeps it because Persian writes plurals and suffixes with it; [Residual choices](../../residual-choices.md) measures what can be hidden there.
+PRECIS gets the foundation right: character classes derived from Unicode properties rather than a hand list, and preparation, enforcement and comparison kept apart. One of its stricter rules also has a reason: a ZWNJ after a right-joining Arabic letter changes no shape, so two names that differ only by it look the same. `label` keeps it because Persian writes plurals and suffixes with it; [Residual choices](../../residual-choices.md) measures what can be hidden there.
 
 ## Recommendations at a glance
 
@@ -28,8 +28,8 @@ A profile named `precis-*` would have to conform exactly to RFC 8264, 8265 and 8
 | `UsernameCasePreserved` | Leave: practically no peers | RFC 8265 §3.4 |
 | `OpaqueString` | Leave: practically no peers | RFC 8265 §4.2 |
 | `Nickname` | Leave: practically no peers | RFC 8266 §2.1 |
-| `label@1` | Keep distinct from `Nickname` | Beats `Nickname` on display text |
-| `prose@1` | Keep distinct from `FreeformClass` | Keeps prose marks, breaks, emoji ZWJ |
+| `label` | Keep distinct from `Nickname` | Beats `Nickname` on display text |
+| `prose` | Keep distinct from `FreeformClass` | Keeps prose marks, breaks, emoji ZWJ |
 | UTS #39 restriction levels | Identifier-field rule (opt-in) | Too strict for prose and labels |
 | UTS #39 `internalSkeleton` | Feature-gated plain function | 6,712 entries; ~73 KB naive table |
 | UTS #39 `bidiSkeleton` | Leave to external libraries | Requires full UAX #9 bidi layout |
@@ -53,7 +53,7 @@ uv run --offline --no-project python -I text-policy/tools/standards/parity.py \
   --out target/standards/parity.json
 ```
 
-`oracle_diff.py` takes optional `--go-driver`, `--rust-driver`, `--py-driver`, `--py-exe` and `--js-driver` flags for external library comparison binaries. All measurements in this page use `edition = u18.0.0-e18.0-cldr49-r1`, Python 3.12.3, Node 18.19.1, Go 1.27.5, and Rust 1.95.0, evaluated on 2026-12-25.
+`oracle_diff.py` takes optional `--go-driver`, `--rust-driver`, `--py-driver`, `--py-exe` and `--js-driver` flags for external library comparison binaries. All measurements in this page use `edition = u18`, Python 3.12.3, Node 18.19.1, Go 1.27.5, and Rust 1.95.0, evaluated on 2026-12-25.
 
 ## Survey of ordinary mechanisms
 
@@ -160,16 +160,16 @@ The standalone evaluators in `text-policy/tools/standards/` pass:
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `FreeformClass` (vs 11 rules) | 171,979 | 752 | 403 | 23 | 3 |
 | `IdentifierClass` (vs 16 rules) | 157,184 | 751 | 11,523 | 519 | 2 |
-| `FreeformClass` (vs `label@1`) | 171,979 | 752 | 414 | 29 | 4,567 |
-| `FreeformClass` (vs `source@1`) | 171,979 | 752 | 137,874 | 28 | 6 |
+| `FreeformClass` (vs `label`) | 171,979 | 752 | 414 | 29 | 4,567 |
+| `FreeformClass` (vs `source`) | 171,979 | 752 | 137,874 | 28 | 6 |
 | UTS #39 `Allowed` (vs 11 rules) | 33,792 | 1,613 | 138,587 | n/a | 0 |
 
 The adopted REPERTOIRE explicit scalar addition mechanism (`+ uXXXX..uYYYY`, capped at 64 spans) **cannot** express `FreeformClass` (752 spans), `IdentifierClass` (751 spans, or 519 exclusion spans), or UTS #39 `IdentifierStatus` (1,613 spans). Even if the cap were lifted, scalar membership alone cannot express PRECIS.
 
 Every missing mechanism relative to current `master`:
 
-- **`FreeformClass`:** `OldHangulJamo` (355 scalars in 4 spans; 357 total `L/V/T` in `HangulSyllableType.txt`), `Prepended_Concatenation_Mark` (`Cf`, 13 scalars `U+0600..U+0605`, `U+06DD`, etc. that `invisibles@1` intentionally exempts as visible), RFC 5892 Table F `DISALLOWED` (10 scalars: `U+0640`, `U+07FA`, `U+302E..U+302F`, `U+3031..U+3035`, `U+303B`), RFC 5892 `CONTEXTO` (25 scalars), RFC 5892 `CONTEXTJ` (replacing `invisibles@1`'s broader exemptions), and permitting `U+1680`, `U+3000`, `U+FFFC` (plus `U+2800` and `U+1D159` when alone, which `blank@1` refuses).
-- **`IdentifierClass`:** everything above plus rejecting `Symbols` (6,539), `HasCompat` (2,549 not already caught by rules; 5,033 total), `OtherLetterDigits` (1,315), `Punctuation` (717), and `Spaces` (`Zs`). Note `U+13441..U+13442` are Egyptian Hieroglyph blank fillers (`Lo`) that `blank@1` refuses alone but `IdentifierClass` allows.
+- **`FreeformClass`:** `OldHangulJamo` (355 scalars in 4 spans; 357 total `L/V/T` in `HangulSyllableType.txt`), `Prepended_Concatenation_Mark` (`Cf`, 13 scalars `U+0600..U+0605`, `U+06DD`, etc. that `invisibles` intentionally exempts as visible), RFC 5892 Table F `DISALLOWED` (10 scalars: `U+0640`, `U+07FA`, `U+302E..U+302F`, `U+3031..U+3035`, `U+303B`), RFC 5892 `CONTEXTO` (25 scalars), RFC 5892 `CONTEXTJ` (replacing `invisibles`'s broader exemptions), and permitting `U+1680`, `U+3000`, `U+FFFC` (plus `U+2800` and `U+1D159` when alone, which `blank` refuses).
+- **`IdentifierClass`:** everything above plus rejecting `Symbols` (6,539), `HasCompat` (2,549 not already caught by rules; 5,033 total), `OtherLetterDigits` (1,315), `Punctuation` (717), and `Spaces` (`Zs`). Note `U+13441..U+13442` are Egyptian Hieroglyph blank fillers (`Lo`) that `blank` refuses alone but `IdentifierClass` allows.
 - **`OpaqueString`:** `FreeformClass` plus unconditional `Zs` -> `U+0020` repair (all 17 `Zs` scalars including `U+1680` and `U+3000`), NFC repair, and non-empty check (spaces-only passes).
 - **`Nickname`:** `FreeformClass` plus unconditional `Zs` -> `U+0020`, strip outer `U+0020`, collapse repeated `U+0020`, **NFKC** admission repair (not just NFC), idempotence loop, and non-empty check.
 - **`UsernameCasePreserved`:** `IdentifierClass` plus `<wide>`/`<narrow>` width-mapping admission repair (226 entries in 8 spans), NFC repair, RFC 5893 Bidi Rule (when `has_rtl`), idempotence check, and non-empty check.
@@ -182,47 +182,47 @@ Estimated pinned-data table sizes (Unicode 18.0.0):
 - `to_lowercase` (`UnicodeData` + `SpecialCasing`): 1,508 entries.
 - `confusables.txt` (UTS #39 `internalSkeleton`): 6,712 entries (2,459 multi-char targets, 19,767 UTF-8 target bytes, ~73,463 B naive uncompressed).
 
-## Parity with `label@1`, `prose@1` and mixed-script review
+## Parity with `label`, `prose` and mixed-script review
 
-`parity.py` ran `label@1:any`, `prose@1:any`, `source@1:any` and `review` alongside PRECIS `Nickname`, PRECIS `FreeformClass` and UTS #39 across three corpora: FLORES-200 `dev` (204 varieties, 203,388 sentences), a deterministic sample of 1,769 values extracted from `/corpora/repo-corpus/clones/`, and all 409 valid-UTF-8 cases in `text-policy/tools/battery/cases.json` (193 samples, 155 names, 63 Japanese items).
+`parity.py` ran `label:any`, `prose:any`, `source:any` and `review` alongside PRECIS `Nickname`, PRECIS `FreeformClass` and UTS #39 across three corpora: FLORES-200 `dev` (204 varieties, 203,388 sentences), a deterministic sample of 1,769 values extracted from `/corpora/repo-corpus/clones/`, and all 409 valid-UTF-8 cases in `text-policy/tools/battery/cases.json` (193 samples, 155 names, 63 Japanese items).
 
-### FLORES-200 `dev` (n = 203,388): `label@1` vs PRECIS `Nickname`
+### FLORES-200 `dev` (n = 203,388): `label` vs PRECIS `Nickname`
 
 - **Agree accept:** 196,969 (96.84%). **Agree refuse:** 288 (0.14%).
-- **`Nickname` accepts, `label@1` refuses (`repeated-spaces@1`, 2,725):** e.g. `acm_Arab/0002` (double space). Intentional policy choice: `label@1` refuses rather than silently collapsing spaces; `Nickname` collapses them.
-- **`Nickname` accepts, `label@1` refuses (`mixed-script-words@1`, 1,747):** e.g. `ace_Latn/0369` (`lag U+0450 e`, Cyrillic letter inside a Latin word). **`label@1` is right**; `Nickname` misses cross-script lookalike corruption.
-- **`Nickname` accepts, `label@1` refuses (`styled-alphanumerics@1`, 205):** e.g. `knc_Latn/0045` (`35 U+2070 W.`, superscript zero typo). **`label@1` is right**; `Nickname` applies NFKC and silently rewrites `35 U+2070` to `350`.
-- **`Nickname` accepts, `label@1` refuses (`detached-marks@1`, 68):** e.g. `aeb_Arab/0111` (`U+0020 U+0652`, Arabic sukun after a space). **`label@1` is right** for clean labels.
-- **`label@1` accepts, `Nickname` refuses (`derived-disallowed`, 1,089):** e.g. `ace_Arab/0104` (`U+0640` Arabic tatweel). **`label@1` is right** for ordinary display text; RFC 5892 Table F bans tatweel for IDNA.
-- **`label@1` accepts, `Nickname` refuses (`contexto-middle-dot`, 159):** e.g. `ell_Grek/0856` (Greek ano teleia `U+00B7` after `U+03C2`). **`label@1` is right**; RFC 5892 CONTEXTO A.3 allows `U+00B7` only in Catalan `l U+00B7 l`.
-- **`label@1` accepts, `Nickname` refuses (`contextj-zwnj`, 78):** e.g. `ace_Arab/0154` (`U+0631 U+200C U+0633`, ZWNJ after right-joining REH). **`label@1` is right** for Arabic-script orthography.
-- **`label@1` accepts, `Nickname` refuses (`contexto-mixed-arabic-digits`, 48):** e.g. `ace_Arab/0007` (`U+0664 U+06F9` in one sentence). A genuine ambiguity: RFC 5892 A.8/A.9 forbids mixing both digit sets, which catches spoofed numbers; `label@1` permits mixed digit styles.
-- **`label@1` accepts, `Nickname` refuses (`contextj-zwj`, 12):** e.g. `ben_Beng/0807` (Bengali pre-virama ra-phala ZWJ, TUS 18.0 §12.2). **`label@1` is right**; RFC 5892 A.2 omits pre-virama ZWJ.
+- **`Nickname` accepts, `label` refuses (`repeated-spaces`, 2,725):** e.g. `acm_Arab/0002` (double space). Intentional policy choice: `label` refuses rather than silently collapsing spaces; `Nickname` collapses them.
+- **`Nickname` accepts, `label` refuses (`mixed-script-words`, 1,747):** e.g. `ace_Latn/0369` (`lag U+0450 e`, Cyrillic letter inside a Latin word). **`label` is right**; `Nickname` misses cross-script lookalike corruption.
+- **`Nickname` accepts, `label` refuses (`styled-alphanumerics`, 205):** e.g. `knc_Latn/0045` (`35 U+2070 W.`, superscript zero typo). **`label` is right**; `Nickname` applies NFKC and silently rewrites `35 U+2070` to `350`.
+- **`Nickname` accepts, `label` refuses (`detached-marks`, 68):** e.g. `aeb_Arab/0111` (`U+0020 U+0652`, Arabic sukun after a space). **`label` is right** for clean labels.
+- **`label` accepts, `Nickname` refuses (`derived-disallowed`, 1,089):** e.g. `ace_Arab/0104` (`U+0640` Arabic tatweel). **`label` is right** for ordinary display text; RFC 5892 Table F bans tatweel for IDNA.
+- **`label` accepts, `Nickname` refuses (`contexto-middle-dot`, 159):** e.g. `ell_Grek/0856` (Greek ano teleia `U+00B7` after `U+03C2`). **`label` is right**; RFC 5892 CONTEXTO A.3 allows `U+00B7` only in Catalan `l U+00B7 l`.
+- **`label` accepts, `Nickname` refuses (`contextj-zwnj`, 78):** e.g. `ace_Arab/0154` (`U+0631 U+200C U+0633`, ZWNJ after right-joining REH). **`label` is right** for Arabic-script orthography.
+- **`label` accepts, `Nickname` refuses (`contexto-mixed-arabic-digits`, 48):** e.g. `ace_Arab/0007` (`U+0664 U+06F9` in one sentence). A genuine ambiguity: RFC 5892 A.8/A.9 forbids mixing both digit sets, which catches spoofed numbers; `label` permits mixed digit styles.
+- **`label` accepts, `Nickname` refuses (`contextj-zwj`, 12):** e.g. `ben_Beng/0807` (Bengali pre-virama ra-phala ZWJ, TUS 18.0 §12.2). **`label` is right**; RFC 5892 A.2 omits pre-virama ZWJ.
 
-### FLORES-200 `dev` (n = 203,388): `prose@1` vs PRECIS `FreeformClass`
+### FLORES-200 `dev` (n = 203,388): `prose` vs PRECIS `FreeformClass`
 
 - **Agree accept:** 201,626 (99.13%). **Agree refuse:** 205 (0.10%).
-- **`prose@1` only (1,469):** `derived-disallowed` (1,160, mostly `U+0640` tatweel and direction marks), `contexto-middle-dot` (159), `contextj-zwnj` (85), `contexto-mixed-arabic-digits` (51), `contextj-zwj` (14). **`prose@1` is right** on prose punctuation, tatweel, Bengali ra-phala and Marathi `U+0905 U+200D U+0945`.
-- **`FreeformClass` only (88):** `detached-marks@1` (76, e.g. `acm_Arab/0360`), `nonstandard-separators@1` (12, e.g. `hrv_Latn/0016` with stray `U+3000` in Croatian text). **`prose@1` is right**.
+- **`prose` only (1,469):** `derived-disallowed` (1,160, mostly `U+0640` tatweel and direction marks), `contexto-middle-dot` (159), `contextj-zwnj` (85), `contexto-mixed-arabic-digits` (51), `contextj-zwj` (14). **`prose` is right** on prose punctuation, tatweel, Bengali ra-phala and Marathi `U+0905 U+200D U+0945`.
+- **`FreeformClass` only (88):** `detached-marks` (76, e.g. `acm_Arab/0360`), `nonstandard-separators` (12, e.g. `hrv_Latn/0016` with stray `U+3000` in Croatian text). **`prose` is right**.
 
 ### Repository-corpus values (n = 1,769) and battery (n = 409)
 
-- **Repository values (`label@1` vs `Nickname`):** 1,531 agree accept, 206 agree refuse. `label@1` accepts **20/20** emoji ZWJ sequences (`cldr_0038`, `U+1FAF1 U+1F3FB U+200D U+1FAF2 U+1F3FC`) that `Nickname` and `FreeformClass` reject (`contextj-zwj`). `Nickname` accepts 9 `mixed-script-words@1` values and 3 `repeated-spaces@1` values that `label@1` refuses.
-- **Repository values (`prose@1` vs `FreeformClass`):** 1,543 agree accept. `prose@1` accepts 206 multi-line `.po` entries containing `U+000A` that `FreeformClass` rejects as `Cc`, plus the 20 emoji ZWJ sequences.
-- **Battery (`label@1` vs `Nickname`, n = 409):** 166 agree accept, 151 agree refuse. `label@1` accepts 53 cases `Nickname` refuses as `derived-disallowed` (including `cyr_apple.txt` whose trailing `U+000A` `label@1` trims before checking, whereas `Nickname` strips only `U+0020`), 8 emoji ZWJ cases (`zwj_emoji.txt`), 7 Persian ZWNJ cases (`persian_zwnj.txt`) and 1 empty string (`planted/empty.md`). `Nickname` accepts 17 `mixed-script-words@1` attacks (`greek_omega_web.txt`), 2 `styled-alphanumerics@1` (`U+1D400 nn`), 1 `blank@1` (`U+2800`), 1 `blank-substitutes@1` (`a U+2800 b`), 1 `object-replacements@1` (`a U+FFFC b`) and 1 `repeated-spaces@1`.
+- **Repository values (`label` vs `Nickname`):** 1,531 agree accept, 206 agree refuse. `label` accepts **20/20** emoji ZWJ sequences (`cldr_0038`, `U+1FAF1 U+1F3FB U+200D U+1FAF2 U+1F3FC`) that `Nickname` and `FreeformClass` reject (`contextj-zwj`). `Nickname` accepts 9 `mixed-script-words` values and 3 `repeated-spaces` values that `label` refuses.
+- **Repository values (`prose` vs `FreeformClass`):** 1,543 agree accept. `prose` accepts 206 multi-line `.po` entries containing `U+000A` that `FreeformClass` rejects as `Cc`, plus the 20 emoji ZWJ sequences.
+- **Battery (`label` vs `Nickname`, n = 409):** 166 agree accept, 151 agree refuse. `label` accepts 53 cases `Nickname` refuses as `derived-disallowed` (including `cyr_apple.txt` whose trailing `U+000A` `label` trims before checking, whereas `Nickname` strips only `U+0020`), 8 emoji ZWJ cases (`zwj_emoji.txt`), 7 Persian ZWNJ cases (`persian_zwnj.txt`) and 1 empty string (`planted/empty.md`). `Nickname` accepts 17 `mixed-script-words` attacks (`greek_omega_web.txt`), 2 `styled-alphanumerics` (`U+1D400 nn`), 1 `blank` (`U+2800`), 1 `blank-substitutes` (`a U+2800 b`), 1 `object-replacements` (`a U+FFFC b`) and 1 `repeated-spaces`.
 
 ### Mixed-script check vs UTS #39 restriction levels
 
-On all 409 battery cases and 1,769 repository values, `label@1`'s `mixed-script-words@1` and `review`'s `mixed-script-word` agreed closely (differing on 1 repo value refused earlier by another rule). Against UTS #39 `RestrictionLevel`:
+On all 409 battery cases and 1,769 repository values, `label`'s `mixed-script-words` and `review`'s `mixed-script-word` agreed closely (differing on 1 repo value refused earlier by another rule). Against UTS #39 `RestrictionLevel`:
 
 - **Why `RestrictionLevel` is unsuitable for prose and labels:** 198,170 of 203,388 FLORES-200 `dev` sentences and 873 of 1,769 repository values fail UTS #39 `IdentifierStatus=Allowed` (usually because of `U+0020` space or punctuation), collapsing them to `Unrestricted`.
-- **Where both apply (identifier-like tokens):** `mixed-script-words@1` is stricter than UTS #39 `Moderately Restrictive`. It refuses Latin+Devanagari (`Rahul U+0930 U+093E U+0939 U+0941 U+0932`, 9 battery cases) and Latin+Arabic (`azb_Arab/0121`, 4 FLORES cases, 4 `u39_only`), both rated `Moderately Restrictive` by UTS #39, while passing the same `Highly Restrictive` mixes (`T U+30B7 U+30E3 U+30C4`, `iPhone U+7528`, `K U+D31D`, 5 battery cases) and single-script words (40 battery, 61 repo).
+- **Where both apply (identifier-like tokens):** `mixed-script-words` is stricter than UTS #39 `Moderately Restrictive`. It refuses Latin+Devanagari (`Rahul U+0930 U+093E U+0939 U+0941 U+0932`, 9 battery cases) and Latin+Arabic (`azb_Arab/0121`, 4 FLORES cases, 4 `u39_only`), both rated `Moderately Restrictive` by UTS #39, while passing the same `Highly Restrictive` mixes (`T U+30B7 U+30E3 U+30C4`, `iPhone U+7528`, `K U+D31D`, 5 battery cases) and single-script words (40 battery, 61 repo).
 
 ## RFC 5892 CONTEXTJ and joiner contexts
 
-Exact per-occurrence comparison across all **4,870** `U+200C` (ZWNJ) and `U+200D` (ZWJ) occurrences in FLORES-200 `dev` (203,388 sentences), checked against `source@1` and `prose@1` repair spans:
+Exact per-occurrence comparison across all **4,870** `U+200C` (ZWNJ) and `U+200D` (ZWJ) occurrences in FLORES-200 `dev` (203,388 sentences), checked against `source` and `prose` repair spans:
 
-| Context | Count | CONTEXTJ | `source@1` | `prose@1` |
+| Context | Count | CONTEXTJ | `source` | `prose` |
 | --- | ---: | --- | --- | --- |
 | `D/L + ZWNJ + R/D` (`ace_Arab/0001`) | 1,777 | Allow | Pass | Keep |
 | `virama + ZWJ + non-boundary` (`hin_Deva/0053`) | 1,465 | Allow | Pass | Keep |
@@ -245,9 +245,9 @@ RFC 5892 A.1/A.2 omits any following-character check after a virama (`Canonical_
 
 ## Where the evidence argues against earlier assumptions
 
-- **`label@1` is not "PRECIS `Nickname` plus named contexts."** `label@1` disagrees with `Nickname` on 6,131 of 203,388 FLORES-200 `dev` sentences and 32 of 1,769 repository values. Its deviations are deliberate improvements for display text, not accidental drift, and rewriting `label@1` to track `Nickname` would silently turn `35 U+2070` into `350`, drop emoji ZWJs, and break Greek `U+00B7` and Arabic `U+0640`.
+- **`label` is not "PRECIS `Nickname` plus named contexts."** `label` disagrees with `Nickname` on 6,131 of 203,388 FLORES-200 `dev` sentences and 32 of 1,769 repository values. Its deviations are deliberate improvements for display text, not accidental drift, and rewriting `label` to track `Nickname` would silently turn `35 U+2070` into `350`, drop emoji ZWJs, and break Greek `U+00B7` and Arabic `U+0640`.
 - **The adopted 64-span repertoire additions do not absorb PRECIS or UTS #39.** `FreeformClass` requires 752 spans, `IdentifierClass` 751 (519 exclusion spans), and UTS #39 `IdentifierStatus` 1,613 — all an order of magnitude past the 64-span limit — plus missing transforms (`<wide>`/`<narrow>`, `toLowerCase()`, NFKC, unconditional `Zs` -> `U+0020`, space collapse, idempotence loop) and rules (`OldHangulJamo`, `CONTEXTO`, `CONTEXTJ`, RFC 5893 Bidi).
-- **UTS #39 restriction levels do not belong as a general `label@1` or `prose@1` field rule.** Because they require every character to pass `IdentifierStatus=Allowed`, spaces and ordinary punctuation make 97.4% of FLORES sentences `Unrestricted`. They make sense only as an opt-in rule on identifier fields.
+- **UTS #39 restriction levels do not belong as a general `label` or `prose` field rule.** Because they require every character to pass `IdentifierStatus=Allowed`, spaces and ordinary punctuation make 97.4% of FLORES sentences `Unrestricted`. They make sense only as an opt-in rule on identifier fields.
 - **Native PRECIS profiles looked worth integrating because external libraries disagree; deployment says otherwise.** PRECIS has almost no peers to agree with (see the top of this page), so the measured disagreement argues against relying on PRECIS, not for adding it. Unlike the naive expectation that users can just pair `text-policy` with a standard PRECIS library, every major ecosystem (Go, Python, Rust, JS) ships conflicting Unicode versions (6.3.0 to 17.0.0, or unpinned host data) and real RFC bugs. Even `precis-core` (6.3.0) and `precis-profiles` (17.0.0) from the same author split across three Unicode versions once `unicode-normalization` (18.0.0) is linked.
 
 ## What this will not see and what reverses it

@@ -38,135 +38,127 @@ const SPEC: &str = include_str!("../spec/core-1.md");
 /// or a repertoire), the text, and the match kinds its violations carry.
 const WITNESSES: &[(&str, &str, &[&str])] = &[
     (
-        "any:tag-payloads@1=reject",
+        "any:tag-payloads=reject",
         "a\u{E0061}\u{E0062}",
         &["tag_payload"],
     ),
-    ("any:emoji@1=reject", "a\u{2764}\u{FE0F}", &["emoji"]),
-    ("any:bidi-controls@1=reject", "a\u{202E}b", &["scalar"]),
-    ("any:direction-marks@1=reject", "a\u{200F}b", &["scalar"]),
-    ("any:invisibles@1=reject", "a\u{2064}b", &["scalar"]),
+    ("any:emoji=reject", "a\u{2764}\u{FE0F}", &["emoji"]),
+    ("any:bidi-controls=reject", "a\u{202E}b", &["scalar"]),
+    ("any:direction-marks=reject", "a\u{200F}b", &["scalar"]),
+    ("any:invisibles=reject", "a\u{2064}b", &["scalar"]),
     (
-        "any:invisibles@1=reject",
+        "any:invisibles=reject",
         "\u{0E01}\u{200B}\u{200B}\u{0E02}",
         &["repeated_word_break"],
     ),
     (
-        "any:invisibles@1=reject",
+        "any:invisibles=reject",
         "\u{0628}\u{200C}\u{064E}\u{0628}",
         &["mark_after_joiner"],
     ),
     (
-        "any:invisibles@1=reject",
+        "any:invisibles=reject",
         "\u{0CB8}\u{0CCD}\u{200D}\u{200C}\u{0C97}",
         &["virama_joiner_pair"],
     ),
     (
-        "any:invisibles@1=reject",
+        "any:invisibles=reject",
         "\u{0D2B}\u{0D7D}\u{200C}\u{0D17}",
         &["chillu_non_joiner"],
     ),
     (
-        "any:invisibles@1=reject",
+        "any:invisibles=reject",
         "\u{0C38}\u{0C4D}\u{200B}\u{0C32}",
         &["virama_zero_width_space"],
     ),
     (
-        "any:invisibles@1=reject",
+        "any:invisibles=reject",
         "\u{1C66}\u{1C69}\u{200C}\u{1C6D}",
         &["ol_chiki_non_joiner"],
     ),
     (
-        "any:invisibles@1=reject",
+        "any:invisibles=reject",
         "\u{0DB6}\u{0DDC}\u{200C}\u{0DC4}",
         &["sinhala_vowel_sign_non_joiner"],
     ),
     (
-        "any:invisibles@1=reject",
+        "any:invisibles=reject",
         "a\u{0301}\u{E0061}",
         &["tag_payload"],
     ),
-    ("any:controls@1=reject", "a\tb", &["scalar"]),
-    ("any:controls-except-tab-lf@1=reject", "a\rb", &["scalar"]),
-    ("any:controls-except-lf@1=reject", "a\tb", &["scalar"]),
-    ("any:source-controls@1=reject", "a\u{000C}b", &["scalar"]),
+    ("any:controls=reject", "a\tb", &["scalar"]),
+    ("any:controls-except-tab-lf=reject", "a\rb", &["scalar"]),
+    ("any:controls-except-lf=reject", "a\tb", &["scalar"]),
+    ("any:source-controls=reject", "a\u{000C}b", &["scalar"]),
     (
-        "any:styled-alphanumerics@1=reject",
+        "any:styled-alphanumerics=reject",
         "\u{1D400}b",
         &["styled_compatibility"],
     ),
-    ("any:width-forms@1=reject", "a\u{FF41}", &["scalar"]),
-    ("any:private-use@1=reject", "a\u{E000}", &["scalar"]),
-    ("any:unassigned@1=reject", "a\u{0378}", &["scalar"]),
+    ("any:width-forms=reject", "a\u{FF41}", &["scalar"]),
+    ("any:private-use=reject", "a\u{E000}", &["scalar"]),
+    ("any:unassigned=reject", "a\u{0378}", &["scalar"]),
+    ("any:object-replacements=reject", "a\u{FFFC}b", &["scalar"]),
     (
-        "any:object-replacements@1=reject",
-        "a\u{FFFC}b",
-        &["scalar"],
-    ),
-    (
-        "any:replacement-characters@1=reject",
+        "any:replacement-characters=reject",
         "a\u{FFFD}b",
         &["scalar"],
     ),
-    ("any:non-nfc@1=reject", "ae\u{0301}", &["non_nfc"]),
-    ("any:cr@1=reject", "a\rb", &["cr"]),
-    ("any:cr@1=reject", "a\r\nb", &["crlf"]),
-    ("any:line-breaks@1=reject", "a\r\nb", &["crlf"]),
-    ("any:line-breaks@1=reject", "a\rb", &["cr"]),
-    ("any:line-breaks@1=reject", "a\nb", &["hard_break"]),
-    ("any:soft-hyphens@1=reject", "a\u{00AD}b", &["scalar"]),
-    ("any:paste-debris@1=reject", "a\u{200B}b", &["scalar"]),
-    ("any:word-joiners@1=reject", "a\u{2060}b", &["scalar"]),
-    ("any:space-variants@1=reject", "a\u{00A0}b", &["scalar"]),
-    ("any:hyphen-variants@1=reject", "a\u{2010}b", &["scalar"]),
-    ("any:latin-ligatures@1=reject", "a\u{FB02}b", &["scalar"]),
+    ("any:non-nfc=reject", "ae\u{0301}", &["non_nfc"]),
+    ("any:cr=reject", "a\rb", &["cr"]),
+    ("any:cr=reject", "a\r\nb", &["crlf"]),
+    ("any:line-breaks=reject", "a\r\nb", &["crlf"]),
+    ("any:line-breaks=reject", "a\rb", &["cr"]),
+    ("any:line-breaks=reject", "a\nb", &["hard_break"]),
+    ("any:soft-hyphens=reject", "a\u{00AD}b", &["scalar"]),
+    ("any:paste-debris=reject", "a\u{200B}b", &["scalar"]),
+    ("any:word-joiners=reject", "a\u{2060}b", &["scalar"]),
+    ("any:space-variants=reject", "a\u{00A0}b", &["scalar"]),
+    ("any:hyphen-variants=reject", "a\u{2010}b", &["scalar"]),
+    ("any:latin-ligatures=reject", "a\u{FB02}b", &["scalar"]),
     (
-        "any:nonstandard-separators@1=reject",
+        "any:nonstandard-separators=reject",
         "a\u{2028}b",
         &["scalar"],
     ),
     (
-        "any:nonstandard-separators@1=reject",
+        "any:nonstandard-separators=reject",
         "a\u{3000}b",
         &["ideographic_space_context"],
     ),
     (
-        "any:line-end-whitespace@1=reject",
+        "any:line-end-whitespace=reject",
         "a \nb",
         &["line_end_whitespace"],
     ),
-    ("any:outer-whitespace@1=reject", " a", &["outer_whitespace"]),
-    ("any:repeated-spaces@1=reject", "a  b", &["repeated_spaces"]),
+    ("any:outer-whitespace=reject", " a", &["outer_whitespace"]),
+    ("any:repeated-spaces=reject", "a  b", &["repeated_spaces"]),
     (
-        "any:detached-marks@1=reject",
+        "any:detached-marks=reject",
         "\u{0301}a",
         &["invalid_mark_sequence"],
     ),
     (
-        "any:excessive-marks@1=reject",
+        "any:excessive-marks=reject",
         "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
         &["excessive_marks"],
     ),
-    ("any:blank@1=reject", "  ", &["blank_field"]),
-    ("any:blank-substitutes@1=reject", "a\u{2800}b", &["scalar"]),
+    ("any:blank=reject", "  ", &["blank_field"]),
+    ("any:blank-substitutes=reject", "a\u{2800}b", &["scalar"]),
     (
-        "any:mixed-script-words@1=reject",
+        "any:mixed-script-words=reject",
         "pa\u{0443}pal",
         &["mixed_script_word"],
     ),
-    ("latin-text@1", "a\u{0434}", &["outside_repertoire"]),
-    ("latin-text@1", "\u{0301}a", &["invalid_mark_sequence"]),
-    (
-        "latin-text@1",
-        "\u{1ECD}\u{0301}",
-        &["unsupported_spelling"],
-    ),
-    ("east-asian-text@1", "a\u{3000}b", &["outside_repertoire"]),
+    ("latin-text", "a\u{0434}", &["outside_repertoire"]),
+    ("latin-text", "\u{0301}a", &["invalid_mark_sequence"]),
+    ("latin-text", "\u{1ECD}\u{0301}", &["unsupported_spelling"]),
+    ("east-asian-text", "a\u{3000}b", &["outside_repertoire"]),
 ];
 
 /// The set of match kinds in a refusal's violations.
 fn kinds_reported(policy: &str, text: &str) -> BTreeSet<String> {
-    let policy = Policy::parse_or_expand(policy, Edition::U18_0_2026)
+    let policy = Policy::parse_or_expand(policy, Edition::U18)
         .unwrap_or_else(|err| panic!("{policy}: {err}"));
     let options = Options::for_max_input(65_536);
     let Admission::Refuse(refused) = policy.admit(Input::str(text), &options).unwrap() else {
@@ -199,8 +191,7 @@ fn kinds_reported(policy: &str, text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// The `(producer, kind)` pairs the spec's list states. A producer is a rule ID without its
-/// `@1`, or `repertoire`.
+/// The `(producer, kind)` pairs the spec's list states. A producer is a rule ID or `repertoire`.
 fn documented_pairs() -> BTreeSet<(String, String)> {
     let section = SPEC
         .split("### Match kinds")
@@ -221,8 +212,7 @@ fn documented_pairs() -> BTreeSet<(String, String)> {
             .split('`')
             .skip(1)
             .step_by(2)
-            .filter(|token| !token.contains('@'))
-            .map(str::to_owned)
+            .filter_map(|token| RuleId::resolve(token).map(|id| id.as_str().to_owned()))
             .collect();
         if produced_by.contains("the repertoire") {
             producers.push("repertoire".to_owned());
@@ -255,7 +245,9 @@ fn the_table_names_exactly_the_pairs_the_witnesses_show() {
         .iter()
         .flat_map(|&(policy, _, kinds)| {
             let producer = match policy.strip_prefix("any:") {
-                Some(rule) => rule.split("@1=").next().unwrap(),
+                Some(rule) => RuleId::resolve(rule.split('=').next().unwrap())
+                    .unwrap()
+                    .as_str(),
                 None => "repertoire",
             };
             kinds
@@ -285,7 +277,7 @@ fn every_rule_of_this_build_has_a_row() {
     let missing: Vec<&str> = RuleId::ALL
         .iter()
         .map(RuleId::as_str)
-        .filter(|id| !documented.contains(id.trim_end_matches("@1")))
+        .filter(|id| !documented.contains(*id))
         .collect();
     assert!(
         missing.is_empty(),

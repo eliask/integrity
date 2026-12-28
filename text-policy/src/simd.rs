@@ -403,7 +403,7 @@ struct LeadSkip {
     end: usize,
     /// Whether the run has length `>= 2` and ends at a scalar the scan goes on to consume,
     /// neither whitespace nor LF, which completes a leading-indentation run counted by
-    /// `repeated-spaces@1`.
+    /// `repeated-spaces`.
     counted: bool,
     /// Whether the run has length `>= 2` and stops right before a byte `>= 0x80` that the scan
     /// did not consume.
@@ -1301,7 +1301,7 @@ fn scan_wasm128<const ALLOW_LATIN1: bool, const ALLOW_INDENT: bool>(
 /// Scan the longest valid ASCII (and optionally `0xC3` Latin-1, excluding `U+00D7`/`U+00F7`)
 /// prefix of `bytes` with LF allowed, tab and repeated `U+0020` refused, except that a run of
 /// `U+0020` starting a line (right after `U+000A`, or at the start with `prev_lf_init`) passes,
-/// for `review@1` layout reporting. Counts the runs of `>= 2` leading spaces that a consumed
+/// for `review` layout reporting. Counts the runs of `>= 2` leading spaces that a consumed
 /// scalar, neither whitespace nor LF, ends.
 #[inline]
 pub(crate) fn scan_ascii_span_indent(

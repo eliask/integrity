@@ -186,7 +186,7 @@ for (const line of sha256SumsLines) {
 
 const manifest = {
     manifest_schema: 1,
-    id: "u18.0.0-e18.0-cldr49-r1",
+    id: "u18.0r1",
     unicode: "18.0.0",
     emoji: "18.0",
     cldr: "49",
@@ -194,7 +194,7 @@ const manifest = {
         grapheme: { standard: "uax-29", revision: 49, tailorings: [] },
         normalization: { standard: "uax-15", revision: 58, tailorings: [] },
         script_extensions: { standard: "uax-24", revision: 41, tailorings: [] },
-        emoji_sequences: { standard: "uts-51", revision: 31, tailorings: ["cldr-annex-c@1"] },
+        emoji_sequences: { standard: "uts-51", revision: 31, tailorings: ["cldr-annex-c"] },
     },
     files: filesMap,
 };
@@ -205,7 +205,7 @@ const editionSha256 = domainSha256("text-policy-edition-manifest-v1", editionCan
 // ---------------------------------------------------------------------------
 // 2. Compare the edition manifest's canonical bytes and digest against vectors.json
 // ---------------------------------------------------------------------------
-const PINNED_EDITION_SHA256 = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded";
+const PINNED_EDITION_SHA256 = "89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de";
 
 function verifyEditionVector(vectors, expectedManifest, expectedCanonical, expectedSha256) {
     assert.equal(vectors.edition.sha256, PINNED_EDITION_SHA256, "pinned edition digest changed in vectors.json");
@@ -270,7 +270,7 @@ for (const badStr of ["\uD800", "\uDC00", "ok\uD800", "\uD83Dabc", "\uDC00\uD800
 // ---------------------------------------------------------------------------
 // 4. Policy strings (policy-string-1.md): an independent strict reader and writer
 // ---------------------------------------------------------------------------
-// Rule IDs with whether each has a repair.
+// Exact rule IDs (@1) with whether each has a repair.
 const CATALOGUE_RULES = {
     "tag-payloads@1": false,
     "emoji@1": false,
@@ -313,8 +313,8 @@ const CATALOGUE_PACKS = new Set([
     "greek-text@1",
     "latin-text@1",
 ]);
-const PRESETS = new Set(["label@1", "prose@1", "source@1"]);
-const INSTALLED_EDITION = "u18.0.0-e18.0-cldr49-r1";
+const PRESETS = new Set(["label", "prose", "source"]);
+const INSTALLED_EDITION = "u18.0r1";
 const LIMIT_UNITS = ["bytes", "scalars", "utf16", "graphemes"];
 const MAX_REPERTOIRE_SPANS = 64;
 const SCALAR_HEX = /^u([0-9a-f]{4}|[1-9a-f][0-9a-f]{4,5})$/;
@@ -396,10 +396,46 @@ function parseScalarSpan(token) {
 
 const UINT = "(?:0|[1-9][0-9]*)";
 const POSITIVE = "[1-9][0-9]*";
-const DEFINITION_ID = new RegExp(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*@${POSITIVE}$`);
-const EDITION_ID = new RegExp(
-    `^u${UINT}\\.${UINT}\\.${UINT}-e${UINT}\\.${UINT}-cldr${UINT}(?:\\.${UINT}(?:\\.${UINT})?)?-r${POSITIVE}$`,
-);
+const NAME_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const POSITIVE_RE = /^[1-9][0-9]*$/;
+const RESERVED_NAMES = new Set(["any", "bytes", "scalars", "utf16", "graphemes", "bom"]);
+const SCALAR_LIKE_RE = /^u[0-9a-f]+$/;
+const TP_MARKER_RE = /^tp[0-9]+$/;
+
+function looksLikeScalarSpan(item) {
+    return item.includes("..") || SCALAR_LIKE_RE.test(item);
+}
+
+function isReservedName(name) {
+    return RESERVED_NAMES.has(name) || SCALAR_LIKE_RE.test(name) || TP_MARKER_RE.test(name);
+}
+
+function classifyPinnedDefinition(text) {
+    const at = text.indexOf("@");
+    if (at < 0) return { kind: "invalid" };
+    const name = text.slice(0, at);
+    const ver = text.slice(at + 1);
+    if (!NAME_RE.test(name) || isReservedName(name)) return { kind: "invalid" };
+    if (!POSITIVE_RE.test(ver)) return { kind: "invalid" };
+    return { kind: "valid", family: name };
+}
+
+function isExactEdition(text) {
+    if (!text.startsWith("u")) return false;
+    const rAt = text.indexOf("r");
+    if (rAt < 0) return false;
+    const rev = text.slice(rAt + 1);
+    const ver = text.slice(1, rAt);
+    const dAt = ver.indexOf(".");
+    if (dAt < 0) return false;
+    const major = ver.slice(0, dAt);
+    const minor = ver.slice(dAt + 1);
+    return (
+        POSITIVE_RE.test(major)
+        && new RegExp(`^${UINT}$`).test(minor)
+        && POSITIVE_RE.test(rev)
+    );
+}
 const CHECK = /^[0-9a-f]{16}$/;
 
 class PolicyStringError extends Error {}
@@ -417,8 +453,8 @@ function writePinned(policy) {
     if (policy.repertoire === "any") {
         packs = "any";
     } else {
-        const packIds = policy.repertoire.filter((x) => x.includes("@")).sort(cmpAscii);
-        const spans = policy.repertoire.filter((x) => !x.includes("@"));
+        const packIds = policy.repertoire.filter((x) => !looksLikeScalarSpan(x)).sort(cmpAscii);
+        const spans = policy.repertoire.filter((x) => looksLikeScalarSpan(x));
         packs = [...packIds, ...spans].join("+");
     }
     const settings = [];
@@ -461,13 +497,13 @@ function readPinned(text) {
     if (!CHECK.test(check)) refuse("InvalidSyntax");
     const body = sections.slice(0, -1).join(":");
     if (checksum(body) !== check) refuse("ChecksumMismatch");
-    if (!EDITION_ID.test(sections[1])) refuse("InvalidSyntax");
+    if (!isExactEdition(sections[1])) refuse("InvalidSyntax");
     if (sections[1] !== INSTALLED_EDITION) refuse("UnsupportedEdition");
 
     const policy = { edition: sections[1], repertoire: "any", rules: {}, limits: {}, bom: "text" };
     const repertoire = sections[2];
     if (repertoire !== "any") {
-        if (PRESETS.has(repertoire)) refuse("InvalidSyntax");
+        if (PRESETS.has(repertoire.split("@")[0])) refuse("InvalidSyntax");
         const items = repertoire.split("+");
         let inScalars = false;
         let prevPack = null;
@@ -475,14 +511,7 @@ function readPinned(text) {
         let spanCount = 0;
         for (let i = 0; i < items.length; i += 1) {
             const item = items[i];
-            if (item.includes("@")) {
-                if (inScalars) refuse("Noncanonical");
-                if (!DEFINITION_ID.test(item)) refuse("InvalidSyntax");
-                if (prevPack !== null && item === prevPack) refuse("Duplicate");
-                if (prevPack !== null && cmpAscii(item, prevPack) < 0) refuse("Noncanonical");
-                if (!CATALOGUE_PACKS.has(item)) refuse("UnknownId");
-                prevPack = item;
-            } else {
+            if (looksLikeScalarSpan(item)) {
                 inScalars = true;
                 const [lo, hi] = parseScalarSpan(item);
                 if (prevSpan !== null) {
@@ -496,12 +525,21 @@ function readPinned(text) {
                     if (!isEligibleScalar(cp)) refuse("InvalidRepertoireScalar");
                 }
                 prevSpan = [lo, hi];
+            } else {
+                if (inScalars) refuse("Noncanonical");
+                const cls = classifyPinnedDefinition(item);
+                if (cls.kind === "invalid") refuse("InvalidSyntax");
+                if (prevPack !== null && item === prevPack) refuse("Duplicate");
+                if (prevPack !== null && cmpAscii(item, prevPack) < 0) refuse("Noncanonical");
+                if (!CATALOGUE_PACKS.has(item)) refuse("UnknownId");
+                prevPack = item;
             }
         }
         policy.repertoire = items;
     }
     if (sections.length === 5) {
         let previous = null;
+        const seenFamilies = new Set();
         for (const setting of sections[3].split(",")) {
             const at = setting.indexOf("=");
             if (at < 0) refuse("InvalidSyntax");
@@ -528,13 +566,15 @@ function readPinned(text) {
                     refuse("ConflictingLimits");
                 }
                 policy.limits[key] = bounds;
-            } else if (DEFINITION_ID.test(key)) {
+            } else {
+                const cls = classifyPinnedDefinition(key);
+                if (cls.kind === "invalid") refuse("InvalidSyntax");
                 if (value !== "reject" && value !== "repair") refuse("InvalidSyntax");
+                if (seenFamilies.has(cls.family)) refuse("Duplicate");
+                seenFamilies.add(cls.family);
                 if (!(key in CATALOGUE_RULES)) refuse("UnknownId");
                 if (value === "repair" && !CATALOGUE_RULES[key]) refuse("NoRepair");
                 policy.rules[key] = value;
-            } else {
-                refuse("InvalidSyntax");
             }
         }
     }

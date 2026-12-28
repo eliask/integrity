@@ -7,10 +7,10 @@ use text_policy::{
     PolicyBuilder, PresetId, Unit,
 };
 
-/// `prose@1` with at most 12 graphemes, so a long value is refused at the output.
+/// `prose` with at most 12 graphemes, so a long value is refused at the output.
 fn prose_short() -> Policy {
-    PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .limit(
             Unit::Graphemes,
             LimitBounds {

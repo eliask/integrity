@@ -76,7 +76,7 @@ pub struct FuzzPolicy {
 /// Apply a rule action, falling back to `Reject` if the rule has no repair.
 fn set_rule(mut builder: PolicyBuilder, rule: RuleId, action: Action) -> PolicyBuilder {
     let effective = if action == Action::Repair {
-        let probe = PolicyBuilder::new(Edition::U18_0_2026)
+        let probe = PolicyBuilder::new(Edition::U18)
             .action(rule, Action::Repair)
             .build();
         if probe.is_ok() {
@@ -118,7 +118,7 @@ fn build_repertoire(rep: FuzzRepertoire) -> Repertoire {
 type PolicyFactory = Box<dyn Fn() -> Option<Policy> + Send + Sync>;
 
 fn build_policy_specs() -> Vec<PolicyFactory> {
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let mut specs: Vec<PolicyFactory> = Vec::new();
     fn push(specs: &mut Vec<PolicyFactory>, f: impl Fn() -> PolicyBuilder + Send + Sync + 'static) {
         specs.push(Box::new(move || f().build().ok()));
@@ -161,7 +161,7 @@ fn build_policy_specs() -> Vec<PolicyFactory> {
         push(&mut specs, move || PolicyBuilder::new(edition).bom(bom));
     }
 
-    // Every rule alone: Reject, and Repair (where supported), plus latin-text@1 / east-asian-text@1.
+    // Every rule alone: Reject, and Repair (where supported), plus latin-text / east-asian-text.
     for &rule in RuleId::ALL {
         push(&mut specs, move || {
             PolicyBuilder::new(edition).action(rule, Action::Reject)
@@ -169,16 +169,14 @@ fn build_policy_specs() -> Vec<PolicyFactory> {
         push(&mut specs, move || {
             PolicyBuilder::new(edition)
                 .action(rule, Action::Reject)
-                .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+                .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
         });
         push(&mut specs, move || {
             PolicyBuilder::new(edition)
                 .action(rule, Action::Reject)
-                .repertoire(Repertoire::packs(PackSet::single(
-                    PackId::EAST_ASIAN_TEXT_V1,
-                )))
+                .repertoire(Repertoire::packs(PackSet::single(PackId::EAST_ASIAN_TEXT)))
         });
-        if rule.as_str() != "mixed-script-words@1" {
+        if rule.as_str() != "mixed-script-words" {
             // Try Repair; falls back cleanly in bank_get if unsupported.
             push(&mut specs, move || {
                 let b = PolicyBuilder::new(edition).action(rule, Action::Repair);
@@ -194,79 +192,77 @@ fn build_policy_specs() -> Vec<PolicyFactory> {
     // Tricky custom combinations targeting skim table boundaries and stage interactions.
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .action(RuleId::BLANK_V1, Action::Reject)
-            .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+            .action(RuleId::BLANK, Action::Reject)
+            .action(RuleId::OUTER_WHITESPACE, Action::Repair)
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .action(RuleId::BLANK_V1, Action::Reject)
-            .action(RuleId::BLANK_SUBSTITUTES_V1, Action::Permit)
+            .action(RuleId::BLANK, Action::Reject)
+            .action(RuleId::BLANK_SUBSTITUTES, Action::Permit)
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .action(RuleId::DETACHED_MARKS_V1, Action::Reject)
-            .action(RuleId::EXCESSIVE_MARKS_V1, Action::Reject)
+            .action(RuleId::DETACHED_MARKS, Action::Reject)
+            .action(RuleId::EXCESSIVE_MARKS, Action::Reject)
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .action(RuleId::CR_V1, Action::Repair)
-            .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
-            .action(RuleId::REPEATED_SPACES_V1, Action::Repair)
+            .action(RuleId::CR, Action::Repair)
+            .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
+            .action(RuleId::REPEATED_SPACES, Action::Repair)
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .action(RuleId::NON_NFC_V1, Action::Repair)
-            .action(RuleId::EXCESSIVE_MARKS_V1, Action::Reject)
-            .action(RuleId::DETACHED_MARKS_V1, Action::Reject)
+            .action(RuleId::NON_NFC, Action::Repair)
+            .action(RuleId::EXCESSIVE_MARKS, Action::Reject)
+            .action(RuleId::DETACHED_MARKS, Action::Reject)
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .action(RuleId::NON_NFC_V1, Action::Repair)
-            .action(RuleId::INVISIBLES_V1, Action::Reject)
+            .action(RuleId::NON_NFC, Action::Repair)
+            .action(RuleId::INVISIBLES, Action::Reject)
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+            .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
             .repertoire(Repertoire::packs(
-                PackSet::new([PackId::LATIN_TEXT_V1, PackId::CYRILLIC_TEXT_V1])
-                    .expect("valid packset"),
+                PackSet::new([PackId::LATIN_TEXT, PackId::CYRILLIC_TEXT]).expect("valid packset"),
             ))
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+            .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
             .repertoire(Repertoire::packs(
-                PackSet::new([PackId::LATIN_TEXT_V1, PackId::GREEK_TEXT_V1])
-                    .expect("valid packset"),
+                PackSet::new([PackId::LATIN_TEXT, PackId::GREEK_TEXT]).expect("valid packset"),
             ))
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .action(RuleId::EMOJI_V1, Action::Reject)
-            .action(RuleId::INVISIBLES_V1, Action::Reject)
-            .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
+            .action(RuleId::EMOJI, Action::Reject)
+            .action(RuleId::INVISIBLES, Action::Reject)
+            .action(RuleId::TAG_PAYLOADS, Action::Reject)
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .preset(PresetId::PROSE_V1)
-            .action(RuleId::NON_NFC_V1, Action::Permit)
-            .action(RuleId::CR_V1, Action::Reject)
+            .preset(PresetId::PROSE)
+            .action(RuleId::NON_NFC, Action::Permit)
+            .action(RuleId::CR, Action::Reject)
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .preset(PresetId::SOURCE_V1)
-            .action(RuleId::CR_V1, Action::Reject)
-            .action(RuleId::LINE_END_WHITESPACE_V1, Action::Reject)
+            .preset(PresetId::SOURCE)
+            .action(RuleId::CR, Action::Reject)
+            .action(RuleId::LINE_END_WHITESPACE, Action::Reject)
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .preset(PresetId::LABEL_V1)
-            .action(RuleId::BLANK_V1, Action::Permit)
-            .action(RuleId::OUTER_WHITESPACE_V1, Action::Permit)
+            .preset(PresetId::LABEL)
+            .action(RuleId::BLANK, Action::Permit)
+            .action(RuleId::OUTER_WHITESPACE, Action::Permit)
     });
     push(&mut specs, move || {
         PolicyBuilder::new(edition)
-            .preset(PresetId::LABEL_V1)
+            .preset(PresetId::LABEL)
             .repertoire_scalar_range('a', 'z')
             .repertoire_scalar(' ')
     });
@@ -294,10 +290,10 @@ fn bank_get(idx: usize) -> Policy {
     bank.slots[i]
         .get_or_init(|| {
             (bank.specs[i])().unwrap_or_else(|| {
-                PolicyBuilder::new(Edition::U18_0_2026)
-                    .preset(PresetId::PROSE_V1)
+                PolicyBuilder::new(Edition::U18)
+                    .preset(PresetId::PROSE)
                     .build()
-                    .expect("prose@1 always builds")
+                    .expect("prose always builds")
             })
         })
         .clone()
@@ -416,7 +412,7 @@ impl FuzzPolicy {
     }
 
     fn build_uncached_from_key(&self, key: &CustomKey) -> Policy {
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         let mut builder = PolicyBuilder::new(edition);
         if key.submode != 0 {
             let preset = PresetId::ALL[usize::from(key.preset_idx)];

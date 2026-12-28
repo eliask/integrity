@@ -39,7 +39,7 @@ async function startSession() {
   });
   const capabilities = (await client.run({ op: "capabilities" })).response.operation
     .capabilities;
-  const session = createDebuggerSession({ client, baseFieldId: "prose@1" });
+  const session = createDebuggerSession({ client, baseFieldId: "prose" });
   await session.init();
   return { session, catalogue: capabilities.catalogue };
 }
@@ -49,7 +49,7 @@ function ruleRows(vm) {
 }
 
 test("rule text comes only from the catalogue", () => {
-  assert.throws(() => presentRule("paste-debris@1", {}), /No catalogue entry for rule paste-debris@1/);
+  assert.throws(() => presentRule("paste-debris", {}), /No catalogue entry for rule paste-debris/);
 });
 
 test("every rule offers Refuse, Repair and Permit in that order, Repair only with a stated effect", async () => {

@@ -38,7 +38,7 @@ static void check(int cond, const char *what) {
     }
 }
 
-static const char *EDITION = "u18.0.0-e18.0-cldr49-r1";
+static const char *EDITION = "u18.0r1";
 static const tp_experimental_v7_t *x;
 
 /* A text writer under test: `call` writes into (buf, cap, len). */
@@ -147,7 +147,7 @@ static tp_status_t cleaning_json(const writer *w, uint8_t *buf, size_t cap, size
     return x->cleaning_json(w->handle, buf, cap, len);
 }
 static tp_status_t scalar_name_elsewhere(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
-    return x->scalar_name(TP_STR("u99.0.0-e99.0-cldr99-r1"), (uint32_t)w->index, buf, cap, len);
+    return x->scalar_name(TP_STR("u99"), (uint32_t)w->index, buf, cap, len);
 }
 static tp_status_t check_json(const writer *w, uint8_t *buf, size_t cap, size_t *len) {
     tp_options_t options = TP_OPTIONS_INIT;
@@ -173,18 +173,18 @@ static tp_status_t diagnostic(const writer *w, uint8_t *buf, size_t cap, size_t 
     if (d->which == 0) {
         TpPolicy *policy = (TpPolicy *)1;
         tp_policy_error_t error = TP_POLICY_ERROR_INIT;
-        status = tp_policy_parse(TP_STR("tp1:u18.0.0-e18.0-cldr49-r1:any:0000000000000000"), &policy, &error, &diag);
+        status = tp_policy_parse(TP_STR("tp1:u18.0r1:any:0000000000000000"), &policy, &error, &diag);
         check(policy == NULL && error.kind == TP_POLICY_ERROR_CHECKSUM_MISMATCH,
               "a damaged pin gives no policy and its kind, whatever the diagnostic buffer");
     } else if (d->which == 1) {
         TpPolicy *policy = (TpPolicy *)1;
-        status = tp_policy_with_edition(d->policy, TP_STR("u99.0.0-e99.0-cldr99-r1\xc3\xa9"), &policy, &diag);
+        status = tp_policy_with_edition(d->policy, TP_STR("u99\xc3\xa9"), &policy, &diag);
         check(policy == NULL, "a missing edition gives no policy");
     } else {
         TpCleaning *cleaning = (TpCleaning *)1;
         tp_options_t options = TP_OPTIONS_INIT;
         tp_options_for_max_input(64, &options);
-        status = x->transform_bytes(TP_STR("tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=bogus"),
+        status = x->transform_bytes(TP_STR("tx-experimental-1:u18.0r1:remove=bogus"),
                                     TP_ENCODING_UTF8, TP_STR("ab"), &options, &cleaning, &diag);
         check(cleaning == NULL, "a recipe that does not parse gives no cleaning");
     }

@@ -126,9 +126,9 @@ fn with_oom_probe<T>(fail_on_call: Option<usize>, f: impl FnOnce() -> T) -> (T, 
     (value, state.alloc_calls)
 }
 
-/// Build `prose@1` over Greek and Latin with emoji rejected and at most 80 graphemes.
+/// Build `prose` over Greek and Latin with emoji rejected and at most 80 graphemes.
 fn build_policy() -> (TpStatus, *mut TpPolicy) {
-    let edition = "u18.0.0-e18.0-cldr49-r1";
+    let edition = "u18.0r1";
     let mut builder: *mut TpPolicyBuilder = ptr::null_mut();
     let mut policy: *mut TpPolicy = ptr::null_mut();
     // SAFETY: Every ID outlives its call; the builder is live from `new` until it is freed.
@@ -141,10 +141,23 @@ fn build_policy() -> (TpStatus, *mut TpPolicy) {
         // A setter checks its setting by building a policy of it alone, so it can run out of
         // memory too, and then reports it and changes nothing.
         let statuses = [
-            tp_policy_builder_preset(builder, b"prose@1".as_ptr(), 7),
-            tp_policy_builder_repertoire_pack(builder, b"latin-text@1".as_ptr(), 12),
-            tp_policy_builder_repertoire_pack(builder, b"greek-text@1".as_ptr(), 12),
-            tp_policy_builder_action(builder, b"emoji@1".as_ptr(), 7, TP_ACTION_REJECT),
+            tp_policy_builder_preset(builder, b"prose@1".as_ptr(), b"prose@1".len()),
+            tp_policy_builder_repertoire_pack(
+                builder,
+                b"latin-text@1".as_ptr(),
+                b"latin-text@1".len(),
+            ),
+            tp_policy_builder_repertoire_pack(
+                builder,
+                b"greek-text@1".as_ptr(),
+                b"greek-text@1".len(),
+            ),
+            tp_policy_builder_action(
+                builder,
+                b"emoji@1".as_ptr(),
+                b"emoji@1".len(),
+                TP_ACTION_REJECT,
+            ),
             tp_policy_builder_limit(builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 80),
         ];
         if let Some(&status) = statuses.iter().find(|&&status| status != TP_STATUS_OK) {
@@ -242,7 +255,7 @@ fn ffi_policy_parse_oom_returns_allocation_failed_without_aborting() {
     );
 }
 
-const EDITION: &str = "u18.0.0-e18.0-cldr49-r1";
+const EDITION: &str = "u18.0r1";
 
 /// A policy over any character from `preset` with `rule` set to `action` and, if given, at most
 /// `max_bytes` bytes.

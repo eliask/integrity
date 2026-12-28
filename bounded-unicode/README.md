@@ -6,7 +6,7 @@ All Unicode queries and algorithms in this workspace crate dispatch through `Edi
 
 ## Capabilities
 
-- **Edition handles and manifests (`Edition::U18_0_2026`):** Pins Unicode 18.0.0, Emoji 18.0, and CLDR 49 with a canonical JSON edition manifest and domain-separated SHA-256 digest verified over [the pinned input checksums](tools/ucd-18.0.0/SHA256SUMS). Every lookup and algorithm, including grapheme rules and script anatomy, dispatches through a per-edition backend, so several editions can coexist in one binary. Script IDs are local to their edition. The crate offers no newest or default edition: callers name one, and text-policy chooses among the editions a build installs.
+- **Edition handles and manifests (`Edition::U18`):** Pins Unicode 18.0.0, Emoji 18.0, and CLDR 49 with a canonical JSON edition manifest and domain-separated SHA-256 digest verified over [the pinned input checksums](tools/ucd-18.0.0/SHA256SUMS). Every lookup and algorithm, including grapheme rules and script anatomy, dispatches through a per-edition backend, so several editions can coexist in one binary. Script IDs are local to their edition. The crate offers no newest or default edition: callers name one, and text-policy chooses among the editions a build installs.
 - **Properties and opaque sets (`Edition::scalar_classes`, `ScalarClasses`, `Edition::is_mark`, `Edition::joining_type`, `Edition::letter_scripts`, `Script`, `ScriptSet`):** Provides general-category and binary flags, Arabic/Syriac joining types, CLDR Annex C flag-tag checks, and opaque property/script set operations without exposing generated bit layouts across crate boundaries.
 - **Grapheme segmentation (`Edition::grapheme_boundaries`, `Edition::grapheme_clusters`):** Default extended grapheme cluster boundaries per UAX #29 revision 49.
 - **Canonical normalization (`Edition::normalization_changes`, `Edition::normalization_changes_with_scratch`, `Edition::nfc_scalars`, `Edition::nfc_scalars_into`, `NormalizationScratch`):** Segment-by-segment UAX #15 revision 58 NFC normalization and decomposition helpers, with caller-owned bounded scratch storage whose growth each call reserves through `Meter`.
@@ -23,4 +23,4 @@ Committed lookup tables are regenerated directly from the pinned upstream data i
 
 ## Licensing and specifications
 
-Project Rust code is dual-licensed (`MIT AND Unicode-3.0`); see [the repository license](../LICENSE) and [the Unicode redistribution notices](src/normalization/LICENSES.md). Normative contracts for edition manifests and `core@1` evaluation live in [the specification index](../text-policy/spec/README.md).
+Project Rust code is dual-licensed (`MIT AND Unicode-3.0`); see [the repository license](../LICENSE) and [the Unicode redistribution notices](src/normalization/LICENSES.md). Normative contracts for edition manifests and `core` evaluation live in [the specification index](../text-policy/spec/README.md).

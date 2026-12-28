@@ -17,7 +17,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(case) = Case::arbitrary(&mut u) else {
         return;
     };
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
 
     match case.mode % 3 {
         0 => {

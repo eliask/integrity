@@ -3,7 +3,7 @@
 //!
 //! Each row of the generated rule table gives one example input and the UTF-8 range of its match.
 //! With only that rule rejected, under an unrestricted repertoire (the repertoire's own row under
-//! `latin-text@1`), the input must be refused with exactly that one violation, located exactly there.
+//! `latin-text`), the input must be refused with exactly that one violation, located exactly there.
 //! A rule with a repair must, repaired alone, pass the input with one record of that rule that
 //! replaces the same range of the decoded input and comes from the same range of the original.
 //!
@@ -117,8 +117,8 @@ fn rows() -> Vec<Row> {
             let (id, _) = rest
                 .split_once("`**")
                 .unwrap_or_else(|| panic!("line {line}: expected the rule ID as code: {text:?}"));
-            let rule = (id != "repertoire@1").then(|| {
-                RuleId::from_id(id).unwrap_or_else(|| panic!("line {line}: no rule {id}"))
+            let rule = (id != "repertoire").then(|| {
+                RuleId::resolve(id).unwrap_or_else(|| panic!("line {line}: no rule {id}"))
             });
             open = Some((line, rule, None, false));
         } else if let Some(rest) = text.strip_prefix("  - **Location.** ") {
@@ -142,12 +142,12 @@ fn rows() -> Vec<Row> {
 fn verify_row(row: &Row) -> Result<(), String> {
     let at = |what: &str| format!("line {} ({what})", row.line);
     let caps = Options::for_max_input(1024);
-    let builder = PolicyBuilder::new(Edition::U18_0_2026);
+    let builder = PolicyBuilder::new(Edition::U18);
     let rejected = match row.rule {
         Some(rule) => builder
             .repertoire(Repertoire::unrestricted())
             .action(rule, Action::Reject),
-        None => builder.repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into())),
+        None => builder.repertoire(Repertoire::packs(PackId::LATIN_TEXT.into())),
     }
     .build()
     .map_err(|error| format!("{}: {error}", at("rejected")))?;
@@ -186,7 +186,7 @@ fn verify_row(row: &Row) -> Result<(), String> {
     let Some(rule) = row.rule.filter(|_| row.repairs) else {
         return Ok(());
     };
-    let repaired = PolicyBuilder::new(Edition::U18_0_2026)
+    let repaired = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .action(rule, Action::Repair)
         .build()
@@ -259,13 +259,13 @@ fn verify_row_rejects_wrong_span() {
     assert!(err.contains("location"), "unexpected error: {err}");
 }
 
-/// The two edges of `excessive-marks@1` the Location column names: the run starts at the scalar
+/// The two edges of `excessive-marks` the Location column names: the run starts at the scalar
 /// holding its first mark, a precomposed letter included, and six marks are not a match.
 #[test]
 fn an_excessive_mark_run_starts_at_the_scalar_holding_its_first_mark() {
-    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+    let policy = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::EXCESSIVE_MARKS_V1, Action::Reject)
+        .action(RuleId::EXCESSIVE_MARKS, Action::Reject)
         .build()
         .unwrap();
     let caps = Options::for_max_input(1024);

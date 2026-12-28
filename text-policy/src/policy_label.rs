@@ -13,24 +13,24 @@ const NAMED_RULES: usize = 3;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Detail {
     /// For a view that shows the policy's packs, limits and rules beside its label, as the
-    /// debugger's policy panel does: `prose@1`, `prose@1, modified`, `Selected checks (2 rules,
-    /// latin-text@1)`.
+    /// debugger's policy panel does: `prose`, `prose, modified`, `Selected checks (2 rules,
+    /// latin-text)`.
     Compact,
     /// For a headline that is the only place the policy is described, as the inspector's is:
-    /// the changed or selected rules, the packs and the limits, as in `prose@1, modified
-    /// (rejects emoji@1, latin-text@1)`.
+    /// the changed or selected rules, the packs and the limits, as in `prose, modified
+    /// (rejects emoji, latin-text)`.
     Full,
 }
 
 /// What `policy` checks:
 ///
-/// - the preset whose rules it has exactly, such as `prose@1`;
-/// - `prose@1, modified`, for the preset it differs from in at most three rules, when it keeps
-///   more of that preset's rules than it changes: `--reject bidi-controls@1` alone is a selected
-///   check, not `source@1` with three rules permitted;
+/// - the preset whose rules it has exactly, such as `prose`;
+/// - `prose, modified`, for the preset it differs from in at most three rules, when it keeps
+///   more of that preset's rules than it changes: `--reject bidi-controls` alone is a selected
+///   check, not `source` with three rules permitted;
 /// - `Selected checks (2 rules)`, or with [`Detail::Full`] and at most three rules
-///   `Selected checks (rejects bidi-controls@1)`;
-/// - `Writing systems only (latin-text@1)`;
+///   `Selected checks (rejects bidi-controls)`;
+/// - `Writing systems only (latin-text)`;
 /// - `Length only (1 to 40 graphemes)`;
 /// - `No field restrictions`.
 ///
@@ -42,7 +42,7 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
     let repertoire = policy.repertoire();
     let scalars = repertoire.scalar_set();
     if let Some(packs) = repertoire.pack_set() {
-        let mut pack_names: Vec<&str> = packs.iter().map(|pack| pack.as_str()).collect();
+        let mut pack_names: Vec<&str> = packs.iter().map(|pack| pack.family()).collect();
         if !scalars.is_empty() {
             let suffix = if scalars.len() <= 3 {
                 let parts: Vec<String> = scalars.iter().map(|s| format!("+{s}")).collect();
@@ -73,9 +73,9 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
         let modified = !length_words(policy).is_empty() || bom.is_some();
         extras.extend(bom);
         let name = if modified {
-            format!("{}, modified", preset.as_str())
+            format!("{}, modified", preset.family())
         } else {
-            preset.as_str().to_owned()
+            preset.family().to_owned()
         };
         return with_parts(&name, if full { &extras } else { &[] });
     }
@@ -95,7 +95,7 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
             changed.extend(bom_change(policy, preset));
             changed.extend(extras);
         }
-        return with_parts(&format!("{}, modified", preset.as_str()), &changed);
+        return with_parts(&format!("{}, modified", preset.family()), &changed);
     }
     if rules > 0 {
         let mut parts: Vec<String> = if !full || rules > NAMED_RULES {
@@ -103,7 +103,7 @@ pub(crate) fn policy_label(policy: &Policy, detail: Detail) -> String {
         } else {
             policy
                 .rules()
-                .map(|(rule, action)| format!("{} {}", verb(action), rule.as_str()))
+                .map(|(rule, action)| format!("{} {}", verb(action), rule.family()))
                 .collect()
         };
         parts.extend(extras);
@@ -139,13 +139,13 @@ fn changes(policy: &Policy, preset: PresetId) -> Vec<String> {
                 .find(|(listed, _)| *listed == rule)
                 .map_or(Action::Permit, |&(_, action)| action);
             let action = policy.action(rule);
-            (action != preset_action).then(|| format!("{} {}", verb(action), rule.as_str()))
+            (action != preset_action).then(|| format!("{} {}", verb(action), rule.family()))
         })
         .collect()
 }
 
 /// How `policy` handles a leading byte-order mark where `preset` handles it otherwise:
-/// `source@1` reads a file's signature as its encoding, the other presets read U+FEFF as text.
+/// `source` reads a file's signature as its encoding, the other presets read U+FEFF as text.
 fn bom_change(policy: &Policy, preset: PresetId) -> Option<String> {
     (policy.bom() != preset.bom()).then(|| {
         if policy.bom() == BomMode::StripEncodedSignature {

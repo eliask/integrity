@@ -206,7 +206,7 @@ fn split_graphemes(bytes: &[u8]) -> Vec<&[u8]> {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return split_fixed(bytes, 3);
     };
-    let mut b = Edition::U18_0_2026.unicode().grapheme_boundaries();
+    let mut b = Edition::U18.unicode().grapheme_boundaries();
     let mut out = Vec::new();
     let mut start = 0;
     for (i, ch) in text.char_indices() {
@@ -277,42 +277,42 @@ fn encode_utf16_bytes(text: &str, be: bool, bom: bool) -> Vec<u8> {
 }
 
 fn policies() -> Vec<(&'static str, Policy)> {
-    let ed = Edition::U18_0_2026;
+    let ed = Edition::U18;
     let source = PolicyBuilder::new(ed)
-        .preset(PresetId::SOURCE_V1)
+        .preset(PresetId::SOURCE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .expect("source");
     let prose = PolicyBuilder::new(ed)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .expect("prose");
     let label = PolicyBuilder::new(ed)
-        .preset(PresetId::LABEL_V1)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::unrestricted())
         .build()
         .expect("label");
     let prose_latin = PolicyBuilder::new(ed)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
         .build()
         .expect("prose_latin");
     let mut no_hidden = PolicyBuilder::new(ed)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted());
     no_hidden = no_hidden.refuse_hidden_deletions();
     let no_hidden = no_hidden.build().expect("no_hidden");
     let cond_delegation = PolicyBuilder::new(ed)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
-        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
-        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
+        .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
+        .action(RuleId::OUTER_WHITESPACE, Action::Repair)
         .build()
         .expect("cond_delegation");
     let explicit_add = PolicyBuilder::new(ed)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(
-            Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1))
+            Repertoire::packs(PackSet::single(PackId::LATIN_TEXT))
                 .with_scalar_range('\u{00B6}', '\u{00B6}')
                 .expect("add scalars"),
         )
@@ -327,10 +327,10 @@ fn policies() -> Vec<(&'static str, Policy)> {
         }
     }
     vec![
-        ("source@1", source),
-        ("prose@1", prose),
-        ("label@1", label),
-        ("prose@1:latin-text@1", prose_latin),
+        ("source", source),
+        ("prose", prose),
+        ("label", label),
+        ("prose:latin-text", prose_latin),
         ("refuse_hidden_deletions", no_hidden),
         ("cond_delegation", cond_delegation),
         ("explicit_add", explicit_add),
@@ -387,9 +387,9 @@ fn chunk_invariance_and_differential_across_policies() {
 
 #[test]
 fn utf16_odd_byte_splits_and_bom() {
-    let ed = Edition::U18_0_2026;
+    let ed = Edition::U18;
     let prose = PolicyBuilder::new(ed)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .expect("prose");
@@ -416,8 +416,8 @@ fn utf16_odd_byte_splits_and_bom() {
 
 #[test]
 fn cross_64kib_nfc_boundary() {
-    let prose = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let prose = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .expect("prose");
@@ -428,14 +428,14 @@ fn cross_64kib_nfc_boundary() {
 
 #[test]
 fn corpora_and_vector_prefixes() {
-    let ed = Edition::U18_0_2026;
+    let ed = Edition::U18;
     let prose = PolicyBuilder::new(ed)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .expect("prose");
     let label = PolicyBuilder::new(ed)
-        .preset(PresetId::LABEL_V1)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::unrestricted())
         .build()
         .expect("label");
@@ -475,12 +475,12 @@ fn corpora_and_vector_prefixes() {
 
 #[test]
 fn four_non_constant_repairs_fail_closed_under_storage_cap() {
-    let ed = Edition::U18_0_2026;
+    let ed = Edition::U18;
 
-    // 1. non-nfc@1 without mark refusal.
+    // 1. non-nfc without mark refusal.
     let nfc_only = PolicyBuilder::new(ed)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .expect("nfc_only");
     let nfc_in = format!("a{}", "\u{0301}".repeat(512));
@@ -499,10 +499,10 @@ fn four_non_constant_repairs_fail_closed_under_storage_cap() {
         }
     );
 
-    // 2. Deferred paste-debris@1 non-joiner run.
+    // 2. Deferred paste-debris non-joiner run.
     let debris_only = PolicyBuilder::new(ed)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
         .build()
         .expect("debris_only");
     let nj_in = format!(
@@ -524,10 +524,10 @@ fn four_non_constant_repairs_fail_closed_under_storage_cap() {
         }
     );
 
-    // 3. Heterogeneous line-end-whitespace@1 run.
+    // 3. Heterogeneous line-end-whitespace run.
     let le_only = PolicyBuilder::new(ed)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
         .build()
         .expect("le_only");
     let ws_in = format!("a{}\n", " \t".repeat(256));
@@ -546,10 +546,10 @@ fn four_non_constant_repairs_fail_closed_under_storage_cap() {
         }
     );
 
-    // 4. Heterogeneous outer-whitespace@1 run.
+    // 4. Heterogeneous outer-whitespace run.
     let outer_only = PolicyBuilder::new(ed)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::OUTER_WHITESPACE, Action::Repair)
         .build()
         .expect("outer_only");
     let outer_in = format!("a{}", " \t".repeat(256));
@@ -589,15 +589,15 @@ fn four_non_constant_repairs_fail_closed_under_storage_cap() {
 fn streaming_seg_check_matches_check_segmentation_edge_cases() {
     use text_policy::{ConflictCause, Location, Reason};
 
-    let ed = Edition::U18_0_2026;
+    let ed = Edition::U18;
     let prose = PolicyBuilder::new(ed)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .build()
         .expect("build");
     let opts = Options::for_max_input(1024);
     let sopts = StreamOptions::new();
 
-    // Helper: verify whole-text Policy::admit refuses at paste-debris@1 with exact locations and
+    // Helper: verify whole-text Policy::admit refuses at paste-debris with exact locations and
     // edited scalars, and that AdmitStream agrees at 1-byte, 3-byte, and LF chunk splits.
     let check_case = |label: &str, input: &str, expected: &[(&[std::ops::Range<usize>], char)]| {
         let adm = prose.admit(Input::str(input), &opts).expect("whole admit");
@@ -606,7 +606,7 @@ fn streaming_seg_check_matches_check_segmentation_edge_cases() {
         };
         assert_eq!(
             refused.at(),
-            CheckPoint::Repair(RuleId::PASTE_DEBRIS_V1),
+            CheckPoint::Repair(RuleId::PASTE_DEBRIS),
             "{label}: wrong checkpoint"
         );
         let got: Vec<(Vec<std::ops::Range<usize>>, char)> = refused
@@ -616,7 +616,7 @@ fn streaming_seg_check_matches_check_segmentation_edge_cases() {
                 assert_eq!(
                     f.primary(),
                     Some(&Reason::RepairConflict {
-                        id: RuleId::PASTE_DEBRIS_V1,
+                        id: RuleId::PASTE_DEBRIS,
                         cause: ConflictCause::ChangesGraphemeSegmentation,
                     }),
                     "{label}: wrong reason"
@@ -733,9 +733,9 @@ fn utf16_locations(
 #[test]
 fn utf16_stream_location_matches_original_byte_offsets() {
     let policy = |bom| {
-        PolicyBuilder::new(Edition::U18_0_2026)
+        PolicyBuilder::new(Edition::U18)
             .bom(bom)
-            .action(RuleId::INVISIBLES_V1, Action::Reject)
+            .action(RuleId::INVISIBLES, Action::Reject)
             .build()
             .expect("policy builds")
     };
@@ -772,8 +772,8 @@ fn utf16_stream_location_matches_original_byte_offsets() {
 /// U+3000 and U+0020 fills a mixed segment every 32 scalars. Shorter, the run is exact.
 #[test]
 fn utf16_stream_location_covers_a_start_older_than_its_window() {
-    let policy = PolicyBuilder::new(Edition::U18_0_2026)
-        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Reject)
+    let policy = PolicyBuilder::new(Edition::U18)
+        .action(RuleId::LINE_END_WHITESPACE, Action::Reject)
         .build()
         .expect("policy builds");
     for (pairs, exact) in [(1_000, true), (8_000, false)] {
@@ -799,22 +799,22 @@ fn utf16_stream_location_covers_a_start_older_than_its_window() {
 fn adjacent_repairs_keep_exact_total_when_kept_is_truncated() {
     let cases: &[(Policy, &str)] = &[
         (
-            PolicyBuilder::new(Edition::U18_0_2026)
-                .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+            PolicyBuilder::new(Edition::U18)
+                .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
                 .build()
                 .expect("policy builds"),
             "  \n",
         ),
         (
-            PolicyBuilder::new(Edition::U18_0_2026)
-                .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
+            PolicyBuilder::new(Edition::U18)
+                .action(RuleId::SOFT_HYPHENS, Action::Repair)
                 .build()
                 .expect("policy builds"),
             "a\u{00AD}\u{00AD}b",
         ),
         (
-            PolicyBuilder::new(Edition::U18_0_2026)
-                .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
+            PolicyBuilder::new(Edition::U18)
+                .action(RuleId::SOFT_HYPHENS, Action::Repair)
                 .build()
                 .expect("policy builds"),
             "a\u{00AD}b\u{00AD}\u{00AD}c\u{00AD}\u{00AD}\u{00AD}d",
@@ -871,13 +871,13 @@ fn adjacent_repairs_keep_exact_total_when_kept_is_truncated() {
     }
 }
 
-/// A field of 32 or more whitespace bytes refuses under `blank@1`. An ASCII chunk scanner that
+/// A field of 32 or more whitespace bytes refuses under `blank`. An ASCII chunk scanner that
 /// counted any clean 32-byte chunk as non-blank let 32 spaces or line feeds pass, and 128 spaces
 /// under a 111-byte output cap stop on the cap instead of refusing.
 #[test]
 fn blank_field_of_32_or_more_whitespace_bytes_refuses() {
-    let policy = PolicyBuilder::new(Edition::U18_0_2026)
-        .action(RuleId::BLANK_V1, Action::Reject)
+    let policy = PolicyBuilder::new(Edition::U18)
+        .action(RuleId::BLANK, Action::Reject)
         .build()
         .expect("policy builds");
     let spaces_32 = " ".repeat(32);
@@ -899,11 +899,11 @@ fn blank_field_of_32_or_more_whitespace_bytes_refuses() {
                 assert!(
                     refused
                         .counts()
-                        .any(|(subject, _)| subject == Subject::Rule(RuleId::BLANK_V1)),
+                        .any(|(subject, _)| subject == Subject::Rule(RuleId::BLANK)),
                     "{label}: {refused:?}"
                 );
             }
-            other => panic!("{label}: expected a blank@1 refusal, got {other:?}"),
+            other => panic!("{label}: expected a blank refusal, got {other:?}"),
         }
     }
 }
@@ -912,8 +912,8 @@ fn blank_field_of_32_or_more_whitespace_bytes_refuses() {
 /// is exceeded while preserving exact repair `total` and accepted output bytes.
 #[test]
 fn stream_repair_truncates_cleanly_past_kept_replacement_cap() {
-    let policy = PolicyBuilder::new(Edition::U18_0_2026)
-        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+    let policy = PolicyBuilder::new(Edition::U18)
+        .action(RuleId::SPACE_VARIANTS, Action::Repair)
         .build()
         .expect("policy builds");
     // Each U+00A0 is replaced by ' ' (1 byte); 4,200 separated occurrences exceed 4,096 kept bytes.
@@ -936,7 +936,7 @@ fn stream_repair_truncates_cleanly_past_kept_replacement_cap() {
     };
     assert_eq!(out, " x".repeat(4_200).as_bytes());
     let pass = &accepted.repairs()[0];
-    assert_eq!(pass.rule, RuleId::SPACE_VARIANTS_V1);
+    assert_eq!(pass.rule, RuleId::SPACE_VARIANTS);
     assert_eq!(pass.total, 4_200);
     assert!(pass.truncated);
     assert!(pass.kept.len() <= 4_096);

@@ -1,6 +1,6 @@
 //! What every rule, writing-system pack and named field does to a fixed set of probe texts, as
 //! one SHA-256 per subject and probe group, committed in
-//! `coverage/u18.0.0-e18.0-cldr49-r1/behaviour.txt`. A behaviour change changes a digest, and
+//! `coverage/u18.0r1/behaviour.txt`. A behaviour change changes a digest, and
 //! each committed digest needs a line in `behaviour-changes.txt` saying why it is what it is, so
 //! no behaviour changes silently.
 //!
@@ -38,20 +38,20 @@
 //! digits. Spans are `START..END` in UTF-8 bytes of the probe. Tokens are separated by one space.
 //!
 //! - `rule/ID`: the matches of the rule that inspection reports, as spans sorted by start and
-//!   end. `rule/invisibles@1` adds each exemption it reports as `NAME=START..END`, after its
+//!   end. `rule/invisibles` adds each exemption it reports as `NAME=START..END`, after its
 //!   matches, by exemption in inspection-vocabulary order and then by span. A probe with neither
 //!   has no line.
 //! - `repertoire/ID`: the matches of the pack selected alone, as spans.
 //! - `field/FIELD:REPERTOIRE`: the decisions of admission by the named field with an
-//!   unrestricted repertoire (`any`) or with `latin-text@1`. A probe accepted unchanged has no line.
+//!   unrestricted repertoire (`any`) or with `latin-text`. A probe accepted unchanged has no line.
 //!   Otherwise the line goes on with `repair` and the accepted text escaped, or with `refuse`.
-//! - `review`: what the review, `review@1`, gives a probe read as a string, with no line when it
+//! - `review`: what the review, `review`, gives a probe read as a string, with no line when it
 //!   finds nothing: `clear` or `attention`, then each reason with a location in rank order as
 //!   `ID=COUNT`. Only the `texts` and `spellings` groups have it.
 //! - `refusal/FIELD:REPERTOIRE`: why that field refuses. A probe it does not refuse has no
 //!   line. Otherwise the line goes on with the failing stage (`repair:RULE` for a preliminary
 //!   repair) and every kept violation in order, each `SUBJECT@LOCATION`. The subject is a rule
-//!   ID, `repertoire@1`, `invalid-encoding`, or `max-UNIT=BOUND:ACTUAL` or
+//!   ID, `repertoire`, `invalid-encoding`, or `max-UNIT=BOUND:ACTUAL` or
 //!   `min-UNIT=BOUND:ACTUAL` for a limit; a repair conflict adds its cause, such as
 //!   `:still-matches`. The location is `START..END` (exact), `~START..END` (covering), spans
 //!   joined by `+` (disjoint) or `field`. A refusal with more violations than it keeps ends with
@@ -92,10 +92,10 @@ use text_policy::{
     PolicyBuilder, PresetId, Reason, Repertoire, Violation,
 };
 
-const COVERAGE: &str = "coverage/u18.0.0-e18.0-cldr49-r1";
+const COVERAGE: &str = "coverage/u18.0r1";
 /// The two files, as the repository names them in messages.
-const DIGESTS_FILE: &str = "text-policy/coverage/u18.0.0-e18.0-cldr49-r1/behaviour.txt";
-const LOG_FILE: &str = "text-policy/coverage/u18.0.0-e18.0-cldr49-r1/behaviour-changes.txt";
+const DIGESTS_FILE: &str = "text-policy/coverage/u18.0r1/behaviour.txt";
+const LOG_FILE: &str = "text-policy/coverage/u18.0r1/behaviour-changes.txt";
 
 /// Context scalars: Latin, Cyrillic, Arabic and Thai letters, a Devanagari virama, a CJK
 /// ideograph, space, line feed, carriage return, a combining mark, a zero-width joiner and an
@@ -249,8 +249,8 @@ struct Matchers {
 
 impl Matchers {
     fn new() -> Self {
-        let plan = Vocabulary::new(Edition::U18_0_2026).unwrap();
-        let request = InspectionRequest::new(Edition::U18_0_2026)
+        let plan = Vocabulary::new(Edition::U18).unwrap();
+        let request = InspectionRequest::new(Edition::U18)
             .unwrap()
             .detail(DetailRequest::NONE.occurrences(usize::MAX, 1 << 16));
         let indices = plan
@@ -371,18 +371,18 @@ impl Matchers {
     }
 }
 
-/// The named fields with an unrestricted repertoire and with `latin-text@1`.
+/// The named fields with an unrestricted repertoire and with `latin-text`.
 fn fields() -> Vec<(String, Policy)> {
     let mut fields = Vec::new();
     for &field in PresetId::ALL {
         for (name, repertoire) in [
             ("any", Repertoire::unrestricted()),
             (
-                "latin-text@1",
-                Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)),
+                PackId::LATIN_TEXT.as_str(),
+                Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)),
             ),
         ] {
-            let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            let profile = PolicyBuilder::new(Edition::U18)
                 .preset(field)
                 .repertoire(repertoire)
                 .build()
@@ -397,7 +397,7 @@ fn fields() -> Vec<(String, Policy)> {
 fn violation(out: &mut String, violation: &Violation) {
     let _ = match *violation.reason() {
         Reason::Rule { id, .. } => write!(out, "{id}"),
-        Reason::OutsideRepertoire { .. } => write!(out, "repertoire@1"),
+        Reason::OutsideRepertoire { .. } => write!(out, "repertoire"),
         Reason::RepairConflict { id, cause } => {
             let cause = match cause {
                 ConflictCause::StillMatches => "still-matches",
@@ -497,7 +497,7 @@ fn field_digests(
 
 /// The `review` listing: each probe the review finds something in, its outcome and reasons.
 fn review_digest(group: Group, probes: &mut ProbeSource<'_>) -> Digest {
-    let request = ReviewRequest::new(Edition::U18_0_2026, Medium::String).unwrap();
+    let request = ReviewRequest::new(Edition::U18, Medium::String).unwrap();
     let mut listing = Listing::new(REVIEW, group);
     let mut line = String::new();
     probes(&mut |text| {
@@ -637,7 +637,7 @@ fn compute(groups: &[Group]) -> Vec<Digest> {
                 }
             }
             Group::Contexts => {
-                let edition = Edition::U18_0_2026;
+                let edition = Edition::U18;
                 let assigned: Vec<char> = (0..=0x10_FFFFu32)
                     .filter_map(char::from_u32)
                     .filter(|&scalar| {
@@ -719,7 +719,7 @@ fn log_path() -> PathBuf {
 }
 
 const HEADER: &str = "\
-# Behaviour digests under u18.0.0-e18.0-cldr49-r1: SUBJECT GROUP LINES SHA256.
+# Behaviour digests under u18.0r1: SUBJECT GROUP LINES SHA256.
 # text-policy/tests/behaviour_digests.rs defines them and how to update this file;
 # behaviour-changes.txt gives the reason for each.
 ";
@@ -870,7 +870,7 @@ fn check(groups: &[Group]) {
 #[test]
 fn digest_comparison_rejects_drift_and_unexplained_entries() {
     let base = Digest {
-        subject: "rule/synthetic@1".to_owned(),
+        subject: "rule/synthetic".to_owned(),
         group: Group::Scalars,
         lines: 10,
         hex: "0".repeat(64),
@@ -880,7 +880,7 @@ fn digest_comparison_rejects_drift_and_unexplained_entries() {
         ..base.clone()
     };
     let extra = Digest {
-        subject: "rule/extra@1".to_owned(),
+        subject: "rule/extra".to_owned(),
         ..base.clone()
     };
     assert!(diff_digests(std::slice::from_ref(&base), &[&base]).is_empty());
@@ -905,7 +905,7 @@ fn digest_comparison_rejects_drift_and_unexplained_entries() {
     );
     let unlogged = unexplained(&[base]);
     assert_eq!(unlogged.len(), 1);
-    assert!(unlogged[0].contains("rule/synthetic@1"));
+    assert!(unlogged[0].contains("rule/synthetic"));
 }
 
 #[test]

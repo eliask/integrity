@@ -72,7 +72,7 @@ pub(super) fn makers(change: &Change<'_>, labels: &[String]) -> String {
         .operations()
         .filter_map(|index| labels.get(index).cloned())
         .collect();
-    ids.extend(change.rules().map(|rule| rule.as_str().to_owned()));
+    ids.extend(change.rules().map(|rule| rule.family().to_owned()));
     ids.join(", ")
 }
 

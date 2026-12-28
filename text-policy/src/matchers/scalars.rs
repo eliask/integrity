@@ -1,6 +1,6 @@
 //! Rules that judge each scalar by itself (14 stateless rules) plus the 3 minimal-lookahead
-//! stateful scalar machines (`controls-except-tab-lf@1` CR, `styled-alphanumerics@1` unit
-//! exponents, and `source-controls@1`).
+//! stateful scalar machines (`controls-except-tab-lf` CR, `styled-alphanumerics` unit
+//! exponents, and `source-controls`).
 
 use std::ops::Range;
 
@@ -13,31 +13,31 @@ use crate::accounting::Accounting;
 use crate::editions::bmp_page_hit;
 use crate::{Class, Classes, Edition, Exhaustion, MatchKind, RuleId, range_value};
 
-/// Whether `scalar` is `U+00AD` SOFT HYPHEN (`soft-hyphens@1`).
+/// Whether `scalar` is `U+00AD` SOFT HYPHEN (`soft-hyphens`).
 #[inline]
 pub(crate) const fn is_soft_hyphen(scalar: char) -> bool {
     scalar == '\u{00AD}'
 }
 
-/// Whether `scalar` is a hyphen variant repaired by `hyphen-variants@1`.
+/// Whether `scalar` is a hyphen variant repaired by `hyphen-variants`.
 #[inline]
 pub(crate) const fn is_hyphen_variant(scalar: char) -> bool {
     matches!(scalar, '\u{2010}' | '\u{2011}')
 }
 
-/// Whether `scalar` is `U+FFFC` OBJECT REPLACEMENT CHARACTER (`object-replacements@1`).
+/// Whether `scalar` is `U+FFFC` OBJECT REPLACEMENT CHARACTER (`object-replacements`).
 #[inline]
 pub(crate) const fn is_object_replacement(scalar: char) -> bool {
     scalar == '\u{FFFC}'
 }
 
-/// Whether `scalar` is `U+FFFD` REPLACEMENT CHARACTER (`replacement-characters@1`).
+/// Whether `scalar` is `U+FFFD` REPLACEMENT CHARACTER (`replacement-characters`).
 #[inline]
 pub(crate) const fn is_replacement_char(scalar: char) -> bool {
     scalar == '\u{FFFD}'
 }
 
-/// Whether `scalar` is a width form matched by `width-forms@1`.
+/// Whether `scalar` is a width form matched by `width-forms`.
 #[inline]
 pub(crate) fn is_width_form(edition: Edition, scalar: char) -> bool {
     scalar != '\u{3000}'
@@ -45,7 +45,7 @@ pub(crate) fn is_width_form(edition: Edition, scalar: char) -> bool {
         && range_value(edition.tables().width_forms, scalar)
 }
 
-/// Whether `scalar` is a Latin ligature matched by `latin-ligatures@1`.
+/// Whether `scalar` is a Latin ligature matched by `latin-ligatures`.
 #[inline]
 pub(crate) fn is_latin_ligature(edition: Edition, scalar: char) -> bool {
     let tables = edition.tables();
@@ -60,7 +60,7 @@ pub(crate) fn is_latin_ligature(edition: Edition, scalar: char) -> bool {
 }
 
 /// Whether `scalar` is a styled compatibility character matched statelessly by
-/// `styled-alphanumerics@1` (excluding `U+00B2`/`U+00B3`, handled by [`StyledExponentMachine`]).
+/// `styled-alphanumerics` (excluding `U+00B2`/`U+00B3`, handled by [`StyledExponentMachine`]).
 #[inline]
 pub(crate) fn is_styled_compatibility_stateless(edition: Edition, scalar: char) -> bool {
     scalar >= '\u{00B2}'
@@ -69,7 +69,7 @@ pub(crate) fn is_styled_compatibility_stateless(edition: Edition, scalar: char) 
         && range_value(edition.tables().styled_compatibility, scalar).is_some()
 }
 
-/// Whether `review@1` notes `scalar` as a compatibility character: a non-ASCII scalar in the
+/// Whether `review` notes `scalar` as a compatibility character: a non-ASCII scalar in the
 /// edition's compatibility notes table, or `U+00B2` / `U+00B3`.
 #[inline]
 pub(crate) fn is_compatibility_note(edition: Edition, scalar: char) -> bool {
@@ -88,62 +88,59 @@ pub(crate) fn char_only_stateless_hits(
     if scalar < '\u{00AD}' {
         return 0;
     }
-    const SPECIFIC: u64 = rule_bit(RuleId::DIRECTION_MARKS_V1)
-        | rule_bit(RuleId::SOFT_HYPHENS_V1)
-        | rule_bit(RuleId::HYPHEN_VARIANTS_V1)
-        | rule_bit(RuleId::OBJECT_REPLACEMENTS_V1)
-        | rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1);
+    const SPECIFIC: u64 = rule_bit(RuleId::DIRECTION_MARKS)
+        | rule_bit(RuleId::SOFT_HYPHENS)
+        | rule_bit(RuleId::HYPHEN_VARIANTS)
+        | rule_bit(RuleId::OBJECT_REPLACEMENTS)
+        | rule_bit(RuleId::REPLACEMENT_CHARACTERS);
     let mut hits = 0u64;
     if (active_stateless & SPECIFIC) != 0 {
-        if (active_stateless & rule_bit(RuleId::DIRECTION_MARKS_V1)) != 0
-            && is_direction_mark(scalar)
+        if (active_stateless & rule_bit(RuleId::DIRECTION_MARKS)) != 0 && is_direction_mark(scalar)
         {
-            hits |= rule_bit(RuleId::DIRECTION_MARKS_V1);
-        } else if (active_stateless & rule_bit(RuleId::SOFT_HYPHENS_V1)) != 0
-            && is_soft_hyphen(scalar)
+            hits |= rule_bit(RuleId::DIRECTION_MARKS);
+        } else if (active_stateless & rule_bit(RuleId::SOFT_HYPHENS)) != 0 && is_soft_hyphen(scalar)
         {
-            hits |= rule_bit(RuleId::SOFT_HYPHENS_V1);
-        } else if (active_stateless & rule_bit(RuleId::HYPHEN_VARIANTS_V1)) != 0
+            hits |= rule_bit(RuleId::SOFT_HYPHENS);
+        } else if (active_stateless & rule_bit(RuleId::HYPHEN_VARIANTS)) != 0
             && is_hyphen_variant(scalar)
         {
-            hits |= rule_bit(RuleId::HYPHEN_VARIANTS_V1);
-        } else if (active_stateless & rule_bit(RuleId::OBJECT_REPLACEMENTS_V1)) != 0
+            hits |= rule_bit(RuleId::HYPHEN_VARIANTS);
+        } else if (active_stateless & rule_bit(RuleId::OBJECT_REPLACEMENTS)) != 0
             && is_object_replacement(scalar)
         {
-            hits |= rule_bit(RuleId::OBJECT_REPLACEMENTS_V1);
-        } else if (active_stateless & rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1)) != 0
+            hits |= rule_bit(RuleId::OBJECT_REPLACEMENTS);
+        } else if (active_stateless & rule_bit(RuleId::REPLACEMENT_CHARACTERS)) != 0
             && is_replacement_char(scalar)
         {
-            hits |= rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1);
+            hits |= rule_bit(RuleId::REPLACEMENT_CHARACTERS);
         }
     }
-    if (active_stateless & rule_bit(RuleId::WIDTH_FORMS_V1)) != 0 && is_width_form(edition, scalar)
-    {
-        hits |= rule_bit(RuleId::WIDTH_FORMS_V1);
+    if (active_stateless & rule_bit(RuleId::WIDTH_FORMS)) != 0 && is_width_form(edition, scalar) {
+        hits |= rule_bit(RuleId::WIDTH_FORMS);
     }
-    if (active_stateless & rule_bit(RuleId::LATIN_LIGATURES_V1)) != 0
+    if (active_stateless & rule_bit(RuleId::LATIN_LIGATURES)) != 0
         && is_latin_ligature(edition, scalar)
     {
-        hits |= rule_bit(RuleId::LATIN_LIGATURES_V1);
+        hits |= rule_bit(RuleId::LATIN_LIGATURES);
     }
     hits & active_stateless
 }
 
 /// All 14 rules that have a stateless single-scalar component.
-pub(crate) const STATELESS_RULES_MASK: u64 = rule_bit(RuleId::BIDI_CONTROLS_V1)
-    | rule_bit(RuleId::DIRECTION_MARKS_V1)
-    | rule_bit(RuleId::CONTROLS_V1)
-    | rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1)
-    | rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
-    | rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
-    | rule_bit(RuleId::WIDTH_FORMS_V1)
-    | rule_bit(RuleId::PRIVATE_USE_V1)
-    | rule_bit(RuleId::UNASSIGNED_V1)
-    | rule_bit(RuleId::OBJECT_REPLACEMENTS_V1)
-    | rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1)
-    | rule_bit(RuleId::SOFT_HYPHENS_V1)
-    | rule_bit(RuleId::HYPHEN_VARIANTS_V1)
-    | rule_bit(RuleId::LATIN_LIGATURES_V1);
+pub(crate) const STATELESS_RULES_MASK: u64 = rule_bit(RuleId::BIDI_CONTROLS)
+    | rule_bit(RuleId::DIRECTION_MARKS)
+    | rule_bit(RuleId::CONTROLS)
+    | rule_bit(RuleId::CONTROLS_EXCEPT_LF)
+    | rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF)
+    | rule_bit(RuleId::STYLED_ALPHANUMERICS)
+    | rule_bit(RuleId::WIDTH_FORMS)
+    | rule_bit(RuleId::PRIVATE_USE)
+    | rule_bit(RuleId::UNASSIGNED)
+    | rule_bit(RuleId::OBJECT_REPLACEMENTS)
+    | rule_bit(RuleId::REPLACEMENT_CHARACTERS)
+    | rule_bit(RuleId::SOFT_HYPHENS)
+    | rule_bit(RuleId::HYPHEN_VARIANTS)
+    | rule_bit(RuleId::LATIN_LIGATURES);
 
 /// Compute the bitmask of stateless rules in `active_stateless` that match `scalar`.
 ///
@@ -159,68 +156,66 @@ pub(crate) fn stateless_hits(
     if active_stateless == 0 {
         return 0;
     }
-    const CTRL_MASK: u64 = rule_bit(RuleId::CONTROLS_V1)
-        | rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1)
-        | rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1);
+    const CTRL_MASK: u64 = rule_bit(RuleId::CONTROLS)
+        | rule_bit(RuleId::CONTROLS_EXCEPT_LF)
+        | rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF);
     const CLASS_MASK: u64 = CTRL_MASK
-        | rule_bit(RuleId::BIDI_CONTROLS_V1)
-        | rule_bit(RuleId::PRIVATE_USE_V1)
-        | rule_bit(RuleId::UNASSIGNED_V1);
-    const SPECIFIC_CHAR_MASK: u64 = rule_bit(RuleId::DIRECTION_MARKS_V1)
-        | rule_bit(RuleId::SOFT_HYPHENS_V1)
-        | rule_bit(RuleId::HYPHEN_VARIANTS_V1)
-        | rule_bit(RuleId::OBJECT_REPLACEMENTS_V1)
-        | rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1);
+        | rule_bit(RuleId::BIDI_CONTROLS)
+        | rule_bit(RuleId::PRIVATE_USE)
+        | rule_bit(RuleId::UNASSIGNED);
+    const SPECIFIC_CHAR_MASK: u64 = rule_bit(RuleId::DIRECTION_MARKS)
+        | rule_bit(RuleId::SOFT_HYPHENS)
+        | rule_bit(RuleId::HYPHEN_VARIANTS)
+        | rule_bit(RuleId::OBJECT_REPLACEMENTS)
+        | rule_bit(RuleId::REPLACEMENT_CHARACTERS);
 
     let classes = facts.classes;
     let mut hits = 0u64;
 
     if (active_stateless & CLASS_MASK) != 0 && !classes.is_empty() {
         if (active_stateless & CTRL_MASK) != 0 && classes.contains(Class::Control) {
-            if (active_stateless & rule_bit(RuleId::CONTROLS_V1)) != 0 {
-                hits |= rule_bit(RuleId::CONTROLS_V1);
+            if (active_stateless & rule_bit(RuleId::CONTROLS)) != 0 {
+                hits |= rule_bit(RuleId::CONTROLS);
             }
             if scalar != '\n' {
-                if (active_stateless & rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1)) != 0 {
-                    hits |= rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1);
+                if (active_stateless & rule_bit(RuleId::CONTROLS_EXCEPT_LF)) != 0 {
+                    hits |= rule_bit(RuleId::CONTROLS_EXCEPT_LF);
                 }
-                if (active_stateless & rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)) != 0
+                if (active_stateless & rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF)) != 0
                     && scalar != '\t'
                     && scalar != '\r'
                 {
-                    hits |= rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1);
+                    hits |= rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF);
                 }
             }
         }
-        if (active_stateless & rule_bit(RuleId::BIDI_CONTROLS_V1)) != 0
+        if (active_stateless & rule_bit(RuleId::BIDI_CONTROLS)) != 0
             && classes.contains(Class::BidiControl)
             && !is_direction_mark(scalar)
         {
-            hits |= rule_bit(RuleId::BIDI_CONTROLS_V1);
+            hits |= rule_bit(RuleId::BIDI_CONTROLS);
         }
-        if (active_stateless & rule_bit(RuleId::PRIVATE_USE_V1)) != 0
+        if (active_stateless & rule_bit(RuleId::PRIVATE_USE)) != 0
             && classes.contains(Class::PrivateUse)
         {
-            hits |= rule_bit(RuleId::PRIVATE_USE_V1);
+            hits |= rule_bit(RuleId::PRIVATE_USE);
         }
-        if (active_stateless & rule_bit(RuleId::UNASSIGNED_V1)) != 0
+        if (active_stateless & rule_bit(RuleId::UNASSIGNED)) != 0
             && (classes.contains(Class::Unassigned) || classes.contains(Class::Noncharacter))
         {
-            hits |= rule_bit(RuleId::UNASSIGNED_V1);
+            hits |= rule_bit(RuleId::UNASSIGNED);
         }
     }
     if (active_stateless
-        & (SPECIFIC_CHAR_MASK
-            | rule_bit(RuleId::WIDTH_FORMS_V1)
-            | rule_bit(RuleId::LATIN_LIGATURES_V1)))
+        & (SPECIFIC_CHAR_MASK | rule_bit(RuleId::WIDTH_FORMS) | rule_bit(RuleId::LATIN_LIGATURES)))
         != 0
     {
         hits |= char_only_stateless_hits(edition, scalar, active_stateless);
     }
-    if (active_stateless & rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)) != 0
+    if (active_stateless & rule_bit(RuleId::STYLED_ALPHANUMERICS)) != 0
         && is_styled_compatibility_stateless(edition, scalar)
     {
-        hits |= rule_bit(RuleId::STYLED_ALPHANUMERICS_V1);
+        hits |= rule_bit(RuleId::STYLED_ALPHANUMERICS);
     }
 
     hits & active_stateless
@@ -241,15 +236,15 @@ pub(crate) fn emit_stateless_hit(
         classes: facts.classes,
     };
     let event = match rule {
-        RuleId::DIRECTION_MARKS_V1 | RuleId::SOFT_HYPHENS_V1 => Event::repair(span, kind, ""),
-        RuleId::HYPHEN_VARIANTS_V1 => Event::repair(span, kind, "-"),
-        RuleId::STYLED_ALPHANUMERICS_V1 => {
+        RuleId::DIRECTION_MARKS | RuleId::SOFT_HYPHENS => Event::repair(span, kind, ""),
+        RuleId::HYPHEN_VARIANTS => Event::repair(span, kind, "-"),
+        RuleId::STYLED_ALPHANUMERICS => {
             let Some(tag) = range_value(edition.tables().styled_compatibility, scalar) else {
                 return Err(Exhaustion::Internal);
             };
             Event::complete(span, MatchKind::StyledCompatibility { scalar, tag })
         }
-        RuleId::LATIN_LIGATURES_V1 => {
+        RuleId::LATIN_LIGATURES => {
             let cp = u32::from(scalar);
             let Some(&(_, letters)) = edition
                 .tables()
@@ -266,13 +261,13 @@ pub(crate) fn emit_stateless_hit(
     emit(event, acct)
 }
 
-/// Trigger predicate for `controls-except-tab-lf@1`'s stateful CR lookahead.
+/// Trigger predicate for `controls-except-tab-lf`'s stateful CR lookahead.
 #[inline]
 pub(crate) const fn controls_except_tab_lf_cr_trigger(scalar: char) -> bool {
     scalar == '\r'
 }
 
-/// 1-scalar lookahead for `U+000D` under `controls-except-tab-lf@1`: suppresses a CR that starts
+/// 1-scalar lookahead for `U+000D` under `controls-except-tab-lf`: suppresses a CR that starts
 /// a CRLF.
 #[derive(Clone, Copy)]
 pub(crate) struct ControlsExceptTabLfCrMachine {
@@ -343,13 +338,13 @@ impl RuleMachine for ControlsExceptTabLfCrMachine {
     }
 }
 
-/// Trigger predicate for `styled-alphanumerics@1`'s unit-exponent lookahead.
+/// Trigger predicate for `styled-alphanumerics`'s unit-exponent lookahead.
 #[inline]
 pub(crate) const fn styled_exponent_trigger(scalar: char) -> bool {
     matches!(scalar, '\u{00B2}' | '\u{00B3}')
 }
 
-/// 1-scalar lookahead for `U+00B2` and `U+00B3` under `styled-alphanumerics@1`.
+/// 1-scalar lookahead for `U+00B2` and `U+00B3` under `styled-alphanumerics`.
 #[derive(Clone, Copy)]
 pub(crate) struct StyledExponentMachine {
     edition: Edition,
@@ -446,7 +441,7 @@ impl RuleMachine for StyledExponentMachine {
     }
 }
 
-/// Trigger predicate for `source-controls@1`.
+/// Trigger predicate for `source-controls`.
 #[inline]
 pub(crate) const fn source_controls_trigger(scalar: char, facts: ScalarFacts) -> bool {
     facts.classes.contains(Class::Control) && !matches!(scalar, '\t' | '\n')
@@ -471,7 +466,7 @@ enum SourceCtrlState {
     },
 }
 
-/// Resumable state machine for `source-controls@1`: as `controls-except-tab-lf@1`, plus a
+/// Resumable state machine for `source-controls`: as `controls-except-tab-lf`, plus a
 /// `U+000C` FORM FEED that is the whole of its line passes.
 #[derive(Clone, Copy)]
 pub(crate) struct SourceControlsMachine {

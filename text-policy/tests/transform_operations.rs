@@ -10,7 +10,7 @@ use text_policy::{
     BomMode, Edition, Input, OperationError, Options, PolicyBuilder, PresetId, Resource,
 };
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 
 fn options() -> Options {
     Options::for_max_input(4096)
@@ -112,7 +112,7 @@ fn unexpected_invisibles_keep_justified_joiners_and_sequences() {
         remove(Selector::UnexpectedInvisibles, &text),
         format!("{kept}x")
     );
-    // Word joiners that bracket a thin space are word-joiners@1's, as in admission and review; a
+    // Word joiners that bracket a thin space are word-joiners's, as in admission and review; a
     // joiner on one side only goes.
     // A prepended concatenation mark is a visible sign, which the selector keeps.
     assert_eq!(
@@ -201,11 +201,11 @@ fn malformed_input_is_never_replaced() {
     assert_eq!(ingress.consumed_signature(), None);
 
     // `clean` records the byte-order mark its policy strips, while `transform` reads it as text.
-    let strip = text_policy::PolicyBuilder::new(Edition::U18_0_2026)
+    let strip = text_policy::PolicyBuilder::new(Edition::U18)
         .bom(text_policy::BomMode::StripEncodedSignature)
         .build()
         .unwrap();
-    let keep = text_policy::PolicyBuilder::new(Edition::U18_0_2026)
+    let keep = text_policy::PolicyBuilder::new(Edition::U18)
         .bom(text_policy::BomMode::Text)
         .build()
         .unwrap();
@@ -336,7 +336,7 @@ fn the_recipe_text_form_round_trips_and_only_its_canonical_spelling_parses() {
     );
     assert_eq!(
         format!("tx-experimental-1:{id}:replace=U+0003>").parse::<Recipe>(),
-        Err(RecipeError::Syntax { at: 42 })
+        Err(RecipeError::Syntax { at: 26 })
     );
     assert_eq!(
         Recipe::new(
@@ -346,7 +346,7 @@ fn the_recipe_text_form_round_trips_and_only_its_canonical_spelling_parses() {
         Err(RecipeError::BadReplacement)
     );
     assert_eq!(
-        "tx-experimental-1:u99.0.0-e99.0-cldr99-r1:nfkc".parse::<Recipe>(),
+        "tx-experimental-1:u99:nfkc".parse::<Recipe>(),
         Err(RecipeError::UnknownEdition)
     );
 }
@@ -354,10 +354,10 @@ fn the_recipe_text_form_round_trips_and_only_its_canonical_spelling_parses() {
 #[test]
 fn clean_admits_the_whole_proposed_text_and_keeps_the_records_apart() {
     let prose = PolicyBuilder::new(EDITION)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .build()
         .unwrap();
-    // The README's incident: U+0003 in a pasted command, which prose@1 refuses.
+    // The README's incident: U+0003 in a pasted command, which prose refuses.
     let incident = "echo hi\u{0003} && rm -rf foo\n";
     let cleaned = clean(
         &recipe(vec![Operation::Remove(scalars(&['\u{0003}']))]),
@@ -393,7 +393,7 @@ fn clean_admits_the_whole_proposed_text_and_keeps_the_records_apart() {
 #[test]
 fn clean_decodes_as_the_policy_does() {
     let stripping = PolicyBuilder::new(EDITION)
-        .preset(PresetId::LABEL_V1)
+        .preset(PresetId::LABEL)
         .bom(BomMode::StripEncodedSignature)
         .build()
         .unwrap();

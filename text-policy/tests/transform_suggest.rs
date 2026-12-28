@@ -12,7 +12,7 @@ use text_policy::{
     PresetId, Refused, Repertoire, RuleId,
 };
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 
 fn preset(preset: PresetId) -> Policy {
     PolicyBuilder::new(EDITION).preset(preset).build().unwrap()
@@ -49,7 +49,7 @@ fn scalars(list: &[char]) -> Selector {
 #[test]
 fn a_control_inside_a_line_becomes_a_space_and_one_at_a_line_start_goes() {
     let text = "Results\nThe system was tuned [1\u{3} and the effect was small.\n\u{C}Page 2\n";
-    let suggestion = suggest(&preset(PresetId::PROSE_V1), text);
+    let suggestion = suggest(&preset(PresetId::PROSE), text);
     assert_eq!(
         suggestion.added(),
         [
@@ -78,7 +78,7 @@ fn a_control_inside_a_line_becomes_a_space_and_one_at_a_line_start_goes() {
 fn every_occurrence_counts_not_only_the_violations_a_refusal_keeps() {
     let mut text: String = (0..70).map(|i| format!("\u{C}Page {i}\n")).collect();
     text.push_str("see [3\u{3} and the e\u{C}ffect\nhidden \u{202E} override\n");
-    let policy = preset(PresetId::PROSE_V1);
+    let policy = preset(PresetId::PROSE);
     let refused = refusal(&policy, &text);
     assert!(refused.is_truncated());
     assert!(
@@ -120,7 +120,7 @@ fn every_occurrence_counts_not_only_the_violations_a_refusal_keeps() {
 /// string, such as copied text, it is an invisible character like any other.
 #[test]
 fn a_leading_byte_order_mark_is_read_as_the_signature_except_before_a_shebang() {
-    let policy = preset(PresetId::SOURCE_V1)
+    let policy = preset(PresetId::SOURCE)
         .into_builder()
         .bom(BomMode::Text)
         .build()
@@ -158,7 +158,7 @@ fn a_leading_byte_order_mark_is_read_as_the_signature_except_before_a_shebang() 
 #[test]
 fn a_refused_direction_mark_is_for_a_person_to_judge() {
     let name = "\u{05D3}\u{05D5}\u{200F}\u{05D3}";
-    let suggestion = suggest(&preset(PresetId::LABEL_V1), name);
+    let suggestion = suggest(&preset(PresetId::LABEL), name);
     assert_eq!(
         suggestion.manual(),
         [Manual::DirectionMarks {
@@ -166,7 +166,7 @@ fn a_refused_direction_mark_is_for_a_person_to_judge() {
         }]
     );
     assert!(suggestion.recipe().is_none());
-    let source = preset(PresetId::SOURCE_V1);
+    let source = preset(PresetId::SOURCE);
     let suggestion = suggest(&source, &format!("let s = \"{name}\";\n"));
     assert_eq!(
         suggestion.manual(),
@@ -186,9 +186,9 @@ fn a_refused_direction_mark_is_for_a_person_to_judge() {
 /// policy admits is left alone.
 #[test]
 fn a_refused_ligature_is_spelled_as_letters() {
-    let policy = preset(PresetId::PROSE_V1)
+    let policy = preset(PresetId::PROSE)
         .into_builder()
-        .repertoire(Repertoire::packs(PackSet::single(PackId::CYRILLIC_TEXT_V1)))
+        .repertoire(Repertoire::packs(PackSet::single(PackId::CYRILLIC_TEXT)))
         .build()
         .unwrap();
     let suggestion = suggest(&policy, "\u{0434}\u{FB02}\u{0434}\u{3}x");
@@ -198,7 +198,7 @@ fn a_refused_ligature_is_spelled_as_letters() {
             .added()
             .contains(&Operation::Replace(scalars(&['\u{FB02}']), "fl".into()))
     );
-    let suggestion = suggest(&preset(PresetId::PROSE_V1), "\u{FB02}ow\u{3}x");
+    let suggestion = suggest(&preset(PresetId::PROSE), "\u{FB02}ow\u{3}x");
     assert!(suggestion.spelled().is_empty());
 }
 
@@ -206,7 +206,7 @@ fn a_refused_ligature_is_spelled_as_letters() {
 /// why, rather than a deletion it could not check.
 #[test]
 fn past_the_caps_nothing_destructive_is_suggested() {
-    let policy = preset(PresetId::PROSE_V1);
+    let policy = preset(PresetId::PROSE);
     let text = format!("{}\u{3}x\n", "a".repeat(100));
     let refused = refusal(&policy, &text);
     let suggestion = suggest_cleaning(
@@ -225,7 +225,7 @@ fn past_the_caps_nothing_destructive_is_suggested() {
 /// adds its own, and suggests nothing when it would add nothing.
 #[test]
 fn after_a_refused_cleaning_the_suggestion_adds_to_the_recipe() {
-    let policy = preset(PresetId::LABEL_V1);
+    let policy = preset(PresetId::LABEL);
     let text = "Ada  Lovelace\u{3}x";
     let options = Options::for_max_input(4096);
     let prior = Recipe::new(EDITION, vec![Operation::CollapseSpaces]).unwrap();
@@ -249,7 +249,7 @@ fn after_a_refused_cleaning_the_suggestion_adds_to_the_recipe() {
     let latin = policy
         .clone()
         .into_builder()
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
         .build()
         .unwrap();
     let cleaned = clean(&prior, &latin, "\u{0434}a  b", &options).unwrap();
@@ -268,9 +268,9 @@ fn after_a_refused_cleaning_the_suggestion_adds_to_the_recipe() {
 /// What a proposal cannot fix is what trying it still refuses, named by the refusal it gives.
 #[test]
 fn what_no_operation_fixes_is_left_in_the_trial() {
-    let policy = preset(PresetId::LABEL_V1)
+    let policy = preset(PresetId::LABEL)
         .into_builder()
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
         .build()
         .unwrap();
     let suggestion = suggest(&policy, "\u{05D3}\u{05D5}\u{202E}x");
@@ -285,15 +285,15 @@ fn what_no_operation_fixes_is_left_in_the_trial() {
     let left: Vec<_> = still.counts().map(|(subject, _)| subject).collect();
     assert!(left.contains(&text_policy::Subject::Repertoire), "{left:?}");
     assert!(
-        !left.contains(&text_policy::Subject::Rule(RuleId::BIDI_CONTROLS_V1)),
+        !left.contains(&text_policy::Subject::Rule(RuleId::BIDI_CONTROLS)),
         "{left:?}"
     );
 }
 
 /// The example in cleaning.md, as written there.
 fn paste(pasted: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let policy = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let policy = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .build()?;
     let options = Options::for_max_input(64 * 1024);
     let Admission::Refuse(refused) = policy.admit(pasted, &options)? else {
@@ -327,8 +327,8 @@ fn the_guide_example_runs() {
 /// past the violations a refusal keeps, and the scalar selector removes them on request.
 #[test]
 fn a_byte_order_mark_inside_the_text_is_a_manual_case_that_no_selector_removes() {
-    let prose = preset(PresetId::PROSE_V1);
-    let source = preset(PresetId::SOURCE_V1);
+    let prose = preset(PresetId::PROSE);
+    let source = preset(PresetId::SOURCE);
     for (policy, text) in [
         (&prose, "a\u{FEFF}b".to_owned()),
         (&source, "pay\u{200C}pal c\u{FEFF}d".to_owned()),
@@ -420,9 +420,9 @@ fn unresolved_spellings_are_manual_cases_that_no_selector_removes() {
     let sinhala = "\u{0DB1}\u{0DD0}\u{200C}\u{200C}\u{0D9F}\u{0DD9} ";
     let all = [pair, telugu, chillu, olck, sinhala].concat();
     for policy in [
-        preset(PresetId::PROSE_V1),
-        preset(PresetId::LABEL_V1),
-        preset(PresetId::SOURCE_V1),
+        preset(PresetId::PROSE),
+        preset(PresetId::LABEL),
+        preset(PresetId::SOURCE),
     ] {
         for text in [
             all.clone(),
@@ -465,13 +465,13 @@ fn unresolved_spellings_are_manual_cases_that_no_selector_removes() {
     }
 }
 
-/// Under `source@1`, which repairs nothing, suggested cleaning removes a non-joiner after a virama
-/// at the end of a word, as `prose@1` and `label@1` do, through the selector that leaves the
+/// Under `source`, which repairs nothing, suggested cleaning removes a non-joiner after a virama
+/// at the end of a word, as `prose` and `label` do, through the selector that leaves the
 /// unresolved spellings: beside all five of them it takes only the word-final ones, also past the
 /// 64 places a refusal keeps, and the five stay for a person.
 #[test]
 fn suggested_cleaning_removes_a_word_final_virama_non_joiner_and_nothing_unresolved() {
-    let source = preset(PresetId::SOURCE_V1);
+    let source = preset(PresetId::SOURCE);
     let options = Options::for_max_input(1 << 20);
     let kannada = "\u{0C86}\u{0CAB}\u{0CCD}\u{200C} ";
     let plain = "\u{0C86}\u{0CAB}\u{0CCD} ";
@@ -522,7 +522,7 @@ fn suggested_cleaning_removes_a_word_final_virama_non_joiner_and_nothing_unresol
 /// leaves it, and the cleaned text passes.
 #[test]
 fn a_documented_indic_joiner_survives_suggested_cleaning() {
-    let source = preset(PresetId::SOURCE_V1);
+    let source = preset(PresetId::SOURCE);
     for spelling in [
         "\u{0930}\u{200D}\u{094D}\u{092F}",
         "\u{0D15}\u{200C}\u{0D4D}\u{0D30}",
@@ -546,14 +546,14 @@ fn a_documented_indic_joiner_survives_suggested_cleaning() {
     }
 }
 
-/// A suggestion never changes a character the policy accepts. `source@1` accepts a form feed
+/// A suggestion never changes a character the policy accepts. `source` accepts a form feed
 /// alone on its line, a page break, and refuses one beside text; a selector takes every
 /// occurrence, so the recipe leaves the form feed to be changed by hand at the refused place,
 /// and still fixes the rest. A policy that refuses every form feed still gets the selector.
 #[test]
 fn a_scalar_the_policy_accepts_elsewhere_is_left_to_a_person() {
     let text = "int a;\n\u{C}\nint b;\n\u{C}\nint c;\n\u{C}x\u{1B}\n";
-    let suggestion = suggest(&preset(PresetId::SOURCE_V1), text);
+    let suggestion = suggest(&preset(PresetId::SOURCE), text);
     assert_eq!(
         suggestion.manual(),
         [Manual::AcceptedElsewhere { scalar: '\u{C}' }]
@@ -562,7 +562,7 @@ fn a_scalar_the_policy_accepts_elsewhere_is_left_to_a_person() {
         suggestion.added(),
         [Operation::Remove(scalars(&['\u{1B}']))]
     );
-    let every = suggest(&preset(PresetId::PROSE_V1), text);
+    let every = suggest(&preset(PresetId::PROSE), text);
     assert!(every.manual().is_empty(), "{:?}", every.manual());
     assert_eq!(
         every.added(),
@@ -573,7 +573,7 @@ fn a_scalar_the_policy_accepts_elsewhere_is_left_to_a_person() {
 #[test]
 fn c1_controls_offer_per_code_page_manual_choices_without_auto_repair() {
     let text = "Syst\u{008A}me International d'Unit\u{0082}s\u{0085}\u{009E}";
-    let suggestion = suggest(&preset(PresetId::PROSE_V1), text);
+    let suggestion = suggest(&preset(PresetId::PROSE), text);
     assert!(
         suggestion.recipe().is_none(),
         "C1 controls must not be auto-repaired: {:?}",
@@ -604,7 +604,7 @@ fn c1_controls_offer_per_code_page_manual_choices_without_auto_repair() {
     );
 
     // Unassigned byte in Windows-1252 (0x8D) is listed as unmapped there and mapped in CP850.
-    let gap = suggest(&preset(PresetId::PROSE_V1), "a\u{008D}b");
+    let gap = suggest(&preset(PresetId::PROSE), "a\u{008D}b");
     assert_eq!(gap.code_page_choices()[0].unmapped(), ['\u{008D}']);
     assert!(gap.code_page_choices()[0].mappings().is_empty());
     assert_eq!(
@@ -618,17 +618,17 @@ fn arabic_presentation_forms_under_arabic_script_suggest_nfkc_and_name_the_scala
     use text_policy::{PackId, Repertoire};
 
     let options = Options::for_max_input(4096);
-    for preset_id in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
-        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+    for preset_id in [PresetId::PROSE, PresetId::LABEL] {
+        let policy = PolicyBuilder::new(Edition::U18)
             .preset(preset_id)
-            .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT_V1.into()))
+            .repertoire(Repertoire::packs(PackId::ARABIC_SCRIPT.into()))
             .build()
             .unwrap();
         for sample in ["\u{FEE0}", "\u{FEF9}", "\u{FE8D}\u{FEDF}"] {
             let Admission::Refuse(refused) = policy.admit(sample, &options).unwrap() else {
                 panic!("{preset_id} unexpectedly passed {sample:?}");
             };
-            let findings = refused.findings(Edition::U18_0_2026);
+            let findings = refused.findings(Edition::U18);
             assert!(
                 findings.get(0).unwrap().name().is_some(),
                 "expected scalar name for {sample:?}"
@@ -647,10 +647,10 @@ fn arabic_presentation_forms_under_arabic_script_suggest_nfkc_and_name_the_scala
         }
     }
 
-    // Without arabic-script@1, an Arabic Presentation Form does not blindly suggest NFKC.
-    let latin = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    // Without arabic-script, an Arabic Presentation Form does not blindly suggest NFKC.
+    let latin = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
     let Admission::Refuse(refused) = latin.admit("\u{FEE0}", &options).unwrap() else {

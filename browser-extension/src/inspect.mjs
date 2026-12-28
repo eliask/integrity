@@ -1,5 +1,5 @@
 /**
- * Check a piece of text with text-policy's `review@1` classification, the one the command line
+ * Check a piece of text with text-policy's `review` classification, the one the command line
  * and the debugger use too, and count the scripts it is written in.
  *
  * The review decides everything about the text: which places warn (classes 1 to 4), which are
@@ -21,7 +21,7 @@
  * The Unicode edition every check uses. The packaged engine is built with only this edition
  * (EDITION_FEATURES in scripts/build-extension.py).
  */
-export const EDITION = "u18.0.0-e18.0-cldr49-r1";
+export const EDITION = "u18.0r1";
 /** The inspection result format this inspector reads; it refuses a binding that reads another. */
 export const INSPECTION_FORMAT = "inspection-experimental-3";
 /** Longest text checked, in UTF-16 code units: 1 MiB of UTF-16 storage. */
@@ -50,7 +50,7 @@ export function createInspector(tp, options = {}) {
     throw new Error(`the engine does not install edition ${EDITION}`);
   }
 
-  // What each review@1 reason means and what to do about it, in the catalogue's plain words.
+  // What each review reason means and what to do about it, in the catalogue's plain words.
   const explanations = Object.freeze(
     Object.fromEntries(
       tp.catalogue().review_reasons.map((reason) => [

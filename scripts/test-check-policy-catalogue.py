@@ -78,7 +78,7 @@ class PolicyCatalogueTests(unittest.TestCase):
                 "write a sentence",
             )
             rejects('id = "limit:max"', 'id = "limit:maximum"', "reasons: expected the IDs")
-            rejects('id = "tab"\n', 'id = "tabs"\n', "review_reasons: expected the IDs")
+            rejects('id = "review:tab"\n', 'id = "review:tabs"\n', "review_reasons: expected the IDs")
             rejects('[[units]]\nid = "utf16"', '[[units]]\nid = "utf-16"', "units: expected the IDs")
 
             # 4. Labels shown side by side must read differently
@@ -114,12 +114,12 @@ class PolicyCatalogueTests(unittest.TestCase):
 
             # 6. The field table lists exactly the rules the presets in policy.rs select
             policy_file = tmp_root / "text-policy/src/policy.rs"
-            tag_payloads = "    (RuleId::TAG_PAYLOADS_V1, Action::Reject),\n"
+            tag_payloads = "    (RuleId::TAG_PAYLOADS, Action::Reject),\n"
             self.assertIn(tag_payloads, policy_file.read_text(encoding="utf-8"))
             policy_file.write_text(
                 policy_file.read_text(encoding="utf-8").replace(
                     tag_payloads,
-                    "    (RuleId::EMOJI_V1, Action::Reject),\n" + tag_payloads,
+                    "    (RuleId::EMOJI, Action::Reject),\n" + tag_payloads,
                     1,
                 ),
                 encoding="utf-8",
@@ -158,8 +158,8 @@ class CoverageTests(unittest.TestCase):
     FILES = [
         "text-policy/catalogue.toml",
         "text-policy/coverage/dispositions.toml",
-        "text-policy/coverage/u18.0.0-e18.0-cldr49-r1/inventory.json",
-        "text-policy/coverage/u18.0.0-e18.0-cldr49-r1/audit.md",
+        "text-policy/coverage/u18.0r1/inventory.json",
+        "text-policy/coverage/u18.0r1/audit.md",
     ]
 
     def copy(self, tmp_root):
@@ -209,6 +209,35 @@ class CoverageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "now inspectable"):
                 MOD.validate_coverage(tmp_root)
 
+
+
+
+class ReservedNameTests(unittest.TestCase):
+    def test_valid_catalogue_passes(self):
+        MOD.check_definition_names({"prose@1"}, {"latin-text@1"}, {"emoji@1"}, ["review:emoji"], ["limit:max"])
+
+    def test_rejects_reserved_and_colliding_names(self):
+        bad_cases = [
+            ({"prose@1"}, {"latin-text@1"}, {"u2212@1"}, ["review:a"], [], "scalar span"),
+            ({"prose@1"}, {"latin-text@1"}, {"u0a@1"}, ["review:a"], [], "scalar span"),
+            ({"prose@1"}, {"latin-text@1"}, {"bytes@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"scalars@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"utf16@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"graphemes@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"bom@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"any@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"tp2@1"}, ["review:a"], [], "policy marker"),
+            ({"prose@1"}, {"latin-text@1"}, {"kind:foo@1"}, ["review:a"], [], "kind: prefix"),
+            ({"prose@1"}, {"latin-text@1"}, {"emoji"}, ["review:a"], [], "exact name@N"),
+            ({"prose@1"}, {"latin-text@1"}, {"emoji@0"}, ["review:a"], [], "exact name@N"),
+            ({"prose@1"}, {"prose@1"}, {"emoji@1"}, ["review:a"], [], "presets and packs share"),
+            ({"prose@1"}, {"latin-text@1"}, {"emoji@1"}, ["emoji@1"], [], "review: prefix"),
+            ({"prose@1"}, {"latin-text@1"}, {"emoji@1"}, ["review:emoji"], ["emoji@1"], "rules and reasons share"),
+        ]
+        for presets, packs, rules, review_ids, reason_ids, pattern in bad_cases:
+            with self.subTest(pattern=pattern, rules=rules, review_ids=review_ids):
+                with self.assertRaisesRegex(ValueError, pattern):
+                    MOD.check_definition_names(presets, packs, rules, review_ids, reason_ids)
 
 if __name__ == "__main__":
     unittest.main()

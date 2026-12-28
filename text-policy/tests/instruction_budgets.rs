@@ -31,7 +31,7 @@ use text_policy::{
     RuleId,
 };
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 const WORKER_ENV: &str = "INTEGRITY_BUDGET_WORKER";
 const RATIO_WORKER_ENV: &str = "INTEGRITY_RATIO_WORKER";
 const CALLGRIND_TIMEOUT: Duration = Duration::from_secs(120);
@@ -96,7 +96,7 @@ static ALLOCATOR: Counting = Counting;
 
 fn prose_policy() -> Policy {
     PolicyBuilder::new(EDITION)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap()
@@ -104,8 +104,8 @@ fn prose_policy() -> Policy {
 
 fn label_policy() -> Policy {
     PolicyBuilder::new(EDITION)
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
         .build()
         .unwrap()
 }
@@ -115,7 +115,7 @@ fn matching_admit_policy() -> Policy {
     for rule in REVIEW_RULES {
         b = b.action(rule, Action::Reject);
     }
-    b.action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject)
+    b.action(RuleId::CONTROLS_EXCEPT_LF, Action::Reject)
         .build()
         .unwrap()
 }
@@ -210,21 +210,21 @@ fn flores_slice(files: &[&str], per_file_limit: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-const CUSTOM_TP1_PIN: &str = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..200,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:8012f16765137f0e";
+const CUSTOM_TP1_PIN: &str = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..200,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:67980573bb80934d";
 
 fn custom_policy_a() -> Policy {
     PolicyBuilder::new(EDITION)
-        .preset(PresetId::PROSE_V1)
-        .action(RuleId::EMOJI_V1, Action::Reject)
+        .preset(PresetId::PROSE)
+        .action(RuleId::EMOJI, Action::Reject)
         .build()
         .unwrap()
 }
 
 fn custom_policy_b() -> Policy {
     PolicyBuilder::new(EDITION)
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
-        .action(RuleId::EMOJI_V1, Action::Reject)
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
+        .action(RuleId::EMOJI, Action::Reject)
         .build()
         .unwrap()
 }

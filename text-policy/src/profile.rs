@@ -138,16 +138,16 @@ impl fmt::Display for BuildError {
 impl std::error::Error for BuildError {}
 
 pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 10] = [
-    RuleId::CR_V1,
-    RuleId::SOFT_HYPHENS_V1,
-    RuleId::DIRECTION_MARKS_V1,
-    RuleId::PASTE_DEBRIS_V1,
-    RuleId::WORD_JOINERS_V1,
-    RuleId::SPACE_VARIANTS_V1,
-    RuleId::HYPHEN_VARIANTS_V1,
-    RuleId::LINE_END_WHITESPACE_V1,
-    RuleId::OUTER_WHITESPACE_V1,
-    RuleId::LATIN_LIGATURES_V1,
+    RuleId::CR,
+    RuleId::SOFT_HYPHENS,
+    RuleId::DIRECTION_MARKS,
+    RuleId::PASTE_DEBRIS,
+    RuleId::WORD_JOINERS,
+    RuleId::SPACE_VARIANTS,
+    RuleId::HYPHEN_VARIANTS,
+    RuleId::LINE_END_WHITESPACE,
+    RuleId::OUTER_WHITESPACE,
+    RuleId::LATIN_LIGATURES,
 ];
 
 // The preliminary passes are every repairable rule but NFC, in descriptor repair priority, and
@@ -170,12 +170,12 @@ const _: () = {
         passes = rest;
     }
     assert!(matches!(
-        RuleId::NON_NFC_V1.descriptor().repair_priority(),
+        RuleId::NON_NFC.descriptor().repair_priority(),
         Some(p) if p as usize == PRELIMINARY_REPAIR_ORDER.len() + 1
     ));
 };
 
-/// Every matcher in `core@1` priority order: each catalogue rule at its descriptor's priority
+/// Every matcher in `core` priority order: each catalogue rule at its descriptor's priority
 /// and the repertoire at its own.
 const ALL_MATCHERS: [PolicyMatcher; RuleId::ALL.len() + 1] = {
     let mut priorities = [PolicyMatcher::REPERTOIRE_MATCHER_PRIORITY; RuleId::ALL.len() + 1];
@@ -449,16 +449,16 @@ impl CompiledPlan {
         {
             use crate::PresetId;
             use std::sync::OnceLock;
-            if edition == Edition::U18_0_2026 && repertoire.is_unrestricted() {
+            if edition == Edition::U18 && repertoire.is_unrestricted() {
                 static LABEL_PLAN: OnceLock<CompiledPlan> = OnceLock::new();
                 static PROSE_PLAN: OnceLock<CompiledPlan> = OnceLock::new();
                 static SOURCE_PLAN: OnceLock<CompiledPlan> = OnceLock::new();
-                let slot = if *rules == PresetId::LABEL_V1.table() {
-                    Some((&LABEL_PLAN, PresetId::LABEL_V1))
-                } else if *rules == PresetId::PROSE_V1.table() {
-                    Some((&PROSE_PLAN, PresetId::PROSE_V1))
-                } else if *rules == PresetId::SOURCE_V1.table() {
-                    Some((&SOURCE_PLAN, PresetId::SOURCE_V1))
+                let slot = if *rules == PresetId::LABEL.table() {
+                    Some((&LABEL_PLAN, PresetId::LABEL))
+                } else if *rules == PresetId::PROSE.table() {
+                    Some((&PROSE_PLAN, PresetId::PROSE))
+                } else if *rules == PresetId::SOURCE.table() {
+                    Some((&SOURCE_PLAN, PresetId::SOURCE))
                 } else {
                     None
                 };
@@ -576,7 +576,7 @@ impl CompiledPlan {
                 prelim_repairs_len += 1;
             }
         }
-        let repair_nfc = repairs[usize::from(RuleId::NON_NFC_V1.matcher_priority() - 1)];
+        let repair_nfc = repairs[usize::from(RuleId::NON_NFC.matcher_priority() - 1)];
 
         let mut candidate_matchers = [None; ALL_MATCHERS.len()];
         let mut candidate_matchers_len = 0usize;
@@ -588,10 +588,7 @@ impl CompiledPlan {
         for (slot, &matcher) in ALL_MATCHERS.iter().enumerate() {
             let is_reject = rejects[slot];
             let is_postcondition = repairs[slot]
-                && !matches!(
-                    matcher,
-                    PolicyMatcher::Rule(RuleId::CR_V1 | RuleId::NON_NFC_V1)
-                );
+                && !matches!(matcher, PolicyMatcher::Rule(RuleId::CR | RuleId::NON_NFC));
             if is_reject {
                 let cm = CompiledMatcher {
                     matcher,
@@ -794,7 +791,7 @@ mod tests {
         let mut matches = Vec::new();
         let mut acct = crate::accounting::Accounting::new(None);
         crate::matchers::run(
-            Edition::U18_0_2026,
+            Edition::U18,
             text,
             crate::matchers::Start::Input,
             crate::matchers::Matcher::Rule(rule),
@@ -820,7 +817,7 @@ mod tests {
     ))]
     fn clusters(text: &str) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
-        Edition::U18_0_2026
+        Edition::U18
             .unicode()
             .grapheme_clusters(text, true, |start, cluster| {
                 ranges.push(start..start + cluster.len());
@@ -958,7 +955,7 @@ mod tests {
             .copied()
             .filter(|rule| rule.descriptor().is_repairable())
         {
-            let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            let profile = PolicyBuilder::new(Edition::U18)
                 .repertoire(Repertoire::unrestricted())
                 .action(rule, Action::Repair)
                 .build()
@@ -1045,12 +1042,9 @@ mod tests {
         };
         for _ in 0..2048 {
             let input: String = (0..next(12)).map(|_| pieces[next(pieces.len())]).collect();
-            let mut builder = PolicyBuilder::new(Edition::U18_0_2026);
+            let mut builder = PolicyBuilder::new(Edition::U18);
             let mut has_repertoire = false;
-            for &rule in RuleId::ALL
-                .iter()
-                .filter(|&&rule| rule != RuleId::NON_NFC_V1)
-            {
+            for &rule in RuleId::ALL.iter().filter(|&&rule| rule != RuleId::NON_NFC) {
                 builder = match next(5) {
                     0 => builder.action(rule, Action::Reject),
                     1 | 2 if rule.descriptor().is_repairable() => {
@@ -1061,7 +1055,7 @@ mod tests {
             }
             if next(5) == 0 {
                 has_repertoire = true;
-                builder = builder.repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()));
+                builder = builder.repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()));
             }
             if !has_repertoire {
                 builder = builder.repertoire(Repertoire::unrestricted());
@@ -1097,7 +1091,7 @@ mod tests {
             }
 
             let with = builder
-                .action(RuleId::NON_NFC_V1, Action::Repair)
+                .action(RuleId::NON_NFC, Action::Repair)
                 .build()
                 .unwrap();
             let options = FULL
@@ -1144,19 +1138,19 @@ mod tests {
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     #[test]
     fn a_repaired_rule_matching_the_output_refuses_with_still_matches() {
-        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        let policy = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
-            .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::PASTE_DEBRIS, Action::Repair)
+            .action(RuleId::NON_NFC, Action::Repair)
             .build()
             .unwrap();
-        // Before NFC, U+0303 has Thai in its Script_Extensions, so paste-debris@1 keeps the
+        // Before NFC, U+0303 has Thai in its Script_Extensions, so paste-debris keeps the
         // U+200B before U+0E01. NFC makes U+00E3, which does not, so the output still matches.
         let Admission::Refuse(refused) = policy
             .admit("a\u{0303}\u{200B}\u{0E01}", &Options::for_max_input(64))
             .unwrap()
         else {
-            panic!("the output still matching paste-debris@1 passed");
+            panic!("the output still matching paste-debris passed");
         };
         assert_eq!(refused.at(), CheckPoint::Output);
         assert_eq!(refused.total(), 1);
@@ -1166,7 +1160,7 @@ mod tests {
         assert_eq!(
             *violation.reason(),
             Reason::RepairConflict {
-                id: RuleId::PASTE_DEBRIS_V1,
+                id: RuleId::PASTE_DEBRIS,
                 cause: ConflictCause::StillMatches,
             }
         );
@@ -1180,8 +1174,8 @@ mod tests {
     ))]
     #[test]
     fn compiled_plan_tracks_every_matcher_in_priority_order() {
-        let mut builder = PolicyBuilder::new(Edition::U18_0_2026)
-            .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()));
+        let mut builder = PolicyBuilder::new(Edition::U18)
+            .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()));
         for &rule in RuleId::ALL {
             builder = builder.action(rule, Action::Reject);
         }
@@ -1199,27 +1193,27 @@ mod tests {
     fn a_disabled_feature_error_names_the_feature_and_the_id() {
         let disabled = super::BuildError::FeatureDisabled {
             feature: "emoji-data",
-            id: "emoji@1",
+            id: "emoji",
         };
-        assert_eq!(disabled.disabled_feature(), Some(("emoji-data", "emoji@1")));
+        assert_eq!(disabled.disabled_feature(), Some(("emoji-data", "emoji")));
         assert_eq!(super::BuildError::EmptyPacks.disabled_feature(), None);
     }
 
     #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
     #[test]
     fn plan_cache_reuses_entries_stays_bounded_and_is_thread_safe() {
-        let ed = Edition::U18_0_2026;
+        let ed = Edition::U18;
         let opts = Options::for_max_input(256);
 
         // Reuse across identical (rules, repertoire), even with different limits and BOM.
         let p1 = PolicyBuilder::new(ed)
-            .preset(crate::PresetId::PROSE_V1)
-            .action(RuleId::EMOJI_V1, Action::Reject)
+            .preset(crate::PresetId::PROSE)
+            .action(RuleId::EMOJI, Action::Reject)
             .build()
             .unwrap();
         let p2 = PolicyBuilder::new(ed)
-            .preset(crate::PresetId::PROSE_V1)
-            .action(RuleId::EMOJI_V1, Action::Reject)
+            .preset(crate::PresetId::PROSE)
+            .action(RuleId::EMOJI, Action::Reject)
             .bom(BomMode::StripEncodedSignature)
             .limit(
                 Unit::Bytes,
@@ -1306,7 +1300,7 @@ mod tests {
             enabled_all |= super::prelim_bit(rule);
         }
         assert_ne!(enabled_all, 0);
-        let edition = crate::Edition::U18_0_2026;
+        let edition = crate::Edition::U18;
         for byte in 0u8..128 {
             let scalar = char::from(byte);
             let facts = super::ScalarFacts::of(edition, scalar);

@@ -65,7 +65,7 @@ pub struct PresetText {
     pub title: &'static str,
     pub summary: &'static str,
     pub description: &'static str,
-    /// The byte-order-mark handling this preset sets (`StripEncodedSignature` for `source@1`).
+    /// The byte-order-mark handling this preset sets (`StripEncodedSignature` for `source`).
     pub bom: BomMode,
     /// The rules this preset sets, in ASCII ID order. Every other rule permits.
     pub rules: &'static [(RuleId, Action)],
@@ -87,7 +87,7 @@ pub struct PackText {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Explanation {
-    /// The reason's stable ID: a rule ID, a `kind:member` reason ID or a `review@1` reason.
+    /// The reason's stable ID: a rule ID, a `kind:member` reason ID or a `review` reason.
     pub id: &'static str,
     /// What was found, in one sentence.
     pub explanation: &'static str,
@@ -162,7 +162,7 @@ pub fn check(check: Check) -> &'static CheckText {
     &text::CHECKS[check as usize]
 }
 
-/// A `review@1` reason's explanation. Its short heading is [`review::Reason::label`].
+/// A `review` reason's explanation. Its short heading is [`review::Reason::label`].
 #[allow(clippy::indexing_slicing)]
 pub fn review_reason(reason: review::Reason) -> &'static Explanation {
     &text::REVIEW_REASONS[reason as usize]
@@ -317,11 +317,11 @@ pub fn reason_id(reason: &Reason) -> &'static str {
 }
 
 /// The explanation of any ID this catalogue explains: a rule, a `kind:member` reason or a
-/// `review@1` reason. `None` for an ID it does not know, such as one from a later release: show
-/// the ID as it is.
+/// `review` reason (prefixed with `review:`). `None` for an ID it does not know, such as one from
+/// a later release: show the ID as it is.
 pub fn explain(id: &str) -> Option<Explanation> {
-    if let Some(rule) = text::RULES.iter().find(|rule| rule.id == id) {
-        return Some(rule.explanation());
+    if let Some(id) = RuleId::from_id(id) {
+        return Some(rule(id).explanation());
     }
     text::REASONS
         .iter()
@@ -334,7 +334,7 @@ pub fn explain(id: &str) -> Option<Explanation> {
 ///
 /// `{"checks":[{"explanation","id","title"}],"editions":[{"digest","id"}],
 /// "packs":[{"description","id","short_label","summary","title"}],
-/// "presets":[{"bom","description","id","rules":{"cr@1":"repair",...},"summary","title"}],
+/// "presets":[{"bom","description","id","rules":{"cr":"repair",...},"summary","title"}],
 /// "reasons":[{"explanation","found","id","next_step","noun"}],"review_reasons":[{"class",
 /// "explanation","found","id","label","next_step","noun"}],"rules":[{"can_repair",
 /// "content_label"?,"description","found","id","next_step","noun","repair_effect"?,"summary",
@@ -501,12 +501,9 @@ mod tests {
             assert_eq!(preset(id).bom, id.bom());
             assert_eq!(preset(id).rules, id.expansion());
         }
-        assert_eq!(
-            preset(PresetId::SOURCE_V1).bom,
-            BomMode::StripEncodedSignature
-        );
-        assert_eq!(preset(PresetId::PROSE_V1).bom, BomMode::Text);
-        assert_eq!(preset(PresetId::LABEL_V1).bom, BomMode::Text);
+        assert_eq!(preset(PresetId::SOURCE).bom, BomMode::StripEncodedSignature);
+        assert_eq!(preset(PresetId::PROSE).bom, BomMode::Text);
+        assert_eq!(preset(PresetId::LABEL).bom, BomMode::Text);
         for &id in PackId::ALL {
             assert_eq!(pack(id).id, id.as_str());
         }
@@ -525,11 +522,40 @@ mod tests {
     fn explain_finds_rules_reasons_and_review_reasons() {
         assert_eq!(
             explain("bidi-controls@1").unwrap().next_step,
-            rule(RuleId::BIDI_CONTROLS_V1).next_step
+            rule(RuleId::BIDI_CONTROLS).next_step
         );
+        assert_eq!(explain("bidi-controls"), None);
         assert_eq!(explain("limit:max").unwrap().id, "limit:max");
-        assert_eq!(explain("tag-payload").unwrap().id, "tag-payload");
+        assert_eq!(
+            explain("review:tag-payload").unwrap().id,
+            "review:tag-payload"
+        );
+        assert_eq!(explain("tag-payload"), None);
         assert_eq!(explain("cr@2"), None);
+        assert_eq!(explain("cr"), None);
+        // The seven names that previously collided between rules and review reasons stay distinct.
+        for (rule_id, review_id) in [
+            (RuleId::EMOJI, review::Reason::Emoji),
+            (RuleId::EXCESSIVE_MARKS, review::Reason::ExcessiveMarks),
+            (
+                RuleId::LINE_END_WHITESPACE,
+                review::Reason::LineEndWhitespace,
+            ),
+            (RuleId::OUTER_WHITESPACE, review::Reason::OuterWhitespace),
+            (RuleId::PRIVATE_USE, review::Reason::PrivateUse),
+            (RuleId::REPEATED_SPACES, review::Reason::RepeatedSpaces),
+            (RuleId::UNASSIGNED, review::Reason::Unassigned),
+        ] {
+            assert_eq!(
+                explain(rule_id.as_str()).unwrap().explanation,
+                rule(rule_id).summary
+            );
+            assert_eq!(explain(review_id.id()).unwrap().id, review_id.id());
+            assert_eq!(
+                explain(review_id.id()).unwrap().explanation,
+                review_reason(review_id).explanation
+            );
+        }
         // Every entry carries the phrases an application builds its own sentence from.
         let invisible = explain("invisibles@1").unwrap();
         assert_eq!(
@@ -560,7 +586,7 @@ mod tests {
     fn reason_id_matches_catalogue_reason() {
         let cases = [
             Reason::Rule {
-                id: RuleId::BIDI_CONTROLS_V1,
+                id: RuleId::BIDI_CONTROLS,
                 kind: MatchKind::TagPayload,
             },
             Reason::OutsideRepertoire {
@@ -576,11 +602,11 @@ mod tests {
                 kind: MatchKind::TagPayload,
             },
             Reason::RepairConflict {
-                id: RuleId::LINE_END_WHITESPACE_V1,
+                id: RuleId::LINE_END_WHITESPACE,
                 cause: ConflictCause::StillMatches,
             },
             Reason::RepairConflict {
-                id: RuleId::LINE_END_WHITESPACE_V1,
+                id: RuleId::LINE_END_WHITESPACE,
                 cause: ConflictCause::ChangesGraphemeSegmentation,
             },
             Reason::Limit {

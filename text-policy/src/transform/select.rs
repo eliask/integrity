@@ -44,7 +44,7 @@ pub(super) fn select(
                 edition,
                 text,
                 start,
-                Matcher::Rule(RuleId::INVISIBLES_V1),
+                Matcher::Rule(RuleId::INVISIBLES),
                 acct,
                 |event, acct| match event {
                     // A U+FEFF inside the text can be an old no-break space or a signature left

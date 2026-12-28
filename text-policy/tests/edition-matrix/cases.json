@@ -1,7 +1,7 @@
 {
   "editions": {
-    "real": "u18.0.0-e18.0-cldr49-r1",
-    "fixture": "u18.0.0-e18.0-cldr49-r99"
+    "real": "u18.0r1",
+    "fixture": "u18.0r99"
   },
   "installations": {
     "r1": {
@@ -42,44 +42,44 @@
   },
   "specs": {
     "prose-any": {
-      "preset": "prose@1",
+      "preset": "prose",
       "repertoire": "any",
       "actions": "-",
       "limits": "-",
       "bom": "text"
     },
     "prose-latin": {
-      "preset": "prose@1",
-      "repertoire": "latin-text@1",
+      "preset": "prose",
+      "repertoire": "latin-text",
       "actions": "-",
       "limits": "-",
       "bom": "text"
     },
     "label-any": {
-      "preset": "label@1",
+      "preset": "label",
       "repertoire": "any",
       "actions": "-",
       "limits": "graphemes:-:64",
       "bom": "strip"
     },
     "label-greek": {
-      "preset": "label@1",
-      "repertoire": "greek-text@1",
+      "preset": "label",
+      "repertoire": "greek-text",
       "actions": "-",
       "limits": "-",
       "bom": "text"
     },
     "custom": {
       "preset": "-",
-      "repertoire": "cyrillic-text@1,latin-text@1",
-      "actions": "emoji@1=reject,mixed-script-words@1=reject,outer-whitespace@1=repair,repeated-spaces@1=reject,unassigned@1=reject",
+      "repertoire": "cyrillic-text,latin-text",
+      "actions": "emoji=reject,mixed-script-words=reject,outer-whitespace=repair,repeated-spaces=reject,unassigned=reject",
       "limits": "bytes:1:-",
       "bom": "text"
     },
     "minimal": {
       "preset": "-",
-      "repertoire": "latin-text@1",
-      "actions": "mixed-script-words@1=reject,non-nfc@1=repair,unassigned@1=reject",
+      "repertoire": "latin-text",
+      "actions": "mixed-script-words=reject,non-nfc=repair,unassigned=reject",
       "limits": "-",
       "bom": "text"
     }
@@ -341,7 +341,7 @@
   ],
   "debugger": {
     "text": "p\u0430ypal \ua7de",
-    "edit_rule": "repeated-spaces@1",
+    "edit_rule": "repeated-spaces",
     "characters": {
       "real": [
         [

@@ -86,13 +86,13 @@ fuzz_target!(|data: &[u8]| {
     static STRIP_POLICY: std::sync::OnceLock<text_policy::Policy> = std::sync::OnceLock::new();
     let policy = match bom {
         BomMode::Text => TEXT_POLICY.get_or_init(|| {
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .bom(BomMode::Text)
                 .build()
                 .expect("permit-all text policy builds")
         }),
         BomMode::StripEncodedSignature => STRIP_POLICY.get_or_init(|| {
-            PolicyBuilder::new(Edition::U18_0_2026)
+            PolicyBuilder::new(Edition::U18)
                 .bom(BomMode::StripEncodedSignature)
                 .build()
                 .expect("permit-all strip policy builds")

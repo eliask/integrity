@@ -431,7 +431,7 @@ export function createPolicyPanelView(target, callbacks = {}) {
         return;
       }
 
-      // 1. Named field profiles selector (`prose@1` / `label@1`)
+      // 1. Named field profiles selector (`prose` / `label`)
       const activeField =
         panel.fields?.find((f) => f.selected) ??
         ({

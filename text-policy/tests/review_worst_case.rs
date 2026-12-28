@@ -1,4 +1,4 @@
-//! Bounded native `review@1` worst-case and delayed-snapshot regression tests.
+//! Bounded native `review` worst-case and delayed-snapshot regression tests.
 //!
 //! Covers all 18 input classes from `browser-extension/tests/worst-case.mjs` (the 14 shared
 //! repeated-unit classes plus its 4 many-character classes) up to the extension's 524,288 UTF-16
@@ -23,7 +23,7 @@ use text_policy::inspection::review::{
 };
 use text_policy::{Edition, Input, Options};
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 const MAX_UNITS: usize = 524_288;
 const SHOWN: usize = 64;
 
@@ -222,38 +222,47 @@ const CLASSES: [ClassSpec; 18] = [
 
 /// Verbatim `AT_CAP` expectations from `browser-extension/tests/worst-case.mjs`.
 const AT_CAP: [(&str, &str); 18] = [
-    ("mark-run", "attention excessive-marks=1"),
-    ("unsorted-marks", "attention excessive-marks=1"),
-    ("zwsp-every-char", "attention zero-width-space=524288"),
-    ("nbsp-repairs", "clear space-variant=262144"),
-    ("crlf-lines", "clear line-ending=174762"),
+    ("mark-run", "attention review:excessive-marks=1"),
+    ("unsorted-marks", "attention review:excessive-marks=1"),
+    (
+        "zwsp-every-char",
+        "attention review:zero-width-space=524288",
+    ),
+    ("nbsp-repairs", "clear review:space-variant=262144"),
+    ("crlf-lines", "clear review:line-ending=174762"),
     (
         "trailing-spaces",
-        "clear outer-whitespace=1 line-end-whitespace=174761",
+        "clear review:outer-whitespace=1 review:line-end-whitespace=174761",
     ),
-    ("mixed-script-word", "attention mixed-script-word=1"),
-    ("rlo-runs", "attention direction-override=262144"),
-    ("emoji-zwj-chain", "attention joiner=174762 emoji=174762"),
-    ("tag-run", "attention tag-payload=1"),
-    ("decomposed-e", "clear not-nfc=174762 outer-whitespace=1"),
-    ("hangul-jamo", "clear not-nfc=262144"),
-    ("repeated-spaces", "clear repeated-spaces=1"),
+    ("mixed-script-word", "attention review:mixed-script-word=1"),
+    ("rlo-runs", "attention review:direction-override=262144"),
+    (
+        "emoji-zwj-chain",
+        "attention review:joiner=174762 review:emoji=174762",
+    ),
+    ("tag-run", "attention review:tag-payload=1"),
+    (
+        "decomposed-e",
+        "clear review:not-nfc=174762 review:outer-whitespace=1",
+    ),
+    ("hangul-jamo", "clear review:not-nfc=262144"),
+    ("repeated-spaces", "clear review:repeated-spaces=1"),
     (
         "spaces-before-crs",
-        "attention lone-carriage-return=262143 line-end-whitespace=262143",
+        "attention review:lone-carriage-return=262143 review:line-end-whitespace=262143",
     ),
     ("distinct-ideographs", "clear"),
     (
         "distinct-common",
-        "attention direction-override=94 direction-embedding=94 direction-isolate=141 direction-terminator=94 joiner=141 zero-width-space=47 invisible=517 styled-letter=48917 detached-mark=47 unassigned=23833 separator=94 direction-mark=94 typography=19071 emoji=54955 not-nfc=188 space-variant=611 hyphen-variant=94",
+        "attention review:direction-override=94 review:direction-embedding=94 review:direction-isolate=141 review:direction-terminator=94 review:joiner=141 review:zero-width-space=47 review:invisible=517 review:styled-letter=48917 review:detached-mark=47 review:unassigned=23833 review:separator=94 review:direction-mark=94 review:typography=19071 review:emoji=54955 review:not-nfc=188 review:space-variant=611 review:hyphen-variant=94",
     ),
     (
         "distinct-supplementary",
-        "attention invisible=28 mixed-script-word=6 styled-letter=1303 blank-substitute=1 detached-mark=64 excessive-marks=33 unassigned=145355 typography=196 emoji=1133 not-nfc=8",
+        "attention review:invisible=28 review:mixed-script-word=6 review:styled-letter=1303 review:blank-substitute=1 review:detached-mark=64 review:excessive-marks=33 review:unassigned=145355 review:typography=196 review:emoji=1133 review:not-nfc=8",
     ),
     (
         "distinct-marks",
-        "attention variation-selectors=92416 invisible=386 unassigned=11580 not-nfc=7720",
+        "attention review:variation-selectors=92416 review:invisible=386 review:unassigned=11580 review:not-nfc=7720",
     ),
 ];
 
@@ -493,7 +502,7 @@ fn review_delayed_snap_regression_classes() {
     // 1. Emoji ZWJ chains (1..=20 and 100), double ZWJ, non-RGI tail, skin tone, and distinct chain.
     for n in (1..=20).chain([100]) {
         let s = "\u{1F468}\u{200D}".repeat(n);
-        let expected = format!("attention joiner={n} emoji={n}");
+        let expected = format!("attention review:joiner={n} review:emoji={n}");
         let rev = check_stream_case(&format!("emoji_zwj_{n}"), &s, Some(&expected));
         let first_emoji = rev
             .locations()
@@ -511,17 +520,17 @@ fn review_delayed_snap_regression_classes() {
     check_stream_case(
         "emoji_double_zwj_16",
         &format!("{}\u{200D}", "\u{1F468}\u{200D}".repeat(16)),
-        Some("attention joiner=17 emoji=16"),
+        Some("attention review:joiner=17 review:emoji=16"),
     );
     check_stream_case(
         "emoji_non_rgi_end_a",
         &format!("{}a", "\u{1F468}\u{200D}".repeat(17)),
-        Some("attention joiner=17 emoji=17"),
+        Some("attention review:joiner=17 review:emoji=17"),
     );
     check_stream_case(
         "emoji_skin_zwj_17",
         &"\u{1F468}\u{1F3FB}\u{200D}".repeat(17),
-        Some("attention joiner=17 emoji=17"),
+        Some("attention review:joiner=17 review:emoji=17"),
     );
     let mut distinct_chain = String::new();
     for cp in 0x1F600u32..0x1F632u32 {
@@ -531,14 +540,14 @@ fn review_delayed_snap_regression_classes() {
     check_stream_case(
         "emoji_distinct_zwj_50",
         &distinct_chain,
-        Some("attention joiner=50 emoji=50"),
+        Some("attention review:joiner=50 review:emoji=50"),
     );
 
     // 2. Alternating Egyptian blank substitutes.
     check_stream_case(
         "egyp_alt_25",
         &"\u{13441}\u{13442}".repeat(25),
-        Some("attention blank-substitute=50"),
+        Some("attention review:blank-substitute=50"),
     );
     check_stream_case(
         "egyp_alt_25_with_hieroglyph",
@@ -550,73 +559,73 @@ fn review_delayed_snap_regression_classes() {
     check_stream_case(
         "zwsp_wj_alt_25",
         &"\u{200B}\u{2060}".repeat(25),
-        Some("attention joiner=25 zero-width-space=25"),
+        Some("attention review:joiner=25 review:zero-width-space=25"),
     );
     check_stream_case(
         "thai_zwsp_wj_alt_25",
         &format!("\u{0E2A}{}\u{0E21}", "\u{200B}\u{2060}".repeat(25)),
-        Some("attention joiner=25 zero-width-space=24"),
+        Some("attention review:joiner=25 review:zero-width-space=24"),
     );
     check_stream_case(
         "wj_then_zwsp_40",
         &format!("a\u{2060}\u{200B}{}b", "\u{2060}".repeat(40)),
-        Some("attention joiner=41 zero-width-space=1"),
+        Some("attention review:joiner=41 review:zero-width-space=1"),
     );
 
     // 4. Alternating ZWNJ + ZWSP / WJ / combining mark (Latin and Arabic).
     check_stream_case(
         "zwnj_zwsp_alt_25",
         &format!("a{} ", "\u{200C}\u{200B}".repeat(25)),
-        Some("attention joiner=25 zero-width-space=25 outer-whitespace=1"),
+        Some("attention review:joiner=25 review:zero-width-space=25 review:outer-whitespace=1"),
     );
     check_stream_case(
         "zwnj_wj_alt_25",
         &format!("a{} ", "\u{200C}\u{2060}".repeat(25)),
-        Some("attention joiner=50 outer-whitespace=1"),
+        Some("attention review:joiner=50 review:outer-whitespace=1"),
     );
     check_stream_case(
         "zwnj2_mark_alt_25",
         &format!("a{} ", "\u{200C}\u{200C}\u{0301}".repeat(25)),
-        Some("attention joiner=50 outer-whitespace=1"),
+        Some("attention review:joiner=50 review:outer-whitespace=1"),
     );
     check_stream_case(
         "arabic_zwnj_zwsp_25",
         &format!("\u{0628}{} ", "\u{200C}\u{200B}".repeat(25)),
-        Some("attention joiner=25 zero-width-space=25 outer-whitespace=1"),
+        Some("attention review:joiner=25 review:zero-width-space=25 review:outer-whitespace=1"),
     );
     check_stream_case(
         "arabic_zwnj_wj_25",
         &format!("\u{0628}{} ", "\u{200C}\u{2060}".repeat(25)),
-        Some("attention joiner=50 outer-whitespace=1"),
+        Some("attention review:joiner=50 review:outer-whitespace=1"),
     );
     check_stream_case(
         "arabic_zwnj2_mark_25",
         &format!("\u{0628}{} ", "\u{200C}\u{200C}\u{0301}".repeat(25)),
-        Some("attention joiner=50 outer-whitespace=1"),
+        Some("attention review:joiner=50 review:outer-whitespace=1"),
     );
 
     // 5. Tag payloads adjacent to U+E0001 / U+E007F and broken flag sequences.
     check_stream_case(
         "tag_e0001_then_40",
         &format!("\u{E0001}{}", "\u{E0061}".repeat(40)),
-        Some("attention tag-payload=1"),
+        Some("attention review:tag-payload=1"),
     );
     check_stream_case(
         "tag_e007f_then_40",
         &format!("\u{E007F}{}", "\u{E0061}".repeat(40)),
-        Some("attention tag-payload=1"),
+        Some("attention review:tag-payload=1"),
     );
     check_stream_case(
         "flag_broken_40",
         &format!("\u{1F3F4}{}\u{E007F}", "\u{E0061}".repeat(40)),
-        Some("attention tag-payload=1 emoji=1"),
+        Some("attention review:tag-payload=1 review:emoji=1"),
     );
 
     // 6. MixedScriptWordsMachine UnspacedFork and ScalarPrefix clamping.
     let fork_inline = check_stream_case(
         "fork_b_inline",
         &format!("x\na\u{0E01}\u{3042}\u{3105}{} ", "\u{0E01}".repeat(40)),
-        Some("attention mixed-script-word=1 outer-whitespace=1"),
+        Some("attention review:mixed-script-word=1 review:outer-whitespace=1"),
     );
     let m1 = fork_inline
         .locations()
@@ -632,7 +641,7 @@ fn review_delayed_snap_regression_classes() {
     let fork_prev = check_stream_case(
         "fork_b_prev",
         &format!("x\na\u{0430}{} ", "\u{0E01}".repeat(90)),
-        Some("attention mixed-script-word=1 outer-whitespace=1"),
+        Some("attention review:mixed-script-word=1 review:outer-whitespace=1"),
     );
     let m2 = fork_prev
         .locations()
@@ -651,7 +660,7 @@ fn review_delayed_snap_regression_classes() {
     let digits = check_stream_case(
         "word_trailing_digits",
         "a\u{0430}123 ",
-        Some("attention mixed-script-word=1 outer-whitespace=1"),
+        Some("attention review:mixed-script-word=1 review:outer-whitespace=1"),
     );
     let m3 = digits
         .locations()
@@ -666,27 +675,27 @@ fn review_delayed_snap_regression_classes() {
     check_stream_case(
         "nbsp_outer_ws_attaches",
         &"a\u{00A0}".repeat(10),
-        Some("clear space-variant=10"),
+        Some("clear review:space-variant=10"),
     );
     check_stream_case(
         "nbsp_nl_repeated_spaces",
         "a\u{00A0}\n  ",
-        Some("clear space-variant=1 repeated-spaces=1"),
+        Some("clear review:space-variant=1 review:repeated-spaces=1"),
     );
     check_stream_case(
         "consecutive_styled_numbers",
         "\u{2460}\u{2461}",
-        Some("clear typography=2"),
+        Some("clear review:typography=2"),
     );
     check_stream_case(
         "consecutive_styled_symbols",
         "\u{1F110}\u{1F111}",
-        Some("clear typography=2"),
+        Some("clear review:typography=2"),
     );
     let retro_nfc = check_stream_case(
         "retroactive_non_nfc_attaches",
         "\u{2F7FF}\u{2F800}",
-        Some("attention unassigned=1"),
+        Some("attention review:unassigned=1"),
     );
     let u = retro_nfc
         .locations()
@@ -700,6 +709,6 @@ fn review_delayed_snap_regression_classes() {
     check_stream_case(
         "mvs_pair_rle_flush",
         "\u{182C}\u{1820}\u{1828}\u{180E}\u{180E}\u{1820}",
-        Some("attention invisible=2"),
+        Some("attention review:invisible=2"),
     );
 }

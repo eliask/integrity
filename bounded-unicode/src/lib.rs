@@ -687,7 +687,7 @@ macro_rules! edition_backend {
 }
 
 #[cfg(feature = "edition-u18")]
-static U18_0_2026_BACKEND: EditionBackend = edition_backend!(
+static U18_BACKEND: EditionBackend = edition_backend!(
     generated_properties,
     generated_scalar_names,
     normalization::tables,
@@ -803,13 +803,13 @@ impl Hash for Edition {
 }
 
 impl Edition {
-    /// Pinned Unicode 18.0.0 / Emoji 18.0 / CLDR 49 edition (`u18.0.0-e18.0-cldr49-r1`).
+    /// Pinned Unicode 18.0.0 / Emoji 18.0 / CLDR 49 edition (`u18.0r1`).
     #[cfg(feature = "edition-u18")]
-    pub const U18_0_2026: Self = Self {
-        backend: &U18_0_2026_BACKEND,
+    pub const U18: Self = Self {
+        backend: &U18_BACKEND,
     };
 
-    /// The test-only fixture edition (`u18.0.0-e18.0-cldr49-r99`), which only edition-matrix test
+    /// The test-only fixture edition (`u18.0r99`), which only edition-matrix test
     /// builds compile. [fixture_edition.rs](fixture_edition.rs)
     #[cfg(any(edition_fixture, edition_fixture_unicode_only))]
     pub const TEST_FIXTURE: Self = Self {
@@ -1655,9 +1655,9 @@ mod tests {
     static TEST_TEXT_PRESENTATION: &[u32] = &[0x7A];
 
     pub(crate) static TEST_EDITION_BACKEND: EditionBackend = EditionBackend {
-        id: "u99.0.0-e99.0-cldr99-r1",
+        id: "u99",
         digest: "0000000000000000000000000000000000000000000000000000000000000001",
-        manifest_json: "{\"id\":\"u99.0.0-e99.0-cldr99-r1\",\"manifest_schema\":1}",
+        manifest_json: "{\"id\":\"u99\",\"manifest_schema\":1}",
         unicode_version: "99.0.0",
         emoji_version: "99.0",
         cldr_version: "99",
@@ -1733,43 +1733,45 @@ mod tests {
     #[cfg(feature = "edition-u18")]
     #[test]
     fn u18_edition_identity_and_digest_parity() {
-        let edition = Edition::U18_0_2026;
-        assert_eq!(edition.id(), "u18.0.0-e18.0-cldr49-r1");
+        let edition = Edition::U18;
+        assert_eq!(edition.id(), "u18.0r1");
         assert_eq!(
             edition.digest(),
-            "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded"
+            "89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de"
         );
         assert_eq!(edition.unicode_version(), "18.0.0");
         assert_eq!(edition.emoji_version(), "18.0");
         assert_eq!(edition.cldr_version(), "49");
         assert!(edition.manifest_json().starts_with("{\"algorithms\":"));
-        assert!(edition.manifest_json().ends_with(
-            ",\"id\":\"u18.0.0-e18.0-cldr49-r1\",\"manifest_schema\":1,\"unicode\":\"18.0.0\"}"
-        ));
+        assert!(
+            edition
+                .manifest_json()
+                .ends_with(",\"id\":\"u18.0r1\",\"manifest_schema\":1,\"unicode\":\"18.0.0\"}")
+        );
     }
 
     #[cfg(feature = "edition-u18")]
     #[test]
     fn edition_trait_contracts_and_metadata_for_test_edition() {
-        assert_ne!(TEST_EDITION, Edition::U18_0_2026);
+        assert_ne!(TEST_EDITION, Edition::U18);
         let mut set = HashSet::new();
-        set.insert(Edition::U18_0_2026);
+        set.insert(Edition::U18);
         set.insert(TEST_EDITION);
         assert_eq!(set.len(), 2);
 
-        assert_eq!(TEST_EDITION.id(), "u99.0.0-e99.0-cldr99-r1");
+        assert_eq!(TEST_EDITION.id(), "u99");
         assert_eq!(
             TEST_EDITION.digest(),
             "0000000000000000000000000000000000000000000000000000000000000001"
         );
         assert_eq!(
             TEST_EDITION.manifest_json(),
-            "{\"id\":\"u99.0.0-e99.0-cldr99-r1\",\"manifest_schema\":1}"
+            "{\"id\":\"u99\",\"manifest_schema\":1}"
         );
         assert_eq!(TEST_EDITION.unicode_version(), "99.0.0");
         assert_eq!(TEST_EDITION.emoji_version(), "99.0");
         assert_eq!(TEST_EDITION.cldr_version(), "99");
-        assert!(format!("{TEST_EDITION:?}").contains("u99.0.0-e99.0-cldr99-r1"));
+        assert!(format!("{TEST_EDITION:?}").contains("u99"));
     }
 
     #[cfg(feature = "edition-u18")]
@@ -1777,19 +1779,13 @@ mod tests {
     fn dispatches_properties_through_edition_backend() {
         assert_eq!(TEST_EDITION.scalar_classes('A'), ScalarClasses::WHITE_SPACE);
         assert_eq!(TEST_EDITION.scalar_classes(' '), ScalarClasses::EMPTY);
-        assert_eq!(
-            Edition::U18_0_2026.scalar_classes('A'),
-            ScalarClasses::EMPTY
-        );
-        assert_eq!(
-            Edition::U18_0_2026.scalar_classes(' '),
-            ScalarClasses::WHITE_SPACE
-        );
+        assert_eq!(Edition::U18.scalar_classes('A'), ScalarClasses::EMPTY);
+        assert_eq!(Edition::U18.scalar_classes(' '), ScalarClasses::WHITE_SPACE);
 
         assert!(TEST_EDITION.is_mark('Z'));
         assert!(!TEST_EDITION.is_mark('\u{0301}'));
-        assert!(!Edition::U18_0_2026.is_mark('Z'));
-        assert!(Edition::U18_0_2026.is_mark('\u{0301}'));
+        assert!(!Edition::U18.is_mark('Z'));
+        assert!(Edition::U18.is_mark('\u{0301}'));
 
         let test_a = TEST_EDITION.script_from_name("TstA").unwrap();
         let test_b = TEST_EDITION.script_from_name("TstB").unwrap();
@@ -1808,72 +1804,45 @@ mod tests {
             Some(ScriptSet::singleton(test_a))
         );
         assert_eq!(TEST_EDITION.mark_scripts('\u{0E35}'), None);
-        let thai = Edition::U18_0_2026.script_from_name("Thai").unwrap();
+        let thai = Edition::U18.script_from_name("Thai").unwrap();
         assert_eq!(
-            Edition::U18_0_2026.mark_scripts('\u{0E35}'),
+            Edition::U18.mark_scripts('\u{0E35}'),
             Some(ScriptSet::singleton(thai))
         );
         assert_eq!(TEST_EDITION.major_category('A'), MajorCategory::Symbol);
-        assert_eq!(
-            Edition::U18_0_2026.major_category('A'),
-            MajorCategory::Letter
-        );
-        assert_eq!(
-            Edition::U18_0_2026.major_category('\u{0301}'),
-            MajorCategory::Mark
-        );
-        assert_eq!(
-            Edition::U18_0_2026.major_category('1'),
-            MajorCategory::Number
-        );
-        assert_eq!(
-            Edition::U18_0_2026.major_category('#'),
-            MajorCategory::Punctuation
-        );
-        assert_eq!(
-            Edition::U18_0_2026.major_category('='),
-            MajorCategory::Symbol
-        );
-        assert_eq!(
-            Edition::U18_0_2026.major_category(' '),
-            MajorCategory::Separator
-        );
-        assert_eq!(
-            Edition::U18_0_2026.major_category('\n'),
-            MajorCategory::Other
-        );
+        assert_eq!(Edition::U18.major_category('A'), MajorCategory::Letter);
+        assert_eq!(Edition::U18.major_category('\u{0301}'), MajorCategory::Mark);
+        assert_eq!(Edition::U18.major_category('1'), MajorCategory::Number);
+        assert_eq!(Edition::U18.major_category('#'), MajorCategory::Punctuation);
+        assert_eq!(Edition::U18.major_category('='), MajorCategory::Symbol);
+        assert_eq!(Edition::U18.major_category(' '), MajorCategory::Separator);
+        assert_eq!(Edition::U18.major_category('\n'), MajorCategory::Other);
         assert_ne!(
-            Edition::U18_0_2026.letter_scripts('A'),
+            Edition::U18.letter_scripts('A'),
             TEST_EDITION.letter_scripts('A')
         );
-        assert_eq!(Edition::U18_0_2026.letter_scripts('1'), None);
+        assert_eq!(Edition::U18.letter_scripts('1'), None);
 
         assert_eq!(TEST_EDITION.joining_type('A'), JoiningType::Dual);
         assert_eq!(
             TEST_EDITION.joining_type('\u{0628}'),
             JoiningType::NonJoining
         );
-        assert_eq!(
-            Edition::U18_0_2026.joining_type('A'),
-            JoiningType::NonJoining
-        );
-        assert_eq!(
-            Edition::U18_0_2026.joining_type('\u{0628}'),
-            JoiningType::Dual
-        );
+        assert_eq!(Edition::U18.joining_type('A'), JoiningType::NonJoining);
+        assert_eq!(Edition::U18.joining_type('\u{0628}'), JoiningType::Dual);
 
         assert!(TEST_EDITION.is_flag_id("zz01"));
         assert!(!TEST_EDITION.is_flag_id("usca"));
         assert!(TEST_EDITION.is_rgi_flag_id("zz01"));
         assert!(!TEST_EDITION.is_rgi_flag_id("zz99"));
-        assert!(!Edition::U18_0_2026.is_flag_id("zz01"));
-        assert!(Edition::U18_0_2026.is_flag_id("usca"));
-        assert!(Edition::U18_0_2026.is_rgi_flag_id("gbeng"));
-        assert!(Edition::U18_0_2026.is_rgi_flag_id("gbsct"));
-        assert!(Edition::U18_0_2026.is_rgi_flag_id("gbwls"));
-        assert!(!Edition::U18_0_2026.is_rgi_flag_id("usca"));
-        assert!(!Edition::U18_0_2026.is_rgi_flag_id("usny"));
-        assert!(!Edition::U18_0_2026.is_rgi_flag_id("001"));
+        assert!(!Edition::U18.is_flag_id("zz01"));
+        assert!(Edition::U18.is_flag_id("usca"));
+        assert!(Edition::U18.is_rgi_flag_id("gbeng"));
+        assert!(Edition::U18.is_rgi_flag_id("gbsct"));
+        assert!(Edition::U18.is_rgi_flag_id("gbwls"));
+        assert!(!Edition::U18.is_rgi_flag_id("usca"));
+        assert!(!Edition::U18.is_rgi_flag_id("usny"));
+        assert!(!Edition::U18.is_rgi_flag_id("001"));
     }
 
     #[cfg(feature = "edition-u18")]
@@ -1896,38 +1865,29 @@ mod tests {
 
         // Prepend ('B') + Extend ('A') stays one cluster in TEST_EDITION, splits in U18.
         assert_eq!(collect_starts(TEST_EDITION, "BA"), vec![true, false]);
-        assert_eq!(collect_starts(Edition::U18_0_2026, "BA"), vec![true, true]);
+        assert_eq!(collect_starts(Edition::U18, "BA"), vec![true, true]);
         assert_eq!(collect_clusters(TEST_EDITION, "BAC"), vec!["BA", "C"]);
-        assert_eq!(
-            collect_clusters(Edition::U18_0_2026, "BAC"),
-            vec!["B", "A", "C"]
-        );
+        assert_eq!(collect_clusters(Edition::U18, "BAC"), vec!["B", "A", "C"]);
 
         // GB9c Indic conjunct: Linker ('X') + Consonant ('Y') in TEST_EDITION.
         assert_eq!(collect_clusters(TEST_EDITION, "XY"), vec!["XY"]);
-        assert_eq!(collect_clusters(Edition::U18_0_2026, "XY"), vec!["X", "Y"]);
+        assert_eq!(collect_clusters(Edition::U18, "XY"), vec!["X", "Y"]);
 
         // GB11 Extended_Pictographic ('E') + ZWJ ('P') + Extended_Pictographic ('E') in TEST_EDITION.
         assert_eq!(collect_clusters(TEST_EDITION, "EPE"), vec!["EPE"]);
-        assert_eq!(
-            collect_clusters(Edition::U18_0_2026, "EPE"),
-            vec!["E", "P", "E"]
-        );
+        assert_eq!(collect_clusters(Edition::U18, "EPE"), vec!["E", "P", "E"]);
 
         // GB12-13 Regional Indicators ('Q') pair in TEST_EDITION.
         assert_eq!(collect_clusters(TEST_EDITION, "QQQ"), vec!["QQ", "Q"]);
-        assert_eq!(
-            collect_clusters(Edition::U18_0_2026, "QQQ"),
-            vec!["Q", "Q", "Q"]
-        );
+        assert_eq!(collect_clusters(Edition::U18, "QQQ"), vec!["Q", "Q", "Q"]);
 
         // grapheme_boundaries() helper and Boundaries::for_edition.
-        let mut b_helper = Edition::U18_0_2026.grapheme_boundaries();
-        let mut b_default = grapheme::Boundaries::for_edition(Edition::U18_0_2026);
+        let mut b_helper = Edition::U18.grapheme_boundaries();
+        let mut b_default = grapheme::Boundaries::for_edition(Edition::U18);
         assert_eq!(b_helper.starts_cluster('B'), b_default.starts_cluster('B'));
         assert_eq!(b_helper.starts_cluster('A'), b_default.starts_cluster('A'));
 
-        let u18 = Edition::U18_0_2026;
+        let u18 = Edition::U18;
         for ch in [
             '\u{0E33}',
             '\u{0EB3}',
@@ -1976,25 +1936,23 @@ mod tests {
         assert_eq!(TEST_EDITION.combining_class('B'), 220);
         assert_eq!(TEST_EDITION.combining_class('C'), 230);
         assert_eq!(TEST_EDITION.combining_class('\u{0301}'), 0);
-        assert_eq!(Edition::U18_0_2026.combining_class('\u{0301}'), 230);
+        assert_eq!(Edition::U18.combining_class('\u{0301}'), 230);
 
         assert_eq!(
             TEST_EDITION.decomposition_values('A').unwrap(),
             Some(&[0x44, 0x43, 0x42][..])
         );
         assert_eq!(TEST_EDITION.decomposition_values('\u{00E9}').unwrap(), None);
-        assert_eq!(Edition::U18_0_2026.decomposition_values('A').unwrap(), None);
+        assert_eq!(Edition::U18.decomposition_values('A').unwrap(), None);
         assert_eq!(
-            Edition::U18_0_2026
-                .decomposition_values('\u{00E9}')
-                .unwrap(),
+            Edition::U18.decomposition_values('\u{00E9}').unwrap(),
             Some(&[0x65, 0x301][..])
         );
 
         assert!(TEST_EDITION.modern_hangul_lead('H'));
         assert!(!TEST_EDITION.modern_hangul_lead('\u{1100}'));
-        assert!(Edition::U18_0_2026.modern_hangul_lead('\u{1100}'));
-        assert!(!Edition::U18_0_2026.modern_hangul_lead('H'));
+        assert!(Edition::U18.modern_hangul_lead('\u{1100}'));
+        assert!(!Edition::U18.modern_hangul_lead('H'));
 
         assert_eq!(TEST_EDITION.compose_hangul('H', 'V').unwrap(), Some('K'));
         assert_eq!(
@@ -2002,9 +1960,7 @@ mod tests {
             None
         );
         assert_eq!(
-            Edition::U18_0_2026
-                .compose_hangul('\u{1100}', '\u{1161}')
-                .unwrap(),
+            Edition::U18.compose_hangul('\u{1100}', '\u{1161}').unwrap(),
             Some('\u{AC00}')
         );
 
@@ -2025,7 +1981,7 @@ mod tests {
             vec![(0, "xAL".to_owned(), "xECK".to_owned())]
         );
         assert_eq!(
-            changes_for(Edition::U18_0_2026, "xALe\u{0301}"),
+            changes_for(Edition::U18, "xALe\u{0301}"),
             vec![(3, "e\u{0301}".to_owned(), "\u{00E9}".to_owned())]
         );
 
@@ -2055,27 +2011,22 @@ mod tests {
         let node2 = node1.step('y').unwrap();
         assert!(node2.facts().intersects(SequenceFacts::FULLY_QUALIFIED));
         assert_eq!(root.step('\u{1F600}'), None);
-        assert!(
-            Edition::U18_0_2026
-                .emoji_cursor()
-                .step('\u{1F600}')
-                .is_some()
-        );
-        assert_eq!(Edition::U18_0_2026.emoji_cursor().step('x'), None);
+        assert!(Edition::U18.emoji_cursor().step('\u{1F600}').is_some());
+        assert_eq!(Edition::U18.emoji_cursor().step('x'), None);
 
         assert!(TEST_EDITION.text_presentation_base('z'));
         assert!(!TEST_EDITION.text_presentation_base('#'));
-        assert!(Edition::U18_0_2026.text_presentation_base('#'));
-        assert!(!Edition::U18_0_2026.text_presentation_base('z'));
+        assert!(Edition::U18.text_presentation_base('#'));
+        assert!(!Edition::U18.text_presentation_base('z'));
 
         // Two distinct prefixes that share a minimized DFA suffix state must remain distinct cursors.
-        let c1 = Edition::U18_0_2026
+        let c1 = Edition::U18
             .emoji_cursor()
             .step('\u{1F44D}')
             .unwrap()
             .step('\u{1F3FB}')
             .unwrap();
-        let c2 = Edition::U18_0_2026
+        let c2 = Edition::U18
             .emoji_cursor()
             .step('\u{1F44E}')
             .unwrap()
@@ -2089,7 +2040,7 @@ mod tests {
     #[cfg(feature = "edition-u18")]
     #[test]
     fn classifies_and_dispatches_registered_variation_sequences() {
-        let u18 = Edition::U18_0_2026;
+        let u18 = Edition::U18;
         for (base, vs) in [
             ('0', '\u{FE00}'),
             ('\u{2229}', '\u{FE00}'),
@@ -2152,27 +2103,24 @@ mod tests {
 
     #[test]
     fn edition_ivd_data_availability_matches_feature() {
-        assert_eq!(Edition::U18_0_2026.has_ivd_data(), cfg!(feature = "ivd"));
+        assert_eq!(Edition::U18.has_ivd_data(), cfg!(feature = "ivd"));
         assert_eq!(TEST_EDITION.has_ivd_data(), cfg!(feature = "ivd"));
     }
 
     #[test]
     fn edition_emoji_data_availability_matches_feature() {
-        assert_eq!(
-            Edition::U18_0_2026.has_emoji_data(),
-            cfg!(feature = "emoji")
-        );
+        assert_eq!(Edition::U18.has_emoji_data(), cfg!(feature = "emoji"));
         assert_eq!(TEST_EDITION.has_emoji_data(), cfg!(feature = "emoji"));
         if !cfg!(feature = "emoji") {
-            assert_eq!(Edition::U18_0_2026.emoji_cursor().step('\u{1F600}'), None);
-            assert!(!Edition::U18_0_2026.text_presentation_base('#'));
+            assert_eq!(Edition::U18.emoji_cursor().step('\u{1F600}'), None);
+            assert!(!Edition::U18.text_presentation_base('#'));
         }
     }
 
     #[cfg(feature = "edition-u18")]
     #[test]
     fn script_and_script_set_operations() {
-        let u18 = Edition::U18_0_2026;
+        let u18 = Edition::U18;
         assert!(u18.script_from_name("Zyyy").is_none());
         assert!(u18.script_from_name("Zinh").is_none());
         assert!(u18.script_from_name("NotAScript").is_none());
@@ -2254,7 +2202,7 @@ mod tests {
             ScalarClasses::CF.union(ScalarClasses::DEFAULT_IGNORABLE)
         );
 
-        let u18 = Edition::U18_0_2026;
+        let u18 = Edition::U18;
         assert!(u18.scalar_classes('\0').contains(ScalarClasses::CC));
         assert!(u18.scalar_classes('\u{200B}').contains(ScalarClasses::CF));
         assert!(u18.scalar_classes('\u{E000}').contains(ScalarClasses::CO));
@@ -2298,15 +2246,14 @@ mod tests {
     fn a_visit_ends_early_and_a_dyn_meter_holds_only_what_the_scratch_does() {
         // The first error a visit returns ends grapheme segmentation there.
         let mut clusters = Vec::new();
-        let stopped =
-            Edition::U18_0_2026.grapheme_clusters("e\u{0301}xy", true, |start, cluster| {
-                clusters.push((start, cluster.to_owned()));
-                if clusters.len() == 2 {
-                    Err(TestError::Stopped)
-                } else {
-                    Ok(())
-                }
-            });
+        let stopped = Edition::U18.grapheme_clusters("e\u{0301}xy", true, |start, cluster| {
+            clusters.push((start, cluster.to_owned()));
+            if clusters.len() == 2 {
+                Err(TestError::Stopped)
+            } else {
+                Ok(())
+            }
+        });
         assert_eq!(stopped, Err(TestError::Stopped));
         assert_eq!(
             clusters,
@@ -2317,7 +2264,7 @@ mod tests {
         let mut meter = TestMeter::unlimited();
         let dyn_meter: &mut dyn Meter<Error = TestError> = &mut meter;
         let mut changes = Vec::new();
-        Edition::U18_0_2026
+        Edition::U18
             .normalization_changes("ae\u{0301}", true, dyn_meter, |change, _| {
                 changes.push((
                     change.start(),
@@ -2332,9 +2279,7 @@ mod tests {
             changes,
             vec![(1, "e\u{0301}".to_owned(), "é".to_owned(), 2)]
         );
-        let nfc_vec = Edition::U18_0_2026
-            .nfc_scalars("e\u{0301}", dyn_meter)
-            .unwrap();
+        let nfc_vec = Edition::U18.nfc_scalars("e\u{0301}", dyn_meter).unwrap();
         assert_eq!(nfc_vec, vec!['é']);
         assert_eq!(
             meter.held, 0,
@@ -2344,7 +2289,7 @@ mod tests {
         // A caller-owned scratch keeps its reservation until the caller drops it.
         let mut scratch = NormalizationScratch::new();
         let mut nfc_out = Vec::new();
-        Edition::U18_0_2026
+        Edition::U18
             .nfc_scalars_into("e\u{0301}", &mut meter, &mut scratch, &mut nfc_out)
             .unwrap();
         assert_eq!(nfc_out, vec!['é']);
@@ -2353,7 +2298,7 @@ mod tests {
 
         // A meter that grants too little scratch stops normalization with its error.
         let mut tiny = TestMeter::with_limit(1);
-        let err = Edition::U18_0_2026
+        let err = Edition::U18
             .nfc_scalars("e\u{0301}", &mut tiny)
             .unwrap_err();
         assert_eq!(err, TestError::Exhausted);
@@ -2378,7 +2323,7 @@ mod tests {
         let mut meter = TestMeter::unlimited();
         let mut emitted = Vec::new();
         let mut resume_at = 0usize;
-        let err = Edition::U18_0_2026
+        let err = Edition::U18
             .normalization_changes_with_scratch(
                 input,
                 true,
@@ -2411,7 +2356,7 @@ mod tests {
 
         // Retry from the exact failing offset with a scratch sized for segment 2.
         let mut larger = NormalizationScratch::with_max_bytes(seg2_need);
-        Edition::U18_0_2026
+        Edition::U18
             .normalization_changes_with_scratch(
                 &input[resume_at..],
                 true,
@@ -2443,7 +2388,7 @@ mod tests {
         // nfc_scalars_into enforces max_bytes and leaves output untouched on failure.
         let mut out = vec!['x'];
         let mut too_small = NormalizationScratch::with_max_bytes(one_item);
-        let err = Edition::U18_0_2026
+        let err = Edition::U18
             .nfc_scalars_into("e\u{0301}", &mut meter, &mut too_small, &mut out)
             .unwrap_err();
         assert!(matches!(
@@ -2454,7 +2399,7 @@ mod tests {
 
         larger.clear();
         let reserved_before = larger.reserved_bytes();
-        Edition::U18_0_2026
+        Edition::U18
             .nfc_scalars_into("e\u{0301}", &mut meter, &mut larger, &mut out)
             .unwrap();
         assert_eq!(out, vec!['é']);
@@ -2464,7 +2409,7 @@ mod tests {
     #[cfg(feature = "edition-u18")]
     #[test]
     fn scalar_props_compose_pair_and_emoji_starter_match_existing_lookups() {
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         let mut b1 = edition.grapheme_boundaries();
         let mut b2 = edition.grapheme_boundaries();
         for ch in '\0'..=char::MAX {

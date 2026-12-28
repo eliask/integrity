@@ -1,5 +1,5 @@
 /**
- * Embeddable inspection part (`.itd-part.itd-review`): the review@1 answer to "what in this text
+ * Embeddable inspection part (`.itd-part.itd-review`): the review answer to "what in this text
  * deserves attention?", shown before any field policy. A headline, one row per kind of warning
  * with its count and first location, and what the text has that is only described.
  *

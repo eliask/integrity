@@ -170,7 +170,7 @@ _U64_MAX = (1 << 64) - 1
 _CAP_CEILING = _U32_MAX
 
 _SCALAR_HEX_RE = re.compile(r"^u([0-9a-f]{4}|[1-9a-f][0-9a-f]{4,5})$")
-_SCALAR_LIKE_RE = re.compile(r"^u[0-9a-fA-F]")
+_SCALAR_LIKE_RE = re.compile(r"^u[0-9a-fA-F]+$")
 
 
 def _parse_scalar_span(item: str) -> tuple[int, int] | None:
@@ -627,7 +627,7 @@ ReviewLocation = TypedDict(
     },
 )
 """One location of a review, in the input's units: `class` is 1 to 6, `line` and `column` count
-from 1, the column in scalars; `reason` and `secondary` are `review@1` reason IDs."""
+from 1, the column in scalars; `reason` and `secondary` are `review` reason IDs."""
 
 
 class KeptReviewLocations(TypedDict):
@@ -865,7 +865,7 @@ CatalogueReviewReason = TypedDict(
     "CatalogueReviewReason",
     {"class": int, "explanation": str, "found": str, "id": str, "label": str, "next_step": str, "noun": str},
 )
-"""A `review@1` reason, with its class, short label and phrases, as for `CatalogueReason`."""
+"""A `review` reason, with its class, short label and phrases, as for `CatalogueReason`."""
 
 
 class _CatalogueRuleText(TypedDict):
@@ -982,7 +982,7 @@ class InvalidEncoding:
 
 @dataclass(frozen=True)
 class Review:
-    """Experimental: what in a text deserves a reader's attention, classified with `review@1`: the
+    """Experimental: what in a text deserves a reader's attention, classified with `review`: the
     `outcome` (`ReviewOutcome.CLEAR`, or `ATTENTION` when a location of class 1 to 4 exists),
     `warnings` (the number of such locations), the number of locations of each class (`classes`)
     and the nonempty primary `reasons` with their English labels, each rule's raw matches
@@ -1740,7 +1740,7 @@ class Policy:
         """Parse a pinned `tp1:` string, as `policy_string` gives it, from a `str` or from the
         bytes of a policy file, which need not be UTF-8.
 
-        Every other spelling is refused, including a short form such as `prose@1:any`, with a
+        Every other spelling is refused, including a short form such as `prose:any`, with a
         `TextPolicyError` whose `kind` says what is wrong and `span` which bytes show it. Make a
         new policy with `Policy.build`.
         """
@@ -1777,15 +1777,15 @@ class Policy:
     ) -> Policy:
         """Build a policy under the installed `edition`.
 
-        `repertoire` is `"any"`, the default, or pack IDs such as `["latin-text@1"]` and/or explicit scalar spans such as `"u2212"` or `"u00b2..u00b3"`. `preset`, such as `"prose@1"`,
+        `repertoire` is `"any"`, the default, or pack IDs such as `["latin-text"]` and/or explicit scalar spans such as `"u2212"` or `"u00b2..u00b3"`. `preset`, such as `"prose"`,
         gives the starting rules; `refuse_hidden_deletions=True` turns every repairing rule that deletes
-        default-ignorable or format (`Cf`) characters (`direction-marks@1`, `paste-debris@1`,
-        `soft-hyphens@1`, `word-joiners@1`) into `"reject"` before `actions` runs, leaving substituting
+        default-ignorable or format (`Cf`) characters (`direction-marks`, `paste-debris`,
+        `soft-hyphens`, `word-joiners`) into `"reject"` before `actions` runs, leaving substituting
         and whitespace-trimming repairs intact. `actions` then sets each named rule to `"reject"`, `"repair"`
         or `"permit"`, which removes it. `limits` maps a unit (`"bytes"`, `"scalars"`, `"utf16"`
         or `"graphemes"`) to inclusive bounds such as `{"max": 80}`. `bom` is `"text"` or
         `"strip"`, which removes an exact initial signature of the declared encoding; `None`, the
-        default, keeps the preset's handling, `"strip"` for `"source@1"` and `"text"` otherwise.
+        default, keeps the preset's handling, `"strip"` for `"source"` and `"text"` otherwise.
         """
         if not isinstance(refuse_hidden_deletions, bool):
             raise TypeError(
@@ -2136,7 +2136,7 @@ class Policy:
         encoding: str | int | None = None,
     ) -> Cleaned | MalformedInput:
         """Experimental: run `recipe`, a recipe's text form such as
-        `"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003"`, over a `str` or encoded
+        `"tx-experimental-1:u18.0r1:remove=U+0003"`, over a `str` or encoded
         bytes, then admit the whole proposed text under this policy.
 
         Returns `Cleaned`, whose `admission` is `Accepted` or `Refused` as `admit` gives them,
@@ -2170,7 +2170,7 @@ def inspect(
     policy. Experimental: the result has the format `INSPECTION_FORMAT`.
 
     Scalar properties and scripts are always counted. `rules` names the rules whose matches are
-    counted, such as `["controls@1"]`; `None` counts every rule and `[]` none. `packs` also counts
+    counted, such as `["controls"]`; `None` counts every rule and `[]` none. `packs` also counts
     each pack's repertoire matches. Each rule and pack counted runs a matcher over the text.
     `occurrences` and `occurrences_per_feature` keep that many occurrences in all and of each
     feature, and `characters` that many characters with an inspection class;
@@ -2250,7 +2250,7 @@ def review(
     shown: int = 64,
     lib_path: str | os.PathLike[str] | None = None,
 ) -> Review | InvalidReview:
-    """Classify what in a `str` or encoded bytes deserves a reader's attention with `review@1`,
+    """Classify what in a `str` or encoded bytes deserves a reader's attention with `review`,
     under the installed `edition`, with no policy. Experimental: the result has the format
     `INSPECTION_FORMAT`.
 
@@ -2370,7 +2370,7 @@ def transform(
     lib_path: str | os.PathLike[str] | None = None,
 ) -> Transformed | MalformedInput:
     """Experimental: run `recipe`, a recipe's text form such as
-    `"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003"`, over a `str` or encoded bytes,
+    `"tx-experimental-1:u18.0r1:remove=U+0003"`, over a `str` or encoded bytes,
     with no policy.
 
     Returns `Transformed`, whose `proposed` text is no accepted text: admit it, or use
@@ -2602,7 +2602,7 @@ def catalogue(lib_path: str | os.PathLike[str] | None = None) -> Catalogue:
 
 def explain(reason_id: str, lib_path: str | os.PathLike[str] | None = None) -> tuple[str, str] | None:
     """`(explanation, next_step)` for a rule ID, a reason ID such as a finding reason's `id`, or a
-    `review@1` reason: what was found and what the person who entered the text can do. None for
+    `review` reason: what was found and what the person who entered the text can do. None for
     an ID this library does not know, such as one from a later release: show the ID as it is."""
     if not isinstance(reason_id, str):
         raise TypeError(f"reason_id must be a str, got {type(reason_id).__name__}")

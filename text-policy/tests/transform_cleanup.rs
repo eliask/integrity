@@ -10,7 +10,7 @@ use text_policy::changes::cleaned_changes;
 use text_policy::transform::{Operation, Recipe, Selector, clean, suggest_cleaning};
 use text_policy::{Action, Admission, Edition, Options, Policy, PolicyBuilder, PresetId, RuleId};
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 
 const PDF: &str = "The e\u{FB03}cient \u{FB01}lter of the con-\ntrol system was tuned [1\u{0003} and \
                    the e\u{FB00}ect of the\u{00AD}rmal\ndrift was \u{FB02}at. See \
@@ -24,13 +24,13 @@ const EMAIL: &str = "> Hi Bob,\r\n>\r\n> Thanks \u{2014} see you.\r\n-- \r\nAlic
 const CELLS: &str = "Ada\tAnalyst\tLondon\n";
 const VT: &str = "Line one\u{000B}line two\u{0007}\n";
 
-/// The tester's Markdown policy: prose@1, allowing TAB and keeping line-end spaces, which
+/// The tester's Markdown policy: prose, allowing TAB and keeping line-end spaces, which
 /// CommonMark reads as a hard break, and repairing soft hyphens and hyphen variants. Space variants
 /// stay, since French puts a no-break space before `:`, `;`, `?` and `!`.
 fn markdown() -> Policy {
     commit()
         .into_builder()
-        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Permit)
+        .action(RuleId::LINE_END_WHITESPACE, Action::Permit)
         .build()
         .unwrap()
 }
@@ -38,25 +38,25 @@ fn markdown() -> Policy {
 /// The tester's commit-message policy: the Markdown policy, trimming line-end spaces.
 fn commit() -> Policy {
     PolicyBuilder::new(EDITION)
-        .preset(PresetId::PROSE_V1)
-        .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Permit)
-        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
-        .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
-        .action(RuleId::HYPHEN_VARIANTS_V1, Action::Repair)
+        .preset(PresetId::PROSE)
+        .action(RuleId::CONTROLS_EXCEPT_LF, Action::Permit)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF, Action::Reject)
+        .action(RuleId::SOFT_HYPHENS, Action::Repair)
+        .action(RuleId::HYPHEN_VARIANTS, Action::Repair)
         .build()
         .unwrap()
 }
 
 fn label() -> Policy {
     PolicyBuilder::new(EDITION)
-        .preset(PresetId::LABEL_V1)
+        .preset(PresetId::LABEL)
         .build()
         .unwrap()
 }
 
 fn prose() -> Policy {
     PolicyBuilder::new(EDITION)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .build()
         .unwrap()
 }

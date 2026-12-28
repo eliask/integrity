@@ -162,16 +162,16 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     // Permitting Repeated interior spaces alone still leaves the text refused by Line breaks.
     const setAction = (ruleId, action) =>
       cdp.evaluate(`(() => {
-        const sel = document.querySelector('select[data-rule-id="${ruleId}"]');
+        const sel = document.querySelector('select[data-rule-id="${ruleId}@1"]');
         sel.value = '${action}';
         sel.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
-    await setAction("repeated-spaces@1", "permit");
+    await setAction("repeated-spaces", "permit");
     await cdp.waitFor(
       "() => { const t = document.querySelector('[data-part=\"decision\"]').textContent; return t.includes('A line break is not allowed in this field (refused by Line breaks).') && !t.includes('Two or more spaces in a row are not allowed'); }",
       "Permitting Repeated interior spaces leaves the line break refused",
     );
-    await setAction("repeated-spaces@1", "reject");
+    await setAction("repeated-spaces", "reject");
     await cdp.waitFor(
       "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Two or more spaces in a row are not allowed in this field (refused by Repeated interior spaces).')",
       "Repeated interior spaces refuses again",
@@ -190,7 +190,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"review-warning\"][data-reason=\"mixed-script-word\"]') !== null && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
+      "() => document.querySelector('[data-role=\"review-warning\"][data-reason=\"review:mixed-script-word\"]') !== null && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
       "Example #5 warns in the inspection while Multiline prose accepts it",
     );
     await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"label@1\"]').click()");
@@ -249,7 +249,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       diffText: document.querySelector('[data-role="policy-diff-text"]').textContent,
       decText: document.querySelector('[data-part="decision"]').textContent,
       affectedRep: document.querySelector('[data-role="repertoire-affected-row"]')?.textContent ?? '',
-      hasFakeRepRow: document.querySelector('[data-rule-row="repertoire@1"]') !== null,
+      hasFakeRepRow: document.querySelector('[data-rule-row="repertoire"]') !== null,
     })`);
     assert.equal(packCheck.hasFakeRepRow, false);
     assert.doesNotMatch(packCheck.decText, /Rejected by Repertoire/i);

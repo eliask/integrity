@@ -85,7 +85,7 @@ impl Event {
     }
 }
 
-/// Whether `scalar` alone is an emoji that `emoji@1` matches.
+/// Whether `scalar` alone is an emoji that `emoji` matches.
 pub(crate) fn is_emoji(edition: Edition, scalar: char) -> bool {
     let mut buffer = [0; 4];
     let mut found = false;
@@ -98,7 +98,7 @@ pub(crate) fn is_emoji(edition: Edition, scalar: char) -> bool {
         edition,
         scalar.encode_utf8(&mut buffer),
         Start::Input,
-        RuleId::EMOJI_V1,
+        RuleId::EMOJI,
         &mut acct,
         &mut sink,
     )
@@ -117,10 +117,10 @@ pub(crate) enum Matcher<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Start {
     /// At the input's first scalar, with no encoding signature consumed before it: a U+FEFF
-    /// there is the signature a paste brought along, which `paste-debris@1` deletes.
+    /// there is the signature a paste brought along, which `paste-debris` deletes.
     Input,
     /// After a consumed encoding signature, or after a repair edited the input's start: a U+FEFF
-    /// there is a second one, text that `invisibles@1` judges like any other.
+    /// there is a second one, text that `invisibles` judges like any other.
     Later,
 }
 

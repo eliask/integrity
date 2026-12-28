@@ -44,8 +44,8 @@ const VECTORS_URL = new URL("text-policy/spec/vectors/semantic-core-1.json", REP
 const README_URL = new URL("text-policy-ffi/README.md", REPO_ROOT);
 const POLICY_STRING_VECTORS_URL = new URL("text-policy/spec/vectors/vectors.json", REPO_ROOT);
 
-const EDITION_ID = "u18.0.0-e18.0-cldr49-r1";
-const EDITION_DIGEST = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded";
+const EDITION_ID = "u18.0r1";
+const EDITION_DIGEST = "89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de";
 
 const PROSE_STRIP = { edition: EDITION_ID, preset: "prose@1", repertoire: "any", bom: "strip" };
 const LABEL_ANY = { edition: EDITION_ID, preset: "label@1", repertoire: "any" };
@@ -265,7 +265,7 @@ test("inspect counts each Script_Extensions value once", () => {
   });
   assert.throws(() => tp.inspect(EDITION_ID, text, {}), TypeError);
   assert.throws(
-    () => tp.inspect("u99.0.0-e99.0-cldr99-r1", text, options),
+    () => tp.inspect("u99", text, options),
     (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
   );
   assert.throws(
@@ -275,7 +275,7 @@ test("inspect counts each Script_Extensions value once", () => {
   // Calls refused after their buffers are in WASM memory free them.
   const memBefore = tp.wasm.memory.buffer.byteLength;
   for (let i = 0; i < 10_000; i += 1) {
-    assert.throws(() => tp.inspect("u99.0.0-e99.0-cldr99-r1", text, options), TextPolicyError);
+    assert.throws(() => tp.inspect("u99", text, options), TextPolicyError);
   }
   assert.equal(tp.wasm.memory.buffer.byteLength, memBefore);
 });
@@ -342,7 +342,7 @@ test("inspect counts only the rules and packs it asks for", () => {
   assert.ok(withPacks.includes("repertoire/latin-text@1") && !withPacks.includes("rule/invisibles@1"));
   assert.ok(matched(tp.inspect(EDITION_ID, text, options)).includes("rule/invisibles@1"));
   assert.throws(
-    () => tp.inspect(EDITION_ID, text, options, { rules: ["no-such-rule@1"] }),
+    () => tp.inspect(EDITION_ID, text, options, { rules: ["no-such-rule"] }),
     (error) => error.status === STATUS_UNSUPPORTED,
   );
 });
@@ -449,11 +449,11 @@ test("Policy.build refuses what it cannot make", () => {
       "bytes limit exceeds the maximum 9007199254740991",
     ],
     [
-      { repertoire: "any", actions: { "emoij@1": "reject" } },
+      { repertoire: "any", actions: { "emoij": "reject" } },
       STATUS_UNSUPPORTED,
-      'this library does not know rule "emoij@1"',
+      'this library does not know rule "emoij"',
     ],
-    [{ repertoire: ["klingon@1"] }, STATUS_UNSUPPORTED, 'this library does not know pack "klingon@1"'],
+    [{ repertoire: ["klingon"] }, STATUS_UNSUPPORTED, 'this library does not know pack "klingon"'],
     [{ preset: "prose@9", repertoire: "any" }, STATUS_UNSUPPORTED, 'this library does not know preset "prose@9"'],
     [
       { repertoire: "any", actions: { "emoji@1": "off" } },
@@ -461,9 +461,9 @@ test("Policy.build refuses what it cannot make", () => {
       'action must be one of "permit", "reject", "repair", got "off"',
     ],
     [
-      { repertoire: "latin-text@1" },
+      { repertoire: "latin-text" },
       STATUS_INVALID_ARGUMENT,
-      'repertoire must be "any" or an array of pack IDs, got "latin-text@1"',
+      'repertoire must be "any" or an array of pack IDs, got "latin-text"',
     ],
     [
       { repertoire: "any", limits: { lines: { max: 1 } } },
@@ -493,7 +493,7 @@ test("Policy.build refuses what it cannot make", () => {
       message,
     );
   }
-  const absent = "u99.0.0-e99.0-cldr99-r1";
+  const absent = "u99";
   assert.throws(
     () => tp.Policy.build({ edition: absent, repertoire: "any" }),
     (err) =>
@@ -532,7 +532,7 @@ test("a policy reads back its settings, compares by its pin and migrates only to
       const same = parsed.withEdition(EDITION_ID);
       assert.ok(same.equals(parsed));
       same.dispose();
-      const absent = "u99.0.0-e99.0-cldr99-r1";
+      const absent = "u99";
       assert.throws(
         () => parsed.withEdition(absent),
         (err) =>
@@ -558,7 +558,7 @@ test("every options object refuses a member it does not take with a TypeError, a
     invalid(`the Policy.build argument has no member "rules"; ${buildMembers}`),
   );
   withPolicy({ ...COMMONMARK, actions: { "line-end-whitespace@1": "permit" } }, (policy) => {
-    assert.ok(policy.policyString().endsWith(":ed6ca8acabb0c479"));
+    assert.ok(policy.policyString().endsWith(":b842980628725304"));
   });
   assert.throws(
     () => tp.Policy.build({ ...COMMONMARK, limts: { graphemes: { max: 80 } } }),
@@ -567,7 +567,7 @@ test("every options object refuses a member it does not take with a TypeError, a
   const notObjects = [
     [null, "null"],
     [undefined, "undefined"],
-    ["prose@1", '"prose@1"'],
+    ["prose", '"prose"'],
     [[COMMONMARK], "an array"],
     [new Map(Object.entries(COMMONMARK)), "a Map"],
   ];
@@ -577,7 +577,7 @@ test("every options object refuses a member it does not take with a TypeError, a
       invalid(`the Policy.build argument must be a plain object, got ${shown}`),
     );
   }
-  const actionMap = new Map([["line-end-whitespace@1", "permit"]]);
+  const actionMap = new Map([["line-end-whitespace", "permit"]]);
   assert.throws(
     () => tp.Policy.build({ ...COMMONMARK, actions: actionMap }),
     invalid("actions must be a plain object, got a Map"),
@@ -1013,7 +1013,7 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
       );
     }
 
-    // Embedded NUL bytes are kept when allowed, and refused by prose@1.
+    // Embedded NUL bytes are kept when allowed, and refused by prose.
     const nulBytes = new Uint8Array([0x61, 0x00, 0x62]);
     assert.equal(withPolicy(NO_RULES, (allowNul) => allowNul.admit(nulBytes, options).text), "a\x00b");
     assert.deepEqual(
@@ -1027,7 +1027,7 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
   });
 });
 
-test("label@1 unrestricted multilingual display names and prose@1", () => {
+test("label unrestricted multilingual display names and prose", () => {
   const options = tp.Options.forMaxInput(4096);
   const firstRule = (result) => {
     assert.equal(result.outcome, OUTCOME_REFUSE);
@@ -1493,7 +1493,7 @@ test("a wrong type throws TypeError, a wrong value STATUS_INVALID_ARGUMENT with 
   });
   assert.equal(tp.inspect(EDITION_ID, new Uint8Array([0x61]).buffer, options).counts.bytes, 1);
   assert.throws(
-    () => tp.Policy.build({ edition: "u99.0.0-e99.0-cldr99-r1", repertoire: "any" }),
+    () => tp.Policy.build({ edition: "u99", repertoire: "any" }),
     (err) => err.statusName === "STATUS_UNSUPPORTED",
   );
 });
@@ -1542,8 +1542,8 @@ test("scalarLabels tells apart a change whose texts look alike", () => {
     "U+1F600 GRINNING FACE",
   ]);
   assert.throws(
-    () => tp.scalarLabels("u99.0.0-e99.0-cldr99-r1", "a"),
-    (err) => err.status === STATUS_UNSUPPORTED && err.requestedEdition === "u99.0.0-e99.0-cldr99-r1",
+    () => tp.scalarLabels("u99", "a"),
+    (err) => err.status === STATUS_UNSUPPORTED && err.requestedEdition === "u99",
   );
   assert.throws(() => tp.scalarLabels(EDITION_ID, 5), TypeError);
   assert.throws(() => tp.scalarLabels(null, "a"), TypeError);
@@ -1674,7 +1674,7 @@ test("a check has a message for every length limit that failed", () => {
   });
 });
 
-test("review gives the review@1 document, located in the input's units", () => {
+test("review gives the review document, located in the input's units", () => {
   const caps = tp.Options.forMaxInput(4096);
   const text = "\u{1F600}a\u202Eb";
   const asString = tp.review(EDITION_ID, text, caps);
@@ -1685,7 +1685,7 @@ test("review gives the review@1 document, located in the input's units", () => {
   assert.equal(asString.outcome, "attention");
   assert.equal(asString.warnings, 1);
   const first = asString.locations.items[0];
-  assert.equal(first.reason, "direction-override");
+  assert.equal(first.reason, "review:direction-override");
   // UTF-16 code units of the string; bytes of UTF-8 bytes.
   assert.deepEqual(first.span, [3, 4]);
   assert.equal(text.slice(...first.span), "\u202E");
@@ -1703,7 +1703,7 @@ test("review gives the review@1 document, located in the input's units", () => {
     [capped.locations.items.length, capped.locations.total, capped.locations.truncated],
     [2, 151, true],
   );
-  assert.deepEqual(capped.locations.items.map((item) => item.reason), ["direction-override", "zero-width-space"]);
+  assert.deepEqual(capped.locations.items.map((item) => item.reason), ["review:direction-override", "review:zero-width-space"]);
   // Repetitive layout conventions are summarized with exact counts and line-range departures.
   const crlfText = "\u{1F600} line\n" + "key = val\r\n".repeat(6);
   const crlfRev = tp.review(EDITION_ID, crlfText, caps, { medium: "file" });
@@ -1746,7 +1746,7 @@ test("review gives the review@1 document, located in the input's units", () => {
   assert.throws(() => tp.review(EDITION_ID, "a", caps, { shwn: 3 }), TypeError);
   assert.throws(() => tp.review(EDITION_ID, "a", caps, { medium: 1 }), TypeError);
   assert.throws(
-    () => tp.review("u99.0.0-e99.0-cldr99-r1", "a", caps),
+    () => tp.review("u99", "a", caps),
     (err) => err.statusName === "STATUS_UNSUPPORTED",
   );
 });
@@ -2026,11 +2026,11 @@ test("a cleaning admits the proposed text, with ranges in the caller's units", (
   // A recipe that does not parse and one this module cannot run are different errors.
   assert.throws(
     () => tp.transform(`tx-experimental-1:${EDITION_ID}:remove=bogus`, "a", options),
-    (err) => err.status === STATUS_POLICY_ERROR && err.message === "not a recipe: recipe does not parse at byte 42",
+    (err) => err.status === STATUS_POLICY_ERROR && err.message === "not a recipe: recipe does not parse at byte 26",
   );
   assert.throws(
-    () => tp.transform("tx-experimental-1:u99.0.0-e99.0-cldr99-r1:nfkc", "a", options),
-    (err) => err.status === STATUS_UNSUPPORTED && err.requestedEdition === "u99.0.0-e99.0-cldr99-r1",
+    () => tp.transform("tx-experimental-1:u99:nfkc", "a", options),
+    (err) => err.status === STATUS_UNSUPPORTED && err.requestedEdition === "u99",
   );
   assert.throws(() => tp.transform(42, "a", options), TypeError);
   assert.throws(() => tp.transform(REMOVE_ETX, "abc", tp.Options.forMaxInput(4)), tooLarge);
@@ -2282,7 +2282,7 @@ test("a long parse diagnostic arrives whole", () => {
   );
 });
 
-test("repertoire scalar spans and arabic-script@1 round-trip", () => {
+test("repertoire scalar spans and arabic-script round-trip", () => {
   const mixed = tp.Policy.build({
     edition: EDITION_ID,
     preset: "prose@1",
@@ -2310,7 +2310,7 @@ test("repertoire scalar spans and arabic-script@1 round-trip", () => {
     arab.dispose();
   }
   assert.throws(
-    () => tp.Policy.parse("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u0009:95ed0308097cd673"),
+    () => tp.Policy.parse("tp1:u18.0r1:latin-text@1+u0009:acd217e85e1c8ab5"),
     (err) => err.status === STATUS_POLICY_ERROR && err.kind === tp.POLICY_ERROR_INVALID_REPERTOIRE_SCALAR && !err.isUnavailable(),
   );
 });
@@ -2345,7 +2345,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
       const ok = parsed.admit("Cafe \u03B1 \u0430 \u6F22 \u0645\u064E\u0631\u0652\u062D\u064E\u0628\u064B\u0627", caps);
       assert.equal(ok.outcome, OUTCOME_PASS);
       assert.equal(ok.text, "Cafe \u03B1 \u0430 \u6F22 \u0645\u064E\u0631\u0652\u062D\u064E\u0628\u064B\u0627");
-      // Verify arabic-script@1 refuses Arabic presentation forms identically to the full build.
+      // Verify arabic-script refuses Arabic presentation forms identically to the full build.
       const arabOnly = admit.Policy.build({ edition: EDITION_ID, preset: "prose@1", repertoire: ["arabic-script@1"] });
       try {
         const pres = arabOnly.admit("\u{FEE0}", caps);
@@ -2366,7 +2366,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
       } finally {
         arabOnly.dispose();
       }
-      // Verify IVD sequence handling matches the full build (east-asian-text@1 refuses IVS as unsupported_spelling).
+      // Verify IVD sequence handling matches the full build (east-asian-text refuses IVS as unsupported_spelling).
       const ivdPacks = parsed.admit("\u{845B}\u{E0100}", caps);
       const fullIvdPacks = withPolicy(
         {
@@ -2400,7 +2400,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
         () => admit.transform(REMOVE_ETX, "a", caps),
         () => admit.scalarLabels(EDITION_ID, "a"),
         () => admit.catalogue(),
-        () => admit.explain("bidi-controls@1"),
+        () => admit.explain("bidi-controls"),
         () => parsed.clean(REMOVE_ETX, "a", caps),
         () => parsed.check("a", caps),
         () => parsed.admitMany(["a"], caps),
@@ -2448,7 +2448,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
 
   // Ineligible scalar reports POLICY_ERROR_INVALID_REPERTOIRE_SCALAR on text-policy/admit too.
   assert.throws(
-    () => admit.Policy.parse("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u0009:95ed0308097cd673"),
+    () => admit.Policy.parse("tp1:u18.0r1:latin-text@1+u0009:acd217e85e1c8ab5"),
     (err) =>
       err.status === STATUS_POLICY_ERROR &&
       err.kind === admitBinding.POLICY_ERROR_INVALID_REPERTOIRE_SCALAR &&
@@ -2626,4 +2626,22 @@ test("loading with no source picks the SIMD module where the engine validates SI
     WebAssembly.validate = nativeValidate;
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("explain distinguishes all seven colliding rule and review IDs", () => {
+  for (const name of [
+    "emoji",
+    "excessive-marks",
+    "line-end-whitespace",
+    "outer-whitespace",
+    "private-use",
+    "repeated-spaces",
+    "unassigned",
+  ]) {
+    const rule = tp.explain(name);
+    const review = tp.explain(`review:${name}`);
+    assert.notDeepEqual(rule, review, name);
+    assert.equal(tp.explain(name), null);
+  }
+  assert.ok(tp.explain("repertoire:outside_repertoire"));
 });

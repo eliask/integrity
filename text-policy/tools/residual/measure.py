@@ -10,8 +10,8 @@ The run has six parts, each written to text-policy/docs/evidence/residual/:
   each of the five font configurations, with the fonts that actually drew them. --only-pairs
   measures only these.
 - probes.tsv: each probe changes one place of a short text to a candidate lookalike, such as a
-  Cyrillic letter for a Latin one or U+00A0 for a space; its admission under prose@1, label@1
-  and source@1, and its grade in each of the five font configurations at 32 px.
+  Cyrillic letter for a Latin one or U+00A0 for a space; its admission under prose, label
+  and source, and its grade in each of the five font configurations at 32 px.
 - sentences.json: the encoder. The first 40 FLORES-200 dev sentences of 14 languages are covers;
   every place where a choice survived as identical in all five configurations in isolation gets
   a random choice, one class at a time and all classes together. Covers a preset refuses or
@@ -49,7 +49,7 @@ EVIDENCE = ROOT / "text-policy/docs/evidence/residual"
 FIXTURE = ROOT / "text-policy/tests/fixtures/residual-choices.txt"
 WORK = ROOT / "target/residual/work"
 FONTS = ROOT / "target/residual/fonts"
-PRESETS = ["prose@1", "label@1", "source@1"]
+PRESETS = ["prose", "label", "source"]
 LANGS = ["eng_Latn", "fra_Latn", "deu_Latn", "vie_Latn", "rus_Cyrl", "ell_Grek", "tha_Thai",
          "khm_Khmr", "pes_Arab", "arb_Arab", "hin_Deva", "jpn_Jpan", "zho_Hans", "kor_Hang"]
 PER_LANG = 40
@@ -479,8 +479,8 @@ def encode(dev, surv):
         for lang in LANGS:
             for sid, line in dev[lang]:
                 choices = places(line, surv[P], jt, gcb, ivs)
-                if P == "label@1":
-                    choices += word_places(line, surv["prose@1"])
+                if P == "label":
+                    choices += word_places(line, surv["prose"])
                     spans = [(i, i + L) for k, i, L, o in choices if k == "word"]
                     choices = [c for c in choices if c[0] == "word" or not any(a <= c[1] < b for a, b in spans)]
                 classes = sorted({opt_class(k, o) for k, i, L, opts in choices for o in opts[1:]})
@@ -582,12 +582,12 @@ def cost(archive, inspector):
 
 
 COVERS = [
-    ("prose@1", "lrm-beside-space", "The cat sat on the mat.",
+    ("prose", "lrm-beside-space", "The cat sat on the mat.",
      lambda t: [("lrm", i, 0, ["", "\u200e"]) for k, ch in enumerate(t) if ch == " " for i in (k, k + 1)]),
-    ("label@1", "zwnj", "\u06a9\u0627\u0631\u0647\u0627\u06cc \u062f\u0631\u0633\u06cc",
+    ("label", "zwnj", "\u06a9\u0627\u0631\u0647\u0627\u06cc \u062f\u0631\u0633\u06cc",
      lambda t: [("insert", k + 1, 0, ["", "\u200c"]) for k, ch in enumerate(t[:-1])
                 if joining_types().get(ord(ch)) == "R" and lib.is_letter(t[k + 1])]),
-    ("source@1", "zwsp", "\u1780\u1798\u17d2\u1796\u17bb\u1787\u17b6\u1782\u17ba\u1787\u17b6\u1794\u17d2\u179a\u1791\u17c1\u179f",
+    ("source", "zwsp", "\u1780\u1798\u17d2\u1796\u17bb\u1787\u17b6\u1782\u17ba\u1787\u17b6\u1794\u17d2\u179a\u1791\u17c1\u179f",
      None),
 ]
 

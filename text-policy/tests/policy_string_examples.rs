@@ -201,18 +201,16 @@ fn every_negative_pinned_example_gives_its_error_and_range() {
             row.input
         );
     }
-    assert_eq!(rows.len(), 38);
+    assert_eq!(rows.len(), 49);
 }
 
 #[test]
 fn every_negative_short_form_example_gives_its_error_and_range() {
     let rows = table("## Short forms");
     for row in &rows {
-        check(row, |input| {
-            Policy::parse_or_expand(input, Edition::U18_0_2026)
-        });
+        check(row, |input| Policy::parse_or_expand(input, Edition::U18));
     }
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 11);
 }
 
 /// Pinned strings outside the error lists: in code spans and fenced blocks, a `tp1:` string
@@ -269,12 +267,12 @@ fn the_presets_spelled_out_have_the_lengths_the_page_gives() {
         .filter(|digits| !digits.is_empty())
         .map(|digits| digits.parse().unwrap())
         .collect();
-    // "Spelled out, `prose@1` with `any` is N bytes, `label@1` with `any` is M, and `source@1` with `any` is K."
-    let [_, prose, _, label, _, source] = numbers[..] else {
+    // "Spelled out, `prose` with `any` is N bytes, `label` with `any` is M, and `source` with `any` is K."
+    let [prose, label, source] = numbers[..] else {
         panic!("expected three lengths in {sentence:?}");
     };
     let spelled = |preset| {
-        PolicyBuilder::new(Edition::U18_0_2026)
+        PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()
@@ -282,7 +280,7 @@ fn the_presets_spelled_out_have_the_lengths_the_page_gives() {
             .as_str()
             .len()
     };
-    assert_eq!(spelled(PresetId::PROSE_V1), prose);
-    assert_eq!(spelled(PresetId::LABEL_V1), label);
-    assert_eq!(spelled(PresetId::SOURCE_V1), source);
+    assert_eq!(spelled(PresetId::PROSE), prose);
+    assert_eq!(spelled(PresetId::LABEL), label);
+    assert_eq!(spelled(PresetId::SOURCE), source);
 }

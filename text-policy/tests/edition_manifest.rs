@@ -87,7 +87,7 @@ fn edition_manifest_matches_the_independent_vector() {
     let manifest = edition_vector.get("manifest").unwrap();
 
     assert_eq!(manifest.to_canonical_string(), expected_canonical);
-    assert_eq!(Edition::U18_0_2026.manifest_json(), expected_canonical);
+    assert_eq!(Edition::U18.manifest_json(), expected_canonical);
     assert_eq!(manifest_digest(expected_canonical), expected_sha256);
-    assert_eq!(Edition::U18_0_2026.digest(), expected_sha256);
+    assert_eq!(Edition::U18.digest(), expected_sha256);
 }

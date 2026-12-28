@@ -1,4 +1,4 @@
-# Behaviour digests under u18.0.0-e18.0-cldr49-r1: SUBJECT GROUP LINES SHA256.
+# Behaviour digests under u18.0r1: SUBJECT GROUP LINES SHA256.
 # text-policy/tests/behaviour_digests.rs defines them and how to update this file;
 # behaviour-changes.txt gives the reason for each.
 rule/tag-payloads@1 scalars 95 42f29cd8656eaf373ad719653a44d68336e9317653094d02a27e2994c166d82e
@@ -153,8 +153,8 @@ repertoire/latin-text@1 scalars 1110657 44614a1bcd954056a4251ad934d1143b2da53bc2
 repertoire/latin-text@1 contexts 3719855 c6f6ccb008fdf770adfb6069d9ea5c611528094a749513584e2b5de7a8cbd319
 repertoire/latin-text@1 texts 148 973c76a372cca191ff53743569466eb0bd6a2bc5416ffd8d0ee99429af1c2ab7
 repertoire/latin-text@1 spellings 178 efc7ae3092cb930ae43b68321b8c63c095d2daba0fd1f864a8466b899945a253
-review texts 125 6c9a1e520dabc597ca09b9a4b0ba1f82ef3d929299fe2cbdf5f14a233b4c2285
-review spellings 100 529934a04014fb99604a570a1808152838db2b471924778fe6d67cdfe6fd3783
+review texts 125 2dbe583c1414dc7e7f12718706fb594d9701a7fac5ca8340ea09bb318dfd87f3
+review spellings 100 845906b00710569475b351edb11a3ecb4a775d6323a3b0cfc11c131409b34178
 field/label@1:any scalars 945381 42afb9edf84588489351cf3ac3f9afd079b1d523d48360c9134012ec02c21e1a
 field/label@1:any contexts 3059638 ad80c17e9ec268edd493d4b80be4d8a4f3093cdbda7de3adebbdde4ac6bd46e9
 field/label@1:any texts 119 b868796c1021334580e2c04bb43bca5c55459e7853bdd832b57d9a554121387e
@@ -167,10 +167,10 @@ field/label@1:latin-text@1 scalars 1110668 398b0d5ab3809de84386bf6b7c9acf1809e9b
 field/label@1:latin-text@1 contexts 3722695 41cf581e7b6f2ff7c684b67f61a7b0a80b41e1c0b1411e3017927e1f9e9edcef
 field/label@1:latin-text@1 texts 169 335114fb6af0cd6afb0a62a433faaa35cc9a4da9cb81a24d57ab29e98de62b2f
 field/label@1:latin-text@1 spellings 178 cfa053ffaec502c88935133176ed13bab23c52a1b99bfced6ad1f8788e2a999e
-refusal/label@1:latin-text@1 scalars 1110635 dec661f211f6f25b8975d317064c9838f9c041d88987718ae7cb058b3fc9d6bd
-refusal/label@1:latin-text@1 contexts 3718368 59c8a497dd8c6c7478c1d3b69fe0168c58894f692c48d8e687f9c55061829734
-refusal/label@1:latin-text@1 texts 139 3cdc9c74041eaacf5a3b0271320c6a55ac267f42bcfc8e6372968fcaae2b1214
-refusal/label@1:latin-text@1 spellings 178 32bbdc7b6745aa3cc716dbce901a32205481690f3185764d326c0c2e434f02a7
+refusal/label@1:latin-text@1 scalars 1110635 21c93f7c52fbadcaf90f0591cede5ce153fce50198b36385be54f2d1cf38b2a9
+refusal/label@1:latin-text@1 contexts 3718368 8da059b72ec4d1e29c0fa6a7fa002240f97f850d6aa2f42103022aab09ec01b4
+refusal/label@1:latin-text@1 texts 139 0a90c29db9400991af2de00b7fa1d4dbeaf145f3cae9aa299c58f13d387b82e9
+refusal/label@1:latin-text@1 spellings 178 78457003c754d2e75801dcc7037c9c12b6429330afe5a9641bc535158dce5a8e
 field/prose@1:any scalars 943120 02c67c21e6a4a1824b6792e0cc06c33b7b66a961d60bbb4f60ee33beedfd6570
 field/prose@1:any contexts 2527402 5588b58ef30c9cb20344664ad7350eca9c85f5464c95bfb185b4754d0b6d2375
 field/prose@1:any texts 67 47ea1a0a6a47a4c8cb2b15ba1a016d9a4932d8e22c069c9fc3aa75c5a5312206
@@ -183,10 +183,10 @@ field/prose@1:latin-text@1 scalars 1110654 d6c1a1a40b1e24528a83c54f52b7eb3b492d5
 field/prose@1:latin-text@1 contexts 3721258 8ba4fe96d0a7eb28a2a8488d39b431e1811692147171ad8c0b4af6ea0910e738
 field/prose@1:latin-text@1 texts 149 56b25d48512bc90946c197573814e7ec2e5cf3d0a8f3fb59717065a608c1976a
 field/prose@1:latin-text@1 spellings 178 cfa053ffaec502c88935133176ed13bab23c52a1b99bfced6ad1f8788e2a999e
-refusal/prose@1:latin-text@1 scalars 1110632 9a033e9de42aeffa73d26de5659b83f659f8f2b93102867fc0868500b9b9e241
-refusal/prose@1:latin-text@1 contexts 3718355 4faeae3f52bc231eaf87e90878b3151214ceb91dccbbb2e88f62c6ad8c7f739c
-refusal/prose@1:latin-text@1 texts 126 31ea80cb9b8b6d02c4e4594a9d2b54ca2bd2101dc25e6141edd5a5c4f9ef6b42
-refusal/prose@1:latin-text@1 spellings 178 c956f14d20ea0693c79dd9ecdd37863906b2b849c8a1ab2f880e7ec47de32ae8
+refusal/prose@1:latin-text@1 scalars 1110632 cfb3b56baef69f18fb862f68b37e4c06d783964d875daa173283eb8a905145a2
+refusal/prose@1:latin-text@1 contexts 3718355 fa92ba13b4c968f0d110ab5b5513ee2103feb3c67f1476767c40189ca49d1539
+refusal/prose@1:latin-text@1 texts 126 e6c3c47881bb79de7e2836580a16852d66c1eefbac8f0df47ba796782938fc33
+refusal/prose@1:latin-text@1 spellings 178 8603a056aa063dff46293938ea982d0b8dc9d27ffe83ec0be901765cae34edf2
 field/source@1:any scalars 802218 04942aed9a6960bf718bf74bfbd4fed3ae10da58786280cc84086fc8254bb129
 field/source@1:any contexts 625451 d2379131d44d58e3e3130123df0acef09a7d2c719e4044b5c27de58d145290b2
 field/source@1:any texts 55 a0b1b2d152df47d4d70dfe760a0106f228cd63e1b815acc566d881a231a2056e
@@ -199,7 +199,7 @@ field/source@1:latin-text@1 scalars 1110641 acb82eea0bd557b41e81803f54ba8ad21023
 field/source@1:latin-text@1 contexts 3719808 3dbfe0f446de6d3b1dd9542f4aef47640c89634109c9c13499aab665a77cce2b
 field/source@1:latin-text@1 texts 140 263056a231fcc7f09c25b9f177cfd647865df553c63437f3da774fc2804e259c
 field/source@1:latin-text@1 spellings 178 cfa053ffaec502c88935133176ed13bab23c52a1b99bfced6ad1f8788e2a999e
-refusal/source@1:latin-text@1 scalars 1110641 bcda796568440c4f8cbf17bae876aa8fb801f9706c9974aabeacef20fdf1a741
-refusal/source@1:latin-text@1 contexts 3719808 451719e5f395d12793b979395c2d6920e084ba4bfa9c423ea8019a0c74d07c5e
-refusal/source@1:latin-text@1 texts 140 a3d14fa6c949e84e1820d209b6db5ef0e2c4cb07a37d663f508d7e15f28826d6
-refusal/source@1:latin-text@1 spellings 178 3a49cbb16eb74751a28acf56005cacb566e47ab6cfa5aead03aeb5930ced44eb
+refusal/source@1:latin-text@1 scalars 1110641 f834d5c2bda62e5e2a36f3d52298193c1119b831200b03a2efcc056b20fe3834
+refusal/source@1:latin-text@1 contexts 3719808 b419d84ee7aae3da7169f89a7f644211abe32f9eb7bd7641165ddd7bfd7a9e2b
+refusal/source@1:latin-text@1 texts 140 8eaa561455a4aaca897f1fea69c6c5f2c754ce3084a68a9a96df4cf97a62bafe
+refusal/source@1:latin-text@1 spellings 178 f159b2c01699935dd72c40b97d31ba0b39e2178e92f77659a5637dcf115f3615

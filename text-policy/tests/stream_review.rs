@@ -1,4 +1,4 @@
-//! Chunk-invariance differential tests for `ReviewStream` (`review@1`).
+//! Chunk-invariance differential tests for `ReviewStream` (`review`).
 //!
 //! Feeds inputs across six chunking strategies:
 //! 1. whole slice
@@ -33,7 +33,7 @@ use text_policy::inspection::review::{
 use text_policy::stream::StreamEncoding;
 use text_policy::{Edition, Input, Options, RuleId};
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 const MAX_CASE_BYTES: usize = 4 * 1024;
 const MAX_VECTOR_STRINGS: usize = 192;
 const MAX_VECTOR_BYTES: usize = 24 * 1024;
@@ -786,7 +786,7 @@ fn wide_findings_stay_pending_until_narrow_watermark_passes() {
         .find(|l| l.reason() == Reason::LoneCarriageReturn)
         .expect("lone CR location");
     assert!(cr.secondary().contains(Reason::OuterWhitespace));
-    assert!(cr.rules().iter().any(|r| r == RuleId::OUTER_WHITESPACE_V1));
+    assert!(cr.rules().iter().any(|r| r == RuleId::OUTER_WHITESPACE));
 
     let cat_vs = review_checked(
         "cat_vs_detached_mark",
@@ -800,7 +800,7 @@ fn wide_findings_stay_pending_until_narrow_watermark_passes() {
         .find(|l| l.reason() == Reason::VariationSelectors)
         .expect("variation-selectors location");
     assert!(vs.secondary().contains(Reason::DetachedMark));
-    assert!(vs.rules().iter().any(|r| r == RuleId::DETACHED_MARKS_V1));
+    assert!(vs.rules().iter().any(|r| r == RuleId::DETACHED_MARKS));
 
     for (label, text, sep_cp) in [
         (
@@ -825,7 +825,7 @@ fn wide_findings_stay_pending_until_narrow_watermark_passes() {
             .expect("separator location");
         assert!(sep.secondary().contains(Reason::RepeatedSpaces), "{label}");
         assert!(
-            sep.rules().iter().any(|r| r == RuleId::REPEATED_SPACES_V1),
+            sep.rules().iter().any(|r| r == RuleId::REPEATED_SPACES),
             "{label}"
         );
     }
@@ -842,19 +842,14 @@ fn wide_findings_stay_pending_until_narrow_watermark_passes() {
         .find(|l| l.reason() == Reason::Joiner)
         .expect("joiner location");
     assert!(joiner.secondary().contains(Reason::DetachedMark));
-    assert!(
-        joiner
-            .rules()
-            .iter()
-            .any(|r| r == RuleId::DETACHED_MARKS_V1)
-    );
+    assert!(joiner.rules().iter().any(|r| r == RuleId::DETACHED_MARKS));
 }
 
 #[test]
 fn wide_queue_flush_clamps_watermark_and_sorts_before_merging() {
     // Mid-text repeated spaces before U+037E: `PendingOuterWs` holds the repeated-spaces group
     // when `OuterWhitespace` closes without firing, and must hand it to `wide_group` so the
-    // retroactive `non-nfc@1` finding merges with it.
+    // retroactive `non-nfc` finding merges with it.
     let short = review_checked("mid_text_spaces_non_nfc", "a    \u{037E}z", Medium::File);
     assert_eq!(short.reason_count(Reason::NotNfc), 1);
     assert_eq!(short.reason_count(Reason::RepeatedSpaces), 0);
@@ -867,7 +862,7 @@ fn wide_queue_flush_clamps_watermark_and_sorts_before_merging() {
     assert!(short_nfc.secondary().contains(Reason::RepeatedSpaces));
 
     // 35+ repeated-spaces runs push `wide_queue.len() >= 32`, triggering mid-stream flush while
-    // `non-nfc@1` on U+037E is still open and overlapping the final repeated-spaces run.
+    // `non-nfc` on U+037E is still open and overlapping the final repeated-spaces run.
     let mut text = String::new();
     for _ in 0..36 {
         text.push_str("a  b");
@@ -883,7 +878,7 @@ fn wide_queue_flush_clamps_watermark_and_sorts_before_merging() {
         .find(|l| l.reason() == Reason::NotNfc)
         .expect("not-nfc location");
     assert!(nfc.secondary().contains(Reason::RepeatedSpaces));
-    assert!(nfc.rules().iter().any(|r| r == RuleId::REPEATED_SPACES_V1));
+    assert!(nfc.rules().iter().any(|r| r == RuleId::REPEATED_SPACES));
 }
 
 #[test]

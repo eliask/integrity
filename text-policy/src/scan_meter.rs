@@ -56,9 +56,9 @@ mod tests {
     use crate::stream::{AdmitStream, StreamEncoding, StreamOptions};
     use crate::{Edition, Input, OperationError, Options, Policy, PolicyBuilder, PresetId};
 
-    const EDITION: Edition = Edition::U18_0_2026;
+    const EDITION: Edition = Edition::U18;
     /// Bytes the loops may examine per input byte. The worst shapes read about 23 (a long
-    /// mixed-script word under prose@1, U+200B every other byte under label@1, tab indentation in
+    /// mixed-script word under prose, U+200B every other byte under label, tab indentation in
     /// review); a cold path that re-validated a 64-byte probe per scalar read 65.
     const PER_BYTE: f64 = 32.0;
     /// Growth allowed when the input grows 4x: linear is 4, a restart that re-reads what came
@@ -182,7 +182,7 @@ mod tests {
             Entry::ReviewChunks(7),
             Entry::ReviewChunks(1),
         ];
-        for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1] {
+        for preset in [PresetId::PROSE, PresetId::LABEL, PresetId::SOURCE] {
             out.push(Entry::Admit(preset));
             out.push(Entry::AdmitBytes(preset));
             out.push(Entry::AdmitChunks(preset, 1 << 10));

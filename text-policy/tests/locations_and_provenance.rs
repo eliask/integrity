@@ -28,11 +28,11 @@ fn check_disjoint(spans: Spans<'_>, expected: &[Range<usize>]) {
 
 #[test]
 fn location_type_invariants() {
-    // label@1 deletes the ZWSP and then the leading LF, space and tab: the outer whitespace
+    // label deletes the ZWSP and then the leading LF, space and tab: the outer whitespace
     // repair's source is the CR and the space and tab, on either side of the ZWSP.
-    let label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
     let text = "\r\u{200B} \ta\u{00A0}";
@@ -75,19 +75,19 @@ fn location_type_invariants() {
         let [(rule, spans)] = disjoint.as_slice() else {
             panic!("{:?}", accepted.repairs());
         };
-        assert_eq!(*rule, RuleId::OUTER_WHITESPACE_V1);
+        assert_eq!(*rule, RuleId::OUTER_WHITESPACE);
         check_disjoint(*spans, &expected);
     }
 
     // The deleted U+200B splits the mixed-script word's original location in two.
     let european = PackSet::new([
-        PackId::LATIN_TEXT_V1,
-        PackId::GREEK_TEXT_V1,
-        PackId::CYRILLIC_TEXT_V1,
+        PackId::LATIN_TEXT,
+        PackId::GREEK_TEXT,
+        PackId::CYRILLIC_TEXT,
     ])
     .unwrap();
-    let label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::packs(european))
         .build()
         .unwrap();

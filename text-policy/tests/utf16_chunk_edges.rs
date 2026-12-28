@@ -15,7 +15,7 @@ use text_policy::{
     Admission, BomMode, Edition, Input, Options, Policy, PolicyBuilder, PresetId, Repertoire,
 };
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 const CHUNK_SIZES: &[usize] = &[
     1, 2, 3, 5, 7, 16, 63, 64, 255, 256, 1023, 1024, 4096, 8192, 65_536, 262_144,
 ];
@@ -118,7 +118,7 @@ fn run_stream_review(bytes: &[u8], enc: StreamEncoding, chunk: usize) -> Review 
 #[test]
 fn utf16_bom_and_crlf_at_chunk_edges_match_whole_admit_and_review() {
     let policy = PolicyBuilder::new(EDITION)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .bom(BomMode::StripEncodedSignature)
         .build()

@@ -14,7 +14,7 @@ delta. This script builds the installations of cases.json from the same sources:
   half      edition 1, plus the fixture's Unicode tables without text-policy's: what a half-landed
             edition or the two crates at different versions build. Nothing may reach those tables.
   mismatch  text-policy's fixture tables from another manifest: must fail to compile
-  definitions  both editions, without the greek-text@1 pack and the emoji data some rules
+  definitions  both editions, without the greek-text pack and the emoji data some rules
             need: a missing definition under an installed edition (command-line tool only, since
             the C library always has every definition)
 
@@ -169,13 +169,12 @@ def build(name: str) -> dict[str, Path]:
     cargo = ["cargo", "build", "--locked", "--offline"]
     run([*cargo, "-p", "text-policy-ffi", *ffi_features], env)
     run([*cargo, "-p", "text-policy", "--bin", "text-inspect", "--example", "edition_matrix_agent", *policy_features], env)
-    # Reuse r1's already-built FFI WASM when present; build debugger and non-r1 WASM with dev
-    # non-LTO (much faster than release LTO with identical semantics). Do not reuse gate.sh's
-    # wasm-size debugger build because it disables `scalar-names`.
+    # r1 shares the gate's release FFI WASM (cargo rebuilds it only when stale); build debugger
+    # and non-r1 WASM with dev non-LTO (much faster than release LTO with identical semantics).
+    # Do not reuse gate.sh's wasm-size debugger build because it disables `scalar-names`.
     if name == "r1":
         ffi_wasm = target / "wasm32-unknown-unknown/release/text_policy_ffi.wasm"
-        if not ffi_wasm.is_file():
-            run([*cargo, "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release", *ffi_features], env)
+        run([*cargo, "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown", "--release", *ffi_features], env)
         debugger_wasm = target / "wasm32-unknown-unknown/debug/text_policy_debugger.wasm"
         run([*cargo, "-p", "text-policy-debugger", "--target", "wasm32-unknown-unknown", *debugger_features], env)
     else:
@@ -507,7 +506,7 @@ def check_cli(cases, pins, installs) -> None:
     for name, spec in cases["installations"].items():
         cli = str(installs[name]["cli"])
         expected = editions[spec["unpinned"]]
-        for selector in (["--policy-string", "prose@1:any"], ["--policy", "label@1"]):
+        for selector in (["--policy-string", "prose:any"], ["--policy", "label"]):
             pin = run([cli, "--print-policy-string", *selector]).stdout.decode().strip()
             check(edition_of(pin) == expected, f"{name}: text-inspect {' '.join(selector)} expands under {expected}", pin)
         installed = [editions[key] for key in spec["installed"]]
@@ -554,11 +553,9 @@ def check_cli(cases, pins, installs) -> None:
             stderr = said(result)
             sections = pin.split(":")
             ids = sections[2].split("+") + (sections[3].split(",") if len(sections) == 5 else [])
-            rep_parts = sections[2].split("+")
-            needs_invisibles_tables = sections[2] == "any" or any("@" not in part for part in rep_parts)
             missing = [
                 d for d in left_out
-                if (d != "invisibles@1" or needs_invisibles_tables)
+                if (d != "invisibles@1" or sections[2] == "any")
                 and (d in ids or any(i.startswith(f"{d}=") for i in ids))
             ]
             if missing:
@@ -569,7 +566,7 @@ def check_cli(cases, pins, installs) -> None:
                       f"definitions: text-inspect refuses {spec_name} under {key} over {first}, not its edition", stderr[:300])
             else:
                 # The decision is the full build's, byte for byte once the advisory review note is set
-                # aside: a build without a review definition, such as emoji@1, says the review did not
+                # aside: a build without a review definition, such as emoji, says the review did not
                 # finish rather than leaving it out or inventing a finding.
                 mine, full = json.loads(result.stdout), json.loads(outputs["combined"][args][1])
                 note, _ = mine.pop("review_note", None), full.pop("review_note", None)

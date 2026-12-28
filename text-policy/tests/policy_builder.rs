@@ -8,7 +8,7 @@ use text_policy::{
     Repertoire, RuleId, Unit,
 };
 
-const ED: Edition = Edition::U18_0_2026;
+const ED: Edition = Edition::U18;
 
 const UNITS: [Unit; 4] = [
     Unit::Bytes,
@@ -28,16 +28,16 @@ const MAX_80: LimitBounds = LimitBounds {
 };
 
 fn latin_repertoire() -> Repertoire {
-    Repertoire::packs(PackId::LATIN_TEXT_V1.into())
+    Repertoire::packs(PackId::LATIN_TEXT.into())
 }
 
 fn greek_repertoire() -> Repertoire {
-    Repertoire::packs(PackId::GREEK_TEXT_V1.into())
+    Repertoire::packs(PackId::GREEK_TEXT.into())
 }
 
 fn prose_max_100() -> Policy {
     PolicyBuilder::new(ED)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(latin_repertoire())
         .limit(Unit::Graphemes, MAX_100)
         .build()
@@ -83,11 +83,11 @@ fn preset_expansions_are_sorted_repair_valid_and_build_exactly() {
 #[test]
 fn into_builder_replaces_only_what_it_sets() {
     let base = prose_max_100();
-    assert_eq!(base.preset(), Some(PresetId::PROSE_V1));
+    assert_eq!(base.preset(), Some(PresetId::PROSE));
     assert_eq!(base.edition(), ED);
     assert_eq!(
         base.edition().digest(),
-        "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded"
+        "89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de"
     );
     assert_eq!(base.clone().into_builder().build().unwrap(), base);
 
@@ -98,12 +98,12 @@ fn into_builder_replaces_only_what_it_sets() {
         .repertoire(greek_repertoire())
         .build()
         .unwrap();
-    assert_eq!(greek.preset(), Some(PresetId::PROSE_V1));
+    assert_eq!(greek.preset(), Some(PresetId::PROSE));
     assert_eq!(greek.repertoire(), &greek_repertoire());
     assert_eq!(greek.limit(Unit::Graphemes), MAX_100);
     assert_eq!(
         greek.rules().collect::<Vec<_>>(),
-        PresetId::PROSE_V1.expansion()
+        PresetId::PROSE.expansion()
     );
     assert_eq!(greek.bom(), BomMode::Text);
     assert_eq!(greek.edition(), ED);
@@ -124,7 +124,7 @@ fn into_builder_replaces_only_what_it_sets() {
         .build()
         .unwrap();
     assert_eq!(greek_80_a, greek_80_b);
-    assert_eq!(greek_80_a.preset(), Some(PresetId::PROSE_V1));
+    assert_eq!(greek_80_a.preset(), Some(PresetId::PROSE));
     assert_eq!(greek_80_a.repertoire(), &greek_repertoire());
     assert_eq!(greek_80_a.limit(Unit::Graphemes), MAX_80);
 
@@ -134,7 +134,7 @@ fn into_builder_replaces_only_what_it_sets() {
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    assert_eq!(unrestricted.preset(), Some(PresetId::PROSE_V1));
+    assert_eq!(unrestricted.preset(), Some(PresetId::PROSE));
     assert_eq!(unrestricted.repertoire().pack_set(), None);
     assert_eq!(unrestricted.limit(Unit::Graphemes), MAX_100);
 
@@ -185,19 +185,19 @@ fn independent_settings_commute_and_rules_list_in_id_order() {
     };
     let first = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CONTROLS_V1, Action::Reject)
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::CONTROLS, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(Unit::Bytes, bytes_96)
         .limit(Unit::Graphemes, graphemes_1)
         .build()
         .unwrap();
     let second = PolicyBuilder::new(ED)
         .limit(Unit::Graphemes, graphemes_1)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(Unit::Bytes, bytes_96)
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::CONTROLS, Action::Reject)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -209,9 +209,9 @@ fn independent_settings_commute_and_rules_list_in_id_order() {
     assert_eq!(
         first.rules().collect::<Vec<_>>(),
         [
-            (RuleId::BIDI_CONTROLS_V1, Action::Reject),
-            (RuleId::CONTROLS_V1, Action::Reject),
-            (RuleId::NON_NFC_V1, Action::Repair),
+            (RuleId::BIDI_CONTROLS, Action::Reject),
+            (RuleId::CONTROLS, Action::Reject),
+            (RuleId::NON_NFC, Action::Repair),
         ]
     );
     assert_eq!(first.limit(Unit::Bytes), bytes_96);
@@ -233,15 +233,15 @@ fn an_action_replaces_one_rule_and_the_label_follows_the_rule_map() {
     let restored = base
         .clone()
         .into_builder()
-        .action(RuleId::CR_V1, Action::Permit)
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Permit)
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .action(RuleId::CR, Action::Permit)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::BIDI_CONTROLS, Action::Permit)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
         .bom(BomMode::StripEncodedSignature)
         .limit(Unit::Graphemes, graphemes_1_100)
         .build()
         .unwrap();
-    assert_eq!(restored.preset(), Some(PresetId::PROSE_V1));
+    assert_eq!(restored.preset(), Some(PresetId::PROSE));
     assert_eq!(restored.bom(), BomMode::StripEncodedSignature);
     assert_eq!(restored.limit(Unit::Graphemes), graphemes_1_100);
 
@@ -249,38 +249,38 @@ fn an_action_replaces_one_rule_and_the_label_follows_the_rule_map() {
     let removed = base
         .clone()
         .into_builder()
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::CR_V1, Action::Permit)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::CR, Action::Permit)
         .build()
         .unwrap();
-    assert_eq!(removed.action(RuleId::CR_V1), Action::Permit);
+    assert_eq!(removed.action(RuleId::CR), Action::Permit);
     assert_eq!(removed.preset(), None);
     let rejected = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::CR_V1, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::CR, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(
         rejected.rules().collect::<Vec<_>>(),
-        [(RuleId::CR_V1, Action::Reject)]
+        [(RuleId::CR, Action::Reject)]
     );
 
     // Changing a preset rule's action leaves the preset.
     let changed = base
         .clone()
         .into_builder()
-        .action(RuleId::CR_V1, Action::Reject)
+        .action(RuleId::CR, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(changed.preset(), None);
-    assert_eq!(changed.action(RuleId::CR_V1), Action::Reject);
+    assert_eq!(changed.action(RuleId::CR), Action::Reject);
 
     // Permit for a rule the policy does not set changes nothing.
     assert_eq!(
         base.clone()
             .into_builder()
-            .action(RuleId::EMOJI_V1, Action::Permit)
+            .action(RuleId::EMOJI, Action::Permit)
             .build()
             .unwrap(),
         base
@@ -290,17 +290,17 @@ fn an_action_replaces_one_rule_and_the_label_follows_the_rule_map() {
     let with_emoji = base
         .clone()
         .into_builder()
-        .action(RuleId::EMOJI_V1, Action::Reject)
+        .action(RuleId::EMOJI, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(with_emoji.preset(), None);
     let without_emoji = with_emoji
         .into_builder()
-        .action(RuleId::EMOJI_V1, Action::Permit)
+        .action(RuleId::EMOJI, Action::Permit)
         .build()
         .unwrap();
     assert_eq!(without_emoji, base);
-    assert_eq!(without_emoji.preset(), Some(PresetId::PROSE_V1));
+    assert_eq!(without_emoji.preset(), Some(PresetId::PROSE));
 
     // Setting every preset rule one by one gives the preset's policy and label.
     for &preset in PresetId::ALL {
@@ -326,26 +326,26 @@ fn an_action_replaces_one_rule_and_the_label_follows_the_rule_map() {
 #[test]
 fn a_preset_replaces_the_whole_rule_map() {
     let prose = PolicyBuilder::new(ED)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
     let after_action = PolicyBuilder::new(ED)
-        .action(RuleId::EMOJI_V1, Action::Reject)
-        .preset(PresetId::PROSE_V1)
+        .action(RuleId::EMOJI, Action::Reject)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
     assert_eq!(after_action, prose);
-    assert_eq!(after_action.action(RuleId::EMOJI_V1), Action::Permit);
+    assert_eq!(after_action.action(RuleId::EMOJI), Action::Permit);
     let after_label = PolicyBuilder::new(ED)
-        .preset(PresetId::LABEL_V1)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::LABEL)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
     assert_eq!(after_label, prose);
-    assert_eq!(after_label.action(RuleId::BLANK_V1), Action::Permit);
+    assert_eq!(after_label.action(RuleId::BLANK), Action::Permit);
 }
 
 #[test]
@@ -406,9 +406,9 @@ fn presets_keep_their_label_across_repertoires_limits_and_bom() {
 #[test]
 fn building_starts_unrestricted_and_needs_repairable_rules_and_ordered_limits() {
     assert_eq!(
-        PolicyBuilder::new(ED).preset(PresetId::PROSE_V1).build(),
+        PolicyBuilder::new(ED).preset(PresetId::PROSE).build(),
         PolicyBuilder::new(ED)
-            .preset(PresetId::PROSE_V1)
+            .preset(PresetId::PROSE)
             .repertoire(Repertoire::unrestricted())
             .build()
     );
@@ -427,9 +427,9 @@ fn building_starts_unrestricted_and_needs_repairable_rules_and_ordered_limits() 
     assert_eq!(
         prose_max_100()
             .into_builder()
-            .action(RuleId::EMOJI_V1, Action::Repair)
+            .action(RuleId::EMOJI, Action::Repair)
             .build(),
-        Err(BuildError::NoRepair(RuleId::EMOJI_V1))
+        Err(BuildError::NoRepair(RuleId::EMOJI))
     );
 
     for unit in UNITS {
@@ -448,7 +448,7 @@ fn building_starts_unrestricted_and_needs_repairable_rules_and_ordered_limits() 
         );
         assert_eq!(
             PolicyBuilder::new(ED)
-                .preset(PresetId::PROSE_V1)
+                .preset(PresetId::PROSE)
                 .repertoire(latin_repertoire())
                 .limit(
                     unit,
@@ -542,7 +542,7 @@ fn a_zero_minimum_is_a_limit_and_empty_bounds_remove_one() {
                 max: None,
             },
         )
-        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
         .build()
         .unwrap();
     assert_eq!(same, zero_min);
@@ -573,12 +573,12 @@ fn limits_up_to_max_policy_int_build_and_round_trip() {
         assert_eq!(Policy::parse(custom.as_str()).unwrap(), custom);
 
         let preset = PolicyBuilder::new(ED)
-            .preset(PresetId::PROSE_V1)
+            .preset(PresetId::PROSE)
             .repertoire(latin_repertoire())
             .limit(unit, exact)
             .build()
             .unwrap();
-        assert_eq!(preset.preset(), Some(PresetId::PROSE_V1));
+        assert_eq!(preset.preset(), Some(PresetId::PROSE));
         assert_eq!(Policy::parse(preset.as_str()).unwrap(), preset);
 
         let derived = preset
@@ -610,7 +610,7 @@ fn limits_up_to_max_policy_int_build_and_round_trip() {
                 );
                 assert_eq!(
                     PolicyBuilder::new(ED)
-                        .preset(PresetId::PROSE_V1)
+                        .preset(PresetId::PROSE)
                         .repertoire(latin_repertoire())
                         .limit(unit, bounds)
                         .build(),
@@ -695,23 +695,23 @@ fn signature(ingress: &IngressInfo) -> Option<std::ops::Range<usize>> {
 #[test]
 fn parsed_pinned_strings_evaluate_like_the_built_policies() {
     let prose = PolicyBuilder::new(ED)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(latin_repertoire())
         .build()
         .unwrap();
     let label = PolicyBuilder::new(ED)
-        .preset(PresetId::LABEL_V1)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::GREEK_TEXT_V1, PackId::LATIN_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::GREEK_TEXT, PackId::LATIN_TEXT]).unwrap(),
         ))
         .limit(Unit::Graphemes, MAX_80)
         .build()
         .unwrap();
     let custom = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-        .action(RuleId::CONTROLS_V1, Action::Reject)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::CONTROLS, Action::Reject)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -728,8 +728,8 @@ fn parsed_pinned_strings_evaluate_like_the_built_policies() {
         )
         .build()
         .unwrap();
-    assert_eq!(prose.preset(), Some(PresetId::PROSE_V1));
-    assert_eq!(label.preset(), Some(PresetId::LABEL_V1));
+    assert_eq!(prose.preset(), Some(PresetId::PROSE));
+    assert_eq!(label.preset(), Some(PresetId::LABEL));
     assert_eq!(custom.preset(), None);
 
     let x81 = "x".repeat(81);
@@ -766,7 +766,7 @@ fn parsed_pinned_strings_evaluate_like_the_built_policies() {
 #[test]
 fn a_derived_policy_keeps_bom_handling_and_limits() {
     let strip = PolicyBuilder::new(ED)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(latin_repertoire())
         .limit(
             Unit::Graphemes,
@@ -785,7 +785,7 @@ fn a_derived_policy_keeps_bom_handling_and_limits() {
         .repertoire(greek_repertoire())
         .build()
         .unwrap();
-    assert_eq!(greek.preset(), Some(PresetId::PROSE_V1));
+    assert_eq!(greek.preset(), Some(PresetId::PROSE));
     assert_eq!(greek.bom(), BomMode::StripEncodedSignature);
     assert_eq!(greek.limit(Unit::Graphemes).min, Some(2));
     assert_eq!(greek.repertoire(), &greek_repertoire());
@@ -793,7 +793,7 @@ fn a_derived_policy_keeps_bom_handling_and_limits() {
     let without_cr = strip
         .clone()
         .into_builder()
-        .action(RuleId::CR_V1, Action::Permit)
+        .action(RuleId::CR, Action::Permit)
         .build()
         .unwrap();
     assert_eq!(without_cr.preset(), None);
@@ -803,7 +803,7 @@ fn a_derived_policy_keeps_bom_handling_and_limits() {
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    assert_eq!(unrestricted.preset(), Some(PresetId::PROSE_V1));
+    assert_eq!(unrestricted.preset(), Some(PresetId::PROSE));
     assert_eq!(unrestricted.bom(), BomMode::StripEncodedSignature);
     assert_eq!(unrestricted.limit(Unit::Graphemes).min, Some(2));
     assert_eq!(unrestricted.repertoire().pack_set(), None);
@@ -826,7 +826,7 @@ fn a_derived_policy_keeps_bom_handling_and_limits() {
 #[test]
 fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() {
     let strip_prose = PolicyBuilder::new(ED)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(latin_repertoire())
         .bom(BomMode::StripEncodedSignature)
         .build()
@@ -836,10 +836,10 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     let single = passed(&strip_prose, Input::utf8_bytes(b"\xEF\xBB\xBFa\r"));
     assert_eq!(single.as_str(), "a\n");
     assert_eq!(signature(single.ingress()), Some(0..3));
-    assert_eq!(repairs(&single), [(RuleId::CR_V1, 4..5)]);
+    assert_eq!(repairs(&single), [(RuleId::CR, 4..5)]);
 
     // 2. Double BOM on raw bytes: the first, 0..3, is the signature; the second, 3..6, is
-    // decoded text, no signature, which paste-debris@1 leaves and invisibles@1 refuses.
+    // decoded text, no signature, which paste-debris leaves and invisibles refuses.
     let double = refused(
         &strip_prose,
         Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
@@ -853,7 +853,7 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
         witnesses(&double),
         [(
             Reason::Rule {
-                id: RuleId::INVISIBLES_V1,
+                id: RuleId::INVISIBLES,
                 kind: feff,
             },
             exact(3, 6)
@@ -864,21 +864,21 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     let decoded = passed(&strip_prose, "\u{FEFF}a");
     assert_eq!(decoded.as_str(), "a");
     assert_eq!(decoded.ingress().consumed_signature(), None);
-    assert_eq!(repairs(&decoded), [(RuleId::PASTE_DEBRIS_V1, 0..3)]);
+    assert_eq!(repairs(&decoded), [(RuleId::PASTE_DEBRIS, 0..3)]);
 
     // 4. Rule refusal and invalid UTF-8 after a stripped BOM shift source offsets by +3.
     let reject_paste = PolicyBuilder::new(ED)
         .bom(BomMode::StripEncodedSignature)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Reject)
+        .action(RuleId::PASTE_DEBRIS, Action::Reject)
         .build()
         .unwrap();
     let debris = Reason::Rule {
-        id: RuleId::PASTE_DEBRIS_V1,
+        id: RuleId::PASTE_DEBRIS,
         kind: feff,
     };
     let zwsp = Reason::Rule {
-        id: RuleId::PASTE_DEBRIS_V1,
+        id: RuleId::PASTE_DEBRIS,
         kind: MatchKind::Scalar {
             scalar: '\u{200B}',
             classes: ED.classes('\u{200B}'),
@@ -1005,7 +1005,7 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
     // minima follow unit order, bytes, scalars, UTF-16 units, graphemes.
     let repaired_min_bytes = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(Unit::Graphemes, min_2)
         .limit(Unit::Utf16Units, min_2)
         .limit(Unit::Scalars, min_2)
@@ -1024,7 +1024,7 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
 
     let repaired_min_utf16 = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(Unit::Graphemes, min_2)
         .limit(Unit::Utf16Units, min_2)
         .build()
@@ -1036,7 +1036,7 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
 
     let repaired_min_graphemes = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(Unit::Graphemes, min_2)
         .build()
         .unwrap();
@@ -1045,7 +1045,7 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
     // A repaired policy with min(bytes) and max(graphemes) violates both, the maximum first.
     let repaired_max_and_min = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(Unit::Bytes, min_3)
         .limit(Unit::Graphemes, max_0)
         .build()
@@ -1080,11 +1080,11 @@ fn strip_encoded_signature_keeps_original_coordinates() {
     assert_eq!(kept.as_str(), "\u{FEFF}abcdef");
     assert_eq!(kept.ingress().consumed_signature(), None);
 
-    // 2. Composed BOM strip + non-nfc@1 repair attributes the repair to original bytes [3, 6).
+    // 2. Composed BOM strip + non-nfc repair attributes the repair to original bytes [3, 6).
     let strip_nfc = PolicyBuilder::new(ED)
         .bom(BomMode::StripEncodedSignature)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
     let nfc = passed(
@@ -1093,13 +1093,13 @@ fn strip_encoded_signature_keeps_original_coordinates() {
     );
     assert_eq!(nfc.as_str(), "é @name");
     assert_eq!(signature(nfc.ingress()), Some(0..3));
-    assert_eq!(repairs(&nfc), [(RuleId::NON_NFC_V1, 3..6)]);
+    assert_eq!(repairs(&nfc), [(RuleId::NON_NFC, 3..6)]);
 }
 
 #[test]
 fn with_edition_keeps_every_definition_and_writes_its_own_pin() {
     let policy = PolicyBuilder::new(ED)
-        .preset(PresetId::LABEL_V1)
+        .preset(PresetId::LABEL)
         .repertoire(latin_repertoire())
         .limit(
             Unit::Graphemes,
@@ -1136,7 +1136,7 @@ fn explicit_scalar_additions_coalesce_validate_and_warn() {
 
     // Coalescing singletons and adjacent/overlapping ranges.
     let policy = PolicyBuilder::new(ED)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(latin_repertoire())
         .repertoire_scalar('\u{2212}')
         .repertoire_scalar('\u{00B3}')

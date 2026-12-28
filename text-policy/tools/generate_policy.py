@@ -59,10 +59,10 @@ def unihan_points(data, filename, property_name):
 
 
 # Ordinals U+00AA and U+00BA, trade mark U+2122 and information sign U+2139: ordinary typography that
-# styled-alphanumerics@1 allows.
+# styled-alphanumerics allows.
 STYLED_ALLOWED = {0xAA, 0xBA, 0x2122, 0x2139}
 
-# The <compat> forms that styled-alphanumerics@1 matches as well, though their tag names no
+# The <compat> forms that styled-alphanumerics matches as well, though their tag names no
 # style: the Roman numerals U+2160 to U+217F, an alternative spelling of Latin letters, and the
 # compatibility forms whose purpose is to enclose or decorate an ordinary letter or digit, as the
 # circled ones do: U+2474 to U+24B5, the parenthesized digits and numbers, the numbers with a
@@ -87,7 +87,7 @@ ORDINARY_COMPATIBILITY = {
     # https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-7/ (section 7.6)
     0x0587,
     # Hangul compatibility jamo: standalone Hangul letters for letter names, shapes and grammar
-    # descriptions, as ORTHOGRAPHY_ADDITIONS cites; U+3164 HANGUL FILLER is invisibles@1's.
+    # descriptions, as ORTHOGRAPHY_ADDITIONS cites; U+3164 HANGUL FILLER is invisibles's.
     *range(0x3131, 0x3164), *range(0x3165, 0x318F),
 }
 
@@ -129,9 +129,9 @@ def width_table(out, unicode_data):
 def compatibility_table(out, unicode_data, masks, styled, emoji):
     """Scalars the review notes as compatibility characters: every scalar whose decomposition
     has a compatibility tag (UnicodeData.txt), so that NFKC changes it, except the scalars other
-    rules and decisions cover: styled-alphanumerics@1's and the characters it allows, the
-    <wide> and <narrow> forms (width-forms@1, ordinary in East Asian text), the <noBreak> forms
-    and the spaces (space-variants@1, hyphen-variants@1), the emoji such as U+203C, which the
+    rules and decisions cover: styled-alphanumerics's and the characters it allows, the
+    <wide> and <narrow> forms (width-forms, ordinary in East Asian text), the <noBreak> forms
+    and the spaces (space-variants, hyphen-variants), the emoji such as U+203C, which the
     review names as emoji, and ORDINARY_COMPATIBILITY."""
     white_space = CLASSES["White_Space"]
     noted = [False] * LIMIT
@@ -149,14 +149,14 @@ def compatibility_table(out, unicode_data, masks, styled, emoji):
     ))
 
 
-# The Latin ligatures of the Alphabetic Presentation Forms block that latin-ligatures@1 repairs:
+# The Latin ligatures of the Alphabetic Presentation Forms block that latin-ligatures repairs:
 # U+FB00 LATIN SMALL LIGATURE FF through U+FB06 LATIN SMALL LIGATURE ST.
 LATIN_LIGATURES = range(0xFB00, 0xFB07)
 
 
 def ligature_table(out, unicode_data):
     """Each Latin ligature with its full compatibility decomposition (UnicodeData.txt,
-    decomposed recursively as NFKD does), the letters latin-ligatures@1 writes for it."""
+    decomposed recursively as NFKD does), the letters latin-ligatures writes for it."""
     mapping = {}
     for _, cp, _, _, fields in unicode_data:
         if fields[2]:
@@ -179,7 +179,7 @@ def ligature_table(out, unicode_data):
 
 
 def emoji_table(out, data):
-    """Scalars with the Emoji property (emoji-data.txt), the bases after which `invisibles@1`
+    """Scalars with the Emoji property (emoji-data.txt), the bases after which `invisibles`
     passes one presentation selector."""
     emoji = property_values([
         (*span(field), key) for field, key, *_ in rows(data, "emoji-data.txt") if key == "Emoji"
@@ -193,7 +193,7 @@ def emoji_table(out, data):
 def prepended_concatenation_mark_table(out, data):
     """Scalars with the Prepended_Concatenation_Mark property (PropList.txt): visible signs that
     span the digits or letters after them, such as the Arabic number sign U+0600, which
-    `invisibles@1` leaves alone although their category is Cf."""
+    `invisibles` leaves alone although their category is Cf."""
     marks = [False] * LIMIT
     for field, prop, *_ in rows(data, "PropList.txt"):
         if prop == "Prepended_Concatenation_Mark":
@@ -207,7 +207,7 @@ def prepended_concatenation_mark_table(out, data):
 
 def emoji_modifier_table(out, data):
     """Scalars with the Emoji_Modifier property (emoji-data.txt), the skin-tone swatches, which
-    have an appearance of their own, so `detached-marks@1` passes one that stands alone."""
+    have an appearance of their own, so `detached-marks` passes one that stands alone."""
     modifiers = property_values([
         (*span(field), key) for field, key, *_ in rows(data, "emoji-data.txt")
         if key == "Emoji_Modifier"
@@ -273,7 +273,7 @@ def transform_tables(out, unicode_data):
         else:
             out.write(f"\\u{{{code:04X}}}")
     out.write("\";\n")
-    # U+3000 IDEOGRAPHIC SPACE is <wide> too, but fold-width keeps it, as width-forms@1 does.
+    # U+3000 IDEOGRAPHIC SPACE is <wide> too, but fold-width keeps it, as width-forms does.
     width = []
     for cp in sorted(mappings):
         tag, parts = mappings[cp]
@@ -354,7 +354,7 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
         if key == "NFC_QC"
     ])
 
-    # The hyphens U+2010 and U+2011 that prose@1 keeps. Every pack admits them, but rules match
+    # The hyphens U+2010 and U+2011 that prose keeps. Every pack admits them, but rules match
     # them, so they never take the clean fast path. Extended_Pictographic shared symbols stay out
     # of the clean fast path too.
     typography = {0x2010, 0x2011}
@@ -537,7 +537,7 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
             if script == "Latn" and (compatible or cp in (0xAA, 0xBA)):
                 assert "Latn" in options, hex(cp)
                 letters["LATIN"][cp] = 1
-            # latin-text@1 extends Latn letters with Identifier_Status=Allowed shared letters
+            # latin-text extends Latn letters with Identifier_Status=Allowed shared letters
             # whose Script_Extensions intersect Latn (U+02BC) plus Hawaiian okina (U+02BB).
             if compatible and ((script in neutral and "Latn" in options and allowed[cp]) or cp == 0x02BB):
                 assert allowed[cp], hex(cp)
@@ -567,7 +567,7 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
     print("Repertoire changes from the default L* and Identifier_Status=Allowed selector with decomposition exclusions")
     for name, changes in membership_changes.items():
         added = sum(admitted for admitted, _, _ in changes)
-        pack_label = f"{name.lower().replace('_', '-')}-text@1"
+        pack_label = f"{name.lower().replace('_', '-')}-text"
         print(f"{pack_label}  +{added} -{len(changes) - added}")
         for admitted, cp, unicode_name in changes:
             print(f"  {'+' if admitted else '-'} U+{cp:04X} {unicode_name}")
@@ -670,7 +670,7 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
 
     out.write(f"pub(super) const SHARED_SYMBOLS: &str = {rust_string_literal(SHARED_SYMBOLS)};\n")
 
-    # arabic-script@1: Script=Arabic, Identifier_Status=Allowed, General_Category=Lo.
+    # arabic-script: Script=Arabic, Identifier_Status=Allowed, General_Category=Lo.
     # Script membership only; no spelling judgments.
     arabic_marks = {*range(0x064B, 0x0656), 0x0670}
     ny = property_values([
@@ -816,7 +816,7 @@ def _base_certs_bits(raw):
 
 def compiled_skim_tables(data, out, unicode_data, masks, styled):
     """Emit shared 64-byte leaf pages, unified base skim tables with sparse kill bitsets, and
-    1024-entry top maps for prose@1, label@1, source@1, and review@1."""
+    1024-entry top maps for prose, label, source, and review."""
     from generate_properties import joining_values, normalization_row_fields, scripts as gp_scripts
 
     aliases, primary, extensions = gp_scripts(data)
@@ -944,8 +944,8 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
                 continue
             if cp == 0x0A:
                 raw0[cp] = raw1[cp] = 2
-                add_kill(5, cp)   # CONTROLS_V1
-                add_kill(15, cp)  # LINE_BREAKS_V1
+                add_kill(5, cp)   # CONTROLS
+                add_kill(15, cp)  # LINE_BREAKS
                 continue
             if cp == 0x09:
                 raw0[cp] = raw1[cp] = 3
@@ -1045,86 +1045,86 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
 
             # Stateless rule hits
             if m & cc_bit:
-                add_kill(5, cp)   # CONTROLS_V1
+                add_kill(5, cp)   # CONTROLS
                 if cp != 0x0A:
-                    add_kill(7, cp)  # CONTROLS_EXCEPT_LF_V1
+                    add_kill(7, cp)  # CONTROLS_EXCEPT_LF
                     if cp not in (0x09, 0x0D):
-                        add_kill(6, cp)  # CONTROLS_EXCEPT_TAB_LF_V1
+                        add_kill(6, cp)  # CONTROLS_EXCEPT_TAB_LF
                 if cp not in (0x09, 0x0A):
-                    add_kill(31, cp)  # SOURCE_CONTROLS_V1
+                    add_kill(31, cp)  # SOURCE_CONTROLS
                 add_kill(33, cp)  # KILL_REVIEW_MODE_BIT
             if cp == 0x0D:
-                add_kill(6, cp)   # CONTROLS_EXCEPT_TAB_LF_V1
-                add_kill(14, cp)  # CR_V1
+                add_kill(6, cp)   # CONTROLS_EXCEPT_TAB_LF
+                add_kill(14, cp)  # CR
             if (m & bidi_bit) and cp not in (0x200E, 0x200F, 0x061C):
-                add_kill(2, cp)   # BIDI_CONTROLS_V1
+                add_kill(2, cp)   # BIDI_CONTROLS
             if cp in (0x200E, 0x200F, 0x061C):
-                add_kill(3, cp)   # DIRECTION_MARKS_V1
+                add_kill(3, cp)   # DIRECTION_MARKS
             if m & co_bit:
-                add_kill(10, cp)  # PRIVATE_USE_V1
+                add_kill(10, cp)  # PRIVATE_USE
             if m & (cn_bit | nc_bit):
-                add_kill(11, cp)  # UNASSIGNED_V1
+                add_kill(11, cp)  # UNASSIGNED
             if cp == 0x00AD:
-                add_kill(16, cp)  # SOFT_HYPHENS_V1
+                add_kill(16, cp)  # SOFT_HYPHENS
             if cp in (0x2010, 0x2011):
-                add_kill(19, cp)  # HYPHEN_VARIANTS_V1
+                add_kill(19, cp)  # HYPHEN_VARIANTS
             if cp == 0xFFFC:
-                add_kill(12, cp)  # OBJECT_REPLACEMENTS_V1
+                add_kill(12, cp)  # OBJECT_REPLACEMENTS
             if cp == 0xFFFD:
-                add_kill(32, cp)  # REPLACEMENT_CHARACTERS_V1
+                add_kill(32, cp)  # REPLACEMENT_CHARACTERS
             if width[cp] and cp != 0x3000:
-                add_kill(9, cp)   # WIDTH_FORMS_V1
+                add_kill(9, cp)   # WIDTH_FORMS
             if 0xFB00 <= cp <= 0xFB06:
-                add_kill(29, cp)  # LATIN_LIGATURES_V1
+                add_kill(29, cp)  # LATIN_LIGATURES
             if styled[cp] or cp in (0xB2, 0xB3):
-                add_kill(8, cp)   # STYLED_ALPHANUMERICS_V1
+                add_kill(8, cp)   # STYLED_ALPHANUMERICS
 
             # Stateful cold triggers & review mode
             if cp in (0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029):
-                add_kill(15, cp)  # LINE_BREAKS_V1
+                add_kill(15, cp)  # LINE_BREAKS
                 add_kill(33, cp)  # KILL_REVIEW_MODE_BIT
             if compat_notes[cp] or (cp >= 0x80 and cp in (0xB2, 0xB3)):
                 add_kill(33, cp)  # KILL_REVIEW_MODE_BIT
             if m & tag_bit:
-                add_kill(0, cp)   # TAG_PAYLOADS_V1
+                add_kill(0, cp)   # TAG_PAYLOADS
             if cp == 0x2800:
-                add_kill(27, cp)  # BLANK_SUBSTITUTES_V1
-                add_kill(26, cp)  # BLANK_V1
+                add_kill(27, cp)  # BLANK_SUBSTITUTES
+                add_kill(26, cp)  # BLANK
             if cp in (0x2028, 0x2029, 0x1680, 0x3000):
-                add_kill(20, cp)  # NONSTANDARD_SEPARATORS_V1
+                add_kill(20, cp)  # NONSTANDARD_SEPARATORS
             if cp in (0x00A0, 0x202F, 0x205F, 0x3000) or 0x2000 <= cp <= 0x200A:
-                add_kill(18, cp)  # SPACE_VARIANTS_V1
+                add_kill(18, cp)  # SPACE_VARIANTS
             if cp == 0x2060:
-                add_kill(30, cp)  # WORD_JOINERS_V1
+                add_kill(30, cp)  # WORD_JOINERS
             if cp in (0xFEFF, 0x200B, 0x200C, 0x2060, 0x00AD, 0x200E, 0x200F, 0x061C):
-                add_kill(17, cp)  # PASTE_DEBRIS_V1
+                add_kill(17, cp)  # PASTE_DEBRIS
             if m & (cf_bit | di_bit):
-                add_kill(4, cp)   # INVISIBLES_V1
-                add_kill(26, cp)  # BLANK_V1
+                add_kill(4, cp)   # INVISIBLES
+                add_kill(26, cp)  # BLANK
             if (m & ws_bit) or mc == 6:
-                add_kill(21, cp)  # LINE_END_WHITESPACE_V1
-                add_kill(22, cp)  # OUTER_WHITESPACE_V1
-                add_kill(23, cp)  # REPEATED_SPACES_V1
+                add_kill(21, cp)  # LINE_END_WHITESPACE
+                add_kill(22, cp)  # OUTER_WHITESPACE
+                add_kill(23, cp)  # REPEATED_SPACES
             if m & ws_bit:
-                add_kill(26, cp)  # BLANK_V1
+                add_kill(26, cp)  # BLANK
 
             is_ascii_emoji_base = cp in (0x23, 0x2A, *range(0x30, 0x3A))
             if not is_ascii_emoji_base and cp in emoji_starters:
-                add_kill(1, cp)   # EMOJI_V1
-                add_kill(4, cp)   # INVISIBLES_V1
-                add_kill(24, cp)  # DETACHED_MARKS_V1
+                add_kill(1, cp)   # EMOJI
+                add_kill(4, cp)   # INVISIBLES
+                add_kill(24, cp)  # DETACHED_MARKS
 
             if marks[cp]:
                 if cp == 0x20E3:
-                    add_kill(1, cp)   # EMOJI_V1
+                    add_kill(1, cp)   # EMOJI
                 add_kill(34, cp)      # KILL_RESTRICTED_MARKS_BIT
             else:
                 if nfd_marks[cp] > 3:
-                    add_kill(25, cp)  # EXCESSIVE_MARKS_V1
+                    add_kill(25, cp)  # EXCESSIVE_MARKS
                 if ny[cp] or can_compose_second[cp]:
-                    add_kill(13, cp)  # NON_NFC_V1
+                    add_kill(13, cp)  # NON_NFC
                 if mc == 1 and (m & (ws_bit | di_bit)):
-                    add_kill(24, cp)  # DETACHED_MARKS_V1
+                    add_kill(24, cp)  # DETACHED_MARKS
 
         return raw0, raw1, kills
 
@@ -1282,7 +1282,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
         for leaf in pages[:base_page_count]
     ]
 
-    # prose@1
+    # prose
     prose_top = build(
         check_ms=False, check_exc_marks=True, check_det_marks=True, check_nfc=True,
         check_styled=False, check_ligs=False, check_ctrl_no_lf=True, check_src_ctrl=False,
@@ -1291,7 +1291,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
         check_nonstd=True, check_blank_sub=False, check_emoji=False, check_repl=True,
         check_pua=True, review_mode=False,
     )
-    # label@1
+    # label
     label_top = build(
         check_ms=True, check_exc_marks=True, check_det_marks=True, check_nfc=True,
         check_styled=True, check_ligs=True, check_ctrl_no_lf=True, check_src_ctrl=False,
@@ -1300,7 +1300,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
         check_nonstd=True, check_blank_sub=True, check_emoji=False, check_repl=True,
         check_pua=True, review_mode=False,
     )
-    # source@1
+    # source
     source_top = build(
         check_ms=False, check_exc_marks=False, check_det_marks=False, check_nfc=False,
         check_styled=False, check_ligs=False, check_ctrl_no_lf=False, check_src_ctrl=True,
@@ -1309,7 +1309,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
         check_nonstd=True, check_blank_sub=True, check_emoji=False, check_repl=False,
         check_pua=False, review_mode=False,
     )
-    # review@1
+    # review
     review_top = build(
         check_ms=True, check_exc_marks=True, check_det_marks=True, check_nfc=True,
         check_styled=True, check_ligs=False, check_ctrl_no_lf=False, check_src_ctrl=False,

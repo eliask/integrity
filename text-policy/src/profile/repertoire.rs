@@ -210,13 +210,13 @@ impl RepertoireWarning {
         match self.kind {
             RepertoireWarningKind::ForeignScriptLetter => {
                 format!(
-                    "{}: letter from a script outside the selected packs; mixed-script-words@1 still governs mixing inside words",
+                    "{}: letter from a script outside the selected packs; mixed-script-words still governs mixing inside words",
                     self.span
                 )
             }
             RepertoireWarningKind::CompatibilityDecomposition => {
                 format!(
-                    "{}: has a compatibility decomposition (NFKC changes it); rules such as styled-alphanumerics@1 still apply",
+                    "{}: has a compatibility decomposition (NFKC changes it); rules such as styled-alphanumerics still apply",
                     self.span
                 )
             }
@@ -257,11 +257,11 @@ fn pack_scripts(edition: Edition, packs: &PackSet) -> ScriptSet {
     let named = &edition.tables().scripts;
     packs.iter().fold(ScriptSet::EMPTY, |set, pack| {
         set.union(match pack {
-            PackId::ARABIC_SCRIPT_V1 => named.arabic,
-            PackId::LATIN_TEXT_V1 => named.latin,
-            PackId::GREEK_TEXT_V1 => named.greek,
-            PackId::CYRILLIC_TEXT_V1 => named.cyrillic,
-            PackId::EAST_ASIAN_TEXT_V1 => named.cjk,
+            PackId::ARABIC_SCRIPT => named.arabic,
+            PackId::LATIN_TEXT => named.latin,
+            PackId::GREEK_TEXT => named.greek,
+            PackId::CYRILLIC_TEXT => named.cyrillic,
+            PackId::EAST_ASIAN_TEXT => named.cjk,
         })
     })
 }
@@ -318,40 +318,57 @@ pub fn repertoire_warnings(edition: Edition, repertoire: &Repertoire) -> Vec<Rep
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum PackIdInner {
-    ArabicScriptV1,
-    CyrillicTextV1,
-    EastAsianTextV1,
-    GreekTextV1,
-    LatinTextV1,
+    ArabicScript,
+    CyrillicText,
+    EastAsianText,
+    GreekText,
+    LatinText,
 }
 
 /// Opaque versioned handle identifying a writing-system repertoire pack.
+///
+/// Constants such as [`PackId::LATIN_TEXT`] name the family's latest version in this build. When a
+/// v2 ships, the bare constant moves to it and `LATIN_TEXT_V1` is added for the old version.
+/// [`PackId::from_id`] is exact (for example `"latin-text@1"`), while [`PackId::resolve`] accepts
+/// either an exact versioned ID or a bare family name.
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub struct PackId(PackIdInner);
 
 impl PackId {
-    pub const ARABIC_SCRIPT_V1: Self = Self(PackIdInner::ArabicScriptV1);
-    pub const LATIN_TEXT_V1: Self = Self(PackIdInner::LatinTextV1);
-    pub const GREEK_TEXT_V1: Self = Self(PackIdInner::GreekTextV1);
-    pub const CYRILLIC_TEXT_V1: Self = Self(PackIdInner::CyrillicTextV1);
-    pub const EAST_ASIAN_TEXT_V1: Self = Self(PackIdInner::EastAsianTextV1);
+    pub const ARABIC_SCRIPT: Self = Self(PackIdInner::ArabicScript);
+    pub const LATIN_TEXT: Self = Self(PackIdInner::LatinText);
+    pub const GREEK_TEXT: Self = Self(PackIdInner::GreekText);
+    pub const CYRILLIC_TEXT: Self = Self(PackIdInner::CyrillicText);
+    pub const EAST_ASIAN_TEXT: Self = Self(PackIdInner::EastAsianText);
 
     /// All catalogue packs in canonical ASCII ID order.
     pub const ALL: &'static [Self] = &[
-        Self::ARABIC_SCRIPT_V1,
-        Self::CYRILLIC_TEXT_V1,
-        Self::EAST_ASIAN_TEXT_V1,
-        Self::GREEK_TEXT_V1,
-        Self::LATIN_TEXT_V1,
+        Self::ARABIC_SCRIPT,
+        Self::CYRILLIC_TEXT,
+        Self::EAST_ASIAN_TEXT,
+        Self::GREEK_TEXT,
+        Self::LATIN_TEXT,
     ];
 
+    /// Exact versioned pack ID, such as `"latin-text@1"`.
     pub const fn as_str(&self) -> &'static str {
         match self.0 {
-            PackIdInner::ArabicScriptV1 => "arabic-script@1",
-            PackIdInner::LatinTextV1 => "latin-text@1",
-            PackIdInner::GreekTextV1 => "greek-text@1",
-            PackIdInner::CyrillicTextV1 => "cyrillic-text@1",
-            PackIdInner::EastAsianTextV1 => "east-asian-text@1",
+            PackIdInner::ArabicScript => "arabic-script@1",
+            PackIdInner::LatinText => "latin-text@1",
+            PackIdInner::GreekText => "greek-text@1",
+            PackIdInner::CyrillicText => "cyrillic-text@1",
+            PackIdInner::EastAsianText => "east-asian-text@1",
+        }
+    }
+
+    /// Bare pack family name, such as `"latin-text"`.
+    pub const fn family(&self) -> &'static str {
+        match self.0 {
+            PackIdInner::ArabicScript => "arabic-script",
+            PackIdInner::LatinText => "latin-text",
+            PackIdInner::GreekText => "greek-text",
+            PackIdInner::CyrillicText => "cyrillic-text",
+            PackIdInner::EastAsianText => "east-asian-text",
         }
     }
 
@@ -359,6 +376,8 @@ impl PackId {
         self.0 as usize
     }
 
+    /// Look up a pack by its exact versioned ID, such as `"latin-text@1"`.
+    /// Bare names return `None`; use [`PackId::resolve`] for typed inputs.
     pub const fn from_id(id: &str) -> Option<Self> {
         let mut cursor = Self::ALL;
         while let [candidate, rest @ ..] = cursor {
@@ -370,13 +389,27 @@ impl PackId {
         None
     }
 
+    /// Resolve a typed pack selector: an exact versioned ID such as `"latin-text@1"` selects that
+    /// version, and a bare family name such as `"latin-text"` selects the latest version in this
+    /// build.
+    pub const fn resolve(id: &str) -> Option<Self> {
+        let mut cursor = Self::ALL;
+        while let [candidate, rest @ ..] = cursor {
+            if crate::str_eq(candidate.as_str(), id) || crate::str_eq(candidate.family(), id) {
+                return Some(*candidate);
+            }
+            cursor = rest;
+        }
+        None
+    }
+
     const fn as_pack(&self) -> Pack {
         match self.0 {
-            PackIdInner::ArabicScriptV1 => Pack::ArabicScript,
-            PackIdInner::LatinTextV1 => Pack::Latin,
-            PackIdInner::GreekTextV1 => Pack::Greek,
-            PackIdInner::CyrillicTextV1 => Pack::Cyrillic,
-            PackIdInner::EastAsianTextV1 => Pack::EastAsian,
+            PackIdInner::ArabicScript => Pack::ArabicScript,
+            PackIdInner::LatinText => Pack::Latin,
+            PackIdInner::GreekText => Pack::Greek,
+            PackIdInner::CyrillicText => Pack::Cyrillic,
+            PackIdInner::EastAsianText => Pack::EastAsian,
         }
     }
 
@@ -880,31 +913,31 @@ impl From<PackSet> for Repertoire {
 
 pub(crate) const fn check_pack_feature(pack: PackId) -> Result<(), BuildError> {
     match pack {
-        PackId::ARABIC_SCRIPT_V1 if !cfg!(feature = "pack-arabic-script") => {
+        PackId::ARABIC_SCRIPT if !cfg!(feature = "pack-arabic-script") => {
             Err(BuildError::FeatureDisabled {
                 feature: "pack-arabic-script",
                 id: pack.as_str(),
             })
         }
-        PackId::LATIN_TEXT_V1 if !cfg!(feature = "pack-latin-text") => {
+        PackId::LATIN_TEXT if !cfg!(feature = "pack-latin-text") => {
             Err(BuildError::FeatureDisabled {
                 feature: "pack-latin-text",
                 id: pack.as_str(),
             })
         }
-        PackId::GREEK_TEXT_V1 if !cfg!(feature = "pack-greek-text") => {
+        PackId::GREEK_TEXT if !cfg!(feature = "pack-greek-text") => {
             Err(BuildError::FeatureDisabled {
                 feature: "pack-greek-text",
                 id: pack.as_str(),
             })
         }
-        PackId::CYRILLIC_TEXT_V1 if !cfg!(feature = "pack-cyrillic-text") => {
+        PackId::CYRILLIC_TEXT if !cfg!(feature = "pack-cyrillic-text") => {
             Err(BuildError::FeatureDisabled {
                 feature: "pack-cyrillic-text",
                 id: pack.as_str(),
             })
         }
-        PackId::EAST_ASIAN_TEXT_V1 if !cfg!(feature = "pack-east-asian-text") => {
+        PackId::EAST_ASIAN_TEXT if !cfg!(feature = "pack-east-asian-text") => {
             Err(BuildError::FeatureDisabled {
                 feature: "pack-east-asian-text",
                 id: pack.as_str(),
@@ -1023,7 +1056,7 @@ impl Repertoire {
                 }
             }
             #[cfg(feature = "pack-latin-text")]
-            if packs.contains(PackId::LATIN_TEXT_V1) {
+            if packs.contains(PackId::LATIN_TEXT) {
                 for &(s, e, ok) in tables.latin_letters {
                     if ok {
                         set_range(mask, s, e);
@@ -1031,7 +1064,7 @@ impl Repertoire {
                 }
             }
             #[cfg(feature = "pack-greek-text")]
-            if packs.contains(PackId::GREEK_TEXT_V1) {
+            if packs.contains(PackId::GREEK_TEXT) {
                 for &(s, e, ok) in tables.greek_letters {
                     if ok {
                         set_range(mask, s, e);
@@ -1039,7 +1072,7 @@ impl Repertoire {
                 }
             }
             #[cfg(feature = "pack-cyrillic-text")]
-            if packs.contains(PackId::CYRILLIC_TEXT_V1) {
+            if packs.contains(PackId::CYRILLIC_TEXT) {
                 for &(s, e, ok) in tables.cyrillic_letters {
                     if ok {
                         set_range(mask, s, e);
@@ -1047,7 +1080,7 @@ impl Repertoire {
                 }
             }
             #[cfg(feature = "pack-arabic-script")]
-            if packs.contains(PackId::ARABIC_SCRIPT_V1) {
+            if packs.contains(PackId::ARABIC_SCRIPT) {
                 for &(s, e, ok) in tables.arabic_script_letters {
                     if ok {
                         set_range(mask, s, e);
@@ -1070,7 +1103,7 @@ impl Repertoire {
                 }
             }
             #[cfg(feature = "pack-east-asian-text")]
-            if packs.contains(PackId::EAST_ASIAN_TEXT_V1) {
+            if packs.contains(PackId::EAST_ASIAN_TEXT) {
                 for ch in CJK_PUNCTUATION.chars().chain(EAST_ASIAN_SYMBOLS.chars()) {
                     set_bit(mask, u32::from(ch));
                 }
@@ -1102,7 +1135,7 @@ impl Repertoire {
     }
 }
 
-/// Which rule-governed classes and specific subsets a policy delegates out of `repertoire@1`,
+/// Which rule-governed classes and specific subsets a policy delegates out of `repertoire`,
 /// derived purely from the pinned policy's `RuleTable` (a rule is active when its action is not
 /// `Action::Permit`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1120,7 +1153,7 @@ pub(crate) struct DelegatedClasses {
 }
 
 impl DelegatedClasses {
-    /// No rules active (for policy-free pack inspection): `repertoire@1` decides every scalar.
+    /// No rules active (for policy-free pack inspection): `repertoire` decides every scalar.
     pub(crate) const NONE: Self = Self {
         controls: false,
         whitespace: false,
@@ -1140,19 +1173,19 @@ impl DelegatedClasses {
             !matches!(rules[rule.index()], Action::Permit)
         }
         Self {
-            controls: active(rules, RuleId::CONTROLS_V1)
-                || active(rules, RuleId::CONTROLS_EXCEPT_LF_V1)
-                || active(rules, RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
-                || active(rules, RuleId::SOURCE_CONTROLS_V1),
-            whitespace: active(rules, RuleId::NONSTANDARD_SEPARATORS_V1),
-            space_variants: active(rules, RuleId::SPACE_VARIANTS_V1),
-            line_breaks: active(rules, RuleId::LINE_BREAKS_V1),
-            invisibles: active(rules, RuleId::INVISIBLES_V1),
-            bidi_controls: active(rules, RuleId::BIDI_CONTROLS_V1),
-            direction_marks: active(rules, RuleId::DIRECTION_MARKS_V1),
-            soft_hyphens: active(rules, RuleId::SOFT_HYPHENS_V1),
-            word_joiners: active(rules, RuleId::WORD_JOINERS_V1),
-            tag_payloads: active(rules, RuleId::TAG_PAYLOADS_V1),
+            controls: active(rules, RuleId::CONTROLS)
+                || active(rules, RuleId::CONTROLS_EXCEPT_LF)
+                || active(rules, RuleId::CONTROLS_EXCEPT_TAB_LF)
+                || active(rules, RuleId::SOURCE_CONTROLS),
+            whitespace: active(rules, RuleId::NONSTANDARD_SEPARATORS),
+            space_variants: active(rules, RuleId::SPACE_VARIANTS),
+            line_breaks: active(rules, RuleId::LINE_BREAKS),
+            invisibles: active(rules, RuleId::INVISIBLES),
+            bidi_controls: active(rules, RuleId::BIDI_CONTROLS),
+            direction_marks: active(rules, RuleId::DIRECTION_MARKS),
+            soft_hyphens: active(rules, RuleId::SOFT_HYPHENS),
+            word_joiners: active(rules, RuleId::WORD_JOINERS),
+            tag_payloads: active(rules, RuleId::TAG_PAYLOADS),
         }
     }
 }
@@ -1169,7 +1202,7 @@ fn is_rule_governed_class(edition: Edition, scalar: char) -> bool {
         && !range_value(edition.tables().prepended_concatenation_marks, scalar)
 }
 
-/// Whether `scalar` is governed by an active rule in `delegated` rather than `repertoire@1`,
+/// Whether `scalar` is governed by an active rule in `delegated` rather than `repertoire`,
 /// using already-fetched [`bounded_unicode::ScalarClasses`].
 #[inline]
 pub(crate) fn is_delegated_to_rules_classes(
@@ -1201,7 +1234,7 @@ pub(crate) fn is_delegated_to_rules_classes(
     false
 }
 
-/// The hyphens U+2010 and U+2011, which `prose@1` keeps. Spaces and U+00AD are delegated to
+/// The hyphens U+2010 and U+2011, which `prose` keeps. Spaces and U+00AD are delegated to
 /// the whitespace, separator and soft-hyphen rules.
 const fn is_kept_typography(scalar: char) -> bool {
     is_hyphen_variant(scalar)
@@ -1266,7 +1299,7 @@ enum RepState {
     Hangul(HangulPending),
 }
 
-/// Resumable, chunk-invariant `RuleMachine` for `repertoire@1`.
+/// Resumable, chunk-invariant `RuleMachine` for `repertoire`.
 pub(crate) struct RepertoireMachine<'a> {
     edition: Edition,
     packs: Option<&'a PackSet>,
@@ -1293,8 +1326,8 @@ impl<'a> RepertoireMachine<'a> {
         let packs = repertoire.pack_set();
         let scalars = repertoire.scalar_set();
         let tables = edition.tables();
-        let cjk = packs.is_some_and(|p| p.contains(PackId::EAST_ASIAN_TEXT_V1));
-        let arabic = packs.is_some_and(|p| p.contains(PackId::ARABIC_SCRIPT_V1));
+        let cjk = packs.is_some_and(|p| p.contains(PackId::EAST_ASIAN_TEXT));
+        let arabic = packs.is_some_and(|p| p.contains(PackId::ARABIC_SCRIPT));
         let mut ascii_ok = [0u64; 2];
         for b in 0u8..=127u8 {
             let ch = char::from(b);
@@ -1669,7 +1702,7 @@ impl RuleMachine for RepertoireMachine<'_> {
     }
 }
 
-/// Run `repertoire@1` via [`RepertoireMachine`] over `text`.
+/// Run `repertoire` via [`RepertoireMachine`] over `text`.
 pub(crate) fn run_repertoire(
     edition: Edition,
     repertoire: &Repertoire,
@@ -1698,36 +1731,36 @@ mod tests {
 
     #[test]
     fn pack_set_bitmask_is_copy_and_preserves_canonical_order() {
-        let mut packs = PackSet::single(PackId::LATIN_TEXT_V1);
+        let mut packs = PackSet::single(PackId::LATIN_TEXT);
         assert_eq!(packs.len(), 1);
-        packs.insert(PackId::EAST_ASIAN_TEXT_V1);
-        packs.insert(PackId::LATIN_TEXT_V1);
+        packs.insert(PackId::EAST_ASIAN_TEXT);
+        packs.insert(PackId::LATIN_TEXT);
         assert_eq!(packs.len(), 2);
-        assert!(packs.contains(PackId::EAST_ASIAN_TEXT_V1));
-        assert!(packs.contains(PackId::LATIN_TEXT_V1));
+        assert!(packs.contains(PackId::EAST_ASIAN_TEXT));
+        assert!(packs.contains(PackId::LATIN_TEXT));
         assert_eq!(
             packs.iter().collect::<Vec<_>>(),
-            vec![PackId::EAST_ASIAN_TEXT_V1, PackId::LATIN_TEXT_V1]
+            vec![PackId::EAST_ASIAN_TEXT, PackId::LATIN_TEXT]
         );
-        let mut european = PackSet::single(PackId::CYRILLIC_TEXT_V1);
-        european.insert(PackId::GREEK_TEXT_V1);
-        european.insert(PackId::LATIN_TEXT_V1);
+        let mut european = PackSet::single(PackId::CYRILLIC_TEXT);
+        european.insert(PackId::GREEK_TEXT);
+        european.insert(PackId::LATIN_TEXT);
         assert_eq!(
             PackSet::new([
-                PackId::LATIN_TEXT_V1,
-                PackId::GREEK_TEXT_V1,
-                PackId::CYRILLIC_TEXT_V1
+                PackId::LATIN_TEXT,
+                PackId::GREEK_TEXT,
+                PackId::CYRILLIC_TEXT
             ]),
             Ok(european)
         );
         let mut multilingual = european;
-        multilingual.insert(PackId::EAST_ASIAN_TEXT_V1);
+        multilingual.insert(PackId::EAST_ASIAN_TEXT);
         assert_eq!(
             PackSet::new([
-                PackId::EAST_ASIAN_TEXT_V1,
-                PackId::LATIN_TEXT_V1,
-                PackId::CYRILLIC_TEXT_V1,
-                PackId::GREEK_TEXT_V1
+                PackId::EAST_ASIAN_TEXT,
+                PackId::LATIN_TEXT,
+                PackId::CYRILLIC_TEXT,
+                PackId::GREEK_TEXT
             ]),
             Ok(multilingual)
         );

@@ -6,7 +6,7 @@
 //! per rule and the consumed signature. The texts are every string of up to three scalars from
 //! an alphabet of scalars that rules treat specially, and every string of four from a smaller
 //! one; corpus lines and conformance vectors have almost no short texts made only of such
-//! scalars, and a fuzzer, not they, found that two vertical tabs lost `blank@1` in the stream.
+//! scalars, and a fuzzer, not they, found that two vertical tabs lost `blank` in the stream.
 //! The full path skims runs of clean ASCII of 16 bytes or more past the rules, so the texts also
 //! put such runs between those scalars, where the skim starts and ends.
 //!
@@ -18,7 +18,7 @@
 //! `admit` lists the pieces.
 //!
 //! The skim also passes every scalar its policy's table marks boring, which the alphabet cannot
-//! cover: under `blank@1` without `blank-substitutes@1` it passed U+2800 BRAILLE PATTERN BLANK
+//! cover: under `blank` without `blank-substitutes` it passed U+2800 BRAILLE PATTERN BLANK
 //! alone. So each scalar a table marks boring is also checked in every state the skim can meet
 //! it in, under the presets, the policies above and each rule alone, where no other rule's
 //! exclusions hide a gap. Each build checks the policies it can make; the table covers the Basic
@@ -401,7 +401,7 @@ fn check(policy: &Policy) {
     feature = "pack-cyrillic-text"
 ))]
 fn preset(short: &str) -> Policy {
-    Policy::parse_or_expand(short, Edition::U18_0_2026).unwrap()
+    Policy::parse_or_expand(short, Edition::U18).unwrap()
 }
 
 /// A policy that gives `action` to every rule that allows it.
@@ -412,8 +412,7 @@ fn every_rule(action: Action) -> Policy {
 /// A policy that gives `action` to every rule that allows it and this build can run, but the
 /// `permitted` ones.
 fn every_rule_but(action: Action, permitted: &[RuleId]) -> Policy {
-    let mut builder =
-        PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted());
+    let mut builder = PolicyBuilder::new(Edition::U18).repertoire(Repertoire::unrestricted());
     for &rule in RuleId::ALL {
         if (action != Action::Repair || rule.repair_impact().is_some())
             && !permitted.contains(&rule)
@@ -427,14 +426,14 @@ fn every_rule_but(action: Action, permitted: &[RuleId]) -> Policy {
 
 /// The rules a run with line feeds and repeated spaces may meet when they are permitted.
 const PROSE_RUN_RULES: [RuleId; 3] = [
-    RuleId::LINE_BREAKS_V1,
-    RuleId::CONTROLS_V1,
-    RuleId::REPEATED_SPACES_V1,
+    RuleId::LINE_BREAKS,
+    RuleId::CONTROLS,
+    RuleId::REPEATED_SPACES,
 ];
 
 /// A policy with only `actions`, over every scalar.
 fn only(actions: &[(RuleId, Action)]) -> Policy {
-    let builder = PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted());
+    let builder = PolicyBuilder::new(Edition::U18).repertoire(Repertoire::unrestricted());
     actions
         .iter()
         .fold(builder, |builder, &(rule, action)| {
@@ -447,50 +446,50 @@ fn only(actions: &[(RuleId, Action)]) -> Policy {
 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn source() {
-    check(&preset("source@1"));
+    check(&preset("source"));
 }
 
 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn prose() {
-    check(&preset("prose@1"));
+    check(&preset("prose"));
 }
 
 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn label() {
-    check(&preset("label@1"));
+    check(&preset("label"));
 }
 
 #[cfg(feature = "pack-latin-text")]
 #[test]
 fn source_latin() {
-    check(&preset("source@1:latin-text@1"));
+    check(&preset("source:latin-text"));
 }
 
 #[cfg(feature = "pack-latin-text")]
 #[test]
 fn prose_latin() {
-    check(&preset("prose@1:latin-text@1"));
+    check(&preset("prose:latin-text"));
 }
 
 #[cfg(feature = "pack-latin-text")]
 #[test]
 fn label_latin() {
-    check(&preset("label@1:latin-text@1"));
+    check(&preset("label:latin-text"));
 }
 
 /// Without Latin, ASCII letters are outside the repertoire and the stream's fast path is off.
 #[cfg(feature = "pack-cyrillic-text")]
 #[test]
 fn label_cyrillic() {
-    check(&preset("label@1:cyrillic-text@1"));
+    check(&preset("label:cyrillic-text"));
 }
 
 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn label_with_length_limits() {
-    check(&preset("label@1:graphemes=2..3"));
+    check(&preset("label:graphemes=2..3"));
 }
 
 #[test]
@@ -506,25 +505,25 @@ fn every_repair_repairs() {
 #[cfg(all(feature = "pack-latin-text", feature = "pack-greek-text"))]
 #[test]
 fn prose_latin_greek() {
-    check(&preset("prose@1:latin-text@1+greek-text@1"));
+    check(&preset("prose:latin-text+greek-text"));
 }
 
 #[cfg(all(feature = "pack-latin-text", feature = "pack-cyrillic-text"))]
 #[test]
 fn label_latin_cyrillic() {
-    check(&preset("label@1:latin-text@1+cyrillic-text@1"));
+    check(&preset("label:latin-text+cyrillic-text"));
 }
 
 #[cfg(all(feature = "pack-latin-text", feature = "pack-east-asian-text"))]
 #[test]
 fn source_latin_east_asian() {
-    check(&preset("source@1:latin-text@1+east-asian-text@1"));
+    check(&preset("source:latin-text+east-asian-text"));
 }
 
 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn prose_with_length_limits() {
-    check(&preset("prose@1:graphemes=20..30"));
+    check(&preset("prose:graphemes=20..30"));
 }
 
 /// Runs may hold line feeds and repeated spaces, and every other rule rejects.
@@ -538,51 +537,51 @@ fn every_repair_repairs_but_line_breaks() {
     check(&every_rule_but(Action::Repair, &PROSE_RUN_RULES));
 }
 
-/// The word a run continues or ends, read by the candidate guards and, after `non-nfc@1`'s
+/// The word a run continues or ends, read by the candidate guards and, after `non-nfc`'s
 /// repair, by the output guards too.
 #[test]
 fn mixed_script_words_after_nfc() {
     check(&only(&[
-        (RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject),
-        (RuleId::NON_NFC_V1, Action::Repair),
+        (RuleId::MIXED_SCRIPT_WORDS, Action::Reject),
+        (RuleId::NON_NFC, Action::Repair),
     ]));
 }
 
 /// The rules a run of spaces, tabs and line feeds meets, each permitted by the blank sweep.
 const WHITESPACE_RULES: [RuleId; 6] = [
-    RuleId::LINE_BREAKS_V1,
-    RuleId::CONTROLS_V1,
-    RuleId::CONTROLS_EXCEPT_LF_V1,
-    RuleId::LINE_END_WHITESPACE_V1,
-    RuleId::OUTER_WHITESPACE_V1,
-    RuleId::REPEATED_SPACES_V1,
+    RuleId::LINE_BREAKS,
+    RuleId::CONTROLS,
+    RuleId::CONTROLS_EXCEPT_LF,
+    RuleId::LINE_END_WHITESPACE,
+    RuleId::OUTER_WHITESPACE,
+    RuleId::REPEATED_SPACES,
 ];
 
 /// Runs of U+0020, U+000A and U+0009, alone and mixed, at lengths on each side of the ASCII span
 /// scanner's 8-, 16- and 32-byte steps, alone and with a letter before or after. A scanner that
-/// took a clean chunk for a non-blank one let 32 spaces pass `blank@1`. Whatever a chunk size
+/// took a clean chunk for a non-blank one let 32 spaces pass `blank`. Whatever a chunk size
 /// does, every surface must give each text the unskimmed path's record, and a field made only of
-/// such a run must refuse under `blank@1`, also when the text would not fit the output cap.
+/// such a run must refuse under `blank`, also when the text would not fit the output cap.
 #[test]
 fn blank_runs_across_scanner_widths() {
     const LENGTHS: [usize; 14] = [1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 128];
     const PATTERNS: [&str; 10] = [
         " ", "\n", "\t", " \n", "\t ", " \t\n", "\n\n\t ", "\t\t", "\n\t\t", " \t",
     ];
-    let whitespace_repairs = PolicyBuilder::new(Edition::U18_0_2026)
+    let whitespace_repairs = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::BLANK_V1, Action::Reject)
-        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::BLANK, Action::Reject)
+        .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
         .build()
         .unwrap();
     #[allow(unused_mut)]
     let mut policies = vec![
-        only(&[(RuleId::BLANK_V1, Action::Reject)]),
+        only(&[(RuleId::BLANK, Action::Reject)]),
         every_rule_but(Action::Reject, &WHITESPACE_RULES),
         whitespace_repairs,
     ];
     #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
-    policies.push(preset("label@1"));
+    policies.push(preset("label"));
 
     let mut texts: Vec<(String, bool)> = Vec::new();
     for len in LENGTHS {
@@ -611,12 +610,12 @@ fn blank_runs_across_scanner_widths() {
                         Ok(Admission::Refuse(refused)) => assert!(
                             refused
                                 .counts()
-                                .any(|(subject, _)| subject == Subject::Rule(RuleId::BLANK_V1)),
-                            "{label}: refused without blank@1: {refused:?}"
+                                .any(|(subject, _)| subject == Subject::Rule(RuleId::BLANK)),
+                            "{label}: refused without blank: {refused:?}"
                         ),
                         // A repair can trim the run to nothing, which is not blank.
                         Ok(Admission::Pass(accepted)) if accepted.as_str().is_empty() => {}
-                        other => panic!("{label}: expected a blank@1 refusal, got {other:?}"),
+                        other => panic!("{label}: expected a blank refusal, got {other:?}"),
                     }
                 }
             }
@@ -690,12 +689,12 @@ fn multilingual_runs_and_chunk_boundaries() {
         "\u{0D21}\u{0D4D}, 48 \u{0D35}",
     ];
     let policies = [
-        preset("prose@1"),
-        preset("label@1"),
-        preset("source@1"),
-        preset("prose@1:latin-text@1+cyrillic-text@1"),
-        preset("prose@1:arabic-script@1"),
-        preset("prose@1:east-asian-text@1"),
+        preset("prose"),
+        preset("label"),
+        preset("source"),
+        preset("prose:latin-text+cyrillic-text"),
+        preset("prose:arabic-script"),
+        preset("prose:east-asian-text"),
         every_rule(Action::Reject),
         every_rule(Action::Repair),
     ];
@@ -740,20 +739,20 @@ fn multilingual_runs_and_chunk_boundaries() {
 /// The texts a boring scalar `s` is checked in, each with a byte offset where the stream also
 /// cuts it. Together they put `s` in each state the skim can enter, pass or leave behind:
 ///
-/// - alone and twice, which `skim_whole_clean` decides whole: `blank@1`,
-///   `outer-whitespace@1`, `repeated-spaces@1` and a mark with no base;
+/// - alone and twice, which `skim_whole_clean` decides whole: `blank`,
+///   `outer-whitespace`, `repeated-spaces` and a mark with no base;
 /// - after a CR, which the source scan passes before a line feed;
 /// - inside a Latin and after a Cyrillic word, also cut before `s` so the skim resumes inside
-///   the word: `mixed-script-words@1`, marks on a letter and composition with it;
+///   the word: `mixed-script-words`, marks on a letter and composition with it;
 /// - twice between two letters of `base`, of the script the skim table gives `s`, because
-///   under `mixed-script-words@1` the skim continues a word only with a letter or mark of the
+///   under `mixed-script-words` the skim continues a word only with a letter or mark of the
 ///   word's script;
 /// - after a space and before a line feed, and after a line feed and before the last space:
-///   `repeated-spaces@1`, `line-end-whitespace@1`, `outer-whitespace@1` and a mark after a
+///   `repeated-spaces`, `line-end-whitespace`, `outer-whitespace` and a mark after a
 ///   space;
 /// - first and before a combining acute, then after a mark of class 232 and before U+FE0F: a
 ///   mark on `s`, composition, canonical order, emoji presentation and keycaps;
-/// - seven times after a letter: `excessive-marks@1`;
+/// - seven times after a letter: `excessive-marks`;
 /// - after a leading and before a trailing Hangul jamo, after a prepended concatenation mark,
 ///   and after a virama and before a zero width joiner: the clusters that join scalars around
 ///   `s` and Hangul composition.
@@ -880,7 +879,7 @@ fn check_boring(policy: &Policy) {
 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn boring_scalars_in_presets() {
-    for short in ["prose@1", "label@1", "source@1"] {
+    for short in ["prose", "label", "source"] {
         check_boring(&preset(short));
     }
 }
@@ -888,11 +887,7 @@ fn boring_scalars_in_presets() {
 #[cfg(feature = "pack-latin-text")]
 #[test]
 fn boring_scalars_in_latin_fields() {
-    for short in [
-        "prose@1:latin-text@1",
-        "label@1:latin-text@1",
-        "source@1:latin-text@1",
-    ] {
+    for short in ["prose:latin-text", "label:latin-text", "source:latin-text"] {
         check_boring(&preset(short));
     }
 }
@@ -906,11 +901,11 @@ fn boring_scalars_in_latin_fields() {
 #[test]
 fn boring_scalars_in_other_pack_fields() {
     for short in [
-        "label@1:cyrillic-text@1",
-        "prose@1:cyrillic-text@1",
-        "prose@1:latin-text@1+greek-text@1",
-        "label@1:latin-text@1+cyrillic-text@1",
-        "prose@1:arabic-script@1",
+        "label:cyrillic-text",
+        "prose:cyrillic-text",
+        "prose:latin-text+greek-text",
+        "label:latin-text+cyrillic-text",
+        "prose:arabic-script",
     ] {
         check_boring(&preset(short));
     }
@@ -919,10 +914,7 @@ fn boring_scalars_in_other_pack_fields() {
 #[cfg(all(feature = "pack-latin-text", feature = "pack-east-asian-text"))]
 #[test]
 fn boring_scalars_in_east_asian_fields() {
-    for short in [
-        "source@1:latin-text@1+east-asian-text@1",
-        "prose@1:east-asian-text@1",
-    ] {
+    for short in ["source:latin-text+east-asian-text", "prose:east-asian-text"] {
         check_boring(&preset(short));
     }
 }
@@ -942,35 +934,35 @@ fn boring_scalars_when_every_repair_repairs() {
 #[test]
 fn boring_scalars_in_words_after_nfc() {
     check_boring(&only(&[
-        (RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject),
-        (RuleId::NON_NFC_V1, Action::Repair),
+        (RuleId::MIXED_SCRIPT_WORDS, Action::Reject),
+        (RuleId::NON_NFC, Action::Repair),
     ]));
-    let lowercase = PolicyBuilder::new(Edition::U18_0_2026)
+    let lowercase = PolicyBuilder::new(Edition::U18)
         .repertoire_scalar_range('a', 'z')
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
     check_boring(&lowercase);
 }
 
-/// The policies the `feature_flags` tests of the minimal edition build. The first has `blank@1`
-/// without `blank-substitutes@1`, which let U+2800 pass alone.
+/// The policies the `feature_flags` tests of the minimal edition build. The first has `blank`
+/// without `blank-substitutes`, which let U+2800 pass alone.
 #[test]
 fn boring_scalars_under_the_minimal_edition_policies() {
     check_boring(&only(&[
-        (RuleId::PASTE_DEBRIS_V1, Action::Repair),
-        (RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject),
-        (RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject),
-        (RuleId::DETACHED_MARKS_V1, Action::Reject),
-        (RuleId::EXCESSIVE_MARKS_V1, Action::Reject),
-        (RuleId::BLANK_V1, Action::Reject),
+        (RuleId::PASTE_DEBRIS, Action::Repair),
+        (RuleId::CONTROLS_EXCEPT_LF, Action::Reject),
+        (RuleId::NONSTANDARD_SEPARATORS, Action::Reject),
+        (RuleId::DETACHED_MARKS, Action::Reject),
+        (RuleId::EXCESSIVE_MARKS, Action::Reject),
+        (RuleId::BLANK, Action::Reject),
     ]));
     check_boring(&only(&[
-        (RuleId::CR_V1, Action::Repair),
-        (RuleId::NON_NFC_V1, Action::Repair),
-        (RuleId::CONTROLS_V1, Action::Reject),
-        (RuleId::BIDI_CONTROLS_V1, Action::Reject),
-        (RuleId::TAG_PAYLOADS_V1, Action::Reject),
+        (RuleId::CR, Action::Repair),
+        (RuleId::NON_NFC, Action::Repair),
+        (RuleId::CONTROLS, Action::Reject),
+        (RuleId::BIDI_CONTROLS, Action::Reject),
+        (RuleId::TAG_PAYLOADS, Action::Reject),
     ]));
 }
 
@@ -978,13 +970,13 @@ fn boring_scalars_under_the_minimal_edition_policies() {
 #[test]
 fn boring_scalars_under_emoji_and_hidden_deletions() {
     check_boring(&only(&[
-        (RuleId::EMOJI_V1, Action::Reject),
-        (RuleId::WIDTH_FORMS_V1, Action::Reject),
+        (RuleId::EMOJI, Action::Reject),
+        (RuleId::WIDTH_FORMS, Action::Reject),
     ]));
     #[cfg(feature = "ivd-data")]
     check_boring(
-        &PolicyBuilder::new(Edition::U18_0_2026)
-            .preset(crate::PresetId::PROSE_V1)
+        &PolicyBuilder::new(Edition::U18)
+            .preset(crate::PresetId::PROSE)
             .refuse_hidden_deletions()
             .build()
             .unwrap(),
@@ -1036,11 +1028,11 @@ fn boring_scalars_with_each_rule_alone_5() {
     check_rules_alone(5);
 }
 
-// The presets' invisibles@1 needs both data features.
+// The presets' invisibles needs both data features.
 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn span_executor_boundaries_and_latin1_c3_parity() {
-    let presets = ["prose@1", "label@1", "source@1"];
+    let presets = ["prose", "label", "source"];
     let mut texts: Vec<String> = Vec::new();
     for pad in [
         0usize, 5, 6, 7, 8, 9, 14, 15, 16, 30, 31, 32, 33, 63, 64, 65,
@@ -1068,7 +1060,7 @@ fn span_executor_boundaries_and_latin1_c3_parity() {
     }
     let opts = Options::for_max_input(4096).with_output_bytes(4096);
     for preset in presets {
-        let policy = Policy::parse_or_expand(preset, Edition::U18_0_2026).unwrap();
+        let policy = Policy::parse_or_expand(preset, Edition::U18).unwrap();
         for text in &texts {
             let expected = whole_record(
                 &admit_with_modes(
@@ -1138,7 +1130,7 @@ fn span_executor_boundaries_and_latin1_c3_parity() {
     }
 }
 
-// label@1's invisibles@1 needs both data features.
+// label's invisibles needs both data features.
 #[cfg(all(feature = "emoji-data", feature = "ivd-data"))]
 #[test]
 fn label_saturated_bulk_matches_unskimmed() {
@@ -1175,16 +1167,16 @@ fn label_saturated_bulk_matches_unskimmed() {
         ("with_trailing", with_trailing.as_str()),
     ];
 
-    let ed = Edition::U18_0_2026;
-    let label = Policy::parse_or_expand("label@1", ed).unwrap();
+    let ed = Edition::U18;
+    let label = Policy::parse_or_expand("label", ed).unwrap();
     let custom_policies = [
-        ("label@1", label.clone()),
+        ("label", label.clone()),
         (
             "label+controls_all",
             PolicyBuilder::new(ed)
-                .action(RuleId::LINE_BREAKS_V1, Action::Reject)
-                .action(RuleId::CONTROLS_V1, Action::Reject)
-                .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+                .action(RuleId::LINE_BREAKS, Action::Reject)
+                .action(RuleId::CONTROLS, Action::Reject)
+                .action(RuleId::REPEATED_SPACES, Action::Reject)
                 .build()
                 .unwrap(),
         ),
@@ -1193,7 +1185,7 @@ fn label_saturated_bulk_matches_unskimmed() {
             label
                 .clone()
                 .into_builder()
-                .action(RuleId::REPEATED_SPACES_V1, Action::Permit)
+                .action(RuleId::REPEATED_SPACES, Action::Permit)
                 .build()
                 .unwrap(),
         ),
@@ -1202,7 +1194,7 @@ fn label_saturated_bulk_matches_unskimmed() {
             label
                 .clone()
                 .into_builder()
-                .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Permit)
+                .action(RuleId::CONTROLS_EXCEPT_LF, Action::Permit)
                 .build()
                 .unwrap(),
         ),
@@ -1211,7 +1203,7 @@ fn label_saturated_bulk_matches_unskimmed() {
             label
                 .clone()
                 .into_builder()
-                .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+                .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
                 .build()
                 .unwrap(),
         ),
@@ -1220,7 +1212,7 @@ fn label_saturated_bulk_matches_unskimmed() {
             label
                 .clone()
                 .into_builder()
-                .action(RuleId::LINE_END_WHITESPACE_V1, Action::Reject)
+                .action(RuleId::LINE_END_WHITESPACE, Action::Reject)
                 .build()
                 .unwrap(),
         ),
@@ -1314,9 +1306,9 @@ fn mixed_script_alternating_and_failed_word_matches_unskimmed() {
         ("long_mid", long_mid.as_str()),
         ("long_zwsp", long_zwsp.as_str()),
     ];
-    let ed = Edition::U18_0_2026;
+    let ed = Edition::U18;
     let opts = Options::for_max_input(16384).with_output_bytes(16384);
-    for pname in ["prose@1", "label@1", "source@1"] {
+    for pname in ["prose", "label", "source"] {
         let policy = Policy::parse_or_expand(pname, ed).unwrap();
         for (tname, text) in &texts {
             let exp = whole_record(

@@ -9,8 +9,8 @@ use std::ptr;
 
 use text_policy_ffi::*;
 
-const EDITION: &str = "u18.0.0-e18.0-cldr49-r1";
-const EDITION_DIGEST: &str = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded";
+const EDITION: &str = "u18.0r1";
+const EDITION_DIGEST: &str = "89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de";
 
 /// One builder call.
 #[derive(Clone, Copy)]
@@ -23,7 +23,7 @@ enum Set<'a> {
     Bom(TpBom),
 }
 
-/// `prose@1` with any character, stripping an encoded signature.
+/// `prose` with any character, stripping an encoded signature.
 const PROSE_STRIP: &[Set<'static>] = &[Set::Preset("prose@1"), Set::Any, Set::Bom(TP_BOM_STRIP)];
 
 fn apply(builder: *mut TpPolicyBuilder, set: Set<'_>) -> TpStatus {
@@ -546,7 +546,7 @@ fn editions_json_and_buffer_too_small_sizing() {
 
 #[test]
 fn the_builder_refuses_unknown_ids_and_constants_and_stays_unchanged() {
-    let absent = "u99.0.0-e99.0-cldr99-r1";
+    let absent = "u99";
     let mut none: *mut TpPolicyBuilder = ptr::null_mut();
     // SAFETY: Null and unknown arguments are rejected before any read or write through them.
     unsafe {
@@ -587,11 +587,11 @@ fn the_builder_refuses_unknown_ids_and_constants_and_stays_unchanged() {
             "this build does not know that preset ID",
         ),
         (
-            Set::Action("emoij@1", TP_ACTION_REJECT),
+            Set::Action("emoij", TP_ACTION_REJECT),
             "this build does not know that rule ID",
         ),
         (
-            Set::Pack("klingon@1"),
+            Set::Pack("klingon"),
             "this build does not know that pack ID",
         ),
     ] {
@@ -732,7 +732,7 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
     assert_eq!(
         text.rsplit_once(':').map(|(body, _)| body),
         Some(
-            "tp1:u18.0.0-e18.0-cldr49-r1:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,\
+            "tp1:u18.0r1:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,\
              bytes=0..,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,\
              emoji@1=reject,excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,\
              non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,\
@@ -779,7 +779,7 @@ fn policy_builder_refuse_hidden_deletions_turns_hidden_deletions_into_rejections
         TP_STATUS_INVALID_ARGUMENT
     );
     let mut builder: *mut TpPolicyBuilder = ptr::null_mut();
-    let edition = b"u18.0.0-e18.0-cldr49-r1";
+    let edition = b"u18.0r1";
     let prose = b"prose@1";
     let label = b"label@1";
     let soft_hyphens = b"soft-hyphens@1";
@@ -1006,7 +1006,7 @@ fn native_utf16_refusals_are_located_in_code_units() {
          \"kind\":\"invalid_encoding\"}}],\"total\":1,\"truncated\":false}}"
     );
 
-    // An embedded NUL: prose@1 refuses it at its unit, and a policy without rules keeps it.
+    // An embedded NUL: prose refuses it at its unit, and a policy without rules keeps it.
     let nul = [0x0061, 0x0000, 0x0062];
     let (status, refused) = admit_units(prose, &nul, &options, true);
     assert_eq!(status, TP_STATUS_OK);
@@ -1266,7 +1266,11 @@ fn apply_vector(builder: *mut TpPolicyBuilder, entry: &JcsValue) {
         Some(JcsValue::Array(packs)) => {
             for pack in packs {
                 let pack = pack.as_str().unwrap_or_default();
-                if pack.contains('@') {
+                let is_scalar = pack.contains("..")
+                    || pack.strip_prefix('u').is_some_and(|r| {
+                        !r.is_empty() && r.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                    });
+                if !is_scalar {
                     assert_eq!(apply(builder, Set::Pack(pack)), TP_STATUS_OK, "{pack}");
                 } else {
                     let (lo, hi) = match pack.split_once("..") {
@@ -1623,7 +1627,7 @@ fn with_edition_builds_the_same_settings_only_under_an_installed_edition() {
     let settings = settings_json(policy);
     assert!(
         settings.contains(
-            ",\"bom\":\"strip\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\
+            ",\"bom\":\"strip\",\"edition\":\"u18.0r1\",\
              \"limits\":{\"graphemes\":{\"max\":20,\"min\":3}},\
              \"repertoire\":[\"greek-text@1\",\"latin-text@1\"]}"
         ),
@@ -1631,7 +1635,7 @@ fn with_edition_builds_the_same_settings_only_under_an_installed_edition() {
     );
     assert!(parse_json(&settings).is_ok(), "{settings}");
 
-    let absent = "u99.0.0-e99.0-cldr99-r1";
+    let absent = "u99";
     let (status, out, message) = with_edition(policy, absent);
     assert_eq!(status, TP_STATUS_UNSUPPORTED);
     assert!(out.is_null());
@@ -2029,7 +2033,7 @@ fn inspection_arguments_and_caps_fail_closed() {
             (expected, ptr::null_mut())
         );
     }
-    let absent = "u99.0.0-e99.0-cldr99-r1";
+    let absent = "u99";
     assert_eq!(
         inspect(
             absent,
@@ -2053,7 +2057,7 @@ fn inspection_arguments_and_caps_fail_closed() {
         (TP_STATUS_UNSUPPORTED, ptr::null_mut())
     );
     // A rule this build does not know, a list beside every rule, and a list with no bytes.
-    let unknown = b"controls@1,no-such-rule@1";
+    let unknown = b"controls,no-such-rule";
     let listed = |rules: &[u8], every_rule| tp_inspection_request_t {
         rules: rules.as_ptr(),
         rules_len: rules.len(),
@@ -3123,7 +3127,7 @@ fn member<'v>(value: &'v JcsValue, key: &str) -> &'v JcsValue {
         .unwrap_or_else(|| panic!("no {key}"))
 }
 
-/// `tp_review_*` gives the review@1 JSON the command and the debugger read: the same document in
+/// `tp_review_*` gives the review JSON the command and the debugger read: the same document in
 /// both input forms, locations in the input's units, the medium deciding a leading U+FEFF, and
 /// no handle for a review that could not finish.
 #[test]
@@ -3151,7 +3155,10 @@ fn review_gives_the_review_document_and_never_an_unfinished_clear() {
     let first = &member(member(&utf8, "locations"), "items")
         .as_array()
         .unwrap()[0];
-    assert_eq!(member(first, "reason").as_str(), Some("direction-override"));
+    assert_eq!(
+        member(first, "reason").as_str(),
+        Some("review:direction-override")
+    );
     assert_eq!(
         member(first, "span").as_array().unwrap()[0].as_u64(),
         Some(1)
@@ -3548,10 +3555,7 @@ fn every_scalar_has_a_name_that_tells_lookalikes_apart() {
         scalar_name(EDITION, 0x11_0000),
         Err(TP_STATUS_INVALID_ARGUMENT)
     );
-    assert_eq!(
-        scalar_name("u99.0.0-e99.0-cldr99-r1", 0xE9),
-        Err(TP_STATUS_UNSUPPORTED)
-    );
+    assert_eq!(scalar_name("u99", 0xE9), Err(TP_STATUS_UNSUPPORTED));
 
     // A short buffer is left as it was, with the whole length.
     let (mut buf, mut len) = ([0xA5u8; 4], 0usize);
@@ -3635,7 +3639,7 @@ fn one_policy_serves_many_threads_at_once() {
     unsafe { tp_policy_free(policy) };
 }
 
-const REMOVE_ETX: &str = "tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003";
+const REMOVE_ETX: &str = "tx-experimental-1:u18.0r1:remove=U+0003";
 
 /// The input of a transform or cleaning: bytes in an encoding, or native UTF-16 code units.
 #[derive(Clone, Copy)]
@@ -3769,7 +3773,7 @@ fn ingress_of(encoding: &str, unit: &str, signature: Option<[usize; 2]>) -> Stri
 }
 
 /// The field case: END OF TEXT pasted into a command line, removed by the recipe, and the rest
-/// accepted under `prose@1`, with the change and the admission the handle lends.
+/// accepted under `prose`, with the change and the admission the handle lends.
 #[test]
 fn a_cleaning_removes_what_the_recipe_names_and_admits_the_rest() {
     let policy = build(&[Set::Preset("prose@1")]);
@@ -3907,14 +3911,14 @@ fn recipe_errors_and_malformed_input_are_told_apart() {
     let text = Text::Bytes(TP_ENCODING_UTF8, b"ab");
     for (recipe, expected, said) in [
         (
-            b"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=bogus".as_slice(),
+            b"tx-experimental-1:u18.0r1:remove=bogus".as_slice(),
             TP_STATUS_POLICY_ERROR,
-            "not a recipe: recipe does not parse at byte 42",
+            "not a recipe: recipe does not parse at byte 26",
         ),
         (
-            b"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=u+0003",
+            b"tx-experimental-1:u18.0r1:remove=u+0003",
             TP_STATUS_POLICY_ERROR,
-            "not a recipe: recipe does not parse at byte 42",
+            "not a recipe: recipe does not parse at byte 26",
         ),
         (
             b"tx-experimental-1:\xFF",
@@ -3922,9 +3926,9 @@ fn recipe_errors_and_malformed_input_are_told_apart() {
             "not a recipe: recipe does not parse at byte 18",
         ),
         (
-            b"tx-experimental-1:u99.0.0-e99.0-cldr99-r1:nfkc",
+            b"tx-experimental-1:u99:nfkc",
             TP_STATUS_UNSUPPORTED,
-            "this build does not install edition u99.0.0-e99.0-cldr99-r1; it installs u18.0.0-e18.0-cldr49-r1",
+            "this build does not install edition u99; it installs u18.0r1",
         ),
     ] {
         let (status, cleaning, message) = clean_raw(None, recipe, text, &options);
@@ -4496,8 +4500,7 @@ fn repertoire_scalar_ranges_preserve_packs_round_trip_and_report_ineligible() {
     }
 
     // Parsing an ineligible scalar yields TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR.
-    let (pstatus, ppol, _msg, perr) =
-        parse("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u0009:95ed0308097cd673");
+    let (pstatus, ppol, _msg, perr) = parse("tp1:u18.0r1:latin-text@1+u0009:acd217e85e1c8ab5");
     assert_eq!(pstatus, TP_STATUS_POLICY_ERROR);
     assert!(ppol.is_null());
     assert_eq!(perr.kind, TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR);
@@ -4801,4 +4804,30 @@ fn a_batch_fails_closed_on_what_its_inputs_share() {
     );
     // SAFETY: Freed once.
     unsafe { tp_policy_free(policy) };
+}
+
+#[test]
+fn tp_explain_distinguishes_all_seven_colliding_rule_and_review_ids() {
+    for name in [
+        "emoji",
+        "excessive-marks",
+        "line-end-whitespace",
+        "outer-whitespace",
+        "private-use",
+        "repeated-spaces",
+        "unassigned",
+    ] {
+        let exact = format!("{name}@1");
+        let rule = explain(&exact);
+        let review_id = format!("review:{name}");
+        let review = explain(&review_id);
+        assert!(rule.is_some(), "missing rule explanation for {exact}");
+        assert!(
+            review.is_some(),
+            "missing review explanation for {review_id}"
+        );
+        assert_ne!(rule, review, "{exact} and {review_id} should differ");
+        assert_eq!(explain(name), None);
+    }
+    assert!(explain("repertoire:outside_repertoire").is_some());
 }

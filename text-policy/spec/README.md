@@ -1,6 +1,6 @@
 # text-policy specification
 
-text-policy's permanent contract is three documents: the `tp1:` policy string, the `core@1` evaluation semantics and the edition manifest. Implement a reader, writer, evaluator or ledger verifier (a checker for repair records) from them alone, and check it against the vectors below. The current implementation's caps and failure behaviour belong to this release, not to the contract, and its measured costs are evidence, not promises. [Guarantees, limits and measured costs](../docs/guarantees.md)
+text-policy's permanent contract is three documents: the `tp1:` policy string, the `core` evaluation semantics and the edition manifest. Implement a reader, writer, evaluator or ledger verifier (a checker for repair records) from them alone, and check it against the vectors below. The current implementation's caps and failure behaviour belong to this release, not to the contract, and its measured costs are evidence, not promises. [Guarantees, limits and measured costs](../docs/guarantees.md)
 
 - **[Policy string 1](policy-string-1.md):** the `tp1:` string, the one stored spelling of a policy (grammar, canonical spelling, checksum, reader checks with error kinds, precedence and byte ranges, unavailable definitions, and short forms people type).
 - **[The `core@1` evaluation contract](core-1.md):** admission of one field's text (stages, refusals, coordinate units, repair records, replay, NFC records, provenance, idempotence and declared field equivalences).
@@ -13,7 +13,7 @@ Each identifier answers one question, and none substitutes for another: an editi
 - **`tp1` marker:** identifies the policy string grammar, together with `core@1` semantics and strict decoding; changes when a new representation or semantics version needs a new marker.
 - **`core@1`:** identifies the evaluation semantics every `tp1:` string selects; never changes within `tp1`.
 - **Edition ID and manifest digest:** identifies the Unicode, Emoji and CLDR (Common Locale Data Repository) data and algorithm revisions; any data, algorithm revision or tailoring change gets a new edition.
-- **Rule, pack and preset IDs (such as `invisibles@1`):** identify one definition each, which the edition digest does not cover; a changed algorithm, parameter, fixed list or action gets a new ID.
+- **Rule, pack and preset IDs (such as `invisibles@1` or `invisibles@2` when stored, or bare `invisibles` when typed):** identify one definition each, which the edition digest does not cover; a changed algorithm, parameter, fixed list or action gets a new ID.
 - **`inspection-experimental-3`:** identifies the experimental inspection result (vocabulary, counting units and result shape); any release can change it, with a new tag.
 - **C ABI version 1.0 (`TP_ABI_VERSION_MAJOR`, `TP_ABI_VERSION_MINOR`):** identifies how to call admission through the C library; the minor version changes for an addition, and the major version and library name change for anything else.
 - **Experimental tier 7 (`tp_experimental_v7_t`, from `tp_experimental_api(7)`):** identifies how to call experimental findings, inspection, review, cleaning, check, scalar names and batch admission through the C library; a changed experimental call, request or finding layout gets a new tier with its own table.
@@ -22,7 +22,7 @@ A stored policy needs only its `tp1:` string, which names its edition and defini
 
 ## Supported editions
 
-This release supports one edition, `u18.0.0-e18.0-cldr49-r1` (Unicode 18.0.0, Emoji 18.0, CLDR 49), with manifest digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded`. [Edition registry](edition-manifest-1.md#edition-registry)
+This release supports one edition, `u18.0r1` (Unicode 18.0.0, Emoji 18.0, CLDR 49), with manifest digest `89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de`. [Edition registry](edition-manifest-1.md#edition-registry)
 
 ## Conformance vectors
 
