@@ -4685,33 +4685,113 @@ impl ReviewState {
         if self.layout.needs_departures()
             && (lf_total > 0 || self.layout.cur_line_first_orig.is_none())
         {
-            let mut l_orig = base_orig;
             let mut l_line = prev_line;
             let mut l_col = prev_col;
+            let mut counted_lfs = 0u64;
             let mut p = 0usize;
-            while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(slice, p) {
-                let lo = if self.is_utf8 { clen as u64 } else { scale };
-                let o_end = l_orig.saturating_add(lo);
+            while p < slice.len() {
                 if l_col == 1 && self.layout.cur_line_first_orig.is_none() {
-                    self.layout.cur_line_first_orig = Some((l_orig, o_end));
-                    if lf_total == 0 {
+                    let b0 = slice[p];
+                    let clen: u64 = if b0 < 0x80 {
+                        1
+                    } else if b0 < 0xE0 {
+                        2
+                    } else if b0 < 0xF0 {
+                        3
+                    } else {
+                        4
+                    };
+                    let o_start = base_orig.saturating_add(p as u64);
+                    let lo = if self.is_utf8 { clen } else { scale };
+                    self.layout.cur_line_first_orig = Some((o_start, o_start.saturating_add(lo)));
+                }
+                if lf_total == 0 {
+                    break;
+                }
+                if !self.is_utf8 {
+                    let mut l_orig = base_orig;
+                    while let Some((ch, clen)) = crate::compiled_skim::decode_utf8_bmp(slice, p) {
+                        let o_end = l_orig.saturating_add(scale);
+                        if l_col == 1 && self.layout.cur_line_first_orig.is_none() {
+                            self.layout.cur_line_first_orig = Some((l_orig, o_end));
+                            if lf_total == 0 {
+                                break;
+                            }
+                        }
+                        if ch == '\n' {
+                            self.layout.lf_lines = self.layout.lf_lines.saturating_add(1);
+                            counted_lfs = counted_lfs.saturating_add(1);
+                            self.layout.push_lf_departure(l_orig, o_end, l_line, l_col);
+                            self.layout.close_line(l_line);
+                            l_line = l_line.saturating_add(1);
+                            l_col = 1;
+                        } else {
+                            l_col = l_col.saturating_add(1);
+                        }
+                        l_orig = o_end;
+                        p += clen;
+                        if ch == '\n' && !self.layout.needs_departures() {
+                            self.layout.lf_lines = self
+                                .layout
+                                .lf_lines
+                                .saturating_add(lf_total.saturating_sub(counted_lfs));
+                            self.layout.cur_line_has_tab = false;
+                            self.layout.cur_line_first_orig = None;
+                            break;
+                        }
+                    }
+                    break;
+                }
+                // Fast UTF-8 scan to the next LF, counting scalars (non-continuation bytes)
+                // 8 bytes at a time via SWAR so the first 8 lines stay near ~1.5 fuel/byte.
+                let mut cols = 0u64;
+                let mut j = p;
+                while j + 8 <= slice.len() {
+                    let mut buf = [0u8; 8];
+                    buf.copy_from_slice(&slice[j..j + 8]);
+                    let w = u64::from_ne_bytes(buf);
+                    let x = w ^ 0x0A0A_0A0A_0A0A_0A0A;
+                    let has_nl = x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080;
+                    if has_nl != 0 {
                         break;
                     }
+                    if (w & 0x8080_8080_8080_8080) == 0 {
+                        cols += 8;
+                    } else {
+                        let cont =
+                            u64::from(((w & !(w << 1)) & 0x8080_8080_8080_8080).count_ones());
+                        cols += 8 - cont;
+                    }
+                    j += 8;
                 }
-                if ch == '\n' {
-                    self.layout.lf_lines = self.layout.lf_lines.saturating_add(1);
-                    self.layout.push_lf_departure(l_orig, o_end, l_line, l_col);
-                    self.layout.close_line(l_line);
-                    l_line = l_line.saturating_add(1);
-                    l_col = 1;
-                } else {
-                    l_col = l_col.saturating_add(1);
+                let mut hit_lf = false;
+                while j < slice.len() {
+                    let b = slice[j];
+                    if b == b'\n' {
+                        hit_lf = true;
+                        break;
+                    }
+                    cols += u64::from((b & 0xC0) != 0x80);
+                    j += 1;
                 }
-                l_orig = o_end;
-                p += clen;
-                if ch == '\n' && !self.layout.needs_departures() {
-                    let rem_lfs = slice[p..].iter().filter(|&&b| b == b'\n').count() as u64;
-                    self.layout.lf_lines = self.layout.lf_lines.saturating_add(rem_lfs);
+                if !hit_lf {
+                    break;
+                }
+                let lf_col = l_col.saturating_add(cols);
+                let o_start = base_orig.saturating_add(j as u64);
+                self.layout.lf_lines = self.layout.lf_lines.saturating_add(1);
+                counted_lfs = counted_lfs.saturating_add(1);
+                self.layout
+                    .push_lf_departure(o_start, o_start.saturating_add(1), l_line, lf_col);
+                self.layout.close_line(l_line);
+                l_line = l_line.saturating_add(1);
+                l_col = 1;
+                p = j + 1;
+                if !self.layout.needs_departures() {
+                    self.layout.lf_lines = self
+                        .layout
+                        .lf_lines
+                        .saturating_add(lf_total.saturating_sub(counted_lfs));
                     self.layout.cur_line_has_tab = false;
                     self.layout.cur_line_first_orig = None;
                     break;
