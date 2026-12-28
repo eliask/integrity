@@ -136,7 +136,7 @@ test("an incomplete policy shows no policy and offers no copy; a complete one sh
       };
     })()`);
 
-    await click('[data-role="field-btn"][data-field-id="label@1"]');
+    await click('[data-role="field-btn"][data-field-id="label"]');
     await cdp.waitFor(`() => /^#tp1:/.test(location.hash)`, "the label policy");
     await click('[data-role="repertoire-mode-btn"][data-mode="pack-union"]');
     // With packs the policy is no longer the preset as it is, so the command names it by its string.
@@ -179,7 +179,7 @@ test("the first screen has no horizontal overflow at 400 px with the cards and t
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 900, deviceScaleFactor: 1, mobile: false });
-    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/text-policy/#label@1:any` });
+    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/text-policy/#label:any` });
     await cdp.waitFor(`() => document.querySelector('[data-role="review-headline"]')?.textContent === 'Nothing to inspect yet'`, "the page");
     await cdp.evaluate(`(() => {
       const box = document.querySelector('textarea[data-role="text-input"]');

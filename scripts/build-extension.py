@@ -41,7 +41,7 @@ SIMD_PROBE = ROOT / "web/shared/wasm-simd.mjs"
 NAMES_DECODER = ROOT / "web/shared/scalar-names.mjs"
 NAMES_GEN = ROOT / "scripts/scalar_names_asset.py"
 UCD_DIR = ROOT / "bounded-unicode/tools/ucd-18.0.0"
-EDITION_ID = "u18.0.0-e18.0-cldr49-r1"
+EDITION_ID = "u18"
 
 # The Cargo features of the extension engine: one pinned Unicode edition and the experimental
 # tier, without compiled scalar names (loaded lazily from engine/scalar-names-<edition>.bin).

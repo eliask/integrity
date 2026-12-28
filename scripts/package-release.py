@@ -610,7 +610,7 @@ assert module.is_relative_to(Path(sys.prefix).resolve()), module
 assert library == module.parent / "libtext_policy_ffi.so", library
 edition = sys.argv[2]
 assert [entry["id"] for entry in tp.editions()] == [edition], tp.editions()
-with tp.Policy.build(edition=edition, preset="label@1", repertoire="any",
+with tp.Policy.build(edition=edition, preset="label", repertoire="any",
                      limits={"graphemes": {"max": 80}}) as policy:
     Path(sys.argv[1]).write_text(policy.policy_string)
 print("installed module and bundled library:", module.parent)
@@ -631,10 +631,10 @@ const baseline = await loadTextPolicy(undefined, { simd: false });
 if (baseline.wasm.simd !== false) throw new Error("the baseline module did not load");
 for (const engine of [tp, baseline]) {
   const text = "Alice\u202e " + "x".repeat(40);
-  const policy = engine.Policy.build({ edition: process.argv[2], preset: "prose@1", repertoire: "any" });
+  const policy = engine.Policy.build({ edition: process.argv[2], preset: "prose", repertoire: "any" });
   const refusal = JSON.stringify(policy.admit(text, policy.optionsForText(64)));
   policy.dispose();
-  if (!refusal.includes("bidi-controls@1")) throw new Error(refusal);
+  if (!refusal.includes("bidi-controls")) throw new Error(refusal);
   engine.answer = refusal;
 }
 if (tp.answer !== baseline.answer) throw new Error("the two modules disagree");
@@ -649,7 +649,7 @@ if (JSON.stringify(admitEditions) !== JSON.stringify([process.argv[2]])) throw n
 if (admit.wasm.exports.tp_experimental_api(7) !== 0) throw new Error("admit module exposes experimental tier");
 for (const call of [
   () => admit.catalogue(),
-  () => admit.explain("bidi-controls@1"),
+  () => admit.explain("bidi-controls"),
   () => admit.inspect(process.argv[2], "a", admit.Options.forMaxInput(64)),
 ]) {
   let threw = false;
@@ -672,11 +672,11 @@ if (process.argv[3] !== undefined) {
   admitPolicy.dispose();
   const arabPolicy = admit.Policy.build({
     edition: process.argv[2],
-    preset: "prose@1",
-    repertoire: ["arabic-script@1", "u0640"],
+    preset: "prose",
+    repertoire: ["arabic-script", "u0640"],
   });
   const arabAccepted = arabPolicy.admit("\\u0645\\u0640\\u0631\\u062d\\u0628\\u0627", arabPolicy.optionsForText(64));
-  if (arabAccepted.outcome !== "pass") throw new Error("admit arabic-script@1 + scalar span failed");
+  if (arabAccepted.outcome !== "pass") throw new Error("admit arabic-script + scalar span failed");
   arabPolicy.dispose();
   console.log("the installed module parses the pin Python made");
 }

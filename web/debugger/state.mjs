@@ -41,7 +41,7 @@ const NO_RESTRICTIONS_LABEL = "No field restrictions";
 
 /**
  * The engine's policy label in the page's words: each rule, preset and pack ID it names becomes
- * the name the page shows for it, so "prose@1, modified (rejects emoji@1)" reads "Multiline
+ * the name the page shows for it, so "prose, modified (rejects emoji)" reads "Multiline
  * prose, modified (rejects Emoji)". Longer IDs go first, so no ID is replaced inside another.
  */
 function readerPolicyLabel(label, state) {
@@ -78,11 +78,11 @@ const KIND_PRIORITY = Object.freeze({
 
 // Rules whose characters the page describes by their general category.
 const CATEGORY_RULES = new Set([
-  "private-use@1",
-  "unassigned@1",
-  "detached-marks@1",
-  "excessive-marks@1",
-  "nonstandard-separators@1",
+  "private-use",
+  "unassigned",
+  "detached-marks",
+  "excessive-marks",
+  "nonstandard-separators",
 ]);
 
 const SMALL_NUMBER_WORDS = Object.freeze({
@@ -113,7 +113,7 @@ export function createInitialState(initial = {}) {
     }),
     policyDraftError: null,
     // Length limits ({ bytes: { min, max }, ... }), the BOM mode and the edition ID; a null BOM
-    // mode is the field preset's own (source@1 strips a file's signature, the others keep it as
+    // mode is the field preset's own (source strips a file's signature, the others keep it as
     // text), and a null edition the newest. Only a restored link sets them; Reset clears them.
     limits: Object.freeze({}),
     bom: null,
@@ -138,7 +138,7 @@ export function createInitialState(initial = {}) {
     displayWindowStart: 0,
     sourceMap: buildSourceMap(null),
     policy: null,
-    // The engine's review@1 result for the text: what deserves attention, with no policy.
+    // The engine's review result for the text: what deserves attention, with no policy.
     review: null,
     evaluationVm: null,
     anatomyFrame: null,
@@ -184,7 +184,7 @@ export function catalogueStateFromProtocol(catalogue) {
   for (const reason of catalogue.reasons) {
     catalogueReasons[reason.id] = { explanation: reason.explanation, nextStep: reason.next_step };
   }
-  // What each review@1 warning means and what to do about it, by its reason ID.
+  // What each review warning means and what to do about it, by its reason ID.
   const catalogueReviewReasons = {};
   for (const reason of catalogue.review_reasons ?? []) {
     catalogueReviewReasons[reason.id] = { explanation: reason.explanation, nextStep: reason.next_step };
@@ -1113,7 +1113,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
     });
   }
 
-  // Also surface decomposed combining marks as structure when non-nfc@1 is off or refused elsewhere
+  // Also surface decomposed combining marks as structure when non-nfc is off or refused elsewhere
   for (const cluster of clusters) {
     if (handledClusterKeys.has(keyFor(cluster.start, cluster.end))) continue;
     if (overlapsClaimed(cluster.start, cluster.end)) continue;
@@ -1215,7 +1215,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
           : info.codePointHex;
 
     const isMixedScriptWord =
-      seed.matchingRuleIds.includes("mixed-script-words@1") || Boolean(seed.reviewMixedScript);
+      seed.matchingRuleIds.includes("mixed-script-words") || Boolean(seed.reviewMixedScript);
     const showScript = isMixedScriptWord || seed.refusalKind === "repertoire";
     const showCategory = seed.matchingRuleIds.some(
       (rid) => CATEGORY_RULES.has(rid) || rid.startsWith("controls"),
@@ -1248,7 +1248,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
 
     let graphemeSummary = seed.extraSummary ?? null;
 
-    if (seed.repairRuleId === "non-nfc@1") {
+    if (seed.repairRuleId === "non-nfc") {
       label = seed.kind === "refuse" ? "Decomposed accent" : "Decomposed accent";
       token = "NFD";
       const composed = sliceAcceptedUtf8Span(state.acceptedText, seed.finalSurvival);
@@ -1257,9 +1257,9 @@ function buildMarkers({ state, repairs, sourceMap }) {
         const composedCp = composed.codePointAt(0);
         graphemeSummary = `One displayed character, ${countWord} code points; the policy combines these into ${composed} (${formatCodePointHex(composedCp)}).`;
       } else {
-        graphemeSummary = `One displayed character, ${countWord} code points; combined by ${presentRule("non-nfc@1", state.catalogueRules).name}.`;
+        graphemeSummary = `One displayed character, ${countWord} code points; combined by ${presentRule("non-nfc", state.catalogueRules).name}.`;
       }
-    } else if (seed.repairRuleId === "cr@1" || info.codePoint === 0x000d) {
+    } else if (seed.repairRuleId === "cr" || info.codePoint === 0x000d) {
       if (rawSlice === "\r\n") {
         label = "Windows line ending (CRLF)";
         token = "CRLF";
@@ -1290,7 +1290,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
     } else if (seed.kind === "repair") {
       if (graphemeSummary) {
         policyEffectSentence = graphemeSummary;
-      } else if (seed.repairRuleId === "cr@1") {
+      } else if (seed.repairRuleId === "cr") {
         policyEffectSentence = `Standardized to an ordinary line break (LF) by ${repairRuleTitle}.`;
       } else {
         policyEffectSentence = repairRuleTitle
@@ -1345,8 +1345,8 @@ function buildMarkers({ state, repairs, sourceMap }) {
       details.constituents.length > 1 &&
       !seed.isFoldedCluster &&
       !isMixedScriptWord &&
-      seed.repairRuleId !== "non-nfc@1" &&
-      seed.repairRuleId !== "cr@1" &&
+      seed.repairRuleId !== "non-nfc" &&
+      seed.repairRuleId !== "cr" &&
       info.codePoint !== 0x000d;
     if (canDescribeCluster) {
       const clusterDesc = describeMultiScalarCluster(details.constituents, rawSlice);
@@ -1699,7 +1699,7 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     const m = markers[0];
     if (m.graphemeSummary) {
       summary = m.graphemeSummary;
-    } else if (m.repairRuleId === "cr@1") {
+    } else if (m.repairRuleId === "cr") {
       summary = `Converted ${m.token} to a standard line feed (LF).`;
     } else {
       summary =
@@ -1782,7 +1782,7 @@ function formatLimits(limits) {
 
 const BOM_MODE_TEXT = Object.freeze({
   text: "Checked as text",
-  "strip-encoded-signature": "Removed from the start of encoded bytes",
+  "strip": "Removed from the start of encoded bytes",
 });
 
 /**
@@ -1839,11 +1839,11 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   const rawFieldOrder =
     state.catalogueFieldOrder.length > 0
       ? state.catalogueFieldOrder
-      : ["prose@1", "label@1"];
+      : ["prose", "label"];
   const orderedFieldIds = [
     "none",
-    ...["prose@1", "label@1"].filter((id) => rawFieldOrder.includes(id)),
-    ...rawFieldOrder.filter((id) => id !== "prose@1" && id !== "label@1"),
+    ...["prose", "label"].filter((id) => rawFieldOrder.includes(id)),
+    ...rawFieldOrder.filter((id) => id !== "prose" && id !== "label"),
   ];
   const fields = Object.freeze(
     orderedFieldIds.map((fid) => {
@@ -1866,10 +1866,10 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       ? state.cataloguePackOrder
       : Object.keys(state.cataloguePacks);
   const preferredPackOrder = [
-    "latin-text@1",
-    "greek-text@1",
-    "cyrillic-text@1",
-    "east-asian-text@1",
+    "latin-text",
+    "greek-text",
+    "cyrillic-text",
+    "east-asian-text",
   ];
   const orderedPackIds = [
     ...preferredPackOrder.filter((id) => rawPackOrder.includes(id)),
@@ -1935,8 +1935,8 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     const anatItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
     if (anatItems.some((it) => it.changes_under_nfc)) {
       const nfcAct =
-        state.ruleOverrides["non-nfc@1"] ?? state.baseRules["non-nfc@1"] ?? "permit";
-      if (nfcAct === "repair") observedRelevantRules.add("non-nfc@1");
+        state.ruleOverrides["non-nfc"] ?? state.baseRules["non-nfc"] ?? "permit";
+      if (nfcAct === "repair") observedRelevantRules.add("non-nfc");
     }
   }
 

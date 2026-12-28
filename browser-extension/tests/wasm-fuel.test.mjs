@@ -85,7 +85,7 @@ async function checkZeroVariance(wasm) {
   assert.equal(a1.fuel, a2.fuel);
   assert.ok(a1.fuel > 0n);
 
-  const pin = execFileSync(path.join(REPO_ROOT, "target/debug/text-inspect"), ["--print-policy-string", "--policy", "prose@1"], { encoding: "utf8" }).trim();
+  const pin = execFileSync(path.join(REPO_ROOT, "target/debug/text-inspect"), ["--print-policy-string", "--policy", "prose"], { encoding: "utf8" }).trim();
   const policy = tp.Policy.parse(pin);
   const opts = tp.Options.forMaxInput(4096);
   const r1 = measureFuel(tp, () => policy.admit("Hello, world!", opts));

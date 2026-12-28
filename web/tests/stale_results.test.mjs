@@ -12,8 +12,8 @@ import { createWasmWorkerHandler } from "../debugger/worker.mjs";
 
 import { WASM } from "./wasm-variant.mjs";
 
-const REPAIRED = "note\u200Bbook"; // prose@1 repairs the zero-width space
-const REFUSED = "Report 2026\u0003 final"; // prose@1 refuses the control character
+const REPAIRED = "note\u200Bbook"; // prose repairs the zero-width space
+const REFUSED = "Report 2026\u0003 final"; // prose refuses the control character
 
 /** Deterministic manual clock for DebuggerWorkerClient watchdog tests (no real-time waits). */
 function createManualClock() {
@@ -136,7 +136,7 @@ function watch(session) {
 test("a late result for the previous text is not shown for the new text", async () => {
   const workers = await holdingWorkers();
   const client = new DebuggerWorkerClient({ workerFactory: workers.factory, watchdogTimeoutMs: 0 });
-  const session = createDebuggerSession({ client, baseFieldId: "prose@1", initialText: REPAIRED });
+  const session = createDebuggerSession({ client, baseFieldId: "prose", initialText: REPAIRED });
   const seen = watch(session);
   try {
     // The first text's evaluation is held back while the reader types another.
@@ -168,7 +168,7 @@ test("a late result for the previous text is not shown for the new text", async 
 test("a late result under the previous policy is not shown after a policy edit", async () => {
   const workers = await holdingWorkers();
   const client = new DebuggerWorkerClient({ workerFactory: workers.factory, watchdogTimeoutMs: 0 });
-  const session = createDebuggerSession({ client, baseFieldId: "prose@1", initialText: REPAIRED });
+  const session = createDebuggerSession({ client, baseFieldId: "prose", initialText: REPAIRED });
   const seen = watch(session);
   try {
     await session.init();
@@ -205,7 +205,7 @@ test("a late reply from a replaced worker is not shown", async () => {
   const workers = await holdingWorkers();
   const clock = createManualClock();
   const client = new DebuggerWorkerClient({ workerFactory: workers.factory, watchdogTimeoutMs: 50, clock });
-  const session = createDebuggerSession({ client, baseFieldId: "prose@1", initialText: REPAIRED });
+  const session = createDebuggerSession({ client, baseFieldId: "prose", initialText: REPAIRED });
   const seen = watch(session);
   try {
     // The first worker never answers the first evaluation; the manual clock fires the watchdog.

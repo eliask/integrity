@@ -47,7 +47,7 @@ class TestReferences(unittest.TestCase):
             }, passed)
         catalogue.test_link({
             "test": "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings",
-            "rule": "private-use@1",
+            "rule": "private-use",
         }, passed)
 
     def test_expectations_are_scoped_to_uncommented_rust_test_bodies(self):
@@ -56,18 +56,18 @@ class TestReferences(unittest.TestCase):
 #[test]
 fn earlier() {
     assert_eq!("}", "}");
-    // RuleId::PRIVATE_USE_V1
-    /* outer /* nested */ RuleId::PRIVATE_USE_V1 */
+    // RuleId::PRIVATE_USE
+    /* outer /* nested */ RuleId::PRIVATE_USE */
 }
 #[test]
 fn later() {
-    assert_eq!(rule, RuleId::PRIVATE_USE_V1);
+    assert_eq!(rule, RuleId::PRIVATE_USE);
 }
 '''
         with patch.object(Path, "read_text", return_value=fixture):
             tests = catalogue.rust_tests.__wrapped__(source)
-        self.assertFalse(catalogue.has_expectation("rule", "private-use@1", tests["earlier"][0][1]))
-        self.assertTrue(catalogue.has_expectation("rule", "private-use@1", tests["later"][0][1]))
+        self.assertFalse(catalogue.has_expectation("rule", "private-use", tests["earlier"][0][1]))
+        self.assertTrue(catalogue.has_expectation("rule", "private-use", tests["later"][0][1]))
         with self.assertRaisesRegex(ValueError, "invalid test expectation"):
             catalogue.has_expectation("rule", "private-use@99", tests["later"][0][1])
 
@@ -124,7 +124,7 @@ fn commented_only() -> TestResult {
 }
 #[test]
 fn with_result() -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(rule, RuleId::PRIVATE_USE_V1);
+    assert_eq!(rule, RuleId::PRIVATE_USE);
     Ok(())
 }
 #[test]
@@ -136,22 +136,22 @@ fn with_multiline_result()
 '''
         with patch.object(Path, "read_text", return_value=fixture):
             tests = catalogue.rust_tests.__wrapped__(source)
-        self.assertFalse(catalogue.has_expectation("rule", "private-use@1", tests["commented_only"][0][1]))
-        self.assertFalse(catalogue.has_expectation("rule", "repertoire@1", tests["commented_only"][0][1]))
-        self.assertTrue(catalogue.has_expectation("rule", "private-use@1", tests["with_result"][0][1]))
-        self.assertTrue(catalogue.has_expectation("rule", "repertoire@1", tests["with_multiline_result"][0][1]))
-        for unknown in ["private-use@99", "repertoire@99", "nonexistent@1"]:
+        self.assertFalse(catalogue.has_expectation("rule", "private-use", tests["commented_only"][0][1]))
+        self.assertFalse(catalogue.has_expectation("rule", "repertoire", tests["commented_only"][0][1]))
+        self.assertTrue(catalogue.has_expectation("rule", "private-use", tests["with_result"][0][1]))
+        self.assertTrue(catalogue.has_expectation("rule", "repertoire", tests["with_multiline_result"][0][1]))
+        for unknown in ["private-use@99", "repertoire@99", "nonexistent"]:
             with self.assertRaisesRegex(ValueError, "invalid test expectation"):
                 catalogue.has_expectation("rule", unknown, tests["with_result"][0][1])
 
         broken_ids = '''
 impl RuleId {
-    pub const PRIVATE_USE_V1: Self = Self(RuleIdInner::PrivateUseV1);
-    pub const UNASSIGNED_V1: Self = Self(RuleIdInner::UnassignedV1);
-    pub const ALL: &'static [Self] = &[Self::PRIVATE_USE_V1, Self::UNASSIGNED_V1];
+    pub const PRIVATE_USE: Self = Self(RuleIdInner::PrivateUse);
+    pub const UNASSIGNED: Self = Self(RuleIdInner::Unassigned);
+    pub const ALL: &'static [Self] = &[Self::PRIVATE_USE, Self::UNASSIGNED];
     pub const fn descriptor(&self) -> &'static RuleDescriptor {
         match self.0 {
-            RuleIdInner::PrivateUseV1 => &RuleDescriptor { id: "private-use@1", matcher_priority: 8, repair_priority: None, impact: None },
+            RuleIdInner::PrivateUse => &RuleDescriptor { id: "private-use", matcher_priority: 8, repair_priority: None, impact: None },
         }
     }
 }
@@ -163,12 +163,12 @@ impl RuleId {
         row = dict.fromkeys(catalogue.FIELDS, "word") | {
             "incidents": [],
             "status": "unsupported",
-            "handling": "Run `text-inspect --policy source@1 FILE` or reject bidi-controls@1.",
+            "handling": "Run `text-inspect --policy source FILE` or reject bidi-controls.",
         }
         rendered = catalogue.render_row(row, {}, None)
-        self.assertIn("`text-inspect --policy source@1 FILE`", rendered)
-        self.assertIn("`bidi-controls@1`", rendered)
-        self.assertNotIn("`source@1`", rendered)
+        self.assertIn("`text-inspect --policy source FILE`", rendered)
+        self.assertIn("`bidi-controls`", rendered)
+        self.assertNotIn("`source`", rendered)
 
     def test_duplicate_test_links_are_deduplicated_after_checking_expectations(self):
         row = dict.fromkeys(catalogue.FIELDS, "word") | {
@@ -177,12 +177,12 @@ impl RuleId {
             "tests": [
                 {
                     "test": "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges",
-                    "rule": "paste-debris@1",
+                    "rule": "paste-debris",
                     "scalar": "U+2060",
                 },
                 {
                     "test": "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges",
-                    "rule": "soft-hyphens@1",
+                    "rule": "soft-hyphens",
                     "scalar": "U+00AD",
                 },
             ],
@@ -191,7 +191,7 @@ impl RuleId {
         self.assertEqual(rendered.count("copy_<wbr>paste_<wbr>repairs"), 1)
         row["tests"].append({
             "test": "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges",
-            "rule": "nonexistent@1",
+            "rule": "nonexistent",
         })
         with self.assertRaisesRegex(ValueError, "invalid test expectation"):
             catalogue.render_row(row, {}, None)
@@ -206,10 +206,10 @@ impl RuleId {
                 "class": "Bidi controls",
                 "checks": [
                     {
-                        "args": ["--policy", "source@1"],
+                        "args": ["--policy", "source"],
                         "input": r"a\u{200F}b",
                         "outcome": "refuse",
-                        "rule": "direction-marks@1",
+                        "rule": "direction-marks",
                     },
                 ],
             }],
@@ -221,7 +221,7 @@ impl RuleId {
                 "class": "Bidi controls",
                 "checks": [
                     {
-                        "args": ["--policy", "source@1"],
+                        "args": ["--policy", "source"],
                         "input": r"a\u{200F}b",
                         "outcome": "pass",
                     },

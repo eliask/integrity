@@ -1,5 +1,5 @@
 /**
- * What the page shows of a review@1 result: the engine's answer to "what in this text deserves
+ * What the page shows of a review result: the engine's answer to "what in this text deserves
  * attention?", with no field policy. The engine classifies, counts and ranks; this module only
  * words what it reports, using the engine's own labels so the page, `text-inspect` and the
  * extension say the same thing.
@@ -66,7 +66,7 @@ function restOfLine(location, sourceMap) {
 function locationDetail(location, sourceMap) {
   const lines = [];
   let word = null;
-  if (location.reason === "direction-override" && sourceMap?.decodeNativeSlice(location.span[0], location.span[1]) === "\u202E") {
+  if (location.reason === "review:direction-override" && sourceMap?.decodeNativeSlice(location.span[0], location.span[1]) === "\u202E") {
     const sentence = overrideDisplaySentence(restOfLine(location, sourceMap));
     if (sentence) lines.push(sentence);
   }

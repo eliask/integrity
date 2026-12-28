@@ -44,11 +44,11 @@ const VECTORS_URL = new URL("text-policy/spec/vectors/semantic-core-1.json", REP
 const README_URL = new URL("text-policy-ffi/README.md", REPO_ROOT);
 const POLICY_STRING_VECTORS_URL = new URL("text-policy/spec/vectors/vectors.json", REPO_ROOT);
 
-const EDITION_ID = "u18.0.0-e18.0-cldr49-r1";
-const EDITION_DIGEST = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded";
+const EDITION_ID = "u18";
+const EDITION_DIGEST = "07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a";
 
-const PROSE_STRIP = { edition: EDITION_ID, preset: "prose@1", repertoire: "any", bom: "strip" };
-const LABEL_ANY = { edition: EDITION_ID, preset: "label@1", repertoire: "any" };
+const PROSE_STRIP = { edition: EDITION_ID, preset: "prose", repertoire: "any", bom: "strip" };
+const LABEL_ANY = { edition: EDITION_ID, preset: "label", repertoire: "any" };
 const NO_RULES = { edition: EDITION_ID, repertoire: "any" };
 /** Working storage the default options allow per input byte, above a fixed 64 KiB. */
 const STORAGE_PER_INPUT_BYTE = 72;
@@ -196,7 +196,7 @@ test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
 });
 
 test("a refusal lists its violations in order and names their characters", () => {
-  const actions = { "bidi-controls@1": "reject", "space-variants@1": "reject" };
+  const actions = { "bidi-controls": "reject", "space-variants": "reject" };
   const options = tp.Options.forMaxInput(1024);
   const text = "a\u{A0}b\u{A0}c\u{202E}d";
   const [refused, plain] = withPolicy({ ...NO_RULES, actions }, (policy) => [
@@ -205,8 +205,8 @@ test("a refusal lists its violations in order and names their characters", () =>
   ]);
   assert.equal(refused.outcome, OUTCOME_REFUSE);
   assert.deepEqual(refused.at, { stage: "candidate" });
-  const nbsp = ["space-variants@1", 0xa0, "NO-BREAK SPACE", ["White_Space"]];
-  const rlo = ["bidi-controls@1", 0x202e, "RIGHT-TO-LEFT OVERRIDE", ["Cf", "Bidi_Control", "Default_Ignorable_Code_Point"]];
+  const nbsp = ["space-variants", 0xa0, "NO-BREAK SPACE", ["White_Space"]];
+  const rlo = ["bidi-controls", 0x202e, "RIGHT-TO-LEFT OVERRIDE", ["Cf", "Bidi_Control", "Default_Ignorable_Code_Point"]];
   // A JS string passes as UTF-16: each of these characters takes one code unit.
   assert.deepEqual(asRecord(refused.violations), {
     items: [
@@ -225,8 +225,8 @@ test("a refusal lists its violations in order and names their characters", () =>
   );
   assert.deepEqual([refused.violations.length, refused.violations.total, refused.violations.truncated], [3, 3, false]);
   assert.deepEqual(refused.counts, [
-    { count: 1, subject: { kind: "rule", rule: "bidi-controls@1" } },
-    { count: 2, subject: { kind: "rule", rule: "space-variants@1" } },
+    { count: 1, subject: { kind: "rule", rule: "bidi-controls" } },
+    { count: 2, subject: { kind: "rule", rule: "space-variants" } },
   ]);
   assert.deepEqual(refused.diagnostic, { at: { stage: "candidate" }, text });
   assert.equal(plain.diagnostic, null);
@@ -265,7 +265,7 @@ test("inspect counts each Script_Extensions value once", () => {
   });
   assert.throws(() => tp.inspect(EDITION_ID, text, {}), TypeError);
   assert.throws(
-    () => tp.inspect("u99.0.0-e99.0-cldr99-r1", text, options),
+    () => tp.inspect("u99", text, options),
     (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
   );
   assert.throws(
@@ -275,7 +275,7 @@ test("inspect counts each Script_Extensions value once", () => {
   // Calls refused after their buffers are in WASM memory free them.
   const memBefore = tp.wasm.memory.buffer.byteLength;
   for (let i = 0; i < 10_000; i += 1) {
-    assert.throws(() => tp.inspect("u99.0.0-e99.0-cldr99-r1", text, options), TextPolicyError);
+    assert.throws(() => tp.inspect("u99", text, options), TextPolicyError);
   }
   assert.equal(tp.wasm.memory.buffer.byteLength, memBefore);
 });
@@ -336,13 +336,13 @@ test("inspect counts only the rules and packs it asks for", () => {
   const text = "a\u{202E}b\u{200B}c\u{430}";
   const matched = (result) =>
     result.features.map((f) => f.feature).filter((id) => id.startsWith("rule/") || id.startsWith("repertoire/"));
-  const listed = tp.inspect(EDITION_ID, text, options, { rules: ["bidi-controls@1"], packs: false });
-  assert.deepEqual(matched(listed), ["rule/bidi-controls@1"]);
-  const withPacks = matched(tp.inspect(EDITION_ID, text, options, { rules: ["bidi-controls@1"] }));
-  assert.ok(withPacks.includes("repertoire/latin-text@1") && !withPacks.includes("rule/invisibles@1"));
-  assert.ok(matched(tp.inspect(EDITION_ID, text, options)).includes("rule/invisibles@1"));
+  const listed = tp.inspect(EDITION_ID, text, options, { rules: ["bidi-controls"], packs: false });
+  assert.deepEqual(matched(listed), ["rule/bidi-controls"]);
+  const withPacks = matched(tp.inspect(EDITION_ID, text, options, { rules: ["bidi-controls"] }));
+  assert.ok(withPacks.includes("repertoire/latin-text") && !withPacks.includes("rule/invisibles"));
+  assert.ok(matched(tp.inspect(EDITION_ID, text, options)).includes("rule/invisibles"));
   assert.throws(
-    () => tp.inspect(EDITION_ID, text, options, { rules: ["no-such-rule@1"] }),
+    () => tp.inspect(EDITION_ID, text, options, { rules: ["no-such-rule"] }),
     (error) => error.status === STATUS_UNSUPPORTED,
   );
 });
@@ -361,7 +361,7 @@ test("inspect locates occurrences and characters in the input's units", () => {
     const location = { kind: "exact", span };
     assert.ok(
       result.occurrences.items.some(
-        (o) => JSON.stringify(o) === JSON.stringify({ feature: "rule/invisibles@1", location, match: zwsp }),
+        (o) => JSON.stringify(o) === JSON.stringify({ feature: "rule/invisibles", location, match: zwsp }),
       ),
       JSON.stringify(result.occurrences),
     );
@@ -370,7 +370,7 @@ test("inspect locates occurrences and characters in the input's units", () => {
       total: 1,
       truncated: false,
     });
-    assert.ok(result.features.some((f) => f.feature === "rule/emoji@1" && f.count === 1));
+    assert.ok(result.features.some((f) => f.feature === "rule/emoji" && f.count === 1));
   }
   // Keeping less changes no count.
   const counted = tp.inspect(EDITION_ID, text, options);
@@ -389,21 +389,21 @@ test("a JS string is located in the UTF-16 code units that slice it", () => {
   const options = tp.Options.forMaxInput(1024);
   // Two supplementary code points: four UTF-16 units.
   const astral = "\u{1D400}\u{1F600}";
-  const actions = { "space-variants@1": "reject", "bidi-controls@1": "reject" };
+  const actions = { "space-variants": "reject", "bidi-controls": "reject" };
   withPolicy({ ...NO_RULES, actions }, (policy) => {
     const text = `${astral}a\u{A0}b${astral}\u{202E}`;
     const spans = policy.admit(text, options).violations.map((item) => item.location.span);
     assert.deepEqual(spans, [[5, 6], [11, 12]]);
     assert.deepEqual(spans.map(([start, end]) => text.slice(start, end)), ["\u{A0}", "\u{202E}"]);
   });
-  withPolicy({ ...NO_RULES, actions: { "space-variants@1": "repair" } }, (policy) => {
+  withPolicy({ ...NO_RULES, actions: { "space-variants": "repair" } }, (policy) => {
     const text = `${astral}a\u{A0}b`;
     const repaired = policy.admit(text, options);
     assert.deepEqual(repaired.repairs, [
       {
         before: [9, 11],
         replacement: " ",
-        rule: "space-variants@1",
+        rule: "space-variants",
         source: { kind: "exact", span: [5, 6] },
         surviving: [5, 6],
       },
@@ -423,7 +423,7 @@ test("a JS string is located in the UTF-16 code units that slice it", () => {
     }
     assert.ok(accepted.repairs.some((r) => JSON.stringify(r.surviving) === "[5,6]"));
   });
-  withPolicy({ ...NO_RULES, actions: { "paste-debris@1": "repair" } }, (policy) => {
+  withPolicy({ ...NO_RULES, actions: { "paste-debris": "repair" } }, (policy) => {
     const text = `${astral}e\u{200B}\u{301}`;
     const { location } = policy.admit(text, options).violations[0];
     assert.deepEqual(location, { kind: "disjoint", spans: [[4, 5], [6, 7]] });
@@ -436,8 +436,8 @@ test("a JS string is located in the UTF-16 code units that slice it", () => {
 
 test("Policy.build refuses what it cannot make", () => {
   const cases = [
-    [{ preset: "prose@1", repertoire: [] }, STATUS_POLICY_ERROR, "select at least one repertoire pack"],
-    [{ repertoire: "any", actions: { "emoji@1": "repair" } }, STATUS_POLICY_ERROR, "emoji@1 has no repair"],
+    [{ preset: "prose", repertoire: [] }, STATUS_POLICY_ERROR, "select at least one repertoire pack"],
+    [{ repertoire: "any", actions: { "emoji": "repair" } }, STATUS_POLICY_ERROR, "emoji has no repair"],
     [
       { repertoire: "any", limits: { graphemes: { min: 3, max: 2 } } },
       STATUS_POLICY_ERROR,
@@ -449,21 +449,21 @@ test("Policy.build refuses what it cannot make", () => {
       "bytes limit exceeds the maximum 9007199254740991",
     ],
     [
-      { repertoire: "any", actions: { "emoij@1": "reject" } },
+      { repertoire: "any", actions: { "emoij": "reject" } },
       STATUS_UNSUPPORTED,
-      'this library does not know rule "emoij@1"',
+      'this library does not know rule "emoij"',
     ],
-    [{ repertoire: ["klingon@1"] }, STATUS_UNSUPPORTED, 'this library does not know pack "klingon@1"'],
+    [{ repertoire: ["klingon"] }, STATUS_UNSUPPORTED, 'this library does not know pack "klingon"'],
     [{ preset: "prose@9", repertoire: "any" }, STATUS_UNSUPPORTED, 'this library does not know preset "prose@9"'],
     [
-      { repertoire: "any", actions: { "emoji@1": "off" } },
+      { repertoire: "any", actions: { "emoji": "off" } },
       STATUS_INVALID_ARGUMENT,
       'action must be one of "permit", "reject", "repair", got "off"',
     ],
     [
-      { repertoire: "latin-text@1" },
+      { repertoire: "latin-text" },
       STATUS_INVALID_ARGUMENT,
-      'repertoire must be "any" or an array of pack IDs, got "latin-text@1"',
+      'repertoire must be "any" or an array of pack IDs, got "latin-text"',
     ],
     [
       { repertoire: "any", limits: { lines: { max: 1 } } },
@@ -493,7 +493,7 @@ test("Policy.build refuses what it cannot make", () => {
       message,
     );
   }
-  const absent = "u99.0.0-e99.0-cldr99-r1";
+  const absent = "u99";
   assert.throws(
     () => tp.Policy.build({ edition: absent, repertoire: "any" }),
     (err) =>
@@ -507,20 +507,20 @@ test("Policy.build refuses what it cannot make", () => {
 });
 
 test("a preset sets its byte-order-mark handling unless bom is given", () => {
-  withPolicy({ edition: EDITION_ID, preset: "source@1" }, (source) => assert.equal(source.settings().bom, "strip"));
-  withPolicy({ edition: EDITION_ID, preset: "source@1", bom: "text" }, (literal) =>
+  withPolicy({ edition: EDITION_ID, preset: "source" }, (source) => assert.equal(source.settings().bom, "strip"));
+  withPolicy({ edition: EDITION_ID, preset: "source", bom: "text" }, (literal) =>
     assert.equal(literal.settings().bom, "text"),
   );
-  withPolicy({ edition: EDITION_ID, preset: "prose@1" }, (prose) => assert.equal(prose.settings().bom, "text"));
+  withPolicy({ edition: EDITION_ID, preset: "prose" }, (prose) => assert.equal(prose.settings().bom, "text"));
 });
 
 test("a policy reads back its settings, compares by its pin and migrates only to a named edition", () => {
   const settings = {
-    actions: { "cr@1": "repair", "emoji@1": "reject" },
+    actions: { "cr": "repair", "emoji": "reject" },
     bom: "strip",
     edition: EDITION_ID,
     limits: { bytes: { max: 64 }, graphemes: { max: 20, min: 3 } },
-    repertoire: ["greek-text@1", "latin-text@1"],
+    repertoire: ["greek-text", "latin-text"],
   };
   withPolicy(settings, (built) => {
     const parsed = tp.Policy.parse(built.policyString());
@@ -532,7 +532,7 @@ test("a policy reads back its settings, compares by its pin and migrates only to
       const same = parsed.withEdition(EDITION_ID);
       assert.ok(same.equals(parsed));
       same.dispose();
-      const absent = "u99.0.0-e99.0-cldr99-r1";
+      const absent = "u99";
       assert.throws(
         () => parsed.withEdition(absent),
         (err) =>
@@ -549,16 +549,16 @@ test("a policy reads back its settings, compares by its pin and migrates only to
 });
 
 test("every options object refuses a member it does not take with a TypeError, as Python refuses a keyword", () => {
-  const COMMONMARK = { edition: EDITION_ID, preset: "prose@1", repertoire: "any" };
+  const COMMONMARK = { edition: EDITION_ID, preset: "prose", repertoire: "any" };
   const invalid = (message) => (err) => err instanceof TypeError && err.message === message;
   const buildMembers = "its members are edition, repertoire, preset, refuseHiddenDeletions, actions, limits, bom";
   // `rules` for `actions` used to build the plain prose policy without a word.
   assert.throws(
-    () => tp.Policy.build({ ...COMMONMARK, rules: { "line-end-whitespace@1": "permit" } }),
+    () => tp.Policy.build({ ...COMMONMARK, rules: { "line-end-whitespace": "permit" } }),
     invalid(`the Policy.build argument has no member "rules"; ${buildMembers}`),
   );
-  withPolicy({ ...COMMONMARK, actions: { "line-end-whitespace@1": "permit" } }, (policy) => {
-    assert.ok(policy.policyString().endsWith(":ed6ca8acabb0c479"));
+  withPolicy({ ...COMMONMARK, actions: { "line-end-whitespace": "permit" } }, (policy) => {
+    assert.ok(policy.policyString().endsWith(":3d36cfc8b69c5316"));
   });
   assert.throws(
     () => tp.Policy.build({ ...COMMONMARK, limts: { graphemes: { max: 80 } } }),
@@ -567,7 +567,7 @@ test("every options object refuses a member it does not take with a TypeError, a
   const notObjects = [
     [null, "null"],
     [undefined, "undefined"],
-    ["prose@1", '"prose@1"'],
+    ["prose", '"prose"'],
     [[COMMONMARK], "an array"],
     [new Map(Object.entries(COMMONMARK)), "a Map"],
   ];
@@ -577,7 +577,7 @@ test("every options object refuses a member it does not take with a TypeError, a
       invalid(`the Policy.build argument must be a plain object, got ${shown}`),
     );
   }
-  const actionMap = new Map([["line-end-whitespace@1", "permit"]]);
+  const actionMap = new Map([["line-end-whitespace", "permit"]]);
   assert.throws(
     () => tp.Policy.build({ ...COMMONMARK, actions: actionMap }),
     invalid("actions must be a plain object, got a Map"),
@@ -781,9 +781,9 @@ test("Policy.parse reads the bytes of a policy file, UTF-8 or not", () => {
 test("a built policy round-trips through its pinned string, and dispose is idempotent", () => {
   const policy = tp.Policy.build({
     edition: EDITION_ID,
-    preset: "prose@1",
-    actions: { "emoji@1": "reject", "line-end-whitespace@1": "permit" },
-    repertoire: ["latin-text@1", "greek-text@1"],
+    preset: "prose",
+    actions: { "emoji": "reject", "line-end-whitespace": "permit" },
+    repertoire: ["latin-text", "greek-text"],
     limits: { graphemes: { max: 80 }, bytes: { min: 0, max: null } },
     bom: "strip",
   });
@@ -791,11 +791,11 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
     const pinned = policy.policyString();
     assert.equal(
       pinned.slice(0, pinned.lastIndexOf(":")),
-      `tp1:${EDITION_ID}:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,bytes=0..,` +
-        "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject," +
-        "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair," +
-        "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject," +
-        "replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject",
+      `tp1:${EDITION_ID}:greek-text+latin-text:bidi-controls=reject,bom=strip,bytes=0..,` +
+        "controls-except-lf=reject,cr=repair,detached-marks=reject,emoji=reject," +
+        "excessive-marks=reject,graphemes=..80,invisibles=reject,non-nfc=repair," +
+        "nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject," +
+        "replacement-characters=reject,tag-payloads=reject,unassigned=reject",
     );
     const parsed = tp.Policy.parse(pinned);
     try {
@@ -813,14 +813,14 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
 
 test("refuseHiddenDeletions keeps substitutions and refuses hidden-character deletions", () => {
   assert.throws(
-    () => tp.Policy.build({ edition: EDITION_ID, preset: "prose@1", refuseHiddenDeletions: 1 }),
+    () => tp.Policy.build({ edition: EDITION_ID, preset: "prose", refuseHiddenDeletions: 1 }),
     TypeError,
   );
-  for (const preset of ["prose@1", "label@1"]) {
+  for (const preset of ["prose", "label"]) {
     withPolicy({ edition: EDITION_ID, preset, refuseHiddenDeletions: true }, (policy) => {
       const pin = policy.policyString();
-      assert.ok(pin.includes("paste-debris@1=reject"), `${preset}: ${pin}`);
-      assert.ok(pin.includes("non-nfc@1=repair"), `${preset}: ${pin}`);
+      assert.ok(pin.includes("paste-debris=reject"), `${preset}: ${pin}`);
+      assert.ok(pin.includes("non-nfc=repair"), `${preset}: ${pin}`);
       const parsed = tp.Policy.parse(pin);
       try {
         assert.ok(parsed.equals(policy));
@@ -833,7 +833,7 @@ test("refuseHiddenDeletions keeps substitutions and refuses hidden-character del
       );
     });
   }
-  withPolicy({ edition: EDITION_ID, preset: "label@1", refuseHiddenDeletions: true }, (policy) => {
+  withPolicy({ edition: EDITION_ID, preset: "label", refuseHiddenDeletions: true }, (policy) => {
     const accepted = policy.admit("12\u2009b\u00A7", policy.optionsForText(16));
     assert.equal(accepted.outcome, "pass");
     assert.equal(accepted.text, "12 b\u00A7");
@@ -841,19 +841,19 @@ test("refuseHiddenDeletions keeps substitutions and refuses hidden-character del
       policy.admit("hand\u00ADbook", policy.optionsForText(16)).outcome,
       "refuse",
     );
-    assert.equal(policy.settings().actions["soft-hyphens@1"], "reject");
-    assert.equal(policy.settings().actions["space-variants@1"], "repair");
+    assert.equal(policy.settings().actions["soft-hyphens"], "reject");
+    assert.equal(policy.settings().actions["space-variants"], "repair");
   });
   withPolicy(
     {
       edition: EDITION_ID,
-      preset: "label@1",
+      preset: "label",
       refuseHiddenDeletions: true,
-      actions: { "soft-hyphens@1": "repair" },
+      actions: { "soft-hyphens": "repair" },
     },
     (policy) => {
-      assert.equal(policy.settings().actions["soft-hyphens@1"], "repair");
-      assert.equal(policy.settings().actions["paste-debris@1"], "reject");
+      assert.equal(policy.settings().actions["soft-hyphens"], "repair");
+      assert.equal(policy.settings().actions["paste-debris"], "reject");
     },
   );
 });
@@ -1008,17 +1008,17 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
       assert.deepEqual(result.ingress.consumed_signature, signature, encoding);
       assert.deepEqual(
         result.repairs.map((r) => r.rule),
-        ["non-nfc@1"],
+        ["non-nfc"],
         encoding,
       );
     }
 
-    // Embedded NUL bytes are kept when allowed, and refused by prose@1.
+    // Embedded NUL bytes are kept when allowed, and refused by prose.
     const nulBytes = new Uint8Array([0x61, 0x00, 0x62]);
     assert.equal(withPolicy(NO_RULES, (allowNul) => allowNul.admit(nulBytes, options).text), "a\x00b");
     assert.deepEqual(
       prose.admit(nulBytes, options).violations[0],
-      ruleViolation("controls-except-lf@1", [1, 2], 0, "NULL", ["Cc"]),
+      ruleViolation("controls-except-lf", [1, 2], 0, "NULL", ["Cc"]),
     );
 
     // Zeroed Options admit the empty input and nothing longer.
@@ -1027,7 +1027,7 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
   });
 });
 
-test("label@1 unrestricted multilingual display names and prose@1", () => {
+test("label unrestricted multilingual display names and prose", () => {
   const options = tp.Options.forMaxInput(4096);
   const firstRule = (result) => {
     assert.equal(result.outcome, OUTCOME_REFUSE);
@@ -1046,16 +1046,16 @@ test("label@1 unrestricted multilingual display names and prose@1", () => {
     }
     const trimmed = label.admit("  Caf\u{E9} de Paris  ", options);
     assert.equal(trimmed.text, "Caf\u{E9} de Paris");
-    assert.equal(firstRule(label.admit("Caf\u{E9}   de Paris", options)), "repeated-spaces@1");
+    assert.equal(firstRule(label.admit("Caf\u{E9}   de Paris", options)), "repeated-spaces");
     const crlf = label.admit("a\r\nb", options);
-    assert.equal(firstRule(crlf), "line-breaks@1");
+    assert.equal(firstRule(crlf), "line-breaks");
     assert.equal(crlf.violations[0].reason.match.kind, "hard_break");
   });
   withPolicy(PROSE_STRIP, (prose) => {
     const result = prose.admit("Hyv\u{E4}\u{E4} p\u{E4}iv\u{E4}\u{E4}!\r\nKuinka voit?", options);
     assert.equal(result.text, "Hyv\u{E4}\u{E4} p\u{E4}iv\u{E4}\u{E4}!\nKuinka voit?");
-    assert.equal(result.repairs[0].rule, "cr@1");
-    assert.equal(firstRule(prose.admit("a \u{301} \n", options)), "detached-marks@1");
+    assert.equal(result.repairs[0].rule, "cr");
+    assert.equal(firstRule(prose.admit("a \u{301} \n", options)), "detached-marks");
   });
 });
 
@@ -1110,7 +1110,7 @@ function relocated(record, inputs, outputs = same) {
 test("full semantic parity across all vectors in semantic-core-1.json", async () => {
   const doc = JSON.parse(await readFile(VECTORS_URL, "utf8"));
   assert.equal(doc.schema, 2);
-  assert.equal(doc.semantics, "core@1");
+  assert.equal(doc.semantics, "core");
   assert.ok(doc.vectors.length >= 44);
   const options = tp.Options.forMaxInput(65_536);
   const encodings = { utf8_bytes: "utf-8", utf16le_bytes: "utf-16le", utf16be_bytes: "utf-16be" };
@@ -1258,7 +1258,7 @@ test("an input over its cap is refused before it is copied, however it starts", 
 });
 
 test("output and storage caps stop a call with their status and no result", () => {
-  withPolicy({ ...NO_RULES, actions: { "space-variants@1": "repair" } }, (policy) => {
+  withPolicy({ ...NO_RULES, actions: { "space-variants": "repair" } }, (policy) => {
     const caps = tp.Options.forMaxInput(64);
     const bytes = new TextEncoder().encode("a\u{A0}b");
     assert.equal(policy.admit(bytes, new Options({ ...caps, outputBytes: 3 })).text, "a b");
@@ -1493,7 +1493,7 @@ test("a wrong type throws TypeError, a wrong value STATUS_INVALID_ARGUMENT with 
   });
   assert.equal(tp.inspect(EDITION_ID, new Uint8Array([0x61]).buffer, options).counts.bytes, 1);
   assert.throws(
-    () => tp.Policy.build({ edition: "u99.0.0-e99.0-cldr99-r1", repertoire: "any" }),
+    () => tp.Policy.build({ edition: "u99", repertoire: "any" }),
     (err) => err.statusName === "STATUS_UNSUPPORTED",
   );
 });
@@ -1542,8 +1542,8 @@ test("scalarLabels tells apart a change whose texts look alike", () => {
     "U+1F600 GRINNING FACE",
   ]);
   assert.throws(
-    () => tp.scalarLabels("u99.0.0-e99.0-cldr99-r1", "a"),
-    (err) => err.status === STATUS_UNSUPPORTED && err.requestedEdition === "u99.0.0-e99.0-cldr99-r1",
+    () => tp.scalarLabels("u99", "a"),
+    (err) => err.status === STATUS_UNSUPPORTED && err.requestedEdition === "u99",
   );
   assert.throws(() => tp.scalarLabels(EDITION_ID, 5), TypeError);
   assert.throws(() => tp.scalarLabels(null, "a"), TypeError);
@@ -1568,7 +1568,7 @@ test("a check gives what admit, descriptions and an empty-recipe cleaning give",
     "a\uD800b",
     "a very long name that is over the limit of twenty graphemes",
   ];
-  const label = tp.catalogue().presets.find((preset) => preset.id === "label@1").rules;
+  const label = tp.catalogue().presets.find((preset) => preset.id === "label").rules;
   const rejecting = Object.fromEntries(
     Object.entries(label)
       .filter(([, action]) => action === "repair")
@@ -1576,8 +1576,8 @@ test("a check gives what admit, descriptions and an empty-recipe cleaning give",
   );
   const settings = [
     { ...LABEL_ANY, limits: { graphemes: { min: 1, max: 20 } } },
-    { edition: EDITION_ID, preset: "prose@1" },
-    { edition: EDITION_ID, preset: "label@1", repertoire: ["latin-text@1"] },
+    { edition: EDITION_ID, preset: "prose" },
+    { edition: EDITION_ID, preset: "label", repertoire: ["latin-text"] },
     { ...LABEL_ANY, actions: rejecting },
   ];
   const options = tp.Options.forMaxInput(4096);
@@ -1646,7 +1646,7 @@ test("a check writes every hidden character of its quote as a code point", () =>
   // emoji sequence and a tag character: none stays raw in the words a form shows.
   const hidden = Array.from({ length: 28 }, (_, n) => String.fromCodePoint(0xe0100 + n)).join("");
   const text = `Thanks${hidden}ab\u{200D}c\u{1F600}\u{FE0F}\u{E0041}\u{202E}`;
-  withPolicy({ edition: EDITION_ID, preset: "source@1" }, (policy) => {
+  withPolicy({ edition: EDITION_ID, preset: "source" }, (policy) => {
     const { messages } = policy.check(text, policy.optionsForText(100));
     const last = messages.at(-1).text;
     assert.ok(last.includes("<U+E0100><U+E0101>"), last);
@@ -1674,18 +1674,18 @@ test("a check has a message for every length limit that failed", () => {
   });
 });
 
-test("review gives the review@1 document, located in the input's units", () => {
+test("review gives the review document, located in the input's units", () => {
   const caps = tp.Options.forMaxInput(4096);
   const text = "\u{1F600}a\u202Eb";
   const asString = tp.review(EDITION_ID, text, caps);
-  assert.equal(asString.classification, "review@1");
+  assert.equal(asString.classification, "review");
   assert.equal(asString.format, INSPECTION_FORMAT);
   assert.equal(asString.edition.id, EDITION_ID);
   assert.equal(asString.medium, "string");
   assert.equal(asString.outcome, "attention");
   assert.equal(asString.warnings, 1);
   const first = asString.locations.items[0];
-  assert.equal(first.reason, "direction-override");
+  assert.equal(first.reason, "review:direction-override");
   // UTF-16 code units of the string; bytes of UTF-8 bytes.
   assert.deepEqual(first.span, [3, 4]);
   assert.equal(text.slice(...first.span), "\u202E");
@@ -1703,7 +1703,7 @@ test("review gives the review@1 document, located in the input's units", () => {
     [capped.locations.items.length, capped.locations.total, capped.locations.truncated],
     [2, 151, true],
   );
-  assert.deepEqual(capped.locations.items.map((item) => item.reason), ["direction-override", "zero-width-space"]);
+  assert.deepEqual(capped.locations.items.map((item) => item.reason), ["review:direction-override", "review:zero-width-space"]);
   // Repetitive layout conventions are summarized with exact counts and line-range departures.
   const crlfText = "\u{1F600} line\n" + "key = val\r\n".repeat(6);
   const crlfRev = tp.review(EDITION_ID, crlfText, caps, { medium: "file" });
@@ -1746,7 +1746,7 @@ test("review gives the review@1 document, located in the input's units", () => {
   assert.throws(() => tp.review(EDITION_ID, "a", caps, { shwn: 3 }), TypeError);
   assert.throws(() => tp.review(EDITION_ID, "a", caps, { medium: 1 }), TypeError);
   assert.throws(
-    () => tp.review("u99.0.0-e99.0-cldr99-r1", "a", caps),
+    () => tp.review("u99", "a", caps),
     (err) => err.statusName === "STATUS_UNSUPPORTED",
   );
 });
@@ -1832,7 +1832,7 @@ test("JavaScript records have the types the Python binding declares", async () =
   for (const input of ["Caf\u{E9} \u{430}\u{200B}\u{1F600}", new Uint8Array([0x61, 0xff])]) {
     add(tp.inspect(EDITION_ID, input, options, { occurrences: 8, characters: 8, scalars: 8 }));
   }
-  withPolicy({ edition: EDITION_ID, preset: "prose@1" }, (policy) => {
+  withPolicy({ edition: EDITION_ID, preset: "prose" }, (policy) => {
     for (const input of ["a\u0003b", "a\u0003\u0007", new Uint8Array([0x61, 0xff])]) {
       add(policy.clean(REMOVE_ETX, input, options));
     }
@@ -1862,9 +1862,9 @@ test("JavaScript records have the types the Python binding declares", async () =
 test("a refusal groups its findings in UTF-16 units and says what it did not check", () => {
   const username = tp.Policy.build({
     edition: EDITION_ID,
-    preset: "label@1",
-    repertoire: ["latin-text@1"],
-    actions: { "paste-debris@1": "reject" },
+    preset: "label",
+    repertoire: ["latin-text"],
+    actions: { "paste-debris": "reject" },
     limits: { graphemes: { min: 3, max: 20 } },
   });
   try {
@@ -1877,7 +1877,7 @@ test("a refusal groups its findings in UTF-16 units and says what it did not che
     assert.deepEqual([second.scalar, second.name], [0x200b, "ZERO WIDTH SPACE"]);
     assert.deepEqual(
       second.reasons.map((reason) => reason.id),
-      ["invisibles@1", "paste-debris@1"],
+      ["invisibles", "paste-debris"],
     );
     assert.deepEqual(refused.findings.checks_not_run, ["normalization", "limits"]);
     const { explanation, nextStep } = tp.explain(second.reasons[0].id);
@@ -1888,24 +1888,24 @@ test("a refusal groups its findings in UTF-16 units and says what it did not che
     const found = (id) => [...rules, ...reasons].find((entry) => entry.id === id).found;
     assert.deepEqual(refused.descriptions, [
       `${found("repertoire:emoji")} (U+1F600 GRINNING FACE)`,
-      `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE)`,
+      `${found("invisibles")} (U+200B ZERO WIDTH SPACE)`,
     ]);
     // A check, which has the input, quotes the text before each finding.
     const texts = (input) => username.check(input, username.optionsForText(40)).messages.map((message) => message.text);
     assert.deepEqual(texts("A\u{1F600}\u{200B}ice"), [
       `${found("repertoire:emoji")} (U+1F600 GRINNING FACE) after 'A'`,
-      `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE) after 'A\u{1F600}'`,
+      `${found("invisibles")} (U+200B ZERO WIDTH SPACE) after 'A\u{1F600}'`,
     ]);
     // The quoted text is cut between graphemes, never inside an emoji's two UTF-16 units.
     assert.equal(
       texts(`a${"\u{1F600}".repeat(5)}b\u{200B}`).at(-1),
-      `${found("invisibles@1")} (U+200B ZERO WIDTH SPACE) after 'a${"\u{1F600}".repeat(5)}b'`,
+      `${found("invisibles")} (U+200B ZERO WIDTH SPACE) after 'a${"\u{1F600}".repeat(5)}b'`,
     );
     const short = username.admit("ab", username.optionsForText(40));
     assert.deepEqual(short.descriptions, [`${found("limit:min")} (2 graphemes, at least 3)`]);
     // A cleaning's refusal describes itself as any refusal does.
     const cleaned = username.clean(REMOVE_ETX, "\u0003Jo\u{200B}hn", username.optionsForText(40));
-    assert.deepEqual(cleaned.admission.descriptions, [`${found("invisibles@1")} (U+200B ZERO WIDTH SPACE)`]);
+    assert.deepEqual(cleaned.admission.descriptions, [`${found("invisibles")} (U+200B ZERO WIDTH SPACE)`]);
   } finally {
     username.dispose();
   }
@@ -1925,7 +1925,7 @@ test("a refusal groups its findings in UTF-16 units and says what it did not che
 });
 
 test("too large to check names the resource, its maximum and the size", () => {
-  const comment = tp.Policy.build({ edition: EDITION_ID, preset: "prose@1", limits: { utf16: { max: 4000 } } });
+  const comment = tp.Policy.build({ edition: EDITION_ID, preset: "prose", limits: { utf16: { max: 4000 } } });
   try {
     const options = comment.optionsForText(4000);
     assert.equal(options.inputBytes, 8000);
@@ -1953,7 +1953,7 @@ test("too large to check names the resource, its maximum and the size", () => {
   } finally {
     comment.dispose();
   }
-  const rejecting = tp.Policy.build({ edition: EDITION_ID, actions: { "bidi-controls@1": "reject" } });
+  const rejecting = tp.Policy.build({ edition: EDITION_ID, actions: { "bidi-controls": "reject" } });
   try {
     assert.equal(rejecting.optionsForInput(4096).outputBytes, 6144);
   } finally {
@@ -1963,7 +1963,7 @@ test("too large to check names the resource, its maximum and the size", () => {
 
 test("a cleaning admits the proposed text, with ranges in the caller's units", () => {
   const options = tp.Options.forMaxInput(1024);
-  withPolicy({ edition: EDITION_ID, preset: "prose@1" }, (policy) => {
+  withPolicy({ edition: EDITION_ID, preset: "prose" }, (policy) => {
     // The field case: END OF TEXT pasted into a command line.
     const cleaned = policy.clean(REMOVE_ETX, "echo hi\u0003 && rm -rf foo\n", options);
     assert.equal(cleaned.outcome, CLEANING_COMPLETE);
@@ -2026,11 +2026,11 @@ test("a cleaning admits the proposed text, with ranges in the caller's units", (
   // A recipe that does not parse and one this module cannot run are different errors.
   assert.throws(
     () => tp.transform(`tx-experimental-1:${EDITION_ID}:remove=bogus`, "a", options),
-    (err) => err.status === STATUS_POLICY_ERROR && err.message === "not a recipe: recipe does not parse at byte 42",
+    (err) => err.status === STATUS_POLICY_ERROR && err.message === "not a recipe: recipe does not parse at byte 22",
   );
   assert.throws(
-    () => tp.transform("tx-experimental-1:u99.0.0-e99.0-cldr99-r1:nfkc", "a", options),
-    (err) => err.status === STATUS_UNSUPPORTED && err.requestedEdition === "u99.0.0-e99.0-cldr99-r1",
+    () => tp.transform("tx-experimental-1:u99:nfkc", "a", options),
+    (err) => err.status === STATUS_UNSUPPORTED && err.requestedEdition === "u99",
   );
   assert.throws(() => tp.transform(42, "a", options), TypeError);
   assert.throws(() => tp.transform(REMOVE_ETX, "abc", tp.Options.forMaxInput(4)), tooLarge);
@@ -2038,7 +2038,7 @@ test("a cleaning admits the proposed text, with ranges in the caller's units", (
 
 test("a refusal names its input's form and units, as a pass does", () => {
   const options = tp.Options.forMaxInput(1024);
-  withPolicy({ ...PROSE_STRIP, actions: { "bidi-controls@1": "reject" } }, (policy) => {
+  withPolicy({ ...PROSE_STRIP, actions: { "bidi-controls": "reject" } }, (policy) => {
     const text = "\u{FEFF}a\u{202E}b";
     const units = Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
     for (const [input, encoding, ingress, span] of [
@@ -2133,7 +2133,7 @@ test("without the experimental tier, admission works and the experimental calls 
   const caps = tp.Options.forMaxInput(1024);
   for (const [variant, change] of Object.entries(variants)) {
     const lacking = await loadWithExports(change);
-    const policy = lacking.Policy.build({ ...NO_RULES, actions: { "bidi-controls@1": "reject" } });
+    const policy = lacking.Policy.build({ ...NO_RULES, actions: { "bidi-controls": "reject" } });
     try {
       const passed = policy.admit("Alice", caps);
       assert.deepEqual([passed.outcome, passed.text], [OUTCOME_PASS, "Alice"], variant);
@@ -2212,7 +2212,7 @@ test("admitMany gives each value what admit gives it alone", () => {
     });
   }
   // A pass with and without repairs, a refusal at every stage and a value over the cap.
-  withPolicy({ edition: EDITION_ID, preset: "prose@1", limits: { graphemes: { max: 12 } } }, (policy) => {
+  withPolicy({ edition: EDITION_ID, preset: "prose", limits: { graphemes: { max: 12 } } }, (policy) => {
     const batch = assertEachAsAlone(
       policy,
       ["Hyv\u00e4\u00e4 p\u00e4iv\u00e4\u00e4", "a\r\nb", "a \u0301", "a\u202eb", "kolmetoista merkki\u00e4", new Uint8Array([0x61, 0xff]), "x".repeat(41)],
@@ -2269,7 +2269,7 @@ test("admitMany throws for what the call itself gets wrong before it admits any 
 test("a long parse diagnostic arrives whole", () => {
   // A pin with a valid checksum, the first 16 hex digits of the SHA-256 of what precedes it,
   // naming a rule this module does not know: the diagnostic quotes the ID.
-  const id = `${"x".repeat(3000)}@1`;
+  const id = `${"x".repeat(3000)}`;
   const body = `tp1:${EDITION_ID}:any:${id}=reject`;
   const pinned = `${body}:${createHash("sha256").update(body).digest("hex").slice(0, 16)}`;
   const start = body.indexOf(id);
@@ -2282,15 +2282,15 @@ test("a long parse diagnostic arrives whole", () => {
   );
 });
 
-test("repertoire scalar spans and arabic-script@1 round-trip", () => {
+test("repertoire scalar spans and arabic-script round-trip", () => {
   const mixed = tp.Policy.build({
     edition: EDITION_ID,
-    preset: "prose@1",
-    repertoire: ["u2212", "latin-text@1", "u00b2..u00b3"],
+    preset: "prose",
+    repertoire: ["u2212", "latin-text", "u00b2..u00b3"],
   });
   try {
-    assert.ok(mixed.policyString().includes(":latin-text@1+u00b2..u00b3+u2212:"));
-    assert.deepEqual(mixed.settings().repertoire, ["latin-text@1", "u00b2..u00b3", "u2212"]);
+    assert.ok(mixed.policyString().includes(":latin-text+u00b2..u00b3+u2212:"));
+    assert.deepEqual(mixed.settings().repertoire, ["latin-text", "u00b2..u00b3", "u2212"]);
     assert.equal(mixed.admit("\u22121 x\u00b2", mixed.optionsForText(64)).outcome, OUTCOME_PASS);
   } finally {
     mixed.dispose();
@@ -2303,14 +2303,14 @@ test("repertoire scalar spans and arabic-script@1 round-trip", () => {
   } finally {
     bare.dispose();
   }
-  const arab = tp.Policy.build({ edition: EDITION_ID, preset: "prose@1", repertoire: ["arabic-script@1"] });
+  const arab = tp.Policy.build({ edition: EDITION_ID, preset: "prose", repertoire: ["arabic-script"] });
   try {
     assert.equal(arab.admit("\u0645\u064e\u0631\u0652\u062d\u064e\u0628\u064b\u0627", arab.optionsForText(64)).outcome, OUTCOME_PASS);
   } finally {
     arab.dispose();
   }
   assert.throws(
-    () => tp.Policy.parse("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u0009:95ed0308097cd673"),
+    () => tp.Policy.parse("tp1:u18:latin-text+u0009:099f7a284eb5c9c5"),
     (err) => err.status === STATUS_POLICY_ERROR && err.kind === tp.POLICY_ERROR_INVALID_REPERTOIRE_SCALAR && !err.isUnavailable(),
   );
 });
@@ -2327,13 +2327,13 @@ test("admission-only WASM build via text-policy/admit", async () => {
   const caps = admit.Options.forMaxInput(1024);
   const allPacks = admit.Policy.build({
     edition: EDITION_ID,
-    preset: "prose@1",
+    preset: "prose",
     repertoire: [
-      "arabic-script@1",
-      "latin-text@1",
-      "greek-text@1",
-      "cyrillic-text@1",
-      "east-asian-text@1",
+      "arabic-script",
+      "latin-text",
+      "greek-text",
+      "cyrillic-text",
+      "east-asian-text",
     ],
   });
   try {
@@ -2345,12 +2345,12 @@ test("admission-only WASM build via text-policy/admit", async () => {
       const ok = parsed.admit("Cafe \u03B1 \u0430 \u6F22 \u0645\u064E\u0631\u0652\u062D\u064E\u0628\u064B\u0627", caps);
       assert.equal(ok.outcome, OUTCOME_PASS);
       assert.equal(ok.text, "Cafe \u03B1 \u0430 \u6F22 \u0645\u064E\u0631\u0652\u062D\u064E\u0628\u064B\u0627");
-      // Verify arabic-script@1 refuses Arabic presentation forms identically to the full build.
-      const arabOnly = admit.Policy.build({ edition: EDITION_ID, preset: "prose@1", repertoire: ["arabic-script@1"] });
+      // Verify arabic-script refuses Arabic presentation forms identically to the full build.
+      const arabOnly = admit.Policy.build({ edition: EDITION_ID, preset: "prose", repertoire: ["arabic-script"] });
       try {
         const pres = arabOnly.admit("\u{FEE0}", caps);
         const fullPres = withPolicy(
-          { edition: EDITION_ID, preset: "prose@1", repertoire: ["arabic-script@1"] },
+          { edition: EDITION_ID, preset: "prose", repertoire: ["arabic-script"] },
           (p) => p.admit("\u{FEE0}", tp.Options.forMaxInput(1024)),
         );
         assert.equal(pres.outcome, OUTCOME_REFUSE);
@@ -2366,18 +2366,18 @@ test("admission-only WASM build via text-policy/admit", async () => {
       } finally {
         arabOnly.dispose();
       }
-      // Verify IVD sequence handling matches the full build (east-asian-text@1 refuses IVS as unsupported_spelling).
+      // Verify IVD sequence handling matches the full build (east-asian-text refuses IVS as unsupported_spelling).
       const ivdPacks = parsed.admit("\u{845B}\u{E0100}", caps);
       const fullIvdPacks = withPolicy(
         {
           edition: EDITION_ID,
-          preset: "prose@1",
+          preset: "prose",
           repertoire: [
-            "arabic-script@1",
-            "latin-text@1",
-            "greek-text@1",
-            "cyrillic-text@1",
-            "east-asian-text@1",
+            "arabic-script",
+            "latin-text",
+            "greek-text",
+            "cyrillic-text",
+            "east-asian-text",
           ],
         },
         (p) => p.admit("\u{845B}\u{E0100}", tp.Options.forMaxInput(1024)),
@@ -2391,7 +2391,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
       assert.equal(refused.outcome, OUTCOME_REFUSE);
       assert.equal(refused.findings, null);
       assert.equal(refused.descriptions, null);
-      assert.equal(refused.violations[0].reason.rule, "bidi-controls@1");
+      assert.equal(refused.violations[0].reason.rule, "bidi-controls");
       assert.deepEqual(refused.violations[0].location, { kind: "exact", span: [1, 2] });
       // Every non-admission surface throws STATUS_UNSUPPORTED.
       for (const call of [
@@ -2400,7 +2400,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
         () => admit.transform(REMOVE_ETX, "a", caps),
         () => admit.scalarLabels(EDITION_ID, "a"),
         () => admit.catalogue(),
-        () => admit.explain("bidi-controls@1"),
+        () => admit.explain("bidi-controls"),
         () => parsed.clean(REMOVE_ETX, "a", caps),
         () => parsed.check("a", caps),
         () => parsed.admitMany(["a"], caps),
@@ -2417,7 +2417,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
   // Verify explicit scalar-range additions match the full build byte-for-byte.
   for (const [spec, text, expectedOutcome] of [
     [
-      { edition: EDITION_ID, preset: "prose@1", repertoire: ["latin-text@1", "u0660..u0669"] },
+      { edition: EDITION_ID, preset: "prose", repertoire: ["latin-text", "u0660..u0669"] },
       "id \u0661\u0662\u0663",
       OUTCOME_PASS,
     ],
@@ -2427,7 +2427,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
       OUTCOME_PASS,
     ],
     [
-      { edition: EDITION_ID, preset: "prose@1", repertoire: ["latin-text@1", "u1f600"] },
+      { edition: EDITION_ID, preset: "prose", repertoire: ["latin-text", "u1f600"] },
       "hi \u{1F600}",
       OUTCOME_PASS,
     ],
@@ -2448,7 +2448,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
 
   // Ineligible scalar reports POLICY_ERROR_INVALID_REPERTOIRE_SCALAR on text-policy/admit too.
   assert.throws(
-    () => admit.Policy.parse("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u0009:95ed0308097cd673"),
+    () => admit.Policy.parse("tp1:u18:latin-text+u0009:099f7a284eb5c9c5"),
     (err) =>
       err.status === STATUS_POLICY_ERROR &&
       err.kind === admitBinding.POLICY_ERROR_INVALID_REPERTOIRE_SCALAR &&
@@ -2456,17 +2456,17 @@ test("admission-only WASM build via text-policy/admit", async () => {
   );
 
   // Verify emoji and IVD support under `any` repertoire match the full build byte-for-byte.
-  const anyPolicy = admit.Policy.build({ edition: EDITION_ID, preset: "prose@1", repertoire: "any" });
+  const anyPolicy = admit.Policy.build({ edition: EDITION_ID, preset: "prose", repertoire: "any" });
   try {
     const emoji = anyPolicy.admit("hi \u{1F600}", caps);
     assert.equal(emoji.outcome, OUTCOME_PASS);
     assert.equal(emoji.text, "hi \u{1F600}");
-    const full = withPolicy({ edition: EDITION_ID, preset: "prose@1", repertoire: "any" }, (p) =>
+    const full = withPolicy({ edition: EDITION_ID, preset: "prose", repertoire: "any" }, (p) =>
       p.admit("hi \u{1F600}", tp.Options.forMaxInput(1024)),
     );
     assert.deepEqual(asRecord(emoji), asRecord(full));
     const ivdAny = anyPolicy.admit("\u{845B}\u{E0100}", caps);
-    const fullIvdAny = withPolicy({ edition: EDITION_ID, preset: "prose@1", repertoire: "any" }, (p) =>
+    const fullIvdAny = withPolicy({ edition: EDITION_ID, preset: "prose", repertoire: "any" }, (p) =>
       p.admit("\u{845B}\u{E0100}", tp.Options.forMaxInput(1024)),
     );
     assert.equal(ivdAny.outcome, OUTCOME_PASS);
@@ -2510,7 +2510,7 @@ function answersFor(engine, input) {
     }
   };
   const answers = {};
-  for (const preset of ["prose@1", "label@1", "source@1"]) {
+  for (const preset of ["prose", "label", "source"]) {
     const policy = engine.Policy.build({ edition: EDITION_ID, preset, repertoire: "any" });
     try {
       answers[preset] = record(() => policy.admit(input, options));
@@ -2541,7 +2541,7 @@ test("the baseline and SIMD modules give the same answers on every input", async
   const admitSimd = await admitEntry.loadTextPolicy(await readFile(SIMD_ADMIT_WASM_URL));
   const admitInputs = inputs.filter((_, at) => at % 5 === 0);
   const admitOf = (engine, input) => {
-    const policy = engine.Policy.build({ edition: EDITION_ID, preset: "prose@1", repertoire: ["latin-text@1", "east-asian-text@1"] });
+    const policy = engine.Policy.build({ edition: EDITION_ID, preset: "prose", repertoire: ["latin-text", "east-asian-text"] });
     try {
       return JSON.stringify(asRecord(policy.admit(input, engine.Options.forMaxInput(4096))));
     } catch (err) {
@@ -2626,4 +2626,22 @@ test("loading with no source picks the SIMD module where the engine validates SI
     WebAssembly.validate = nativeValidate;
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("explain distinguishes all seven colliding rule and review IDs", () => {
+  for (const name of [
+    "emoji",
+    "excessive-marks",
+    "line-end-whitespace",
+    "outer-whitespace",
+    "private-use",
+    "repeated-spaces",
+    "unassigned",
+  ]) {
+    const rule = tp.explain(name);
+    const review = tp.explain(`review:${name}`);
+    assert.notDeepEqual(rule, review, name);
+    assert.equal(tp.explain(`${name}@1`), null);
+  }
+  assert.ok(tp.explain("repertoire:outside_repertoire"));
 });

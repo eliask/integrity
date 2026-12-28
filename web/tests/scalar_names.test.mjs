@@ -96,7 +96,7 @@ test("decodeScalarNamesTable fails closed on malformed assets", async () => {
 });
 
 test("the names asset is chosen by edition ID whether a response gives the ID or a record", () => {
-  const id = "u18.0.0-e18.0-cldr49-r1";
+  const id = "u18";
   // The review record names its edition as {digest, id}; an anatomy frame as the ID.
   assert.equal(editionForResponse({ operation: { review: { edition: { digest: "6e3b", id } } } }, null), id);
   assert.equal(editionForResponse({ operation: { frame: { anatomy: { edition: id } } } }, null), id);

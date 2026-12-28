@@ -313,12 +313,12 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
         sel.value = '${action}';
         sel.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
-    await setAction("excessive-marks@1", "permit");
+    await setAction("excessive-marks", "permit");
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Accepted with') && /^Repairs this text in /.test(document.querySelector('[data-rule-row=\"non-nfc@1\"] .itd-rule-effect')?.textContent ?? '')",
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Accepted with') && /^Repairs this text in /.test(document.querySelector('[data-rule-row=\"non-nfc\"] .itd-rule-effect')?.textContent ?? '')",
       "10,000 marks accepted after Combining accent normalization once Excessive combining marks permits them",
     );
-    await setAction("excessive-marks@1", "reject");
+    await setAction("excessive-marks", "reject");
     await cdp.waitFor(
       "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused')",
       "10,000 marks refused again",
@@ -602,7 +602,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     await cdp.evaluate(`(() => {
       const det = document.querySelector('[data-role="other-rules"]');
       det.open = true;
-      const sel = document.querySelector('select[data-rule-id="emoji@1"]');
+      const sel = document.querySelector('select[data-rule-id="emoji"]');
       sel.value = 'reject';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -618,8 +618,8 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       stemCount: document.querySelectorAll('.itd-text-marker-line').length,
       boxCount: document.querySelectorAll('.itd-span-highlight-box').length,
       pipCount: document.querySelectorAll('.itd-text-marker-pip').length,
-      docHref: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.getAttribute('href') ?? '',
-      docText: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.textContent ?? '',
+      docHref: document.querySelector('[data-rule-row="emoji"] a.itd-doc-link')?.getAttribute('href') ?? '',
+      docText: document.querySelector('[data-rule-row="emoji"] a.itd-doc-link')?.textContent ?? '',
     })`);
     assert.equal(emojiCheck.btnTexts.length, 3);
     assert.equal(emojiCheck.pinCount, 3);
@@ -1094,10 +1094,10 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
     const evaluateLimits = capabilities.core_options;
     const repertoireSettings = [
       { label: "unrestricted", rep: { mode: "unrestricted" } },
-      { label: "latin-text@1", rep: { mode: "pack-union", packs: ["latin-text@1"] } },
-      { label: "greek-text@1", rep: { mode: "pack-union", packs: ["greek-text@1"] } },
-      { label: "cyrillic-text@1", rep: { mode: "pack-union", packs: ["cyrillic-text@1"] } },
-      { label: "east-asian-text@1", rep: { mode: "pack-union", packs: ["east-asian-text@1"] } },
+      { label: "latin-text", rep: { mode: "pack-union", packs: ["latin-text"] } },
+      { label: "greek-text", rep: { mode: "pack-union", packs: ["greek-text"] } },
+      { label: "cyrillic-text", rep: { mode: "pack-union", packs: ["cyrillic-text"] } },
+      { label: "east-asian-text", rep: { mode: "pack-union", packs: ["east-asian-text"] } },
     ];
 
     for (const ex of CURATED_EXAMPLES) {
@@ -1117,7 +1117,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
           interpretation: spec.defaultInterpretation,
           analysis_options: {},
         },
-        edition: "u18.0.0-e18.0-cldr49-r1",
+        edition: "u18",
         range: {
           value: `val-${spec.id}-r${spec.revision}-orig`,
           space: `space-${spec.id}-r${spec.revision}-orig`,
@@ -1138,7 +1138,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
 
       for (const setting of repertoireSettings) {
         const compiled = await compilePolicyDraft(client, {
-          preset: "prose@1",
+          preset: "prose",
           repertoire:
             setting.rep.mode === "pack-union"
               ? { mode: "packs", packs: setting.rep.packs }
@@ -1160,7 +1160,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
           },
         });
         const evaluationVm = deriveEvaluationViewModel(evalRes);
-        const base = createInitialState({ baseFieldId: "prose@1" });
+        const base = createInitialState({ baseFieldId: "prose" });
         const state = {
           ...base,
           ...catalogueStateFromProtocol(capabilities.catalogue),
@@ -1178,7 +1178,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
           const { violations } = evaluationVm.refusal;
           const spans = violations.map((v) => violationSpan(v)).filter(Boolean);
           const hasWordSpan =
-            violations.some((v) => v.reason.rule === "mixed-script-words@1") ||
+            violations.some((v) => v.reason.rule === "mixed-script-words") ||
             spans.some((s) => !clusters.some((c) => c.start <= s.start && s.end <= c.end));
           if (!hasWordSpan) {
             const clusterKeys = new Set();

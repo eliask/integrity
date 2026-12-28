@@ -229,15 +229,15 @@ export const SPECIAL_SCALARS = Object.freeze({
 });
 
 export const REPAIR_RULE_BY_SCALAR = Object.freeze({
-  0x000d: "cr@1",
-  0x00a0: "space-variants@1",
-  0x00ad: "soft-hyphens@1",
-  0x200b: "paste-debris@1",
-  0x200e: "direction-marks@1",
-  0x200f: "direction-marks@1",
-  0x061c: "direction-marks@1",
-  0x2060: "paste-debris@1",
-  0xfeff: "paste-debris@1",
+  0x000d: "cr",
+  0x00a0: "space-variants",
+  0x00ad: "soft-hyphens",
+  0x200b: "paste-debris",
+  0x200e: "direction-marks",
+  0x200f: "direction-marks",
+  0x061c: "direction-marks",
+  0x2060: "paste-debris",
+  0xfeff: "paste-debris",
 });
 
 const COMBINING_MARK_RE = /^\p{M}$/u;
@@ -428,7 +428,7 @@ export function formatActionLabel(action) {
 }
 
 /**
- * The `text-inspect` option that names the applied policy: `--policy label@1` for a preset
+ * The `text-inspect` option that names the applied policy: `--policy label` for a preset
  * as it is, else `--policy-string` with the pinned string, which names any policy exactly. A
  * preset as it is has its own rules, any writing system, no length limit and the default
  * byte-order mark handling. Null when there is no complete policy.
@@ -857,7 +857,7 @@ export function describeMultiScalarCluster(constituents, rawSlice = "") {
       const label =
         partNames.length >= 2 && partNames.length <= 4
           ? `Emoji sequence (${partNames.join(", ")})`
-          : `Emoji sequence (${zwjCount} ${zwjCount === 1 ? "joiner" : "joiners"})`;
+          : `Emoji sequence (${zwjCount} ${zwjCount === 1 ? "review:joiner" : "joiners"})`;
       return Object.freeze({
         label,
         shortLabel: "Emoji sequence",
@@ -1171,7 +1171,7 @@ export function presentRefusalExplanation({
       orderNote: null,
     };
   }
-  if (ruleId === "emoji@1") {
+  if (ruleId === "emoji") {
     const rule = presentRule(ruleId, catalogueRules);
     let subject;
     if (markerToken && markerLabel && markerToken !== markerLabel) {
@@ -1188,7 +1188,7 @@ export function presentRefusalExplanation({
       orderNote: null,
     };
   }
-  if (ruleId === "excessive-marks@1") {
+  if (ruleId === "excessive-marks") {
     const rule = presentRule(ruleId, catalogueRules);
     if (foldedCluster && foldedCluster.foldKind === "combining") {
       const countText = foldedCluster.markCount.toLocaleString("en-US");
@@ -1213,7 +1213,7 @@ export function presentRefusalExplanation({
       orderNote: null,
     };
   }
-  if (ruleId === "mixed-script-words@1") {
+  if (ruleId === "mixed-script-words") {
     const rule = presentRule(ruleId, catalogueRules);
     const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
     // The engine names the odd letter, its scripts and the word's script.
@@ -1276,19 +1276,19 @@ export function presentRefusalExplanation({
       orderNote: null,
     };
   }
-  if (ruleId === "line-breaks@1") {
+  if (ruleId === "line-breaks") {
     return {
       headline: `A line break is not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
     };
   }
-  if (ruleId === "repeated-spaces@1") {
+  if (ruleId === "repeated-spaces") {
     return {
       headline: `Two or more spaces in a row are not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
     };
   }
-  if (ruleId === "blank@1") {
+  if (ruleId === "blank") {
     return {
       headline: `Text made only of blank characters is not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
@@ -1487,7 +1487,7 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
       !m.isFoldedCluster &&
       m.token !== "CRLF" &&
       !m.hiddenTagCount &&
-      !m.matchingRuleIds?.includes("mixed-script-words@1");
+      !m.matchingRuleIds?.includes("mixed-script-words");
     if (explodeCluster) {
       for (const c of m.constituents) {
         if (segments.length >= 64) break;

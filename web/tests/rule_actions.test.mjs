@@ -39,7 +39,7 @@ async function startSession() {
   });
   const capabilities = (await client.run({ op: "capabilities" })).response.operation
     .capabilities;
-  const session = createDebuggerSession({ client, baseFieldId: "prose@1" });
+  const session = createDebuggerSession({ client, baseFieldId: "prose" });
   await session.init();
   return { session, catalogue: capabilities.catalogue };
 }
@@ -49,7 +49,7 @@ function ruleRows(vm) {
 }
 
 test("rule text comes only from the catalogue", () => {
-  assert.throws(() => presentRule("paste-debris@1", {}), /No catalogue entry for rule paste-debris@1/);
+  assert.throws(() => presentRule("paste-debris", {}), /No catalogue entry for rule paste-debris/);
 });
 
 test("every rule offers Refuse, Repair and Permit in that order, Repair only with a stated effect", async () => {
@@ -105,7 +105,7 @@ test("status lines use the same wording for every rule and example", async () =>
   }
 
   await session.selectExample("zwsp-inside-word");
-  const zwsp = ruleRows(session.getViewModel()).find((r) => r.id === "paste-debris@1");
+  const zwsp = ruleRows(session.getViewModel()).find((r) => r.id === "paste-debris");
   assert.equal(zwsp.repairNote, "Repair removes them.");
   assert.equal(zwsp.effectLine, "Repairs this text in 1 place.");
 
@@ -117,7 +117,7 @@ test("status lines use the same wording for every rule and example", async () =>
   check(latin, "emoji under Latin");
   assert.equal(latin.decision.kind, "refuse");
   assert.match(latin.policyPanel.repertoireEffectLine, /^Refuses this text in (1 place|\d+ places) outside the selected packs\.$/);
-  const emoji = ruleRows(latin).find((r) => r.id === "emoji@1");
+  const emoji = ruleRows(latin).find((r) => r.id === "emoji");
   assert.equal(emoji?.effectLine, "Permits these characters.");
   const any = await session.setRepertoireMode("unrestricted");
   assert.equal(any.decision.kind, "pass");

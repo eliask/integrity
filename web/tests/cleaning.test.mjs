@@ -8,18 +8,18 @@ import { buildSourceMap, stringToUtf16Units } from "../debugger/source-map.mjs";
 import { createSpecimen } from "../shared/specimen.mjs";
 import { createInitialState } from "../debugger/state.mjs";
 
-const EDITION = "u18.0.0-e18.0-cldr49-r1";
+const EDITION = "u18";
 /** The reader's own step: these texts come with no field refusal, so nothing is suggested. */
 const STEPS = Object.freeze(["controls"]);
 
 function stateFor(text, clean) {
   const specimen = createSpecimen({ id: "s", revision: "1", kind: "utf16-units", data: stringToUtf16Units(text) });
   return {
-    ...createInitialState({ baseFieldId: "prose@1" }),
+    ...createInitialState({ baseFieldId: "prose" }),
     phase: "ready",
     specimen,
     sourceMap: buildSourceMap(specimen),
-    policy: { edition: EDITION, label: "prose@1", pinned: "tp1:x" },
+    policy: { edition: EDITION, label: "prose", pinned: "tp1:x" },
     cleanSteps: STEPS,
     clean,
   };

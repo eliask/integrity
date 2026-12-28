@@ -32,7 +32,7 @@ BUDGETS: tuple[tuple[str, bool, int, int], ...] = (
     ("target/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm", True, 1_304_576, 483_328),
     ("target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm", True, 1_296_384, 481_280),
     ("target/extension.zip", True, 612_352, 606_208),
-    ("target/extension/engine/scalar-names-u18.0.0-e18.0-cldr49-r1.bin", True, 415_744, 144_384),
+    ("target/extension/engine/scalar-names-u18.bin", True, 415_744, 144_384),
     ("target/release/text-inspect", False, 3_471_360, 1_619_968),
     ("target/release/libtext_policy_ffi.so", False, 2_008_064, 978_944),
 )

@@ -47,8 +47,8 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     await viewport(1280);
     await open();
 
-    // I5, G-p2a: prose@1 accepts the look-alike link, and neither card shows green beside the warning.
-    await click('[data-role="field-btn"][data-field-id="prose@1"]');
+    // I5, G-p2a: prose accepts the look-alike link, and neither card shows green beside the warning.
+    await click('[data-role="field-btn"][data-field-id="prose"]');
     await type(CYRILLIC_LINK);
     await settled("Accepted unchanged; the review still warns: 1", "Accepted; the review still warns: 1");
     assert.equal(await greenPills(), 0);
@@ -70,7 +70,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     assert.equal(await greenPills(), 2);
 
     // A repair that removes the only warned character leaves nothing to warn about.
-    await click('[data-role="field-btn"][data-field-id="label@1"]');
+    await click('[data-role="field-btn"][data-field-id="label"]');
     await type("note\u200Bbook");
     await settled("Accepted with 1 repair", "Accepted with repairs");
     assert.equal(await cdp.evaluate(`document.querySelector('[data-role="verdict-heading"]').className`), "itd-verdict-pill is-repaired");
@@ -80,7 +80,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     assert.equal(await read('[data-part="policy-string"] .itd-eyebrow'), "FIELD POLICY");
 
     // G-p2b, W11: a refusal is of the text as pasted, glossed beside the cleaning card's verdict.
-    await click('[data-role="field-btn"][data-field-id="prose@1"]');
+    await click('[data-role="field-btn"][data-field-id="prose"]');
     await type(RLO_NAME);
     await settled("Refused as pasted", "Accepted after cleaning");
     assert.equal(
@@ -91,7 +91,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     // G-3b: with no policy, the override's card says how the text is stored and displayed.
     await click('[data-role="field-btn"][data-field-id="none"]');
     await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'No field policy selected'`, "no policy");
-    assert.deepEqual(await readAll('[data-role="review-warning"][data-reason="direction-override"] [data-role="review-note"]'), [
+    assert.deepEqual(await readAll('[data-role="review-warning"][data-reason="review:direction-override"] [data-role="review-note"]'), [
       'Stored as "gnp.exe", but most viewers display it as "exe.png".',
     ]);
     assert.equal(await read('[data-role="active-line-label"], .itd-active-line-label'), "Logical order (as stored)");
@@ -99,7 +99,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     // A single character after the override reads the same either way, so there is no sentence.
     await type("Invoice from \u202Ey");
     await cdp.waitFor(`() => document.querySelector('[data-role="review-detail"]')?.textContent.startsWith('15 characters') && document.querySelector('[data-role="review-warning"]') !== null`, "the one-character override");
-    assert.equal(await read('[data-role="review-warning"][data-reason="direction-override"] [data-role="review-note"]'), null);
+    assert.equal(await read('[data-role="review-warning"][data-reason="review:direction-override"] [data-role="review-note"]'), null);
 
     // G-9b: chip text is at least 12 px, measured on every chip a dense text draws.
     await type(`a\tb${"\u200B".repeat(150)}x\u202Ey\u0003`);
@@ -141,13 +141,13 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     for (const label of chipLabels) assert.match(label, /^U\+[0-9A-F]{4,6} [A-Z]/, label);
     for (const name of reviewNames) assert.ok(chipLabels.includes(name), `${name} is a chip label: ${JSON.stringify(chipLabels)}`);
     assert.ok(chipLabels.includes("U+001B ESCAPE") && reviewNames.includes("U+001B ESCAPE"));
-    await click('[data-role="field-btn"][data-field-id="source@1"]');
+    await click('[data-role="field-btn"][data-field-id="source"]');
     await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'Refused as pasted'`, "the source refusal");
     assert.match(await read('[data-role="result-summary"]'), /^U\+001B ESCAPE is refused by /);
 
     // G-1b: every refusal card names what a match found in the engine's words, the odd letter
     // of a mixed-script word included, never the record's kind label.
-    await click('[data-role="field-btn"][data-field-id="label@1"]');
+    await click('[data-role="field-btn"][data-field-id="label"]');
     await type("Invoice \u202Egnp.exe from p\u0430ypal");
     await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'Refused as pasted' && document.querySelector('[data-role="clean-heading"]')?.textContent === 'Still refused'`, "the two refusals");
     const mixedWords = "contains a word that mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after '...p.exe from p'";
@@ -157,7 +157,7 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
 
     // A length limit makes the preset modified, in every label, as text-inspect says.
     await cdp.send("Page.navigate", { url: "about:blank" });
-    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/text-policy/#label@1:any:utf16=..4` });
+    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/text-policy/#label:any:utf16=..4` });
     await cdp.waitFor(`() => document.querySelector('[data-role="review-headline"]')?.textContent === 'Nothing to inspect yet'`, "the limited label");
     await type("Hello");
     await cdp.waitFor(`() => document.querySelector('[data-role="decision-policy"]')?.textContent === 'Single-line label, modified:'`, "the modified label");
@@ -166,12 +166,12 @@ test("the debugger's verdicts, labels, keyboard path and layout after the second
     await open();
 
     // G-5: choosing packs starts with Latin text ticked, and the page says so where it names the policy.
-    await click('[data-role="field-btn"][data-field-id="label@1"]');
+    await click('[data-role="field-btn"][data-field-id="label"]');
     await click('[data-role="repertoire-mode-btn"][data-mode="pack-union"]');
     await cdp.waitFor(`() => document.querySelector('[data-part="policy-string"] [data-role="policy-command"]')?.textContent.includes('--policy-string')`, "packs");
     assert.deepEqual(
       await cdp.evaluate(`Array.from(document.querySelectorAll('[data-role="pack-checkbox"]')).filter((b) => b.checked).map((b) => b.dataset.packId)`),
-      ["latin-text@1"],
+      ["latin-text"],
     );
     assert.match(await read('[data-role="policy-diff-text"]'), /Latin text/);
     assert.match(await read('[data-part="policy-string"]'), /Allowed characters\s+Latin text/);

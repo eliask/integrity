@@ -491,7 +491,7 @@ export function createDebuggerSession(options = {}) {
   };
 
   /**
-   * The review@1 result for a text the page produced, such as the text a field would store, as
+   * The review result for a text the page produced, such as the text a field would store, as
    * a string; null when there is none, the text is past the input cap or the engine gave none.
    * Each is registered as a new revision of one output specimen.
    */
@@ -566,7 +566,7 @@ export function createDebuggerSession(options = {}) {
   };
 
   /**
-   * The review@1 result for a text: the engine's review JSON, whatever its verdict, or null when
+   * The review result for a text: the engine's review JSON, whatever its verdict, or null when
    * the engine gave none. A file is reviewed as a file, so its leading byte-order mark is its
    * signature; typed and pasted text as a string.
    */
@@ -955,7 +955,7 @@ export function createDebuggerSession(options = {}) {
       }
       const existing = state.repertoire?.packs ?? [];
       const defaultPack =
-        packs.find((p) => p.id === "latin-text@1")?.id ?? packs[0]?.id ?? null;
+        packs.find((p) => p.id === "latin-text")?.id ?? packs[0]?.id ?? null;
       const nextPacks =
         existing.length > 0 ? existing : defaultPack ? [defaultPack] : [];
       if (nextPacks.length === 0) {

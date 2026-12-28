@@ -49,30 +49,30 @@ function settled(session) {
   });
 }
 
-/** One warning of each review@1 reason of classes 1 to 4, as a short text. */
+/** One warning of each review reason of classes 1 to 4, as a short text. */
 const WARNING_TEXTS = {
-  "direction-override": "a‮b",
-  "direction-embedding": "‪ab",
-  "direction-isolate": "a⁦b",
-  "direction-terminator": "ab‬",
-  escape: "a\u001Bb",
-  control: "a\u0003b",
-  "c1-control": "a\u0082b",
-  "tag-payload": "hi\u{E0061}\u{E0062}",
-  "variation-selectors": "a︁︂︃︄︅b",
-  joiner: "a‍b",
-  "zero-width-space": "a​b",
-  invisible: "a⁢b",
-  "mixed-script-word": "pаypal",
-  "direction-mark-in-word": "ab‏cd",
-  "styled-letter": "p\u{1D41A}ypal",
-  "blank-substitute": "a⠀b",
-  "object-placeholder": "a￼b",
-  "detached-mark": "́a",
-  "excessive-marks": `a${"́̂̃̄̅̆̇̈̉̊̋̌̍̎̏̐"}`,
-  unassigned: "a͸b",
-  "replacement-character": "caf\uFFFD",
-  separator: "a b",
+  "review:direction-override": "a‮b",
+  "review:direction-embedding": "‪ab",
+  "review:direction-isolate": "a⁦b",
+  "review:direction-terminator": "ab‬",
+  "review:escape": "a\u001Bb",
+  "review:control": "a\u0003b",
+  "review:c1-control": "a\u0082b",
+  "review:tag-payload": "hi\u{E0061}\u{E0062}",
+  "review:variation-selectors": "a︁︂︃︄︅b",
+  "review:joiner": "a‍b",
+  "review:zero-width-space": "a​b",
+  "review:invisible": "a⁢b",
+  "review:mixed-script-word": "pаypal",
+  "review:direction-mark-in-word": "ab‏cd",
+  "review:styled-letter": "p\u{1D41A}ypal",
+  "review:blank-substitute": "a⠀b",
+  "review:object-placeholder": "a￼b",
+  "review:detached-mark": "́a",
+  "review:excessive-marks": `a${"́̂̃̄̅̆̇̈̉̊̋̌̍̎̏̐"}`,
+  "review:unassigned": "a͸b",
+  "review:replacement-character": "caf\uFFFD",
+  "review:separator": "a b",
 };
 
 test("every warning has a card with the catalogue's explanation and next step, and the editor marks it", async () => {
@@ -128,7 +128,7 @@ test("the cleaning card offers no copy of text the steps did not change", async 
   assert.equal(card.preview, null);
   assert.deepEqual(
     card.unfixed.map((u) => [u.label, u.nextStep]),
-    [["Mixed-script word", catalogue.review_reasons.find((r) => r.id === "mixed-script-word").next_step]],
+    [["Mixed-script word", catalogue.review_reasons.find((r) => r.id === "review:mixed-script-word").next_step]],
   );
   // Plain text has nothing to clean, and says that, not "cleaned".
   await session.setTypedText("Hello world");
@@ -151,7 +151,7 @@ test("the cleaning card offers no copy of text the steps did not change", async 
 
 test("a policy that still refuses text the steps did not change has no cleaned copy either", async () => {
   const session = await open();
-  await session.selectFieldProfile("label@1");
+  await session.selectFieldProfile("label");
   await session.setTypedText("pаypal");
   const card = (await settled(session)).cleaning;
   assert.equal(card.heading, "Cannot be cleaned automatically");
@@ -161,45 +161,45 @@ test("a policy that still refuses text the steps did not change has no cleaned c
 
 test("an incomplete policy is no policy: nothing stale is shown, and the command goes", async () => {
   const session = await open();
-  await session.selectFieldProfile("label@1");
+  await session.selectFieldProfile("label");
   await session.setRepertoireMode("pack-union");
-  await session.togglePack("latin-text@1", true);
+  await session.togglePack("latin-text", true);
   await session.setLimits({ graphemes: { min: 3, max: 32 } });
   const complete = session.getViewModel().policyPanel;
   assert.match(complete.applied.length, /3 to 32/);
   assert.equal(complete.policyIncomplete, null);
   // Unticking the only pack leaves the choice of packs empty.
-  const vm = await session.togglePack("latin-text@1", false);
+  const vm = await session.togglePack("latin-text", false);
   assert.equal(vm.policyPanel.applied, null);
   assert.equal(vm.policyPanel.policyString, null);
   assert.match(vm.policyPanel.policyIncomplete, /pack/i);
   assert.equal(vm.cleaning?.command ?? null, null);
   // A limit typed meanwhile shows in the policy once the choice is complete again.
   await session.setLimits({ graphemes: { min: 3, max: 40 } });
-  const again = await session.togglePack("latin-text@1", true);
+  const again = await session.togglePack("latin-text", true);
   assert.equal(again.policyPanel.policyIncomplete, null);
   assert.match(again.policyPanel.applied.length, /3 to 40/);
 });
 
 test("the equivalent command names the preset as it is, else the pinned policy string", async () => {
   const session = await open();
-  let vm = await session.selectFieldProfile("label@1");
-  assert.equal(vm.policyPanel.applied.command, "text-inspect --policy label@1 FILE");
+  let vm = await session.selectFieldProfile("label");
+  assert.equal(vm.policyPanel.applied.command, "text-inspect --policy label FILE");
   await session.setTypedText("a\u0003b");
   vm = await settled(session);
   // The suggestion's operation, which keeps the place of a control inside a line.
-  assert.equal(vm.cleaning.command, "text-inspect clean --policy label@1 --replace U+0003=SPACE FILE");
+  assert.equal(vm.cleaning.command, "text-inspect clean --policy label --replace U+0003=SPACE FILE");
   await session.setLimits({ graphemes: { max: 8 } });
   vm = await settled(session);
   const pinned = vm.policyPanel.policyString;
   assert.equal(vm.policyPanel.applied.command, `text-inspect --policy-string '${pinned}' FILE`);
   assert.match(vm.cleaning.command, new RegExp(`^text-inspect clean --policy-string '${pinned}' --replace `));
   // Every step has its own option, in the order the page runs them.
-  const everything = cleaningCommand({ label: "prose@1", pinned: "tp1:x", bom: "text", repertoire: { mode: "unrestricted" }, limits: {} }, { "prose@1": {} }, [
+  const everything = cleaningCommand({ label: "prose", pinned: "tp1:x", bom: "text", repertoire: { mode: "unrestricted" }, limits: {} }, { "prose": {} }, [
     "collapse-spaces", "ascii-punctuation", "nfkc", "fold-width", "direction-marks",
   ]);
   assert.equal(
     everything,
-    "text-inspect clean --policy prose@1 --remove direction-marks --fold-width --nfkc --ascii-punctuation --collapse-spaces FILE",
+    "text-inspect clean --policy prose --remove direction-marks --fold-width --nfkc --ascii-punctuation --collapse-spaces FILE",
   );
 });

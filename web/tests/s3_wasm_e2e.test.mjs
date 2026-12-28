@@ -46,7 +46,7 @@ const SIMD_BYTES = fs.readFileSync(SIMD_WASM);
 const servedModule = (url) => (String(url).endsWith("_simd.wasm") ? SIMD_BYTES : BASELINE_BYTES);
 const WASM_SHA256 = crypto.createHash("sha256").update(WASM_BYTES).digest("hex");
 const TEST_BUILD_ID = "a".repeat(64);
-const EDITION_ID = "u18.0.0-e18.0-cldr49-r1";
+const EDITION_ID = "u18";
 
 function instantiateFixture(id, override = {}) {
   const f = FIXTURES.get(id);
@@ -148,7 +148,7 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", as
   const catalogue = bridge.getCatalogue();
   assert.ok(Array.isArray(catalogue.presets) && catalogue.presets.length >= 2);
   for (const preset of catalogue.presets) {
-    assert.equal(preset.bom, preset.id === "source@1" ? "strip" : "text", preset.id);
+    assert.equal(preset.bom, preset.id === "source" ? "strip" : "text", preset.id);
   }
   assert.ok(Array.isArray(catalogue.packs) && catalogue.packs.length >= 4);
   assert.ok(Array.isArray(catalogue.rules) && catalogue.rules.length >= 20);
@@ -281,7 +281,7 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
     const capabilities = capSettled.response.operation.capabilities;
 
     // 1. Only NFC repair: rules that match no preset are labelled Custom.
-    const compNfc = await compilePolicyString(client, "any:non-nfc@1=repair");
+    const compNfc = await compilePolicyString(client, "any:non-nfc=repair");
     assert.equal(compNfc.ok, true);
     assert.equal(compNfc.policy.label, "Selected checks (1 rule)");
 
@@ -310,8 +310,8 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
 
     // 2. A refusal lists every violation at the stage that failed, in order: both rules refuse the
     // override in F01 under the prose preset.
-    const compProse = await compilePolicyString(client, "prose@1:any");
-    assert.equal(compProse.policy.label, "prose@1");
+    const compProse = await compilePolicyString(client, "prose:any");
+    assert.equal(compProse.policy.label, "prose");
 
     const f01 = instantiateFixture("F01");
     const evalRefuse = await evaluateSpecimen(client, {
@@ -325,7 +325,7 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
     assert.equal(refusal.at.stage, "candidate");
     assert.deepEqual(
       refusal.violations.map((v) => v.reason.rule),
-      ["bidi-controls@1", "invisibles@1"],
+      ["bidi-controls", "invisibles"],
     );
     assert.equal(refusal.total, 2);
     assert.equal(refusal.truncated, false);
@@ -375,9 +375,9 @@ test("An accepted text longer than one page is read whole, so copying it copies 
   });
   const { factory } = createRealWasmPortFactory(bridge);
   const client = new DebuggerWorkerClient({ workerFactory: factory, watchdogTimeoutMs: 60000 });
-  // 500,000 letters around a zero-width space, which prose@1 removes: two pages of text.
+  // 500,000 letters around a zero-width space, which prose removes: two pages of text.
   const letters = "a".repeat(250000);
-  const session = createDebuggerSession({ client, baseFieldId: "prose@1", initialText: `${letters}\u200B${letters}` });
+  const session = createDebuggerSession({ client, baseFieldId: "prose", initialText: `${letters}\u200B${letters}` });
   try {
     await session.init();
     const vm = session.getViewModel();
@@ -406,7 +406,7 @@ test("F30 (10k marks) WASM evaluation, then a crashed worker's replacement evalu
 
     const f30 = instantiateFixture("F30");
 
-    const comp = await compilePolicyString(client, "any:non-nfc@1=repair");
+    const comp = await compilePolicyString(client, "any:non-nfc=repair");
 
     // Evaluate F30, then crash the worker; its replacement evaluates F13.
     const coreOptions = announcedCoreOptions(capabilities);

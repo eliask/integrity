@@ -429,7 +429,7 @@ function suggestionAdvice(suggestion, sourceMap, catalogueRules) {
         `${formatCodePointHex(manual.scalar)} ${manual.name} is refused in some places, but the field accepts it elsewhere in the text, so no cleaning removes it: change it by hand at the places marked as refused.`,
       );
     } else if (manual.kind === "direction-marks") {
-      const directionMarks = presentRule("direction-marks@1", catalogueRules).name;
+      const directionMarks = presentRule("direction-marks", catalogueRules).name;
       advice.push(
         manual.action === "repair"
           ? `A direction mark controls reading order: check how the text reads without it, and if removing it is right, set ${directionMarks} to Repair in the rule list below.`

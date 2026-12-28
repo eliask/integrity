@@ -78,7 +78,7 @@ function instantiateFixture(id, override = {}) {
 }
 
 // A run key names its policy by the pinned tp1: string.
-const TEST_POLICY = "tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84057";
+const TEST_POLICY = "tp1:u18:any:4e5e1ce7bcbba987";
 
 function makeTestRunKey({
   run = "run-1",
@@ -549,7 +549,7 @@ test("T010: Only the current worker's reply to the active request, about what th
   // settles it as finished.
   for (const [asked, said, reason] of [
     [{ specimenRevision: "2" }, { specimenRevision: "1" }, /specimen-revision-mismatch/],
-    [{}, { policy: "tp1:u18.0.0-e18.0-cldr49-r1:any:0000000000000000" }, /policy-mismatch/],
+    [{}, { policy: "tp1:u18:any:0000000000000000" }, /policy-mismatch/],
     [{}, { interpretation: { kind: "raw-bytes", encoding: "utf-16le" } }, /interpretation-mismatch/],
   ]) {
     const pending = client.run({ op: "evaluate", key: makeTestRunKey(asked) });

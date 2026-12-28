@@ -87,7 +87,7 @@ REASON_IDS = [
     "signature:byte_order_mark_inside_text",
     # And for a control rule's match of a C1 control (U+0080..=U+009F).
     "match:c1_control",
-    # A finding's explanation for invisibles@1's two contextual match kinds.
+    # A finding's explanation for invisibles's two contextual match kinds.
     "match:mark_after_joiner",
     "match:repeated_word_break",
     # And for the joiners and zero-width spaces of spellings whose purpose is unresolved.
@@ -110,39 +110,39 @@ SECTION_KEYS = {
 # Row order of the "Field profiles" table in policies.md: every rule some field selects, and the
 # repertoire. The actions come from the field rule lists in policy.rs.
 FIELD_TABLE_ORDER = [
-    "cr@1",
-    "soft-hyphens@1",
-    "paste-debris@1",
-    "word-joiners@1",
-    "space-variants@1",
-    "hyphen-variants@1",
-    "latin-ligatures@1",
-    "non-nfc@1",
-    "repertoire@1",
-    "bidi-controls@1",
-    "direction-marks@1",
-    "invisibles@1",
-    "controls-except-lf@1",
-    "source-controls@1",
-    "tag-payloads@1",
-    "private-use@1",
-    "unassigned@1",
-    "object-replacements@1",
-    "replacement-characters@1",
-    "nonstandard-separators@1",
-    "detached-marks@1",
-    "excessive-marks@1",
-    "blank@1",
-    "blank-substitutes@1",
-    "line-end-whitespace@1",
-    "outer-whitespace@1",
-    "line-breaks@1",
-    "repeated-spaces@1",
-    "styled-alphanumerics@1",
-    "mixed-script-words@1",
+    "cr",
+    "soft-hyphens",
+    "paste-debris",
+    "word-joiners",
+    "space-variants",
+    "hyphen-variants",
+    "latin-ligatures",
+    "non-nfc",
+    "repertoire",
+    "bidi-controls",
+    "direction-marks",
+    "invisibles",
+    "controls-except-lf",
+    "source-controls",
+    "tag-payloads",
+    "private-use",
+    "unassigned",
+    "object-replacements",
+    "replacement-characters",
+    "nonstandard-separators",
+    "detached-marks",
+    "excessive-marks",
+    "blank",
+    "blank-substitutes",
+    "line-end-whitespace",
+    "outer-whitespace",
+    "line-breaks",
+    "repeated-spaces",
+    "styled-alphanumerics",
+    "mixed-script-words",
 ]
 # How the field table names each field when only some fields select a rule.
-FIELD_TABLE_SCOPE = {"prose@1": "prose", "label@1": "labels", "source@1": "source text"}
+FIELD_TABLE_SCOPE = {"prose": "prose", "label": "labels", "source": "source text"}
 
 
 def slug(text):
@@ -250,6 +250,52 @@ def parse_rust_field_rules(policy_src: str, ids_src: str) -> dict[str, dict[str,
     return fields
 
 
+
+# Reserved names that no rule, pack or preset may take (bare or as the family name before @N).
+RESERVED_NAMES = frozenset({"any", "bytes", "scalars", "utf16", "graphemes", "bom"})
+DEF_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:@(?:[2-9]|[1-9][0-9]+))?$")
+SCALAR_LIKE_RE = re.compile(r"^u[0-9a-f]+$")
+TP_VERSION_RE = re.compile(r"^tp[0-9]+$")
+
+
+def check_definition_names(presets: set[str], packs: set[str], rules: set[str], review_ids: list[str], reason_ids: list[str]) -> None:
+    """Enforce the policy-string naming invariants across presets, packs, rules, and review reasons."""
+    preset_families = set()
+    pack_families = set()
+    for kind, ids, families in (
+        ("preset", presets, preset_families),
+        ("pack", packs, pack_families),
+        ("rule", rules, set()),
+    ):
+        for ident in sorted(ids):
+            if ":" in ident:
+                raise ValueError(f"{kind} {ident!r} must not contain a kind: prefix")
+            if not DEF_ID_RE.fullmatch(ident):
+                raise ValueError(f"{kind} {ident!r} must be bare or name@N with N >= 2")
+            base = ident.split("@", 1)[0]
+            if base in RESERVED_NAMES:
+                raise ValueError(f"{kind} {ident!r} uses reserved name {base!r}")
+            if SCALAR_LIKE_RE.fullmatch(base):
+                raise ValueError(f"{kind} {ident!r} collides with scalar span syntax")
+            if TP_VERSION_RE.fullmatch(base):
+                raise ValueError(f"{kind} {ident!r} collides with policy marker tpN")
+            families.add(base)
+    overlap = sorted(preset_families & pack_families)
+    if overlap:
+        raise ValueError(f"presets and packs share names: {overlap}")
+    for rid in review_ids:
+        if not rid.startswith("review:"):
+            raise ValueError(f"review reason {rid!r} must carry the review: prefix")
+    for label, a, b in (
+        ("rules and reasons", rules, set(reason_ids)),
+        ("rules and review reasons", rules, set(review_ids)),
+        ("reasons and review reasons", set(reason_ids), set(review_ids)),
+    ):
+        shared = sorted(a & b)
+        if shared:
+            raise ValueError(f"{label} share IDs: {shared}")
+
+
 def check_plain_ui_text(val: str, ctx: str, *, allow_empty: bool = False) -> str:
     if not isinstance(val, str):
         raise ValueError(f"{ctx}: expected string")
@@ -328,9 +374,9 @@ def validate_examples(examples, ctx: str, *, expected_rule_or_rep: str | None = 
                 rule_id = ex.get("expect_rule")
                 if not isinstance(rule_id, str) or not rule_id:
                     raise ValueError(f"{ctx}.{ex_id}: rule refusal requires expect_rule")
-                if expected_rule_or_rep and expected_rule_or_rep == "repertoire@1":
-                    if rule_id != "repertoire@1":
-                        raise ValueError(f"{ctx}.{ex_id}: pack negative example should test repertoire@1")
+                if expected_rule_or_rep and expected_rule_or_rep == "repertoire":
+                    if rule_id != "repertoire":
+                        raise ValueError(f"{ctx}.{ex_id}: pack negative example should test repertoire")
 
 
 def unescape_witness(shown: str, ctx: str) -> str:
@@ -398,9 +444,9 @@ def rust_opt_str(val) -> str:
 
 
 def parse_rust_review_reasons(review_src: str) -> list[str]:
-    """The review@1 reason IDs in rank order, from the `reasons!` table in review.rs."""
+    """The review reason IDs in rank order, from the `reasons!` table in review.rs."""
     block = review_src.split("reasons! {", 1)[1].split("\n}", 1)[0]
-    ids = re.findall(r'^\s*\w+ => \w+, "([a-z0-9-]+)", "[^"]+";$', block, re.M)
+    ids = re.findall(r'^\s*\w+ => \w+, "(review:[a-z0-9-]+)", "[^"]+";$', block, re.M)
     if not ids:
         raise ValueError("review.rs: no reasons in the reasons! table")
     return ids
@@ -467,17 +513,17 @@ def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -
     repertoire_doc = data["repertoire_doc"]
     rules_by_id = {r["id"]: r for r in data["rules"]}
     selected = {rid for rules in field_rules.values() for rid in rules}
-    if set(FIELD_TABLE_ORDER) != selected | {"repertoire@1"} or len(FIELD_TABLE_ORDER) != len(set(FIELD_TABLE_ORDER)):
+    if set(FIELD_TABLE_ORDER) != selected | {"repertoire"} or len(FIELD_TABLE_ORDER) != len(set(FIELD_TABLE_ORDER)):
         raise ValueError(
             "FIELD_TABLE_ORDER must list each rule a field selects once, and the repertoire: "
             f"missing {sorted(selected - set(FIELD_TABLE_ORDER))}, "
-            f"not in a field {sorted(set(FIELD_TABLE_ORDER) - selected - {'repertoire@1'})}"
+            f"not in a field {sorted(set(FIELD_TABLE_ORDER) - selected - {'repertoire'})}"
         )
 
     # Prose per rule does not fit the cells of a GitHub table, so each rule is a list entry.
     field_rows = []
     for rid in FIELD_TABLE_ORDER:
-        if rid == "repertoire@1":
+        if rid == "repertoire":
             entry = repertoire_doc
             action = entry["docs_field_action"]
         else:
@@ -506,7 +552,7 @@ def render_library_catalogue(
     data: dict, rule_order: list[str], preset_order: list[str], pack_order: list[str]
 ) -> str:
     """The library's catalogue text, in the order of `RuleId::ALL`, `PresetId::ALL`, `PackId::ALL`,
-    the review@1 reasons, the checks and the units, so text-policy/src/catalogue.rs indexes it."""
+    the review reasons, the checks and the units, so text-policy/src/catalogue.rs indexes it."""
     rules = {r["id"]: r for r in data["rules"]}
     fields = {f["id"]: f for f in data["fields"]}
     packs = {p["id"]: p for p in data["packs"]}
@@ -538,8 +584,11 @@ def render_library_catalogue(
     lines.extend(["];", "", "/// In `PresetId::ALL` order.", f"pub(crate) static PRESETS: [PresetText; {len(preset_order)}] = ["])
     for fid in preset_order:
         f = fields[fid]
-        base, ver = fid.split("@")
-        const = f"{base.replace('-', '_').upper()}_V{ver}"
+        if "@" in fid:
+            base, ver = fid.split("@")
+            const = f"{base.replace('-', '_').upper()}_V{ver}"
+        else:
+            const = fid.replace("-", "_").upper()
         lines.extend([
             "    PresetText {",
             f"        id: {rust_str(fid)},",
@@ -770,6 +819,7 @@ def validate_and_render(root: Path = ROOT):
         raise ValueError(f"rules mismatch: toml={sorted(rules_by_id)} vs rust={sorted(rust_rules)}")
 
     validate_sections(data, review_ids)
+    check_definition_names(rust_fields, rust_packs, set(rust_rules), review_ids, REASON_IDS)
 
     for fid, f in fields_by_id.items():
         check_plain_ui_text(f.get("title", ""), f"fields.{fid}.title")
@@ -784,13 +834,13 @@ def validate_and_render(root: Path = ROOT):
         check_plain_ui_text(p.get("summary", ""), f"packs.{pid}.summary")
         check_plain_ui_text(p.get("description", ""), f"packs.{pid}.description")
         check_doc_target(p.get("doc_target", ""), f"packs.{pid}", root)
-        validate_examples(p.get("examples"), f"packs.{pid}", expected_rule_or_rep="repertoire@1")
+        validate_examples(p.get("examples"), f"packs.{pid}", expected_rule_or_rep="repertoire")
 
     repertoire_doc = data.get("repertoire_doc", {})
     check_plain_ui_text(repertoire_doc.get("summary", ""), "repertoire_doc.summary")
     for rid, r, keys in [
         *((rid, r, RULE_KEYS) for rid, r in rules_by_id.items()),
-        ("repertoire@1", repertoire_doc, REPERTOIRE_DOC_KEYS),
+        ("repertoire", repertoire_doc, REPERTOIRE_DOC_KEYS),
     ]:
         if unknown := set(r) - keys:
             raise ValueError(f"rules.{rid}: unknown keys {sorted(unknown)}")
@@ -827,7 +877,7 @@ def validate_and_render(root: Path = ROOT):
     for key in ("title", "short_label"):
         check_distinct({pid: p[key] for pid, p in packs_by_id.items()}, f"pack {key}s")
     check_distinct(
-        {**{rid: r["title"] for rid, r in rules_by_id.items()}, "repertoire@1": repertoire_doc["title"]},
+        {**{rid: r["title"] for rid, r in rules_by_id.items()}, "repertoire": repertoire_doc["title"]},
         "rule titles",
     )
     check_distinct(
@@ -943,7 +993,7 @@ def predicate_overlap(predicate: str, definition_id: str, features, classes, ali
     if predicate == definition_id:
         return singleton["scalars"], singleton
     if predicate.startswith("prop/gc/") and predicate in features:
-        code = predicate.removeprefix("prop/gc/").removesuffix("@1")
+        code = predicate.removeprefix("prop/gc/")
         return singleton["by_category"].get(code, 0), singleton
     class_id = predicate if predicate in classes else {v: k for k, v in aliases.items()}.get(predicate)
     if class_id is None:
@@ -1014,8 +1064,8 @@ def validate_coverage(root: Path = ROOT):
         populations = {**features, **classes}
         aliases = class_aliases(features, classes)
         ctx = str(path.relative_to(root))
-        cn = features["prop/gc/Cn@1"]["scalars"]
-        nonchar = features["prop/Noncharacter_Code_Point@1"]["scalars"]
+        cn = features["prop/gc/Cn"]["scalars"]
+        nonchar = features["prop/Noncharacter_Code_Point"]["scalars"]
         if classes["class/Unassigned"]["scalars"] + nonchar != cn:
             raise ValueError(f"{ctx}: Class::Unassigned plus noncharacters must equal Cn")
         for m in mechanisms.values():
@@ -1090,16 +1140,16 @@ def render_coverage_totals(inventory, features, classes) -> str:
     gc = {i: e for i, e in features.items() if i.startswith("prop/gc/")}
     sc = {i: e for i, e in features.items() if i.startswith("script/sc/")}
     scx = {i: e for i, e in features.items() if i.startswith("script/scx/")}
-    cn = features["prop/gc/Cn@1"]["scalars"]
+    cn = features["prop/gc/Cn"]["scalars"]
     rows = [
         ("Scalar values", number(inventory["scalars"])),
         ("Assigned (General_Category other than Cn)", number(inventory["scalars"] - cn)),
-        ("Unassigned (Cn), matched by `unassigned@1`", number(cn)),
-        ("Noncharacters, part of Cn", number(features["prop/Noncharacter_Code_Point@1"]["scalars"])),
+        ("Unassigned (Cn), matched by `unassigned`", number(cn)),
+        ("Noncharacters, part of Cn", number(features["prop/Noncharacter_Code_Point"]["scalars"])),
         ("`Class::Unassigned`: Cn without noncharacters", number(classes["class/Unassigned"]["scalars"])),
-        ("Private use (Co)", number(features["prop/gc/Co@1"]["scalars"])),
-        ("Format (Cf)", number(features["prop/gc/Cf@1"]["scalars"])),
-        ("Default_Ignorable_Code_Point", number(features["prop/Default_Ignorable_Code_Point@1"]["scalars"])),
+        ("Private use (Co)", number(features["prop/gc/Co"]["scalars"])),
+        ("Format (Cf)", number(features["prop/gc/Cf"]["scalars"])),
+        ("Default_Ignorable_Code_Point", number(features["prop/Default_Ignorable_Code_Point"]["scalars"])),
         (
             "General_Category values with scalars",
             f"{sum(1 for e in gc.values() if e['scalars'])} of {len(gc)}",

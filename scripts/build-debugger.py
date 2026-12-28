@@ -434,8 +434,8 @@ def self_test(repo_root: Path) -> None:
             if (tmp / "site-a" / rel).read_bytes() != (tmp / "site-b" / rel).read_bytes():
                 raise SystemExit(f"self-test: {rel} was not deterministic across two builds")
         meta = json.loads((tmp / "site-a" / "text-policy/build-meta.json").read_text(encoding="utf-8"))
-        expected_asset = tmp / "site-a" / "text-policy/names/u18.0.0-e18.0-cldr49-r1.bin"
-        if not expected_asset.is_file() or "u18.0.0-e18.0-cldr49-r1" not in meta.get("scalar_names", {}):
+        expected_asset = tmp / "site-a" / "text-policy/names/u18.bin"
+        if not expected_asset.is_file() or "u18" not in meta.get("scalar_names", {}):
             raise SystemExit("self-test: missing lazy scalar-names asset or build-meta entry")
         if not meta.get("wasm_simd_sha256") or meta["wasm_simd_sha256"] == meta["wasm_sha256"]:
             raise SystemExit("self-test: build-meta lacks a SIMD module entry distinct from the baseline")

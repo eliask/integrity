@@ -1,7 +1,7 @@
 /**
  * Turn a checked text into what the reader sees: a one-line headline, whether it warns, and one
  * item per reason with its exact count, samples and excerpts. Which places warn, how they group,
- * their order and counts, character names and scripts all come from the engine's `review@1`
+ * their order and counts, character names and scripts all come from the engine's `review`
  * review (inspect.mjs); this module only draws them. Pure ES module.
  */
 
@@ -9,7 +9,7 @@ const RIGHT_TO_LEFT_OVERRIDE = 0x202e;
 /** Longest text, in characters, after a right-to-left override that the display sentence quotes. */
 const DISPLAYS_AS_SHOWN = 60;
 /** Reasons whose characters are best shown as drawn: their look is the point. */
-const DRAWN_REASONS = new Set(["emoji", "typography"]);
+const DRAWN_REASONS = new Set(["review:emoji", "review:typography"]);
 /** Longest hidden tag text the headline quotes. */
 const TAG_TEXT_SHOWN = 60;
 
@@ -190,19 +190,19 @@ export function needsScalarNames(result) {
     return false;
   }
   for (const location of result.review.locations.items) {
-    if (location.reason === "mixed-script-word") {
+    if (location.reason === "review:mixed-script-word") {
       if (location.word?.odd?.items?.some((odd) => isMissingName(odd.name))) {
         return true;
       }
       continue;
     }
-    if (location.reason === "tag-payload") {
+    if (location.reason === "review:tag-payload") {
       continue;
     }
     if (location.scalars?.total === 1 && isMissingName(location.scalars.items[0]?.name)) {
       return true;
     }
-    if (location.reason === "c1-control" && location.code_page_readings) {
+    if (location.reason === "review:c1-control" && location.code_page_readings) {
       const { windows_1252: w1252, cp850 } = location.code_page_readings;
       if ((w1252 && isMissingName(w1252.name)) || (cp850 && isMissingName(cp850.name))) {
         return true;
@@ -310,7 +310,7 @@ function describeItem(reason, locations, text, explanations, lookupName) {
     samples: samplesOf(reason.reason, locations, text, lookupName),
     excerpts: [],
   };
-  if (reason.reason === "mixed-script-word") {
+  if (reason.reason === "review:mixed-script-word") {
     view.words = locations
       .filter((location) => location.word !== null)
       .slice(0, WORDS_SHOWN)
@@ -331,7 +331,7 @@ function describeItem(reason, locations, text, explanations, lookupName) {
     view.samples = [];
     return view;
   }
-  if (reason.reason === "tag-payload") {
+  if (reason.reason === "review:tag-payload") {
     view.tags = locations
       .filter((location) => location.tags !== null)
       .slice(0, EXCERPTS_SHOWN)
@@ -339,17 +339,17 @@ function describeItem(reason, locations, text, explanations, lookupName) {
     view.samples = [];
     return view;
   }
-  if (reason.reason === "variation-selectors") {
+  if (reason.reason === "review:variation-selectors") {
     view.bytes = locations
       .filter((location) => location.possible_bytes !== null)
       .slice(0, EXCERPTS_SHOWN)
       .map((location) => ({ ...location.possible_bytes, segments: excerpt(text, location.span[0], location.span[1]) }));
     return view;
   }
-  if (reason.reason === "direction-override") {
+  if (reason.reason === "review:direction-override") {
     view.displaysAs = displaysAs(text, locations[0]);
   }
-  if (reason.reason === "c1-control") {
+  if (reason.reason === "review:c1-control") {
     const seen = new Set();
     view.codePages = [];
     for (const location of locations) {
@@ -429,7 +429,7 @@ function loudLine(view) {
  */
 function quietLine(view) {
   const [sample] = view.samples;
-  if (view.samples.length === 1 && sample.name && view.reason !== "emoji") {
+  if (view.samples.length === 1 && sample.name && view.reason !== "review:emoji") {
     return view.listed === view.count
       ? `${characterLabel(sample)}${view.count > 1 ? ` \u00D7${view.count.toLocaleString("en")}` : ""}`
       : `${itemName(view)}, such as ${characterLabel(sample)}`;

@@ -33,11 +33,11 @@ sys.path.insert(0, str(BINDINGS_DIR.parent))
 import record_types  # noqa: E402
 
 
-EDITION_ID = "u18.0.0-e18.0-cldr49-r1"
-EDITION_DIGEST = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded"
+EDITION_ID = "u18"
+EDITION_DIGEST = "07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a"
 
-PROSE_STRIP = {"edition": EDITION_ID, "preset": "prose@1", "repertoire": "any", "bom": "strip"}
-LABEL_ANY = {"edition": EDITION_ID, "preset": "label@1", "repertoire": "any"}
+PROSE_STRIP = {"edition": EDITION_ID, "preset": "prose", "repertoire": "any", "bom": "strip"}
+LABEL_ANY = {"edition": EDITION_ID, "preset": "label", "repertoire": "any"}
 NO_RULES = {"edition": EDITION_ID, "repertoire": "any"}
 
 
@@ -265,7 +265,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual(options.storage_bytes, 72 * 1024 + 65_536)
 
     def test_a_refusal_lists_its_violations_in_order_and_names_their_characters(self) -> None:
-        actions = {"bidi-controls@1": "reject", "space-variants@1": "reject"}
+        actions = {"bidi-controls": "reject", "space-variants": "reject"}
         options = tp.Options.for_max_input(1024)
         text = "a\u00a0b\u00a0c\u202ed"
         with tp.Policy.build(**NO_RULES, actions=actions) as policy:
@@ -274,8 +274,8 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertIsInstance(refused, tp.Refused)
         self.assertEqual(refused.outcome, tp.OUTCOME_REFUSE)
         self.assertEqual(refused.at, {"stage": "candidate"})
-        nbsp = ("space-variants@1", 0xA0, "NO-BREAK SPACE", ["White_Space"])
-        rlo = ("bidi-controls@1", 0x202E, "RIGHT-TO-LEFT OVERRIDE", ["Cf", "Bidi_Control", "Default_Ignorable_Code_Point"])
+        nbsp = ("space-variants", 0xA0, "NO-BREAK SPACE", ["White_Space"])
+        rlo = ("bidi-controls", 0x202E, "RIGHT-TO-LEFT OVERRIDE", ["Cf", "Bidi_Control", "Default_Ignorable_Code_Point"])
         # Native UTF-16 input: each character takes one code unit.
         self.assertEqual(
             refused.violations,
@@ -295,8 +295,8 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual(
             refused.counts,
             [
-                {"count": 1, "subject": {"kind": "rule", "rule": "bidi-controls@1"}},
-                {"count": 2, "subject": {"kind": "rule", "rule": "space-variants@1"}},
+                {"count": 1, "subject": {"kind": "rule", "rule": "bidi-controls"}},
+                {"count": 2, "subject": {"kind": "rule", "rule": "space-variants"}},
             ],
         )
         self.assertEqual(refused.diagnostic, {"at": {"stage": "candidate"}, "text": text})
@@ -306,13 +306,13 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_a_refusal_groups_its_findings_and_says_what_it_did_not_check(self) -> None:
         username = dict(
             edition=EDITION_ID,
-            preset="label@1",
-            repertoire=["latin-text@1"],
-            actions={"paste-debris@1": "reject"},
+            preset="label",
+            repertoire=["latin-text"],
+            actions={"paste-debris": "reject"},
             limits={"graphemes": {"min": 3, "max": 20}},
         )
         with tp.Policy.build(**username) as policy:
-            # Two violations name one character (repertoire@1 delegates Cf): one finding, at code points [2, 3).
+            # Two violations name one character (repertoire delegates Cf): one finding, at code points [2, 3).
             refused = policy.admit("Al\u200bice", policy.options_for_text(40))
             assert isinstance(refused, tp.Refused) and refused.findings is not None
             self.assertEqual(refused.violations.total, 2)
@@ -321,7 +321,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             self.assertEqual((finding["scalar"], finding["name"]), (0x200B, "ZERO WIDTH SPACE"))
             self.assertEqual(
                 [reason["id"] for reason in finding["reasons"]],
-                ["invisibles@1", "paste-debris@1"],
+                ["invisibles", "paste-debris"],
             )
             # The candidate check failed, so normalization and the length limits never ran.
             self.assertEqual(refused.findings["checks_not_run"], ["normalization", "limits"])
@@ -330,7 +330,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             self.assertTrue(explanation and next_step.startswith("Remove"))
             # The finding in words, from the catalogue's phrases and the refusal alone: no text
             # around it, which only the check, holding the input, quotes.
-            invisible = f"{_found('invisibles@1')} (U+200B ZERO WIDTH SPACE)"
+            invisible = f"{_found('invisibles')} (U+200B ZERO WIDTH SPACE)"
             self.assertEqual(refused.descriptions, [invisible])
             checked = policy.check("Al\u200bice", policy.options_for_text(40))
             self.assertEqual([message["text"] for message in checked.messages], [f"{invisible} after 'Al'"])
@@ -344,7 +344,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             self.assertEqual(in_bytes.descriptions[-1], invisible)
             checked = policy.check(text, policy.options_for_input(80), encoding="utf-16le")
             self.assertEqual(checked.messages[-1]["text"], f"{invisible} after 'two ' on line 2")
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as prose:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose") as prose:
             # A grapheme conflict names the character whose removal causes it, in code points.
             refused = prose.admit("\U0001F600e\u200b\u0301", prose.options_for_text(40))
             assert isinstance(refused, tp.Refused) and refused.findings is not None
@@ -390,7 +390,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 [2, 3],
             ),
         ]
-        with tp.Policy.build(**NO_RULES, actions={"bidi-controls@1": "reject"}, bom="strip") as policy:
+        with tp.Policy.build(**NO_RULES, actions={"bidi-controls": "reject"}, bom="strip") as policy:
             for encode, encoding, ingress, span in forms:
                 data = encode(refused_text)
                 with self.subTest(data=ascii(data)):
@@ -407,7 +407,7 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_a_long_diagnostic_arrives_whole(self) -> None:
         # An unknown pack ID of 1500 letters under an intact checksum: the words name it, longer
         # than the first buffer the binding offers.
-        pack = "x" * 1500 + "-text@1"
+        pack = "x" * 1500 + "-text"
         body = f"tp1:{EDITION_ID}:{pack}"
         pinned = f"{body}:{hashlib.sha256(body.encode('ascii')).hexdigest()[:16]}"
         with self.assertRaises(tp.TextPolicyError) as ctx:
@@ -418,7 +418,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertGreater(len(str(ctx.exception)), tp._diagnosed.__defaults__[0])  # type: ignore[index]
 
     def test_too_large_to_check_names_the_resource_its_maximum_and_the_size(self) -> None:
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", limits={"scalars": {"max": 4000}}) as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose", limits={"scalars": {"max": 4000}}) as policy:
             options = policy.options_for_text(4000)
             self.assertEqual((options.max_code_points, options.input_bytes), (4000, 16000))
             # 4000 code points above U+FFFF fit, though each takes two UTF-16 units.
@@ -447,7 +447,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 (ctx.exception.status, ctx.exception.resource, ctx.exception.limit, ctx.exception.actual_exact),
                 (tp.STATUS_STORAGE_CAPACITY, "storage", 1, False),
             )
-        with tp.Policy.build(edition=EDITION_ID, actions={"bidi-controls@1": "reject"}) as rejecting:
+        with tp.Policy.build(edition=EDITION_ID, actions={"bidi-controls": "reject"}) as rejecting:
             # A policy that repairs nothing produces only the decoded input.
             self.assertEqual(rejecting.options_for_input(4096).output_bytes, 6144)
 
@@ -488,7 +488,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         with self.assertRaises(TypeError):
             tp.inspect(EDITION_ID, text, None)  # type: ignore[arg-type]
         with self.assertRaises(tp.TextPolicyError) as absent:
-            tp.inspect("u99.0.0-e99.0-cldr99-r1", text, options)
+            tp.inspect("u99", text, options)
         self.assertEqual(absent.exception.status, tp.STATUS_UNSUPPORTED)
         with self.assertRaises(tp.TextPolicyError) as negative:
             tp.inspect(EDITION_ID, text, options, occurrences=-1)
@@ -548,14 +548,14 @@ class TestTextPolicyBindings(unittest.TestCase):
         # A right-to-left override, a zero width space and a Cyrillic letter.
         text = "a\u202eb\u200bc\u0430"
         matched = lambda result: [f["feature"] for f in result.features if f["feature"].startswith(("rule/", "repertoire/"))]
-        listed = tp.inspect(EDITION_ID, text, options, rules=["bidi-controls@1"], packs=False)
-        self.assertEqual(matched(listed), ["rule/bidi-controls@1"])
-        with_packs = tp.inspect(EDITION_ID, text, options, rules=["bidi-controls@1"])
-        self.assertIn("repertoire/latin-text@1", matched(with_packs))
-        self.assertNotIn("rule/invisibles@1", matched(with_packs))
-        self.assertIn("rule/invisibles@1", matched(tp.inspect(EDITION_ID, text, options)))
+        listed = tp.inspect(EDITION_ID, text, options, rules=["bidi-controls"], packs=False)
+        self.assertEqual(matched(listed), ["rule/bidi-controls"])
+        with_packs = tp.inspect(EDITION_ID, text, options, rules=["bidi-controls"])
+        self.assertIn("repertoire/latin-text", matched(with_packs))
+        self.assertNotIn("rule/invisibles", matched(with_packs))
+        self.assertIn("rule/invisibles", matched(tp.inspect(EDITION_ID, text, options)))
         with self.assertRaises(tp.TextPolicyError) as raised:
-            tp.inspect(EDITION_ID, text, options, rules=["no-such-rule@1"])
+            tp.inspect(EDITION_ID, text, options, rules=["no-such-rule"])
         self.assertEqual(raised.exception.status, tp.Status.UNSUPPORTED)
 
     def test_inspect_locates_occurrences_and_characters_in_the_input_units(self) -> None:
@@ -577,7 +577,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 )
                 location = {"kind": "exact", "span": span}
                 self.assertIn(
-                    {"feature": "rule/invisibles@1", "location": location, "match": zwsp},
+                    {"feature": "rule/invisibles", "location": location, "match": zwsp},
                     result.occurrences["items"],
                 )
                 self.assertEqual(
@@ -588,7 +588,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                         "truncated": False,
                     },
                 )
-                self.assertIn({"count": 1, "feature": "rule/emoji@1"}, result.features)
+                self.assertIn({"count": 1, "feature": "rule/emoji"}, result.features)
         # Keeping less changes no count.
         counted = tp.inspect(EDITION_ID, text, options)
         detailed = tp.inspect(EDITION_ID, text, options, occurrences=64, occurrences_per_feature=8, characters=8)
@@ -601,11 +601,11 @@ class TestTextPolicyBindings(unittest.TestCase):
         refused = tp.STATUS_POLICY_ERROR
         cases = [
             (
-                {"preset": "prose@1", "repertoire": []},
+                {"preset": "prose", "repertoire": []},
                 refused,
                 "select at least one repertoire pack",
             ),
-            ({"repertoire": "any", "actions": {"emoji@1": "repair"}}, refused, "emoji@1 has no repair"),
+            ({"repertoire": "any", "actions": {"emoji": "repair"}}, refused, "emoji has no repair"),
             (
                 {"repertoire": "any", "limits": {"graphemes": {"min": 3, "max": 2}}},
                 refused,
@@ -617,18 +617,18 @@ class TestTextPolicyBindings(unittest.TestCase):
                 "bytes limit exceeds the maximum 9007199254740991",
             ),
             (
-                {"repertoire": "any", "actions": {"emoij@1": "reject"}},
+                {"repertoire": "any", "actions": {"emoij": "reject"}},
                 unknown,
-                "this library does not know rule 'emoij@1'",
+                "this library does not know rule 'emoij'",
             ),
-            ({"repertoire": ["klingon@1"]}, unknown, "this library does not know pack 'klingon@1'"),
+            ({"repertoire": ["klingon"]}, unknown, "this library does not know pack 'klingon'"),
             ({"preset": "prose@9", "repertoire": "any"}, unknown, "this library does not know preset 'prose@9'"),
             (
-                {"repertoire": "any", "actions": {"emoji@1": "off"}},
+                {"repertoire": "any", "actions": {"emoji": "off"}},
                 invalid,
                 "action must be one of 'permit', 'reject', 'repair', got 'off'",
             ),
-            ({"repertoire": "latin-text@1"}, invalid, "repertoire must be \"any\" or a list of pack IDs, got 'latin-text@1'"),
+            ({"repertoire": "latin-text"}, invalid, "repertoire must be \"any\" or a list of pack IDs, got 'latin-text'"),
             (
                 {"repertoire": "any", "limits": {"lines": {"max": 1}}},
                 invalid,
@@ -647,7 +647,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 tp.Policy.build(edition=EDITION_ID, **kwargs)
             self.assertEqual(ctx.exception.status, status)
             self.assertEqual(str(ctx.exception), message)
-        absent = "u99.0.0-e99.0-cldr99-r1"
+        absent = "u99"
         with self.assertRaises(tp.TextPolicyError) as ctx:
             tp.Policy.build(edition=absent, repertoire="any")
         error = ctx.exception
@@ -660,8 +660,8 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_a_policy_reads_back_its_settings_and_migrates_only_to_a_named_edition(self) -> None:
         settings = {
             "edition": EDITION_ID,
-            "repertoire": ["greek-text@1", "latin-text@1"],
-            "actions": {"cr@1": "repair", "emoji@1": "reject"},
+            "repertoire": ["greek-text", "latin-text"],
+            "actions": {"cr": "repair", "emoji": "reject"},
             "limits": {"bytes": {"max": 64}, "graphemes": {"max": 20, "min": 3}},
             "bom": "strip",
         }
@@ -675,7 +675,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 self.assertNotEqual(other, built)
             with parsed.with_edition(EDITION_ID) as same:
                 self.assertEqual(same, parsed)
-            absent = "u99.0.0-e99.0-cldr99-r1"
+            absent = "u99"
             with self.assertRaises(tp.TextPolicyError) as ctx:
                 parsed.with_edition(absent)
             self.assertEqual(
@@ -688,20 +688,20 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_a_built_policy_round_trips_through_its_pinned_string(self) -> None:
         with tp.Policy.build(
             edition=EDITION_ID,
-            preset="prose@1",
-            actions={"emoji@1": "reject", "line-end-whitespace@1": "permit"},
-            repertoire=["latin-text@1", "greek-text@1"],
+            preset="prose",
+            actions={"emoji": "reject", "line-end-whitespace": "permit"},
+            repertoire=["latin-text", "greek-text"],
             limits={"graphemes": {"max": 80}, "bytes": {"min": 0, "max": None}},
             bom="strip",
         ) as policy:
             pinned = policy.policy_string
             self.assertEqual(
                 pinned.rsplit(":", 1)[0],
-                f"tp1:{EDITION_ID}:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,bytes=0..,"
-                "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,"
-                "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair,"
-                "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,"
-                "replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject",
+                f"tp1:{EDITION_ID}:greek-text+latin-text:bidi-controls=reject,bom=strip,bytes=0..,"
+                "controls-except-lf=reject,cr=repair,detached-marks=reject,emoji=reject,"
+                "excessive-marks=reject,graphemes=..80,invisibles=reject,non-nfc=repair,"
+                "nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,"
+                "replacement-characters=reject,tag-payloads=reject,unassigned=reject",
             )
             with tp.Policy.parse(pinned) as parsed:
                 self.assertEqual(parsed.policy_string, pinned)
@@ -715,32 +715,32 @@ class TestTextPolicyBindings(unittest.TestCase):
 
     def test_refuse_hidden_deletions_keeps_substitutions_and_refuses_invisibles(self) -> None:
         with self.assertRaises(TypeError):
-            tp.Policy.build(edition=EDITION_ID, preset="prose@1", refuse_hidden_deletions=1)  # type: ignore[arg-type]
-        for preset in ("prose@1", "label@1"):
+            tp.Policy.build(edition=EDITION_ID, preset="prose", refuse_hidden_deletions=1)  # type: ignore[arg-type]
+        for preset in ("prose", "label"):
             with tp.Policy.build(edition=EDITION_ID, preset=preset, refuse_hidden_deletions=True) as policy:
                 pin = policy.policy_string
-                self.assertIn("paste-debris@1=reject", pin)
-                self.assertIn("non-nfc@1=repair", pin)
+                self.assertIn("paste-debris=reject", pin)
+                self.assertIn("non-nfc=repair", pin)
                 with tp.Policy.parse(pin) as parsed:
                     self.assertEqual(parsed, policy)
                 refused = policy.admit("Jo\u200bhn", policy.options_for_text(16))
                 self.assertIsInstance(refused, tp.Refused)
-        with tp.Policy.build(edition=EDITION_ID, preset="label@1", refuse_hidden_deletions=True) as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="label", refuse_hidden_deletions=True) as policy:
             accepted = policy.admit("12\u2009b\u00a7", policy.options_for_text(16))
             self.assertIsInstance(accepted, tp.Accepted)
             self.assertEqual(accepted.text, "12 b\u00a7")
             refused_shy = policy.admit("hand\u00adbook", policy.options_for_text(16))
             self.assertIsInstance(refused_shy, tp.Refused)
-            self.assertEqual(policy.settings["actions"]["soft-hyphens@1"], "reject")
-            self.assertEqual(policy.settings["actions"]["space-variants@1"], "repair")
+            self.assertEqual(policy.settings["actions"]["soft-hyphens"], "reject")
+            self.assertEqual(policy.settings["actions"]["space-variants"], "repair")
         with tp.Policy.build(
             edition=EDITION_ID,
-            preset="label@1",
+            preset="label",
             refuse_hidden_deletions=True,
-            actions={"soft-hyphens@1": "repair"},
+            actions={"soft-hyphens": "repair"},
         ) as policy:
-            self.assertEqual(policy.settings["actions"]["soft-hyphens@1"], "repair")
-            self.assertEqual(policy.settings["actions"]["paste-debris@1"], "reject")
+            self.assertEqual(policy.settings["actions"]["soft-hyphens"], "repair")
+            self.assertEqual(policy.settings["actions"]["paste-debris"], "reject")
 
     def test_policy_strings_parse_build_and_refuse_like_the_vectors(self) -> None:
         for name, entry in POLICY_STRING_VECTORS["valid"].items():
@@ -767,7 +767,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 ) as policy:
                     self.assertEqual(policy.policy_string, entry["string"])
                 # Defaults spelled out describe the same policy: Vectors in policy-string-1.
-                spelled = {"emoji@1": "permit"} if "emoji@1" not in entry["rules"] else {}
+                spelled = {"emoji": "permit"} if "emoji" not in entry["rules"] else {}
                 unbounded = {} if "utf16" in entry["limits"] else {"utf16": {"min": None, "max": None}}
                 with tp.Policy.build(
                     edition=entry["edition"],
@@ -874,16 +874,16 @@ class TestTextPolicyBindings(unittest.TestCase):
                 lambda: policy.admit(b"a", options, encoding="utf-16-le"),
                 "encoding must be one of 'utf-8', 'utf-16le', 'utf-16be', 'utf-16' or an ENCODING_ constant, got 'utf-16-le'",
             )
-            raises(TypeError, lambda: tp.Policy.build(**LABEL_ANY, actions={"cr@1": 3}), "action must be str, got int")
+            raises(TypeError, lambda: tp.Policy.build(**LABEL_ANY, actions={"cr": 3}), "action must be str, got int")
 
-        commonmark = {"edition": EDITION_ID, "preset": "prose@1", "repertoire": "any"}
+        commonmark = {"edition": EDITION_ID, "preset": "prose", "repertoire": "any"}
         # A keyword the signature does not have is Python's TypeError, as for any function.
         with self.assertRaises(TypeError):
-            tp.Policy.build(**commonmark, rules={"line-end-whitespace@1": "permit"})  # type: ignore[call-arg]
-        with tp.Policy.build(**commonmark, actions={"line-end-whitespace@1": "permit"}) as policy:
-            self.assertTrue(policy.policy_string.endswith(":ed6ca8acabb0c479"))
+            tp.Policy.build(**commonmark, rules={"line-end-whitespace": "permit"})  # type: ignore[call-arg]
+        with tp.Policy.build(**commonmark, actions={"line-end-whitespace": "permit"}) as policy:
+            self.assertTrue(policy.policy_string.endswith(":3d36cfc8b69c5316"))
         for kwargs in (
-            {"actions": [("line-end-whitespace@1", "permit")]},
+            {"actions": [("line-end-whitespace", "permit")]},
             {"limits": [("graphemes", {"max": 80})]},
             {"limits": {"graphemes": 80}},
         ):
@@ -905,24 +905,24 @@ class TestTextPolicyBindings(unittest.TestCase):
 
             trimmed = label_policy.admit("  Caf\u00e9 de Paris  ", options)
             self.assertEqual((trimmed.outcome, trimmed.text), (tp.OUTCOME_PASS, "Caf\u00e9 de Paris"))
-            self.assertEqual([r["rule"] for r in trimmed.repairs], ["outer-whitespace@1", "outer-whitespace@1"])
+            self.assertEqual([r["rule"] for r in trimmed.repairs], ["outer-whitespace", "outer-whitespace"])
 
-            self.assertEqual(first_rule(label_policy.admit("Caf\u00e9   de Paris", options)), "repeated-spaces@1")
+            self.assertEqual(first_rule(label_policy.admit("Caf\u00e9   de Paris", options)), "repeated-spaces")
             crlf = label_policy.admit("a\r\nb", options)
-            self.assertEqual(first_rule(crlf), "line-breaks@1")
+            self.assertEqual(first_rule(crlf), "line-breaks")
             self.assertEqual(crlf.violations.items[0]["reason"]["match"]["kind"], "hard_break")
 
         with tp.Policy.build(**PROSE_STRIP) as prose_policy:
             result = prose_policy.admit("Hyv\u00e4\u00e4 p\u00e4iv\u00e4\u00e4!\r\nKuinka voit?", options)
             self.assertEqual(result.text, "Hyv\u00e4\u00e4 p\u00e4iv\u00e4\u00e4!\nKuinka voit?")
-            self.assertEqual(result.repairs[0]["rule"], "cr@1")
-            self.assertEqual(first_rule(prose_policy.admit("a \u0301 \n", options)), "detached-marks@1")
+            self.assertEqual(result.repairs[0]["rule"], "cr")
+            self.assertEqual(first_rule(prose_policy.admit("a \u0301 \n", options)), "detached-marks")
 
     def test_a_str_is_located_in_the_code_points_that_slice_it(self) -> None:
         options = tp.Options.for_max_input(1024)
         # Two supplementary code points: two code points, four UTF-16 units, eight UTF-8 bytes.
         astral = "\U0001d400\U0001f600"
-        actions = {"space-variants@1": "reject", "bidi-controls@1": "reject"}
+        actions = {"space-variants": "reject", "bidi-controls": "reject"}
         with tp.Policy.build(**NO_RULES, actions=actions) as policy:
             text = astral + "a\u00a0b" + astral + "\u202e"
             refused = policy.admit(text, options)
@@ -944,7 +944,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         with self.assertRaises(TypeError):
             tp.utf16_range(b"ab", 0, 1)  # type: ignore[arg-type]
 
-        with tp.Policy.build(**NO_RULES, actions={"space-variants@1": "repair"}) as policy:
+        with tp.Policy.build(**NO_RULES, actions={"space-variants": "repair"}) as policy:
             text = astral + "a\u00a0b"
             repaired = policy.admit(text, options)
             self.assertEqual(
@@ -953,7 +953,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                     {
                         "before": [9, 11],
                         "replacement": " ",
-                        "rule": "space-variants@1",
+                        "rule": "space-variants",
                         "source": {"kind": "exact", "span": [3, 4]},
                         "surviving": [3, 4],
                     }
@@ -980,7 +980,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             self.assertIn([3, 4], [repair["surviving"] for repair in accepted.repairs])
 
         # A repair conflict located in two disjoint spans.
-        with tp.Policy.build(**NO_RULES, actions={"paste-debris@1": "repair"}) as policy:
+        with tp.Policy.build(**NO_RULES, actions={"paste-debris": "repair"}) as policy:
             text = astral + "e\u200b\u0301"
             conflict = policy.admit(text, options)
             location = conflict.violations.items[0]["location"]
@@ -1060,19 +1060,19 @@ class TestTextPolicyBindings(unittest.TestCase):
             refused = prose.admit(b"a\x00b", options, encoding="utf-8")
         self.assertEqual(
             refused.violations.items[0],
-            rule_violation("controls-except-lf@1", [1, 2], 0, "NULL", ["Cc"]),
+            rule_violation("controls-except-lf", [1, 2], 0, "NULL", ["Cc"]),
         )
 
     def test_a_preset_sets_its_byte_order_mark_handling(self) -> None:
-        # source@1 checks files, so it reads a file's signature as its encoding unless told not
+        # source checks files, so it reads a file's signature as its encoding unless told not
         # to, as its short form and text-inspect do; the other presets keep U+FEFF as text.
-        with tp.Policy.build(edition=EDITION_ID, preset="source@1") as source:
+        with tp.Policy.build(edition=EDITION_ID, preset="source") as source:
             self.assertEqual(source.settings["bom"], "strip")
             self.assertIsInstance(source.admit(b"\xef\xbb\xbfa = 1\n", source.options_for_input(64)), tp.Accepted)
-        with tp.Policy.build(edition=EDITION_ID, preset="source@1", bom="text") as literal:
+        with tp.Policy.build(edition=EDITION_ID, preset="source", bom="text") as literal:
             self.assertEqual(literal.settings["bom"], "text")
             self.assertIsInstance(literal.admit(b"\xef\xbb\xbfa = 1\n", literal.options_for_input(64)), tp.Refused)
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as prose:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose") as prose:
             self.assertEqual(prose.settings["bom"], "text")
 
     def test_encodings_bom_and_nfc(self) -> None:
@@ -1088,11 +1088,11 @@ class TestTextPolicyBindings(unittest.TestCase):
                     result = policy.admit(data, options, encoding=encoding)
                     self.assertEqual(result.text, "\u00e9 @name")
                     self.assertEqual(result.ingress["consumed_signature"], signature)
-                    self.assertEqual([r["rule"] for r in result.repairs], ["non-nfc@1"])
+                    self.assertEqual([r["rule"] for r in result.repairs], ["non-nfc"])
 
     def test_semantic_core_1_vector_parity(self) -> None:
         doc = json.loads(VECTORS_PATH.read_text(encoding="utf-8"))
-        self.assertEqual((doc["schema"], doc["semantics"]), (2, "core@1"))
+        self.assertEqual((doc["schema"], doc["semantics"]), (2, "core"))
         self.assertGreaterEqual(len(doc["vectors"]), 44)
         options = tp.Options.for_max_input(65_536)
 
@@ -1288,8 +1288,8 @@ class TestReference(unittest.TestCase):
 
     def test_the_tell_the_user_recipe_refuses_hidden_deletions_and_keeps_substitutions(self) -> None:
         # Verify the README lists the exact hidden-deleting rules flipped to reject and the
-        # substituting/trimming rules left repairing for label@1 and prose@1.
-        hidden_deleting = {"direction-marks@1", "paste-debris@1", "soft-hyphens@1", "word-joiners@1"}
+        # substituting/trimming rules left repairing for label and prose.
+        hidden_deleting = {"direction-marks", "paste-debris", "soft-hyphens", "word-joiners"}
         text = README.read_text(encoding="utf-8")
         start = text.index("\n### Tell the user instead of repairing\n")
         section = text[start : text.index("\n### ", start + 1)]
@@ -1298,30 +1298,30 @@ class TestReference(unittest.TestCase):
             for preset in tp.catalogue()["presets"]
         }
         label_match = re.search(
-            r"For `label@1` this turns (.*?) into `reject`, while leaving (.*?) repairing\.",
+            r"For `label` this turns (.*?) into `reject`, while leaving (.*?) repairing\.",
             section,
             re.S,
         )
-        assert label_match, "the recipe no longer lists label@1's flipped and remaining rules"
-        self.assertEqual(set(code_spans(label_match[1])), repairing["label@1"] & hidden_deleting)
-        self.assertEqual(set(code_spans(label_match[2])), repairing["label@1"] - hidden_deleting)
+        assert label_match, "the recipe no longer lists label's flipped and remaining rules"
+        self.assertEqual(set(code_spans(label_match[1])), repairing["label"] & hidden_deleting)
+        self.assertEqual(set(code_spans(label_match[2])), repairing["label"] - hidden_deleting)
 
         prose_match = re.search(
-            r"For `prose@1` it turns (.*?) into `reject`, while leaving (.*?) repairing\.",
+            r"For `prose` it turns (.*?) into `reject`, while leaving (.*?) repairing\.",
             section,
             re.S,
         )
-        assert prose_match, "the recipe no longer lists prose@1's flipped and remaining rules"
-        self.assertEqual(set(code_spans(prose_match[1])), repairing["prose@1"] & hidden_deleting)
-        self.assertEqual(set(code_spans(prose_match[2])), repairing["prose@1"] - hidden_deleting)
+        assert prose_match, "the recipe no longer lists prose's flipped and remaining rules"
+        self.assertEqual(set(code_spans(prose_match[1])), repairing["prose"] & hidden_deleting)
+        self.assertEqual(set(code_spans(prose_match[2])), repairing["prose"] - hidden_deleting)
 
         (snippet,) = re.findall(r"^```python\n(.*?)^```$", section, re.M | re.S)
         scope: dict[str, object] = {"tp": tp, "EDITION": EDITION_ID}
         exec(snippet, scope)
         with scope["policy"] as policy:  # type: ignore[attr-defined]
             for value, rule, span in (
-                ("Jo\u200bhn", "paste-debris@1", [2, 3]),
-                ("hand\u00adbook", "soft-hyphens@1", [4, 5]),
+                ("Jo\u200bhn", "paste-debris", [2, 3]),
+                ("hand\u00adbook", "soft-hyphens", [4, 5]),
             ):
                 with self.subTest(value=value):
                     refused = policy.admit(value, policy.options_for_text(40))
@@ -1426,14 +1426,14 @@ class TestRecordTypes(unittest.TestCase):
             add(*python_record(tp.inspect(EDITION_ID, data, options, occurrences=8, characters=8, scalars=8)))
         # Findings from a refusal at each stage, the edited character of a grapheme conflict
         # included, and the catalogue.
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", limits={"bytes": {"max": 4}}) as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose", limits={"bytes": {"max": 4}}) as policy:
             for data in ("e\u200b\u0301", "a\u202eb", "plain text", "a\ud800"):
                 refused = policy.admit(data, options)
                 assert isinstance(refused, tp.Refused) and refused.findings is not None
                 add("findings", refused.findings)
         add("catalogue", tp.catalogue())
         # Cleanings, accepted and refused, a transform, and malformed input, with C's records.
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose") as policy:
             for data in ("a\u0003b", "a\u0003\u0007"):
                 cleaned = policy.clean(REMOVE_ETX, data, options)
                 assert isinstance(cleaned, tp.Cleaned)
@@ -1476,7 +1476,7 @@ class TestCleaning(unittest.TestCase):
     the caller's units."""
 
     def test_the_field_case_is_accepted_without_its_end_of_text(self) -> None:
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose") as policy:
             cleaned = policy.clean(REMOVE_ETX, "echo hi\u0003 && rm -rf foo\n", policy.options_for_text(1000))
         assert isinstance(cleaned, tp.Cleaned) and isinstance(cleaned.admission, tp.Accepted)
         self.assertEqual(cleaned.outcome, tp.CleaningOutcome.COMPLETE)
@@ -1548,14 +1548,14 @@ class TestCleaning(unittest.TestCase):
         )
         self.assertEqual(tp.scalar_labels(EDITION_ID, ""), [])
         with self.assertRaises(tp.TextPolicyError) as ctx:
-            tp.scalar_labels("u99.0.0-e99.0-cldr99-r1", "a")
-        self.assertEqual((ctx.exception.status, ctx.exception.requested_edition), (tp.STATUS_UNSUPPORTED, "u99.0.0-e99.0-cldr99-r1"))
+            tp.scalar_labels("u99", "a")
+        self.assertEqual((ctx.exception.status, ctx.exception.requested_edition), (tp.STATUS_UNSUPPORTED, "u99"))
         for edition, text in ((EDITION_ID, b"a"), (None, "a")):
             with self.subTest(edition=edition, text=text), self.assertRaises(TypeError):
                 tp.scalar_labels(edition, text)  # type: ignore[arg-type]
 
     def test_a_refused_cleaning_gives_the_proposed_text_and_the_refusal_in_it(self) -> None:
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose") as policy:
             cleaned = policy.clean(REMOVE_ETX, "\U0001F600\u0003b\u0007", tp.Options.for_max_input(64))
         assert isinstance(cleaned, tp.Cleaned)
         self.assertIsInstance(cleaned.admission, tp.Refused)
@@ -1569,7 +1569,7 @@ class TestCleaning(unittest.TestCase):
         self.assertEqual(cleaned.admission.findings["items"][0]["location"]["span"], [2, 3])
         self.assertEqual(cleaned.proposed[2:3], "\u0007")
         # Its descriptions come from the refusal alone.
-        self.assertEqual(cleaned.admission.descriptions, [f"{_found('controls-except-lf@1')} (U+0007 BELL)"])
+        self.assertEqual(cleaned.admission.descriptions, [f"{_found('controls-except-lf')} (U+0007 BELL)"])
         # The changes count code points of the str passed, the admission code points of the
         # proposed text it read as UTF-8, and each ingress says so.
         self.assertEqual(cleaned.ingress, {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "code_points"})
@@ -1579,18 +1579,18 @@ class TestCleaning(unittest.TestCase):
     def test_recipe_errors_unavailable_editions_and_malformed_input_are_told_apart(self) -> None:
         options = tp.Options.for_max_input(64)
         for recipe, status, message in [
-            (f"tx-experimental-1:{EDITION_ID}:remove=bogus", tp.STATUS_POLICY_ERROR, "not a recipe: recipe does not parse at byte 42"),
+            (f"tx-experimental-1:{EDITION_ID}:remove=bogus", tp.STATUS_POLICY_ERROR, "not a recipe: recipe does not parse at byte 22"),
             ("", tp.STATUS_POLICY_ERROR, "not a recipe: recipe does not parse at byte 0"),
             (
-                "tx-experimental-1:u99.0.0-e99.0-cldr99-r1:nfkc",
+                "tx-experimental-1:u99:nfkc",
                 tp.STATUS_UNSUPPORTED,
-                f"this library does not install edition 'u99.0.0-e99.0-cldr99-r1'; it installs {EDITION_ID}",
+                f"this library does not install edition 'u99'; it installs {EDITION_ID}",
             ),
         ]:
             with self.subTest(recipe=recipe), self.assertRaises(tp.TextPolicyError) as ctx:
                 tp.transform(recipe, "a", options)
             self.assertEqual((ctx.exception.status, str(ctx.exception)), (status, message))
-        self.assertEqual(ctx.exception.requested_edition, "u99.0.0-e99.0-cldr99-r1")
+        self.assertEqual(ctx.exception.requested_edition, "u99")
         with self.assertRaises(TypeError):
             tp.transform(b"tx", "a", options)  # type: ignore[arg-type]
         # Malformed input runs no operation and replaces nothing. The record names the input's
@@ -1598,7 +1598,7 @@ class TestCleaning(unittest.TestCase):
         located = {"kind": "exact", "span": [1, 2]}
         in_code_points = {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "code_points"}
         in_bytes = {"consumed_signature": None, "encoding": "utf-8", "offset_unit": "bytes"}
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose") as policy:
             for data, error, ingress in [
                 ("\U0001F600\ud800\u0003", "unpaired_high_surrogate", in_code_points),
                 (b"a\xff\x03", "invalid_utf8", in_bytes),
@@ -1616,7 +1616,7 @@ class TestCleaning(unittest.TestCase):
         # transform reads it as text. Directly before #!, it is never consumed.
         signed = b"\xef\xbb\xbfa\xff"
         signed_shebang = b"\xef\xbb\xbf#!/bin/sh\n\xff"
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", bom="strip") as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose", bom="strip") as policy:
             cleaned = policy.clean(REMOVE_ETX, signed, options)
             self.assertEqual(cleaned.ingress, {**in_bytes, "consumed_signature": [0, 3]})
             self.assertEqual(cleaned.ingress, policy.admit(signed, options).ingress)
@@ -1695,12 +1695,12 @@ CHECK_TEXTS = [
 
 
 def check_policies() -> list[tp.Policy]:
-    label = next(p["rules"] for p in tp.catalogue()["presets"] if p["id"] == "label@1")
+    label = next(p["rules"] for p in tp.catalogue()["presets"] if p["id"] == "label")
     rejecting = {rule: "reject" for rule, action in label.items() if action == "repair"}
     return [
         tp.Policy.build(**LABEL_ANY, limits={"graphemes": {"min": 1, "max": 20}}),
-        tp.Policy.build(edition=EDITION_ID, preset="prose@1"),
-        tp.Policy.build(edition=EDITION_ID, preset="label@1", repertoire=["latin-text@1"]),
+        tp.Policy.build(edition=EDITION_ID, preset="prose"),
+        tp.Policy.build(edition=EDITION_ID, preset="label", repertoire=["latin-text"]),
         tp.Policy.build(**LABEL_ANY, actions=rejecting),
     ]
 
@@ -1766,7 +1766,7 @@ class TestCheck(unittest.TestCase):
         # joiner of an emoji sequence are escaped too, as nothing in the quote can be told apart.
         hidden = "".join(chr(0xE0100 + n) for n in range(28))
         text = f"Thanks{hidden}ab\u200dc\U0001f600\ufe0f\U000e0041\u202e"
-        with tp.Policy.build(edition=EDITION_ID, preset="source@1") as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="source") as policy:
             checked = policy.check(text, policy.options_for_text(100))
         said = checked.messages[-1]["text"]
         self.assertIn("<U+E0100><U+E0101>", said)
@@ -1843,7 +1843,7 @@ class TestAdmitMany(unittest.TestCase):
                         kinds = {type(result).__name__ for result in batch}
                         self.assertEqual(kinds, {"Accepted", "Refused", "TextPolicyError"})
         # The batch reaches every stage, a pass with and without repairs, and both errors.
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", limits={"graphemes": {"max": 12}}) as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose", limits={"graphemes": {"max": 12}}) as policy:
             batch = self.assert_each_as_alone(
                 policy, ["Hyvää päivää", "a\r\nb", "a \u0301", "a\u202eb", "kolmetoista merkkiä", b"a\xff", "x" * 41],
                 policy.options_for_text(40),
@@ -1859,7 +1859,7 @@ class TestAdmitMany(unittest.TestCase):
             self.assertEqual(last.unit, "code_points")  # type: ignore[union-attr]
 
     def test_one_encoding_for_the_bytes_and_a_str_refused_as_admit_refuses_it(self) -> None:
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose") as policy:
             options = policy.options_for_input(256)
             values: list[object] = ["Hyvää".encode("utf-16-le"), "Ok".encode("utf-16-le"), b"a\x00b", "a str"]
             batch = self.assert_each_as_alone(policy, values, options, encoding="utf-16le")
@@ -1873,7 +1873,7 @@ class TestAdmitMany(unittest.TestCase):
             raise AssertionError("the binding admitted values of a call it should have refused")
 
         options = tp.Options.for_max_input(64)
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1") as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose") as policy:
             self.assertEqual(policy.admit_many([], options), [])
             # Any iterable of values, a generator included.
             self.assertEqual([result.text for result in policy.admit_many(iter(["a", b"b"]), options)], ["a", "b"])  # type: ignore[union-attr]
@@ -1899,7 +1899,7 @@ REVIEW_TEXT = "p\u0430ypal \U0001f600 x\u200bx\U000e0041\U000e0042 \u202e"
 
 
 class TestReview(unittest.TestCase):
-    """`review` gives the `review@1` document the command and the debugger read."""
+    """`review` gives the `review` document the command and the debugger read."""
 
     def test_a_review_classifies_a_text_and_locates_it_in_code_points(self) -> None:
         options = tp.Options.for_max_input(4096)
@@ -1910,22 +1910,22 @@ class TestReview(unittest.TestCase):
         self.assertEqual(result.ingress["offset_unit"], "code_points")
         reasons = {found["reason"]: found for found in result.locations["items"]}
         self.assertEqual(
-            sorted(reasons), ["direction-override", "emoji", "mixed-script-word", "tag-payload", "zero-width-space"]
+            sorted(reasons), ["review:direction-override", "review:emoji", "review:mixed-script-word", "review:tag-payload", "review:zero-width-space"]
         )
         # Each span and the odd letter's span index the str.
         for reason, text in (
-            ("direction-override", "\u202e"),
-            ("zero-width-space", "\u200b"),
-            ("tag-payload", "\U000e0041\U000e0042"),
-            ("mixed-script-word", "p\u0430ypal"),
+            ("review:direction-override", "\u202e"),
+            ("review:zero-width-space", "\u200b"),
+            ("review:tag-payload", "\U000e0041\U000e0042"),
+            ("review:mixed-script-word", "p\u0430ypal"),
         ):
             start, end = reasons[reason]["span"]
             self.assertEqual(REVIEW_TEXT[start:end], text, reason)
-        word = reasons["mixed-script-word"]["word"]
+        word = reasons["review:mixed-script-word"]["word"]
         assert word is not None
         start, end = word["odd"]["items"][0]["span"]
         self.assertEqual(REVIEW_TEXT[start:end], "\u0430")
-        tags = reasons["tag-payload"]["tags"]
+        tags = reasons["review:tag-payload"]["tags"]
         assert tags is not None
         self.assertEqual(tags["text"], "AB")
         # The same text as UTF-8 bytes counts bytes, and gives the same classification.
@@ -2088,7 +2088,7 @@ class TestCompatibility(unittest.TestCase):
         self.assertIsNone(lib.experimental)
         options = tp.Options.for_max_input(64)
         with mock.patch.object(tp, "_get_library", return_value=lib), tp.Policy.build(
-            edition=EDITION_ID, preset="prose@1"
+            edition=EDITION_ID, preset="prose"
         ) as policy:
             self.assertEqual(policy.admit("a", options).text, "a")
             refused = policy.admit("a\u0007", options)
@@ -2280,7 +2280,7 @@ class TestCaps(unittest.TestCase):
     def test_storage_goes_only_to_what_a_call_holds_besides_its_input(self) -> None:
         no_storage = tp.Options.for_max_input(64)
         no_storage.storage_bytes = 0
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", repertoire="any") as policy:
+        with tp.Policy.build(edition=EDITION_ID, preset="prose", repertoire="any") as policy:
             # Unchanged UTF-8 with no combining mark holds nothing besides the input.
             self.assertEqual(policy.admit(b"abc", no_storage).text, "abc")
             # A str arrives as UTF-16 and needs a decoded copy; NFC checks two marks in scratch.
@@ -2350,12 +2350,12 @@ class TestCaps(unittest.TestCase):
     def test_scalar_spans_and_arabic_script_round_trip(self) -> None:
         with tp.Policy.build(
             edition=EDITION_ID,
-            preset="prose@1",
-            repertoire=["u2212", "latin-text@1", "u00b2..u00b3"],
+            preset="prose",
+            repertoire=["u2212", "latin-text", "u00b2..u00b3"],
         ) as policy:
-            self.assertIn(":latin-text@1+u00b2..u00b3+u2212:", policy.policy_string)
+            self.assertIn(":latin-text+u00b2..u00b3+u2212:", policy.policy_string)
             self.assertEqual(
-                policy.settings["repertoire"], ["latin-text@1", "u00b2..u00b3", "u2212"]
+                policy.settings["repertoire"], ["latin-text", "u00b2..u00b3", "u2212"]
             )
             self.assertIsInstance(policy.admit("\u22121 x\u00b2", policy.options_for_text(64)), tp.Accepted)
         with tp.Policy.build(edition=EDITION_ID, repertoire=["u2212"]) as bare:
@@ -2363,11 +2363,11 @@ class TestCaps(unittest.TestCase):
             self.assertEqual(bare.settings["repertoire"], ["u2212"])
             self.assertIsInstance(bare.admit("\u2212", bare.options_for_text(16)), tp.Accepted)
             self.assertIsInstance(bare.admit("a", bare.options_for_text(16)), tp.Refused)
-        with tp.Policy.build(edition=EDITION_ID, preset="prose@1", repertoire=["arabic-script@1"]) as arab:
-            self.assertIn(":arabic-script@1:", arab.policy_string)
+        with tp.Policy.build(edition=EDITION_ID, preset="prose", repertoire=["arabic-script"]) as arab:
+            self.assertIn(":arabic-script:", arab.policy_string)
             self.assertIsInstance(arab.admit("\u0645\u064e\u0631\u0652\u062d\u064e\u0628\u064b\u0627", arab.options_for_text(64)), tp.Accepted)
         with self.assertRaises(tp.TextPolicyError) as ctx:
-            tp.Policy.parse("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u0009:95ed0308097cd673")
+            tp.Policy.parse("tp1:u18:latin-text+u0009:099f7a284eb5c9c5")
         self.assertEqual(ctx.exception.kind, tp.PolicyErrorKind.INVALID_REPERTOIRE_SCALAR)
         self.assertFalse(ctx.exception.is_unavailable())
 
@@ -2415,6 +2415,22 @@ class TestCaps(unittest.TestCase):
         finally:
             tp._encode_utf16 = orig_encode
             tp._copy_input = orig_copy
+
+    def test_explain_distinguishes_seven_colliding_rule_and_review_ids(self) -> None:
+        for name in (
+            "emoji",
+            "excessive-marks",
+            "line-end-whitespace",
+            "outer-whitespace",
+            "private-use",
+            "repeated-spaces",
+            "unassigned",
+        ):
+            rule = tp.explain(name)
+            review = tp.explain(f"review:{name}")
+            self.assertNotEqual(rule, review, name)
+            self.assertIsNone(tp.explain(f"{name}@1"))
+        self.assertIsNotNone(tp.explain("repertoire:outside_repertoire"))
 
 
 if __name__ == "__main__":

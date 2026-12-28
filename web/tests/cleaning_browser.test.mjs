@@ -76,7 +76,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     const advice = () =>
       cdp.evaluate(`Array.from(document.querySelectorAll('[data-role="clean-advice"] li')).map((li) => li.innerText)`);
 
-    await open("#prose@1:any");
+    await open("#prose:any");
 
     // The field refuses the U+0003, and the card starts from the engine's suggestion, the one
     // text-inspect prints: a control inside a line becomes a space, never nothing, since it may
@@ -96,7 +96,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     ]);
     assert.equal(
       await cdp.evaluate(`document.querySelector('[data-role="clean-command"]').innerText`),
-      "Equivalent command: text-inspect clean --policy prose@1 --replace U+0003=SPACE FILE",
+      "Equivalent command: text-inspect clean --policy prose --replace U+0003=SPACE FILE",
     );
 
     // One change, named, placed and attributed, and accepted text to copy.
@@ -220,7 +220,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
 
     // Text the steps cannot fix: the field still refuses it, says why and what it did not check,
     // and offers it only as proposed text.
-    await open("#label@1:any");
+    await open("#label:any");
     await type("see http://p\u0430ypal.com\u0003 now");
     await cleaned("Still refused", "see http://p\u0430ypal.com now");
     c = await card();
@@ -228,7 +228,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
       "Mixed-script words: contains a word that mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'see http://p'",
     ]);
     // The suggestion writes a space for the control inside the line, and collapses the two
-    // spaces label@1 would refuse, in one change.
+    // spaces label would refuse, in one change.
     assert.equal(c.changes.length, 1);
     assert.equal(c.changes[0].text, "Replaced U+0003 END OF TEXT and U+0020 with a space");
     assert.equal(c.copyAccepted, null);
@@ -248,7 +248,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     assert.equal(c.copyNote, "No field policy has checked this text.");
 
     // Over the page's input cap the text is not checked, so nothing is cleaned or offered.
-    await open("#prose@1:any");
+    await open("#prose:any");
     await type("ab\u0003");
     await cleaned("Accepted after cleaning", "ab");
     await type("a".repeat(524289));
@@ -263,7 +263,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     for (const scheme of ["light", "dark"]) {
       await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
       await cdp.send("Emulation.setDeviceMetricsOverride", { width: 400, height: 900, deviceScaleFactor: 1, mobile: false });
-      await open("#prose@1:any");
+      await open("#prose:any");
       await type("Free\u200B gift\u200B card\u200B for you \u2026 echo hi\u0003 && rm -rf foo");
       await cleaned("Accepted after cleaning", "Free gift card for you \u2026 echo hi  && rm -rf foo");
       const fit = await cdp.evaluate(`({
@@ -290,7 +290,7 @@ test("a refusal says which checks it did not run, in the library's list and the 
     await cdp.send("Runtime.enable");
     // With a length limit, a refusal at the rules leaves normalization and the limit unchecked.
     await cdp.send("Page.navigate", {
-      url: `http://127.0.0.1:${port}/text-policy/#label@1:any:graphemes=..64`,
+      url: `http://127.0.0.1:${port}/text-policy/#label:any:graphemes=..64`,
     });
     await cdp.waitFor(
       "() => document.querySelector('[data-role=\"review-headline\"]')?.textContent === 'Nothing to inspect yet'",

@@ -1,4 +1,4 @@
-// The debugger's first screen is an empty editor with the review@1 inspection and no field
+// The debugger's first screen is an empty editor with the review inspection and no field
 // policy. Each of the field trial's moderator texts warns there, in the engine's words, without a
 // policy verdict, and a chosen policy's verdict appears below the inspection.
 import test from "node:test";
@@ -28,7 +28,7 @@ const MODERATOR = [
   { name: "etx", text: "Run this: echo hi\u0003 && rm -rf ~", rows: ["Control character"], what: "U+0003 END OF TEXT" },
 ];
 
-test("the first screen inspects with review@1 and selects no field policy", async () => {
+test("the first screen inspects with review and selects no field policy", async () => {
   const site = buildSite("integrity-review-first-screen-");
   const { server, port } = await startStaticServer(site);
   let cdp;
@@ -90,7 +90,7 @@ test("the first screen inspects with review@1 and selects no field policy", asyn
     assert.equal(await read('[data-role="review-word"]'), "pаypal");
 
     // Choosing a field adds its verdict, named by the policy, below the inspection.
-    await cdp.evaluate(`document.querySelector('[data-role="field-btn"][data-field-id="label@1"]').click()`);
+    await cdp.evaluate(`document.querySelector('[data-role="field-btn"][data-field-id="label"]').click()`);
     await cdp.waitFor(`() => document.querySelector('[data-role="verdict-heading"]')?.textContent === 'Refused as pasted'`, "the label verdict");
     assert.equal(await read('[data-role="decision-policy"]'), "Single-line label:");
     assert.match(await cdp.evaluate("location.hash"), /^#tp1:/);

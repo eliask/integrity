@@ -87,7 +87,7 @@ const AT_CAP = {
   "nbsp-repairs": "clear space-variant=262144",
   "crlf-lines": "clear line-ending=174762",
   "trailing-spaces": "clear outer-whitespace=1 line-end-whitespace=174761",
-  "mixed-script-word": "attention mixed-script-word=1",
+  "review:mixed-script-word": "attention mixed-script-word=1",
   "rlo-runs": "attention direction-override=262144",
   "emoji-zwj-chain": "attention joiner=174762 emoji=174762",
   "tag-run": "attention tag-payload=1",

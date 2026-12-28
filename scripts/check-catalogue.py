@@ -36,7 +36,19 @@ RUST_SUITE = re.compile(r"\s*Running (?:unittests )?\S+ \((.+)\)")
 RUST_PASSED = re.compile(r"test (\w+(?:::\w+)*) \.\.\. ok")
 PYTHON_SUITE = re.compile(r"== (scripts/test-[\w-]+\.py) ==")
 PYTHON_PASSED = re.compile(r"(test_\w+) \(__main__\.(\w+)\.\1\) \.\.\. ok")
-CODE_SPAN_OR_POLICY_ID = re.compile(r"`[^`]+`|\b[a-z][a-z0-9-]*@\d+(?:-\d{2})?\b")
+def _policy_id_pattern():
+    data = tomllib.loads((ROOT / "text-policy/catalogue.toml").read_text(encoding="utf-8"))
+    ids = {
+        entry["id"]
+        for section in ("rules", "packs", "fields")
+        for entry in data.get(section, [])
+        if "-" in entry["id"]
+    }
+    bare = "|".join(re.escape(item) for item in sorted(ids, key=len, reverse=True))
+    return re.compile(rf"`[^`]+`|(?<![\w@-])(?:[a-z][a-z0-9-]*@\d+(?:-\d{{2}})?|{bare})(?![\w@-])")
+
+
+CODE_SPAN_OR_POLICY_ID = _policy_id_pattern()
 CLI_CHECK_KEYS = {"args", "input", "outcome", "rule", "repaired_by", "accepted"}
 CLI_CHECK_OUTCOMES = {"pass", "refuse", "clear", "attention", "invalid"}
 CLI_ESCAPE = re.compile(r"\\(?:u\{([0-9a-fA-F]{1,6})\}|x([0-9a-fA-F]{2})|([nrt\\]))")
@@ -233,7 +245,7 @@ def has_expectation(kind, value, body):
     if kind == "rule":
         constants = rule_id_constants()
         variants = rule_variants()
-        if value == "repertoire@1":
+        if value == "repertoire":
             return (
                 has_expectation("id", value, body)
                 or re.search(r"\b(?:PolicyMatcher::Repertoire|Subject::Repertoire|Reason::OutsideRepertoire)\b", body)
@@ -247,7 +259,7 @@ def has_expectation(kind, value, body):
                 or (value in variants and re.search(rf"\bRule::{variants[value]}\b", body))
             )
     if kind == "id" and re.fullmatch(r"[a-z][a-z0-9-]*(?:@\d+(?:-\d{2})?)?", value):
-        # The ID as a whole token inside a string literal, such as "candidate: label@1 [0,3)".
+        # The ID as a whole token inside a string literal, such as "candidate: label [0,3)".
         token = rf"(?<![\w@-]){re.escape(value)}(?![\w@-])"
         return bool(re.search(rf'"[^"\n]*{token}[^"\n]*"', body)) or f"'{value}'" in body
     if kind == "scalar" and re.fullmatch(r"U\+[0-9A-F]{4,6}", value):
@@ -394,7 +406,7 @@ def verify_cli_checks(catalogue, binary):
             if rule is not None:
                 subjects = [entry.get("subject", {}) for entry in report.get("refusal", {}).get("counts", [])]
                 matched = any(
-                    (subject.get("kind") == "repertoire" if rule == "repertoire@1"
+                    (subject.get("kind") == "repertoire" if rule == "repertoire"
                      else subject.get("kind") == "rule" and subject.get("rule") == rule)
                     for subject in subjects
                 )
@@ -492,15 +504,15 @@ def render(catalogue, allowed, passed):
         "Choose a configuration for your field and renderer, then use the failure classes to find "
         "the failure you need to prevent or reproduce. [What terminal paste must guarantee](../paste/docs/model.md)",
         "## Choose a configuration",
-        "1. Use `prose@1` for multiline body text, `label@1` for compact single-line labels and display names, "
-        "and `source@1` for literal source code and configuration files.\n"
+        "1. Use `prose` for multiline body text, `label` for compact single-line labels and display names, "
+        "and `source` for literal source code and configuration files.\n"
         "2. Choose a repertoire. A policy allows any writing system unless it selects writing-system packs "
-        "(`PackSet`, such as `latin-text@1`, which includes the Hawaiian ʻokina). "
+        "(`PackSet`, such as `latin-text`, which includes the Hawaiian ʻokina). "
         "Use a separate identifier policy, such as the UTS #39 identifier profile, for account identifiers, and inspect legal name records "
         "without repairs to preserve their exact spelling.\n"
-        "3. Match the renderer. Use plain `prose@1` for multiline text shown as plain text, where LF makes a "
-        "line break and interior spacing is visible, and permit `line-end-whitespace@1` for CommonMark bodies. "
-        "`label@1` assumes trimmed edges and one visible space between words; for a required name, add a "
+        "3. Match the renderer. Use plain `prose` for multiline text shown as plain text, where LF makes a "
+        "line break and interior spacing is visible, and permit `line-end-whitespace` for CommonMark bodies. "
+        "`label` assumes trimmed edges and one visible space between words; for a required name, add a "
         "minimum of one grapheme.\n"
         "4. When the receiving platform counts length its own way, set limits in its `Unit` "
         "(`bytes`, `scalars`, `utf16`, or `graphemes`) and check the accepted text before anything shortens it. "

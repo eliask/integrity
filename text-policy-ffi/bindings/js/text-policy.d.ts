@@ -612,10 +612,10 @@ export interface MalformedInput {
   location: ExactLocation;
 }
 
-/** Experimental: a completed `review@1` review. */
+/** Experimental: a completed `review` review. */
 export interface Review {
   classes: ReviewClass[];
-  classification: "review@1";
+  classification: "review";
   counts: Counts;
   edition: { digest: string; id: string };
   format: string;
@@ -631,7 +631,7 @@ export interface Review {
 
 /** Experimental: a review of an input malformed in its encoding, so nothing was classified. */
 export interface InvalidReview {
-  classification: "review@1";
+  classification: "review";
   edition: { digest: string; id: string };
   error: InvalidEncodingReason["error"];
   format: string;
@@ -698,7 +698,7 @@ export interface BuildSettings {
   preset?: string;
   /**
    * Turn repairing rules that delete default-ignorable or format (`Cf`) characters
-   * (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`, `word-joiners@1`)
+   * (`direction-marks`, `paste-debris`, `soft-hyphens`, `word-joiners`)
    * into `"reject"` before `actions` runs.
    */
   refuseHiddenDeletions?: boolean;

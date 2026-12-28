@@ -95,11 +95,11 @@ test("Increment A state reducer ignores stale evalSeq, toggles selection cleanly
     evalSeq: 2,
     acceptedText: "notebook",
     policy: {
-      label: "prose@1",
+      label: "prose",
       repertoire: { mode: "unrestricted" },
       limits: {},
       bom: "text",
-      edition: "u18.0.0-e18.0-cldr49-r1",
+      edition: "u18",
       pinned: "tp1:test",
     },
     evaluationVm: { verdictKind: "pass", frame: { ledgers: [] } },

@@ -78,7 +78,7 @@ class PolicyCatalogueTests(unittest.TestCase):
                 "write a sentence",
             )
             rejects('id = "limit:max"', 'id = "limit:maximum"', "reasons: expected the IDs")
-            rejects('id = "tab"\n', 'id = "tabs"\n', "review_reasons: expected the IDs")
+            rejects('id = "review:tab"\n', 'id = "review:tabs"\n', "review_reasons: expected the IDs")
             rejects('[[units]]\nid = "utf16"', '[[units]]\nid = "utf-16"', "units: expected the IDs")
 
             # 4. Labels shown side by side must read differently
@@ -114,12 +114,12 @@ class PolicyCatalogueTests(unittest.TestCase):
 
             # 6. The field table lists exactly the rules the presets in policy.rs select
             policy_file = tmp_root / "text-policy/src/policy.rs"
-            tag_payloads = "    (RuleId::TAG_PAYLOADS_V1, Action::Reject),\n"
+            tag_payloads = "    (RuleId::TAG_PAYLOADS, Action::Reject),\n"
             self.assertIn(tag_payloads, policy_file.read_text(encoding="utf-8"))
             policy_file.write_text(
                 policy_file.read_text(encoding="utf-8").replace(
                     tag_payloads,
-                    "    (RuleId::EMOJI_V1, Action::Reject),\n" + tag_payloads,
+                    "    (RuleId::EMOJI, Action::Reject),\n" + tag_payloads,
                     1,
                 ),
                 encoding="utf-8",
@@ -158,8 +158,8 @@ class CoverageTests(unittest.TestCase):
     FILES = [
         "text-policy/catalogue.toml",
         "text-policy/coverage/dispositions.toml",
-        "text-policy/coverage/u18.0.0-e18.0-cldr49-r1/inventory.json",
-        "text-policy/coverage/u18.0.0-e18.0-cldr49-r1/audit.md",
+        "text-policy/coverage/u18/inventory.json",
+        "text-policy/coverage/u18/audit.md",
     ]
 
     def copy(self, tmp_root):
@@ -184,16 +184,16 @@ class CoverageTests(unittest.TestCase):
             self.copy(tmp_root)
             dispositions = tmp_root / "text-policy/coverage/dispositions.toml"
             text = dispositions.read_text(encoding="utf-8")
-            exact = 'definition = "controls@1"\nrelation = "exact"'
+            exact = 'definition = "controls"\nrelation = "exact"'
             self.assertIn(exact, text)
             dispositions.write_text(text.replace(exact, exact.replace("exact", "subset")), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "relation is exact, not subset"):
                 MOD.validate_coverage(tmp_root)
             dispositions.write_text(
-                text.replace('definition = "private-use@1"', 'definition = "unassigned@1"'),
+                text.replace('definition = "private-use"', 'definition = "unassigned"'),
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(ValueError, "private-use@1"):
+            with self.assertRaisesRegex(ValueError, "private-use"):
                 MOD.validate_coverage(tmp_root)
 
     def test_a_deferred_predicate_that_becomes_inspectable_fails(self):
@@ -203,12 +203,40 @@ class CoverageTests(unittest.TestCase):
             dispositions = tmp_root / "text-policy/coverage/dispositions.toml"
             text = dispositions.read_text(encoding="utf-8")
             dispositions.write_text(
-                text.replace('predicate = "prop/Deprecated@1"', 'predicate = "prop/gc/Sk@1"'),
+                text.replace('predicate = "prop/Deprecated"', 'predicate = "prop/gc/Sk"'),
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "now inspectable"):
                 MOD.validate_coverage(tmp_root)
 
+
+
+
+class ReservedNameTests(unittest.TestCase):
+    def test_valid_catalogue_passes(self):
+        MOD.check_definition_names({"prose"}, {"latin-text"}, {"emoji"}, ["review:emoji"], ["limit:max"])
+
+    def test_rejects_reserved_and_colliding_names(self):
+        bad_cases = [
+            ({"prose"}, {"latin-text"}, {"u2212"}, ["review:a"], [], "scalar span"),
+            ({"prose"}, {"latin-text"}, {"u0a"}, ["review:a"], [], "scalar span"),
+            ({"prose"}, {"latin-text"}, {"bytes"}, ["review:a"], [], "reserved name"),
+            ({"prose"}, {"latin-text"}, {"scalars"}, ["review:a"], [], "reserved name"),
+            ({"prose"}, {"latin-text"}, {"utf16"}, ["review:a"], [], "reserved name"),
+            ({"prose"}, {"latin-text"}, {"graphemes"}, ["review:a"], [], "reserved name"),
+            ({"prose"}, {"latin-text"}, {"bom"}, ["review:a"], [], "reserved name"),
+            ({"prose"}, {"latin-text"}, {"any"}, ["review:a"], [], "reserved name"),
+            ({"prose"}, {"latin-text"}, {"tp2"}, ["review:a"], [], "policy marker"),
+            ({"prose"}, {"latin-text"}, {"kind:foo"}, ["review:a"], [], "kind: prefix"),
+            ({"prose"}, {"latin-text"}, {"emoji@1"}, ["review:a"], [], "N >= 2"),
+            ({"prose"}, {"prose"}, {"emoji"}, ["review:a"], [], "presets and packs share"),
+            ({"prose"}, {"latin-text"}, {"emoji"}, ["emoji"], [], "review: prefix"),
+            ({"prose"}, {"latin-text"}, {"emoji"}, ["review:emoji"], ["emoji"], "rules and reasons share"),
+        ]
+        for presets, packs, rules, review_ids, reason_ids, pattern in bad_cases:
+            with self.subTest(pattern=pattern, rules=rules, review_ids=review_ids):
+                with self.assertRaisesRegex(ValueError, pattern):
+                    MOD.check_definition_names(presets, packs, rules, review_ids, reason_ids)
 
 if __name__ == "__main__":
     unittest.main()
