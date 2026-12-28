@@ -89,7 +89,7 @@ const LABEL_12B = "Hello, world";
 // Budgets set to measured WASM fuel + 10% margin (rounded up to 1,000 fuel). The module built with
 // WebAssembly SIMD runs fewer instructions on prose and source (a SIMD instruction counts as one),
 // so it has budgets of its own.
-const CUSTOM_TP1_PIN = "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,graphemes=..200,invisibles=reject,line-end-whitespace=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject:311b74323fb667c9";
+const CUSTOM_TP1_PIN = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..200,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:67980573bb80934d";
 
 const BASELINE_BUDGETS = {
   clean_ascii_admit: 1_155_000n,
@@ -155,7 +155,7 @@ async function checkWorkloads(wasm, BUDGETS) {
   const labelPin = execFileSync(CLI, ["--print-policy-string", "--policy", "label"], { encoding: "utf8" }).trim();
   const prose = tp.Policy.parse(prosePin);
   const label = tp.Policy.parse(labelPin);
-  const edition = "u18";
+  const edition = "u18.0r1";
   const opts = tp.Options.forMaxInput(256 * 1024);
 
   try {
@@ -220,9 +220,9 @@ async function checkWorkloads(wasm, BUDGETS) {
     let builtB;
     let parsedC;
     try {
-      checkBudget("policy_build_first", measureFuel(tp, () => { builtA1 = tp.Policy.build({ edition, preset: "prose", actions: { "emoji": "reject" } }); }).fuel, BUDGETS.policy_build_first);
-      checkBudget("policy_build_repeat", measureFuel(tp, () => { builtA2 = tp.Policy.build({ edition, preset: "prose", actions: { "emoji": "reject" } }); }).fuel, BUDGETS.policy_build_repeat);
-      checkBudget("policy_build_second", measureFuel(tp, () => { builtB = tp.Policy.build({ edition, repertoire: ["latin-text"], preset: "label", actions: { "emoji": "reject" } }); }).fuel, BUDGETS.policy_build_second);
+      checkBudget("policy_build_first", measureFuel(tp, () => { builtA1 = tp.Policy.build({ edition, preset: "prose@1", actions: { "emoji@1": "reject" } }); }).fuel, BUDGETS.policy_build_first);
+      checkBudget("policy_build_repeat", measureFuel(tp, () => { builtA2 = tp.Policy.build({ edition, preset: "prose@1", actions: { "emoji@1": "reject" } }); }).fuel, BUDGETS.policy_build_repeat);
+      checkBudget("policy_build_second", measureFuel(tp, () => { builtB = tp.Policy.build({ edition, repertoire: ["latin-text@1"], preset: "label@1", actions: { "emoji@1": "reject" } }); }).fuel, BUDGETS.policy_build_second);
       checkBudget("policy_parse_tp1", measureFuel(tp, () => { parsedC = tp.Policy.parse(CUSTOM_TP1_PIN); }).fuel, BUDGETS.policy_parse_tp1);
     } finally {
       builtA1?.dispose();

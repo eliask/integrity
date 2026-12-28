@@ -1741,7 +1741,7 @@ class WasmPolicy {
 
   /**
    * Experimental: run `recipe`, a recipe's text form such as
-   * "tx-experimental-1:u18:remove=U+0003", over `input`, then admit the
+   * "tx-experimental-1:u18.0r1:remove=U+0003", over `input`, then admit the
    * whole proposed text under this policy: `clean(recipe, input, options, { encoding })`.
    * Returns `{ outcome: "complete", proposed, admission, changes, history, ingress }`, where
    * `admission` is a pass or refusal as `admit` gives them, with ranges in UTF-16 code units of

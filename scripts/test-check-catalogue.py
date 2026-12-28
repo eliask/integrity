@@ -47,7 +47,7 @@ class TestReferences(unittest.TestCase):
             }, passed)
         catalogue.test_link({
             "test": "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings",
-            "rule": "private-use",
+            "rule": "private-use@1",
         }, passed)
 
     def test_expectations_are_scoped_to_uncommented_rust_test_bodies(self):
@@ -66,8 +66,8 @@ fn later() {
 '''
         with patch.object(Path, "read_text", return_value=fixture):
             tests = catalogue.rust_tests.__wrapped__(source)
-        self.assertFalse(catalogue.has_expectation("rule", "private-use", tests["earlier"][0][1]))
-        self.assertTrue(catalogue.has_expectation("rule", "private-use", tests["later"][0][1]))
+        self.assertFalse(catalogue.has_expectation("rule", "private-use@1", tests["earlier"][0][1]))
+        self.assertTrue(catalogue.has_expectation("rule", "private-use@1", tests["later"][0][1]))
         with self.assertRaisesRegex(ValueError, "invalid test expectation"):
             catalogue.has_expectation("rule", "private-use@99", tests["later"][0][1])
 
@@ -136,9 +136,9 @@ fn with_multiline_result()
 '''
         with patch.object(Path, "read_text", return_value=fixture):
             tests = catalogue.rust_tests.__wrapped__(source)
-        self.assertFalse(catalogue.has_expectation("rule", "private-use", tests["commented_only"][0][1]))
+        self.assertFalse(catalogue.has_expectation("rule", "private-use@1", tests["commented_only"][0][1]))
         self.assertFalse(catalogue.has_expectation("rule", "repertoire", tests["commented_only"][0][1]))
-        self.assertTrue(catalogue.has_expectation("rule", "private-use", tests["with_result"][0][1]))
+        self.assertTrue(catalogue.has_expectation("rule", "private-use@1", tests["with_result"][0][1]))
         self.assertTrue(catalogue.has_expectation("rule", "repertoire", tests["with_multiline_result"][0][1]))
         for unknown in ["private-use@99", "repertoire@99", "nonexistent"]:
             with self.assertRaisesRegex(ValueError, "invalid test expectation"):
@@ -151,7 +151,7 @@ impl RuleId {
     pub const ALL: &'static [Self] = &[Self::PRIVATE_USE, Self::UNASSIGNED];
     pub const fn descriptor(&self) -> &'static RuleDescriptor {
         match self.0 {
-            RuleIdInner::PrivateUse => &RuleDescriptor { id: "private-use", matcher_priority: 8, repair_priority: None, impact: None },
+            RuleIdInner::PrivateUse => &RuleDescriptor { id: "private-use@1", matcher_priority: 8, repair_priority: None, impact: None },
         }
     }
 }
@@ -177,12 +177,12 @@ impl RuleId {
             "tests": [
                 {
                     "test": "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges",
-                    "rule": "paste-debris",
+                    "rule": "paste-debris@1",
                     "scalar": "U+2060",
                 },
                 {
                     "test": "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges",
-                    "rule": "soft-hyphens",
+                    "rule": "soft-hyphens@1",
                     "scalar": "U+00AD",
                 },
             ],
@@ -191,7 +191,7 @@ impl RuleId {
         self.assertEqual(rendered.count("copy_<wbr>paste_<wbr>repairs"), 1)
         row["tests"].append({
             "test": "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges",
-            "rule": "nonexistent",
+            "rule": "nonexistent@1",
         })
         with self.assertRaisesRegex(ValueError, "invalid test expectation"):
             catalogue.render_row(row, {}, None)
@@ -209,7 +209,7 @@ impl RuleId {
                         "args": ["--policy", "source"],
                         "input": r"a\u{200F}b",
                         "outcome": "refuse",
-                        "rule": "direction-marks",
+                        "rule": "direction-marks@1",
                     },
                 ],
             }],

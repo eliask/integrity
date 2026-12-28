@@ -39,7 +39,7 @@ PYTHON_PASSED = re.compile(r"(test_\w+) \(__main__\.(\w+)\.\1\) \.\.\. ok")
 def _policy_id_pattern():
     data = tomllib.loads((ROOT / "text-policy/catalogue.toml").read_text(encoding="utf-8"))
     ids = {
-        entry["id"]
+        entry["id"].split("@", 1)[0]
         for section in ("rules", "packs", "fields")
         for entry in data.get(section, [])
         if "-" in entry["id"]

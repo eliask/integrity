@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[3]
 FLORES_DEV = Path("/corpora/flores-200/flores200_dataset/dev")
 REPO_CLONES = Path("/corpora/repo-corpus/clones")
 BATTERY = ROOT / "text-policy/tools/battery/cases.json"
-EDITION = "u18"
+EDITION = "u18.0r1"
 
 
 def esc(s: str) -> str:

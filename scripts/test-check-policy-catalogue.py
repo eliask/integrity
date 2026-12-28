@@ -158,8 +158,8 @@ class CoverageTests(unittest.TestCase):
     FILES = [
         "text-policy/catalogue.toml",
         "text-policy/coverage/dispositions.toml",
-        "text-policy/coverage/u18/inventory.json",
-        "text-policy/coverage/u18/audit.md",
+        "text-policy/coverage/u18.0r1/inventory.json",
+        "text-policy/coverage/u18.0r1/audit.md",
     ]
 
     def copy(self, tmp_root):
@@ -184,16 +184,16 @@ class CoverageTests(unittest.TestCase):
             self.copy(tmp_root)
             dispositions = tmp_root / "text-policy/coverage/dispositions.toml"
             text = dispositions.read_text(encoding="utf-8")
-            exact = 'definition = "controls"\nrelation = "exact"'
+            exact = 'definition = "controls@1"\nrelation = "exact"'
             self.assertIn(exact, text)
             dispositions.write_text(text.replace(exact, exact.replace("exact", "subset")), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "relation is exact, not subset"):
                 MOD.validate_coverage(tmp_root)
             dispositions.write_text(
-                text.replace('definition = "private-use"', 'definition = "unassigned"'),
+                text.replace('definition = "private-use@1"', 'definition = "unassigned@1"'),
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(ValueError, "private-use"):
+            with self.assertRaisesRegex(ValueError, "private-use@1"):
                 MOD.validate_coverage(tmp_root)
 
     def test_a_deferred_predicate_that_becomes_inspectable_fails(self):
@@ -203,7 +203,7 @@ class CoverageTests(unittest.TestCase):
             dispositions = tmp_root / "text-policy/coverage/dispositions.toml"
             text = dispositions.read_text(encoding="utf-8")
             dispositions.write_text(
-                text.replace('predicate = "prop/Deprecated"', 'predicate = "prop/gc/Sk"'),
+                text.replace('predicate = "prop/Deprecated@1"', 'predicate = "prop/gc/Sk@1"'),
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "now inspectable"):
@@ -214,24 +214,25 @@ class CoverageTests(unittest.TestCase):
 
 class ReservedNameTests(unittest.TestCase):
     def test_valid_catalogue_passes(self):
-        MOD.check_definition_names({"prose"}, {"latin-text"}, {"emoji"}, ["review:emoji"], ["limit:max"])
+        MOD.check_definition_names({"prose@1"}, {"latin-text@1"}, {"emoji@1"}, ["review:emoji"], ["limit:max"])
 
     def test_rejects_reserved_and_colliding_names(self):
         bad_cases = [
-            ({"prose"}, {"latin-text"}, {"u2212"}, ["review:a"], [], "scalar span"),
-            ({"prose"}, {"latin-text"}, {"u0a"}, ["review:a"], [], "scalar span"),
-            ({"prose"}, {"latin-text"}, {"bytes"}, ["review:a"], [], "reserved name"),
-            ({"prose"}, {"latin-text"}, {"scalars"}, ["review:a"], [], "reserved name"),
-            ({"prose"}, {"latin-text"}, {"utf16"}, ["review:a"], [], "reserved name"),
-            ({"prose"}, {"latin-text"}, {"graphemes"}, ["review:a"], [], "reserved name"),
-            ({"prose"}, {"latin-text"}, {"bom"}, ["review:a"], [], "reserved name"),
-            ({"prose"}, {"latin-text"}, {"any"}, ["review:a"], [], "reserved name"),
-            ({"prose"}, {"latin-text"}, {"tp2"}, ["review:a"], [], "policy marker"),
-            ({"prose"}, {"latin-text"}, {"kind:foo"}, ["review:a"], [], "kind: prefix"),
-            ({"prose"}, {"latin-text"}, {"emoji@1"}, ["review:a"], [], "N >= 2"),
-            ({"prose"}, {"prose"}, {"emoji"}, ["review:a"], [], "presets and packs share"),
-            ({"prose"}, {"latin-text"}, {"emoji"}, ["emoji"], [], "review: prefix"),
-            ({"prose"}, {"latin-text"}, {"emoji"}, ["review:emoji"], ["emoji"], "rules and reasons share"),
+            ({"prose@1"}, {"latin-text@1"}, {"u2212@1"}, ["review:a"], [], "scalar span"),
+            ({"prose@1"}, {"latin-text@1"}, {"u0a@1"}, ["review:a"], [], "scalar span"),
+            ({"prose@1"}, {"latin-text@1"}, {"bytes@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"scalars@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"utf16@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"graphemes@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"bom@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"any@1"}, ["review:a"], [], "reserved name"),
+            ({"prose@1"}, {"latin-text@1"}, {"tp2@1"}, ["review:a"], [], "policy marker"),
+            ({"prose@1"}, {"latin-text@1"}, {"kind:foo@1"}, ["review:a"], [], "kind: prefix"),
+            ({"prose@1"}, {"latin-text@1"}, {"emoji"}, ["review:a"], [], "exact name@N"),
+            ({"prose@1"}, {"latin-text@1"}, {"emoji@0"}, ["review:a"], [], "exact name@N"),
+            ({"prose@1"}, {"prose@1"}, {"emoji@1"}, ["review:a"], [], "presets and packs share"),
+            ({"prose@1"}, {"latin-text@1"}, {"emoji@1"}, ["emoji@1"], [], "review: prefix"),
+            ({"prose@1"}, {"latin-text@1"}, {"emoji@1"}, ["review:emoji"], ["emoji@1"], "rules and reasons share"),
         ]
         for presets, packs, rules, review_ids, reason_ids, pattern in bad_cases:
             with self.subTest(pattern=pattern, rules=rules, review_ids=review_ids):

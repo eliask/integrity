@@ -409,13 +409,13 @@ tp_admit_bytes(policy, TP_ENCODING_UTF8, TP_STR(value), &amp;options, 0, &amp;ad
           <strong>Python (3.11+):</strong> build the shared library above and call
           <code>Policy.admit</code>:
           <pre><code>PYTHONPATH=text-policy-ffi/bindings/python TEXT_POLICY_LIB=target/release/libtext_policy_ffi.so \
-  python3 -c 'import text_policy as tp; p = tp.Policy.build(edition="u18", preset="label"); print(p.admit("p\u0430ypal", p.options_for_text(256)))'</code></pre>
+  python3 -c 'import text_policy as tp; p = tp.Policy.build(edition="u18.0r1", preset="label@1"); print(p.admit("p\u0430ypal", p.options_for_text(256)))'</code></pre>
         </li>
         <li>
           <strong>JavaScript / WebAssembly (Node 18+ or browser):</strong> build the WebAssembly
           module and call <code>policy.admit</code>:
           <pre><code>cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked
-node --input-type=module -e 'import { loadTextPolicy } from "./text-policy-ffi/bindings/js/text-policy.mjs"; const tp = await loadTextPolicy("./target/wasm32-unknown-unknown/release/text_policy_ffi.wasm"); const p = tp.Policy.build({ edition: "u18", preset: "label" }); console.log(p.admit("p\u0430ypal", p.optionsForText(256)).outcome); p.dispose();'</code></pre>
+node --input-type=module -e 'import { loadTextPolicy } from "./text-policy-ffi/bindings/js/text-policy.mjs"; const tp = await loadTextPolicy("./target/wasm32-unknown-unknown/release/text_policy_ffi.wasm"); const p = tp.Policy.build({ edition: "u18.0r1", preset: "label@1" }); console.log(p.admit("p\u0430ypal", p.optionsForText(256)).outcome); p.dispose();'</code></pre>
         </li>
       </ul>
       <p class="links-row">

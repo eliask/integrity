@@ -52,7 +52,7 @@ DEFAULT_TIMEOUT = 120
 DEFAULT_FINDINGS = 1000
 DEFAULT_REPO_SAMPLE = 25_000
 
-EDITION_ID = "u18"
+EDITION_ID = "u18.0r1"
 
 
 def escape_scalar(cp: int) -> str:

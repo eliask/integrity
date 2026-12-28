@@ -151,7 +151,7 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     assert.equal(preset.field, "prose");
     assert.deepEqual(
       [preset.label, preset.repertoire, preset.limits, preset.bom, preset.edition],
-      ["Multiline prose", "Any writing system", "No limit", "Checked as text", "u18"],
+      ["Multiline prose", "Any writing system", "No limit", "Checked as text", "u18.0r1"],
     );
     measure("preset link (prose, any writing system)", preset.href);
 
@@ -228,7 +228,7 @@ test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
     // Never opened under this build's edition: the reader is told which edition it has.
     assert.equal(
       otherEdition.linkErrorEditions,
-      "This debugger has only edition u18. To check text with the link's edition, open the link in a debugger that has it.",
+      "This debugger has only edition u18.0r1. To check text with the link's edition, open the link in a debugger that has it.",
     );
 
     // Reset clears the refusal and the link: the page is back to no field policy.

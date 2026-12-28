@@ -315,7 +315,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       })()`);
     await setAction("excessive-marks", "permit");
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Accepted with') && /^Repairs this text in /.test(document.querySelector('[data-rule-row=\"non-nfc\"] .itd-rule-effect')?.textContent ?? '')",
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Accepted with') && /^Repairs this text in /.test(document.querySelector('[data-rule-row=\"non-nfc@1\"] .itd-rule-effect')?.textContent ?? '')",
       "10,000 marks accepted after Combining accent normalization once Excessive combining marks permits them",
     );
     await setAction("excessive-marks", "reject");
@@ -1117,7 +1117,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
           interpretation: spec.defaultInterpretation,
           analysis_options: {},
         },
-        edition: "u18",
+        edition: "u18.0r1",
         range: {
           value: `val-${spec.id}-r${spec.revision}-orig`,
           space: `space-${spec.id}-r${spec.revision}-orig`,

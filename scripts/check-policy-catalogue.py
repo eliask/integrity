@@ -181,28 +181,42 @@ def md_anchors(path: Path) -> set[str]:
     return found
 
 
+def parse_id_match_map(src: str, enum_name: str) -> dict[str, str]:
+    """Read `<enum_name>::Variant => "id@N"` from `pub const fn as_str` (not `family`)."""
+    as_str = src.split("pub const fn as_str", 1)[1].split("\n    }", 1)[0]
+    return dict(re.findall(rf'{enum_name}::(\w+)\s*=>\s*"([^"\n]+)"', as_str))
+
+
 def parse_rust_presets(policy_src: str) -> list[str]:
     if "impl PresetId {" not in policy_src:
         raise ValueError("missing PresetId impl in policy.rs")
-    block = policy_src.split("impl PresetId {", 1)[1].split("pub const ALL: &'static [Self] = &[", 1)[1].split("];", 1)[0]
+    impl_block = policy_src.split("impl PresetId {", 1)[1]
+    block = impl_block.split("pub const ALL: &'static [Self] = &[", 1)[1].split("];", 1)[0]
     consts = re.findall(r"Self::(\w+)", block)
-    matches = dict(
-        re.findall(r'PresetIdInner::(\w+)\s*=>\s*"([^"\n]+)"', policy_src)
-    )
+    matches = parse_id_match_map(impl_block, "PresetIdInner")
     const_map = dict(
-        re.findall(r"pub const (\w+): Self = Self\(PresetIdInner::(\w+)\);", policy_src)
+        re.findall(r"pub const (\w+): Self = Self\(PresetIdInner::(\w+)\);", impl_block)
     )
     return [matches[const_map[c]] for c in consts]
 
 
-def parse_rust_packs(packs_src: str) -> list[str]:
-    block = packs_src.split("pub const ALL: &'static [Self] = &[", 1)[1].split("];", 1)[0]
-    consts = re.findall(r"Self::(\w+)", block)
-    matches = dict(
-        re.findall(r'PackIdInner::(\w+)\s*=>\s*"([^"\n]+)"', packs_src)
-    )
+def parse_rust_preset_consts(policy_src: str) -> dict[str, str]:
+    """Map each exact preset ID (e.g. "prose@1") to its Rust constant name (e.g. "PROSE")."""
+    impl_block = policy_src.split("impl PresetId {", 1)[1]
+    matches = parse_id_match_map(impl_block, "PresetIdInner")
     const_map = dict(
-        re.findall(r"pub const (\w+): Self = Self\(PackIdInner::(\w+)\);", packs_src)
+        re.findall(r"pub const (\w+): Self = Self\(PresetIdInner::(\w+)\);", impl_block)
+    )
+    return {matches[inner]: const for const, inner in const_map.items()}
+
+
+def parse_rust_packs(packs_src: str) -> list[str]:
+    impl_block = packs_src.split("impl PackId {", 1)[1]
+    block = impl_block.split("pub const ALL: &'static [Self] = &[", 1)[1].split("];", 1)[0]
+    consts = re.findall(r"Self::(\w+)", block)
+    matches = parse_id_match_map(impl_block, "PackIdInner")
+    const_map = dict(
+        re.findall(r"pub const (\w+): Self = Self\(PackIdInner::(\w+)\);", impl_block)
     )
     return [matches[const_map[c]] for c in consts]
 
@@ -232,7 +246,7 @@ def parse_rust_rules(ids_src: str) -> dict[str, dict]:
 
 def parse_rust_field_rules(policy_src: str, ids_src: str) -> dict[str, dict[str, str]]:
     """Each preset's rules and actions ("reject" or "repair"), from the preset rule lists in policy.rs."""
-    preset_ids = dict(re.findall(r'PresetIdInner::(\w+)\s*=>\s*"([^"\n]+)"', policy_src))
+    preset_ids = parse_id_match_map(policy_src.split("impl PresetId {", 1)[1], "PresetIdInner")
     rule_ids = dict(re.findall(r'RuleIdInner::(\w+)\s*=>\s*&RuleDescriptor\s*\{\s*id:\s*"([^"\n]+)"', ids_src))
     rule_consts = {
         const: rule_ids[inner]
@@ -253,9 +267,13 @@ def parse_rust_field_rules(policy_src: str, ids_src: str) -> dict[str, dict[str,
 
 # Reserved names that no rule, pack or preset may take (bare or as the family name before @N).
 RESERVED_NAMES = frozenset({"any", "bytes", "scalars", "utf16", "graphemes", "bom"})
-DEF_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:@(?:[2-9]|[1-9][0-9]+))?$")
+DEF_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*@[1-9][0-9]*$")
 SCALAR_LIKE_RE = re.compile(r"^u[0-9a-f]+$")
 TP_VERSION_RE = re.compile(r"^tp[0-9]+$")
+
+
+def family_name(ident: str) -> str:
+    return ident.split("@", 1)[0]
 
 
 def check_definition_names(presets: set[str], packs: set[str], rules: set[str], review_ids: list[str], reason_ids: list[str]) -> None:
@@ -271,8 +289,8 @@ def check_definition_names(presets: set[str], packs: set[str], rules: set[str], 
             if ":" in ident:
                 raise ValueError(f"{kind} {ident!r} must not contain a kind: prefix")
             if not DEF_ID_RE.fullmatch(ident):
-                raise ValueError(f"{kind} {ident!r} must be bare or name@N with N >= 2")
-            base = ident.split("@", 1)[0]
+                raise ValueError(f"{kind} {ident!r} must be exact name@N with N >= 1")
+            base = family_name(ident)
             if base in RESERVED_NAMES:
                 raise ValueError(f"{kind} {ident!r} uses reserved name {base!r}")
             if SCALAR_LIKE_RE.fullmatch(base):
@@ -497,7 +515,11 @@ def validate_sections(data: dict, review_ids: list[str]) -> None:
 def field_action(rid: str, field_rules: dict[str, dict[str, str]]) -> str:
     """The field table's action for a rule: "Refuses" or "Repairs", scoped to the fields that select
     it when not all do, and one scoped action per action when fields select it differently."""
-    actions = {field: rules[rid] for field, rules in field_rules.items() if rid in rules}
+    actions = {
+        family_name(field): rules[rid]
+        for field, rules in field_rules.items()
+        if rid in rules
+    }
     if len(set(actions.values())) == 1 and len(actions) == len(field_rules):
         return {"reject": "Refuses", "repair": "Repairs"}[next(iter(actions.values()))]
     parts = []
@@ -511,8 +533,12 @@ def field_action(rid: str, field_rules: dict[str, dict[str, str]]) -> str:
 
 def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -> tuple[str, str]:
     repertoire_doc = data["repertoire_doc"]
-    rules_by_id = {r["id"]: r for r in data["rules"]}
-    selected = {rid for rules in field_rules.values() for rid in rules}
+    rules_by_family = {family_name(r["id"]): r for r in data["rules"]}
+    field_rules_bare = {
+        family_name(field): {family_name(rid): action for rid, action in rules.items()}
+        for field, rules in field_rules.items()
+    }
+    selected = {rid for rules in field_rules_bare.values() for rid in rules}
     if set(FIELD_TABLE_ORDER) != selected | {"repertoire"} or len(FIELD_TABLE_ORDER) != len(set(FIELD_TABLE_ORDER)):
         raise ValueError(
             "FIELD_TABLE_ORDER must list each rule a field selects once, and the repertoire: "
@@ -521,14 +547,15 @@ def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -
         )
 
     # Prose per rule does not fit the cells of a GitHub table, so each rule is a list entry.
+    # Human tables in policies.md show bare family names.
     field_rows = []
     for rid in FIELD_TABLE_ORDER:
         if rid == "repertoire":
             entry = repertoire_doc
             action = entry["docs_field_action"]
         else:
-            entry = rules_by_id[rid]
-            action = field_action(rid, field_rules)
+            entry = rules_by_family[rid]
+            action = field_action(rid, field_rules_bare)
         stops = entry["summary"]
         if action.startswith("Repairs"):  # a rule some field repairs
             stops += f" Repair {entry['repair_effect']}."
@@ -539,7 +566,7 @@ def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -
         effect = r.get("repair_effect", "")
         start, end = r["witness_span"]
         location = f"{r['location']}. For example, `\"{r['witness']}\"` at `[{start},{end})`."
-        fp_rows.append(f"- **`{r['id']}`**: {r['description']}\n  - **Location.** {location}")
+        fp_rows.append(f"- **`{family_name(r['id'])}`**: {r['description']}\n  - **Location.** {location}")
         if effect:
             fp_rows.append(f"  - **Repair.** {effect[:1].upper() + effect[1:]}")
         if r["docs_data"]:
@@ -549,7 +576,11 @@ def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -
 
 
 def render_library_catalogue(
-    data: dict, rule_order: list[str], preset_order: list[str], pack_order: list[str]
+    data: dict,
+    rule_order: list[str],
+    preset_order: list[str],
+    pack_order: list[str],
+    preset_consts: dict[str, str],
 ) -> str:
     """The library's catalogue text, in the order of `RuleId::ALL`, `PresetId::ALL`, `PackId::ALL`,
     the review reasons, the checks and the units, so text-policy/src/catalogue.rs indexes it."""
@@ -584,11 +615,7 @@ def render_library_catalogue(
     lines.extend(["];", "", "/// In `PresetId::ALL` order.", f"pub(crate) static PRESETS: [PresetText; {len(preset_order)}] = ["])
     for fid in preset_order:
         f = fields[fid]
-        if "@" in fid:
-            base, ver = fid.split("@")
-            const = f"{base.replace('-', '_').upper()}_V{ver}"
-        else:
-            const = fid.replace("-", "_").upper()
+        const = preset_consts[fid]
         lines.extend([
             "    PresetText {",
             f"        id: {rust_str(fid)},",
@@ -904,7 +931,9 @@ def validate_and_render(root: Path = ROOT):
         path = root / rel
         return path.read_text(encoding="utf-8") if path.is_file() else ""
 
-    library = render_library_catalogue(data, list(rust_rules), preset_order, pack_order)
+    library = render_library_catalogue(
+        data, list(rust_rules), preset_order, pack_order, parse_rust_preset_consts(policy_src)
+    )
     examples = render_debugger_examples(data)
     return (
         (root / "text-policy/docs/policies.md", policies_src, new_policies),
@@ -993,7 +1022,7 @@ def predicate_overlap(predicate: str, definition_id: str, features, classes, ali
     if predicate == definition_id:
         return singleton["scalars"], singleton
     if predicate.startswith("prop/gc/") and predicate in features:
-        code = predicate.removeprefix("prop/gc/")
+        code = predicate.removeprefix("prop/gc/").split("@", 1)[0]
         return singleton["by_category"].get(code, 0), singleton
     class_id = predicate if predicate in classes else {v: k for k, v in aliases.items()}.get(predicate)
     if class_id is None:
@@ -1064,8 +1093,8 @@ def validate_coverage(root: Path = ROOT):
         populations = {**features, **classes}
         aliases = class_aliases(features, classes)
         ctx = str(path.relative_to(root))
-        cn = features["prop/gc/Cn"]["scalars"]
-        nonchar = features["prop/Noncharacter_Code_Point"]["scalars"]
+        cn = features["prop/gc/Cn@1"]["scalars"]
+        nonchar = features["prop/Noncharacter_Code_Point@1"]["scalars"]
         if classes["class/Unassigned"]["scalars"] + nonchar != cn:
             raise ValueError(f"{ctx}: Class::Unassigned plus noncharacters must equal Cn")
         for m in mechanisms.values():
@@ -1140,16 +1169,16 @@ def render_coverage_totals(inventory, features, classes) -> str:
     gc = {i: e for i, e in features.items() if i.startswith("prop/gc/")}
     sc = {i: e for i, e in features.items() if i.startswith("script/sc/")}
     scx = {i: e for i, e in features.items() if i.startswith("script/scx/")}
-    cn = features["prop/gc/Cn"]["scalars"]
+    cn = features["prop/gc/Cn@1"]["scalars"]
     rows = [
         ("Scalar values", number(inventory["scalars"])),
         ("Assigned (General_Category other than Cn)", number(inventory["scalars"] - cn)),
         ("Unassigned (Cn), matched by `unassigned`", number(cn)),
-        ("Noncharacters, part of Cn", number(features["prop/Noncharacter_Code_Point"]["scalars"])),
+        ("Noncharacters, part of Cn", number(features["prop/Noncharacter_Code_Point@1"]["scalars"])),
         ("`Class::Unassigned`: Cn without noncharacters", number(classes["class/Unassigned"]["scalars"])),
-        ("Private use (Co)", number(features["prop/gc/Co"]["scalars"])),
-        ("Format (Cf)", number(features["prop/gc/Cf"]["scalars"])),
-        ("Default_Ignorable_Code_Point", number(features["prop/Default_Ignorable_Code_Point"]["scalars"])),
+        ("Private use (Co)", number(features["prop/gc/Co@1"]["scalars"])),
+        ("Format (Cf)", number(features["prop/gc/Cf@1"]["scalars"])),
+        ("Default_Ignorable_Code_Point", number(features["prop/Default_Ignorable_Code_Point@1"]["scalars"])),
         (
             "General_Category values with scalars",
             f"{sum(1 for e in gc.values() if e['scalars'])} of {len(gc)}",

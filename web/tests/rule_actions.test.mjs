@@ -105,7 +105,7 @@ test("status lines use the same wording for every rule and example", async () =>
   }
 
   await session.selectExample("zwsp-inside-word");
-  const zwsp = ruleRows(session.getViewModel()).find((r) => r.id === "paste-debris");
+  const zwsp = ruleRows(session.getViewModel()).find((r) => r.id === "paste-debris@1");
   assert.equal(zwsp.repairNote, "Repair removes them.");
   assert.equal(zwsp.effectLine, "Repairs this text in 1 place.");
 
@@ -117,7 +117,7 @@ test("status lines use the same wording for every rule and example", async () =>
   check(latin, "emoji under Latin");
   assert.equal(latin.decision.kind, "refuse");
   assert.match(latin.policyPanel.repertoireEffectLine, /^Refuses this text in (1 place|\d+ places) outside the selected packs\.$/);
-  const emoji = ruleRows(latin).find((r) => r.id === "emoji");
+  const emoji = ruleRows(latin).find((r) => r.id === "emoji@1");
   assert.equal(emoji?.effectLine, "Permits these characters.");
   const any = await session.setRepertoireMode("unrestricted");
   assert.equal(any.decision.kind, "pass");

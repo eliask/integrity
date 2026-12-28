@@ -19,7 +19,7 @@ import { WASM } from "./wasm-variant.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const NAMES_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tp-policy-names-"));
-const NAMES_BIN = path.join(NAMES_DIR, "u18.bin");
+const NAMES_BIN = path.join(NAMES_DIR, "u18.0r1.bin");
 execFileSync(
   "uv",
   [
@@ -133,7 +133,7 @@ test("the panel label follows the rule map while the preset stays the starting p
   assert.equal(panel().applied.label, "Multiline prose, modified");
   assert.equal(panel().applied.labelNote, null);
   assert.equal(panel().fieldId, "prose");
-  assert.match(panel().policyString, /,line-end-whitespace=reject,/);
+  assert.match(panel().policyString, /,line-end-whitespace@1=reject,/);
 
   await session.setRuleAction("line-end-whitespace", "repair");
   assert.equal(panel().applied.label, "Multiline prose");
@@ -212,7 +212,7 @@ test("every invalid vector is refused, suspends checking, and Reset resumes it",
     // A link naming an edition this build lacks says which editions it has.
     assert.deepEqual(
       vm.policyPanel.linkError.editions,
-      name.startsWith("edition-unsupported") ? ["u18"] : null,
+      name.startsWith("edition-unsupported") ? ["u18.0r1"] : null,
       name,
     );
     assert.equal(vm.decision.heading, "Not checked", name);

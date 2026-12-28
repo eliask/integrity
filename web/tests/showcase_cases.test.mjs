@@ -173,7 +173,7 @@ test("parseDebuggerFragment handles empty, cases, unknown cases, and policy stri
   const short = "label:greek-text+latin-text:graphemes=..80";
   assert.equal(parseDebuggerFragment(short).kind, "policy");
   assert.equal(parseDebuggerFragment(short).policyString, short);
-  const pinned = "tp1:u18:any:4e5e1ce7bcbba987";
+  const pinned = "tp1:u18.0r1:any:b921ef82f5c87359";
   assert.equal(parseDebuggerFragment(pinned).kind, "policy");
   assert.equal(parseDebuggerFragment(pinned).policyString, pinned);
   assert.equal(getShowcaseCase("nonexistent"), null);

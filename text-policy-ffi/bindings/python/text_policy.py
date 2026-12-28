@@ -994,7 +994,7 @@ class Review:
 
     outcome: ReviewOutcome
     classes: list[ReviewClass]
-    classification: Literal["review"]
+    classification: Literal["review@1"]
     counts: Counts
     edition: dict[str, str]
     format: str
@@ -1014,7 +1014,7 @@ class InvalidReview:
     subsequence, and the `medium` and `format` of the review."""
 
     outcome: ClassVar[ReviewOutcome] = ReviewOutcome.INVALID_ENCODING
-    classification: Literal["review"]
+    classification: Literal["review@1"]
     edition: dict[str, str]
     error: Literal["invalid_utf8", "unpaired_high_surrogate", "unpaired_low_surrogate", "odd_utf16_byte_length"]
     format: str
@@ -2136,7 +2136,7 @@ class Policy:
         encoding: str | int | None = None,
     ) -> Cleaned | MalformedInput:
         """Experimental: run `recipe`, a recipe's text form such as
-        `"tx-experimental-1:u18:remove=U+0003"`, over a `str` or encoded
+        `"tx-experimental-1:u18.0r1:remove=U+0003"`, over a `str` or encoded
         bytes, then admit the whole proposed text under this policy.
 
         Returns `Cleaned`, whose `admission` is `Accepted` or `Refused` as `admit` gives them,
@@ -2370,7 +2370,7 @@ def transform(
     lib_path: str | os.PathLike[str] | None = None,
 ) -> Transformed | MalformedInput:
     """Experimental: run `recipe`, a recipe's text form such as
-    `"tx-experimental-1:u18:remove=U+0003"`, over a `str` or encoded bytes,
+    `"tx-experimental-1:u18.0r1:remove=U+0003"`, over a `str` or encoded bytes,
     with no policy.
 
     Returns `Transformed`, whose `proposed` text is no accepted text: admit it, or use

@@ -8,7 +8,7 @@ import { buildSourceMap, stringToUtf16Units } from "../debugger/source-map.mjs";
 import { createSpecimen } from "../shared/specimen.mjs";
 import { createInitialState } from "../debugger/state.mjs";
 
-const EDITION = "u18";
+const EDITION = "u18.0r1";
 /** The reader's own step: these texts come with no field refusal, so nothing is suggested. */
 const STEPS = Object.freeze(["controls"]);
 

@@ -226,15 +226,27 @@ export function createDebuggerSession(options = {}) {
   // The caps of every evaluation: those the engine announces.
   const coreOptions = () => options.coreOptionsOverride ?? capabilities.core_options;
 
+  const resolveCatalogueId = (list, id) => {
+    if (!id || id === NO_FIELD) return id;
+    const exact = list.find((entry) => entry.id === id);
+    if (exact) return exact.id;
+    const family = id.split("@")[0];
+    return list.find((entry) => entry.id.split("@")[0] === family)?.id ?? id;
+  };
+
   /**
    * The action of every catalogue rule when a policy starts from the preset; with no field, every
    * rule permits.
    */
   const presetRules = (presetId) => {
-    const preset =
+    const resolved =
       presetId === NO_FIELD
+        ? NO_FIELD
+        : resolveCatalogueId(capabilities.catalogue.presets, presetId);
+    const preset =
+      resolved === NO_FIELD
         ? { expansion: {} }
-        : capabilities.catalogue.presets.find((p) => p.id === presetId);
+        : capabilities.catalogue.presets.find((p) => p.id === resolved);
     if (!preset) return null;
     const rules = {};
     for (const rule of capabilities.catalogue.rules) {
@@ -313,7 +325,11 @@ export function createDebuggerSession(options = {}) {
         if (action !== presetAction) ruleOverrides[ruleId] = action;
       }
       if (!best || Object.keys(ruleOverrides).length < Object.keys(best.ruleOverrides).length) {
-        best = { baseFieldId: presetId, baseRules, ruleOverrides };
+        best = {
+          baseFieldId: presetId === NO_FIELD ? NO_FIELD : presetId.split("@")[0],
+          baseRules,
+          ruleOverrides,
+        };
       }
     }
     return {
@@ -955,7 +971,7 @@ export function createDebuggerSession(options = {}) {
       }
       const existing = state.repertoire?.packs ?? [];
       const defaultPack =
-        packs.find((p) => p.id === "latin-text")?.id ?? packs[0]?.id ?? null;
+        packs.find((p) => p.id === "latin-text@1")?.id ?? packs[0]?.id ?? null;
       const nextPacks =
         existing.length > 0 ? existing : defaultPack ? [defaultPack] : [];
       if (nextPacks.length === 0) {
@@ -979,12 +995,15 @@ export function createDebuggerSession(options = {}) {
 
     async togglePack(packId, checked) {
       policyEdits += 1;
+      const resolvedPackId = capabilities
+        ? resolveCatalogueId(capabilities.catalogue.packs, packId)
+        : packId;
       const current = Array.isArray(state.repertoire?.packs)
         ? state.repertoire.packs
         : [];
       const nextSet = new Set(current);
-      if (checked) nextSet.add(packId);
-      else nextSet.delete(packId);
+      if (checked) nextSet.add(resolvedPackId);
+      else nextSet.delete(resolvedPackId);
       const nextPacks = [...nextSet];
       if (nextPacks.length === 0) {
         dispatch({
@@ -1020,10 +1039,13 @@ export function createDebuggerSession(options = {}) {
     async setRuleAction(ruleId, nextAction) {
       policyEdits += 1;
       const evalSeq = state.evalSeq + 1;
+      const resolvedRuleId = capabilities
+        ? resolveCatalogueId(capabilities.catalogue.rules, ruleId)
+        : ruleId;
       dispatch({
         type: "POLICY_RULE_CHANGED",
         evalSeq,
-        ruleId,
+        ruleId: resolvedRuleId,
         nextAction,
       });
       if (state.policyDraftError) {

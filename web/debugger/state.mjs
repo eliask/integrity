@@ -46,15 +46,28 @@ const NO_RESTRICTIONS_LABEL = "No field restrictions";
  */
 function readerPolicyLabel(label, state) {
   let text = label;
-  const ruleIds = Object.keys(state.catalogueRules ?? {}).sort((a, b) => b.length - a.length);
-  for (const ruleId of ruleIds) {
-    text = text.split(ruleId).join(presentRule(ruleId, state.catalogueRules).name);
+  const replacements = [];
+  for (const ruleId of Object.keys(state.catalogueRules ?? {})) {
+    const name = presentRule(ruleId, state.catalogueRules).name;
+    replacements.push([ruleId, name]);
+    const family = ruleId.split("@")[0];
+    if (family !== ruleId) replacements.push([family, name]);
   }
   for (const fieldId of Object.keys(state.catalogueFields ?? {})) {
-    text = text.split(fieldId).join(presentFieldProfile(fieldId, state.catalogueFields).name);
+    const name = presentFieldProfile(fieldId, state.catalogueFields).name;
+    replacements.push([fieldId, name]);
+    const family = fieldId.split("@")[0];
+    if (family !== fieldId) replacements.push([family, name]);
   }
   for (const packId of Object.keys(state.cataloguePacks ?? {})) {
-    text = text.split(packId).join(presentPack(packId, state.cataloguePacks).shortLabel);
+    const name = presentPack(packId, state.cataloguePacks).shortLabel;
+    replacements.push([packId, name]);
+    const family = packId.split("@")[0];
+    if (family !== packId) replacements.push([family, name]);
+  }
+  replacements.sort((a, b) => b[0].length - a[0].length);
+  for (const [key, value] of replacements) {
+    text = text.split(key).join(value);
   }
   return text;
 }
@@ -78,11 +91,11 @@ const KIND_PRIORITY = Object.freeze({
 
 // Rules whose characters the page describes by their general category.
 const CATEGORY_RULES = new Set([
-  "private-use",
-  "unassigned",
-  "detached-marks",
-  "excessive-marks",
-  "nonstandard-separators",
+  "private-use@1",
+  "unassigned@1",
+  "detached-marks@1",
+  "excessive-marks@1",
+  "nonstandard-separators@1",
 ]);
 
 const SMALL_NUMBER_WORDS = Object.freeze({
@@ -1215,7 +1228,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
           : info.codePointHex;
 
     const isMixedScriptWord =
-      seed.matchingRuleIds.includes("mixed-script-words") || Boolean(seed.reviewMixedScript);
+      seed.matchingRuleIds.includes("mixed-script-words@1") || Boolean(seed.reviewMixedScript);
     const showScript = isMixedScriptWord || seed.refusalKind === "repertoire";
     const showCategory = seed.matchingRuleIds.some(
       (rid) => CATEGORY_RULES.has(rid) || rid.startsWith("controls"),
@@ -1248,7 +1261,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
 
     let graphemeSummary = seed.extraSummary ?? null;
 
-    if (seed.repairRuleId === "non-nfc") {
+    if (seed.repairRuleId === "non-nfc@1") {
       label = seed.kind === "refuse" ? "Decomposed accent" : "Decomposed accent";
       token = "NFD";
       const composed = sliceAcceptedUtf8Span(state.acceptedText, seed.finalSurvival);
@@ -1257,9 +1270,9 @@ function buildMarkers({ state, repairs, sourceMap }) {
         const composedCp = composed.codePointAt(0);
         graphemeSummary = `One displayed character, ${countWord} code points; the policy combines these into ${composed} (${formatCodePointHex(composedCp)}).`;
       } else {
-        graphemeSummary = `One displayed character, ${countWord} code points; combined by ${presentRule("non-nfc", state.catalogueRules).name}.`;
+        graphemeSummary = `One displayed character, ${countWord} code points; combined by ${presentRule("non-nfc@1", state.catalogueRules).name}.`;
       }
-    } else if (seed.repairRuleId === "cr" || info.codePoint === 0x000d) {
+    } else if (seed.repairRuleId === "cr@1" || info.codePoint === 0x000d) {
       if (rawSlice === "\r\n") {
         label = "Windows line ending (CRLF)";
         token = "CRLF";
@@ -1290,7 +1303,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
     } else if (seed.kind === "repair") {
       if (graphemeSummary) {
         policyEffectSentence = graphemeSummary;
-      } else if (seed.repairRuleId === "cr") {
+      } else if (seed.repairRuleId === "cr@1") {
         policyEffectSentence = `Standardized to an ordinary line break (LF) by ${repairRuleTitle}.`;
       } else {
         policyEffectSentence = repairRuleTitle
@@ -1345,8 +1358,8 @@ function buildMarkers({ state, repairs, sourceMap }) {
       details.constituents.length > 1 &&
       !seed.isFoldedCluster &&
       !isMixedScriptWord &&
-      seed.repairRuleId !== "non-nfc" &&
-      seed.repairRuleId !== "cr" &&
+      seed.repairRuleId !== "non-nfc@1" &&
+      seed.repairRuleId !== "cr@1" &&
       info.codePoint !== 0x000d;
     if (canDescribeCluster) {
       const clusterDesc = describeMultiScalarCluster(details.constituents, rawSlice);
@@ -1699,7 +1712,7 @@ function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sou
     const m = markers[0];
     if (m.graphemeSummary) {
       summary = m.graphemeSummary;
-    } else if (m.repairRuleId === "cr") {
+    } else if (m.repairRuleId === "cr@1") {
       summary = `Converted ${m.token} to a standard line feed (LF).`;
     } else {
       summary =
@@ -1839,11 +1852,11 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   const rawFieldOrder =
     state.catalogueFieldOrder.length > 0
       ? state.catalogueFieldOrder
-      : ["prose", "label"];
+      : ["prose@1", "label@1"];
   const orderedFieldIds = [
     "none",
-    ...["prose", "label"].filter((id) => rawFieldOrder.includes(id)),
-    ...rawFieldOrder.filter((id) => id !== "prose" && id !== "label"),
+    ...["prose@1", "label@1"].filter((id) => rawFieldOrder.includes(id)),
+    ...rawFieldOrder.filter((id) => id !== "prose@1" && id !== "label@1"),
   ];
   const fields = Object.freeze(
     orderedFieldIds.map((fid) => {
@@ -1856,7 +1869,10 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
         docTarget: f.docTarget,
         examples: buildRuleExamplesVm(f.examples),
         // A link the engine refused applies no policy, so no profile is the one in force.
-        selected: fid === activeFieldId && !state.policyLinkError,
+        selected:
+          (fid === activeFieldId ||
+            (fid !== "none" && fid.split("@")[0] === activeFieldId)) &&
+          !state.policyLinkError,
       });
     }),
   );
@@ -1866,10 +1882,10 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       ? state.cataloguePackOrder
       : Object.keys(state.cataloguePacks);
   const preferredPackOrder = [
-    "latin-text",
-    "greek-text",
-    "cyrillic-text",
-    "east-asian-text",
+    "latin-text@1",
+    "greek-text@1",
+    "cyrillic-text@1",
+    "east-asian-text@1",
   ];
   const orderedPackIds = [
     ...preferredPackOrder.filter((id) => rawPackOrder.includes(id)),
@@ -1935,8 +1951,8 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     const anatItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
     if (anatItems.some((it) => it.changes_under_nfc)) {
       const nfcAct =
-        state.ruleOverrides["non-nfc"] ?? state.baseRules["non-nfc"] ?? "permit";
-      if (nfcAct === "repair") observedRelevantRules.add("non-nfc");
+        state.ruleOverrides["non-nfc@1"] ?? state.baseRules["non-nfc@1"] ?? "permit";
+      if (nfcAct === "repair") observedRelevantRules.add("non-nfc@1");
     }
   }
 

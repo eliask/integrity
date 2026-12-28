@@ -25,7 +25,7 @@ import precis  # noqa: E402
 import ucd18   # noqa: E402
 import uts39   # noqa: E402
 
-EDITION = "u18"
+EDITION = "u18.0r1"
 
 
 def count_spans(cps: list[int]) -> int:

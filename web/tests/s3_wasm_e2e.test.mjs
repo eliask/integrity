@@ -46,7 +46,7 @@ const SIMD_BYTES = fs.readFileSync(SIMD_WASM);
 const servedModule = (url) => (String(url).endsWith("_simd.wasm") ? SIMD_BYTES : BASELINE_BYTES);
 const WASM_SHA256 = crypto.createHash("sha256").update(WASM_BYTES).digest("hex");
 const TEST_BUILD_ID = "a".repeat(64);
-const EDITION_ID = "u18";
+const EDITION_ID = "u18.0r1";
 
 function instantiateFixture(id, override = {}) {
   const f = FIXTURES.get(id);
@@ -148,7 +148,7 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", as
   const catalogue = bridge.getCatalogue();
   assert.ok(Array.isArray(catalogue.presets) && catalogue.presets.length >= 2);
   for (const preset of catalogue.presets) {
-    assert.equal(preset.bom, preset.id === "source" ? "strip" : "text", preset.id);
+    assert.equal(preset.bom, preset.id === "source@1" ? "strip" : "text", preset.id);
   }
   assert.ok(Array.isArray(catalogue.packs) && catalogue.packs.length >= 4);
   assert.ok(Array.isArray(catalogue.rules) && catalogue.rules.length >= 20);
@@ -325,7 +325,7 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
     assert.equal(refusal.at.stage, "candidate");
     assert.deepEqual(
       refusal.violations.map((v) => v.reason.rule),
-      ["bidi-controls", "invisibles"],
+      ["bidi-controls@1", "invisibles@1"],
     );
     assert.equal(refusal.total, 2);
     assert.equal(refusal.truncated, false);

@@ -615,7 +615,7 @@ export interface MalformedInput {
 /** Experimental: a completed `review` review. */
 export interface Review {
   classes: ReviewClass[];
-  classification: "review";
+  classification: "review@1";
   counts: Counts;
   edition: { digest: string; id: string };
   format: string;
@@ -631,7 +631,7 @@ export interface Review {
 
 /** Experimental: a review of an input malformed in its encoding, so nothing was classified. */
 export interface InvalidReview {
-  classification: "review";
+  classification: "review@1";
   edition: { digest: string; id: string };
   error: InvalidEncodingReason["error"];
   format: string;

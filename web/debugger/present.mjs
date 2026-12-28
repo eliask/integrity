@@ -229,15 +229,15 @@ export const SPECIAL_SCALARS = Object.freeze({
 });
 
 export const REPAIR_RULE_BY_SCALAR = Object.freeze({
-  0x000d: "cr",
-  0x00a0: "space-variants",
-  0x00ad: "soft-hyphens",
-  0x200b: "paste-debris",
-  0x200e: "direction-marks",
-  0x200f: "direction-marks",
-  0x061c: "direction-marks",
-  0x2060: "paste-debris",
-  0xfeff: "paste-debris",
+  0x000d: "cr@1",
+  0x00a0: "space-variants@1",
+  0x00ad: "soft-hyphens@1",
+  0x200b: "paste-debris@1",
+  0x200e: "direction-marks@1",
+  0x200f: "direction-marks@1",
+  0x061c: "direction-marks@1",
+  0x2060: "paste-debris@1",
+  0xfeff: "paste-debris@1",
 });
 
 const COMBINING_MARK_RE = /^\p{M}$/u;
@@ -341,9 +341,22 @@ export function overrideDisplaySentence(afterText) {
   return `Stored as "${quoted(stored)}${cut}", but most viewers display it as "${cut}${quoted(displayed)}".`;
 }
 
+function lookupByFamily(map, id) {
+  if (!map || id == null) return null;
+  if (Object.hasOwn(map, id)) return map[id];
+  const family = String(id).split("@")[0];
+  for (const [key, value] of Object.entries(map)) {
+    if (key.split("@")[0] === family) return value;
+  }
+  return null;
+}
+
 export function presentFieldProfile(fieldId, catalogueFields = null) {
-  const entry = catalogueFields?.[fieldId] ?? null;
-  const fallback = FIELD_TITLES_FALLBACK[fieldId] ?? null;
+  const entry = lookupByFamily(catalogueFields, fieldId);
+  const fallback =
+    FIELD_TITLES_FALLBACK[fieldId] ??
+    FIELD_TITLES_FALLBACK[String(fieldId ?? "").split("@")[0]] ??
+    null;
   if (entry) {
     return Object.freeze({
       id: fieldId,
@@ -376,7 +389,7 @@ export function presentFieldProfile(fieldId, catalogueFields = null) {
 }
 
 export function presentPack(packId, cataloguePacks = null) {
-  const entry = cataloguePacks?.[packId] ?? null;
+  const entry = lookupByFamily(cataloguePacks, packId);
   if (entry) {
     return Object.freeze({
       id: packId,
@@ -402,7 +415,7 @@ export function presentPack(packId, cataloguePacks = null) {
 
 /** The catalogue is the only source of rule text, so an unknown rule is an error, not a guess. */
 export function presentRule(ruleId, catalogueRules) {
-  const entry = catalogueRules?.[ruleId];
+  const entry = lookupByFamily(catalogueRules, ruleId);
   if (!entry) {
     throw new Error(`No catalogue entry for rule ${String(ruleId)}`);
   }
@@ -435,8 +448,11 @@ export function formatActionLabel(action) {
  */
 export function cliPolicyArgument(policy, catalogueFields) {
   if (!policy?.pinned) return null;
+  const isPreset = Object.keys(catalogueFields ?? {}).some(
+    (id) => id === policy.label || id.split("@")[0] === policy.label,
+  );
   const unmodified =
-    Object.hasOwn(catalogueFields ?? {}, policy.label) &&
+    isPreset &&
     policy.repertoire?.mode !== "packs" &&
     Object.values(policy.limits ?? {}).every((bounds) => bounds?.min == null && bounds?.max == null);
   return unmodified ? `--policy ${policy.label}` : `--policy-string '${policy.pinned}'`;
@@ -1171,7 +1187,7 @@ export function presentRefusalExplanation({
       orderNote: null,
     };
   }
-  if (ruleId === "emoji") {
+  if (ruleId === "emoji@1") {
     const rule = presentRule(ruleId, catalogueRules);
     let subject;
     if (markerToken && markerLabel && markerToken !== markerLabel) {
@@ -1188,7 +1204,7 @@ export function presentRefusalExplanation({
       orderNote: null,
     };
   }
-  if (ruleId === "excessive-marks") {
+  if (ruleId === "excessive-marks@1") {
     const rule = presentRule(ruleId, catalogueRules);
     if (foldedCluster && foldedCluster.foldKind === "combining") {
       const countText = foldedCluster.markCount.toLocaleString("en-US");
@@ -1213,7 +1229,7 @@ export function presentRefusalExplanation({
       orderNote: null,
     };
   }
-  if (ruleId === "mixed-script-words") {
+  if (ruleId === "mixed-script-words@1") {
     const rule = presentRule(ruleId, catalogueRules);
     const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
     // The engine names the odd letter, its scripts and the word's script.
@@ -1276,19 +1292,19 @@ export function presentRefusalExplanation({
       orderNote: null,
     };
   }
-  if (ruleId === "line-breaks") {
+  if (ruleId === "line-breaks@1") {
     return {
       headline: `A line break is not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
     };
   }
-  if (ruleId === "repeated-spaces") {
+  if (ruleId === "repeated-spaces@1") {
     return {
       headline: `Two or more spaces in a row are not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
     };
   }
-  if (ruleId === "blank") {
+  if (ruleId === "blank@1") {
     return {
       headline: `Text made only of blank characters is not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
@@ -1487,7 +1503,7 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
       !m.isFoldedCluster &&
       m.token !== "CRLF" &&
       !m.hiddenTagCount &&
-      !m.matchingRuleIds?.includes("mixed-script-words");
+      !m.matchingRuleIds?.includes("mixed-script-words@1");
     if (explodeCluster) {
       for (const c of m.constituents) {
         if (segments.length >= 64) break;

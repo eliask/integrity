@@ -21,7 +21,7 @@
  * The Unicode edition every check uses. The packaged engine is built with only this edition
  * (EDITION_FEATURES in scripts/build-extension.py).
  */
-export const EDITION = "u18";
+export const EDITION = "u18.0r1";
 /** The inspection result format this inspector reads; it refuses a binding that reads another. */
 export const INSPECTION_FORMAT = "inspection-experimental-3";
 /** Longest text checked, in UTF-16 code units: 1 MiB of UTF-16 storage. */
@@ -91,7 +91,7 @@ export function createInspector(tp, options = {}) {
       return counted;
     }
     const facts = counted.value;
-    const whiteSpace = facts.features.find((entry) => entry.feature === "prop/White_Space")?.count ?? 0;
+    const whiteSpace = facts.features.find((entry) => entry.feature === "prop/White_Space@1")?.count ?? 0;
     return {
       value: {
         scripts: facts.scripts.map((entry) => ({ scripts: entry.scripts.map((script) => script.name), scalars: entry.scalars })),
