@@ -897,9 +897,9 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     assert_eq!(
         text(&human),
         "<stdin>: review recommended: 2 warning locations\n\
-         <stdin>:2:1: warning[review:escape]: U+001B ESCAPE (1 location)\n\
+         <stdin>:2:1: warning[escape]: U+001B ESCAPE (1 location)\n\
          \x20 what to do: Remove the escape character before pasting the text into a terminal. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.\n\
-         <stdin>:2:2: warning[review:direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (1 location)\n\
+         <stdin>:2:2: warning[direction-override]: U+202E RIGHT-TO-LEFT OVERRIDE (1 location)\n\
          \x20 what to do: Remove it. The text then displays in the order it is stored. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.\n"
     );
     let clear = pipe(&[], b"plain text\n");
@@ -4307,7 +4307,7 @@ fn hidden_tag_text_is_labelled_for_people_and_left_out_of_annotations() {
     let report = pipe(&["-"], input);
     assert!(
         text(&report).contains(
-            "<stdin>:1:4: warning[review:tag-payload]: 3 hidden tag letters; hidden text (do not follow): \
+            "<stdin>:1:4: warning[tag-payload]: 3 hidden tag letters; hidden text (do not follow): \
              \"SYS\" (1 location)\n"
         ),
         "{}",
@@ -4316,7 +4316,7 @@ fn hidden_tag_text_is_labelled_for_people_and_left_out_of_annotations() {
     let github = pipe(&["--format", "github", "-"], input);
     assert_eq!(
         text(&github),
-        "::warning file=<stdin>,line=1,col=4,title=review%3Atag-payload::3 hidden tag letters (decoded in \
+        "::warning file=<stdin>,line=1,col=4,title=tag-payload::3 hidden tag letters (decoded in \
          the text report and the JSON tags.text field)\n"
     );
     let json = Json::parse(&pipe(&["--format", "json", "-"], input).stdout);
@@ -4443,7 +4443,7 @@ fn reports_group_what_repeats_and_list_every_limit() {
     let positions: Vec<&str> = text(&ordered)
         .lines()
         .filter_map(|line| line.strip_prefix("<stdin>:"))
-        .filter_map(|line| line.split_once(": warning[review:direction-override]"))
+        .filter_map(|line| line.split_once(": warning[direction-override]"))
         .map(|(at, _)| at)
         .collect();
     assert_eq!(positions, ["1:2", "1:3", "1:6", "2:5"]);
@@ -5978,7 +5978,7 @@ fn a_byte_order_mark_before_a_shebang_is_never_read_as_the_signature() {
     let inspected = pipe(&["-"], input);
     assert_eq!(inspected.status.code(), Some(1));
     assert!(
-        text(&inspected).contains("warning[review:bom-before-shebang]"),
+        text(&inspected).contains("warning[bom-before-shebang]"),
         "{}",
         shown(&inspected)
     );
@@ -6668,7 +6668,7 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     assert_eq!(results[0].field("level").text(), "error");
     assert_eq!(
         results[0].field("message").field("text").text(),
-        "U+202E RIGHT-TO-LEFT OVERRIDE (also invisibles@1)"
+        "U+202E RIGHT-TO-LEFT OVERRIDE (also invisibles)"
     );
     let location = &results[0].field("locations").list()[0].field("physicalLocation");
     assert_eq!(
@@ -6989,7 +6989,7 @@ fn messages_name_what_they_mean_in_one_form() {
     let error = |args: &[&str]| String::from_utf8(run(args, b"").stderr).unwrap();
     // A kind line names each character of its kind.
     assert!(text(&run(&["pdf.txt"], b"")).contains(
-        "pdf.txt:1:2: warning[review:control]: U+0003 END OF TEXT, also U+000C FORM FEED (FF) (2 locations)\n"
+        "pdf.txt:1:2: warning[control]: U+0003 END OF TEXT, also U+000C FORM FEED (FF) (2 locations)\n"
     ));
     assert!(
         error(&["-qh"]).contains("short options do not combine; give each on its own, as -q -h")
@@ -7746,7 +7746,7 @@ fn a_suggested_command_repeats_the_input_options() {
 fn c1_controls_name_code_page_readings_and_manual_commands() {
     let input = "Syst\u{008A}me International d'Unit\u{0082}s\n";
     let review = text(&pipe(&["-"], input.as_bytes())).to_owned();
-    assert!(review.contains("warning[review:c1-control]:"), "{review}");
+    assert!(review.contains("warning[c1-control]:"), "{review}");
     assert!(
         review.contains("U+0082 is U+201A SINGLE LOW-9 QUOTATION MARK in Windows-1252 and U+00E9 LATIN SMALL LETTER E WITH ACUTE in code page 850"),
         "{review}"
@@ -7874,7 +7874,7 @@ fn quiet_batch_text_omits_only_clean_inputs() {
 fn replacement_character_warns_with_recovery_advice() {
     let report = text(&pipe(&["-"], "caf\u{FFFD}\n".as_bytes())).to_owned();
     assert!(
-        report.contains("warning[review:replacement-character]: U+FFFD REPLACEMENT CHARACTER"),
+        report.contains("warning[replacement-character]: U+FFFD REPLACEMENT CHARACTER"),
         "{report}"
     );
     assert!(report.contains("original character is lost"), "{report}");
@@ -8014,7 +8014,7 @@ fn policy_pass_and_refusal_carry_review_note_with_reasons_in_json_jsonl_and_sari
     assert_eq!(sarif_res.field("level").text(), "note");
     assert!(
         sarif_res.field("message").field("text").text().contains(
-            "the review warns about 2 places (review:mixed-script-word: 1, review:replacement-character: 1; \
+            "the review warns about 2 places (mixed-script-word: 1, replacement-character: 1; \
                  run text-inspect warn.txt)"
         ),
         "{}",
@@ -8500,7 +8500,7 @@ fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
     assert!(win_m.contains("1 LF line ending on line 11"), "{win_m}");
     let win_m_det = text(&run(&["--detail", "win-mixed.ini"])).to_owned();
     assert!(
-        win_m_det.contains("win-mixed.ini:11: note[review:line-ending]: LF line ending"),
+        win_m_det.contains("win-mixed.ini:11: note[line-ending]: LF line ending"),
         "{win_m_det}"
     );
 
@@ -8511,11 +8511,11 @@ fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
     );
     let win_r_det = text(&run(&["--detail", "win-ranges.ini"])).to_owned();
     assert!(
-        win_r_det.contains("win-ranges.ini:3: note[review:line-ending]: LF line ending"),
+        win_r_det.contains("win-ranges.ini:3: note[line-ending]: LF line ending"),
         "{win_r_det}"
     );
     assert!(
-        win_r_det.contains("win-ranges.ini:7-9: note[review:line-ending]: LF line endings"),
+        win_r_det.contains("win-ranges.ini:7-9: note[line-ending]: LF line endings"),
         "{win_r_det}"
     );
 
@@ -8593,11 +8593,8 @@ fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
     assert!(reg2.get("startColumn").is_none(), "{reg2:?}");
 
     let gh = text(&run(&["--format", "github", "win-ranges.ini"])).to_owned();
-    assert!(gh.contains(",line=3,title=review%3Aline-ending::"), "{gh}");
-    assert!(
-        gh.contains(",line=7,endLine=9,title=review%3Aline-ending::"),
-        "{gh}"
-    );
+    assert!(gh.contains(",line=3,title=line-ending::"), "{gh}");
+    assert!(gh.contains(",line=7,endLine=9,title=line-ending::"), "{gh}");
     assert!(!gh.contains(",col="), "{gh}");
 
     let _ = std::fs::remove_dir_all(dir);

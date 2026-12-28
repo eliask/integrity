@@ -4001,7 +4001,14 @@ pub(super) fn admission(
                         },
                         &match (args.format, group.reasons.get(1..)) {
                             (Format::Sarif, Some(rest)) if !rest.is_empty() => {
-                                format!("{} (also {})", group.message, rest.join(", "))
+                                format!(
+                                    "{} (also {})",
+                                    group.message,
+                                    rest.iter()
+                                        .map(|id| diagnostic::shown_id(id))
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                )
                             }
                             _ => group.message.clone(),
                         },
@@ -4185,7 +4192,7 @@ pub(super) fn admission(
                 } => {
                     let breakdown = reasons
                         .iter()
-                        .map(|(id, count)| format!("{id}: {count}"))
+                        .map(|(id, count)| format!("{}: {count}", diagnostic::shown_id(id)))
                         .collect::<Vec<_>>()
                         .join(", ");
                     format!(

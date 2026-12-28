@@ -873,7 +873,7 @@ export function describeMultiScalarCluster(constituents, rawSlice = "") {
       const label =
         partNames.length >= 2 && partNames.length <= 4
           ? `Emoji sequence (${partNames.join(", ")})`
-          : `Emoji sequence (${zwjCount} ${zwjCount === 1 ? "review:joiner" : "joiners"})`;
+          : `Emoji sequence (${zwjCount} ${zwjCount === 1 ? "joiner" : "joiners"})`;
       return Object.freeze({
         label,
         shortLabel: "Emoji sequence",

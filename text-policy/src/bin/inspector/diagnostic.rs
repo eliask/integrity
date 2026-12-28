@@ -932,6 +932,40 @@ pub(super) fn github_name(name: &[u8]) -> String {
     out
 }
 
+/// An ID as a person reads it: the family name, without the `review:` namespace or an `@N`
+/// version. A report holds one version per family, so the bare name is unambiguous; machine
+/// output (JSON, JSONL, a SARIF `ruleId`) keeps the exact ID.
+pub(super) fn shown_id(id: &str) -> &str {
+    let id = id.strip_prefix("review:").unwrap_or(id);
+    match id.rsplit_once('@') {
+        Some((family, version))
+            if !family.is_empty()
+                && !version.is_empty()
+                && version.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            family
+        }
+        _ => id,
+    }
+}
+
+/// [`shown_id`] for each ID of a list separated by `, ` or ` `.
+pub(super) fn shown_ids(ids: &str) -> String {
+    let mut out = String::with_capacity(ids.len());
+    let mut word = String::new();
+    for c in ids.chars() {
+        if c == ' ' || c == ',' {
+            out.push_str(shown_id(&word));
+            word.clear();
+            out.push(c);
+        } else {
+            word.push(c);
+        }
+    }
+    out.push_str(shown_id(&word));
+    out
+}
+
 /// How a diagnostic line is written.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Style {
@@ -964,7 +998,7 @@ pub(super) fn line(
             }
             out.write_str(": ")?;
             paint(out, style == Style::Colour, colour(severity), severity)?;
-            writeln!(out, "[{id}]: {message}")
+            writeln!(out, "[{}]: {message}", shown_ids(id))
         }
         Style::Sarif => sarif_result(out, name, severity, position, id, message),
         Style::Github => {
@@ -974,7 +1008,7 @@ pub(super) fn line(
                 write!(out, ",line={line},col={column}")?;
             }
             out.write_str(",title=")?;
-            github_property(out, id)?;
+            github_property(out, &shown_ids(id))?;
             out.write_str("::")?;
             github_data(out, message)?;
             out.write_char('\n')
@@ -1043,7 +1077,7 @@ pub(super) fn text_line_range(
         write!(out, ":{start_line}-{end_line}: ")?;
     }
     paint(out, style == Style::Colour, colour(severity), severity)?;
-    writeln!(out, "[{id}]: {message}")
+    writeln!(out, "[{}]: {message}", shown_ids(id))
 }
 
 /// One GitHub workflow command line for a 1-based line or inclusive line range without a column.
@@ -1063,7 +1097,7 @@ pub(super) fn github_line_range(
         write!(out, ",endLine={end_line}")?;
     }
     out.write_str(",title=")?;
-    github_property(out, id)?;
+    github_property(out, &shown_ids(id))?;
     out.write_str("::")?;
     github_data(out, message)?;
     out.write_char('\n')
