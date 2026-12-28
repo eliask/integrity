@@ -649,6 +649,34 @@ ReviewReason = TypedDict(
 """A nonempty primary reason of a review, with the English `label` every client shows."""
 
 
+class ReviewLayoutDeparture(TypedDict):
+    """One contiguous 1-based inclusive range of lines departing from a layout convention."""
+
+    end_line: int
+    start_line: int
+
+
+class KeptReviewLayoutDepartures(TypedDict):
+    """The first contiguous departing line ranges, with the exact total of departing lines."""
+
+    items: list[ReviewLayoutDeparture]
+    total: int
+    truncated: bool
+
+
+class ReviewLayoutConvention(TypedDict):
+    """Summary of one repetitive layout convention, with exact counts and kept departures."""
+
+    departures: KeptReviewLayoutDepartures
+    kind: Literal["crlf-line-endings", "structural-tabs", "repeated-spaces"]
+    label: str
+    locations: int
+    matching_lines: int
+    reason: str
+    total_lines: int
+    uniform: bool
+
+
 class ReviewRule(TypedDict):
     """A rule's raw matches in a review, several of which can fall on one location."""
 
@@ -971,6 +999,7 @@ class Review:
     edition: dict[str, str]
     format: str
     ingress: Ingress
+    layout_conventions: list[ReviewLayoutConvention]
     locations: KeptReviewLocations
     medium: Literal["file", "string"]
     reasons: list[ReviewReason]

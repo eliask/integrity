@@ -885,3 +885,65 @@ fn wide_queue_flush_clamps_watermark_and_sorts_before_merging() {
     assert!(nfc.secondary().contains(Reason::RepeatedSpaces));
     assert!(nfc.rules().iter().any(|r| r == RuleId::REPEATED_SPACES_V1));
 }
+
+#[test]
+fn chunk_invariance_layout_conventions() {
+    let crlf_uniform = "key = val\r\n".repeat(12);
+    let crlf_mixed = format!(
+        "{}\n{}\n{}",
+        "a = 1\r\n".repeat(5),
+        "b = 2\r\n".repeat(5),
+        "c = 3\r\n".repeat(4)
+    );
+    let tsv = format!("# hdr\n# cmt\n{}", "en\tITEM\tvalue\n".repeat(12));
+    let aligned_py = format!("MAP = {{\n{}}}\n", "    'k':  1,  # ok\n".repeat(12));
+    let eighth_lines = [1u64, 3, 5, 7, 9, 11, 13, 15, 16, 17, 18, 20];
+    let crlf_eighth = (1..=80u64)
+        .map(|i| {
+            if eighth_lines.contains(&i) {
+                format!("k{i}=v\n")
+            } else {
+                format!("k{i}=v\r\n")
+            }
+        })
+        .collect::<String>();
+    let tsv_eighth = (1..=80u64)
+        .map(|i| {
+            if eighth_lines.contains(&i) {
+                format!("# h{i}\n")
+            } else {
+                format!("a\tb{i}\tc\n")
+            }
+        })
+        .collect::<String>();
+    for (label, text) in [
+        ("lc_crlf_uniform", crlf_uniform.as_str()),
+        ("lc_crlf_mixed", crlf_mixed.as_str()),
+        ("lc_crlf_eighth", crlf_eighth.as_str()),
+        ("lc_tsv", tsv.as_str()),
+        ("lc_tsv_eighth", tsv_eighth.as_str()),
+        ("lc_aligned_py", aligned_py.as_str()),
+    ] {
+        assert_utf8_chunk_invariant(label, text, Medium::File, 64);
+        assert_utf8_chunk_invariant(label, text, Medium::File, 0);
+    }
+}
+
+#[test]
+fn chunk_invariance_letter_indices() {
+    for (label, text) in [
+        ("idx_transpose", "A\u{1D40} + (A+B)\u{1D40}"),
+        ("idx_sub_pair", "x\u{1D62}\u{2C7C}=0"),
+        ("idx_marks", "e\u{0301}\u{1D40}\u{0301} "),
+        (
+            "idx_spoof",
+            "p\u{1D43}ypal p\u{1D43}\u{02B8}pal payp\u{1D43}_l",
+        ),
+        (
+            "idx_standalone_run",
+            " \u{1D43}\u{1D48}\u{1D50}\u{2071}\u{207F} ",
+        ),
+    ] {
+        assert_utf8_chunk_invariant(label, text, Medium::String, 64);
+    }
+}

@@ -11,9 +11,11 @@ use std::collections::{BinaryHeap, VecDeque};
 use bounded_unicode::{GeneralCategory, MajorCategory};
 
 use super::{
-    BYTES_KEPT, Medium, PossibleBytes, RULES, Reason, Reasons, Review, ReviewClass, ReviewLocation,
-    ReviewOutcome, ReviewRequest, Rules, SCALARS_KEPT, SCAN, TAG_TEXT_KEPT, WORD_PROBE_BYTES,
-    WordLetters, invisible_reason, wide_rule, word_letters,
+    BYTES_KEPT, LAYOUT_CONVENTION_MIN_LINES, LAYOUT_DEPARTURES_KEPT, LayoutConvention,
+    LayoutConventionKind, LayoutDeparture, LayoutDepartures, Medium, PossibleBytes, RULES, Reason,
+    Reasons, Review, ReviewClass, ReviewLocation, ReviewOutcome, ReviewRequest, Rules,
+    SCALARS_KEPT, SCAN, TAG_TEXT_KEPT, WORD_PROBE_BYTES, WordLetters, invisible_reason, wide_rule,
+    word_letters,
 };
 use crate::accounting::Accounting;
 use crate::admission::{Detail, IngressInfo, ORIGINAL_SOURCE};
@@ -1702,6 +1704,9 @@ struct StreamTally {
     classes: [u64; 6],
     reasons: [u64; Reason::COUNT],
     total: u64,
+    rs_lines: u64,
+    first_rs_line: u64,
+    last_rs_line: u64,
     best_pool: Vec<StreamLoc>,
     best_heap: BinaryHeap<(StreamLocKey, u32)>,
     narrow_kept: Vec<(usize, usize, u32)>,
@@ -1718,6 +1723,9 @@ impl StreamTally {
             classes: [0; 6],
             reasons: [0; Reason::COUNT],
             total: 0,
+            rs_lines: 0,
+            first_rs_line: 0,
+            last_rs_line: 0,
             best_pool: Vec::new(),
             best_heap: BinaryHeap::new(),
             narrow_kept: Vec::new(),
@@ -1726,6 +1734,40 @@ impl StreamTally {
             first: [const { None }; Reason::COUNT],
             max_narrow_end_kept: 0,
             max_narrow_span_kept: 0,
+        }
+    }
+
+    #[inline]
+    fn record_rs_line(&mut self, line: u64) {
+        if line == 0 {
+            return;
+        }
+        if self.first_rs_line == 0 {
+            self.first_rs_line = line;
+        }
+        if line != self.last_rs_line {
+            self.rs_lines = self.rs_lines.saturating_add(1);
+            self.last_rs_line = line;
+        }
+    }
+
+    #[inline]
+    fn record_bulk_rs_lines(&mut self, add_lines: u64, first_line: u64, last_line: u64) {
+        if add_lines == 0 {
+            return;
+        }
+        let overlap = u64::from(
+            (self.last_rs_line != 0 && self.last_rs_line == first_line)
+                || (self.first_rs_line != 0 && self.first_rs_line == last_line),
+        );
+        self.rs_lines = self
+            .rs_lines
+            .saturating_add(add_lines.saturating_sub(overlap));
+        if self.first_rs_line == 0 || first_line < self.first_rs_line {
+            self.first_rs_line = first_line;
+        }
+        if last_line > self.last_rs_line {
+            self.last_rs_line = last_line;
         }
     }
 
@@ -1867,6 +1909,9 @@ impl StreamTally {
             .ok_or(Exhaustion::Internal)?;
         *count = count.saturating_add(1);
         self.total = self.total.saturating_add(1);
+        if loc.reason == Reason::RepeatedSpaces {
+            self.record_rs_line(loc.line);
+        }
         let first = self
             .first
             .get_mut(loc.reason.index())
@@ -1950,6 +1995,9 @@ impl StreamTally {
         self.classes = [0; 6];
         self.reasons = [0; Reason::COUNT];
         self.total = 0;
+        self.rs_lines = 0;
+        self.first_rs_line = 0;
+        self.last_rs_line = 0;
         self.best_pool.clear();
         self.best_heap.clear();
         self.narrow_kept.clear();
@@ -1969,6 +2017,7 @@ impl StreamTally {
             *dst = dst.saturating_add(src);
         }
         self.total = self.total.saturating_add(other.total);
+        self.record_bulk_rs_lines(other.rs_lines, other.first_rs_line, other.last_rs_line);
         self.max_narrow_end_kept = self.max_narrow_end_kept.max(other.max_narrow_end_kept);
         self.max_narrow_span_kept = self.max_narrow_span_kept.max(other.max_narrow_span_kept);
         for (dst, src_opt) in self.first.iter_mut().zip(other.first.iter_mut()) {
@@ -1998,10 +2047,14 @@ impl StreamTally {
         Ok(())
     }
 
-    fn into_shown(mut self) -> Result<Vec<StreamLoc>, Exhaustion> {
+    fn into_shown(mut self, summarized_reasons: u64) -> Result<Vec<StreamLoc>, Exhaustion> {
         if self.shown == 0 {
             return Ok(Vec::new());
         }
+        let is_suppressed = |loc: &StreamLoc| {
+            (summarized_reasons & loc.reason.bit()) != 0
+                && (loc.secondary & !summarized_reasons) == 0
+        };
         let mut chosen: Vec<StreamLoc> = Vec::new();
         chosen
             .try_reserve_exact(self.shown.min(Reason::COUNT + self.best_heap.len()))
@@ -2017,7 +2070,11 @@ impl StreamTally {
                 .filter(|reason| reason.class() == class)
                 .find_map(|reason| {
                     let i = reason.index();
-                    self.first.get(i).and_then(Option::as_ref).map(|_| i)
+                    self.first
+                        .get(i)
+                        .and_then(Option::as_ref)
+                        .filter(|loc| !is_suppressed(loc))
+                        .map(|_| i)
                 });
             if let Some(i) = idx
                 && let Some(loc) = self.first.get_mut(i).and_then(Option::take)
@@ -2033,7 +2090,9 @@ impl StreamTally {
             if chosen.len() >= self.shown {
                 break;
             }
-            if let Some(loc) = slot.take() {
+            if let Some(loc) = slot.take()
+                && !is_suppressed(&loc)
+            {
                 if let Some(pf) = picked_first.get_mut(i) {
                     *pf = Some((loc.start, loc.end));
                 }
@@ -2046,6 +2105,9 @@ impl StreamTally {
         for loc in best {
             if chosen.len() >= self.shown {
                 break;
+            }
+            if is_suppressed(&loc) {
+                continue;
             }
             let key = loc.key();
             if picked_first.get(key.0.index()).copied().flatten() == Some((key.1, key.2)) {
@@ -2077,6 +2139,19 @@ struct PendingLeadingBom {
 struct PendingStyled {
     finding: StreamFinding,
     non_cjk_or_digit: bool,
+}
+
+/// Maximal run of letters with Unicode `<super>` or `<sub>` decomposition awaiting the first
+/// non-mark, non-super/sub-letter scalar after the run. Entries live in the reusable
+/// `ReviewState::super_sub_head` buffer capped at `self.shown.max(1)`.
+struct SuperSubRun {
+    before_is_index_base: bool,
+    before_is_letter: bool,
+    run_start_dec: usize,
+    run_end_dec: usize,
+    total_count: u64,
+    tail_first_dec: usize,
+    tail_count: u64,
 }
 
 /// A run of consecutive tabs inside a line-leading `[ \t]+` prefix awaiting the first scalar
@@ -2507,6 +2582,199 @@ impl OpenWideTrack {
     }
 }
 
+/// One contiguous 1-based inclusive departing line range on the stack.
+#[derive(Clone, Copy)]
+struct RawLineRange {
+    start: u64,
+    end: u64,
+}
+
+impl RawLineRange {
+    const EMPTY: Self = Self { start: 0, end: 0 };
+}
+
+/// Stack-only buffer of the first [`LAYOUT_DEPARTURES_KEPT`] contiguous departing line ranges.
+#[derive(Clone, Copy)]
+struct LineRangeBuf {
+    ranges: [RawLineRange; LAYOUT_DEPARTURES_KEPT],
+    len: u8,
+}
+
+impl LineRangeBuf {
+    const EMPTY: Self = Self {
+        ranges: [RawLineRange::EMPTY; LAYOUT_DEPARTURES_KEPT],
+        len: 0,
+    };
+
+    #[inline]
+    fn is_closed(&self, cur_line: u64) -> bool {
+        usize::from(self.len) >= LAYOUT_DEPARTURES_KEPT
+            && self
+                .ranges
+                .last()
+                .is_some_and(|last| cur_line > last.end.saturating_add(1))
+    }
+
+    #[inline]
+    fn checkpoint(&self) -> (u8, u64) {
+        let last_end = if self.len > 0 {
+            self.ranges
+                .get(usize::from(self.len - 1))
+                .map_or(0, |r| r.end)
+        } else {
+            0
+        };
+        (self.len, last_end)
+    }
+
+    #[inline]
+    fn rollback(&mut self, ck: (u8, u64)) {
+        self.len = ck.0;
+        if ck.0 > 0
+            && let Some(last) = self.ranges.get_mut(usize::from(ck.0 - 1))
+        {
+            last.end = ck.1;
+        }
+    }
+
+    #[inline]
+    fn push_line(&mut self, line: u64) {
+        self.push_range(line, line);
+    }
+
+    #[inline]
+    fn push_range(&mut self, start: u64, end: u64) {
+        if start > end {
+            return;
+        }
+        if self.len > 0
+            && let Some(last) = self.ranges.get_mut(usize::from(self.len - 1))
+            && start == last.end.saturating_add(1)
+        {
+            last.end = end;
+            return;
+        }
+        let idx = usize::from(self.len);
+        if let Some(slot) = self.ranges.get_mut(idx) {
+            *slot = RawLineRange { start, end };
+            self.len += 1;
+        }
+    }
+
+    fn into_public(self, total: u64) -> Result<LayoutDepartures, Exhaustion> {
+        let mut items = Vec::new();
+        let kept = usize::from(self.len);
+        if kept > 0 {
+            items
+                .try_reserve_exact(kept)
+                .map_err(|_| Exhaustion::AllocationFailed)?;
+            for range in self.ranges.iter().take(kept) {
+                items.push(LayoutDeparture {
+                    start_line: range.start,
+                    end_line: range.end,
+                });
+            }
+        }
+        Ok(LayoutDepartures::new(items, total))
+    }
+}
+
+/// Stack-only tracker for repetitive layout conventions (CRLF line endings and structural tabs)
+/// with bounded coalesced line-range buffers. Zero heap allocation.
+struct LayoutTracker {
+    crlf_lines: u64,
+    lf_lines: u64,
+    tab_lines: u64,
+    cur_line_has_tab: bool,
+    lf_ranges: LineRangeBuf,
+    no_tab_ranges: LineRangeBuf,
+}
+
+impl LayoutTracker {
+    const fn new() -> Self {
+        Self {
+            crlf_lines: 0,
+            lf_lines: 0,
+            tab_lines: 0,
+            cur_line_has_tab: false,
+            lf_ranges: LineRangeBuf::EMPTY,
+            no_tab_ranges: LineRangeBuf::EMPTY,
+        }
+    }
+
+    #[inline]
+    fn close_line(&mut self, line: u64) {
+        if self.cur_line_has_tab {
+            self.tab_lines = self.tab_lines.saturating_add(1);
+        } else {
+            self.no_tab_ranges.push_line(line);
+        }
+        self.cur_line_has_tab = false;
+    }
+
+    fn build_conventions(
+        &self,
+        total_lines: u64,
+        rs_lines: u64,
+        reasons: &[u64; Reason::COUNT],
+    ) -> Result<(Vec<LayoutConvention>, u64), Exhaustion> {
+        let line_breaks = self.crlf_lines.saturating_add(self.lf_lines);
+        let mut out = Vec::new();
+        let mut mask = 0u64;
+
+        // 1. CRLF line endings: >= 5 CRLF breaks and >= 80% of all CRLF+LF breaks.
+        if self.crlf_lines >= LAYOUT_CONVENTION_MIN_LINES
+            && self.crlf_lines.saturating_mul(5) >= line_breaks.saturating_mul(4)
+        {
+            let departures = self.lf_ranges.into_public(self.lf_lines)?;
+            out.try_reserve(1)
+                .map_err(|_| Exhaustion::AllocationFailed)?;
+            out.push(LayoutConvention {
+                kind: LayoutConventionKind::CrlfLineEndings,
+                matching_lines: self.crlf_lines,
+                total_lines: line_breaks,
+                locations: reasons[Reason::LineEnding.index()],
+                departures,
+            });
+            mask |= Reason::LineEnding.bit();
+        }
+
+        // 2. Structural tabs: >= 5 lines and strictly > 50% of all lines.
+        if self.tab_lines >= LAYOUT_CONVENTION_MIN_LINES
+            && self.tab_lines.saturating_mul(2) > total_lines
+        {
+            let total_dep = total_lines.saturating_sub(self.tab_lines);
+            let departures = self.no_tab_ranges.into_public(total_dep)?;
+            out.try_reserve(1)
+                .map_err(|_| Exhaustion::AllocationFailed)?;
+            out.push(LayoutConvention {
+                kind: LayoutConventionKind::StructuralTabs,
+                matching_lines: self.tab_lines,
+                total_lines,
+                locations: reasons[Reason::Tab.index()],
+                departures,
+            });
+            mask |= Reason::Tab.bit();
+        }
+
+        // 3. Repeated spaces: >= 5 lines and strictly > 50% of all lines. No departures list.
+        if rs_lines >= LAYOUT_CONVENTION_MIN_LINES && rs_lines.saturating_mul(2) > total_lines {
+            out.try_reserve(1)
+                .map_err(|_| Exhaustion::AllocationFailed)?;
+            out.push(LayoutConvention {
+                kind: LayoutConventionKind::RepeatedSpaces,
+                matching_lines: rs_lines,
+                total_lines,
+                locations: reasons[Reason::RepeatedSpaces.index()],
+                departures: LayoutDepartures::new(Vec::new(), 0),
+            });
+            mask |= Reason::RepeatedSpaces.bit();
+        }
+
+        Ok((out, mask))
+    }
+}
+
 /// All review classification and grouping state, separated from `FusedDispatcher` and
 /// `StorageAccount` so rule events can be processed directly inside the dispatcher callback with
 /// zero intermediate event buffer.
@@ -2544,6 +2812,9 @@ struct ReviewState {
     // Context trackers.
     pending_bom: Option<PendingLeadingBom>,
     pending_styled: Option<PendingStyled>,
+    super_sub_run: Option<SuperSubRun>,
+    super_sub_head: Vec<StreamFinding>,
+    super_sub_head_cap: usize,
     dir_mark_run: Option<DirMarkRun>,
     dir_mark_head: Vec<DirMarkEntry>,
     dir_mark_head_cap: usize,
@@ -2632,6 +2903,7 @@ struct ReviewState {
     pow_tally: OptBox<StreamTally>,
     pow_has_items: bool,
     main_tally: OptBox<StreamTally>,
+    layout: LayoutTracker,
 }
 
 /// Chunk-invariant single-pass streaming reviewer for `review@1`.
@@ -2800,6 +3072,9 @@ impl ReviewStream {
                 leading_bom_is_shebang: false,
                 pending_bom: None,
                 pending_styled: None,
+                super_sub_run: None,
+                super_sub_head: Vec::new(),
+                super_sub_head_cap: 0,
                 dir_mark_run: None,
                 dir_mark_head: Vec::new(),
                 dir_mark_head_cap: 0,
@@ -2868,6 +3143,7 @@ impl ReviewStream {
                 pow_tally: OptBox::none(),
                 pow_has_items: false,
                 main_tally: OptBox::none(),
+                layout: LayoutTracker::new(),
             },
         }
     }
@@ -3772,6 +4048,15 @@ impl ReviewStream {
             }
         }
 
+        // Flush any open SuperSubRun on the first non-mark scalar that is not itself a
+        // `<super>`/`<sub>` letter.
+        if state.super_sub_run.is_some() {
+            let cur_facts = ScalarFacts::of(state.edition, scalar);
+            if !cur_facts.is_mark() && !state.is_super_sub_letter(scalar, cur_facts) {
+                state.flush_super_sub_run(Some((scalar, cur_facts)), &mut acct)?;
+            }
+        }
+
         // Update DirMarkRun before dispatch so DIRECTION_MARKS_V1 / PASTE_DEBRIS_V1 events
         // emitted during this scalar attach directly to the open or just-closed run.
         if !is_ascii && is_direction_mark(scalar) {
@@ -3833,6 +4118,13 @@ impl ReviewStream {
             state.graphemes = state.graphemes.saturating_add(1);
         }
         if scalar == '\n' {
+            if state.last_char == Some('\r') {
+                state.layout.crlf_lines = state.layout.crlf_lines.saturating_add(1);
+            } else {
+                state.layout.lf_lines = state.layout.lf_lines.saturating_add(1);
+                state.layout.lf_ranges.push_line(line);
+            }
+            state.layout.close_line(line);
             state.line = line.saturating_add(1);
             state.column = 1;
         } else {
@@ -4055,11 +4347,17 @@ impl ReviewStream {
             state.push_narrow_finding(f, &mut acct)?;
         }
 
+        // Flush any open SuperSubRun at EOF (`after = None`).
+        state.flush_super_sub_run(None, &mut acct)?;
+
         // Flush any open DirMarkRun at EOF (`after = None` -> DirectionMark).
         state.flush_dir_mark_run(false, &mut acct)?;
 
         // Flush any open line-leading indentation prefix at EOF (not followed by content).
         state.resolve_pending_lead_indent(false, &mut acct)?;
+        if state.column > 1 {
+            state.layout.close_line(state.line);
+        }
 
         // Finalize any unresolved ZWNJ boundary runs at EOF.
         for run in &mut state.zwnj_runs {
@@ -4104,6 +4402,7 @@ impl ReviewStream {
         state.resolve_pending_outer_ws(&mut acct)?;
         state.flush_safe_wide(true, true, &mut acct)?;
 
+        acct.release_tracked_vec(&mut state.super_sub_head, &mut state.super_sub_head_cap);
         acct.release_tracked_vec(&mut state.dir_mark_head, &mut state.dir_mark_head_cap);
         state.pow_tally.0.clear();
 
@@ -4115,16 +4414,26 @@ impl ReviewStream {
             graphemes: usize::try_from(state.graphemes).map_err(|_| Exhaustion::Internal)?,
             unicode_version: state.edition.unicode_version(),
         };
-        let (classes, reasons, total, shown_locs) = match state.main_tally.0.pop() {
-            Some(tally) => {
-                let classes = tally.classes;
-                let reasons = tally.reasons;
-                let total = tally.total;
-                let shown_locs = tally.into_shown()?;
-                (classes, reasons, total, shown_locs)
-            }
-            None => ([0; 6], [0; Reason::COUNT], 0, Vec::new()),
-        };
+        let total_lines = state
+            .layout
+            .crlf_lines
+            .saturating_add(state.layout.lf_lines)
+            .saturating_add(u64::from(state.column > 1));
+        let (classes, reasons, total, layout_conventions, shown_locs) =
+            match state.main_tally.0.pop() {
+                Some(tally) => {
+                    let classes = tally.classes;
+                    let reasons = tally.reasons;
+                    let total = tally.total;
+                    let (layout_conventions, summarized_reasons) =
+                        state
+                            .layout
+                            .build_conventions(total_lines, tally.rs_lines, &reasons)?;
+                    let shown_locs = tally.into_shown(summarized_reasons)?;
+                    (classes, reasons, total, layout_conventions, shown_locs)
+                }
+                None => ([0; 6], [0; Reason::COUNT], 0, Vec::new(), Vec::new()),
+            };
 
         let mut locations = Vec::new();
         locations
@@ -4226,6 +4535,7 @@ impl ReviewStream {
             classes,
             reasons,
             rules: state.rule_counts,
+            layout_conventions,
             locations: Detail::new(locations, total),
         })
     }
@@ -4236,6 +4546,7 @@ impl ReviewState {
     fn can_enter_skim(&self) -> bool {
         self.pending_bom.is_none()
             && self.pending_styled.is_none()
+            && self.super_sub_run.is_none()
             && self.dir_mark_run.is_none()
             && self.pending_lead_indent.is_none()
             && self.pending_zwnj_debris.is_empty()
@@ -4255,6 +4566,7 @@ impl ReviewState {
     fn can_enter_skim_mid_word(&self) -> bool {
         self.pending_bom.is_none()
             && self.pending_styled.is_none()
+            && self.super_sub_run.is_none()
             && self.dir_mark_run.is_none()
             && self.pending_lead_indent.is_none()
             && self.pending_zwnj_debris.is_empty()
@@ -4373,6 +4685,27 @@ impl ReviewState {
         }
         let prev_line = self.line;
         let prev_col = self.column;
+        // Track layout conventions across the skimmed BMP slice in O(1) (CompiledSkim never
+        // consumes CR or interior TAB, so every LF here is bare and no new line has a reported
+        // Reason::Tab).
+        if lf_total > 0 {
+            let last_lf_line = prev_line.saturating_add(lf_total - 1);
+            self.layout.lf_lines = self.layout.lf_lines.saturating_add(lf_total);
+            self.layout.lf_ranges.push_range(prev_line, last_lf_line);
+            if self.layout.cur_line_has_tab {
+                self.layout.tab_lines = self.layout.tab_lines.saturating_add(1);
+                self.layout.cur_line_has_tab = false;
+                if lf_total > 1 {
+                    self.layout
+                        .no_tab_ranges
+                        .push_range(prev_line.saturating_add(1), last_lf_line);
+                }
+            } else {
+                self.layout
+                    .no_tab_ranges
+                    .push_range(prev_line, last_lf_line);
+            }
+        }
         let (new_line, new_col) = if lf_total > 0 {
             let last_lf = slice.iter().rposition(|&b| b == b'\n').unwrap_or(0);
             let cols_after = slice[last_lf + 1..]
@@ -4723,6 +5056,16 @@ impl ReviewState {
         let mut add_zwsp = 0u64;
         let mut add_rule_rs = 0u64;
         let mut add_rule_lew = 0u64;
+        let mut add_lf_lines = 0u64;
+        let mut add_crlf_lines = 0u64;
+        let mut add_tab_lines = 0u64;
+        let mut add_rs_lines = 0u64;
+        let mut first_rs_line = 0u64;
+        let mut last_rs_line = 0u64;
+        let mut line_has_tab = self.layout.cur_line_has_tab;
+        let mut line_has_rs = false;
+        let mut lf_dep = self.layout.lf_ranges;
+        let mut no_tab_dep = self.layout.no_tab_ranges;
         let mut fired_any = false;
         // (start_rel, end_rel, line_extra_before_start, total_extra_before_start)
         let mut trailing_latin_word: Option<(usize, usize, u64, u64)> = None;
@@ -4741,6 +5084,18 @@ impl ReviewState {
             let ck_zwsp = add_zwsp;
             let ck_rule_rs = add_rule_rs;
             let ck_rule_lew = add_rule_lew;
+            let ck_lf_lines = add_lf_lines;
+            let ck_crlf_lines = add_crlf_lines;
+            let ck_tab_lines = add_tab_lines;
+            let ck_rs_lines = add_rs_lines;
+            let ck_first_rs_line = first_rs_line;
+            let ck_last_rs_line = last_rs_line;
+            let ck_line_has_tab = line_has_tab;
+            let ck_line_has_rs = line_has_rs;
+            let ck_lf_dep = lf_dep.checkpoint();
+            let ck_no_tab_dep = no_tab_dep.checkpoint();
+            let mut pat_lf_mask = 0u16;
+            let mut pat_no_tab_mask = 0u16;
             let ck_word = trailing_latin_word;
             let mut next_word: Option<(usize, usize, u64, u64)> = None;
 
@@ -4754,7 +5109,24 @@ impl ReviewState {
                     i = g;
                 }
                 while i < len && bytes[i] == b'\n' {
+                    let cur_l = self.line.saturating_add(total_lines);
+                    let k = total_lines - ck_lines;
+                    lf_dep.push_line(cur_l);
+                    if k < 16 {
+                        pat_lf_mask |= 1u16 << k;
+                    }
                     i += 1;
+                    add_lf_lines += 1;
+                    if line_has_tab {
+                        add_tab_lines += 1;
+                        line_has_tab = false;
+                    } else {
+                        no_tab_dep.push_line(cur_l);
+                        if k < 16 {
+                            pat_no_tab_mask |= 1u16 << k;
+                        }
+                    }
+                    line_has_rs = false;
                     total_lines += 1;
                     last_line_start = i;
                     last_line_extra_bytes = 0;
@@ -4787,6 +5159,15 @@ impl ReviewState {
                 last_line_extra_bytes = ck_lleb;
                 last_b = ck_last;
                 add_rule_rs = ck_rule_rs;
+                add_lf_lines = ck_lf_lines;
+                add_crlf_lines = ck_crlf_lines;
+                add_tab_lines = ck_tab_lines;
+                add_rs_lines = ck_rs_lines;
+                first_rs_line = ck_first_rs_line;
+                last_rs_line = ck_last_rs_line;
+                line_has_tab = ck_line_has_tab;
+                lf_dep.rollback(ck_lf_dep);
+                no_tab_dep.rollback(ck_no_tab_dep);
                 trailing_latin_word = ck_word;
                 break;
             }
@@ -4806,6 +5187,15 @@ impl ReviewState {
                     {
                         add_rule_rs += 1;
                         add_rs += 1;
+                        if !line_has_rs {
+                            line_has_rs = true;
+                            add_rs_lines += 1;
+                            let cur_l = self.line.saturating_add(total_lines);
+                            if first_rs_line == 0 {
+                                first_rs_line = cur_l;
+                            }
+                            last_rs_line = cur_l;
+                        }
                         i += 2;
                         last_b = b' ';
                         true
@@ -4814,8 +5204,25 @@ impl ReviewState {
                         && bytes[i + 1] == b'\n'
                         && bytes[i + 2].is_ascii_graphic()
                     {
+                        let cur_l = self.line.saturating_add(total_lines);
+                        let k = total_lines - ck_lines;
+                        lf_dep.push_line(cur_l);
+                        if k < 16 {
+                            pat_lf_mask |= 1u16 << k;
+                        }
                         add_rule_lew += 1;
                         add_lew += 1;
+                        add_lf_lines += 1;
+                        if line_has_tab {
+                            add_tab_lines += 1;
+                            line_has_tab = false;
+                        } else {
+                            no_tab_dep.push_line(cur_l);
+                            if k < 16 {
+                                pat_no_tab_mask |= 1u16 << k;
+                            }
+                        }
+                        line_has_rs = false;
                         i += 2;
                         total_lines += 1;
                         last_line_start = i;
@@ -4832,6 +5239,15 @@ impl ReviewState {
                             if k >= 2 && sat_rs && after.is_ascii_graphic() {
                                 add_rule_rs += 1;
                                 add_rs += 1;
+                                if !line_has_rs {
+                                    line_has_rs = true;
+                                    add_rs_lines += 1;
+                                    let cur_l = self.line.saturating_add(total_lines);
+                                    if first_rs_line == 0 {
+                                        first_rs_line = cur_l;
+                                    }
+                                    last_rs_line = cur_l;
+                                }
                                 i += k;
                                 last_b = b' ';
                                 true
@@ -4841,9 +5257,33 @@ impl ReviewState {
                                 && i + k + 1 < len
                                 && bytes[i + k + 1].is_ascii_graphic()
                             {
+                                let cur_l = self.line.saturating_add(total_lines);
+                                let rel_k = total_lines - ck_lines;
+                                lf_dep.push_line(cur_l);
+                                if rel_k < 16 {
+                                    pat_lf_mask |= 1u16 << rel_k;
+                                }
                                 add_rule_rs += 1;
                                 add_rule_lew += 1;
                                 add_rs += 1;
+                                if !line_has_rs {
+                                    add_rs_lines += 1;
+                                    if first_rs_line == 0 {
+                                        first_rs_line = cur_l;
+                                    }
+                                    last_rs_line = cur_l;
+                                }
+                                add_lf_lines += 1;
+                                if line_has_tab {
+                                    add_tab_lines += 1;
+                                    line_has_tab = false;
+                                } else {
+                                    no_tab_dep.push_line(cur_l);
+                                    if rel_k < 16 {
+                                        pat_no_tab_mask |= 1u16 << rel_k;
+                                    }
+                                }
+                                line_has_rs = false;
                                 i += k + 1;
                                 total_lines += 1;
                                 last_line_start = i;
@@ -4893,6 +5333,7 @@ impl ReviewState {
             } else if b == b'\t' && sat_tab && last_b.is_ascii_graphic() {
                 if i + 1 < len && bytes[i + 1].is_ascii_graphic() {
                     add_tab += 1;
+                    line_has_tab = true;
                     i += 1;
                     last_b = b'\t';
                     true
@@ -4906,6 +5347,7 @@ impl ReviewState {
                             add_rule_rs += 1;
                         }
                         add_tab += 1;
+                        line_has_tab = true;
                         i += k;
                         last_b = b'\t';
                         true
@@ -4920,7 +5362,20 @@ impl ReviewState {
                 && bytes[i + 1] == b'\n'
                 && bytes[i + 2].is_ascii_graphic()
             {
+                let cur_l = self.line.saturating_add(total_lines);
+                let rel_k = total_lines - ck_lines;
                 add_crlf += 1;
+                add_crlf_lines += 1;
+                if line_has_tab {
+                    add_tab_lines += 1;
+                    line_has_tab = false;
+                } else {
+                    no_tab_dep.push_line(cur_l);
+                    if rel_k < 16 {
+                        pat_no_tab_mask |= 1u16 << rel_k;
+                    }
+                }
+                line_has_rs = false;
                 i += 2;
                 total_lines += 1;
                 last_line_start = i;
@@ -4945,9 +5400,22 @@ impl ReviewState {
                     && bytes[i + 3] == b'\n'
                     && bytes[i + 4].is_ascii_graphic()
                 {
+                    let cur_l = self.line.saturating_add(total_lines);
+                    let rel_k = total_lines - ck_lines;
                     add_nbsp += 1;
                     add_rule_lew += 1;
                     add_crlf += 1;
+                    add_crlf_lines += 1;
+                    if line_has_tab {
+                        add_tab_lines += 1;
+                        line_has_tab = false;
+                    } else {
+                        no_tab_dep.push_line(cur_l);
+                        if rel_k < 16 {
+                            pat_no_tab_mask |= 1u16 << rel_k;
+                        }
+                    }
+                    line_has_rs = false;
                     i += 4;
                     total_lines += 1;
                     last_line_start = i;
@@ -4974,10 +5442,23 @@ impl ReviewState {
                     && bytes[i + 6] == b'\n'
                     && bytes[i + 7].is_ascii_graphic()
                 {
+                    let cur_l = self.line.saturating_add(total_lines);
+                    let rel_k = total_lines - ck_lines;
                     add_zwsp += 1;
                     add_nbsp += 1;
                     add_rule_lew += 1;
                     add_crlf += 1;
+                    add_crlf_lines += 1;
+                    if line_has_tab {
+                        add_tab_lines += 1;
+                        line_has_tab = false;
+                    } else {
+                        no_tab_dep.push_line(cur_l);
+                        if rel_k < 16 {
+                            pat_no_tab_mask |= 1u16 << rel_k;
+                        }
+                    }
+                    line_has_rs = false;
                     i += 7;
                     total_lines += 1;
                     last_line_start = i;
@@ -4994,7 +5475,24 @@ impl ReviewState {
                         && bytes[g] == b'\n'
                         && bytes[g + 1].is_ascii_graphic()
                     {
+                        let cur_l = self.line.saturating_add(total_lines);
+                        let rel_k = total_lines - ck_lines;
+                        lf_dep.push_line(cur_l);
+                        if rel_k < 16 {
+                            pat_lf_mask |= 1u16 << rel_k;
+                        }
                         add_zwsp += 1;
+                        add_lf_lines += 1;
+                        if line_has_tab {
+                            add_tab_lines += 1;
+                            line_has_tab = false;
+                        } else {
+                            no_tab_dep.push_line(cur_l);
+                            if rel_k < 16 {
+                                pat_no_tab_mask |= 1u16 << rel_k;
+                            }
+                        }
+                        line_has_rs = false;
                         i = g + 1;
                         total_lines += 1;
                         last_line_start = i;
@@ -5036,6 +5534,8 @@ impl ReviewState {
                     && plen > 0
                     && plen <= 16
                     && ck_last == last_b
+                    && ck_line_has_tab == line_has_tab
+                    && ck_line_has_rs == line_has_rs
                     && bytes[ck_i].is_ascii_graphic()
                 {
                     let pat = &bytes[ck_i..seg_end];
@@ -5054,9 +5554,61 @@ impl ReviewState {
                     if reps > 0 {
                         let d_lines = total_lines - ck_lines;
                         if d_lines > 0 {
+                            let rep1_start = self.line.saturating_add(total_lines);
+                            let rep_end = rep1_start
+                                .saturating_add(reps.saturating_mul(d_lines))
+                                .saturating_sub(1);
+                            let d_lf = add_lf_lines - ck_lf_lines;
+                            let d_tab = add_tab_lines - ck_tab_lines;
+                            if d_lf == d_lines {
+                                lf_dep.push_range(rep1_start, rep_end);
+                            } else if d_lf > 0 {
+                                let mut r = 0u64;
+                                while r < reps {
+                                    let r_base =
+                                        rep1_start.saturating_add(r.saturating_mul(d_lines));
+                                    if lf_dep.is_closed(r_base) {
+                                        break;
+                                    }
+                                    let mut m = pat_lf_mask;
+                                    while m != 0 {
+                                        let bit = u64::from(m.trailing_zeros());
+                                        lf_dep.push_line(r_base.saturating_add(bit));
+                                        m &= m - 1;
+                                    }
+                                    r += 1;
+                                }
+                            }
+                            if d_tab == 0 {
+                                no_tab_dep.push_range(rep1_start, rep_end);
+                            } else if d_tab < d_lines {
+                                let mut r = 0u64;
+                                while r < reps {
+                                    let r_base =
+                                        rep1_start.saturating_add(r.saturating_mul(d_lines));
+                                    if no_tab_dep.is_closed(r_base) {
+                                        break;
+                                    }
+                                    let mut m = pat_no_tab_mask;
+                                    while m != 0 {
+                                        let bit = u64::from(m.trailing_zeros());
+                                        no_tab_dep.push_line(r_base.saturating_add(bit));
+                                        m &= m - 1;
+                                    }
+                                    r += 1;
+                                }
+                            }
                             let tail_after_nl = seg_end - last_line_start;
                             total_lines += reps * d_lines;
                             last_line_start = i - tail_after_nl;
+                            add_lf_lines += reps * d_lf;
+                            add_crlf_lines += reps * (add_crlf_lines - ck_crlf_lines);
+                            add_tab_lines += reps * d_tab;
+                            let d_rs_lines = add_rs_lines - ck_rs_lines;
+                            if d_rs_lines > 0 {
+                                add_rs_lines += reps * d_rs_lines;
+                                last_rs_line = last_rs_line.saturating_add(reps * d_lines);
+                            }
                         } else {
                             last_line_extra_bytes += reps * (last_line_extra_bytes - ck_lleb);
                         }
@@ -5085,6 +5637,15 @@ impl ReviewState {
             last_line_extra_bytes = ck_lleb;
             last_b = ck_last;
             add_rule_rs = ck_rule_rs;
+            add_lf_lines = ck_lf_lines;
+            add_crlf_lines = ck_crlf_lines;
+            add_tab_lines = ck_tab_lines;
+            add_rs_lines = ck_rs_lines;
+            first_rs_line = ck_first_rs_line;
+            last_rs_line = ck_last_rs_line;
+            line_has_tab = ck_line_has_tab;
+            lf_dep.rollback(ck_lf_dep);
+            no_tab_dep.rollback(ck_no_tab_dep);
             trailing_latin_word = ck_word;
             break;
         }
@@ -5133,11 +5694,18 @@ impl ReviewState {
             self.rule_counts[src_pd] = self.rule_counts[src_pd].saturating_add(add_zwsp);
         }
         let _ = mt.record_bulk(Reason::RepeatedSpaces, add_rs);
+        mt.record_bulk_rs_lines(add_rs_lines, first_rs_line, last_rs_line);
         let _ = mt.record_bulk(Reason::LineEndWhitespace, add_lew);
         let _ = mt.record_bulk(Reason::Tab, add_tab);
         let _ = mt.record_bulk(Reason::LineEnding, add_crlf);
         let _ = mt.record_bulk(Reason::SpaceVariant, add_nbsp);
         let _ = mt.record_bulk(Reason::ZeroWidthSpace, add_zwsp);
+        self.layout.lf_lines = self.layout.lf_lines.saturating_add(add_lf_lines);
+        self.layout.crlf_lines = self.layout.crlf_lines.saturating_add(add_crlf_lines);
+        self.layout.tab_lines = self.layout.tab_lines.saturating_add(add_tab_lines);
+        self.layout.cur_line_has_tab = line_has_tab;
+        self.layout.lf_ranges = lf_dep;
+        self.layout.no_tab_ranges = no_tab_dep;
 
         let trailing_bw = trailing_latin_word.and_then(|(ws, we, w_le, w_te)| {
             (we == total_bytes && we > ws).then_some((
@@ -5357,6 +5925,7 @@ impl ReviewState {
         if !dispatcher.is_only_outer_ws_and_blank()
             || self.pending_bom.is_some()
             || self.pending_styled.is_some()
+            || self.super_sub_run.is_some()
             || self.dir_mark_run.is_some()
             || self.pending_lead_indent.is_some()
             || !self.pending_zwnj_debris.is_empty()
@@ -5438,7 +6007,12 @@ impl ReviewState {
         let src_lew = source_of(RuleId::LINE_END_WHITESPACE_V1) as usize;
         self.rule_counts[src_rs] = self.rule_counts[src_rs].saturating_add(n_lines);
         self.rule_counts[src_lew] = self.rule_counts[src_lew].saturating_add(n_lines);
+        let last_line = self.line.saturating_add(n_lines.saturating_sub(1));
+        self.layout.lf_lines = self.layout.lf_lines.saturating_add(n_lines);
+        self.layout.lf_ranges.push_range(self.line, last_line);
         if is_tab {
+            self.layout.tab_lines = self.layout.tab_lines.saturating_add(n_lines);
+            self.layout.cur_line_has_tab = false;
             self.has_any_narrow = true;
             self.last_narrow_push_end = self.last_narrow_push_end.max(new_dec - 1);
             self.record_recent_narrow(
@@ -5450,8 +6024,22 @@ impl ReviewState {
             if let Some(mt) = self.main_tally.as_mut() {
                 let _ = mt.record_bulk(Reason::Tab, n_lines);
             }
-        } else if let Some(pt) = self.pow_tally.as_mut() {
-            let _ = pt.record_bulk(Reason::RepeatedSpaces, n_lines);
+        } else {
+            if self.layout.cur_line_has_tab {
+                self.layout.tab_lines = self.layout.tab_lines.saturating_add(1);
+                if n_lines > 1 {
+                    self.layout
+                        .no_tab_ranges
+                        .push_range(self.line.saturating_add(1), last_line);
+                }
+            } else {
+                self.layout.no_tab_ranges.push_range(self.line, last_line);
+            }
+            self.layout.cur_line_has_tab = false;
+            if let Some(pt) = self.pow_tally.as_mut() {
+                let _ = pt.record_bulk(Reason::RepeatedSpaces, n_lines);
+                pt.record_bulk_rs_lines(n_lines, self.line, last_line);
+            }
         }
 
         // Push up to NON_JOINER_REACH + 1 tail scalars into `recent`.
@@ -6170,6 +6758,9 @@ impl ReviewState {
         } else {
             return Ok(());
         };
+        if reason == Reason::Tab {
+            self.layout.cur_line_has_tab = true;
+        }
         let mut loc_extra: Option<LocExtra> = None;
         if let Some(b) = vs_b {
             let mut vp = VsBytesPrefix::new(snap.vs_idx);
@@ -6435,6 +7026,15 @@ impl ReviewState {
                     _ => return self.push_narrow_finding(base_f, acct),
                 },
                 MajorCategory::Letter | MajorCategory::Symbol => {
+                    if unicode.major_category(scalar) == MajorCategory::Letter
+                        && matches!(tag, DecompositionTag::Super | DecompositionTag::Sub)
+                    {
+                        self.push_super_sub_letter(base_f, prev_non_mark, acct)?;
+                        if eof {
+                            self.flush_super_sub_run(None, acct)?;
+                        }
+                        return Ok(());
+                    }
                     let is_letter = prev_non_mark.is_some_and(|p| {
                         self.edition.unicode().major_category(p) == MajorCategory::Letter
                     });
@@ -6975,6 +7575,9 @@ impl ReviewState {
             {
                 #[cfg(test)]
                 REVIEW_SATURATED_SKIP_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if reason == Reason::RepeatedSpaces {
+                    t.record_rs_line(u64::from(wf.line));
+                }
                 return t.record_bulk(reason, 1);
             }
             self.maybe_arm_scalar_lookahead(&mut wf, dec_end, acct)?;
@@ -7373,6 +7976,9 @@ impl ReviewState {
             acct,
         )?;
         let mut head = std::mem::take(&mut self.lead_tab_runs);
+        if !head.is_empty() || pli.tail_count > 0 {
+            self.layout.cur_line_has_tab = true;
+        }
         for run in head.drain(..) {
             let mut prefix = ScalarPrefix::single(run.scalar_idx, '\t');
             let kept = run.count.min(SCALARS_CAP as u64) as usize;
@@ -7441,6 +8047,153 @@ impl ReviewState {
                 .main_tally
                 .get_or_insert_with(|| StreamTally::new(self.shown))?;
             mt.record_bulk(reason, pli.tail_count)?;
+        }
+        Ok(())
+    }
+
+    fn is_super_sub_letter(&self, scalar: char, facts: ScalarFacts) -> bool {
+        facts.major_category() == MajorCategory::Letter
+            && matches!(
+                crate::range_value(self.edition.tables().styled_compatibility, scalar),
+                Some(DecompositionTag::Super | DecompositionTag::Sub)
+            )
+    }
+
+    fn is_index_base(&self, scalar: char) -> bool {
+        let unicode = self.edition.unicode();
+        matches!(
+            unicode.major_category(scalar),
+            MajorCategory::Letter | MajorCategory::Number
+        ) || unicode.general_category(scalar) == Some(GeneralCategory::Pe)
+    }
+
+    fn is_index_follower(&self, scalar: Option<char>, facts: Option<ScalarFacts>) -> bool {
+        let (Some(c), Some(f)) = (scalar, facts) else {
+            return true;
+        };
+        if f.classes.contains(Class::WhiteSpace) {
+            return true;
+        }
+        matches!(
+            self.edition.unicode().general_category(c),
+            Some(
+                GeneralCategory::Cc
+                    | GeneralCategory::Zs
+                    | GeneralCategory::Zl
+                    | GeneralCategory::Zp
+                    | GeneralCategory::Pd
+                    | GeneralCategory::Ps
+                    | GeneralCategory::Pe
+                    | GeneralCategory::Pi
+                    | GeneralCategory::Pf
+                    | GeneralCategory::Po
+                    | GeneralCategory::Sm
+            )
+        )
+    }
+
+    fn push_super_sub_letter(
+        &mut self,
+        finding: StreamFinding,
+        prev_non_mark: Option<char>,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let cap_keep = self.shown.max(1);
+        let dec_start = finding.dec_start_usize();
+        let dec_end = finding.dec_end_usize(&self.narrow_extras);
+        let run = match &mut self.super_sub_run {
+            Some(r) => r,
+            None => {
+                self.super_sub_head.clear();
+                let before_is_index_base = prev_non_mark.is_some_and(|p| self.is_index_base(p));
+                let before_is_letter = prev_non_mark.is_some_and(|p| {
+                    self.edition.unicode().major_category(p) == MajorCategory::Letter
+                });
+                self.super_sub_run = Some(SuperSubRun {
+                    before_is_index_base,
+                    before_is_letter,
+                    run_start_dec: dec_start,
+                    run_end_dec: dec_end,
+                    total_count: 0,
+                    tail_first_dec: 0,
+                    tail_count: 0,
+                });
+                match &mut self.super_sub_run {
+                    Some(r) => r,
+                    None => return Err(Exhaustion::Internal),
+                }
+            }
+        };
+        run.run_end_dec = dec_end;
+        run.total_count = run.total_count.saturating_add(1);
+        if self.super_sub_head.len() < cap_keep {
+            acct.push_tracked(
+                &mut self.super_sub_head,
+                &mut self.super_sub_head_cap,
+                finding,
+            )?;
+        } else {
+            if run.tail_count == 0 {
+                run.tail_first_dec = dec_start;
+            }
+            run.tail_count = run.tail_count.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    fn flush_super_sub_run(
+        &mut self,
+        after: Option<(char, ScalarFacts)>,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let Some(run) = self.super_sub_run.take() else {
+            return Ok(());
+        };
+        let after_is_letter =
+            after.is_some_and(|(_, f)| f.major_category() == MajorCategory::Letter);
+        let is_index = run.before_is_index_base
+            && self.is_index_follower(after.map(|(c, _)| c), after.map(|(_, f)| f));
+        let is_standalone_single =
+            run.total_count == 1 && !run.before_is_letter && !after_is_letter;
+        let reason = if is_index || is_standalone_single {
+            Reason::Typography
+        } else {
+            Reason::StyledLetter
+        };
+        let mut head = std::mem::take(&mut self.super_sub_head);
+        for mut f in head.drain(..) {
+            f.reason = reason;
+            self.push_narrow_finding(f, acct)?;
+        }
+        self.super_sub_head = head;
+        if self.super_sub_head_cap > 16 {
+            acct.release_tracked_vec(&mut self.super_sub_head, &mut self.super_sub_head_cap);
+        }
+        if run.tail_count > 0 {
+            self.has_any_narrow = true;
+            self.last_narrow_push_end = self.last_narrow_push_end.max(run.run_end_dec);
+            self.record_recent_narrow(run.tail_first_dec, run.run_end_dec, reason.class(), reason);
+            if self.open_wide_any {
+                for tr in self.open_wide_tracks.iter_mut().flatten() {
+                    tr.note_narrow_raw(run.tail_first_dec, run.run_end_dec, reason.class(), reason);
+                }
+                if let Some(tr) = &mut self.word_b_prev_track {
+                    tr.note_narrow_raw(run.tail_first_dec, run.run_end_dec, reason.class(), reason);
+                }
+            }
+            if let Some(pow) = &mut self.pending_outer_ws
+                && !pow.narrow_seen
+                && run.tail_first_dec >= pow.start_dec
+            {
+                pow.narrow_seen = true;
+                pow.collapsed_reasons = 0;
+                pow.collapsed_rules = 0;
+                self.flush_pow_in_place(acct)?;
+            }
+            let mt = self
+                .main_tally
+                .get_or_insert_with(|| StreamTally::new(self.shown))?;
+            mt.record_bulk(reason, run.tail_count)?;
         }
         Ok(())
     }
@@ -7968,6 +8721,9 @@ impl ReviewState {
         }
         if let Some(ps) = &self.pending_styled {
             wm = wm.min(ps.finding.dec_start_usize());
+        }
+        if let Some(ss) = &self.super_sub_run {
+            wm = wm.min(ss.run_start_dec);
         }
         if let Some(dm) = &self.dir_mark_run {
             wm = wm.min(dm.run_start_dec);
@@ -8688,6 +9444,7 @@ impl ReviewState {
             && self.narrow_queue.is_empty()
             && self.pending_zwnj_debris.is_empty()
             && self.pending_styled.is_none()
+            && self.super_sub_run.is_none()
         {
             self.narrow_extras.clear();
             if self.narrow_extras_cap > 16 {
@@ -9019,6 +9776,183 @@ mod review_surface_parity {
             .map(|(_, c)| c)
             .unwrap_or(0);
         assert_eq!(raw_rs, 2);
+    }
+
+    #[test]
+    fn layout_conventions_parity_across_splits_encodings_and_shown() {
+        let crlf_uniform = "line = value\r\n".repeat(12);
+        let crlf_mixed = format!(
+            "{}bare_lf\n{}bare_lf2\n{}",
+            "k = v\r\n".repeat(6),
+            "k = v\r\n".repeat(6),
+            "k = v\r\n".repeat(4)
+        );
+        let tsv_uniform = "a\tb\tc\n".repeat(12);
+        let tsv_depart = format!("# hdr\n# cmt\n{}", "a\tb\tc\n".repeat(12));
+        let aligned_py = format!("MAP = {{\n{}}}\n", "    'a':  1,  # ok\n".repeat(12));
+        let dense_tabs_and_crlf = "a\tb\tc\r\n".repeat(100);
+        let dense_spaces = "a  b  c\n".repeat(100);
+        let blank_tabs = "\t\t\n".repeat(80);
+        let blank_spaces = "    \n".repeat(80);
+        let lf_lines_ranged = [3u64, 7, 8, 9];
+        let crlf_ranged = (1..=25u64)
+            .map(|i| {
+                if lf_lines_ranged.contains(&i) {
+                    format!("line {i:02}\n")
+                } else {
+                    format!("line {i:02}\r\n")
+                }
+            })
+            .collect::<String>();
+        let crlf_long_range = format!("{}{}", "plain\n".repeat(20), "k = v\r\n".repeat(100));
+        let eighth_range_lines = [1u64, 3, 5, 7, 9, 11, 13, 15, 16, 17, 18, 20];
+        let crlf_eighth_range = (1..=100u64)
+            .map(|i| {
+                if eighth_range_lines.contains(&i) {
+                    format!("k{i:02}=v\n")
+                } else {
+                    format!("k{i:02}=v\r\n")
+                }
+            })
+            .collect::<String>();
+        let tsv_eighth_range = (1..=100u64)
+            .map(|i| {
+                if eighth_range_lines.contains(&i) {
+                    format!("# note {i:02}\n")
+                } else {
+                    format!("a\tb{i:02}\tc\n")
+                }
+            })
+            .collect::<String>();
+        let tab_then_boring_lfs = format!(
+            "{}lead\ttab{}\n{}",
+            "a\tb\n".repeat(8),
+            "plain text line\n".repeat(6),
+            "a\tb\n".repeat(8)
+        );
+        let sat_zwsp_mixed = "a\u{200B}b\nc\u{200B}d\r\n".repeat(40);
+        let sat_lf_crlf_lf = "a\nb\r\nc\n".repeat(40);
+        let sat_tab_lf = "a\tb\nc\n".repeat(40);
+        let sat_lf_tab_eof = format!("{}footer without tab", "a\tb\nc\n".repeat(40));
+        let sat_tab_eof = format!("{}a\tfooter", "a\tb\nc\n".repeat(40));
+
+        for (label, text) in [
+            ("crlf_uniform", crlf_uniform.as_str()),
+            ("crlf_mixed", crlf_mixed.as_str()),
+            ("crlf_ranged", crlf_ranged.as_str()),
+            ("crlf_long_range", crlf_long_range.as_str()),
+            ("crlf_eighth_range", crlf_eighth_range.as_str()),
+            ("tsv_uniform", tsv_uniform.as_str()),
+            ("tsv_depart", tsv_depart.as_str()),
+            ("tsv_eighth_range", tsv_eighth_range.as_str()),
+            ("tab_then_boring_lfs", tab_then_boring_lfs.as_str()),
+            ("aligned_py", aligned_py.as_str()),
+            ("dense_tabs_and_crlf", dense_tabs_and_crlf.as_str()),
+            ("dense_spaces", dense_spaces.as_str()),
+            ("blank_tabs", blank_tabs.as_str()),
+            ("blank_spaces", blank_spaces.as_str()),
+            ("sat_zwsp_mixed", sat_zwsp_mixed.as_str()),
+            ("sat_lf_crlf_lf", sat_lf_crlf_lf.as_str()),
+            ("sat_tab_lf", sat_tab_lf.as_str()),
+            ("sat_lf_tab_eof", sat_lf_tab_eof.as_str()),
+            ("sat_tab_eof", sat_tab_eof.as_str()),
+        ] {
+            for &enc in &[
+                StreamEncoding::Utf8,
+                StreamEncoding::Utf16Le,
+                StreamEncoding::Utf16Be,
+            ] {
+                for shown in [0usize, 64] {
+                    let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
+                        .unwrap()
+                        .shown(shown);
+                    let opts = Options::for_max_input(256 * 1024);
+                    let encoded: Vec<u8> = match enc {
+                        StreamEncoding::Utf8 => text.as_bytes().to_vec(),
+                        StreamEncoding::Utf16Le => {
+                            text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+                        }
+                        StreamEncoding::Utf16Be => {
+                            text.encode_utf16().flat_map(u16::to_be_bytes).collect()
+                        }
+                    };
+                    let mut base = ReviewStream::new(req, enc, opts);
+                    base.skim_enabled = false;
+                    base.feed(&encoded).unwrap();
+                    let ReviewOutcome::Complete(expected) = base.finish().unwrap() else {
+                        panic!("{label}: unexpected invalid encoding");
+                    };
+                    for &pat in &[&[][..], &[1][..], &[7][..], &[13, 37][..]] {
+                        let mut got_s = ReviewStream::new(req, enc, opts);
+                        got_s.skim_enabled = true;
+                        if pat.is_empty() {
+                            got_s.feed(&encoded).unwrap();
+                        } else {
+                            let mut pos = 0usize;
+                            for &step in pat {
+                                if pos >= encoded.len() {
+                                    break;
+                                }
+                                let end = pos.saturating_add(step).min(encoded.len());
+                                got_s.feed(&encoded[pos..end]).unwrap();
+                                pos = end;
+                            }
+                            if pos < encoded.len() {
+                                got_s.feed(&encoded[pos..]).unwrap();
+                            }
+                        }
+                        let ReviewOutcome::Complete(got) = got_s.finish().unwrap() else {
+                            panic!("{label}: unexpected invalid encoding");
+                        };
+                        assert_eq!(
+                            got, expected,
+                            "layout parity mismatch label={label} enc={enc:?} shown={shown} pat={pat:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn super_sub_letter_index_parity_across_splits_and_encodings() {
+        let cases: &[&str] = &[
+            "A\u{1D40}",
+            "x\u{209A}",
+            "(A+B)\u{1D40}",
+            "2\u{207F}",
+            "x\u{1D62}\u{2C7C}",
+            "1\u{02E2}\u{1D57}",
+            "e\u{0301}\u{1D40}\u{0301} ",
+            "A\u{1D40}+B x\u{209A}=0",
+            "p\u{1D43}ypal",
+            "p\u{1D43}\u{02B8}pal",
+            "payp\u{1D43}_l",
+            "A\u{1D40}\u{200B}B",
+            " \u{1D43}\u{1D48}\u{1D50}\u{2071}\u{207F} ",
+            "A\u{1D40}\u{0301}p",
+        ];
+        let long_index = format!("x{}", "\u{1D40}".repeat(100));
+        let long_spoof = format!("x{}y", "\u{1D40}".repeat(100));
+        let mut all: Vec<&str> = cases.to_vec();
+        all.push(&long_index);
+        all.push(&long_spoof);
+        for &text in &all {
+            for &enc in &[
+                StreamEncoding::Utf8,
+                StreamEncoding::Utf16Le,
+                StreamEncoding::Utf16Be,
+            ] {
+                let expected = run_review_stream(text, enc, &[], false);
+                for &pat in &[&[][..], &[1][..], &[2][..], &[3][..], &[7][..]] {
+                    let got = run_review_stream(text, enc, pat, true);
+                    assert_eq!(
+                        got, expected,
+                        "super/sub parity mismatch enc={enc:?} pat={pat:?} text={text:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

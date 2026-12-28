@@ -166,7 +166,8 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let human = pipe(&["--allow", "latin-text@1"], "pаri".as_bytes());
     assert!(
         text(&human).starts_with(
-            "<stdin>: Writing systems only (latin-text@1): refused: 1 place\n\
+            "<stdin>: Writing systems only (latin-text@1): refused: 1 place\n  \
+             Review of the original input: 1 warning (run text-inspect -).\n\
              <stdin>:1:2: error[repertoire@1]: U+0430 CYRILLIC SMALL LETTER A outside the selected \
              repertoire; --allow cyrillic-text@1 adds Cyrillic, or accept any writing system\n"
         ),
@@ -493,7 +494,11 @@ fn scalar_refusal_headlines_share_the_violation_names() {
         let input = input.encode_utf8(&mut buf);
         let output = pipe(args, input.as_bytes());
         assert_eq!(output.status.code(), Some(1));
-        let line = text(&output).lines().nth(1).unwrap();
+        let line = text(&output)
+            .lines()
+            .skip(1)
+            .find(|l| !l.starts_with("  Review of the original input"))
+            .unwrap();
         assert!(line.contains(name), "{line}");
         assert!(line.contains(code), "{line}");
         let json = pipe(&[args, &["--format=json"]].concat(), input.as_bytes());
@@ -3492,7 +3497,8 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output),
-        "bidi.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n\
+        "bidi.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n  \
+         Review of the original input: 1 warning (run text-inspect bidi.rs).\n\
          bidi.rs:1:10: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
          to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls \
          bidi.rs\n\
@@ -5893,6 +5899,7 @@ fn the_hint_covers_every_occurrence_past_the_violations_a_refusal_keeps() {
     assert_eq!(
         hint,
         [
+            "  Review of the original input: 73 warnings (run text-inspect -).",
             "  10 further rule matches not listed (a refusal keeps its first 64)",
             "  to preview a cleaning, give the same text on standard input to: text-inspect clean \
              --policy prose@1 --remove direction-controls --replace U+0003=SPACE --replace \
@@ -6002,7 +6009,8 @@ fn a_byte_order_mark_before_a_shebang_is_never_read_as_the_signature() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output),
-        "<stdin>: source@1: refused: 1 place\n\
+        "<stdin>: source@1: refused: 1 place\n  \
+         Review of the original input: 1 warning (run text-inspect -).\n\
          <stdin>:1:1: error[invisibles@1]: U+FEFF ZERO WIDTH NO-BREAK SPACE\n  \
          the byte-order mark stands before #!, where it stops the script from running: save the \
          file without it, as UTF-8 without a signature\n"
@@ -6270,10 +6278,12 @@ fn changed_lines_report_and_fail_only_what_the_diff_adds() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out),
-        "a.rs: source@1: refused: 1 place on the changed lines; 1 on other lines\n\
+        "a.rs: source@1: refused: 1 place on the changed lines; 1 on other lines\n  \
+         Review of the original input: 2 warnings (run text-inspect a.rs).\n\
          a.rs:3:2: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n\
          \x20 to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls --remove unexpected-invisibles a.rs\n\
-         b.rs: source@1: refused: 1 place on the changed lines\n\
+         b.rs: source@1: refused: 1 place on the changed lines\n  \
+         Review of the original input: 1 warning (run text-inspect b.rs).\n\
          b.rs:1:2: error[invisibles@1]: U+200B ZERO WIDTH SPACE\n\
          \x20 to preview a cleaning: text-inspect clean --policy source@1 --remove unexpected-invisibles b.rs\n\
          c.rs: source@1: nothing refused on the changed lines; 1 place refused on other lines\n\
@@ -6489,7 +6499,8 @@ fn changed_lines_fail_when_a_candidate_refusal_skips_output_checks_or_limits() {
     assert!(
         text(&out).starts_with(
             "f.txt: prose@1: refused: no place on the changed lines, but the check stopped before \
-             the output-stage checks ran, so it is incomplete; 1 on other lines\n  the file fails, \
+             the output-stage checks ran, so it is incomplete; 1 on other lines\n  Review of the \
+             original input: 1 warning (run text-inspect f.txt).\n  the file fails, \
              since the output-stage checks did not run; to see where the check stopped, check the \
              whole file: text-inspect --policy prose@1 f.txt\n"
         ),
@@ -6779,7 +6790,8 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     let colour = run(&["--color", "always", "--policy", "source@1", "bidi.rs"]);
     assert!(
         text(&colour).starts_with(
-            "bidi.rs: source@1: \x1b[1;31mrefused\x1b[0m: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n\
+            "bidi.rs: source@1: \x1b[1;31mrefused\x1b[0m: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n  \
+             Review of the original input: 1 warning (run text-inspect bidi.rs).\n\
              bidi.rs:1:2: \x1b[1;31merror\x1b[0m[bidi-controls@1, invisibles@1]:"
         ),
         "{}",
@@ -7698,7 +7710,8 @@ fn runs_are_listed_once_and_a_batch_ends_with_what_to_act_on() {
     let report = text(&pipe(&["--policy", "source@1", "-"], input)).to_owned();
     assert!(
         report.starts_with(
-            "<stdin>: source@1: refused: 2 places\n<stdin>:1:2: error[invisibles@1]: U+200B \
+            "<stdin>: source@1: refused: 2 places\n  Review of the original input: 2 warnings \
+             (run text-inspect -).\n<stdin>:1:2: error[invisibles@1]: U+200B \
              ZERO WIDTH SPACE (2 in a row)\n"
         ),
         "{report}"
@@ -8514,4 +8527,251 @@ fn cli_allow_accepts_scalar_spans_warns_and_never_overrides_rules() {
         "{}",
         shown(&ortho)
     );
+}
+
+#[test]
+fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
+    let mut html = String::from("<!DOCTYPE HTML>\n<html>\n\t<body>\n\t\t<table>\n");
+    for i in 1..=12 {
+        html.push_str(&format!("\t\t\t<tr><td>k{i}</td>\t<td>v{i}</td></tr>\n"));
+    }
+    html.push_str("\t\t\t<tr><td>solo</td></tr>\n\t\t</table>\n\t</body>\n</html>\n");
+    let crlf_uniform = "k = v\r\n".repeat(12);
+    let mut crlf_mixed = "k = v\r\n".repeat(10);
+    crlf_mixed.push_str("bare\n");
+    let mut crlf_ranges = String::new();
+    for i in 1..=25 {
+        crlf_ranges.push_str(&format!("k = {i}"));
+        if i == 3 || (7..=9).contains(&i) {
+            crlf_ranges.push('\n');
+        } else {
+            crlf_ranges.push_str("\r\n");
+        }
+    }
+    let mut crlf_trunc = String::new();
+    for i in 1..=60 {
+        crlf_trunc.push_str(&format!("k = {i}"));
+        if matches!(i, 1 | 3 | 5 | 7 | 9 | 11 | 13 | 15 | 16 | 17 | 19) {
+            crlf_trunc.push('\n');
+        } else {
+            crlf_trunc.push_str("\r\n");
+        }
+    }
+    let mut tsv = String::from("# header\n");
+    tsv.push_str(&"en\tCODE\tvalue\n".repeat(12));
+    let mut py = String::from("MAP = {\n");
+    py.push_str(&"    'k':  1,  # ok\n".repeat(12));
+    py.push_str("}\n");
+
+    let dir = scratch(
+        "layout-conventions",
+        &[
+            ("page.html", html.as_bytes()),
+            ("win-uniform.ini", crlf_uniform.as_bytes()),
+            ("win-mixed.ini", crlf_mixed.as_bytes()),
+            ("win-ranges.ini", crlf_ranges.as_bytes()),
+            ("win-trunc.ini", crlf_trunc.as_bytes()),
+            ("data.tsv", tsv.as_bytes()),
+            ("aligned.py", py.as_bytes()),
+        ],
+    );
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+
+    // Text outputs on all four shapes.
+    let win_u = text(&run(&["win-uniform.ini"])).to_owned();
+    assert!(
+        win_u.contains("Layout: CRLF line endings throughout (12 lines)"),
+        "{win_u}"
+    );
+    let win_m = text(&run(&["win-mixed.ini"])).to_owned();
+    assert!(
+        win_m.contains("Layout: CRLF line endings (10 of 11 lines)"),
+        "{win_m}"
+    );
+    assert!(win_m.contains("1 LF line ending on line 11"), "{win_m}");
+    let win_m_det = text(&run(&["--detail", "win-mixed.ini"])).to_owned();
+    assert!(
+        win_m_det.contains("win-mixed.ini:11: note[line-ending]: LF line ending"),
+        "{win_m_det}"
+    );
+
+    let win_r = text(&run(&["win-ranges.ini"])).to_owned();
+    assert!(
+        win_r.contains("4 LF line endings on lines 3, 7-9"),
+        "{win_r}"
+    );
+    let win_r_det = text(&run(&["--detail", "win-ranges.ini"])).to_owned();
+    assert!(
+        win_r_det.contains("win-ranges.ini:3: note[line-ending]: LF line ending"),
+        "{win_r_det}"
+    );
+    assert!(
+        win_r_det.contains("win-ranges.ini:7-9: note[line-ending]: LF line endings"),
+        "{win_r_det}"
+    );
+
+    let win_t = text(&run(&["win-trunc.ini"])).to_owned();
+    assert!(
+        win_t.contains("11 LF line endings (first 10 on lines 1, 3, 5, 7, 9, 11, 13, 15-17)"),
+        "{win_t}"
+    );
+
+    let tsv_out = text(&run(&["data.tsv"])).to_owned();
+    assert!(
+        tsv_out.contains("Layout: Structural tabs (12 of 13 lines, 24 tab runs)"),
+        "{tsv_out}"
+    );
+    assert!(tsv_out.contains("1 line without tabs: line 1"), "{tsv_out}");
+
+    let html_out = text(&run(&["page.html"])).to_owned();
+    assert!(
+        html_out.contains("Layout: Structural tabs (12 of 20 lines, 12 tab runs)"),
+        "{html_out}"
+    );
+
+    let py_out = text(&run(&["aligned.py"])).to_owned();
+    assert!(
+        py_out.contains("Layout: Repeated spaces on most lines (12 of 14 lines, 24 runs)"),
+        "{py_out}"
+    );
+
+    // JSON, JSONL, SARIF, GitHub keep exact counts and line-range layout_conventions.
+    let j = Json::parse(&run(&["--format", "json", "win-ranges.ini"]).stdout);
+    let rev = j.field("review");
+    assert_eq!(rev.field("locations").field("total").num(), 21);
+    let lc = &rev.field("layout_conventions").list()[0];
+    assert_eq!(lc.field("kind").text(), "crlf-line-endings");
+    assert_eq!(lc.field("matching_lines").num(), 21);
+    assert_eq!(lc.field("total_lines").num(), 25);
+    assert_eq!(lc.field("uniform"), &Json::Bool(false));
+    assert_eq!(lc.field("departures").field("total").num(), 4);
+    assert_eq!(
+        lc.field("departures").field("truncated"),
+        &Json::Bool(false)
+    );
+    let dep_items = lc.field("departures").field("items").list();
+    assert_eq!(dep_items[0].field("start_line").num(), 3);
+    assert_eq!(dep_items[0].field("end_line").num(), 3);
+    assert_eq!(dep_items[1].field("start_line").num(), 7);
+    assert_eq!(dep_items[1].field("end_line").num(), 9);
+
+    let jl = Json::parse(run(&["--format", "jsonl", "data.tsv"]).stdout.trim_ascii());
+    assert_eq!(
+        jl.field("review").field("layout_conventions").list()[0]
+            .field("kind")
+            .text(),
+        "structural-tabs"
+    );
+
+    let sarif = Json::parse(&run(&["--format", "sarif", "win-ranges.ini"]).stdout);
+    let results = sarif.field("runs").list()[0].field("results").list();
+    assert_eq!(results.len(), 3, "{results:?}");
+    assert_eq!(results[0].field("ruleId").text(), "line-ending");
+    assert_eq!(
+        results[0].field("properties").field("summarized"),
+        &Json::Bool(true)
+    );
+    let reg1 = results[1].field("locations").list()[0]
+        .field("physicalLocation")
+        .field("region");
+    assert_eq!(reg1.field("startLine").num(), 3);
+    assert!(reg1.get("startColumn").is_none(), "{reg1:?}");
+    let reg2 = results[2].field("locations").list()[0]
+        .field("physicalLocation")
+        .field("region");
+    assert_eq!(reg2.field("startLine").num(), 7);
+    assert_eq!(reg2.field("endLine").num(), 9);
+    assert!(reg2.get("startColumn").is_none(), "{reg2:?}");
+
+    let gh = text(&run(&["--format", "github", "win-ranges.ini"])).to_owned();
+    assert!(gh.contains(",line=3,title=line-ending::"), "{gh}");
+    assert!(gh.contains(",line=7,endLine=9,title=line-ending::"), "{gh}");
+    assert!(!gh.contains(",col="), "{gh}");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn refusal_text_output_adds_separate_review_line_after_causal_headline() {
+    let mut big_refuse = "plain text line.\n".repeat(4500);
+    big_refuse.push_str("a\u{202E}b \u{FFFD}\n");
+    assert!(big_refuse.len() > 65_536);
+
+    let dir = scratch(
+        "refusal-review-line",
+        &[
+            ("one.txt", "a\u{202E}b\n".as_bytes()),
+            ("two.txt", "a\u{202E}b \u{FFFD}\n".as_bytes()),
+            ("clean_ref.txt", b"a\nb\n"),
+            ("bad.txt", b"a\xffb"),
+            ("big.txt", big_refuse.as_bytes()),
+        ],
+    );
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+
+    // 1 warning: causal headline unchanged on line 1, separate line 2.
+    let one = run(&["--policy", "source@1", "one.txt"]);
+    assert_eq!(one.status.code(), Some(1), "{}", text(&one));
+    let one_lines: Vec<&str> = text(&one).lines().collect();
+    assert_eq!(
+        one_lines[0],
+        "one.txt: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)"
+    );
+    assert_eq!(
+        one_lines[1],
+        "  Review of the original input: 1 warning (run text-inspect one.txt)."
+    );
+    assert!(!one_lines[1].to_lowercase().contains("violation"));
+
+    // 2 warnings including orthogonal U+FFFD.
+    let two = run(&["--policy", "source@1", "two.txt"]);
+    assert_eq!(two.status.code(), Some(1), "{}", text(&two));
+    let two_lines: Vec<&str> = text(&two).lines().collect();
+    assert_eq!(
+        two_lines[0],
+        "two.txt: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)"
+    );
+    assert_eq!(
+        two_lines[1],
+        "  Review of the original input: 2 warnings (run text-inspect two.txt)."
+    );
+
+    // 0 review warnings: no review line.
+    let clean_ref = run(&["--policy", "label@1", "clean_ref.txt"]);
+    assert_eq!(clean_ref.status.code(), Some(1), "{}", text(&clean_ref));
+    assert!(!text(&clean_ref).contains("Review of the original input"));
+
+    // Ingress refusal: no review line.
+    let bad = run(&["--policy", "source@1", "bad.txt"]);
+    assert_eq!(bad.status.code(), Some(1), "{}", text(&bad));
+    assert!(!text(&bad).contains("Review of the original input"));
+
+    // Unfinished review (--storage-bytes 0).
+    let unfin = run(&["--policy", "source@1", "--storage-bytes", "0", "two.txt"]);
+    let unfin_out = text(&unfin);
+    assert!(
+        unfin_out.contains("  Review of the original input did not finish:"),
+        "{unfin_out}"
+    );
+
+    // Streamed refusal (> 64 KiB) from file.
+    let big_file = run(&["--policy", "source@1", "big.txt"]);
+    assert_eq!(big_file.status.code(), Some(1), "{}", text(&big_file));
+    let big_lines: Vec<&str> = text(&big_file).lines().collect();
+    assert_eq!(
+        big_lines[1],
+        "  Review of the original input: 2 warnings (run text-inspect big.txt)."
+    );
+
+    // Streamed refusal (> 64 KiB) from stdin.
+    let big_stdin = pipe(&["--policy", "source@1", "-"], big_refuse.as_bytes());
+    assert_eq!(big_stdin.status.code(), Some(1), "{}", text(&big_stdin));
+    let stdin_lines: Vec<&str> = text(&big_stdin).lines().collect();
+    assert!(
+        stdin_lines[1].starts_with("  Review of the original input: 2 warnings (run text-inspect "),
+        "{}",
+        text(&big_stdin)
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
 }

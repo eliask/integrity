@@ -311,6 +311,28 @@ export interface ReviewReason {
   locations: number;
   reason: string;
 }
+/** One contiguous 1-based inclusive range of lines departing from a layout convention. */
+export interface ReviewLayoutDeparture {
+  end_line: number;
+  start_line: number;
+}
+/** The first contiguous departing line ranges, with the exact total of departing lines. */
+export interface KeptReviewLayoutDepartures {
+  items: ReviewLayoutDeparture[];
+  total: number;
+  truncated: boolean;
+}
+/** Summary of one repetitive layout convention, with exact counts and kept departures. */
+export interface ReviewLayoutConvention {
+  departures: KeptReviewLayoutDepartures;
+  kind: "crlf-line-endings" | "structural-tabs" | "repeated-spaces";
+  label: string;
+  locations: number;
+  matching_lines: number;
+  reason: string;
+  total_lines: number;
+  uniform: boolean;
+}
 /** A rule's raw matches in a review, several of which can fall on one location. */
 export interface ReviewRule {
   matches: number;
@@ -598,6 +620,7 @@ export interface Review {
   edition: { digest: string; id: string };
   format: string;
   ingress: Ingress;
+  layout_conventions: ReviewLayoutConvention[];
   locations: KeptReviewLocations;
   medium: "file" | "string";
   outcome: "clear" | "attention";

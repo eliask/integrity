@@ -57,6 +57,12 @@ pub const CLASSIFICATION: &str = "review@1";
 /// Locations a review keeps by default.
 pub const DEFAULT_SHOWN: usize = 64;
 
+/// Contiguous departing line ranges kept for each summarized repetitive layout convention.
+pub const LAYOUT_DEPARTURES_KEPT: usize = 8;
+
+/// Minimum lines required before a repetitive layout convention is summarized.
+const LAYOUT_CONVENTION_MIN_LINES: u64 = 5;
+
 /// Scalars of a location's extent kept in its detail.
 const SCALARS_KEPT: usize = 8;
 /// Decoded tag payload characters kept.
@@ -677,6 +683,161 @@ impl fmt::Debug for ReviewLocation {
     }
 }
 
+/// A repetitive layout convention detected across a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LayoutConventionKind {
+    /// CRLF (`U+000D` `U+000A`) line endings account for at least 80% of CRLF/LF line breaks
+    /// (minimum 5).
+    CrlfLineEndings,
+    /// Reported tab runs (`Reason::Tab`, excluding leading indentation) appear on more than 50%
+    /// of lines (minimum 5).
+    StructuralTabs,
+    /// Reported interior repeated-space runs (`Reason::RepeatedSpaces`, excluding leading
+    /// indentation) appear on more than 50% of lines (minimum 5).
+    RepeatedSpaces,
+}
+
+impl LayoutConventionKind {
+    /// Stable identifier for JSON records.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::CrlfLineEndings => "crlf-line-endings",
+            Self::StructuralTabs => "structural-tabs",
+            Self::RepeatedSpaces => "repeated-spaces",
+        }
+    }
+
+    /// Short human label for summaries.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::CrlfLineEndings => "CRLF line endings",
+            Self::StructuralTabs => "Structural tabs",
+            Self::RepeatedSpaces => "Repeated spaces",
+        }
+    }
+
+    /// The `review@1` primary reason summarized by this convention.
+    pub const fn reason(self) -> Reason {
+        match self {
+            Self::CrlfLineEndings => Reason::LineEnding,
+            Self::StructuralTabs => Reason::Tab,
+            Self::RepeatedSpaces => Reason::RepeatedSpaces,
+        }
+    }
+}
+
+/// One contiguous 1-based inclusive range of lines departing from a summarized layout
+/// convention (`start_line <= end_line`; a single line has `start_line == end_line`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LayoutDeparture {
+    start_line: u64,
+    end_line: u64,
+}
+
+impl LayoutDeparture {
+    /// The first 1-based line in the departing range.
+    pub const fn start_line(&self) -> u64 {
+        self.start_line
+    }
+
+    /// The last 1-based line in the departing range, inclusive.
+    pub const fn end_line(&self) -> u64 {
+        self.end_line
+    }
+
+    /// How many lines this contiguous range covers.
+    pub const fn line_count(&self) -> u64 {
+        self.end_line
+            .saturating_sub(self.start_line)
+            .saturating_add(1)
+    }
+}
+
+/// The first [`LAYOUT_DEPARTURES_KEPT`] contiguous line ranges departing from a summarized
+/// layout convention, with the exact total number of departing lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutDepartures {
+    items: Vec<LayoutDeparture>,
+    total: u64,
+}
+
+impl LayoutDepartures {
+    pub(crate) const fn new(items: Vec<LayoutDeparture>, total: u64) -> Self {
+        Self { items, total }
+    }
+
+    /// The kept contiguous line ranges, in ascending order.
+    pub fn items(&self) -> &[LayoutDeparture] {
+        &self.items
+    }
+
+    /// The exact total number of departing lines, kept or not.
+    pub const fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// The total number of departing lines covered by [`Self::items`].
+    pub fn kept_lines(&self) -> u64 {
+        self.items
+            .iter()
+            .fold(0u64, |acc, dep| acc.saturating_add(dep.line_count()))
+    }
+
+    /// Whether departing lines were left out: [`Self::kept_lines`] is less than [`Self::total`].
+    pub fn is_truncated(&self) -> bool {
+        self.kept_lines() < self.total
+    }
+}
+
+/// Summary of one repetitive layout convention, with exact counts and the first
+/// [`LAYOUT_DEPARTURES_KEPT`] contiguous departing line ranges.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutConvention {
+    kind: LayoutConventionKind,
+    matching_lines: u64,
+    total_lines: u64,
+    locations: u64,
+    departures: LayoutDepartures,
+}
+
+impl LayoutConvention {
+    pub const fn kind(&self) -> LayoutConventionKind {
+        self.kind
+    }
+
+    pub const fn reason(&self) -> Reason {
+        self.kind.reason()
+    }
+
+    /// Exact count of lines (or CRLF line breaks) matching the convention.
+    pub const fn matching_lines(&self) -> u64 {
+        self.matching_lines
+    }
+
+    /// Exact denominator: all CRLF/LF line breaks for [`LayoutConventionKind::CrlfLineEndings`],
+    /// or all lines otherwise.
+    pub const fn total_lines(&self) -> u64 {
+        self.total_lines
+    }
+
+    /// Exact count of `review@1` locations of [`Self::reason`].
+    pub const fn locations(&self) -> u64 {
+        self.locations
+    }
+
+    /// Whether every counted line/break matched the convention (`matching_lines == total_lines`).
+    pub const fn is_uniform(&self) -> bool {
+        self.matching_lines == self.total_lines
+    }
+
+    /// The first [`LAYOUT_DEPARTURES_KEPT`] contiguous departing line ranges, with the exact total
+    /// number of departing lines. Always empty for [`LayoutConventionKind::RepeatedSpaces`].
+    pub const fn departures(&self) -> &LayoutDepartures {
+        &self.departures
+    }
+}
+
 /// A completed review.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
@@ -687,6 +848,7 @@ pub struct Review {
     classes: [u64; 6],
     reasons: [u64; Reason::COUNT],
     rules: [u64; RULES.len()],
+    layout_conventions: Vec<LayoutConvention>,
     locations: Detail<ReviewLocation>,
 }
 
@@ -748,6 +910,11 @@ impl Review {
     /// match one location.
     pub fn rule_counts(&self) -> impl Iterator<Item = (RuleId, u64)> + '_ {
         RULES.iter().copied().zip(self.rules)
+    }
+
+    /// Repetitive layout conventions summarized by this review, in fixed order.
+    pub fn layout_conventions(&self) -> &[LayoutConvention] {
+        &self.layout_conventions
     }
 
     /// The locations kept, in rank order: by class, then by severity, then by position. The

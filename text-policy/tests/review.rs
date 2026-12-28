@@ -1591,3 +1591,271 @@ fn review_mixed_script_word_through_alm_with_arabic_letters() {
     let odd: Vec<char> = letters.odd().items().iter().map(|l| l.scalar()).collect();
     assert_eq!(odd, ['a']);
 }
+
+#[test]
+fn repetitive_layout_conventions_summarize_with_exact_counts_and_departures() {
+    use text_policy::inspection::review::LayoutConventionKind;
+
+    // 1. Uniform CRLF (10 lines): summarized, uniform, no departures, locations.items empty,
+    //    exact count preserved in reason_count and locations.total.
+    let uniform_crlf = "key = val\r\n".repeat(10);
+    let r = run(Medium::File, &uniform_crlf);
+    assert_eq!(r.outcome(), Outcome::Clear);
+    assert_eq!(r.reason_count(Reason::LineEnding), 10);
+    assert_eq!(r.locations().total(), 10);
+    assert!(r.locations().items().is_empty());
+    let convs = r.layout_conventions();
+    assert_eq!(convs.len(), 1);
+    assert_eq!(convs[0].kind(), LayoutConventionKind::CrlfLineEndings);
+    assert!(convs[0].is_uniform());
+    assert_eq!(convs[0].matching_lines(), 10);
+    assert_eq!(convs[0].total_lines(), 10);
+    assert_eq!(convs[0].locations(), 10);
+    assert_eq!(convs[0].departures().total(), 0);
+
+    // 2. CRLF with 10 bare LF departures: >= 80% CRLF (40/50), keeps first 8 departures.
+    let mut mixed_crlf = String::new();
+    for i in 1..=50 {
+        mixed_crlf.push_str(&format!("line {i:02}"));
+        if i % 5 == 0 {
+            mixed_crlf.push('\n');
+        } else {
+            mixed_crlf.push_str("\r\n");
+        }
+    }
+    let r = run(Medium::File, &mixed_crlf);
+    assert_eq!(r.reason_count(Reason::LineEnding), 40);
+    assert_eq!(r.layout_conventions().len(), 1);
+    let c = &r.layout_conventions()[0];
+    assert_eq!(c.kind(), LayoutConventionKind::CrlfLineEndings);
+    assert!(!c.is_uniform());
+    assert_eq!(c.matching_lines(), 40);
+    assert_eq!(c.total_lines(), 50);
+    assert_eq!(c.departures().total(), 10);
+    assert!(c.departures().is_truncated());
+    assert_eq!(c.departures().items().len(), 8);
+    assert_eq!(c.departures().kept_lines(), 8);
+    assert_eq!(c.departures().items()[0].start_line(), 5);
+    assert_eq!(c.departures().items()[0].end_line(), 5);
+    assert_eq!(c.departures().items()[0].line_count(), 1);
+    assert_eq!(c.departures().items()[7].start_line(), 40);
+    assert_eq!(c.departures().items()[7].end_line(), 40);
+
+    // 2b. Multi-line contiguous bare-LF ranges (lines 3 and 7-9) are not truncated.
+    let mut ranged_crlf = String::new();
+    for i in 1..=25 {
+        ranged_crlf.push_str(&format!("line {i:02}"));
+        if i == 3 || (7..=9).contains(&i) {
+            ranged_crlf.push('\n');
+        } else {
+            ranged_crlf.push_str("\r\n");
+        }
+    }
+    let r = run(Medium::File, &ranged_crlf);
+    let rc = &r.layout_conventions()[0];
+    assert_eq!(rc.kind(), LayoutConventionKind::CrlfLineEndings);
+    assert_eq!(rc.departures().total(), 4);
+    assert_eq!(rc.departures().kept_lines(), 4);
+    assert!(!rc.departures().is_truncated());
+    assert_eq!(
+        rc.departures()
+            .items()
+            .iter()
+            .map(|d| (d.start_line(), d.end_line()))
+            .collect::<Vec<_>>(),
+        vec![(3, 3), (7, 9)]
+    );
+    let rv = json_of(Medium::File, &Ok(ReviewOutcome::Complete(r)));
+    let dep_items = field(
+        field(
+            &field(&rv, "layout_conventions").as_array().unwrap()[0],
+            "departures",
+        ),
+        "items",
+    )
+    .as_array()
+    .unwrap();
+    assert_eq!(field(&dep_items[0], "start_line").as_u64(), Some(3));
+    assert_eq!(field(&dep_items[0], "end_line").as_u64(), Some(3));
+    assert_eq!(field(&dep_items[1], "start_line").as_u64(), Some(7));
+    assert_eq!(field(&dep_items[1], "end_line").as_u64(), Some(9));
+    assert_eq!(
+        field(
+            field(
+                &field(&rv, "layout_conventions").as_array().unwrap()[0],
+                "departures"
+            ),
+            "truncated"
+        ),
+        &json::JcsValue::Bool(false)
+    );
+
+    // 2c. More than 8 disjoint ranges where the 8th range spans multiple lines.
+    let lf_lines = [1u64, 3, 5, 7, 9, 11, 13, 15, 16, 17, 18, 20];
+    let mut cap_crlf = String::new();
+    for i in 1..=80u64 {
+        cap_crlf.push_str(&format!("k{i:02} = v"));
+        if lf_lines.contains(&i) {
+            cap_crlf.push('\n');
+        } else {
+            cap_crlf.push_str("\r\n");
+        }
+    }
+    let r = run(Medium::File, &cap_crlf);
+    let cc = &r.layout_conventions()[0];
+    assert_eq!(cc.departures().items().len(), 8);
+    assert_eq!(cc.departures().items()[7].start_line(), 15);
+    assert_eq!(cc.departures().items()[7].end_line(), 18);
+    assert_eq!(cc.departures().kept_lines(), 11);
+    assert_eq!(cc.departures().total(), 12);
+    assert!(cc.departures().is_truncated());
+
+    // 3. 50/50 CRLF/LF: NOT summarized.
+    let half = "a\r\nb\n".repeat(10);
+    let r = run(Medium::File, &half);
+    assert!(r.layout_conventions().is_empty());
+    assert_eq!(r.reason_count(Reason::LineEnding), 10);
+    assert!(!r.locations().items().is_empty());
+
+    // 4. Short file (< 5 lines): NOT summarized.
+    let short = "a\r\nb\r\nc\r\nd\r\n";
+    let r = run(Medium::File, short);
+    assert!(r.layout_conventions().is_empty());
+    assert_eq!(r.locations().items().len(), 4);
+
+    // 5. Structural tabs with departures (comments/header lines) + trailing tab kept.
+    let mut tsv = String::from("# header\n# comment\n");
+    for i in 1..=10 {
+        tsv.push_str(&format!("en\titem{i}\tval{i}\n"));
+    }
+    tsv.push_str("en\ttrail\t\n");
+    let r = run(Medium::File, &tsv);
+    assert_eq!(r.reason_count(Reason::Tab), 22);
+    assert_eq!(r.layout_conventions().len(), 1);
+    let tc = &r.layout_conventions()[0];
+    assert_eq!(tc.kind(), LayoutConventionKind::StructuralTabs);
+    assert!(!tc.is_uniform());
+    assert_eq!(tc.matching_lines(), 11);
+    assert_eq!(tc.total_lines(), 13);
+    assert_eq!(tc.departures().total(), 2);
+    assert_eq!(tc.departures().kept_lines(), 2);
+    assert!(!tc.departures().is_truncated());
+    assert_eq!(tc.departures().items().len(), 1);
+    assert_eq!(tc.departures().items()[0].start_line(), 1);
+    assert_eq!(tc.departures().items()[0].end_line(), 2);
+    // Structural tabs with trailing no-tab line without final LF (column > 1 at EOF).
+    let mut tsv_eof = String::from("# h1\n# h2\n");
+    for i in 1..=8 {
+        tsv_eof.push_str(&format!("en\titem{i}\tval{i}\n"));
+    }
+    tsv_eof.push_str("footer without tab");
+    let r_eof = run(Medium::File, &tsv_eof);
+    let te = &r_eof.layout_conventions()[0];
+    assert_eq!(te.kind(), LayoutConventionKind::StructuralTabs);
+    assert_eq!(te.matching_lines(), 8);
+    assert_eq!(te.total_lines(), 11);
+    assert_eq!(te.departures().total(), 3);
+    assert_eq!(te.departures().kept_lines(), 3);
+    assert!(!te.departures().is_truncated());
+    assert_eq!(
+        te.departures()
+            .items()
+            .iter()
+            .map(|d| (d.start_line(), d.end_line()))
+            .collect::<Vec<_>>(),
+        vec![(1, 2), (11, 11)]
+    );
+    // Trailing tab carries LineEndWhitespace secondary so it stays in locations.items().
+    assert!(
+        r.locations()
+            .items()
+            .iter()
+            .any(|l| l.reason() == Reason::Tab && l.secondary().contains(Reason::LineEndWhitespace))
+    );
+
+    // 6. Aligned Python (repeated interior spaces on > 50% of lines).
+    let mut py = String::from("MAP = {\n");
+    for i in 1..=10 {
+        py.push_str(&format!("    'k{i}':  {i},  # note\n"));
+    }
+    py.push_str("}\n");
+    let r = run(Medium::File, &py);
+    assert_eq!(r.reason_count(Reason::RepeatedSpaces), 20);
+    assert_eq!(r.layout_conventions().len(), 1);
+    let rc = &r.layout_conventions()[0];
+    assert_eq!(rc.kind(), LayoutConventionKind::RepeatedSpaces);
+    assert!(!rc.is_uniform());
+    assert_eq!(rc.matching_lines(), 10);
+    assert_eq!(rc.total_lines(), 12);
+    assert_eq!(rc.locations(), 20);
+    assert_eq!(rc.departures().total(), 0);
+    assert!(r.locations().items().is_empty());
+
+    // 7. JSON output is canonical JCS and carries layout_conventions.
+    let val = json_of(Medium::File, &Ok(ReviewOutcome::Complete(r)));
+    let lc = field(&val, "layout_conventions").as_array().unwrap();
+    assert_eq!(lc.len(), 1);
+    assert_eq!(field(&lc[0], "kind").as_str(), Some("repeated-spaces"));
+    assert_eq!(field(&lc[0], "matching_lines").as_u64(), Some(10));
+    assert_eq!(field(&lc[0], "total_lines").as_u64(), Some(12));
+    assert_eq!(field(&lc[0], "locations").as_u64(), Some(20));
+    assert_eq!(field(&lc[0], "uniform"), &json::JcsValue::Bool(false));
+}
+
+#[test]
+fn letter_indices_are_typography_while_embedded_and_font_letters_warn() {
+    use Reason::*;
+
+    // Genuine superscript/subscript letter indices -> Typography.
+    for text in [
+        "A\u{1D40}",
+        "x\u{209A}",
+        "(A+B)\u{1D40}",
+        "2\u{207F}",
+        "x\u{1D62}\u{2C7C}",
+        "1\u{02E2}\u{1D57}",
+        "e\u{0301}\u{1D40}",
+        "A\u{1D40}\u{0301} ",
+        "A\u{1D40}+B",
+        "x\u{209A},",
+        "x\u{209A}=0",
+        "x\u{209A}.",
+        "x\u{209A})",
+    ] {
+        let r = string(text);
+        assert_eq!(r.outcome(), Outcome::Clear, "{text:?}: {r:?}");
+        assert_eq!(r.reason_count(StyledLetter), 0, "{text:?}: {r:?}");
+        assert!(r.reason_count(Typography) >= 1, "{text:?}: {r:?}");
+    }
+
+    // Embedded, identifier-joined, multi-letter standalone, font, and symbol cases -> StyledLetter.
+    for text in [
+        "p\u{1D43}ypal",
+        "p\u{1D43}\u{02B8}pal",
+        "\u{1D43}bc",
+        "payp\u{1D43}_l",
+        "A\u{1D40}\u{200B}B",
+        " \u{1D43}\u{1D48}\u{1D50}\u{2071}\u{207F} ",
+        "p\u{1D41A}ypal",
+        "Word\u{2120}",
+        "a\u{1D7CE}b",
+        "A\u{1D40}\u{0301}p",
+    ] {
+        let r = string(text);
+        assert_eq!(r.outcome(), Outcome::Attention, "{text:?}: {r:?}");
+        assert!(r.reason_count(StyledLetter) >= 1, "{text:?}: {r:?}");
+    }
+
+    // Long run of 500 superscript letters under default caps -> exact count, bounded memory.
+    let long_index = format!("x{}", "\u{1D40}".repeat(500));
+    let r = string(&long_index);
+    assert_eq!(r.outcome(), Outcome::Clear);
+    assert_eq!(r.reason_count(Typography), 500);
+    assert_eq!(r.reason_count(StyledLetter), 0);
+
+    let long_spoof = format!("x{}y", "\u{1D40}".repeat(500));
+    let r = string(&long_spoof);
+    assert_eq!(r.outcome(), Outcome::Attention);
+    assert_eq!(r.reason_count(StyledLetter), 500);
+    assert_eq!(r.reason_count(Typography), 0);
+}

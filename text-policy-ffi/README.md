@@ -737,12 +737,13 @@ To learn what in a text deserves a reader's attention, review it: `x->review_byt
 ```text
 {"classes":[{"class":1, "id":"direction-and-controls", "locations":N, "warning":true}, ...],
  "classification":"review@1", "counts":C, "edition":{"digest":"...", "id":"..."}, "format":"inspection-experimental-3",
- "ingress":I, "locations":D, "medium":"string", "outcome":"clear"|"attention",
+ "ingress":I, "layout_conventions":[...], "locations":D, "medium":"string", "outcome":"clear"|"attention",
  "reasons":[{"class":N, "label":"Direction override", "locations":N, "reason":"direction-override"}, ...],
  "rules":[{"matches":N, "rule":"id"}, ...], "warnings":N}
 ```
 
 - `outcome` is `attention` when a location of class 1 to 4 exists, and `warnings` counts those locations. `classes` counts the locations of each class; `reasons` each nonempty primary reason in rank order, with an English `label` every client shows; `rules` each rule's raw matches, several of which can fall on one location.
+- `layout_conventions`: summarized repetitive layout conventions (`crlf-line-endings`, `structural-tabs`, `repeated-spaces`), each with `kind`, `label`, `reason`, `matching_lines`, `total_lines`, `locations`, `uniform` and `departures` (`items` keeping the first 8 contiguous 1-based inclusive departing line ranges as `{"end_line":E, "start_line":S}`, `total` counting all departing lines, `truncated` when the kept ranges cover fewer than `total`). Counts in `classes`, `reasons`, `rules` and `locations.total` stay exact; locations solely covered by summarized reasons are omitted from `locations.items`.
 - `locations`: items in rank order (class, then severity, then position), where `text-inspect inspect --format json` lists the same items in position order, so match a location by its `span`, not its index: `{"class":N, "column":C, "line":L, "possible_bytes":{"bytes":"68 69", "length":N, "text":"..."|null}|null, "reason":"id", "rules":[...], "scalars":D, "secondary":[...], "span":[S,E], "tags":{"length":N, "text":"...", "truncated":B}|null, "word":{"majority":{"code":"Latn", "name":"Latin"}|null, "odd":D}|null}`. `span` is in the input's units, `line` and `column` count from 1, the column in scalars. `tags` decodes a run of tag characters, `possible_bytes` reads unexplained variation selectors as bytes, a possibility rather than a claim, and `word` names each odd letter of a mixed-script word with its scripts. The kept items hold a representative of every nonempty class, then the first location of every nonempty reason, before the rest.
 - A malformed input gives `{"classification":"review@1", "edition":{...}, "error":E, "format":"...", "ingress":I, "limit":null, "location":{"kind":"exact", "span":[S,E]}, "medium":"...", "outcome":"invalid"}`.
 

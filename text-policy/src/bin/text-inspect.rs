@@ -4048,8 +4048,10 @@ fn run_admission_stream(
 
     let want_refuse_review_stdin = source.stdin
         && !args.quiet
-        && (matches!(args.format, Format::Json | Format::Jsonl | Format::Sarif)
-            || args.report_bytes < render::MANDATORY_BOUND);
+        && (matches!(
+            args.format,
+            Format::Text | Format::Json | Format::Jsonl | Format::Sarif
+        ) || args.report_bytes < render::MANDATORY_BOUND);
     let mut refuse_review_stdin = want_refuse_review_stdin
         .then(|| {
             ReviewRequest::new(policy.edition(), Medium::File)
@@ -4430,8 +4432,10 @@ fn run_admission_stream(
         StreamAdmission::Refuse(refused)
             if refused.at() != text_policy::CheckPoint::Ingress
                 && !args.quiet
-                && (matches!(args.format, Format::Json | Format::Jsonl | Format::Sarif)
-                    || args.report_bytes < render::MANDATORY_BOUND) =>
+                && (matches!(
+                    args.format,
+                    Format::Text | Format::Json | Format::Jsonl | Format::Sarif
+                ) || args.report_bytes < render::MANDATORY_BOUND) =>
         {
             if source.stdin {
                 if let Some(err) = refuse_review_stdin_err {
@@ -4843,8 +4847,10 @@ fn run_admission_whole(
         Admission::Refuse(refused)
             if recipe.is_none()
                 && refused.at() != text_policy::CheckPoint::Ingress
-                && (matches!(args.format, Format::Json | Format::Jsonl | Format::Sarif)
-                    || args.report_bytes < render::MANDATORY_BOUND)
+                && (matches!(
+                    args.format,
+                    Format::Text | Format::Json | Format::Jsonl | Format::Sarif
+                ) || args.report_bytes < render::MANDATORY_BOUND)
                 && !args.quiet =>
         {
             review_note(
