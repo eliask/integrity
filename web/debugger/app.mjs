@@ -63,6 +63,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
     initialText: options.initialText,
     initialRuleOverrides: options.initialRuleOverrides,
     initialPolicyString: options.initialPolicyString,
+    initialFragment: options.initialFragment,
     coreOptionsOverride: options.coreOptionsOverride,
     buildMeta: options.buildMeta,
   });
@@ -274,7 +275,33 @@ function bindPolicyFragment(session) {
   // Until the page has read its link, a link it has not applied yet must stay in the address bar.
   let linkRead = false;
   const sync = ({ force = false } = {}) => {
+    const src = session.getState().inputSource;
     const panel = session.getViewModel().policyPanel;
+    const caseMatches =
+      src?.kind === "case" &&
+      typeof src.id === "string" &&
+      (src.expectedPolicyPinned
+        ? panel?.fieldActive && panel?.policyString === src.expectedPolicyPinned
+        : !panel?.fieldActive && !panel?.linkError);
+    const unknownCase = src?.kind === "unknown-case" && typeof src.id === "string";
+
+    if (caseMatches) {
+      const target = `case=${src.id}`;
+      const key = `case:${src.id}`;
+      if (key === shown && !force) return;
+      shown = key;
+      if (readPolicyFragment() !== target) {
+        history.replaceState(history.state, "", `#${target}`);
+      }
+      return;
+    }
+    if (unknownCase) {
+      const key = `unknown-case:${src.id}`;
+      if (key === shown && !force) return;
+      shown = key;
+      return;
+    }
+
     // With no field policy chosen the link names none, so the address is the page's own.
     const pinned = panel?.fieldActive ? (panel.policyString ?? null) : null;
     // A refusal that clears, as Reset does, changes what the link should hold too.
@@ -290,8 +317,8 @@ function bindPolicyFragment(session) {
   session.subscribe(() => sync());
   window.addEventListener("hashchange", async () => {
     const raw = readPolicyFragment();
-    if (raw === shown) return;
-    await session.applyLinkPolicy(raw);
+    if (raw === shown || (raw.startsWith("case=") && `case:${raw.slice(5)}` === shown)) return;
+    await session.applyFragment(raw);
     sync({ force: true });
   });
   return {
@@ -306,7 +333,7 @@ function bindPolicyFragment(session) {
 if (typeof document !== "undefined" && !globalThis.__INTEGRITY_DISABLE_AUTOBOOT__) {
   const rootEl = document.querySelector("[data-debugger-root]");
   if (rootEl) {
-    const app = mountDebuggerPage(rootEl, { initialPolicyString: readPolicyFragment() });
+    const app = mountDebuggerPage(rootEl, { initialFragment: readPolicyFragment() });
     const fragment = bindPolicyFragment(app.session);
     void app.init().then(() => fragment.linkRead());
   }
