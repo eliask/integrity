@@ -105,9 +105,9 @@ const BASELINE_BUDGETS = {
   mixed_word_review: 1_223_000n,
   flores_finnish_admit: 2_232_000n,
   flores_multilingual_admit: 5_418_000n,
-  policy_build_first: 167_612_000n,
-  policy_build_repeat: 19_000n,
-  policy_build_second: 246_000n,
+  policy_build_first: 176_000n,
+  policy_build_repeat: 18_000n,
+  policy_build_second: 242_000n,
   policy_parse_tp1: 216_000n,
 };
 
@@ -125,9 +125,9 @@ const SIMD_BUDGETS = {
   mixed_word_review: 1_222_000n,
   flores_finnish_admit: 1_333_000n,
   flores_multilingual_admit: 5_062_000n,
-  policy_build_first: 160_538_000n,
-  policy_build_repeat: 18_000n,
-  policy_build_second: 244_000n,
+  policy_build_first: 171_000n,
+  policy_build_repeat: 17_000n,
+  policy_build_second: 240_000n,
   policy_parse_tp1: 210_000n,
 };
 

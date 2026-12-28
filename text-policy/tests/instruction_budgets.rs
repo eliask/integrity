@@ -439,10 +439,10 @@ fn budget_worker() {
 // (id, max_ir, max_allocs): measured Callgrind Ir on x86-64 with AVX2 + 10% margin (rounded up to
 // 1,000 Ir), and measured allocations + 10% (rounded up).
 const BUDGETS: &[(&str, u64, u64)] = &[
-    ("policy_build_first", 79_010_000, 99),
+    ("policy_build_first", 91_000, 11),
     ("policy_build_repeat", 15_000, 4),
-    ("policy_build_second", 100_000, 11),
-    ("policy_parse_tp1", 122_000, 14),
+    ("policy_build_second", 100_000, 8),
+    ("policy_parse_tp1", 122_000, 10),
     ("clean_ascii_admit", 198_000, 0),
     ("clean_ascii_review", 230_000, 0),
     ("finnish_self_admit", 33_000, 0),
