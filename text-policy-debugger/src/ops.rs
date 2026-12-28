@@ -749,7 +749,7 @@ impl DemoEngine {
         core_options: ParsedCoreOptions,
         shown: usize,
     ) -> Result<EngineReply, RequestError> {
-        let edition = Edition::from_id(edition).ok_or_else(|| {
+        let edition = Edition::resolve(edition).ok_or_else(|| {
             RequestError::new(
                 &req.request_id,
                 &req.worker_epoch,
@@ -862,7 +862,7 @@ impl DemoEngine {
     ) -> Result<EngineReply, RequestError> {
         // The range is explained with the data of the edition the caller names: the edition of
         // the result beside it.
-        let edition = Edition::from_id(edition).ok_or_else(|| {
+        let edition = Edition::resolve(edition).ok_or_else(|| {
             RequestError::new(
                 &req.request_id,
                 &req.worker_epoch,

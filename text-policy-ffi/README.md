@@ -20,11 +20,11 @@ uv pip install text_policy-0.1.0-py3-none-linux_x86_64.whl
 ```python
 import text_policy as tp
 
-EDITION = "u18.0r1"
+EDITION = "u18"
 
 # Once, when you configure the field: build its policy and store the pinned string.
 with tp.Policy.build(
-    edition=EDITION, preset="label@1", limits={"graphemes": {"max": 80}}
+    edition=EDITION, preset="label", limits={"graphemes": {"max": 80}}
 ) as policy:
     pinned = policy.policy_string
 print(pinned[:40], "...", pinned[-17:])
@@ -75,12 +75,12 @@ npm install ./text-policy-0.1.0.tgz
 ```js
 import { TextPolicyError, loadTextPolicy } from "text-policy";
 
-const EDITION = "u18.0r1";
+const EDITION = "u18";
 const tp = await loadTextPolicy();
 
 // Once, when you configure the field: build its policy and store the pinned string.
 const built = tp.Policy.build({
-  edition: EDITION, preset: "label@1", limits: { graphemes: { max: 80 } },
+  edition: EDITION, preset: "label", limits: { graphemes: { max: 80 } },
 });
 const pinned = built.policyString();
 built.dispose();
@@ -281,7 +281,7 @@ int main(void) {
         return 1;
     }
     TpPolicy *built = NULL;
-    if (set(builder, tp_policy_builder_preset(builder, TP_STR("label@1")), "preset")
+    if (set(builder, tp_policy_builder_preset(builder, TP_STR("label")), "preset")
         && set(builder, tp_policy_builder_limit(builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 80), "limit")) {
         tp_status_t status = tp_policy_builder_build(builder, &built);
         if (status != TP_STATUS_OK) {
@@ -425,7 +425,7 @@ Name the edition yourself, as the examples' `EDITION` constant does, and change 
 A preset repairs some characters, and the accepted text then simply lacks them or has a replacement: `label` deletes a zero width space, a soft hyphen or a word joiner, and turns a no-break or thin space into a space. To refuse hidden characters a preset would silently delete while keeping substituting and `White_Space`-trimming repairs (such as normalizing thin spaces in section numbers or CRLF line endings), pass `refuse_hidden_deletions=True` (`refuseHiddenDeletions: true` in JavaScript, `tp_policy_builder_refuse_hidden_deletions()` in C, `.refuse_hidden_deletions()` in Rust, `--refuse-hidden-deletions` in the CLI), which turns repairing rules that delete default-ignorable or format (`Cf`) characters (`direction-marks`, `paste-debris`, `soft-hyphens`, `word-joiners`) into `reject` before `actions` runs:
 
 ```python
-policy = tp.Policy.build(edition=EDITION, preset="label@1", refuse_hidden_deletions=True)
+policy = tp.Policy.build(edition=EDITION, preset="label", refuse_hidden_deletions=True)
 ```
 
 For `label` this turns `paste-debris`, `soft-hyphens` and `word-joiners` into `reject`, while leaving `cr`, `hyphen-variants`, `latin-ligatures`, `non-nfc`, `outer-whitespace` and `space-variants` repairing. For `prose` it turns `paste-debris` into `reject`, while leaving `cr`, `line-end-whitespace` and `non-nfc` repairing. `"Jo\u200bhn"` is then refused, by `invisibles` and `paste-debris` at `[2, 3]`, and `"hand\u00adbook"` by `soft-hyphens` at `[4, 5]`, instead of accepted without them; meanwhile `"12\u2009b\u00a7"` is still normalized to `"12 b\u00a7"` and `"a\u00a0b"` to `"a b"`. `label` refuses a direction mark such as `"a\u200fb"` already, by `direction-marks` at `[1, 2]`. You can override a single rule back after `refuse_hidden_deletions=True` by passing `actions={"soft-hyphens": "repair"}`. The resulting `tp1:` string spells out every action explicitly; store that pinned `tp1:` string, not a preset name, to freeze a policy across releases.
@@ -437,7 +437,7 @@ To show what a policy that keeps repairing changed, clean the value with an empt
 For a form, `policy.check(value, options)` gives in one call what a form shows: whether the policy accepted the value, the accepted text to store, each finding of a refusal with its words, next step, reason ID and place, the checks a refusal never reached, and what a pass changed. It gives what `admit`, the refusal's `descriptions` and `clean` with an empty recipe give one at a time, and each message's words add where the character is, from the input it holds in the same call; the sections below describe its parts. A message is one finding, except that a value breaking two length limits gets one message for each limit, as the findings list them, so shortening the text to the first limit never meets the second as a surprise. It is experimental.
 
 ```python
-policy = tp.Policy.build(edition=EDITION, preset="label@1", limits={"graphemes": {"min": 3, "max": 20}})
+policy = tp.Policy.build(edition=EDITION, preset="label", limits={"graphemes": {"min": 3, "max": 20}})
 options = policy.options_for_text(40)
 for value in ["  Al\u00a0Smith ", "Al\u202eice"]:
     checked = policy.check(value, options)
@@ -463,7 +463,7 @@ A refusal's record lists every violation, and one character can be several: a ze
 
 ```python
 policy = tp.Policy.build(
-    edition=EDITION, preset="label@1", repertoire=["latin-text@1"],
+    edition=EDITION, preset="label", repertoire=["latin-text"],
     actions={"paste-debris": "reject"}, limits={"graphemes": {"min": 3, "max": 20}},
 )
 refused = policy.admit("Al\u200bice", policy.options_for_text(40))
@@ -755,7 +755,7 @@ When a policy refuses text whose author wants it changed, such as END OF TEXT (U
 
 ```python
 RECIPE = "tx-experimental-1:u18.0r1:remove=U+0003"
-with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
+with tp.Policy.build(edition=EDITION, preset="prose") as policy:
     cleaned = policy.clean(RECIPE, "echo hi\u0003 && rm -rf foo\n", policy.options_for_text(1000))
     if isinstance(cleaned, tp.Cleaned) and isinstance(cleaned.admission, tp.Accepted):
         print(repr(cleaned.admission.text))
@@ -916,8 +916,8 @@ with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
 The parameters, by name, with their types and defaults:
 
 - **`edition`** (`str`): An exact edition ID that `tp.editions()` lists, such as `"u18.0r1"`; name it in your code, not as `editions()[-1]`
-- **`repertoire`** (`"any"`, the default, or a list of exact pack IDs): Every character, or the union of the packs, such as `["latin-text@1"]`
-- **`preset`** (`str` or `None`): The exact preset whose rules the policy starts from, `"prose@1"`, `"label@1"` or `"source@1"`; `None` starts with every rule permitting
+- **`repertoire`** (`"any"`, the default, or a list of packs): Every character, or the union of the packs, such as `["latin-text"]`. A bare name selects the latest version this library has and an exact ID such as `"latin-text@1"` that version; the pinned string always records the exact one. Presets, rules and the edition are named the same way.
+- **`preset`** (`str` or `None`): The preset whose rules the policy starts from, `"prose"`, `"label"` or `"source"`; `None` starts with every rule permitting
 - **`actions`** (`dict` of rule ID to `"reject"`, `"repair"` or `"permit"`, or `None`): Each rule to change after the preset; `"permit"` removes the rule
 - **`limits`** (`dict` of unit to bounds, or `None`): Units are `"bytes"`, `"scalars"`, `"utf16"` and `"graphemes"`; bounds are `{"min": n, "max": n}`, inclusive, counted on the accepted text. A bound left out or `None` is open.
 - **`refuse_hidden_deletions`** (`bool`; `False`): Turn repairing rules that delete default-ignorable or format (`Cf`) characters (`direction-marks`, `paste-debris`, `soft-hyphens`, `word-joiners`) set by `preset` into `"reject"` before `actions` runs

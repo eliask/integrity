@@ -162,6 +162,19 @@ class TestTextPolicyBindings(unittest.TestCase):
             sorted(prefix for prefix in prefixes if not any(name.startswith(prefix) for name in exported)), []
         )
 
+
+    def test_typed_names_resolve_and_the_pin_is_exact(self):
+        # A bare name, as a programmer types it, selects the latest version this library has; the
+        # pinned string always records the exact versions and edition.
+        bare = tp.Policy.build(
+            edition="u18", preset="label", repertoire=["latin-text"], actions={"emoji": "reject"}
+        )
+        exact = tp.Policy.build(
+            edition=EDITION_ID, preset="label@1", repertoire=["latin-text@1"], actions={"emoji@1": "reject"}
+        )
+        self.assertEqual(bare.policy_string, exact.policy_string)
+        self.assertTrue(bare.policy_string.startswith(f"tp1:{EDITION_ID}:latin-text@1:"))
+        self.assertIn(",emoji@1=reject,", bare.policy_string)
     def test_the_stability_inventory_lists_every_c_function_and_table_member_with_its_tier(self) -> None:
         bullets = inventory("C:")
         tiers = {"stable": "Stable", "experimental": "Experimental"}

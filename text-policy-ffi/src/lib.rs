@@ -1172,7 +1172,7 @@ pub unsafe extern "C" fn tp_scalar_name(
             return status;
         }
         // SAFETY: Upheld by the caller.
-        let edition = match unsafe { id_from_raw(edition_ptr, edition_len, Edition::from_id) } {
+        let edition = match unsafe { id_from_raw(edition_ptr, edition_len, Edition::resolve) } {
             Ok(edition) => edition,
             Err(status) => return status,
         };
@@ -1526,7 +1526,7 @@ pub unsafe extern "C" fn tp_policy_with_edition(
             return TP_STATUS_INVALID_ARGUMENT;
         };
         let requested = String::from_utf8_lossy(requested);
-        let Some(edition) = Edition::from_id(&requested) else {
+        let Some(edition) = Edition::resolve(&requested) else {
             let shown = EditionNotInstalled(&requested);
             // SAFETY: Checked above and upheld by the caller.
             unsafe { diagnose(diagnostic.as_ref(), &shown) };
@@ -1668,7 +1668,7 @@ pub unsafe extern "C" fn tp_policy_builder_new(
     // SAFETY: Upheld by the caller.
     unsafe {
         store_handle(out_builder, || {
-            let edition = id_from_raw(edition_ptr, edition_len, Edition::from_id)?;
+            let edition = id_from_raw(edition_ptr, edition_len, Edition::resolve)?;
             try_box(TpPolicyBuilder {
                 edition,
                 builder: PolicyBuilder::new(edition),
@@ -1696,7 +1696,7 @@ pub unsafe extern "C" fn tp_policy_builder_preset(
     // SAFETY: Upheld by the caller.
     unsafe {
         with_builder(builder, |builder| {
-            let preset = setter_id(preset_ptr, preset_len, "preset", PresetId::from_id)?;
+            let preset = setter_id(preset_ptr, preset_len, "preset", PresetId::resolve)?;
             builder.set(|b| b.preset(preset))
         })
     }
@@ -1742,7 +1742,7 @@ pub unsafe extern "C" fn tp_policy_builder_action(
                 TP_ACTION_REPAIR => Action::Repair,
                 _ => return Err(Refusal::UnknownConstant("tp_action_t", action)),
             };
-            let rule = setter_id(rule_ptr, rule_len, "rule", RuleId::from_id)?;
+            let rule = setter_id(rule_ptr, rule_len, "rule", RuleId::resolve)?;
             builder.set(|b| b.action(rule, action))
         })
     }
@@ -1782,7 +1782,7 @@ pub unsafe extern "C" fn tp_policy_builder_repertoire_pack(
     // SAFETY: Upheld by the caller.
     unsafe {
         with_builder(builder, |builder| {
-            let pack = setter_id(pack_ptr, pack_len, "pack", PackId::from_id)?;
+            let pack = setter_id(pack_ptr, pack_len, "pack", PackId::resolve)?;
             let packs = match builder.packs {
                 Some(mut packs) => {
                     packs.insert(pack);
@@ -2701,7 +2701,7 @@ unsafe fn inspect(
     let options = unsafe { options_from_ffi(options) }?;
     let input = input?;
     // SAFETY: Upheld by the caller.
-    let edition = unsafe { id_from_raw(edition_ptr, edition_len, Edition::from_id) }?;
+    let edition = unsafe { id_from_raw(edition_ptr, edition_len, Edition::resolve) }?;
     // SAFETY: Upheld by the caller.
     let features = unsafe { feature_selection(request) }?;
     let kept = |count: u32| usize::try_from(count).unwrap_or(usize::MAX);
@@ -2751,7 +2751,7 @@ unsafe fn feature_selection(
     }
     let ids = std::str::from_utf8(ids).map_err(|_| TP_STATUS_UNSUPPORTED)?;
     for id in ids.split(',') {
-        selection = selection.with_rule(RuleId::from_id(id).ok_or(TP_STATUS_UNSUPPORTED)?);
+        selection = selection.with_rule(RuleId::resolve(id).ok_or(TP_STATUS_UNSUPPORTED)?);
     }
     Ok(selection)
 }
@@ -2919,7 +2919,7 @@ unsafe fn review(
     };
     let input = input?;
     // SAFETY: Upheld by the caller.
-    let edition = unsafe { id_from_raw(edition_ptr, edition_len, Edition::from_id) }?;
+    let edition = unsafe { id_from_raw(edition_ptr, edition_len, Edition::resolve) }?;
     // A build without the anatomy tables or a matcher's data reviews nothing, as for an edition
     // it lacks.
     let request = ReviewRequest::new(edition, medium)
