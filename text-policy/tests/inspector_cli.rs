@@ -8515,3 +8515,99 @@ fn cli_allow_accepts_scalar_spans_warns_and_never_overrides_rules() {
         shown(&ortho)
     );
 }
+
+#[test]
+fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
+    let mut html = String::from("<!DOCTYPE HTML>\n<html>\n\t<body>\n\t\t<table>\n");
+    for i in 1..=12 {
+        html.push_str(&format!("\t\t\t<tr><td>k{i}</td>\t<td>v{i}</td></tr>\n"));
+    }
+    html.push_str("\t\t\t<tr><td>solo</td></tr>\n\t\t</table>\n\t</body>\n</html>\n");
+    let crlf_uniform = "k = v\r\n".repeat(12);
+    let mut crlf_mixed = "k = v\r\n".repeat(10);
+    crlf_mixed.push_str("bare\n");
+    let mut tsv = String::from("# header\n");
+    tsv.push_str(&"en\tCODE\tvalue\n".repeat(12));
+    let mut py = String::from("MAP = {\n");
+    py.push_str(&"    'k':  1,  # ok\n".repeat(12));
+    py.push_str("}\n");
+
+    let dir = scratch(
+        "layout-conventions",
+        &[
+            ("page.html", html.as_bytes()),
+            ("win-uniform.ini", crlf_uniform.as_bytes()),
+            ("win-mixed.ini", crlf_mixed.as_bytes()),
+            ("data.tsv", tsv.as_bytes()),
+            ("aligned.py", py.as_bytes()),
+        ],
+    );
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+
+    // Text outputs on all four shapes.
+    let win_u = text(&run(&["win-uniform.ini"])).to_owned();
+    assert!(
+        win_u.contains("Layout: CRLF line endings throughout (12 lines)"),
+        "{win_u}"
+    );
+    let win_m = text(&run(&["win-mixed.ini"])).to_owned();
+    assert!(
+        win_m.contains("Layout: CRLF line endings (10 of 11 lines)"),
+        "{win_m}"
+    );
+    assert!(win_m.contains("1 LF departure: 11:5"), "{win_m}");
+    let win_m_det = text(&run(&["--detail", "win-mixed.ini"])).to_owned();
+    assert!(
+        win_m_det.contains("note[line-ending]: LF line ending"),
+        "{win_m_det}"
+    );
+
+    let tsv_out = text(&run(&["data.tsv"])).to_owned();
+    assert!(
+        tsv_out.contains("Layout: Structural tabs (12 of 13 lines, 24 tab runs)"),
+        "{tsv_out}"
+    );
+    assert!(tsv_out.contains("1 line without tabs: 1:1"), "{tsv_out}");
+
+    let html_out = text(&run(&["page.html"])).to_owned();
+    assert!(
+        html_out.contains("Layout: Structural tabs (12 of 20 lines, 12 tab runs)"),
+        "{html_out}"
+    );
+
+    let py_out = text(&run(&["aligned.py"])).to_owned();
+    assert!(
+        py_out.contains("Layout: Repeated spaces on most lines (12 of 14 lines, 24 runs)"),
+        "{py_out}"
+    );
+
+    // JSON, JSONL, SARIF keep exact counts and layout_conventions.
+    let j = Json::parse(&run(&["--format", "json", "win-mixed.ini"]).stdout);
+    let rev = j.field("review");
+    assert_eq!(rev.field("locations").field("total").num(), 10);
+    let lc = &rev.field("layout_conventions").list()[0];
+    assert_eq!(lc.field("kind").text(), "crlf-line-endings");
+    assert_eq!(lc.field("matching_lines").num(), 10);
+    assert_eq!(lc.field("total_lines").num(), 11);
+    assert_eq!(lc.field("uniform"), &Json::Bool(false));
+    assert_eq!(lc.field("departures").field("total").num(), 1);
+
+    let jl = Json::parse(run(&["--format", "jsonl", "data.tsv"]).stdout.trim_ascii());
+    assert_eq!(
+        jl.field("review").field("layout_conventions").list()[0]
+            .field("kind")
+            .text(),
+        "structural-tabs"
+    );
+
+    let sarif = Json::parse(&run(&["--format", "sarif", "win-mixed.ini"]).stdout);
+    let results = sarif.field("runs").list()[0].field("results").list();
+    assert!(results.len() >= 2, "{results:?}");
+    assert_eq!(results[0].field("ruleId").text(), "line-ending");
+    assert_eq!(
+        results[0].field("properties").field("summarized"),
+        &Json::Bool(true)
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

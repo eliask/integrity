@@ -312,6 +312,29 @@ export interface ReviewReason {
   reason: string;
 }
 /** A rule's raw matches in a review, several of which can fall on one location. */
+export interface ReviewLayoutDeparture {
+  column: number;
+  line: number;
+  span: [number, number];
+}
+
+export interface KeptReviewLayoutDepartures {
+  items: ReviewLayoutDeparture[];
+  total: number;
+  truncated: boolean;
+}
+
+export interface ReviewLayoutConvention {
+  departures: KeptReviewLayoutDepartures;
+  kind: "crlf-line-endings" | "structural-tabs" | "repeated-spaces";
+  label: string;
+  locations: number;
+  matching_lines: number;
+  reason: string;
+  total_lines: number;
+  uniform: boolean;
+}
+
 export interface ReviewRule {
   matches: number;
   rule: string;
@@ -598,6 +621,7 @@ export interface Review {
   edition: { digest: string; id: string };
   format: string;
   ingress: Ingress;
+  layout_conventions: ReviewLayoutConvention[];
   locations: KeptReviewLocations;
   medium: "file" | "string";
   outcome: "clear" | "attention";

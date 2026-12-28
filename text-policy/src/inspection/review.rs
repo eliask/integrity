@@ -57,6 +57,12 @@ pub const CLASSIFICATION: &str = "review@1";
 /// Locations a review keeps by default.
 pub const DEFAULT_SHOWN: usize = 64;
 
+/// Departure locations kept for each summarized repetitive layout convention.
+pub const LAYOUT_DEPARTURES_KEPT: usize = 8;
+
+/// Minimum lines required before a repetitive layout convention is summarized.
+const LAYOUT_CONVENTION_MIN_LINES: u64 = 5;
+
 /// Scalars of a location's extent kept in its detail.
 const SCALARS_KEPT: usize = 8;
 /// Decoded tag payload characters kept.
@@ -677,6 +683,133 @@ impl fmt::Debug for ReviewLocation {
     }
 }
 
+/// A repetitive layout convention detected across a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LayoutConventionKind {
+    /// CRLF (`U+000D` `U+000A`) line endings account for at least 80% of CRLF/LF line breaks
+    /// (minimum 5).
+    CrlfLineEndings,
+    /// Reported tab runs (`Reason::Tab`, excluding leading indentation) appear on more than 50%
+    /// of lines (minimum 5).
+    StructuralTabs,
+    /// Reported interior repeated-space runs (`Reason::RepeatedSpaces`, excluding leading
+    /// indentation) appear on more than 50% of lines (minimum 5).
+    RepeatedSpaces,
+}
+
+impl LayoutConventionKind {
+    /// Stable identifier for JSON records.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::CrlfLineEndings => "crlf-line-endings",
+            Self::StructuralTabs => "structural-tabs",
+            Self::RepeatedSpaces => "repeated-spaces",
+        }
+    }
+
+    /// Short human label for summaries.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::CrlfLineEndings => "CRLF line endings",
+            Self::StructuralTabs => "Structural tabs",
+            Self::RepeatedSpaces => "Repeated spaces",
+        }
+    }
+
+    /// The `review@1` primary reason summarized by this convention.
+    pub const fn reason(self) -> Reason {
+        match self {
+            Self::CrlfLineEndings => Reason::LineEnding,
+            Self::StructuralTabs => Reason::Tab,
+            Self::RepeatedSpaces => Reason::RepeatedSpaces,
+        }
+    }
+}
+
+/// One departure from a summarized layout convention.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LayoutDeparture {
+    location: Span,
+    line: u64,
+    column: u64,
+}
+
+impl LayoutDeparture {
+    /// Where the departure starts and ends, in the input's offset units.
+    pub fn location(&self) -> Range<usize> {
+        range_of(self.location)
+    }
+
+    /// The 1-based line of the departure, counting LF line feeds.
+    pub const fn line(&self) -> u64 {
+        self.line
+    }
+
+    /// The 1-based column of the departure, in scalars from the start of the line.
+    pub const fn column(&self) -> u64 {
+        self.column
+    }
+}
+
+impl fmt::Debug for LayoutDeparture {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("LayoutDeparture")
+            .field("location", &self.location())
+            .field("line", &self.line)
+            .field("column", &self.column)
+            .finish()
+    }
+}
+
+/// Summary of one repetitive layout convention, with exact counts and the first
+/// [`LAYOUT_DEPARTURES_KEPT`] departure locations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutConvention {
+    kind: LayoutConventionKind,
+    matching_lines: u64,
+    total_lines: u64,
+    locations: u64,
+    departures: Detail<LayoutDeparture>,
+}
+
+impl LayoutConvention {
+    pub const fn kind(&self) -> LayoutConventionKind {
+        self.kind
+    }
+
+    pub const fn reason(&self) -> Reason {
+        self.kind.reason()
+    }
+
+    /// Exact count of lines (or CRLF line breaks) matching the convention.
+    pub const fn matching_lines(&self) -> u64 {
+        self.matching_lines
+    }
+
+    /// Exact denominator: all CRLF/LF line breaks for [`LayoutConventionKind::CrlfLineEndings`],
+    /// or all lines otherwise.
+    pub const fn total_lines(&self) -> u64 {
+        self.total_lines
+    }
+
+    /// Exact count of `review@1` locations of [`Self::reason`].
+    pub const fn locations(&self) -> u64 {
+        self.locations
+    }
+
+    /// Whether every counted line/break matched the convention (`matching_lines == total_lines`).
+    pub const fn is_uniform(&self) -> bool {
+        self.matching_lines == self.total_lines
+    }
+
+    /// The first [`LAYOUT_DEPARTURES_KEPT`] departures, with their exact total. Always empty for
+    /// [`LayoutConventionKind::RepeatedSpaces`].
+    pub const fn departures(&self) -> &Detail<LayoutDeparture> {
+        &self.departures
+    }
+}
+
 /// A completed review.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
@@ -687,6 +820,7 @@ pub struct Review {
     classes: [u64; 6],
     reasons: [u64; Reason::COUNT],
     rules: [u64; RULES.len()],
+    layout_conventions: Vec<LayoutConvention>,
     locations: Detail<ReviewLocation>,
 }
 
@@ -748,6 +882,11 @@ impl Review {
     /// match one location.
     pub fn rule_counts(&self) -> impl Iterator<Item = (RuleId, u64)> + '_ {
         RULES.iter().copied().zip(self.rules)
+    }
+
+    /// Repetitive layout conventions summarized by this review, in fixed order.
+    pub fn layout_conventions(&self) -> &[LayoutConvention] {
+        &self.layout_conventions
     }
 
     /// The locations kept, in rank order: by class, then by severity, then by position. The

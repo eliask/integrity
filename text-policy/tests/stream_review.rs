@@ -885,3 +885,25 @@ fn wide_queue_flush_clamps_watermark_and_sorts_before_merging() {
     assert!(nfc.secondary().contains(Reason::RepeatedSpaces));
     assert!(nfc.rules().iter().any(|r| r == RuleId::REPEATED_SPACES_V1));
 }
+
+#[test]
+fn chunk_invariance_layout_conventions() {
+    let crlf_uniform = "key = val\r\n".repeat(12);
+    let crlf_mixed = format!(
+        "{}\n{}\n{}",
+        "a = 1\r\n".repeat(5),
+        "b = 2\r\n".repeat(5),
+        "c = 3\r\n".repeat(4)
+    );
+    let tsv = format!("# hdr\n# cmt\n{}", "en\tITEM\tvalue\n".repeat(12));
+    let aligned_py = format!("MAP = {{\n{}}}\n", "    'k':  1,  # ok\n".repeat(12));
+    for (label, text) in [
+        ("lc_crlf_uniform", crlf_uniform.as_str()),
+        ("lc_crlf_mixed", crlf_mixed.as_str()),
+        ("lc_tsv", tsv.as_str()),
+        ("lc_aligned_py", aligned_py.as_str()),
+    ] {
+        assert_utf8_chunk_invariant(label, text, Medium::File, 64);
+        assert_utf8_chunk_invariant(label, text, Medium::File, 0);
+    }
+}

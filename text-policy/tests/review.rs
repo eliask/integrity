@@ -1591,3 +1591,118 @@ fn review_mixed_script_word_through_alm_with_arabic_letters() {
     let odd: Vec<char> = letters.odd().items().iter().map(|l| l.scalar()).collect();
     assert_eq!(odd, ['a']);
 }
+
+#[test]
+fn repetitive_layout_conventions_summarize_with_exact_counts_and_departures() {
+    use text_policy::inspection::review::LayoutConventionKind;
+
+    // 1. Uniform CRLF (10 lines): summarized, uniform, no departures, locations.items empty,
+    //    exact count preserved in reason_count and locations.total.
+    let uniform_crlf = "key = val\r\n".repeat(10);
+    let r = run(Medium::File, &uniform_crlf);
+    assert_eq!(r.outcome(), Outcome::Clear);
+    assert_eq!(r.reason_count(Reason::LineEnding), 10);
+    assert_eq!(r.locations().total(), 10);
+    assert!(r.locations().items().is_empty());
+    let convs = r.layout_conventions();
+    assert_eq!(convs.len(), 1);
+    assert_eq!(convs[0].kind(), LayoutConventionKind::CrlfLineEndings);
+    assert!(convs[0].is_uniform());
+    assert_eq!(convs[0].matching_lines(), 10);
+    assert_eq!(convs[0].total_lines(), 10);
+    assert_eq!(convs[0].locations(), 10);
+    assert_eq!(convs[0].departures().total(), 0);
+
+    // 2. CRLF with 10 bare LF departures: >= 80% CRLF (40/50), keeps first 8 departures.
+    let mut mixed_crlf = String::new();
+    for i in 1..=50 {
+        mixed_crlf.push_str(&format!("line {i:02}"));
+        if i % 5 == 0 {
+            mixed_crlf.push('\n');
+        } else {
+            mixed_crlf.push_str("\r\n");
+        }
+    }
+    let r = run(Medium::File, &mixed_crlf);
+    assert_eq!(r.reason_count(Reason::LineEnding), 40);
+    assert_eq!(r.layout_conventions().len(), 1);
+    let c = &r.layout_conventions()[0];
+    assert_eq!(c.kind(), LayoutConventionKind::CrlfLineEndings);
+    assert!(!c.is_uniform());
+    assert_eq!(c.matching_lines(), 40);
+    assert_eq!(c.total_lines(), 50);
+    assert_eq!(c.departures().total(), 10);
+    assert!(c.departures().is_truncated());
+    assert_eq!(c.departures().items().len(), 8);
+    assert_eq!(c.departures().items()[0].line(), 5);
+    assert_eq!(c.departures().items()[0].column(), 8);
+    assert_eq!(&mixed_crlf[c.departures().items()[0].location()], "\n");
+    assert_eq!(c.departures().items()[7].line(), 40);
+
+    // 3. 50/50 CRLF/LF: NOT summarized.
+    let half = "a\r\nb\n".repeat(10);
+    let r = run(Medium::File, &half);
+    assert!(r.layout_conventions().is_empty());
+    assert_eq!(r.reason_count(Reason::LineEnding), 10);
+    assert!(!r.locations().items().is_empty());
+
+    // 4. Short file (< 5 lines): NOT summarized.
+    let short = "a\r\nb\r\nc\r\nd\r\n";
+    let r = run(Medium::File, short);
+    assert!(r.layout_conventions().is_empty());
+    assert_eq!(r.locations().items().len(), 4);
+
+    // 5. Structural tabs with departures (comments/header lines) + trailing tab kept.
+    let mut tsv = String::from("# header\n# comment\n");
+    for i in 1..=10 {
+        tsv.push_str(&format!("en\titem{i}\tval{i}\n"));
+    }
+    tsv.push_str("en\ttrail\t\n");
+    let r = run(Medium::File, &tsv);
+    assert_eq!(r.reason_count(Reason::Tab), 22);
+    assert_eq!(r.layout_conventions().len(), 1);
+    let tc = &r.layout_conventions()[0];
+    assert_eq!(tc.kind(), LayoutConventionKind::StructuralTabs);
+    assert!(!tc.is_uniform());
+    assert_eq!(tc.matching_lines(), 11);
+    assert_eq!(tc.total_lines(), 13);
+    assert_eq!(tc.departures().total(), 2);
+    assert_eq!(tc.departures().items()[0].line(), 1);
+    assert_eq!(tc.departures().items()[0].column(), 1);
+    assert_eq!(tc.departures().items()[1].line(), 2);
+    // Trailing tab carries LineEndWhitespace secondary so it stays in locations.items().
+    assert!(
+        r.locations()
+            .items()
+            .iter()
+            .any(|l| l.reason() == Reason::Tab && l.secondary().contains(Reason::LineEndWhitespace))
+    );
+
+    // 6. Aligned Python (repeated interior spaces on > 50% of lines).
+    let mut py = String::from("MAP = {\n");
+    for i in 1..=10 {
+        py.push_str(&format!("    'k{i}':  {i},  # note\n"));
+    }
+    py.push_str("}\n");
+    let r = run(Medium::File, &py);
+    assert_eq!(r.reason_count(Reason::RepeatedSpaces), 20);
+    assert_eq!(r.layout_conventions().len(), 1);
+    let rc = &r.layout_conventions()[0];
+    assert_eq!(rc.kind(), LayoutConventionKind::RepeatedSpaces);
+    assert!(!rc.is_uniform());
+    assert_eq!(rc.matching_lines(), 10);
+    assert_eq!(rc.total_lines(), 12);
+    assert_eq!(rc.locations(), 20);
+    assert_eq!(rc.departures().total(), 0);
+    assert!(r.locations().items().is_empty());
+
+    // 7. JSON output is canonical JCS and carries layout_conventions.
+    let val = json_of(Medium::File, &Ok(ReviewOutcome::Complete(r)));
+    let lc = field(&val, "layout_conventions").as_array().unwrap();
+    assert_eq!(lc.len(), 1);
+    assert_eq!(field(&lc[0], "kind").as_str(), Some("repeated-spaces"));
+    assert_eq!(field(&lc[0], "matching_lines").as_u64(), Some(10));
+    assert_eq!(field(&lc[0], "total_lines").as_u64(), Some(12));
+    assert_eq!(field(&lc[0], "locations").as_u64(), Some(20));
+    assert_eq!(field(&lc[0], "uniform"), &json::JcsValue::Bool(false));
+}

@@ -10,8 +10,9 @@ use std::ops::Range;
 
 use text_policy::changes::Changes;
 use text_policy::inspection::review::{
-    Reason as ReviewReason, Review, ReviewClass, ReviewLocation, ReviewOutcome, ReviewRequest,
-    write_complete_json_in_position_order, write_json,
+    LayoutConvention, LayoutConventionKind, Reason as ReviewReason, Review, ReviewClass,
+    ReviewLocation, ReviewOutcome, ReviewRequest, write_complete_json_in_position_order,
+    write_json,
 };
 use text_policy::stream::{
     MeasureCounts, StreamAccepted, StreamAdmission, StreamEncodingFailure, StreamLocation,
@@ -4765,6 +4766,99 @@ pub(super) struct ReviewReport<'a> {
     pub(super) stdin_large: bool,
 }
 
+/// Format a count with ASCII thousands separators, e.g. `2413` -> `"2,413"`.
+fn commas(n: u64) -> String {
+    let digits = n.to_string();
+    let len = digits.len();
+    let mut out = String::with_capacity(len + len / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (len - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Human summary phrase for a summarized layout convention.
+fn layout_convention_phrase(conv: &LayoutConvention) -> String {
+    let matching = commas(conv.matching_lines());
+    let total = commas(conv.total_lines());
+    let locs = commas(conv.locations());
+    match conv.kind() {
+        LayoutConventionKind::CrlfLineEndings => {
+            if conv.is_uniform() {
+                format!(
+                    "CRLF line endings throughout ({total} line{})",
+                    s(conv.total_lines())
+                )
+            } else {
+                format!("CRLF line endings ({matching} of {total} lines)")
+            }
+        }
+        LayoutConventionKind::StructuralTabs => {
+            let runs = format!("{locs} tab run{}", s(conv.locations()));
+            if conv.is_uniform() {
+                format!("Structural tabs throughout ({total} lines, {runs})")
+            } else {
+                format!("Structural tabs ({matching} of {total} lines, {runs})")
+            }
+        }
+        LayoutConventionKind::RepeatedSpaces => {
+            let runs = format!("{locs} run{}", s(conv.locations()));
+            if conv.is_uniform() {
+                format!("Repeated spaces throughout ({total} lines, {runs})")
+            } else {
+                format!("Repeated spaces on most lines ({matching} of {total} lines, {runs})")
+            }
+        }
+        _ => format!("{} ({locs})", conv.kind().label()),
+    }
+}
+
+/// Indented departure summary line for a summarized layout convention, when any exist.
+fn layout_departure_summary(conv: &LayoutConvention) -> Option<String> {
+    let dep = conv.departures();
+    if dep.total() == 0 {
+        return None;
+    }
+    let places: Vec<String> = dep
+        .items()
+        .iter()
+        .map(|d| format!("{}:{}", d.line(), d.column()))
+        .collect();
+    let total_str = commas(dep.total());
+    let what = match conv.kind() {
+        LayoutConventionKind::CrlfLineEndings => {
+            format!("{total_str} LF departure{}", s(dep.total()))
+        }
+        LayoutConventionKind::StructuralTabs => {
+            format!("{total_str} line{} without tabs", s(dep.total()))
+        }
+        _ => format!("{total_str} departure{}", s(dep.total())),
+    };
+    if dep.is_truncated() {
+        Some(format!(
+            "{what} (first {}: {})",
+            dep.items().len(),
+            places.join(", ")
+        ))
+    } else {
+        Some(format!("{what}: {}", places.join(", ")))
+    }
+}
+
+/// Short label for one departure location.
+fn layout_departure_message(kind: LayoutConventionKind) -> &'static str {
+    match kind {
+        LayoutConventionKind::CrlfLineEndings => "LF line ending (departs from CRLF convention)",
+        LayoutConventionKind::StructuralTabs => {
+            "line without tabs (departs from structural tab convention)"
+        }
+        _ => "departure from layout convention",
+    }
+}
+
 /// The unified report of `inspect`: the `review@1` classification of the file, or its encoding
 /// failure. A human report gives one line per warning reason with its first location and its
 /// count, the described classes in one line each, and how many warning locations it showed;
@@ -5018,18 +5112,97 @@ pub(super) fn review(
             "warning location",
             list_more(kept, review.locations().items().len()),
         )?;
+        // Emit summarized layout conventions and kept departures in SARIF and GitHub annotations.
+        if args.format == Format::Sarif {
+            for conv in review.layout_conventions() {
+                let mut msg = layout_convention_phrase(conv);
+                if let Some(dep_line) = layout_departure_summary(conv) {
+                    write!(msg, "; {dep_line}")?;
+                }
+                let props = format!(
+                    "{{\"departures\":{},\"kind\":\"{}\",\"locations\":{},\"matching_lines\":{},\"summarized\":true,\"total_lines\":{},\"uniform\":{}}}",
+                    conv.departures().total(),
+                    conv.kind().id(),
+                    conv.locations(),
+                    conv.matching_lines(),
+                    conv.total_lines(),
+                    conv.is_uniform()
+                );
+                diagnostic::sarif_result_with_properties(
+                    out,
+                    &source.display,
+                    "note",
+                    None,
+                    conv.reason().id(),
+                    &msg,
+                    Some(&props),
+                )?;
+                let dep_msg = layout_departure_message(conv.kind());
+                for dep in conv.departures().items() {
+                    diagnostic::sarif_result(
+                        out,
+                        &source.display,
+                        "note",
+                        Some(Position {
+                            line: dep.line(),
+                            column: dep.column(),
+                        }),
+                        conv.reason().id(),
+                        dep_msg,
+                    )?;
+                }
+            }
+        } else if args.format == Format::Github {
+            for conv in review.layout_conventions() {
+                let mut msg = layout_convention_phrase(conv);
+                if let Some(dep_line) = layout_departure_summary(conv) {
+                    write!(msg, "; {dep_line}")?;
+                }
+                diagnostic::line(
+                    out,
+                    diagnostic::Style::Github,
+                    &source.display,
+                    args.github_severity("notice"),
+                    None,
+                    conv.reason().id(),
+                    &msg,
+                )?;
+                let dep_msg = layout_departure_message(conv.kind());
+                for dep in conv.departures().items() {
+                    diagnostic::line(
+                        out,
+                        diagnostic::Style::Github,
+                        &source.display,
+                        args.github_severity("notice"),
+                        Some(Position {
+                            line: dep.line(),
+                            column: dep.column(),
+                        }),
+                        conv.reason().id(),
+                        dep_msg,
+                    )?;
+                }
+            }
+        }
         if !text(args) {
             return Ok(());
         }
+        let conventions = review.layout_conventions();
         for (class, title) in [
             (ReviewClass::Typography, "Typography"),
             (ReviewClass::Layout, "Layout"),
         ] {
-            // Each kind with its count and, where the review kept one, its first character.
+            // Each kind with its count and, where the review kept one, its first character;
+            // summarized layout conventions are reported once with their exact counts.
             let described: Vec<String> = review
                 .reason_counts()
                 .filter(|(reason, _)| reason.class() == class)
                 .map(|(reason, count)| {
+                    if class == ReviewClass::Layout
+                        && let Some(conv) = conventions.iter().find(|c| c.reason() == reason)
+                    {
+                        return layout_convention_phrase(conv);
+                    }
                     let first = items
                         .iter()
                         .filter(|location| location.reason() == reason)
@@ -5061,6 +5234,37 @@ pub(super) fn review(
                 .collect();
             if !described.is_empty() {
                 writeln!(out, "  {title}: {}", described.join(", "))?;
+                if class == ReviewClass::Layout {
+                    for conv in conventions {
+                        if let Some(dep_line) = layout_departure_summary(conv) {
+                            writeln!(out, "    {dep_line}")?;
+                        }
+                        if args.detail && !conv.departures().items().is_empty() {
+                            let dep_msg = layout_departure_message(conv.kind());
+                            for dep in conv.departures().items() {
+                                let loc = dep.location();
+                                let range_u64 = loc.start as u64..loc.end as u64;
+                                let pos = Position {
+                                    line: dep.line(),
+                                    column: dep.column(),
+                                };
+                                let omitted = ctx.write_finding(
+                                    out,
+                                    args,
+                                    &source.display,
+                                    "note",
+                                    Some(&range_u64),
+                                    Some(pos),
+                                    conv.reason().id(),
+                                    dep_msg,
+                                )?;
+                                if omitted {
+                                    excerpt_omitted = true;
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         // The kind lines count every location, so only a list of locations says what it left

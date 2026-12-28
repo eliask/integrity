@@ -2027,6 +2027,7 @@ class TestReview(unittest.TestCase):
                 "edition": dict[str, str],
                 "format": str,
                 "ingress": tp.Ingress,
+                "layout_conventions": list[tp.ReviewLayoutConvention],
                 "locations": tp.KeptReviewLocations,
                 "medium": str,
                 "reasons": list[tp.ReviewReason],
@@ -2036,6 +2037,16 @@ class TestReview(unittest.TestCase):
         )
         self.assertEqual(record_types.errors(record, shape), [])
         self.assertNotEqual(record_types.errors({**record, "extra": 1}, shape), [])
+        # Astral character before a bare-LF departure verifies code-point span conversion.
+        crlf_text = "\U0001F600 line\n" + "key = val\r\n" * 6
+        crlf_rev = tp.review(EDITION_ID, crlf_text, options, medium="file")
+        assert isinstance(crlf_rev, tp.Review)
+        self.assertEqual(len(crlf_rev.layout_conventions), 1)
+        conv = crlf_rev.layout_conventions[0]
+        self.assertEqual(conv["kind"], "crlf-line-endings")
+        self.assertEqual(conv["departures"]["total"], 1)
+        dep_span = conv["departures"]["items"][0]["span"]
+        self.assertEqual(crlf_text[dep_span[0] : dep_span[1]], "\n")
         invalid = tp.review(EDITION_ID, b"a\xff", options)
         assert isinstance(invalid, tp.InvalidReview)
         invalid_record = {key: value for key, value in dataclasses.asdict(invalid).items() if key != "outcome"}

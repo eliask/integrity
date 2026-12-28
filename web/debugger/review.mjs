@@ -234,6 +234,7 @@ export function buildReviewView({ review, phase, sourceMap, markers = [], catalo
     }`;
   }
 
+  const conventions = review.layout_conventions ?? [];
   const descriptions = [];
   for (const [cls, name] of Object.entries(DESCRIBED_CLASS_NAMES)) {
     const reasons = review.reasons.filter((r) => String(r.class) === cls);
@@ -241,7 +242,28 @@ export function buildReviewView({ review, phase, sourceMap, markers = [], catalo
       descriptions.push(
         Object.freeze({
           name,
-          text: reasons.map((r) => `${r.label} ${count(r.locations)}`).join(", "),
+          text: reasons
+            .map((r) => {
+              const conv = cls === "6" ? conventions.find((c) => c.reason === r.reason) : null;
+              if (!conv) return `${r.label} ${count(r.locations)}`;
+              if (conv.kind === "crlf-line-endings") {
+                return conv.uniform
+                  ? `CRLF line endings throughout (${count(conv.total_lines)} lines)`
+                  : `CRLF line endings (${count(conv.matching_lines)} of ${count(conv.total_lines)} lines)`;
+              }
+              if (conv.kind === "structural-tabs") {
+                return conv.uniform
+                  ? `Structural tabs throughout (${count(conv.total_lines)} lines, ${count(conv.locations)} runs)`
+                  : `Structural tabs (${count(conv.matching_lines)} of ${count(conv.total_lines)} lines, ${count(conv.locations)} runs)`;
+              }
+              if (conv.kind === "repeated-spaces") {
+                return conv.uniform
+                  ? `Repeated spaces throughout (${count(conv.total_lines)} lines, ${count(conv.locations)} runs)`
+                  : `Repeated spaces on most lines (${count(conv.matching_lines)} of ${count(conv.total_lines)} lines, ${count(conv.locations)} runs)`;
+              }
+              return `${r.label} ${count(r.locations)}`;
+            })
+            .join(", "),
         }),
       );
     }

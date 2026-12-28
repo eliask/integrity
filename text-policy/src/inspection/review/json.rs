@@ -5,8 +5,8 @@ use std::fmt::{self, Write};
 use std::ops::Range;
 
 use super::{
-    CLASSIFICATION, OddLetter, PossibleBytes, Reasons, Review, ReviewClass, ReviewLocation,
-    ReviewOutcome, ReviewRequest, TagText, Verdict, WordLetters,
+    CLASSIFICATION, LayoutConvention, LayoutDeparture, OddLetter, PossibleBytes, Reasons, Review,
+    ReviewClass, ReviewLocation, ReviewOutcome, ReviewRequest, TagText, Verdict, WordLetters,
 };
 use crate::admission::{Detail, IngressInfo};
 use crate::describe::ScalarNameCache;
@@ -17,10 +17,10 @@ use crate::{Edition, OperationError, Resource};
 ///
 /// Every result has `classification`, `edition` (`id` and `digest`), `format`, `medium` and
 /// `outcome`: `clear`, `attention`, `invalid`, `not-evaluated` or `stopped`. A completed review
-/// adds `classes`, `counts`, `ingress`, `locations`, `reasons`, `rules` and `warnings`; one that
-/// gave no review adds `error` and `limit`, and an invalid input `ingress` and `location`.
-/// Locations are in the input's offset units. With `ascii`, every non-ASCII character in a string
-/// is escaped.
+/// adds `classes`, `counts`, `ingress`, `layout_conventions`, `locations`, `reasons`, `rules` and
+/// `warnings`; one that gave no review adds `error` and `limit`, and an invalid input `ingress`
+/// and `location`. Locations are in the input's offset units. With `ascii`, every non-ASCII
+/// character in a string is escaped.
 ///
 /// # Errors
 ///
@@ -184,6 +184,14 @@ fn complete_locations(
     edition_json(out, review.edition())?;
     write!(out, ",\"format\":\"{INSPECTION_FORMAT}\",\"ingress\":")?;
     ingress_json(out, review.ingress())?;
+    out.write_str(",\"layout_conventions\":[")?;
+    for (i, conv) in review.layout_conventions().iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        layout_convention(out, conv)?;
+    }
+    out.write_char(']')?;
     let total = review.locations().total();
     let truncated = u64::try_from(items.len()).map_or(true, |n| n < total);
     let mut name_cache = ScalarNameCache::new(review.edition());
@@ -226,6 +234,33 @@ fn complete_locations(
         )?;
     }
     write!(out, "],\"warnings\":{}}}", review.warnings())
+}
+
+/// `{"departures":{...},"kind":"...","label":"...","locations":N,"matching_lines":M,
+/// "reason":"...","total_lines":L,"uniform":B}` in JCS key order.
+fn layout_convention(out: &mut (impl Write + ?Sized), conv: &LayoutConvention) -> fmt::Result {
+    out.write_str("{\"departures\":")?;
+    detail(out, conv.departures(), |out, dep: &LayoutDeparture| {
+        write!(
+            out,
+            "{{\"column\":{},\"line\":{},\"span\":",
+            dep.column(),
+            dep.line()
+        )?;
+        span(out, dep.location())?;
+        out.write_char('}')
+    })?;
+    write!(
+        out,
+        ",\"kind\":\"{}\",\"label\":\"{}\",\"locations\":{},\"matching_lines\":{},\"reason\":\"{}\",\"total_lines\":{},\"uniform\":{}}}",
+        conv.kind().id(),
+        conv.kind().label(),
+        conv.locations(),
+        conv.matching_lines(),
+        conv.reason().id(),
+        conv.total_lines(),
+        conv.is_uniform()
+    )
 }
 
 /// One location: `{"class":N,"code_page_readings":{...}|null,"column":C,"line":L,

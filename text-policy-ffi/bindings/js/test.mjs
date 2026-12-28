@@ -1704,6 +1704,15 @@ test("review gives the review@1 document, located in the input's units", () => {
     [2, 151, true],
   );
   assert.deepEqual(capped.locations.items.map((item) => item.reason), ["direction-override", "zero-width-space"]);
+  // Repetitive layout conventions are summarized with exact counts and UTF-16 departure spans.
+  const crlfText = "\u{1F600} line\n" + "key = val\r\n".repeat(6);
+  const crlfRev = tp.review(EDITION_ID, crlfText, caps, { medium: "file" });
+  assert.equal(crlfRev.layout_conventions.length, 1);
+  assert.equal(crlfRev.layout_conventions[0].kind, "crlf-line-endings");
+  assert.equal(crlfRev.layout_conventions[0].uniform, false);
+  assert.equal(crlfRev.layout_conventions[0].departures.total, 1);
+  const [depStart, depEnd] = crlfRev.layout_conventions[0].departures.items[0].span;
+  assert.equal(crlfText.slice(depStart, depEnd), "\n");
   // Malformed input is invalid, never clear, and carries ingress.
   const invalid = tp.review(EDITION_ID, "a\uDC00", caps);
   assert.deepEqual([invalid.outcome, invalid.error, invalid.location.span], ["invalid", "unpaired_low_surrogate", [1, 2]]);

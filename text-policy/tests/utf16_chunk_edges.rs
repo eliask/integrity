@@ -181,6 +181,11 @@ fn utf16_bom_and_crlf_at_chunk_edges_match_whole_admit_and_review() {
                 expected_review.locations().total(),
                 "{name}: ReviewStream location total mismatch at chunk={chunk}"
             );
+            assert_eq!(
+                got_rev.layout_conventions(),
+                expected_review.layout_conventions(),
+                "{name}: ReviewStream layout conventions mismatch at chunk={chunk}"
+            );
         }
     }
 }
@@ -220,6 +225,9 @@ fn combining_marks_and_graphemes_cut_at_every_byte_offset() {
         ("blank_indented_lines", "    \n".repeat(12)),
         ("blank_tab_lines", "\t\t\n".repeat(12)),
         ("mixed_word", "a\u{0430}".repeat(24)),
+        ("crlf_with_lf_departure", format!("{}bare\n{}", "line\r\n".repeat(8), "line\r\n".repeat(4))),
+        ("tsv_with_hdr_departure", format!("# \u{1F600}\n{}", "a\tb\tc\n".repeat(10))),
+        ("aligned_py", format!("MAP = {{\n{}}}\n", "    'k':  1,  # ok\n".repeat(10))),
     ];
     let req = ReviewRequest::new(EDITION, Medium::File)
         .expect("req")

@@ -649,6 +649,35 @@ ReviewReason = TypedDict(
 """A nonempty primary reason of a review, with the English `label` every client shows."""
 
 
+class ReviewLayoutDeparture(TypedDict):
+    """One departure from a summarized layout convention."""
+
+    column: int
+    line: int
+    span: list[int]
+
+
+class KeptReviewLayoutDepartures(TypedDict):
+    """The first departures from a summarized layout convention, with their exact total."""
+
+    items: list[ReviewLayoutDeparture]
+    total: int
+    truncated: bool
+
+
+class ReviewLayoutConvention(TypedDict):
+    """Summary of one repetitive layout convention, with exact counts and kept departures."""
+
+    departures: KeptReviewLayoutDepartures
+    kind: Literal["crlf-line-endings", "structural-tabs", "repeated-spaces"]
+    label: str
+    locations: int
+    matching_lines: int
+    reason: str
+    total_lines: int
+    uniform: bool
+
+
 class ReviewRule(TypedDict):
     """A rule's raw matches in a review, several of which can fall on one location."""
 
@@ -971,6 +1000,7 @@ class Review:
     edition: dict[str, str]
     format: str
     ingress: Ingress
+    layout_conventions: list[ReviewLayoutConvention]
     locations: KeptReviewLocations
     medium: Literal["file", "string"]
     reasons: list[ReviewReason]
@@ -2501,6 +2531,9 @@ def _input_spans(record: dict[str, Any]) -> list[list[int]]:
     for key in ("violations", "occurrences", "characters"):
         for item in record.get(key, {}).get("items", ()):
             add(item["location"])
+    for conv in record.get("layout_conventions", ()):
+        for dep in conv.get("departures", {}).get("items", ()):
+            spans.append(dep["span"])
     for found in record.get("locations", {}).get("items", ()):
         spans.append(found["span"])
         if found["word"] is not None:
