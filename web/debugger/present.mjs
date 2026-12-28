@@ -360,7 +360,7 @@ export function presentFieldProfile(fieldId, catalogueFields = null) {
   if (entry) {
     return Object.freeze({
       id: fieldId,
-      name: entry.title ?? fallback?.name ?? String(fieldId),
+      name: entry.title ?? fallback?.name ?? String(fieldId).replace(/@\d+$/, ""),
       summary: entry.summary ?? fallback?.summary ?? "",
       description: entry.description ?? entry.summary ?? "",
       docTarget: entry.doc_target ?? entry.docTarget ?? null,
@@ -393,7 +393,7 @@ export function presentPack(packId, cataloguePacks = null) {
   if (entry) {
     return Object.freeze({
       id: packId,
-      title: entry.title ?? entry.shortLabel ?? entry.short_label ?? String(packId),
+      title: entry.title ?? entry.shortLabel ?? entry.short_label ?? String(packId).replace(/@\d+$/, ""),
       shortLabel: entry.shortLabel ?? entry.short_label ?? entry.title ?? String(packId).replace(/@\d+$/, ""),
       summary: entry.summary ?? entry.description ?? "",
       description: entry.description ?? entry.summary ?? "",
