@@ -166,7 +166,8 @@ fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let human = pipe(&["--allow", "latin-text@1"], "pаri".as_bytes());
     assert!(
         text(&human).starts_with(
-            "<stdin>: Writing systems only (latin-text@1): refused: 1 place\n\
+            "<stdin>: Writing systems only (latin-text@1): refused: 1 place\n  \
+             Review of the original input: 1 warning (run text-inspect -).\n\
              <stdin>:1:2: error[repertoire@1]: U+0430 CYRILLIC SMALL LETTER A outside the selected \
              repertoire; --allow cyrillic-text@1 adds Cyrillic, or accept any writing system\n"
         ),
@@ -493,7 +494,11 @@ fn scalar_refusal_headlines_share_the_violation_names() {
         let input = input.encode_utf8(&mut buf);
         let output = pipe(args, input.as_bytes());
         assert_eq!(output.status.code(), Some(1));
-        let line = text(&output).lines().nth(1).unwrap();
+        let line = text(&output)
+            .lines()
+            .skip(1)
+            .find(|l| !l.starts_with("  Review of the original input"))
+            .unwrap();
         assert!(line.contains(name), "{line}");
         assert!(line.contains(code), "{line}");
         let json = pipe(&[args, &["--format=json"]].concat(), input.as_bytes());
@@ -3492,7 +3497,8 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output),
-        "bidi.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n\
+        "bidi.rs: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n  \
+         Review of the original input: 1 warning (run text-inspect bidi.rs).\n\
          bidi.rs:1:10: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
          to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls \
          bidi.rs\n\
@@ -5893,6 +5899,7 @@ fn the_hint_covers_every_occurrence_past_the_violations_a_refusal_keeps() {
     assert_eq!(
         hint,
         [
+            "  Review of the original input: 73 warnings (run text-inspect -).",
             "  10 further rule matches not listed (a refusal keeps its first 64)",
             "  to preview a cleaning, give the same text on standard input to: text-inspect clean \
              --policy prose@1 --remove direction-controls --replace U+0003=SPACE --replace \
@@ -6002,7 +6009,8 @@ fn a_byte_order_mark_before_a_shebang_is_never_read_as_the_signature() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output),
-        "<stdin>: source@1: refused: 1 place\n\
+        "<stdin>: source@1: refused: 1 place\n  \
+         Review of the original input: 1 warning (run text-inspect -).\n\
          <stdin>:1:1: error[invisibles@1]: U+FEFF ZERO WIDTH NO-BREAK SPACE\n  \
          the byte-order mark stands before #!, where it stops the script from running: save the \
          file without it, as UTF-8 without a signature\n"
@@ -6270,10 +6278,12 @@ fn changed_lines_report_and_fail_only_what_the_diff_adds() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out),
-        "a.rs: source@1: refused: 1 place on the changed lines; 1 on other lines\n\
+        "a.rs: source@1: refused: 1 place on the changed lines; 1 on other lines\n  \
+         Review of the original input: 2 warnings (run text-inspect a.rs).\n\
          a.rs:3:2: error[bidi-controls@1, invisibles@1]: U+202E RIGHT-TO-LEFT OVERRIDE\n\
          \x20 to preview a cleaning: text-inspect clean --policy source@1 --remove direction-controls --remove unexpected-invisibles a.rs\n\
-         b.rs: source@1: refused: 1 place on the changed lines\n\
+         b.rs: source@1: refused: 1 place on the changed lines\n  \
+         Review of the original input: 1 warning (run text-inspect b.rs).\n\
          b.rs:1:2: error[invisibles@1]: U+200B ZERO WIDTH SPACE\n\
          \x20 to preview a cleaning: text-inspect clean --policy source@1 --remove unexpected-invisibles b.rs\n\
          c.rs: source@1: nothing refused on the changed lines; 1 place refused on other lines\n\
@@ -6489,7 +6499,8 @@ fn changed_lines_fail_when_a_candidate_refusal_skips_output_checks_or_limits() {
     assert!(
         text(&out).starts_with(
             "f.txt: prose@1: refused: no place on the changed lines, but the check stopped before \
-             the output-stage checks ran, so it is incomplete; 1 on other lines\n  the file fails, \
+             the output-stage checks ran, so it is incomplete; 1 on other lines\n  Review of the \
+             original input: 1 warning (run text-inspect f.txt).\n  the file fails, \
              since the output-stage checks did not run; to see where the check stopped, check the \
              whole file: text-inspect --policy prose@1 f.txt\n"
         ),
@@ -6779,7 +6790,8 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     let colour = run(&["--color", "always", "--policy", "source@1", "bidi.rs"]);
     assert!(
         text(&colour).starts_with(
-            "bidi.rs: source@1: \x1b[1;31mrefused\x1b[0m: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n\
+            "bidi.rs: source@1: \x1b[1;31mrefused\x1b[0m: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)\n  \
+             Review of the original input: 1 warning (run text-inspect bidi.rs).\n\
              bidi.rs:1:2: \x1b[1;31merror\x1b[0m[bidi-controls@1, invisibles@1]:"
         ),
         "{}",
@@ -7698,7 +7710,8 @@ fn runs_are_listed_once_and_a_batch_ends_with_what_to_act_on() {
     let report = text(&pipe(&["--policy", "source@1", "-"], input)).to_owned();
     assert!(
         report.starts_with(
-            "<stdin>: source@1: refused: 2 places\n<stdin>:1:2: error[invisibles@1]: U+200B \
+            "<stdin>: source@1: refused: 2 places\n  Review of the original input: 2 warnings \
+             (run text-inspect -).\n<stdin>:1:2: error[invisibles@1]: U+200B \
              ZERO WIDTH SPACE (2 in a row)\n"
         ),
         "{report}"
@@ -8607,6 +8620,91 @@ fn inspect_summarizes_repetitive_layout_conventions_across_formats() {
     assert_eq!(
         results[0].field("properties").field("summarized"),
         &Json::Bool(true)
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn refusal_text_output_adds_separate_review_line_after_causal_headline() {
+    let mut big_refuse = "plain text line.\n".repeat(4500);
+    big_refuse.push_str("a\u{202E}b \u{FFFD}\n");
+    assert!(big_refuse.len() > 65_536);
+
+    let dir = scratch(
+        "refusal-review-line",
+        &[
+            ("one.txt", "a\u{202E}b\n".as_bytes()),
+            ("two.txt", "a\u{202E}b \u{FFFD}\n".as_bytes()),
+            ("clean_ref.txt", b"a\nb\n"),
+            ("bad.txt", b"a\xffb"),
+            ("big.txt", big_refuse.as_bytes()),
+        ],
+    );
+    let run = |args: &[&str]| command().current_dir(&dir).args(args).output().unwrap();
+
+    // 1 warning: causal headline unchanged on line 1, separate line 2.
+    let one = run(&["--policy", "source@1", "one.txt"]);
+    assert_eq!(one.status.code(), Some(1), "{}", text(&one));
+    let one_lines: Vec<&str> = text(&one).lines().collect();
+    assert_eq!(
+        one_lines[0],
+        "one.txt: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)"
+    );
+    assert_eq!(
+        one_lines[1],
+        "  Review of the original input: 1 warning (run text-inspect one.txt)."
+    );
+    assert!(!one_lines[1].to_lowercase().contains("violation"));
+
+    // 2 warnings including orthogonal U+FFFD.
+    let two = run(&["--policy", "source@1", "two.txt"]);
+    assert_eq!(two.status.code(), Some(1), "{}", text(&two));
+    let two_lines: Vec<&str> = text(&two).lines().collect();
+    assert_eq!(
+        two_lines[0],
+        "two.txt: source@1: refused: 1 place (rule matches: bidi-controls@1 1; invisibles@1 1)"
+    );
+    assert_eq!(
+        two_lines[1],
+        "  Review of the original input: 2 warnings (run text-inspect two.txt)."
+    );
+
+    // 0 review warnings: no review line.
+    let clean_ref = run(&["--policy", "label@1", "clean_ref.txt"]);
+    assert_eq!(clean_ref.status.code(), Some(1), "{}", text(&clean_ref));
+    assert!(!text(&clean_ref).contains("Review of the original input"));
+
+    // Ingress refusal: no review line.
+    let bad = run(&["--policy", "source@1", "bad.txt"]);
+    assert_eq!(bad.status.code(), Some(1), "{}", text(&bad));
+    assert!(!text(&bad).contains("Review of the original input"));
+
+    // Unfinished review (--storage-bytes 0).
+    let unfin = run(&["--policy", "source@1", "--storage-bytes", "0", "two.txt"]);
+    let unfin_out = text(&unfin);
+    assert!(
+        unfin_out.contains("  Review of the original input did not finish:"),
+        "{unfin_out}"
+    );
+
+    // Streamed refusal (> 64 KiB) from file.
+    let big_file = run(&["--policy", "source@1", "big.txt"]);
+    assert_eq!(big_file.status.code(), Some(1), "{}", text(&big_file));
+    let big_lines: Vec<&str> = text(&big_file).lines().collect();
+    assert_eq!(
+        big_lines[1],
+        "  Review of the original input: 2 warnings (run text-inspect big.txt)."
+    );
+
+    // Streamed refusal (> 64 KiB) from stdin.
+    let big_stdin = pipe(&["--policy", "source@1", "-"], big_refuse.as_bytes());
+    assert_eq!(big_stdin.status.code(), Some(1), "{}", text(&big_stdin));
+    let stdin_lines: Vec<&str> = text(&big_stdin).lines().collect();
+    assert!(
+        stdin_lines[1].starts_with("  Review of the original input: 2 warnings (run text-inspect "),
+        "{}",
+        text(&big_stdin)
     );
 
     let _ = std::fs::remove_dir_all(dir);

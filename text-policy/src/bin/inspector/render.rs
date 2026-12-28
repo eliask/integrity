@@ -955,6 +955,26 @@ pub(super) fn review_note(out: &mut impl Write, review: Option<&ReviewNote>) -> 
     }
 }
 
+/// Separate review note printed after a human refusal headline, keeping the headline purely
+/// causal and never describing review warnings as violations.
+fn refusal_review_line(out: &mut impl Write, review: &ReviewNote) -> fmt::Result {
+    match review {
+        ReviewNote::Warns {
+            warnings, command, ..
+        } => writeln!(
+            out,
+            "  Review of the original input: {warnings} warning{} (run {command}).",
+            s(*warnings)
+        ),
+        ReviewNote::Unfinished(reason) => {
+            writeln!(
+                out,
+                "  Review of the original input did not finish: {reason}."
+            )
+        }
+    }
+}
+
 pub(super) fn pass_words(out: &mut impl Write, label: &str, repairs: u64) -> fmt::Result {
     match repairs {
         0 if label == "No field restrictions" => out.write_str("valid UTF-8"),
@@ -3921,6 +3941,9 @@ pub(super) fn admission(
                     }
                     human_edition(out, args, edition)?;
                     out.write_char('\n')?;
+                    if let Some(review) = report_of.review.as_ref() {
+                        refusal_review_line(out, review)?;
+                    }
                 }
                 if let Some(w) = whole
                     && proposed.is_some()

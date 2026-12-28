@@ -74,10 +74,13 @@ The headline names the policy by what it checks: a policy file given alone by it
 
 ```text
 x6.txt: prose@1: refused at the paste-debris@1 repair: 1 place | edition u18.0.0-e18.0-cldr49-r1
+  Review of the original input: 1 warning (run text-inspect x6.txt).
 x6.txt:1:2: error[paste-debris@1]: U+200B ZERO WIDTH SPACE: Removing this character automatically would join or split the letters around it, which would change what was written.
     e[[\u{200B}]]\u{0301}
     what to do: Remove the character yourself and check the letters beside it.
 ```
+
+A refusal headline stays purely causal. When a refusal is not an encoding failure at ingress and the default `review@1` check finds warnings on the original input (or could not finish), a separate line immediately follows it: `Review of the original input: N warnings (run text-inspect FILE).` or `Review of the original input did not finish: ...`. Review warnings are independent of the refusal and are never described as violations.
 
 ## Check what a change adds
 
