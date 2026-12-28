@@ -15,8 +15,8 @@ replay_text_inspect = "d69c52384441600f0a41fc504837bac88888bacb"
 builds = { "570f0ff5d1bddcbf68920ac8ed3ba9e5f67c46f7" = "before RULES4B", "a41214664007d74158237c42525c19ecadc6dd37" = "after RULES4B", "9d3b4ce9acc2a2753ba990e1005024290579da75" = "after RULES4C", "d69c52384441600f0a41fc504837bac88888bacb" = "after round 5 and TRIAL-FRICTION" }
 # The selection below was measured with text-inspect facts from this commit.
 measured_with = "c18686ddf053d0c768422fc66d6796d10a9468fc"
-# Unicode-spanning members replay their commits since this date with source@1, from clones
-# with history since unicode_clone_since; prose@1 and label@1 judge their extracted values.
+# Unicode-spanning members replay their commits since this date with source, from clones
+# with history since unicode_clone_since; prose and label judge their extracted values.
 # An exact instant: git fills a bare date with the current time of day.
 replay_since = "2025-12-24T00:00:00Z"
 unicode_clone_since = "2025-12-01"
@@ -26,7 +26,7 @@ unicode_clone_since = "2025-12-01"
 # interpreter or runtime is developed (the most-used implementation where there is no reference
 # one), plus git, since every repository's changes pass through it; pin each at the first final
 # tags of its two most recent feature releases published by 2026-12-24, replay every non-merge
-# commit OLD..NEW with --changed-lines and source@1, and scan the tree at NEW.
+# commit OLD..NEW with --changed-lines and source, and scan the tree at NEW.
 # Octoverse 2025: https://github.blog/news-insights/octoverse/octoverse-a-new-developer-joins-github-every-second-as-ai-leads-typescript-to-1/
 # clone_since bounds each clone; run refuses a range that reaches its shallow boundary.
 
@@ -697,7 +697,7 @@ commit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
 path = "tsc/internal/diagnostics/loc/pl-PL.generated.json"
 line = 1442
 scalar = "U+0083"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "doubled zero-width space in a shipped Korean compiler message"
@@ -706,7 +706,7 @@ commit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
 path = "tsc/internal/diagnostics/loc/ko-KR.generated.json"
 line = 638
 scalar = "U+200B"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "zero-width space inside quotes before a placeholder in a shipped Chinese message"
@@ -715,7 +715,7 @@ commit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
 path = "tsc/internal/diagnostics/loc/zh-TW.generated.json"
 line = 1628
 scalar = "U+200B"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "Cyrillic es in place of Latin letters in the file name tsconfig.json, Russian message"
@@ -724,7 +724,7 @@ commit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
 path = "tsc/internal/diagnostics/loc/ru-RU.generated.json"
 line = 567
 scalar = "U+0441"
-check = "review@1"
+check = "review"
 
 [[control]]
 what = "doubled zero-width space in an Irish translation"
@@ -733,7 +733,7 @@ commit = "dec13ab65fd1479d0d70a320aeac692fd289dcf2"
 path = "po/ga.po"
 line = 18198
 scalar = "U+200B"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "ideographic space at the end of an English line"
@@ -742,7 +742,7 @@ commit = "dec13ab65fd1479d0d70a320aeac692fd289dcf2"
 path = "Documentation/RelNotes/2.3.0.adoc"
 line = 98
 scalar = "U+3000"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "soft hyphen that renders key-value as keyvalue"
@@ -751,7 +751,7 @@ commit = "d220409a13b77de7a6c30abe16ea90db01528edc"
 path = "Doc/glossary.rst"
 line = 326
 scalar = "U+00AD"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "object replacement character at the end of a Burmese annotation"
@@ -760,7 +760,7 @@ commit = "c8f03665aafde887915b11c43f249acab9af3758"
 path = "common/annotations/my.xml"
 line = 737
 scalar = "U+FFFC"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "doubled Mongolian free variation selector"
@@ -769,7 +769,7 @@ commit = "c8f03665aafde887915b11c43f249acab9af3758"
 path = "common/main/mn_Mong_MN.xml"
 line = 61
 scalar = "U+180B"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "doubled emoji variation selector in the collation specification"
@@ -778,7 +778,7 @@ commit = "c8f03665aafde887915b11c43f249acab9af3758"
 path = "docs/ldml/tr35-collation.md"
 line = 209
 scalar = "U+FE0F"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "zero-width joiner between a vowel sign and a letter in a Nepali annotation"
@@ -787,7 +787,7 @@ commit = "c8f03665aafde887915b11c43f249acab9af3758"
 path = "common/annotations/ne.xml"
 line = 265
 scalar = "U+200D"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "zero-width joiner after an independent vowel in a Sinhala annotation"
@@ -796,7 +796,7 @@ commit = "c8f03665aafde887915b11c43f249acab9af3758"
 path = "common/annotations/si.xml"
 line = 1680
 scalar = "U+200D"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "byte order mark inside a help page, at line 7"
@@ -805,7 +805,7 @@ commit = "4f5c68440d57f6df93837e12f9e29fd70b71874a"
 path = "legacy/a/amazigh_lat/source/help/amazigh_lat.php"
 line = 7
 scalar = "U+FEFF"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "byte order mark before #!, which stops the script from running"
@@ -814,7 +814,7 @@ commit = "1eaf8a9bd9b665c104bc49f1890e962dddc87d8c"
 path = "deps/v8/third_party/ittapi/buildall.py"
 line = 1
 scalar = "U+FEFF"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "byte order mark before #! in a C# script"
@@ -823,7 +823,7 @@ commit = "3a38d0c1ca5f8d11dcbb01400ec26eff6d51f609"
 path = "eng/snap.cs"
 line = 1
 scalar = "U+FEFF"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "doubled zero-width space in a Portuguese translation"
@@ -832,7 +832,7 @@ commit = "b8c60bc9ca365f8261fa97900b6fa939f6ebc303"
 path = "po/pt_BR.po"
 line = 4656
 scalar = "U+200B"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "Greek epsilon in place of Latin open e in an Akan annotation"
@@ -841,7 +841,7 @@ commit = "c8f03665aafde887915b11c43f249acab9af3758"
 path = "common/annotations/ak.xml"
 line = 17
 scalar = "U+03B5"
-check = "label@1"
+check = "label"
 line_only = true
 
 [[control]]
@@ -851,7 +851,7 @@ commit = "da48e72c31464c0c6193df2502a680aedc086bcc"
 path = "source/or/basctl/messages.po"
 line = 41
 scalar = "U+0B64"
-check = "source@1"
+check = "source"
 
 [[control]]
 what = "kasra after a space, with no letter to sit on, in Mazanderani"
@@ -860,7 +860,7 @@ commit = "c8f03665aafde887915b11c43f249acab9af3758"
 path = "common/main/mzn.xml"
 line = 30
 scalar = "U+0650"
-check = "prose@1"
+check = "prose"
 line_only = true
 
 [[control]]
@@ -870,4 +870,4 @@ commit = "c8f03665aafde887915b11c43f249acab9af3758"
 path = "common/main/bqi.xml"
 line = 2677
 scalar = "U+200C"
-check = "source@1"
+check = "source"

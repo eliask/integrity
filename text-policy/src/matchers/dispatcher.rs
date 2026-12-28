@@ -50,58 +50,58 @@ const _: () = {
 };
 
 /// Mask of every stateful rule handled by the fused dispatcher.
-pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
-    | rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
-    | rule_bit(RuleId::SOURCE_CONTROLS_V1)
-    | rule_bit(RuleId::CR_V1)
-    | rule_bit(RuleId::LINE_BREAKS_V1)
-    | rule_bit(RuleId::LINE_END_WHITESPACE_V1)
-    | rule_bit(RuleId::OUTER_WHITESPACE_V1)
-    | rule_bit(RuleId::REPEATED_SPACES_V1)
-    | rule_bit(RuleId::BLANK_V1)
-    | rule_bit(RuleId::TAG_PAYLOADS_V1)
-    | rule_bit(RuleId::DETACHED_MARKS_V1)
-    | rule_bit(RuleId::EXCESSIVE_MARKS_V1)
-    | rule_bit(RuleId::BLANK_SUBSTITUTES_V1)
-    | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
-    | rule_bit(RuleId::SPACE_VARIANTS_V1)
-    | rule_bit(RuleId::WORD_JOINERS_V1)
-    | rule_bit(RuleId::PASTE_DEBRIS_V1)
-    | rule_bit(RuleId::EMOJI_V1)
-    | rule_bit(RuleId::INVISIBLES_V1)
-    | rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)
-    | rule_bit(RuleId::NON_NFC_V1);
+pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF)
+    | rule_bit(RuleId::STYLED_ALPHANUMERICS)
+    | rule_bit(RuleId::SOURCE_CONTROLS)
+    | rule_bit(RuleId::CR)
+    | rule_bit(RuleId::LINE_BREAKS)
+    | rule_bit(RuleId::LINE_END_WHITESPACE)
+    | rule_bit(RuleId::OUTER_WHITESPACE)
+    | rule_bit(RuleId::REPEATED_SPACES)
+    | rule_bit(RuleId::BLANK)
+    | rule_bit(RuleId::TAG_PAYLOADS)
+    | rule_bit(RuleId::DETACHED_MARKS)
+    | rule_bit(RuleId::EXCESSIVE_MARKS)
+    | rule_bit(RuleId::BLANK_SUBSTITUTES)
+    | rule_bit(RuleId::NONSTANDARD_SEPARATORS)
+    | rule_bit(RuleId::SPACE_VARIANTS)
+    | rule_bit(RuleId::WORD_JOINERS)
+    | rule_bit(RuleId::PASTE_DEBRIS)
+    | rule_bit(RuleId::EMOJI)
+    | rule_bit(RuleId::INVISIBLES)
+    | rule_bit(RuleId::MIXED_SCRIPT_WORDS)
+    | rule_bit(RuleId::NON_NFC);
 
 /// Mask of rules that need grapheme-cluster start tracking.
-const CLUSTER_RULES_MASK: u64 = rule_bit(RuleId::EMOJI_V1) | rule_bit(RuleId::INVISIBLES_V1);
+const CLUSTER_RULES_MASK: u64 = rule_bit(RuleId::EMOJI) | rule_bit(RuleId::INVISIBLES);
 
 /// Mask of stateful rules that can emit narrow review findings with deferred lookahead.
-const REVIEW_NARROW_STATEFUL_MASK: u64 = rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
-    | rule_bit(RuleId::CR_V1)
-    | rule_bit(RuleId::TAG_PAYLOADS_V1)
-    | rule_bit(RuleId::BLANK_SUBSTITUTES_V1)
-    | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
-    | rule_bit(RuleId::SPACE_VARIANTS_V1)
-    | rule_bit(RuleId::WORD_JOINERS_V1)
-    | rule_bit(RuleId::PASTE_DEBRIS_V1)
-    | rule_bit(RuleId::EMOJI_V1)
-    | rule_bit(RuleId::INVISIBLES_V1);
+const REVIEW_NARROW_STATEFUL_MASK: u64 = rule_bit(RuleId::STYLED_ALPHANUMERICS)
+    | rule_bit(RuleId::CR)
+    | rule_bit(RuleId::TAG_PAYLOADS)
+    | rule_bit(RuleId::BLANK_SUBSTITUTES)
+    | rule_bit(RuleId::NONSTANDARD_SEPARATORS)
+    | rule_bit(RuleId::SPACE_VARIANTS)
+    | rule_bit(RuleId::WORD_JOINERS)
+    | rule_bit(RuleId::PASTE_DEBRIS)
+    | rule_bit(RuleId::EMOJI)
+    | rule_bit(RuleId::INVISIBLES);
 
 /// Mask of stateful rules inspected by [`FusedDispatcher::open_wide_starts`].
-const REVIEW_WIDE_OR_DELAYED_MASK: u64 = rule_bit(RuleId::OUTER_WHITESPACE_V1)
-    | rule_bit(RuleId::LINE_END_WHITESPACE_V1)
-    | rule_bit(RuleId::REPEATED_SPACES_V1)
-    | rule_bit(RuleId::DETACHED_MARKS_V1)
-    | rule_bit(RuleId::EXCESSIVE_MARKS_V1)
-    | rule_bit(RuleId::NON_NFC_V1)
-    | rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)
-    | rule_bit(RuleId::TAG_PAYLOADS_V1)
-    | rule_bit(RuleId::EMOJI_V1)
-    | rule_bit(RuleId::INVISIBLES_V1)
-    | rule_bit(RuleId::PASTE_DEBRIS_V1)
-    | rule_bit(RuleId::BLANK_SUBSTITUTES_V1)
-    | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
-    | rule_bit(RuleId::SPACE_VARIANTS_V1);
+const REVIEW_WIDE_OR_DELAYED_MASK: u64 = rule_bit(RuleId::OUTER_WHITESPACE)
+    | rule_bit(RuleId::LINE_END_WHITESPACE)
+    | rule_bit(RuleId::REPEATED_SPACES)
+    | rule_bit(RuleId::DETACHED_MARKS)
+    | rule_bit(RuleId::EXCESSIVE_MARKS)
+    | rule_bit(RuleId::NON_NFC)
+    | rule_bit(RuleId::MIXED_SCRIPT_WORDS)
+    | rule_bit(RuleId::TAG_PAYLOADS)
+    | rule_bit(RuleId::EMOJI)
+    | rule_bit(RuleId::INVISIBLES)
+    | rule_bit(RuleId::PASTE_DEBRIS)
+    | rule_bit(RuleId::BLANK_SUBSTITUTES)
+    | rule_bit(RuleId::NONSTANDARD_SEPARATORS)
+    | rule_bit(RuleId::SPACE_VARIANTS);
 
 /// Active start offsets of wide stateful rules (and deferred-snap flag) for `ReviewStream`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -126,38 +126,38 @@ pub(crate) struct OpenWideStarts {
 pub(crate) const FUSED_RULES_MASK: u64 = STATELESS_RULES_MASK | STEP3_STATEFUL_MASK;
 
 /// Rules whose trigger or stateless check reads `ScalarFacts` (`common_props.lookup`).
-const NEEDS_FACTS_FOR_TRIGGER_MASK: u64 = rule_bit(RuleId::BIDI_CONTROLS_V1)
-    | rule_bit(RuleId::CONTROLS_V1)
-    | rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1)
-    | rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
-    | rule_bit(RuleId::PRIVATE_USE_V1)
-    | rule_bit(RuleId::UNASSIGNED_V1)
-    | rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
-    | rule_bit(RuleId::SOURCE_CONTROLS_V1)
-    | rule_bit(RuleId::LINE_END_WHITESPACE_V1)
-    | rule_bit(RuleId::OUTER_WHITESPACE_V1)
-    | rule_bit(RuleId::REPEATED_SPACES_V1)
-    | rule_bit(RuleId::BLANK_V1)
-    | rule_bit(RuleId::DETACHED_MARKS_V1)
-    | rule_bit(RuleId::EXCESSIVE_MARKS_V1);
+const NEEDS_FACTS_FOR_TRIGGER_MASK: u64 = rule_bit(RuleId::BIDI_CONTROLS)
+    | rule_bit(RuleId::CONTROLS)
+    | rule_bit(RuleId::CONTROLS_EXCEPT_LF)
+    | rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF)
+    | rule_bit(RuleId::PRIVATE_USE)
+    | rule_bit(RuleId::UNASSIGNED)
+    | rule_bit(RuleId::STYLED_ALPHANUMERICS)
+    | rule_bit(RuleId::SOURCE_CONTROLS)
+    | rule_bit(RuleId::LINE_END_WHITESPACE)
+    | rule_bit(RuleId::OUTER_WHITESPACE)
+    | rule_bit(RuleId::REPEATED_SPACES)
+    | rule_bit(RuleId::BLANK)
+    | rule_bit(RuleId::DETACHED_MARKS)
+    | rule_bit(RuleId::EXCESSIVE_MARKS);
 
 /// Rules that need `ctx.prev` only.
-const PREV_ONLY_CTX_RULES: u64 = rule_bit(RuleId::SOURCE_CONTROLS_V1)
-    | rule_bit(RuleId::TAG_PAYLOADS_V1)
-    | rule_bit(RuleId::BLANK_SUBSTITUTES_V1);
+const PREV_ONLY_CTX_RULES: u64 = rule_bit(RuleId::SOURCE_CONTROLS)
+    | rule_bit(RuleId::TAG_PAYLOADS)
+    | rule_bit(RuleId::BLANK_SUBSTITUTES);
 
 /// Rules that need `prev`, `prev_start`, `prev_non_mark`, `prev_before_non_mark`, and
 /// `prev_non_format_extender`.
-const BASIC_CTX_RULES: u64 = rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)
-    | rule_bit(RuleId::DETACHED_MARKS_V1)
-    | rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)
-    | rule_bit(RuleId::SPACE_VARIANTS_V1);
+const BASIC_CTX_RULES: u64 = rule_bit(RuleId::STYLED_ALPHANUMERICS)
+    | rule_bit(RuleId::DETACHED_MARKS)
+    | rule_bit(RuleId::NONSTANDARD_SEPARATORS)
+    | rule_bit(RuleId::SPACE_VARIANTS);
 
 /// Rules that need full `SharedContext`.
-const FULL_CTX_RULES: u64 = rule_bit(RuleId::WORD_JOINERS_V1)
-    | rule_bit(RuleId::PASTE_DEBRIS_V1)
-    | rule_bit(RuleId::INVISIBLES_V1)
-    | rule_bit(RuleId::NON_NFC_V1);
+const FULL_CTX_RULES: u64 = rule_bit(RuleId::WORD_JOINERS)
+    | rule_bit(RuleId::PASTE_DEBRIS)
+    | rule_bit(RuleId::INVISIBLES)
+    | rule_bit(RuleId::NON_NFC);
 
 /// Compute the conservative trigger mask for enabled stateful rules on `scalar`.
 ///
@@ -169,94 +169,92 @@ pub(crate) fn stateful_trigger_mask(
     enabled_stateful: u64,
 ) -> u64 {
     let mut mask = 0u64;
-    if (enabled_stateful & rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF)) != 0
         && controls_except_tab_lf_cr_trigger(scalar)
     {
-        mask |= rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1);
+        mask |= rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF);
     }
-    if (enabled_stateful & rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::STYLED_ALPHANUMERICS)) != 0
         && styled_exponent_trigger(scalar)
     {
-        mask |= rule_bit(RuleId::STYLED_ALPHANUMERICS_V1);
+        mask |= rule_bit(RuleId::STYLED_ALPHANUMERICS);
     }
-    if (enabled_stateful & rule_bit(RuleId::SOURCE_CONTROLS_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::SOURCE_CONTROLS)) != 0
         && source_controls_trigger(scalar, facts)
     {
-        mask |= rule_bit(RuleId::SOURCE_CONTROLS_V1);
+        mask |= rule_bit(RuleId::SOURCE_CONTROLS);
     }
-    if (enabled_stateful & rule_bit(RuleId::CR_V1)) != 0 && cr_trigger(scalar) {
-        mask |= rule_bit(RuleId::CR_V1);
+    if (enabled_stateful & rule_bit(RuleId::CR)) != 0 && cr_trigger(scalar) {
+        mask |= rule_bit(RuleId::CR);
     }
-    if (enabled_stateful & rule_bit(RuleId::LINE_BREAKS_V1)) != 0 && line_breaks_trigger(scalar) {
-        mask |= rule_bit(RuleId::LINE_BREAKS_V1);
+    if (enabled_stateful & rule_bit(RuleId::LINE_BREAKS)) != 0 && line_breaks_trigger(scalar) {
+        mask |= rule_bit(RuleId::LINE_BREAKS);
     }
-    if (enabled_stateful & rule_bit(RuleId::LINE_END_WHITESPACE_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::LINE_END_WHITESPACE)) != 0
         && line_end_whitespace_trigger(scalar, facts)
     {
-        mask |= rule_bit(RuleId::LINE_END_WHITESPACE_V1);
+        mask |= rule_bit(RuleId::LINE_END_WHITESPACE);
     }
-    if (enabled_stateful & rule_bit(RuleId::OUTER_WHITESPACE_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::OUTER_WHITESPACE)) != 0
         && outer_whitespace_trigger(scalar, facts)
     {
-        mask |= rule_bit(RuleId::OUTER_WHITESPACE_V1);
+        mask |= rule_bit(RuleId::OUTER_WHITESPACE);
     }
-    if (enabled_stateful & rule_bit(RuleId::REPEATED_SPACES_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::REPEATED_SPACES)) != 0
         && repeated_spaces_trigger(scalar, facts)
     {
-        mask |= rule_bit(RuleId::REPEATED_SPACES_V1);
+        mask |= rule_bit(RuleId::REPEATED_SPACES);
     }
-    if (enabled_stateful & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0 && tag_payloads_trigger(scalar) {
-        mask |= rule_bit(RuleId::TAG_PAYLOADS_V1);
+    if (enabled_stateful & rule_bit(RuleId::TAG_PAYLOADS)) != 0 && tag_payloads_trigger(scalar) {
+        mask |= rule_bit(RuleId::TAG_PAYLOADS);
     }
-    if (enabled_stateful & rule_bit(RuleId::DETACHED_MARKS_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::DETACHED_MARKS)) != 0
         && detached_marks_trigger(scalar, facts)
     {
-        mask |= rule_bit(RuleId::DETACHED_MARKS_V1);
+        mask |= rule_bit(RuleId::DETACHED_MARKS);
     }
-    if (enabled_stateful & rule_bit(RuleId::EXCESSIVE_MARKS_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::EXCESSIVE_MARKS)) != 0
         && excessive_marks_trigger(edition, scalar, facts)
     {
-        mask |= rule_bit(RuleId::EXCESSIVE_MARKS_V1);
+        mask |= rule_bit(RuleId::EXCESSIVE_MARKS);
     }
-    if (enabled_stateful & rule_bit(RuleId::BLANK_SUBSTITUTES_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::BLANK_SUBSTITUTES)) != 0
         && blank_substitutes_trigger(scalar)
     {
-        mask |= rule_bit(RuleId::BLANK_SUBSTITUTES_V1);
+        mask |= rule_bit(RuleId::BLANK_SUBSTITUTES);
     }
-    if (enabled_stateful & rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::NONSTANDARD_SEPARATORS)) != 0
         && nonstandard_separators_trigger(scalar)
     {
-        mask |= rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1);
+        mask |= rule_bit(RuleId::NONSTANDARD_SEPARATORS);
     }
-    if (enabled_stateful & rule_bit(RuleId::SPACE_VARIANTS_V1)) != 0
-        && space_variants_trigger(scalar)
+    if (enabled_stateful & rule_bit(RuleId::SPACE_VARIANTS)) != 0 && space_variants_trigger(scalar)
     {
-        mask |= rule_bit(RuleId::SPACE_VARIANTS_V1);
+        mask |= rule_bit(RuleId::SPACE_VARIANTS);
     }
-    if (enabled_stateful & rule_bit(RuleId::WORD_JOINERS_V1)) != 0 && word_joiners_trigger(scalar) {
-        mask |= rule_bit(RuleId::WORD_JOINERS_V1);
+    if (enabled_stateful & rule_bit(RuleId::WORD_JOINERS)) != 0 && word_joiners_trigger(scalar) {
+        mask |= rule_bit(RuleId::WORD_JOINERS);
     }
-    if (enabled_stateful & rule_bit(RuleId::PASTE_DEBRIS_V1)) != 0 && paste_debris_trigger(scalar) {
-        mask |= rule_bit(RuleId::PASTE_DEBRIS_V1);
+    if (enabled_stateful & rule_bit(RuleId::PASTE_DEBRIS)) != 0 && paste_debris_trigger(scalar) {
+        mask |= rule_bit(RuleId::PASTE_DEBRIS);
     }
-    if (enabled_stateful & rule_bit(RuleId::EMOJI_V1)) != 0 && emoji_trigger(edition, scalar, facts)
-    {
-        mask |= rule_bit(RuleId::EMOJI_V1);
+    if (enabled_stateful & rule_bit(RuleId::EMOJI)) != 0 && emoji_trigger(edition, scalar, facts) {
+        mask |= rule_bit(RuleId::EMOJI);
     }
-    if (enabled_stateful & rule_bit(RuleId::INVISIBLES_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::INVISIBLES)) != 0
         && invisibles_trigger(edition, scalar, facts)
     {
-        mask |= rule_bit(RuleId::INVISIBLES_V1);
+        mask |= rule_bit(RuleId::INVISIBLES);
     }
-    if (enabled_stateful & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::MIXED_SCRIPT_WORDS)) != 0
         && mixed_script_words_trigger(facts)
     {
-        mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
+        mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS);
     }
-    if (enabled_stateful & rule_bit(RuleId::NON_NFC_V1)) != 0
+    if (enabled_stateful & rule_bit(RuleId::NON_NFC)) != 0
         && non_nfc_trigger(edition, scalar, facts)
     {
-        mask |= rule_bit(RuleId::NON_NFC_V1);
+        mask |= rule_bit(RuleId::NON_NFC);
     }
     mask
 }
@@ -295,23 +293,23 @@ pub(crate) fn run_single_step3_rule(
     emit: &mut RuleSink<'_>,
 ) -> Result<(), Exhaustion> {
     match rule {
-        RuleId::BIDI_CONTROLS_V1 => run_single_stateless::<
-            { RuleId::BIDI_CONTROLS_V1.index() },
-            true,
-        >(edition, text, acct, emit),
-        RuleId::DIRECTION_MARKS_V1 => run_single_stateless::<
-            { RuleId::DIRECTION_MARKS_V1.index() },
-            false,
-        >(edition, text, acct, emit),
-        RuleId::CONTROLS_V1 => {
-            run_single_stateless::<{ RuleId::CONTROLS_V1.index() }, true>(edition, text, acct, emit)
+        RuleId::BIDI_CONTROLS => run_single_stateless::<{ RuleId::BIDI_CONTROLS.index() }, true>(
+            edition, text, acct, emit,
+        ),
+        RuleId::DIRECTION_MARKS => {
+            run_single_stateless::<{ RuleId::DIRECTION_MARKS.index() }, false>(
+                edition, text, acct, emit,
+            )
         }
-        RuleId::CONTROLS_EXCEPT_LF_V1 => run_single_stateless::<
-            { RuleId::CONTROLS_EXCEPT_LF_V1.index() },
+        RuleId::CONTROLS => {
+            run_single_stateless::<{ RuleId::CONTROLS.index() }, true>(edition, text, acct, emit)
+        }
+        RuleId::CONTROLS_EXCEPT_LF => run_single_stateless::<
+            { RuleId::CONTROLS_EXCEPT_LF.index() },
             true,
         >(edition, text, acct, emit),
-        RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => {
-            run_single_hybrid::<{ RuleId::CONTROLS_EXCEPT_TAB_LF_V1.index() }, _, CTX_NONE>(
+        RuleId::CONTROLS_EXCEPT_TAB_LF => {
+            run_single_hybrid::<{ RuleId::CONTROLS_EXCEPT_TAB_LF.index() }, _, CTX_NONE>(
                 edition,
                 text,
                 start,
@@ -321,8 +319,8 @@ pub(crate) fn run_single_step3_rule(
                 emit,
             )
         }
-        RuleId::STYLED_ALPHANUMERICS_V1 => {
-            run_single_hybrid::<{ RuleId::STYLED_ALPHANUMERICS_V1.index() }, _, CTX_BASIC>(
+        RuleId::STYLED_ALPHANUMERICS => {
+            run_single_hybrid::<{ RuleId::STYLED_ALPHANUMERICS.index() }, _, CTX_BASIC>(
                 edition,
                 text,
                 start,
@@ -332,39 +330,37 @@ pub(crate) fn run_single_step3_rule(
                 emit,
             )
         }
-        RuleId::WIDTH_FORMS_V1 => {
-            run_single_stateless::<{ RuleId::WIDTH_FORMS_V1.index() }, false>(
+        RuleId::WIDTH_FORMS => run_single_stateless::<{ RuleId::WIDTH_FORMS.index() }, false>(
+            edition, text, acct, emit,
+        ),
+        RuleId::PRIVATE_USE => {
+            run_single_stateless::<{ RuleId::PRIVATE_USE.index() }, true>(edition, text, acct, emit)
+        }
+        RuleId::UNASSIGNED => {
+            run_single_stateless::<{ RuleId::UNASSIGNED.index() }, true>(edition, text, acct, emit)
+        }
+        RuleId::OBJECT_REPLACEMENTS => run_single_stateless::<
+            { RuleId::OBJECT_REPLACEMENTS.index() },
+            false,
+        >(edition, text, acct, emit),
+        RuleId::REPLACEMENT_CHARACTERS => run_single_stateless::<
+            { RuleId::REPLACEMENT_CHARACTERS.index() },
+            false,
+        >(edition, text, acct, emit),
+        RuleId::SOFT_HYPHENS => run_single_stateless::<{ RuleId::SOFT_HYPHENS.index() }, false>(
+            edition, text, acct, emit,
+        ),
+        RuleId::HYPHEN_VARIANTS => {
+            run_single_stateless::<{ RuleId::HYPHEN_VARIANTS.index() }, false>(
                 edition, text, acct, emit,
             )
         }
-        RuleId::PRIVATE_USE_V1 => run_single_stateless::<{ RuleId::PRIVATE_USE_V1.index() }, true>(
-            edition, text, acct, emit,
-        ),
-        RuleId::UNASSIGNED_V1 => run_single_stateless::<{ RuleId::UNASSIGNED_V1.index() }, true>(
-            edition, text, acct, emit,
-        ),
-        RuleId::OBJECT_REPLACEMENTS_V1 => run_single_stateless::<
-            { RuleId::OBJECT_REPLACEMENTS_V1.index() },
-            false,
-        >(edition, text, acct, emit),
-        RuleId::REPLACEMENT_CHARACTERS_V1 => run_single_stateless::<
-            { RuleId::REPLACEMENT_CHARACTERS_V1.index() },
-            false,
-        >(edition, text, acct, emit),
-        RuleId::SOFT_HYPHENS_V1 => {
-            run_single_stateless::<{ RuleId::SOFT_HYPHENS_V1.index() }, false>(
+        RuleId::LATIN_LIGATURES => {
+            run_single_stateless::<{ RuleId::LATIN_LIGATURES.index() }, false>(
                 edition, text, acct, emit,
             )
         }
-        RuleId::HYPHEN_VARIANTS_V1 => run_single_stateless::<
-            { RuleId::HYPHEN_VARIANTS_V1.index() },
-            false,
-        >(edition, text, acct, emit),
-        RuleId::LATIN_LIGATURES_V1 => run_single_stateless::<
-            { RuleId::LATIN_LIGATURES_V1.index() },
-            false,
-        >(edition, text, acct, emit),
-        RuleId::SOURCE_CONTROLS_V1 => run_single_machine::<_, CTX_PREV>(
+        RuleId::SOURCE_CONTROLS => run_single_machine::<_, CTX_PREV>(
             edition,
             text,
             start,
@@ -373,7 +369,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::CR_V1 => run_single_char_machine::<_, CTX_NONE>(
+        RuleId::CR => run_single_char_machine::<_, CTX_NONE>(
             edition,
             text,
             start,
@@ -382,7 +378,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::LINE_BREAKS_V1 => run_single_char_machine::<_, CTX_NONE>(
+        RuleId::LINE_BREAKS => run_single_char_machine::<_, CTX_NONE>(
             edition,
             text,
             start,
@@ -391,7 +387,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::LINE_END_WHITESPACE_V1 => run_single_machine::<_, CTX_NONE>(
+        RuleId::LINE_END_WHITESPACE => run_single_machine::<_, CTX_NONE>(
             edition,
             text,
             start,
@@ -400,7 +396,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::OUTER_WHITESPACE_V1 => run_single_machine::<_, CTX_NONE>(
+        RuleId::OUTER_WHITESPACE => run_single_machine::<_, CTX_NONE>(
             edition,
             text,
             start,
@@ -409,7 +405,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::REPEATED_SPACES_V1 => run_single_machine::<_, CTX_NONE>(
+        RuleId::REPEATED_SPACES => run_single_machine::<_, CTX_NONE>(
             edition,
             text,
             start,
@@ -418,7 +414,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::BLANK_V1 => run_single_machine::<_, CTX_NONE>(
+        RuleId::BLANK => run_single_machine::<_, CTX_NONE>(
             edition,
             text,
             start,
@@ -427,7 +423,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::TAG_PAYLOADS_V1 => run_single_char_machine::<_, CTX_PREV>(
+        RuleId::TAG_PAYLOADS => run_single_char_machine::<_, CTX_PREV>(
             edition,
             text,
             start,
@@ -436,7 +432,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::DETACHED_MARKS_V1 => run_single_machine::<_, CTX_BASIC>(
+        RuleId::DETACHED_MARKS => run_single_machine::<_, CTX_BASIC>(
             edition,
             text,
             start,
@@ -445,7 +441,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::EXCESSIVE_MARKS_V1 => run_single_machine::<_, CTX_NONE>(
+        RuleId::EXCESSIVE_MARKS => run_single_machine::<_, CTX_NONE>(
             edition,
             text,
             start,
@@ -454,7 +450,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::BLANK_SUBSTITUTES_V1 => run_single_char_machine::<_, CTX_PREV>(
+        RuleId::BLANK_SUBSTITUTES => run_single_char_machine::<_, CTX_PREV>(
             edition,
             text,
             start,
@@ -463,7 +459,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::NONSTANDARD_SEPARATORS_V1 => run_single_char_machine::<_, CTX_BASIC>(
+        RuleId::NONSTANDARD_SEPARATORS => run_single_char_machine::<_, CTX_BASIC>(
             edition,
             text,
             start,
@@ -472,7 +468,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::SPACE_VARIANTS_V1 => run_single_char_machine::<_, CTX_BASIC>(
+        RuleId::SPACE_VARIANTS => run_single_char_machine::<_, CTX_BASIC>(
             edition,
             text,
             start,
@@ -481,7 +477,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::WORD_JOINERS_V1 => run_single_char_machine::<_, CTX_FULL>(
+        RuleId::WORD_JOINERS => run_single_char_machine::<_, CTX_FULL>(
             edition,
             text,
             start,
@@ -490,7 +486,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::PASTE_DEBRIS_V1 => run_single_char_machine::<_, CTX_FULL>(
+        RuleId::PASTE_DEBRIS => run_single_char_machine::<_, CTX_FULL>(
             edition,
             text,
             start,
@@ -499,7 +495,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::EMOJI_V1 => run_single_cluster_machine::<_, CTX_NONE>(
+        RuleId::EMOJI => run_single_cluster_machine::<_, CTX_NONE>(
             edition,
             text,
             start,
@@ -508,7 +504,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::INVISIBLES_V1 => run_single_cluster_machine::<_, CTX_FULL>(
+        RuleId::INVISIBLES => run_single_cluster_machine::<_, CTX_FULL>(
             edition,
             text,
             start,
@@ -517,7 +513,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::MIXED_SCRIPT_WORDS_V1 => run_single_machine::<_, CTX_NONE>(
+        RuleId::MIXED_SCRIPT_WORDS => run_single_machine::<_, CTX_NONE>(
             edition,
             text,
             start,
@@ -526,7 +522,7 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::NON_NFC_V1 => run_single_machine::<_, CTX_BASIC>(
+        RuleId::NON_NFC => run_single_machine::<_, CTX_BASIC>(
             edition,
             text,
             start,
@@ -544,7 +540,7 @@ const MEMO_SLOTS: usize = 16;
 
 /// What a step works out from its scalar alone, for every rule at once, so text that repeats its
 /// characters works it out once per character: the facts before grapheme tracking, the stateful
-/// triggers apart from the cluster-start part of `invisibles@1`'s, the stateless hits, whether the
+/// triggers apart from the cluster-start part of `invisibles`'s, the stateless hits, whether the
 /// scalar can start an emoji, which that part needs, and whether the review notes it as a
 /// compatibility character.
 #[derive(Clone, Copy)]
@@ -613,7 +609,7 @@ impl ScalarMemo {
     }
 }
 
-/// Fused single-pass matcher dispatcher for all 33 rules and optional `repertoire@1`.
+/// Fused single-pass matcher dispatcher for all 33 rules and optional `repertoire`.
 pub(crate) struct FusedDispatcher<'r> {
     edition: Edition,
     start: Start,
@@ -659,9 +655,9 @@ impl<'r> FusedDispatcher<'r> {
         let enabled_stateless = rule_mask & STATELESS_RULES_MASK;
         let enabled_stateful = rule_mask & STEP3_STATEFUL_MASK;
         let rep_machine = repertoire.map(|(rep, del)| RepertoireMachine::new(edition, rep, del));
-        // `blank@1` starts awake so it inspects scalar 0 and deactivates permanently on the first
+        // `blank` starts awake so it inspects scalar 0 and deactivates permanently on the first
         // non-blank scalar.
-        let active_state_mask = enabled_stateful & rule_bit(RuleId::BLANK_V1);
+        let active_state_mask = enabled_stateful & rule_bit(RuleId::BLANK);
         let ctx_mode = if (enabled_stateful & FULL_CTX_RULES) != 0 {
             CtxMode::Full
         } else if (enabled_stateful & BASIC_CTX_RULES) != 0 || rep_machine.is_some() {
@@ -761,9 +757,8 @@ impl<'r> FusedDispatcher<'r> {
 
         // Fast path 1: rules whose trigger/stateless check never reads `ScalarFacts`
         // (avoids `common_props.lookup` completely on non-matching scalars).
-        const FAST_CHAR_STATEFUL_MASK: u64 = rule_bit(RuleId::CR_V1)
-            | rule_bit(RuleId::LINE_BREAKS_V1)
-            | rule_bit(RuleId::TAG_PAYLOADS_V1);
+        const FAST_CHAR_STATEFUL_MASK: u64 =
+            rule_bit(RuleId::CR) | rule_bit(RuleId::LINE_BREAKS) | rule_bit(RuleId::TAG_PAYLOADS);
         if !has_rep
             && (enabled_all & NEEDS_FACTS_FOR_TRIGGER_MASK) == 0
             && (self.enabled_stateful & !FAST_CHAR_STATEFUL_MASK) == 0
@@ -783,25 +778,25 @@ impl<'r> FusedDispatcher<'r> {
                 return Ok(());
             }
 
-            // Char-only stateful rules: `cr@1`, `line-breaks@1`, `tag-payloads@1`.
+            // Char-only stateful rules: `cr`, `line-breaks`, `tag-payloads`.
             let enabled_stateful = self.enabled_stateful;
             let active_stateless = self.enabled_stateless;
             for scalar in chunk.chars() {
                 let at = self.offset;
                 let end = at + scalar.len_utf8();
                 let mut triggers = 0u64;
-                if (enabled_stateful & rule_bit(RuleId::CR_V1)) != 0 && cr_trigger(scalar) {
-                    triggers |= rule_bit(RuleId::CR_V1);
+                if (enabled_stateful & rule_bit(RuleId::CR)) != 0 && cr_trigger(scalar) {
+                    triggers |= rule_bit(RuleId::CR);
                 }
-                if (enabled_stateful & rule_bit(RuleId::LINE_BREAKS_V1)) != 0
+                if (enabled_stateful & rule_bit(RuleId::LINE_BREAKS)) != 0
                     && line_breaks_trigger(scalar)
                 {
-                    triggers |= rule_bit(RuleId::LINE_BREAKS_V1);
+                    triggers |= rule_bit(RuleId::LINE_BREAKS);
                 }
-                if (enabled_stateful & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0
+                if (enabled_stateful & rule_bit(RuleId::TAG_PAYLOADS)) != 0
                     && tag_payloads_trigger(scalar)
                 {
-                    triggers |= rule_bit(RuleId::TAG_PAYLOADS_V1);
+                    triggers |= rule_bit(RuleId::TAG_PAYLOADS);
                 }
                 let wake = (triggers | self.active_state_mask) & enabled_stateful;
                 let hits = if has_stateless {
@@ -812,9 +807,9 @@ impl<'r> FusedDispatcher<'r> {
                 if wake != 0 || hits != 0 {
                     let facts = ScalarFacts::of(edition, scalar);
                     if wake != 0 {
-                        if (wake & rule_bit(RuleId::CR_V1)) != 0 {
+                        if (wake & rule_bit(RuleId::CR)) != 0 {
                             let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
-                                emit(PolicyMatcher::Rule(RuleId::CR_V1), ev, a)
+                                emit(PolicyMatcher::Rule(RuleId::CR), ev, a)
                             };
                             self.cr.push_scalar(
                                 scalar,
@@ -825,11 +820,11 @@ impl<'r> FusedDispatcher<'r> {
                                 acct,
                                 &mut rule_emit,
                             )?;
-                            self.set_active(RuleId::CR_V1, !self.cr.is_idle());
+                            self.set_active(RuleId::CR, !self.cr.is_idle());
                         }
-                        if (wake & rule_bit(RuleId::LINE_BREAKS_V1)) != 0 {
+                        if (wake & rule_bit(RuleId::LINE_BREAKS)) != 0 {
                             let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
-                                emit(PolicyMatcher::Rule(RuleId::LINE_BREAKS_V1), ev, a)
+                                emit(PolicyMatcher::Rule(RuleId::LINE_BREAKS), ev, a)
                             };
                             self.line_breaks.push_scalar(
                                 scalar,
@@ -840,11 +835,11 @@ impl<'r> FusedDispatcher<'r> {
                                 acct,
                                 &mut rule_emit,
                             )?;
-                            self.set_active(RuleId::LINE_BREAKS_V1, !self.line_breaks.is_idle());
+                            self.set_active(RuleId::LINE_BREAKS, !self.line_breaks.is_idle());
                         }
-                        if (wake & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0 {
+                        if (wake & rule_bit(RuleId::TAG_PAYLOADS)) != 0 {
                             let mut rule_emit = |ev: Event, a: &mut Accounting<'_>| {
-                                emit(PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1), ev, a)
+                                emit(PolicyMatcher::Rule(RuleId::TAG_PAYLOADS), ev, a)
                             };
                             self.tags.push_scalar(
                                 scalar,
@@ -855,7 +850,7 @@ impl<'r> FusedDispatcher<'r> {
                                 acct,
                                 &mut rule_emit,
                             )?;
-                            self.set_active(RuleId::TAG_PAYLOADS_V1, !self.tags.is_idle());
+                            self.set_active(RuleId::TAG_PAYLOADS, !self.tags.is_idle());
                         }
                     }
                     if hits != 0 {
@@ -1022,27 +1017,27 @@ impl<'r> FusedDispatcher<'r> {
                 }
             };
         }
-        step_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, ctrl_tab_lf_cr);
-        step_rule!(RuleId::STYLED_ALPHANUMERICS_V1, styled_exp);
-        step_rule!(RuleId::SOURCE_CONTROLS_V1, source_controls);
-        step_rule!(RuleId::CR_V1, cr);
-        step_rule!(RuleId::LINE_BREAKS_V1, line_breaks);
-        step_rule!(RuleId::LINE_END_WHITESPACE_V1, line_end_ws);
-        step_rule!(RuleId::OUTER_WHITESPACE_V1, outer_ws);
-        step_rule!(RuleId::REPEATED_SPACES_V1, repeated_spaces);
-        step_rule!(RuleId::BLANK_V1, blank);
-        step_rule!(RuleId::TAG_PAYLOADS_V1, tags);
-        step_rule!(RuleId::DETACHED_MARKS_V1, detached_marks);
-        step_rule!(RuleId::EXCESSIVE_MARKS_V1, excessive_marks);
-        step_rule!(RuleId::BLANK_SUBSTITUTES_V1, blank_subs);
-        step_rule!(RuleId::NONSTANDARD_SEPARATORS_V1, nonstandard_seps);
-        step_rule!(RuleId::SPACE_VARIANTS_V1, space_variants);
-        step_rule!(RuleId::WORD_JOINERS_V1, word_joiners);
-        step_rule!(RuleId::PASTE_DEBRIS_V1, paste_debris);
-        step_rule!(RuleId::EMOJI_V1, emoji);
-        step_rule!(RuleId::INVISIBLES_V1, invisibles);
-        step_rule!(RuleId::MIXED_SCRIPT_WORDS_V1, mixed_script);
-        step_rule!(RuleId::NON_NFC_V1, non_nfc);
+        step_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF, ctrl_tab_lf_cr);
+        step_rule!(RuleId::STYLED_ALPHANUMERICS, styled_exp);
+        step_rule!(RuleId::SOURCE_CONTROLS, source_controls);
+        step_rule!(RuleId::CR, cr);
+        step_rule!(RuleId::LINE_BREAKS, line_breaks);
+        step_rule!(RuleId::LINE_END_WHITESPACE, line_end_ws);
+        step_rule!(RuleId::OUTER_WHITESPACE, outer_ws);
+        step_rule!(RuleId::REPEATED_SPACES, repeated_spaces);
+        step_rule!(RuleId::BLANK, blank);
+        step_rule!(RuleId::TAG_PAYLOADS, tags);
+        step_rule!(RuleId::DETACHED_MARKS, detached_marks);
+        step_rule!(RuleId::EXCESSIVE_MARKS, excessive_marks);
+        step_rule!(RuleId::BLANK_SUBSTITUTES, blank_subs);
+        step_rule!(RuleId::NONSTANDARD_SEPARATORS, nonstandard_seps);
+        step_rule!(RuleId::SPACE_VARIANTS, space_variants);
+        step_rule!(RuleId::WORD_JOINERS, word_joiners);
+        step_rule!(RuleId::PASTE_DEBRIS, paste_debris);
+        step_rule!(RuleId::EMOJI, emoji);
+        step_rule!(RuleId::INVISIBLES, invisibles);
+        step_rule!(RuleId::MIXED_SCRIPT_WORDS, mixed_script);
+        step_rule!(RuleId::NON_NFC, non_nfc);
         Ok(())
     }
 
@@ -1061,10 +1056,10 @@ impl<'r> FusedDispatcher<'r> {
         emit: &mut dyn FnMut(PolicyMatcher, Event, &mut Accounting<'_>) -> Result<(), Exhaustion>,
     ) -> Result<(), Exhaustion> {
         // `stateful_trigger_mask` for this scalar and its `facts`: the memo's scalar-only part,
-        // and `invisibles@1`'s trigger on an emoji starter that starts a cluster.
+        // and `invisibles`'s trigger on an emoji starter that starts a cluster.
         let mut triggers = memo.triggers;
         if facts.is_cluster_start && memo.emoji_starter() {
-            triggers |= rule_bit(RuleId::INVISIBLES_V1);
+            triggers |= rule_bit(RuleId::INVISIBLES);
         }
         let wake = (triggers | self.active_state_mask) & self.enabled_stateful;
         if wake != 0 {
@@ -1102,14 +1097,14 @@ impl<'r> FusedDispatcher<'r> {
     }
 
     /// Whether a boring run can be skimmed past these guards: `Some` when no machine holds state
-    /// except optionally `mixed-script-words@1` inside a non-forked single-script or Han/Kana word.
+    /// except optionally `mixed-script-words` inside a non-forked single-script or Han/Kana word.
     #[inline]
     pub(crate) fn boring_skim_word_state(
         &self,
     ) -> Option<Option<crate::compiled_skim::BoringWord>> {
         if self.active_state_mask == 0 {
             Some(None)
-        } else if self.active_state_mask == rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1) {
+        } else if self.active_state_mask == rule_bit(RuleId::MIXED_SCRIPT_WORDS) {
             self.mixed_script.boring_word_state().map(Some)
         } else {
             None
@@ -1119,13 +1114,13 @@ impl<'r> FusedDispatcher<'r> {
     #[inline]
     pub(crate) fn is_idle_for_review_skim(&self) -> bool {
         self.active_state_mask == 0
-            || (self.active_state_mask == rule_bit(RuleId::BLANK_V1) && self.offset == 0)
+            || (self.active_state_mask == rule_bit(RuleId::BLANK) && self.offset == 0)
     }
 
     #[inline]
     pub(crate) fn can_maybe_reenter_review_skim(&self) -> bool {
-        let mask = self.active_state_mask & !rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
-        mask == 0 || (mask == rule_bit(RuleId::BLANK_V1) && self.offset == 0)
+        let mask = self.active_state_mask & !rule_bit(RuleId::MIXED_SCRIPT_WORDS);
+        mask == 0 || (mask == rule_bit(RuleId::BLANK) && self.offset == 0)
     }
 
     #[inline]
@@ -1140,8 +1135,7 @@ impl<'r> FusedDispatcher<'r> {
 
     #[inline]
     pub(crate) const fn is_only_outer_ws_and_blank(&self) -> bool {
-        self.active_state_mask
-            == (rule_bit(RuleId::OUTER_WHITESPACE_V1) | rule_bit(RuleId::BLANK_V1))
+        self.active_state_mask == (rule_bit(RuleId::OUTER_WHITESPACE) | rule_bit(RuleId::BLANK))
     }
 
     #[inline]
@@ -1155,7 +1149,7 @@ impl<'r> FusedDispatcher<'r> {
     }
 
     /// Single admission skim-entry check returning `Some(prior_word)` when the dispatcher can
-    /// skim a boring run (combining `boring_skim_word_state` and offset-0 `blank@1` idleness).
+    /// skim a boring run (combining `boring_skim_word_state` and offset-0 `blank` idleness).
     #[inline]
     pub(crate) fn skim_entry_word(&self) -> Option<Option<crate::compiled_skim::BoringWord>> {
         if let Some(w) = self.boring_skim_word_state() {
@@ -1174,7 +1168,7 @@ impl<'r> FusedDispatcher<'r> {
     }
 
     /// Single admission skim-entry check combining `boring_skim_word_state` and offset-0
-    /// `blank@1` idleness.
+    /// `blank` idleness.
     #[inline]
     pub(crate) fn can_enter_boring_skim(&self) -> bool {
         self.skim_entry_word().is_some()
@@ -1195,8 +1189,8 @@ impl<'r> FusedDispatcher<'r> {
         self.offset = dec_offset_after;
         self.ctx.sync_boring_run(dec_offset_after, tail);
         self.blank.mark_not_blank();
-        self.enabled_stateful &= !rule_bit(RuleId::BLANK_V1);
-        self.active_state_mask &= !rule_bit(RuleId::BLANK_V1);
+        self.enabled_stateful &= !rule_bit(RuleId::BLANK);
+        self.active_state_mask &= !rule_bit(RuleId::BLANK);
         let first_starts = if let Some(boundaries) = &mut self.boundaries {
             let fs = boundaries.starts_cluster(first_char);
             if scalars > 1 {
@@ -1207,13 +1201,13 @@ impl<'r> FusedDispatcher<'r> {
             true
         };
         if let Some(word) = trailing_word {
-            if (self.enabled_stateful & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0 {
+            if (self.enabled_stateful & rule_bit(RuleId::MIXED_SCRIPT_WORDS)) != 0 {
                 self.mixed_script.seed_boring_word(word);
-                self.active_state_mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
+                self.active_state_mask |= rule_bit(RuleId::MIXED_SCRIPT_WORDS);
             }
         } else {
             self.mixed_script.clear_word();
-            self.active_state_mask &= !rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1);
+            self.active_state_mask &= !rule_bit(RuleId::MIXED_SCRIPT_WORDS);
         }
         first_starts
     }
@@ -1230,34 +1224,34 @@ impl<'r> FusedDispatcher<'r> {
                 min = Some(min.map_or(s, |cur| cur.min(s)));
             }
         };
-        if (active & rule_bit(RuleId::STYLED_ALPHANUMERICS_V1)) != 0 {
+        if (active & rule_bit(RuleId::STYLED_ALPHANUMERICS)) != 0 {
             note(self.styled_exp.pending_start());
         }
-        if (active & rule_bit(RuleId::CR_V1)) != 0 {
+        if (active & rule_bit(RuleId::CR)) != 0 {
             note(self.cr.pending_start());
         }
-        if (active & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0 {
+        if (active & rule_bit(RuleId::TAG_PAYLOADS)) != 0 {
             note(self.tags.run_start());
         }
-        if (active & rule_bit(RuleId::BLANK_SUBSTITUTES_V1)) != 0 {
+        if (active & rule_bit(RuleId::BLANK_SUBSTITUTES)) != 0 {
             note(self.blank_subs.pending_start());
         }
-        if (active & rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)) != 0 {
+        if (active & rule_bit(RuleId::NONSTANDARD_SEPARATORS)) != 0 {
             note(self.nonstandard_seps.pending_start());
         }
-        if (active & rule_bit(RuleId::SPACE_VARIANTS_V1)) != 0 {
+        if (active & rule_bit(RuleId::SPACE_VARIANTS)) != 0 {
             note(self.space_variants.pending_start());
         }
-        if (active & rule_bit(RuleId::WORD_JOINERS_V1)) != 0 {
+        if (active & rule_bit(RuleId::WORD_JOINERS)) != 0 {
             note(self.word_joiners.pending_start());
         }
-        if (active & rule_bit(RuleId::PASTE_DEBRIS_V1)) != 0 {
+        if (active & rule_bit(RuleId::PASTE_DEBRIS)) != 0 {
             note(self.paste_debris.pending_start());
         }
-        if (active & rule_bit(RuleId::EMOJI_V1)) != 0 {
+        if (active & rule_bit(RuleId::EMOJI)) != 0 {
             note(self.emoji.cluster_start());
         }
-        if (active & rule_bit(RuleId::INVISIBLES_V1)) != 0 {
+        if (active & rule_bit(RuleId::INVISIBLES)) != 0 {
             note(self.invisibles.pending_start());
         }
         min
@@ -1284,52 +1278,52 @@ impl<'r> FusedDispatcher<'r> {
                 delayed_snap_start = Some(delayed_snap_start.map_or(s, |cur| cur.min(s)));
             }
         };
-        if (active & rule_bit(RuleId::OUTER_WHITESPACE_V1)) != 0 {
+        if (active & rule_bit(RuleId::OUTER_WHITESPACE)) != 0 {
             out.outer_ws = self.outer_ws.run_start();
         }
-        if (active & rule_bit(RuleId::LINE_END_WHITESPACE_V1)) != 0 {
+        if (active & rule_bit(RuleId::LINE_END_WHITESPACE)) != 0 {
             out.line_end_ws = self.line_end_ws.run_start();
         }
-        if (active & rule_bit(RuleId::REPEATED_SPACES_V1)) != 0 {
+        if (active & rule_bit(RuleId::REPEATED_SPACES)) != 0 {
             out.repeated_spaces = self.repeated_spaces.run_state();
         }
-        if (active & rule_bit(RuleId::DETACHED_MARKS_V1)) != 0 {
+        if (active & rule_bit(RuleId::DETACHED_MARKS)) != 0 {
             out.detached_marks = self.detached_marks.bad_start();
         }
-        if (active & rule_bit(RuleId::EXCESSIVE_MARKS_V1)) != 0 {
+        if (active & rule_bit(RuleId::EXCESSIVE_MARKS)) != 0 {
             out.excessive_marks = self.excessive_marks.run_state();
         }
-        if (active & rule_bit(RuleId::NON_NFC_V1)) != 0 {
+        if (active & rule_bit(RuleId::NON_NFC)) != 0 {
             out.non_nfc = self.non_nfc.segment_start();
         }
-        if (active & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0 {
+        if (active & rule_bit(RuleId::MIXED_SCRIPT_WORDS)) != 0 {
             out.mixed_script_word = self.mixed_script.active_word_span();
             out.mixed_script_fork = self.mixed_script.active_fork_spans();
             out.mixed_script_has_fork = self.mixed_script.has_fork();
             note_delay(self.mixed_script.fork_b_start());
         }
-        if (active & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0 {
+        if (active & rule_bit(RuleId::TAG_PAYLOADS)) != 0 {
             let s = self.tags.run_start();
             out.tag_payload_start = s;
             note_delay(s);
         }
-        if (active & rule_bit(RuleId::EMOJI_V1)) != 0 {
+        if (active & rule_bit(RuleId::EMOJI)) != 0 {
             out.emoji_cluster_start = self.emoji.cluster_start();
             note_delay(self.emoji.delayed_snap_start());
         }
-        if (active & rule_bit(RuleId::INVISIBLES_V1)) != 0 {
+        if (active & rule_bit(RuleId::INVISIBLES)) != 0 {
             note_delay(self.invisibles.pending_start());
         }
-        if (active & rule_bit(RuleId::PASTE_DEBRIS_V1)) != 0 {
+        if (active & rule_bit(RuleId::PASTE_DEBRIS)) != 0 {
             note_delay(self.paste_debris.pending_start());
         }
-        if (active & rule_bit(RuleId::BLANK_SUBSTITUTES_V1)) != 0 {
+        if (active & rule_bit(RuleId::BLANK_SUBSTITUTES)) != 0 {
             note_delay(self.blank_subs.pending_start());
         }
-        if (active & rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)) != 0 {
+        if (active & rule_bit(RuleId::NONSTANDARD_SEPARATORS)) != 0 {
             note_delay(self.nonstandard_seps.pending_start());
         }
-        if (active & rule_bit(RuleId::SPACE_VARIANTS_V1)) != 0 {
+        if (active & rule_bit(RuleId::SPACE_VARIANTS)) != 0 {
             note_delay(self.space_variants.pending_start());
         }
         out.delayed_snap_start = delayed_snap_start;
@@ -1348,33 +1342,32 @@ impl<'r> FusedDispatcher<'r> {
         if active == 0 {
             return true;
         }
-        if (active & rule_bit(RuleId::OUTER_WHITESPACE_V1)) != 0
+        if (active & rule_bit(RuleId::OUTER_WHITESPACE)) != 0
             && self.outer_ws.run_start() != cur.outer_ws
         {
             return false;
         }
-        if (active & rule_bit(RuleId::LINE_END_WHITESPACE_V1)) != 0
+        if (active & rule_bit(RuleId::LINE_END_WHITESPACE)) != 0
             && self.line_end_ws.run_start() != cur.line_end_ws
         {
             return false;
         }
-        if (active & rule_bit(RuleId::REPEATED_SPACES_V1)) != 0
+        if (active & rule_bit(RuleId::REPEATED_SPACES)) != 0
             && self.repeated_spaces.run_state() != cur.repeated_spaces
         {
             return false;
         }
-        if (active & rule_bit(RuleId::DETACHED_MARKS_V1)) != 0
+        if (active & rule_bit(RuleId::DETACHED_MARKS)) != 0
             && self.detached_marks.bad_start() != cur.detached_marks
         {
             return false;
         }
-        if (active & rule_bit(RuleId::EXCESSIVE_MARKS_V1)) != 0
+        if (active & rule_bit(RuleId::EXCESSIVE_MARKS)) != 0
             && self.excessive_marks.run_state() != cur.excessive_marks
         {
             return false;
         }
-        if (active & rule_bit(RuleId::NON_NFC_V1)) != 0
-            && self.non_nfc.segment_start() != cur.non_nfc
+        if (active & rule_bit(RuleId::NON_NFC)) != 0 && self.non_nfc.segment_start() != cur.non_nfc
         {
             return false;
         }
@@ -1385,7 +1378,7 @@ impl<'r> FusedDispatcher<'r> {
             }
         };
         let mut new_word = cur.mixed_script_word;
-        if (active & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1)) != 0 {
+        if (active & rule_bit(RuleId::MIXED_SCRIPT_WORDS)) != 0 {
             if self.mixed_script.has_fork() || cur.mixed_script_has_fork {
                 return false;
             }
@@ -1396,32 +1389,32 @@ impl<'r> FusedDispatcher<'r> {
             new_word = w;
             note_delay(self.mixed_script.fork_b_start());
         }
-        if (active & rule_bit(RuleId::TAG_PAYLOADS_V1)) != 0 {
+        if (active & rule_bit(RuleId::TAG_PAYLOADS)) != 0 {
             let s = self.tags.run_start();
             if s != cur.tag_payload_start {
                 return false;
             }
             note_delay(s);
         }
-        if (active & rule_bit(RuleId::EMOJI_V1)) != 0 {
+        if (active & rule_bit(RuleId::EMOJI)) != 0 {
             if self.emoji.cluster_start() != cur.emoji_cluster_start {
                 return false;
             }
             note_delay(self.emoji.delayed_snap_start());
         }
-        if (active & rule_bit(RuleId::INVISIBLES_V1)) != 0 {
+        if (active & rule_bit(RuleId::INVISIBLES)) != 0 {
             note_delay(self.invisibles.pending_start());
         }
-        if (active & rule_bit(RuleId::PASTE_DEBRIS_V1)) != 0 {
+        if (active & rule_bit(RuleId::PASTE_DEBRIS)) != 0 {
             note_delay(self.paste_debris.pending_start());
         }
-        if (active & rule_bit(RuleId::BLANK_SUBSTITUTES_V1)) != 0 {
+        if (active & rule_bit(RuleId::BLANK_SUBSTITUTES)) != 0 {
             note_delay(self.blank_subs.pending_start());
         }
-        if (active & rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1)) != 0 {
+        if (active & rule_bit(RuleId::NONSTANDARD_SEPARATORS)) != 0 {
             note_delay(self.nonstandard_seps.pending_start());
         }
-        if (active & rule_bit(RuleId::SPACE_VARIANTS_V1)) != 0 {
+        if (active & rule_bit(RuleId::SPACE_VARIANTS)) != 0 {
             note_delay(self.space_variants.pending_start());
         }
         if delayed_snap_start != cur.delayed_snap_start {
@@ -1447,7 +1440,7 @@ impl<'r> FusedDispatcher<'r> {
         }
         let active = self.active_state_mask & self.enabled_stateful;
         if active == 0 {
-            if (self.enabled_stateful & rule_bit(RuleId::NON_NFC_V1)) != 0 {
+            if (self.enabled_stateful & rule_bit(RuleId::NON_NFC)) != 0 {
                 self.non_nfc.release_scratch(acct);
             }
             return Ok(());
@@ -1461,28 +1454,28 @@ impl<'r> FusedDispatcher<'r> {
                 }
             };
         }
-        finish_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, ctrl_tab_lf_cr);
-        finish_rule!(RuleId::STYLED_ALPHANUMERICS_V1, styled_exp);
-        finish_rule!(RuleId::SOURCE_CONTROLS_V1, source_controls);
-        finish_rule!(RuleId::CR_V1, cr);
-        finish_rule!(RuleId::LINE_BREAKS_V1, line_breaks);
-        finish_rule!(RuleId::LINE_END_WHITESPACE_V1, line_end_ws);
-        finish_rule!(RuleId::OUTER_WHITESPACE_V1, outer_ws);
-        finish_rule!(RuleId::REPEATED_SPACES_V1, repeated_spaces);
-        finish_rule!(RuleId::BLANK_V1, blank);
-        finish_rule!(RuleId::TAG_PAYLOADS_V1, tags);
-        finish_rule!(RuleId::DETACHED_MARKS_V1, detached_marks);
-        finish_rule!(RuleId::EXCESSIVE_MARKS_V1, excessive_marks);
-        finish_rule!(RuleId::BLANK_SUBSTITUTES_V1, blank_subs);
-        finish_rule!(RuleId::NONSTANDARD_SEPARATORS_V1, nonstandard_seps);
-        finish_rule!(RuleId::SPACE_VARIANTS_V1, space_variants);
-        finish_rule!(RuleId::WORD_JOINERS_V1, word_joiners);
-        finish_rule!(RuleId::PASTE_DEBRIS_V1, paste_debris);
-        finish_rule!(RuleId::EMOJI_V1, emoji);
-        finish_rule!(RuleId::INVISIBLES_V1, invisibles);
-        finish_rule!(RuleId::MIXED_SCRIPT_WORDS_V1, mixed_script);
-        finish_rule!(RuleId::NON_NFC_V1, non_nfc);
-        if (self.enabled_stateful & rule_bit(RuleId::NON_NFC_V1)) != 0 {
+        finish_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF, ctrl_tab_lf_cr);
+        finish_rule!(RuleId::STYLED_ALPHANUMERICS, styled_exp);
+        finish_rule!(RuleId::SOURCE_CONTROLS, source_controls);
+        finish_rule!(RuleId::CR, cr);
+        finish_rule!(RuleId::LINE_BREAKS, line_breaks);
+        finish_rule!(RuleId::LINE_END_WHITESPACE, line_end_ws);
+        finish_rule!(RuleId::OUTER_WHITESPACE, outer_ws);
+        finish_rule!(RuleId::REPEATED_SPACES, repeated_spaces);
+        finish_rule!(RuleId::BLANK, blank);
+        finish_rule!(RuleId::TAG_PAYLOADS, tags);
+        finish_rule!(RuleId::DETACHED_MARKS, detached_marks);
+        finish_rule!(RuleId::EXCESSIVE_MARKS, excessive_marks);
+        finish_rule!(RuleId::BLANK_SUBSTITUTES, blank_subs);
+        finish_rule!(RuleId::NONSTANDARD_SEPARATORS, nonstandard_seps);
+        finish_rule!(RuleId::SPACE_VARIANTS, space_variants);
+        finish_rule!(RuleId::WORD_JOINERS, word_joiners);
+        finish_rule!(RuleId::PASTE_DEBRIS, paste_debris);
+        finish_rule!(RuleId::EMOJI, emoji);
+        finish_rule!(RuleId::INVISIBLES, invisibles);
+        finish_rule!(RuleId::MIXED_SCRIPT_WORDS, mixed_script);
+        finish_rule!(RuleId::NON_NFC, non_nfc);
+        if (self.enabled_stateful & rule_bit(RuleId::NON_NFC)) != 0 {
             self.non_nfc.release_scratch(acct);
         }
         self.active_state_mask = 0;
@@ -1502,7 +1495,7 @@ mod tests {
     /// sets either its stateless hit bit or its stateful trigger bit.
     #[test]
     fn step3_trigger_tables_are_conservative_over_all_scalars() {
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         let tables = edition.tables();
         let unicode = edition.unicode();
         let all_step3 = FUSED_RULES_MASK;
@@ -1547,124 +1540,124 @@ mod tests {
             if classes.contains(Class::BidiControl) && !super::super::context::is_direction_mark(ch)
             {
                 assert_ne!(
-                    covered & rule_bit(RuleId::BIDI_CONTROLS_V1),
+                    covered & rule_bit(RuleId::BIDI_CONTROLS),
                     0,
-                    "bidi-controls@1 missing U+{:04X}",
+                    "bidi-controls missing U+{:04X}",
                     u32::from(ch)
                 );
             }
             if super::super::context::is_direction_mark(ch) {
                 assert_ne!(
-                    covered & rule_bit(RuleId::DIRECTION_MARKS_V1),
+                    covered & rule_bit(RuleId::DIRECTION_MARKS),
                     0,
-                    "direction-marks@1 missing U+{:04X}",
+                    "direction-marks missing U+{:04X}",
                     u32::from(ch)
                 );
             }
             if classes.contains(Class::Control) {
-                assert_ne!(covered & rule_bit(RuleId::CONTROLS_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::CONTROLS), 0);
                 if ch != '\n' {
-                    assert_ne!(covered & rule_bit(RuleId::CONTROLS_EXCEPT_LF_V1), 0);
+                    assert_ne!(covered & rule_bit(RuleId::CONTROLS_EXCEPT_LF), 0);
                     if ch != '\t' {
-                        assert_ne!(covered & rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF_V1), 0);
-                        assert_ne!(covered & rule_bit(RuleId::SOURCE_CONTROLS_V1), 0);
+                        assert_ne!(covered & rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF), 0);
+                        assert_ne!(covered & rule_bit(RuleId::SOURCE_CONTROLS), 0);
                     }
                 }
             }
             if range_value(tables.styled_compatibility, ch).is_some() {
                 assert_ne!(
-                    covered & rule_bit(RuleId::STYLED_ALPHANUMERICS_V1),
+                    covered & rule_bit(RuleId::STYLED_ALPHANUMERICS),
                     0,
-                    "styled-alphanumerics@1 missing U+{:04X}",
+                    "styled-alphanumerics missing U+{:04X}",
                     u32::from(ch)
                 );
             }
             if ch != '\u{3000}' && range_value(tables.width_forms, ch) {
                 assert_ne!(
-                    covered & rule_bit(RuleId::WIDTH_FORMS_V1),
+                    covered & rule_bit(RuleId::WIDTH_FORMS),
                     0,
-                    "width-forms@1 missing U+{:04X}",
+                    "width-forms missing U+{:04X}",
                     u32::from(ch)
                 );
             }
             if classes.contains(Class::PrivateUse) {
-                assert_ne!(covered & rule_bit(RuleId::PRIVATE_USE_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::PRIVATE_USE), 0);
             }
             if classes.contains(Class::Unassigned) || classes.contains(Class::Noncharacter) {
-                assert_ne!(covered & rule_bit(RuleId::UNASSIGNED_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::UNASSIGNED), 0);
             }
             if ch == '\u{FFFC}' {
-                assert_ne!(covered & rule_bit(RuleId::OBJECT_REPLACEMENTS_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::OBJECT_REPLACEMENTS), 0);
             }
             if ch == '\u{FFFD}' {
-                assert_ne!(covered & rule_bit(RuleId::REPLACEMENT_CHARACTERS_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::REPLACEMENT_CHARACTERS), 0);
             }
             if ch == '\u{00AD}' {
-                assert_ne!(covered & rule_bit(RuleId::SOFT_HYPHENS_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::SOFT_HYPHENS), 0);
             }
             if matches!(ch, '\u{2010}' | '\u{2011}') {
-                assert_ne!(covered & rule_bit(RuleId::HYPHEN_VARIANTS_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::HYPHEN_VARIANTS), 0);
             }
             if tables
                 .latin_ligatures
                 .iter()
                 .any(|&(lig, _)| lig == u32::from(ch))
             {
-                assert_ne!(covered & rule_bit(RuleId::LATIN_LIGATURES_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::LATIN_LIGATURES), 0);
             }
 
             // Stateful checks
             if ch == '\r' {
-                assert_ne!(covered & rule_bit(RuleId::CR_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::CR), 0);
             }
             if super::super::context::is_line_break(ch) {
-                assert_ne!(covered & rule_bit(RuleId::LINE_BREAKS_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::LINE_BREAKS), 0);
             }
             if super::super::context::is_line_end_space(edition, ch) {
-                assert_ne!(covered & rule_bit(RuleId::LINE_END_WHITESPACE_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::LINE_END_WHITESPACE), 0);
             }
             if super::super::context::is_outer_whitespace(edition, ch) {
-                assert_ne!(covered & rule_bit(RuleId::OUTER_WHITESPACE_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::OUTER_WHITESPACE), 0);
             }
             if super::super::context::is_horizontal_whitespace(edition, ch) {
-                assert_ne!(covered & rule_bit(RuleId::REPEATED_SPACES_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::REPEATED_SPACES), 0);
             }
             if classes.contains(Class::TagPayload) {
-                assert_ne!(covered & rule_bit(RuleId::TAG_PAYLOADS_V1), 0);
+                assert_ne!(covered & rule_bit(RuleId::TAG_PAYLOADS), 0);
             }
             let extender = unicode.is_grapheme_extender(ch);
             if (extender || unicode.is_mark(ch))
                 && !(ch == '\u{200D}' || (extender && classes.contains(Class::Format)))
             {
                 assert_ne!(
-                    covered & rule_bit(RuleId::DETACHED_MARKS_V1),
+                    covered & rule_bit(RuleId::DETACHED_MARKS),
                     0,
-                    "detached-marks@1 missing U+{:04X}",
+                    "detached-marks missing U+{:04X}",
                     u32::from(ch)
                 );
             }
             // Hangul syllables decompose solely into Jamo letters (never combining marks).
             if unicode.scalar_props(ch).nfd_mark_count() > 0 {
                 assert_ne!(
-                    covered & rule_bit(RuleId::EXCESSIVE_MARKS_V1),
+                    covered & rule_bit(RuleId::EXCESSIVE_MARKS),
                     0,
-                    "excessive-marks@1 missing U+{:04X}",
+                    "excessive-marks missing U+{:04X}",
                     u32::from(ch)
                 );
             }
             if matches!(ch, '\u{2800}' | '\u{1D159}' | '\u{13441}' | '\u{13442}') {
                 assert_ne!(
-                    covered & rule_bit(RuleId::BLANK_SUBSTITUTES_V1),
+                    covered & rule_bit(RuleId::BLANK_SUBSTITUTES),
                     0,
-                    "blank-substitutes@1 missing U+{:04X}",
+                    "blank-substitutes missing U+{:04X}",
                     u32::from(ch)
                 );
             }
             if matches!(ch, '\u{2028}' | '\u{2029}' | '\u{1680}' | '\u{3000}') {
                 assert_ne!(
-                    covered & rule_bit(RuleId::NONSTANDARD_SEPARATORS_V1),
+                    covered & rule_bit(RuleId::NONSTANDARD_SEPARATORS),
                     0,
-                    "nonstandard-separators@1 missing U+{:04X}",
+                    "nonstandard-separators missing U+{:04X}",
                     u32::from(ch)
                 );
             }
@@ -1673,17 +1666,17 @@ mod tests {
                 '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
             ) {
                 assert_ne!(
-                    covered & rule_bit(RuleId::SPACE_VARIANTS_V1),
+                    covered & rule_bit(RuleId::SPACE_VARIANTS),
                     0,
-                    "space-variants@1 missing U+{:04X}",
+                    "space-variants missing U+{:04X}",
                     u32::from(ch)
                 );
             }
             if ch == '\u{2060}' {
                 assert_ne!(
-                    covered & rule_bit(RuleId::WORD_JOINERS_V1),
+                    covered & rule_bit(RuleId::WORD_JOINERS),
                     0,
-                    "word-joiners@1 missing U+{:04X}",
+                    "word-joiners missing U+{:04X}",
                     u32::from(ch)
                 );
             }
@@ -1699,25 +1692,25 @@ mod tests {
                     | '\u{061C}'
             ) {
                 assert_ne!(
-                    covered & rule_bit(RuleId::PASTE_DEBRIS_V1),
+                    covered & rule_bit(RuleId::PASTE_DEBRIS),
                     0,
-                    "paste-debris@1 missing U+{:04X}",
+                    "paste-debris missing U+{:04X}",
                     u32::from(ch)
                 );
             }
             if unicode.is_emoji_starter(ch) {
                 assert_ne!(
-                    covered & rule_bit(RuleId::EMOJI_V1),
+                    covered & rule_bit(RuleId::EMOJI),
                     0,
-                    "emoji@1 missing U+{:04X}",
+                    "emoji missing U+{:04X}",
                     u32::from(ch)
                 );
             }
             if classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable) {
                 assert_ne!(
-                    covered & rule_bit(RuleId::INVISIBLES_V1),
+                    covered & rule_bit(RuleId::INVISIBLES),
                     0,
-                    "invisibles@1 missing U+{:04X}",
+                    "invisibles missing U+{:04X}",
                     u32::from(ch)
                 );
             }
@@ -1725,17 +1718,17 @@ mod tests {
                 || unicode.is_mark(ch)
             {
                 assert_ne!(
-                    covered & rule_bit(RuleId::MIXED_SCRIPT_WORDS_V1),
+                    covered & rule_bit(RuleId::MIXED_SCRIPT_WORDS),
                     0,
-                    "mixed-script-words@1 missing U+{:04X}",
+                    "mixed-script-words missing U+{:04X}",
                     u32::from(ch)
                 );
             }
             if unicode.combining_class(ch) != 0 || !unicode.is_nfc_quick_check_yes(ch) {
                 assert_ne!(
-                    covered & rule_bit(RuleId::NON_NFC_V1),
+                    covered & rule_bit(RuleId::NON_NFC),
                     0,
-                    "non-nfc@1 missing U+{:04X}",
+                    "non-nfc missing U+{:04X}",
                     u32::from(ch)
                 );
             }

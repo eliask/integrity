@@ -51,7 +51,7 @@ fuzz_target!(|data: &[u8]| {
         2 => 4,
         _ => 64,
     };
-    let Ok(req) = ReviewRequest::new(Edition::U18_0_2026, medium) else {
+    let Ok(req) = ReviewRequest::new(Edition::U18, medium) else {
         return;
     };
     let req = req.shown(shown);

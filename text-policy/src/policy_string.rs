@@ -131,12 +131,50 @@ pub struct PolicyStringError {
     kind: PolicyStringErrorKind,
     start: usize,
     end: usize,
-    /// For an unsupported edition, its ID, which the message names.
-    edition: EditionName,
+    /// Extra detail kept for a message (an unsupported edition or an explicit `@1` name).
+    detail: ErrorDetail,
 }
 
-/// An edition ID kept for a message, cut at [`EditionName::CAPACITY`] bytes. Edition IDs are
-/// ASCII, so any cut is at a character boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ErrorDetail {
+    None,
+    Edition(EditionName),
+    ExplicitV1(ShortName),
+}
+
+/// A short ASCII name kept for a message, cut at [`ShortName::CAPACITY`] bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ShortName {
+    bytes: [u8; Self::CAPACITY],
+    len: u8,
+}
+
+impl ShortName {
+    const CAPACITY: usize = 48;
+    const NONE: Self = Self {
+        bytes: [0; Self::CAPACITY],
+        len: 0,
+    };
+
+    fn new(id: &str) -> Self {
+        let mut name = Self::NONE;
+        for (slot, &byte) in name.bytes.iter_mut().zip(id.as_bytes()) {
+            *slot = byte;
+            name.len += 1;
+        }
+        name
+    }
+
+    fn as_str(&self) -> &str {
+        self.bytes
+            .get(..usize::from(self.len))
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// An edition ID kept for a message, cut at [`EditionName::CAPACITY`] bytes. Edition IDs match
+/// `"u" major ["." minor] ["r" rev]` (ASCII), so any cut is at a character boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct EditionName {
     bytes: [u8; Self::CAPACITY],
@@ -176,8 +214,14 @@ impl PolicyStringError {
             kind,
             start: span.start,
             end: span.end,
-            edition: EditionName::NONE,
+            detail: ErrorDetail::None,
         }
+    }
+
+    fn explicit_v1(token: Token<'_>, bare: &str) -> Self {
+        let mut error = token.error(PolicyStringErrorKind::Noncanonical);
+        error.detail = ErrorDetail::ExplicitV1(ShortName::new(bare));
+        error
     }
 
     pub const fn kind(&self) -> PolicyStringErrorKind {
@@ -192,19 +236,32 @@ impl PolicyStringError {
 
 impl fmt::Display for PolicyStringError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{}", self.kind)?;
-        if self.edition.len > 0 {
-            let cut = if self.edition.cut { "..." } else { "" };
-            write!(out, ": {}{cut}; it installs ", self.edition.as_str())?;
-            let installed = Edition::installed();
-            if installed.is_empty() {
-                out.write_str("no edition")?;
+        match self.detail {
+            ErrorDetail::ExplicitV1(bare) => {
+                let name = bare.as_str();
+                return write!(
+                    out,
+                    "{name}@1 is not accepted; use the bare name `{name}` (bytes {}..{})",
+                    self.start, self.end
+                );
             }
-            for (i, edition) in installed.iter().enumerate() {
-                if i > 0 {
-                    out.write_str(", ")?;
+            ErrorDetail::Edition(edition) => {
+                write!(out, "{}", self.kind)?;
+                let cut = if edition.cut { "..." } else { "" };
+                write!(out, ": {}{cut}; it installs ", edition.as_str())?;
+                let installed = Edition::installed();
+                if installed.is_empty() {
+                    out.write_str("no edition")?;
                 }
-                out.write_str(edition.id())?;
+                for (i, installed_ed) in installed.iter().enumerate() {
+                    if i > 0 {
+                        out.write_str(", ")?;
+                    }
+                    out.write_str(installed_ed.id())?;
+                }
+            }
+            ErrorDetail::None => {
+                write!(out, "{}", self.kind)?;
             }
         }
         write!(out, " (bytes {}..{})", self.start, self.end)
@@ -555,39 +612,93 @@ fn is_name(s: &str) -> bool {
     !prev_hyphen
 }
 
-fn is_definition_id(s: &str) -> bool {
-    s.split_once('@')
-        .is_some_and(|(name, rev)| is_name(name) && is_positive(rev))
+fn is_reserved_name(name: &str) -> bool {
+    name == "any"
+        || matches!(name, "bytes" | "scalars" | "utf16" | "graphemes" | "bom")
+        || name
+            .strip_prefix("tp")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+        || name
+            .strip_prefix('u')
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(is_hex_lower))
 }
 
-fn is_version_tuple(s: &str, min_parts: usize, max_parts: usize) -> bool {
-    let mut count = 0usize;
-    for part in s.split('.') {
-        count += 1;
-        if count > max_parts || !is_uint(part) {
-            return false;
+fn looks_like_scalar_span(s: &str) -> bool {
+    s.contains("..")
+        || s.strip_prefix('u')
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(is_hex_lower))
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum DefinitionShape<'a> {
+    Valid { family: &'a str },
+    ExplicitV1 { bare: &'a str },
+    Invalid,
+}
+
+/// Parse `definition = name ["@" version]` where `version >= 2` (`@1` is noncanonical and refused
+/// with a bare-name hint; reserved names are invalid).
+fn classify_definition(s: &str) -> DefinitionShape<'_> {
+    if let Some((name, ver)) = s.split_once('@') {
+        if !is_name(name) || is_reserved_name(name) {
+            return DefinitionShape::Invalid;
         }
+        if ver == "1" {
+            return DefinitionShape::ExplicitV1 { bare: name };
+        }
+        if is_positive(ver) {
+            return DefinitionShape::Valid { family: name };
+        }
+        DefinitionShape::Invalid
+    } else if is_name(s) && !is_reserved_name(s) {
+        DefinitionShape::Valid { family: s }
+    } else {
+        DefinitionShape::Invalid
     }
-    count >= min_parts
 }
 
-fn is_edition_id(s: &str) -> bool {
+fn definition_family(s: &str) -> &str {
+    s.split_once('@').map_or(s, |(name, _)| name)
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum EditionShape {
+    Canonical,
+    Noncanonical,
+    Invalid,
+}
+
+/// Parse `edition = "u" major ["." minor] ["r" rev]`, where `.0` and `r1` are noncanonical.
+fn classify_edition_id(s: &str) -> EditionShape {
     let Some(rest) = s.strip_prefix('u') else {
-        return false;
+        return EditionShape::Invalid;
     };
-    let Some((unicode, rest)) = rest.split_once("-e") else {
-        return false;
+    let (ver, rev) = match rest.split_once('r') {
+        Some((v, r)) => (v, Some(r)),
+        None => (rest, None),
     };
-    let Some((emoji, rest)) = rest.split_once("-cldr") else {
-        return false;
+    if let Some(r) = rev
+        && !is_positive(r)
+    {
+        return EditionShape::Invalid;
+    }
+    let (major, minor) = match ver.split_once('.') {
+        Some((maj, min)) => (maj, Some(min)),
+        None => (ver, None),
     };
-    let Some((cldr, rev)) = rest.split_once("-r") else {
-        return false;
-    };
-    is_version_tuple(unicode, 3, 3)
-        && is_version_tuple(emoji, 2, 2)
-        && is_version_tuple(cldr, 1, 3)
-        && is_positive(rev)
+    if !is_positive(major) {
+        return EditionShape::Invalid;
+    }
+    if let Some(min) = minor
+        && !is_uint(min)
+    {
+        return EditionShape::Invalid;
+    }
+    if minor == Some("0") || rev == Some("1") {
+        EditionShape::Noncanonical
+    } else {
+        EditionShape::Canonical
+    }
 }
 
 const fn is_alphabet(byte: u8) -> bool {
@@ -709,8 +820,14 @@ fn version_marker(input: &[u8]) -> Option<&[u8]> {
 }
 
 fn parse_edition(token: Token<'_>) -> Result<Edition, PolicyStringError> {
-    if !is_edition_id(token.text) {
-        return Err(token.syntax("an edition ID such as u18.0.0-e18.0-cldr49-r1"));
+    match classify_edition_id(token.text) {
+        EditionShape::Invalid => {
+            return Err(token.syntax("an edition ID such as u18, u18.1 or u18r2"));
+        }
+        EditionShape::Noncanonical => {
+            return Err(token.error(PolicyStringErrorKind::Noncanonical));
+        }
+        EditionShape::Canonical => {}
     }
     if let Some(edition) = Edition::from_id(token.text) {
         return Ok(edition);
@@ -719,15 +836,17 @@ fn parse_edition(token: Token<'_>) -> Result<Edition, PolicyStringError> {
         return Err(token.error(PolicyStringErrorKind::FeatureDisabled { feature, id }));
     }
     let mut error = token.error(PolicyStringErrorKind::UnsupportedEdition);
-    error.edition = EditionName::new(token.text);
+    error.detail = ErrorDetail::Edition(EditionName::new(token.text));
     Err(error)
 }
 
 fn parse_preset(token: Token<'_>) -> Result<PresetId, PolicyStringError> {
-    if !is_definition_id(token.text) {
-        return Err(token.syntax("a preset ID such as prose@1 or label@1"));
+    match classify_definition(token.text) {
+        DefinitionShape::ExplicitV1 { bare } => Err(PolicyStringError::explicit_v1(token, bare)),
+        DefinitionShape::Invalid => Err(token.syntax("a preset ID such as prose or label")),
+        DefinitionShape::Valid { .. } => PresetId::from_id(token.text)
+            .ok_or_else(|| token.error(PolicyStringErrorKind::UnknownId)),
     }
-    PresetId::from_id(token.text).ok_or_else(|| token.error(PolicyStringErrorKind::UnknownId))
 }
 
 fn is_hex_lower(b: u8) -> bool {
@@ -794,41 +913,7 @@ fn parse_repertoire(
     let mut saw_scalar = false;
     let mut raw_spans: Vec<ScalarSpan> = Vec::new();
     for item in token.split('+') {
-        if item.text.contains('@') {
-            if saw_scalar && form == Form::Pinned {
-                return Err(item.error(PolicyStringErrorKind::Noncanonical));
-            }
-            if !is_definition_id(item.text) {
-                return Err(item.syntax(EXPECTED));
-            }
-            // A short form takes its packs in any order; a pin spells them sorted.
-            let repeated = match form {
-                Form::Pinned => previous_pack == Some(item.text),
-                Form::Short => token
-                    .split('+')
-                    .take_while(|earlier| earlier.start < item.start)
-                    .any(|earlier| earlier.text == item.text),
-            };
-            if repeated {
-                return Err(item.error(PolicyStringErrorKind::Duplicate));
-            }
-            if form == Form::Pinned
-                && let Some(previous) = previous_pack
-                && item.text < previous
-            {
-                return Err(item.error(PolicyStringErrorKind::Noncanonical));
-            }
-            previous_pack = Some(item.text);
-            let id = PackId::from_id(item.text)
-                .ok_or_else(|| item.error(PolicyStringErrorKind::UnknownId))?;
-            if let Err(error) = check_pack_feature(id) {
-                return Err(item.error(build_error(error)));
-            }
-            match &mut set {
-                Some(set) => set.insert(id),
-                None => set = Some(PackSet::single(id)),
-            }
-        } else if item.text.starts_with('u') {
+        if looks_like_scalar_span(item.text) {
             saw_scalar = true;
             if form == Form::Pinned && raw_spans.len() >= MAX_REPERTOIRE_SPANS {
                 return Err(item.syntax("at most 64 scalar spans"));
@@ -866,7 +951,43 @@ fn parse_repertoire(
             }
             raw_spans.push(span);
         } else {
-            return Err(item.syntax(EXPECTED));
+            if saw_scalar && form == Form::Pinned {
+                return Err(item.error(PolicyStringErrorKind::Noncanonical));
+            }
+            match classify_definition(item.text) {
+                DefinitionShape::ExplicitV1 { bare } => {
+                    return Err(PolicyStringError::explicit_v1(item, bare));
+                }
+                DefinitionShape::Invalid => return Err(item.syntax(EXPECTED)),
+                DefinitionShape::Valid { .. } => {}
+            }
+            // A short form takes its packs in any order; a pin spells them sorted.
+            let repeated = match form {
+                Form::Pinned => previous_pack == Some(item.text),
+                Form::Short => token
+                    .split('+')
+                    .take_while(|earlier| earlier.start < item.start)
+                    .any(|earlier| earlier.text == item.text),
+            };
+            if repeated {
+                return Err(item.error(PolicyStringErrorKind::Duplicate));
+            }
+            if form == Form::Pinned
+                && let Some(previous) = previous_pack
+                && item.text < previous
+            {
+                return Err(item.error(PolicyStringErrorKind::Noncanonical));
+            }
+            previous_pack = Some(item.text);
+            let id = PackId::from_id(item.text)
+                .ok_or_else(|| item.error(PolicyStringErrorKind::UnknownId))?;
+            if let Err(error) = check_pack_feature(id) {
+                return Err(item.error(build_error(error)));
+            }
+            match &mut set {
+                Some(set) => set.insert(id),
+                None => set = Some(PackSet::single(id)),
+            }
         }
     }
     let scalars = ScalarSet::from_spans(raw_spans).map_err(|err| token.error(build_error(err)))?;
@@ -946,6 +1067,7 @@ fn parse_settings(
         return Ok(parsed);
     };
     let mut previous: Option<&str> = None;
+    let mut saw_versioned = false;
     for setting in token.split(',') {
         let (key, value) = setting
             .split_once_char('=')
@@ -986,7 +1108,24 @@ fn parse_settings(
             parsed.bom = bom;
         } else if let Ok(unit) = key.text.parse::<Unit>() {
             *parsed.limits.get_mut(unit) = parse_bounds(value)?;
-        } else if is_definition_id(key.text) {
+        } else {
+            let family = match classify_definition(key.text) {
+                DefinitionShape::Invalid => {
+                    return Err(key.syntax("a rule ID, bytes, scalars, utf16, graphemes or bom"));
+                }
+                DefinitionShape::ExplicitV1 { bare } => {
+                    // Check the value before the ID, matching pinned error precedence.
+                    match (value.text, form) {
+                        ("reject" | "repair", _) | ("permit", Form::Short) => {}
+                        (_, Form::Pinned) => return Err(value.syntax("reject or repair")),
+                        (_, Form::Short) => {
+                            return Err(value.syntax("reject, repair or permit"));
+                        }
+                    }
+                    return Err(PolicyStringError::explicit_v1(key, bare));
+                }
+                DefinitionShape::Valid { family } => family,
+            };
             let action = match (value.text, form) {
                 ("reject", _) => Action::Reject,
                 ("repair", _) => Action::Repair,
@@ -994,6 +1133,32 @@ fn parse_settings(
                 (_, Form::Pinned) => return Err(value.syntax("reject or repair")),
                 (_, Form::Short) => return Err(value.syntax("reject, repair or permit")),
             };
+            // At most one version per rule family in a policy (checked before catalogue lookup).
+            // In sorted pinned form, a bare key strictly precedes any `key@N` and exact duplicates
+            // were already rejected, so only versioned keys can collide. In unordered short form,
+            // only scan when either this key or an earlier key carries `@N`.
+            let is_versioned = family.len() < key.text.len();
+            let check_family = match form {
+                Form::Pinned => is_versioned,
+                Form::Short => saw_versioned || is_versioned,
+            };
+            if check_family {
+                let same_family = token
+                    .split(',')
+                    .take_while(|earlier| earlier.start < setting.start)
+                    .any(|earlier| {
+                        let Some(earlier_key) = earlier.text.split('=').next() else {
+                            return false;
+                        };
+                        earlier_key != "bom"
+                            && earlier_key.parse::<Unit>().is_err()
+                            && definition_family(earlier_key) == family
+                    });
+                if same_family {
+                    return Err(setting.error(PolicyStringErrorKind::Duplicate));
+                }
+            }
+            saw_versioned |= is_versioned;
             let rule = RuleId::from_id(key.text)
                 .ok_or_else(|| key.error(PolicyStringErrorKind::UnknownId))?;
             let slot = parsed
@@ -1012,8 +1177,6 @@ fn parse_settings(
                 return Err(key.error(build_error(error)));
             }
             *slot = action;
-        } else {
-            return Err(key.syntax("a rule ID, bytes, scalars, utf16, graphemes or bom"));
         }
     }
     Ok(parsed)
@@ -1224,7 +1387,7 @@ mod tests {
     use super::*;
     use crate::json::{JcsObject, JcsValue, ParseLimits};
 
-    const ED: Edition = Edition::U18_0_2026;
+    const ED: Edition = Edition::U18;
 
     fn group(name: &str) -> JcsObject {
         let vectors = JcsValue::parse_with_limits(
@@ -1287,7 +1450,7 @@ mod tests {
                 let mut scalars = Vec::new();
                 for entry in repertoire.as_array().unwrap() {
                     let s = entry.as_str().unwrap();
-                    if s.contains('@') {
+                    if !looks_like_scalar_span(s) {
                         packs.push(PackId::from_id(s).unwrap());
                     } else {
                         let span =
@@ -1374,15 +1537,15 @@ mod tests {
     #[test]
     fn an_unsupported_edition_names_itself_and_the_installed_ones() {
         // The vector edition-unsupported in vectors.json.
-        let input = "tp1:u19.0.0-e19.0-cldr50-r1:latin-text@1:bb12dd2d1a8a7744";
+        let input = "tp1:u19:latin-text:2ecdee7f2b46c112";
         let error = crate::Policy::parse(input).unwrap_err();
         assert_eq!(error.kind(), PolicyStringErrorKind::UnsupportedEdition);
         let installed: Vec<&str> = Edition::installed().iter().map(|e| e.id()).collect();
         assert_eq!(
             error.to_string(),
             format!(
-                "edition is not supported by this build: u19.0.0-e19.0-cldr50-r1; it installs {} \
-                 (bytes 4..27)",
+                "edition is not supported by this build: u19; it installs {} \
+                 (bytes 4..7)",
                 installed.join(", ")
             )
         );
@@ -1413,7 +1576,7 @@ mod tests {
             PolicyStringErrorKind::InvalidRepertoireScalar,
             PolicyStringErrorKind::FeatureDisabled {
                 feature: "emoji-data",
-                id: "emoji@1",
+                id: "emoji",
             },
             PolicyStringErrorKind::AllocationFailed,
         ];
@@ -1461,23 +1624,22 @@ mod tests {
 
     #[test]
     fn the_label_follows_the_rule_map() {
-        let prose = Policy::parse_or_expand("prose@1:any", ED).unwrap();
-        assert_eq!(prose.preset(), Some(PresetId::PROSE_V1));
-        let edited =
-            Policy::parse_or_expand("prose@1:any:line-end-whitespace@1=reject", ED).unwrap();
+        let prose = Policy::parse_or_expand("prose:any", ED).unwrap();
+        assert_eq!(prose.preset(), Some(PresetId::PROSE));
+        let edited = Policy::parse_or_expand("prose:any:line-end-whitespace=reject", ED).unwrap();
         assert_eq!(edited.preset(), None);
         let back = edited
             .into_builder()
-            .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+            .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
             .build()
             .unwrap();
         assert_eq!(back, prose);
-        assert_eq!(back.preset(), Some(PresetId::PROSE_V1));
+        assert_eq!(back.preset(), Some(PresetId::PROSE));
     }
 
     #[test]
     fn whitespace_or_a_byte_order_mark_copied_with_a_pin_is_named() {
-        let pin = Policy::parse_or_expand("prose@1", ED)
+        let pin = Policy::parse_or_expand("prose", ED)
             .unwrap()
             .as_str()
             .to_owned();
@@ -1502,7 +1664,7 @@ mod tests {
             assert_eq!(error.span().start, start, "{input:?}");
         }
         // The short reader names them too.
-        let error = Policy::parse_or_expand("prose@1\n", ED).unwrap_err();
+        let error = Policy::parse_or_expand("prose\n", ED).unwrap_err();
         assert!(
             error.to_string().contains("line feed at the end"),
             "{error}"
@@ -1511,9 +1673,9 @@ mod tests {
 
     #[test]
     fn the_checksum_is_checked_before_editions_and_ids() {
-        let pin = Policy::parse_or_expand("any:emoji@1=reject", ED).unwrap();
+        let pin = Policy::parse_or_expand("any:emoji=reject", ED).unwrap();
         // An intact pin naming what the build lacks is unavailable.
-        let later = pin.as_str().replace("emoji@1", "emoji@9");
+        let later = pin.as_str().replace("emoji", "emoji@2");
         let (body, _) = later.rsplit_once(':').unwrap();
         let sealed = format!(
             "{body}:{}",
@@ -1531,23 +1693,23 @@ mod tests {
     #[test]
     fn short_forms_take_entries_in_any_order_and_a_preset_alone() {
         let expand = |short: &str| Policy::parse_or_expand(short, ED).unwrap();
-        assert_eq!(expand("prose@1"), expand("prose@1:any"));
-        assert_eq!(expand("source@1"), expand("source@1:any"));
+        assert_eq!(expand("prose"), expand("prose:any"));
+        assert_eq!(expand("source"), expand("source:any"));
         assert_eq!(
-            expand("label@1:bom=strip,graphemes=..80"),
-            expand("label@1:any:graphemes=..80,bom=strip")
+            expand("label:bom=strip,graphemes=..80"),
+            expand("label:any:graphemes=..80,bom=strip")
         );
         assert_eq!(
-            expand("east-asian-text@1+latin-text@1:emoji@1=reject,bytes=0.."),
-            expand("latin-text@1+east-asian-text@1:bytes=0..,emoji@1=reject")
+            expand("east-asian-text+latin-text:emoji=reject,bytes=0.."),
+            expand("latin-text+east-asian-text:bytes=0..,emoji=reject")
         );
         for (short, kind) in [
             (
-                "latin-text@1+east-asian-text@1+latin-text@1",
+                "latin-text+east-asian-text+latin-text",
                 PolicyStringErrorKind::Duplicate,
             ),
             (
-                "any:emoji@1=reject,cr@1=repair,emoji@1=permit",
+                "any:emoji=reject,cr=repair,emoji=permit",
                 PolicyStringErrorKind::Duplicate,
             ),
             (
@@ -1567,14 +1729,11 @@ mod tests {
     fn explicit_scalar_additions_parse_coalesce_validate_and_check_orthogonality() {
         // Short-form reordering and coalescing.
         let a = Policy::parse_or_expand(
-            "prose@1:latin-text@1+u2212+u00b3+u00b2+u03bc:mixed-script-words@1=reject",
+            "prose:latin-text+u2212+u00b3+u00b2+u03bc:mixed-script-words=reject",
             ED,
         )
         .unwrap();
-        assert!(
-            a.as_str()
-                .contains(":latin-text@1+u00b2..u00b3+u03bc+u2212:")
-        );
+        assert!(a.as_str().contains(":latin-text+u00b2..u00b3+u03bc+u2212:"));
         assert_eq!(Policy::parse(a.as_str()).unwrap(), a);
 
         // Bare scalar-list repertoire.
@@ -1600,8 +1759,8 @@ mod tests {
         ));
 
         // Short-form singleton range coalesces cleanly.
-        let singleton = Policy::parse_or_expand("latin-text@1+u2212..u2212", ED).unwrap();
-        assert!(singleton.as_str().contains(":latin-text@1+u2212:"));
+        let singleton = Policy::parse_or_expand("latin-text+u2212..u2212", ED).unwrap();
+        assert!(singleton.as_str().contains(":latin-text+u2212:"));
 
         // Pinned errors: pack after scalar, adjacent uncoalesced, singleton lo..lo, inverted,
         // duplicate/overlap, surrogate, crossing surrogate, >64 spans, bad hex shape.
@@ -1614,47 +1773,47 @@ mod tests {
         let head = format!("tp1:{}:", ED.id());
         for (body, expected_kind) in [
             (
-                format!("{head}u2212+latin-text@1"),
+                format!("{head}u2212+latin-text"),
                 PolicyStringErrorKind::Noncanonical,
             ),
             (
-                format!("{head}latin-text@1+u2212+u2213"),
+                format!("{head}latin-text+u2212+u2213"),
                 PolicyStringErrorKind::Noncanonical,
             ),
             (
-                format!("{head}latin-text@1+u2212..u2212"),
+                format!("{head}latin-text+u2212..u2212"),
                 PolicyStringErrorKind::Noncanonical,
             ),
             (
-                format!("{head}latin-text@1+u2213..u2212"),
+                format!("{head}latin-text+u2213..u2212"),
                 PolicyStringErrorKind::InvalidSyntax { expected: "" },
             ),
             (
-                format!("{head}latin-text@1+u2212+u2212"),
+                format!("{head}latin-text+u2212+u2212"),
                 PolicyStringErrorKind::Duplicate,
             ),
             (
-                format!("{head}latin-text@1+u2212..u2214+u2213"),
+                format!("{head}latin-text+u2212..u2214+u2213"),
                 PolicyStringErrorKind::Duplicate,
             ),
             (
-                format!("{head}latin-text@1+u2214+u2212"),
+                format!("{head}latin-text+u2214+u2212"),
                 PolicyStringErrorKind::Noncanonical,
             ),
             (
-                format!("{head}latin-text@1+ud800"),
+                format!("{head}latin-text+ud800"),
                 PolicyStringErrorKind::InvalidSyntax { expected: "" },
             ),
             (
-                format!("{head}latin-text@1+ud7ff..ue000"),
+                format!("{head}latin-text+ud7ff..ue000"),
                 PolicyStringErrorKind::InvalidSyntax { expected: "" },
             ),
             (
-                format!("{head}latin-text@1+u02212"),
+                format!("{head}latin-text+u02212"),
                 PolicyStringErrorKind::InvalidSyntax { expected: "" },
             ),
             (
-                format!("{head}latin-text@1+u00a"),
+                format!("{head}latin-text+u00a"),
                 PolicyStringErrorKind::InvalidSyntax { expected: "" },
             ),
         ] {
@@ -1695,7 +1854,7 @@ mod tests {
             "u2126", // NFC_QC=No
             "u1161", // NFC_QC=Maybe
         ] {
-            let err = Policy::parse(seal(&format!("{head}latin-text@1+{bad}"))).unwrap_err();
+            let err = Policy::parse(seal(&format!("{head}latin-text+{bad}"))).unwrap_err();
             assert_eq!(
                 err.kind(),
                 PolicyStringErrorKind::InvalidRepertoireScalar,
@@ -1704,54 +1863,51 @@ mod tests {
             assert!(!err.kind().is_unavailable());
         }
 
-        // Orthogonality: +u00b9 under label@1 is still refused by styled-alphanumerics@1.
-        let lbl_sup = Policy::parse_or_expand("label@1:latin-text@1+u00b9", ED).unwrap();
+        // Orthogonality: +u00b9 under label is still refused by styled-alphanumerics.
+        let lbl_sup = Policy::parse_or_expand("label:latin-text+u00b9", ED).unwrap();
         let crate::Admission::Refuse(refused) =
             lbl_sup.admit("\u{00A7} 123\u{00B9}", &opts).unwrap()
         else {
-            panic!("expected styled-alphanumerics@1 refusal");
+            panic!("expected styled-alphanumerics refusal");
         };
         assert!(
             refused
                 .violations()
                 .iter()
                 .any(|v| v.reason().subject()
-                    == crate::Subject::Rule(RuleId::STYLED_ALPHANUMERICS_V1))
+                    == crate::Subject::Rule(RuleId::STYLED_ALPHANUMERICS))
         );
-        let lbl_sup_ok = Policy::parse_or_expand(
-            "label@1:latin-text@1+u00b9:styled-alphanumerics@1=permit",
-            ED,
-        )
-        .unwrap();
+        let lbl_sup_ok =
+            Policy::parse_or_expand("label:latin-text+u00b9:styled-alphanumerics=permit", ED)
+                .unwrap();
         assert!(matches!(
             lbl_sup_ok.admit("\u{00A7} 123\u{00B9}", &opts).unwrap(),
             crate::Admission::Pass(_)
         ));
 
-        // Orthogonality: +u0430 under latin-text@1 is still refused by mixed-script-words@1;
+        // Orthogonality: +u0430 under latin-text is still refused by mixed-script-words;
         // +u03bc passes 5\u{03BC}s.
-        let mixed = Policy::parse_or_expand(
-            "prose@1:latin-text@1+u0430+u03bc:mixed-script-words@1=reject",
-            ED,
-        )
-        .unwrap();
+        let mixed =
+            Policy::parse_or_expand("prose:latin-text+u0430+u03bc:mixed-script-words=reject", ED)
+                .unwrap();
         assert!(matches!(
             mixed.admit("5\u{03BC}s", &opts).unwrap(),
             crate::Admission::Pass(_)
         ));
         let crate::Admission::Refuse(refused) = mixed.admit("p\u{0430}ypal", &opts).unwrap() else {
-            panic!("expected mixed-script-words@1 refusal");
+            panic!("expected mixed-script-words refusal");
         };
         assert!(
-            refused.violations().iter().any(
-                |v| v.reason().subject() == crate::Subject::Rule(RuleId::MIXED_SCRIPT_WORDS_V1)
-            )
+            refused
+                .violations()
+                .iter()
+                .any(|v| v.reason().subject() == crate::Subject::Rule(RuleId::MIXED_SCRIPT_WORDS))
         );
 
         // Repertoire warnings: foreign-script letter and compatibility decomposition.
         let warnings = crate::repertoire_warnings(
             ED,
-            Policy::parse_or_expand("latin-text@1+u0430+u2160..u216f", ED)
+            Policy::parse_or_expand("latin-text+u0430+u2160..u216f", ED)
                 .unwrap()
                 .repertoire(),
         );
@@ -1777,5 +1933,118 @@ mod tests {
             );
             assert_eq!(error.span(), short.len() - 16..short.len(), "{short}");
         }
+    }
+
+    #[test]
+    fn explicit_v1_and_noncanonical_editions_and_rule_families() {
+        let seal = |body: &str| {
+            format!(
+                "{body}:{}",
+                &crate::sha256::sha256_hex(body.as_bytes())[..16]
+            )
+        };
+        // @1 refused with one-line bare-name hint in pinned and short forms.
+        let err = Policy::parse(seal("tp1:u18:any:emoji@1=reject")).unwrap_err();
+        assert_eq!(err.kind(), PolicyStringErrorKind::Noncanonical);
+        assert!(!err.kind().is_unavailable());
+        assert_eq!(
+            err.to_string(),
+            "emoji@1 is not accepted; use the bare name `emoji` (bytes 12..19)"
+        );
+        let err = Policy::parse_or_expand("prose@1", ED).unwrap_err();
+        assert_eq!(err.kind(), PolicyStringErrorKind::Noncanonical);
+        assert!(
+            err.to_string().contains("use the bare name `prose`"),
+            "{err}"
+        );
+        let err = Policy::parse_or_expand("prose@1:any", ED).unwrap_err();
+        assert_eq!(err.kind(), PolicyStringErrorKind::Noncanonical);
+        assert!(
+            err.to_string().contains("use the bare name `prose`"),
+            "{err}"
+        );
+        let err = Policy::parse_or_expand("latin-text@1", ED).unwrap_err();
+        assert_eq!(err.kind(), PolicyStringErrorKind::Noncanonical);
+        assert!(
+            err.to_string().contains("use the bare name `latin-text`"),
+            "{err}"
+        );
+        // @2 is well-formed and unavailable (UnknownId).
+        let err = Policy::parse(seal("tp1:u18:any:emoji@2=reject")).unwrap_err();
+        assert_eq!(err.kind(), PolicyStringErrorKind::UnknownId);
+        assert!(err.kind().is_unavailable());
+        // Value is checked before explicit @1 ID.
+        let err = Policy::parse(seal("tp1:u18:any:emoji@1=permit")).unwrap_err();
+        assert!(matches!(
+            err.kind(),
+            PolicyStringErrorKind::InvalidSyntax { .. }
+        ));
+        // Edition .0 and r1 are Noncanonical; u18.1 and u18r2 are UnsupportedEdition.
+        for bad_ed in ["u18.0", "u18r1", "u18.0r1", "u18.1r1"] {
+            let err = Policy::parse(seal(&format!("tp1:{bad_ed}:any"))).unwrap_err();
+            assert_eq!(err.kind(), PolicyStringErrorKind::Noncanonical, "{bad_ed}");
+        }
+        for unsup in ["u18.1", "u18r2", "u19"] {
+            let err = Policy::parse(seal(&format!("tp1:{unsup}:any"))).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                PolicyStringErrorKind::UnsupportedEdition,
+                "{unsup}"
+            );
+        }
+        for invalid_ed in ["u18.0.0-e18.0-cldr49-r1", "u018", "u18r0", "u0"] {
+            let err = Policy::parse(seal(&format!("tp1:{invalid_ed}:any"))).unwrap_err();
+            assert!(
+                matches!(err.kind(), PolicyStringErrorKind::InvalidSyntax { .. }),
+                "{invalid_ed}: {err}"
+            );
+        }
+        // One version per rule family (adjacent and non-adjacent).
+        for dup in [
+            "tp1:u18:any:emoji=reject,emoji@2=reject",
+            "tp1:u18:any:blank=reject,blank-substitutes=reject,blank@2=reject",
+        ] {
+            let err = Policy::parse(seal(dup)).unwrap_err();
+            assert_eq!(err.kind(), PolicyStringErrorKind::Duplicate, "{dup}: {err}");
+        }
+        assert_eq!(
+            Policy::parse_or_expand("any:emoji=reject,emoji@2=reject", ED)
+                .unwrap_err()
+                .kind(),
+            PolicyStringErrorKind::Duplicate
+        );
+        // Reserved names are InvalidSyntax, not UnknownId.
+        for bad in [
+            "bom",
+            "bytes",
+            "scalars",
+            "utf16",
+            "graphemes",
+            "any",
+            "tp2",
+            "u2212",
+        ] {
+            let err = Policy::parse(seal(&format!("tp1:u18:any:{bad}=reject"))).unwrap_err();
+            assert!(
+                matches!(err.kind(), PolicyStringErrorKind::InvalidSyntax { .. }),
+                "{bad}: {err}"
+            );
+        }
+        // Malformed scalar spans stay InvalidSyntax, never UnknownId.
+        for bad_span in ["u02212", "ud800", "u110000"] {
+            let err = Policy::parse(seal(&format!("tp1:u18:latin-text+{bad_span}"))).unwrap_err();
+            assert!(
+                matches!(err.kind(), PolicyStringErrorKind::InvalidSyntax { .. }),
+                "{bad_span}: {err}"
+            );
+        }
+        // EditionName capacity check (short and >32-byte truncation).
+        let short_name = EditionName::new("u18.1r2");
+        assert_eq!(short_name.as_str(), "u18.1r2");
+        assert!(!short_name.cut);
+        let long_id = "u12345678901234567890123456789012345";
+        let long_name = EditionName::new(long_id);
+        assert_eq!(long_name.as_str().len(), EditionName::CAPACITY);
+        assert!(long_name.cut);
     }
 }

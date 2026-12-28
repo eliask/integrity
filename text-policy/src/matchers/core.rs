@@ -20,7 +20,7 @@ pub(crate) const fn rule_bit(rule: RuleId) -> u64 {
     1u64 << rule.index()
 }
 
-/// Bit position of `repertoire@1` in dispatcher masks.
+/// Bit position of `repertoire` in dispatcher masks.
 #[allow(dead_code)]
 pub(crate) const REPERTOIRE_BIT: u64 = 1u64 << RuleId::ALL.len();
 
@@ -121,12 +121,12 @@ pub(crate) struct SharedContext {
     pub(crate) prev_is_mark: bool,
     pub(crate) prev_non_mark: Option<char>,
     pub(crate) prev_before_non_mark: Option<char>,
-    /// Latest scalar skipped over by `detached-marks@1` NOT applied: i.e. latest scalar that is
+    /// Latest scalar skipped over by `detached-marks` NOT applied: i.e. latest scalar that is
     /// neither `U+200D` nor a format grapheme extender.
     pub(crate) prev_non_format_extender: Option<char>,
     pub(crate) seen_any: bool,
     // Context excluding a leading signature U+FEFF (when `start == Start::Input && !seen_any`),
-    // used by `paste-debris@1` and `invisibles@1`.
+    // used by `paste-debris` and `invisibles`.
     pub(crate) prev_non_sig: Option<char>,
     pub(crate) prev_non_zwnj: Option<char>,
     pub(crate) prev2_non_zwnj: Option<char>,
@@ -460,7 +460,7 @@ pub(crate) fn run_single_char_machine<M: RuleMachine, const CTX: u8>(
 }
 
 /// Monomorphized single-rule driver for a stateful [`RuleMachine`] requiring
-/// `facts.is_cluster_start` (`emoji@1`, `invisibles@1`).
+/// `facts.is_cluster_start` (`emoji`, `invisibles`).
 pub(crate) fn run_single_cluster_machine<M: RuleMachine, const CTX: u8>(
     edition: Edition,
     text: &str,
@@ -488,7 +488,7 @@ pub(crate) fn run_single_cluster_machine<M: RuleMachine, const CTX: u8>(
 }
 
 /// Monomorphized single-rule driver for a rule with both a stateless component and a stateful
-/// [`RuleMachine`] (`controls-except-tab-lf@1`, `styled-alphanumerics@1`).
+/// [`RuleMachine`] (`controls-except-tab-lf`, `styled-alphanumerics`).
 pub(crate) fn run_single_hybrid<const RULE_IDX: usize, M: RuleMachine, const CTX: u8>(
     edition: Edition,
     text: &str,

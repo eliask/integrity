@@ -12,7 +12,7 @@ generator (tests/generated_tables.rs) reads. Three kinds of rows, each with its 
             the sentences of one variety, dev and devtest together;
   feature   VARIETY  FEATURE  SENTENCES  OCCURRENCES
             the sentences of that variety in which text-inspect facts counts FEATURE, an
-            exemption of invisibles@1 or one of the rules in FEATURES, the exact implemented
+            exemption of invisibles or one of the rules in FEATURES, the exact implemented
             predicate over the original sentence;
   sequence  CASE  VARIETY  SENTENCES
             the sentences that contain the case's window: its invisible characters with the one
@@ -44,11 +44,11 @@ WORK = ROOT / "target/corpus/invisibles"
 INSPECT = ROOT / "target/release/text-inspect"
 MEMBER = re.compile(r"\./flores200_dataset/(dev|devtest)/([a-z]{3}_[A-Z][a-z]{3})\.(dev|devtest)")
 FEATURES = (
-    "exempt/invisibles@1/",
-    "rule/word-joiners@1",
-    "rule/soft-hyphens@1",
-    "rule/direction-marks@1",
-    "rule/space-variants@1",
+    "exempt/invisibles/",
+    "rule/word-joiners",
+    "rule/soft-hyphens",
+    "rule/direction-marks",
+    "rule/space-variants",
 )
 # Default ignorable code points that are not format characters (Cf).
 IGNORABLE = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0}

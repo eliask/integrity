@@ -1,4 +1,4 @@
-//! `detached-marks@1` and `excessive-marks@1`: combining marks without a base, and long runs of
+//! `detached-marks` and `excessive-marks`: combining marks without a base, and long runs of
 //! them.
 
 use bounded_unicode::MajorCategory;
@@ -35,7 +35,7 @@ pub(super) fn visit_nfd_leaves(
     }
 }
 
-/// Trigger predicate for `excessive-marks@1`.
+/// Trigger predicate for `excessive-marks`.
 #[inline]
 pub(crate) fn excessive_marks_trigger(
     _edition: Edition,
@@ -142,7 +142,7 @@ enum MarkAttachState {
     EmojiVariationBase,
 }
 
-/// Whether `scalar` is transparent to `detached-marks@1` (`U+200D` or a format grapheme extender).
+/// Whether `scalar` is transparent to `detached-marks` (`U+200D` or a format grapheme extender).
 #[inline]
 pub(crate) const fn is_detached_marks_ignored(scalar: char, facts: ScalarFacts) -> bool {
     scalar == '\u{200D}' || (facts.is_grapheme_extender() && facts.classes.contains(Class::Format))
@@ -154,7 +154,7 @@ pub(crate) const fn is_ascii_keycap_base(scalar: char) -> bool {
     matches!(scalar, '0'..='9' | '#' | '*')
 }
 
-/// Trigger predicate for `detached-marks@1`.
+/// Trigger predicate for `detached-marks`.
 #[inline]
 pub(crate) const fn detached_marks_trigger(scalar: char, facts: ScalarFacts) -> bool {
     (facts.is_grapheme_extender() || facts.is_mark()) && !is_detached_marks_ignored(scalar, facts)
@@ -208,7 +208,7 @@ fn attach_state_after_base(edition: Edition, scalar: char) -> MarkAttachState {
     }
 }
 
-/// Resumable state machine for `detached-marks@1`: each run of combining marks and grapheme
+/// Resumable state machine for `detached-marks`: each run of combining marks and grapheme
 /// extenders from the first one with no base to attach to, up to the next scalar that is neither.
 #[derive(Clone, Copy)]
 pub(crate) struct DetachedMarksMachine {

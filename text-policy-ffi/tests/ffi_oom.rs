@@ -126,9 +126,9 @@ fn with_oom_probe<T>(fail_on_call: Option<usize>, f: impl FnOnce() -> T) -> (T, 
     (value, state.alloc_calls)
 }
 
-/// Build `prose@1` over Greek and Latin with emoji rejected and at most 80 graphemes.
+/// Build `prose` over Greek and Latin with emoji rejected and at most 80 graphemes.
 fn build_policy() -> (TpStatus, *mut TpPolicy) {
-    let edition = "u18.0.0-e18.0-cldr49-r1";
+    let edition = "u18";
     let mut builder: *mut TpPolicyBuilder = ptr::null_mut();
     let mut policy: *mut TpPolicy = ptr::null_mut();
     // SAFETY: Every ID outlives its call; the builder is live from `new` until it is freed.
@@ -141,10 +141,10 @@ fn build_policy() -> (TpStatus, *mut TpPolicy) {
         // A setter checks its setting by building a policy of it alone, so it can run out of
         // memory too, and then reports it and changes nothing.
         let statuses = [
-            tp_policy_builder_preset(builder, b"prose@1".as_ptr(), 7),
-            tp_policy_builder_repertoire_pack(builder, b"latin-text@1".as_ptr(), 12),
-            tp_policy_builder_repertoire_pack(builder, b"greek-text@1".as_ptr(), 12),
-            tp_policy_builder_action(builder, b"emoji@1".as_ptr(), 7, TP_ACTION_REJECT),
+            tp_policy_builder_preset(builder, b"prose".as_ptr(), 5),
+            tp_policy_builder_repertoire_pack(builder, b"latin-text".as_ptr(), 10),
+            tp_policy_builder_repertoire_pack(builder, b"greek-text".as_ptr(), 10),
+            tp_policy_builder_action(builder, b"emoji".as_ptr(), 5, TP_ACTION_REJECT),
             tp_policy_builder_limit(builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 80),
         ];
         if let Some(&status) = statuses.iter().find(|&&status| status != TP_STATUS_OK) {
@@ -242,7 +242,7 @@ fn ffi_policy_parse_oom_returns_allocation_failed_without_aborting() {
     );
 }
 
-const EDITION: &str = "u18.0.0-e18.0-cldr49-r1";
+const EDITION: &str = "u18";
 
 /// A policy over any character from `preset` with `rule` set to `action` and, if given, at most
 /// `max_bytes` bytes.
@@ -387,8 +387,8 @@ fn json_writers_write_nothing_into_a_short_buffer_and_never_allocate() {
     // NBSPs and ZWSPs, repaired: over the byte limit a refusal with a long diagnostic, and without
     // it a pass with 8192 repairs. An eighth of it, inspected, keeps every occurrence and character.
     let input = "a\u{A0}\u{200B}".repeat(4096);
-    let limited = policy_with("prose@1", "space-variants@1", TP_ACTION_REPAIR, Some(16));
-    let unlimited = policy_with("prose@1", "space-variants@1", TP_ACTION_REPAIR, None);
+    let limited = policy_with("prose", "space-variants", TP_ACTION_REPAIR, Some(16));
+    let unlimited = policy_with("prose", "space-variants", TP_ACTION_REPAIR, None);
     let (status, refused) = admit(limited, input.as_bytes());
     assert_eq!(status, TP_STATUS_OK);
     let (status, passed) = admit(unlimited, input.as_bytes());
@@ -467,7 +467,7 @@ fn admission_and_inspection_survive_each_allocation_failing() {
         (TP_ACTION_REPAIR, TP_OUTCOME_PASS),
         (TP_ACTION_REJECT, TP_OUTCOME_REFUSE),
     ] {
-        let policy = policy_with("prose@1", "space-variants@1", action, Some(4096));
+        let policy = policy_with("prose", "space-variants", action, Some(4096));
         assert_oom_fails_cleanly(
             || admit(policy, input.as_bytes()),
             // SAFETY: A live handle the call made.

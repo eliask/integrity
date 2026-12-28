@@ -572,7 +572,7 @@ tp_status_t tp_catalogue_json(uint8_t *out_buf, size_t out_cap, size_t *out_len)
 
 /*
  * Borrow the catalogue's English explanation of the `id_len` bytes at `id_ptr`,
- * a rule ID, a reason ID such as `tp_violation_t.reason_id` or a `review@1`
+ * a rule ID, a reason ID such as `tp_violation_t.reason_id` or a `review`
  * reason, and its suggested next step: what was found and what the person who
  * entered the text can do, one sentence each. Returns `TP_STATUS_UNSUPPORTED`
  * for an ID this library does not know, such as one from a later release:
@@ -591,7 +591,7 @@ tp_status_t tp_explain(
  * Parse a pinned policy string, `tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK`, as
  * `tp_policy_string()` writes it. Initialize `*out_error` with
  * `TP_POLICY_ERROR_INIT`. Every other spelling is refused, including a
- * short form such as `prose@1:any`; build a policy with `tp_policy_builder_*`
+ * short form such as `prose:any`; build a policy with `tp_policy_builder_*`
  * instead.
  *
  * On success, writes an owned handle to `*out_policy`, clears `*out_error`
@@ -627,8 +627,8 @@ tp_status_t tp_policy_string(
 
 /*
  * Write what `policy` is made of as record JSON, as every text writer does:
- * `{"actions":{"cr@1":"repair",...},"bom":"text"|"strip","edition":"...",
- * "limits":{"graphemes":{"max":80},...},"repertoire":"any"|["latin-text@1",...]}`.
+ * `{"actions":{"cr":"repair",...},"bom":"text"|"strip","edition":"...",
+ * "limits":{"graphemes":{"max":80},...},"repertoire":"any"|["latin-text",...]}`.
  * `actions` lists the rules that reject or repair, and `limits` the units with
  * a bound; a bound left out is open. These are the settings the Python and
  * JavaScript builders take.
@@ -679,9 +679,9 @@ tp_status_t tp_policy_with_edition(
  * build it:
  *
  *     TpPolicyBuilder *b = NULL;
- *     tp_policy_builder_new(TP_STR("u18.0.0-e18.0-cldr49-r1"), &b);
- *     tp_policy_builder_preset(b, TP_STR("prose@1"));
- *     tp_policy_builder_action(b, TP_STR("emoji@1"), TP_ACTION_REJECT);
+ *     tp_policy_builder_new(TP_STR("u18"), &b);
+ *     tp_policy_builder_preset(b, TP_STR("prose"));
+ *     tp_policy_builder_action(b, TP_STR("emoji"), TP_ACTION_REJECT);
  *     tp_policy_builder_limit(b, TP_UNIT_GRAPHEMES, 0, 0, 1, 80);
  *     tp_policy_builder_build(b, &policy);
  *     tp_policy_builder_free(b);
@@ -710,7 +710,7 @@ tp_status_t tp_policy_builder_new(
     TpPolicyBuilder **out_builder
 );
 
-/* Replace the whole rule map with the expansion of a preset such as `prose@1` or `label@1`. */
+/* Replace the whole rule map with the expansion of a preset such as `prose` or `label`. */
 tp_status_t tp_policy_builder_preset(
     TpPolicyBuilder *builder,
     const uint8_t *preset_ptr,
@@ -727,8 +727,8 @@ tp_status_t tp_policy_builder_action(
 
 /*
  * Turn every repairing rule that deletes default-ignorable or format (Cf)
- * characters (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`,
- * `word-joiners@1`) currently set to `TP_ACTION_REPAIR` into
+ * characters (`direction-marks`, `paste-debris`, `soft-hyphens`,
+ * `word-joiners`) currently set to `TP_ACTION_REPAIR` into
  * `TP_ACTION_REJECT`, leaving substituting repairs, `White_Space`-trimming
  * repairs, permitted and rejected rules, and BOM handling unchanged. Call
  * after `tp_policy_builder_preset()` and before any explicit
@@ -740,7 +740,7 @@ tp_status_t tp_policy_builder_refuse_hidden_deletions(TpPolicyBuilder *builder);
 tp_status_t tp_policy_builder_repertoire_any(TpPolicyBuilder *builder);
 
 /*
- * Add a pack such as `latin-text@1` to the repertoire; the first pack replaces an
+ * Add a pack such as `latin-text` to the repertoire; the first pack replaces an
  * unrestricted repertoire while preserving any explicit scalar additions.
  */
 tp_status_t tp_policy_builder_repertoire_pack(
@@ -919,7 +919,7 @@ tp_status_t tp_admission_refusal_info(
  *   "encoding":"utf-8"|"utf-16le"|"utf-16be"|"utf-16",
  *   "offset_unit":"bytes"|"utf16_units"}`.
  * - Each repair in repair order: `{"before":[S,E],"replacement":"...",
- *   "rule":"cr@1","source":L,"surviving":[S,E]|null}`. `before` counts UTF-8
+ *   "rule":"cr","source":L,"surviving":[S,E]|null}`. `before` counts UTF-8
  *   bytes of the repair pass's input (the decoded input for the first pass,
  *   the previous pass's output after it), `surviving` UTF-8 bytes of the
  *   accepted text, and `source` locates what it replaced in the input; a
@@ -1031,8 +1031,8 @@ typedef uint32_t tp_inspection_outcome_t;
  *
  * Scalar properties and scripts are always counted. The matches of a rule are
  * counted when `every_rule` is nonzero, or when the `rules_len` bytes at
- * `rules` list its ID, comma-separated as in `controls@1,bidi-controls@1`;
- * `invisibles@1` also counts its exemptions. `packs` nonzero counts each pack's
+ * `rules` list its ID, comma-separated as in `controls,bidi-controls`;
+ * `invisibles` also counts its exemptions. `packs` nonzero counts each pack's
  * repertoire matches. A rule ID this build does not know gives
  * `TP_STATUS_UNSUPPORTED`, and `every_rule` with a list
  * `TP_STATUS_INVALID_ARGUMENT`. Each selected matcher runs over the whole text.
@@ -1215,7 +1215,7 @@ typedef struct tp_experimental_v7_t {
     void (*inspection_free)(TpInspection *inspection);
 
     /*
-     * Review raw encoded bytes with the `review@1` classification under the
+     * Review raw encoded bytes with the `review` classification under the
      * installed edition whose ID is the `edition_len` bytes at `edition_ptr`, as
      * a text from `medium`, keeping at most `shown` locations; every count stays
      * exact. Classes 1 to 4 warn and 5 and 6 only describe; the FFI guide lists
@@ -1241,7 +1241,7 @@ typedef struct tp_experimental_v7_t {
 
     /*
      * Write the review as JSON: the document `text-inspect` and the debugger
-     * read. It always has `classification` (`review@1`), `edition`, `format`
+     * read. It always has `classification` (`review`), `edition`, `format`
      * (the inspection format tag), `medium` and `outcome` (`clear`, `attention`
      * or `invalid`); a completed review adds `classes`, `counts`, `ingress`,
      * `locations`, `reasons`, `rules` and `warnings`, and a malformed input
@@ -1256,7 +1256,7 @@ typedef struct tp_experimental_v7_t {
      * Run the recipe in the `recipe_len` bytes at `recipe_ptr` over raw encoded
      * bytes, decoded strictly with a leading U+FEFF kept as text. A recipe is
      * its experimental text form, such as
-     * `tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003,collapse-spaces`:
+     * `tx-experimental-1:u18:remove=U+0003,collapse-spaces`:
      * the edition and the operations in the order they run; only the canonical
      * spelling parses. A transform is the caller's content decision, never a
      * repair the policy authorized, so the proposed text is never accepted
@@ -1324,7 +1324,7 @@ typedef struct tp_experimental_v7_t {
      *   when the policy refused the proposed text. A change is
      *   `{"operations":[N,...],"original":[S,E],"output":[S,E],
      *   "precision":"exact"|"composed"|"coarse","removed":"...",
-     *   "replacement":"...","rules":["cr@1",...]}`: `original` in the input's
+     *   "replacement":"...","rules":["cr",...]}`: `original` in the input's
      *   units, which `I` names as in an admission record, `output` in UTF-8
      *   bytes of the result, `operations` the positions in the recipe and
      *   `rules` the admission repairs that contributed. Applying the changes in

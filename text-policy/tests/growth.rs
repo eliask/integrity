@@ -49,7 +49,7 @@ use text_policy::inspection::review::{
 use text_policy::stream::{AdmitStream, StreamEncoding, StreamOptions};
 use text_policy::{Edition, Input, Options, Policy, PolicyBuilder, PresetId, Repertoire};
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 const WORKER_ENV: &str = "INTEGRITY_GROWTH_WORKER";
 const CALLGRIND_TIMEOUT: Duration = Duration::from_secs(120);
 const HEAP_FLOOR: u64 = 65_536;
@@ -158,7 +158,7 @@ fn pinned(body: &str) -> String {
 
 fn policy_prose() -> Policy {
     PolicyBuilder::new(EDITION)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap()
@@ -174,7 +174,7 @@ fn policy_with_explicit_scalars(count: usize) -> String {
         let cp = 0x4E00u32 + u32::try_from(i).unwrap() * 2;
         let _ = write!(rep, "u{cp:04x}");
     }
-    pinned(&format!("tp1:{}:{rep}:controls@1=reject", EDITION.id()))
+    pinned(&format!("tp1:{}:{rep}:controls=reject", EDITION.id()))
 }
 
 /// Build a UTF-8 buffer of fixed line structure containing `findings` occurrences of `needle`
@@ -515,7 +515,7 @@ fn prepare(case: &Case, size: usize) -> Prepared {
             let text = spread_findings(2_048, 16, size, "\r");
             Prepared::Admit {
                 policy: PolicyBuilder::new(EDITION)
-                    .preset(PresetId::LABEL_V1)
+                    .preset(PresetId::LABEL)
                     .repertoire(Repertoire::unrestricted())
                     .build()
                     .unwrap(),
@@ -527,7 +527,7 @@ fn prepare(case: &Case, size: usize) -> Prepared {
             let text = spread_findings(2_048, 16, size, "\r");
             Prepared::StreamAdmit {
                 policy: PolicyBuilder::new(EDITION)
-                    .preset(PresetId::LABEL_V1)
+                    .preset(PresetId::LABEL)
                     .repertoire(Repertoire::unrestricted())
                     .build()
                     .unwrap(),
@@ -1235,7 +1235,7 @@ fn growth_repairs_count() {
             (
                 vec![
                     "--policy".into(),
-                    "prose@1".into(),
+                    "prose".into(),
                     "--write".into(),
                     "-".into(),
                 ],

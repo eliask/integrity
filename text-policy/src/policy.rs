@@ -69,7 +69,7 @@ impl BomMode {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Text => "text",
-            Self::StripEncodedSignature => "strip-encoded-signature",
+            Self::StripEncodedSignature => "strip",
         }
     }
 }
@@ -86,7 +86,7 @@ impl std::str::FromStr for BomMode {
     fn from_str(id: &str) -> Result<Self, Self::Err> {
         match id {
             "text" => Ok(Self::Text),
-            "strip-encoded-signature" => Ok(Self::StripEncodedSignature),
+            "strip" => Ok(Self::StripEncodedSignature),
             _ => Err(UnknownId),
         }
     }
@@ -179,9 +179,9 @@ impl Limits {
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum PresetIdInner {
-    LabelV1,
-    ProseV1,
-    SourceV1,
+    Label,
+    Prose,
+    Source,
 }
 
 /// A versioned preset: a fixed rule map that a builder can start from. A policy keeps no record
@@ -190,26 +190,26 @@ enum PresetIdInner {
 pub struct PresetId(PresetIdInner);
 
 impl PresetId {
-    pub const LABEL_V1: Self = Self(PresetIdInner::LabelV1);
-    pub const PROSE_V1: Self = Self(PresetIdInner::ProseV1);
-    pub const SOURCE_V1: Self = Self(PresetIdInner::SourceV1);
+    pub const LABEL: Self = Self(PresetIdInner::Label);
+    pub const PROSE: Self = Self(PresetIdInner::Prose);
+    pub const SOURCE: Self = Self(PresetIdInner::Source);
 
     /// Every preset, in ASCII ID order.
-    pub const ALL: &'static [Self] = &[Self::LABEL_V1, Self::PROSE_V1, Self::SOURCE_V1];
+    pub const ALL: &'static [Self] = &[Self::LABEL, Self::PROSE, Self::SOURCE];
 
     pub(crate) const fn index(self) -> usize {
         match self.0 {
-            PresetIdInner::LabelV1 => 0,
-            PresetIdInner::ProseV1 => 1,
-            PresetIdInner::SourceV1 => 2,
+            PresetIdInner::Label => 0,
+            PresetIdInner::Prose => 1,
+            PresetIdInner::Source => 2,
         }
     }
 
     pub const fn as_str(&self) -> &'static str {
         match self.0 {
-            PresetIdInner::LabelV1 => "label@1",
-            PresetIdInner::ProseV1 => "prose@1",
-            PresetIdInner::SourceV1 => "source@1",
+            PresetIdInner::Label => "label",
+            PresetIdInner::Prose => "prose",
+            PresetIdInner::Source => "source",
         }
     }
 
@@ -224,30 +224,30 @@ impl PresetId {
         None
     }
 
-    /// The byte-order-mark handling this preset sets: `source@1` checks files, so it reads an
+    /// The byte-order-mark handling this preset sets: `source` checks files, so it reads an
     /// initial encoding signature as the file's encoding rather than its text; the other presets
     /// treat a leading U+FEFF as text.
     pub const fn bom(&self) -> BomMode {
         match self.0 {
-            PresetIdInner::SourceV1 => BomMode::StripEncodedSignature,
-            PresetIdInner::LabelV1 | PresetIdInner::ProseV1 => BomMode::Text,
+            PresetIdInner::Source => BomMode::StripEncodedSignature,
+            PresetIdInner::Label | PresetIdInner::Prose => BomMode::Text,
         }
     }
 
     /// The rules this preset sets, in ASCII ID order. Every other rule permits.
     pub const fn expansion(&self) -> &'static [(RuleId, Action)] {
         match self.0 {
-            PresetIdInner::LabelV1 => LABEL_V1_RULES,
-            PresetIdInner::ProseV1 => PROSE_V1_RULES,
-            PresetIdInner::SourceV1 => SOURCE_V1_RULES,
+            PresetIdInner::Label => LABEL_RULES,
+            PresetIdInner::Prose => PROSE_RULES,
+            PresetIdInner::Source => SOURCE_RULES,
         }
     }
 
     pub(crate) const fn table(self) -> RuleTable {
         match self.0 {
-            PresetIdInner::LabelV1 => LABEL_V1_TABLE,
-            PresetIdInner::ProseV1 => PROSE_V1_TABLE,
-            PresetIdInner::SourceV1 => SOURCE_V1_TABLE,
+            PresetIdInner::Label => LABEL_TABLE,
+            PresetIdInner::Prose => PROSE_TABLE,
+            PresetIdInner::Source => SOURCE_TABLE,
         }
     }
 }
@@ -284,70 +284,70 @@ impl std::str::FromStr for PresetId {
     }
 }
 
-const PROSE_V1_RULES: &[(RuleId, Action)] = &[
-    (RuleId::BIDI_CONTROLS_V1, Action::Reject),
-    (RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject),
-    (RuleId::CR_V1, Action::Repair),
-    (RuleId::DETACHED_MARKS_V1, Action::Reject),
-    (RuleId::EXCESSIVE_MARKS_V1, Action::Reject),
-    (RuleId::INVISIBLES_V1, Action::Reject),
-    (RuleId::LINE_END_WHITESPACE_V1, Action::Repair),
-    (RuleId::NON_NFC_V1, Action::Repair),
-    (RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject),
-    (RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject),
-    (RuleId::PASTE_DEBRIS_V1, Action::Repair),
-    (RuleId::PRIVATE_USE_V1, Action::Reject),
-    (RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject),
-    (RuleId::TAG_PAYLOADS_V1, Action::Reject),
-    (RuleId::UNASSIGNED_V1, Action::Reject),
+const PROSE_RULES: &[(RuleId, Action)] = &[
+    (RuleId::BIDI_CONTROLS, Action::Reject),
+    (RuleId::CONTROLS_EXCEPT_LF, Action::Reject),
+    (RuleId::CR, Action::Repair),
+    (RuleId::DETACHED_MARKS, Action::Reject),
+    (RuleId::EXCESSIVE_MARKS, Action::Reject),
+    (RuleId::INVISIBLES, Action::Reject),
+    (RuleId::LINE_END_WHITESPACE, Action::Repair),
+    (RuleId::NON_NFC, Action::Repair),
+    (RuleId::NONSTANDARD_SEPARATORS, Action::Reject),
+    (RuleId::OBJECT_REPLACEMENTS, Action::Reject),
+    (RuleId::PASTE_DEBRIS, Action::Repair),
+    (RuleId::PRIVATE_USE, Action::Reject),
+    (RuleId::REPLACEMENT_CHARACTERS, Action::Reject),
+    (RuleId::TAG_PAYLOADS, Action::Reject),
+    (RuleId::UNASSIGNED, Action::Reject),
 ];
 
-const LABEL_V1_RULES: &[(RuleId, Action)] = &[
-    (RuleId::BIDI_CONTROLS_V1, Action::Reject),
-    (RuleId::BLANK_SUBSTITUTES_V1, Action::Reject),
-    (RuleId::BLANK_V1, Action::Reject),
-    (RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject),
-    (RuleId::CR_V1, Action::Repair),
-    (RuleId::DETACHED_MARKS_V1, Action::Reject),
-    (RuleId::DIRECTION_MARKS_V1, Action::Reject),
-    (RuleId::EXCESSIVE_MARKS_V1, Action::Reject),
-    (RuleId::HYPHEN_VARIANTS_V1, Action::Repair),
-    (RuleId::INVISIBLES_V1, Action::Reject),
-    (RuleId::LATIN_LIGATURES_V1, Action::Repair),
-    (RuleId::LINE_BREAKS_V1, Action::Reject),
-    (RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject),
-    (RuleId::NON_NFC_V1, Action::Repair),
-    (RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject),
-    (RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject),
-    (RuleId::OUTER_WHITESPACE_V1, Action::Repair),
-    (RuleId::PASTE_DEBRIS_V1, Action::Repair),
-    (RuleId::PRIVATE_USE_V1, Action::Reject),
-    (RuleId::REPEATED_SPACES_V1, Action::Reject),
-    (RuleId::REPLACEMENT_CHARACTERS_V1, Action::Reject),
-    (RuleId::SOFT_HYPHENS_V1, Action::Repair),
-    (RuleId::SPACE_VARIANTS_V1, Action::Repair),
-    (RuleId::STYLED_ALPHANUMERICS_V1, Action::Reject),
-    (RuleId::TAG_PAYLOADS_V1, Action::Reject),
-    (RuleId::UNASSIGNED_V1, Action::Reject),
-    (RuleId::WORD_JOINERS_V1, Action::Repair),
+const LABEL_RULES: &[(RuleId, Action)] = &[
+    (RuleId::BIDI_CONTROLS, Action::Reject),
+    (RuleId::BLANK, Action::Reject),
+    (RuleId::BLANK_SUBSTITUTES, Action::Reject),
+    (RuleId::CONTROLS_EXCEPT_LF, Action::Reject),
+    (RuleId::CR, Action::Repair),
+    (RuleId::DETACHED_MARKS, Action::Reject),
+    (RuleId::DIRECTION_MARKS, Action::Reject),
+    (RuleId::EXCESSIVE_MARKS, Action::Reject),
+    (RuleId::HYPHEN_VARIANTS, Action::Repair),
+    (RuleId::INVISIBLES, Action::Reject),
+    (RuleId::LATIN_LIGATURES, Action::Repair),
+    (RuleId::LINE_BREAKS, Action::Reject),
+    (RuleId::MIXED_SCRIPT_WORDS, Action::Reject),
+    (RuleId::NON_NFC, Action::Repair),
+    (RuleId::NONSTANDARD_SEPARATORS, Action::Reject),
+    (RuleId::OBJECT_REPLACEMENTS, Action::Reject),
+    (RuleId::OUTER_WHITESPACE, Action::Repair),
+    (RuleId::PASTE_DEBRIS, Action::Repair),
+    (RuleId::PRIVATE_USE, Action::Reject),
+    (RuleId::REPEATED_SPACES, Action::Reject),
+    (RuleId::REPLACEMENT_CHARACTERS, Action::Reject),
+    (RuleId::SOFT_HYPHENS, Action::Repair),
+    (RuleId::SPACE_VARIANTS, Action::Repair),
+    (RuleId::STYLED_ALPHANUMERICS, Action::Reject),
+    (RuleId::TAG_PAYLOADS, Action::Reject),
+    (RuleId::UNASSIGNED, Action::Reject),
+    (RuleId::WORD_JOINERS, Action::Repair),
 ];
 
 /// Literal source text: every character a reviewer calls hidden is refused, and nothing is
 /// repaired, so the accepted text is the input less an encoding signature the preset's BOM
 /// handling reads as the file's. Tabs, LF and CRLF line endings and a form feed alone on its line
 /// pass.
-const SOURCE_V1_RULES: &[(RuleId, Action)] = &[
-    (RuleId::BIDI_CONTROLS_V1, Action::Reject),
-    (RuleId::BLANK_SUBSTITUTES_V1, Action::Reject),
-    (RuleId::DIRECTION_MARKS_V1, Action::Reject),
-    (RuleId::INVISIBLES_V1, Action::Reject),
-    (RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject),
-    (RuleId::OBJECT_REPLACEMENTS_V1, Action::Reject),
-    (RuleId::SOFT_HYPHENS_V1, Action::Reject),
-    (RuleId::SOURCE_CONTROLS_V1, Action::Reject),
-    (RuleId::TAG_PAYLOADS_V1, Action::Reject),
-    (RuleId::UNASSIGNED_V1, Action::Reject),
-    (RuleId::WORD_JOINERS_V1, Action::Reject),
+const SOURCE_RULES: &[(RuleId, Action)] = &[
+    (RuleId::BIDI_CONTROLS, Action::Reject),
+    (RuleId::BLANK_SUBSTITUTES, Action::Reject),
+    (RuleId::DIRECTION_MARKS, Action::Reject),
+    (RuleId::INVISIBLES, Action::Reject),
+    (RuleId::NONSTANDARD_SEPARATORS, Action::Reject),
+    (RuleId::OBJECT_REPLACEMENTS, Action::Reject),
+    (RuleId::SOFT_HYPHENS, Action::Reject),
+    (RuleId::SOURCE_CONTROLS, Action::Reject),
+    (RuleId::TAG_PAYLOADS, Action::Reject),
+    (RuleId::UNASSIGNED, Action::Reject),
+    (RuleId::WORD_JOINERS, Action::Reject),
 ];
 
 /// The action of every catalogue rule, indexed by rule.
@@ -367,9 +367,9 @@ const fn rule_table(entries: &[(RuleId, Action)]) -> RuleTable {
     table
 }
 
-const PROSE_V1_TABLE: RuleTable = rule_table(PROSE_V1_RULES);
-const LABEL_V1_TABLE: RuleTable = rule_table(LABEL_V1_RULES);
-const SOURCE_V1_TABLE: RuleTable = rule_table(SOURCE_V1_RULES);
+const PROSE_TABLE: RuleTable = rule_table(PROSE_RULES);
+const LABEL_TABLE: RuleTable = rule_table(LABEL_RULES);
+const SOURCE_TABLE: RuleTable = rule_table(SOURCE_RULES);
 
 const fn str_lt_ascii(a: &str, b: &str) -> bool {
     let mut a = a.as_bytes();
@@ -386,7 +386,7 @@ const fn str_lt_ascii(a: &str, b: &str) -> bool {
 
 /// Every catalogue rule in ASCII ID order, the order of a policy's settings.
 pub(crate) const RULES_BY_ID: [RuleId; RULE_COUNT] = {
-    let mut rules = [RuleId::TAG_PAYLOADS_V1; RULE_COUNT];
+    let mut rules = [RuleId::TAG_PAYLOADS; RULE_COUNT];
     let mut i = 0;
     while i < RULE_COUNT {
         // `i` and `j` stay below `RULE_COUNT`.
@@ -425,22 +425,22 @@ const fn valid_expansion(rules: &[(RuleId, Action)]) -> bool {
 }
 
 const _: () = {
-    assert!(valid_expansion(PROSE_V1_RULES));
-    assert!(valid_expansion(LABEL_V1_RULES));
-    assert!(valid_expansion(SOURCE_V1_RULES));
+    assert!(valid_expansion(PROSE_RULES));
+    assert!(valid_expansion(LABEL_RULES));
+    assert!(valid_expansion(SOURCE_RULES));
 };
 
 /// Whether this build can run `rule` across unrestricted text (as inspection and review do).
 /// Every installed edition has the data the enabled features need, so availability depends on
 /// the features alone.
 pub(crate) const fn check_rule_feature(rule: RuleId) -> Result<(), BuildError> {
-    if matches!(rule, RuleId::EMOJI_V1 | RuleId::INVISIBLES_V1) && !cfg!(feature = "emoji-data") {
+    if matches!(rule, RuleId::EMOJI | RuleId::INVISIBLES) && !cfg!(feature = "emoji-data") {
         return Err(BuildError::FeatureDisabled {
             feature: "emoji-data",
             id: rule.as_str(),
         });
     }
-    if matches!(rule, RuleId::INVISIBLES_V1) && !cfg!(feature = "ivd-data") {
+    if matches!(rule, RuleId::INVISIBLES) && !cfg!(feature = "ivd-data") {
         return Err(BuildError::FeatureDisabled {
             feature: "ivd-data",
             id: rule.as_str(),
@@ -451,23 +451,23 @@ pub(crate) const fn check_rule_feature(rule: RuleId) -> Result<(), BuildError> {
 
 /// Whether this build can run `rule` under `repertoire`.
 ///
-/// `emoji@1` always needs `emoji-data`. `invisibles@1` needs `emoji-data` and `ivd-data` when the
+/// `emoji` always needs `emoji-data`. `invisibles` needs `emoji-data` and `ivd-data` when the
 /// repertoire is `any` or holds explicit scalar additions (which can admit emoji sequences or
 /// ideographs with variation sequences, and without the omitted tables a reduced build cannot
 /// decide which additions start one); under pack-only repertoires, emoji sequences are never
-/// accepted, and `pack-east-asian-text` implies `ivd-data`, so packs without `east-asian-text@1`
+/// accepted, and `pack-east-asian-text` implies `ivd-data`, so packs without `east-asian-text`
 /// need neither.
 pub(crate) fn check_policy_rule_feature(
     repertoire: &Repertoire,
     rule: RuleId,
 ) -> Result<(), BuildError> {
-    if matches!(rule, RuleId::EMOJI_V1) && !cfg!(feature = "emoji-data") {
+    if matches!(rule, RuleId::EMOJI) && !cfg!(feature = "emoji-data") {
         return Err(BuildError::FeatureDisabled {
             feature: "emoji-data",
             id: rule.as_str(),
         });
     }
-    if matches!(rule, RuleId::INVISIBLES_V1)
+    if matches!(rule, RuleId::INVISIBLES)
         && (repertoire.is_unrestricted() || !repertoire.scalar_set().is_empty())
     {
         if !cfg!(feature = "emoji-data") {
@@ -521,12 +521,12 @@ impl PolicyBuilder {
     }
 
     /// Turn every repairing rule that deletes default-ignorable or format (`Cf`) characters
-    /// (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`, `word-joiners@1`) currently set
+    /// (`direction-marks`, `paste-debris`, `soft-hyphens`, `word-joiners`) currently set
     /// to [`Action::Repair`] into [`Action::Reject`], leaving substituting repairs,
     /// `White_Space`-trimming repairs, permitted and rejected rules, and BOM handling unchanged.
     ///
     /// Call this after [`Self::preset`] and before any explicit [`Self::action`] overrides (such
-    /// as keeping `soft-hyphens@1` repairing). The resulting [`Policy::as_str`] spells out every
+    /// as keeping `soft-hyphens` repairing). The resulting [`Policy::as_str`] spells out every
     /// action explicitly, so storing that pinned `tp1:` string—not a preset name—freezes the
     /// policy across releases.
     #[must_use]
@@ -631,13 +631,13 @@ impl PolicyBuilder {
 }
 
 #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
-const STATIC_PINNED_LABEL_V1: &str = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:a717a31f08e95fdc";
+const STATIC_PINNED_LABEL: &str = "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:5b53fea638ad727b";
 
 #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
-const STATIC_PINNED_PROSE_V1: &str = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:e50d92423aff4c66";
+const STATIC_PINNED_PROSE: &str = "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject:2da6b50a338ec3af";
 
 #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
-const STATIC_PINNED_SOURCE_V1: &str = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e";
+const STATIC_PINNED_SOURCE: &str = "tp1:u18:any:bidi-controls=reject,blank-substitutes=reject,bom=strip,direction-marks=reject,invisibles=reject,nonstandard-separators=reject,object-replacements=reject,soft-hyphens=reject,source-controls=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:d14dc3ba7fa60d80";
 
 /// An immutable, compiled policy. Its pinned `tp1:` string ([`Policy::as_str`]) is the whole
 /// policy: two policies are equal when their strings are equal.
@@ -672,16 +672,16 @@ impl Policy {
         known_pinned: Option<&str>,
     ) -> Result<Self, BuildError> {
         #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
-        let static_pinned: Option<&'static str> = if edition == Edition::U18_0_2026
+        let static_pinned: Option<&'static str> = if edition == Edition::U18
             && repertoire.is_unrestricted()
             && limits == Limits::default()
         {
-            if rules == PresetId::LABEL_V1.table() && bom == PresetId::LABEL_V1.bom() {
-                Some(STATIC_PINNED_LABEL_V1)
-            } else if rules == PresetId::PROSE_V1.table() && bom == PresetId::PROSE_V1.bom() {
-                Some(STATIC_PINNED_PROSE_V1)
-            } else if rules == PresetId::SOURCE_V1.table() && bom == PresetId::SOURCE_V1.bom() {
-                Some(STATIC_PINNED_SOURCE_V1)
+            if rules == PresetId::LABEL.table() && bom == PresetId::LABEL.bom() {
+                Some(STATIC_PINNED_LABEL)
+            } else if rules == PresetId::PROSE.table() && bom == PresetId::PROSE.bom() {
+                Some(STATIC_PINNED_PROSE)
+            } else if rules == PresetId::SOURCE.table() && bom == PresetId::SOURCE.bom() {
+                Some(STATIC_PINNED_SOURCE)
             } else {
                 None
             }
@@ -931,9 +931,11 @@ mod tests {
     fn config_enums_round_trip() {
         assert_eq!(IngressConfig::default().bom, BomMode::Text);
         assert_eq!(
-            "strip-encoded-signature".parse::<BomMode>(),
+            "strip".parse::<BomMode>(),
             Ok(BomMode::StripEncodedSignature)
         );
+        assert_eq!(BomMode::StripEncodedSignature.as_str(), "strip");
+        assert_eq!("strip-encoded-signature".parse::<BomMode>(), Err(UnknownId));
         assert_eq!("other".parse::<BomMode>(), Err(UnknownId));
         for action in [Action::Permit, Action::Reject, Action::Repair] {
             assert_eq!(action.as_str().parse::<Action>(), Ok(action));
@@ -947,30 +949,27 @@ mod tests {
     #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
     #[test]
     fn an_action_replaces_a_preset_rule_and_the_label_follows_the_rule_map() {
-        let prose = PolicyBuilder::new(Edition::U18_0_2026)
-            .preset(PresetId::PROSE_V1)
+        let prose = PolicyBuilder::new(Edition::U18)
+            .preset(PresetId::PROSE)
             .repertoire(Repertoire::unrestricted());
         let policy = prose.clone().build().unwrap();
-        assert_eq!(policy.preset(), Some(PresetId::PROSE_V1));
+        assert_eq!(policy.preset(), Some(PresetId::PROSE));
 
         let markdown = prose
             .clone()
-            .action(RuleId::LINE_END_WHITESPACE_V1, Action::Reject)
+            .action(RuleId::LINE_END_WHITESPACE, Action::Reject)
             .build()
             .unwrap();
-        assert_eq!(
-            markdown.action(RuleId::LINE_END_WHITESPACE_V1),
-            Action::Reject
-        );
+        assert_eq!(markdown.action(RuleId::LINE_END_WHITESPACE), Action::Reject);
         assert_eq!(markdown.preset(), None);
 
         let back = markdown
             .into_builder()
-            .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+            .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
             .build()
             .unwrap();
         assert_eq!(back, policy);
-        assert_eq!(back.preset(), Some(PresetId::PROSE_V1));
+        assert_eq!(back.preset(), Some(PresetId::PROSE));
 
         let limited = prose
             .limit(
@@ -983,14 +982,14 @@ mod tests {
             .bom(BomMode::StripEncodedSignature)
             .build()
             .unwrap();
-        assert_eq!(limited.preset(), Some(PresetId::PROSE_V1));
+        assert_eq!(limited.preset(), Some(PresetId::PROSE));
         assert_ne!(limited, policy);
     }
 
     #[cfg(feature = "edition-u18")]
     #[test]
     fn building_starts_unrestricted_and_needs_repairable_rules() {
-        let builder = PolicyBuilder::new(Edition::U18_0_2026);
+        let builder = PolicyBuilder::new(Edition::U18);
         assert_eq!(
             builder.clone().build().unwrap().repertoire(),
             &Repertoire::unrestricted()
@@ -999,10 +998,10 @@ mod tests {
             builder
                 .clone()
                 .repertoire(Repertoire::unrestricted())
-                .action(RuleId::EMOJI_V1, Action::Repair)
+                .action(RuleId::EMOJI, Action::Repair)
                 .build()
                 .unwrap_err(),
-            BuildError::NoRepair(RuleId::EMOJI_V1)
+            BuildError::NoRepair(RuleId::EMOJI)
         );
         assert_eq!(
             builder
@@ -1023,11 +1022,11 @@ mod tests {
     #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
     #[test]
     fn static_preset_pinned_strings_match_format_pinned() {
-        let ed = Edition::U18_0_2026;
+        let ed = Edition::U18;
         for (preset, expected) in [
-            (PresetId::LABEL_V1, STATIC_PINNED_LABEL_V1),
-            (PresetId::PROSE_V1, STATIC_PINNED_PROSE_V1),
-            (PresetId::SOURCE_V1, STATIC_PINNED_SOURCE_V1),
+            (PresetId::LABEL, STATIC_PINNED_LABEL),
+            (PresetId::PROSE, STATIC_PINNED_PROSE),
+            (PresetId::SOURCE, STATIC_PINNED_SOURCE),
         ] {
             let formatted = crate::policy_string::format_pinned(
                 ed,

@@ -68,7 +68,7 @@ fn inspected(
     features: FeatureSelection,
     options: Options,
 ) -> Result<InspectionOutcome, OperationError> {
-    let request = InspectionRequest::new(Edition::U18_0_2026)
+    let request = InspectionRequest::new(Edition::U18)
         .unwrap()
         .features(features)
         .detail(ALL_DETAIL);
@@ -94,7 +94,7 @@ fn single_rule_policy(rule: RuleId, action: Action) -> Policy {
     if let Some((_, _, policy)) = guard.iter().find(|(r, a, _)| *r == rule && *a == action) {
         return policy.clone();
     }
-    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+    let policy = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .action(rule, action)
         .build()
@@ -163,13 +163,13 @@ fn edited(input: &str, edit: RuleId, options: Options) -> Result<Admission<'_>, 
 
 fn hidden_passes(text: &str) -> bool {
     matches!(
-        checked(text.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL).unwrap(),
+        checked(text.as_bytes(), RuleId::TAG_PAYLOADS, FULL).unwrap(),
         Admission::Pass(_)
     )
 }
 
 fn emoji(text: &str) -> Vec<Range<usize>> {
-    refusals(text, RuleId::EMOJI_V1)
+    refusals(text, RuleId::EMOJI)
         .into_iter()
         .map(|(range, _)| range)
         .collect()
@@ -236,7 +236,7 @@ fn writing_systems_and_layout_survive_inspection_and_hidden_content() {
         scalar: character.scalar(),
         classes: character.classes(),
     };
-    assert_eq!(kind.label(Edition::U18_0_2026), "RIGHT-TO-LEFT OVERRIDE");
+    assert_eq!(kind.label(Edition::U18), "RIGHT-TO-LEFT OVERRIDE");
     for class in [Class::Format, Class::BidiControl, Class::DefaultIgnorable] {
         assert!(character.classes().contains(class));
     }
@@ -261,7 +261,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
         Class::CancelTag,
     ];
     let mut expected = vec![UNASSIGNED; 0x110000];
-    // The prepended concatenation marks, visible signs that invisibles@1 passes.
+    // The prepended concatenation marks, visible signs that invisibles passes.
     let mut prepended = vec![false; 0x110000];
     for row in rows(data!("PropList.txt")) {
         let (field, property) = row.split_once(';').unwrap();
@@ -398,15 +398,15 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
         // Space separates adjacent code points so none can supply an exception.
         let isolated: String = text.chars().flat_map(|c| [c, ' ']).collect();
         for rule in [
-            RuleId::BIDI_CONTROLS_V1,
-            RuleId::INVISIBLES_V1,
-            RuleId::CONTROLS_V1,
-            RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
-            RuleId::SOURCE_CONTROLS_V1,
-            RuleId::STYLED_ALPHANUMERICS_V1,
-            RuleId::PRIVATE_USE_V1,
-            RuleId::UNASSIGNED_V1,
-            RuleId::OBJECT_REPLACEMENTS_V1,
+            RuleId::BIDI_CONTROLS,
+            RuleId::INVISIBLES,
+            RuleId::CONTROLS,
+            RuleId::CONTROLS_EXCEPT_TAB_LF,
+            RuleId::SOURCE_CONTROLS,
+            RuleId::STYLED_ALPHANUMERICS,
+            RuleId::PRIVATE_USE,
+            RuleId::UNASSIGNED,
+            RuleId::OBJECT_REPLACEMENTS,
         ] {
             let mut actual = refusals(&isolated, rule).into_iter();
             for (at, c) in isolated.char_indices().step_by(2) {
@@ -415,41 +415,41 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                     let i = classes.iter().position(|&value| value == class).unwrap();
                     mask & (1 << i) != 0
                 };
-                // The direction marks have their own rule, direction-marks@1.
+                // The direction marks have their own rule, direction-marks.
                 let direction_mark = matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}');
                 let refuses = match rule {
-                    RuleId::BIDI_CONTROLS_V1 => has(Class::BidiControl) && !direction_mark,
-                    // U+00AD has its own rule, soft-hyphens@1, and the prepended concatenation
+                    RuleId::BIDI_CONTROLS => has(Class::BidiControl) && !direction_mark,
+                    // U+00AD has its own rule, soft-hyphens, and the prepended concatenation
                     // marks are visible signs.
-                    RuleId::INVISIBLES_V1 => {
+                    RuleId::INVISIBLES => {
                         (has(Class::Format) || has(Class::DefaultIgnorable))
                             && c != '\u{00AD}'
                             && !direction_mark
                             && !prepended[c as usize]
                     }
-                    RuleId::CONTROLS_V1 => has(Class::Control),
+                    RuleId::CONTROLS => has(Class::Control),
                     // A form feed between spaces is not alone on its line.
-                    RuleId::CONTROLS_EXCEPT_TAB_LF_V1 | RuleId::SOURCE_CONTROLS_V1 => {
+                    RuleId::CONTROLS_EXCEPT_TAB_LF | RuleId::SOURCE_CONTROLS => {
                         has(Class::Control) && !matches!(c, '\t' | '\n')
                     }
-                    RuleId::OBJECT_REPLACEMENTS_V1 => c == '\u{FFFC}',
-                    RuleId::PRIVATE_USE_V1 => has(Class::PrivateUse),
-                    RuleId::UNASSIGNED_V1 => has(Class::Unassigned) || has(Class::Noncharacter),
-                    RuleId::STYLED_ALPHANUMERICS_V1 => styles.contains_key(&(c as usize)),
+                    RuleId::OBJECT_REPLACEMENTS => c == '\u{FFFC}',
+                    RuleId::PRIVATE_USE => has(Class::PrivateUse),
+                    RuleId::UNASSIGNED => has(Class::Unassigned) || has(Class::Noncharacter),
+                    RuleId::STYLED_ALPHANUMERICS => styles.contains_key(&(c as usize)),
                     _ => panic!("unexpected rule {rule}"),
                 };
                 if refuses {
-                    let kind = if rule == RuleId::STYLED_ALPHANUMERICS_V1 {
+                    let kind = if rule == RuleId::STYLED_ALPHANUMERICS {
                         MatchKind::StyledCompatibility {
                             scalar: c,
                             tag: styles[&(c as usize)],
                         }
-                    } else if rule == RuleId::INVISIBLES_V1 && has(Class::TagPayload) {
+                    } else if rule == RuleId::INVISIBLES && has(Class::TagPayload) {
                         MatchKind::TagPayload
                     } else {
                         MatchKind::Scalar {
                             scalar: c,
-                            classes: Edition::U18_0_2026.classes(c),
+                            classes: Edition::U18.classes(c),
                         }
                     };
                     assert_eq!(
@@ -467,7 +467,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
 
 /// The `<compat>` characters with a letter or decimal digit in their decomposition, outside the
 /// Hangul compatibility jamo and the Latin ligatures other rules decide: the candidates round 4B
-/// weighed for `styled-alphanumerics@1`. Most CJK ideographs are `First`/`Last` range records in
+/// weighed for `styled-alphanumerics`. Most CJK ideographs are `First`/`Last` range records in
 /// `UnicodeData.txt`, so an enumeration that looks each mapped scalar up as its own row misses the
 /// Kangxi radicals and finds 299; counting every member of a range finds 561. The rule matches
 /// the Roman numerals and the 104 enclosed and punctuated forms, 136, and none of the rest.
@@ -522,7 +522,7 @@ fn compatibility_candidates_count_every_member_of_a_range_record() {
         .iter()
         .map(|&cp| char::from_u32(u32::try_from(cp).unwrap()).unwrap())
         .collect();
-    let matched: Vec<usize> = refusals(&text, RuleId::STYLED_ALPHANUMERICS_V1)
+    let matched: Vec<usize> = refusals(&text, RuleId::STYLED_ALPHANUMERICS)
         .into_iter()
         .map(|(_, kind)| kind.scalar().unwrap() as usize)
         .collect();
@@ -604,7 +604,7 @@ fn joiner_contexts_match_unicode_data() {
     let mark = |c: char| category[c as usize].starts_with('M');
     // Characters the debris test looks past, and those that open the text beside them. A soft
     // hyphen is not paste debris, so the test reads it as a neighbour; nor is a U+FEFF inside
-    // the text, which stays for invisibles@1.
+    // the text, which stays for invisibles.
     let passed = |c: char| mark(c) || matches!(c, '\u{200B}' | '\u{200C}' | '\u{2060}');
     let opens = |c: char| white_space[c as usize] || category[c as usize].starts_with('P');
     let cursive_pair = |a: char, b: char| {
@@ -618,7 +618,7 @@ fn joiner_contexts_match_unicode_data() {
 
     for start in (0..0x110000).step_by(1024) {
         let mut text = String::new();
-        // (offset of the joiner, scalar probed, passes invisibles@1, is paste-debris@1)
+        // (offset of the joiner, scalar probed, passes invisibles, is paste-debris)
         let mut positions = Vec::new();
         for c in (start..start + 1024).filter_map(char::from_u32) {
             let virama = viramas.contains(&c);
@@ -678,11 +678,11 @@ fn joiner_contexts_match_unicode_data() {
                 text.push(' ');
             }
         }
-        let refused: BTreeSet<_> = refusals(&text, RuleId::INVISIBLES_V1)
+        let refused: BTreeSet<_> = refusals(&text, RuleId::INVISIBLES)
             .into_iter()
             .map(|(source, _)| source.start)
             .collect();
-        let debris: BTreeSet<_> = refusals(&text, RuleId::PASTE_DEBRIS_V1)
+        let debris: BTreeSet<_> = refusals(&text, RuleId::PASTE_DEBRIS)
             .into_iter()
             .map(|(source, _)| source.start)
             .collect();
@@ -743,9 +743,9 @@ fn complete_flag_contexts_and_every_other_tag_payload() {
         if rgi.contains(&id) {
             assert!(hidden_passes(&flag), "{id}");
             assert_eq!(emoji(&flag), [0..flag.len()], "{id}");
-            assert!(refusals(&flag, RuleId::INVISIBLES_V1).is_empty(), "{id}");
+            assert!(refusals(&flag, RuleId::INVISIBLES).is_empty(), "{id}");
             let extended = format!("{flag}\u{0301}");
-            let (payload_source, payload_kind) = refusals(&extended, RuleId::INVISIBLES_V1)
+            let (payload_source, payload_kind) = refusals(&extended, RuleId::INVISIBLES)
                 .into_iter()
                 .next()
                 .unwrap();
@@ -759,11 +759,11 @@ fn complete_flag_contexts_and_every_other_tag_payload() {
             assert!(!hidden_passes(&flag), "{id}");
             assert_eq!(emoji(&flag), [0..4], "{id}");
             assert_eq!(
-                refusals(&flag, RuleId::TAG_PAYLOADS_V1),
+                refusals(&flag, RuleId::TAG_PAYLOADS),
                 [(4..flag.len() - 4, MatchKind::TagPayload)],
                 "{id}"
             );
-            let inv = refusals(&flag, RuleId::INVISIBLES_V1);
+            let inv = refusals(&flag, RuleId::INVISIBLES);
             assert!(
                 inv.iter()
                     .any(|(span, kind)| *span == (4..flag.len() - 4)
@@ -798,7 +798,7 @@ fn complete_flag_contexts_and_every_other_tag_payload() {
     ] {
         let encoded = tag(payload);
         let input = format!("{before}{encoded}{after}");
-        let refused = refused(checked(input.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL).unwrap());
+        let refused = refused(checked(input.as_bytes(), RuleId::TAG_PAYLOADS, FULL).unwrap());
         let extra = usize::from(after == "\u{E007E}") * after.len();
         let expected_range = before.len()..before.len() + encoded.len() + extra;
         assert_eq!(refused.at(), CheckPoint::Candidate, "{input:?}");
@@ -811,7 +811,7 @@ fn complete_flag_contexts_and_every_other_tag_payload() {
             causes,
             [(
                 Reason::Rule {
-                    id: RuleId::TAG_PAYLOADS_V1,
+                    id: RuleId::TAG_PAYLOADS,
                     kind: MatchKind::TagPayload,
                 },
                 expected_range
@@ -847,8 +847,8 @@ fn every_registered_variation_pair_and_unlisted_selectors_pass_hidden_content() 
 fn registered_non_emoji_variation_sequences_pass_invisibles_and_detached_marks() {
     let mut sv_count = 0usize;
     let mut punct_count = 0usize;
-    let prose_unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let prose_unrestricted = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -856,19 +856,19 @@ fn registered_non_emoji_variation_sequences_pass_invisibles_and_detached_marks()
     for row in rows(data!("StandardizedVariants.txt")) {
         let s = spelling(row.split_once(';').unwrap().0);
         assert!(
-            refusals(&s, RuleId::INVISIBLES_V1).is_empty(),
+            refusals(&s, RuleId::INVISIBLES).is_empty(),
             "invisibles refused SV row: {row}"
         );
         let first = s.chars().next().unwrap();
-        if Edition::U18_0_2026.unicode().major_category(first) == MajorCategory::Punctuation {
+        if Edition::U18.unicode().major_category(first) == MajorCategory::Punctuation {
             assert!(
-                refusals(&s, RuleId::DETACHED_MARKS_V1).is_empty(),
+                refusals(&s, RuleId::DETACHED_MARKS).is_empty(),
                 "detached-marks refused punctuation SV row: {row}"
             );
             assert_eq!(
                 accepted(prose_unrestricted.admit(s.as_str(), &FULL).unwrap()),
                 s,
-                "unrestricted prose@1 refused punctuation SV row: {row}"
+                "unrestricted prose refused punctuation SV row: {row}"
             );
             punct_count += 1;
         }
@@ -881,38 +881,38 @@ fn registered_non_emoji_variation_sequences_pass_invisibles_and_detached_marks()
     for row in rows(data!("IVD_Sequences.txt")) {
         let s = spelling(row.split_once(';').unwrap().0);
         assert!(
-            refusals(&s, RuleId::INVISIBLES_V1).is_empty(),
+            refusals(&s, RuleId::INVISIBLES).is_empty(),
             "invisibles refused IVD row: {row}"
         );
         ivd_count += 1;
     }
     assert_eq!(ivd_count, 39509);
 
-    assert!(refusals("\u{1000}\u{1031}\u{FE00}", RuleId::INVISIBLES_V1).is_empty());
-    assert!(refusals("\u{1000}\u{1031}\u{FE00}", RuleId::DETACHED_MARKS_V1).is_empty());
+    assert!(refusals("\u{1000}\u{1031}\u{FE00}", RuleId::INVISIBLES).is_empty());
+    assert!(refusals("\u{1000}\u{1031}\u{FE00}", RuleId::DETACHED_MARKS).is_empty());
 
-    assert_eq!(refusals("A\u{FE00}", RuleId::INVISIBLES_V1).len(), 1);
-    assert_eq!(refusals("\u{FE00}", RuleId::INVISIBLES_V1).len(), 1);
+    assert_eq!(refusals("A\u{FE00}", RuleId::INVISIBLES).len(), 1);
+    assert_eq!(refusals("\u{FE00}", RuleId::INVISIBLES).len(), 1);
     assert_eq!(
-        refusals("\u{3402}\u{E0100}\u{E0100}", RuleId::INVISIBLES_V1)
+        refusals("\u{3402}\u{E0100}\u{E0100}", RuleId::INVISIBLES)
             .into_iter()
             .map(|(r, _)| r)
             .collect::<Vec<_>>(),
         [7..11]
     );
     assert_eq!(
-        refusals("\u{3402}\u{0301}\u{E0100}", RuleId::INVISIBLES_V1).len(),
+        refusals("\u{3402}\u{0301}\u{E0100}", RuleId::INVISIBLES).len(),
         1
     );
     assert_eq!(
-        refusals("\u{2018}\u{FE00}\u{0301}", RuleId::DETACHED_MARKS_V1)
+        refusals("\u{2018}\u{FE00}\u{0301}", RuleId::DETACHED_MARKS)
             .into_iter()
             .map(|(r, _)| r)
             .collect::<Vec<_>>(),
         [6..8]
     );
     assert_eq!(
-        refusals("\u{1031}\u{FE00}", RuleId::DETACHED_MARKS_V1).len(),
+        refusals("\u{1031}\u{FE00}", RuleId::DETACHED_MARKS).len(),
         1
     );
 }
@@ -925,7 +925,7 @@ fn emoji_18_rows_and_presentation_pairs() {
         let (hex, status) = row.split_once(';').unwrap();
         let s = spelling(hex);
         assert!(hidden_passes(&s), "{row}");
-        assert!(refusals(&s, RuleId::INVISIBLES_V1).is_empty(), "{row}");
+        assert!(refusals(&s, RuleId::INVISIBLES).is_empty(), "{row}");
         let joiners_and_selectors: Vec<_> = s
             .char_indices()
             .filter(|&(_, c)| matches!(c, '\u{200D}' | '\u{FE0E}' | '\u{FE0F}'))
@@ -933,7 +933,7 @@ fn emoji_18_rows_and_presentation_pairs() {
             .collect();
         if !joiners_and_selectors.is_empty() {
             let extended = format!("{s}\u{0301}");
-            let refused: Vec<_> = refusals(&extended, RuleId::INVISIBLES_V1)
+            let refused: Vec<_> = refusals(&extended, RuleId::INVISIBLES)
                 .into_iter()
                 .map(|(source, _)| source)
                 .collect();
@@ -952,9 +952,9 @@ fn emoji_18_rows_and_presentation_pairs() {
     for row in rows(data!("emoji-variation-sequences.txt")) {
         let (hex, style) = row.split_once(';').unwrap();
         let s = spelling(hex);
-        assert!(refusals(&s, RuleId::INVISIBLES_V1).is_empty(), "{row}");
+        assert!(refusals(&s, RuleId::INVISIBLES).is_empty(), "{row}");
         let extended = format!("{s}\u{0301}");
-        let refused: Vec<_> = refusals(&extended, RuleId::INVISIBLES_V1)
+        let refused: Vec<_> = refusals(&extended, RuleId::INVISIBLES)
             .into_iter()
             .map(|(source, _)| source)
             .collect();
@@ -978,26 +978,26 @@ fn emoji_18_rows_and_presentation_pairs() {
 #[test]
 fn emoji_repair_is_rejected_by_builder() {
     assert_eq!(
-        PolicyBuilder::new(Edition::U18_0_2026)
+        PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
-            .action(RuleId::EMOJI_V1, Action::Repair)
+            .action(RuleId::EMOJI, Action::Repair)
             .build()
             .unwrap_err(),
-        BuildError::NoRepair(RuleId::EMOJI_V1)
+        BuildError::NoRepair(RuleId::EMOJI)
     );
 }
 
 #[test]
 fn nfc_lines_and_count_units() {
     let input = "\u{1100}\u{1161} e\u{301} \u{16D63}\u{16D68} \u{0344}";
-    let normalized = accepted(edited(input, RuleId::NON_NFC_V1, FULL).unwrap());
+    let normalized = accepted(edited(input, RuleId::NON_NFC, FULL).unwrap());
     assert_eq!(normalized, "가 é \u{16D6A} \u{0308}\u{0301}");
     assert_eq!(normalized, input.nfc().collect::<String>());
     assert_eq!(
-        accepted(edited(&normalized, RuleId::NON_NFC_V1, FULL).unwrap()),
+        accepted(edited(&normalized, RuleId::NON_NFC, FULL).unwrap()),
         normalized
     );
-    let refused_spans: Vec<_> = refusals(input, RuleId::NON_NFC_V1)
+    let refused_spans: Vec<_> = refusals(input, RuleId::NON_NFC)
         .into_iter()
         .map(|(range, _)| &input[range])
         .collect();
@@ -1011,19 +1011,19 @@ fn nfc_lines_and_count_units() {
         ]
     );
     assert!(matches!(
-        checked(normalized.as_bytes(), RuleId::NON_NFC_V1, FULL).unwrap(),
+        checked(normalized.as_bytes(), RuleId::NON_NFC, FULL).unwrap(),
         Admission::Pass(_)
     ));
     assert!(matches!(
-        checked("\u{0301}".as_bytes(), RuleId::NON_NFC_V1, FULL).unwrap(),
+        checked("\u{0301}".as_bytes(), RuleId::NON_NFC, FULL).unwrap(),
         Admission::Pass(_)
     ));
 
     let input = "\r\n\ra\n\x0B\x0C\u{0085}\u{2028}\u{2029}";
     for (rule, expected) in [
-        (RuleId::CR_V1, vec![0..2, 2..3]),
+        (RuleId::CR, vec![0..2, 2..3]),
         (
-            RuleId::LINE_BREAKS_V1,
+            RuleId::LINE_BREAKS,
             vec![0..2, 2..3, 4..5, 5..6, 6..7, 7..9, 9..12, 12..15],
         ),
     ] {
@@ -1042,11 +1042,11 @@ fn nfc_lines_and_count_units() {
             .collect();
         assert_eq!(breaks, expected);
     }
-    let lf = accepted(edited(input, RuleId::CR_V1, FULL).unwrap());
+    let lf = accepted(edited(input, RuleId::CR, FULL).unwrap());
     assert_eq!(lf, "\n\na\n\x0B\x0C\u{0085}\u{2028}\u{2029}");
-    assert_eq!(accepted(edited(&lf, RuleId::CR_V1, FULL).unwrap()), lf);
+    assert_eq!(accepted(edited(&lf, RuleId::CR, FULL).unwrap()), lf);
     assert!(matches!(
-        checked(lf.as_bytes(), RuleId::CR_V1, FULL).unwrap(),
+        checked(lf.as_bytes(), RuleId::CR, FULL).unwrap(),
         Admission::Pass(_)
     ));
     let inspection = complete(Input::str("👩\u{200D}🔬"), FeatureSelection::PROPERTIES);
@@ -1061,7 +1061,7 @@ fn nfc_lines_and_count_units() {
         (11, 3, 5, 1)
     );
     assert_eq!(counts.unicode_version, "18.0.0");
-    assert_eq!(inspection.edition(), Edition::U18_0_2026);
+    assert_eq!(inspection.edition(), Edition::U18);
     let counts = *complete(Input::str(""), FeatureSelection::PROPERTIES).counts();
     assert_eq!(
         (
@@ -1084,12 +1084,12 @@ fn normalization_budgets_cover_alternating_classes_and_decomposition() {
         ),
         ("\u{0344}".repeat(1024), "\u{0308}\u{0301}".repeat(1024)),
     ] {
-        let full = edited(&input, RuleId::NON_NFC_V1, FULL).unwrap();
+        let full = edited(&input, RuleId::NON_NFC, FULL).unwrap();
         assert_eq!(accepted(full.clone()), normalized);
 
         // The smallest storage cap that completes gives the full result; one byte less refuses.
         let with_storage =
-            |storage| edited(&input, RuleId::NON_NFC_V1, FULL.with_storage_bytes(storage));
+            |storage| edited(&input, RuleId::NON_NFC, FULL.with_storage_bytes(storage));
         let (mut low, mut high) = (0, FULL.storage_bytes());
         while low < high {
             let mid = low + (high - low) / 2;
@@ -1112,7 +1112,7 @@ fn normalization_budgets_cover_alternating_classes_and_decomposition() {
         // The output cap bounds the normalized text before it is materialized.
         let limit = normalized.len() as u64 - 1;
         assert_eq!(
-            edited(&input, RuleId::NON_NFC_V1, FULL.with_output_bytes(limit)),
+            edited(&input, RuleId::NON_NFC, FULL.with_output_bytes(limit)),
             Err(OperationError::Capacity {
                 resource: Resource::Output,
                 limit,
@@ -1130,7 +1130,7 @@ fn a_single_cluster_passes_a_grapheme_limit_but_not_a_byte_limit() {
         (12288, 4096, 1)
     );
 
-    let limit = PolicyBuilder::new(Edition::U18_0_2026)
+    let limit = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .limit(
             Unit::Graphemes,
@@ -1185,7 +1185,7 @@ fn surrogate_encodings_are_invalid_utf8() {
         };
         assert_eq!(failure.kind(), EncodingErrorKind::InvalidUtf8);
         assert_eq!(
-            invalid_encoding(bytes, RuleId::CONTROLS_V1),
+            invalid_encoding(bytes, RuleId::CONTROLS),
             (EncodingErrorKind::InvalidUtf8, failure.location())
         );
     }
@@ -1268,11 +1268,11 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
                 Err(too_large)
             );
             for rule in [
-                RuleId::TAG_PAYLOADS_V1,
-                RuleId::EMOJI_V1,
-                RuleId::NON_NFC_V1,
-                RuleId::CR_V1,
-                RuleId::LINE_BREAKS_V1,
+                RuleId::TAG_PAYLOADS,
+                RuleId::EMOJI,
+                RuleId::NON_NFC,
+                RuleId::CR,
+                RuleId::LINE_BREAKS,
             ] {
                 assert_eq!(
                     checked(text.as_bytes(), rule, options).err(),
@@ -1297,7 +1297,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
         Ok(InspectionOutcome::InvalidEncoding(failure, _)) if failure.kind() == EncodingErrorKind::InvalidUtf8
     ));
     assert_eq!(
-        invalid_encoding(overlong, RuleId::CONTROLS_V1).0,
+        invalid_encoding(overlong, RuleId::CONTROLS).0,
         EncodingErrorKind::InvalidUtf8
     );
 
@@ -1314,7 +1314,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     assert!(emoji(&separated).is_empty());
     // Ingress fails first, so the refusal reports the invalid byte and no emoji match.
     assert_eq!(
-        invalid_encoding(&split, RuleId::EMOJI_V1),
+        invalid_encoding(&split, RuleId::EMOJI),
         (EncodingErrorKind::InvalidUtf8, 4..5)
     );
 
@@ -1323,9 +1323,9 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     // counts both.
     let encoded = format!("{} {}", tag("secret"), tag("hidden"));
     let input = Input::utf8_bytes(encoded.as_bytes());
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
+        .action(RuleId::TAG_PAYLOADS, Action::Reject)
         .build()
         .unwrap();
     let plain = refused(profile.admit(input, &FULL).unwrap());
@@ -1340,10 +1340,10 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
         kept.diagnostic().map(Diagnostic::text),
         Some(encoded.as_str())
     );
-    let features = FeatureSelection::PROPERTIES.with_rule(RuleId::TAG_PAYLOADS_V1);
+    let features = FeatureSelection::PROPERTIES.with_rule(RuleId::TAG_PAYLOADS);
     let every = complete(input, features);
     for spans in [0, 1] {
-        let request = InspectionRequest::new(Edition::U18_0_2026)
+        let request = InspectionRequest::new(Edition::U18)
             .unwrap()
             .features(features)
             .detail(DetailRequest::NONE.occurrences(usize::MAX, spans));
@@ -1361,7 +1361,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
 
     for (input, limit) in [("é", 0), ("\u{0344}", 3)] {
         assert_eq!(
-            edited(input, RuleId::NON_NFC_V1, FULL.with_output_bytes(limit)),
+            edited(input, RuleId::NON_NFC, FULL.with_output_bytes(limit)),
             Err(OperationError::Capacity {
                 resource: Resource::Output,
                 limit,

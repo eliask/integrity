@@ -36,12 +36,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 EDITION_1 = ROOT / "bounded-unicode/tools/ucd-18.0.0"
-FIXTURE_ID = "u18.0.0-e18.0-cldr49-r99"
+FIXTURE_ID = "u18r99"
 
 # The declared delta: (file, text that must occur exactly once, replacement). Each witness is
 # one of the differences the edition matrix checks.
 DELTA = (
-    # U+0430 CYRILLIC SMALL LETTER A gains Latin in Script_Extensions: mixed-script-words@1
+    # U+0430 CYRILLIC SMALL LETTER A gains Latin in Script_Extensions: mixed-script-words
     # no longer finds a Latin word with it mixed, and its script value becomes Cyrillic+Latin.
     (
         "ScriptExtensions.txt",
@@ -49,8 +49,8 @@ DELTA = (
         "0309          ; Latn Tfng                      # Mn      COMBINING HOOK ABOVE\n"
         "0430          ; Cyrl Latn                      # Ll      CYRILLIC SMALL LETTER A\n",
     ),
-    # Unassigned U+A7DE becomes a Latin lowercase letter: unassigned@1 stops matching it, the
-    # latin-text@1 pack admits it, and it gets a name, a category and a script.
+    # Unassigned U+A7DE becomes a Latin lowercase letter: unassigned stops matching it, the
+    # latin-text pack admits it, and it gets a name, a category and a script.
     (
         "UnicodeData.txt",
         "A7DD;LATIN CAPITAL LETTER CLOSED OMEGA;Lu;0;L;;;;;N;;;;0277;\n",

@@ -12,7 +12,7 @@
 //! [`Vocabulary::feature_digest`] identifies the exact vocabulary, so a consumer trained on one
 //! edition's features cannot silently read another's.
 //!
-//! [`review`] classifies what deserves a reader's attention in a text: the `review@1` warning
+//! [`review`] classifies what deserves a reader's attention in a text: the `review` warning
 //! classification that the command's default inspection, the debugger and the extension share.
 
 use std::collections::BinaryHeap;
@@ -73,7 +73,7 @@ pub enum FeatureKind {
     Rule(RuleId),
     /// Completed matches of the repertoire matcher with exactly this pack selected.
     Repertoire(PackId),
-    /// Format or default-ignorable scalars that `invisibles@1` passes because of their context.
+    /// Format or default-ignorable scalars that `invisibles` passes because of their context.
     InvisiblesExemption(InvisibleExemption),
 }
 
@@ -124,21 +124,21 @@ impl FeatureKind {
     }
 }
 
-/// The stable identifier of a feature, such as `prop/gc/Cf@1`, `script/scx/Thai@1`,
-/// `rule/invisibles@1` or `exempt/invisibles@1/joining-zwnj`.
+/// The stable identifier of a feature, such as `prop/gc/Cf`, `script/scx/Thai`,
+/// `rule/invisibles` or `exempt/invisibles/joining-zwnj`.
 impl fmt::Display for FeatureKind {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::GeneralCategory(gc) => write!(out, "prop/gc/{}@1", gc.code()),
+            Self::GeneralCategory(gc) => write!(out, "prop/gc/{}", gc.code()),
             Self::Class(class) => out.write_str(class_feature_id(class).unwrap_or(class.name())),
-            Self::Script(script) => write!(out, "script/sc/{}@1", script.code()),
-            Self::ScriptExtension(script) => write!(out, "script/scx/{}@1", script.code()),
+            Self::Script(script) => write!(out, "script/sc/{}", script.code()),
+            Self::ScriptExtension(script) => write!(out, "script/scx/{}", script.code()),
             Self::Rule(rule) => write!(out, "rule/{}", rule.as_str()),
             Self::Repertoire(pack) => write!(out, "repertoire/{}", pack.as_str()),
             Self::InvisiblesExemption(exemption) => write!(
                 out,
                 "exempt/{}/{}",
-                RuleId::INVISIBLES_V1.as_str(),
+                RuleId::INVISIBLES.as_str(),
                 exemption.id()
             ),
         }
@@ -147,19 +147,19 @@ impl fmt::Display for FeatureKind {
 
 /// The identifier of a class feature, or `None` for a class that equals a `General_Category`
 /// value (`Cc`, `Cf`, `Co`) or is derived from two features. `Class::Unassigned` is `Cn` without
-/// noncharacters: `prop/gc/Cn@1` minus `prop/Noncharacter_Code_Point@1`.
+/// noncharacters: `prop/gc/Cn` minus `prop/Noncharacter_Code_Point`.
 const fn class_feature_id(class: Class) -> Option<&'static str> {
     match class {
         Class::Control | Class::Format | Class::PrivateUse | Class::Unassigned => None,
-        Class::Noncharacter => Some("prop/Noncharacter_Code_Point@1"),
-        Class::WhiteSpace => Some("prop/White_Space@1"),
-        Class::BidiControl => Some("prop/Bidi_Control@1"),
-        Class::JoinControl => Some("prop/Join_Control@1"),
-        Class::VariationSelector => Some("prop/Variation_Selector@1"),
-        Class::DefaultIgnorable => Some("prop/Default_Ignorable_Code_Point@1"),
-        Class::TagPayload => Some("scalar/tag-payload@1"),
-        Class::LanguageTag => Some("scalar/language-tag@1"),
-        Class::CancelTag => Some("scalar/cancel-tag@1"),
+        Class::Noncharacter => Some("prop/Noncharacter_Code_Point"),
+        Class::WhiteSpace => Some("prop/White_Space"),
+        Class::BidiControl => Some("prop/Bidi_Control"),
+        Class::JoinControl => Some("prop/Join_Control"),
+        Class::VariationSelector => Some("prop/Variation_Selector"),
+        Class::DefaultIgnorable => Some("prop/Default_Ignorable_Code_Point"),
+        Class::TagPayload => Some("scalar/tag-payload"),
+        Class::LanguageTag => Some("scalar/language-tag"),
+        Class::CancelTag => Some("scalar/cancel-tag"),
     }
 }
 
@@ -190,7 +190,7 @@ pub struct Feature {
 }
 
 impl Feature {
-    /// Stable identifier, such as `prop/gc/Cf@1`, `script/scx/Thai@1` or `rule/invisibles@1`.
+    /// Stable identifier, such as `prop/gc/Cf`, `script/scx/Thai` or `rule/invisibles`.
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -267,7 +267,7 @@ impl Vocabulary {
                 });
             }
         }
-        if let Err(error) = check_rule_feature(RuleId::INVISIBLES_V1) {
+        if let Err(error) = check_rule_feature(RuleId::INVISIBLES) {
             for exemption in InvisibleExemption::ALL {
                 unavailable.push(UnavailableFeature {
                     id: FeatureKind::InvisiblesExemption(exemption).to_string(),
@@ -347,7 +347,7 @@ impl FeatureSelection {
         packs: false,
     };
 
-    /// Also count `rule`'s matches, and for `invisibles@1` its exemptions.
+    /// Also count `rule`'s matches, and for `invisibles` its exemptions.
     #[must_use]
     pub fn with_rule(mut self, rule: RuleId) -> Self {
         if let Some(slot) = self.rules.get_mut(rule.index()) {
@@ -378,7 +378,7 @@ impl FeatureSelection {
         match kind {
             FeatureKind::Rule(rule) => self.has_rule(rule),
             FeatureKind::Repertoire(_) => self.packs,
-            FeatureKind::InvisiblesExemption(_) => self.has_rule(RuleId::INVISIBLES_V1),
+            FeatureKind::InvisiblesExemption(_) => self.has_rule(RuleId::INVISIBLES),
             _ => true,
         }
     }
@@ -818,7 +818,7 @@ impl Layout {
             }
         }
         let mut exemptions = [None; InvisibleExemption::ALL.len()];
-        if check_rule_feature(RuleId::INVISIBLES_V1).is_ok() {
+        if check_rule_feature(RuleId::INVISIBLES).is_ok() {
             for exemption in InvisibleExemption::ALL {
                 if let Some(slot) = exemptions.get_mut(exemption.index()) {
                     *slot = Some(len);
@@ -1126,7 +1126,7 @@ struct Occurrences {
 }
 
 /// A kept occurrence, ordered by its feature's place in the vocabulary and then by when its
-/// matcher reported it. Each matcher reports in text order, but `invisibles@1` reports the
+/// matcher reported it. Each matcher reports in text order, but `invisibles` reports the
 /// exemptions, which come last in the vocabulary, during its own run.
 struct Kept {
     feature: usize,
@@ -1397,7 +1397,7 @@ fn manifest_json(
                 ("digest", string(edition.digest())),
             ]),
         ),
-        ("semantics", string("core@1")),
+        ("semantics", string("core")),
         ("stage", string("decoded-original")),
         ("ingress", string("strict")),
         ("span_unit", string("utf8-bytes")),

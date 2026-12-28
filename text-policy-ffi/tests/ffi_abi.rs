@@ -9,8 +9,8 @@ use std::ptr;
 
 use text_policy_ffi::*;
 
-const EDITION: &str = "u18.0.0-e18.0-cldr49-r1";
-const EDITION_DIGEST: &str = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded";
+const EDITION: &str = "u18";
+const EDITION_DIGEST: &str = "07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a";
 
 /// One builder call.
 #[derive(Clone, Copy)]
@@ -23,8 +23,8 @@ enum Set<'a> {
     Bom(TpBom),
 }
 
-/// `prose@1` with any character, stripping an encoded signature.
-const PROSE_STRIP: &[Set<'static>] = &[Set::Preset("prose@1"), Set::Any, Set::Bom(TP_BOM_STRIP)];
+/// `prose` with any character, stripping an encoded signature.
+const PROSE_STRIP: &[Set<'static>] = &[Set::Preset("prose"), Set::Any, Set::Bom(TP_BOM_STRIP)];
 
 fn apply(builder: *mut TpPolicyBuilder, set: Set<'_>) -> TpStatus {
     // SAFETY: `builder` is null or live, and every ID outlives the call.
@@ -458,7 +458,7 @@ fn abi_version_and_null_fail_closed_defaults() {
 
     // Zeroed caps admit only the empty input and inspect nothing, and a zeroed request counts
     // properties only.
-    let policy = build(&[Set::Preset("prose@1"), Set::Any]);
+    let policy = build(&[Set::Preset("prose"), Set::Any]);
     let zero = tp_options_t::default();
     let (status, empty) = admit_bytes(policy, TP_ENCODING_UTF8, &[], &zero, false);
     assert_eq!(status, TP_STATUS_OK);
@@ -546,7 +546,7 @@ fn editions_json_and_buffer_too_small_sizing() {
 
 #[test]
 fn the_builder_refuses_unknown_ids_and_constants_and_stays_unchanged() {
-    let absent = "u99.0.0-e99.0-cldr99-r1";
+    let absent = "u99";
     let mut none: *mut TpPolicyBuilder = ptr::null_mut();
     // SAFETY: Null and unknown arguments are rejected before any read or write through them.
     unsafe {
@@ -565,10 +565,10 @@ fn the_builder_refuses_unknown_ids_and_constants_and_stays_unchanged() {
         );
     }
     for set in [
-        Set::Preset("prose@1"),
-        Set::Action("emoji@1", TP_ACTION_REJECT),
+        Set::Preset("prose"),
+        Set::Action("emoji", TP_ACTION_REJECT),
         Set::Any,
-        Set::Pack("latin-text@1"),
+        Set::Pack("latin-text"),
         Set::Limit(TP_UNIT_BYTES, None, Some(1)),
         Set::Bom(TP_BOM_TEXT),
     ] {
@@ -587,11 +587,11 @@ fn the_builder_refuses_unknown_ids_and_constants_and_stays_unchanged() {
             "this build does not know that preset ID",
         ),
         (
-            Set::Action("emoij@1", TP_ACTION_REJECT),
+            Set::Action("emoij", TP_ACTION_REJECT),
             "this build does not know that rule ID",
         ),
         (
-            Set::Pack("klingon@1"),
+            Set::Pack("klingon"),
             "this build does not know that pack ID",
         ),
     ] {
@@ -599,9 +599,9 @@ fn the_builder_refuses_unknown_ids_and_constants_and_stays_unchanged() {
         assert_eq!(builder_message(builder), message);
     }
     for (set, message) in [
-        (Set::Action("emoji@1", 0), "0 is not a tp_action_t constant"),
+        (Set::Action("emoji", 0), "0 is not a tp_action_t constant"),
         (
-            Set::Action("emoji@1", TP_ACTION_REPAIR + 1),
+            Set::Action("emoji", TP_ACTION_REPAIR + 1),
             "4 is not a tp_action_t constant",
         ),
         (
@@ -656,8 +656,8 @@ fn a_setting_that_makes_no_policy_is_refused_at_its_call() {
     // Each of these makes no policy even alone, so the setter refuses it and says why.
     let refused = [
         (
-            Set::Action("emoji@1", TP_ACTION_REPAIR),
-            "emoji@1 has no repair",
+            Set::Action("emoji", TP_ACTION_REPAIR),
+            "emoji has no repair",
         ),
         (
             Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(2)),
@@ -686,8 +686,8 @@ fn a_setting_that_makes_no_policy_is_refused_at_its_call() {
 
     // A builder starts with every character allowed.
     assert_eq!(
-        pinned_of(&[Set::Preset("prose@1")]),
-        pinned_of(&[Set::Preset("prose@1"), Set::Any])
+        pinned_of(&[Set::Preset("prose")]),
+        pinned_of(&[Set::Preset("prose"), Set::Any])
     );
     // SAFETY: Null arguments are rejected before any read or write through them.
     unsafe {
@@ -718,11 +718,11 @@ fn a_setting_that_makes_no_policy_is_refused_at_its_call() {
 #[test]
 fn a_built_policy_round_trips_through_its_pinned_string() {
     let settings = [
-        Set::Preset("prose@1"),
-        Set::Action("emoji@1", TP_ACTION_REJECT),
-        Set::Action("line-end-whitespace@1", TP_ACTION_PERMIT),
-        Set::Pack("latin-text@1"),
-        Set::Pack("greek-text@1"),
+        Set::Preset("prose"),
+        Set::Action("emoji", TP_ACTION_REJECT),
+        Set::Action("line-end-whitespace", TP_ACTION_PERMIT),
+        Set::Pack("latin-text"),
+        Set::Pack("greek-text"),
         Set::Limit(TP_UNIT_GRAPHEMES, None, Some(80)),
         Set::Limit(TP_UNIT_BYTES, Some(0), None),
         Set::Bom(TP_BOM_STRIP),
@@ -732,12 +732,12 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
     assert_eq!(
         text.rsplit_once(':').map(|(body, _)| body),
         Some(
-            "tp1:u18.0.0-e18.0-cldr49-r1:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,\
-             bytes=0..,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,\
-             emoji@1=reject,excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,\
-             non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,\
-             paste-debris@1=repair,\
-             private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject"
+            "tp1:u18:greek-text+latin-text:bidi-controls=reject,bom=strip,\
+             bytes=0..,controls-except-lf=reject,cr=repair,detached-marks=reject,\
+             emoji=reject,excessive-marks=reject,graphemes=..80,invisibles=reject,\
+             non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,\
+             paste-debris=repair,\
+             private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject"
         )
     );
     let (status, parsed, message, error) = parse(&text);
@@ -755,12 +755,12 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
                 Set::Limit(TP_UNIT_GRAPHEMES, None, None),
                 Set::Limit(TP_UNIT_BYTES, None, None),
                 Set::Bom(TP_BOM_TEXT),
-                Set::Preset("prose@1"),
+                Set::Preset("prose"),
             ],
         ]
         .concat(),
     );
-    let plain = build(&[Set::Preset("prose@1"), Set::Any]);
+    let plain = build(&[Set::Preset("prose"), Set::Any]);
     assert_eq!(pinned(undone), pinned(plain));
     // SAFETY: Each handle came from this test and is freed once.
     unsafe {
@@ -779,10 +779,10 @@ fn policy_builder_refuse_hidden_deletions_turns_hidden_deletions_into_rejections
         TP_STATUS_INVALID_ARGUMENT
     );
     let mut builder: *mut TpPolicyBuilder = ptr::null_mut();
-    let edition = b"u18.0.0-e18.0-cldr49-r1";
-    let prose = b"prose@1";
-    let label = b"label@1";
-    let soft_hyphens = b"soft-hyphens@1";
+    let edition = b"u18";
+    let prose = b"prose";
+    let label = b"label";
+    let soft_hyphens = b"soft-hyphens";
     let options = options_for(128);
     // SAFETY: Every pointer is valid for its length and every handle is freed once.
     unsafe {
@@ -804,11 +804,11 @@ fn policy_builder_refuse_hidden_deletions_turns_hidden_deletions_into_rejections
             TP_STATUS_OK
         );
         let prose_pin = pinned(strict_prose);
-        assert!(prose_pin.contains("paste-debris@1=reject"), "{prose_pin}");
-        assert!(prose_pin.contains("non-nfc@1=repair"), "{prose_pin}");
-        assert!(prose_pin.contains("cr@1=repair"), "{prose_pin}");
+        assert!(prose_pin.contains("paste-debris=reject"), "{prose_pin}");
+        assert!(prose_pin.contains("non-nfc=repair"), "{prose_pin}");
+        assert!(prose_pin.contains("cr=repair"), "{prose_pin}");
         assert!(
-            prose_pin.contains("line-end-whitespace@1=repair"),
+            prose_pin.contains("line-end-whitespace=repair"),
             "{prose_pin}"
         );
 
@@ -826,14 +826,11 @@ fn policy_builder_refuse_hidden_deletions_turns_hidden_deletions_into_rejections
             TP_STATUS_OK
         );
         let label_pin = pinned(strict_label);
-        assert!(label_pin.contains("paste-debris@1=reject"), "{label_pin}");
-        assert!(label_pin.contains("soft-hyphens@1=reject"), "{label_pin}");
-        assert!(label_pin.contains("word-joiners@1=reject"), "{label_pin}");
-        assert!(label_pin.contains("space-variants@1=repair"), "{label_pin}");
-        assert!(
-            label_pin.contains("hyphen-variants@1=repair"),
-            "{label_pin}"
-        );
+        assert!(label_pin.contains("paste-debris=reject"), "{label_pin}");
+        assert!(label_pin.contains("soft-hyphens=reject"), "{label_pin}");
+        assert!(label_pin.contains("word-joiners=reject"), "{label_pin}");
+        assert!(label_pin.contains("space-variants=repair"), "{label_pin}");
+        assert!(label_pin.contains("hyphen-variants=repair"), "{label_pin}");
 
         let section = "12\u{2009}b\u{00A7}".as_bytes();
         let mut adm_ok: *mut TpAdmission = ptr::null_mut();
@@ -886,11 +883,11 @@ fn policy_builder_refuse_hidden_deletions_turns_hidden_deletions_into_rejections
         );
         let keep_shy_pin = pinned(keep_shy);
         assert!(
-            keep_shy_pin.contains("soft-hyphens@1=repair"),
+            keep_shy_pin.contains("soft-hyphens=repair"),
             "{keep_shy_pin}"
         );
         assert!(
-            keep_shy_pin.contains("paste-debris@1=reject"),
+            keep_shy_pin.contains("paste-debris=reject"),
             "{keep_shy_pin}"
         );
         tp_policy_free(strict_prose);
@@ -925,7 +922,7 @@ fn a_pass_gives_its_text_and_record_and_owns_both() {
         "{\"counts\":{\"bytes\":8,\"graphemes\":7,\"scalars\":7,\"utf16_units\":7},\
          \"ingress\":{\"consumed_signature\":[0,3],\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\
          \"repairs\":[{\"before\":[0,3],\"replacement\":\"\u{e9}\",\
-         \"rule\":\"non-nfc@1\",\"source\":{\"kind\":\"exact\",\"span\":[3,6]},\"surviving\":[0,2]}]}"
+         \"rule\":\"non-nfc\",\"source\":{\"kind\":\"exact\",\"span\":[3,6]},\"surviving\":[0,2]}]}"
     );
 
     // The JSON writer checks its arguments and writes nothing into a short buffer.
@@ -1006,7 +1003,7 @@ fn native_utf16_refusals_are_located_in_code_units() {
          \"kind\":\"invalid_encoding\"}}],\"total\":1,\"truncated\":false}}"
     );
 
-    // An embedded NUL: prose@1 refuses it at its unit, and a policy without rules keeps it.
+    // An embedded NUL: prose refuses it at its unit, and a policy without rules keeps it.
     let nul = [0x0061, 0x0000, 0x0062];
     let (status, refused) = admit_units(prose, &nul, &options, true);
     assert_eq!(status, TP_STATUS_OK);
@@ -1015,7 +1012,7 @@ fn native_utf16_refusals_are_located_in_code_units() {
         json.contains(
             "{\"at\":{\"stage\":\"candidate\"},\"location\":{\"kind\":\"exact\",\"span\":[1,2]},\
              \"reason\":{\"kind\":\"rule\",\"match\":{\"classes\":[\"Cc\"],\"kind\":\"scalar\",\
-             \"name\":\"NULL\",\"scalar\":0},\"rule\":\"controls-except-lf@1\"}}"
+             \"name\":\"NULL\",\"scalar\":0},\"rule\":\"controls-except-lf\"}}"
         ),
         "{json}"
     );
@@ -1097,7 +1094,7 @@ fn native_utf16_refusals_are_located_in_code_units() {
 fn limits_and_repair_conflicts_are_violations_of_their_stage() {
     let policy = build(&[
         Set::Any,
-        Set::Action("line-end-whitespace@1", TP_ACTION_REPAIR),
+        Set::Action("line-end-whitespace", TP_ACTION_REPAIR),
         Set::Limit(TP_UNIT_BYTES, Some(2), Some(4)),
         Set::Limit(TP_UNIT_SCALARS, None, Some(5)),
     ]);
@@ -1130,12 +1127,12 @@ fn limits_and_repair_conflicts_are_violations_of_their_stage() {
     let (_, conflict) = admit_text(policy, "a \u{301}", true);
     assert_eq!(
         conflict,
-        "{\"at\":{\"rule\":\"line-end-whitespace@1\",\"stage\":\"repair\"},\"counts\":[{\"count\":1,\
-         \"subject\":{\"kind\":\"rule\",\"rule\":\"line-end-whitespace@1\"}}],\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\"violations\":\
-         {\"items\":[{\"at\":{\"rule\":\"line-end-whitespace@1\",\"stage\":\"repair\"},\"location\":\
+        "{\"at\":{\"rule\":\"line-end-whitespace\",\"stage\":\"repair\"},\"counts\":[{\"count\":1,\
+         \"subject\":{\"kind\":\"rule\",\"rule\":\"line-end-whitespace\"}}],\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\"violations\":\
+         {\"items\":[{\"at\":{\"rule\":\"line-end-whitespace\",\"stage\":\"repair\"},\"location\":\
          {\"kind\":\"disjoint\",\"spans\":[[0,1],[2,4]]},\"reason\":{\"cause\":\
          \"changes_grapheme_segmentation\",\"kind\":\"repair_conflict\",\"rule\":\
-         \"line-end-whitespace@1\"}}],\"total\":1,\"truncated\":false}}"
+         \"line-end-whitespace\"}}],\"total\":1,\"truncated\":false}}"
     );
     // SAFETY: Freed once.
     unsafe { tp_policy_free(policy) };
@@ -1162,8 +1159,8 @@ fn limits_and_repair_conflicts_are_violations_of_their_stage() {
 
 const SPACES_AND_DIRECTION: [Set<'static>; 3] = [
     Set::Any,
-    Set::Action("bidi-controls@1", TP_ACTION_REJECT),
-    Set::Action("space-variants@1", TP_ACTION_REJECT),
+    Set::Action("bidi-controls", TP_ACTION_REJECT),
+    Set::Action("space-variants", TP_ACTION_REJECT),
 ];
 
 #[test]
@@ -1179,21 +1176,13 @@ fn a_refusal_lists_its_violations_in_order_and_names_their_characters() {
             span[0], span[1]
         )
     };
-    let nbsp = |at| {
-        scalar(
-            at,
-            "White_Space",
-            "NO-BREAK SPACE",
-            0xA0,
-            "space-variants@1",
-        )
-    };
+    let nbsp = |at| scalar(at, "White_Space", "NO-BREAK SPACE", 0xA0, "space-variants");
     assert_eq!(
         json,
         format!(
             "{{\"at\":{{\"stage\":\"candidate\"}},\"counts\":[{{\"count\":1,\"subject\":{{\"kind\":\
-             \"rule\",\"rule\":\"bidi-controls@1\"}}}},{{\"count\":2,\"subject\":{{\"kind\":\"rule\",\
-             \"rule\":\"space-variants@1\"}}}}],\"diagnostic\":{{\"at\":{{\"stage\":\"candidate\"}},\
+             \"rule\",\"rule\":\"bidi-controls\"}}}},{{\"count\":2,\"subject\":{{\"kind\":\"rule\",\
+             \"rule\":\"space-variants\"}}}}],\"diagnostic\":{{\"at\":{{\"stage\":\"candidate\"}},\
              \"text\":\"a\\u00a0b\\u00a0c\\u202ed\"}},\"ingress\":{{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"}},\"violations\":{{\"items\":[{},{},{}],\"total\":3,\
              \"truncated\":false}}}}",
             nbsp([1, 3]),
@@ -1203,7 +1192,7 @@ fn a_refusal_lists_its_violations_in_order_and_names_their_characters() {
                 "Cf\",\"Bidi_Control\",\"Default_Ignorable_Code_Point",
                 "RIGHT-TO-LEFT OVERRIDE",
                 0x202E,
-                "bidi-controls@1"
+                "bidi-controls"
             ),
         )
     );
@@ -1231,7 +1220,7 @@ fn a_refusal_lists_its_violations_in_order_and_names_their_characters() {
     );
     assert!(
         truncated.contains(
-            "{\"count\":100,\"subject\":{\"kind\":\"rule\",\"rule\":\"space-variants@1\"}}"
+            "{\"count\":100,\"subject\":{\"kind\":\"rule\",\"rule\":\"space-variants\"}}"
         )
     );
     // SAFETY: Freed once.
@@ -1240,14 +1229,14 @@ fn a_refusal_lists_its_violations_in_order_and_names_their_characters() {
     // A styled character gives its compatibility tag.
     let styled = build(&[
         Set::Any,
-        Set::Action("styled-alphanumerics@1", TP_ACTION_REJECT),
+        Set::Action("styled-alphanumerics", TP_ACTION_REJECT),
     ]);
     let (_, squared) = admit_text(styled, "2\u{B2}", false);
     assert!(
         squared.contains(
             "\"location\":{\"kind\":\"exact\",\"span\":[1,3]},\"reason\":{\"kind\":\"rule\",\"match\":\
              {\"kind\":\"styled_compatibility\",\"name\":\"SUPERSCRIPT TWO\",\"scalar\":178,\
-             \"tag\":\"<super>\"},\"rule\":\"styled-alphanumerics@1\"}"
+             \"tag\":\"<super>\"},\"rule\":\"styled-alphanumerics\"}"
         ),
         "{squared}"
     );
@@ -1266,7 +1255,11 @@ fn apply_vector(builder: *mut TpPolicyBuilder, entry: &JcsValue) {
         Some(JcsValue::Array(packs)) => {
             for pack in packs {
                 let pack = pack.as_str().unwrap_or_default();
-                if pack.contains('@') {
+                let is_scalar = pack.contains("..")
+                    || pack.strip_prefix('u').is_some_and(|r| {
+                        !r.is_empty() && r.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                    });
+                if !is_scalar {
                     assert_eq!(apply(builder, Set::Pack(pack)), TP_STATUS_OK, "{pack}");
                 } else {
                     let (lo, hi) = match pack.split_once("..") {
@@ -1614,24 +1607,24 @@ fn with_edition(policy: *const TpPolicy, edition: &str) -> (TpStatus, *mut TpPol
 #[test]
 fn with_edition_builds_the_same_settings_only_under_an_installed_edition() {
     let policy = build(&[
-        Set::Preset("label@1"),
-        Set::Pack("latin-text@1"),
-        Set::Pack("greek-text@1"),
+        Set::Preset("label"),
+        Set::Pack("latin-text"),
+        Set::Pack("greek-text"),
         Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(20)),
         Set::Bom(TP_BOM_STRIP),
     ]);
     let settings = settings_json(policy);
     assert!(
         settings.contains(
-            ",\"bom\":\"strip\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\
+            ",\"bom\":\"strip\",\"edition\":\"u18\",\
              \"limits\":{\"graphemes\":{\"max\":20,\"min\":3}},\
-             \"repertoire\":[\"greek-text@1\",\"latin-text@1\"]}"
+             \"repertoire\":[\"greek-text\",\"latin-text\"]}"
         ),
         "{settings}"
     );
     assert!(parse_json(&settings).is_ok(), "{settings}");
 
-    let absent = "u99.0.0-e99.0-cldr99-r1";
+    let absent = "u99";
     let (status, out, message) = with_edition(policy, absent);
     assert_eq!(status, TP_STATUS_UNSUPPORTED);
     assert!(out.is_null());
@@ -1689,9 +1682,9 @@ fn every_status_has_its_constant_name() {
 #[test]
 fn each_violation_reads_without_json_as_the_record_gives_it() {
     let policy = build(&[
-        Set::Preset("label@1"),
-        Set::Action("paste-debris@1", TP_ACTION_REJECT),
-        Set::Pack("latin-text@1"),
+        Set::Preset("label"),
+        Set::Action("paste-debris", TP_ACTION_REJECT),
+        Set::Pack("latin-text"),
         Set::Limit(TP_UNIT_GRAPHEMES, Some(3), None),
     ]);
     let options = options_for(1024);
@@ -1749,8 +1742,8 @@ fn each_violation_reads_without_json_as_the_record_gives_it() {
     assert_eq!(
         violations,
         [
-            exact(TP_REASON_RULE, "invisibles@1"),
-            exact(TP_REASON_RULE, "paste-debris@1"),
+            exact(TP_REASON_RULE, "invisibles"),
+            exact(TP_REASON_RULE, "paste-debris"),
         ],
         "{json}"
     );
@@ -1845,7 +1838,7 @@ fn each_violation_reads_without_json_as_the_record_gives_it() {
 /// checksum and its bytes.
 #[test]
 fn a_changed_checksum_is_refused_at_its_bytes() {
-    let policy = build(&[Set::Preset("label@1"), Set::Any]);
+    let policy = build(&[Set::Preset("label"), Set::Any]);
     let text = pinned(policy);
     // SAFETY: `policy` came from `build` and is freed once.
     unsafe { tp_policy_free(policy) };
@@ -1907,7 +1900,7 @@ fn inspection_counts_scripts_once_per_script_extensions_value() {
     // Properties only: no rule feature is counted.
     assert!(!units.contains("\"feature\":\"rule/"), "{units}");
     assert!(
-        units.contains("{\"count\":7,\"feature\":\"script/scx/Thai@1\"}"),
+        units.contains("{\"count\":7,\"feature\":\"script/scx/Thai\"}"),
         "{units}"
     );
     assert!(units.contains("\"encoding\":\"utf-16\",\"offset_unit\":\"utf16_units\""));
@@ -1921,7 +1914,7 @@ fn inspection_locates_occurrences_and_characters_in_the_input_units() {
     let [(_, units), (_, bytes)] = inspect_both(text, &DETAILED);
     let zwsp = |span: &str| {
         format!(
-            "{{\"feature\":\"rule/invisibles@1\",\"location\":{{\"kind\":\"exact\",\"span\":{span}}},\
+            "{{\"feature\":\"rule/invisibles\",\"location\":{{\"kind\":\"exact\",\"span\":{span}}},\
              \"match\":{{\"classes\":[\"Cf\",\"Default_Ignorable_Code_Point\"],\"kind\":\"scalar\",\
              \"name\":\"ZERO WIDTH SPACE\",\"scalar\":8203}}}}"
         )
@@ -1937,11 +1930,11 @@ fn inspection_locates_occurrences_and_characters_in_the_input_units() {
         "{units}"
     );
     assert!(
-        units.contains("{\"count\":1,\"feature\":\"rule/invisibles@1\"}"),
+        units.contains("{\"count\":1,\"feature\":\"rule/invisibles\"}"),
         "{units}"
     );
     assert!(
-        units.contains("{\"count\":1,\"feature\":\"rule/emoji@1\"}"),
+        units.contains("{\"count\":1,\"feature\":\"rule/emoji\"}"),
         "{units}"
     );
 
@@ -2029,7 +2022,7 @@ fn inspection_arguments_and_caps_fail_closed() {
             (expected, ptr::null_mut())
         );
     }
-    let absent = "u99.0.0-e99.0-cldr99-r1";
+    let absent = "u99";
     assert_eq!(
         inspect(
             absent,
@@ -2053,7 +2046,7 @@ fn inspection_arguments_and_caps_fail_closed() {
         (TP_STATUS_UNSUPPORTED, ptr::null_mut())
     );
     // A rule this build does not know, a list beside every rule, and a list with no bytes.
-    let unknown = b"controls@1,no-such-rule@1";
+    let unknown = b"controls,no-such-rule";
     let listed = |rules: &[u8], every_rule| tp_inspection_request_t {
         rules: rules.as_ptr(),
         rules_len: rules.len(),
@@ -2062,7 +2055,7 @@ fn inspection_arguments_and_caps_fail_closed() {
     };
     for (rules, expected) in [
         (listed(unknown, 0), TP_STATUS_UNSUPPORTED),
-        (listed(b"controls@1", 1), TP_STATUS_INVALID_ARGUMENT),
+        (listed(b"controls", 1), TP_STATUS_INVALID_ARGUMENT),
         (
             tp_inspection_request_t {
                 rules: ptr::null(),
@@ -2125,7 +2118,7 @@ fn inspection_arguments_and_caps_fail_closed() {
 fn inspection_counts_only_the_rules_and_packs_it_asks_for() {
     // A right-to-left override, a zero width space and a Cyrillic letter.
     let text = "a\u{202E}b\u{200B}c\u{0430}";
-    let rules = b"bidi-controls@1,cr@1";
+    let rules = b"bidi-controls,cr";
     let selected = tp_inspection_request_t {
         rules: rules.as_ptr(),
         rules_len: rules.len(),
@@ -2136,13 +2129,13 @@ fn inspection_counts_only_the_rules_and_packs_it_asks_for() {
     let [(outcome, json), (_, from_bytes)] = inspect_both(text, &selected);
     assert_eq!(outcome, TP_INSPECTION_COMPLETE);
     assert!(
-        json.contains("{\"count\":1,\"feature\":\"rule/bidi-controls@1\"}"),
+        json.contains("{\"count\":1,\"feature\":\"rule/bidi-controls\"}"),
         "{json}"
     );
-    assert!(!json.contains("rule/invisibles@1"), "{json}");
+    assert!(!json.contains("rule/invisibles"), "{json}");
     assert!(!json.contains("repertoire/"), "{json}");
     assert!(
-        json.contains("\"occurrences\":{\"items\":[{\"feature\":\"rule/bidi-controls@1\""),
+        json.contains("\"occurrences\":{\"items\":[{\"feature\":\"rule/bidi-controls\""),
         "{json}"
     );
     assert!(!from_bytes.contains("repertoire/"), "{from_bytes}");
@@ -2152,10 +2145,10 @@ fn inspection_counts_only_the_rules_and_packs_it_asks_for() {
     };
     let [(_, json), _] = inspect_both(text, &packs);
     assert!(
-        json.contains("\"feature\":\"repertoire/latin-text@1\""),
+        json.contains("\"feature\":\"repertoire/latin-text\""),
         "{json}"
     );
-    assert!(!json.contains("rule/invisibles@1"), "{json}");
+    assert!(!json.contains("rule/invisibles"), "{json}");
 }
 
 /// `tp_editions_json` lists exactly the editions a policy can name: a builder starts under each
@@ -2180,7 +2173,7 @@ fn every_listed_edition_builds_a_policy_and_inspects() {
             .and_then(|object| object.get("id"))
             .and_then(JcsValue::as_str)
             .unwrap_or_default();
-        let (status, policy) = build_in(id, &[Set::Preset("prose@1"), Set::Any]);
+        let (status, policy) = build_in(id, &[Set::Preset("prose"), Set::Any]);
         assert_eq!(status, TP_STATUS_OK, "{id} is listed but builds no policy");
         // SAFETY: The handle came from `build_in` and is freed once.
         unsafe { tp_policy_free(policy) };
@@ -3123,7 +3116,7 @@ fn member<'v>(value: &'v JcsValue, key: &str) -> &'v JcsValue {
         .unwrap_or_else(|| panic!("no {key}"))
 }
 
-/// `tp_review_*` gives the review@1 JSON the command and the debugger read: the same document in
+/// `tp_review_*` gives the review JSON the command and the debugger read: the same document in
 /// both input forms, locations in the input's units, the medium deciding a leading U+FEFF, and
 /// no handle for a review that could not finish.
 #[test]
@@ -3142,7 +3135,7 @@ fn review_gives_the_review_document_and_never_an_unfinished_clear() {
     assert_eq!(status, TP_STATUS_OK);
     let (outcome, utf8) = review_result(review);
     assert_eq!(outcome, TP_REVIEW_ATTENTION);
-    assert_eq!(member(&utf8, "classification").as_str(), Some("review@1"));
+    assert_eq!(member(&utf8, "classification").as_str(), Some("review"));
     assert_eq!(
         member(&utf8, "format").as_str(),
         Some(library_format().as_str())
@@ -3151,7 +3144,10 @@ fn review_gives_the_review_document_and_never_an_unfinished_clear() {
     let first = &member(member(&utf8, "locations"), "items")
         .as_array()
         .unwrap()[0];
-    assert_eq!(member(first, "reason").as_str(), Some("direction-override"));
+    assert_eq!(
+        member(first, "reason").as_str(),
+        Some("review:direction-override")
+    );
     assert_eq!(
         member(first, "span").as_array().unwrap()[0].as_u64(),
         Some(1)
@@ -3353,9 +3349,9 @@ fn growable_structs_are_read_and_written_within_their_size() {
 #[allow(clippy::expect_used, clippy::indexing_slicing)]
 fn findings_checks_and_explanations_need_no_json() {
     let policy = build(&[
-        Set::Preset("label@1"),
-        Set::Pack("latin-text@1"),
-        Set::Action("paste-debris@1", TP_ACTION_REJECT),
+        Set::Preset("label"),
+        Set::Pack("latin-text"),
+        Set::Action("paste-debris", TP_ACTION_REJECT),
         Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(20)),
     ]);
     let options = options_for(1024);
@@ -3408,7 +3404,7 @@ fn findings_checks_and_explanations_need_no_json() {
                 .into_owned()
             })
             .collect();
-        assert_eq!(ids, ["invisibles@1", "paste-debris@1"]);
+        assert_eq!(ids, ["invisibles", "paste-debris"]);
         let mut name = [0u8; 64];
         let mut len = 0usize;
         assert_eq!(
@@ -3421,7 +3417,7 @@ fn findings_checks_and_explanations_need_no_json() {
         assert!(parse_json(&findings).is_ok(), "{findings}");
         assert!(
             findings.starts_with(
-                "{\"at\":{\"stage\":\"candidate\"},\"checks_not_run\":[\"normalization\",\"limits\"],\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\"items\":[{\"edited\":null,\"location\":{\"kind\":\"exact\",\"span\":[2,5]},\"name\":\"ZERO WIDTH SPACE\",\"reasons\":[{\"id\":\"invisibles@1\""
+                "{\"at\":{\"stage\":\"candidate\"},\"checks_not_run\":[\"normalization\",\"limits\"],\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\"items\":[{\"edited\":null,\"location\":{\"kind\":\"exact\",\"span\":[2,5]},\"name\":\"ZERO WIDTH SPACE\",\"reasons\":[{\"id\":\"invisibles\""
             ),
             "{findings}"
         );
@@ -3451,7 +3447,7 @@ fn findings_checks_and_explanations_need_no_json() {
         assert_eq!((sized.input_bytes, sized.output_bytes), (4096, 16384));
         tp_policy_free(policy);
     }
-    let rejecting = build(&[Set::Action("bidi-controls@1", TP_ACTION_REJECT)]);
+    let rejecting = build(&[Set::Action("bidi-controls", TP_ACTION_REJECT)]);
     let mut sized = tp_options_t::default();
     // SAFETY: `rejecting` is live and `sized` a valid stack slot.
     unsafe {
@@ -3548,10 +3544,7 @@ fn every_scalar_has_a_name_that_tells_lookalikes_apart() {
         scalar_name(EDITION, 0x11_0000),
         Err(TP_STATUS_INVALID_ARGUMENT)
     );
-    assert_eq!(
-        scalar_name("u99.0.0-e99.0-cldr99-r1", 0xE9),
-        Err(TP_STATUS_UNSUPPORTED)
-    );
+    assert_eq!(scalar_name("u99", 0xE9), Err(TP_STATUS_UNSUPPORTED));
 
     // A short buffer is left as it was, with the whole length.
     let (mut buf, mut len) = ([0xA5u8; 4], 0usize);
@@ -3623,7 +3616,7 @@ fn one_policy_serves_many_threads_at_once() {
                     assert_eq!(admission_json(admission), alone[index]);
                     // SAFETY: This thread owns `admission` and frees it once.
                     unsafe { tp_admission_free(admission) };
-                    assert!(explain("bidi-controls@1").is_some());
+                    assert!(explain("bidi-controls").is_some());
                     // SAFETY: The name is a static NUL-terminated string.
                     let name = unsafe { std::ffi::CStr::from_ptr(tp_status_name(TP_STATUS_OK)) };
                     assert_eq!(name.to_bytes(), b"TP_STATUS_OK");
@@ -3635,7 +3628,7 @@ fn one_policy_serves_many_threads_at_once() {
     unsafe { tp_policy_free(policy) };
 }
 
-const REMOVE_ETX: &str = "tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=U+0003";
+const REMOVE_ETX: &str = "tx-experimental-1:u18:remove=U+0003";
 
 /// The input of a transform or cleaning: bytes in an encoding, or native UTF-16 code units.
 #[derive(Clone, Copy)]
@@ -3769,10 +3762,10 @@ fn ingress_of(encoding: &str, unit: &str, signature: Option<[usize; 2]>) -> Stri
 }
 
 /// The field case: END OF TEXT pasted into a command line, removed by the recipe, and the rest
-/// accepted under `prose@1`, with the change and the admission the handle lends.
+/// accepted under `prose`, with the change and the admission the handle lends.
 #[test]
 fn a_cleaning_removes_what_the_recipe_names_and_admits_the_rest() {
-    let policy = build(&[Set::Preset("prose@1")]);
+    let policy = build(&[Set::Preset("prose")]);
     let input = "echo hi\u{3} && rm -rf foo\n";
     let (status, cleaning, message) = clean_raw(
         Some(policy),
@@ -3864,7 +3857,7 @@ fn change_ranges_count_the_input_as_passed() {
 /// in the proposed text, and gives no net changes.
 #[test]
 fn a_refused_cleaning_gives_the_proposed_text_and_the_refusal() {
-    let policy = build(&[Set::Preset("prose@1")]);
+    let policy = build(&[Set::Preset("prose")]);
     let input: Vec<u16> = "a\u{3}b\u{7}".encode_utf16().collect();
     let (status, cleaning, _) = clean_raw(
         Some(policy),
@@ -3907,14 +3900,14 @@ fn recipe_errors_and_malformed_input_are_told_apart() {
     let text = Text::Bytes(TP_ENCODING_UTF8, b"ab");
     for (recipe, expected, said) in [
         (
-            b"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=bogus".as_slice(),
+            b"tx-experimental-1:u18:remove=bogus".as_slice(),
             TP_STATUS_POLICY_ERROR,
-            "not a recipe: recipe does not parse at byte 42",
+            "not a recipe: recipe does not parse at byte 22",
         ),
         (
-            b"tx-experimental-1:u18.0.0-e18.0-cldr49-r1:remove=u+0003",
+            b"tx-experimental-1:u18:remove=u+0003",
             TP_STATUS_POLICY_ERROR,
-            "not a recipe: recipe does not parse at byte 42",
+            "not a recipe: recipe does not parse at byte 22",
         ),
         (
             b"tx-experimental-1:\xFF",
@@ -3922,16 +3915,16 @@ fn recipe_errors_and_malformed_input_are_told_apart() {
             "not a recipe: recipe does not parse at byte 18",
         ),
         (
-            b"tx-experimental-1:u99.0.0-e99.0-cldr99-r1:nfkc",
+            b"tx-experimental-1:u99:nfkc",
             TP_STATUS_UNSUPPORTED,
-            "this build does not install edition u99.0.0-e99.0-cldr99-r1; it installs u18.0.0-e18.0-cldr49-r1",
+            "this build does not install edition u99; it installs u18",
         ),
     ] {
         let (status, cleaning, message) = clean_raw(None, recipe, text, &options);
         assert_eq!((status, message.as_str()), (expected, said));
         assert!(cleaning.is_null());
     }
-    let policy = build(&[Set::Preset("prose@1")]);
+    let policy = build(&[Set::Preset("prose")]);
     let strip = build(PROSE_STRIP);
     let lone = [0x61, 0xD800];
     // Each record names the input's form, so its location reads alone; a cleaning consumes the
@@ -4151,12 +4144,12 @@ fn found(id: &str) -> &'static str {
 #[test]
 fn a_saved_finding_describes_itself_without_its_input() {
     let policy = build(&[
-        Set::Preset("label@1"),
-        Set::Action("paste-debris@1", TP_ACTION_REJECT),
-        Set::Pack("latin-text@1"),
+        Set::Preset("label"),
+        Set::Action("paste-debris", TP_ACTION_REJECT),
+        Set::Pack("latin-text"),
         Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(40)),
     ]);
-    let invisible = found("invisibles@1");
+    let invisible = found("invisibles");
     // The character and its name, from the refusal alone, wherever the character is.
     for input in ["Jo\u{200B}hn", "\u{200B}John"] {
         assert_eq!(
@@ -4259,12 +4252,12 @@ fn check_messages(policy: *const TpPolicy, input: Text<'_>) -> Vec<String> {
 #[test]
 fn the_one_call_check_quotes_the_text_before_each_finding() {
     let policy = build(&[
-        Set::Preset("label@1"),
-        Set::Action("paste-debris@1", TP_ACTION_REJECT),
-        Set::Pack("latin-text@1"),
+        Set::Preset("label"),
+        Set::Action("paste-debris", TP_ACTION_REJECT),
+        Set::Pack("latin-text"),
         Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(40)),
     ]);
-    let invisible = found("invisibles@1");
+    let invisible = found("invisibles");
     let utf8 = |text: &'static str| Text::Bytes(TP_ENCODING_UTF8, text.as_bytes());
     assert_eq!(
         check_messages(policy, utf8("Jo\u{200B}hn")),
@@ -4305,12 +4298,12 @@ fn the_one_call_check_quotes_the_text_before_each_finding() {
     unsafe { tp_policy_free(policy) };
 
     // Native UTF-16 and UTF-16LE bytes, with the line number after the first line.
-    let policy = build(&[Set::Preset("prose@1"), Set::Any]);
+    let policy = build(&[Set::Preset("prose"), Set::Any]);
     let text = "first line\nsecond \u{202E}line";
     let units: Vec<u16> = text.encode_utf16().collect();
     let expected = format!(
         "{} (U+202E RIGHT-TO-LEFT OVERRIDE) after 'second ' on line 2",
-        found("bidi-controls@1")
+        found("bidi-controls")
     );
     assert_eq!(
         check_messages(policy, Text::Units(&units)),
@@ -4327,7 +4320,7 @@ fn the_one_call_check_quotes_the_text_before_each_finding() {
 
 #[test]
 fn the_one_call_check_writes_every_hidden_character_of_its_quote_as_a_code_point() {
-    let policy = build(&[Set::Preset("prose@1"), Set::Any]);
+    let policy = build(&[Set::Preset("prose"), Set::Any]);
     let utf8 = |text: &str| -> Vec<String> {
         check_messages(policy, Text::Bytes(TP_ENCODING_UTF8, text.as_bytes()))
     };
@@ -4358,7 +4351,7 @@ fn the_one_call_check_writes_every_hidden_character_of_its_quote_as_a_code_point
 #[test]
 fn the_one_call_check_names_every_length_limit_that_failed() {
     let policy = build(&[
-        Set::Preset("label@1"),
+        Set::Preset("label"),
         Set::Any,
         Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(5)),
         Set::Limit(TP_UNIT_UTF16, None, Some(6)),
@@ -4385,7 +4378,7 @@ fn the_one_call_check_names_every_length_limit_that_failed() {
 
 #[test]
 fn a_check_record_never_carries_a_raw_safety_set_character() {
-    let policy = build(&[Set::Preset("prose@1"), Set::Any]);
+    let policy = build(&[Set::Preset("prose"), Set::Any]);
     let text = "a\u{200B}b\u{0007}\u{E0041}\u{FE0F}\u{00A0}\u{202E}\u{1F600}\u{E9}";
     for record in [
         check_record(policy, Text::Bytes(TP_ENCODING_UTF8, text.as_bytes())),
@@ -4415,9 +4408,9 @@ fn a_check_record_never_carries_a_raw_safety_set_character() {
 #[test]
 fn the_admission_record_writes_the_safety_set_as_escapes() {
     let policy = build(&[
-        Set::Preset("prose@1"),
+        Set::Preset("prose"),
         Set::Any,
-        Set::Action("bidi-controls@1", TP_ACTION_REJECT),
+        Set::Action("bidi-controls", TP_ACTION_REJECT),
     ]);
     let (outcome, json) = admit_text(policy, "ok\u{200D}a\u{202E}\u{1F600}", true);
     assert_eq!(outcome, TP_OUTCOME_REFUSE);
@@ -4449,7 +4442,7 @@ fn repertoire_scalar_ranges_preserve_packs_round_trip_and_report_ineligible() {
             tp_policy_builder_repertoire_scalar_range(builder, 0x00B2, 0x00B3),
             TP_STATUS_OK
         );
-        let pack = "latin-text@1";
+        let pack = "latin-text";
         assert_eq!(
             tp_policy_builder_repertoire_pack(builder, pack.as_ptr(), pack.len()),
             TP_STATUS_OK
@@ -4472,7 +4465,7 @@ fn repertoire_scalar_ranges_preserve_packs_round_trip_and_report_ineligible() {
     let (status, policy) = build_from(builder);
     assert_eq!(status, TP_STATUS_OK);
     let pin = pinned(policy);
-    assert!(pin.contains(":latin-text@1+u00b2..u00b3+u2212:"), "{pin}");
+    assert!(pin.contains(":latin-text+u00b2..u00b3+u2212:"), "{pin}");
 
     // tp_policy_settings_json lists packs then scalar spans.
     let mut len = 0usize;
@@ -4488,7 +4481,7 @@ fn repertoire_scalar_ranges_preserve_packs_round_trip_and_report_ineligible() {
         );
         let json = std::str::from_utf8(buf.get(..len).unwrap_or_default()).unwrap_or_default();
         assert!(
-            json.contains("\"repertoire\":[\"latin-text@1\",\"u00b2..u00b3\",\"u2212\"]"),
+            json.contains("\"repertoire\":[\"latin-text\",\"u00b2..u00b3\",\"u2212\"]"),
             "{json}"
         );
         tp_policy_free(policy);
@@ -4496,8 +4489,7 @@ fn repertoire_scalar_ranges_preserve_packs_round_trip_and_report_ineligible() {
     }
 
     // Parsing an ineligible scalar yields TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR.
-    let (pstatus, ppol, _msg, perr) =
-        parse("tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1+u0009:95ed0308097cd673");
+    let (pstatus, ppol, _msg, perr) = parse("tp1:u18:latin-text+u0009:099f7a284eb5c9c5");
     assert_eq!(pstatus, TP_STATUS_POLICY_ERROR);
     assert!(ppol.is_null());
     assert_eq!(perr.kind, TP_POLICY_ERROR_INVALID_REPERTOIRE_SCALAR);
@@ -4584,7 +4576,7 @@ fn entry(text: Text<'_>) -> tp_input_t {
 #[test]
 fn a_batch_admits_each_input_as_one_call_admits_it() {
     let policy = build(&[
-        Set::Preset("prose@1"),
+        Set::Preset("prose"),
         Set::Limit(TP_UNIT_GRAPHEMES, None, Some(12)),
     ]);
     let units: Vec<u16> = "Hyvää päivää".encode_utf16().collect();
@@ -4708,7 +4700,7 @@ fn a_batch_admits_each_input_as_one_call_admits_it() {
 
 #[test]
 fn a_batch_fails_closed_on_what_its_inputs_share() {
-    let policy = build(&[Set::Preset("prose@1")]);
+    let policy = build(&[Set::Preset("prose")]);
     let options = options_for(64);
     let inputs = [
         entry(Text::Bytes(TP_ENCODING_UTF8, b"ok")),
@@ -4801,4 +4793,29 @@ fn a_batch_fails_closed_on_what_its_inputs_share() {
     );
     // SAFETY: Freed once.
     unsafe { tp_policy_free(policy) };
+}
+
+#[test]
+fn tp_explain_distinguishes_all_seven_colliding_rule_and_review_ids() {
+    for name in [
+        "emoji",
+        "excessive-marks",
+        "line-end-whitespace",
+        "outer-whitespace",
+        "private-use",
+        "repeated-spaces",
+        "unassigned",
+    ] {
+        let rule = explain(name);
+        let review_id = format!("review:{name}");
+        let review = explain(&review_id);
+        assert!(rule.is_some(), "missing rule explanation for {name}");
+        assert!(
+            review.is_some(),
+            "missing review explanation for {review_id}"
+        );
+        assert_ne!(rule, review, "{name} and {review_id} should differ");
+        assert_eq!(explain(&format!("{name}@1")), None);
+    }
+    assert!(explain("repertoire:outside_repertoire").is_some());
 }

@@ -1,4 +1,4 @@
-//! `tag-payloads@1`: runs of tag letters outside an RGI flag tag sequence.
+//! `tag-payloads`: runs of tag letters outside an RGI flag tag sequence.
 
 use super::Event;
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
@@ -16,7 +16,7 @@ pub(crate) const fn tag_payload_ascii(c: char) -> Option<u8> {
     }
 }
 
-/// Trigger predicate for `tag-payloads@1`.
+/// Trigger predicate for `tag-payloads`.
 #[inline]
 pub(crate) const fn tag_payloads_trigger(scalar: char) -> bool {
     tag_payload_ascii(scalar).is_some()
@@ -30,7 +30,7 @@ struct TagRun {
     len: usize,
 }
 
-/// Resumable state machine for `tag-payloads@1`: each run of tag payload scalars, unless a black
+/// Resumable state machine for `tag-payloads`: each run of tag payload scalars, unless a black
 /// flag starts it as an RGI flag tag sequence ended by `U+E007F` CANCEL TAG.
 #[derive(Clone, Copy)]
 pub(crate) struct TagPayloadsMachine {

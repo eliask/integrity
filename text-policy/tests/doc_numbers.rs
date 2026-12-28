@@ -205,7 +205,7 @@ fn check_destination_pins(text: &str, edition: text_policy::Edition) -> Result<u
 fn the_destination_pins_are_this_builds_expansions() {
     let text =
         std::fs::read_to_string(Path::new(ROOT).join("text-policy/docs/destinations.md")).unwrap();
-    let count = check_destination_pins(&text, text_policy::Edition::U18_0_2026).unwrap();
+    let count = check_destination_pins(&text, text_policy::Edition::U18).unwrap();
     assert_eq!(count, 6);
 }
 
@@ -239,12 +239,12 @@ fn doc_number_checks_reject_stale_versions_counts_and_pins() {
 
     #[cfg(feature = "edition-u18")]
     {
-        let edition = text_policy::Edition::U18_0_2026;
-        let bad_pin = "prose@1\ntp1:u18.0.0-e18.0-cldr49-r1:any:0000000000000000\n";
+        let edition = text_policy::Edition::U18;
+        let bad_pin = "prose\ntp1:u18:any:0000000000000000\n";
         assert!(check_destination_pins(bad_pin, edition).is_err());
-        let good_pin = text_policy::Policy::parse_or_expand("prose@1", edition).unwrap();
+        let good_pin = text_policy::Policy::parse_or_expand("prose", edition).unwrap();
         let bad_suffix = format!(
-            "prose@1\n{}\nlet ok = pin.ends_with(\"00000000\");\n",
+            "prose\n{}\nlet ok = pin.ends_with(\"00000000\");\n",
             good_pin.as_str()
         );
         assert!(

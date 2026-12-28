@@ -40,7 +40,7 @@ fn main() {
     let mut count = 0;
     for scalar in '\0'..=char::MAX {
         let cp = u32::from(scalar);
-        let actual = Edition::U18_0_2026.scalar_classes(scalar);
+        let actual = Edition::U18.scalar_classes(scalar);
         let mut expected = match categories.get(scalar) {
             GeneralCategory::Control => ScalarClasses::CC,
             GeneralCategory::Format => ScalarClasses::CF,

@@ -1,6 +1,6 @@
-//! `blank-substitutes@1`: characters that display as blank but are neither whitespace nor
+//! `blank-substitutes`: characters that display as blank but are neither whitespace nor
 //! default ignorable, outside the writing that uses them; and the blank-rendering class that
-//! `blank@1` reads.
+//! `blank` reads.
 
 use bounded_unicode::ScriptSet;
 
@@ -40,7 +40,7 @@ const fn blank_glyph(scalar: char) -> Option<Writing> {
     }
 }
 
-/// Trigger predicate for `blank-substitutes@1`.
+/// Trigger predicate for `blank-substitutes`.
 #[inline]
 pub(crate) const fn blank_substitutes_trigger(scalar: char) -> bool {
     blank_glyph(scalar).is_some()
@@ -82,7 +82,7 @@ enum BlankRun {
     },
 }
 
-/// Resumable `RuleMachine` for `blank-substitutes@1`.
+/// Resumable `RuleMachine` for `blank-substitutes`.
 pub(crate) struct BlankSubstitutesMachine {
     edition: Edition,
     egyptian: ScriptSet,

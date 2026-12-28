@@ -14,7 +14,7 @@ delta. This script builds the installations of cases.json from the same sources:
   half      edition 1, plus the fixture's Unicode tables without text-policy's: what a half-landed
             edition or the two crates at different versions build. Nothing may reach those tables.
   mismatch  text-policy's fixture tables from another manifest: must fail to compile
-  definitions  both editions, without the greek-text@1 pack and the emoji data some rules
+  definitions  both editions, without the greek-text pack and the emoji data some rules
             need: a missing definition under an installed edition (command-line tool only, since
             the C library always has every definition)
 
@@ -507,7 +507,7 @@ def check_cli(cases, pins, installs) -> None:
     for name, spec in cases["installations"].items():
         cli = str(installs[name]["cli"])
         expected = editions[spec["unpinned"]]
-        for selector in (["--policy-string", "prose@1:any"], ["--policy", "label@1"]):
+        for selector in (["--policy-string", "prose:any"], ["--policy", "label"]):
             pin = run([cli, "--print-policy-string", *selector]).stdout.decode().strip()
             check(edition_of(pin) == expected, f"{name}: text-inspect {' '.join(selector)} expands under {expected}", pin)
         installed = [editions[key] for key in spec["installed"]]
@@ -558,7 +558,7 @@ def check_cli(cases, pins, installs) -> None:
             needs_invisibles_tables = sections[2] == "any" or any("@" not in part for part in rep_parts)
             missing = [
                 d for d in left_out
-                if (d != "invisibles@1" or needs_invisibles_tables)
+                if (d != "invisibles" or needs_invisibles_tables)
                 and (d in ids or any(i.startswith(f"{d}=") for i in ids))
             ]
             if missing:
@@ -569,7 +569,7 @@ def check_cli(cases, pins, installs) -> None:
                       f"definitions: text-inspect refuses {spec_name} under {key} over {first}, not its edition", stderr[:300])
             else:
                 # The decision is the full build's, byte for byte once the advisory review note is set
-                # aside: a build without a review definition, such as emoji@1, says the review did not
+                # aside: a build without a review definition, such as emoji, says the review did not
                 # finish rather than leaving it out or inventing a finding.
                 mine, full = json.loads(result.stdout), json.loads(outputs["combined"][args][1])
                 note, _ = mine.pop("review_note", None), full.pop("review_note", None)
@@ -735,7 +735,7 @@ def self_test() -> None:
             # Consumer checks: binding disagreement + installation drift between combined and r1.
             req = [f"admit\t{pin_real}\t6869"]
             ok_reply = json.dumps({"policy": pin_real, "accepted": "6869", "record": {"repairs": []}})
-            bad_reply = json.dumps({"policy": pin_real, "accepted": "6869", "record": {"repairs": [{"rule": "cr@1", "surviving": None}]}})
+            bad_reply = json.dumps({"policy": pin_real, "accepted": "6869", "record": {"repairs": [{"rule": "cr", "surviving": None}]}})
             drift_reply = json.dumps({"policy": pin_real, "accepted": "6869", "record": {"repairs": [], "diagnostic": {"text": "x"}}})
             cons_replies = {
                 "r1": {"rust": [ok_reply], "c": [ok_reply], "python": [bad_reply], "js": [ok_reply]},

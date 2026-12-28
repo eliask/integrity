@@ -19,8 +19,8 @@ int main(void) {
     printf("tier 7: %s\n", x != NULL ? "yes" : "no");
     TpPolicyBuilder *builder = NULL;
     TpPolicy *policy = NULL;
-    if (tp_policy_builder_new(TP_STR("u18.0.0-e18.0-cldr49-r1"), &builder) != TP_STATUS_OK
-        || tp_policy_builder_preset(builder, TP_STR("label@1")) != TP_STATUS_OK
+    if (tp_policy_builder_new(TP_STR("u18"), &builder) != TP_STATUS_OK
+        || tp_policy_builder_preset(builder, TP_STR("label")) != TP_STATUS_OK
         || tp_policy_builder_build(builder, &policy) != TP_STATUS_OK) {
         printf("no policy\n");
         return 2;

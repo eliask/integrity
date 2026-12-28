@@ -30,17 +30,17 @@ const VT: &str = "Line one\u{000B}line two\u{0007}\n";
 
 const MARKDOWN: &[&str] = &[
     "--policy",
-    "prose@1",
+    "prose",
     "--permit",
-    "controls-except-lf@1",
+    "controls-except-lf",
     "--reject",
-    "controls-except-tab-lf@1",
+    "controls-except-tab-lf",
     "--repair",
-    "soft-hyphens@1",
+    "soft-hyphens",
     "--repair",
-    "hyphen-variants@1",
+    "hyphen-variants",
     "--permit",
-    "line-end-whitespace@1",
+    "line-end-whitespace",
 ];
 
 fn commit() -> Vec<&'static str> {
@@ -92,7 +92,7 @@ fn library(policy_args: &[&str], recipe: &str, source: &str) -> String {
 fn the_cleanup_matrix_writes_what_the_library_accepts() {
     let markdown = MARKDOWN.to_vec();
     let commit = commit();
-    let label = vec!["--policy", "label@1"];
+    let label = vec!["--policy", "label"];
     let cases: &[(&str, &[&str], &[&str], &str)] = &[
         (
             PDF,
@@ -161,7 +161,7 @@ fn the_cleanup_matrix_writes_what_the_library_accepts() {
         ),
         (
             VT,
-            &["--policy", "prose@1"],
+            &["--policy", "prose"],
             &["--replace", "U+0007=SPACE", "--replace", "U+000B=LF"],
             "replace=U+0007>U+0020,replace=U+000B>U+000A",
         ),
@@ -181,7 +181,7 @@ fn the_cleanup_matrix_writes_what_the_library_accepts() {
         ),
         (
             WEB,
-            &["--policy", "prose@1"],
+            &["--policy", "prose"],
             &["--replace", "U+0009=SPACE"],
             "replace=U+0009>U+0020",
         ),
@@ -207,7 +207,7 @@ fn a_clean_preview_lists_each_change_in_position_order_and_writes_nothing() {
         &[
             "clean",
             "--policy",
-            "prose@1",
+            "prose",
             "--remove",
             "U+0003+U+000C",
             "--stdin-filename",
@@ -219,12 +219,12 @@ fn a_clean_preview_lists_each_change_in_position_order_and_writes_nothing() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         text(&output),
-        "pdf.txt: prose@1: accepted after cleaning: 3 changes (the output differs)\n\
+        "pdf.txt: prose: accepted after cleaning: 3 changes (the output differs)\n\
          pdf.txt:2:25: change[--remove U+0003+U+000C]: removed U+0003 END OF TEXT; may have stood \
          for a character, in \"... system was tuned [1[[\\u{0003}]] and the e\u{FB00}ect of ...\"; \
          consider --replace\n\
          pdf.txt:4:1: change[--remove U+0003+U+000C]: removed U+000C FORM FEED (FF)\n\
-         pdf.txt:4:43: change[line-end-whitespace@1]: removed 2 x U+0020 SPACE\n  \
+         pdf.txt:4:43: change[line-end-whitespace]: removed 2 x U+0020 SPACE\n  \
          preview only: nothing written; add -o PATH or --in-place to write the accepted text\n"
     );
 }
@@ -235,7 +235,7 @@ fn a_cleaning_the_policy_still_refuses_is_located_in_the_original_and_writes_not
         &[
             "clean",
             "--policy",
-            "prose@1",
+            "prose",
             "--remove",
             "U+0003",
             "--stdin-filename",
@@ -247,18 +247,17 @@ fn a_cleaning_the_policy_still_refuses_is_located_in_the_original_and_writes_not
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text(&output),
-        "pdf.txt: prose@1: refused after cleaning: 1 place\n\
+        "pdf.txt: prose: refused after cleaning: 1 place\n\
          pdf.txt:2:25: change[--remove U+0003]: removed U+0003 END OF TEXT; may have stood for a \
          character, in \"... system was tuned [1[[\\u{0003}]] and the e\u{FB00}ect of ...\"; \
          consider --replace\n\
-         pdf.txt:4:1: error[controls-except-lf@1]: U+000C FORM FEED (FF)\n  \
-         to preview a cleaning: text-inspect clean --policy prose@1 --remove U+0003 --remove U+000C pdf.txt\n  \
+         pdf.txt:4:1: error[controls-except-lf]: U+000C FORM FEED (FF)\n  \
+         to preview a cleaning: text-inspect clean --policy prose --remove U+0003 --remove U+000C pdf.txt\n  \
          nothing written: the policy refuses the cleaned text\n"
     );
     let json = pipe(
         &[
-            "clean", "--policy", "prose@1", "--remove", "U+0003", "--detail", "--format", "json",
-            "-",
+            "clean", "--policy", "prose", "--remove", "U+0003", "--detail", "--format", "json", "-",
         ],
         PDF.as_bytes(),
     );
@@ -274,7 +273,7 @@ fn a_cleaning_the_policy_still_refuses_is_located_in_the_original_and_writes_not
 #[test]
 fn every_policy_check_lists_its_changes_in_plain_words() {
     let output = pipe(
-        &["--policy", "label@1", "-"],
+        &["--policy", "label", "-"],
         "\u{FEFF}\r\u{200C}e".as_bytes(),
     );
     assert_eq!(output.status.code(), Some(0));
@@ -282,16 +281,16 @@ fn every_policy_check_lists_its_changes_in_plain_words() {
     assert_eq!(
         lines,
         [
-            "<stdin>:1:1: change[paste-debris@1]: removed U+FEFF ZERO WIDTH NO-BREAK SPACE, at the \
+            "<stdin>:1:1: change[paste-debris]: removed U+FEFF ZERO WIDTH NO-BREAK SPACE, at the \
              start, where a file's encoding signature stands, which this policy reads as text",
-            "<stdin>:1:2: change[cr@1, outer-whitespace@1]: removed U+000D CARRIAGE RETURN (CR)",
-            "<stdin>:1:3: change[paste-debris@1]: removed U+200C ZERO WIDTH NON-JOINER",
+            "<stdin>:1:2: change[cr, outer-whitespace]: removed U+000D CARRIAGE RETURN (CR)",
+            "<stdin>:1:3: change[paste-debris]: removed U+200C ZERO WIDTH NON-JOINER",
             "  the accepted text differs from the input: write it with -o PATH or --write",
         ]
     );
     assert!(!text(&output).contains("(spelling)"));
     let json = pipe(
-        &["--policy", "label@1", "--format", "json", "-"],
+        &["--policy", "label", "--format", "json", "-"],
         "a\u{00A0}b".as_bytes(),
     );
     let report = Json::parse(&json.stdout);
@@ -328,7 +327,7 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
     let path = scratch("pdf.txt");
     std::fs::write(&path, PDF).unwrap();
     let output = command()
-        .args(["--policy", "prose@1"])
+        .args(["--policy", "prose"])
         .arg(&path)
         .output()
         .unwrap();
@@ -340,7 +339,7 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
     assert_eq!(
         line,
         format!(
-            "clean --policy prose@1 --remove U+000C --replace U+0003=SPACE {}",
+            "clean --policy prose --remove U+000C --replace U+0003=SPACE {}",
             shell_word(&path)
         )
     );
@@ -352,7 +351,7 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
         .output()
         .unwrap();
     assert_eq!(preview.status.code(), Some(0), "{}", shown(&preview));
-    assert!(text(&preview).contains(": prose@1: accepted after cleaning"));
+    assert!(text(&preview).contains(": prose: accepted after cleaning"));
 
     // The README's incident and the RLO name each get the selector that removes them.
     for (input, wanted) in [
@@ -366,11 +365,11 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
         // A cell mark separates words, so the hint replaces it rather than joining them.
         ("Cell A\u{0007}Cell B\n", "--replace U+0007=SPACE -"),
     ] {
-        let output = pipe(&["--policy", "prose@1", "-"], input.as_bytes());
+        let output = pipe(&["--policy", "prose", "-"], input.as_bytes());
         assert!(
             text(&output).contains(&format!(
                 "to preview a cleaning, give the same text on standard input to: text-inspect clean \
-                 --policy prose@1 {wanted}"
+                 --policy prose {wanted}"
             )),
             "{}",
             shown(&output)
@@ -378,7 +377,7 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
     }
     // A refusal no selector fixes suggests nothing.
     let output = pipe(
-        &["--policy", "label@1", "--allow", "latin-text@1", "-"],
+        &["--policy", "label", "--allow", "latin-text", "-"],
         "\u{0436}".as_bytes(),
     );
     assert!(
@@ -397,14 +396,7 @@ fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
     std::fs::write(&source, WORD).unwrap();
     let _ = std::fs::remove_file(&written);
     let output = command()
-        .args([
-            "clean",
-            "--policy",
-            "prose@1",
-            "--replace",
-            "U+2028=LF",
-            "-o",
-        ])
+        .args(["clean", "--policy", "prose", "--replace", "U+2028=LF", "-o"])
         .arg(&written)
         .arg(&source)
         .output()
@@ -416,7 +408,7 @@ fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
         .args([
             "clean",
             "--policy",
-            "prose@1",
+            "prose",
             "--replace",
             "U+2028=LF",
             "--in-place",
@@ -427,7 +419,7 @@ fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(std::fs::read_to_string(&source).unwrap(), cleaned);
     let again = command()
-        .args(["--policy", "prose@1"])
+        .args(["--policy", "prose"])
         .arg(&source)
         .output()
         .unwrap();
@@ -439,7 +431,7 @@ fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
 
     // Malformed input is refused at decoding, before any transform, never replaced.
     let output = pipe(
-        &["clean", "--policy", "prose@1", "--remove", "controls", "-"],
+        &["clean", "--policy", "prose", "--remove", "controls", "-"],
         b"a\xFFb",
     );
     assert_eq!(output.status.code(), Some(1));
@@ -455,23 +447,23 @@ fn clean_writes_with_output_and_in_place_and_refuses_bad_recipes() {
 #[test]
 fn clean_without_a_transform_previews_the_policys_repairs() {
     let crlf = b"line1\r\nline2\r\n";
-    let output = pipe(&["clean", "--policy", "prose@1", "-"], crlf);
+    let output = pipe(&["clean", "--policy", "prose", "-"], crlf);
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         text(&output),
-        "<stdin>: prose@1: accepted after cleaning: 2 changes (the output differs)\n\
-         <stdin>:1:6: change[cr@1]: replaced U+000D CARRIAGE RETURN (CR), U+000A LINE FEED (LF) with U+000A LINE FEED (LF)\n\
-         <stdin>:2:6: change[cr@1]: replaced U+000D CARRIAGE RETURN (CR), U+000A LINE FEED (LF) with U+000A LINE FEED (LF)\n  \
+        "<stdin>: prose: accepted after cleaning: 2 changes (the output differs)\n\
+         <stdin>:1:6: change[cr]: replaced U+000D CARRIAGE RETURN (CR), U+000A LINE FEED (LF) with U+000A LINE FEED (LF)\n\
+         <stdin>:2:6: change[cr]: replaced U+000D CARRIAGE RETURN (CR), U+000A LINE FEED (LF) with U+000A LINE FEED (LF)\n  \
          preview only: nothing written; add -o PATH or --in-place to write the accepted text\n"
     );
     let output = pipe(
-        &["clean", "--policy", "prose@1", "--require-unchanged", "-"],
+        &["clean", "--policy", "prose", "--require-unchanged", "-"],
         crlf,
     );
     assert_eq!(output.status.code(), Some(1));
     assert!(
         first_line(text(&output))
-            .contains(": prose@1: refused by --require-unchanged: the cleaning changes 2 places\n"),
+            .contains(": prose: refused by --require-unchanged: the cleaning changes 2 places\n"),
         "{}",
         shown(&output)
     );
@@ -480,7 +472,7 @@ fn clean_without_a_transform_previews_the_policys_repairs() {
             &[
                 "clean",
                 "--policy",
-                "prose@1",
+                "prose",
                 "--require-unchanged",
                 "--format",
                 "json",
@@ -496,7 +488,7 @@ fn clean_without_a_transform_previews_the_policys_repairs() {
         &[
             "clean",
             "--policy",
-            "prose@1",
+            "prose",
             "--remove",
             "U+0041",
             "--require-unchanged",
@@ -506,13 +498,13 @@ fn clean_without_a_transform_previews_the_policys_repairs() {
     );
     assert_eq!(output.status.code(), Some(1));
     for args in [
-        &["clean", "--policy", "prose@1", "-"][..],
-        &["clean", "--policy", "prose@1", "--require-unchanged", "-"][..],
+        &["clean", "--policy", "prose", "-"][..],
+        &["clean", "--policy", "prose", "--require-unchanged", "-"][..],
     ] {
         let output = pipe(args, b"ok\n");
         assert_eq!(output.status.code(), Some(0), "{args:?}");
         assert!(
-            text(&output).contains(": prose@1: requirements met; the cleaning changes nothing\n"),
+            text(&output).contains(": prose: requirements met; the cleaning changes nothing\n"),
             "{}",
             shown(&output)
         );
@@ -578,7 +570,7 @@ fn an_input_over_the_cap_gives_its_size_when_it_is_a_file() {
     let path = scratch("big.txt");
     std::fs::write(&path, "x".repeat(40)).unwrap();
     let output = command()
-        .args(["--policy", "prose@1", "--input-bytes", "16"])
+        .args(["--policy", "prose", "--input-bytes", "16"])
         .arg(&path)
         .output()
         .unwrap();
@@ -592,7 +584,7 @@ fn an_input_over_the_cap_gives_its_size_when_it_is_a_file() {
         shown(&output)
     );
     let output = pipe(
-        &["--policy", "prose@1", "--input-bytes", "16", "-"],
+        &["--policy", "prose", "--input-bytes", "16", "-"],
         &[b'x'; 40],
     );
     assert!(
@@ -610,7 +602,7 @@ fn an_input_over_the_cap_gives_its_size_when_it_is_a_file() {
 #[test]
 fn a_removed_control_inside_a_line_says_it_may_have_stood_for_a_character() {
     let output = pipe(
-        &["clean", "--policy", "prose@1", "--remove", "U+0007"],
+        &["clean", "--policy", "prose", "--remove", "U+0007"],
         b"Cell A\x07Cell B\x07\n",
     );
     let report = text(&output);
@@ -628,11 +620,11 @@ fn a_removed_control_inside_a_line_says_it_may_have_stood_for_a_character() {
 }
 
 /// A byte-order mark at the start of a file checked literally says to read it as the encoding
-/// signature, as source@1 does by default.
+/// signature, as source does by default.
 #[test]
 fn a_leading_byte_order_mark_says_to_strip_it_as_a_signature() {
     let output = pipe(
-        &["--policy", "source@1", "--bom", "text", "--detail"],
+        &["--policy", "source", "--bom", "text", "--detail"],
         "\u{FEFF}# readme\n".as_bytes(),
     );
     let report = text(&output);
@@ -643,6 +635,6 @@ fn a_leading_byte_order_mark_says_to_strip_it_as_a_signature() {
         ),
         "{report}"
     );
-    let output = pipe(&["--policy", "source@1"], "\u{FEFF}# readme\n".as_bytes());
+    let output = pipe(&["--policy", "source"], "\u{FEFF}# readme\n".as_bytes());
     assert_eq!(output.status.code(), Some(0), "{}", shown(&output));
 }

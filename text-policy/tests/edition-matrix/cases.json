@@ -1,7 +1,7 @@
 {
   "editions": {
-    "real": "u18.0.0-e18.0-cldr49-r1",
-    "fixture": "u18.0.0-e18.0-cldr49-r99"
+    "real": "u18",
+    "fixture": "u18r99"
   },
   "installations": {
     "r1": {
@@ -42,44 +42,44 @@
   },
   "specs": {
     "prose-any": {
-      "preset": "prose@1",
+      "preset": "prose",
       "repertoire": "any",
       "actions": "-",
       "limits": "-",
       "bom": "text"
     },
     "prose-latin": {
-      "preset": "prose@1",
-      "repertoire": "latin-text@1",
+      "preset": "prose",
+      "repertoire": "latin-text",
       "actions": "-",
       "limits": "-",
       "bom": "text"
     },
     "label-any": {
-      "preset": "label@1",
+      "preset": "label",
       "repertoire": "any",
       "actions": "-",
       "limits": "graphemes:-:64",
       "bom": "strip"
     },
     "label-greek": {
-      "preset": "label@1",
-      "repertoire": "greek-text@1",
+      "preset": "label",
+      "repertoire": "greek-text",
       "actions": "-",
       "limits": "-",
       "bom": "text"
     },
     "custom": {
       "preset": "-",
-      "repertoire": "cyrillic-text@1,latin-text@1",
-      "actions": "emoji@1=reject,mixed-script-words@1=reject,outer-whitespace@1=repair,repeated-spaces@1=reject,unassigned@1=reject",
+      "repertoire": "cyrillic-text,latin-text",
+      "actions": "emoji=reject,mixed-script-words=reject,outer-whitespace=repair,repeated-spaces=reject,unassigned=reject",
       "limits": "bytes:1:-",
       "bom": "text"
     },
     "minimal": {
       "preset": "-",
-      "repertoire": "latin-text@1",
-      "actions": "mixed-script-words@1=reject,non-nfc@1=repair,unassigned@1=reject",
+      "repertoire": "latin-text",
+      "actions": "mixed-script-words=reject,non-nfc=repair,unassigned=reject",
       "limits": "-",
       "bom": "text"
     }
@@ -115,233 +115,233 @@
   },
   "changes": {
     "prose-any fixture-e": {
-      "real": "refuse at candidate; unassigned@1 2..5 UNASSIGNED [Cn]",
+      "real": "refuse at candidate; unassigned 2..5 UNASSIGNED [Cn]",
       "fixture": "pass"
     },
     "prose-any greek-fixture-e": {
-      "real": "refuse at candidate; unassigned@1 2..5 UNASSIGNED [Cn]",
+      "real": "refuse at candidate; unassigned 2..5 UNASSIGNED [Cn]",
       "fixture": "pass"
     },
     "prose-any flag-fi99": {
-      "real": "refuse at candidate; tag-payloads@1 4..20; invisibles@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
+      "real": "refuse at candidate; tag-payloads 4..20; invisibles 4..20; invisibles 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
       "fixture": "pass"
     },
     "prose-any mvs-end": {
-      "real": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
+      "real": "refuse at candidate; invisibles 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
+      "fixture": "refuse at candidate; invisibles 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "prose-any mvs-run": {
-      "real": "refuse at candidate; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "refuse at candidate; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
+      "real": "refuse at candidate; invisibles 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
+      "fixture": "refuse at candidate; invisibles 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "prose-any mvs-alone": {
-      "real": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
+      "real": "refuse at candidate; invisibles 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
+      "fixture": "refuse at candidate; invisibles 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "prose-any styled-fixture-e": {
-      "real": "refuse at candidate; unassigned@1 4..7 UNASSIGNED [Cn]",
+      "real": "refuse at candidate; unassigned 4..7 UNASSIGNED [Cn]",
       "fixture": "pass"
     },
     "prose-latin fixture-e": {
-      "real": "refuse at candidate; unassigned@1 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
+      "real": "refuse at candidate; unassigned 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
       "fixture": "pass"
     },
     "prose-latin greek-fixture-e": {
-      "real": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA; unassigned@1 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
+      "real": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA; unassigned 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
       "fixture": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA"
     },
     "prose-latin flag-fi99": {
-      "real": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG; tag-payloads@1 4..20; invisibles@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
+      "real": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG; tag-payloads 4..20; invisibles 4..20; invisibles 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
       "fixture": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG"
     },
     "prose-latin mvs-end": {
-      "real": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
+      "real": "refuse at candidate; invisibles 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
+      "fixture": "refuse at candidate; invisibles 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "prose-latin mvs-run": {
-      "real": "refuse at candidate; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "refuse at candidate; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
+      "real": "refuse at candidate; invisibles 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
+      "fixture": "refuse at candidate; invisibles 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "prose-latin mvs-alone": {
-      "real": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
+      "real": "refuse at candidate; invisibles 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
+      "fixture": "refuse at candidate; invisibles 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "prose-latin styled-fixture-e": {
-      "real": "refuse at candidate; repertoire 0..4 MATHEMATICAL BOLD SMALL X; unassigned@1 4..7 UNASSIGNED [Cn]; repertoire 4..7 UNASSIGNED",
+      "real": "refuse at candidate; repertoire 0..4 MATHEMATICAL BOLD SMALL X; unassigned 4..7 UNASSIGNED [Cn]; repertoire 4..7 UNASSIGNED",
       "fixture": "refuse at candidate; repertoire 0..4 MATHEMATICAL BOLD SMALL X"
     },
     "label-any cyrillic-a": {
-      "real": "refuse at candidate; mixed-script-words@1 0..7",
+      "real": "refuse at candidate; mixed-script-words 0..7",
       "fixture": "pass"
     },
     "label-any fixture-e": {
-      "real": "refuse at candidate; unassigned@1 2..5 UNASSIGNED [Cn]",
+      "real": "refuse at candidate; unassigned 2..5 UNASSIGNED [Cn]",
       "fixture": "pass"
     },
     "label-any greek-fixture-e": {
-      "real": "refuse at candidate; unassigned@1 2..5 UNASSIGNED [Cn]",
-      "fixture": "refuse at candidate; mixed-script-words@1 0..5"
+      "real": "refuse at candidate; unassigned 2..5 UNASSIGNED [Cn]",
+      "fixture": "refuse at candidate; mixed-script-words 0..5"
     },
     "label-any flag-fi99": {
-      "real": "refuse at candidate; tag-payloads@1 4..20; invisibles@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
+      "real": "refuse at candidate; tag-payloads 4..20; invisibles 4..20; invisibles 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
       "fixture": "pass"
     },
     "label-any mvs-end": {
-      "real": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "refuse at candidate; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
+      "real": "refuse at candidate; invisibles 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
+      "fixture": "refuse at candidate; invisibles 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "label-any mvs-run": {
-      "real": "refuse at candidate; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "refuse at candidate; repeated-spaces@1 1..5; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
+      "real": "refuse at candidate; invisibles 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
+      "fixture": "refuse at candidate; repeated-spaces 1..5; invisibles 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "label-any mvs-alone": {
-      "real": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; blank@1 0..3",
-      "fixture": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]; blank@1 0..3"
+      "real": "refuse at candidate; invisibles 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; blank 0..3",
+      "fixture": "refuse at candidate; invisibles 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]; blank 0..3"
     },
     "label-any styled-fixture-e": {
-      "real": "refuse at candidate; styled-alphanumerics@1 0..4 MATHEMATICAL BOLD SMALL X; unassigned@1 4..7 UNASSIGNED [Cn]",
-      "fixture": "refuse at candidate; styled-alphanumerics@1 0..4 MATHEMATICAL BOLD SMALL X"
+      "real": "refuse at candidate; styled-alphanumerics 0..4 MATHEMATICAL BOLD SMALL X; unassigned 4..7 UNASSIGNED [Cn]",
+      "fixture": "refuse at candidate; styled-alphanumerics 0..4 MATHEMATICAL BOLD SMALL X"
     },
     "label-greek cyrillic-a": {
-      "real": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER P; mixed-script-words@1 0..7; repertoire 1..3 CYRILLIC SMALL LETTER A; repertoire 3..4 LATIN SMALL LETTER Y; repertoire 4..5 LATIN SMALL LETTER P; repertoire 5..6 LATIN SMALL LETTER A; repertoire 6..7 LATIN SMALL LETTER L",
+      "real": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER P; mixed-script-words 0..7; repertoire 1..3 CYRILLIC SMALL LETTER A; repertoire 3..4 LATIN SMALL LETTER Y; repertoire 4..5 LATIN SMALL LETTER P; repertoire 5..6 LATIN SMALL LETTER A; repertoire 6..7 LATIN SMALL LETTER L",
       "fixture": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER P; repertoire 1..3 CYRILLIC SMALL LETTER A; repertoire 3..4 LATIN SMALL LETTER Y; repertoire 4..5 LATIN SMALL LETTER P; repertoire 5..6 LATIN SMALL LETTER A; repertoire 6..7 LATIN SMALL LETTER L"
     },
     "label-greek fixture-e": {
-      "real": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; repertoire 1..2 LATIN SMALL LETTER B; unassigned@1 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED; repertoire 5..6 LATIN SMALL LETTER C",
+      "real": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; repertoire 1..2 LATIN SMALL LETTER B; unassigned 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED; repertoire 5..6 LATIN SMALL LETTER C",
       "fixture": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; repertoire 1..2 LATIN SMALL LETTER B; repertoire 2..5 LATIN SMALL LETTER FIXTURE E; repertoire 5..6 LATIN SMALL LETTER C"
     },
     "label-greek greek-fixture-e": {
-      "real": "refuse at candidate; unassigned@1 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
-      "fixture": "refuse at candidate; mixed-script-words@1 0..5; repertoire 2..5 LATIN SMALL LETTER FIXTURE E"
+      "real": "refuse at candidate; unassigned 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
+      "fixture": "refuse at candidate; mixed-script-words 0..5; repertoire 2..5 LATIN SMALL LETTER FIXTURE E"
     },
     "label-greek flag-fi99": {
-      "real": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG; tag-payloads@1 4..20; invisibles@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
+      "real": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG; tag-payloads 4..20; invisibles 4..20; invisibles 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
       "fixture": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG"
     },
     "label-greek mvs-end": {
-      "real": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; invisibles@1 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
+      "real": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; invisibles 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
+      "fixture": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; invisibles 1..4 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "label-greek mvs-run": {
-      "real": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; repertoire 5..6 LATIN SMALL LETTER B",
-      "fixture": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; repeated-spaces@1 1..5; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]; repertoire 5..6 LATIN SMALL LETTER B"
+      "real": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; invisibles 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; repertoire 5..6 LATIN SMALL LETTER B",
+      "fixture": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; repeated-spaces 1..5; invisibles 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]; repertoire 5..6 LATIN SMALL LETTER B"
     },
     "label-greek mvs-alone": {
-      "real": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; blank@1 0..3",
-      "fixture": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]; blank@1 0..3"
+      "real": "refuse at candidate; invisibles 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; blank 0..3",
+      "fixture": "refuse at candidate; invisibles 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]; blank 0..3"
     },
     "label-greek styled-fixture-e": {
-      "real": "refuse at candidate; styled-alphanumerics@1 0..4 MATHEMATICAL BOLD SMALL X; repertoire 0..4 MATHEMATICAL BOLD SMALL X; unassigned@1 4..7 UNASSIGNED [Cn]; repertoire 4..7 UNASSIGNED",
-      "fixture": "refuse at candidate; styled-alphanumerics@1 0..4 MATHEMATICAL BOLD SMALL X; repertoire 0..4 MATHEMATICAL BOLD SMALL X; repertoire 4..7 LATIN SMALL LETTER FIXTURE E"
+      "real": "refuse at candidate; styled-alphanumerics 0..4 MATHEMATICAL BOLD SMALL X; repertoire 0..4 MATHEMATICAL BOLD SMALL X; unassigned 4..7 UNASSIGNED [Cn]; repertoire 4..7 UNASSIGNED",
+      "fixture": "refuse at candidate; styled-alphanumerics 0..4 MATHEMATICAL BOLD SMALL X; repertoire 0..4 MATHEMATICAL BOLD SMALL X; repertoire 4..7 LATIN SMALL LETTER FIXTURE E"
     },
     "custom cyrillic-a": {
-      "real": "refuse at candidate; mixed-script-words@1 0..7",
+      "real": "refuse at candidate; mixed-script-words 0..7",
       "fixture": "pass"
     },
     "custom fixture-e": {
-      "real": "refuse at candidate; unassigned@1 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
+      "real": "refuse at candidate; unassigned 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
       "fixture": "pass"
     },
     "custom greek-fixture-e": {
-      "real": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA; unassigned@1 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
-      "fixture": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA; mixed-script-words@1 0..5"
+      "real": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA; unassigned 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
+      "fixture": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA; mixed-script-words 0..5"
     },
     "custom flag-fi99": {
-      "real": "refuse at candidate; emoji@1 0..4; repertoire 0..4 WAVING BLACK FLAG; repertoire 4..8 TAG LATIN SMALL LETTER F; repertoire 8..12 TAG LATIN SMALL LETTER I; repertoire 12..16 TAG DIGIT NINE; repertoire 16..20 TAG DIGIT NINE; repertoire 20..24 CANCEL TAG",
-      "fixture": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG; emoji@1 0..24; repertoire 4..8 TAG LATIN SMALL LETTER F; repertoire 8..12 TAG LATIN SMALL LETTER I; repertoire 12..16 TAG DIGIT NINE; repertoire 16..20 TAG DIGIT NINE; repertoire 20..24 CANCEL TAG"
+      "real": "refuse at candidate; emoji 0..4; repertoire 0..4 WAVING BLACK FLAG; repertoire 4..8 TAG LATIN SMALL LETTER F; repertoire 8..12 TAG LATIN SMALL LETTER I; repertoire 12..16 TAG DIGIT NINE; repertoire 16..20 TAG DIGIT NINE; repertoire 20..24 CANCEL TAG",
+      "fixture": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG; emoji 0..24; repertoire 4..8 TAG LATIN SMALL LETTER F; repertoire 8..12 TAG LATIN SMALL LETTER I; repertoire 12..16 TAG DIGIT NINE; repertoire 16..20 TAG DIGIT NINE; repertoire 20..24 CANCEL TAG"
     },
     "custom mvs-run": {
       "real": "refuse at candidate; repertoire 2..5 MONGOLIAN VOWEL SEPARATOR",
-      "fixture": "refuse at candidate; repeated-spaces@1 1..5; repertoire 2..5 MONGOLIAN VOWEL SEPARATOR"
+      "fixture": "refuse at candidate; repeated-spaces 1..5; repertoire 2..5 MONGOLIAN VOWEL SEPARATOR"
     },
     "custom styled-fixture-e": {
-      "real": "refuse at candidate; repertoire 0..4 MATHEMATICAL BOLD SMALL X; unassigned@1 4..7 UNASSIGNED [Cn]; repertoire 4..7 UNASSIGNED",
+      "real": "refuse at candidate; repertoire 0..4 MATHEMATICAL BOLD SMALL X; unassigned 4..7 UNASSIGNED [Cn]; repertoire 4..7 UNASSIGNED",
       "fixture": "refuse at candidate; repertoire 0..4 MATHEMATICAL BOLD SMALL X"
     },
     "minimal cyrillic-a": {
-      "real": "refuse at candidate; mixed-script-words@1 0..7; repertoire 1..3 CYRILLIC SMALL LETTER A",
+      "real": "refuse at candidate; mixed-script-words 0..7; repertoire 1..3 CYRILLIC SMALL LETTER A",
       "fixture": "refuse at candidate; repertoire 1..3 CYRILLIC SMALL LETTER A"
     },
     "minimal fixture-e": {
-      "real": "refuse at candidate; unassigned@1 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
+      "real": "refuse at candidate; unassigned 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
       "fixture": "pass"
     },
     "minimal greek-fixture-e": {
-      "real": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA; unassigned@1 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
-      "fixture": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA; mixed-script-words@1 0..5"
+      "real": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA; unassigned 2..5 UNASSIGNED [Cn]; repertoire 2..5 UNASSIGNED",
+      "fixture": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA; mixed-script-words 0..5"
     },
     "minimal styled-fixture-e": {
-      "real": "refuse at candidate; repertoire 0..4 MATHEMATICAL BOLD SMALL X; unassigned@1 4..7 UNASSIGNED [Cn]; repertoire 4..7 UNASSIGNED",
+      "real": "refuse at candidate; repertoire 0..4 MATHEMATICAL BOLD SMALL X; unassigned 4..7 UNASSIGNED [Cn]; repertoire 4..7 UNASSIGNED",
       "fixture": "refuse at candidate; repertoire 0..4 MATHEMATICAL BOLD SMALL X"
     }
   },
   "inspection_changes": {
     "cyrillic-a": [
-      "rule/mixed-script-words@1 1->0",
-      "script/scx/Latn@1 5->6",
+      "rule/mixed-script-words 1->0",
+      "script/scx/Latn 5->6",
       "U+0430 Ll Cyrl -> Ll Cyrl+Latn"
     ],
     "fixture-e": [
-      "prop/gc/Cn@1 1->0",
-      "prop/gc/Ll@1 3->4",
-      "repertoire/latin-text@1 1->0",
-      "rule/unassigned@1 1->0",
-      "script/sc/Latn@1 3->4",
-      "script/sc/Zzzz@1 1->0",
-      "script/scx/Latn@1 3->4",
-      "script/scx/Zzzz@1 1->0",
+      "prop/gc/Cn 1->0",
+      "prop/gc/Ll 3->4",
+      "repertoire/latin-text 1->0",
+      "rule/unassigned 1->0",
+      "script/sc/Latn 3->4",
+      "script/sc/Zzzz 1->0",
+      "script/scx/Latn 3->4",
+      "script/scx/Zzzz 1->0",
       "U+A7DE Cn - -> Ll Latn"
     ],
     "greek-fixture-e": [
-      "prop/gc/Cn@1 1->0",
-      "prop/gc/Ll@1 1->2",
-      "repertoire/latin-text@1 2->1",
-      "rule/mixed-script-words@1 0->1",
-      "rule/unassigned@1 1->0",
-      "script/sc/Latn@1 0->1",
-      "script/sc/Zzzz@1 1->0",
-      "script/scx/Latn@1 0->1",
-      "script/scx/Zzzz@1 1->0",
+      "prop/gc/Cn 1->0",
+      "prop/gc/Ll 1->2",
+      "repertoire/latin-text 2->1",
+      "rule/mixed-script-words 0->1",
+      "rule/unassigned 1->0",
+      "script/sc/Latn 0->1",
+      "script/sc/Zzzz 1->0",
+      "script/scx/Latn 0->1",
+      "script/scx/Zzzz 1->0",
       "U+A7DE Cn - -> Ll Latn"
     ],
     "flag-fi99": [
-      "exempt/invisibles@1/emoji-sequence 0->5",
-      "rule/invisibles@1 2->0",
-      "rule/tag-payloads@1 1->0"
+      "exempt/invisibles/emoji-sequence 0->5",
+      "rule/invisibles 2->0",
+      "rule/tag-payloads 1->0"
     ],
     "mvs-end": [
-      "prop/White_Space@1 0->1",
+      "prop/White_Space 0->1",
       "U+180E Cf Mong -> Cf White_Space Mong"
     ],
     "mvs-run": [
-      "prop/White_Space@1 1->2",
-      "rule/repeated-spaces@1 0->1",
+      "prop/White_Space 1->2",
+      "rule/repeated-spaces 0->1",
       "U+180E Cf Mong -> Cf White_Space Mong"
     ],
     "mvs-alone": [
-      "prop/White_Space@1 0->1",
+      "prop/White_Space 0->1",
       "U+180E Cf Mong -> Cf White_Space Mong"
     ],
     "styled-fixture-e": [
-      "prop/gc/Cn@1 1->0",
-      "prop/gc/Ll@1 1->2",
-      "repertoire/latin-text@1 2->1",
-      "rule/unassigned@1 1->0",
-      "script/sc/Latn@1 0->1",
-      "script/sc/Zzzz@1 1->0",
-      "script/scx/Latn@1 0->1",
-      "script/scx/Zzzz@1 1->0",
+      "prop/gc/Cn 1->0",
+      "prop/gc/Ll 1->2",
+      "repertoire/latin-text 2->1",
+      "rule/unassigned 1->0",
+      "script/sc/Latn 0->1",
+      "script/sc/Zzzz 1->0",
+      "script/scx/Latn 0->1",
+      "script/scx/Zzzz 1->0",
       "U+A7DE Cn - -> Ll Latn"
     ]
   },
   "definitions_left_out": [
-    "greek-text@1",
-    "emoji@1",
-    "invisibles@1"
+    "greek-text",
+    "emoji",
+    "invisibles"
   ],
   "debugger": {
     "text": "p\u0430ypal \ua7de",
-    "edit_rule": "repeated-spaces@1",
+    "edit_rule": "repeated-spaces",
     "characters": {
       "real": [
         [

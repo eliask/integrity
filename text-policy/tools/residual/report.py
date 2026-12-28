@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 EVIDENCE = ROOT / "text-policy/docs/evidence/residual"
 FIXTURE = ROOT / "text-policy/tests/fixtures/residual-choices.txt"
 PAGE = ROOT / "text-policy/docs/residual-choices.md"
-PRESETS = ["prose@1", "label@1", "source@1"]
+PRESETS = ["prose", "label", "source"]
 FONT_NAMES = {"DejaVuSans": "DejaVu Sans", "NotoSans": "Noto Sans", "NotoSerif": "Noto Serif",
               "Arimo": "Arimo", "DejaVuSansMono": "DejaVu Sans Mono"}
 LANG_NAMES = {"eng_Latn": "English", "fra_Latn": "French", "deu_Latn": "German", "vie_Latn": "Vietnamese",
@@ -136,13 +136,13 @@ def sentences():
 
 def sentence_languages():
     s = load("sentences.json")
-    keep = [("prose@1", "lrm-beside-space"), ("prose@1", "zwnj"), ("prose@1", "variation-selector"),
-            ("prose@1", "soft-hyphen"), ("prose@1", "letter-cyrillic-greek")]
+    keep = [("prose", "lrm-beside-space"), ("prose", "zwnj"), ("prose", "variation-selector"),
+            ("prose", "soft-hyphen"), ("prose", "letter-cyrillic-greek")]
     by = {(c["preset"], c["class"]): c for c in s["classes"]}
     langs = [lang for lang in LANG_NAMES]
     # Languages are the rows: fourteen language columns, beside the wording of each choice, would
     # overflow a GitHub table.
-    out = ["| Language, choices under `prose@1` | " + " | ".join(CLASS_NAMES[key[1]] for key in keep) + " |",
+    out = ["| Language, choices under `prose` | " + " | ".join(CLASS_NAMES[key[1]] for key in keep) + " |",
            "| --- |" + " --- |" * len(keep)]
     for lang in langs:
         cells = []

@@ -115,13 +115,13 @@ fn generate_policy_tables(root: &Path, input: &Path, working: &Path) -> io::Resu
     assert_eq!(
         audit
             .lines()
-            .filter(|line| line.contains("@1  "))
+            .filter(|line| !line.starts_with(' ') && line.contains("  +"))
             .collect::<Vec<_>>(),
         [
-            "latin-text@1  +2 -0",
-            "greek-text@1  +181 -0",
-            "cyrillic-text@1  +4 -0",
-            "east-asian-text@1  +3484 -0",
+            "latin-text  +2 -0",
+            "greek-text  +181 -0",
+            "cyrillic-text  +4 -0",
+            "east-asian-text  +3484 -0",
         ]
     );
     assert!(

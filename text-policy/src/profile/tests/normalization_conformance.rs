@@ -15,7 +15,7 @@ mod composition;
 mod decomposition;
 
 fn nfc(input: &str) -> Result<String, Exhaustion> {
-    Ok(Edition::U18_0_2026
+    Ok(Edition::U18
         .unicode()
         .nfc_scalars(input, &mut Unmetered)?
         .into_iter()
@@ -31,7 +31,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
         .copied()
         .filter(|id| !id.descriptor().is_repairable())
         .map(|id| {
-            let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            let profile = PolicyBuilder::new(Edition::U18)
                 .repertoire(Repertoire::unrestricted())
                 .action(id, Action::Reject)
                 .build()
@@ -58,7 +58,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     let scalar = |cp| char::from_u32(cp).unwrap();
     let mut singletons = 0;
     for ch in char::MIN..=char::MAX {
-        Edition::U18_0_2026
+        Edition::U18
             .unicode()
             .normalization_changes(
                 ch.encode_utf8(&mut [0; 4]),
@@ -84,7 +84,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     // Include raw decomposition spellings, including excluded pairs that
     // NFC never composes to the scalar listed in the decomposition table.
     for &cp in decomposition::CANONICAL_DECOMPOSITION_KEYS {
-        let input: String = Edition::U18_0_2026
+        let input: String = Edition::U18
             .unicode()
             .decomposition_values(scalar(cp))
             .unwrap()
@@ -123,9 +123,9 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
 #[test]
 fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
     let budget = Options::for_max_input(u64::MAX).with_output_bytes(u64::MAX);
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
     let mut rows = 0;

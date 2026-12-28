@@ -368,9 +368,9 @@ macro_rules! install {
 
 #[cfg(feature = "edition-u18")]
 install!(
-    U18_0_0_E18_0_CLDR49_R1,
-    U18_0_0_E18_0_CLDR49_R1_GROUPS,
-    bounded_unicode::Edition::U18_0_2026,
+    U18,
+    U18_GROUPS,
+    bounded_unicode::Edition::U18,
     generated_properties
 );
 
@@ -386,14 +386,14 @@ install!(
 /// The installed editions, oldest first.
 static INSTALLED: &[Edition] = &[
     #[cfg(feature = "edition-u18")]
-    Edition(&U18_0_0_E18_0_CLDR49_R1),
+    Edition(&U18),
     #[cfg(edition_fixture)]
     Edition(&TEST_FIXTURE),
 ];
 
 /// Every edition this crate has tables for, oldest first, with the Cargo feature that installs
 /// it, so that a policy naming one this build leaves out can say which feature to enable.
-const KNOWN: &[(&str, &str)] = &[("u18.0.0-e18.0-cldr49-r1", "edition-u18")];
+const KNOWN: &[(&str, &str)] = &[("u18", "edition-u18")];
 
 /// The edition ID and the Cargo feature that would install it, if this crate knows the edition
 /// `id` but this build leaves it out.
@@ -414,9 +414,9 @@ pub(crate) fn disabled_feature(id: &str) -> Option<(&'static str, &'static str)>
 pub struct Edition(&'static InstalledEdition);
 
 impl Edition {
-    /// Unicode 18.0.0, Emoji 18.0 and CLDR 49 (`u18.0.0-e18.0-cldr49-r1`).
+    /// Unicode 18.0.0, Emoji 18.0 and CLDR 49 (`u18`).
     #[cfg(feature = "edition-u18")]
-    pub const U18_0_2026: Self = Self(&U18_0_0_E18_0_CLDR49_R1);
+    pub const U18: Self = Self(&U18);
 
     /// Every edition installed in this build, oldest first.
     pub fn installed() -> &'static [Self] {
@@ -435,7 +435,7 @@ impl Edition {
         INSTALLED.iter().copied().find(|edition| edition.id() == id)
     }
 
-    /// Canonical edition ID, such as `u18.0.0-e18.0-cldr49-r1`.
+    /// Canonical edition ID, such as `u18`.
     pub const fn id(self) -> &'static str {
         self.0.unicode.id()
     }
@@ -524,7 +524,7 @@ mod tests {
             assert_eq!(disabled_feature(edition.id()), None);
         }
         assert_eq!(Edition::newest(), Edition::installed().last().copied());
-        assert_eq!(Edition::from_id("u99.0.0-e99.0-cldr99-r1"), None);
-        assert_eq!(disabled_feature("u99.0.0-e99.0-cldr99-r1"), None);
+        assert_eq!(Edition::from_id("u99"), None);
+        assert_eq!(disabled_feature("u99"), None);
     }
 }

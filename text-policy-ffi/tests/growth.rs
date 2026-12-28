@@ -27,7 +27,7 @@ use std::time::Duration;
 use callgrind::{measure_ir, valgrind_or_skip};
 use text_policy_ffi::*;
 
-const EDITION: &str = "u18.0.0-e18.0-cldr49-r1";
+const EDITION: &str = "u18";
 const WORKER_ENV: &str = "INTEGRITY_FFI_GROWTH_WORKER";
 const CALLGRIND_TIMEOUT: Duration = Duration::from_secs(120);
 const HEAP_FLOOR: u64 = 65_536;
@@ -135,7 +135,7 @@ fn policy_with_scalars(count: usize) -> String {
         let cp = 0x4E00u32 + u32::try_from(i).unwrap() * 2;
         let _ = write!(rep, "u{cp:04x}");
     }
-    pinned(&format!("tp1:{EDITION}:{rep}:controls@1=reject"))
+    pinned(&format!("tp1:{EDITION}:{rep}:controls=reject"))
 }
 
 fn parse_policy(s: &str) -> *mut TpPolicy {
@@ -267,7 +267,7 @@ fn build_prose() -> *mut TpPolicy {
         unsafe { tp_policy_builder_new(EDITION.as_ptr(), EDITION.len(), &raw mut builder) },
         TP_STATUS_OK
     );
-    let preset = "prose@1";
+    let preset = "prose";
     // SAFETY: Valid builder and preset ID slice.
     assert_eq!(
         unsafe { tp_policy_builder_preset(builder, preset.as_ptr(), preset.len()) },
@@ -296,7 +296,7 @@ fn build_label_any() -> *mut TpPolicy {
         unsafe { tp_policy_builder_new(EDITION.as_ptr(), EDITION.len(), &raw mut builder) },
         TP_STATUS_OK
     );
-    let preset = "label@1";
+    let preset = "label";
     // SAFETY: Valid builder and preset ID slice.
     assert_eq!(
         unsafe { tp_policy_builder_preset(builder, preset.as_ptr(), preset.len()) },

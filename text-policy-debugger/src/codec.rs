@@ -263,7 +263,7 @@ pub(crate) enum RequestOp {
         range: ParsedSpan,
         budget: ParsedDebugBudget,
     },
-    /// What in a registered specimen deserves attention, under `review@1`.
+    /// What in a registered specimen deserves attention, under `review`.
     Review {
         key: ParsedAnalysisKey,
         edition: String,

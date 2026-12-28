@@ -10,15 +10,15 @@ use text_policy::{Action, Policy, Repair, RepairLedger, RuleId};
 
 /// The repair passes in `core-1.md` "Repair priority" order.
 const REPAIR_ORDER: [RuleId; 9] = [
-    RuleId::CR_V1,
-    RuleId::SOFT_HYPHENS_V1,
-    RuleId::DIRECTION_MARKS_V1,
-    RuleId::PASTE_DEBRIS_V1,
-    RuleId::SPACE_VARIANTS_V1,
-    RuleId::HYPHEN_VARIANTS_V1,
-    RuleId::LINE_END_WHITESPACE_V1,
-    RuleId::OUTER_WHITESPACE_V1,
-    RuleId::NON_NFC_V1,
+    RuleId::CR,
+    RuleId::SOFT_HYPHENS,
+    RuleId::DIRECTION_MARKS,
+    RuleId::PASTE_DEBRIS,
+    RuleId::SPACE_VARIANTS,
+    RuleId::HYPHEN_VARIANTS,
+    RuleId::LINE_END_WHITESPACE,
+    RuleId::OUTER_WHITESPACE,
+    RuleId::NON_NFC,
 ];
 
 fn repair_position(rule: RuleId) -> Option<usize> {
@@ -79,7 +79,7 @@ pub enum ReplayError {
     UnknownRule(String),
     /// A record named a rule the policy does not repair.
     UnselectedRule(RuleId),
-    /// Rule groups were out of `core@1` repair priority order or split across non-consecutive records.
+    /// Rule groups were out of `core` repair priority order or split across non-consecutive records.
     MisorderedOrSplitGroup(RuleId),
     /// A record's pass-input range was empty, reversed, or out of bounds for that pass's input.
     OutOfBoundsOrEmptyRange,

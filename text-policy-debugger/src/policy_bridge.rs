@@ -96,9 +96,18 @@ pub(crate) fn compile_policy_string(text: &str) -> PolicyCompileOutcome {
         Ok(policy) => PolicyCompileOutcome::Compiled(Box::new(policy)),
         Err(err) => {
             let span = err.span();
+            let message = {
+                let full = err.to_string();
+                if full.contains("is not accepted; use the bare name") {
+                    full.rsplit_once(" (bytes ")
+                        .map_or(full.clone(), |(head, _)| head.to_owned())
+                } else {
+                    err.kind().to_string()
+                }
+            };
             PolicyCompileOutcome::Invalid {
                 code: string_error_code(err.kind()),
-                message: err.kind().to_string(),
+                message,
                 location: Some(PolicyLocation {
                     unit: "utf8-byte",
                     start: span.start,
@@ -202,12 +211,9 @@ fn build_draft(draft: &JcsValue) -> Result<Policy, PolicyCompileOutcome> {
 
     if let Some(value) = obj.get("bom") {
         let mode = str_member(value, "draft.bom")?;
-        let mode = mode.parse::<BomMode>().map_err(|_| {
-            invalid(
-                "invalid-value",
-                "draft.bom must be text or strip-encoded-signature",
-            )
-        })?;
+        let mode = mode
+            .parse::<BomMode>()
+            .map_err(|_| invalid("invalid-value", "draft.bom must be text or strip"))?;
         builder = builder.bom(mode);
     }
 

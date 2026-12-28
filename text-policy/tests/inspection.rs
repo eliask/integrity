@@ -16,7 +16,7 @@ use text_policy::{
 
 /// Every feature, keeping up to `spans` occurrences of each.
 fn plan(spans: usize) -> InspectionRequest {
-    InspectionRequest::new(Edition::U18_0_2026)
+    InspectionRequest::new(Edition::U18)
         .unwrap()
         .detail(DetailRequest::NONE.occurrences(usize::MAX, spans))
 }
@@ -74,17 +74,17 @@ const THAI_WORD_BREAK: &str = "\u{0E20}\u{0E32}\u{0E29}\u{0E32}\u{200B}\u{0E44}\
 fn zero_width_space_in_thai_word_break_is_a_fact_without_a_rule_match() {
     let plan = plan(8);
     let thai = counts(&plan, THAI_WORD_BREAK);
-    assert_eq!(count(&thai, "exempt/invisibles@1/word-break-zwsp"), 1);
-    assert_eq!(count(&thai, "prop/gc/Cf@1"), 1);
-    assert_eq!(count(&thai, "script/sc/Thai@1"), 7);
-    assert_eq!(count(&thai, "rule/invisibles@1"), 0);
-    assert_eq!(count(&thai, "rule/paste-debris@1"), 0);
+    assert_eq!(count(&thai, "exempt/invisibles/word-break-zwsp"), 1);
+    assert_eq!(count(&thai, "prop/gc/Cf"), 1);
+    assert_eq!(count(&thai, "script/sc/Thai"), 7);
+    assert_eq!(count(&thai, "rule/invisibles"), 0);
+    assert_eq!(count(&thai, "rule/paste-debris"), 0);
 
     // Between Latin letters the same scalar matches both rules that cover it, once each.
     let latin = inspect_text(&plan, "a\u{200B}b");
-    assert_eq!(spans(&latin, "rule/invisibles@1"), [(1, 4)]);
-    assert_eq!(spans(&latin, "rule/paste-debris@1"), [(1, 4)]);
-    assert_eq!(spans(&latin, "exempt/invisibles@1/word-break-zwsp"), []);
+    assert_eq!(spans(&latin, "rule/invisibles"), [(1, 4)]);
+    assert_eq!(spans(&latin, "rule/paste-debris"), [(1, 4)]);
+    assert_eq!(spans(&latin, "exempt/invisibles/word-break-zwsp"), []);
 }
 
 #[test]
@@ -95,20 +95,20 @@ fn registered_variation_pair_passes_and_an_unregistered_selector_matches() {
     assert_eq!(
         registered,
         expect(&[
-            ("exempt/invisibles@1/registered-variation", 1),
-            ("repertoire/arabic-script@1", 1),
-            ("repertoire/east-asian-text@1", 1),
-            ("repertoire/cyrillic-text@1", 1),
-            ("repertoire/greek-text@1", 1),
-            ("repertoire/latin-text@1", 1),
+            ("exempt/invisibles/registered-variation", 1),
+            ("repertoire/arabic-script", 1),
+            ("repertoire/east-asian-text", 1),
+            ("repertoire/cyrillic-text", 1),
+            ("repertoire/greek-text", 1),
+            ("repertoire/latin-text", 1),
         ])
     );
     // The selector attaches to the letter, so only the invisible rule matches it.
     let unregistered = occurrences(&plan, "a\u{FE00}");
-    assert_eq!(count(&unregistered, "rule/invisibles@1"), 1);
-    assert_eq!(count(&unregistered, "rule/detached-marks@1"), 0);
+    assert_eq!(count(&unregistered, "rule/invisibles"), 1);
+    assert_eq!(count(&unregistered, "rule/detached-marks"), 0);
     assert_eq!(
-        count(&unregistered, "exempt/invisibles@1/registered-variation"),
+        count(&unregistered, "exempt/invisibles/registered-variation"),
         0
     );
 }
@@ -119,34 +119,34 @@ fn joiners_in_their_contexts_are_counted_by_exemption() {
     // Persian "mi-khwaham": ZWNJ between a dual-joining YEH and a dual-joining KHAH.
     let persian = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}";
     let persian = occurrences(&plan, persian);
-    assert_eq!(count(&persian, "exempt/invisibles@1/joining-zwnj"), 1);
-    assert_eq!(count(&persian, "rule/invisibles@1"), 0);
+    assert_eq!(count(&persian, "exempt/invisibles/joining-zwnj"), 1);
+    assert_eq!(count(&persian, "rule/invisibles"), 0);
     // Hindi conjunct with an explicit virama followed by ZWJ.
     let hindi = "\u{0915}\u{094D}\u{200D}\u{0937}";
     let hindi = occurrences(&plan, hindi);
-    assert_eq!(count(&hindi, "exempt/invisibles@1/virama-joiner"), 1);
-    assert_eq!(count(&hindi, "rule/invisibles@1"), 0);
+    assert_eq!(count(&hindi, "exempt/invisibles/virama-joiner"), 1);
+    assert_eq!(count(&hindi, "rule/invisibles"), 0);
     // A family emoji's joiners are part of a listed spelling.
     let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
     let family = occurrences(&plan, family);
-    assert_eq!(count(&family, "exempt/invisibles@1/emoji-sequence"), 2);
-    assert_eq!(count(&family, "rule/emoji@1"), 1);
-    assert_eq!(count(&family, "rule/invisibles@1"), 0);
+    assert_eq!(count(&family, "exempt/invisibles/emoji-sequence"), 2);
+    assert_eq!(count(&family, "rule/emoji"), 1);
+    assert_eq!(count(&family, "rule/invisibles"), 0);
 }
 
 #[test]
 fn superscript_in_a_unit_matches_no_rule_but_the_pack() {
     let plan = plan(8);
     let unit = counts(&plan, "5 m\u{00B2}");
-    assert_eq!(count(&unit, "rule/styled-alphanumerics@1"), 0);
+    assert_eq!(count(&unit, "rule/styled-alphanumerics"), 0);
     // Squared, after a digit, it is a styled digit.
     assert_eq!(
-        count(&counts(&plan, "5\u{00B2}"), "rule/styled-alphanumerics@1"),
+        count(&counts(&plan, "5\u{00B2}"), "rule/styled-alphanumerics"),
         1
     );
-    assert_eq!(count(&unit, "prop/gc/No@1"), 1);
-    assert_eq!(count(&unit, "rule/non-nfc@1"), 0);
-    assert_eq!(count(&unit, "repertoire/latin-text@1"), 1);
+    assert_eq!(count(&unit, "prop/gc/No"), 1);
+    assert_eq!(count(&unit, "rule/non-nfc"), 0);
+    assert_eq!(count(&unit, "repertoire/latin-text"), 1);
 }
 
 #[test]
@@ -156,11 +156,11 @@ fn an_excessive_mark_run_is_one_occurrence() {
     // over the marks.
     let text = format!("a{}b", "\u{0301}".repeat(8));
     let inspection = inspect_text(&plan, &text);
-    assert_eq!(spans(&inspection, "rule/excessive-marks@1"), [(1, 17)]);
+    assert_eq!(spans(&inspection, "rule/excessive-marks"), [(1, 17)]);
     let all = occurrences(&plan, &text);
-    assert_eq!(count(&all, "rule/excessive-marks@1"), 1);
-    assert_eq!(count(&all, "rule/non-nfc@1"), 1);
-    assert_eq!(count(&all, "rule/detached-marks@1"), 0);
+    assert_eq!(count(&all, "rule/excessive-marks"), 1);
+    assert_eq!(count(&all, "rule/non-nfc"), 1);
+    assert_eq!(count(&all, "rule/detached-marks"), 0);
 }
 
 #[test]
@@ -171,30 +171,30 @@ fn a_trailing_whitespace_run_counts_once_per_rule() {
     let text = "word \u{00A0}\t";
     let inspection = inspect_text(&plan, text);
     for rule in [
-        "rule/line-end-whitespace@1",
-        "rule/outer-whitespace@1",
-        "rule/repeated-spaces@1",
+        "rule/line-end-whitespace",
+        "rule/outer-whitespace",
+        "rule/repeated-spaces",
     ] {
         assert_eq!(spans(&inspection, rule), [(4, 8)], "{rule}");
     }
-    // U+1680 is excluded from line-end-whitespace@1 and outer-whitespace@1.
+    // U+1680 is excluded from line-end-whitespace and outer-whitespace.
     let ogham = inspect_text(&plan, "word \u{1680}\t");
-    assert_eq!(spans(&ogham, "rule/repeated-spaces@1"), [(4, 9)]);
-    for rule in ["rule/line-end-whitespace@1", "rule/outer-whitespace@1"] {
+    assert_eq!(spans(&ogham, "rule/repeated-spaces"), [(4, 9)]);
+    for rule in ["rule/line-end-whitespace", "rule/outer-whitespace"] {
         assert_eq!(spans(&ogham, rule), [(8, 9)], "{rule}");
     }
     let all = occurrences(&plan, text);
-    assert_eq!(count(&all, "rule/space-variants@1"), 1);
-    assert_eq!(count(&all, "rule/controls@1"), 1);
-    assert_eq!(count(&all, "rule/controls-except-lf@1"), 1);
-    assert_eq!(count(&all, "rule/controls-except-tab-lf@1"), 0);
+    assert_eq!(count(&all, "rule/space-variants"), 1);
+    assert_eq!(count(&all, "rule/controls"), 1);
+    assert_eq!(count(&all, "rule/controls-except-lf"), 1);
+    assert_eq!(count(&all, "rule/controls-except-tab-lf"), 0);
     // A field that is all whitespace has one outer run.
     assert_eq!(
-        count(&occurrences(&plan, "   "), "rule/outer-whitespace@1"),
+        count(&occurrences(&plan, "   "), "rule/outer-whitespace"),
         1
     );
     assert_eq!(
-        count(&occurrences(&plan, " a "), "rule/outer-whitespace@1"),
+        count(&occurrences(&plan, " a "), "rule/outer-whitespace"),
         2
     );
 }
@@ -203,13 +203,13 @@ fn a_trailing_whitespace_run_counts_once_per_rule() {
 fn a_noncharacter_is_unassigned_and_counted_separately() {
     let plan = plan(8);
     let nonchar = counts(&plan, "\u{FDD0}");
-    assert_eq!(count(&nonchar, "rule/unassigned@1"), 1);
-    assert_eq!(count(&nonchar, "prop/gc/Cn@1"), 1);
-    assert_eq!(count(&nonchar, "prop/Noncharacter_Code_Point@1"), 1);
+    assert_eq!(count(&nonchar, "rule/unassigned"), 1);
+    assert_eq!(count(&nonchar, "prop/gc/Cn"), 1);
+    assert_eq!(count(&nonchar, "prop/Noncharacter_Code_Point"), 1);
     let reserved = counts(&plan, "\u{0378}");
-    assert_eq!(count(&reserved, "rule/unassigned@1"), 1);
-    assert_eq!(count(&reserved, "prop/gc/Cn@1"), 1);
-    assert_eq!(count(&reserved, "prop/Noncharacter_Code_Point@1"), 0);
+    assert_eq!(count(&reserved, "rule/unassigned"), 1);
+    assert_eq!(count(&reserved, "prop/gc/Cn"), 1);
+    assert_eq!(count(&reserved, "prop/Noncharacter_Code_Point"), 0);
 }
 
 #[test]
@@ -217,12 +217,12 @@ fn a_mixed_script_word_is_one_occurrence_over_the_word() {
     let plan = plan(8);
     let text = "pay p\u{0430}ypal";
     let inspection = inspect_text(&plan, text);
-    assert_eq!(spans(&inspection, "rule/mixed-script-words@1"), [(4, 11)]);
+    assert_eq!(spans(&inspection, "rule/mixed-script-words"), [(4, 11)]);
     let all = counts(&plan, text);
-    assert_eq!(count(&all, "script/sc/Latn@1"), 8);
-    assert_eq!(count(&all, "script/sc/Cyrl@1"), 1);
-    assert_eq!(count(&all, "script/sc/Zyyy@1"), 1);
-    assert_eq!(count(&all, "rule/mixed-script-words@1"), 1);
+    assert_eq!(count(&all, "script/sc/Latn"), 8);
+    assert_eq!(count(&all, "script/sc/Cyrl"), 1);
+    assert_eq!(count(&all, "script/sc/Zyyy"), 1);
+    assert_eq!(count(&all, "rule/mixed-script-words"), 1);
 }
 
 #[test]
@@ -230,11 +230,11 @@ fn shared_scalars_count_once_per_script_extension() {
     let plan = plan(0);
     // Arabic letters, the Arabic comma (seven scripts) and a space.
     let all = counts(&plan, "\u{0645}\u{0631}\u{060C} ");
-    assert_eq!(count(&all, "script/sc/Arab@1"), 2);
-    assert_eq!(count(&all, "script/sc/Zyyy@1"), 2);
-    assert_eq!(count(&all, "script/scx/Arab@1"), 3);
-    assert_eq!(count(&all, "script/scx/Syrc@1"), 1);
-    assert_eq!(count(&all, "script/scx/Zyyy@1"), 1);
+    assert_eq!(count(&all, "script/sc/Arab"), 2);
+    assert_eq!(count(&all, "script/sc/Zyyy"), 2);
+    assert_eq!(count(&all, "script/scx/Arab"), 3);
+    assert_eq!(count(&all, "script/scx/Syrc"), 1);
+    assert_eq!(count(&all, "script/scx/Zyyy"), 1);
 }
 
 const SAMPLES: &[&str] = &[
@@ -270,7 +270,7 @@ fn finding_spans(
     rule_or_pack: Result<RuleId, PackId>,
     text: &str,
 ) -> Option<BTreeSet<(usize, usize)>> {
-    let builder = PolicyBuilder::new(Edition::U18_0_2026);
+    let builder = PolicyBuilder::new(Edition::U18);
     let builder = match rule_or_pack {
         Ok(rule) => builder
             .action(rule, Action::Reject)
@@ -344,13 +344,13 @@ fn counts_do_not_depend_on_retained_spans() {
     let one = plan(1);
     let text = "a\u{200B}b\u{200B}c";
     let inspection = inspect_text(&one, text);
-    assert_eq!(spans(&inspection, "rule/invisibles@1"), [(1, 4)]);
-    assert_eq!(count(&counts(&one, text), "rule/invisibles@1"), 2);
+    assert_eq!(spans(&inspection, "rule/invisibles"), [(1, 4)]);
+    assert_eq!(count(&counts(&one, text), "rule/invisibles"), 2);
     assert!(inspection.occurrences().is_truncated());
 }
 
 /// The occurrences kept within a cap are the first of the whole list, by feature in vocabulary
-/// order and then by location, although `invisibles@1` reports its exemptions, which come last,
+/// order and then by location, although `invisibles` reports its exemptions, which come last,
 /// before the rules after it run.
 #[test]
 fn kept_occurrences_are_the_first_by_feature_whatever_order_they_are_found_in() {
@@ -366,17 +366,17 @@ fn kept_occurrences_are_the_first_by_feature_whatever_order_they_are_found_in() 
             .collect()
     };
     let capped = |occurrences| {
-        InspectionRequest::new(Edition::U18_0_2026)
+        InspectionRequest::new(Edition::U18)
             .unwrap()
             .detail(DetailRequest::NONE.occurrences(occurrences, usize::MAX))
     };
     // Arabic letters joined across a non-joiner, three times, with a trailing space. The
-    // exemptions are reported before outer-whitespace@1 runs.
+    // exemptions are reported before outer-whitespace runs.
     let text = "\u{0628}\u{200C}\u{0628} ".repeat(3);
     let two = capped(2).features(
         FeatureSelection::PROPERTIES
-            .with_rule(RuleId::INVISIBLES_V1)
-            .with_rule(RuleId::OUTER_WHITESPACE_V1),
+            .with_rule(RuleId::INVISIBLES)
+            .with_rule(RuleId::OUTER_WHITESPACE),
     );
     let two = inspect_text(&two, &text);
     assert_eq!(
@@ -384,10 +384,7 @@ fn kept_occurrences_are_the_first_by_feature_whatever_order_they_are_found_in() 
             .iter()
             .map(|(feature, _, _)| feature.as_str())
             .collect::<Vec<_>>(),
-        [
-            "rule/outer-whitespace@1",
-            "exempt/invisibles@1/joining-zwnj"
-        ]
+        ["rule/outer-whitespace", "exempt/invisibles/joining-zwnj"]
     );
     assert!(two.occurrences().is_truncated());
     for text in SAMPLES.iter().copied().chain([text.as_str()]) {
@@ -443,12 +440,12 @@ fn budgets_and_encoding_give_explicit_outcomes() {
     assert_eq!(ingress.consumed_signature(), None);
     // A byte-order mark is part of the original text.
     let bom = counts(&plan, "\u{FEFF}a");
-    assert_eq!(count(&bom, "rule/paste-debris@1"), 1);
+    assert_eq!(count(&bom, "rule/paste-debris"), 1);
 }
 
 #[test]
 fn vocabulary_comes_from_the_rule_registry_and_edition_data() {
-    let plan = Vocabulary::new(Edition::U18_0_2026).unwrap();
+    let plan = Vocabulary::new(Edition::U18).unwrap();
     let rules: Vec<&str> = plan
         .features()
         .iter()
@@ -467,7 +464,7 @@ fn vocabulary_comes_from_the_rule_registry_and_edition_data() {
         ids.iter()
             .all(|id| id.bytes().all(|b| b.is_ascii_graphic()))
     );
-    let scripts = Edition::U18_0_2026.unicode().raw_scripts().count();
+    let scripts = Edition::U18.unicode().raw_scripts().count();
     let count_kind =
         |pred: fn(FeatureKind) -> bool| plan.features().iter().filter(|f| pred(f.kind())).count();
     assert_eq!(count_kind(|k| matches!(k, FeatureKind::Script(_))), scripts);
@@ -495,9 +492,7 @@ fn vocabulary_comes_from_the_rule_registry_and_edition_data() {
         at += manifest[at..].find(&needle).unwrap();
     }
     assert_eq!(
-        Vocabulary::new(Edition::U18_0_2026)
-            .unwrap()
-            .feature_digest(),
+        Vocabulary::new(Edition::U18).unwrap().feature_digest(),
         plan.feature_digest()
     );
     // The published corpus counts were made with this vocabulary, and the corpus report

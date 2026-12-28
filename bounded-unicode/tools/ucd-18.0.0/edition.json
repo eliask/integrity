@@ -1,5 +1,5 @@
 {
-  "id": "u18.0.0-e18.0-cldr49-r1",
+  "id": "u18",
   "unicode": "18.0.0",
   "emoji": "18.0",
   "cldr": "49",
@@ -7,7 +7,7 @@
     "grapheme": {"standard": "uax-29", "revision": 49, "tailorings": []},
     "normalization": {"standard": "uax-15", "revision": 58, "tailorings": []},
     "script_extensions": {"standard": "uax-24", "revision": 41, "tailorings": []},
-    "emoji_sequences": {"standard": "uts-51", "revision": 31, "tailorings": ["cldr-annex-c@1"]}
+    "emoji_sequences": {"standard": "uts-51", "revision": 31, "tailorings": ["cldr-annex-c"]}
   },
   "checks": {
     "pinned_files": 24,

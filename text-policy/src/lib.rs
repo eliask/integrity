@@ -377,7 +377,7 @@ impl Classes {
     }
 }
 
-/// Compatibility decomposition tags reported by `styled-alphanumerics@1`.
+/// Compatibility decomposition tags reported by `styled-alphanumerics`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum DecompositionTag {
@@ -432,7 +432,7 @@ pub enum MatchKind {
         scalar: char,
     },
     /// A combining sequence whose base the packs admit but whose spelling no pack supports, such
-    /// as Yoruba U+1ECD U+0301 under `latin-text@1`.
+    /// as Yoruba U+1ECD U+0301 under `latin-text`.
     UnsupportedSpelling,
     /// A combining mark with no base to attach to.
     InvalidMarkSequence,

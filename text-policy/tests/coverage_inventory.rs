@@ -17,10 +17,7 @@ use std::collections::BTreeMap;
 
 use text_policy::Edition;
 
-const INVENTORY: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/coverage/u18.0.0-e18.0-cldr49-r1/inventory.json"
-);
+const INVENTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/coverage/u18/inventory.json");
 
 macro_rules! ucd {
     ($name:literal) => {
@@ -47,7 +44,7 @@ fn committed_inventory_is_reproducible() {
         output.stdout == committed(),
         "inventory.json differs from a fresh enumeration; regenerate it with \
          `cargo run --release -p text-policy --bin text-inspect -- facts --inventory > \
-         text-policy/coverage/u18.0.0-e18.0-cldr49-r1/inventory.json` and review the change"
+         text-policy/coverage/u18/inventory.json` and review the change"
     );
 }
 
@@ -109,15 +106,15 @@ fn diff_inventory_counts(
 
 #[test]
 fn inventory_count_comparison_rejects_mismatch() {
-    let expected = BTreeMap::from([("prop/gc/Lu@1".to_owned(), 10u64)]);
+    let expected = BTreeMap::from([("prop/gc/Lu".to_owned(), 10u64)]);
     let mut actual = expected.clone();
     assert!(diff_inventory_counts(&actual, &expected).is_empty());
-    actual.insert("prop/gc/Lu@1".to_owned(), 11);
+    actual.insert("prop/gc/Lu".to_owned(), 11);
     let diffs = diff_inventory_counts(&actual, &expected);
     assert!(
         diffs
             .iter()
-            .any(|line| line.contains("prop/gc/Lu@1") && line.contains("11")),
+            .any(|line| line.contains("prop/gc/Lu") && line.contains("11")),
         "unexpected diffs: {diffs:?}"
     );
 }
@@ -182,17 +179,17 @@ fn category_script_and_extension_counts_match_the_ucd_files() {
     for cp in (0..0x11_0000u32).filter(|&cp| is_scalar(cp)) {
         total += 1;
         *expected
-            .entry(format!("prop/gc/{}@1", category[cp as usize]))
+            .entry(format!("prop/gc/{}", category[cp as usize]))
             .or_default() += 1;
         *expected
-            .entry(format!("script/sc/{}@1", script[cp as usize]))
+            .entry(format!("script/sc/{}", script[cp as usize]))
             .or_default() += 1;
         let scx = extensions[cp as usize]
             .clone()
             .unwrap_or_else(|| vec![script[cp as usize]]);
         assert!(!scx.is_empty(), "U+{cp:04X} has no Script_Extensions");
         for code in scx {
-            *expected.entry(format!("script/scx/{code}@1")).or_default() += 1;
+            *expected.entry(format!("script/scx/{code}")).or_default() += 1;
         }
     }
     assert_eq!(total, scalars);
@@ -219,7 +216,7 @@ fn category_script_and_extension_counts_match_the_ucd_files() {
     );
 
     // The engine gives every scalar a nonempty extension set.
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     for scalar in (0..=0x10_FFFF).filter_map(char::from_u32) {
         assert!(
             !edition
@@ -230,10 +227,10 @@ fn category_script_and_extension_counts_match_the_ucd_files() {
         );
     }
 
-    // Class::Unassigned is Cn without the noncharacters, which unassigned@1 includes.
+    // Class::Unassigned is Cn without the noncharacters, which unassigned includes.
     assert_eq!(
-        counts["class/Unassigned"] + counts["prop/Noncharacter_Code_Point@1"],
-        counts["prop/gc/Cn@1"]
+        counts["class/Unassigned"] + counts["prop/Noncharacter_Code_Point"],
+        counts["prop/gc/Cn"]
     );
-    assert_eq!(counts["rule/unassigned@1"], counts["prop/gc/Cn@1"]);
+    assert_eq!(counts["rule/unassigned"], counts["prop/gc/Cn"]);
 }

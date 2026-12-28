@@ -1213,14 +1213,14 @@ const BATCH_OPERATIONS: &[&[&str]] = &[
     &["inspect"],
     &["inspect", "--final-newline=one"],
     &["measure"],
-    &["--policy", "prose@1"],
-    &["--policy", "source@1", "--final-newline"],
-    &["--policy", "label@1"],
-    &["--policy", "prose@1", "--require-unchanged"],
+    &["--policy", "prose"],
+    &["--policy", "source", "--final-newline"],
+    &["--policy", "label"],
+    &["--policy", "prose", "--require-unchanged"],
     &[
         "clean",
         "--policy",
-        "prose@1",
+        "prose",
         "--remove",
         "controls-except-line-endings",
         "--remove",
@@ -1230,7 +1230,7 @@ const BATCH_OPERATIONS: &[&[&str]] = &[
         "--remove",
         "unexpected-invisibles",
     ],
-    &["clean", "--policy", "prose@1"],
+    &["clean", "--policy", "prose"],
     &["target", "terminal-output"],
     &["target", "terminal-paste"],
 ];
@@ -1283,7 +1283,7 @@ fn found_leaks_stay_fixed() {
             ],
             &[OsStr::new("##[error]missing")],
         ] {
-            for operation in [&["inspect"][..], &["--policy", "source@1"]] {
+            for operation in [&["inspect"][..], &["--policy", "source"]] {
                 let mut args: Vec<&OsStr> = operation.iter().map(OsStr::new).collect();
                 args.extend(format.iter().map(OsStr::new));
                 args.push(OsStr::new("--"));
@@ -1291,7 +1291,7 @@ fn found_leaks_stay_fixed() {
                 Run::new(dir, &args).check(&mut problems);
             }
         }
-        let mut args: Vec<&OsStr> = ["--policy", "source@1", "--changed-lines", "change.diff"]
+        let mut args: Vec<&OsStr> = ["--policy", "source", "--changed-lines", "change.diff"]
             .iter()
             .map(OsStr::new)
             .collect();
@@ -1312,7 +1312,7 @@ fn hostile_contents_and_names_never_reach_a_reader_raw() {
     let scratch = Scratch::new("single", seed);
     let dir = scratch.0.as_path();
     let pinned = command()
-        .args(["--print-policy-string", "--policy", "prose@1"])
+        .args(["--print-policy-string", "--policy", "prose"])
         .output()
         .unwrap()
         .stdout;
@@ -1326,8 +1326,8 @@ fn hostile_contents_and_names_never_reach_a_reader_raw() {
             &["anatomy"],
             &["anatomy", "--detail"],
             &["anatomy", "--format", "json"],
-            &["explain", "--policy", "prose@1"],
-            &["explain", "--policy", "source@1", "--format", "json"],
+            &["explain", "--policy", "prose"],
+            &["explain", "--policy", "source", "--format", "json"],
             &["facts"],
         ];
         for args in single {
@@ -1378,7 +1378,7 @@ fn hostile_contents_and_names_never_reach_a_reader_raw() {
             Run::new(dir, &all).check(&mut problems);
         }
         // The accepted text, and the names `-o` writes to and refuses.
-        for policy in ["prose@1", "source@1", "label@1"] {
+        for policy in ["prose", "source", "label"] {
             let run = |problems: &mut Problems, args: &[&OsStr]| {
                 let mut all: Vec<&OsStr> = vec![OsStr::new("--policy"), OsStr::new(policy)];
                 all.extend(args);
@@ -1428,7 +1428,7 @@ fn hostile_contents_and_names_never_reach_a_reader_raw() {
         for format in FORMATS {
             let mut args: Vec<&OsStr> = vec![
                 OsStr::new("--policy"),
-                OsStr::new("prose@1"),
+                OsStr::new("prose"),
                 OsStr::new("--stdin-filename"),
                 f,
             ];
@@ -1444,7 +1444,7 @@ fn hostile_contents_and_names_never_reach_a_reader_raw() {
         let utf16 = scratch.write(&[b"utf16-", &name[..]].concat(), &le);
         let encoding = [OsStr::new("--encoding"), OsStr::new("utf16le")];
         run_all(&mut problems, dir, &encoding, &[utf16.as_os_str()]);
-        for args in [&["anatomy"][..], &["explain", "--policy", "prose@1"]] {
+        for args in [&["anatomy"][..], &["explain", "--policy", "prose"]] {
             for format in [&[][..], &["--format", "json"]] {
                 let mut all: Vec<&OsStr> = encoding.to_vec();
                 all.extend(args.iter().chain(format).map(OsStr::new));
@@ -1453,7 +1453,7 @@ fn hostile_contents_and_names_never_reach_a_reader_raw() {
             }
         }
         let mut write: Vec<&OsStr> = encoding.to_vec();
-        write.extend(["--policy", "prose@1", "--write", "--"].map(OsStr::new));
+        write.extend(["--policy", "prose", "--write", "--"].map(OsStr::new));
         write.push(utf16.as_os_str());
         let output = Run::new(dir, &write).output();
         if output.status.code() == Some(0) {
@@ -1570,7 +1570,7 @@ fn batches_name_hostile_files_safely() {
         );
         scratch.write(b"change.diff", &diff);
         for format in FORMATS {
-            for policy in ["source@1", "prose@1"] {
+            for policy in ["source", "prose"] {
                 let words = ["--policy", policy, "--changed-lines", "change.diff"];
                 let mut args: Vec<&OsStr> = words.iter().map(OsStr::new).collect();
                 args.extend(format.iter().map(OsStr::new));
@@ -1645,13 +1645,13 @@ fn errors_name_hostile_values_safely() {
             vec![OsStr::new("--files-from"), os(&missing)],
             vec![
                 OsStr::new("--policy"),
-                OsStr::new("source@1"),
+                OsStr::new("source"),
                 OsStr::new("--changed-lines"),
                 os(&missing),
             ],
             vec![
                 OsStr::new("--policy"),
-                OsStr::new("source@1"),
+                OsStr::new("source"),
                 OsStr::new("--changed-lines"),
                 diff.as_os_str(),
             ],
@@ -1659,21 +1659,21 @@ fn errors_name_hostile_values_safely() {
             vec![os(&unknown), text.as_os_str()],
             vec![
                 OsStr::new("--policy"),
-                OsStr::new("prose@1"),
+                OsStr::new("prose"),
                 OsStr::new("--limit"),
                 value,
                 text.as_os_str(),
             ],
             vec![
                 OsStr::new("--policy"),
-                OsStr::new("prose@1"),
+                OsStr::new("prose"),
                 OsStr::new("--allow"),
                 value,
                 text.as_os_str(),
             ],
             vec![
                 OsStr::new("--policy"),
-                OsStr::new("prose@1"),
+                OsStr::new("prose"),
                 OsStr::new("--reject"),
                 value,
                 text.as_os_str(),
@@ -1681,7 +1681,7 @@ fn errors_name_hostile_values_safely() {
             vec![
                 OsStr::new("clean"),
                 OsStr::new("--policy"),
-                OsStr::new("prose@1"),
+                OsStr::new("prose"),
                 OsStr::new("--remove"),
                 value,
                 text.as_os_str(),

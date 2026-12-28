@@ -92,7 +92,7 @@ fn run_once(policy: &Policy, entry: u8, medium: Medium, text: &str) -> bool {
             let _ = stream.finish();
         }
         _ => {
-            let Ok(req) = ReviewRequest::new(Edition::U18_0_2026, medium) else {
+            let Ok(req) = ReviewRequest::new(Edition::U18, medium) else {
                 return false;
             };
             let opts = Options::for_max_input(text.len().max(1024) as u64);

@@ -1101,7 +1101,7 @@ mod tests {
     #[cfg(feature = "edition-u18")]
     #[test]
     fn edition_anatomy_feature_gating() {
-        let u18 = Edition::U18_0_2026;
+        let u18 = Edition::U18;
         assert_eq!(u18.has_anatomy(), cfg!(feature = "anatomy"));
         if !cfg!(feature = "anatomy") {
             assert_eq!(u18.general_category('A'), None);
@@ -1190,7 +1190,7 @@ mod tests {
             }
         }
 
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         assert!(edition.has_anatomy());
 
         // 1. Parse PropertyValueAliases.txt for gc and sc.

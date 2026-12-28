@@ -1,5 +1,5 @@
-//! `paste-debris@1`: characters that copying leaves in text, which the repair deletes; and
-//! `word-joiners@1`: a U+2060 WORD JOINER between two visible characters, an author's request
+//! `paste-debris`: characters that copying leaves in text, which the repair deletes; and
+//! `word-joiners`: a U+2060 WORD JOINER between two visible characters, an author's request
 //! that no line break falls there.
 
 use super::context::{
@@ -12,13 +12,13 @@ use super::{Event, Start};
 use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind};
 
-/// Trigger predicate for `word-joiners@1`.
+/// Trigger predicate for `word-joiners`.
 #[inline]
 pub(crate) const fn word_joiners_trigger(scalar: char) -> bool {
     scalar == '\u{2060}'
 }
 
-/// Resumable 0-allocation `RuleMachine` for `word-joiners@1`.
+/// Resumable 0-allocation `RuleMachine` for `word-joiners`.
 #[derive(Clone, Copy)]
 pub(crate) struct WordJoinersMachine {
     edition: Edition,
@@ -136,7 +136,7 @@ impl RuleMachine for WordJoinersMachine {
     }
 }
 
-/// Trigger predicate for `paste-debris@1`.
+/// Trigger predicate for `paste-debris`.
 #[inline]
 pub(crate) const fn paste_debris_trigger(scalar: char) -> bool {
     matches!(
@@ -186,7 +186,7 @@ impl PendingDebris {
     }
 }
 
-/// Resumable `RuleMachine` for `paste-debris@1`.
+/// Resumable `RuleMachine` for `paste-debris`.
 ///
 /// Uses a 4-slot stack window for `U+2060` and `U+200C` fixed lookaheads and an inline-8 +
 /// metered-`TrackedVec` FIFO queue (with RLE folding for homogeneous `U+200B` and `U+200C` runs)

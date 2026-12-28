@@ -1,4 +1,4 @@
-//! `review@1`: each class and exemption, grouping and counting, bounded work, the JSON form and
+//! `review`: each class and exemption, grouping and counting, bounded work, the JSON form and
 //! a compact set of field-trial samples.
 #![cfg(all(
     feature = "edition-u18",
@@ -22,7 +22,7 @@ use text_policy::{Admission, Edition, Input, OperationError, Options, Policy, Ru
 const OPTIONS: Options = Options::for_max_input(1 << 16);
 
 fn request(medium: Medium) -> ReviewRequest {
-    ReviewRequest::new(Edition::U18_0_2026, medium).unwrap()
+    ReviewRequest::new(Edition::U18, medium).unwrap()
 }
 
 fn run(medium: Medium, text: &str) -> Review {
@@ -142,7 +142,7 @@ fn class_5_is_described_only() {
     use Reason::*;
     for mark in ['\u{200E}', '\u{200F}', '\u{61C}'] {
         assert_reasons(&format!("abc {mark}def"), Outcome::Clear, &[DirectionMark]);
-        // At either edge of the text too, though direction-marks@1 now matches it there.
+        // At either edge of the text too, though direction-marks now matches it there.
         assert_reasons(
             &format!("\u{5D3}\u{5D5}\u{5D3}{mark}"),
             Outcome::Clear,
@@ -387,7 +387,7 @@ fn enclosed_and_punctuated_digits_beside_cjk_letters_are_list_markers() {
 #[test]
 fn persian_non_joiner_at_a_word_boundary_is_quiet() {
     use Reason::*;
-    // After a space, after the Arabic comma, and mid-word (which invisibles@1 already passes).
+    // After a space, after the Arabic comma, and mid-word (which invisibles already passes).
     assert_reasons(
         "\u{645}\u{6CC} \u{200C}\u{631}\u{648}\u{645}",
         Outcome::Clear,
@@ -463,14 +463,14 @@ fn class_6_layout_is_described_only() {
 fn leading_ascii_indentation_is_not_reported_as_repeated_spaces() {
     use Reason::*;
     // Indentation followed by content on the same line: no `repeated-spaces` or `tab` location,
-    // while the raw `repeated-spaces@1` rule match count stays intact.
+    // while the raw `repeated-spaces` rule match count stays intact.
     let indented = run(Medium::File, "a\n  b\n    c\n");
     assert_eq!(indented.outcome(), Outcome::Clear);
     assert_eq!(indented.reason_count(RepeatedSpaces), 0);
     assert_eq!(
         indented
             .rule_counts()
-            .find(|&(r, _)| r == RuleId::REPEATED_SPACES_V1)
+            .find(|&(r, _)| r == RuleId::REPEATED_SPACES)
             .map(|(_, c)| c),
         Some(2)
     );
@@ -482,7 +482,7 @@ fn leading_ascii_indentation_is_not_reported_as_repeated_spaces() {
     assert_eq!(
         tab_indented
             .rule_counts()
-            .find(|&(r, _)| r == RuleId::REPEATED_SPACES_V1)
+            .find(|&(r, _)| r == RuleId::REPEATED_SPACES)
             .map(|(_, c)| c),
         Some(3)
     );
@@ -551,7 +551,7 @@ fn consecutive_tabs_join_into_one_location_with_exact_count() {
     assert!(loc.secondary().contains(RepeatedSpaces));
     assert_eq!(
         run3.rule_counts()
-            .find(|&(r, _)| r == RuleId::REPEATED_SPACES_V1)
+            .find(|&(r, _)| r == RuleId::REPEATED_SPACES)
             .map(|(_, c)| c),
         Some(1)
     );
@@ -676,17 +676,17 @@ fn split_scalars_are_classified_from_scalar_facts() {
     let mark = &review.locations().items()[2];
     assert_eq!(
         mark.rules().iter().collect::<Vec<_>>(),
-        [RuleId::DIRECTION_MARKS_V1]
+        [RuleId::DIRECTION_MARKS]
     );
     let placeholder = &review.locations().items()[1];
     assert_eq!(
         placeholder.rules().iter().collect::<Vec<_>>(),
-        [RuleId::OBJECT_REPLACEMENTS_V1]
+        [RuleId::OBJECT_REPLACEMENTS]
     );
     let blank = &review.locations().items()[0];
     assert_eq!(
         blank.rules().iter().collect::<Vec<_>>(),
-        [RuleId::BLANK_SUBSTITUTES_V1]
+        [RuleId::BLANK_SUBSTITUTES]
     );
 }
 
@@ -708,14 +708,14 @@ fn counts_locations_not_rule_matches() {
             (Reason::Tab, 1)
         ]
     );
-    // Raw matches: invisibles@1 matches every ZWSP and the RLO.
+    // Raw matches: invisibles matches every ZWSP and the RLO.
     let rules: Vec<_> = review.rule_counts().filter(|&(_, n)| n > 0).collect();
     assert_eq!(
         rules,
         [
-            (RuleId::BIDI_CONTROLS_V1, 1),
-            (RuleId::INVISIBLES_V1, 151),
-            (RuleId::PASTE_DEBRIS_V1, 150)
+            (RuleId::BIDI_CONTROLS, 1),
+            (RuleId::INVISIBLES, 151),
+            (RuleId::PASTE_DEBRIS, 150)
         ]
     );
 }
@@ -792,7 +792,7 @@ fn ranks_by_class_then_severity_then_position() {
 #[test]
 fn a_run_of_debris_stays_separate_locations_and_is_no_detached_mark() {
     // Each non-joiner of a run at the start is its own place. A non-joiner is a format
-    // character, not a combining mark, so detached-marks@1 does not match the run.
+    // character, not a combining mark, so detached-marks does not match the run.
     let text = format!("{}hi", "\u{200C}".repeat(5));
     let review = string(&text);
     assert_eq!(reasons(&review), [Reason::Joiner; 5]);
@@ -984,10 +984,10 @@ fn review_sees_through_transparent_characters_in_mixed_script_words() {
     // Check odd-letter breakdown directly for U+061C (whose Script_Extensions is Arab Syrc Thaa).
     let alm_text = "p\u{061C}\u{0430}\u{061C}ypal";
     let (word, odd) = {
-        let refusal = text_policy::PolicyBuilder::new(Edition::U18_0_2026)
+        let refusal = text_policy::PolicyBuilder::new(Edition::U18)
             .repertoire(text_policy::Repertoire::unrestricted())
             .action(
-                text_policy::RuleId::MIXED_SCRIPT_WORDS_V1,
+                text_policy::RuleId::MIXED_SCRIPT_WORDS,
                 text_policy::Action::Reject,
             )
             .build()
@@ -997,7 +997,7 @@ fn review_sees_through_transparent_characters_in_mixed_script_words() {
         let text_policy::Admission::Refuse(refused) = refusal else {
             panic!()
         };
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         let letters = refused
             .findings(edition)
             .iter()
@@ -1152,13 +1152,13 @@ fn json_carries_the_classification_edition_and_outcome_for_every_verdict() {
     assert_eq!(field(&value, "outcome").as_str(), Some("attention"));
     assert_eq!(
         field(field(&value, "edition"), "id").as_str(),
-        Some(Edition::U18_0_2026.id())
+        Some(Edition::U18.id())
     );
     assert_eq!(field(&value, "warnings").as_u64(), Some(1));
     let locations = field(&value, "locations");
     assert_eq!(field(locations, "total").as_u64(), Some(2));
     let first = &field(locations, "items").as_array().unwrap()[0];
-    assert_eq!(field(first, "reason").as_str(), Some("tag-payload"));
+    assert_eq!(field(first, "reason").as_str(), Some("review:tag-payload"));
     assert_eq!(field(field(first, "tags"), "text").as_str(), Some("hi"));
     let reasons = field(&value, "reasons").as_array().unwrap();
     assert_eq!(
@@ -1424,9 +1424,9 @@ fn field_trial_samples() {
 /// A regression case from a shipped localization file (TypeScript v7.1.2,
 /// `tsc/internal/diagnostics/loc/ru-RU.generated.json`, line 567): the Russian message for
 /// "Creates a tsconfig.json ..." spells the file name `tsconfig.js` with U+0441 CYRILLIC SMALL
-/// LETTER ES at its end. The review names the word; `source@1` does not refuse it, since a
+/// LETTER ES at its end. The review names the word; `source` does not refuse it, since a
 /// mixed-script refusal would refuse thousands of ordinary multilingual lines, and a repository
-/// that wants it opts in with `mixed-script-words@1=reject`.
+/// that wants it opts in with `mixed-script-words=reject`.
 #[test]
 fn a_cyrillic_letter_in_a_latin_file_name_is_found_by_the_review() {
     let text = "\u{0421}\u{043E}\u{0437}\u{0434}\u{0430}\u{0435}\u{0442} tsconfig.js\u{0441} \u{0440}\u{0435}\u{043A}\u{043E}\u{043C}\u{0435}\u{043D}\u{0434}\u{0443}\u{0435}\u{043C}\u{044B}\u{043C}\u{0438} \u{043F}\u{0430}\u{0440}\u{0430}\u{043C}\u{0435}\u{0442}\u{0440}\u{0430}\u{043C}\u{0438} \u{0432} \u{0440}\u{0430}\u{0431}\u{043E}\u{0447}\u{0435}\u{0439} \u{043F}\u{0430}\u{043F}\u{043A}\u{0435}.";
@@ -1434,14 +1434,13 @@ fn a_cyrillic_letter_in_a_latin_file_name_is_found_by_the_review() {
     assert_eq!(review.outcome(), Outcome::Attention);
     assert_eq!(reasons(&review), [Reason::MixedScriptWord]);
     assert_eq!(extents(&review, text), ["js\u{0441}"]);
-    let edition = Edition::U18_0_2026;
-    let source = Policy::parse_or_expand("source@1", edition).unwrap();
+    let edition = Edition::U18;
+    let source = Policy::parse_or_expand("source", edition).unwrap();
     assert!(matches!(
         source.admit(Input::str(text), &OPTIONS),
         Ok(Admission::Pass(_))
     ));
-    let strict =
-        Policy::parse_or_expand("source@1:any:mixed-script-words@1=reject", edition).unwrap();
+    let strict = Policy::parse_or_expand("source:any:mixed-script-words=reject", edition).unwrap();
     assert!(matches!(
         strict.admit(Input::str(text), &OPTIONS),
         Ok(Admission::Refuse(_))
@@ -1560,17 +1559,17 @@ fn review_mixed_script_word_through_alm_with_arabic_letters() {
     }));
 
     // Verify odd-letter breakdown excludes U+061C directly via the policy API.
-    let edition = Edition::U18_0_2026;
+    let edition = Edition::U18;
     let policy = text_policy::PolicyBuilder::new(edition)
         .repertoire(text_policy::Repertoire::packs(
-            text_policy::PackId::ARABIC_SCRIPT_V1.into(),
+            text_policy::PackId::ARABIC_SCRIPT.into(),
         ))
         .action(
-            text_policy::RuleId::MIXED_SCRIPT_WORDS_V1,
+            text_policy::RuleId::MIXED_SCRIPT_WORDS,
             text_policy::Action::Reject,
         )
         .action(
-            text_policy::RuleId::DIRECTION_MARKS_V1,
+            text_policy::RuleId::DIRECTION_MARKS,
             text_policy::Action::Reject,
         )
         .build()

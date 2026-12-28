@@ -13,7 +13,7 @@ use text_policy::changes::{Changes, Precision, changes, cleaned_changes, propose
 use text_policy::transform::{Operation, Recipe, Selector, clean, transform};
 use text_policy::{Admission, Attribution, Edition, Options, Policy, PolicyBuilder, PresetId};
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 
 /// The field developer's pool (f-bindings F6): spaces, NO-BREAK SPACE, invisibles, a soft
 /// hyphen, a combining accent, hyphens, CR, LF, BOM, joiners, TAB, IDEOGRAPHIC SPACE, a
@@ -138,7 +138,7 @@ fn sources_overlap(admission: &Admission<'_>) -> bool {
 fn the_field_developers_overlapping_ledger_reconstructs() {
     // f-bindings F6: three rules claim overlapping sources.
     let text = "\u{FEFF}\r\u{200C}e";
-    let admission = preset(PresetId::LABEL_V1).admit(text, &options()).unwrap();
+    let admission = preset(PresetId::LABEL).admit(text, &options()).unwrap();
     assert!(sources_overlap(&admission));
     let Admission::Pass(accepted) = &admission else {
         panic!("refused");
@@ -149,8 +149,8 @@ fn the_field_developers_overlapping_ledger_reconstructs() {
         .iter()
         .map(|c| (c.original_range(), c.replacement(), c.precision()))
         .collect();
-    // The BOM and U+200C are each one repair; the CR became LF (cr@1) and that LF was trimmed
-    // (outer-whitespace@1), which compose into one change.
+    // The BOM and U+200C are each one repair; the CR became LF (cr) and that LF was trimmed
+    // (outer-whitespace), which compose into one change.
     assert_eq!(
         items,
         [
@@ -166,13 +166,13 @@ fn the_field_developers_overlapping_ledger_reconstructs() {
         .rules()
         .map(|r| r.as_str())
         .collect();
-    assert_eq!(cr, ["cr@1", "outer-whitespace@1"]);
+    assert_eq!(cr, ["cr", "outer-whitespace"]);
 }
 
 #[test]
 fn admission_changes_reconstruct_over_twenty_thousand_strings() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    for id in [PresetId::LABEL_V1, PresetId::PROSE_V1] {
+    for id in [PresetId::LABEL, PresetId::PROSE] {
         let policy = preset(id);
         let (mut repaired, mut overlapping) = (0, 0);
         for _ in 0..20_000 {
@@ -191,7 +191,7 @@ fn admission_changes_reconstruct_over_twenty_thousand_strings() {
         }
         println!("{id:?}: {repaired} repaired, {overlapping} with overlapping sources");
         assert!(repaired > 1000, "{repaired}");
-        if id == PresetId::LABEL_V1 {
+        if id == PresetId::LABEL {
             assert!(overlapping > 1000, "{overlapping}");
         }
     }
@@ -227,7 +227,7 @@ fn random_recipe(rng: &mut Rng) -> Recipe {
 #[test]
 fn transform_and_admission_changes_reconstruct_over_twenty_thousand_strings() {
     let mut rng = Rng(0xD1B5_4A32_D192_ED03);
-    let policies = [preset(PresetId::LABEL_V1), preset(PresetId::PROSE_V1)];
+    let policies = [preset(PresetId::LABEL), preset(PresetId::PROSE)];
     let (mut accepted_count, mut composed) = (0, 0);
     for _ in 0..20_000 {
         let text = rng.text(&[&POOL, &EXTRA]);
@@ -266,7 +266,7 @@ fn transform_and_admission_changes_reconstruct_over_twenty_thousand_strings() {
 #[test]
 fn a_storage_cap_too_small_for_the_precise_view_gives_one_coarse_change() {
     let text = "a\u{00A0}b\u{00A0}c\u{00A0}d";
-    let policy = preset(PresetId::LABEL_V1);
+    let policy = preset(PresetId::LABEL);
     let Admission::Pass(accepted) = policy.admit(text, &options()).unwrap() else {
         panic!("refused");
     };
@@ -282,7 +282,7 @@ fn a_storage_cap_too_small_for_the_precise_view_gives_one_coarse_change() {
 
 #[test]
 fn a_wrong_original_is_a_mismatch() {
-    let policy = preset(PresetId::PROSE_V1);
+    let policy = preset(PresetId::PROSE);
     let Admission::Pass(accepted) = policy.admit("a\r\nb", &options()).unwrap() else {
         panic!("refused");
     };

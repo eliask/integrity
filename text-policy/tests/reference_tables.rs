@@ -1,4 +1,4 @@
-//! The reference tables: what `prose@1`, `label@1` and `source@1` do with each hand-reviewed case,
+//! The reference tables: what `prose`, `label` and `source` do with each hand-reviewed case,
 //! executed here and shown on three pages.
 //!
 //! Two fixtures hold the cases and their expected outcomes, written by hand from the reviewed
@@ -36,9 +36,9 @@ const CASES: &str = include_str!("fixtures/invisibles/audit-cases.txt");
 const MATRIX: &str = include_str!("fixtures/preset-matrix.txt");
 const INCIDENCE: &str = include_str!("fixtures/invisibles/incidence.tsv");
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 const OPTIONS: Options = Options::for_max_input(4096);
-const PRESETS: [PresetId; 3] = [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1];
+const PRESETS: [PresetId; 3] = [PresetId::PROSE, PresetId::LABEL, PresetId::SOURCE];
 const KINDS: [&str; 5] = ["documented", "practice", "observed", "restricted", "not"];
 const FLORES_SENTENCES: u64 = 409_836;
 
@@ -98,7 +98,7 @@ const SECTIONS: &[(&str, &[WritingSystem])] = &[
     ),
 ];
 
-/// What each exemption of `invisibles@1` keeps, in the words of the policy guide.
+/// What each exemption of `invisibles` keeps, in the words of the policy guide.
 fn exemption_context(exemption: InvisibleExemption) -> &'static str {
     match exemption {
         InvisibleExemption::ViramaJoiner => {
@@ -141,12 +141,12 @@ fn exemption_context(exemption: InvisibleExemption) -> &'static str {
 /// words of the policy guide.
 const OWN_RULES: [(&str, &str); 4] = [
     (
-        "word-joiners@1",
+        "word-joiners",
         "a WJ between two visible characters, or both WJs bracketing a thin space",
     ),
-    ("soft-hyphens@1", "every soft hyphen"),
-    ("direction-marks@1", "every direction mark"),
-    ("space-variants@1", "every no-break or width space"),
+    ("soft-hyphens", "every soft hyphen"),
+    ("direction-marks", "every direction mark"),
+    ("space-variants", "every no-break or width space"),
 ];
 
 struct Case<'a> {
@@ -298,7 +298,7 @@ fn outcome(policy: &Policy, text: &str) -> String {
     }
 }
 
-/// What `review@1`, the review plain `text-inspect` gives, says about a file with this text.
+/// What `review`, the review plain `text-inspect` gives, says about a file with this text.
 fn review_cell(text: &str) -> String {
     let request = ReviewRequest::new(EDITION, Medium::File).unwrap();
     let ReviewOutcome::Complete(review) =
@@ -339,7 +339,7 @@ fn lower_first(label: &str) -> String {
     }
 }
 
-/// The exemptions of `invisibles@1` and the rules of `OWN_RULES` that inspection counts in a text.
+/// The exemptions of `invisibles` and the rules of `OWN_RULES` that inspection counts in a text.
 fn contexts(text: &str) -> (Vec<InvisibleExemption>, Vec<&'static str>) {
     let request = InspectionRequest::new(EDITION)
         .unwrap()
@@ -709,7 +709,7 @@ fn incidence_cell(
         .iter()
         .map(|exemption| {
             (
-                format!("exempt/invisibles@1/{}", exemption.id()),
+                format!("exempt/invisibles/{}", exemption.id()),
                 format!("`{}`", exemption.id()),
             )
         })
@@ -782,7 +782,7 @@ fn context_cell(case: &Case<'_>, ran: &Run) -> String {
         let (_, matches) = OWN_RULES.iter().find(|(own, _)| own == rule).unwrap();
         format!("`{rule}`: {matches}")
     }));
-    if !parts.is_empty() && ran.outcomes[2].contains("invisibles@1") {
+    if !parts.is_empty() && ran.outcomes[2].contains("invisibles") {
         // Some invisible characters have a context and the others are refused.
         parts.push("none for the others".to_owned());
     }
@@ -796,10 +796,10 @@ fn context_cell(case: &Case<'_>, ran: &Run) -> String {
     parts.join("; ")
 }
 
-/// Whether `invisibles@1` alone, with no context, refuses the scalar.
+/// Whether `invisibles` alone, with no context, refuses the scalar.
 fn is_invisible(c: char) -> bool {
     let policy = PolicyBuilder::new(EDITION)
-        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::INVISIBLES, Action::Reject)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -949,7 +949,7 @@ fn render_invisibles(cases: &[Case<'_>], runs: &[Run], counts: &Incidence) -> St
                 let run = ran[case.id];
                 writeln!(
                     out,
-                    "- **{}** {}: {}\n  - **Presets.** `prose@1`: {} `label@1`: {} `source@1`: {} Review: {}",
+                    "- **{}** {}: {}\n  - **Presets.** `prose`: {} `label`: {} `source`: {} Review: {}",
                     case.id,
                     code(case.scalars.iter().copied()),
                     what_cell(case),
@@ -1010,7 +1010,7 @@ fn render_matrix(rows: &[Row<'_>], runs: &[Run], page: &str) -> String {
         // One entry per text: three preset outcomes and a review do not fit a GitHub table's width.
         write!(
             out,
-            "- **{}**: {}\n  - **Presets.** `prose@1`: {} `label@1`: {} `source@1`: {}\n  - **Review.** {}",
+            "- **{}**: {}\n  - **Presets.** `prose`: {} `label`: {} `source`: {}\n  - **Review.** {}",
             row.text,
             code(row.scalars.iter().copied()),
             stop(outcome_cell(&row.scalars, &run.outcomes[0])),

@@ -25,7 +25,7 @@ import precis  # noqa: E402
 import ucd18   # noqa: E402
 import uts39   # noqa: E402
 
-EDITION = "u18.0.0-e18.0-cldr49-r1"
+EDITION = "u18"
 
 
 def count_spans(cps: list[int]) -> int:
@@ -107,17 +107,17 @@ def main() -> None:
 
     # Closest text-policy rule sets for PRECIS FreeformClass and IdentifierClass (no repairs).
     base_rules = {
-        "bidi-controls@1": "reject",
-        "controls@1": "reject",
-        "direction-marks@1": "reject",
-        "invisibles@1": "reject",
-        "nonstandard-separators@1": "reject",
-        "object-replacements@1": "reject",
-        "private-use@1": "reject",
-        "soft-hyphens@1": "reject",
-        "tag-payloads@1": "reject",
-        "unassigned@1": "reject",
-        "word-joiners@1": "reject",
+        "bidi-controls": "reject",
+        "controls": "reject",
+        "direction-marks": "reject",
+        "invisibles": "reject",
+        "nonstandard-separators": "reject",
+        "object-replacements": "reject",
+        "private-use": "reject",
+        "soft-hyphens": "reject",
+        "tag-payloads": "reject",
+        "unassigned": "reject",
+        "word-joiners": "reject",
     }
     p_freeform = tp.Policy.build(edition=EDITION, repertoire="any", actions=base_rules, lib_path=args.lib)
     p_ident = tp.Policy.build(
@@ -125,25 +125,25 @@ def main() -> None:
         repertoire="any",
         actions={
             **base_rules,
-            "blank@1": "reject",
-            "blank-substitutes@1": "reject",
-            "emoji@1": "reject",
-            "styled-alphanumerics@1": "reject",
-            "width-forms@1": "reject",
+            "blank": "reject",
+            "blank-substitutes": "reject",
+            "emoji": "reject",
+            "styled-alphanumerics": "reject",
+            "width-forms": "reject",
         },
         lib_path=args.lib,
     )
-    p_label = tp.Policy.build(edition=EDITION, preset="label@1", repertoire="any", lib_path=args.lib)
-    p_source = tp.Policy.build(edition=EDITION, preset="source@1", repertoire="any", lib_path=args.lib)
+    p_label = tp.Policy.build(edition=EDITION, preset="label", repertoire="any", lib_path=args.lib)
+    p_source = tp.Policy.build(edition=EDITION, preset="source", repertoire="any", lib_path=args.lib)
 
-    # Also test FreeformClass with `blank-substitutes@1` (closest match to PRECIS? No, PRECIS allows U+2800/U+3164/U+1D159? Let's check!).
+    # Also test FreeformClass with `blank-substitutes` (closest match to PRECIS? No, PRECIS allows U+2800/U+3164/U+1D159? Let's check!).
     print("Sweeping all 1,112,064 scalars through text-policy (base_rules)...")
     tp_ff = admit_scalar_set(p_freeform, opts, tp.Outcome.PASS, all_cps)
     print("Sweeping all 1,112,064 scalars through text-policy (p_ident)...")
     tp_id = admit_scalar_set(p_ident, opts, tp.Outcome.PASS, all_cps)
-    print("Sweeping all 1,112,064 scalars through text-policy (label@1:any)...")
+    print("Sweeping all 1,112,064 scalars through text-policy (label:any)...")
     tp_lab = admit_scalar_set(p_label, opts, tp.Outcome.PASS, all_cps)
-    print("Sweeping all 1,112,064 scalars through text-policy (source@1:any)...")
+    print("Sweeping all 1,112,064 scalars through text-policy (source:any)...")
     tp_src = admit_scalar_set(p_source, opts, tp.Outcome.PASS, all_cps)
 
     def compare_class(name: str, allowed_props: set[str], tp_res: dict) -> dict:
@@ -215,8 +215,8 @@ def main() -> None:
 
     res_ff = compare_class("FreeformClass", {precis.PVALID, precis.FREE_PVAL}, tp_ff)
     res_id = compare_class("IdentifierClass", {precis.PVALID}, tp_id)
-    res_lab_ff = compare_class("FreeformClass-vs-label@1", {precis.PVALID, precis.FREE_PVAL}, tp_lab)
-    res_src_ff = compare_class("FreeformClass-vs-source@1", {precis.PVALID, precis.FREE_PVAL}, tp_src)
+    res_lab_ff = compare_class("FreeformClass-vs-label", {precis.PVALID, precis.FREE_PVAL}, tp_lab)
+    res_src_ff = compare_class("FreeformClass-vs-source", {precis.PVALID, precis.FREE_PVAL}, tp_src)
 
     # Specifically check PRECIS FreeformClass vs text-policy blank substitutes (U+2800, U+3164, U+FFA0, U+1D159).
     blank_checks = {}

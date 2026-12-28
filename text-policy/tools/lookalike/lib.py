@@ -169,7 +169,7 @@ def words(text):
     """(start, word) for each maximal run of letters and marks in text.
 
     Digits and underscores inside a run do not end it when a letter or mark follows them,
-    approximating the word of mixed-script-words@1.
+    approximating the word of mixed-script-words.
     """
     out = []
     i, n = 0, len(text)

@@ -1,4 +1,4 @@
-//! Streaming single-pass `review@1` implementation on [`FusedDispatcher`] and [`StreamDecoder`].
+//! Streaming single-pass `review` implementation on [`FusedDispatcher`] and [`StreamDecoder`].
 //!
 //! [`ReviewStream`] classifies, groups, ranks, and counts every location of a text in one pass
 //! with a 32-byte clean-ASCII skim, lazy tally allocation, RLE-compressed sweep-line queues, and
@@ -2906,7 +2906,7 @@ struct ReviewState {
     layout: LayoutTracker,
 }
 
-/// Chunk-invariant single-pass streaming reviewer for `review@1`.
+/// Chunk-invariant single-pass streaming reviewer for `review`.
 pub struct ReviewStream {
     options: Options,
     source_encoding: SourceEncoding,
@@ -4057,7 +4057,7 @@ impl ReviewStream {
             }
         }
 
-        // Update DirMarkRun before dispatch so DIRECTION_MARKS_V1 / PASTE_DEBRIS_V1 events
+        // Update DirMarkRun before dispatch so DIRECTION_MARKS / PASTE_DEBRIS events
         // emitted during this scalar attach directly to the open or just-closed run.
         if !is_ascii && is_direction_mark(scalar) {
             state.push_dir_mark(scalar, snap, &mut acct)?;
@@ -4583,7 +4583,7 @@ impl ReviewState {
             && self.pending_boring_word.is_none()
     }
 
-    /// Resumable boring-run skim for `review@1` driven by `CompiledSkim`.
+    /// Resumable boring-run skim for `review` driven by `CompiledSkim`.
     fn skim_boring_run(
         &mut self,
         rest: &str,
@@ -4678,7 +4678,7 @@ impl ReviewState {
         let count_u64 = res.scalars;
         let lf_total = res.lf_count;
         if res.leading_indent_runs > 0 {
-            let src = source_of(RuleId::REPEATED_SPACES_V1) as usize;
+            let src = source_of(RuleId::REPEATED_SPACES) as usize;
             if let Some(slot) = self.rule_counts.get_mut(src) {
                 *slot = slot.saturating_add(res.leading_indent_runs);
             }
@@ -5671,12 +5671,12 @@ impl ReviewState {
             prev_col.saturating_add(total_scalars)
         };
 
-        let src_rs = source_of(RuleId::REPEATED_SPACES_V1) as usize;
-        let src_lew = source_of(RuleId::LINE_END_WHITESPACE_V1) as usize;
-        let src_cr = source_of(RuleId::CR_V1) as usize;
-        let src_spv = source_of(RuleId::SPACE_VARIANTS_V1) as usize;
-        let src_inv = source_of(RuleId::INVISIBLES_V1) as usize;
-        let src_pd = source_of(RuleId::PASTE_DEBRIS_V1) as usize;
+        let src_rs = source_of(RuleId::REPEATED_SPACES) as usize;
+        let src_lew = source_of(RuleId::LINE_END_WHITESPACE) as usize;
+        let src_cr = source_of(RuleId::CR) as usize;
+        let src_spv = source_of(RuleId::SPACE_VARIANTS) as usize;
+        let src_inv = source_of(RuleId::INVISIBLES) as usize;
+        let src_pd = source_of(RuleId::PASTE_DEBRIS) as usize;
         if add_rule_rs > 0 {
             self.rule_counts[src_rs] = self.rule_counts[src_rs].saturating_add(add_rule_rs);
         }
@@ -6003,8 +6003,8 @@ impl ReviewState {
         let scale = self.orig_unit_scale;
         let base_orig = self.orig_offset;
         let base_scalar = self.scalars;
-        let src_rs = source_of(RuleId::REPEATED_SPACES_V1) as usize;
-        let src_lew = source_of(RuleId::LINE_END_WHITESPACE_V1) as usize;
+        let src_rs = source_of(RuleId::REPEATED_SPACES) as usize;
+        let src_lew = source_of(RuleId::LINE_END_WHITESPACE) as usize;
         self.rule_counts[src_rs] = self.rule_counts[src_rs].saturating_add(n_lines);
         self.rule_counts[src_lew] = self.rule_counts[src_lew].saturating_add(n_lines);
         let last_line = self.line.saturating_add(n_lines.saturating_sub(1));
@@ -6806,8 +6806,8 @@ impl ReviewState {
 
         // Line-leading pure ASCII indentation (2+ U+0020/U+0009 starting at column 1, followed by
         // non-whitespace, non-line-break content) is layout, not a `repeated-spaces` review
-        // location. The raw `repeated-spaces@1` rule match count above is unchanged.
-        if rule == RuleId::REPEATED_SPACES_V1
+        // location. The raw `repeated-spaces` rule match count above is unchanged.
+        if rule == RuleId::REPEATED_SPACES
             && !eof
             && let Some(next_ch) = trigger_scalar
             && !crate::matchers::context::is_line_break(next_ch)
@@ -6837,8 +6837,8 @@ impl ReviewState {
             return self.push_narrow_finding(f, acct);
         }
 
-        // Suppress final LF / CRLF from OUTER_WHITESPACE_V1 (after counting raw rule match!).
-        if rule == RuleId::OUTER_WHITESPACE_V1 && eof && dec_end == self.dec_offset {
+        // Suppress final LF / CRLF from OUTER_WHITESPACE (after counting raw rule match!).
+        if rule == RuleId::OUTER_WHITESPACE && eof && dec_end == self.dec_offset {
             let is_final_eol = (self.outer_ws_len == 1 && self.outer_ws_only_lf)
                 || (self.outer_ws_len == 2 && self.outer_ws_only_crlf);
             if is_final_eol {
@@ -6850,13 +6850,13 @@ impl ReviewState {
         if wide_rule(rule)
             || matches!(
                 rule,
-                RuleId::DETACHED_MARKS_V1 | RuleId::EXCESSIVE_MARKS_V1 | RuleId::NON_NFC_V1
+                RuleId::DETACHED_MARKS | RuleId::EXCESSIVE_MARKS | RuleId::NON_NFC
             )
         {
             return self.handle_wide_event(rule, source, dec_start, dec_end, eof, acct);
         }
 
-        // Leading U+FEFF matched by INVISIBLES_V1 or PASTE_DEBRIS_V1 at 0..3.
+        // Leading U+FEFF matched by INVISIBLES or PASTE_DEBRIS at 0..3.
         if dec_start == 0
             && dec_end == 3
             && let Some(bom) = &mut self.pending_bom
@@ -6865,7 +6865,7 @@ impl ReviewState {
             return Ok(());
         }
 
-        // Direction marks matched by DIRECTION_MARKS_V1 or PASTE_DEBRIS_V1.
+        // Direction marks matched by DIRECTION_MARKS or PASTE_DEBRIS.
         if matches!(kind, MatchKind::Scalar { scalar, .. } if is_direction_mark(scalar)) {
             if let Some(run) = &self.dir_mark_run
                 && dec_start >= run.run_start_dec
@@ -6902,8 +6902,8 @@ impl ReviewState {
             return self.push_narrow_finding(f, acct);
         }
 
-        // PASTE_DEBRIS_V1 on U+200C needs `non_joiner_in_arabic` / `non_joiner_after_virama`.
-        if rule == RuleId::PASTE_DEBRIS_V1
+        // PASTE_DEBRIS on U+200C needs `non_joiner_in_arabic` / `non_joiner_after_virama`.
+        if rule == RuleId::PASTE_DEBRIS
             && matches!(
                 kind,
                 MatchKind::Scalar {
@@ -6946,8 +6946,8 @@ impl ReviewState {
             return self.drain_pending_zwnj_debris(eof, acct);
         }
 
-        // STYLED_ALPHANUMERICS_V1 ordinary typography vs lookalike warning.
-        if rule == RuleId::STYLED_ALPHANUMERICS_V1
+        // STYLED_ALPHANUMERICS ordinary typography vs lookalike warning.
+        if rule == RuleId::STYLED_ALPHANUMERICS
             && let MatchKind::StyledCompatibility { scalar, tag } = kind
         {
             let Some(s_snap) = self.find_snap_start(dec_start) else {
@@ -7057,7 +7057,7 @@ impl ReviewState {
         }
 
         // Standard narrow event classification: single-scalar matches take their scalar_reason
-        // first (matching `Classifier::rule_reason`'s coupling contract so e.g. `invisibles@1`
+        // first (matching `Classifier::rule_reason`'s coupling contract so e.g. `invisibles`
         // matching U+202E classifies as `DirectionOverride`, never adding `Invisible` secondary).
         let reason = if let MatchKind::Scalar { scalar, .. } = kind
             && dec_end - dec_start == scalar.len_utf8()
@@ -7069,14 +7069,14 @@ impl ReviewState {
             r
         } else {
             match rule {
-                RuleId::TAG_PAYLOADS_V1 => Reason::TagPayload,
-                RuleId::EMOJI_V1 => Reason::Emoji,
-                RuleId::BIDI_CONTROLS_V1 => Reason::DirectionOverride,
-                RuleId::DIRECTION_MARKS_V1 => Reason::DirectionMark,
-                RuleId::OBJECT_REPLACEMENTS_V1 => Reason::ObjectPlaceholder,
-                RuleId::REPLACEMENT_CHARACTERS_V1 => Reason::ReplacementCharacter,
-                RuleId::BLANK_SUBSTITUTES_V1 => Reason::BlankSubstitute,
-                RuleId::INVISIBLES_V1 | RuleId::PASTE_DEBRIS_V1 => match kind {
+                RuleId::TAG_PAYLOADS => Reason::TagPayload,
+                RuleId::EMOJI => Reason::Emoji,
+                RuleId::BIDI_CONTROLS => Reason::DirectionOverride,
+                RuleId::DIRECTION_MARKS => Reason::DirectionMark,
+                RuleId::OBJECT_REPLACEMENTS => Reason::ObjectPlaceholder,
+                RuleId::REPLACEMENT_CHARACTERS => Reason::ReplacementCharacter,
+                RuleId::BLANK_SUBSTITUTES => Reason::BlankSubstitute,
+                RuleId::INVISIBLES | RuleId::PASTE_DEBRIS => match kind {
                     MatchKind::Scalar {
                         scalar: '\u{00AD}', ..
                     } => Reason::SoftHyphen,
@@ -7086,17 +7086,17 @@ impl ReviewState {
                     k if k.is_unresolved_spelling() => Reason::UnresolvedSpelling,
                     _ => Reason::TagPayload,
                 },
-                RuleId::PRIVATE_USE_V1 => Reason::PrivateUse,
-                RuleId::UNASSIGNED_V1 => Reason::Unassigned,
-                RuleId::CR_V1 => match kind {
+                RuleId::PRIVATE_USE => Reason::PrivateUse,
+                RuleId::UNASSIGNED => Reason::Unassigned,
+                RuleId::CR => match kind {
                     MatchKind::CrLf => Reason::LineEnding,
                     _ => Reason::LoneCarriageReturn,
                 },
-                RuleId::SPACE_VARIANTS_V1 => Reason::SpaceVariant,
-                RuleId::HYPHEN_VARIANTS_V1 => Reason::HyphenVariant,
-                RuleId::SOFT_HYPHENS_V1 => Reason::SoftHyphen,
-                RuleId::WORD_JOINERS_V1 => Reason::WordJoiner,
-                RuleId::NONSTANDARD_SEPARATORS_V1 => Reason::Separator,
+                RuleId::SPACE_VARIANTS => Reason::SpaceVariant,
+                RuleId::HYPHEN_VARIANTS => Reason::HyphenVariant,
+                RuleId::SOFT_HYPHENS => Reason::SoftHyphen,
+                RuleId::WORD_JOINERS => Reason::WordJoiner,
+                RuleId::NONSTANDARD_SEPARATORS => Reason::Separator,
                 _ => Reason::Invisible,
             }
         };
@@ -7110,7 +7110,7 @@ impl ReviewState {
             && f.first_scalar == scalar
             && !matches!(
                 rule,
-                RuleId::TAG_PAYLOADS_V1 | RuleId::EMOJI_V1 | RuleId::STYLED_ALPHANUMERICS_V1
+                RuleId::TAG_PAYLOADS | RuleId::EMOJI | RuleId::STYLED_ALPHANUMERICS
             )
             && !matches!(reason, Reason::VariationSelectors | Reason::TagPayload)
         {
@@ -7133,7 +7133,7 @@ impl ReviewState {
         kind: MatchKind,
         acct: &mut Accounting<'_>,
     ) -> Result<StreamFinding, Exhaustion> {
-        if rule == RuleId::TAG_PAYLOADS_V1
+        if rule == RuleId::TAG_PAYLOADS
             && let Some((info, tp)) = self.tag_payload_start.take()
             && info.dec_start == dec_start
         {
@@ -7158,7 +7158,7 @@ impl ReviewState {
                 acct,
             );
         }
-        if rule == RuleId::INVISIBLES_V1
+        if rule == RuleId::INVISIBLES
             && reason == Reason::TagPayload
             && matches!(kind, MatchKind::TagPayload)
             && let Some((info, tp, last_end)) = &self.inv_tag_cache
@@ -7189,7 +7189,7 @@ impl ReviewState {
                 acct,
             );
         }
-        if rule == RuleId::EMOJI_V1
+        if rule == RuleId::EMOJI
             && let Some(info) = self.emoji_cluster_start
             && info.dec_start == dec_start
             && let Some(e_snap) = self.find_snap_end(dec_end)
@@ -7302,43 +7302,43 @@ impl ReviewState {
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
         let (reason, start_info, word_capture, e_snap_opt) = match rule {
-            RuleId::OUTER_WHITESPACE_V1 => (
+            RuleId::OUTER_WHITESPACE => (
                 Reason::OuterWhitespace,
                 self.outer_ws_start.take(),
                 None,
                 self.find_snap_end(dec_end),
             ),
-            RuleId::LINE_END_WHITESPACE_V1 => (
+            RuleId::LINE_END_WHITESPACE => (
                 Reason::LineEndWhitespace,
                 self.line_end_ws_start.take(),
                 None,
                 self.find_snap_end(dec_end),
             ),
-            RuleId::REPEATED_SPACES_V1 => (
+            RuleId::REPEATED_SPACES => (
                 Reason::RepeatedSpaces,
                 self.repeated_spaces_start.take(),
                 None,
                 self.find_snap_end(dec_end),
             ),
-            RuleId::DETACHED_MARKS_V1 => (
+            RuleId::DETACHED_MARKS => (
                 Reason::DetachedMark,
                 self.detached_marks_start.take(),
                 None,
                 self.find_snap_end(dec_end),
             ),
-            RuleId::EXCESSIVE_MARKS_V1 => (
+            RuleId::EXCESSIVE_MARKS => (
                 Reason::ExcessiveMarks,
                 self.excessive_marks_start.take(),
                 None,
                 self.find_snap_end(dec_end),
             ),
-            RuleId::NON_NFC_V1 => (
+            RuleId::NON_NFC => (
                 Reason::NotNfc,
                 self.non_nfc_start.take(),
                 None,
                 self.find_snap_end(dec_end),
             ),
-            RuleId::MIXED_SCRIPT_WORDS_V1 => {
+            RuleId::MIXED_SCRIPT_WORDS => {
                 let info_opt = if self
                     .word_b_prev_info
                     .as_ref()
@@ -7416,7 +7416,7 @@ impl ReviewState {
                     )
                 }
             }
-            RuleId::BLANK_V1 => {
+            RuleId::BLANK => {
                 self.pending_blank = Some((source, dec_start, dec_end));
                 return Ok(());
             }
@@ -7469,7 +7469,7 @@ impl ReviewState {
         let reason = wf.reason;
         let source = wf.source;
         let mut attached = false;
-        if rule == RuleId::MIXED_SCRIPT_WORDS_V1 {
+        if rule == RuleId::MIXED_SCRIPT_WORDS {
             if let Some(tr) = self.word_b_prev_track
                 && tr.start == dec_start
             {
@@ -7485,12 +7485,12 @@ impl ReviewState {
             }
         } else {
             let track_idx = match rule {
-                RuleId::LINE_END_WHITESPACE_V1 => Some(0),
-                RuleId::OUTER_WHITESPACE_V1 => Some(1),
-                RuleId::REPEATED_SPACES_V1 => Some(2),
-                RuleId::DETACHED_MARKS_V1 => Some(3),
-                RuleId::EXCESSIVE_MARKS_V1 => Some(4),
-                RuleId::NON_NFC_V1 => Some(5),
+                RuleId::LINE_END_WHITESPACE => Some(0),
+                RuleId::OUTER_WHITESPACE => Some(1),
+                RuleId::REPEATED_SPACES => Some(2),
+                RuleId::DETACHED_MARKS => Some(3),
+                RuleId::EXCESSIVE_MARKS => Some(4),
+                RuleId::NON_NFC => Some(5),
                 _ => None,
             };
             if let Some(idx) = track_idx
@@ -7523,7 +7523,7 @@ impl ReviewState {
                     .as_ref()
                     .is_some_and(|g| g.start < dec_end && dec_start < g.end));
 
-        if rule == RuleId::OUTER_WHITESPACE_V1 {
+        if rule == RuleId::OUTER_WHITESPACE {
             if has_pending_narrow {
                 if let Some(pow) = self.pending_outer_ws.as_mut()
                     && (pow.narrow_seen || attached)
@@ -7558,8 +7558,8 @@ impl ReviewState {
         }
 
         if !attached {
-            if rule != RuleId::OUTER_WHITESPACE_V1
-                && rule != RuleId::MIXED_SCRIPT_WORDS_V1
+            if rule != RuleId::OUTER_WHITESPACE
+                && rule != RuleId::MIXED_SCRIPT_WORDS
                 && self.pending_outer_ws.is_none()
                 && self.wide_queue.is_empty()
                 && self.wide_group.is_none()
@@ -8639,7 +8639,7 @@ impl ReviewState {
         }
 
         // Scan up to 4 entries from the back for an RLE match so multi-rule homogeneous bursts
-        // (e.g., PASTE_DEBRIS_V1 + INVISIBLES_V1 on U+200B / U+200C) stay O(1) as 2 entries!
+        // (e.g., PASTE_DEBRIS + INVISIBLES on U+200B / U+200C) stay O(1) as 2 entries!
         let back_scan = self.narrow_queue.len().min(4);
         let mut matched_idx = None;
         for offset in 1..=back_scan {
@@ -9464,7 +9464,7 @@ impl ReviewState {
     }
 }
 
-// review@1 needs the anatomy tables as well as the data features.
+// review needs the anatomy tables as well as the data features.
 #[cfg(all(
     test,
     feature = "edition-u18",
@@ -9483,7 +9483,7 @@ mod review_surface_parity {
         chunks: &[usize],
         skim: bool,
     ) -> Review {
-        let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File).unwrap();
+        let req = ReviewRequest::new(Edition::U18, Medium::File).unwrap();
         let opts = Options::for_max_input(256 * 1024);
         let mut s = ReviewStream::new(req, encoding, opts);
         s.skim_enabled = skim;
@@ -9586,7 +9586,7 @@ mod review_surface_parity {
         use crate::admission::surface_parity::{boring_texts, script_base};
         use crate::compiled_skim::SKIM_COLD;
 
-        let skim = CompiledSkim::for_review(Edition::U18_0_2026);
+        let skim = CompiledSkim::for_review(Edition::U18);
         let mut differ: Vec<String> = Vec::new();
         for scalar in '\0'..='\u{FFFF}' {
             let class = skim.lookup_bmp(u32::from(scalar));
@@ -9772,7 +9772,7 @@ mod review_surface_parity {
         assert_eq!(r.reason_count(Reason::RepeatedSpaces), 0);
         let raw_rs = r
             .rule_counts()
-            .find(|&(rule, _)| rule == RuleId::REPEATED_SPACES_V1)
+            .find(|&(rule, _)| rule == RuleId::REPEATED_SPACES)
             .map(|(_, c)| c)
             .unwrap_or(0);
         assert_eq!(raw_rs, 2);
@@ -9863,7 +9863,7 @@ mod review_surface_parity {
                 StreamEncoding::Utf16Be,
             ] {
                 for shown in [0usize, 64] {
-                    let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
+                    let req = ReviewRequest::new(Edition::U18, Medium::File)
                         .unwrap()
                         .shown(shown);
                     let opts = Options::for_max_input(256 * 1024);
@@ -10049,7 +10049,7 @@ mod review_surface_parity {
                 &[13, 64]
             };
             for &shown in shown_list {
-                let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
+                let req = ReviewRequest::new(Edition::U18, Medium::File)
                     .unwrap()
                     .shown(shown);
                 let opts_whole = Options::for_max_input(1 << 20);
@@ -10190,7 +10190,7 @@ mod review_surface_parity {
         ];
         for text in &cases {
             for &shown in &[0usize, 1, 2, 8, 64, 1000] {
-                let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
+                let req = ReviewRequest::new(Edition::U18, Medium::File)
                     .unwrap()
                     .shown(shown);
                 let opts_whole = Options::for_max_input(1 << 20);
@@ -10338,7 +10338,7 @@ mod review_surface_parity {
             ("bridge_vs", &bridge_vs, None),
         ];
 
-        let req = ReviewRequest::new(Edition::U18_0_2026, Medium::File)
+        let req = ReviewRequest::new(Edition::U18, Medium::File)
             .unwrap()
             .shown(64);
         let patterns: &[&[usize]] = &[&[], &[1], &[2], &[3], &[5, 1, 31, 3], &[7]];

@@ -298,15 +298,15 @@ fn sweep<T: PartialEq + std::fmt::Debug>(
 
 #[test]
 fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
-    let cr_profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let cr_profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
         .build()
         .unwrap();
-    let refuse_profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let refuse_profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF, Action::Reject)
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -316,9 +316,9 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
         )
         .build()
         .unwrap();
-    let limit_refuse_profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let limit_refuse_profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -328,8 +328,8 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
         )
         .build()
         .unwrap();
-    let prose = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let prose = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -400,7 +400,7 @@ fn probe_1d_inspection_survives_each_allocation_failing() {
     let text = "\u{0E20}\u{0E32}\u{0E29}\u{0E32} \u{0645}\u{0631}\u{060C} e\u{301}\u{200B}\r\n";
     let units: Vec<u16> = text.encode_utf16().collect();
     for input in [Input::str(text), Input::utf16_units(&units)] {
-        let request = InspectionRequest::new(Edition::U18_0_2026).unwrap().detail(
+        let request = InspectionRequest::new(Edition::U18).unwrap().detail(
             DetailRequest::NONE
                 .occurrences(usize::MAX, 16)
                 .characters(64)
@@ -423,7 +423,7 @@ fn probe_1d_inspection_survives_each_allocation_failing() {
 
 #[test]
 fn probe_2_unchanged_utf16_decode_charges_output_bytes_once() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -454,11 +454,11 @@ fn probe_2_unchanged_utf16_decode_charges_output_bytes_once() {
 /// admission and inspection alike.
 #[test]
 fn probe_4_utf16_decoding_enforces_working_storage_without_allocating() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    let request = InspectionRequest::new(Edition::U18_0_2026).unwrap();
+    let request = InspectionRequest::new(Edition::U18).unwrap();
     let text = "a\u{20AC}\u{1F600}";
     let utf16le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let utf16native: Vec<u16> = text.encode_utf16().collect();
@@ -495,17 +495,17 @@ fn probe_4_utf16_decoding_enforces_working_storage_without_allocating() {
 /// for the diagnostic never turns a result into a capacity error.
 #[test]
 fn probe_5_the_diagnostic_needs_no_storage_beyond_admission() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
     // The same repairs, then a refusal of the line feeds they made.
     let refusing = profile
         .clone()
         .into_builder()
-        .action(RuleId::LINE_BREAKS_V1, Action::Reject)
+        .action(RuleId::LINE_BREAKS, Action::Reject)
         .build()
         .unwrap();
 
@@ -528,7 +528,7 @@ fn probe_5_the_diagnostic_needs_no_storage_beyond_admission() {
         panic!("expected Refuse");
     };
     assert_eq!(
-        refused.count(text_policy::Subject::Rule(RuleId::LINE_BREAKS_V1)),
+        refused.count(text_policy::Subject::Rule(RuleId::LINE_BREAKS)),
         10_000
     );
     let diagnostic = refused.diagnostic().unwrap();
@@ -594,9 +594,9 @@ fn assert_tracked_within_cap(
 
 #[test]
 fn probe_6_limit_refusal_after_repairs_stays_within_mandatory_storage() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -645,9 +645,9 @@ fn probe_6_limit_refusal_after_repairs_stays_within_mandatory_storage() {
 #[test]
 fn probe_7_policy_compilation_oom_sweep() {
     let build = || {
-        PolicyBuilder::new(Edition::U18_0_2026)
-            .preset(PresetId::PROSE_V1)
-            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+        PolicyBuilder::new(Edition::U18)
+            .preset(PresetId::PROSE)
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
             .build()
     };
     let (built, build_stats) = run_with_probe(None, build);
@@ -667,10 +667,10 @@ fn probe_7_policy_compilation_oom_sweep() {
     // Distinct cache-miss sweep: caching is optional on OOM, so each allocation failure returns
     // either Ok (when only the cache copy failed) or Err(BuildError::AllocationFailed), never aborting.
     let build_miss = || {
-        PolicyBuilder::new(Edition::U18_0_2026)
-            .preset(PresetId::LABEL_V1)
-            .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_TEXT_V1)))
-            .action(RuleId::EMOJI_V1, Action::Reject)
+        PolicyBuilder::new(Edition::U18)
+            .preset(PresetId::LABEL)
+            .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_TEXT)))
+            .action(RuleId::EMOJI, Action::Reject)
             .build()
     };
     let (miss_ok, miss_stats) = run_with_probe(None, build_miss);
@@ -705,17 +705,17 @@ fn probe_7_policy_compilation_oom_sweep() {
     }
     sweep_reads("pinned", || Policy::parse(&pinned));
     sweep_reads("short", || {
-        Policy::parse_or_expand("prose@1:latin-text@1:bytes=..128", Edition::U18_0_2026)
+        Policy::parse_or_expand("prose:latin-text:bytes=..128", Edition::U18)
     });
 }
 
 #[test]
 fn probe_8_large_span_sort_oom_and_working_storage_bound() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(
             Unit::Graphemes,
             LimitBounds {
@@ -745,9 +745,9 @@ fn probe_8_large_span_sort_oom_and_working_storage_bound() {
 #[test]
 fn probe_9_nfc_scratch_charges_and_bounds_working_storage() {
     let marks = "\u{0301}".repeat(4_000);
-    let reject_nfc = PolicyBuilder::new(Edition::U18_0_2026)
+    let reject_nfc = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Reject)
+        .action(RuleId::NON_NFC, Action::Reject)
         .build()
         .unwrap();
     let zero_storage = Options::for_max_input(64_000).with_storage_bytes(0);
@@ -757,9 +757,9 @@ fn probe_9_nfc_scratch_charges_and_bounds_working_storage() {
     assert_eq!(ev_zero, Err(STORAGE_CAPACITY(0)));
     assert_eq!(stats_zero.peak_requested, 0);
 
-    let repair_nfc = PolicyBuilder::new(Edition::U18_0_2026)
+    let repair_nfc = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
     let repair_marks = format!("a{}", "\u{0301}".repeat(4_000));
@@ -777,14 +777,14 @@ fn probe_9_nfc_scratch_charges_and_bounds_working_storage() {
 
 #[test]
 fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
-    let nfc_profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let nfc_profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
-    let cr_profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let cr_profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
         .build()
         .unwrap();
 
@@ -842,8 +842,8 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
 #[test]
 fn retained_heap_bytes_are_what_a_result_keeps_allocated() {
     let caps = Options::for_max_input(1 << 16).with_diagnostic(true);
-    let label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -879,9 +879,9 @@ fn retained_heap_bytes_are_what_a_result_keeps_allocated() {
 /// borrowed from the ledger.
 #[test]
 fn reading_repair_sources_allocates_nothing() {
-    let label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap();
     // Outer whitespace deletes the leading LF, space and tab: the CR and the space and tab on
@@ -936,7 +936,7 @@ fn measure_stream_allocates_nothing_on_valid_utf8() {
         for split in [0usize, 1, 7, 65_536] {
             let (measured, stats) = run_with_probe(None, || {
                 let mut stream = MeasureStream::new(
-                    Edition::U18_0_2026,
+                    Edition::U18,
                     StreamEncoding::Utf8,
                     text_policy::BomMode::Text,
                 );

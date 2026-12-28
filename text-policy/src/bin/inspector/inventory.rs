@@ -3,8 +3,8 @@
 //! the scalar as a one-scalar text.
 //!
 //! A singleton population is exactly the set of scalars that a matcher reports when the scalar is
-//! the whole text. For a scalar-local rule, such as `controls@1`, that is the rule's population.
-//! For a contextual rule, such as `invisibles@1`, it only describes the scalar on its own: the same
+//! the whole text. For a scalar-local rule, such as `controls`, that is the rule's population.
+//! For a contextual rule, such as `invisibles`, it only describes the scalar on its own: the same
 //! scalar can pass or match in other contexts.
 
 use std::fmt::Write as _;

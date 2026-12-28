@@ -2,14 +2,14 @@
  * Record what readers receive for each corpus sample: the decision of each preset, and what the
  * browser extension shows after a copy.
  *
- * Preset decisions admit the original text under `prose@1` and `label@1` with an unrestricted
- * repertoire and, for varieties written in Latin script (`*_Latn`), with `latin-text@1`. Each gives
+ * Preset decisions admit the original text under `prose` and `label` with an unrestricted
+ * repertoire and, for varieties written in Latin script (`*_Latn`), with `latin-text`. Each gives
  * "unchanged", "repaired" with the repairs it made, "refused" with every rule the text violates
  * at the check that refused it, or "incomplete" when the text or the admission needs more than
  * its caps. A passing decision also records the SHA-256 of the accepted UTF-8 bytes, so two
  * runs can be compared on what each policy wrote, not only on which repairs it made. The
  * notification runs the extension's own check and presentation code (src/inspect.mjs, which
- * reviews the text with review@1, and src/present.mjs) with its WebAssembly engine, all loaded
+ * reviews the text with review, and src/present.mjs) with its WebAssembly engine, all loaded
  * from the built package, and records whether the headline warns, names ordinary typography,
  * names only the writing system, or says the check could not finish, with the review's reasons.
  *
@@ -49,8 +49,8 @@ const { presentInspection, segmentsText } = await import(new URL("src/present.mj
 const tp = await loadTextPolicy(await readFile(new URL("engine/text_policy_ffi.wasm", pkg)));
 const inspector = createInspector(tp);
 
-const PRESETS = ["prose@1", "label@1"];
-const REPERTOIRES = { any: "any", "latin-text@1": ["latin-text@1"] };
+const PRESETS = ["prose", "label"];
+const REPERTOIRES = { any: "any", "latin-text": ["latin-text"] };
 const policies = new Map();
 for (const preset of PRESETS) {
   for (const [name, repertoire] of Object.entries(REPERTOIRES)) {
@@ -66,12 +66,12 @@ const CAPACITY = new Set([
   tp.STATUS_ALLOCATION_FAILED,
 ]);
 
-/** What a refusal's count is of: a rule ID, `repertoire@1`, `limit` or `encoding`. */
+/** What a refusal's count is of: a rule ID, `repertoire`, `limit` or `encoding`. */
 function subjectName(subject) {
   if (subject.kind === "rule") {
     return subject.rule;
   }
-  return subject.kind === "repertoire" ? "repertoire@1" : subject.kind;
+  return subject.kind === "repertoire" ? "repertoire" : subject.kind;
 }
 
 function decide(policy, text) {
@@ -122,7 +122,7 @@ for (const path of samplePaths) {
     const sample = JSON.parse(line);
     const fields = {};
     for (const [key, policy] of policies) {
-      if (key.endsWith(" latin-text@1") && !sample.variety.endsWith("_Latn")) {
+      if (key.endsWith(" latin-text") && !sample.variety.endsWith("_Latn")) {
         continue;
       }
       fields[key] = decide(policy, sample.text);

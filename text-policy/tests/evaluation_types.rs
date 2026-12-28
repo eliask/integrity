@@ -37,18 +37,18 @@ fn nfc_profile(strip_bom: bool) -> Policy {
     } else {
         BomMode::Text
     };
-    PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    PolicyBuilder::new(Edition::U18)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .bom(bom)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap()
 }
 
 fn prose_latin() -> Policy {
-    PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap()
 }
@@ -79,7 +79,7 @@ fn witnesses(refused: &Refused) -> Vec<(Reason, Place)> {
 fn scalar_kind(scalar: char) -> MatchKind {
     MatchKind::Scalar {
         scalar,
-        classes: Edition::U18_0_2026.classes(scalar),
+        classes: Edition::U18.classes(scalar),
     }
 }
 
@@ -96,7 +96,7 @@ fn limit(unit: Unit, direction: Direction, bound: u64, actual: u64) -> (Reason, 
 }
 
 fn max_bytes(max: u64) -> Policy {
-    PolicyBuilder::new(Edition::U18_0_2026)
+    PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .limit(
             Unit::Bytes,
@@ -120,7 +120,7 @@ fn pass_across_all_five_ingress_forms() {
     assert_eq!(acc_str.ingress().consumed_signature(), None);
     assert_eq!(acc_str.ingress().encoding(), SourceEncoding::Utf8);
     assert_eq!(acc_str.repairs().len(), 1);
-    assert_eq!(acc_str.repairs().get(0).unwrap().rule(), RuleId::NON_NFC_V1);
+    assert_eq!(acc_str.repairs().get(0).unwrap().rule(), RuleId::NON_NFC);
     assert_eq!(
         acc_str.repairs().get(0).unwrap().rule().repair_impact(),
         Some(RepairImpact::Spelling)
@@ -128,7 +128,7 @@ fn pass_across_all_five_ingress_forms() {
     assert_eq!(acc_str.counts().bytes, 8);
     assert_eq!(
         acc_str.counts().unicode_version,
-        Edition::U18_0_2026.unicode_version()
+        Edition::U18.unicode_version()
     );
 
     // Zero-copy borrowed check for unchanged &str and UTF-8 &[u8]
@@ -199,11 +199,11 @@ fn pass_across_all_five_ingress_forms() {
         })
     );
 
-    // Unsupported repair(emoji@1) is rejected by PolicyBuilder with NoRepair.
+    // Unsupported repair(emoji) is rejected by PolicyBuilder with NoRepair.
     assert!(matches!(
-        PolicyBuilder::new(Edition::U18_0_2026)
+        PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
-            .action(RuleId::EMOJI_V1, Action::Repair)
+            .action(RuleId::EMOJI, Action::Repair)
             .build(),
         Err(BuildError::NoRepair(_))
     ));
@@ -271,10 +271,10 @@ fn rule_conflict_and_limit_refusals_locate_every_violation() {
     let options = FULL.with_diagnostic(true);
 
     // 1. Every rule and repertoire match of the failing stage, by start, end and catalogue order.
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-        .action(RuleId::CONTROLS_V1, Action::Reject)
+    let profile = PolicyBuilder::new(Edition::U18)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::CONTROLS, Action::Reject)
         .build()
         .unwrap();
     let refusal = refused(&profile, "\x03a\u{202E}", &options);
@@ -284,14 +284,14 @@ fn rule_conflict_and_limit_refusals_locate_every_violation() {
         [
             (
                 Reason::Rule {
-                    id: RuleId::CONTROLS_V1,
+                    id: RuleId::CONTROLS,
                     kind: scalar_kind('\x03'),
                 },
                 exact(0, 1)
             ),
             (
                 Reason::Rule {
-                    id: RuleId::BIDI_CONTROLS_V1,
+                    id: RuleId::BIDI_CONTROLS,
                     kind: scalar_kind('\u{202E}'),
                 },
                 exact(2, 5)
@@ -321,13 +321,13 @@ fn rule_conflict_and_limit_refusals_locate_every_violation() {
     let refusal = refused(&p_latin, "a \u{0301}", &FULL);
     assert_eq!(
         refusal.at(),
-        CheckPoint::Repair(RuleId::LINE_END_WHITESPACE_V1)
+        CheckPoint::Repair(RuleId::LINE_END_WHITESPACE)
     );
     assert_eq!(
         witnesses(&refusal),
         [(
             Reason::RepairConflict {
-                id: RuleId::LINE_END_WHITESPACE_V1,
+                id: RuleId::LINE_END_WHITESPACE,
                 cause: ConflictCause::ChangesGraphemeSegmentation,
             },
             Place::Disjoint(vec![0..1, 2..4])
@@ -351,8 +351,8 @@ fn rule_conflict_and_limit_refusals_locate_every_violation() {
     );
 
     // 5. Every minimum the output misses, in unit order.
-    let lim_min = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let lim_min = PolicyBuilder::new(Edition::U18)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -397,9 +397,9 @@ fn same_admission(a: &Admission<'_>, b: &Admission<'_>) -> bool {
 
 #[test]
 fn the_diagnostic_never_alters_the_admission_or_whether_it_completes() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let profile = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -450,7 +450,7 @@ fn inspect_complete(
 
 #[cfg(feature = "anatomy")]
 fn with_characters(characters: usize, skip_plain_whitespace: bool) -> InspectionRequest {
-    InspectionRequest::new(Edition::U18_0_2026).unwrap().detail(
+    InspectionRequest::new(Edition::U18).unwrap().detail(
         DetailRequest::NONE
             .characters(characters)
             .skip_plain_whitespace(skip_plain_whitespace),
@@ -478,7 +478,7 @@ fn inspection_counts_and_locates_characters_across_all_ingress_forms() {
         Input::utf16_units(&utf16_units),
     ];
 
-    let counts_only = InspectionRequest::new(Edition::U18_0_2026).unwrap();
+    let counts_only = InspectionRequest::new(Edition::U18).unwrap();
     let characters = with_characters(16, false);
 
     for (idx, input) in inputs.into_iter().enumerate() {
@@ -489,7 +489,7 @@ fn inspection_counts_and_locates_characters_across_all_ingress_forms() {
         assert_eq!(c.utf16_units, 4, "case {idx}");
         assert_eq!(c.graphemes, 3, "case {idx}");
         assert!(inspection.characters().items().is_empty());
-        assert_eq!(inspection.edition(), Edition::U18_0_2026);
+        assert_eq!(inspection.edition(), Edition::U18);
 
         let inspection = inspect_complete(input, &characters, &FULL);
         assert_eq!(inspection.counts(), c, "case {idx}");
@@ -533,11 +533,11 @@ fn inspection_counts_and_locates_characters_across_all_ingress_forms() {
 
 #[test]
 fn evaluate_storage_monotonicity_across_all_ingress_encodings() {
-    let profile_refuse = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile_refuse = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::CONTROLS_V1, Action::Reject)
-        .action(RuleId::NON_NFC_V1, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::CONTROLS, Action::Reject)
+        .action(RuleId::NON_NFC, Action::Reject)
         .limit(
             Unit::Graphemes,
             LimitBounds {
@@ -547,10 +547,10 @@ fn evaluate_storage_monotonicity_across_all_ingress_encodings() {
         )
         .build()
         .unwrap();
-    let profile_pass = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile_pass = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -624,8 +624,8 @@ fn evaluate_storage_monotonicity_across_all_ingress_encodings() {
                 assert_eq!(
                     subjects,
                     [
-                        Subject::Rule(RuleId::CONTROLS_V1),
-                        Subject::Rule(RuleId::NON_NFC_V1)
+                        Subject::Rule(RuleId::CONTROLS),
+                        Subject::Rule(RuleId::NON_NFC)
                     ],
                     "{name}/{form_name}"
                 );
@@ -645,7 +645,7 @@ fn evaluate_storage_monotonicity_across_all_ingress_encodings() {
 fn retained_detail_draws_on_no_storage_and_keeps_exact_totals() {
     let spaces = " ".repeat(65_536);
     let options = Options::for_max_input(65_536);
-    let counts_only = InspectionRequest::new(Edition::U18_0_2026).unwrap();
+    let counts_only = InspectionRequest::new(Edition::U18).unwrap();
     let one_character = with_characters(1, false);
 
     /// The smallest storage cap under which `call` completes.
@@ -691,9 +691,9 @@ fn retained_detail_draws_on_no_storage_and_keeps_exact_totals() {
     assert_eq!(tail.characters().items()[0].scalar(), '\u{202E}');
 
     // 2. Keeping the refused text needs no more storage than the refusal.
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::CONTROLS, Action::Reject)
         .build()
         .unwrap();
     let refused_text = format!("{}\x03", &spaces[1..]);
@@ -745,7 +745,7 @@ fn budget_zero_fails_closed() {
     assert_eq!(zero.output_bytes(), 0);
     assert_eq!(zero.storage_bytes(), 0);
 
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -774,9 +774,9 @@ fn caps_above_four_gib_stand_for_the_largest_text() {
 
 #[test]
 fn utf16_output_bytes_count_decoded_and_repaired_utf8() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
         .build()
         .unwrap();
     let with_output =
@@ -819,9 +819,9 @@ fn utf16_output_bytes_count_decoded_and_repaired_utf8() {
 
 #[test]
 fn refused_candidate_is_charged_once_and_omitted_over_the_output_cap() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
         .build()
         .unwrap();
     let utf16_units: Vec<u16> = "ok\u{202E}".encode_utf16().collect();
@@ -840,7 +840,7 @@ fn refused_candidate_is_charged_once_and_omitted_over_the_output_cap() {
         assert_eq!(refusal.at(), CheckPoint::Candidate);
         assert_eq!(
             refusal.violations()[0].reason().subject(),
-            Subject::Rule(RuleId::BIDI_CONTROLS_V1)
+            Subject::Rule(RuleId::BIDI_CONTROLS)
         );
         refusal.diagnostic().map(|kept| kept.text().to_owned())
     };
@@ -917,17 +917,17 @@ impl Allowance {
 
 #[test]
 fn two_fields_share_one_host_allowance_through_options_alone() {
-    let field1 = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let field1 = PolicyBuilder::new(Edition::U18)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .bom(BomMode::StripEncodedSignature)
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
-    let field2 = PolicyBuilder::new(Edition::U18_0_2026)
+    let field2 = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -945,7 +945,7 @@ fn two_fields_share_one_host_allowance_through_options_alone() {
         ("ok\rline", FieldOutcome::Accepted("ok\nline".into())),
         (
             "bad\u{202E}txt",
-            FieldOutcome::Refused(Some(RuleId::BIDI_CONTROLS_V1)),
+            FieldOutcome::Refused(Some(RuleId::BIDI_CONTROLS)),
         ),
     ] {
         let exact = (raw1.len() + raw2.len()) as u64;
@@ -1031,7 +1031,7 @@ fn input_and_output_caps_clamp_to_the_32_bit_ceiling() {
     }
 
     // Native UTF-16 counts two bytes a code unit.
-    let any = PolicyBuilder::new(Edition::U18_0_2026)
+    let any = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
@@ -1060,7 +1060,7 @@ fn the_escape_and_label_helpers_are_display_and_debug() {
     let (shown, debug) = both(text_policy::escape(b"a\\\xE2\x80\x8Bb\xFF"));
     assert_eq!(shown, r"a\\\u{200B}b\xFF");
     assert!(!debug.is_empty());
-    let edition = text_policy::Edition::U18_0_2026;
+    let edition = text_policy::Edition::U18;
     let (shown, _) = both(text_policy::describe::scalar_label(edition, '\u{200B}'));
     assert_eq!(shown, "U+200B ZERO WIDTH SPACE");
 }

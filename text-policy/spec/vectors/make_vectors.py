@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-EDITION_ID = "u18.0.0-e18.0-cldr49-r1"
+EDITION_ID = "u18"
 MAX_INTEGER = (1 << 53) - 1
 EDITION_DOMAIN = b"text-policy-edition-manifest-v1\0"
 ESCAPES = {
@@ -93,7 +93,7 @@ def edition_manifest(inputs=None):
             "emoji_sequences": {
                 "standard": "uts-51",
                 "revision": 31,
-                "tailorings": ["cldr-annex-c@1"],
+                "tailorings": ["cldr-annex-c"],
             },
         },
         "files": files,
@@ -111,18 +111,18 @@ def digest_vector(domain, value):
 # The catalogue, as policy-string-1.md and policies.md describe it: every rule with whether it has
 # a repair, every pack and the three presets.
 REPAIRABLE = {
-    "bidi-controls@1": False, "blank-substitutes@1": False, "blank@1": False,
-    "controls-except-lf@1": False, "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
-    "detached-marks@1": False, "direction-marks@1": True, "emoji@1": False,
-    "excessive-marks@1": False, "hyphen-variants@1": True, "invisibles@1": False,
-    "latin-ligatures@1": True, "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
-    "non-nfc@1": True, "nonstandard-separators@1": False, "object-replacements@1": False,
-    "outer-whitespace@1": True, "paste-debris@1": True, "private-use@1": False,
-    "repeated-spaces@1": False, "replacement-characters@1": False, "soft-hyphens@1": True, "source-controls@1": False, "space-variants@1": True,
-    "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
-    "width-forms@1": False, "word-joiners@1": True,
+    "bidi-controls": False, "blank-substitutes": False, "blank": False,
+    "controls-except-lf": False, "controls-except-tab-lf": False, "controls": False, "cr": True,
+    "detached-marks": False, "direction-marks": True, "emoji": False,
+    "excessive-marks": False, "hyphen-variants": True, "invisibles": False,
+    "latin-ligatures": True, "line-breaks": False, "line-end-whitespace": True, "mixed-script-words": False,
+    "non-nfc": True, "nonstandard-separators": False, "object-replacements": False,
+    "outer-whitespace": True, "paste-debris": True, "private-use": False,
+    "repeated-spaces": False, "replacement-characters": False, "soft-hyphens": True, "source-controls": False, "space-variants": True,
+    "styled-alphanumerics": False, "tag-payloads": False, "unassigned": False,
+    "width-forms": False, "word-joiners": True,
 }
-PACKS = ["arabic-script@1", "cyrillic-text@1", "east-asian-text@1", "greek-text@1", "latin-text@1"]
+PACKS = ["arabic-script", "cyrillic-text", "east-asian-text", "greek-text", "latin-text"]
 SCALAR_HEX_RE = re.compile(r"^u([0-9a-f]{4}|[1-9a-f][0-9a-f]{4,5})$")
 MAX_REPERTOIRE_SPANS = 64
 
@@ -158,58 +158,62 @@ def canonicalize_spans(spans):
     return [format_scalar_span(lo, hi) for lo, hi in merged]
 
 
+def looks_like_scalar_span(item):
+    return ".." in item or (item.startswith("u") and len(item) > 1 and all(c in "0123456789abcdef" for c in item[1:]))
+
+
 def split_repertoire(items):
     packs, spans = [], []
     for item in items:
-        if "@" in item:
-            packs.append(item)
-        else:
+        if looks_like_scalar_span(item):
             spans.append(parse_scalar_span(item))
+        else:
+            packs.append(item)
     return ascii_sorted(set(packs)) + canonicalize_spans(spans)
 UNITS = ["bytes", "scalars", "utf16", "graphemes"]
 COMMON_REJECTS = [
-    "tag-payloads@1", "bidi-controls@1", "invisibles@1", "controls-except-lf@1",
-    "nonstandard-separators@1", "private-use@1", "unassigned@1", "excessive-marks@1",
-    "detached-marks@1", "object-replacements@1", "replacement-characters@1",
+    "tag-payloads", "bidi-controls", "invisibles", "controls-except-lf",
+    "nonstandard-separators", "private-use", "unassigned", "excessive-marks",
+    "detached-marks", "object-replacements", "replacement-characters",
 ]
-# prose@1 keeps the author's spaces, hyphens and soft hyphens; label@1 folds them.
-PASTE_REPAIRS = ["cr@1", "paste-debris@1"]
-FOLDS = ["soft-hyphens@1", "space-variants@1", "hyphen-variants@1"]
+# prose keeps the author's spaces, hyphens and soft hyphens; label folds them.
+PASTE_REPAIRS = ["cr", "paste-debris"]
+FOLDS = ["soft-hyphens", "space-variants", "hyphen-variants"]
 PRESETS = {
-    "prose@1": {
+    "prose": {
         **dict.fromkeys(COMMON_REJECTS, "reject"),
-        **dict.fromkeys([*PASTE_REPAIRS, "line-end-whitespace@1", "non-nfc@1"], "repair"),
+        **dict.fromkeys([*PASTE_REPAIRS, "line-end-whitespace", "non-nfc"], "repair"),
     },
-    "label@1": {
+    "label": {
         **dict.fromkeys(
             [
-                *COMMON_REJECTS, "line-breaks@1", "repeated-spaces@1", "blank@1",
-                "styled-alphanumerics@1", "mixed-script-words@1", "blank-substitutes@1",
-                "direction-marks@1",
+                *COMMON_REJECTS, "line-breaks", "repeated-spaces", "blank",
+                "styled-alphanumerics", "mixed-script-words", "blank-substitutes",
+                "direction-marks",
             ],
             "reject",
         ),
         **dict.fromkeys(
             [
-                *PASTE_REPAIRS, *FOLDS, "outer-whitespace@1", "latin-ligatures@1",
-                "non-nfc@1", "word-joiners@1",
+                *PASTE_REPAIRS, *FOLDS, "outer-whitespace", "latin-ligatures",
+                "non-nfc", "word-joiners",
             ],
             "repair",
         ),
     },
     # Literal source text: rejects the hidden characters no writing system explains, repairs
     # nothing.
-    "source@1": dict.fromkeys(
+    "source": dict.fromkeys(
         [
-            "bidi-controls@1", "blank-substitutes@1", "direction-marks@1", "invisibles@1",
-            "nonstandard-separators@1", "object-replacements@1", "soft-hyphens@1",
-            "source-controls@1", "tag-payloads@1", "unassigned@1", "word-joiners@1",
+            "bidi-controls", "blank-substitutes", "direction-marks", "invisibles",
+            "nonstandard-separators", "object-replacements", "soft-hyphens",
+            "source-controls", "tag-payloads", "unassigned", "word-joiners",
         ],
         "reject",
     ),
 }
-# source@1 checks files, so it reads an initial encoding signature as the file's encoding.
-PRESET_BOM = {"prose@1": "text", "label@1": "text", "source@1": "strip"}
+# source checks files, so it reads an initial encoding signature as the file's encoding.
+PRESET_BOM = {"prose": "text", "label": "text", "source": "strip"}
 
 
 def ascii_sorted(keys):
@@ -295,44 +299,44 @@ def expand_short(text):
 
 
 def valid_examples():
-    prose, label = PRESETS["prose@1"], PRESETS["label@1"]
+    prose, label = PRESETS["prose"], PRESETS["label"]
     every_rule = {rule: "reject" for rule in REPAIRABLE}
     yield "prose-any", policy("any", prose)
-    yield "prose-latin", policy(["latin-text@1"], prose)
+    yield "prose-latin", policy(["latin-text"], prose)
     yield "label-any", policy("any", label)
     yield "label-latin-greek-max-80", policy(
-        ["latin-text@1", "greek-text@1"], label, {"graphemes": {"max": 80}},
+        ["latin-text", "greek-text"], label, {"graphemes": {"max": 80}},
     )
     yield "label-all-packs", policy(PACKS, label)
-    yield "arabic-script", policy(["arabic-script@1"], prose)
-    yield "prose-latin-math", policy(["latin-text@1", "u2212", "u00b3", "u00b2", "u03bc"], {**prose, "mixed-script-words@1": "reject"})
+    yield "arabic-script", policy(["arabic-script"], prose)
+    yield "prose-latin-math", policy(["latin-text", "u2212", "u00b3", "u00b2", "u03bc"], {**prose, "mixed-script-words": "reject"})
     yield "bare-scalar-list", policy(["u2212"])
     yield "lawvm-east-asian-legal", policy(
-        ["east-asian-text@1", "latin-text@1", "u2160..u216f", "u2460..u2473", "u25cb"],
-        {k: v for k, v in label.items() if k != "styled-alphanumerics@1"},
+        ["east-asian-text", "latin-text", "u2160..u216f", "u2460..u2473", "u25cb"],
+        {k: v for k, v in label.items() if k != "styled-alphanumerics"},
     )
-    yield "lawvm-arabic-latin", policy(["arabic-script@1", "latin-text@1"], {**prose, "mixed-script-words@1": "reject"})
+    yield "lawvm-arabic-latin", policy(["arabic-script", "latin-text"], {**prose, "mixed-script-words": "reject"})
     yield "lawvm-latin-sup", policy(
-        ["latin-text@1", "u00b2..u00b3", "u00b9"],
-        {k: v for k, v in label.items() if k != "styled-alphanumerics@1"},
+        ["latin-text", "u00b2..u00b3", "u00b9"],
+        {k: v for k, v in label.items() if k != "styled-alphanumerics"},
     )
-    yield "source-any", policy("any", PRESETS["source@1"], bom="strip")
+    yield "source-any", policy("any", PRESETS["source"], bom="strip")
     yield "markdown-comment", policy(
-        "any", {**prose, "line-end-whitespace@1": "reject"}, {"bytes": {"max": 65535}},
+        "any", {**prose, "line-end-whitespace": "reject"}, {"bytes": {"max": 65535}},
     )
     yield "display-name", policy("any", label, {"graphemes": {"max": 64}, "bytes": {"max": 640}})
     yield "post", policy("any", prose, {"graphemes": {"max": 300}, "bytes": {"max": 3000}})
     yield "latin-invisibles-nfc", policy(
-        ["latin-text@1"], {"invisibles@1": "reject", "non-nfc@1": "repair"}, {"graphemes": {"max": 80}},
+        ["latin-text"], {"invisibles": "reject", "non-nfc": "repair"}, {"graphemes": {"max": 80}},
     )
     yield "every-rule-rejects", policy("any", every_rule)
     yield "every-repair", policy(
         "any", {rule: "repair" for rule, repairable in REPAIRABLE.items() if repairable},
     )
-    yield "one-pack-no-rules", policy(["east-asian-text@1"])
+    yield "one-pack-no-rules", policy(["east-asian-text"])
     yield "no-rules", policy()
     yield "every-unit", policy(
-        "any", {"bidi-controls@1": "reject"},
+        "any", {"bidi-controls": "reject"},
         {
             "bytes": {"max": 96}, "scalars": {"min": 1}, "utf16": {"min": 2, "max": 50},
             "graphemes": {"min": 1, "max": 40},
@@ -346,42 +350,42 @@ def valid_examples():
     )
     yield "bom-strip", policy("any", label, bom="strip")
     yield "bom-strip-sorted", policy(
-        "any", {"bidi-controls@1": "reject", "controls@1": "reject"}, bom="strip",
+        "any", {"bidi-controls": "reject", "controls": "reject"}, bom="strip",
     )
 
 
 def short_examples():
     """Short forms with the pinned strings they expand to under the newest edition."""
     for text in [
-        "prose@1:any",
-        "label@1:any",
-        "source@1:any",
+        "prose:any",
+        "label:any",
+        "source:any",
         "any",
-        "latin-text@1",
-        "any:invisibles@1=reject",
-        "east-asian-text@1+latin-text@1:bytes=0..,emoji@1=reject",
-        "prose@1:latin-text@1:emoji@1=reject",
-        "prose@1:any:mixed-script-words@1=reject",
-        "prose@1:any:bytes=..65535,line-end-whitespace@1=reject",
-        "prose@1:any:line-end-whitespace@1=permit",
-        "label@1:any:bom=strip,outer-whitespace@1=permit",
-        "label@1:greek-text@1+latin-text@1:graphemes=..80",
+        "latin-text",
+        "any:invisibles=reject",
+        "east-asian-text+latin-text:bytes=0..,emoji=reject",
+        "prose:latin-text:emoji=reject",
+        "prose:any:mixed-script-words=reject",
+        "prose:any:bytes=..65535,line-end-whitespace=reject",
+        "prose:any:line-end-whitespace=permit",
+        "label:any:bom=strip,outer-whitespace=permit",
+        "label:greek-text+latin-text:graphemes=..80",
         # Any order, canonicalized, and a preset alone.
-        "label@1:latin-text@1+greek-text@1",
-        "any:emoji@1=reject,bidi-controls@1=reject",
-        "label@1:any:outer-whitespace@1=permit,bom=strip",
-        "prose@1",
-        "source@1",
-        "prose@1:mixed-script-words@1=reject",
-        # bom=text undoes the signature handling source@1 sets.
-        "source@1:any:bom=text",
+        "label:latin-text+greek-text",
+        "any:emoji=reject,bidi-controls=reject",
+        "label:any:outer-whitespace=permit,bom=strip",
+        "prose",
+        "source",
+        "prose:mixed-script-words=reject",
+        # bom=text undoes the signature handling source sets.
+        "source:any:bom=text",
         # Explicit scalar additions in any order, coalesced and sorted after packs.
-        "prose@1:latin-text@1+u2212+u00b3+u00b2+u03bc:mixed-script-words@1=reject",
-        "label@1:east-asian-text@1+latin-text@1+u2160..u216f+u2460..u2473+u25cb:styled-alphanumerics@1=permit",
-        "prose@1:arabic-script@1+latin-text@1:mixed-script-words@1=reject",
-        "label@1:latin-text@1+u00b2..u00b3+u00b9:styled-alphanumerics@1=permit",
-        "latin-text@1+u2212..u2212",
-        "arabic-script@1+u0640",
+        "prose:latin-text+u2212+u00b3+u00b2+u03bc:mixed-script-words=reject",
+        "label:east-asian-text+latin-text+u2160..u216f+u2460..u2473+u25cb:styled-alphanumerics=permit",
+        "prose:arabic-script+latin-text:mixed-script-words=reject",
+        "label:latin-text+u00b2..u00b3+u00b9:styled-alphanumerics=permit",
+        "latin-text+u2212..u2212",
+        "arabic-script+u0640",
         "u2214+u2212+u2213",
     ]:
         yield text, pinned(expand_short(text))
@@ -409,42 +413,42 @@ def invalid_examples(valid):
     yield "checksum-too-short", good[:-1], "InvalidSyntax"
     yield "checksum-missing", prose_body, "InvalidSyntax"
     # The checksum is checked before any edition or ID is resolved: an edited pin is invalid.
-    yield "unknown-rule-edited", f"{head}any:emoji@2=reject:{check(head + 'any:emoji@1=reject')}", "ChecksumMismatch"
-    yield "unknown-edition-edited", f"tp1:u19.0.0-e19.0-cldr50-r1:any:{check(head + 'any')}", "ChecksumMismatch"
+    yield "unknown-rule-edited", f"{head}any:emoji@2=reject:{check(head + 'any:emoji=reject')}", "ChecksumMismatch"
+    yield "unknown-edition-edited", f"tp1:u19:any:{check(head + 'any')}", "ChecksumMismatch"
     # Version and edition
     yield "unsupported-version", "tp2" + good[3:], "UnsupportedVersion"
     yield "unsupported-version-other-bytes", "tp2:Prose_1~Any", "UnsupportedVersion"
     yield "uppercase-marker", "TP1" + good[3:], "InvalidSyntax"
-    yield "edition-missing", sealed("tp1:latin-text@1"), "InvalidSyntax"
-    yield "edition-malformed", sealed("tp1:u18.0.0-e18.0-cldr49:latin-text@1"), "InvalidSyntax"
-    yield "edition-unsupported", sealed("tp1:u19.0.0-e19.0-cldr50-r1:latin-text@1"), "UnsupportedEdition"
+    yield "edition-missing", sealed("tp1:latin-text"), "InvalidSyntax"
+    yield "edition-malformed", sealed("tp1:u18r0:latin-text"), "InvalidSyntax"
+    yield "edition-unsupported", sealed("tp1:u19:latin-text"), "UnsupportedEdition"
     # Old profile sections, presets and short forms
-    yield "preset-section", sealed(f"{head}prose@1:latin-text@1"), "InvalidSyntax"
-    yield "custom-section", sealed(f"{head}custom:any"), "InvalidSyntax"
-    yield "custom-base-section", sealed(f"{head}custom+prose@1:latin-text@1:emoji@1=reject"), "InvalidSyntax"
-    yield "short-form", "prose@1:latin-text@1", "InvalidSyntax"
+    yield "preset-section", sealed(f"{head}prose:latin-text"), "InvalidSyntax"
+    yield "custom-section", sealed(f"{head}custom:any"), "UnknownId"
+    yield "custom-base-section", sealed(f"{head}custom+prose:latin-text:emoji=reject"), "InvalidSyntax"
+    yield "short-form", "prose:latin-text", "InvalidSyntax"
     yield "short-form-repertoire", "any", "InvalidSyntax"
-    yield "short-form-with-checksum", f"prose@1:latin-text@1:{check(prose_body)}", "InvalidSyntax"
-    yield "permit", sealed(f"{head}latin-text@1:emoji@1=permit"), "InvalidSyntax"
-    yield "off", sealed(f"{head}any:emoji@1=off"), "InvalidSyntax"
+    yield "short-form-with-checksum", f"prose:latin-text:{check(prose_body)}", "InvalidSyntax"
+    yield "permit", sealed(f"{head}latin-text:emoji=permit"), "InvalidSyntax"
+    yield "off", sealed(f"{head}any:emoji=off"), "InvalidSyntax"
     # Noncanonical spellings with a correct checksum
-    yield "pack-order", sealed(label_body.replace("greek-text@1+latin-text@1", "latin-text@1+greek-text@1")), "Noncanonical"
+    yield "pack-order", sealed(label_body.replace("greek-text+latin-text", "latin-text+greek-text")), "Noncanonical"
     yield "setting-order", sealed(
-        every_unit_body.replace("bidi-controls@1=reject,bytes=..96", "bytes=..96,bidi-controls@1=reject")
+        every_unit_body.replace("bidi-controls=reject,bytes=..96", "bytes=..96,bidi-controls=reject")
     ), "Noncanonical"
     yield "leading-zero", sealed(label_body.replace("graphemes=..80", "graphemes=..080")), "InvalidSyntax"
     yield "redundant-bom", sealed(f"{head}any:bom=text"), "RedundantSetting"
     yield "bom-value", sealed(f"{head}any:bom=signature"), "InvalidSyntax"
-    yield "duplicate-pack", sealed(f"{head}latin-text@1+latin-text@1"), "Duplicate"
-    yield "duplicate-rule", sealed(f"{head}any:bidi-controls@1=reject,bidi-controls@1=reject"), "Duplicate"
+    yield "duplicate-pack", sealed(f"{head}latin-text+latin-text"), "Duplicate"
+    yield "duplicate-rule", sealed(f"{head}any:bidi-controls=reject,bidi-controls=reject"), "Duplicate"
     yield "duplicate-limit", sealed(f"{head}any:graphemes=..80,graphemes=1.."), "Duplicate"
-    yield "empty-settings-section", sealed(f"{head}latin-text@1:"), "InvalidSyntax"
-    yield "empty-repertoire", sealed(f"{head}:emoji@1=reject"), "InvalidSyntax"
+    yield "empty-settings-section", sealed(f"{head}latin-text:"), "InvalidSyntax"
+    yield "empty-repertoire", sealed(f"{head}:emoji=reject"), "InvalidSyntax"
     # Unknown or unavailable definitions
     yield "unknown-pack", sealed(f"{head}latin@2"), "UnknownId"
     yield "unknown-rule", sealed(f"{head}any:emoji@2=reject"), "UnknownId"
-    yield "no-repair", sealed(f"{head}any:emoji@1=repair"), "NoRepair"
-    yield "invalid-action", sealed(f"{head}any:emoji@1=block"), "InvalidSyntax"
+    yield "no-repair", sealed(f"{head}any:emoji=repair"), "NoRepair"
+    yield "invalid-action", sealed(f"{head}any:emoji=block"), "InvalidSyntax"
     yield "reserved-member", sealed(f"{head}any:patterns=x"), "InvalidSyntax"
     # Limits
     yield "conflicting-limits", sealed(f"{head}any:bytes=5..4"), "ConflictingLimits"
@@ -457,48 +461,68 @@ def invalid_examples(valid):
     yield "percent-encoded", good.replace(":", "%3A", 1), "InvalidSyntax"
     yield "plus-decoded-as-space", pinned(valid["label-latin-greek-max-80"]).replace("+", " "), "InvalidSyntax"
     # Explicit scalar spans: syntax, canonicalization, duplicates, cap, and Gate 4 eligibility.
-    yield "scalar-before-pack", sealed(f"{head}u2212+latin-text@1"), "Noncanonical"
-    yield "scalar-uppercase", f"{head}latin-text@1+U2212:{check(head + 'latin-text@1+U2212')}", "InvalidSyntax"
-    yield "scalar-leading-zero", sealed(f"{head}latin-text@1+u02212"), "InvalidSyntax"
-    yield "scalar-singleton-range", sealed(f"{head}latin-text@1+u2212..u2212"), "Noncanonical"
-    yield "scalar-reversed-range", sealed(f"{head}latin-text@1+u2213..u2212"), "InvalidSyntax"
-    yield "scalar-surrogate", sealed(f"{head}latin-text@1+ud800"), "InvalidSyntax"
-    yield "scalar-cross-surrogate", sealed(f"{head}latin-text@1+ud7ff..ue000"), "InvalidSyntax"
-    yield "scalar-out-of-range", sealed(f"{head}latin-text@1+u110000"), "InvalidSyntax"
-    yield "scalar-duplicate", sealed(f"{head}latin-text@1+u2212+u2212"), "Duplicate"
-    yield "scalar-overlap", sealed(f"{head}latin-text@1+u2212..u2214+u2213"), "Duplicate"
-    yield "scalar-unsorted", sealed(f"{head}latin-text@1+u2214+u2212"), "Noncanonical"
-    yield "scalar-adjacent", sealed(f"{head}latin-text@1+u2212+u2213"), "Noncanonical"
+    yield "scalar-before-pack", sealed(f"{head}u2212+latin-text"), "Noncanonical"
+    yield "scalar-uppercase", f"{head}latin-text+U2212:{check(head + 'latin-text+U2212')}", "InvalidSyntax"
+    yield "scalar-leading-zero", sealed(f"{head}latin-text+u02212"), "InvalidSyntax"
+    yield "scalar-singleton-range", sealed(f"{head}latin-text+u2212..u2212"), "Noncanonical"
+    yield "scalar-reversed-range", sealed(f"{head}latin-text+u2213..u2212"), "InvalidSyntax"
+    yield "scalar-surrogate", sealed(f"{head}latin-text+ud800"), "InvalidSyntax"
+    yield "scalar-cross-surrogate", sealed(f"{head}latin-text+ud7ff..ue000"), "InvalidSyntax"
+    yield "scalar-out-of-range", sealed(f"{head}latin-text+u110000"), "InvalidSyntax"
+    yield "scalar-duplicate", sealed(f"{head}latin-text+u2212+u2212"), "Duplicate"
+    yield "scalar-overlap", sealed(f"{head}latin-text+u2212..u2214+u2213"), "Duplicate"
+    yield "scalar-unsorted", sealed(f"{head}latin-text+u2214+u2212"), "Noncanonical"
+    yield "scalar-adjacent", sealed(f"{head}latin-text+u2212+u2213"), "Noncanonical"
     yield "scalar-too-many-spans", sealed(f"{head}" + "+".join(f"u{0x2200 + 2 * i:04x}" for i in range(65))), "InvalidSyntax"
-    yield "scalar-ineligible-cc", sealed(f"{head}latin-text@1+u0009"), "InvalidRepertoireScalar"
-    yield "scalar-ineligible-ws", sealed(f"{head}latin-text@1+u00a0"), "InvalidRepertoireScalar"
-    yield "scalar-ineligible-cf", sealed(f"{head}latin-text@1+u200b"), "InvalidRepertoireScalar"
-    yield "scalar-ineligible-mark", sealed(f"{head}latin-text@1+u0301"), "InvalidRepertoireScalar"
-    yield "scalar-ineligible-co", sealed(f"{head}latin-text@1+ue000"), "InvalidRepertoireScalar"
-    yield "scalar-ineligible-cn", sealed(f"{head}latin-text@1+u0378"), "InvalidRepertoireScalar"
-    yield "scalar-ineligible-nonchar", sealed(f"{head}latin-text@1+ufdd0"), "InvalidRepertoireScalar"
-    yield "scalar-ineligible-nfc-no", sealed(f"{head}latin-text@1+u212b"), "InvalidRepertoireScalar"
-    yield "scalar-ineligible-nfc-maybe", sealed(f"{head}latin-text@1+u1161"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-cc", sealed(f"{head}latin-text+u0009"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-ws", sealed(f"{head}latin-text+u00a0"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-cf", sealed(f"{head}latin-text+u200b"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-mark", sealed(f"{head}latin-text+u0301"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-co", sealed(f"{head}latin-text+ue000"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-cn", sealed(f"{head}latin-text+u0378"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-nonchar", sealed(f"{head}latin-text+ufdd0"), "InvalidRepertoireScalar"
+    yield "scalar-ineligible-nfc-no", sealed(f"{head}latin-text+u212b"), "InvalidRepertoireScalar"
+    yield "edition-noncanonical-minor-zero", sealed("tp1:u18.0:any"), "Noncanonical"
+    yield "edition-noncanonical-r1", sealed("tp1:u18r1:any"), "Noncanonical"
+    yield "edition-old-long-form", sealed("tp1:u18.0.0-e18.0-cldr49-r1:any"), "InvalidSyntax"
+    yield "edition-leading-zero", sealed("tp1:u018:any"), "InvalidSyntax"
+    yield "edition-unsupported-minor", sealed("tp1:u18.1:any"), "UnsupportedEdition"
+    yield "edition-unsupported-rev", sealed("tp1:u18r2:any"), "UnsupportedEdition"
+    yield "explicit-v1-pack", sealed(f"{head}latin-text@1"), "Noncanonical"
+    yield "explicit-v1-rule", sealed(f"{head}any:emoji@1=reject"), "Noncanonical"
+    yield "explicit-v1-rule-bad-value", sealed(f"{head}any:emoji@1=permit"), "InvalidSyntax"
+    yield "duplicate-rule-family", sealed(f"{head}any:emoji=reject,emoji@2=reject"), "Duplicate"
+    yield "duplicate-rule-family-nonadjacent", sealed(f"{head}any:blank=reject,blank-substitutes=reject,blank@2=reject"), "Duplicate"
+    yield "reserved-rule-bom", sealed(f"{head}any:bom=reject"), "InvalidSyntax"
+    yield "reserved-rule-any", sealed(f"{head}any:any=reject"), "InvalidSyntax"
+    yield "reserved-rule-tp2", sealed(f"{head}any:tp2=reject"), "InvalidSyntax"
+    yield "reserved-rule-scalar", sealed(f"{head}any:u2212=reject"), "InvalidSyntax"
+    yield "scalar-ineligible-nfc-maybe", sealed(f"{head}latin-text+u1161"), "InvalidRepertoireScalar"
 
 
 def short_invalid_examples():
     """Short forms that the short reader refuses, with their errors."""
-    yield "with-checksum", f"prose@1:latin-text@1:{check('x')}", "UnexpectedChecksum"
-    yield "settings-with-checksum", f"any:emoji@1=reject:{check('x')}", "UnexpectedChecksum"
-    yield "same-action-as-preset", "prose@1:any:cr@1=repair", "RedundantSetting"
-    yield "permit-for-absent-rule", "prose@1:any:emoji@1=permit", "RedundantSetting"
-    yield "permit-without-preset", "any:emoji@1=permit", "RedundantSetting"
-    yield "bom-text", "prose@1:any:bom=text", "RedundantSetting"
-    yield "source-bom-strip", "source@1:any:bom=strip", "RedundantSetting"
-    yield "off", "prose@1:any:paste-debris@1=off", "InvalidSyntax"
-    yield "custom", "custom:any", "InvalidSyntax"
-    yield "custom-base", "custom+prose@1:latin-text@1:emoji@1=reject", "InvalidSyntax"
-    yield "duplicate-setting", "any:emoji@1=reject,emoji@1=reject", "Duplicate"
-    yield "contradictory-setting", "any:emoji@1=reject,bidi-controls@1=reject,emoji@1=permit", "Duplicate"
-    yield "duplicate-pack", "latin-text@1+east-asian-text@1+latin-text@1", "Duplicate"
+    yield "with-checksum", f"prose:latin-text:{check('x')}", "UnexpectedChecksum"
+    yield "settings-with-checksum", f"any:emoji=reject:{check('x')}", "UnexpectedChecksum"
+    yield "same-action-as-preset", "prose:any:cr=repair", "RedundantSetting"
+    yield "permit-for-absent-rule", "prose:any:emoji=permit", "RedundantSetting"
+    yield "permit-without-preset", "any:emoji=permit", "RedundantSetting"
+    yield "bom-text", "prose:any:bom=text", "RedundantSetting"
+    yield "source-bom-strip", "source:any:bom=strip", "RedundantSetting"
+    yield "off", "prose:any:paste-debris=off", "InvalidSyntax"
+    yield "custom", "custom:any", "UnknownId"
+    yield "custom-base", "custom+prose:latin-text:emoji=reject", "InvalidSyntax"
+    yield "duplicate-setting", "any:emoji=reject,emoji=reject", "Duplicate"
+    yield "contradictory-setting", "any:emoji=reject,bidi-controls=reject,emoji=permit", "Duplicate"
+    yield "duplicate-pack", "latin-text+east-asian-text+latin-text", "Duplicate"
     yield "unknown-preset", "prose@9:any", "UnknownId"
-    yield "with-edition", f"{EDITION_ID}:prose@1:latin-text@1", "InvalidSyntax"
-    yield "too-many-sections", "prose@1:any:emoji@1=reject:bom=strip", "InvalidSyntax"
+    yield "with-edition", f"{EDITION_ID}:prose:latin-text", "InvalidSyntax"
+    yield "too-many-sections", "prose:any:emoji=reject:bom=strip", "InvalidSyntax"
+    yield "explicit-v1-preset", "prose@1", "Noncanonical"
+    yield "explicit-v1-preset-any", "prose@1:any", "Noncanonical"
+    yield "explicit-v1-pack", "latin-text@1", "Noncanonical"
+    yield "explicit-v1-rule", "any:emoji@1=reject", "Noncanonical"
+    yield "duplicate-rule-family", "any:emoji=reject,emoji@2=reject", "Duplicate"
     yield "many-sections-with-checksum", f"a:b:c:d:e:f:{check('x')}", "UnexpectedChecksum"
 
 

@@ -30,7 +30,7 @@ pub struct EntryDoc {
 
 pub static CATALOGUE_FIELD_DOCS: &[EntryDoc] = &[
     EntryDoc {
-        id: "prose@1",
+        id: "prose",
         doc_target: "text-policy/docs/policies.md#field-profiles",
         examples: &[
             ExampleDoc {
@@ -74,14 +74,14 @@ pub static CATALOGUE_FIELD_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("controls-except-lf@1"),
+                expect_rule: Some("controls-except-lf"),
                 expect_span: Some([7, 8]),
                 note: "Refuses non-LF ASCII control characters.",
             },
         ],
     },
     EntryDoc {
-        id: "label@1",
+        id: "label",
         doc_target: "text-policy/docs/policies.md#field-profiles",
         examples: &[
             ExampleDoc {
@@ -110,7 +110,7 @@ pub static CATALOGUE_FIELD_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("line-breaks@1"),
+                expect_rule: Some("line-breaks"),
                 expect_span: Some([6, 7]),
                 note: "Refuses line breaks inside one-line labels.",
             },
@@ -125,14 +125,14 @@ pub static CATALOGUE_FIELD_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("repeated-spaces@1"),
+                expect_rule: Some("repeated-spaces"),
                 expect_span: Some([3, 5]),
                 note: "Refuses double interior spaces that collapse visually.",
             },
         ],
     },
     EntryDoc {
-        id: "source@1",
+        id: "source",
         doc_target: "text-policy/docs/policies.md#field-profiles",
         examples: &[
             ExampleDoc {
@@ -161,7 +161,7 @@ pub static CATALOGUE_FIELD_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("direction-marks@1"),
+                expect_rule: Some("direction-marks"),
                 expect_span: Some([13, 16]),
                 note: "A reviewer cannot see a direction mark, so the preset refuses it; permit direction marks for right-to-left strings.",
             },
@@ -176,7 +176,7 @@ pub static CATALOGUE_FIELD_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("source-controls@1"),
+                expect_rule: Some("source-controls"),
                 expect_span: Some([11, 12]),
                 note: "A lone carriage return lets a terminal print the second half over the first.",
             },
@@ -191,7 +191,7 @@ pub static CATALOGUE_FIELD_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("bidi-controls@1"),
+                expect_rule: Some("bidi-controls"),
                 expect_span: Some([3, 6]),
                 note: "Refuses the override that makes code read differently from how it compiles.",
             },
@@ -206,7 +206,7 @@ pub static CATALOGUE_FIELD_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("source-controls@1"),
+                expect_rule: Some("source-controls"),
                 expect_span: Some([7, 8]),
                 note: "Refuses ESC, which a terminal treats as the start of a command.",
             },
@@ -216,7 +216,7 @@ pub static CATALOGUE_FIELD_DOCS: &[EntryDoc] = &[
 
 pub static CATALOGUE_PACK_DOCS: &[EntryDoc] = &[
     EntryDoc {
-        id: "arabic-script@1",
+        id: "arabic-script",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
         examples: &[
             ExampleDoc {
@@ -247,14 +247,14 @@ pub static CATALOGUE_PACK_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("repertoire@1"),
+                expect_rule: Some("repertoire"),
                 expect_span: Some([0, 3]),
                 note: "Excludes compatibility presentation forms; suggested cleaning offers NFKC.",
             },
         ],
     },
     EntryDoc {
-        id: "latin-text@1",
+        id: "latin-text",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
         examples: &[
             ExampleDoc {
@@ -283,14 +283,14 @@ pub static CATALOGUE_PACK_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("repertoire@1"),
+                expect_rule: Some("repertoire"),
                 expect_span: Some([1, 3]),
                 note: "Rejects U+037E lookalike semicolon because packs check exact scalar membership.",
             },
         ],
     },
     EntryDoc {
-        id: "greek-text@1",
+        id: "greek-text",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
         examples: &[
             ExampleDoc {
@@ -336,14 +336,14 @@ pub static CATALOGUE_PACK_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("repertoire@1"),
+                expect_rule: Some("repertoire"),
                 expect_span: Some([0, 2]),
                 note: "Excludes the archaic digamma, which UTS #39 marks obsolete and modern or polytonic text does not use.",
             },
         ],
     },
     EntryDoc {
-        id: "cyrillic-text@1",
+        id: "cyrillic-text",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
         examples: &[
             ExampleDoc {
@@ -389,14 +389,14 @@ pub static CATALOGUE_PACK_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("repertoire@1"),
+                expect_rule: Some("repertoire"),
                 expect_span: Some([0, 2]),
                 note: "Rejects Latin e-acute when only Cyrillic is selected.",
             },
         ],
     },
     EntryDoc {
-        id: "east-asian-text@1",
+        id: "east-asian-text",
         doc_target: "text-policy/docs/policies.md#writing-system-packs",
         examples: &[
             ExampleDoc {
@@ -459,7 +459,7 @@ pub static CATALOGUE_PACK_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("repertoire@1"),
+                expect_rule: Some("repertoire"),
                 expect_span: Some([0, 6]),
                 note: "The voiced spelling of a halfwidth a does not exist.",
             },
@@ -474,7 +474,7 @@ pub static CATALOGUE_PACK_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("repertoire@1"),
+                expect_rule: Some("repertoire"),
                 expect_span: Some([0, 4]),
                 note: "Excludes U+20BB7 outside the three Han source lists.",
             },
@@ -484,7 +484,7 @@ pub static CATALOGUE_PACK_DOCS: &[EntryDoc] = &[
 
 pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
     EntryDoc {
-        id: "tag-payloads@1",
+        id: "tag-payloads",
         doc_target: "text-policy/docs/policies.md#hidden-tag-payloads",
         examples: &[
             ExampleDoc {
@@ -515,7 +515,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("tag-payloads@1"),
+                expect_rule: Some("tag-payloads"),
                 expect_span: Some([4, 20]),
                 note: "Refuses non-RGI CLDR subdivision and region tag sequences such as usca, which render as a black flag plus invisible tags.",
             },
@@ -530,7 +530,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("tag-payloads@1"),
+                expect_rule: Some("tag-payloads"),
                 expect_span: Some([1, 9]),
                 note: "Refuses unexplained tag scalars at their exact span.",
             },
@@ -545,14 +545,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("tag-payloads@1"),
+                expect_rule: Some("tag-payloads"),
                 expect_span: Some([5, 13]),
                 note: "A language tag no longer excuses its payload: it can spell any hidden text.",
             },
         ],
     },
     EntryDoc {
-        id: "emoji@1",
+        id: "emoji",
         doc_target: "text-policy/docs/policies.md#emoji-matching",
         examples: &[
             ExampleDoc {
@@ -596,14 +596,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("emoji@1"),
+                expect_rule: Some("emoji"),
                 expect_span: Some([3, 7]),
                 note: "Rejects RGI emoji.",
             },
         ],
     },
     EntryDoc {
-        id: "bidi-controls@1",
+        id: "bidi-controls",
         doc_target: "text-policy/docs/policies.md#bidirectional-controls",
         examples: &[
             ExampleDoc {
@@ -647,14 +647,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("bidi-controls@1"),
+                expect_rule: Some("bidi-controls"),
                 expect_span: Some([0, 3]),
                 note: "Refuses U+202E override.",
             },
         ],
     },
     EntryDoc {
-        id: "direction-marks@1",
+        id: "direction-marks",
         doc_target: "text-policy/docs/policies.md#direction-marks",
         examples: &[
             ExampleDoc {
@@ -698,14 +698,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("direction-marks@1"),
+                expect_rule: Some("direction-marks"),
                 expect_span: Some([0, 3]),
                 note: "A leading mark can turn the first paragraph around in a viewer, so a reviewer reads another order.",
             },
         ],
     },
     EntryDoc {
-        id: "invisibles@1",
+        id: "invisibles",
         doc_target: "text-policy/docs/policies.md#invisibles-and-format-characters",
         examples: &[
             ExampleDoc {
@@ -749,7 +749,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("invisibles@1"),
+                expect_rule: Some("invisibles"),
                 expect_span: Some([4, 7]),
                 note: "The vowel mark belongs before the joiner; after it, its display is undefined.",
             },
@@ -841,7 +841,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("invisibles@1"),
+                expect_rule: Some("invisibles"),
                 expect_span: Some([4, 7]),
                 note: "A selector passes only when it ends the emoji, so each selector of a run is refused and a run cannot carry data.",
             },
@@ -856,7 +856,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("invisibles@1"),
+                expect_rule: Some("invisibles"),
                 expect_span: Some([3, 6]),
                 note: "Latin is not a cursive script, so ZWNJ between its letters is refused.",
             },
@@ -871,14 +871,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("invisibles@1"),
+                expect_rule: Some("invisibles"),
                 expect_span: Some([4, 7]),
                 note: "Unjustified U+200B outside SEA word-break context is refused.",
             },
         ],
     },
     EntryDoc {
-        id: "controls@1",
+        id: "controls",
         doc_target: "text-policy/docs/policies.md#control-characters",
         examples: &[
             ExampleDoc {
@@ -907,14 +907,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("controls@1"),
+                expect_rule: Some("controls"),
                 expect_span: Some([1, 2]),
                 note: "Refuses even LF when strict all-controls rule is selected.",
             },
         ],
     },
     EntryDoc {
-        id: "controls-except-tab-lf@1",
+        id: "controls-except-tab-lf",
         doc_target: "text-policy/docs/policies.md#control-characters",
         examples: &[
             ExampleDoc {
@@ -943,14 +943,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("controls-except-tab-lf@1"),
+                expect_rule: Some("controls-except-tab-lf"),
                 expect_span: Some([1, 2]),
                 note: "Refuses standalone CR unless Windows line-ending normalization is enabled.",
             },
         ],
     },
     EntryDoc {
-        id: "controls-except-lf@1",
+        id: "controls-except-lf",
         doc_target: "text-policy/docs/policies.md#control-characters",
         examples: &[
             ExampleDoc {
@@ -979,14 +979,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("controls-except-lf@1"),
+                expect_rule: Some("controls-except-lf"),
                 expect_span: Some([1, 2]),
                 note: "Refuses terminal control characters such as U+0003 and U+001B.",
             },
         ],
     },
     EntryDoc {
-        id: "styled-alphanumerics@1",
+        id: "styled-alphanumerics",
         doc_target: "text-policy/docs/policies.md#styled-alphanumerics",
         examples: &[
             ExampleDoc {
@@ -1015,7 +1015,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("styled-alphanumerics@1"),
+                expect_rule: Some("styled-alphanumerics"),
                 expect_span: Some([0, 4]),
                 note: "Refuses styled math bold U+1D400.",
             },
@@ -1030,7 +1030,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("styled-alphanumerics@1"),
+                expect_rule: Some("styled-alphanumerics"),
                 expect_span: Some([6, 9]),
                 note: "Refuses U+2167 ROMAN NUMERAL EIGHT, which reads as the letters VIII; write the letters.",
             },
@@ -1045,14 +1045,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("styled-alphanumerics@1"),
+                expect_rule: Some("styled-alphanumerics"),
                 expect_span: Some([5, 8]),
                 note: "Refuses U+249C PARENTHESIZED LATIN SMALL LETTER A, which reads as (a); write the parentheses and the letter.",
             },
         ],
     },
     EntryDoc {
-        id: "width-forms@1",
+        id: "width-forms",
         doc_target: "text-policy/docs/policies.md#width-forms",
         examples: &[
             ExampleDoc {
@@ -1081,14 +1081,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("width-forms@1"),
+                expect_rule: Some("width-forms"),
                 expect_span: Some([0, 3]),
                 note: "Looks like paypal but compares as different text.",
             },
         ],
     },
     EntryDoc {
-        id: "private-use@1",
+        id: "private-use",
         doc_target: "text-policy/docs/policies.md#private-use-and-unassigned-scalars",
         examples: &[
             ExampleDoc {
@@ -1117,14 +1117,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("private-use@1"),
+                expect_rule: Some("private-use"),
                 expect_span: Some([1, 4]),
                 note: "Refuses font-dependent Co private-use code points.",
             },
         ],
     },
     EntryDoc {
-        id: "unassigned@1",
+        id: "unassigned",
         doc_target: "text-policy/docs/policies.md#private-use-and-unassigned-scalars",
         examples: &[
             ExampleDoc {
@@ -1153,14 +1153,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("unassigned@1"),
+                expect_rule: Some("unassigned"),
                 expect_span: Some([1, 4]),
                 note: "Refuses noncharacters and unassigned Cn scalars.",
             },
         ],
     },
     EntryDoc {
-        id: "object-replacements@1",
+        id: "object-replacements",
         doc_target: "text-policy/docs/policies.md#object-placeholders",
         examples: &[
             ExampleDoc {
@@ -1189,14 +1189,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("object-replacements@1"),
+                expect_rule: Some("object-replacements"),
                 expect_span: Some([14, 17]),
                 note: "The object it stands for is not in the text.",
             },
         ],
     },
     EntryDoc {
-        id: "replacement-characters@1",
+        id: "replacement-characters",
         doc_target: "text-policy/docs/policies.md#replacement-characters",
         examples: &[
             ExampleDoc {
@@ -1225,14 +1225,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("replacement-characters@1"),
+                expect_rule: Some("replacement-characters"),
                 expect_span: Some([3, 6]),
                 note: "The original character was lost when an earlier decode substituted U+FFFD.",
             },
         ],
     },
     EntryDoc {
-        id: "non-nfc@1",
+        id: "non-nfc",
         doc_target: "text-policy/docs/policies.md#normalization-and-lines",
         examples: &[
             ExampleDoc {
@@ -1261,14 +1261,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("non-nfc@1"),
+                expect_rule: Some("non-nfc"),
                 expect_span: Some([3, 6]),
                 note: "When configured to Refuse, flags non-NFC segment starting at base scalar.",
             },
         ],
     },
     EntryDoc {
-        id: "cr@1",
+        id: "cr",
         doc_target: "text-policy/docs/policies.md#normalization-and-lines",
         examples: &[
             ExampleDoc {
@@ -1297,14 +1297,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("cr@1"),
+                expect_rule: Some("cr"),
                 expect_span: Some([1, 3]),
                 note: "When set to Refuse, flags the CRLF sequence.",
             },
         ],
     },
     EntryDoc {
-        id: "line-breaks@1",
+        id: "line-breaks",
         doc_target: "text-policy/docs/policies.md#normalization-and-lines",
         examples: &[
             ExampleDoc {
@@ -1333,14 +1333,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("line-breaks@1"),
+                expect_rule: Some("line-breaks"),
                 expect_span: Some([1, 2]),
                 note: "Refuses newline in one-line fields.",
             },
         ],
     },
     EntryDoc {
-        id: "soft-hyphens@1",
+        id: "soft-hyphens",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
         examples: &[
             ExampleDoc {
@@ -1369,14 +1369,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("soft-hyphens@1"),
+                expect_rule: Some("soft-hyphens"),
                 expect_span: Some([4, 6]),
                 note: "Refuses the soft hyphen at its original UTF-8 byte range.",
             },
         ],
     },
     EntryDoc {
-        id: "paste-debris@1",
+        id: "paste-debris",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
         examples: &[
             ExampleDoc {
@@ -1452,14 +1452,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("paste-debris@1"),
+                expect_rule: Some("paste-debris"),
                 expect_span: Some([4, 7]),
                 note: "Refuses the zero-width space inside a Latin word at its original UTF-8 byte range.",
             },
         ],
     },
     EntryDoc {
-        id: "space-variants@1",
+        id: "space-variants",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
         examples: &[
             ExampleDoc {
@@ -1488,7 +1488,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("space-variants@1"),
+                expect_rule: Some("space-variants"),
                 expect_span: Some([1, 3]),
                 note: "Flags non-ASCII space variant at its byte span.",
             },
@@ -1510,7 +1510,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
         ],
     },
     EntryDoc {
-        id: "hyphen-variants@1",
+        id: "hyphen-variants",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
         examples: &[
             ExampleDoc {
@@ -1539,14 +1539,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("hyphen-variants@1"),
+                expect_rule: Some("hyphen-variants"),
                 expect_span: Some([2, 5]),
                 note: "Flags U+2010 when set to Refuse.",
             },
         ],
     },
     EntryDoc {
-        id: "nonstandard-separators@1",
+        id: "nonstandard-separators",
         doc_target: "text-policy/docs/policies.md#hidden-channels-in-whitespace",
         examples: &[
             ExampleDoc {
@@ -1575,14 +1575,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("nonstandard-separators@1"),
+                expect_rule: Some("nonstandard-separators"),
                 expect_span: Some([1, 4]),
                 note: "Refuses ideographic space lacking adjacent CJK context.",
             },
         ],
     },
     EntryDoc {
-        id: "line-end-whitespace@1",
+        id: "line-end-whitespace",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
         examples: &[
             ExampleDoc {
@@ -1611,14 +1611,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("line-end-whitespace@1"),
+                expect_rule: Some("line-end-whitespace"),
                 expect_span: Some([3, 5]),
                 note: "Permit line-end whitespace in CommonMark bodies so the parser receives the spaces that can make a hard line break.",
             },
         ],
     },
     EntryDoc {
-        id: "outer-whitespace@1",
+        id: "outer-whitespace",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
         examples: &[
             ExampleDoc {
@@ -1647,14 +1647,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("outer-whitespace@1"),
+                expect_rule: Some("outer-whitespace"),
                 expect_span: Some([0, 2]),
                 note: "Flags outer whitespace run when set to Refuse.",
             },
         ],
     },
     EntryDoc {
-        id: "repeated-spaces@1",
+        id: "repeated-spaces",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
         examples: &[
             ExampleDoc {
@@ -1683,14 +1683,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("repeated-spaces@1"),
+                expect_rule: Some("repeated-spaces"),
                 expect_span: Some([1, 5]),
                 note: "Catches multi-character horizontal whitespace runs across ASCII and non-ASCII spaces.",
             },
         ],
     },
     EntryDoc {
-        id: "detached-marks@1",
+        id: "detached-marks",
         doc_target: "text-policy/docs/policies.md#first-principles-rules",
         examples: &[
             ExampleDoc {
@@ -1719,7 +1719,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("detached-marks@1"),
+                expect_rule: Some("detached-marks"),
                 expect_span: Some([1, 3]),
                 note: "Marks cannot attach to whitespace.",
             },
@@ -1756,7 +1756,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
         ],
     },
     EntryDoc {
-        id: "excessive-marks@1",
+        id: "excessive-marks",
         doc_target: "text-policy/docs/policies.md#first-principles-rules",
         examples: &[
             ExampleDoc {
@@ -1785,14 +1785,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("excessive-marks@1"),
+                expect_rule: Some("excessive-marks"),
                 expect_span: Some([1, 15]),
                 note: "Flags the consecutive combining-mark run [1, 15) when seven or more marks appear.",
             },
         ],
     },
     EntryDoc {
-        id: "blank@1",
+        id: "blank",
         doc_target: "text-policy/docs/policies.md#first-principles-rules",
         examples: &[
             ExampleDoc {
@@ -1821,7 +1821,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("blank@1"),
+                expect_rule: Some("blank"),
                 expect_span: Some([0, 3]),
                 note: "Refuses nonempty blank strings across their full span.",
             },
@@ -1830,7 +1830,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 label: "Positive (boundary): whitespace trimmed to empty passes",
                 kind: "positive",
                 action: None,
-                extra_repairs: &["outer-whitespace@1"],
+                extra_repairs: &["outer-whitespace"],
                 min_bytes: None,
                 text: "   ",
                 expect_verdict: "pass",
@@ -1845,7 +1845,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 label: "Negative (boundary): trimmed empty fails required field minimum length",
                 kind: "negative",
                 action: None,
-                extra_repairs: &["outer-whitespace@1"],
+                extra_repairs: &["outer-whitespace"],
                 min_bytes: Some(1),
                 text: "   ",
                 expect_verdict: "refuse",
@@ -1858,7 +1858,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
         ],
     },
     EntryDoc {
-        id: "blank-substitutes@1",
+        id: "blank-substitutes",
         doc_target: "text-policy/docs/policies.md#blank-characters-that-are-not-spaces",
         examples: &[
             ExampleDoc {
@@ -1889,7 +1889,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("blank-substitutes@1"),
+                expect_rule: Some("blank-substitutes"),
                 expect_span: Some([2, 6]),
                 note: "The null notehead has no look of its own; outside music it is a blank that trimming leaves.",
             },
@@ -1904,14 +1904,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("blank-substitutes@1"),
+                expect_rule: Some("blank-substitutes"),
                 expect_span: Some([0, 3]),
                 note: "Looks empty, is not whitespace, so trimming does not remove it.",
             },
         ],
     },
     EntryDoc {
-        id: "mixed-script-words@1",
+        id: "mixed-script-words",
         doc_target: "text-policy/docs/policies.md#mixed-script-words",
         examples: &[
             ExampleDoc {
@@ -1972,7 +1972,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("mixed-script-words@1"),
+                expect_rule: Some("mixed-script-words"),
                 expect_span: Some([0, 4]),
                 note: "Digits and underscores do not end a word, so a1 with a Cyrillic a is one word.",
             },
@@ -1987,7 +1987,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("mixed-script-words@1"),
+                expect_rule: Some("mixed-script-words"),
                 expect_span: Some([0, 8]),
                 note: "Letters of a script written without spaces between letters of one other script stay in its word.",
             },
@@ -2002,14 +2002,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("mixed-script-words@1"),
+                expect_rule: Some("mixed-script-words"),
                 expect_span: Some([0, 7]),
                 note: "Refuses whole word at its span [0, 7) when Cyrillic and Latin mix in one word.",
             },
         ],
     },
     EntryDoc {
-        id: "latin-ligatures@1",
+        id: "latin-ligatures",
         doc_target: "text-policy/docs/policies.md#latin-ligatures",
         examples: &[
             ExampleDoc {
@@ -2038,14 +2038,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("latin-ligatures@1"),
+                expect_rule: Some("latin-ligatures"),
                 expect_span: Some([2, 5]),
                 note: "Flags U+FB01 when set to Refuse.",
             },
         ],
     },
     EntryDoc {
-        id: "word-joiners@1",
+        id: "word-joiners",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
         examples: &[
             ExampleDoc {
@@ -2074,14 +2074,14 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("word-joiners@1"),
+                expect_rule: Some("word-joiners"),
                 expect_span: Some([4, 7]),
                 note: "Refuses the word joiner at its original UTF-8 byte range.",
             },
         ],
     },
     EntryDoc {
-        id: "source-controls@1",
+        id: "source-controls",
         doc_target: "text-policy/docs/policies.md#control-characters",
         examples: &[
             ExampleDoc {
@@ -2110,7 +2110,7 @@ pub static CATALOGUE_RULE_DOCS: &[EntryDoc] = &[
                 expect_verdict: "refuse",
                 expect_accepted: None,
                 expect_refusal: Some("rule"),
-                expect_rule: Some("source-controls@1"),
+                expect_rule: Some("source-controls"),
                 expect_span: Some([8, 9]),
                 note: "Only a form feed that is the whole of its line passes; anything beside it makes it an unexplained control.",
             },

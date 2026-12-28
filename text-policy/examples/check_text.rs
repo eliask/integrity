@@ -4,10 +4,10 @@ use text_policy::{
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = Options::for_max_input(4096);
-    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+    let policy = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::TAG_PAYLOADS, Action::Reject)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(
             Unit::Graphemes,
             LimitBounds {

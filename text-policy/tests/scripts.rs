@@ -10,7 +10,7 @@ use text_policy::inspection::{
 };
 use text_policy::{Edition, EncodingErrorKind, Input, OperationError, Options, Resource};
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 
 const OPTIONS: Options = Options::for_max_input(1 << 16);
 

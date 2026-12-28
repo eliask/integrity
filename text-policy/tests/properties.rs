@@ -34,10 +34,10 @@ use unicode_normalization::UnicodeNormalization;
 type TestResult = Result<(), String>;
 
 const PACKS: [PackId; 4] = [
-    PackId::LATIN_TEXT_V1,
-    PackId::GREEK_TEXT_V1,
-    PackId::CYRILLIC_TEXT_V1,
-    PackId::EAST_ASIAN_TEXT_V1,
+    PackId::LATIN_TEXT,
+    PackId::GREEK_TEXT,
+    PackId::CYRILLIC_TEXT,
+    PackId::EAST_ASIAN_TEXT,
 ];
 
 const PACK_COMBINATIONS: usize = 1 << PACKS.len();
@@ -55,7 +55,7 @@ fn pack_set_for_mask(mask: usize) -> Result<PackSet, String> {
 
 fn preset_policy_for_mask(preset: PresetId, mask: usize) -> Result<Policy, String> {
     let packs = pack_set_for_mask(mask)?;
-    PolicyBuilder::new(Edition::U18_0_2026)
+    PolicyBuilder::new(Edition::U18)
         .preset(preset)
         .repertoire(Repertoire::packs(packs))
         .build()
@@ -80,7 +80,7 @@ fn accepted<'a>(
     })
 }
 
-/// Each kept violation as `subject location`, such as `controls@1 E[0,1)`, with ` conflict`
+/// Each kept violation as `subject location`, such as `controls E[0,1)`, with ` conflict`
 /// after the subject of a repair conflict.
 fn witnesses(refused: &Refused) -> Vec<String> {
     refused
@@ -90,7 +90,7 @@ fn witnesses(refused: &Refused) -> Vec<String> {
             let subject = match violation.reason().subject() {
                 Subject::Encoding => "encoding".to_owned(),
                 Subject::Rule(rule) => rule.as_str().to_owned(),
-                Subject::Repertoire => "repertoire@1".to_owned(),
+                Subject::Repertoire => "repertoire".to_owned(),
                 Subject::Limit { unit, direction } => {
                     format!("{}:{}", unit.id(), direction.id())
                 }
@@ -349,10 +349,10 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
         }
     }
 
-    // Unrestricted field profiles (prose@1, label@1): idempotent on all accepted outputs,
-    // and "a \u{0301} \n" is refused on the first pass of unrestricted prose@1 by detached-marks@1.
+    // Unrestricted field profiles (prose, label): idempotent on all accepted outputs,
+    // and "a \u{0301} \n" is refused on the first pass of unrestricted prose by detached-marks.
     for &preset in PresetId::ALL {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()
@@ -360,15 +360,15 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
 
         for &input in &corpus {
             let admission = admit(&profile, input)?;
-            if preset == PresetId::PROSE_V1 && input == "a \u{0301} \n" {
+            if preset == PresetId::PROSE && input == "a \u{0301} \n" {
                 match &admission {
                     Admission::Refuse(refused) => {
                         assert_eq!(refused.at(), CheckPoint::Candidate);
-                        assert_eq!(witnesses(refused), ["detached-marks@1 E[2,4)"]);
+                        assert_eq!(witnesses(refused), ["detached-marks E[2,4)"]);
                     }
                     other @ Admission::Pass(_) => {
                         return Err(format!(
-                            "prose@1 unrestricted on \"a \\u{{0301}} \\n\": expected detached-marks@1 refusal, got {other:?}"
+                            "prose unrestricted on \"a \\u{{0301}} \\n\": expected detached-marks refusal, got {other:?}"
                         ));
                     }
                 }
@@ -390,10 +390,10 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
         }
     }
 
-    // Known documented exception: unrestricted custom repair(line-end-whitespace@1) on "a \u{0301} \n".
-    let custom = PolicyBuilder::new(Edition::U18_0_2026)
+    // Known documented exception: unrestricted custom repair(line-end-whitespace) on "a \u{0301} \n".
+    let custom = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
         .build()
         .map_err(|err| format!("build custom policy failed: {err:?}"))?;
 
@@ -409,11 +409,11 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
         Admission::Refuse(refused) => {
             assert_eq!(
                 refused.at(),
-                CheckPoint::Repair(RuleId::LINE_END_WHITESPACE_V1)
+                CheckPoint::Repair(RuleId::LINE_END_WHITESPACE)
             );
             assert_eq!(
                 witnesses(&refused),
-                ["line-end-whitespace@1 conflict D[0,1)[2,4)"]
+                ["line-end-whitespace conflict D[0,1)[2,4)"]
             );
             assert_eq!(
                 refused
@@ -421,7 +421,7 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
                     .first()
                     .map(|violation| *violation.reason()),
                 Some(Reason::RepairConflict {
-                    id: RuleId::LINE_END_WHITESPACE_V1,
+                    id: RuleId::LINE_END_WHITESPACE,
                     cause: ConflictCause::ChangesGraphemeSegmentation,
                 })
             );
@@ -455,9 +455,9 @@ fn same_apart_from_diagnostic(a: &Admission<'_>, b: &Admission<'_>) -> bool {
 // characters and scalar table, never changes its result and never causes a capacity error.
 #[test]
 fn detail_kept_never_changes_the_result_or_causes_a_capacity_error() -> TestResult {
-    let profile_a = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let profile_a = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -467,7 +467,7 @@ fn detail_kept_never_changes_the_result_or_causes_a_capacity_error() -> TestResu
         )
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    let counts_only = InspectionRequest::new(Edition::U18_0_2026).map_err(|e| format!("{e:?}"))?;
+    let counts_only = InspectionRequest::new(Edition::U18).map_err(|e| format!("{e:?}"))?;
     let detailed = counts_only.detail(
         DetailRequest::NONE
             .occurrences(usize::MAX, usize::MAX)
@@ -570,12 +570,12 @@ fn detail_kept_never_changes_the_result_or_causes_a_capacity_error() -> TestResu
 // forms; a smaller cap gives the storage capacity error.
 #[test]
 fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
-    let valid_profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let valid_profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
-        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
+        .action(RuleId::CONTROLS, Action::Reject)
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -586,10 +586,10 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
-    let conflict_profile = preset_policy_for_mask(PresetId::PROSE_V1, 1)?;
-    let limit_max_profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let conflict_profile = preset_policy_for_mask(PresetId::PROSE, 1)?;
+    let limit_max_profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -606,8 +606,8 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
         )
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    let limit_min_profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let limit_min_profile = PolicyBuilder::new(Edition::U18)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -695,15 +695,15 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
 
 /// The repair passes in `core-1.md` "Repair priority" order.
 const REPAIR_ORDER: [RuleId; 9] = [
-    RuleId::CR_V1,
-    RuleId::SOFT_HYPHENS_V1,
-    RuleId::DIRECTION_MARKS_V1,
-    RuleId::PASTE_DEBRIS_V1,
-    RuleId::SPACE_VARIANTS_V1,
-    RuleId::HYPHEN_VARIANTS_V1,
-    RuleId::LINE_END_WHITESPACE_V1,
-    RuleId::OUTER_WHITESPACE_V1,
-    RuleId::NON_NFC_V1,
+    RuleId::CR,
+    RuleId::SOFT_HYPHENS,
+    RuleId::DIRECTION_MARKS,
+    RuleId::PASTE_DEBRIS,
+    RuleId::SPACE_VARIANTS,
+    RuleId::HYPHEN_VARIANTS,
+    RuleId::LINE_END_WHITESPACE,
+    RuleId::OUTER_WHITESPACE,
+    RuleId::NON_NFC,
 ];
 
 // Helper for verifying pass-by-pass splice reconstructability and edits-only-inside-repairs.
@@ -859,18 +859,18 @@ fn verify_ledger_splice_invariants(
 // 6. Reconstructability and edits only inside repairs.
 #[test]
 fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
-    let prose = preset_policy_for_mask(PresetId::PROSE_V1, 1)?;
-    let label = preset_policy_for_mask(PresetId::LABEL_V1, 1)?;
-    let label_strip = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+    let prose = preset_policy_for_mask(PresetId::PROSE, 1)?;
+    let label = preset_policy_for_mask(PresetId::LABEL, 1)?;
+    let label_strip = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
         .bom(BomMode::StripEncodedSignature)
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    let custom_nfc = PolicyBuilder::new(Edition::U18_0_2026)
+    let custom_nfc = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::SPACE_VARIANTS, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
@@ -972,9 +972,9 @@ fn assert_native_char_attribution(
 // 7. Mandatory attribution contracts.
 #[test]
 fn mandatory_attribution_contracts() -> TestResult {
-    let prose = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+    let prose = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
         .bom(BomMode::StripEncodedSignature)
         .build()
         .map_err(|e| format!("{e:?}"))?;
@@ -1177,7 +1177,7 @@ fn mandatory_attribution_contracts() -> TestResult {
     }
 
     // A length limit is the only violation of its refusal here, and covers the whole field.
-    let limit_profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let limit_profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .limit(
             Unit::Scalars,
@@ -1242,39 +1242,36 @@ fn mandatory_attribution_contracts() -> TestResult {
 fn no_laundering_through_nfc_alone() -> TestResult {
     let rule_cases: [(RuleId, &[&str]); 9] = [
         (
-            RuleId::CONTROLS_V1,
+            RuleId::CONTROLS,
             &["\x00", "e\u{0301}\x07", "a\u{0301}\x1B"],
         ),
         (
-            RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
+            RuleId::CONTROLS_EXCEPT_TAB_LF,
             &["\x0B", "e\u{0301}\x0C", "a\u{0301}\u{0085}"],
         ),
-        (RuleId::BIDI_CONTROLS_V1, &["\u{202E}", "e\u{0301}\u{202E}"]),
+        (RuleId::BIDI_CONTROLS, &["\u{202E}", "e\u{0301}\u{202E}"]),
         (
-            RuleId::INVISIBLES_V1,
+            RuleId::INVISIBLES,
             &[
                 "\u{200D}",
                 "\u{0915}\u{094D}\u{0334}\u{200D}",
                 "\u{0915}\u{0301}\u{094D}\u{200D}",
             ],
         ),
-        (RuleId::UNASSIGNED_V1, &["\u{0378}", "e\u{0301}\u{0378}"]),
-        (RuleId::PRIVATE_USE_V1, &["\u{E000}", "e\u{0301}\u{E000}"]),
+        (RuleId::UNASSIGNED, &["\u{0378}", "e\u{0301}\u{0378}"]),
+        (RuleId::PRIVATE_USE, &["\u{E000}", "e\u{0301}\u{E000}"]),
         (
-            RuleId::STYLED_ALPHANUMERICS_V1,
+            RuleId::STYLED_ALPHANUMERICS,
             &["\u{1D400}", "e\u{0301}\u{1D400}"],
         ),
-        (
-            RuleId::TAG_PAYLOADS_V1,
-            &["\u{E0061}", "e\u{0301}\u{E0061}"],
-        ),
-        (RuleId::EMOJI_V1, &["😀", "e\u{0301}😀"]),
+        (RuleId::TAG_PAYLOADS, &["\u{E0061}", "e\u{0301}\u{E0061}"]),
+        (RuleId::EMOJI, &["😀", "e\u{0301}😀"]),
     ];
 
     for (rule, inputs) in rule_cases {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
-            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::NON_NFC, Action::Repair)
             .action(rule, Action::Reject)
             .build()
             .map_err(|e| format!("build rule {rule}: {e:?}"))?;
@@ -1301,7 +1298,7 @@ fn no_laundering_through_nfc_alone() -> TestResult {
     // on the pre-NFC candidate check.
     let rep_cases: [(PackId, &[&str]); 3] = [
         (
-            PackId::LATIN_TEXT_V1,
+            PackId::LATIN_TEXT,
             &[
                 "\u{212A}",  // Kelvin sign -> NFC 'K'
                 "\u{1FEF}",  // Greek varia -> NFC '`'
@@ -1311,7 +1308,7 @@ fn no_laundering_through_nfc_alone() -> TestResult {
             ],
         ),
         (
-            PackId::GREEK_TEXT_V1,
+            PackId::GREEK_TEXT,
             &[
                 "e\u{0301}", // Composed 'é' and 'e' are both outside Greek-only pack
                 "\u{037E}",  // Greek question mark -> NFC ';'
@@ -1319,7 +1316,7 @@ fn no_laundering_through_nfc_alone() -> TestResult {
             ],
         ),
         (
-            PackId::CYRILLIC_TEXT_V1,
+            PackId::CYRILLIC_TEXT,
             &[
                 "e\u{0301}",
                 "\u{212A}",
@@ -1329,9 +1326,9 @@ fn no_laundering_through_nfc_alone() -> TestResult {
     ];
 
     for (pack, inputs) in rep_cases {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::packs(pack.into()))
-            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::NON_NFC, Action::Repair)
             .build()
             .map_err(|e| format!("{e:?}"))?;
 
@@ -1363,27 +1360,27 @@ fn no_laundering_through_nfc_alone() -> TestResult {
 #[test]
 fn builder_and_derived_order_independence() -> TestResult {
     let packs_a = PackSet::new([
-        PackId::LATIN_TEXT_V1,
-        PackId::EAST_ASIAN_TEXT_V1,
-        PackId::GREEK_TEXT_V1,
+        PackId::LATIN_TEXT,
+        PackId::EAST_ASIAN_TEXT,
+        PackId::GREEK_TEXT,
     ])
     .map_err(|e| format!("{e:?}"))?;
     let packs_b = PackSet::new([
-        PackId::GREEK_TEXT_V1,
-        PackId::LATIN_TEXT_V1,
-        PackId::EAST_ASIAN_TEXT_V1,
+        PackId::GREEK_TEXT,
+        PackId::LATIN_TEXT,
+        PackId::EAST_ASIAN_TEXT,
     ])
     .map_err(|e| format!("{e:?}"))?;
 
-    let c1 = PolicyBuilder::new(Edition::U18_0_2026)
+    let c1 = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::packs(packs_a))
         .bom(BomMode::StripEncodedSignature)
-        .action(RuleId::CONTROLS_V1, Action::Reject)
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-        .action(RuleId::UNASSIGNED_V1, Action::Reject)
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::CONTROLS, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::UNASSIGNED, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -1408,7 +1405,7 @@ fn builder_and_derived_order_independence() -> TestResult {
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
-    let c2 = PolicyBuilder::new(Edition::U18_0_2026)
+    let c2 = PolicyBuilder::new(Edition::U18)
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -1416,7 +1413,7 @@ fn builder_and_derived_order_independence() -> TestResult {
                 max: Some(256),
             },
         )
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
         .limit(
             Unit::Graphemes,
             LimitBounds {
@@ -1424,8 +1421,8 @@ fn builder_and_derived_order_independence() -> TestResult {
                 max: None,
             },
         )
-        .action(RuleId::UNASSIGNED_V1, Action::Reject)
-        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::UNASSIGNED, Action::Reject)
+        .action(RuleId::CONTROLS, Action::Reject)
         .limit(
             Unit::Bytes,
             LimitBounds {
@@ -1433,10 +1430,10 @@ fn builder_and_derived_order_independence() -> TestResult {
                 max: Some(512),
             },
         )
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .bom(BomMode::StripEncodedSignature)
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
         .repertoire(Repertoire::packs(packs_b))
         .build()
         .map_err(|e| format!("{e:?}"))?;
@@ -1445,8 +1442,8 @@ fn builder_and_derived_order_independence() -> TestResult {
     assert_eq!(c1.as_str(), c2.as_str());
 
     // Preset builder permutations.
-    let f1 = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let f1 = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::packs(packs_a))
         .limit(
             Unit::Graphemes,
@@ -1467,7 +1464,7 @@ fn builder_and_derived_order_independence() -> TestResult {
         .map_err(|e| format!("{e:?}"))?;
 
     // A preset sets the BOM handling as well as the rule map, so a BOM setting comes after it.
-    let f2 = PolicyBuilder::new(Edition::U18_0_2026)
+    let f2 = PolicyBuilder::new(Edition::U18)
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -1484,28 +1481,28 @@ fn builder_and_derived_order_independence() -> TestResult {
         )
         .repertoire(Repertoire::packs(
             PackSet::new([
-                PackId::EAST_ASIAN_TEXT_V1,
-                PackId::GREEK_TEXT_V1,
-                PackId::LATIN_TEXT_V1,
+                PackId::EAST_ASIAN_TEXT,
+                PackId::GREEK_TEXT,
+                PackId::LATIN_TEXT,
             ])
             .map_err(|e| format!("{e:?}"))?,
         ))
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .bom(BomMode::StripEncodedSignature)
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
     assert_eq!(f1, f2);
-    assert_eq!(f1.preset(), Some(PresetId::PROSE_V1));
+    assert_eq!(f1.preset(), Some(PresetId::PROSE));
 
     // Derived builder edits in different orders. Calls for one rule keep their order, since each
     // replaces the last: a net-zero edit keeps the preset label, a real edit drops it.
     let d1 = f1
         .clone()
         .into_builder()
-        .action(RuleId::CR_V1, Action::Permit)
-        .action(RuleId::CR_V1, Action::Repair)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_TEXT_V1)))
+        .action(RuleId::CR, Action::Permit)
+        .action(RuleId::CR, Action::Repair)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_TEXT)))
         .limit(
             Unit::Graphemes,
             LimitBounds {
@@ -1525,21 +1522,21 @@ fn builder_and_derived_order_independence() -> TestResult {
                 max: Some(80),
             },
         )
-        .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_TEXT_V1)))
-        .action(RuleId::CR_V1, Action::Permit)
-        .action(RuleId::CR_V1, Action::Repair)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_TEXT)))
+        .action(RuleId::CR, Action::Permit)
+        .action(RuleId::CR, Action::Repair)
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
     assert_eq!(d1, d2);
-    assert_eq!(d1.preset(), Some(PresetId::PROSE_V1));
+    assert_eq!(d1.preset(), Some(PresetId::PROSE));
 
     let m1 = f1
         .clone()
         .into_builder()
-        .action(RuleId::CR_V1, Action::Permit)
-        .action(RuleId::CR_V1, Action::Reject)
-        .action(RuleId::EMOJI_V1, Action::Reject)
+        .action(RuleId::CR, Action::Permit)
+        .action(RuleId::CR, Action::Reject)
+        .action(RuleId::EMOJI, Action::Reject)
         .repertoire(Repertoire::unrestricted())
         .limit(
             Unit::Bytes,
@@ -1560,14 +1557,14 @@ fn builder_and_derived_order_independence() -> TestResult {
             },
         )
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::EMOJI_V1, Action::Reject)
-        .action(RuleId::CR_V1, Action::Permit)
-        .action(RuleId::CR_V1, Action::Reject)
+        .action(RuleId::EMOJI, Action::Reject)
+        .action(RuleId::CR, Action::Permit)
+        .action(RuleId::CR, Action::Reject)
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
     assert_eq!(m1, m2);
-    assert_eq!(m1.action(RuleId::CR_V1), Action::Reject);
+    assert_eq!(m1.action(RuleId::CR), Action::Reject);
     assert_eq!(m1.preset(), None);
 
     Ok(())
@@ -1586,7 +1583,7 @@ enum RefSegment {
 }
 
 fn is_edition_ws(ch: char) -> bool {
-    Edition::U18_0_2026
+    Edition::U18
         .unicode()
         .scalar_classes(ch)
         .contains(ScalarClasses::WHITE_SPACE)
@@ -1597,25 +1594,25 @@ fn is_hard_break_scalar(ch: char) -> bool {
 }
 
 /// The scalars a field's declared equivalence identifies with the empty spelling outright.
-/// `label@1` removes soft hyphens before the paste repair runs; `prose@1` keeps them.
+/// `label` removes soft hyphens before the paste repair runs; `prose` keeps them.
 /// What an earlier pass of the field deletes before the paste repair reads the text:
-/// `label@1`'s soft hyphens.
+/// `label`'s soft hyphens.
 fn deleted_before_paste(preset: PresetId, ch: char) -> bool {
-    preset == PresetId::LABEL_V1 && ch == '\u{00AD}'
+    preset == PresetId::LABEL && ch == '\u{00AD}'
 }
 
 /// Whether the scalars outside a U+200B run make a word break: a Southeast Asian letter or mark
 /// and a Southeast Asian letter, or two Han, hiragana or katakana letters, at least one kana.
 fn is_word_break(before: char, after: char) -> Result<bool, String> {
     let scripts = |names: &[&str]| {
-        Edition::U18_0_2026
+        Edition::U18
             .unicode()
             .script_set_from_names(names)
             .ok_or_else(|| format!("missing scripts {names:?}"))
     };
     let japanese = scripts(&["Hani", "Hira", "Kana"])?;
     let kana = scripts(&["Hira", "Kana"])?;
-    let unicode = Edition::U18_0_2026.unicode();
+    let unicode = Edition::U18.unicode();
     let before_scripts = unicode
         .letter_scripts(before)
         .or_else(|| unicode.mark_scripts(before));
@@ -1633,11 +1630,11 @@ fn is_jamo(ch: char) -> bool {
 }
 
 fn is_se_asian(ch: char, marks: bool) -> Result<bool, String> {
-    let se_asian = Edition::U18_0_2026
+    let se_asian = Edition::U18
         .unicode()
         .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
-        .ok_or_else(|| "missing SE Asian scripts in Edition::U18_0_2026".to_owned())?;
-    let unicode = Edition::U18_0_2026.unicode();
+        .ok_or_else(|| "missing SE Asian scripts in Edition::U18".to_owned())?;
+    let unicode = Edition::U18.unicode();
     Ok(unicode
         .letter_scripts(ch)
         .is_some_and(|s| s.intersects(se_asian))
@@ -1654,14 +1651,14 @@ fn is_se_asian(ch: char, marks: bool) -> Result<bool, String> {
 fn is_word_joining(body: &[char], i: usize) -> bool {
     let visible = |ch: char| {
         !is_edition_ws(ch)
-            && !Edition::U18_0_2026
+            && !Edition::U18
                 .classes(ch)
                 .contains(text_policy::Class::DefaultIgnorable)
     };
     let opens = |ch: Option<&char>| ch.is_some_and(|&ch| visible(ch));
     let closes = |ch: Option<&char>| {
         ch.is_some_and(|&ch| {
-            visible(ch) && Edition::U18_0_2026.unicode().major_category(ch) != MajorCategory::Mark
+            visible(ch) && Edition::U18.unicode().major_category(ch) != MajorCategory::Mark
         })
     };
     let at = |k: isize| i.checked_add_signed(k).and_then(|j| body.get(j));
@@ -1683,12 +1680,12 @@ fn is_word_joining(body: &[char], i: usize) -> bool {
 fn is_declared_empty_zwnj(before: &[char], after: &[char]) -> bool {
     let skipped = |ch: char| {
         matches!(ch, '\u{2060}' | '\u{200B}' | '\u{200C}')
-            || Edition::U18_0_2026.unicode().major_category(ch) == MajorCategory::Mark
+            || Edition::U18.unicode().major_category(ch) == MajorCategory::Mark
     };
     let separates = |nearest: Option<&char>| {
         nearest.is_none_or(|&ch| {
             is_edition_ws(ch)
-                || Edition::U18_0_2026.unicode().major_category(ch) == MajorCategory::Punctuation
+                || Edition::U18.unicode().major_category(ch) == MajorCategory::Punctuation
         })
     };
     separates(before.iter().rev().find(|&&ch| !skipped(ch)))
@@ -1697,18 +1694,18 @@ fn is_declared_empty_zwnj(before: &[char], after: &[char]) -> bool {
 
 /// A body with the field's declared spellings substituted, as `core-1.md` defines them: a
 /// U+FEFF that starts the text is empty, and the tests below read the body without it; then
-/// delete what the field's earlier passes delete (for `label@1`, U+00AD); U+2060 is empty unless the field is `prose@1` and it joins two
+/// delete what the field's earlier passes delete (for `label`, U+00AD); U+2060 is empty unless the field is `prose` and it joins two
 /// visible characters or brackets a thin space between them; a maximal run of U+200B and U+2060 between a Southeast Asian
 /// letter or mark and a Southeast Asian letter keeps one U+200B and any other U+200B is empty;
 /// and U+200C is empty beside a space, punctuation or a body edge, unless a combining mark
-/// directly follows it. Only `label@1` folds the space and hyphen variants.
+/// directly follows it. Only `label` folds the space and hyphen variants.
 #[allow(clippy::indexing_slicing)] // Every index is below the body's length.
 fn substitute_declared_spellings(
     preset: PresetId,
     raw: &str,
     text_start: bool,
 ) -> Result<String, String> {
-    let folds = preset == PresetId::LABEL_V1;
+    let folds = preset == PresetId::LABEL;
     let raw = match raw.strip_prefix('\u{FEFF}') {
         Some(rest) if text_start => rest,
         _ => raw,
@@ -1725,7 +1722,7 @@ fn substitute_declared_spellings(
         match ch {
             '\u{2060}' => {
                 let jamo = before.is_some_and(is_jamo) && after.is_some_and(is_jamo);
-                if jamo || (preset == PresetId::PROSE_V1 && is_word_joining(&body, i)) {
+                if jamo || (preset == PresetId::PROSE && is_word_joining(&body, i)) {
                     out.push(ch);
                 }
             }
@@ -1744,7 +1741,7 @@ fn substitute_declared_spellings(
             }
             '\u{200C}' => {
                 let before_mark = after.is_some_and(|a| {
-                    Edition::U18_0_2026.unicode().major_category(a) == MajorCategory::Mark
+                    Edition::U18.unicode().major_category(a) == MajorCategory::Mark
                 });
                 if before_mark || !is_declared_empty_zwnj(&body[..i], &body[i + 1..]) {
                     out.push(ch);
@@ -1765,9 +1762,9 @@ fn substitute_declared_spellings(
 }
 
 fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<String, String> {
-    // `source@1` repairs nothing, so its accepted text is its input and its equivalence is
+    // `source` repairs nothing, so its accepted text is its input and its equivalence is
     // byte identity.
-    if preset == PresetId::SOURCE_V1 {
+    if preset == PresetId::SOURCE {
         return Ok(input.to_owned());
     }
     // Step 1: Parse sequence of alternating bodies and break tokens, CRLF as one token.
@@ -1828,12 +1825,12 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
     // Step 2: Apply profile renderer equation.
     let is_line_end_space = |ch: char| {
         ch == '\t'
-            || (Edition::U18_0_2026.unicode().major_category(ch)
+            || (Edition::U18.unicode().major_category(ch)
                 == bounded_unicode::MajorCategory::Separator
                 && !matches!(ch, '\u{1680}' | '\u{2028}' | '\u{2029}'))
     };
     match preset {
-        PresetId::PROSE_V1 => {
+        PresetId::PROSE => {
             for seg in &mut segments {
                 if let RefSegment::Body(body) = seg {
                     let trimmed_end = body.trim_end_matches(is_line_end_space).len();
@@ -1841,7 +1838,7 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
                 }
             }
         }
-        PresetId::LABEL_V1 => {
+        PresetId::LABEL => {
             // Strip maximal initial run of edge whitespace (CR/LF break tokens, TAB, and Zs except U+1680).
             while let Some(first) = segments.first_mut() {
                 match first {
@@ -1978,9 +1975,9 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
     }
 
     for &preset in PresetId::ALL {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18)
             .preset(preset)
-            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
             .build()
             .map_err(|e| format!("{e:?}"))?;
         let (total, accepted) = check_completeness_and_soundness(
@@ -1990,7 +1987,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
             "exhaustive_0_to_3",
         )?;
         assert_eq!(total, 4369);
-        // Enough accepted texts for the property to bite; source@1 refuses the lone CR and the
+        // Enough accepted texts for the property to bite; source refuses the lone CR and the
         // soft hyphen of the alphabet, so it accepts the fewest.
         assert!(
             accepted > 800,
@@ -1999,7 +1996,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
     }
 
     for &preset in PresetId::ALL {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()
@@ -2048,7 +2045,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
         }
     }
     for &preset in PresetId::ALL {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()
@@ -2166,7 +2163,7 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
 
     for &preset in PresetId::ALL {
         let latin_profile = preset_policy_for_mask(preset, 1)?;
-        let multi_profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let multi_profile = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::packs(
                 PackSet::new(PACKS).map_err(|e| format!("{e:?}"))?,
@@ -2191,7 +2188,7 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
     }
 
     for &preset in PresetId::ALL {
-        let unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
+        let unrestricted = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()
@@ -2203,10 +2200,10 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
             "structure_unrestricted",
         )?;
         assert!(acc_unrestricted > 100);
-        // The rest checks the paste repair, which source@1 does not make.
+        // The rest checks the paste repair, which source does not make.
         if !preset
             .expansion()
-            .contains(&(RuleId::PASTE_DEBRIS_V1, Action::Repair))
+            .contains(&(RuleId::PASTE_DEBRIS, Action::Repair))
         {
             continue;
         }
@@ -2277,7 +2274,7 @@ fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
     for &preset in PresetId::ALL {
         for bom in [BomMode::Text, BomMode::StripEncodedSignature] {
             for mask in 1..PACK_COMBINATIONS {
-                let builder = PolicyBuilder::new(Edition::U18_0_2026)
+                let builder = PolicyBuilder::new(Edition::U18)
                     .preset(preset)
                     .repertoire(Repertoire::packs(pack_set_for_mask(mask)?))
                     .bom(bom);
@@ -2287,7 +2284,7 @@ fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
                         .map_err(|e| format!("{e:?}"))?,
                 );
             }
-            let builder = PolicyBuilder::new(Edition::U18_0_2026)
+            let builder = PolicyBuilder::new(Edition::U18)
                 .preset(preset)
                 .repertoire(Repertoire::unrestricted())
                 .bom(bom);
@@ -2304,7 +2301,7 @@ fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
         policies.push(
             base.clone()
                 .into_builder()
-                .action(RuleId::CR_V1, Action::Permit)
+                .action(RuleId::CR, Action::Permit)
                 .build()
                 .map_err(|e| format!("{e:?}"))?,
         );
@@ -2316,10 +2313,10 @@ fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
         );
     }
     policies.push(
-        PolicyBuilder::new(Edition::U18_0_2026)
+        PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
-            .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::BIDI_CONTROLS, Action::Reject)
+            .action(RuleId::NON_NFC, Action::Repair)
             .limit(
                 Unit::Scalars,
                 LimitBounds {
@@ -2344,17 +2341,16 @@ fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
         assert_eq!(&reparsed, policy);
         assert_eq!(reparsed.as_str(), policy.as_str());
         assert_eq!(reparsed.preset(), policy.preset());
-        let typed = Policy::parse_or_expand(policy.as_str(), Edition::U18_0_2026)
+        let typed = Policy::parse_or_expand(policy.as_str(), Edition::U18)
             .map_err(|e| format!("parse_or_expand {} failed: {e}", policy.as_str()))?;
         assert_eq!(&typed, policy);
     }
 
     // 3. Short forms expand to the builder's policies.
-    let label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::GREEK_TEXT_V1, PackId::LATIN_TEXT_V1])
-                .map_err(|e| format!("{e:?}"))?,
+            PackSet::new([PackId::GREEK_TEXT, PackId::LATIN_TEXT]).map_err(|e| format!("{e:?}"))?,
         ))
         .limit(
             Unit::Graphemes,
@@ -2365,21 +2361,21 @@ fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
         )
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    let custom = PolicyBuilder::new(Edition::U18_0_2026)
+    let custom = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CONTROLS_V1, Action::Reject)
-        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::CONTROLS, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .map_err(|e| format!("{e:?}"))?;
     for (short, expected) in [
-        ("label@1:greek-text@1+latin-text@1:graphemes=..80", &label),
+        ("label:greek-text+latin-text:graphemes=..80", &label),
         (
-            "any:bidi-controls@1=reject,controls@1=reject,non-nfc@1=repair",
+            "any:bidi-controls=reject,controls=reject,non-nfc=repair",
             &custom,
         ),
     ] {
-        let expanded = Policy::parse_or_expand(short, Edition::U18_0_2026)
+        let expanded = Policy::parse_or_expand(short, Edition::U18)
             .map_err(|e| format!("expand {short} failed: {e}"))?;
         assert_eq!(&expanded, expected, "{short}");
         assert!(Policy::parse(short).is_err(), "{short}");
@@ -2392,19 +2388,19 @@ fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
 #[test]
 fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     for bom_mode in [BomMode::Text, BomMode::StripEncodedSignature] {
-        let label_profile = PolicyBuilder::new(Edition::U18_0_2026)
-            .preset(PresetId::LABEL_V1)
-            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+        let label_profile = PolicyBuilder::new(Edition::U18)
+            .preset(PresetId::LABEL)
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
             .bom(bom_mode)
             .build()
             .map_err(|e| format!("{e:?}"))?;
-        let custom_profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let custom_profile = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
             .bom(bom_mode)
-            .action(RuleId::CR_V1, Action::Repair)
-            .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
-            .action(RuleId::NON_NFC_V1, Action::Repair)
-            .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+            .action(RuleId::CR, Action::Repair)
+            .action(RuleId::SPACE_VARIANTS, Action::Repair)
+            .action(RuleId::NON_NFC, Action::Repair)
+            .action(RuleId::BIDI_CONTROLS, Action::Reject)
             .limit(
                 Unit::Graphemes,
                 LimitBounds {
@@ -2524,9 +2520,9 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     }
 
     // Verify leading BOM bytes under BomMode::Text are NOT stripped (treated as U+FEFF text).
-    let text_label = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
+    let text_label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
         .build()
         .map_err(|e| format!("{e:?}"))?;
     let le_with_bom_bytes = encode_utf16_le("abc", true);
@@ -2541,7 +2537,7 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     assert_eq!(acc.repairs().len(), 1);
     assert_eq!(
         acc.repairs().get(0).map(|r| r.rule()),
-        Some(RuleId::PASTE_DEBRIS_V1)
+        Some(RuleId::PASTE_DEBRIS)
     );
     assert_eq!(
         acc.repairs().get(0).map(|r| r.source()),
@@ -2555,18 +2551,15 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
 #[test]
 fn edition_stability_and_manifest_identity() -> TestResult {
     // The installed edition resolves by ID, and its versions name the pinned inputs.
-    assert_eq!(Edition::installed(), &[Edition::U18_0_2026]);
-    assert_eq!(Edition::newest(), Some(Edition::U18_0_2026));
-    assert_eq!(
-        Edition::from_id(Edition::U18_0_2026.id()),
-        Some(Edition::U18_0_2026)
-    );
-    assert_eq!(Edition::U18_0_2026.unicode_version(), "18.0.0");
-    assert_eq!(Edition::U18_0_2026.emoji_version(), "18.0");
-    assert_eq!(Edition::U18_0_2026.cldr_version(), "49");
+    assert_eq!(Edition::installed(), &[Edition::U18]);
+    assert_eq!(Edition::newest(), Some(Edition::U18));
+    assert_eq!(Edition::from_id(Edition::U18.id()), Some(Edition::U18));
+    assert_eq!(Edition::U18.unicode_version(), "18.0.0");
+    assert_eq!(Edition::U18.emoji_version(), "18.0");
+    assert_eq!(Edition::U18.cldr_version(), "49");
 
     // Manifest JSON round-trip and domain-separated digest match spec vector.
-    let manifest_json = Edition::U18_0_2026.manifest_json();
+    let manifest_json = Edition::U18.manifest_json();
     let parsed_manifest = JcsValue::parse_with_limits(
         manifest_json.as_bytes(),
         ParseLimits::new(1024 * 1024, 32, 4096, 4096),
@@ -2578,7 +2571,7 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     manifest_hasher.update(manifest_json.as_bytes());
     assert_eq!(
         hex_digest(&manifest_hasher.finalize()),
-        Edition::U18_0_2026.digest()
+        Edition::U18.digest()
     );
 
     let vectors = JcsValue::parse_with_limits(
@@ -2600,31 +2593,31 @@ fn edition_stability_and_manifest_identity() -> TestResult {
         .and_then(JcsValue::as_str)
         .ok_or_else(|| "missing edition sha256".to_owned())?;
     assert_eq!(manifest_json, vec_canonical);
-    assert_eq!(Edition::U18_0_2026.digest(), vec_sha);
+    assert_eq!(Edition::U18.digest(), vec_sha);
 
     // A policy pinned to the edition admits under it, and an inspection reports the edition it
     // was asked for.
-    let pinned_policy = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    let pinned_policy = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    assert_eq!(pinned_policy.edition(), Edition::U18_0_2026);
+    assert_eq!(pinned_policy.edition(), Edition::U18);
     let hello =
-        accepted(&pinned_policy, "hello")?.ok_or_else(|| "prose@1 refused \"hello\"".to_owned())?;
+        accepted(&pinned_policy, "hello")?.ok_or_else(|| "prose refused \"hello\"".to_owned())?;
     assert_eq!(
         hello.counts().unicode_version,
-        Edition::U18_0_2026.unicode_version()
+        Edition::U18.unicode_version()
     );
     match inspect(
         "hello",
-        &InspectionRequest::new(Edition::U18_0_2026).map_err(|err| err.to_string())?,
+        &InspectionRequest::new(Edition::U18).map_err(|err| err.to_string())?,
         &GENEROUS,
     )
     .map_err(|err| err.to_string())?
     {
         InspectionOutcome::Complete(inspection) => {
-            assert_eq!(inspection.edition(), Edition::U18_0_2026);
+            assert_eq!(inspection.edition(), Edition::U18);
         }
         other @ InspectionOutcome::InvalidEncoding(..) => {
             return Err(format!("inspecting \"hello\": {other:?}"));
@@ -2633,26 +2626,20 @@ fn edition_stability_and_manifest_identity() -> TestResult {
 
     // Pack snapshots / memberships match pinned fixtures through admission by the repertoire.
     let pack_fixtures: [(PackId, &str); 4] = [
+        (PackId::LATIN_TEXT, include_str!("fixtures/latin-text.txt")),
+        (PackId::GREEK_TEXT, include_str!("fixtures/greek-text.txt")),
         (
-            PackId::LATIN_TEXT_V1,
-            include_str!("fixtures/latin-text@1.txt"),
+            PackId::CYRILLIC_TEXT,
+            include_str!("fixtures/cyrillic-text.txt"),
         ),
         (
-            PackId::GREEK_TEXT_V1,
-            include_str!("fixtures/greek-text@1.txt"),
-        ),
-        (
-            PackId::CYRILLIC_TEXT_V1,
-            include_str!("fixtures/cyrillic-text@1.txt"),
-        ),
-        (
-            PackId::EAST_ASIAN_TEXT_V1,
-            include_str!("fixtures/east-asian-text@1.txt"),
+            PackId::EAST_ASIAN_TEXT,
+            include_str!("fixtures/east-asian-text.txt"),
         ),
     ];
 
     for (pack, fixture_text) in pack_fixtures {
-        let pack_profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let pack_profile = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::packs(pack.into()))
             .build()
             .map_err(|e| format!("{e:?}"))?;
@@ -2741,7 +2728,7 @@ fn edition_stability_and_manifest_identity() -> TestResult {
                         Admission::Refuse(refused) => {
                             assert_eq!(
                                 witnesses(&refused),
-                                [format!("repertoire@1 E[0,{})", ch.len_utf8())],
+                                [format!("repertoire E[0,{})", ch.len_utf8())],
                                 "{pack}: neighbor U+{candidate:04X}"
                             );
                         }
@@ -2756,36 +2743,36 @@ fn edition_stability_and_manifest_identity() -> TestResult {
         }
     }
 
-    // Without a governing separator rule, U+3000 is refused by repertoire@1; with
-    // nonstandard-separators@1 it is delegated to that rule. Algorithmic Hangul composition stays
-    // in east-asian-text@1.
-    let cjk_profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
+    // Without a governing separator rule, U+3000 is refused by repertoire; with
+    // nonstandard-separators it is delegated to that rule. Algorithmic Hangul composition stays
+    // in east-asian-text.
+    let cjk_profile = PolicyBuilder::new(Edition::U18)
+        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT.into()))
         .build()
         .map_err(|e| format!("{e:?}"))?;
     match admit(&cjk_profile, "!\u{3000}!")? {
         Admission::Refuse(refused) => {
-            assert_eq!(witnesses(&refused), ["repertoire@1 E[1,4)"]);
+            assert_eq!(witnesses(&refused), ["repertoire E[1,4)"]);
         }
         other @ Admission::Pass(_) => {
             return Err(format!(
-                "east-asian-text@1 accepted U+3000 between ASCII without a separator rule: {other:?}"
+                "east-asian-text accepted U+3000 between ASCII without a separator rule: {other:?}"
             ));
         }
     }
-    let cjk_with_sep = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT_V1.into()))
-        .action(RuleId::NONSTANDARD_SEPARATORS_V1, Action::Reject)
+    let cjk_with_sep = PolicyBuilder::new(Edition::U18)
+        .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT.into()))
+        .action(RuleId::NONSTANDARD_SEPARATORS, Action::Reject)
         .build()
         .map_err(|e| format!("{e:?}"))?;
     assert!(accepted(&cjk_with_sep, "漢\u{3000}!")?.is_some());
     match admit(&cjk_with_sep, "!\u{3000}!")? {
         Admission::Refuse(refused) => {
-            assert_eq!(witnesses(&refused), ["nonstandard-separators@1 E[1,4)"]);
+            assert_eq!(witnesses(&refused), ["nonstandard-separators E[1,4)"]);
         }
         other @ Admission::Pass(_) => {
             return Err(format!(
-                "nonstandard-separators@1 accepted U+3000 between ASCII: {other:?}"
+                "nonstandard-separators accepted U+3000 between ASCII: {other:?}"
             ));
         }
     }
@@ -2794,7 +2781,7 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     Ok(())
 }
 
-// 14. Repertoire relaxation and mode consistency for field profiles (prose@1, label@1).
+// 14. Repertoire relaxation and mode consistency for field profiles (prose, label).
 #[test]
 fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
     let mut inputs: Vec<&'static str> = pack_union_corpus();
@@ -2827,7 +2814,7 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
         .collect::<Result<_, _>>()?;
 
     for &preset in PresetId::ALL {
-        let unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
+        let unrestricted = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()
@@ -2839,7 +2826,7 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
         }
 
         for packs in &pack_sets {
-            let pack_profile = PolicyBuilder::new(Edition::U18_0_2026)
+            let pack_profile = PolicyBuilder::new(Edition::U18)
                 .preset(preset)
                 .repertoire(Repertoire::packs(*packs))
                 .build()
@@ -2878,7 +2865,7 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
     Ok(())
 }
 
-// 15. Exhaustive length 0..=5 interaction test for paste-debris@1 × unconditionally-deleted debris.
+// 15. Exhaustive length 0..=5 interaction test for paste-debris × unconditionally-deleted debris.
 #[test]
 fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
     let alphabet: [char; 7] = ['ก', 'ข', '\u{00AD}', '\u{200B}', '\u{FEFF}', 'a', ' '];
@@ -2900,13 +2887,13 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
     }
     assert_eq!(all_strings.len(), 19_608);
 
-    let se_asian = Edition::U18_0_2026
+    let se_asian = Edition::U18
         .unicode()
         .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
         .ok_or_else(|| "missing SE Asian scripts".to_owned())?;
     // Strip what the selected passes delete unconditionally, then keep each U+200B that stands
     // directly between Southeast Asian letters. A soft hyphen stays, and counts as a neighbour,
-    // unless soft-hyphens@1 removed it first.
+    // unless soft-hyphens removed it first.
     let strip_first = |input: &str, soft_hyphens: bool| -> String {
         // A U+FEFF is deleted only where it starts the text.
         let input = input.strip_prefix('\u{FEFF}').unwrap_or(input);
@@ -2939,11 +2926,11 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
             }
             if ch == '\u{200B}' {
                 let prev_ok = prev.is_some_and(|p| {
-                    Edition::U18_0_2026
+                    Edition::U18
                         .unicode()
                         .letter_scripts(p)
                         .is_some_and(|s| s.intersects(se_asian))
-                        || Edition::U18_0_2026
+                        || Edition::U18
                             .unicode()
                             .mark_scripts(p)
                             .is_some_and(|s| s.intersects(se_asian))
@@ -2953,7 +2940,7 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
                     .chars()
                     .find(|&n| n != '\u{200B}')
                     .is_some_and(|n| {
-                        Edition::U18_0_2026
+                        Edition::U18
                             .unicode()
                             .letter_scripts(n)
                             .is_some_and(|s| s.intersects(se_asian))
@@ -2969,22 +2956,22 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         out
     };
 
-    // The paste repair alone, as prose@1 selects it, and after the soft-hyphen repair, as
-    // label@1 selects them.
-    let paste_only = PolicyBuilder::new(Edition::U18_0_2026)
+    // The paste repair alone, as prose selects it, and after the soft-hyphen repair, as
+    // label selects them.
+    let paste_only = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    let shy_then_paste = PolicyBuilder::new(Edition::U18_0_2026)
+    let shy_then_paste = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::SOFT_HYPHENS_V1, Action::Repair)
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::SOFT_HYPHENS, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
         .build()
         .map_err(|e| format!("{e:?}"))?;
     let passes = [
-        (&paste_only, false, PresetId::PROSE_V1),
-        (&shy_then_paste, true, PresetId::LABEL_V1),
+        (&paste_only, false, PresetId::PROSE),
+        (&shy_then_paste, true, PresetId::LABEL),
     ];
 
     for input in &all_strings {
@@ -3005,7 +2992,7 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
                 "{field}: simultaneous vs declared equivalence disagreement on {input:?}"
             );
 
-            // A second U+FEFF at the start is text, which invisibles@1 refuses in every preset;
+            // A second U+FEFF at the start is text, which invisibles refuses in every preset;
             // this pass alone keeps it, and admitting the output again reads it as the first.
             if actual.starts_with('\u{FEFF}') {
                 continue;
@@ -3046,13 +3033,13 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         }
     }
 
-    // The presets that repair paste debris; source@1 refuses it instead.
+    // The presets that repair paste debris; source refuses it instead.
     for &preset in PresetId::ALL.iter().filter(|preset| {
         preset
             .expansion()
-            .contains(&(RuleId::PASTE_DEBRIS_V1, Action::Repair))
+            .contains(&(RuleId::PASTE_DEBRIS, Action::Repair))
     }) {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::unrestricted())
             .build()

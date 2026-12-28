@@ -4,7 +4,7 @@ offset units. The gate runs this after it builds the clients:
   uv run --offline --no-project python -I text-policy/tests/client-agreement/run.py
 
 The cases are those of the reference tables: tests/fixtures/invisibles/audit-cases.txt and
-tests/fixtures/preset-matrix.txt, each with the outcome reviewed for prose@1, label@1 and source@1.
+tests/fixtures/preset-matrix.txt, each with the outcome reviewed for prose, label and source.
 Each client checks each case under the preset's pinned string, given the text as that client takes
 it:
 
@@ -41,7 +41,7 @@ DEBUGGER_WASM = ROOT / "target/wasm32-unknown-unknown/wasm-size/text_policy_debu
 # The same modules built with WebAssembly SIMD, which browsers and Node load where they can.
 BINDING_SIMD_WASM = ROOT / "target/wasm-simd/wasm32-unknown-unknown/release/text_policy_ffi.wasm"
 DEBUGGER_SIMD_WASM = ROOT / "target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_debugger.wasm"
-PRESETS = ("prose@1", "label@1", "source@1")
+PRESETS = ("prose", "label", "source")
 # Each fixture: its path, the column of the code points, and the first of the three outcomes.
 FIXTURES = (
     ("text-policy/tests/fixtures/invisibles/audit-cases.txt", 11, 6, 7),
@@ -248,12 +248,12 @@ def self_test() -> None:
 
     text = "a\u202eb"
     agreeing = {
-        "text-inspect": {"outcome": "refuse", "unit": "bytes", "violations": [{"subject": "bidi-controls@1", "spans": [[1, 4]]}]},
-        "Python": {"outcome": "refuse", "unit": "code_points", "violations": [{"subject": "bidi-controls@1", "spans": [[1, 2]]}]},
-        "JavaScript": {"outcome": "refuse", "unit": "utf16_units", "violations": [{"subject": "bidi-controls@1", "spans": [[1, 2]]}]},
-        "debugger": {"outcome": "refuse", "unit": "utf16_units", "violations": [{"subject": "bidi-controls@1", "spans": [[1, 2]]}]},
+        "text-inspect": {"outcome": "refuse", "unit": "bytes", "violations": [{"subject": "bidi-controls", "spans": [[1, 4]]}]},
+        "Python": {"outcome": "refuse", "unit": "code_points", "violations": [{"subject": "bidi-controls", "spans": [[1, 2]]}]},
+        "JavaScript": {"outcome": "refuse", "unit": "utf16_units", "violations": [{"subject": "bidi-controls", "spans": [[1, 2]]}]},
+        "debugger": {"outcome": "refuse", "unit": "utf16_units", "violations": [{"subject": "bidi-controls", "spans": [[1, 2]]}]},
     }
-    if errs := compare_case("bidi", text, "prose@1", "refuse:bidi-controls@1", agreeing):
+    if errs := compare_case("bidi", text, "prose", "refuse:bidi-controls", agreeing):
         raise SystemExit(f"self-test: agreeing refusal failed: {errs!r}")
 
     wrong_outcome = {
@@ -261,8 +261,8 @@ def self_test() -> None:
         "JavaScript": {"outcome": "pass", "unit": "utf16_units", "surviving_unit": "utf16_units", "accepted": text.encode("utf-8").hex(), "signature": False, "repairs": []},
     }
     require_failure(
-        compare_case("bidi", text, "prose@1", "refuse:bidi-controls@1", wrong_outcome),
-        "gives pass, reviewed refuse:bidi-controls@1",
+        compare_case("bidi", text, "prose", "refuse:bidi-controls", wrong_outcome),
+        "gives pass, reviewed refuse:bidi-controls",
         "wrong client outcome",
     )
 
@@ -271,17 +271,17 @@ def self_test() -> None:
         "JavaScript (SIMD)": {"outcome": "pass", "unit": "utf16_units", "surviving_unit": "utf16_units", "accepted": text.encode("utf-8").hex(), "signature": False, "repairs": []},
     }
     require_failure(
-        compare_case("bidi", text, "prose@1", "refuse:bidi-controls@1", simd_differs),
+        compare_case("bidi", text, "prose", "refuse:bidi-controls", simd_differs),
         "JavaScript (SIMD) gives pass",
         "SIMD module disagrees",
     )
 
     wrong_span = {
         **agreeing,
-        "Python": {"outcome": "refuse", "unit": "code_points", "violations": [{"subject": "bidi-controls@1", "spans": [[0, 1]]}]},
+        "Python": {"outcome": "refuse", "unit": "code_points", "violations": [{"subject": "bidi-controls", "spans": [[0, 1]]}]},
     }
     require_failure(
-        compare_case("bidi", text, "prose@1", "refuse:bidi-controls@1", wrong_span),
+        compare_case("bidi", text, "prose", "refuse:bidi-controls", wrong_span),
         "locates",
         "shifted violation span",
     )
@@ -290,11 +290,11 @@ def self_test() -> None:
     repair_agree = {
         "text-inspect": {
             "outcome": "pass", "unit": "bytes", "surviving_unit": "bytes", "accepted": repaired_hex,
-            "signature": False, "repairs": [{"rule": "outer-whitespace@1", "source": [[1, 2]], "surviving": None}],
+            "signature": False, "repairs": [{"rule": "outer-whitespace", "source": [[1, 2]], "surviving": None}],
         },
         "Python": {
             "outcome": "pass", "unit": "code_points", "surviving_unit": "code_points", "accepted": repaired_hex,
-            "signature": False, "repairs": [{"rule": "outer-whitespace@1", "source": [[1, 2]], "surviving": None}],
+            "signature": False, "repairs": [{"rule": "outer-whitespace", "source": [[1, 2]], "surviving": None}],
         },
     }
     missing_repair = {
@@ -302,7 +302,7 @@ def self_test() -> None:
         "Python": {**repair_agree["Python"], "repairs": []},
     }
     require_failure(
-        compare_case("trim", "a ", "label@1", "repair:outer-whitespace@1=0061", missing_repair),
+        compare_case("trim", "a ", "label", "repair:outer-whitespace=0061", missing_repair),
         "repairs",
         "missing repair record",
     )

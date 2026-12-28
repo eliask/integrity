@@ -13,7 +13,7 @@ use text_policy::{
     Admission, BomMode, CheckPoint, Edition, Input, Options, PolicyBuilder, Reason, Repertoire,
 };
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 
 /// Independent whole-text reference measurement using `Edition::unicode().grapheme_boundaries()`.
 fn reference_counts(text: &str) -> (u64, u64, u64, u64, u64, bool) {

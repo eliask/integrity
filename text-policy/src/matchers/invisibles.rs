@@ -1,4 +1,4 @@
-//! `invisibles@1`: format and default-ignorable scalars, except where their context gives them a
+//! `invisibles`: format and default-ignorable scalars, except where their context gives them a
 //! job. Each exemption is defined here, beside the matcher that names it.
 
 use bounded_unicode::JoiningType;
@@ -79,7 +79,7 @@ fn ligature_request(joiner: char, before: char, after: char) -> bool {
     ) || (joiner == '\u{200D}' && before == '\u{0905}' && after == '\u{0945}')
 }
 
-/// Why `invisibles@1` passes a format or default-ignorable scalar in its context.
+/// Why `invisibles` passes a format or default-ignorable scalar in its context.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum InvisibleExemption {
@@ -131,7 +131,7 @@ impl InvisibleExemption {
     }
 }
 
-/// Trigger predicate for `invisibles@1` (requires `facts.is_cluster_start` to be populated).
+/// Trigger predicate for `invisibles` (requires `facts.is_cluster_start` to be populated).
 #[inline]
 pub(crate) fn invisibles_trigger(edition: Edition, scalar: char, facts: ScalarFacts) -> bool {
     facts.classes.contains(Class::Format)
@@ -206,7 +206,7 @@ impl PendingInv {
     }
 }
 
-/// Resumable `RuleMachine` for `invisibles@1`.
+/// Resumable `RuleMachine` for `invisibles`.
 ///
 /// Requires `facts.is_cluster_start` to be populated by the driver.
 pub(crate) struct InvisiblesMachine {

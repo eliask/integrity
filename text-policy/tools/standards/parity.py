@@ -1,5 +1,5 @@
-"""Parity comparison: label@1, prose@1, review mixed-script vs PRECIS and UTS #39,
-plus RFC 5892 CONTEXTJ vs text-policy joiner contexts (invisibles@1 + paste-debris@1).
+"""Parity comparison: label, prose, review mixed-script vs PRECIS and UTS #39,
+plus RFC 5892 CONTEXTJ vs text-policy joiner contexts (invisibles + paste-debris).
 
 Corpora (read-only):
 1. FLORES-200 dev (all 204 varieties = 203,388 sentences).
@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[3]
 FLORES_DEV = Path("/corpora/flores-200/flores200_dataset/dev")
 REPO_CLONES = Path("/corpora/repo-corpus/clones")
 BATTERY = ROOT / "text-policy/tools/battery/cases.json"
-EDITION = "u18.0.0-e18.0-cldr49-r1"
+EDITION = "u18"
 
 
 def esc(s: str) -> str:
@@ -222,7 +222,7 @@ def analyze_corpus(
         u_ok, u_cp = uts39.is_identifier_allowed(text)
         u_rl = uts39.restriction_level(text)
 
-        # label@1 vs PRECIS Nickname
+        # label vs PRECIS Nickname
         if l_ok != nn.accepted:
             key = f"label_only:{l_rule or 'ok'}|nn:{nn.reason}" if l_ok else f"nn_only:{l_rule}"
             lab_vs_nn[key] += 1
@@ -231,7 +231,7 @@ def analyze_corpus(
         else:
             lab_vs_nn["agree_accept" if l_ok else "agree_refuse"] += 1
 
-        # label@1 vs PRECIS FreeformClass
+        # label vs PRECIS FreeformClass
         if l_ok != ff.accepted:
             key = f"label_only:{ff.reason}" if l_ok else f"ff_only:{l_rule}"
             lab_vs_ff[key] += 1
@@ -240,7 +240,7 @@ def analyze_corpus(
         else:
             lab_vs_ff["agree_accept" if l_ok else "agree_refuse"] += 1
 
-        # prose@1 vs PRECIS FreeformClass
+        # prose vs PRECIS FreeformClass
         if p_ok != ff.accepted:
             key = f"prose_only:{ff.reason}" if p_ok else f"ff_only:{p_rule}"
             prose_vs_ff[key] += 1
@@ -249,7 +249,7 @@ def analyze_corpus(
         else:
             prose_vs_ff["agree_accept" if p_ok else "agree_refuse"] += 1
 
-        # label@1 vs UTS #39 IdentifierStatus (note: sentences contain spaces/punct so mostly Unrestricted).
+        # label vs UTS #39 IdentifierStatus (note: sentences contain spaces/punct so mostly Unrestricted).
         if l_ok != u_ok:
             key = "label_only" if l_ok else "u39_only"
             lab_vs_u39[key] += 1
@@ -258,8 +258,8 @@ def analyze_corpus(
         else:
             lab_vs_u39["agree_accept" if l_ok else "agree_refuse"] += 1
 
-        # Mixed-script-words@1 (via label@1 or review) vs UTS #39 RestrictionLevel (only on texts with Allowed chars or comparing mixed-script).
-        l_ms = (not l_ok and l_rule == "mixed-script-words@1")
+        # Mixed-script-words (via label or review) vs UTS #39 RestrictionLevel (only on texts with Allowed chars or comparing mixed-script).
+        l_ms = (not l_ok and l_rule == "mixed-script-words")
         if label != "flores" or l_ms or u_rl in ("Moderately Restrictive", "Minimally Restrictive"):
             key = f"ms={int(l_ms)}|rl={u_rl}"
             ms_vs_rl[key] += 1
@@ -268,21 +268,21 @@ def analyze_corpus(
         else:
             ms_vs_rl["agree_non_mixed"] += 1
 
-        # RFC 5892 CONTEXTJ vs text-policy joiner contexts (prose@1 and source@1).
+        # RFC 5892 CONTEXTJ vs text-policy joiner contexts (prose and source).
         if check_joiners and ("\u200C" in text or "\u200D" in text):
             rs = p_source.admit(text, options=tp_opts)
             s_inv_spans = set()
             if rs.outcome != tp.Outcome.PASS:
                 for v in rs.violations:
                     loc = v.get("location", {})
-                    if v.get("reason", {}).get("rule") == "invisibles@1":
+                    if v.get("reason", {}).get("rule") == "invisibles":
                         sp = loc.get("span")
                         if isinstance(sp, list) and len(sp) == 2:
                             s_inv_spans.add((sp[0], sp[1]))
             pro_del = set()
             if rp.outcome == tp.Outcome.PASS:
                 for rep in rp.repairs:
-                    if rep.get("rule") == "paste-debris@1":
+                    if rep.get("rule") == "paste-debris":
                         src = rep.get("source", {})
                         sp = src.get("span") if src.get("kind") == "exact" else None
                         if isinstance(sp, list) and len(sp) == 2:
@@ -290,7 +290,7 @@ def analyze_corpus(
             pro_inv = set()
             if rp.outcome != tp.Outcome.PASS:
                 for v in rp.violations:
-                    if v.get("reason", {}).get("rule") == "invisibles@1":
+                    if v.get("reason", {}).get("rule") == "invisibles":
                         sp = v.get("location", {}).get("span")
                         if isinstance(sp, list) and len(sp) == 2:
                             pro_inv.add((sp[0], sp[1]))
@@ -305,7 +305,7 @@ def analyze_corpus(
                     if rp.outcome == tp.Outcome.PASS:
                         tp_state += "+prose_delete" if any(a <= i < b for a, b in pro_del) else "+prose_keep"
                     elif any(a <= i < b for a, b in pro_inv):
-                        tp_state += "+prose_refuse(invisibles@1)"
+                        tp_state += "+prose_refuse(invisibles)"
                     else:
                         tp_state += "+prose_refuse(other)"
                     jkey = f"U+{ord(ch):04X}|ctxj={int(cj_ok)}|{cj_cat}|{tp_state}"
@@ -359,9 +359,9 @@ def main() -> None:
     import text_policy as tp  # noqa: E402
 
     opts = tp.Options.for_max_input(65536, lib_path=args.lib)
-    p_label = tp.Policy.build(edition=EDITION, preset="label@1", repertoire="any", lib_path=args.lib)
-    p_prose = tp.Policy.build(edition=EDITION, preset="prose@1", repertoire="any", lib_path=args.lib)
-    p_source = tp.Policy.build(edition=EDITION, preset="source@1", repertoire="any", lib_path=args.lib)
+    p_label = tp.Policy.build(edition=EDITION, preset="label", repertoire="any", lib_path=args.lib)
+    p_prose = tp.Policy.build(edition=EDITION, preset="prose", repertoire="any", lib_path=args.lib)
+    p_source = tp.Policy.build(edition=EDITION, preset="source", repertoire="any", lib_path=args.lib)
 
     tp._lib_path = args.lib
 

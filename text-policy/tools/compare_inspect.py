@@ -52,7 +52,7 @@ DEFAULT_TIMEOUT = 120
 DEFAULT_FINDINGS = 1000
 DEFAULT_REPO_SAMPLE = 25_000
 
-EDITION_ID = "u18.0.0-e18.0-cldr49-r1"
+EDITION_ID = "u18"
 
 
 def escape_scalar(cp: int) -> str:
@@ -1387,7 +1387,7 @@ def compare_ffi_reviews(
     mediums: tuple[str, ...] = ("string", "file"),
     shown: int = 1000,
 ) -> None:
-    """Compare full `review@1` JSON records from old and new `libtext_policy_ffi.so`."""
+    """Compare full `review` JSON records from old and new `libtext_policy_ffi.so`."""
     # Run each library in a separate subprocess with TEXT_POLICY_LIB set so ctypes loads cleanly.
     helper_code = r"""
 import dataclasses, enum, json, sys
@@ -1502,7 +1502,7 @@ def run_self_test() -> int:
         "line": 1,
         "possible_bytes": {"bytes": "61", "length": 1, "text": "a"},
         "reason": "zero-width-space",
-        "rules": ["invisibles@1"],
+        "rules": ["invisibles"],
         "scalars": {"items": [{"name": "ZERO WIDTH SPACE", "scalar": 0x200B}], "total": 1, "truncated": False},
         "secondary": [],
         "span": [1, 4],
@@ -1528,7 +1528,7 @@ def run_self_test() -> int:
         ("class", lambda d: d["review"]["locations"]["items"][0].__setitem__("class", 5)),
         ("reason", lambda d: d["review"]["locations"]["items"][0].__setitem__("reason", "joiner")),
         ("secondary", lambda d: d["review"]["locations"]["items"][0].__setitem__("secondary", ["not-nfc"])),
-        ("rules", lambda d: d["review"]["locations"]["items"][0].__setitem__("rules", ["paste-debris@1"])),
+        ("rules", lambda d: d["review"]["locations"]["items"][0].__setitem__("rules", ["paste-debris"])),
         ("scalars", lambda d: d["review"]["locations"]["items"][0]["scalars"]["items"][0].__setitem__("scalar", 0x2060)),
         ("tags", lambda d: d["review"]["locations"]["items"][0]["tags"].__setitem__("text", "i")),
         ("possible_bytes", lambda d: d["review"]["locations"]["items"][0]["possible_bytes"].__setitem__("bytes", "62")),
@@ -1625,7 +1625,7 @@ def run_self_test() -> int:
             "write",
             str(w_ok),
             str(w_diff),
-            ["--policy", "prose@1", "--write", "-"],
+            ["--policy", "prose", "--write", "-"],
             [("ok", b"hello"), ("bad", b"bad"), ("rc", b"rc")],
             max_bytes=16,
             timeout=10,
@@ -1635,22 +1635,22 @@ def run_self_test() -> int:
         assert rec_w.counts["write"]["matched"] == 1
         assert rec_w.counts["write"]["diff"] == 2
         assert _write_args_from_inspect_args(
-            ["--format", "jsonl", "--detail", "--findings", "100", "--input-bytes", "4096", "--policy", "prose@1", "--refuse-hidden-deletions"]
-        ) == ["--input-bytes", "4096", "--policy", "prose@1", "--refuse-hidden-deletions", "--write", "-"]
+            ["--format", "jsonl", "--detail", "--findings", "100", "--input-bytes", "4096", "--policy", "prose", "--refuse-hidden-deletions"]
+        ) == ["--input-bytes", "4096", "--policy", "prose", "--refuse-hidden-deletions", "--write", "-"]
         assert build_single_args(
-            ["--format", "jsonl", "--detail", "--policy", "label@1"],
+            ["--format", "jsonl", "--detail", "--policy", "label"],
             replace_inspect_args=True,
             findings=100,
             max_bytes=4096,
             extra_args=[],
-        ) == ["--format", "json", "--detail", "--policy", "label@1"]
+        ) == ["--format", "json", "--detail", "--policy", "label"]
         assert build_single_args(
             [],
             replace_inspect_args=False,
             findings=100,
             max_bytes=4096,
-            extra_args=["--policy", "source@1"],
-        ) == ["--format", "json", "--detail", "--findings", "100", "--input-bytes", "4096", "--policy", "source@1"]
+            extra_args=["--policy", "source"],
+        ) == ["--format", "json", "--detail", "--findings", "100", "--input-bytes", "4096", "--policy", "source"]
 
         # 3c. --compare-formats byte comparison with temp path normalization.
         fmt_ok = tmp / "fmt_ok.py"
@@ -1692,10 +1692,10 @@ def run_self_test() -> int:
         assert rec_fmt.counts["format/text"]["compared"] == 2
         assert rec_fmt.counts["format/text"]["matched"] == 1
         assert rec_fmt.counts["format/text"]["diff"] == 1
-        assert _strip_format_args(["--format", "jsonl", "--detail", "--format=json", "--policy", "prose@1"]) == [
+        assert _strip_format_args(["--format", "jsonl", "--detail", "--format=json", "--policy", "prose"]) == [
             "--detail",
             "--policy",
-            "prose@1",
+            "prose",
         ]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -2016,7 +2016,7 @@ def main(argv: list[str] | None = None) -> int:
                 core_inputs = cs.core_samples()
                 if args.ffi_admit and args.old_ffi and args.new_ffi:
                     pin = subprocess.run(
-                        [str(args.new or args.old or cs.DEFAULT_CLI), "--print-policy-string", "--policy", "prose@1"],
+                        [str(args.new or args.old or cs.DEFAULT_CLI), "--print-policy-string", "--policy", "prose"],
                         capture_output=True, text=True, check=True,
                     ).stdout.strip()
                     w_old = cs.Worker(
@@ -2045,7 +2045,7 @@ def main(argv: list[str] | None = None) -> int:
                         w_new.close()
                 if args.old_wasm and args.new_wasm:
                     pin = subprocess.run(
-                        [str(args.new or args.old or cs.DEFAULT_CLI), "--print-policy-string", "--policy", "prose@1"],
+                        [str(args.new or args.old or cs.DEFAULT_CLI), "--print-policy-string", "--policy", "prose"],
                         capture_output=True, text=True, check=True,
                     ).stdout.strip()
                     w_old = cs.Worker(["node", "-e", cs.NODE_WORKER_JS, str(args.js_binding), str(args.old_wasm)])

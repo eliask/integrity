@@ -1,13 +1,13 @@
 {
   "schema": 2,
   "kind": "semantic-conformance",
-  "semantics": "core@1",
-  "edition": "u18.0.0-e18.0-cldr49-r1",
-  "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
+  "semantics": "core",
+  "edition": "u18",
+  "edition_digest": "07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a",
   "vectors": [
     {
       "id": "ingress-str-nfc",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:non-nfc@1=repair:694d7fc2728416db",
+      "policy": "tp1:u18:latin-text:non-nfc=repair:f530c232c4b17d1c",
       "input": {
         "kind": "str",
         "text": "e\u0301 @name"
@@ -34,7 +34,7 @@
                 3
               ],
               "replacement": "\u00e9",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -53,7 +53,7 @@
     },
     {
       "id": "ingress-utf8-bytes-no-bom",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,non-nfc@1=repair:93ad2b67c65fb307",
+      "policy": "tp1:u18:any:bom=strip,non-nfc=repair:092aabb7783e16e8",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -84,7 +84,7 @@
                 3
               ],
               "replacement": "\u00e9",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -103,7 +103,7 @@
     },
     {
       "id": "ingress-utf8-bytes-bom-stripped",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bom=strip,non-nfc@1=repair:22649fa839438ba7",
+      "policy": "tp1:u18:latin-text:bom=strip,non-nfc=repair:1b10cc3f3a3dfc73",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -146,7 +146,7 @@
                 3
               ],
               "replacement": "\u00e9",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -165,7 +165,7 @@
     },
     {
       "id": "ingress-utf8-bytes-bom-preserved-as-text",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:paste-debris@1=repair:1eef922d7c456d6c",
+      "policy": "tp1:u18:any:paste-debris=repair:faca6de4f5f9252f",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -197,7 +197,7 @@
                 3
               ],
               "replacement": "",
-              "rule": "paste-debris@1",
+              "rule": "paste-debris",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -213,7 +213,7 @@
     },
     {
       "id": "ingress-utf16-units-bom-preserved-as-text",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,non-nfc@1=repair:93ad2b67c65fb307",
+      "policy": "tp1:u18:any:bom=strip,non-nfc=repair:092aabb7783e16e8",
       "input": {
         "kind": "utf16_units",
         "units": [
@@ -244,7 +244,7 @@
                 6
               ],
               "replacement": "\u00e9",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -263,7 +263,7 @@
     },
     {
       "id": "ingress-utf16-units-nfc",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,non-nfc@1=repair:93ad2b67c65fb307",
+      "policy": "tp1:u18:any:bom=strip,non-nfc=repair:092aabb7783e16e8",
       "input": {
         "kind": "utf16_units",
         "units": [
@@ -293,7 +293,7 @@
                 3
               ],
               "replacement": "\u00e9",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -312,7 +312,7 @@
     },
     {
       "id": "ingress-utf16le-bytes-bom-stripped",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,non-nfc@1=repair:93ad2b67c65fb307",
+      "policy": "tp1:u18:any:bom=strip,non-nfc=repair:092aabb7783e16e8",
       "input": {
         "kind": "utf16le_bytes",
         "bytes": [
@@ -349,7 +349,7 @@
                 3
               ],
               "replacement": "\u00e9",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -368,7 +368,7 @@
     },
     {
       "id": "ingress-utf16le-bytes-no-bom",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:non-nfc@1=repair:4555af9118030016",
+      "policy": "tp1:u18:any:non-nfc=repair:3cbcc2b28c6a03ca",
       "input": {
         "kind": "utf16le_bytes",
         "bytes": [
@@ -400,7 +400,7 @@
                 3
               ],
               "replacement": "\u00e9",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -419,7 +419,7 @@
     },
     {
       "id": "ingress-utf16be-bytes-no-bom",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:non-nfc@1=repair:694d7fc2728416db",
+      "policy": "tp1:u18:latin-text:non-nfc=repair:f530c232c4b17d1c",
       "input": {
         "kind": "utf16be_bytes",
         "bytes": [
@@ -463,7 +463,7 @@
                 3
               ],
               "replacement": "\u00e9",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -482,7 +482,7 @@
     },
     {
       "id": "ingress-utf16be-bytes-bom-stripped",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,non-nfc@1=repair:93ad2b67c65fb307",
+      "policy": "tp1:u18:any:bom=strip,non-nfc=repair:092aabb7783e16e8",
       "input": {
         "kind": "utf16be_bytes",
         "bytes": [
@@ -519,7 +519,7 @@
                 3
               ],
               "replacement": "\u00e9",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -538,7 +538,7 @@
     },
     {
       "id": "enc-utf8-invalid-byte",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,controls@1=reject:f2f4e8a892e82341",
+      "policy": "tp1:u18:any:bom=strip,controls=reject:9dc6a31a8fa9de46",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -593,7 +593,7 @@
     },
     {
       "id": "enc-utf8-maximal-subpart-before-rule-and-limit",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..0,controls@1=reject:fb85d2c556f3542b",
+      "policy": "tp1:u18:any:bytes=..0,controls=reject:e2bae111f5a25b35",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -648,7 +648,7 @@
     },
     {
       "id": "enc-utf16-units-lone-low-surrogate",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip:74700ba2f31c2971",
+      "policy": "tp1:u18:any:bom=strip:867589dc4256586e",
       "input": {
         "kind": "utf16_units",
         "units": [
@@ -702,7 +702,7 @@
     },
     {
       "id": "enc-utf16-units-lone-high-surrogate",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84057",
+      "policy": "tp1:u18:any:4e5e1ce7bcbba987",
       "input": {
         "kind": "utf16_units",
         "units": [
@@ -756,7 +756,7 @@
     },
     {
       "id": "enc-utf16le-odd-trailing-byte-bom",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip:74700ba2f31c2971",
+      "policy": "tp1:u18:any:bom=strip:867589dc4256586e",
       "input": {
         "kind": "utf16le_bytes",
         "bytes": [
@@ -816,7 +816,7 @@
     },
     {
       "id": "enc-utf16be-unpaired-high-surrogate-bom",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip:74700ba2f31c2971",
+      "policy": "tp1:u18:any:bom=strip:867589dc4256586e",
       "input": {
         "kind": "utf16be_bytes",
         "bytes": [
@@ -876,7 +876,7 @@
     },
     {
       "id": "enc-utf16be-odd-trailing-byte-no-bom",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84057",
+      "policy": "tp1:u18:any:4e5e1ce7bcbba987",
       "input": {
         "kind": "utf16be_bytes",
         "bytes": [
@@ -931,7 +931,7 @@
     },
     {
       "id": "enc-utf8-invalid-byte-before-rule-and-limit",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..0,controls@1=reject:fb85d2c556f3542b",
+      "policy": "tp1:u18:any:bytes=..0,controls=reject:e2bae111f5a25b35",
       "input": {
         "bytes": [
           3,
@@ -986,7 +986,7 @@
     },
     {
       "id": "enc-utf8-truncated-sequence-at-end",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:controls@1=reject:b167f5764a3d6207",
+      "policy": "tp1:u18:any:controls=reject:c775eb89643fa58e",
       "input": {
         "bytes": [
           97,
@@ -1041,7 +1041,7 @@
     },
     {
       "id": "ledger-1-prose-zwsp-cr-space-lf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "a\u200b\r \n"
@@ -1068,7 +1068,7 @@
                 5
               ],
               "replacement": "\n",
-              "rule": "cr@1",
+              "rule": "cr",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1087,7 +1087,7 @@
                 4
               ],
               "replacement": "",
-              "rule": "paste-debris@1",
+              "rule": "paste-debris",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1103,7 +1103,7 @@
                 3
               ],
               "replacement": "",
-              "rule": "line-end-whitespace@1",
+              "rule": "line-end-whitespace",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1119,7 +1119,7 @@
     },
     {
       "id": "ledger-2-label-tab-nbsp-hyphen-nfd-space-crlf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4a31b08b1dece53e",
       "input": {
         "kind": "str",
         "text": "\t\u00a0a\u2010e\u0301 \r\n"
@@ -1146,7 +1146,7 @@
                 13
               ],
               "replacement": "\n",
-              "rule": "cr@1",
+              "rule": "cr",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1162,7 +1162,7 @@
                 3
               ],
               "replacement": " ",
-              "rule": "space-variants@1",
+              "rule": "space-variants",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1178,7 +1178,7 @@
                 6
               ],
               "replacement": "-",
-              "rule": "hyphen-variants@1",
+              "rule": "hyphen-variants",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1197,7 +1197,7 @@
                 2
               ],
               "replacement": "",
-              "rule": "outer-whitespace@1",
+              "rule": "outer-whitespace",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1213,7 +1213,7 @@
                 9
               ],
               "replacement": "",
-              "rule": "outer-whitespace@1",
+              "rule": "outer-whitespace",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1229,7 +1229,7 @@
                 5
               ],
               "replacement": "\u00e9",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1248,7 +1248,7 @@
     },
     {
       "id": "ledger-3-prose-nbsp-zwsp-thinsp-cr",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "a\u00a0\u200b\u2009\r"
@@ -1275,7 +1275,7 @@
                 10
               ],
               "replacement": "\n",
-              "rule": "cr@1",
+              "rule": "cr",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1294,7 +1294,7 @@
                 6
               ],
               "replacement": "",
-              "rule": "paste-debris@1",
+              "rule": "paste-debris",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1310,7 +1310,7 @@
                 6
               ],
               "replacement": "",
-              "rule": "line-end-whitespace@1",
+              "rule": "line-end-whitespace",
               "source": {
                 "kind": "disjoint",
                 "spans": [
@@ -1332,7 +1332,7 @@
     },
     {
       "id": "ledger-4-label-cr-zwsp-sp-tab-a-nbsp",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4a31b08b1dece53e",
       "input": {
         "kind": "str",
         "text": "\r\u200b \ta\u00a0"
@@ -1359,7 +1359,7 @@
                 1
               ],
               "replacement": "\n",
-              "rule": "cr@1",
+              "rule": "cr",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1375,7 +1375,7 @@
                 4
               ],
               "replacement": "",
-              "rule": "paste-debris@1",
+              "rule": "paste-debris",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1391,7 +1391,7 @@
                 6
               ],
               "replacement": " ",
-              "rule": "space-variants@1",
+              "rule": "space-variants",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1407,7 +1407,7 @@
                 3
               ],
               "replacement": "",
-              "rule": "outer-whitespace@1",
+              "rule": "outer-whitespace",
               "source": {
                 "kind": "disjoint",
                 "spans": [
@@ -1429,7 +1429,7 @@
                 5
               ],
               "replacement": "",
-              "rule": "outer-whitespace@1",
+              "rule": "outer-whitespace",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1445,7 +1445,7 @@
     },
     {
       "id": "ledger-5-prose-two-lines-nbsp-narrownbsp",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "a\u00a0\r \u202f\r\n"
@@ -1472,7 +1472,7 @@
                 4
               ],
               "replacement": "\n",
-              "rule": "cr@1",
+              "rule": "cr",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1491,7 +1491,7 @@
                 10
               ],
               "replacement": "\n",
-              "rule": "cr@1",
+              "rule": "cr",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1510,7 +1510,7 @@
                 3
               ],
               "replacement": "",
-              "rule": "line-end-whitespace@1",
+              "rule": "line-end-whitespace",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1526,7 +1526,7 @@
                 8
               ],
               "replacement": "",
-              "rule": "line-end-whitespace@1",
+              "rule": "line-end-whitespace",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1542,7 +1542,7 @@
     },
     {
       "id": "ledger-6-space-variants-and-outer-all-ws",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:outer-whitespace@1=repair,space-variants@1=repair:a8016cd737e7b95f",
+      "policy": "tp1:u18:any:outer-whitespace=repair,space-variants=repair:4d6eccb7b3353ca9",
       "input": {
         "kind": "str",
         "text": "\u00a0\u2009"
@@ -1569,7 +1569,7 @@
                 5
               ],
               "replacement": "  ",
-              "rule": "space-variants@1",
+              "rule": "space-variants",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1585,7 +1585,7 @@
                 2
               ],
               "replacement": "",
-              "rule": "outer-whitespace@1",
+              "rule": "outer-whitespace",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1601,7 +1601,7 @@
     },
     {
       "id": "ledger-7-nfc-reorder-common-edges",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:non-nfc@1=repair:4555af9118030016",
+      "policy": "tp1:u18:any:non-nfc=repair:3cbcc2b28c6a03ca",
       "input": {
         "kind": "str",
         "text": "q\u0315\u0300\u0345"
@@ -1628,7 +1628,7 @@
                 7
               ],
               "replacement": "q\u0300\u0315\u0345",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1647,7 +1647,7 @@
     },
     {
       "id": "ledger-8-prose-adjacent-nfc-segments",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "e\u0301e\u0301"
@@ -1674,7 +1674,7 @@
                 6
               ],
               "replacement": "\u00e9\u00e9",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1693,7 +1693,7 @@
     },
     {
       "id": "ledger-overlapping-nfc-common-prefix",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:non-nfc@1=repair,space-variants@1=repair:c764f9b4aa88715f",
+      "policy": "tp1:u18:any:non-nfc=repair,space-variants=repair:39f82d4b7f1c6a2f",
       "input": {
         "kind": "str",
         "text": "\u00a0\u0315\u0300"
@@ -1720,7 +1720,7 @@
                 2
               ],
               "replacement": " ",
-              "rule": "space-variants@1",
+              "rule": "space-variants",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1739,7 +1739,7 @@
                 5
               ],
               "replacement": " \u0300\u0315",
-              "rule": "non-nfc@1",
+              "rule": "non-nfc",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -1758,7 +1758,7 @@
     },
     {
       "id": "tiebreak-rule-priority-over-position",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls@1=reject:db061a7cf2fdb0d6",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls=reject:30996e49a0447375",
       "input": {
         "kind": "str",
         "text": "\u0003a\u202e"
@@ -1774,14 +1774,14 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "bidi-controls@1"
+                "rule": "bidi-controls"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "controls@1"
+                "rule": "controls"
               }
             }
           ],
@@ -1819,7 +1819,7 @@
                     "name": "END OF TEXT",
                     "scalar": 3
                   },
-                  "rule": "controls@1"
+                  "rule": "controls"
                 }
               },
               {
@@ -1845,7 +1845,7 @@
                     "name": "RIGHT-TO-LEFT OVERRIDE",
                     "scalar": 8238
                   },
-                  "rule": "bidi-controls@1"
+                  "rule": "bidi-controls"
                 }
               }
             ],
@@ -1857,7 +1857,7 @@
     },
     {
       "id": "tiebreak-tag-payloads-over-bidi",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,tag-payloads@1=reject:cd0deddedcfa6877",
+      "policy": "tp1:u18:any:bidi-controls=reject,tag-payloads=reject:47a9e826507ffc05",
       "input": {
         "kind": "str",
         "text": "\u202ea\udb40\udc61"
@@ -1873,14 +1873,14 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "tag-payloads@1"
+                "rule": "tag-payloads"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "bidi-controls@1"
+                "rule": "bidi-controls"
               }
             }
           ],
@@ -1920,7 +1920,7 @@
                     "name": "RIGHT-TO-LEFT OVERRIDE",
                     "scalar": 8238
                   },
-                  "rule": "bidi-controls@1"
+                  "rule": "bidi-controls"
                 }
               },
               {
@@ -1940,7 +1940,7 @@
                     "kind": "tag_payload",
                     "name": "tag payload"
                   },
-                  "rule": "tag-payloads@1"
+                  "rule": "tag-payloads"
                 }
               }
             ],
@@ -1952,7 +1952,7 @@
     },
     {
       "id": "tiebreak-emoji-over-bidi",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,emoji@1=reject:05a3a1659f0c0242",
+      "policy": "tp1:u18:any:bidi-controls=reject,emoji=reject:0224f7a188b3c548",
       "input": {
         "kind": "str",
         "text": "\u202ea\ud83d\ude00"
@@ -1968,14 +1968,14 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "emoji@1"
+                "rule": "emoji"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "bidi-controls@1"
+                "rule": "bidi-controls"
               }
             }
           ],
@@ -2015,7 +2015,7 @@
                     "name": "RIGHT-TO-LEFT OVERRIDE",
                     "scalar": 8238
                   },
-                  "rule": "bidi-controls@1"
+                  "rule": "bidi-controls"
                 }
               },
               {
@@ -2035,7 +2035,7 @@
                     "kind": "emoji",
                     "name": "emoji"
                   },
-                  "rule": "emoji@1"
+                  "rule": "emoji"
                 }
               }
             ],
@@ -2047,7 +2047,7 @@
     },
     {
       "id": "tiebreak-crlf-line-breaks",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:controls-except-tab-lf@1=reject,line-breaks@1=reject:9770b5b42d98fc3a",
+      "policy": "tp1:u18:any:controls-except-tab-lf=reject,line-breaks=reject:c915389b46877144",
       "input": {
         "kind": "str",
         "text": "\ta\r\n"
@@ -2063,7 +2063,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "line-breaks@1"
+                "rule": "line-breaks"
               }
             }
           ],
@@ -2097,7 +2097,7 @@
                     "kind": "crlf",
                     "name": "CRLF"
                   },
-                  "rule": "line-breaks@1"
+                  "rule": "line-breaks"
                 }
               }
             ],
@@ -2109,7 +2109,7 @@
     },
     {
       "id": "tiebreak-repertoire-before-earlier-mixed-script",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:greek-text@1+latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:315a422cc89d0346",
+      "policy": "tp1:u18:greek-text+latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:3a5e4d27d401eee5",
       "input": {
         "kind": "str",
         "text": "a\u03b1b \u0430"
@@ -2131,7 +2131,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "mixed-script-words@1"
+                "rule": "mixed-script-words"
               }
             }
           ],
@@ -2165,7 +2165,7 @@
                     "kind": "mixed_script_word",
                     "name": "word with incompatible scripts"
                   },
-                  "rule": "mixed-script-words@1"
+                  "rule": "mixed-script-words"
                 }
               },
               {
@@ -2197,7 +2197,7 @@
     },
     {
       "id": "tiebreak-mixed-script-when-repertoire-satisfied",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:cyrillic-text@1+latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:df34ed2e0ee59c53",
+      "policy": "tp1:u18:cyrillic-text+latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:1a6fc8c304430c31",
       "input": {
         "kind": "str",
         "text": "p\u0430ypal"
@@ -2213,7 +2213,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "mixed-script-words@1"
+                "rule": "mixed-script-words"
               }
             }
           ],
@@ -2247,7 +2247,7 @@
                     "kind": "mixed_script_word",
                     "name": "word with incompatible scripts"
                   },
-                  "rule": "mixed-script-words@1"
+                  "rule": "mixed-script-words"
                 }
               }
             ],
@@ -2259,7 +2259,7 @@
     },
     {
       "id": "tiebreak-candidate-repertoire-before-nfc",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "\u212a"
@@ -2320,7 +2320,7 @@
     },
     {
       "id": "tiebreak-output-guard-after-nfc",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:invisibles@1=reject,non-nfc@1=repair:2303c5a355490789",
+      "policy": "tp1:u18:any:invisibles=reject,non-nfc=repair:eafd174665880947",
       "input": {
         "kind": "str",
         "text": "\u0915\u0301\u094d\u200d"
@@ -2336,7 +2336,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "invisibles@1"
+                "rule": "invisibles"
               }
             }
           ],
@@ -2376,7 +2376,7 @@
                     "name": "ZERO WIDTH JOINER",
                     "scalar": 8205
                   },
-                  "rule": "invisibles@1"
+                  "rule": "invisibles"
                 }
               }
             ],
@@ -2388,7 +2388,7 @@
     },
     {
       "id": "tiebreak-candidate-guard-before-nfc",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:invisibles@1=reject,non-nfc@1=repair:2303c5a355490789",
+      "policy": "tp1:u18:any:invisibles=reject,non-nfc=repair:eafd174665880947",
       "input": {
         "kind": "str",
         "text": "\u0915\u094d\u0334\u200d"
@@ -2404,7 +2404,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "invisibles@1"
+                "rule": "invisibles"
               }
             }
           ],
@@ -2444,7 +2444,7 @@
                     "name": "ZERO WIDTH JOINER",
                     "scalar": 8205
                   },
-                  "rule": "invisibles@1"
+                  "rule": "invisibles"
                 }
               }
             ],
@@ -2456,7 +2456,7 @@
     },
     {
       "id": "tiebreak-repair-conflict-before-rule",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,paste-debris@1=repair:1c01bce211d75b6b",
+      "policy": "tp1:u18:any:bidi-controls=reject,paste-debris=repair:842ba8250ac39b95",
       "input": {
         "kind": "str",
         "text": "\u202ea\u200b\u0301"
@@ -2465,7 +2465,7 @@
         "outcome": "refuse",
         "refusal": {
           "at": {
-            "rule": "paste-debris@1",
+            "rule": "paste-debris",
             "stage": "repair"
           },
           "counts": [
@@ -2473,7 +2473,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "paste-debris@1"
+                "rule": "paste-debris"
               }
             }
           ],
@@ -2486,7 +2486,7 @@
             "items": [
               {
                 "at": {
-                  "rule": "paste-debris@1",
+                  "rule": "paste-debris",
                   "stage": "repair"
                 },
                 "location": {
@@ -2505,7 +2505,7 @@
                 "reason": {
                   "cause": "changes_grapheme_segmentation",
                   "kind": "repair_conflict",
-                  "rule": "paste-debris@1"
+                  "rule": "paste-debris"
                 }
               }
             ],
@@ -2517,7 +2517,7 @@
     },
     {
       "id": "tiebreak-bidi-controls-first-of-two",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject:f9db789caf828c29",
+      "policy": "tp1:u18:any:bidi-controls=reject:288d427021c5ae12",
       "input": {
         "kind": "str",
         "text": "x\u202e\u2066"
@@ -2533,7 +2533,7 @@
               "count": 2,
               "subject": {
                 "kind": "rule",
-                "rule": "bidi-controls@1"
+                "rule": "bidi-controls"
               }
             }
           ],
@@ -2573,7 +2573,7 @@
                     "name": "RIGHT-TO-LEFT OVERRIDE",
                     "scalar": 8238
                   },
-                  "rule": "bidi-controls@1"
+                  "rule": "bidi-controls"
                 }
               },
               {
@@ -2599,7 +2599,7 @@
                     "name": "LEFT-TO-RIGHT ISOLATE",
                     "scalar": 8294
                   },
-                  "rule": "bidi-controls@1"
+                  "rule": "bidi-controls"
                 }
               }
             ],
@@ -2611,7 +2611,7 @@
     },
     {
       "id": "tiebreak-cr-over-earlier-paste-debris",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=reject,paste-debris@1=reject:2423f63488e31781",
+      "policy": "tp1:u18:any:cr=reject,paste-debris=reject:8679af4fb6f7703a",
       "input": {
         "kind": "str",
         "text": "\u200ba\r"
@@ -2627,14 +2627,14 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "cr@1"
+                "rule": "cr"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "paste-debris@1"
+                "rule": "paste-debris"
               }
             }
           ],
@@ -2673,7 +2673,7 @@
                     "name": "ZERO WIDTH SPACE",
                     "scalar": 8203
                   },
-                  "rule": "paste-debris@1"
+                  "rule": "paste-debris"
                 }
               },
               {
@@ -2694,7 +2694,7 @@
                     "name": "CARRIAGE RETURN (CR)",
                     "scalar": 13
                   },
-                  "rule": "cr@1"
+                  "rule": "cr"
                 }
               }
             ],
@@ -2706,7 +2706,7 @@
     },
     {
       "id": "tiebreak-styled-alphanumerics-over-private-use",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:private-use@1=reject,styled-alphanumerics@1=reject:23c01bc72f7c4771",
+      "policy": "tp1:u18:any:private-use=reject,styled-alphanumerics=reject:18552aba32622be3",
       "input": {
         "kind": "str",
         "text": "\ue000a\ud835\udc00"
@@ -2722,14 +2722,14 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "styled-alphanumerics@1"
+                "rule": "styled-alphanumerics"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "private-use@1"
+                "rule": "private-use"
               }
             }
           ],
@@ -2767,7 +2767,7 @@
                     "name": "PRIVATE USE",
                     "scalar": 57344
                   },
-                  "rule": "private-use@1"
+                  "rule": "private-use"
                 }
               },
               {
@@ -2789,7 +2789,7 @@
                     "scalar": 119808,
                     "tag": "<font>"
                   },
-                  "rule": "styled-alphanumerics@1"
+                  "rule": "styled-alphanumerics"
                 }
               }
             ],
@@ -2801,7 +2801,7 @@
     },
     {
       "id": "tiebreak-private-use-over-earlier-unassigned",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:private-use@1=reject,unassigned@1=reject:d66bcb8d60ffa41a",
+      "policy": "tp1:u18:any:private-use=reject,unassigned=reject:7965f9b66ef09fb7",
       "input": {
         "kind": "str",
         "text": "\ufdd0a\ue000"
@@ -2817,14 +2817,14 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "private-use@1"
+                "rule": "private-use"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "unassigned@1"
+                "rule": "unassigned"
               }
             }
           ],
@@ -2862,7 +2862,7 @@
                     "name": "NONCHARACTER",
                     "scalar": 64976
                   },
-                  "rule": "unassigned@1"
+                  "rule": "unassigned"
                 }
               },
               {
@@ -2886,7 +2886,7 @@
                     "name": "PRIVATE USE",
                     "scalar": 57344
                   },
-                  "rule": "private-use@1"
+                  "rule": "private-use"
                 }
               }
             ],
@@ -2898,7 +2898,7 @@
     },
     {
       "id": "repertoire-prose-latin-cyrillic-letter",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "p\u0430ypal"
@@ -2959,7 +2959,7 @@
     },
     {
       "id": "repertoire-prose-latin-leading-mark",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "\u0301a"
@@ -2975,7 +2975,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "detached-marks@1"
+                "rule": "detached-marks"
               }
             },
             {
@@ -3015,7 +3015,7 @@
                     "kind": "invalid_mark_sequence",
                     "name": "invalid combining mark sequence"
                   },
-                  "rule": "detached-marks@1"
+                  "rule": "detached-marks"
                 }
               },
               {
@@ -3046,7 +3046,7 @@
     },
     {
       "id": "tiebreak-label-line-breaks-over-repeated-spaces",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4a31b08b1dece53e",
       "input": {
         "kind": "str",
         "text": "a  b\nc"
@@ -3062,14 +3062,14 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "line-breaks@1"
+                "rule": "line-breaks"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "repeated-spaces@1"
+                "rule": "repeated-spaces"
               }
             }
           ],
@@ -3103,7 +3103,7 @@
                     "kind": "repeated_spaces",
                     "name": "repeated spaces"
                   },
-                  "rule": "repeated-spaces@1"
+                  "rule": "repeated-spaces"
                 }
               },
               {
@@ -3124,7 +3124,7 @@
                     "name": "LINE FEED (LF)",
                     "scalar": 10
                   },
-                  "rule": "line-breaks@1"
+                  "rule": "line-breaks"
                 }
               }
             ],
@@ -3136,7 +3136,7 @@
     },
     {
       "id": "paste-debris-non-joiner-after-comma-shortens-cluster",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:detached-marks@1=reject,invisibles@1=reject,paste-debris@1=repair:4f8f7401f699babb",
+      "policy": "tp1:u18:any:detached-marks=reject,invisibles=reject,paste-debris=repair:f25e81f5a2fa39cf",
       "input": {
         "kind": "str",
         "text": "\u0628\u060c\u200c \u0645"
@@ -3163,7 +3163,7 @@
                 7
               ],
               "replacement": "",
-              "rule": "paste-debris@1",
+              "rule": "paste-debris",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -3179,7 +3179,7 @@
     },
     {
       "id": "paste-debris-non-joiner-after-prepend-conflict",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:paste-debris@1=repair:1eef922d7c456d6c",
+      "policy": "tp1:u18:any:paste-debris=repair:faca6de4f5f9252f",
       "input": {
         "kind": "str",
         "text": "\u0600\u200c "
@@ -3188,7 +3188,7 @@
         "outcome": "refuse",
         "refusal": {
           "at": {
-            "rule": "paste-debris@1",
+            "rule": "paste-debris",
             "stage": "repair"
           },
           "counts": [
@@ -3196,7 +3196,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "paste-debris@1"
+                "rule": "paste-debris"
               }
             }
           ],
@@ -3209,7 +3209,7 @@
             "items": [
               {
                 "at": {
-                  "rule": "paste-debris@1",
+                  "rule": "paste-debris",
                   "stage": "repair"
                 },
                 "location": {
@@ -3228,7 +3228,7 @@
                 "reason": {
                   "cause": "changes_grapheme_segmentation",
                   "kind": "repair_conflict",
-                  "rule": "paste-debris@1"
+                  "rule": "paste-debris"
                 }
               }
             ],
@@ -3240,7 +3240,7 @@
     },
     {
       "id": "soft-hyphens-prose-keeps",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:8f9155d3606e6b07",
       "input": {
         "kind": "str",
         "text": "hand\u00adbook"
@@ -3266,7 +3266,7 @@
     },
     {
       "id": "soft-hyphens-label-removes",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:944161533ec860de",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:0e90b2aecf6ea17b",
       "input": {
         "kind": "str",
         "text": "hand\u00adbook"
@@ -3293,7 +3293,7 @@
                 6
               ],
               "replacement": "",
-              "rule": "soft-hyphens@1",
+              "rule": "soft-hyphens",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -3309,7 +3309,7 @@
     },
     {
       "id": "soft-hyphens-label-removes-utf16",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:944161533ec860de",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:0e90b2aecf6ea17b",
       "input": {
         "kind": "utf16_units",
         "units": [
@@ -3346,7 +3346,7 @@
                 6
               ],
               "replacement": "",
-              "rule": "soft-hyphens@1",
+              "rule": "soft-hyphens",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -3362,7 +3362,7 @@
     },
     {
       "id": "soft-hyphens-reject",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:soft-hyphens@1=reject:fb3df823ace99fe8",
+      "policy": "tp1:u18:any:soft-hyphens=reject:4980456152ca0c6b",
       "input": {
         "kind": "str",
         "text": "hand\u00adbook"
@@ -3378,7 +3378,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "soft-hyphens@1"
+                "rule": "soft-hyphens"
               }
             }
           ],
@@ -3417,7 +3417,7 @@
                     "name": "SOFT HYPHEN",
                     "scalar": 173
                   },
-                  "rule": "soft-hyphens@1"
+                  "rule": "soft-hyphens"
                 }
               }
             ],
@@ -3429,7 +3429,7 @@
     },
     {
       "id": "soft-hyphens-and-invisibles-reject-thai",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:invisibles@1=reject,soft-hyphens@1=reject:c912cdd06a5d7a26",
+      "policy": "tp1:u18:any:invisibles=reject,soft-hyphens=reject:c98ff372674d5dff",
       "input": {
         "kind": "str",
         "text": "\u0e01\u00ad\u200b\u0e02"
@@ -3445,14 +3445,14 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "invisibles@1"
+                "rule": "invisibles"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "soft-hyphens@1"
+                "rule": "soft-hyphens"
               }
             }
           ],
@@ -3491,7 +3491,7 @@
                     "name": "SOFT HYPHEN",
                     "scalar": 173
                   },
-                  "rule": "soft-hyphens@1"
+                  "rule": "soft-hyphens"
                 }
               },
               {
@@ -3516,7 +3516,7 @@
                     "name": "ZERO WIDTH SPACE",
                     "scalar": 8203
                   },
-                  "rule": "invisibles@1"
+                  "rule": "invisibles"
                 }
               }
             ],
@@ -3528,7 +3528,7 @@
     },
     {
       "id": "soft-hyphens-prose-thai-zwsp",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:8f9155d3606e6b07",
       "input": {
         "kind": "str",
         "text": "\u0e01\u00ad\u200b\u0e02"
@@ -3555,7 +3555,7 @@
                 8
               ],
               "replacement": "",
-              "rule": "paste-debris@1",
+              "rule": "paste-debris",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -3571,7 +3571,7 @@
     },
     {
       "id": "soft-hyphens-label-thai-zwsp",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:944161533ec860de",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:0e90b2aecf6ea17b",
       "input": {
         "kind": "str",
         "text": "\u0e01\u00ad\u200b\u0e02"
@@ -3598,7 +3598,7 @@
                 5
               ],
               "replacement": "",
-              "rule": "soft-hyphens@1",
+              "rule": "soft-hyphens",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -3614,7 +3614,7 @@
     },
     {
       "id": "pack-typography-prose-latin",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "10\u00a0000\u202f\u20ac, Jean\u2011Pierre, co\u2010op, hand\u00adbook"
@@ -3640,7 +3640,7 @@
     },
     {
       "id": "pack-typography-label-latin",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4a31b08b1dece53e",
       "input": {
         "kind": "str",
         "text": "10\u00a0000\u202f\u20ac, Jean\u2011Pierre, co\u2010op, hand\u00adbook"
@@ -3667,7 +3667,7 @@
                 45
               ],
               "replacement": "",
-              "rule": "soft-hyphens@1",
+              "rule": "soft-hyphens",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -3683,7 +3683,7 @@
                 4
               ],
               "replacement": " ",
-              "rule": "space-variants@1",
+              "rule": "space-variants",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -3702,7 +3702,7 @@
                 10
               ],
               "replacement": " ",
-              "rule": "space-variants@1",
+              "rule": "space-variants",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -3721,7 +3721,7 @@
                 19
               ],
               "replacement": "-",
-              "rule": "hyphen-variants@1",
+              "rule": "hyphen-variants",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -3740,7 +3740,7 @@
                 32
               ],
               "replacement": "-",
-              "rule": "hyphen-variants@1",
+              "rule": "hyphen-variants",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -3759,7 +3759,7 @@
     },
     {
       "id": "label-repeated-spaces-refuse",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4a31b08b1dece53e",
       "input": {
         "kind": "str",
         "text": "a  b"
@@ -3775,7 +3775,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "repeated-spaces@1"
+                "rule": "repeated-spaces"
               }
             }
           ],
@@ -3809,7 +3809,7 @@
                     "kind": "repeated_spaces",
                     "name": "repeated spaces"
                   },
-                  "rule": "repeated-spaces@1"
+                  "rule": "repeated-spaces"
                 }
               }
             ],
@@ -3821,7 +3821,7 @@
     },
     {
       "id": "label-single-space-pass",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4a31b08b1dece53e",
       "input": {
         "kind": "str",
         "text": "a b"
@@ -3847,7 +3847,7 @@
     },
     {
       "id": "tiebreak-line-end-mark-conflict",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "a \u0301"
@@ -3856,7 +3856,7 @@
         "outcome": "refuse",
         "refusal": {
           "at": {
-            "rule": "line-end-whitespace@1",
+            "rule": "line-end-whitespace",
             "stage": "repair"
           },
           "counts": [
@@ -3864,7 +3864,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "line-end-whitespace@1"
+                "rule": "line-end-whitespace"
               }
             }
           ],
@@ -3877,7 +3877,7 @@
             "items": [
               {
                 "at": {
-                  "rule": "line-end-whitespace@1",
+                  "rule": "line-end-whitespace",
                   "stage": "repair"
                 },
                 "location": {
@@ -3896,7 +3896,7 @@
                 "reason": {
                   "cause": "changes_grapheme_segmentation",
                   "kind": "repair_conflict",
-                  "rule": "line-end-whitespace@1"
+                  "rule": "line-end-whitespace"
                 }
               }
             ],
@@ -3908,7 +3908,7 @@
     },
     {
       "id": "tiebreak-rule-before-limit",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,bytes=..0:1ebd981ad79f616c",
+      "policy": "tp1:u18:any:bidi-controls=reject,bytes=..0:6a90ccf918ea837e",
       "input": {
         "kind": "str",
         "text": "a\u202e"
@@ -3924,7 +3924,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "bidi-controls@1"
+                "rule": "bidi-controls"
               }
             }
           ],
@@ -3964,7 +3964,7 @@
                     "name": "RIGHT-TO-LEFT OVERRIDE",
                     "scalar": 8238
                   },
-                  "rule": "bidi-controls@1"
+                  "rule": "bidi-controls"
                 }
               }
             ],
@@ -3976,7 +3976,7 @@
     },
     {
       "id": "tiebreak-multi-limit-repaired-scalars-before-utf16",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,scalars=..2,utf16=..0:1243ca20f7d4a496",
+      "policy": "tp1:u18:any:cr=repair,scalars=..2,utf16=..0:ff190ba3469aa61e",
       "input": {
         "kind": "str",
         "text": "ab\r"
@@ -4057,7 +4057,7 @@
     },
     {
       "id": "tiebreak-multi-limit-bytes-first",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..3,graphemes=..1,scalars=..2,utf16=..2:26c849376b7631ce",
+      "policy": "tp1:u18:any:bytes=..3,graphemes=..1,scalars=..2,utf16=..2:c8d92d324baecb37",
       "input": {
         "kind": "str",
         "text": "e\u0301a"
@@ -4184,7 +4184,7 @@
     },
     {
       "id": "tiebreak-multi-limit-maxima-before-minima",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=2..,graphemes=..0:08e1ae5891dc2aa7",
+      "policy": "tp1:u18:any:bytes=2..,graphemes=..0:934b9c8e559b34b0",
       "input": {
         "kind": "str",
         "text": "a"
@@ -4265,7 +4265,7 @@
     },
     {
       "id": "tiebreak-multi-limit-minima-unit-order",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:graphemes=2..,scalars=2..:e3ba1198ede0d2f1",
+      "policy": "tp1:u18:any:graphemes=2..,scalars=2..:ab88987aa67cd0e2",
       "input": {
         "kind": "str",
         "text": "a"
@@ -4346,7 +4346,7 @@
     },
     {
       "id": "tiebreak-multi-limit-repaired-cr-before-last-letter",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,scalars=..2,utf16=..0:1243ca20f7d4a496",
+      "policy": "tp1:u18:any:cr=repair,scalars=..2,utf16=..0:ff190ba3469aa61e",
       "input": {
         "kind": "str",
         "text": "ab\rc"
@@ -4427,7 +4427,7 @@
     },
     {
       "id": "tiebreak-multi-limit-unchanged-scalars-before-utf16",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,scalars=..2,utf16=..0:1243ca20f7d4a496",
+      "policy": "tp1:u18:any:cr=repair,scalars=..2,utf16=..0:ff190ba3469aa61e",
       "input": {
         "kind": "str",
         "text": "ab\n"
@@ -4508,7 +4508,7 @@
     },
     {
       "id": "tiebreak-multi-limit-repaired-both-zero",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,scalars=..0,utf16=..0:5b8dc95b1479ac1e",
+      "policy": "tp1:u18:any:cr=repair,scalars=..0,utf16=..0:2e5c7a1575a2010d",
       "input": {
         "kind": "str",
         "text": "ab\r"
@@ -4589,7 +4589,7 @@
     },
     {
       "id": "tiebreak-multi-limit-repaired-bytes-before-utf16",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..2,cr@1=repair,utf16=..0:8217b55027b18524",
+      "policy": "tp1:u18:any:bytes=..2,cr=repair,utf16=..0:05da718fdb4fca37",
       "input": {
         "kind": "str",
         "text": "ab\r"
@@ -4670,7 +4670,7 @@
     },
     {
       "id": "limit-max-nofit-multibyte",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..2:8319383d66f93d56",
+      "policy": "tp1:u18:any:bytes=..2:2d74a8e452b38ef5",
       "input": {
         "kind": "str",
         "text": "\ud83d\ude00"
@@ -4728,7 +4728,7 @@
     },
     {
       "id": "limit-max-bytes-one-precomposed",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..1:b019ae60d84f031b",
+      "policy": "tp1:u18:any:bytes=..1:28565adb213d8e85",
       "input": {
         "kind": "str",
         "text": "\u00e9"
@@ -4786,7 +4786,7 @@
     },
     {
       "id": "limit-max-utf16-one-supplementary",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:utf16=..1:3302d85cb05766c2",
+      "policy": "tp1:u18:any:utf16=..1:49746983d3a1c612",
       "input": {
         "kind": "str",
         "text": "\ud83d\ude00"
@@ -4844,7 +4844,7 @@
     },
     {
       "id": "limit-max-scalars-one-decomposed",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:scalars=..1:1833f5db3ecdf8dd",
+      "policy": "tp1:u18:any:scalars=..1:0415b36ad487a83c",
       "input": {
         "kind": "str",
         "text": "e\u0301"
@@ -4902,7 +4902,7 @@
     },
     {
       "id": "limit-max-graphemes-one",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:graphemes=..1:833226c0f61d00a1",
+      "policy": "tp1:u18:any:graphemes=..1:29f3e97114076e06",
       "input": {
         "kind": "str",
         "text": "ab"
@@ -4960,7 +4960,7 @@
     },
     {
       "id": "limit-min-repaired-disjoint-attribution",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=4..,paste-debris@1=repair:7b15ba3044701cfb",
+      "policy": "tp1:u18:any:bytes=4..,paste-debris=repair:cb1710883ff599e3",
       "input": {
         "kind": "str",
         "text": "a\u200bb"
@@ -5018,7 +5018,7 @@
     },
     {
       "id": "variation-sequence-pass-sv-digit-zero",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:8f9155d3606e6b07",
       "input": {
         "kind": "str",
         "text": "0\ufe00"
@@ -5054,7 +5054,7 @@
     },
     {
       "id": "variation-sequence-pass-ivd-cjk",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:8f9155d3606e6b07",
       "input": {
         "kind": "str",
         "text": "\u3402\udb40\udd00"
@@ -5090,7 +5090,7 @@
     },
     {
       "id": "variation-sequence-pass-sv-punct-quote",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:8f9155d3606e6b07",
       "input": {
         "kind": "str",
         "text": "\u2018\ufe00"
@@ -5126,7 +5126,7 @@
     },
     {
       "id": "variation-sequence-pass-sv-mongolian",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:8f9155d3606e6b07",
       "input": {
         "kind": "str",
         "text": "\u1820\u180b"
@@ -5162,7 +5162,7 @@
     },
     {
       "id": "variation-sequence-refuse-unregistered",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:8f9155d3606e6b07",
       "input": {
         "kind": "str",
         "text": "A\ufe00"
@@ -5178,7 +5178,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "invisibles@1"
+                "rule": "invisibles"
               }
             }
           ],
@@ -5217,7 +5217,7 @@
                     "name": "VARIATION SELECTOR-1",
                     "scalar": 65024
                   },
-                  "rule": "invisibles@1"
+                  "rule": "invisibles"
                 }
               }
             ],
@@ -5229,7 +5229,7 @@
     },
     {
       "id": "edition-unassigned-u088f-assigned-in-17",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:unassigned@1=reject:a3915382c433a90a",
+      "policy": "tp1:u18:any:unassigned=reject:626d1dcacdc326ab",
       "input": {
         "kind": "str",
         "text": "\u0628\u088f"
@@ -5255,7 +5255,7 @@
     },
     {
       "id": "edition-unassigned-u0b53-assigned-in-18",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:unassigned@1=reject:a3915382c433a90a",
+      "policy": "tp1:u18:any:unassigned=reject:626d1dcacdc326ab",
       "input": {
         "kind": "str",
         "text": "\u0b15\u0b53"
@@ -5281,7 +5281,7 @@
     },
     {
       "id": "edition-unassigned-letter-assigned-in-18-beside-repair",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:space-variants@1=repair,unassigned@1=reject:60e3ce901e3c874f",
+      "policy": "tp1:u18:any:space-variants=repair,unassigned=reject:c559a41717c93881",
       "input": {
         "kind": "str",
         "text": "\ua7dd\u00a0x"
@@ -5308,7 +5308,7 @@
                 5
               ],
               "replacement": " ",
-              "rule": "space-variants@1",
+              "rule": "space-variants",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -5327,7 +5327,7 @@
     },
     {
       "id": "edition-detached-marks-mark-assigned-in-18",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:detached-marks@1=reject:901d3b7f047279ea",
+      "policy": "tp1:u18:any:detached-marks=reject:21a4fa5ce62a4c82",
       "input": {
         "kind": "str",
         "text": "\u0b53"
@@ -5343,7 +5343,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "detached-marks@1"
+                "rule": "detached-marks"
               }
             }
           ],
@@ -5377,7 +5377,7 @@
                     "kind": "invalid_mark_sequence",
                     "name": "invalid combining mark sequence"
                   },
-                  "rule": "detached-marks@1"
+                  "rule": "detached-marks"
                 }
               }
             ],
@@ -5389,7 +5389,7 @@
     },
     {
       "id": "edition-graphemes-mark-assigned-in-18",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:graphemes=..1:833226c0f61d00a1",
+      "policy": "tp1:u18:any:graphemes=..1:29f3e97114076e06",
       "input": {
         "kind": "str",
         "text": "\u0b15\u0b53"
@@ -5415,7 +5415,7 @@
     },
     {
       "id": "direction-marks-label-name-final-refuse",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:f0f15737491b8b1e",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:72691fdfd77ed12b",
       "input": {
         "kind": "str",
         "text": "\u05d3\u05d5\u05d3\u200f"
@@ -5431,7 +5431,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "direction-marks@1"
+                "rule": "direction-marks"
               }
             }
           ],
@@ -5471,7 +5471,7 @@
                     "name": "RIGHT-TO-LEFT MARK",
                     "scalar": 8207
                   },
-                  "rule": "direction-marks@1"
+                  "rule": "direction-marks"
                 }
               }
             ],
@@ -5483,7 +5483,7 @@
     },
     {
       "id": "direction-marks-label-name-final-repair",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=repair,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:5d9bb14421c42ecf",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=repair,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:e12e73176d5d0e4d",
       "input": {
         "kind": "str",
         "text": "\u05d3\u05d5\u05d3\u200f"
@@ -5510,7 +5510,7 @@
                 9
               ],
               "replacement": "",
-              "rule": "direction-marks@1",
+              "rule": "direction-marks",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -5526,7 +5526,7 @@
     },
     {
       "id": "direction-marks-label-inside-repair",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=repair,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:5d9bb14421c42ecf",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=repair,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:e12e73176d5d0e4d",
       "input": {
         "kind": "str",
         "text": "\u0635\u0648\u0631\u0629 photo.png\u200fx.exe"
@@ -5553,7 +5553,7 @@
                 21
               ],
               "replacement": "",
-              "rule": "direction-marks@1",
+              "rule": "direction-marks",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -5569,7 +5569,7 @@
     },
     {
       "id": "direction-marks-source-leading-refuse",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank-substitutes=reject,bom=strip,direction-marks=reject,invisibles=reject,nonstandard-separators=reject,object-replacements=reject,soft-hyphens=reject,source-controls=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:d14dc3ba7fa60d80",
       "input": {
         "kind": "str",
         "text": "\u200f// note\nx = 1\n"
@@ -5585,7 +5585,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "direction-marks@1"
+                "rule": "direction-marks"
               }
             }
           ],
@@ -5625,7 +5625,7 @@
                     "name": "RIGHT-TO-LEFT MARK",
                     "scalar": 8207
                   },
-                  "rule": "direction-marks@1"
+                  "rule": "direction-marks"
                 }
               }
             ],
@@ -5637,7 +5637,7 @@
     },
     {
       "id": "direction-marks-prose-inside-pass",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:8f9155d3606e6b07",
       "input": {
         "kind": "str",
         "text": "\u0635\u0648\u0631\u0629 photo.png\u200fx.exe"
@@ -5663,7 +5663,7 @@
     },
     {
       "id": "bidi-controls-pass-a-direction-mark",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,invisibles@1=reject:ebe5ebc8f098a8a9",
+      "policy": "tp1:u18:any:bidi-controls=reject,invisibles=reject:dbaea774342265d5",
       "input": {
         "kind": "str",
         "text": "a\u200fb\u061c"
@@ -5689,7 +5689,7 @@
     },
     {
       "id": "tag-payloads-language-tag-refuse",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:tag-payloads@1=reject:e7d25f7b1bf1565c",
+      "policy": "tp1:u18:any:tag-payloads=reject:04ea6f27ccc02c99",
       "input": {
         "kind": "str",
         "text": "x\udb40\udc01\udb40\udc6a\udb40\udc61"
@@ -5705,7 +5705,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "tag-payloads@1"
+                "rule": "tag-payloads"
               }
             }
           ],
@@ -5739,7 +5739,7 @@
                     "kind": "tag_payload",
                     "name": "tag payload"
                   },
-                  "rule": "tag-payloads@1"
+                  "rule": "tag-payloads"
                 }
               }
             ],
@@ -5751,7 +5751,7 @@
     },
     {
       "id": "blank-substitutes-label-braille-pass",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:944161533ec860de",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:0e90b2aecf6ea17b",
       "input": {
         "kind": "str",
         "text": "\u2813\u2811\u2800\u283a"
@@ -5777,7 +5777,7 @@
     },
     {
       "id": "blank-substitutes-label-latin-refuse",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:944161533ec860de",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:0e90b2aecf6ea17b",
       "input": {
         "kind": "str",
         "text": "a\u2800b"
@@ -5793,7 +5793,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "blank-substitutes@1"
+                "rule": "blank-substitutes"
               }
             }
           ],
@@ -5829,7 +5829,7 @@
                     "name": "BRAILLE PATTERN BLANK",
                     "scalar": 10240
                   },
-                  "rule": "blank-substitutes@1"
+                  "rule": "blank-substitutes"
                 }
               }
             ],
@@ -5841,7 +5841,7 @@
     },
     {
       "id": "object-replacements-prose-refuse",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:8f9155d3606e6b07",
       "input": {
         "kind": "str",
         "text": "See \ufffc here"
@@ -5857,7 +5857,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "object-replacements@1"
+                "rule": "object-replacements"
               }
             }
           ],
@@ -5893,7 +5893,7 @@
                     "name": "OBJECT REPLACEMENT CHARACTER",
                     "scalar": 65532
                   },
-                  "rule": "object-replacements@1"
+                  "rule": "object-replacements"
                 }
               }
             ],
@@ -5905,7 +5905,7 @@
     },
     {
       "id": "replacement-characters-prose-refuse",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:e50d92423aff4c66",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject:2da6b50a338ec3af",
       "input": {
         "kind": "str",
         "text": "caf\ufffd"
@@ -5921,7 +5921,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "replacement-characters@1"
+                "rule": "replacement-characters"
               }
             }
           ],
@@ -5957,7 +5957,7 @@
                     "name": "REPLACEMENT CHARACTER",
                     "scalar": 65533
                   },
-                  "rule": "replacement-characters@1"
+                  "rule": "replacement-characters"
                 }
               }
             ],
@@ -5969,7 +5969,7 @@
     },
     {
       "id": "width-forms-refuse-keep-ideographic-space",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:width-forms@1=reject:24a8c05166bc7218",
+      "policy": "tp1:u18:any:width-forms=reject:e809ae46974a12dc",
       "input": {
         "kind": "str",
         "text": "\u5c71\u7530\u3000\uff21"
@@ -5985,7 +5985,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "width-forms@1"
+                "rule": "width-forms"
               }
             }
           ],
@@ -6021,7 +6021,7 @@
                     "name": "FULLWIDTH LATIN CAPITAL LETTER A",
                     "scalar": 65313
                   },
-                  "rule": "width-forms@1"
+                  "rule": "width-forms"
                 }
               }
             ],
@@ -6033,7 +6033,7 @@
     },
     {
       "id": "controls-except-tab-lf-lone-cr",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:controls-except-tab-lf@1=reject:3a5fb33e69877bda",
+      "policy": "tp1:u18:any:controls-except-tab-lf=reject:6e395a3956b9fe1f",
       "input": {
         "kind": "str",
         "text": "a\tb\r\nc\rd\u001b"
@@ -6049,7 +6049,7 @@
               "count": 2,
               "subject": {
                 "kind": "rule",
-                "rule": "controls-except-tab-lf@1"
+                "rule": "controls-except-tab-lf"
               }
             }
           ],
@@ -6088,7 +6088,7 @@
                     "name": "CARRIAGE RETURN (CR)",
                     "scalar": 13
                   },
-                  "rule": "controls-except-tab-lf@1"
+                  "rule": "controls-except-tab-lf"
                 }
               },
               {
@@ -6112,7 +6112,7 @@
                     "name": "ESCAPE",
                     "scalar": 27
                   },
-                  "rule": "controls-except-tab-lf@1"
+                  "rule": "controls-except-tab-lf"
                 }
               }
             ],
@@ -6124,7 +6124,7 @@
     },
     {
       "id": "source-keeps-the-literal-text",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank-substitutes=reject,bom=strip,direction-marks=reject,invisibles=reject,nonstandard-separators=reject,object-replacements=reject,soft-hyphens=reject,source-controls=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:d14dc3ba7fa60d80",
       "input": {
         "kind": "str",
         "text": "fn f() {\r\n\tlet s = \"\u05e9\";  \r\n}\n"
@@ -6150,7 +6150,7 @@
     },
     {
       "id": "source-reads-a-file-signature",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank-substitutes=reject,bom=strip,direction-marks=reject,invisibles=reject,nonstandard-separators=reject,object-replacements=reject,soft-hyphens=reject,source-controls=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:d14dc3ba7fa60d80",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -6189,7 +6189,7 @@
     },
     {
       "id": "source-refuses-a-signature-before-shebang",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank-substitutes=reject,bom=strip,direction-marks=reject,invisibles=reject,nonstandard-separators=reject,object-replacements=reject,soft-hyphens=reject,source-controls=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:d14dc3ba7fa60d80",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -6219,7 +6219,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "invisibles@1"
+                "rule": "invisibles"
               }
             }
           ],
@@ -6258,7 +6258,7 @@
                     "name": "ZERO WIDTH NO-BREAK SPACE",
                     "scalar": 65279
                   },
-                  "rule": "invisibles@1"
+                  "rule": "invisibles"
                 }
               }
             ],
@@ -6270,7 +6270,7 @@
     },
     {
       "id": "source-passes-a-page-break-line",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank-substitutes=reject,bom=strip,direction-marks=reject,invisibles=reject,nonstandard-separators=reject,object-replacements=reject,soft-hyphens=reject,source-controls=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:d14dc3ba7fa60d80",
       "input": {
         "kind": "str",
         "text": "a\n\f\nb\n"
@@ -6296,7 +6296,7 @@
     },
     {
       "id": "source-refuses-trojan-source",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank-substitutes=reject,bom=strip,direction-marks=reject,invisibles=reject,nonstandard-separators=reject,object-replacements=reject,soft-hyphens=reject,source-controls=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:d14dc3ba7fa60d80",
       "input": {
         "kind": "str",
         "text": "/* \u202e } if (admin) */"
@@ -6312,14 +6312,14 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "bidi-controls@1"
+                "rule": "bidi-controls"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "invisibles@1"
+                "rule": "invisibles"
               }
             }
           ],
@@ -6359,7 +6359,7 @@
                     "name": "RIGHT-TO-LEFT OVERRIDE",
                     "scalar": 8238
                   },
-                  "rule": "bidi-controls@1"
+                  "rule": "bidi-controls"
                 }
               },
               {
@@ -6385,7 +6385,7 @@
                     "name": "RIGHT-TO-LEFT OVERRIDE",
                     "scalar": 8238
                   },
-                  "rule": "invisibles@1"
+                  "rule": "invisibles"
                 }
               }
             ],
@@ -6397,7 +6397,7 @@
     },
     {
       "id": "source-refuses-hidden-text",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0e6aaa61124fb07e",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank-substitutes=reject,bom=strip,direction-marks=reject,invisibles=reject,nonstandard-separators=reject,object-replacements=reject,soft-hyphens=reject,source-controls=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:d14dc3ba7fa60d80",
       "input": {
         "kind": "str",
         "text": "a\u00adb\u200fc\u2028d\u2800e\ufffcf\ufffeg\rh"
@@ -6413,49 +6413,49 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "direction-marks@1"
+                "rule": "direction-marks"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "unassigned@1"
+                "rule": "unassigned"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "object-replacements@1"
+                "rule": "object-replacements"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "soft-hyphens@1"
+                "rule": "soft-hyphens"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "nonstandard-separators@1"
+                "rule": "nonstandard-separators"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "blank-substitutes@1"
+                "rule": "blank-substitutes"
               }
             },
             {
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "source-controls@1"
+                "rule": "source-controls"
               }
             }
           ],
@@ -6494,7 +6494,7 @@
                     "name": "SOFT HYPHEN",
                     "scalar": 173
                   },
-                  "rule": "soft-hyphens@1"
+                  "rule": "soft-hyphens"
                 }
               },
               {
@@ -6520,7 +6520,7 @@
                     "name": "RIGHT-TO-LEFT MARK",
                     "scalar": 8207
                   },
-                  "rule": "direction-marks@1"
+                  "rule": "direction-marks"
                 }
               },
               {
@@ -6544,7 +6544,7 @@
                     "name": "LINE SEPARATOR",
                     "scalar": 8232
                   },
-                  "rule": "nonstandard-separators@1"
+                  "rule": "nonstandard-separators"
                 }
               },
               {
@@ -6566,7 +6566,7 @@
                     "name": "BRAILLE PATTERN BLANK",
                     "scalar": 10240
                   },
-                  "rule": "blank-substitutes@1"
+                  "rule": "blank-substitutes"
                 }
               },
               {
@@ -6588,7 +6588,7 @@
                     "name": "OBJECT REPLACEMENT CHARACTER",
                     "scalar": 65532
                   },
-                  "rule": "object-replacements@1"
+                  "rule": "object-replacements"
                 }
               },
               {
@@ -6612,7 +6612,7 @@
                     "name": "NONCHARACTER",
                     "scalar": 65534
                   },
-                  "rule": "unassigned@1"
+                  "rule": "unassigned"
                 }
               },
               {
@@ -6637,7 +6637,7 @@
                     "name": "CARRIAGE RETURN (CR)",
                     "scalar": 13
                   },
-                  "rule": "source-controls@1"
+                  "rule": "source-controls"
                 }
               }
             ],
@@ -6649,7 +6649,7 @@
     },
     {
       "id": "label-folds-an-ideographic-space-outside-cjk-text",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:944161533ec860de",
+      "policy": "tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:0e90b2aecf6ea17b",
       "input": {
         "kind": "str",
         "text": "John\u3000Smith \u7530\u4e2d\u3000\u592a\u90ce"
@@ -6676,7 +6676,7 @@
                 7
               ],
               "replacement": " ",
-              "rule": "space-variants@1",
+              "rule": "space-variants",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -6695,7 +6695,7 @@
     },
     {
       "id": "detached-marks-pass-over-tag-characters",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:detached-marks@1=reject:901d3b7f047279ea",
+      "policy": "tp1:u18:any:detached-marks=reject:21a4fa5ce62a4c82",
       "input": {
         "kind": "str",
         "text": "noon!\udb40\udc68\udb40\udc69"
@@ -6721,7 +6721,7 @@
     },
     {
       "id": "repertoire-unsupported-spelling",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "\u1ecd\u0301"
@@ -6781,7 +6781,7 @@
     },
     {
       "id": "repertoire-outside-letter-with-its-marks",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "a\u0645\u064e"
@@ -6842,7 +6842,7 @@
     },
     {
       "id": "repertoire-cjk-width-forms-pass",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:east-asian-text@1+latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:d1c5649eb40d1ef3",
+      "policy": "tp1:u18:east-asian-text+latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4659335e3dd0130e",
       "input": {
         "kind": "str",
         "text": "\uff11\uff10\u6642\uff5e\uff11\uff12\u6642 \uff94\uff8f\uff80\uff9e"
@@ -6868,7 +6868,7 @@
     },
     {
       "id": "repertoire-cyrillic-russian-stress-pass",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:cyrillic-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:e372f50157d208a5",
+      "policy": "tp1:u18:cyrillic-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:40731fc6422b121e",
       "input": {
         "kind": "str",
         "text": "\u0437\u0430\u0301\u043c\u043e\u043a"
@@ -6894,7 +6894,7 @@
     },
     {
       "id": "repertoire-greek-polytonic-pass",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:greek-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:7e45cabfbaae8144",
+      "policy": "tp1:u18:greek-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:982735d551b5e3b0",
       "input": {
         "kind": "str",
         "text": "\u1f00\u03bd\u03b8\u03c1\u03c9\u03c0\u03bf\u03c2"
@@ -6922,7 +6922,7 @@
   "equivalence_pairs": [
     {
       "id": "equiv-paste-debris-zwsp-prose",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "first": {
         "kind": "str",
         "text": "a\u200bb"
@@ -6935,7 +6935,7 @@
     },
     {
       "id": "equiv-paste-debris-zwsp-label",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4a31b08b1dece53e",
       "first": {
         "kind": "str",
         "text": "a\u200bb"
@@ -6948,7 +6948,7 @@
     },
     {
       "id": "equiv-nfc-label",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4a31b08b1dece53e",
       "first": {
         "kind": "str",
         "text": "caf\u00e9"
@@ -6961,7 +6961,7 @@
     },
     {
       "id": "equiv-nfc-prose",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "first": {
         "kind": "str",
         "text": "caf\u00e9"
@@ -6974,7 +6974,7 @@
     },
     {
       "id": "equiv-hyphen-variants-label",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4a31b08b1dece53e",
       "first": {
         "kind": "str",
         "text": "a\u2011b"
@@ -6987,7 +6987,7 @@
     },
     {
       "id": "distinct-hyphen-variants-prose",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:cfecf12e469cda6d",
+      "policy": "tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:8f9155d3606e6b07",
       "first": {
         "kind": "str",
         "text": "a\u2011b"
@@ -7000,7 +7000,7 @@
     },
     {
       "id": "distinct-hyphen-variants-prose-latin",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "first": {
         "kind": "str",
         "text": "a\u2011b"
@@ -7013,7 +7013,7 @@
     },
     {
       "id": "equiv-label-edge-ws-and-space-variants",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4a31b08b1dece53e",
       "first": {
         "kind": "str",
         "text": "\t a\u00a0b\r\n"
@@ -7026,7 +7026,7 @@
     },
     {
       "id": "distinct-label-interior-space",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:71839f4989930c6a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject:4a31b08b1dece53e",
       "first": {
         "kind": "str",
         "text": "a b"
@@ -7039,7 +7039,7 @@
     },
     {
       "id": "equiv-prose-crlf-vs-lf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "first": {
         "kind": "str",
         "text": "a\r\nb"
@@ -7052,7 +7052,7 @@
     },
     {
       "id": "distinct-prose-crlf-vs-cr-zwsp-lf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "first": {
         "kind": "str",
         "text": "a\r\nb"
@@ -7065,7 +7065,7 @@
     },
     {
       "id": "equiv-prose-cr-zwsp-lf-vs-lf-lf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "first": {
         "kind": "str",
         "text": "a\r\u200b\nb"
@@ -7078,7 +7078,7 @@
     },
     {
       "id": "equiv-prose-cr-space-lf-vs-lf-lf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "first": {
         "kind": "str",
         "text": "a\r \nb"
@@ -7091,7 +7091,7 @@
     },
     {
       "id": "distinct-prose-cr-space-lf-vs-crlf",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "first": {
         "kind": "str",
         "text": "a\r \nb"
@@ -7104,7 +7104,7 @@
     },
     {
       "id": "distinct-prose-leading-space",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "first": {
         "kind": "str",
         "text": " a"
@@ -7117,7 +7117,7 @@
     },
     {
       "id": "distinct-prose-double-space",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "first": {
         "kind": "str",
         "text": "a  b"
@@ -7132,7 +7132,7 @@
   "reentry_cases": [
     {
       "id": "reentry-non-idempotent-line-end-whitespace",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:line-end-whitespace@1=repair:5bcbac80624476af",
+      "policy": "tp1:u18:any:line-end-whitespace=repair:ab46dd434429b579",
       "input": {
         "kind": "str",
         "text": "a \u0301 \n"
@@ -7159,7 +7159,7 @@
                 5
               ],
               "replacement": "",
-              "rule": "line-end-whitespace@1",
+              "rule": "line-end-whitespace",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -7176,7 +7176,7 @@
         "outcome": "refuse",
         "refusal": {
           "at": {
-            "rule": "line-end-whitespace@1",
+            "rule": "line-end-whitespace",
             "stage": "repair"
           },
           "counts": [
@@ -7184,7 +7184,7 @@
               "count": 1,
               "subject": {
                 "kind": "rule",
-                "rule": "line-end-whitespace@1"
+                "rule": "line-end-whitespace"
               }
             }
           ],
@@ -7197,7 +7197,7 @@
             "items": [
               {
                 "at": {
-                  "rule": "line-end-whitespace@1",
+                  "rule": "line-end-whitespace",
                   "stage": "repair"
                 },
                 "location": {
@@ -7216,7 +7216,7 @@
                 "reason": {
                   "cause": "changes_grapheme_segmentation",
                   "kind": "repair_conflict",
-                  "rule": "line-end-whitespace@1"
+                  "rule": "line-end-whitespace"
                 }
               }
             ],
@@ -7228,7 +7228,7 @@
     },
     {
       "id": "reentry-idempotent-prose-latin",
-      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,tag-payloads@1=reject,unassigned@1=reject:0895372965ac311a",
+      "policy": "tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,tag-payloads=reject,unassigned=reject:82ca0071d3292dd2",
       "input": {
         "kind": "str",
         "text": "a\u00a0\r \u202f\r\n"
@@ -7255,7 +7255,7 @@
                 4
               ],
               "replacement": "\n",
-              "rule": "cr@1",
+              "rule": "cr",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -7274,7 +7274,7 @@
                 10
               ],
               "replacement": "\n",
-              "rule": "cr@1",
+              "rule": "cr",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -7293,7 +7293,7 @@
                 3
               ],
               "replacement": "",
-              "rule": "line-end-whitespace@1",
+              "rule": "line-end-whitespace",
               "source": {
                 "kind": "exact",
                 "span": [
@@ -7309,7 +7309,7 @@
                 8
               ],
               "replacement": "",
-              "rule": "line-end-whitespace@1",
+              "rule": "line-end-whitespace",
               "source": {
                 "kind": "exact",
                 "span": [

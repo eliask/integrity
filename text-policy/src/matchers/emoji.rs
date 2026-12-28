@@ -1,4 +1,4 @@
-//! `emoji@1`, and the emoji sequences that `invisibles@1` passes.
+//! `emoji`, and the emoji sequences that `invisibles` passes.
 
 use std::ops::Range;
 
@@ -23,11 +23,11 @@ pub(super) fn advance(
     let accepted = next
         .facts()
         .intersects(if is_root { SINGLE } else { MULTI });
-    // Stop reading at prefixes that cannot reach a spelling accepted by emoji@1.
+    // Stop reading at prefixes that cannot reach a spelling accepted by emoji.
     (accepted || next.continuation_facts().intersects(MULTI)).then_some((next, accepted))
 }
 
-/// Trigger predicate for `emoji@1` (can start at position 0 or mid-cluster inside `longest`).
+/// Trigger predicate for `emoji` (can start at position 0 or mid-cluster inside `longest`).
 #[inline]
 pub(crate) fn emoji_trigger(edition: Edition, scalar: char, _facts: ScalarFacts) -> bool {
     edition.unicode().is_emoji_starter(scalar)
@@ -93,7 +93,7 @@ impl ListedClusterTracker {
     }
 }
 
-/// Resumable `RuleMachine` for `emoji@1`.
+/// Resumable `RuleMachine` for `emoji`.
 ///
 /// Requires `facts.is_cluster_start` to be populated by the driver.
 pub(crate) struct EmojiMachine {

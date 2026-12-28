@@ -1,4 +1,4 @@
-//! `review@1`: which parts of a text deserve a reader's attention, with no policy and no repairs.
+//! `review`: which parts of a text deserve a reader's attention, with no policy and no repairs.
 //!
 //! [`review`] runs a fixed set of rule matchers and one scan of scalar facts over the strictly
 //! decoded original, classifies every match in its context, groups the matches into locations
@@ -25,8 +25,8 @@
 //! PATTERN BLANK, U+FFFC OBJECT REPLACEMENT CHARACTER, controls, TAB and a leading U+FEFF are
 //! classified from their scalar facts and context by [`ReviewStream`], whichever
 //! rule matched them, if any. The catalogue is moving these scalars between rules
-//! (`direction-marks@1`, `blank-substitutes@1`, `object-replacements@1` split out of
-//! `bidi-controls@1` and `invisibles@1`), and this classification must not change when a rule ID
+//! (`direction-marks`, `blank-substitutes`, `object-replacements` split out of
+//! `bidi-controls` and `invisibles`), and this classification must not change when a rule ID
 //! does. The other reasons come from the rules in [`RULES`], whose matchers define the contexts
 //! (exemptions for real writing systems, emoji and registered variation sequences).
 
@@ -52,7 +52,7 @@ pub use stream::ReviewStream;
 
 /// The classification this module implements. A change to which findings warrant attention
 /// changes this ID.
-pub const CLASSIFICATION: &str = "review@1";
+pub const CLASSIFICATION: &str = "review";
 
 /// Locations a review keeps by default.
 pub const DEFAULT_SHOWN: usize = 64;
@@ -76,38 +76,38 @@ const ODD_LETTERS_KEPT: usize = 8;
 /// Characters looked past on each side of a non-joiner to find the letter beside it.
 const NON_JOINER_REACH: usize = 4;
 
-/// The rules a review runs, in catalogue order. `controls@1`, `controls-except-tab-lf@1`,
-/// `controls-except-lf@1`, `source-controls@1` and `line-breaks@1` are left out: controls, TAB
-/// and line feeds come from the scan of scalar facts, which also classifies what `direction-marks@1`,
-/// `object-replacements@1`, `replacement-characters@1` and `blank-substitutes@1` match; those
+/// The rules a review runs, in catalogue order. `controls`, `controls-except-tab-lf`,
+/// `controls-except-lf`, `source-controls` and `line-breaks` are left out: controls, TAB
+/// and line feeds come from the scan of scalar facts, which also classifies what `direction-marks`,
+/// `object-replacements`, `replacement-characters` and `blank-substitutes` match; those
 /// four run so that a review counts their matches.
 pub const RULES: [RuleId; 26] = [
-    RuleId::TAG_PAYLOADS_V1,
-    RuleId::EMOJI_V1,
-    RuleId::BIDI_CONTROLS_V1,
-    RuleId::DIRECTION_MARKS_V1,
-    RuleId::INVISIBLES_V1,
-    RuleId::STYLED_ALPHANUMERICS_V1,
-    RuleId::PRIVATE_USE_V1,
-    RuleId::UNASSIGNED_V1,
-    RuleId::OBJECT_REPLACEMENTS_V1,
-    RuleId::NON_NFC_V1,
-    RuleId::CR_V1,
-    RuleId::PASTE_DEBRIS_V1,
-    RuleId::SPACE_VARIANTS_V1,
-    RuleId::HYPHEN_VARIANTS_V1,
-    RuleId::SOFT_HYPHENS_V1,
-    RuleId::NONSTANDARD_SEPARATORS_V1,
-    RuleId::LINE_END_WHITESPACE_V1,
-    RuleId::OUTER_WHITESPACE_V1,
-    RuleId::REPEATED_SPACES_V1,
-    RuleId::DETACHED_MARKS_V1,
-    RuleId::EXCESSIVE_MARKS_V1,
-    RuleId::BLANK_V1,
-    RuleId::BLANK_SUBSTITUTES_V1,
-    RuleId::MIXED_SCRIPT_WORDS_V1,
-    RuleId::WORD_JOINERS_V1,
-    RuleId::REPLACEMENT_CHARACTERS_V1,
+    RuleId::TAG_PAYLOADS,
+    RuleId::EMOJI,
+    RuleId::BIDI_CONTROLS,
+    RuleId::DIRECTION_MARKS,
+    RuleId::INVISIBLES,
+    RuleId::STYLED_ALPHANUMERICS,
+    RuleId::PRIVATE_USE,
+    RuleId::UNASSIGNED,
+    RuleId::OBJECT_REPLACEMENTS,
+    RuleId::NON_NFC,
+    RuleId::CR,
+    RuleId::PASTE_DEBRIS,
+    RuleId::SPACE_VARIANTS,
+    RuleId::HYPHEN_VARIANTS,
+    RuleId::SOFT_HYPHENS,
+    RuleId::NONSTANDARD_SEPARATORS,
+    RuleId::LINE_END_WHITESPACE,
+    RuleId::OUTER_WHITESPACE,
+    RuleId::REPEATED_SPACES,
+    RuleId::DETACHED_MARKS,
+    RuleId::EXCESSIVE_MARKS,
+    RuleId::BLANK,
+    RuleId::BLANK_SUBSTITUTES,
+    RuleId::MIXED_SCRIPT_WORDS,
+    RuleId::WORD_JOINERS,
+    RuleId::REPLACEMENT_CHARACTERS,
 ];
 
 /// The source index of the scan of scalar facts, after the rules.
@@ -222,7 +222,7 @@ macro_rules! reasons {
                 }
             }
 
-            /// Stable identifier, such as `direction-override`.
+            /// Stable identifier, such as `review:direction-override`.
             pub const fn id(self) -> &'static str {
                 match self {
                     $(Self::$variant => $id,)*
@@ -240,49 +240,49 @@ macro_rules! reasons {
 }
 
 reasons! {
-    DirectionOverride => DirectionAndControls, "direction-override", "Direction override";
-    DirectionEmbedding => DirectionAndControls, "direction-embedding", "Direction embedding";
-    DirectionIsolate => DirectionAndControls, "direction-isolate", "Direction isolate";
-    DirectionTerminator => DirectionAndControls, "direction-terminator", "End of direction formatting";
-    Escape => DirectionAndControls, "escape", "Escape character";
-    LoneCarriageReturn => DirectionAndControls, "lone-carriage-return", "Carriage return without a line feed";
-    Control => DirectionAndControls, "control", "Control character";
-    C1Control => DirectionAndControls, "c1-control", "C1 control character";
-    TagPayload => HiddenContent, "tag-payload", "Hidden tag characters";
-    VariationSelectors => HiddenContent, "variation-selectors", "Unexplained variation selectors";
-    Joiner => HiddenContent, "joiner", "Unjustified joiner";
-    UnresolvedSpelling => HiddenContent, "unresolved-spelling", "Spelling with an unresolved joiner";
-    ByteOrderMarkInText => HiddenContent, "byte-order-mark-in-text", "Byte-order mark inside text";
-    ZeroWidthSpace => HiddenContent, "zero-width-space", "Hidden spacing";
-    Invisible => HiddenContent, "invisible", "Invisible character";
-    MixedScriptWord => DeceptiveSpelling, "mixed-script-word", "Mixed-script word";
-    DirectionMarkInWord => DeceptiveSpelling, "direction-mark-in-word", "Direction mark between letters or digits";
-    StyledLetter => DeceptiveSpelling, "styled-letter", "Styled lookalike";
-    BlankSubstitute => DeceptiveSpelling, "blank-substitute", "Blank substitute";
-    ObjectPlaceholder => DeceptiveSpelling, "object-placeholder", "Object placeholder";
-    DetachedMark => UnusualText, "detached-mark", "Detached combining mark";
-    ExcessiveMarks => UnusualText, "excessive-marks", "Excessive combining marks";
-    Unassigned => UnusualText, "unassigned", "Unassigned character";
-    ReplacementCharacter => UnusualText, "replacement-character", "Replacement character";
-    Separator => UnusualText, "separator", "Nonstandard separator";
-    BomBeforeShebang => UnusualText, "bom-before-shebang", "Byte-order mark before #!";
-    DirectionMark => Typography, "direction-mark", "Direction mark";
-    Typography => Typography, "typography", "Compatibility character";
-    Emoji => Typography, "emoji", "Emoji";
-    BoundaryNonJoiner => Typography, "boundary-non-joiner", "Non-joiner at a word boundary";
-    NotNfc => Typography, "not-nfc", "Not in NFC";
-    PrivateUse => Typography, "private-use", "Private-use character";
-    SpaceVariant => Typography, "space-variant", "Space variant";
-    HyphenVariant => Typography, "hyphen-variant", "Hyphen variant";
-    SoftHyphen => Typography, "soft-hyphen", "Soft hyphen";
-    WordJoiner => Typography, "word-joiner", "Word joiner";
-    Tab => Layout, "tab", "Tab";
-    LineEnding => Layout, "line-ending", "CRLF line ending";
-    RepeatedSpaces => Layout, "repeated-spaces", "Repeated spaces";
-    OuterWhitespace => Layout, "outer-whitespace", "Outer whitespace";
-    LineEndWhitespace => Layout, "line-end-whitespace", "Line-end whitespace";
-    BlankText => Layout, "blank-text", "Blank text";
-    FileSignature => Layout, "file-signature", "File signature";
+    DirectionOverride => DirectionAndControls, "review:direction-override", "Direction override";
+    DirectionEmbedding => DirectionAndControls, "review:direction-embedding", "Direction embedding";
+    DirectionIsolate => DirectionAndControls, "review:direction-isolate", "Direction isolate";
+    DirectionTerminator => DirectionAndControls, "review:direction-terminator", "End of direction formatting";
+    Escape => DirectionAndControls, "review:escape", "Escape character";
+    LoneCarriageReturn => DirectionAndControls, "review:lone-carriage-return", "Carriage return without a line feed";
+    Control => DirectionAndControls, "review:control", "Control character";
+    C1Control => DirectionAndControls, "review:c1-control", "C1 control character";
+    TagPayload => HiddenContent, "review:tag-payload", "Hidden tag characters";
+    VariationSelectors => HiddenContent, "review:variation-selectors", "Unexplained variation selectors";
+    Joiner => HiddenContent, "review:joiner", "Unjustified joiner";
+    UnresolvedSpelling => HiddenContent, "review:unresolved-spelling", "Spelling with an unresolved joiner";
+    ByteOrderMarkInText => HiddenContent, "review:byte-order-mark-in-text", "Byte-order mark inside text";
+    ZeroWidthSpace => HiddenContent, "review:zero-width-space", "Hidden spacing";
+    Invisible => HiddenContent, "review:invisible", "Invisible character";
+    MixedScriptWord => DeceptiveSpelling, "review:mixed-script-word", "Mixed-script word";
+    DirectionMarkInWord => DeceptiveSpelling, "review:direction-mark-in-word", "Direction mark between letters or digits";
+    StyledLetter => DeceptiveSpelling, "review:styled-letter", "Styled lookalike";
+    BlankSubstitute => DeceptiveSpelling, "review:blank-substitute", "Blank substitute";
+    ObjectPlaceholder => DeceptiveSpelling, "review:object-placeholder", "Object placeholder";
+    DetachedMark => UnusualText, "review:detached-mark", "Detached combining mark";
+    ExcessiveMarks => UnusualText, "review:excessive-marks", "Excessive combining marks";
+    Unassigned => UnusualText, "review:unassigned", "Unassigned character";
+    ReplacementCharacter => UnusualText, "review:replacement-character", "Replacement character";
+    Separator => UnusualText, "review:separator", "Nonstandard separator";
+    BomBeforeShebang => UnusualText, "review:bom-before-shebang", "Byte-order mark before #!";
+    DirectionMark => Typography, "review:direction-mark", "Direction mark";
+    Typography => Typography, "review:typography", "Compatibility character";
+    Emoji => Typography, "review:emoji", "Emoji";
+    BoundaryNonJoiner => Typography, "review:boundary-non-joiner", "Non-joiner at a word boundary";
+    NotNfc => Typography, "review:not-nfc", "Not in NFC";
+    PrivateUse => Typography, "review:private-use", "Private-use character";
+    SpaceVariant => Typography, "review:space-variant", "Space variant";
+    HyphenVariant => Typography, "review:hyphen-variant", "Hyphen variant";
+    SoftHyphen => Typography, "review:soft-hyphen", "Soft hyphen";
+    WordJoiner => Typography, "review:word-joiner", "Word joiner";
+    Tab => Layout, "review:tab", "Tab";
+    LineEnding => Layout, "review:line-ending", "CRLF line ending";
+    RepeatedSpaces => Layout, "review:repeated-spaces", "Repeated spaces";
+    OuterWhitespace => Layout, "review:outer-whitespace", "Outer whitespace";
+    LineEndWhitespace => Layout, "review:line-end-whitespace", "Line-end whitespace";
+    BlankText => Layout, "review:blank-text", "Blank text";
+    FileSignature => Layout, "review:file-signature", "File signature";
 }
 
 // A set of reasons is a 64-bit mask.
@@ -717,7 +717,7 @@ impl LayoutConventionKind {
         }
     }
 
-    /// The `review@1` primary reason summarized by this convention.
+    /// The `review` primary reason summarized by this convention.
     pub const fn reason(self) -> Reason {
         match self {
             Self::CrlfLineEndings => Reason::LineEnding,
@@ -821,7 +821,7 @@ impl LayoutConvention {
         self.total_lines
     }
 
-    /// Exact count of `review@1` locations of [`Self::reason`].
+    /// Exact count of `review` locations of [`Self::reason`].
     pub const fn locations(&self) -> u64 {
         self.locations
     }
@@ -1065,11 +1065,11 @@ pub(crate) fn word_letters(
 /// a one-scalar match is about the run, never about that scalar's own facts.
 fn wide_rule(rule: RuleId) -> bool {
     [
-        RuleId::MIXED_SCRIPT_WORDS_V1,
-        RuleId::REPEATED_SPACES_V1,
-        RuleId::OUTER_WHITESPACE_V1,
-        RuleId::LINE_END_WHITESPACE_V1,
-        RuleId::BLANK_V1,
+        RuleId::MIXED_SCRIPT_WORDS,
+        RuleId::REPEATED_SPACES,
+        RuleId::OUTER_WHITESPACE,
+        RuleId::LINE_END_WHITESPACE,
+        RuleId::BLANK,
     ]
     .contains(&rule)
 }

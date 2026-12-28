@@ -118,18 +118,18 @@ fn print_measurement(m: &Measurement, default_options: Options, len: u64) {
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("text-policy resource profile");
-    println!("edition: {}", Edition::U18_0_2026.id());
+    println!("edition: {}", Edition::U18.id());
     println!();
 
-    // 1. Clean ASCII prose under prose@1 + latin-text@1
-    let prose_latin = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_TEXT_V1])?))
+    // 1. Clean ASCII prose under prose + latin-text
+    let prose_latin = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_TEXT])?))
         .build()?;
     let ascii_input = "Plain ASCII field with no repairs.";
     let ascii_len = u64::try_from(ascii_input.len())?;
     let m1 = measure_single(
-        "1. Clean ASCII prose (prose@1 + latin-text@1)",
+        "1. Clean ASCII prose (prose + latin-text)",
         &prose_latin,
         Input::str(ascii_input),
         Options::for_max_input(ascii_len),
@@ -140,20 +140,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     print_measurement(&m1, Options::for_max_input(ascii_len), ascii_len);
     println!();
 
-    // 2. Multilingual NFD + CJK input under prose@1 with the Latin, Greek, Cyrillic and CJK packs
-    let prose_multi = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    // 2. Multilingual NFD + CJK input under prose with the Latin, Greek, Cyrillic and CJK packs
+    let prose_multi = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::packs(PackSet::new([
-            PackId::LATIN_TEXT_V1,
-            PackId::GREEK_TEXT_V1,
-            PackId::CYRILLIC_TEXT_V1,
-            PackId::EAST_ASIAN_TEXT_V1,
+            PackId::LATIN_TEXT,
+            PackId::GREEK_TEXT,
+            PackId::CYRILLIC_TEXT,
+            PackId::EAST_ASIAN_TEXT,
         ])?))
         .build()?;
     let multi_input = "Příliš žluťoučký café\r\nΚαλημε\u{301}ρα　東京";
     let multi_len = u64::try_from(multi_input.len())?;
     let m2 = measure_single(
-        "2. Multilingual NFD + CJK (prose@1 + latin-text@1, greek-text@1, cyrillic-text@1, east-asian-text@1)",
+        "2. Multilingual NFD + CJK (prose + latin-text, greek-text, cyrillic-text, east-asian-text)",
         &prose_multi,
         Input::str(multi_input),
         Options::for_max_input(multi_len),
@@ -234,9 +234,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!();
 
     // 5. UTF-16LE BOM + NFC
-    let utf16_profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_TEXT_V1])?))
+    let utf16_profile = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_TEXT])?))
         .bom(BomMode::StripEncodedSignature)
         .build()?;
     let mut utf16le_bytes = Vec::with_capacity(18);
@@ -246,7 +246,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let utf16_len = u64::try_from(utf16le_bytes.len())?;
     let m5 = measure_single(
-        "5. UTF-16LE BOM + NFC (prose@1 + strip_encoded_signature)",
+        "5. UTF-16LE BOM + NFC (prose + strip_encoded_signature)",
         &utf16_profile,
         Input::utf16_le_bytes(&utf16le_bytes),
         Options::for_max_input(utf16_len),

@@ -8,7 +8,7 @@ use text_policy::transform::{Operation, Recipe, transform};
 use text_policy::{Edition, Options};
 use unicode_normalization::UnicodeNormalization;
 
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 
 fn escaped(text: &str) -> String {
     text.chars()

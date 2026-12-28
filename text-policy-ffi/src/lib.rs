@@ -527,7 +527,7 @@ pub struct TpInspection {
     edition: Edition,
 }
 
-/// Opaque single-owner `review@1` result, with the request that made it. The result is always
+/// Opaque single-owner `review` result, with the request that made it. The result is always
 /// `Ok`: an unfinished review gives no handle.
 #[cfg(feature = "experimental")]
 pub struct TpReview {
@@ -1082,7 +1082,7 @@ pub unsafe extern "C" fn tp_catalogue_json(
 }
 
 /// Borrow the catalogue's explanation and next step for a rule ID, a `kind:member` reason ID or
-/// a `review@1` reason, as NUL-free UTF-8 the library owns.
+/// a `review` reason, as NUL-free UTF-8 the library owns.
 ///
 /// # Safety
 /// - If `id_len > 0`, `id_ptr` must be non-null and valid for `id_len` bytes.
@@ -1703,7 +1703,7 @@ pub unsafe extern "C" fn tp_policy_builder_preset(
 }
 
 /// Turn every repairing rule that deletes default-ignorable or format (`Cf`) characters
-/// (`direction-marks@1`, `paste-debris@1`, `soft-hyphens@1`, `word-joiners@1`) currently set to
+/// (`direction-marks`, `paste-debris`, `soft-hyphens`, `word-joiners`) currently set to
 /// `TP_ACTION_REPAIR` into `TP_ACTION_REJECT`, leaving substituting repairs,
 /// `White_Space`-trimming repairs, permitted and rejected rules, and BOM handling unchanged.
 ///
@@ -2896,7 +2896,7 @@ pub unsafe extern "C" fn tp_inspection_json(
 }
 
 #[cfg(feature = "experimental")]
-/// Review `input` with `review@1` under the installed edition named by `edition_ptr`/`edition_len`.
+/// Review `input` with `review` under the installed edition named by `edition_ptr`/`edition_len`.
 ///
 /// # Safety
 /// `options` must be `NULL` or valid for reads for the call, and if `edition_len > 0`,
@@ -2934,7 +2934,7 @@ unsafe fn review(
 }
 
 #[cfg(feature = "experimental")]
-/// Review raw encoded bytes with `review@1` under an installed edition, within the caps in
+/// Review raw encoded bytes with `review` under an installed edition, within the caps in
 /// `options`, keeping at most `shown` locations. An input over the input cap gives
 /// `TP_STATUS_INPUT_TOO_LARGE` and a review that needs more output or storage than its caps
 /// `TP_STATUS_OUTPUT_CAPACITY` or `TP_STATUS_STORAGE_CAPACITY`, with no handle: an unfinished

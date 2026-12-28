@@ -2,7 +2,7 @@
 //!
 //! Streams 1 MiB and 16 MiB inputs in 64 KiB chunks through `AdmitStream`, asserting
 //! `peak_live_bytes <= 512 KiB`, `(peak_16m - peak_1m) <= 64 KiB`, and zero heap allocations
-//! on clean UTF-8 ASCII across `source@1`, `prose@1`, and `label@1`.
+//! on clean UTF-8 ASCII across `source`, `prose`, and `label`.
 #![cfg(all(
     feature = "edition-u18",
     feature = "emoji-data",
@@ -179,19 +179,19 @@ fn check_case(
 
 #[test]
 fn stream_admit_bounded_memory_1m_to_16m() {
-    let ed = Edition::U18_0_2026;
+    let ed = Edition::U18;
     let source = PolicyBuilder::new(ed)
-        .preset(PresetId::SOURCE_V1)
+        .preset(PresetId::SOURCE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .expect("source");
     let prose = PolicyBuilder::new(ed)
-        .preset(PresetId::PROSE_V1)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::unrestricted())
         .build()
         .expect("prose");
     let label = PolicyBuilder::new(ed)
-        .preset(PresetId::LABEL_V1)
+        .preset(PresetId::LABEL)
         .repertoire(Repertoire::unrestricted())
         .build()
         .expect("label");
@@ -216,77 +216,65 @@ fn stream_admit_bounded_memory_1m_to_16m() {
     }
 
     check_case(
-        "clean_ascii source@1",
+        "clean_ascii source",
         &source,
         StreamEncoding::Utf8,
         ascii,
         true,
     );
     check_case(
-        "clean_ascii prose@1",
+        "clean_ascii prose",
         &prose,
         StreamEncoding::Utf8,
         ascii,
         true,
     );
     check_case(
-        "clean_ascii label@1",
+        "clean_ascii label",
         &label,
         StreamEncoding::Utf8,
         ascii_label,
         true,
     );
     check_case(
-        "c_tabs source@1",
+        "c_tabs source",
         &source,
         StreamEncoding::Utf8,
         c_tabs,
         false,
     );
+    check_case("c_tabs prose", &prose, StreamEncoding::Utf8, c_tabs, false);
+    check_case("cr_run prose", &prose, StreamEncoding::Utf8, cr_run, false);
     check_case(
-        "c_tabs prose@1",
-        &prose,
-        StreamEncoding::Utf8,
-        c_tabs,
-        false,
-    );
-    check_case(
-        "cr_run prose@1",
-        &prose,
-        StreamEncoding::Utf8,
-        cr_run,
-        false,
-    );
-    check_case(
-        "zwsp_run prose@1",
+        "zwsp_run prose",
         &prose,
         StreamEncoding::Utf8,
         zwsp_run,
         false,
     );
     check_case(
-        "zwnj_run prose@1",
+        "zwnj_run prose",
         &prose,
         StreamEncoding::Utf8,
         zwnj_run,
         false,
     );
     check_case(
-        "trailing_sp prose@1",
+        "trailing_sp prose",
         &prose,
         StreamEncoding::Utf8,
         trailing_sp,
         false,
     );
     check_case(
-        "nbsp_shy label@1",
+        "nbsp_shy label",
         &label,
         StreamEncoding::Utf8,
         nbsp_shy,
         false,
     );
     check_case(
-        "combining_marks prose@1",
+        "combining_marks prose",
         &prose,
         StreamEncoding::Utf8,
         combining_run,
@@ -300,7 +288,7 @@ fn stream_admit_bounded_memory_1m_to_16m() {
         false,
     );
     check_case(
-        "utf16le_ascii source@1",
+        "utf16le_ascii source",
         &source,
         StreamEncoding::Utf16Le,
         &utf16_ascii,

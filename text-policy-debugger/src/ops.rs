@@ -737,7 +737,7 @@ impl DemoEngine {
             })
     }
 
-    /// What in a registered specimen deserves attention, under `review@1`: the review's JSON, in
+    /// What in a registered specimen deserves attention, under `review`: the review's JSON, in
     /// the input's units, for every verdict, including a review that could not finish. Nothing
     /// is retained.
     fn op_review(
@@ -1626,8 +1626,8 @@ mod tests {
     #[test]
     fn a_run_larger_than_the_byte_ceiling_is_not_retained() {
         let ceiling = usize::try_from(MAX_RETAINED_RUN_BYTES).unwrap_or(usize::MAX);
-        let edition = Edition::U18_0_2026;
-        let Ok(policy) = Policy::parse_or_expand("prose@1:any", edition) else {
+        let edition = Edition::U18;
+        let Ok(policy) = Policy::parse_or_expand("prose:any", edition) else {
             panic!("the prose preset compiles");
         };
         let Ok(admission) = policy

@@ -1,11 +1,11 @@
 # Edition manifest 1
 
-An edition ID names one immutable set of Unicode, Emoji and CLDR data and algorithm revisions; its manifest lists them, and the manifest's digest identifies them. A build installs an edition only when its tables carry that ID and digest and provide every capability the build enables, and anything that names another edition is refused, never evaluated with substitute data. This release supports one edition, `u18.0.0-e18.0-cldr49-r1`, with digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded`. [Policy string 1](policy-string-1.md) · [Evaluation semantics](core-1.md)
+An edition ID names one immutable set of Unicode, Emoji and CLDR data and algorithm revisions; its manifest lists them, and the manifest's digest identifies them. A build installs an edition only when its tables carry that ID and digest and provide every capability the build enables, and anything that names another edition is refused, never evaluated with substitute data. This release supports one edition, `u18`, with digest `07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a`. [Policy string 1](policy-string-1.md) · [Evaluation semantics](core-1.md)
 
 ## Edition registry
 
-- **`u18.0.0-e18.0-cldr49-r1`**
-  - **Manifest digest.** `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded`
+- **`u18`**
+  - **Manifest digest.** `07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a`
   - **Required capabilities.** Core property, segmentation, script and normalization tables in every build; emoji, scalar-name and anatomy tables in builds that enable `emoji-data`, `scalar-names` and `anatomy`
   - **Definitions available.** Every rule, pack and preset of the first release's catalogue: 33 rules, 5 packs, 3 presets
   - **Introduced.** First release
@@ -21,7 +21,7 @@ A build pairs each edition's Unicode tables with text-policy's tables generated 
 
 - both sets of tables carry the same edition ID and the same manifest digest;
 - every script name in text-policy's generated tables is a script of that edition;
-- each enabled capability has the edition's tables: `emoji-data` its emoji tables, which `emoji@1` and `invisibles@1` need; `scalar-names` its character names, which explanations use; `anatomy` its anatomy tables, which the inspector's `anatomy` command uses.
+- each enabled capability has the edition's tables: `emoji-data` its emoji tables, which `emoji` and `invisibles` need; `ivd-data` its ideographic variation tables, which `invisibles` needs; `scalar-names` its character names, which explanations use; `anatomy` its anatomy tables, which the inspector's `anatomy` command uses.
 
 An edition that fails a check is never installed, so no build contains an incomplete or inconsistent edition, and every `Edition` value comes from the installed set. A policy, inspection or count runs with exactly its edition's data and explains its results with that edition's names, categories and scripts. Without `scalar-names`, explanations show `U+XXXX` instead of a name; the decision is the same.
 
@@ -53,7 +53,7 @@ A defect against the written contract is corrected with a published notice namin
 ### Adding an edition
 
 1. Pin the upstream files, each with its SHA-256, in a new snapshot directory.
-2. Write the manifest and compute its digest. A new edition gets a new ID: new versions, or the same versions with the next revision `-rN` when any data, algorithm revision or tailoring changes. An ID is never reused.
+2. Write the manifest and compute its digest. A new edition gets a new short ID: `u<major>.<minor>` for a new Unicode minor release, or `r<rev>` (starting at `r2`) when any data, file, algorithm revision or tailoring changes under the same Unicode release. An ID is never reused.
 3. Generate both crates' tables for every definition from the pinned files, install the edition under its own Cargo feature, and add it to the registry after the existing editions.
 4. Build the new edition alone and together with each existing edition. Pins of an existing edition must give byte-identical results in the combined build and in its own build: decisions, ledgers, explanations and retained detail. The new edition must differ only where its data changed; explain every difference.
 5. Publish the registry row, the differences, and the package-size cost of the combined build. The new edition's arrival starts its predecessor's three-year clock, so publish the predecessor's earliest removal date at the same time.
@@ -89,7 +89,7 @@ Version 1 has exactly the members below.
 
 - **`manifest_schema`**: Integer `1`.
 - **`id`**: Edition ID.
-- **`unicode`, `emoji`, `cldr`**: Version strings. Each must equal the corresponding component of `id`.
+- **`unicode`, `emoji`, `cldr`**: Version strings describing the edition's upstream data releases. They live in the manifest rather than being encoded into `id`.
 - **`algorithms`**: Object with four keys `grapheme`, `normalization`, `script_extensions` and `emoji_sequences`. Each value has exactly `standard` (an `algorithm-standard` string), `revision` (positive integer) and `tailorings` (an array of distinct `tailoring-id` strings sorted in ASCII order). An empty tailoring set is an explicit `[]`. The edition fixes the standard, revision and tailorings for each key.
 - **`files`**: Object mapping each upstream snapshot's `input-file` filename to its lowercase `sha256-hex` content digest. Use pinned snapshot filenames, case preserved, without directory prefixes. Each name is unique. Canonical filename order follows JSON Canonicalization Scheme (JCS) object key order.
 
@@ -103,20 +103,21 @@ nonzero            = %x31-39
 uint               = "0" / positive
 positive           = nonzero *DIGIT
 name               = lower *(lower / DIGIT) *("-" 1*(lower / DIGIT))
-definition-id      = name "@" positive
+definition-id      = name ["@" version-gt-1]
 unicode-version    = uint "." uint "." uint
 emoji-version      = uint "." uint
 cldr-version       = uint ["." uint ["." uint]]
-edition-id         = %s"u" unicode-version %s"-e" emoji-version
-                     %s"-cldr" cldr-version %s"-r" positive
+edition-id         = %s"u" positive ["." positive] [%s"r" rev-gt-1]
+rev-gt-1           = (%x32-39 *DIGIT) / (%s"1" 1*DIGIT)
 hex-lower          = DIGIT / %x61-66
 sha256-hex         = 64hex-lower
 input-file         = 1*(ALPHA / DIGIT / "-" / "_") "." 1*(ALPHA / DIGIT)
 algorithm-standard = name
-tailoring-id       = definition-id
+tailoring-id       = name ["@" version-gt-1]
+version-gt-1       = (%x32-39 *DIGIT) / (%s"1" 1*DIGIT)
 ```
 
-An edition revision is positive, starting at `r1`.
+An omitted minor version means `.0` and an omitted revision means `r1`; `.0` and `r1` are never written (noncanonical). A new CLDR, IVD, UTS #39 or derived-data change under Unicode 18.0 is `u18r2`; Unicode 18.1 is `u18.1`.
 
 ## Canonical form and digest
 
@@ -124,15 +125,15 @@ The canonical manifest is one UTF-8 JSON object written with the JSON Canonicali
 
 Hash the manifest's canonical UTF-8 bytes after the ASCII domain `text-policy-edition-manifest-v1` and one NUL byte (`00`). The domain is outside the JSON. Encode the digest as 64 lowercase hex characters. A Unicode data, algorithm revision or tailoring change requires a new edition. Generated tables, representation details, budgets and policy catalogue entries are outside this manifest, so the catalogue's definitions carry their own permanence promise. [Permanence](policy-string-1.md#permanence)
 
-## `u18.0.0-e18.0-cldr49-r1`
+## `u18`
 
 The manifest uses all 24 entries of the pinned `SHA256SUMS`, including the bundled upstream test corpora and Unicode notice. It uses each listed file's raw-byte hash. The whitespace, ordering and hash of the `SHA256SUMS` container are outside the digest preimage. [Pinned input list](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
 
 - **`grapheme` (`uax-29` revision 49):** Default extended grapheme boundaries, including Indic conjunct and emoji rules. No tailoring. [UAX #29](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
-- **`normalization` (`uax-15` revision 58):** Canonical decomposition, ordering and composition, including Hangul. No tailoring. `non-nfc@1` separately defines its ledger segments. [UAX #15](https://www.unicode.org/reports/tr15/tr15-58.html) · [NFC records](core-1.md#nfc-records)
+- **`normalization` (`uax-15` revision 58):** Canonical decomposition, ordering and composition, including Hangul. No tailoring. `non-nfc` separately defines its ledger segments. [UAX #15](https://www.unicode.org/reports/tr15/tr15-58.html) · [NFC records](core-1.md#nfc-records)
 - **`script_extensions` (`uax-24` revision 41):** Use the explicit `Script_Extensions` set where listed. Else use the singleton `Script` value, including the data's `Unknown` default. No tailoring. Script filtering by a rule or pack belongs to that definition. [UAX #24](https://www.unicode.org/reports/tr24/tr24-41.html)
-- **`emoji_sequences` (`uts-51` revision 31):** Use Emoji 18.0 RGI membership, variation sequences and qualification data. Apply `cldr-annex-c@1` for valid flag tag sequence membership below. The `emoji@1` matcher decides which facts count as matches and how to bound them. [UTS #51](https://www.unicode.org/reports/tr51/tr51-31.html)
+- **`emoji_sequences` (`uts-51` revision 31):** Use Emoji 18.0 RGI membership, variation sequences and qualification data. Apply `cldr-annex-c` for valid flag tag sequence membership below. The `emoji` matcher decides which facts count as matches and how to bound them. [UTS #51](https://www.unicode.org/reports/tr51/tr51-31.html)
 
-`cldr-annex-c@1` selects CLDR `subdivision.xml` subdivision IDs and `region.xml` three-digit region IDs whose `idStatus` is `regular`, `deprecated` or `macroregion`. Expand compact XML range tokens by enumerating their inclusive final-character range with the preceding prefix fixed. Form each sequence from U+1F3F4, each ID ASCII character plus U+E0000, and U+E007F. These supplement the RGI data as a separate membership fact. [UTS #51 Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences)
+`cldr-annex-c` selects CLDR `subdivision.xml` subdivision IDs and `region.xml` three-digit region IDs whose `idStatus` is `regular`, `deprecated` or `macroregion`. Expand compact XML range tokens by enumerating their inclusive final-character range with the preceding prefix fixed. Form each sequence from U+1F3F4, each ID ASCII character plus U+E0000, and U+E007F. These supplement the RGI data as a separate membership fact. [UTS #51 Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences)
 
 The complete manifest and its exact canonical string are in the edition vector. [Edition vector](vectors/vectors.json)

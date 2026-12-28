@@ -80,17 +80,17 @@ fn assert_ledger_table(
 }
 
 fn prose_latin() -> Policy {
-    PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap()
 }
 
 fn label_latin() -> Policy {
-    PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_TEXT_V1.into()))
+    PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
         .build()
         .unwrap()
 }
@@ -106,7 +106,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
         "a\n\n",
         &[
             (
-                RuleId::CR_V1,
+                RuleId::CR,
                 RepairImpact::Spelling,
                 4..5,
                 "\n",
@@ -114,7 +114,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 Some(1..2),
             ),
             (
-                RuleId::PASTE_DEBRIS_V1,
+                RuleId::PASTE_DEBRIS,
                 RepairImpact::Layout,
                 1..4,
                 "",
@@ -122,7 +122,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::LINE_END_WHITESPACE_V1,
+                RuleId::LINE_END_WHITESPACE,
                 RepairImpact::DiscardedWhitespace,
                 2..3,
                 "",
@@ -140,7 +140,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
         "a-\u{00E9}",
         &[
             (
-                RuleId::CR_V1,
+                RuleId::CR,
                 RepairImpact::Spelling,
                 11..13,
                 "\n",
@@ -148,7 +148,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::SPACE_VARIANTS_V1,
+                RuleId::SPACE_VARIANTS,
                 RepairImpact::Layout,
                 1..3,
                 " ",
@@ -156,7 +156,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::HYPHEN_VARIANTS_V1,
+                RuleId::HYPHEN_VARIANTS,
                 RepairImpact::Layout,
                 3..6,
                 "-",
@@ -164,7 +164,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 Some(1..2),
             ),
             (
-                RuleId::OUTER_WHITESPACE_V1,
+                RuleId::OUTER_WHITESPACE,
                 RepairImpact::DiscardedWhitespace,
                 0..2,
                 "",
@@ -172,7 +172,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::OUTER_WHITESPACE_V1,
+                RuleId::OUTER_WHITESPACE,
                 RepairImpact::DiscardedWhitespace,
                 7..9,
                 "",
@@ -180,7 +180,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::NON_NFC_V1,
+                RuleId::NON_NFC,
                 RepairImpact::Spelling,
                 2..5,
                 "\u{00E9}",
@@ -198,7 +198,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
         "a\n",
         &[
             (
-                RuleId::CR_V1,
+                RuleId::CR,
                 RepairImpact::Spelling,
                 9..10,
                 "\n",
@@ -206,7 +206,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 Some(1..2),
             ),
             (
-                RuleId::PASTE_DEBRIS_V1,
+                RuleId::PASTE_DEBRIS,
                 RepairImpact::Layout,
                 3..6,
                 "",
@@ -214,7 +214,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::LINE_END_WHITESPACE_V1,
+                RuleId::LINE_END_WHITESPACE,
                 RepairImpact::DiscardedWhitespace,
                 1..6,
                 "",
@@ -233,7 +233,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
         "a",
         &[
             (
-                RuleId::CR_V1,
+                RuleId::CR,
                 RepairImpact::Spelling,
                 0..1,
                 "\n",
@@ -241,7 +241,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::PASTE_DEBRIS_V1,
+                RuleId::PASTE_DEBRIS,
                 RepairImpact::Layout,
                 1..4,
                 "",
@@ -249,7 +249,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::SPACE_VARIANTS_V1,
+                RuleId::SPACE_VARIANTS,
                 RepairImpact::Layout,
                 4..6,
                 " ",
@@ -257,7 +257,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::OUTER_WHITESPACE_V1,
+                RuleId::OUTER_WHITESPACE,
                 RepairImpact::DiscardedWhitespace,
                 0..3,
                 "",
@@ -265,7 +265,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::OUTER_WHITESPACE_V1,
+                RuleId::OUTER_WHITESPACE,
                 RepairImpact::DiscardedWhitespace,
                 4..5,
                 "",
@@ -283,7 +283,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
         "a\n\n",
         &[
             (
-                RuleId::CR_V1,
+                RuleId::CR,
                 RepairImpact::Spelling,
                 3..4,
                 "\n",
@@ -291,7 +291,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 Some(1..2),
             ),
             (
-                RuleId::CR_V1,
+                RuleId::CR,
                 RepairImpact::Spelling,
                 8..10,
                 "\n",
@@ -299,7 +299,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 Some(2..3),
             ),
             (
-                RuleId::LINE_END_WHITESPACE_V1,
+                RuleId::LINE_END_WHITESPACE,
                 RepairImpact::DiscardedWhitespace,
                 1..3,
                 "",
@@ -307,7 +307,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::LINE_END_WHITESPACE_V1,
+                RuleId::LINE_END_WHITESPACE,
                 RepairImpact::DiscardedWhitespace,
                 4..8,
                 "",
@@ -319,10 +319,10 @@ fn worked_ledgers_all_eight_through_real_engine() {
     total_records += l5.len();
 
     // 6. -E space-variants -E outer-whitespace, "\u{00A0}\u{2009}" -> "" (2 records)
-    let p6 = PolicyBuilder::new(Edition::U18_0_2026)
+    let p6 = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
-        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::SPACE_VARIANTS, Action::Repair)
+        .action(RuleId::OUTER_WHITESPACE, Action::Repair)
         .build()
         .unwrap();
     let l6 = assert_ledger_table(
@@ -331,7 +331,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
         "",
         &[
             (
-                RuleId::SPACE_VARIANTS_V1,
+                RuleId::SPACE_VARIANTS,
                 RepairImpact::Layout,
                 0..5,
                 "  ",
@@ -339,7 +339,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 None,
             ),
             (
-                RuleId::OUTER_WHITESPACE_V1,
+                RuleId::OUTER_WHITESPACE,
                 RepairImpact::DiscardedWhitespace,
                 0..2,
                 "",
@@ -351,9 +351,9 @@ fn worked_ledgers_all_eight_through_real_engine() {
     total_records += l6.len();
 
     // 7. -E non-nfc, "q\u{0315}\u{0300}\u{0345}" -> "q\u{0300}\u{0315}\u{0345}" (1 record)
-    let p7 = PolicyBuilder::new(Edition::U18_0_2026)
+    let p7 = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
     let l7 = assert_ledger_table(
@@ -361,7 +361,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
         "q\u{0315}\u{0300}\u{0345}",
         "q\u{0300}\u{0315}\u{0345}",
         &[(
-            RuleId::NON_NFC_V1,
+            RuleId::NON_NFC,
             RepairImpact::Spelling,
             0..7,
             "q\u{0300}\u{0315}\u{0345}",
@@ -377,7 +377,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
         "e\u{0301}e\u{0301}",
         "\u{00E9}\u{00E9}",
         &[(
-            RuleId::NON_NFC_V1,
+            RuleId::NON_NFC,
             RepairImpact::Spelling,
             0..6,
             "\u{00E9}\u{00E9}",
@@ -398,7 +398,7 @@ fn disjoint_line_end_whitespace_after_paste_deletion() {
         "a\n",
         &[
             (
-                RuleId::CR_V1,
+                RuleId::CR,
                 RepairImpact::Spelling,
                 6..7,
                 "\n",
@@ -406,7 +406,7 @@ fn disjoint_line_end_whitespace_after_paste_deletion() {
                 Some(1..2),
             ),
             (
-                RuleId::PASTE_DEBRIS_V1,
+                RuleId::PASTE_DEBRIS,
                 RepairImpact::Layout,
                 2..5,
                 "",
@@ -414,7 +414,7 @@ fn disjoint_line_end_whitespace_after_paste_deletion() {
                 None,
             ),
             (
-                RuleId::LINE_END_WHITESPACE_V1,
+                RuleId::LINE_END_WHITESPACE,
                 RepairImpact::DiscardedWhitespace,
                 1..3,
                 "",
@@ -427,10 +427,10 @@ fn disjoint_line_end_whitespace_after_paste_deletion() {
 
 #[test]
 fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::SPACE_VARIANTS, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
     assert_ledger_table(
@@ -439,7 +439,7 @@ fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
         " \u{0300}\u{0315}",
         &[
             (
-                RuleId::SPACE_VARIANTS_V1,
+                RuleId::SPACE_VARIANTS,
                 RepairImpact::Layout,
                 0..2,
                 " ",
@@ -447,7 +447,7 @@ fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
                 Some(0..1),
             ),
             (
-                RuleId::NON_NFC_V1,
+                RuleId::NON_NFC,
                 RepairImpact::Spelling,
                 0..5,
                 " \u{0300}\u{0315}",
@@ -460,9 +460,9 @@ fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
 
 #[test]
 fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .bom(BomMode::StripEncodedSignature)
         .build()
         .unwrap();
@@ -517,11 +517,11 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
 
 #[test]
 fn replay_rejects_all_invalid_ledgers() {
-    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+    let policy = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
-        .action(RuleId::HYPHEN_VARIANTS_V1, Action::Reject)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::SPACE_VARIANTS, Action::Repair)
+        .action(RuleId::HYPHEN_VARIANTS, Action::Reject)
         .build()
         .unwrap();
 
@@ -538,121 +538,112 @@ fn replay_rejects_all_invalid_ledgers() {
 
     // UnknownRule via RawReplayRecord
     let err = replay_raw(
-        &[RawReplayRecord::new("unknown-rule@1", 0..1, "")],
+        &[RawReplayRecord::new("unknown-rule", 0..1, "")],
         "a",
         &policy,
     )
     .unwrap_err();
-    assert_eq!(err, ReplayError::UnknownRule("unknown-rule@1".to_owned()));
+    assert_eq!(err, ReplayError::UnknownRule("unknown-rule".to_owned()));
     assert!(!err.to_string().is_empty());
 
     // UnselectedRule: repairable rule not in policy
-    let unselected = [rec(RuleId::PASTE_DEBRIS_V1, 0..3, "")];
+    let unselected = [rec(RuleId::PASTE_DEBRIS, 0..3, "")];
     assert_eq!(
         replay(&unselected, "\u{200B}"),
-        Err(ReplayError::UnselectedRule(RuleId::PASTE_DEBRIS_V1))
+        Err(ReplayError::UnselectedRule(RuleId::PASTE_DEBRIS))
     );
 
     // UnselectedRule: rule selected as Reject rather than Repair
-    let rejected_rule = [rec(RuleId::HYPHEN_VARIANTS_V1, 0..3, "-")];
+    let rejected_rule = [rec(RuleId::HYPHEN_VARIANTS, 0..3, "-")];
     assert_eq!(
         replay(&rejected_rule, "\u{2010}"),
-        Err(ReplayError::UnselectedRule(RuleId::HYPHEN_VARIANTS_V1))
+        Err(ReplayError::UnselectedRule(RuleId::HYPHEN_VARIANTS))
     );
 
     // UnselectedRule: non-repairable rule via RawReplayRecord
-    let raw_non_repair = replay_raw(&[RawReplayRecord::new("emoji@1", 0..4, "")], "😀", &policy);
+    let raw_non_repair = replay_raw(&[RawReplayRecord::new("emoji", 0..4, "")], "😀", &policy);
     assert_eq!(
         raw_non_repair,
-        Err(ReplayError::UnselectedRule(RuleId::EMOJI_V1))
+        Err(ReplayError::UnselectedRule(RuleId::EMOJI))
     );
 
     // MisorderedOrSplitGroup: lower-priority rule before higher-priority rule
     let misordered = [
-        rec(RuleId::SPACE_VARIANTS_V1, 0..2, " "),
-        rec(RuleId::CR_V1, 1..2, "\n"),
+        rec(RuleId::SPACE_VARIANTS, 0..2, " "),
+        rec(RuleId::CR, 1..2, "\n"),
     ];
     assert_eq!(
         replay(&misordered, "\u{00A0}\r"),
-        Err(ReplayError::MisorderedOrSplitGroup(RuleId::CR_V1))
+        Err(ReplayError::MisorderedOrSplitGroup(RuleId::CR))
     );
 
-    // MisorderedOrSplitGroup: split group (cr@1, space-variants@1, cr@1)
+    // MisorderedOrSplitGroup: split group (cr, space-variants, cr)
     let split_group = [
-        rec(RuleId::CR_V1, 0..1, "\n"),
-        rec(RuleId::SPACE_VARIANTS_V1, 1..3, " "),
-        rec(RuleId::CR_V1, 2..3, "\n"),
+        rec(RuleId::CR, 0..1, "\n"),
+        rec(RuleId::SPACE_VARIANTS, 1..3, " "),
+        rec(RuleId::CR, 2..3, "\n"),
     ];
     assert_eq!(
         replay(&split_group, "\r\u{00A0}\r"),
-        Err(ReplayError::MisorderedOrSplitGroup(RuleId::CR_V1))
+        Err(ReplayError::MisorderedOrSplitGroup(RuleId::CR))
     );
 
     // UncoalescedAdjacentRecords: two adjacent CR edits not coalesced
-    let uncoalesced = [
-        rec(RuleId::CR_V1, 0..1, "\n"),
-        rec(RuleId::CR_V1, 1..2, "\n"),
-    ];
+    let uncoalesced = [rec(RuleId::CR, 0..1, "\n"), rec(RuleId::CR, 1..2, "\n")];
     assert_eq!(
         replay(&uncoalesced, "\r\r"),
-        Err(ReplayError::UncoalescedAdjacentRecords(RuleId::CR_V1))
+        Err(ReplayError::UncoalescedAdjacentRecords(RuleId::CR))
     );
 
     // OutOfOrderOrOverlappingRange: descending
-    let descending = [
-        rec(RuleId::CR_V1, 2..3, "\n"),
-        rec(RuleId::CR_V1, 0..1, "\n"),
-    ];
+    let descending = [rec(RuleId::CR, 2..3, "\n"), rec(RuleId::CR, 0..1, "\n")];
     assert_eq!(
         replay(&descending, "\ra\r"),
-        Err(ReplayError::OutOfOrderOrOverlappingRange(RuleId::CR_V1))
+        Err(ReplayError::OutOfOrderOrOverlappingRange(RuleId::CR))
     );
 
     // OutOfOrderOrOverlappingRange: overlapping
-    let overlapping = [
-        rec(RuleId::CR_V1, 0..2, "\n"),
-        rec(RuleId::CR_V1, 1..3, "\n"),
-    ];
+    let overlapping = [rec(RuleId::CR, 0..2, "\n"), rec(RuleId::CR, 1..3, "\n")];
     assert_eq!(
         replay(&overlapping, "\r\r\r"),
-        Err(ReplayError::OutOfOrderOrOverlappingRange(RuleId::CR_V1))
+        Err(ReplayError::OutOfOrderOrOverlappingRange(RuleId::CR))
     );
 
     // OutOfBoundsOrEmptyRange: empty
-    let empty_range = [rec(RuleId::CR_V1, 1..1, "\n")];
+    let empty_range = [rec(RuleId::CR, 1..1, "\n")];
     assert_eq!(
         replay(&empty_range, "abc"),
         Err(ReplayError::OutOfBoundsOrEmptyRange)
     );
 
     // OutOfBoundsOrEmptyRange: reversed
-    let reversed_range = [rec(RuleId::CR_V1, Range { start: 2, end: 1 }, "\n")];
+    let reversed_range = [rec(RuleId::CR, Range { start: 2, end: 1 }, "\n")];
     assert_eq!(
         replay(&reversed_range, "abc"),
         Err(ReplayError::OutOfBoundsOrEmptyRange)
     );
 
     // OutOfBoundsOrEmptyRange: out of bounds
-    let oob_range = [rec(RuleId::CR_V1, 0..10, "\n")];
+    let oob_range = [rec(RuleId::CR, 0..10, "\n")];
     assert_eq!(
         replay(&oob_range, "abc"),
         Err(ReplayError::OutOfBoundsOrEmptyRange)
     );
 
     // SplitsUtf8Scalar: mid-scalar start and mid-scalar end
-    let split_start = [rec(RuleId::CR_V1, 1..2, "\n")];
+    let split_start = [rec(RuleId::CR, 1..2, "\n")];
     assert_eq!(
         replay(&split_start, "é"),
         Err(ReplayError::SplitsUtf8Scalar)
     );
-    let split_end = [rec(RuleId::CR_V1, 0..1, "\n")];
+    let split_end = [rec(RuleId::CR, 0..1, "\n")];
     assert_eq!(replay(&split_end, "é"), Err(ReplayError::SplitsUtf8Scalar));
 
     // UnchangedReplacement: a record that replaces bytes with the same bytes
-    let unchanged = [rec(RuleId::SPACE_VARIANTS_V1, 1..3, "\u{00A0}")];
+    let unchanged = [rec(RuleId::SPACE_VARIANTS, 1..3, "\u{00A0}")];
     assert_eq!(
         replay(&unchanged, "a\u{00A0}b"),
-        Err(ReplayError::UnchangedReplacement(RuleId::SPACE_VARIANTS_V1))
+        Err(ReplayError::UnchangedReplacement(RuleId::SPACE_VARIANTS))
     );
 
     // Ensure every variant implements Error cleanly.
@@ -662,9 +653,9 @@ fn replay_rejects_all_invalid_ledgers() {
 
 #[test]
 fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
         .build()
         .unwrap();
 
@@ -675,7 +666,7 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
     assert_eq!(out1, expected_adjacent_out);
     assert_eq!(led1.len(), 1);
     let r1 = led1.get(0).unwrap();
-    assert_eq!(r1.rule(), RuleId::CR_V1);
+    assert_eq!(r1.rule(), RuleId::CR);
     assert_eq!(r1.rule().repair_impact(), Some(RepairImpact::Spelling));
     assert_eq!(r1.before(), 0..10_000);
     assert_eq!(r1.replacement(), expected_adjacent_out);
@@ -691,7 +682,7 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
     assert_eq!(led2.len(), 100);
     for (idx, rec) in led2.iter().enumerate() {
         let pos = idx * 2 + 1;
-        assert_eq!(rec.rule(), RuleId::CR_V1);
+        assert_eq!(rec.rule(), RuleId::CR);
         assert_eq!(rec.before(), pos..pos + 1);
         assert_eq!(rec.replacement(), "\n");
         assert_eq!(rec.source(), Attribution::Exact(pos..pos + 1));
@@ -702,10 +693,10 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
 
 #[test]
 fn ledger_exhaustion_never_returns_pass() {
-    let profile = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
+    let profile = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::LATIN_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::LATIN_TEXT]).unwrap(),
         ))
         .build()
         .unwrap();
@@ -738,13 +729,13 @@ fn ledger_exhaustion_never_returns_pass() {
 
 #[test]
 fn slice_c_heavy_repair_stress_replay() {
-    // prose@1 keeps typographic spaces, so the space variants repair is selected as well to
+    // prose keeps typographic spaces, so the space variants repair is selected as well to
     // stress one more pass.
-    let prose = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+    let prose = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .action(RuleId::SPACE_VARIANTS, Action::Repair)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::LATIN_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::LATIN_TEXT]).unwrap(),
         ))
         .build()
         .unwrap();
@@ -809,16 +800,16 @@ fn slice_c_heavy_repair_stress_replay() {
     );
 
     // 5. A refusal after the same repairs and NFC keeps the refused output as its diagnostic.
-    let refuse_profile = PolicyBuilder::new(Edition::U18_0_2026)
+    let refuse_profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::LATIN_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::LATIN_TEXT]).unwrap(),
         ))
-        .action(RuleId::CR_V1, Action::Repair)
-        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
-        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
-        .action(RuleId::HYPHEN_VARIANTS_V1, Action::Repair)
-        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::CR, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS, Action::Repair)
+        .action(RuleId::SPACE_VARIANTS, Action::Repair)
+        .action(RuleId::HYPHEN_VARIANTS, Action::Repair)
+        .action(RuleId::LINE_END_WHITESPACE, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .limit(
             Unit::Graphemes,
             LimitBounds {
@@ -860,13 +851,13 @@ fn slice_c_heavy_repair_stress_replay() {
 
 #[test]
 fn slice_c_storage_monotonicity_multipass_sweep() {
-    // prose@1 keeps typographic spaces, so the space variants repair is selected as well to
+    // prose keeps typographic spaces, so the space variants repair is selected as well to
     // sweep one more pass.
-    let prose = PolicyBuilder::new(Edition::U18_0_2026)
-        .preset(PresetId::PROSE_V1)
-        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+    let prose = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .action(RuleId::SPACE_VARIANTS, Action::Repair)
         .repertoire(Repertoire::packs(
-            PackSet::new([PackId::LATIN_TEXT_V1]).unwrap(),
+            PackSet::new([PackId::LATIN_TEXT]).unwrap(),
         ))
         .build()
         .unwrap();
@@ -912,7 +903,7 @@ fn ledger_records_read_alike_by_index_iteration_and_skip() {
         .iter()
         .filter(|rule| rule.repair_impact().is_some())
         .fold(
-            PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted()),
+            PolicyBuilder::new(Edition::U18).repertoire(Repertoire::unrestricted()),
             |builder, &rule| builder.action(rule, Action::Repair),
         )
         .build()

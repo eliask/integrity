@@ -16,13 +16,13 @@ root outside the repository. Run from anywhere:
     ... select   --sources sources.toml --measured DIR --out FILE
 
 run clones every member of sources.toml under ROOT/clones, scans its pinned tree whole with
-source@1, prose@1 and the default review (passing --skip-binary), and replays its commits as
+source, prose and the default review (passing --skip-binary), and replays its commits as
 pull requests: `git --attr-source=COMMIT diff -U0 PARENT COMMIT` with --changed-lines and no
 --skip-binary, on the files each commit adds or modifies, as committed. It writes ROOT/results
 and skips what a run with the same build (and skip_binary=false for replays) finished unless
 --force is passed. --scan-only runs only the whole-tree scans and --replay-only runs only the
 pull-request replays. values
-admits the human-readable values of the Unicode-spanning members under prose@1 and label@1;
+admits the human-readable values of the Unicode-spanning members under prose and label;
 controls checks the positive controls; tables rewrites the evidence page's tables; findings
 groups refused places for review. measure and select made the Unicode-spanning choice: facts
 counts per candidate, then the greedy selection.
@@ -45,9 +45,9 @@ GIT_ENV = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_TE
                GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 SCAN_CHECKS = {
-    "source@1": ["--policy", "source@1"],
-    "prose@1": ["--policy", "prose@1"],
-    "review@1": [],
+    "source": ["--policy", "source"],
+    "prose": ["--policy", "prose"],
+    "review": [],
 }
 
 
@@ -316,7 +316,7 @@ def scan_commit(clone, commit, text_inspect_bin, tree, prefix):
                     excluded["size (over the input cap)"] = excluded.get("size (over the input cap)", 0) + 1
                 if outcome in ("refuse", "attention"):
                     refused_blobs.add(by_path.get(doc.get("path")))
-                if name == "source@1" and doc.get("path") in census["bom_paths"]:
+                if name == "source" and doc.get("path") in census["bom_paths"]:
                     census["bom_signature_accepted" if outcome == "pass" else "bom_signature_refused"] += 1
                 if outcome not in ("pass", "clear", "skipped"):
                     kept.write(json.dumps(compact(doc), ensure_ascii=True) + "\n")
@@ -419,17 +419,17 @@ MAX_SCRIPTS = 4
 MIN_FILES = 2
 NOT_SCRIPTS = ("Zyyy", "Zinh", "Zzzz")
 FEATURES = (
-    "exempt/invisibles@1/virama-joiner", "exempt/invisibles@1/joining-zwnj",
-    "exempt/invisibles@1/joining-form-zwj", "exempt/invisibles@1/emoji-sequence",
-    "exempt/invisibles@1/registered-variation", "exempt/invisibles@1/word-break-zwsp",
-    "prop/Join_Control@1", "prop/Variation_Selector@1", "prop/gc/Mn@1", "prop/gc/Mc@1",
-    "prop/gc/Me@1", "rule/direction-marks@1", "rule/bidi-controls@1", "rule/invisibles@1",
-    "rule/non-nfc@1", "rule/detached-marks@1", "rule/excessive-marks@1",
-    "rule/mixed-script-words@1", "rule/emoji@1", "rule/tag-payloads@1",
-    "rule/styled-alphanumerics@1", "rule/width-forms@1", "rule/space-variants@1",
-    "rule/hyphen-variants@1", "rule/soft-hyphens@1", "rule/nonstandard-separators@1",
-    "rule/blank-substitutes@1", "rule/private-use@1", "rule/unassigned@1",
-    "rule/object-replacements@1", "rule/paste-debris@1",
+    "exempt/invisibles/virama-joiner", "exempt/invisibles/joining-zwnj",
+    "exempt/invisibles/joining-form-zwj", "exempt/invisibles/emoji-sequence",
+    "exempt/invisibles/registered-variation", "exempt/invisibles/word-break-zwsp",
+    "prop/Join_Control", "prop/Variation_Selector", "prop/gc/Mn", "prop/gc/Mc",
+    "prop/gc/Me", "rule/direction-marks", "rule/bidi-controls", "rule/invisibles",
+    "rule/non-nfc", "rule/detached-marks", "rule/excessive-marks",
+    "rule/mixed-script-words", "rule/emoji", "rule/tag-payloads",
+    "rule/styled-alphanumerics", "rule/width-forms", "rule/space-variants",
+    "rule/hyphen-variants", "rule/soft-hyphens", "rule/nonstandard-separators",
+    "rule/blank-substitutes", "rule/private-use", "rule/unassigned",
+    "rule/object-replacements", "rule/paste-debris",
 )
 
 
@@ -554,12 +554,12 @@ def run(args):
         jobs.append((member["url"], member["clone_since"],
                      [(f"refs/tags/{member[end]['tag']}:refs/tags/{member[end]['tag']}", member[end]["commit"])
                       for end in ("old", "new")],
-                     ["source@1"], (member["old"]["commit"], member["new"]["commit"])))
+                     ["source"], (member["old"]["commit"], member["new"]["commit"])))
     for member in sources["candidate"]:
         if "step" in member:
             jobs.append((member["url"], settings["unicode_clone_since"],
                          [(member["measured"], member["measured"])],
-                         ["source@1"], (None, member["measured"])))
+                         ["source"], (None, member["measured"])))
     for url, since, refs, policies, (old, new) in jobs:
         name = clone_name(url)
         if args.only and name not in args.only:
@@ -630,13 +630,13 @@ def findings(args):
             scan_commit_id = json.loads(Path(f"{prefix}.scan.json").read_text())["commit"]
         except OSError:
             continue
-        for check in ("source@1", "prose@1"):
+        for check in ("source", "prose"):
             for line in open(f"{prefix}.{check}.jsonl"):
                 doc = json.loads(line)
                 for v in doc.get("violations") or []:
                     places.append(("tree", check, scan_commit_id, doc["path"], v["line"], v["column"],
                                    v["rule"] or "", v["name"] or ""))
-        for check in ("source@1", "prose@1"):
+        for check in ("source", "prose"):
             try:
                 lines = open(f"{prefix}.replay.{check}.jsonl").read().splitlines()
             except OSError:
@@ -709,11 +709,11 @@ def compare_table(members, before, after):
     for url in members:
         name = clone_name(url)
         repo = url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/")
-        for check, kind in (("source@1", "tree"), ("prose@1", "tree"), ("review@1", "tree"),
-                            ("source@1", "replay"), ("prose@1", "replay")):
+        for check, kind in (("source", "tree"), ("prose", "tree"), ("review", "tree"),
+                            ("source", "replay"), ("prose", "replay")):
             if kind == "tree":
                 old, new = flagged(before / f"{name}.{check}.jsonl"), flagged(after / f"{name}.{check}.jsonl")
-                label = f"`{check}`, files in the tree" if check != "review@1" else "review, files warned"
+                label = f"`{check}`, files in the tree" if check != "review" else "review, files warned"
             else:
                 # Only commits both replays checked count, so a changed window does not.
                 old = replay_exits(before / f"{name}.replay.{check}.jsonl")
@@ -738,8 +738,8 @@ def tables(args):
             "Too large |", "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for member in sources["flagship"]:
         prefix = results / clone_name(member["url"])
-        header, total = replay_totals(prefix, "source@1")
-        scan = json.loads(Path(f"{prefix}.scan.json").read_text())["checks"]["source@1"]["outcomes"]
+        header, total = replay_totals(prefix, "source")
+        scan = json.loads(Path(f"{prefix}.scan.json").read_text())["checks"]["source"]["outcomes"]
         repo = member["url"].removeprefix("https://").removesuffix(".git")
         exits = total["exit"]
         if exits.get("2"):
@@ -752,20 +752,20 @@ def tables(args):
                     f"{scan.get('not-evaluated', 0):,} |")
     flagship = "\n".join(rows)
     rows = ["| Step | Repository | Pinned commit | Commits checked | Refused | Stopped at a cap | "
-            "Files in the tree | Refused by `source@1` | Refused by `prose@1` |",
+            "Files in the tree | Refused by `source` | Refused by `prose` |",
             "| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for member in sorted((m for m in sources["candidate"] if "step" in m), key=lambda m: m["step"]):
         prefix = results / clone_name(member["url"])
-        _, source = replay_totals(prefix, "source@1")
+        _, source = replay_totals(prefix, "source")
         checks = json.loads(Path(f"{prefix}.scan.json").read_text())["checks"]
-        tree = checks["source@1"]["outcomes"]
+        tree = checks["source"]["outcomes"]
         repo = member["url"].removeprefix("https://").removesuffix(".git").removeprefix("github.com/")
         if source["exit"].get("2"):
             raise SystemExit(f"{repo}: {source['exit']['2']} replayed commits failed; the unicode table has no column for it")
         rows.append(f"| {member['step']} | [{repo}]({member['url'].removesuffix('.git')}) | "
                     f"`{member['measured'][:12]}` | {source['checked']:,} | {source['exit'].get('1', 0):,} | "
                     f"{source['exit'].get('3', 0):,} | {sum(tree.values()) - tree.get('skipped', 0):,} | "
-                    f"{tree.get('refuse', 0):,} | {checks['prose@1']['outcomes'].get('refuse', 0):,} |")
+                    f"{tree.get('refuse', 0):,} | {checks['prose']['outcomes'].get('refuse', 0):,} |")
     unicode_table = "\n".join(rows)
     members = [m["url"] for m in sources["flagship"]] + \
         [m["url"] for m in sorted((m for m in sources["candidate"] if "step" in m), key=lambda m: m["step"])]
@@ -800,10 +800,10 @@ def tables(args):
         for group in json.loads(path.read_text())["groups"]:
             # Paragraph-long values make line breaks and spacing expected label refusals, and
             # inventories and keyboard definitions are not text a person wrote.
-            if (group["decision"] == "repaired" and group["policy"] == "prose@1") or \
+            if (group["decision"] == "repaired" and group["policy"] == "prose") or \
                     group["kind"] in ("character inventory", "keyboard definition") or \
-                    group["rule"] in ("line-breaks@1", "repeated-spaces@1", "outer-whitespace@1",
-                                      "line-end-whitespace@1"):
+                    group["rule"] in ("line-breaks", "repeated-spaces", "outer-whitespace",
+                                      "line-end-whitespace"):
                 continue
             key = (group["policy"], group["decision"], group["rule"], group["kind"], group["script"])
             merged[key][0] += group["distinct_values"]
@@ -823,7 +823,7 @@ def tables(args):
         generated[f"compare-{label}"] = compare_table(members, Path(before), Path(after) if after else results)
     builds = {}
     for url in members:
-        header = json.loads(Path(f"{results / clone_name(url)}.replay.source@1.jsonl").read_text().splitlines()[0])
+        header = json.loads(Path(f"{results / clone_name(url)}.replay.source.jsonl").read_text().splitlines()[0])
         commit = header["version"].split("(")[-1].rstrip(")")
         builds.setdefault(sources["run"]["builds"].get(commit, commit), []).append(
             url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/"))
@@ -909,7 +909,7 @@ def extract_values(kind, text):
 
 def values(args):
     """Extract the human-readable values of the Unicode-spanning members and admit each
-    distinct value under prose@1 and label@1 through the C library."""
+    distinct value under prose and label through the C library."""
     import sys
     from collections import Counter
     sys.path.insert(0, str(args.binding))
@@ -918,7 +918,7 @@ def values(args):
     with open(args.sources, "rb") as file:
         sources = tomllib.load(file)
     policies = {}
-    for preset in ("prose@1", "label@1"):
+    for preset in ("prose", "label"):
         pinned = text_inspect(args.text_inspect, ["--print-policy-string", "--policy", preset])[1].decode().strip()
         policies[preset] = text_policy.Policy.parse(pinned)
     cap = 1 << 20
@@ -1001,7 +1001,7 @@ def controls(args):
             # A field check of a whole data file stops listing after its first violations,
             # so a value deep in the file is checked as its own line.
             data, line = data.split(b"\n")[line - 1].strip(), 1
-        check = [] if control["check"] == "review@1" else ["--policy", control["check"]]
+        check = [] if control["check"] == "review" else ["--policy", control["check"]]
         proc = subprocess.run([args.text_inspect, *check, "--format", "json", "--findings", "100000",
                                "--stdin-filename", control["path"], "-"], input=data, capture_output=True)
         doc = json.loads(proc.stdout)

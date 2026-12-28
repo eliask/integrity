@@ -13,24 +13,24 @@ const NAMED_RULES: usize = 3;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Detail {
     /// For a view that shows the policy's packs, limits and rules beside its label, as the
-    /// debugger's policy panel does: `prose@1`, `prose@1, modified`, `Selected checks (2 rules,
-    /// latin-text@1)`.
+    /// debugger's policy panel does: `prose`, `prose, modified`, `Selected checks (2 rules,
+    /// latin-text)`.
     Compact,
     /// For a headline that is the only place the policy is described, as the inspector's is:
-    /// the changed or selected rules, the packs and the limits, as in `prose@1, modified
-    /// (rejects emoji@1, latin-text@1)`.
+    /// the changed or selected rules, the packs and the limits, as in `prose, modified
+    /// (rejects emoji, latin-text)`.
     Full,
 }
 
 /// What `policy` checks:
 ///
-/// - the preset whose rules it has exactly, such as `prose@1`;
-/// - `prose@1, modified`, for the preset it differs from in at most three rules, when it keeps
-///   more of that preset's rules than it changes: `--reject bidi-controls@1` alone is a selected
-///   check, not `source@1` with three rules permitted;
+/// - the preset whose rules it has exactly, such as `prose`;
+/// - `prose, modified`, for the preset it differs from in at most three rules, when it keeps
+///   more of that preset's rules than it changes: `--reject bidi-controls` alone is a selected
+///   check, not `source` with three rules permitted;
 /// - `Selected checks (2 rules)`, or with [`Detail::Full`] and at most three rules
-///   `Selected checks (rejects bidi-controls@1)`;
-/// - `Writing systems only (latin-text@1)`;
+///   `Selected checks (rejects bidi-controls)`;
+/// - `Writing systems only (latin-text)`;
 /// - `Length only (1 to 40 graphemes)`;
 /// - `No field restrictions`.
 ///
@@ -145,7 +145,7 @@ fn changes(policy: &Policy, preset: PresetId) -> Vec<String> {
 }
 
 /// How `policy` handles a leading byte-order mark where `preset` handles it otherwise:
-/// `source@1` reads a file's signature as its encoding, the other presets read U+FEFF as text.
+/// `source` reads a file's signature as its encoding, the other presets read U+FEFF as text.
 fn bom_change(policy: &Policy, preset: PresetId) -> Option<String> {
     (policy.bom() != preset.bom()).then(|| {
         if policy.bom() == BomMode::StripEncodedSignature {

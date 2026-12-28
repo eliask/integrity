@@ -314,7 +314,7 @@ impl<'a> Finding<'a> {
 
     /// For a repair that would change grapheme segmentation, the character whose removal or
     /// replacement causes it and where it is in the original; [`Finding::location`] gives the
-    /// neighbors whose clusters would change. For white space that `line-end-whitespace@1` would
+    /// neighbors whose clusters would change. For white space that `line-end-whitespace` would
     /// trim before a character attached to it, such as a skin-tone swatch after a space, it is
     /// that attached character, which the trim would attach to the character before the space.
     pub fn edited(&self) -> Option<(char, Location<'a>)> {
@@ -361,17 +361,17 @@ impl<'a> Finding<'a> {
         if let Reason::Rule { id, kind } = primary
             && matches!(
                 *id,
-                RuleId::CONTROLS_V1
-                    | RuleId::CONTROLS_EXCEPT_LF_V1
-                    | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
-                    | RuleId::SOURCE_CONTROLS_V1
+                RuleId::CONTROLS
+                    | RuleId::CONTROLS_EXCEPT_LF
+                    | RuleId::CONTROLS_EXCEPT_TAB_LF
+                    | RuleId::SOURCE_CONTROLS
             )
             && kind.scalar().is_some_and(crate::c1::is_c1)
         {
             return Some(*catalogue::c1_control());
         }
         if let Reason::RepairConflict {
-            id: RuleId::LINE_END_WHITESPACE_V1,
+            id: RuleId::LINE_END_WHITESPACE,
             cause: ConflictCause::ChangesGraphemeSegmentation,
         } = primary
             && self.edited().is_some_and(|(scalar, _)| {

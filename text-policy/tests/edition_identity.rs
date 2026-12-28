@@ -14,12 +14,12 @@ use text_policy::{
     RuleId,
 };
 
-const SHORT: &str = "any:non-nfc@1=repair";
+const SHORT: &str = "any:non-nfc=repair";
 
 fn build(edition: Edition) -> Policy {
     PolicyBuilder::new(edition)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap()
 }
@@ -58,9 +58,9 @@ fn a_pinned_policy_reads_back_and_evaluates_under_its_own_edition() {
 
 #[test]
 fn an_edition_this_build_does_not_install_is_refused() {
-    let absent = "u99.0.0-e99.0-cldr99-r1";
+    let absent = "u99";
     assert_eq!(Edition::from_id(absent), None);
-    let body = format!("tp1:{absent}:any:non-nfc@1=repair");
+    let body = format!("tp1:{absent}:any:non-nfc=repair");
     let check: String = sha256::sha256(body.as_bytes())
         .iter()
         .take(8)

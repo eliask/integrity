@@ -1,4 +1,4 @@
-//! Portable semantic (`core@1`) conformance runner: admits every vector of
+//! Portable semantic (`core`) conformance runner: admits every vector of
 //! `spec/vectors/semantic-core-1.json` and compares the pass or refusal record, as the inspector
 //! and the C library write it, with the vector's expectation. The Python and JavaScript bindings
 //! run the same vectors and compare the C library's JSON with the same expectations.
@@ -329,17 +329,17 @@ fn semantic_conformance_suite() -> Result<(), String> {
     )?;
     ensure_eq(
         &jcs_str(obj, "semantics", ctx)?,
-        &"core@1",
+        &"core",
         "semantic.semantics",
     )?;
     ensure_eq(
         &jcs_str(obj, "edition", ctx)?,
-        &Edition::U18_0_2026.id(),
+        &Edition::U18.id(),
         "semantic.edition",
     )?;
     ensure_eq(
         &jcs_str(obj, "edition_digest", ctx)?,
-        &Edition::U18_0_2026.digest(),
+        &Edition::U18.digest(),
         "semantic.edition_digest",
     )?;
 

@@ -134,7 +134,7 @@ fn partitioned_summaries_merge_to_the_single_run() {
         .field("features")
         .list()
         .iter()
-        .find(|f| f.field("id").text() == "exempt/invisibles@1/word-break-zwsp")
+        .find(|f| f.field("id").text() == "exempt/invisibles/word-break-zwsp")
         .unwrap();
     assert_eq!(zwsp.field("occurrences").text(), "4");
     assert_eq!(zwsp.field("samples").text(), "3");
@@ -172,7 +172,7 @@ fn results_give_one_line_per_sample_and_name_the_input() {
     assert_eq!(lines.len(), RECORDS.len());
     assert_eq!(lines[2].field("id").text(), "s03");
     assert_eq!(lines[2].field("stratum").text(), "all");
-    assert_eq!(lines[2].field("counts").field("rule/invisibles@1").num(), 3);
+    assert_eq!(lines[2].field("counts").field("rule/invisibles").num(), 3);
     let summary = Json::parse(&summary);
     let input = &summary.field("inputs").list()[0];
     assert_eq!(input.field("records").text(), "12");
@@ -232,10 +232,7 @@ fn record_and_cap_problems_have_distinct_exit_status() {
     assert_eq!(output.status.code(), Some(0));
     let result = Json::parse(&output.stdout);
     assert_eq!(result.field("outcome").text(), "complete");
-    assert_eq!(
-        result.field("counts").field("rule/bidi-controls@1").num(),
-        1
-    );
+    assert_eq!(result.field("counts").field("rule/bidi-controls").num(), 1);
     let output = pipe(&["facts", "-"], b"a\xFFb");
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(

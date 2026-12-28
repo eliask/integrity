@@ -350,15 +350,15 @@ impl Reason {
     /// ```
     /// use text_policy::{Admission, Edition, Policy};
     ///
-    /// let edition = Edition::from_id("u18.0.0-e18.0-cldr49-r1").unwrap();
-    /// let policy = Policy::parse_or_expand("label@1:any", edition).unwrap();
+    /// let edition = Edition::from_id("u18").unwrap();
+    /// let policy = Policy::parse_or_expand("label:any", edition).unwrap();
     /// let options = policy.options_for_input(64);
     /// let Ok(Admission::Refuse(refused)) = policy.admit("Jo\u{202E}hn", &options) else {
     ///     panic!("a direction override is refused");
     /// };
     /// let reasons = refused.violations().iter().map(|v| v.reason().describe(edition));
     /// let words = format!("{:?}", reasons.collect::<Vec<_>>());
-    /// assert!(words.starts_with("[\"bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE"));
+    /// assert!(words.starts_with("[\"bidi-controls matched RIGHT-TO-LEFT OVERRIDE"));
     /// ```
     pub const fn describe(&self, edition: Edition) -> impl fmt::Display + fmt::Debug + '_ {
         DescribedReason {
@@ -395,13 +395,13 @@ impl fmt::Display for DescribedReason<'_> {
             // The character, by code point and name: the kind's label alone names none.
             Reason::OutsideRepertoire { kind } => match kind.scalar() {
                 Some(scalar) => {
-                    write!(out, "repertoire@1 matched U+{:04X}", u32::from(scalar))?;
+                    write!(out, "repertoire matched U+{:04X}", u32::from(scalar))?;
                     if let Some(name) = self.edition.unicode().scalar_display_name(scalar) {
                         write!(out, " {name}")?;
                     }
                     out.write_str(" outside the selected repertoire")
                 }
-                None => matched(out, "repertoire@1", kind),
+                None => matched(out, "repertoire", kind),
             },
             Reason::RepairConflict { id, cause } => {
                 let msg = match cause {
@@ -474,14 +474,14 @@ impl Subject {
     }
 
     /// Every subject in the order a refusal counts them: the encoding, the catalogue's rules with
-    /// the repertoire before `mixed-script-words@1`, then each maximum and each minimum by unit.
+    /// the repertoire before `mixed-script-words`, then each maximum and each minimum by unit.
     pub(crate) const ORDER: [Self; SUBJECTS] = {
         let mut order = [Self::Encoding; SUBJECTS];
         let mut slot = 1;
         let mut rules = RuleId::ALL;
         while let [rule, rest @ ..] = rules {
             #[allow(clippy::indexing_slicing)] // `slot` counts fewer entries than the array holds.
-            if rule.index() == RuleId::MIXED_SCRIPT_WORDS_V1.index() {
+            if rule.index() == RuleId::MIXED_SCRIPT_WORDS.index() {
                 order[slot] = Self::Repertoire;
                 slot += 1;
             }
@@ -514,7 +514,7 @@ impl Subject {
 
     /// Position in [`Subject::ORDER`].
     pub(crate) const fn position(self) -> usize {
-        let mixed = RuleId::MIXED_SCRIPT_WORDS_V1.index();
+        let mixed = RuleId::MIXED_SCRIPT_WORDS.index();
         match self {
             Self::Encoding => 0,
             Self::Rule(rule) if rule.index() >= mixed => 2 + rule.index(),
@@ -1160,7 +1160,7 @@ mod tests {
         actions
             .iter()
             .fold(
-                PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted()),
+                PolicyBuilder::new(Edition::U18).repertoire(Repertoire::unrestricted()),
                 |builder, &(rule, action)| builder.action(rule, action),
             )
             .build()
@@ -1170,9 +1170,9 @@ mod tests {
     /// Latin, Greek and Cyrillic.
     fn european() -> PackSet {
         PackSet::new([
-            PackId::LATIN_TEXT_V1,
-            PackId::GREEK_TEXT_V1,
-            PackId::CYRILLIC_TEXT_V1,
+            PackId::LATIN_TEXT,
+            PackId::GREEK_TEXT,
+            PackId::CYRILLIC_TEXT,
         ])
         .unwrap()
     }
@@ -1180,12 +1180,12 @@ mod tests {
     /// Latin, Greek, Cyrillic and CJK.
     fn multilingual() -> PackSet {
         let mut packs = european();
-        packs.insert(PackId::EAST_ASIAN_TEXT_V1);
+        packs.insert(PackId::EAST_ASIAN_TEXT);
         packs
     }
 
     fn field(preset: PresetId, packs: PackSet) -> Policy {
-        PolicyBuilder::new(Edition::U18_0_2026)
+        PolicyBuilder::new(Edition::U18)
             .preset(preset)
             .repertoire(Repertoire::packs(packs))
             .build()
@@ -1199,7 +1199,7 @@ mod tests {
         }
     }
 
-    /// Each witness as `subject location`, such as `controls@1 E[0,1)`.
+    /// Each witness as `subject location`, such as `controls E[0,1)`.
     fn witnesses(refused: &Refused) -> Vec<String> {
         refused.violations().iter().map(describe).collect()
     }
@@ -1208,7 +1208,7 @@ mod tests {
         let subject = match violation.reason().subject() {
             Subject::Encoding => "encoding".to_owned(),
             Subject::Rule(rule) => rule.as_str().to_owned(),
-            Subject::Repertoire => "repertoire@1".to_owned(),
+            Subject::Repertoire => "repertoire".to_owned(),
             Subject::Limit { unit, direction } => format!("{}:{}", unit.id(), direction.id()),
         };
         let conflict = match violation.reason() {
@@ -1232,7 +1232,7 @@ mod tests {
         for (index, subject) in Subject::ORDER.iter().enumerate() {
             assert_eq!(subject.position(), index, "{subject:?}");
         }
-        let mixed = Subject::Rule(RuleId::MIXED_SCRIPT_WORDS_V1).position();
+        let mixed = Subject::Rule(RuleId::MIXED_SCRIPT_WORDS).position();
         assert_eq!(Subject::Repertoire.position() + 1, mixed);
         assert_eq!(Subject::ORDER[0], Subject::Encoding);
         assert_eq!(
@@ -1248,42 +1248,42 @@ mod tests {
     fn a_refusal_reports_every_violation_of_its_stage() {
         // core-1 row 1: the control and the bidi control both refuse.
         let both = policy(&[
-            (RuleId::CONTROLS_V1, Action::Reject),
-            (RuleId::BIDI_CONTROLS_V1, Action::Reject),
+            (RuleId::CONTROLS, Action::Reject),
+            (RuleId::BIDI_CONTROLS, Action::Reject),
         ]);
         let refused = refuse(&both, "\x03a\u{202E}", &OPTIONS);
         assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(
             witnesses(&refused),
-            ["controls@1 E[0,1)", "bidi-controls@1 E[2,5)"]
+            ["controls E[0,1)", "bidi-controls E[2,5)"]
         );
         assert_eq!(refused.total(), 2);
         assert!(!refused.is_truncated());
-        assert_eq!(refused.count(Subject::Rule(RuleId::CONTROLS_V1)), 1);
-        assert_eq!(refused.count(Subject::Rule(RuleId::BIDI_CONTROLS_V1)), 1);
+        assert_eq!(refused.count(Subject::Rule(RuleId::CONTROLS)), 1);
+        assert_eq!(refused.count(Subject::Rule(RuleId::BIDI_CONTROLS)), 1);
         assert_eq!(refused.counts().count(), 2);
 
         // core-1 row 16: the repair stage fails first, so the bidi control is not reported.
         let repair = policy(&[
-            (RuleId::BIDI_CONTROLS_V1, Action::Reject),
-            (RuleId::PASTE_DEBRIS_V1, Action::Repair),
+            (RuleId::BIDI_CONTROLS, Action::Reject),
+            (RuleId::PASTE_DEBRIS, Action::Repair),
         ]);
         let refused = refuse(&repair, "\u{202E}a\u{200B}\u{0301}", &OPTIONS);
-        assert_eq!(refused.at(), CheckPoint::Repair(RuleId::PASTE_DEBRIS_V1));
-        assert_eq!(witnesses(&refused), ["paste-debris@1 conflict D[3,4)[7,9)"]);
+        assert_eq!(refused.at(), CheckPoint::Repair(RuleId::PASTE_DEBRIS));
+        assert_eq!(witnesses(&refused), ["paste-debris conflict D[3,4)[7,9)"]);
 
         // Every line whose line-end repair would change grapheme boundaries.
-        let prose = field(PresetId::PROSE_V1, PackSet::single(PackId::LATIN_TEXT_V1));
+        let prose = field(PresetId::PROSE, PackSet::single(PackId::LATIN_TEXT));
         let refused = refuse(&prose, "a \u{0301}\nb \u{0301}", &OPTIONS);
         assert_eq!(
             refused.at(),
-            CheckPoint::Repair(RuleId::LINE_END_WHITESPACE_V1)
+            CheckPoint::Repair(RuleId::LINE_END_WHITESPACE)
         );
         assert_eq!(
             witnesses(&refused),
             [
-                "line-end-whitespace@1 conflict D[0,1)[2,4)",
-                "line-end-whitespace@1 conflict D[5,6)[7,9)"
+                "line-end-whitespace conflict D[0,1)[2,4)",
+                "line-end-whitespace conflict D[5,6)[7,9)"
             ]
         );
 
@@ -1296,44 +1296,44 @@ mod tests {
     #[test]
     fn overlapping_matches_sort_by_start_end_and_catalogue_order() {
         let rules = policy(&[
-            (RuleId::CONTROLS_V1, Action::Reject),
-            (RuleId::SPACE_VARIANTS_V1, Action::Reject),
-            (RuleId::LINE_END_WHITESPACE_V1, Action::Reject),
-            (RuleId::OUTER_WHITESPACE_V1, Action::Reject),
-            (RuleId::REPEATED_SPACES_V1, Action::Reject),
+            (RuleId::CONTROLS, Action::Reject),
+            (RuleId::SPACE_VARIANTS, Action::Reject),
+            (RuleId::LINE_END_WHITESPACE, Action::Reject),
+            (RuleId::OUTER_WHITESPACE, Action::Reject),
+            (RuleId::REPEATED_SPACES, Action::Reject),
         ]);
         let refused = refuse(&rules, "word \u{00A0}\t", &OPTIONS);
         assert_eq!(
             witnesses(&refused),
             [
-                "line-end-whitespace@1 E[4,8)",
-                "outer-whitespace@1 E[4,8)",
-                "repeated-spaces@1 E[4,8)",
-                "space-variants@1 E[5,7)",
-                "controls@1 E[7,8)",
+                "line-end-whitespace E[4,8)",
+                "outer-whitespace E[4,8)",
+                "repeated-spaces E[4,8)",
+                "space-variants E[5,7)",
+                "controls E[7,8)",
             ]
         );
 
         // A shorter repertoire match sorts before a longer rule match at the same start.
-        let latin = PolicyBuilder::new(Edition::U18_0_2026)
-            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)))
-            .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        let latin = PolicyBuilder::new(Edition::U18)
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
+            .action(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)
             .build()
             .unwrap();
         let refused = refuse(&latin, "\u{0430}b", &OPTIONS);
         assert_eq!(
             witnesses(&refused),
-            ["repertoire@1 E[0,2)", "mixed-script-words@1 E[0,3)"]
+            ["repertoire E[0,2)", "mixed-script-words E[0,3)"]
         );
     }
 
     #[test]
     fn the_output_stage_reports_matches_and_every_violated_bound() {
         // core-1 row 17: the output guard after NFC, here with a maximum and a minimum.
-        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        let policy = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
-            .action(RuleId::INVISIBLES_V1, Action::Reject)
-            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::INVISIBLES, Action::Reject)
+            .action(RuleId::NON_NFC, Action::Repair)
             .limit(
                 Unit::Bytes,
                 LimitBounds {
@@ -1355,7 +1355,7 @@ mod tests {
         assert_eq!(
             witnesses(&refused),
             [
-                "invisibles@1 E[8,11)",
+                "invisibles E[8,11)",
                 "bytes:max field",
                 "graphemes:min field"
             ]
@@ -1371,7 +1371,7 @@ mod tests {
         assert_eq!(limits, [(3, 11), (3, 1)]);
 
         // Maxima come before minima, each in unit order.
-        let both = PolicyBuilder::new(Edition::U18_0_2026)
+        let both = PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
             .limit(
                 Unit::Bytes,
@@ -1422,12 +1422,12 @@ mod tests {
             refused.total()
         );
         for rule in [
-            RuleId::CONTROLS_V1,
-            RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
-            RuleId::CONTROLS_EXCEPT_LF_V1,
-            RuleId::SOURCE_CONTROLS_V1,
-            RuleId::CR_V1,
-            RuleId::LINE_BREAKS_V1,
+            RuleId::CONTROLS,
+            RuleId::CONTROLS_EXCEPT_TAB_LF,
+            RuleId::CONTROLS_EXCEPT_LF,
+            RuleId::SOURCE_CONTROLS,
+            RuleId::CR,
+            RuleId::LINE_BREAKS,
         ] {
             assert_eq!(refused.count(Subject::Rule(rule)), n as u64, "{rule}");
         }
@@ -1455,7 +1455,7 @@ mod tests {
         // covers every one of them.
         let marks = "\u{0301}\u{200B}".repeat(MAX_LOCATION_SPANS + 4);
         let text = format!("a{marks}");
-        let repair = policy(&[(RuleId::PASTE_DEBRIS_V1, Action::Repair)]);
+        let repair = policy(&[(RuleId::PASTE_DEBRIS, Action::Repair)]);
         let refused = refuse(&repair, text.as_str(), &OPTIONS);
         for violation in refused.violations() {
             if let Location::Disjoint(spans) = violation.location() {
@@ -1474,7 +1474,7 @@ mod tests {
 
     #[test]
     fn the_diagnostic_is_the_refused_text_when_asked_for_and_within_the_output_cap() {
-        let prose = field(PresetId::PROSE_V1, PackSet::single(PackId::LATIN_TEXT_V1));
+        let prose = field(PresetId::PROSE, PackSet::single(PackId::LATIN_TEXT));
         // The line-end repair runs first; the Kelvin sign then fails the candidate repertoire
         // check.
         let text = "\u{212A} ";
@@ -1488,7 +1488,7 @@ mod tests {
         // input needs no output until a repair changes it.
         let small = refuse(&prose, "\u{212A}", &asked.with_output_bytes(2));
         assert_eq!(small.diagnostic(), None);
-        assert_eq!(witnesses(&small), ["repertoire@1 E[0,3)"]);
+        assert_eq!(witnesses(&small), ["repertoire E[0,3)"]);
     }
 
     fn assert_same_as_full_path(policy: &Policy, text: &str, options: &Options, context: &str) {
@@ -1500,11 +1500,11 @@ mod tests {
     #[test]
     fn the_fast_path_gives_the_full_path_result_across_fields_packs_and_options() {
         let repertoires = [
-            ("arabic", PackSet::single(PackId::ARABIC_SCRIPT_V1)),
-            ("latin", PackSet::single(PackId::LATIN_TEXT_V1)),
-            ("greek", PackSet::single(PackId::GREEK_TEXT_V1)),
-            ("cyrillic", PackSet::single(PackId::CYRILLIC_TEXT_V1)),
-            ("cjk", PackSet::single(PackId::EAST_ASIAN_TEXT_V1)),
+            ("arabic", PackSet::single(PackId::ARABIC_SCRIPT)),
+            ("latin", PackSet::single(PackId::LATIN_TEXT)),
+            ("greek", PackSet::single(PackId::GREEK_TEXT)),
+            ("cyrillic", PackSet::single(PackId::CYRILLIC_TEXT)),
+            ("cjk", PackSet::single(PackId::EAST_ASIAN_TEXT)),
             ("euro", european()),
             ("multi", multilingual()),
         ];
@@ -1565,14 +1565,14 @@ mod tests {
         samples.push("a".repeat(513) + " \u{6771}\u{4EAC}");
 
         let options = [OPTIONS, OPTIONS.with_diagnostic(true)];
-        for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
+        for preset in [PresetId::PROSE, PresetId::LABEL] {
             let mut policies: Vec<(&str, Policy)> = repertoires
                 .iter()
                 .map(|&(name, packs)| (name, field(preset, packs)))
                 .collect();
             policies.push((
                 "unrestricted",
-                PolicyBuilder::new(Edition::U18_0_2026)
+                PolicyBuilder::new(Edition::U18)
                     .preset(preset)
                     .repertoire(Repertoire::unrestricted())
                     .build()
@@ -1598,16 +1598,16 @@ mod tests {
             (Unit::Graphemes, Some(2), Some(10)),
         ];
         let options = Options::for_max_input(1024).with_diagnostic(true);
-        for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
+        for preset in [PresetId::PROSE, PresetId::LABEL] {
             for repertoire in [
-                Repertoire::packs(PackSet::single(PackId::LATIN_TEXT_V1)),
+                Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)),
                 Repertoire::packs(multilingual()),
                 Repertoire::unrestricted(),
             ] {
                 let policy = limits
                     .iter()
                     .fold(
-                        PolicyBuilder::new(Edition::U18_0_2026)
+                        PolicyBuilder::new(Edition::U18)
                             .preset(preset)
                             .repertoire(repertoire),
                         |builder, &(unit, min, max)| builder.limit(unit, LimitBounds { min, max }),
@@ -1642,7 +1642,7 @@ mod tests {
         for &edition in Edition::installed() {
             // Every marked spelling of every pack.
             for &pack in PackId::ALL {
-                for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
+                for preset in [PresetId::PROSE, PresetId::LABEL] {
                     let policy = PolicyBuilder::new(edition)
                         .preset(preset)
                         .repertoire(Repertoire::packs(PackSet::single(pack)))
@@ -1661,7 +1661,7 @@ mod tests {
                 }
             }
             // Hangul L+V, L+V+T, LV+T and the contextual triggers.
-            for preset in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
+            for preset in [PresetId::PROSE, PresetId::LABEL] {
                 let policy = PolicyBuilder::new(edition)
                     .preset(preset)
                     .repertoire(Repertoire::packs(multilingual()))
@@ -1689,20 +1689,20 @@ mod tests {
         }
 
         // Before NFC, U+0303 has Thai in its Script_Extensions, so the ZWSP before U+0E01 is
-        // exempt. After NFC, U+00E3 does not, so invisibles@1 refuses the ZWSP on the output.
+        // exempt. After NFC, U+00E3 does not, so invisibles refuses the ZWSP on the output.
         let witness = "a\u{0303}\u{200B}\u{0E01}";
         let custom = policy(&[
-            (RuleId::PASTE_DEBRIS_V1, Action::Repair),
-            (RuleId::NON_NFC_V1, Action::Repair),
-            (RuleId::INVISIBLES_V1, Action::Reject),
+            (RuleId::PASTE_DEBRIS, Action::Repair),
+            (RuleId::NON_NFC, Action::Repair),
+            (RuleId::INVISIBLES, Action::Reject),
         ]);
         let refused = refuse(&custom, witness, &options);
         assert_eq!(refused.at(), CheckPoint::Output);
         assert_eq!(
             witnesses(&refused),
-            ["invisibles@1 E[3,6)", "paste-debris@1 conflict E[3,6)"]
+            ["invisibles E[3,6)", "paste-debris conflict E[3,6)"]
         );
-        let multi = field(PresetId::PROSE_V1, multilingual());
+        let multi = field(PresetId::PROSE, multilingual());
         refuse(&multi, witness, &options);
     }
 
@@ -1710,10 +1710,10 @@ mod tests {
     /// partial result, and a larger cap never turns a result back into an error.
     #[test]
     fn storage_caps_give_the_complete_result_or_the_capacity_error() {
-        let prose_latin = field(PresetId::PROSE_V1, PackSet::single(PackId::LATIN_TEXT_V1));
-        let label_multi = field(PresetId::LABEL_V1, multilingual());
-        let prose_open = PolicyBuilder::new(Edition::U18_0_2026)
-            .preset(PresetId::PROSE_V1)
+        let prose_latin = field(PresetId::PROSE, PackSet::single(PackId::LATIN_TEXT));
+        let label_multi = field(PresetId::LABEL, multilingual());
+        let prose_open = PolicyBuilder::new(Edition::U18)
+            .preset(PresetId::PROSE)
             .repertoire(Repertoire::unrestricted())
             .build()
             .unwrap();
@@ -1800,7 +1800,7 @@ mod tests {
 
         // Subject::id and Subject::position bijection across Subject::ORDER.
         assert_eq!(Subject::Encoding.id(), "encoding");
-        assert_eq!(Subject::Rule(RuleId::CR_V1).id(), "rule");
+        assert_eq!(Subject::Rule(RuleId::CR).id(), "rule");
         assert_eq!(Subject::Repertoire.id(), "repertoire");
         assert_eq!(
             Subject::Limit {
@@ -1819,18 +1819,18 @@ mod tests {
         assert_eq!(inv.id(), "invalid_encoding");
         assert_eq!(inv.kind(), None);
         let rule_reason = Reason::Rule {
-            id: RuleId::CR_V1,
+            id: RuleId::CR,
             kind: MatchKind::Cr,
         };
         assert_eq!(rule_reason.id(), "rule");
         assert_eq!(rule_reason.kind(), Some(MatchKind::Cr));
-        let desc = rule_reason.describe(Edition::U18_0_2026);
+        let desc = rule_reason.describe(Edition::U18);
         assert!(!format!("{desc:?}").is_empty());
         assert!(!format!("{desc}").is_empty());
 
         // Refused::total, is_truncated, counts, Violation Debug, IngressInfo Debug/signature.
-        let policy = PolicyBuilder::new(Edition::U18_0_2026)
-            .action(RuleId::INVISIBLES_V1, Action::Reject)
+        let policy = PolicyBuilder::new(Edition::U18)
+            .action(RuleId::INVISIBLES, Action::Reject)
             .bom(crate::BomMode::StripEncodedSignature)
             .build()
             .unwrap();
@@ -1851,7 +1851,7 @@ mod tests {
         let counts: Vec<_> = refused.counts().collect();
         assert_eq!(
             counts,
-            vec![(Subject::Rule(RuleId::INVISIBLES_V1), (WITNESSES + 5) as u64)]
+            vec![(Subject::Rule(RuleId::INVISIBLES), (WITNESSES + 5) as u64)]
         );
 
         // Accepted::into_cow and try_cow_into_owned.

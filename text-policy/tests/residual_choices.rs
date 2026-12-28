@@ -1,5 +1,5 @@
 //! The admission view of `docs/residual-choices.md`: which spellings that can display the same as
-//! a plain spelling survive `prose@1`, `label@1` and `source@1`.
+//! a plain spelling survive `prose`, `label` and `source`.
 //!
 //! `fixtures/residual-choices.txt` holds each pair and its expected outcome under each preset,
 //! written by hand from the presets' documented behaviour. This test admits both spellings of every
@@ -27,9 +27,9 @@ use text_policy::{
 const FIXTURE: &str = include_str!("fixtures/residual-choices.txt");
 const PAGE: &str = "text-policy/docs/residual-choices.md";
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-const EDITION: Edition = Edition::U18_0_2026;
+const EDITION: Edition = Edition::U18;
 const OPTIONS: Options = Options::for_max_input(4096);
-const PRESETS: [PresetId; 3] = [PresetId::PROSE_V1, PresetId::LABEL_V1, PresetId::SOURCE_V1];
+const PRESETS: [PresetId; 3] = [PresetId::PROSE, PresetId::LABEL, PresetId::SOURCE];
 
 struct Pair<'a> {
     id: &'a str,
@@ -193,7 +193,7 @@ fn render(pairs: &[Pair<'_>], ran: &[[String; 3]]) -> String {
     for (pair, outcomes) in pairs.iter().zip(ran) {
         writeln!(
             out,
-            "- **{}**: plain `{}`, variant `{}`\n  - **Presets.** `prose@1`: {}. `label@1`: {}. `source@1`: {}.",
+            "- **{}**: plain `{}`, variant `{}`\n  - **Presets.** `prose`: {}. `label`: {}. `source`: {}.",
             pair.choice,
             escaped(&pair.plain),
             escaped(&pair.variant),
@@ -208,7 +208,7 @@ fn render(pairs: &[Pair<'_>], ran: &[[String; 3]]) -> String {
         .collect();
     write!(
         out,
-        "\nOf these {} choices, `prose@1` keeps {}, `label@1` keeps {} and `source@1` keeps {}.",
+        "\nOf these {} choices, `prose` keeps {}, `label` keeps {} and `source` keeps {}.",
         pairs.len(),
         kept[0],
         kept[1],

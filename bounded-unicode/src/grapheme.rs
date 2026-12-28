@@ -122,7 +122,7 @@ mod tests {
             if test.trim().is_empty() {
                 continue;
             }
-            let mut boundaries = Edition::U18_0_2026.grapheme_boundaries();
+            let mut boundaries = Edition::U18.grapheme_boundaries();
             let mut tokens = test.split_whitespace();
             loop {
                 let mark = tokens.next().unwrap();
@@ -143,8 +143,8 @@ mod tests {
 
     #[test]
     fn boundaries_equality_checks_backend_and_state() {
-        let mut a = Edition::U18_0_2026.grapheme_boundaries();
-        let b = Edition::U18_0_2026.grapheme_boundaries();
+        let mut a = Edition::U18.grapheme_boundaries();
+        let b = Edition::U18.grapheme_boundaries();
         assert!(a == b);
 
         // Advance `a` into a different state (CR).
@@ -167,14 +167,14 @@ mod tests {
         );
 
         let mut seen = Vec::new();
-        clusters_for_edition::<InvalidCluster>(Edition::U18_0_2026, "", true, |off, s| {
+        clusters_for_edition::<InvalidCluster>(Edition::U18, "", true, |off, s| {
             seen.push((off, s.to_owned()));
             Ok(())
         })
         .unwrap();
         assert!(seen.is_empty());
 
-        clusters_for_edition::<InvalidCluster>(Edition::U18_0_2026, "ab", false, |off, s| {
+        clusters_for_edition::<InvalidCluster>(Edition::U18, "ab", false, |off, s| {
             seen.push((off, s.to_owned()));
             Ok(())
         })
@@ -182,7 +182,7 @@ mod tests {
         assert_eq!(seen, vec![(0, "a".to_owned())]);
 
         seen.clear();
-        clusters_for_edition::<InvalidCluster>(Edition::U18_0_2026, "ab", true, |off, s| {
+        clusters_for_edition::<InvalidCluster>(Edition::U18, "ab", true, |off, s| {
             seen.push((off, s.to_owned()));
             Ok(())
         })

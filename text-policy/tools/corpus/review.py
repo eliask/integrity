@@ -7,7 +7,7 @@ bidirectional characters that corrupt a terminal.
     uv run --offline --no-project python -I text-policy/tools/corpus/review.py \\
         --results target/corpus/results/flores.results.jsonl \\
         --samples target/corpus/flores200/prepared/multilingual-1.jsonl \\
-        --feature rule/invisibles@1 --stratum pes_Arab
+        --feature rule/invisibles --stratum pes_Arab
 """
 
 import argparse

@@ -219,12 +219,15 @@ pub(super) fn run_anatomy(
     range: Option<ByteSpan>,
     encoding: InputEncoding,
 ) -> Result<Status, Failure> {
+    let tp_edition = edition;
     let input = super::read(file, super::input_cap(args.caps)).map_err(Failure::fatal)?;
     if let Err(error) = super::admit(input.len(), args.caps) {
         return super::stop(
             out,
             args,
-            Head::plain("anatomy", Status::Pass).with_display(&super::display_of(file, args)),
+            Head::plain("anatomy", Status::Pass)
+                .with_edition(tp_edition)
+                .with_display(&super::display_of(file, args)),
             &[("path", super::json_name(file))],
             super::with_size(error, super::file_size(file)),
             input.len(),
@@ -377,7 +380,9 @@ pub(super) fn run_anatomy(
             return super::stop(
                 out,
                 args,
-                Head::plain("anatomy", Status::Pass).with_display(&super::display_of(file, args)),
+                Head::plain("anatomy", Status::Pass)
+                    .with_edition(tp_edition)
+                    .with_display(&super::display_of(file, args)),
                 &[("path", super::json_name(file))],
                 error,
                 input.len(),
@@ -402,7 +407,9 @@ pub(super) fn run_anatomy(
         graphemes,
         omitted_graphemes,
     };
-    Ok(render_anatomy(out, args, file, &input, &report)?)
+    Ok(render_anatomy(
+        out, args, tp_edition, file, &input, &report,
+    )?)
 }
 
 pub(super) fn write_hex(out: &mut impl Write, bytes: &[u8]) -> fmt::Result {
@@ -430,12 +437,15 @@ fn format_escaped_scalar(scalar: char) -> String {
 fn render_anatomy(
     out: &mut Output,
     args: &Args,
+    tp_edition: text_policy::Edition,
     file: &OsStr,
     input: &[u8],
     anatomy: &AnatomyReport,
 ) -> Result<Status, (u8, String)> {
     let display = super::display_of(file, args);
-    let head = Head::plain("anatomy", anatomy.decode_status.cli_status()).with_display(&display);
+    let head = Head::plain("anatomy", anatomy.decode_status.cli_status())
+        .with_edition(tp_edition)
+        .with_display(&display);
     report(
         out,
         args,
@@ -505,7 +515,6 @@ fn json_anatomy(
             report.has_anatomy, report.has_scalar_names
         )?;
     }
-    write!(out, ",\"edition\":\"{}\"", report.edition.id())?;
     if cut.detail() {
         write!(
             out,

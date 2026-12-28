@@ -9,7 +9,7 @@ pub(crate) const fn is_line_break(scalar: char) -> bool {
 }
 
 /// U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK: the
-/// direction marks, which `direction-marks@1` matches and `bidi-controls@1` and `invisibles@1`
+/// direction marks, which `direction-marks` matches and `bidi-controls` and `invisibles`
 /// leave to it.
 pub(crate) const fn is_direction_mark(scalar: char) -> bool {
     matches!(scalar, '\u{200E}' | '\u{200F}' | '\u{061C}')
@@ -20,7 +20,7 @@ pub(crate) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
     super::core::ScalarFacts::of(edition, scalar).is_horizontal_whitespace(scalar)
 }
 
-/// Horizontal spaces trimmed by `line-end-whitespace@1`: U+0009 CHARACTER TABULATION and every
+/// Horizontal spaces trimmed by `line-end-whitespace`: U+0009 CHARACTER TABULATION and every
 /// `General_Category=Zs` scalar in the edition except U+1680 OGHAM SPACE MARK, which is visible.
 /// Exotic controls and separators (U+000B, U+000C, U+0085, U+1680, U+2028, U+2029) are left for
 /// their own rules.
@@ -29,7 +29,7 @@ pub(crate) fn is_line_end_space(edition: Edition, scalar: char) -> bool {
     super::core::ScalarFacts::of(edition, scalar).is_line_end_space(scalar)
 }
 
-/// Edge whitespace trimmed by `outer-whitespace@1`: [`is_line_end_space`] plus U+000A LINE FEED
+/// Edge whitespace trimmed by `outer-whitespace`: [`is_line_end_space`] plus U+000A LINE FEED
 /// and U+000D CARRIAGE RETURN. Exotic controls and separators (U+000B, U+000C, U+0085, U+1680,
 /// U+2028, U+2029) are left for their own rules.
 #[cfg(test)]
@@ -112,12 +112,12 @@ const fn is_chillu(scalar: char) -> bool {
 }
 
 /// Scalars a non-joiner's debris test looks past: combining marks, further non-joiners, U+200B
-/// and U+2060, which `paste-debris@1` deletes beside a non-joiner. Every one of them beside a
+/// and U+2060, which `paste-debris` deletes beside a non-joiner. Every one of them beside a
 /// non-joiner is deleted with it, so a single repair pass leaves no debris behind; a U+2060 the
 /// test reaches stands beside one of them or before a mark, so it is never in word-joining
 /// context. A U+FEFF is not among them: the scans never see the one that starts the input, which
-/// the repair deletes as a pasted signature, and any other stays as text for `invisibles@1` to
-/// refuse. Nor is a soft hyphen: it stays unless `soft-hyphens@1` removed it in an earlier pass,
+/// the repair deletes as a pasted signature, and any other stays as text for `invisibles` to
+/// refuse. Nor is a soft hyphen: it stays unless `soft-hyphens` removed it in an earlier pass,
 /// so the test reads it as text.
 fn passed_by_debris_test(edition: Edition, scalar: char) -> bool {
     is_debris_transparent_non_mark(scalar) || edition.unicode().is_mark(scalar)
@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn line_end_and_outer_whitespace_match_pinned_zs_definition() {
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         let unicode = edition.unicode();
         let mut line_end_count = 0usize;
         let mut outer_count = 0usize;

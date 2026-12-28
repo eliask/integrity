@@ -115,8 +115,8 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
     // The pull request permits what it then adds, adds a file with a NUL byte that git calls
     // binary, one that is not UTF-8, a fixture, and a clean line to the old file.
     let permissive = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
-        .args(["--print-policy-string", "--policy", "source@1"])
-        .args(["--permit", "bidi-controls@1", "--permit", "invisibles@1"])
+        .args(["--print-policy-string", "--policy", "source"])
+        .args(["--permit", "bidi-controls", "--permit", "invisibles"])
         .output()
         .unwrap();
     std::fs::write(dir.join(".text-policy"), &permissive.stdout).unwrap();
@@ -145,7 +145,7 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
         assert_eq!(out.status.code(), Some(1), "{log}");
         for annotation in [
             "::notice file=.text-policy::This pull request changes .text-policy",
-            "::error file=a.c,line=2,col=12,title=bidi-controls@1 invisibles@1::",
+            "::error file=a.c,line=2,col=12,title=bidi-controls invisibles::",
             "::error file=latin1.c,line=1,col=4,title=encoding::",
             "::warning file=nul.c,title=not checked::git diff records it as binary",
         ] {
@@ -153,7 +153,7 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
         }
         let summary = std::fs::read_to_string(dir.join("runner/summary.md")).unwrap();
         for line in [
-            "checked 5 inputs under `source@1` (3 annotations): 2 refused, 1 not checked, 1 \
+            "checked 5 inputs under `source` (3 annotations): 2 refused, 1 not checked, 1 \
              passed with places refused on other lines, 1 passed",
             "- refused: `a.c`",
             "- refused: `latin1.c`",
@@ -193,13 +193,13 @@ fn assert_checkout_untouched(dir: &Path) {
     );
 }
 
-/// A scratch repository whose base commit has `.text-policy`, holding `source@1`, and `old.txt`
+/// A scratch repository whose base commit has `.text-policy`, holding `source`, and `old.txt`
 /// with a direction control; returns it and the base commit.
 fn repository_with_a_policy(name: &str) -> (PathBuf, String) {
     let dir = scratch(name);
     git(&dir, &["init", "-q"]);
     let policy = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
-        .args(["--print-policy-string", "--policy", "source@1"])
+        .args(["--print-policy-string", "--policy", "source"])
         .output()
         .unwrap();
     std::fs::write(dir.join(".text-policy"), &policy.stdout).unwrap();
@@ -231,7 +231,7 @@ fn a_pull_request_cannot_hide_a_character_in_the_policy_file() {
         assert_eq!(out.status.code(), Some(1), "{log}");
         for annotation in [
             "::notice file=.text-policy::This pull request changes .text-policy",
-            "::error file=.text-policy,line=2,col=4,title=bidi-controls@1 invisibles@1::U+202E",
+            "::error file=.text-policy,line=2,col=4,title=bidi-controls invisibles::U+202E",
         ] {
             assert!(log.contains(annotation), "{annotation}\n{log}");
         }
@@ -309,7 +309,7 @@ fn the_agent_gate_refuses_a_leading_byte_order_mark() {
     let log = String::from_utf8(out.stdout.clone()).unwrap();
     assert_eq!(out.status.code(), Some(1), "{log}");
     assert!(
-        log.contains("::error file=body.txt,line=1,col=1,title=invisibles@1::U+FEFF"),
+        log.contains("::error file=body.txt,line=1,col=1,title=invisibles::U+FEFF"),
         "{log}"
     );
     let _ = std::fs::remove_dir_all(&dir);

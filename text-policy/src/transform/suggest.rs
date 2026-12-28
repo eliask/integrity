@@ -41,9 +41,9 @@ pub struct Suggestion {
 pub enum Manual {
     /// A refused direction mark controls reading order, so removing it can change what readers
     /// see: check how the text reads without it. `action` is the policy change to choose on
-    /// purpose: [`Action::Repair`] for `direction-marks@1` where the policy repairs other rules,
+    /// purpose: [`Action::Repair`] for `direction-marks` where the policy repairs other rules,
     /// [`Action::Permit`] where it repairs nothing, as for reviewed localization data under
-    /// `source@1`.
+    /// `source`.
     DirectionMarks { action: Action },
     /// A byte-order mark stands directly before `#!`, where it stops the script from running:
     /// save the file without it. Reading it as the encoding signature would pass a script that
@@ -60,7 +60,7 @@ pub enum Manual {
     /// request.
     UnresolvedSpelling,
     /// The policy refuses `scalar` at the places the refusal names but accepts it elsewhere in
-    /// the text, as `source-controls@1` accepts a form feed alone on its line, a page break. A
+    /// the text, as `source-controls` accepts a form feed alone on its line, a page break. A
     /// selector takes every occurrence, so the recipe leaves it: change it by hand at the refused
     /// places. A suggestion never changes a character the policy accepts.
     AcceptedElsewhere { scalar: char },
@@ -283,7 +283,7 @@ impl Wanted {
         let has_arabic_pack = policy
             .repertoire()
             .pack_set()
-            .is_some_and(|p| p.contains(PackId::ARABIC_SCRIPT_V1));
+            .is_some_and(|p| p.contains(PackId::ARABIC_SCRIPT));
         for violation in refused.violations() {
             let scalar = violation.reason().kind().and_then(MatchKind::scalar);
             // A refused ligature, by a rule or the repertoire, is spelled as letters.
@@ -293,7 +293,7 @@ impl Wanted {
                 push(&mut self.ligatures, c);
                 continue;
             }
-            // Under arabic-script@1, an Arabic Presentation Form is refused as a compatibility
+            // Under arabic-script, an Arabic Presentation Form is refused as a compatibility
             // duplicate; suggest NFKC so it folds to its base letters.
             if has_arabic_pack
                 && let Reason::OutsideRepertoire {
@@ -331,10 +331,10 @@ impl Wanted {
                 continue;
             }
             match *id {
-                RuleId::CONTROLS_V1
-                | RuleId::CONTROLS_EXCEPT_LF_V1
-                | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
-                | RuleId::SOURCE_CONTROLS_V1 => match scalar {
+                RuleId::CONTROLS
+                | RuleId::CONTROLS_EXCEPT_LF
+                | RuleId::CONTROLS_EXCEPT_TAB_LF
+                | RuleId::SOURCE_CONTROLS => match scalar {
                     // C1 controls are usually mojibake from another code page read as Latin-1:
                     // never delete them or map U+0085 to LF automatically.
                     Some(c) if crate::c1::is_c1(c) => push(&mut self.c1_controls, c),
@@ -345,39 +345,37 @@ impl Wanted {
                     Some('\r' | '\n') | None => {}
                     Some(c) => push(&mut self.controls, c),
                 },
-                RuleId::OBJECT_REPLACEMENTS_V1
-                | RuleId::BLANK_SUBSTITUTES_V1
-                | RuleId::WORD_JOINERS_V1 => {
+                RuleId::OBJECT_REPLACEMENTS | RuleId::BLANK_SUBSTITUTES | RuleId::WORD_JOINERS => {
                     if let Some(c) = scalar {
                         push(&mut self.removed, c);
                     }
                 }
-                RuleId::BIDI_CONTROLS_V1 => push(&mut self.named, "direction-controls"),
-                RuleId::DIRECTION_MARKS_V1 => self.marks = true,
-                RuleId::TAG_PAYLOADS_V1 => push(&mut self.named, "invalid-tags"),
-                RuleId::INVISIBLES_V1 if matches!(kind, MatchKind::TagPayload) => {
+                RuleId::BIDI_CONTROLS => push(&mut self.named, "direction-controls"),
+                RuleId::DIRECTION_MARKS => self.marks = true,
+                RuleId::TAG_PAYLOADS => push(&mut self.named, "invalid-tags"),
+                RuleId::INVISIBLES if matches!(kind, MatchKind::TagPayload) => {
                     push(&mut self.named, "invalid-tags");
                 }
                 // A direction control is invisible too; the direction-control selector removes it.
-                RuleId::INVISIBLES_V1
+                RuleId::INVISIBLES
                     if scalar.is_some_and(
                         |c| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'),
                     ) =>
                 {
                     push(&mut self.named, "direction-controls");
                 }
-                RuleId::INVISIBLES_V1 => push(&mut self.named, "unexpected-invisibles"),
-                RuleId::NONSTANDARD_SEPARATORS_V1 => match scalar {
+                RuleId::INVISIBLES => push(&mut self.named, "unexpected-invisibles"),
+                RuleId::NONSTANDARD_SEPARATORS => match scalar {
                     Some(c @ ('\u{2028}' | '\u{2029}' | '\u{0085}')) => {
                         push(&mut self.separators, (c, "\n"));
                     }
                     Some(c) => push(&mut self.separators, (c, " ")),
                     None => {}
                 },
-                RuleId::LINE_BREAKS_V1 => self.breaks = true,
-                RuleId::REPEATED_SPACES_V1 => self.collapse = true,
-                RuleId::WIDTH_FORMS_V1 => self.fold = true,
-                RuleId::STYLED_ALPHANUMERICS_V1 => self.nfkc = true,
+                RuleId::LINE_BREAKS => self.breaks = true,
+                RuleId::REPEATED_SPACES => self.collapse = true,
+                RuleId::WIDTH_FORMS => self.fold = true,
+                RuleId::STYLED_ALPHANUMERICS => self.nfkc = true,
                 _ => {}
             }
         }
@@ -487,7 +485,7 @@ impl Wanted {
 
 /// Whether `policy`, which refused `text` as `refused`, accepts some occurrence of `c` in it.
 /// A rule that refuses every occurrence of `c` loses one match per occurrence when every `c` is
-/// deleted; a rule that refuses `c` only in some places, as `source-controls@1` refuses a form
+/// deleted; a rule that refuses `c` only in some places, as `source-controls` refuses a form
 /// feed that is not alone on its line, loses fewer. `c` is refused everywhere when one of the
 /// rules that matched it loses as many matches as `c` has occurrences. The counts are exact,
 /// whatever number of violations the refusal kept.

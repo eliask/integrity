@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn written_display_names_equal_the_allocated_ones() {
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         let mut written = String::new();
         for scalar in (0..=0x10_FFFFu32).filter_map(char::from_u32) {
             written.clear();
@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn exhaustive_scalar_names_match_unicode_data_for_all_scalars() {
-        let edition = Edition::U18_0_2026;
+        let edition = Edition::U18;
         assert_eq!(edition.has_scalar_names(), cfg!(feature = "scalar-names"));
 
         let mut expected_names = BTreeMap::<u32, (String, bool)>::new();
