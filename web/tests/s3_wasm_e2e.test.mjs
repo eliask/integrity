@@ -11,6 +11,7 @@ if (!globalThis.crypto?.subtle) {
   Object.defineProperty(globalThis, "crypto", { value: crypto.webcrypto, configurable: true });
 }
 
+import { SHOWCASE_CASES } from "../shared/cases.mjs";
 import {
   createSpecimen,
   parseRawHex,
@@ -475,6 +476,7 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
     assert.ok(manifest.assets[`text-policy/names/${EDITION_ID}.bin`]);
     assert.ok(manifest.scalar_names?.[EDITION_ID]);
     assert.ok(manifest.assets["text-policy/index.html"]);
+    assert.ok(manifest.assets["shared/cases.mjs"]);
     assert.ok(manifest.assets["shared/protocol.mjs"]);
     assert.ok(manifest.assets["shared/scalar-names.mjs"]);
 
@@ -487,7 +489,10 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
       assert.equal(sha, entry.sha256, `SHA-256 mismatch for ${relPath}`);
     }
 
-    // Verify built HTML/CSS/ESM has zero external http(s):// URLs, localStorage, sessionStorage, indexedDB, or innerHTML
+    // Verify built HTML/CSS/ESM has zero external assets, storage, or innerHTML,
+    // and every http(s):// URL is an allowlisted repo doc link or case source link.
+    const allowedSourceUrls = new Set(SHOWCASE_CASES.map((c) => c.sourceUrl));
+    const repoBlobPrefix = "https://github.com/eliask/integrity/blob/master/";
     const scanFiles = [];
     const walk = (dir) => {
       for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -502,17 +507,31 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
       const codeText = f.endsWith(".html")
         ? rawText
         : rawText.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-      const strippedDocUrls = rawText
-        .replace(
-          /https:\/\/github\.com\/eliask\/integrity\/blob\/master\/text-policy\/docs\/policies\.md(?:#[a-z0-9-]+)?/g,
-          "",
-        )
-        .replace(/"https:\/\/github\.com\/eliask\/integrity\/blob\/master\/"/g, '""');
-      assert.equal(/https?:\/\//i.test(strippedDocUrls), false, `Forbidden external URL in ${f}`);
+      const urls = rawText.match(/https?:\/\/[^\s"'<>)]+/gi) ?? [];
+      for (const url of urls) {
+        if (allowedSourceUrls.has(url)) continue;
+        if (url === "https://github.com/eliask/integrity" || url === repoBlobPrefix) continue;
+        if (url.startsWith(repoBlobPrefix)) {
+          const relPath = url.slice(repoBlobPrefix.length).split("#")[0];
+          if (relPath === "") continue;
+          assert.equal(
+            fs.existsSync(path.join(REPO_ROOT, relPath)),
+            true,
+            `Broken repository link ${url} in ${f}`,
+          );
+          continue;
+        }
+        assert.fail(`Forbidden external URL ${url} in ${f}`);
+      }
       assert.equal(
-        /(?:src|href)\s*=\s*["']https?:/i.test(codeText),
+        /\bsrc\s*=\s*["']https?:/i.test(codeText),
         false,
-        `Forbidden static external resource in ${f}`,
+        `Forbidden static external src in ${f}`,
+      );
+      assert.equal(
+        /<link\b[^>]*href\s*=\s*["']https?:/i.test(codeText),
+        false,
+        `Forbidden external link asset in ${f}`,
       );
       assert.equal(
         /url\(\s*["']?https?:/i.test(codeText),
@@ -545,6 +564,7 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
     const zipEntries = JSON.parse(zipEntriesJson);
     assert.ok(zipEntries.includes("serve.py"));
     assert.ok(zipEntries.includes("index.html"));
+    assert.ok(zipEntries.includes("shared/cases.mjs"));
     assert.ok(zipEntries.includes("text-policy/index.html"));
     assert.ok(zipEntries.includes("text-policy/wasm/text_policy_debugger.wasm"));
     assert.ok(zipEntries.includes(`text-policy/names/${EDITION_ID}.bin`));
@@ -588,6 +608,17 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
       assert.match(rLanding.headers.get("content-type") ?? "", /text\/html/);
       const landingHtml = await rLanding.text();
       assert.ok(landingHtml.includes("./text-policy/"));
+      for (const sc of SHOWCASE_CASES) {
+        assert.ok(
+          landingHtml.includes(`./text-policy/#case=${sc.id}`),
+          `Landing page must link to ./text-policy/#case=${sc.id}`,
+        );
+      }
+
+      const rCases = await fetch(`${origin}/shared/cases.mjs`, { headers: { connection: "close" } });
+      assert.equal(rCases.status, 200);
+      assert.match(rCases.headers.get("content-type") ?? "", /javascript/);
+      await rCases.text();
 
       const rApp = await fetch(`${origin}/text-policy/app.mjs`, { headers: { connection: "close" } });
       assert.equal(rApp.status, 200);

@@ -1365,6 +1365,7 @@ export function createMarkedTextView(container, callbacks = {}) {
           // NEVER overwrite textarea value during active user typing / IME / self-paste
           const isExternal =
             vm.inputSource?.kind === "example" ||
+            vm.inputSource?.kind === "case" ||
             vm.inputSource?.kind === "file" ||
             vm.inputSource?.kind === "initial" ||
             vm.inputSource?.kind === "loading";
