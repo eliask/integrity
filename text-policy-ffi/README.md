@@ -20,7 +20,7 @@ uv pip install text_policy-0.1.0-py3-none-linux_x86_64.whl
 ```python
 import text_policy as tp
 
-EDITION = "u18"
+EDITION = "u18.0r1"
 
 # Once, when you configure the field: build its policy and store the pinned string.
 with tp.Policy.build(
@@ -75,7 +75,7 @@ npm install ./text-policy-0.1.0.tgz
 ```js
 import { TextPolicyError, loadTextPolicy } from "text-policy";
 
-const EDITION = "u18";
+const EDITION = "u18.0r1";
 const tp = await loadTextPolicy();
 
 // Once, when you configure the field: build its policy and store the pinned string.
