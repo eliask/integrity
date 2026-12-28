@@ -50,7 +50,7 @@ ROUTES = ("direct", "form", "client")
 COMPONENT_KINDS = ("baseline", "text-policy", "broken")
 RULE_ID = re.compile(r"[a-z][a-z0-9-]*@[0-9]")
 CATALOGUE_IDS = frozenset(
-    entry["id"]
+    entry["id"].split("@", 1)[0]
     for section in ("rules", "packs", "fields")
     for entry in tomllib.loads((ROOT / "text-policy/catalogue.toml").read_text(encoding="utf-8")).get(section, [])
 )

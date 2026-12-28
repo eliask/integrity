@@ -23,26 +23,26 @@ Choose the configuration for what the destination does with the text, store its 
   - **Short form.** `source:any`
   - **Why.** It checks the stored bytes and changes nothing; it cannot tell an identifier from a string or a comment, so it refuses what is wrong anywhere: direction controls and marks, hidden characters, lone carriage returns and terminal controls.
 
-Store the pinned string, not the short form: a short form names no edition, and `text-inspect --print-policy-string --policy-string SHORT_FORM` expands it under the newest edition the build installs. The release packages do not include the inspector, `text-inspect`: build it from the source repository, or build the policy with a binding's builder, as below for Rust. In this build, with edition `u18`, the six configurations are:
+Store the pinned string, not the short form: a short form names no edition, and `text-inspect --print-policy-string --policy-string SHORT_FORM` expands it under the newest edition the build installs. The release packages do not include the inspector, `text-inspect`: build it from the source repository, or build the policy with a binding's builder, as below for Rust. In this build, with edition `u18.0r1`, the six configurations are:
 
 ```text
 prose:any
-tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject:2da6b50a338ec3af
+tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:09cc4936f340a16a
 
 prose:any:line-end-whitespace=permit
-tp1:u18:any:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,excessive-marks=reject,invisibles=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=repair,private-use=reject,replacement-characters=reject,tag-payloads=reject,unassigned=reject:3d36cfc8b69c5316
+tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:b842980628725304
 
 label:any:graphemes=1..
-tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,graphemes=1..,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:e572c4308f4c1e45
+tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:40688734f7f5717d
 
 label:any
-tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,word-joiners=repair:5b53fea638ad727b
+tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:7d32fd8801cebadf
 
 label:any:graphemes=1..,utf16=..5
-tp1:u18:any:bidi-controls=reject,blank=reject,blank-substitutes=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,graphemes=1..,hyphen-variants=repair,invisibles=reject,latin-ligatures=repair,line-breaks=reject,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,outer-whitespace=repair,paste-debris=repair,private-use=reject,repeated-spaces=reject,replacement-characters=reject,soft-hyphens=repair,space-variants=repair,styled-alphanumerics=reject,tag-payloads=reject,unassigned=reject,utf16=..5,word-joiners=repair:47792e8f21d9fc90
+tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,utf16=..5,word-joiners@1=repair:288f173cfb4731d4
 
 source:any
-tp1:u18:any:bidi-controls=reject,blank-substitutes=reject,bom=strip,direction-marks=reject,invisibles=reject,nonstandard-separators=reject,object-replacements=reject,soft-hyphens=reject,source-controls=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:d14dc3ba7fa60d80
+tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:615a6fa49f0d92d9
 ```
 
 In Rust, the builder gives the same pinned strings:
@@ -70,9 +70,9 @@ let name_for_maxlength_5 = required_name
 let source_file = PolicyBuilder::new(edition)
     .preset(PresetId::SOURCE)
     .build()?;
-assert!(commonmark_body.as_str().ends_with(":3d36cfc8b69c5316"));
-assert!(name_for_maxlength_5.as_str().ends_with(",utf16=..5,word-joiners=repair:47792e8f21d9fc90"));
-assert!(source_file.as_str().ends_with(":d14dc3ba7fa60d80"));
+assert!(commonmark_body.as_str().ends_with(":b842980628725304"));
+assert!(name_for_maxlength_5.as_str().ends_with(",utf16=..5,word-joiners@1=repair:288f173cfb4731d4"));
+assert!(source_file.as_str().ends_with(":615a6fa49f0d92d9"));
 ```
 
 In Chromium and two CommonMark parsers, each configuration got every case measured for its kind of field right: 4 of 4 CommonMark posts, 2 of 2 plain texts, 5 of 5 prose texts in narrow columns, and 9 of 9 required names, whether typed into a form or sent by a program. A five-unit UTF-16 maximum checked before the field got 4 of 4 names right, delivering the two that fit and refusing the two that do not; checked after sending, every configuration got 1 of 4 right. [Destination results](../../destinations/README.md) · [Cases and their sources](../../destinations/README.md#cases-and-their-sources) · [Why the destination decides](../../destinations/README.md#why-the-destination-decides) · [Field profiles](policies.md#field-profiles)

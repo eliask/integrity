@@ -1,11 +1,11 @@
 # Edition manifest 1
 
-An edition ID names one immutable set of Unicode, Emoji and CLDR data and algorithm revisions; its manifest lists them, and the manifest's digest identifies them. A build installs an edition only when its tables carry that ID and digest and provide every capability the build enables, and anything that names another edition is refused, never evaluated with substitute data. This release supports one edition, `u18`, with digest `07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a`. [Policy string 1](policy-string-1.md) · [Evaluation semantics](core-1.md)
+An edition ID names one immutable set of Unicode, Emoji and CLDR data and algorithm revisions; its manifest lists them, and the manifest's digest identifies them. A build installs an edition only when its tables carry that ID and digest and provide every capability the build enables, and anything that names another edition is refused, never evaluated with substitute data. This release supports one edition, `u18.0r1`, with digest `89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de`. [Policy string 1](policy-string-1.md) · [Evaluation semantics](core-1.md)
 
 ## Edition registry
 
-- **`u18`**
-  - **Manifest digest.** `07eee882b53f1ea57db0f5e01470162c7b19abb53a388b2a0626d9496eadb75a`
+- **`u18.0r1`**
+  - **Manifest digest.** `89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de`
   - **Required capabilities.** Core property, segmentation, script and normalization tables in every build; emoji, scalar-name and anatomy tables in builds that enable `emoji-data`, `scalar-names` and `anatomy`
   - **Definitions available.** Every rule, pack and preset of the first release's catalogue: 33 rules, 5 packs, 3 presets
   - **Introduced.** First release
@@ -13,7 +13,7 @@ An edition ID names one immutable set of Unicode, Emoji and CLDR data and algori
   - **Earliest removal.** Three years after its successor ships
   - **Final supporting release.** None yet
 
-The registry lists editions oldest first, and that order, not a comparison of version numbers, decides which installed edition is newest. In this release every catalogue definition is available under the installed edition; a later edition's row says which definitions it supports. [Policy catalogue](../docs/policies.md)
+The registry lists editions oldest first, and that order, not a comparison of version numbers, decides which installed edition is newest and how floating edition selectors resolve. Typed selectors (`text-inspect --edition`, `Edition::resolve`, debugger drafts) accept `u<major>` (the latest installed edition with that major), `u<major>.<minor>` (the latest installed revision of that major and minor) or an exact `u<major>.<minor>r<rev>`. Omitting the edition selects the latest installed edition. In this release every catalogue definition is available under the installed edition; a later edition's row says which definitions it supports. [Policy catalogue](../docs/policies.md)
 
 ## Installation checks
 
@@ -53,7 +53,7 @@ A defect against the written contract is corrected with a published notice namin
 ### Adding an edition
 
 1. Pin the upstream files, each with its SHA-256, in a new snapshot directory.
-2. Write the manifest and compute its digest. A new edition gets a new short ID: `u<major>.<minor>` for a new Unicode minor release, or `r<rev>` (starting at `r2`) when any data, file, algorithm revision or tailoring changes under the same Unicode release. An ID is never reused.
+2. Write the manifest and compute its digest. A new edition gets a new exact ID of the form `u<major>.<minor>r<rev>`: bump `<minor>` for a new Unicode minor release (starting at `r1`), or bump `<rev>` (starting at `r2`) when any data, file, algorithm revision or tailoring changes under the same Unicode release. An ID is never reused.
 3. Generate both crates' tables for every definition from the pinned files, install the edition under its own Cargo feature, and add it to the registry after the existing editions.
 4. Build the new edition alone and together with each existing edition. Pins of an existing edition must give byte-identical results in the combined build and in its own build: decisions, ledgers, explanations and retained detail. The new edition must differ only where its data changed; explain every difference.
 5. Publish the registry row, the differences, and the package-size cost of the combined build. The new edition's arrival starts its predecessor's three-year clock, so publish the predecessor's earliest removal date at the same time.
@@ -103,12 +103,12 @@ nonzero            = %x31-39
 uint               = "0" / positive
 positive           = nonzero *DIGIT
 name               = lower *(lower / DIGIT) *("-" 1*(lower / DIGIT))
-definition-id      = name ["@" version-gt-1]
+definition-id      = name "@" positive
 unicode-version    = uint "." uint "." uint
 emoji-version      = uint "." uint
 cldr-version       = uint ["." uint ["." uint]]
-edition-id         = %s"u" positive ["." positive] [%s"r" rev-gt-1]
-rev-gt-1           = (%x32-39 *DIGIT) / (%s"1" 1*DIGIT)
+edition-id         = %s"u" positive "." uint %s"r" positive
+edition-selector   = %s"u" positive ["." uint [%s"r" positive]]
 hex-lower          = DIGIT / %x61-66
 sha256-hex         = 64hex-lower
 input-file         = 1*(ALPHA / DIGIT / "-" / "_") "." 1*(ALPHA / DIGIT)
@@ -117,7 +117,7 @@ tailoring-id       = name ["@" version-gt-1]
 version-gt-1       = (%x32-39 *DIGIT) / (%s"1" 1*DIGIT)
 ```
 
-An omitted minor version means `.0` and an omitted revision means `r1`; `.0` and `r1` are never written (noncanonical). A new CLDR, IVD, UTS #39 or derived-data change under Unicode 18.0 is `u18r2`; Unicode 18.1 is `u18.1`.
+Every stored, compared or machine-read edition ID uses the exact `edition-id` grammar (`u<major>.<minor>r<rev>`), and every stored rule, pack or preset ID uses `definition-id` (`name@positive`). Short edition forms (`u18`, `u18.0`) match `edition-selector` and are accepted only where people type an edition, such as `--edition`; they resolve to the latest matching edition in the registry's order (newest last). A new CLDR, IVD, UTS #39 or derived-data change under Unicode 18.0 is `u18.0r2`; Unicode 18.1 is `u18.1r1`.
 
 ## Canonical form and digest
 
@@ -125,7 +125,7 @@ The canonical manifest is one UTF-8 JSON object written with the JSON Canonicali
 
 Hash the manifest's canonical UTF-8 bytes after the ASCII domain `text-policy-edition-manifest-v1` and one NUL byte (`00`). The domain is outside the JSON. Encode the digest as 64 lowercase hex characters. A Unicode data, algorithm revision or tailoring change requires a new edition. Generated tables, representation details, budgets and policy catalogue entries are outside this manifest, so the catalogue's definitions carry their own permanence promise. [Permanence](policy-string-1.md#permanence)
 
-## `u18`
+## `u18.0r1`
 
 The manifest uses all 24 entries of the pinned `SHA256SUMS`, including the bundled upstream test corpora and Unicode notice. It uses each listed file's raw-byte hash. The whitespace, ordering and hash of the `SHA256SUMS` container are outside the digest preimage. [Pinned input list](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
 

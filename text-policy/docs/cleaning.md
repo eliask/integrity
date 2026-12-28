@@ -152,11 +152,11 @@ Changes are in position order and their original ranges do not overlap. Applying
 A recipe's experimental text form names the edition and the operations in order, separate from the `tp1:` policy string:
 
 ```text
-tx-experimental-1:u18:remove=U+000C,replace=U+0003>U+005D,replace=U+2028>U+000A,collapse-spaces
+tx-experimental-1:u18.0r1:remove=U+000C,replace=U+0003>U+005D,replace=U+2028>U+000A,collapse-spaces
 ```
 
 Only the canonical spelling parses: scalars in upper case and, in a selector, in scalar order. A recipe holds at most 64 operations, and a scalar list or replacement at most 64 scalars.
 
 ## Compatibility tables
 
-`nfkc` and `fold-width` use tables that the policy table generator makes from the edition's pinned `UnicodeData.txt`, and the gate reproduces them byte for byte. They exist for edition `u18`; another edition gives an `Unavailable` error for those two operations. A test checks `nfkc` against the `unicode-normalization` crate for every scalar. [Regenerate the tables](../tools/README.md#regenerate-the-tables) · [transform_tables.rs](../tests/transform_tables.rs) · [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
+`nfkc` and `fold-width` use tables that the policy table generator makes from the edition's pinned `UnicodeData.txt`, and the gate reproduces them byte for byte. They exist for edition `u18.0r1`; another edition gives an `Unavailable` error for those two operations. A test checks `nfkc` against the `unicode-normalization` crate for every scalar. [Regenerate the tables](../tools/README.md#regenerate-the-tables) · [transform_tables.rs](../tests/transform_tables.rs) · [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)

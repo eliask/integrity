@@ -165,7 +165,7 @@ Every entry is the result of running its example, read as a file's bytes; the re
   - **Presets.** `prose`: Passes. `label`: Refuses (`blank-substitutes`). `source`: Refuses (`blank-substitutes`).
   - **Review.** Warns: blank substitute.
 - **U+1D159 MUSICAL SYMBOL NULL NOTEHEAD alone**: `\u{1D159}`
-  - **Presets.** `prose`: Passes. `label`: Refuses (`blank`, `blank-substitutes`). `source`: Refuses (`blank-substitutes`).
+  - **Presets.** `prose`: Passes. `label`: Refuses (`blank-substitutes`, `blank`). `source`: Refuses (`blank-substitutes`).
   - **Review.** Warns: blank substitute.
 - **U+3164 HANGUL FILLER alone**: `\u{3164}`
   - **Presets.** `prose`: Refuses (`invisibles`). `label`: Refuses (`blank`, `invisibles`). `source`: Refuses (`invisibles`).

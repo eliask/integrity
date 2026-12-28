@@ -12,6 +12,8 @@
 
 Admission runs strict decoding, each repair the policy selects with that repair's structural checks, a check of the candidate the repairs leave, canonical normalization (NFC) when the policy repairs `non-nfc`, and a check of the output. It stops at the first check that fails and reports every violation there; it never repairs or normalizes a refused text to look for more. In `InputTooLarge`, `limit` is the input cap and `size` the input's length in bytes, an `Option<u64>` that is `None` only when the caller stopped reading past the cap. [Refusals](../spec/core-1.md#refusals)
 
+**Exact where stored, floating where typed.** Stored, compared and machine-read names (pins, JSON, JSONL, SARIF, digests, vectors and `from_id`) are exact: every rule and pack carries `@N`, and every edition is `u<major>.<minor>r<rev>` (for example `emoji@1`, `u18.0r1`). Names typed or read by people (short forms, CLI flags, presets, debugger inputs, `--edition`, human text output and Rust constants such as `RuleId::EMOJI`) float to the latest version this build has; when a v2 ships, `RuleId::EMOJI` moves to it and `RuleId::EMOJI_V1` is added for version 1. Letting a bare name mean version 1 forever repeats Finlex's mistake, where `foolaw` returns the original enactment while `foolaw@yyyymmdd` names a version, so readers silently get stale text. [Policy string 1](../spec/policy-string-1.md)
+
 ## What borrows what
 
 | Value | Borrows from | Allocates when read |
@@ -213,7 +215,7 @@ A length limit refuses with `Reason::Limit { unit, direction, bound, actual }` f
 
 ## Inspect a text (experimental)
 
-To learn what in a text deserves a reader's attention, call `inspection::review::review(input, &request, &caps)`. It classifies the text with `review`, with no policy and no repairs, and gives one of five results. `Verdict::of(&result)` names each one with its exit status:
+To learn what in a text deserves a reader's attention, call `inspection::review::review(input, &request, &caps)`. It classifies the text with `review@1`, with no policy and no repairs, and gives one of five results. `Verdict::of(&result)` names each one with its exit status:
 
 | Result | Verdict, exit | What to do |
 | --- | --- | --- |
@@ -276,7 +278,7 @@ Counts in `classes`, `reasons`, `rules` and `locations.total` stay exact. `locat
 
 A location's detail gives its extent in the input's units, its 1-based line and its column in scalars, and its first eight scalars. A tag run gives `tags()`: its decoded ASCII and the number of tag letters. A run of unexplained variation selectors gives `possible_bytes()`, a reading of the selectors as bytes, U+FE00..U+FE0F as 0 to 15 and U+E0100..U+E01EF as 16 to 255, which is a possibility, not a claim; a run of selectors that read as no byte, such as the Mongolian free variation selectors, gives none. A mixed-script word gives `word()`: the script most of its letters share and each odd letter with its script. A tag run is marked by itself, never with the visible character before it.
 
-`write_json(out, &request, &result, ascii)` writes the one JSON form the command, the debugger and the extension read, for every verdict. It always has `classification` (`review`), `edition` (`id` and `digest`), `format` (`inspection-experimental-3`, the tag every inspection result carries), `medium` and `outcome`. A completed review adds `classes`, `counts`, `ingress`, `layout_conventions`, `locations` (`items`, `total`, `truncated`), `reasons` (each with its class, label and count), `rules` and `warnings`; a review that gave no result adds `error`, `limit` and, for invalid input, `location`. [`review` in review.rs](../src/inspection/review.rs) · [Tests](../tests/review.rs)
+`write_json(out, &request, &result, ascii)` writes the one JSON form the command, the debugger and the extension read, for every verdict. It always has `classification` (`review@1`), `edition` (`id` and `digest`), `format` (`inspection-experimental-3`, the tag every inspection result carries), `medium` and `outcome`. A completed review adds `classes`, `counts`, `ingress`, `layout_conventions`, `locations` (`items`, `total`, `truncated`), `reasons` (each with its class, label and count), `rules` and `warnings`; a review that gave no result adds `error`, `limit` and, for invalid input, `location`. [`review` in review.rs](../src/inspection/review.rs) · [Tests](../tests/review.rs)
 
 To count what a text contains instead, `inspection::inspect(input, &request, &caps)` counts what a text contains under one edition, with no policy and no repairs: its lengths, a count for each feature of the edition's vocabulary (general categories, character classes, scripts, each selected rule's matches, each pack's failures and the exemptions of `invisibles`), and one entry per distinct `Script_Extensions` value. It needs the default `anatomy` feature: without it, `InspectionRequest::new` returns `BuildError::FeatureDisabled` naming `anatomy`. Detail is kept only on request, bounded by counts, and never changes a count:
 

@@ -20,11 +20,11 @@ uv pip install text_policy-0.1.0-py3-none-linux_x86_64.whl
 ```python
 import text_policy as tp
 
-EDITION = "u18"
+EDITION = "u18.0r1"
 
 # Once, when you configure the field: build its policy and store the pinned string.
 with tp.Policy.build(
-    edition=EDITION, preset="label", limits={"graphemes": {"max": 80}}
+    edition=EDITION, preset="label@1", limits={"graphemes": {"max": 80}}
 ) as policy:
     pinned = policy.policy_string
 print(pinned[:40], "...", pinned[-17:])
@@ -55,9 +55,9 @@ print(found.scalars["items"][1])
 ```
 
 ```text
-tp1:u18:any:bidi-controls=reject,blank=r ... :85bf99adb645fe05
-accept 'Café de Paris' ['outer-whitespace', 'outer-whitespace']
-refuse 2 bidi-controls {'kind': 'exact', 'span': [4, 5]}
+tp1:u18.0r1:any:bidi-controls@1=reject,b ... :3c135817d043cd74
+accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
+refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
 RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
 inspection-experimental-3 [4, 1] 6
 {'category': 'Lu', 'scalar': 67, 'script_set': 0, 'white_space': False}
@@ -75,12 +75,12 @@ npm install ./text-policy-0.1.0.tgz
 ```js
 import { TextPolicyError, loadTextPolicy } from "text-policy";
 
-const EDITION = "u18";
+const EDITION = "u18.0r1";
 const tp = await loadTextPolicy();
 
 // Once, when you configure the field: build its policy and store the pinned string.
 const built = tp.Policy.build({
-  edition: EDITION, preset: "label", limits: { graphemes: { max: 80 } },
+  edition: EDITION, preset: "label@1", limits: { graphemes: { max: 80 } },
 });
 const pinned = built.policyString();
 built.dispose();
@@ -122,9 +122,9 @@ console.log(found.scalars.items[1]);
 ```
 
 ```text
-tp1:u18:any:bidi-controls=reject,blank=r ... :85bf99adb645fe05
-accept "Café de Paris" [ 'outer-whitespace', 'outer-whitespace' ]
-refuse 2 bidi-controls { kind: 'exact', span: [ 4, 5 ] }
+tp1:u18.0r1:any:bidi-controls@1=reject,b ... :3c135817d043cd74
+accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
+refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
 RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
 inspection-experimental-3 [ 4, 1 ] 6
 { category: 'Lu', scalar: 67, script_set: 0, white_space: false }
@@ -272,7 +272,7 @@ int main(void) {
     }
     /* 2. Experimental tier 7, or NULL: then this program uses the stable calls alone. */
     const tp_experimental_v7_t *x = tp_experimental_v7();
-    const char *edition = "u18";
+    const char *edition = "u18.0r1";
 
     /* 3. Once, when you configure the field: build its policy and store the pinned string. */
     TpPolicyBuilder *builder = NULL;
@@ -281,7 +281,7 @@ int main(void) {
         return 1;
     }
     TpPolicy *built = NULL;
-    if (set(builder, tp_policy_builder_preset(builder, TP_STR("label")), "preset")
+    if (set(builder, tp_policy_builder_preset(builder, TP_STR("label@1")), "preset")
         && set(builder, tp_policy_builder_limit(builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 80), "limit")) {
         tp_status_t status = tp_policy_builder_build(builder, &built);
         if (status != TP_STATUS_OK) {
@@ -374,13 +374,13 @@ int main(void) {
 ```
 
 ```text
-tp1:u18:any:bidi-controls=reject,blank=r ... :85bf99adb645fe05
+tp1:u18.0r1:any:bidi-controls@1=reject,b ... :3c135817d043cd74
 accept "Café de Paris"
 refuse: 2 violations
-  bidi-controls at bytes 5..8
-  invisibles at bytes 5..8
+  bidi-controls@1 at bytes 5..8
+  invisibles@1 at bytes 5..8
   tell the person: the value contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE). Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
-{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"bidi-controls"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"bidi-controls"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles"}}],"total":2,"truncated":false}}
+{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"bidi-controls@1"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"bidi-controls@1"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles@1"}}],"total":2,"truncated":false}}
 inspection TP_STATUS_OK, outcome 1
 ```
 
@@ -388,14 +388,14 @@ A later 1.x library may replace or drop tier 7. The same program, unchanged, the
 
 <!-- packaged example output without tier 7: c -->
 ```text
-tp1:u18:any:bidi-controls=reject,blank=r ... :85bf99adb645fe05
+tp1:u18.0r1:any:bidi-controls@1=reject,b ... :3c135817d043cd74
 accept "Café de Paris"
 refuse: 2 violations
-  bidi-controls at bytes 5..8
+  bidi-controls@1 at bytes 5..8
   tell the person: Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
-  invisibles at bytes 5..8
+  invisibles@1 at bytes 5..8
   tell the person: Remove the invisible character; if it is inside a word, retyping the word removes it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
-{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"bidi-controls"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"bidi-controls"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles"}}],"total":2,"truncated":false}}
+{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"bidi-controls@1"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"bidi-controls@1"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles@1"}}],"total":2,"truncated":false}}
 no inspection: this library has no experimental tier 7 with inspection-experimental-3
 ```
 
@@ -425,7 +425,7 @@ Name the edition yourself, as the examples' `EDITION` constant does, and change 
 A preset repairs some characters, and the accepted text then simply lacks them or has a replacement: `label` deletes a zero width space, a soft hyphen or a word joiner, and turns a no-break or thin space into a space. To refuse hidden characters a preset would silently delete while keeping substituting and `White_Space`-trimming repairs (such as normalizing thin spaces in section numbers or CRLF line endings), pass `refuse_hidden_deletions=True` (`refuseHiddenDeletions: true` in JavaScript, `tp_policy_builder_refuse_hidden_deletions()` in C, `.refuse_hidden_deletions()` in Rust, `--refuse-hidden-deletions` in the CLI), which turns repairing rules that delete default-ignorable or format (`Cf`) characters (`direction-marks`, `paste-debris`, `soft-hyphens`, `word-joiners`) into `reject` before `actions` runs:
 
 ```python
-policy = tp.Policy.build(edition=EDITION, preset="label", refuse_hidden_deletions=True)
+policy = tp.Policy.build(edition=EDITION, preset="label@1", refuse_hidden_deletions=True)
 ```
 
 For `label` this turns `paste-debris`, `soft-hyphens` and `word-joiners` into `reject`, while leaving `cr`, `hyphen-variants`, `latin-ligatures`, `non-nfc`, `outer-whitespace` and `space-variants` repairing. For `prose` it turns `paste-debris` into `reject`, while leaving `cr`, `line-end-whitespace` and `non-nfc` repairing. `"Jo\u200bhn"` is then refused, by `invisibles` and `paste-debris` at `[2, 3]`, and `"hand\u00adbook"` by `soft-hyphens` at `[4, 5]`, instead of accepted without them; meanwhile `"12\u2009b\u00a7"` is still normalized to `"12 b\u00a7"` and `"a\u00a0b"` to `"a b"`. `label` refuses a direction mark such as `"a\u200fb"` already, by `direction-marks` at `[1, 2]`. You can override a single rule back after `refuse_hidden_deletions=True` by passing `actions={"soft-hyphens": "repair"}`. The resulting `tp1:` string spells out every action explicitly; store that pinned `tp1:` string, not a preset name, to freeze a policy across releases.
@@ -437,7 +437,7 @@ To show what a policy that keeps repairing changed, clean the value with an empt
 For a form, `policy.check(value, options)` gives in one call what a form shows: whether the policy accepted the value, the accepted text to store, each finding of a refusal with its words, next step, reason ID and place, the checks a refusal never reached, and what a pass changed. It gives what `admit`, the refusal's `descriptions` and `clean` with an empty recipe give one at a time, and each message's words add where the character is, from the input it holds in the same call; the sections below describe its parts. A message is one finding, except that a value breaking two length limits gets one message for each limit, as the findings list them, so shortening the text to the first limit never meets the second as a surprise. It is experimental.
 
 ```python
-policy = tp.Policy.build(edition=EDITION, preset="label", limits={"graphemes": {"min": 3, "max": 20}})
+policy = tp.Policy.build(edition=EDITION, preset="label@1", limits={"graphemes": {"min": 3, "max": 20}})
 options = policy.options_for_text(40)
 for value in ["  Al\u00a0Smith ", "Al\u202eice"]:
     checked = policy.check(value, options)
@@ -463,7 +463,7 @@ A refusal's record lists every violation, and one character can be several: a ze
 
 ```python
 policy = tp.Policy.build(
-    edition=EDITION, preset="label", repertoire=["latin-text"],
+    edition=EDITION, preset="label@1", repertoire=["latin-text@1"],
     actions={"paste-debris": "reject"}, limits={"graphemes": {"min": 3, "max": 20}},
 )
 refused = policy.admit("Al\u200bice", policy.options_for_text(40))
@@ -535,7 +535,7 @@ A refused policy string always returns `POLICY_ERROR`, never `UNSUPPORTED`, and 
 
 The kind says more where the reader has evidence. `FEATURE_DISABLED` means the build knows the edition or definition but was compiled without it, so a build with the named feature reads the pin. `UNSUPPORTED_EDITION` and `UNKNOWN_ID` mean the build has never heard of an ID in an intact pin, such as one a later release defines: keep the pin and change the build. The reader checks the checksum before the edition and the IDs, so a mistyped or edited pin, such as `cr@2` typed for `cr` or a wrong digit in the edition, gives `CHECKSUM_MISMATCH` and is invalid. The edition the pin names is known from the reader's edition step on: for every kind but `INVALID_SYNTAX`, `UNSUPPORTED_VERSION` and `CHECKSUM_MISMATCH`.
 
-**Test it before an upgrade.** One edition ships, so no packaged build can read a stored pin under a newer edition, and the packages hold no second one. You can still exercise your code's handling of an unavailable pin offline, with the specification's unavailable-pin vectors: `tp1:u19:any:72fdecacd3feadf3` names an edition this build lacks and gives `UNSUPPORTED_EDITION`, and `tp1:u18:any:emoji@2=reject:3ea0ebc36dbfab7b` names a rule ID this build lacks and gives `UNKNOWN_ID`; both are unavailable, as a pin from a later release would be. They show what your code receives and that it keeps the pin; they are not a real newer edition. The repository's edition matrix, which builds a test-only second edition and loads old pins into it, needs a checkout and runs only in the full gate. [The vectors](../text-policy/spec/policy-string-1.md#unavailable-or-invalid) · [Editions over time](../text-policy/docs/guarantees.md#editions-over-time)
+**Test it before an upgrade.** One edition ships, so no packaged build can read a stored pin under a newer edition, and the packages hold no second one. You can still exercise your code's handling of an unavailable pin offline, with the specification's unavailable-pin vectors: `tp1:u19.0r1:any:82327488fa0410cb` names an edition this build lacks and gives `UNSUPPORTED_EDITION`, and `tp1:u18.0r1:any:emoji@2=reject:791427b827b55f66` names a rule ID this build lacks and gives `UNKNOWN_ID`; both are unavailable, as a pin from a later release would be. They show what your code receives and that it keeps the pin; they are not a real newer edition. The repository's edition matrix, which builds a test-only second edition and loads old pins into it, needs a checkout and runs only in the full gate. [The vectors](../text-policy/spec/policy-string-1.md#unavailable-or-invalid) · [Editions over time](../text-policy/docs/guarantees.md#editions-over-time)
 
 ## What stays fixed
 
@@ -754,8 +754,8 @@ A review that cannot finish gives no document: C returns `TP_STATUS_INPUT_TOO_LA
 When a policy refuses text whose author wants it changed, such as END OF TEXT (U+0003) pasted from a PDF, run a recipe of transforms and admit the result: `policy.clean(recipe, value, options)` in Python and JavaScript, `x->clean_bytes` or `x->clean_utf16` in C. Store only the admission's accepted text. The proposed text is what the recipe made, and the policy can still refuse it. Cleaning is experimental. [Clean text before admission: operations, selectors and recipes for copied text](../text-policy/docs/cleaning.md)
 
 ```python
-RECIPE = "tx-experimental-1:u18:remove=U+0003"
-with tp.Policy.build(edition=EDITION, preset="prose") as policy:
+RECIPE = "tx-experimental-1:u18.0r1:remove=U+0003"
+with tp.Policy.build(edition=EDITION, preset="prose@1") as policy:
     cleaned = policy.clean(RECIPE, "echo hi\u0003 && rm -rf foo\n", policy.options_for_text(1000))
     if isinstance(cleaned, tp.Cleaned) and isinstance(cleaned.admission, tp.Accepted):
         print(repr(cleaned.admission.text))
@@ -771,7 +771,7 @@ with tp.Policy.build(edition=EDITION, preset="prose") as policy:
 - **The recipe** is its text form, `tx-experimental-1:EDITION:OP,OP,...`, under the policy's edition; only the canonical spelling parses. `tp.transform(recipe, value, options)` in both bindings, or `x->transform_bytes` and `x->transform_utf16` in C, runs a recipe with no policy and gives only the proposed text.
 - **The result.** Python gives `tp.Cleaned(proposed, admission, changes, history, ingress)`, and JavaScript `{ outcome: "complete", proposed, admission, changes, history, ingress }`. `admission` is the pass or refusal `admit` gives, of the proposed text, so its locations point into `proposed`. `changes` lists what changed from the input to the accepted text, transforms and repairs together, and is `None` or `null` when the policy refused the proposed text. Show a refused cleaning's proposed text only labelled as proposed, beside the refusal. A transform's result has no `admission`, and its `changes` run to the proposed text.
 - **Malformed input** gives `tp.MalformedInput(error, ingress, location)` in Python, `{ outcome: "invalid_encoding", error, ingress, location }` in JavaScript and the outcome `TP_CLEANING_INVALID_ENCODING` in C. No operation ran and nothing was replaced with U+FFFD: decode the input correctly first.
-- **Errors.** A recipe that does not parse raises or returns `POLICY_ERROR`, with the byte where it stops in the message or diagnostic. A recipe naming an edition the build does not install is `UNSUPPORTED`, with `requested_edition` (`requestedEdition`) and the installed editions, and so is an operation that needs Unicode data the build lacks for the recipe's edition, such as `nfkc` outside `u18`. A policy under another edition than the recipe's is `INVALID_ARGUMENT`.
+- **Errors.** A recipe that does not parse raises or returns `POLICY_ERROR`, with the byte where it stops in the message or diagnostic. A recipe naming an edition the build does not install is `UNSUPPORTED`, with `requested_edition` (`requestedEdition`) and the installed editions, and so is an operation that needs Unicode data the build lacks for the recipe's edition, such as `nfkc` outside `u18.0r1`. A policy under another edition than the recipe's is `INVALID_ARGUMENT`.
 - **In C**, the calls are members of the tier-7 table: `x->cleaning_proposed_utf8()` borrows the proposed text, `x->cleaning_admission()` lends the admission, which every `tp_admission_*()` reader takes and which you never free, and `x->cleaning_json()` writes the cleaning record. The C call writes words for the three errors above into its optional `tp_diagnostic_t`, as `tp_policy_parse()` does.
 
 ### The cleaning record
@@ -915,9 +915,9 @@ with tp.Policy.build(edition=EDITION, preset="prose") as policy:
 
 The parameters, by name, with their types and defaults:
 
-- **`edition`** (`str`): An edition ID that `tp.editions()` lists, such as `"u18"`; name it in your code, not as `editions()[-1]`
-- **`repertoire`** (`"any"`, the default, or a list of pack IDs): Every character, or the union of the packs, such as `["latin-text"]`
-- **`preset`** (`str` or `None`): The preset whose rules the policy starts from, `"prose"`, `"label"` or `"source"`; `None` starts with every rule permitting
+- **`edition`** (`str`): An exact edition ID that `tp.editions()` lists, such as `"u18.0r1"`; name it in your code, not as `editions()[-1]`
+- **`repertoire`** (`"any"`, the default, or a list of exact pack IDs): Every character, or the union of the packs, such as `["latin-text@1"]`
+- **`preset`** (`str` or `None`): The exact preset whose rules the policy starts from, `"prose@1"`, `"label@1"` or `"source@1"`; `None` starts with every rule permitting
 - **`actions`** (`dict` of rule ID to `"reject"`, `"repair"` or `"permit"`, or `None`): Each rule to change after the preset; `"permit"` removes the rule
 - **`limits`** (`dict` of unit to bounds, or `None`): Units are `"bytes"`, `"scalars"`, `"utf16"` and `"graphemes"`; bounds are `{"min": n, "max": n}`, inclusive, counted on the accepted text. A bound left out or `None` is open.
 - **`refuse_hidden_deletions`** (`bool`; `False`): Turn repairing rules that delete default-ignorable or format (`Cf`) characters (`direction-marks`, `paste-debris`, `soft-hyphens`, `word-joiners`) set by `preset` into `"reject"` before `actions` runs
@@ -938,7 +938,7 @@ The parameters, by name, with their types and defaults:
 - **`medium`** (`"string"`, the default, or `"file"`): Where a reviewed text came from, which decides what a leading U+FEFF is
 - **`shown`** (`int`; 64): The most locations a review keeps; every count stays exact
 - **`rules`, `packs`, `occurrences`, `occurrences_per_feature`, `characters`, `skip_plain_whitespace`, `scalars`** (As in the signature): What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep)
-- **`recipe`** (`str`): A recipe's text form, such as `"tx-experimental-1:u18:remove=U+0003"` ([Recipe text](../text-policy/docs/cleaning.md#recipe-text))
+- **`recipe`** (`str`): A recipe's text form, such as `"tx-experimental-1:u18.0r1:remove=U+0003"` ([Recipe text](../text-policy/docs/cleaning.md#recipe-text))
 
 Every surrogate code point in a `str` is unpaired, even a high one followed by a low one: the first is refused at `ingress` as `unpaired_high_surrogate` or `unpaired_low_surrogate`, located at that code point, because joining a pair would make the accepted text differ from the `str` with no repair record. Each result class has an `outcome` class attribute, a `tp.Outcome`, `tp.InspectionOutcome` or `tp.CleaningOutcome`. `tp.KeptList(items, total, truncated)` iterates, indexes and measures its `items`.
 

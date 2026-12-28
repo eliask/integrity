@@ -407,16 +407,16 @@ text-inspect --print-policy-string --policy prose --refuse-hidden-deletions \
   --reject mixed-script-words --allow latin-text
 ```
 
-That prints this pinned policy string (19 rules, `latin-text`, under `u18`):
+That prints this pinned policy string (19 rules, `latin-text`, under `u18.0r1`):
 
 ```text
-tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=reject,private-use=reject,replacement-characters=reject,soft-hyphens=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:69ec4e8811d4a3bf
+tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:5424e3fbb5f7b7b1
 ```
 
 - **Refuses a soft hyphen (U+00AD):**
 
   ```sh
-  PIN='tp1:u18:latin-text:bidi-controls=reject,controls-except-lf=reject,cr=repair,detached-marks=reject,direction-marks=reject,excessive-marks=reject,invisibles=reject,line-end-whitespace=repair,mixed-script-words=reject,non-nfc=repair,nonstandard-separators=reject,object-replacements=reject,paste-debris=reject,private-use=reject,replacement-characters=reject,soft-hyphens=reject,tag-payloads=reject,unassigned=reject,word-joiners=reject:69ec4e8811d4a3bf'
+  PIN='tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:5424e3fbb5f7b7b1'
   printf '%b' 'hand\u00ADbook\n' | text-inspect --policy-string "$PIN" -
   ```
 
