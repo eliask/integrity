@@ -247,42 +247,85 @@ impl RuleId {
     }
 
     pub const fn from_id(id: &str) -> Option<Self> {
-        match id.as_bytes() {
-            b"bidi-controls@1" => Some(Self::BIDI_CONTROLS_V1),
-            b"blank-substitutes@1" => Some(Self::BLANK_SUBSTITUTES_V1),
-            b"blank@1" => Some(Self::BLANK_V1),
-            b"controls-except-lf@1" => Some(Self::CONTROLS_EXCEPT_LF_V1),
-            b"controls-except-tab-lf@1" => Some(Self::CONTROLS_EXCEPT_TAB_LF_V1),
-            b"controls@1" => Some(Self::CONTROLS_V1),
-            b"cr@1" => Some(Self::CR_V1),
-            b"detached-marks@1" => Some(Self::DETACHED_MARKS_V1),
-            b"direction-marks@1" => Some(Self::DIRECTION_MARKS_V1),
-            b"emoji@1" => Some(Self::EMOJI_V1),
-            b"excessive-marks@1" => Some(Self::EXCESSIVE_MARKS_V1),
-            b"hyphen-variants@1" => Some(Self::HYPHEN_VARIANTS_V1),
-            b"invisibles@1" => Some(Self::INVISIBLES_V1),
-            b"latin-ligatures@1" => Some(Self::LATIN_LIGATURES_V1),
-            b"line-breaks@1" => Some(Self::LINE_BREAKS_V1),
-            b"line-end-whitespace@1" => Some(Self::LINE_END_WHITESPACE_V1),
-            b"mixed-script-words@1" => Some(Self::MIXED_SCRIPT_WORDS_V1),
-            b"non-nfc@1" => Some(Self::NON_NFC_V1),
-            b"nonstandard-separators@1" => Some(Self::NONSTANDARD_SEPARATORS_V1),
-            b"object-replacements@1" => Some(Self::OBJECT_REPLACEMENTS_V1),
-            b"outer-whitespace@1" => Some(Self::OUTER_WHITESPACE_V1),
-            b"paste-debris@1" => Some(Self::PASTE_DEBRIS_V1),
-            b"private-use@1" => Some(Self::PRIVATE_USE_V1),
-            b"repeated-spaces@1" => Some(Self::REPEATED_SPACES_V1),
-            b"replacement-characters@1" => Some(Self::REPLACEMENT_CHARACTERS_V1),
-            b"soft-hyphens@1" => Some(Self::SOFT_HYPHENS_V1),
-            b"source-controls@1" => Some(Self::SOURCE_CONTROLS_V1),
-            b"space-variants@1" => Some(Self::SPACE_VARIANTS_V1),
-            b"styled-alphanumerics@1" => Some(Self::STYLED_ALPHANUMERICS_V1),
-            b"tag-payloads@1" => Some(Self::TAG_PAYLOADS_V1),
-            b"unassigned@1" => Some(Self::UNASSIGNED_V1),
-            b"width-forms@1" => Some(Self::WIDTH_FORMS_V1),
-            b"word-joiners@1" => Some(Self::WORD_JOINERS_V1),
-            _ => None,
+        const RULES_BY_ID: [(&str, RuleId); 33] = [
+            ("bidi-controls@1", RuleId::BIDI_CONTROLS_V1),
+            ("blank-substitutes@1", RuleId::BLANK_SUBSTITUTES_V1),
+            ("blank@1", RuleId::BLANK_V1),
+            ("controls-except-lf@1", RuleId::CONTROLS_EXCEPT_LF_V1),
+            (
+                "controls-except-tab-lf@1",
+                RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
+            ),
+            ("controls@1", RuleId::CONTROLS_V1),
+            ("cr@1", RuleId::CR_V1),
+            ("detached-marks@1", RuleId::DETACHED_MARKS_V1),
+            ("direction-marks@1", RuleId::DIRECTION_MARKS_V1),
+            ("emoji@1", RuleId::EMOJI_V1),
+            ("excessive-marks@1", RuleId::EXCESSIVE_MARKS_V1),
+            ("hyphen-variants@1", RuleId::HYPHEN_VARIANTS_V1),
+            ("invisibles@1", RuleId::INVISIBLES_V1),
+            ("latin-ligatures@1", RuleId::LATIN_LIGATURES_V1),
+            ("line-breaks@1", RuleId::LINE_BREAKS_V1),
+            ("line-end-whitespace@1", RuleId::LINE_END_WHITESPACE_V1),
+            ("mixed-script-words@1", RuleId::MIXED_SCRIPT_WORDS_V1),
+            ("non-nfc@1", RuleId::NON_NFC_V1),
+            (
+                "nonstandard-separators@1",
+                RuleId::NONSTANDARD_SEPARATORS_V1,
+            ),
+            ("object-replacements@1", RuleId::OBJECT_REPLACEMENTS_V1),
+            ("outer-whitespace@1", RuleId::OUTER_WHITESPACE_V1),
+            ("paste-debris@1", RuleId::PASTE_DEBRIS_V1),
+            ("private-use@1", RuleId::PRIVATE_USE_V1),
+            ("repeated-spaces@1", RuleId::REPEATED_SPACES_V1),
+            (
+                "replacement-characters@1",
+                RuleId::REPLACEMENT_CHARACTERS_V1,
+            ),
+            ("soft-hyphens@1", RuleId::SOFT_HYPHENS_V1),
+            ("source-controls@1", RuleId::SOURCE_CONTROLS_V1),
+            ("space-variants@1", RuleId::SPACE_VARIANTS_V1),
+            ("styled-alphanumerics@1", RuleId::STYLED_ALPHANUMERICS_V1),
+            ("tag-payloads@1", RuleId::TAG_PAYLOADS_V1),
+            ("unassigned@1", RuleId::UNASSIGNED_V1),
+            ("width-forms@1", RuleId::WIDTH_FORMS_V1),
+            ("word-joiners@1", RuleId::WORD_JOINERS_V1),
+        ];
+
+        const fn cmp_bytes(mut a: &[u8], mut b: &[u8]) -> Ordering {
+            while let ([ah, at @ ..], [bh, bt @ ..]) = (a, b) {
+                if *ah < *bh {
+                    return Ordering::Less;
+                }
+                if *ah > *bh {
+                    return Ordering::Greater;
+                }
+                a = at;
+                b = bt;
+            }
+            if a.len() < b.len() {
+                Ordering::Less
+            } else if a.len() > b.len() {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
         }
+
+        let needle = id.as_bytes();
+        let mut lo = 0usize;
+        let mut hi = RULES_BY_ID.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            #[allow(clippy::indexing_slicing)] // lo <= mid < hi <= RULES_BY_ID.len().
+            let (name, rule) = RULES_BY_ID[mid];
+            match cmp_bytes(needle, name.as_bytes()) {
+                Ordering::Less => hi = mid,
+                Ordering::Greater => lo = mid + 1,
+                Ordering::Equal => return Some(rule),
+            }
+        }
+        None
     }
 
     pub(crate) const fn descriptor(&self) -> &'static RuleDescriptor {

@@ -248,21 +248,26 @@ struct PlanCacheEntry {
 /// Bounded LRU cache of compiled plans keyed by `(rules, repertoire)` (limits and BOM are applied
 /// on clone without rebuilding skim tables).
 pub(crate) struct PlanCache {
-    entries: [Option<PlanCacheEntry>; PLAN_CACHE_CAP],
+    entries: Vec<PlanCacheEntry>,
     clock: u64,
 }
 
 impl PlanCache {
     pub(crate) const fn new() -> Self {
         Self {
-            entries: [const { None }; PLAN_CACHE_CAP],
+            entries: Vec::new(),
             clock: 0,
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "ivd-data"
+    ))]
     fn len(&self) -> usize {
-        self.entries.iter().filter(|e| e.is_some()).count()
+        self.entries.len()
     }
 
     fn lookup_and_clone(
@@ -274,12 +279,8 @@ impl PlanCache {
         bom: BomMode,
         need_pinned: bool,
     ) -> Result<Option<(CompiledPlan, Option<String>)>, BuildError> {
-        for slot in &mut self.entries {
-            if let Some(entry) = slot
-                && entry.hash == hash
-                && entry.rules == *rules
-                && entry.repertoire == *repertoire
-            {
+        for entry in &mut self.entries {
+            if entry.hash == hash && entry.rules == *rules && entry.repertoire == *repertoire {
                 self.clock = self.clock.wrapping_add(1);
                 entry.last_used = self.clock;
                 let plan = entry.plan.try_clone()?;
@@ -312,39 +313,40 @@ impl PlanCache {
         self.clock = self.clock.wrapping_add(1);
         let stamp = self.clock;
         // Avoid duplicating an entry built concurrently by another thread.
-        for entry in self.entries.iter_mut().flatten() {
+        for entry in &mut self.entries {
             if entry.hash == hash && entry.rules == rules && entry.repertoire == repertoire {
                 entry.last_used = stamp;
                 return;
             }
         }
-        // Prefer an empty slot; otherwise evict the least-recently-used slot.
+        let new_entry = PlanCacheEntry {
+            hash,
+            last_used: stamp,
+            rules,
+            repertoire,
+            plan,
+            last_limits,
+            last_bom,
+            last_pinned,
+        };
+        if self.entries.len() < PLAN_CACHE_CAP {
+            if self.entries.try_reserve(1).is_err() {
+                return;
+            }
+            self.entries.push(new_entry);
+            return;
+        }
+        // Cache is full: evict the least-recently-used entry.
         let mut target_idx = 0usize;
         let mut oldest = u64::MAX;
-        for (idx, slot) in self.entries.iter().enumerate() {
-            match slot {
-                None => {
-                    target_idx = idx;
-                    break;
-                }
-                Some(entry) if entry.last_used < oldest => {
-                    oldest = entry.last_used;
-                    target_idx = idx;
-                }
-                Some(_) => {}
+        for (idx, entry) in self.entries.iter().enumerate() {
+            if entry.last_used < oldest {
+                oldest = entry.last_used;
+                target_idx = idx;
             }
         }
         if let Some(slot) = self.entries.get_mut(target_idx) {
-            *slot = Some(PlanCacheEntry {
-                hash,
-                last_used: stamp,
-                rules,
-                repertoire,
-                plan,
-                last_limits,
-                last_bom,
-                last_pinned,
-            });
+            *slot = new_entry;
         }
     }
 }

@@ -464,7 +464,17 @@ fn try_zeroed_vec<T: Copy>(len: usize, val: T) -> Result<Vec<T>, BuildError> {
 
 /// Build a 65536-bit BMP bitmap of admitted scalars for a restricted repertoire in O(table size),
 /// delegating to [`Repertoire::fill_bmp_mask`] so membership derives from one definition.
-#[cfg(test)]
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "emoji-data",
+    feature = "ivd-data",
+    feature = "pack-arabic-script",
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
+))]
 fn build_bmp_repertoire_mask(
     edition: Edition,
     repertoire: &Repertoire,
@@ -541,7 +551,17 @@ fn intern_pages_with_zero(raw: &[u8]) -> Result<InternedBase, BuildError> {
 }
 
 /// Deduplicate 64-byte leaf pages with a small open-addressing hash table (used by test oracle).
-#[cfg(test)]
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "emoji-data",
+    feature = "ivd-data",
+    feature = "pack-arabic-script",
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
+))]
 fn intern_pages(raw: &[u8]) -> Result<(Vec<u16>, Vec<[u8; 64]>), BuildError> {
     let mut top = try_zeroed_vec(1024, 0u16)?;
     let mut pages: Vec<[u8; 64]> = Vec::new();
@@ -676,33 +696,25 @@ const fn word_range_mask(lo_bit: u32, hi_bit: u32) -> u64 {
 }
 
 #[inline]
-fn range_untouched(killed: &[u64; 1024], lo_page: usize, hi_page: usize) -> bool {
-    let Some(slice) = killed.get(lo_page..=hi_page) else {
-        return false;
-    };
-    slice.iter().all(|&w| w == 0)
+fn range_ok(bits: &[u64; 1024], lo_page: usize, hi_page: usize, invert: u64) -> bool {
+    bits.get(lo_page..=hi_page)
+        .is_some_and(|s| s.iter().all(|&w| (w ^ invert) == 0))
 }
 
 #[inline]
-fn page_untouched(killed: &[u64; 1024], page: usize, mask: u64) -> bool {
-    killed.get(page).is_some_and(|&w| (w & mask) == 0)
+fn page_ok(bits: &[u64; 1024], page: usize, mask: u64, invert: u64) -> bool {
+    bits.get(page).is_some_and(|&w| ((w ^ invert) & mask) == 0)
 }
 
-#[inline]
-fn range_all_alive(alive: &[u64; 1024], lo_page: usize, hi_page: usize) -> bool {
-    let Some(slice) = alive.get(lo_page..=hi_page) else {
-        return false;
-    };
-    slice.iter().all(|&w| w == u64::MAX)
-}
-
-#[inline]
-fn page_all_alive(alive: &[u64; 1024], page: usize, mask: u64) -> bool {
-    alive.get(page).is_some_and(|&w| (w & mask) == mask)
-}
-
-/// Cert derivation over an `alive` bitset (`1` = still boring) used for restricted repertoires.
-fn derive_certs_fast_alive(base: &BaseCerts, alive: &[u64; 1024], flags: &RuleFlags) -> SimdCerts {
+/// Derive UTF-8 byte-range SIMD certificates directly from [`BaseCerts`] and a BMP bitset in
+/// O(word count) time. Pass `invert = 0` for a `killed` bitset (`1` = killed) or
+/// `invert = u64::MAX` for an `alive` bitset (`1` = still boring).
+fn derive_certs_fast(
+    base: &BaseCerts,
+    bits: &[u64; 1024],
+    invert: u64,
+    flags: &RuleFlags,
+) -> SimdCerts {
     const ASCII_P0: u64 = word_range_mask(0x20, 0x3F);
     const ASCII_P1: u64 = word_range_mask(0x00, 0x3E);
     const LATIN1_P3: u64 = !((1u64 << (0xD7 - 0xC0)) | (1u64 << (0xF7 - 0xC0)));
@@ -720,106 +732,30 @@ fn derive_certs_fast_alive(base: &BaseCerts, alive: &[u64; 1024], flags: &RuleFl
     const HANGUL_P862: u64 = word_range_mask(0x00, 0x23);
 
     let printable_ok = base.printable_ok
-        && page_all_alive(alive, 0, ASCII_P0)
-        && page_all_alive(alive, 1, ASCII_P1);
-    let ascii_prose = printable_ok && base.lf_ok && page_all_alive(alive, 0, 1u64 << 0x0A);
-    let ascii_source = ascii_prose && base.tab_ok && page_all_alive(alive, 0, 1u64 << 0x09);
+        && page_ok(bits, 0, ASCII_P0, invert)
+        && page_ok(bits, 1, ASCII_P1, invert);
+    let ascii_prose = printable_ok && base.lf_ok && page_ok(bits, 0, 1u64 << 0x0A, invert);
+    let ascii_source = ascii_prose && base.tab_ok && page_ok(bits, 0, 1u64 << 0x09, invert);
     let ascii_label = printable_ok;
-    let latin1_c3 = base.latin1_c3 && page_all_alive(alive, 3, LATIN1_P3);
+    let latin1_c3 = base.latin1_c3 && page_ok(bits, 3, LATIN1_P3, invert);
     let cyrillic_2b = base.cyrillic_2b
-        && page_all_alive(alive, 16, CYRL_P16)
-        && page_all_alive(alive, 17, CYRL_P17);
+        && page_ok(bits, 16, CYRL_P16, invert)
+        && page_ok(bits, 17, CYRL_P17, invert);
     let greek_2b =
-        base.greek_2b && page_all_alive(alive, 14, GREK_P14) && page_all_alive(alive, 15, GREK_P15);
+        base.greek_2b && page_ok(bits, 14, GREK_P14, invert) && page_ok(bits, 15, GREK_P15, invert);
     let arabic_2b = base.arabic_2b
-        && page_all_alive(alive, 24, ARAB_P24)
-        && page_all_alive(alive, 25, ARAB_P25)
-        && page_all_alive(alive, 26, ARAB_P26)
-        && page_all_alive(alive, 27, ARAB_P27);
-    let cjk_han_3b = base.cjk_han_3b && range_all_alive(alive, 312, 639);
+        && page_ok(bits, 24, ARAB_P24, invert)
+        && page_ok(bits, 25, ARAB_P25, invert)
+        && page_ok(bits, 26, ARAB_P26, invert)
+        && page_ok(bits, 27, ARAB_P27, invert);
+    let cjk_han_3b = base.cjk_han_3b && range_ok(bits, 312, 639, invert);
     let cjk_kana_3b = base.cjk_kana_3b
-        && page_all_alive(alive, 193, KANA_P193)
-        && page_all_alive(alive, 194, KANA_P194)
-        && page_all_alive(alive, 195, KANA_P195);
+        && page_ok(bits, 193, KANA_P193, invert)
+        && page_ok(bits, 194, KANA_P194, invert)
+        && page_ok(bits, 195, KANA_P195, invert);
     let hangul_3b = base.hangul_3b
-        && range_all_alive(alive, 688, 861)
-        && page_all_alive(alive, 862, HANGUL_P862);
-
-    SimdCerts {
-        ascii_prose,
-        ascii_source,
-        ascii_label,
-        latin1_c3,
-        cyrillic_2b,
-        greek_2b,
-        arabic_2b,
-        cjk_han_3b,
-        cjk_kana_3b,
-        hangul_3b,
-        reject_double_space: flags.check_repeated_sp,
-        reject_space_lf: flags.check_line_end_ws,
-        reject_outer_ws: flags.check_outer_ws,
-        reject_lf: flags.check_lf,
-        reject_blank: flags.check_blank,
-        check_mixed_script: flags.check_mixed_script,
-        check_excessive_marks: flags.check_excessive_marks,
-        check_detached_marks: flags.check_detached_marks,
-        check_nfc: flags.check_nfc,
-        check_cr: flags.check_cr,
-        backup_emoji_ascii: flags.check_emoji
-            || flags.check_invisibles
-            || flags.check_detached_marks,
-        has_prelim_repairs: flags.has_prelim_repairs,
-        repair_nfc: flags.repair_nfc,
-        allow_leading_indent: flags.review_mode && flags.check_repeated_sp && !flags.check_lf,
-    }
-}
-
-/// Derive UTF-8 byte-range SIMD certificates directly from [`BaseCerts`] and the policy's
-/// `killed` BMP bitset in O(word count) time.
-fn derive_certs_fast(base: &BaseCerts, killed: &[u64; 1024], flags: &RuleFlags) -> SimdCerts {
-    const ASCII_P0: u64 = word_range_mask(0x20, 0x3F);
-    const ASCII_P1: u64 = word_range_mask(0x00, 0x3E);
-    const LATIN1_P3: u64 = !((1u64 << (0xD7 - 0xC0)) | (1u64 << (0xF7 - 0xC0)));
-    const CYRL_P16: u64 = (1u64 << 0x01) | word_range_mask(0x10, 0x3F);
-    const CYRL_P17: u64 = word_range_mask(0x00, 0x0F) | (1u64 << 0x11);
-    const GREK_P14: u64 = word_range_mask(0x11, 0x21) | word_range_mask(0x31, 0x3F);
-    const GREK_P15: u64 = word_range_mask(0x00, 0x09);
-    const ARAB_P24: u64 = word_range_mask(0x21, 0x3A);
-    const ARAB_P25: u64 = word_range_mask(0x01, 0x0A) | (1u64 << 0x3E);
-    const ARAB_P26: u64 = (1u64 << 0x06) | (1u64 << 0x18) | (1u64 << 0x29) | (1u64 << 0x2F);
-    const ARAB_P27: u64 = 1u64 << 0x0C;
-    const KANA_P193: u64 = word_range_mask(0x01, 0x3F);
-    const KANA_P194: u64 = word_range_mask(0x00, 0x16) | word_range_mask(0x21, 0x3F);
-    const KANA_P195: u64 = word_range_mask(0x00, 0x3A);
-    const HANGUL_P862: u64 = word_range_mask(0x00, 0x23);
-
-    let printable_ok = base.printable_ok
-        && page_untouched(killed, 0, ASCII_P0)
-        && page_untouched(killed, 1, ASCII_P1);
-    let ascii_prose = printable_ok && base.lf_ok && page_untouched(killed, 0, 1u64 << 0x0A);
-    let ascii_source = ascii_prose && base.tab_ok && page_untouched(killed, 0, 1u64 << 0x09);
-    let ascii_label = printable_ok;
-    let latin1_c3 = base.latin1_c3 && page_untouched(killed, 3, LATIN1_P3);
-    let cyrillic_2b = base.cyrillic_2b
-        && page_untouched(killed, 16, CYRL_P16)
-        && page_untouched(killed, 17, CYRL_P17);
-    let greek_2b = base.greek_2b
-        && page_untouched(killed, 14, GREK_P14)
-        && page_untouched(killed, 15, GREK_P15);
-    let arabic_2b = base.arabic_2b
-        && page_untouched(killed, 24, ARAB_P24)
-        && page_untouched(killed, 25, ARAB_P25)
-        && page_untouched(killed, 26, ARAB_P26)
-        && page_untouched(killed, 27, ARAB_P27);
-    let cjk_han_3b = base.cjk_han_3b && range_untouched(killed, 312, 639);
-    let cjk_kana_3b = base.cjk_kana_3b
-        && page_untouched(killed, 193, KANA_P193)
-        && page_untouched(killed, 194, KANA_P194)
-        && page_untouched(killed, 195, KANA_P195);
-    let hangul_3b = base.hangul_3b
-        && range_untouched(killed, 688, 861)
-        && page_untouched(killed, 862, HANGUL_P862);
+        && range_ok(bits, 688, 861, invert)
+        && page_ok(bits, 862, HANGUL_P862, invert);
 
     SimdCerts {
         ascii_prose,
@@ -1232,7 +1168,17 @@ impl SkimBase {
 
 /// Derive UTF-8 byte-range SIMD certificates strictly from the compiled BMP table `raw`
 /// (used by the test oracle).
-#[cfg(test)]
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "emoji-data",
+    feature = "ivd-data",
+    feature = "pack-arabic-script",
+    feature = "pack-latin-text",
+    feature = "pack-greek-text",
+    feature = "pack-cyrillic-text",
+    feature = "pack-east-asian-text"
+))]
 fn derive_certs(raw: &[u8], flags: &RuleFlags) -> SimdCerts {
     let at = |cp: u32| raw.get(cp as usize).copied().unwrap_or(SKIM_COLD);
     let all_range =
@@ -1314,11 +1260,41 @@ struct RuleFlags {
     check_detached_marks: bool,
     check_nfc: bool,
     repair_nfc: bool,
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "ivd-data",
+        feature = "pack-arabic-script",
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
+    ))]
     check_styled: bool,
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "ivd-data",
+        feature = "pack-arabic-script",
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
+    ))]
     check_controls_all: bool,
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "ivd-data",
+        feature = "pack-arabic-script",
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
+    ))]
     check_controls_no_lf: bool,
     check_cr: bool,
     check_lf: bool,
@@ -1350,11 +1326,41 @@ impl RuleFlags {
             check_detached_marks: on(RuleId::DETACHED_MARKS_V1),
             check_nfc: on(RuleId::NON_NFC_V1),
             repair_nfc,
-            #[cfg(test)]
+            #[cfg(all(
+                test,
+                feature = "edition-u18",
+                feature = "emoji-data",
+                feature = "ivd-data",
+                feature = "pack-arabic-script",
+                feature = "pack-latin-text",
+                feature = "pack-greek-text",
+                feature = "pack-cyrillic-text",
+                feature = "pack-east-asian-text"
+            ))]
             check_styled: on(RuleId::STYLED_ALPHANUMERICS_V1),
-            #[cfg(test)]
+            #[cfg(all(
+                test,
+                feature = "edition-u18",
+                feature = "emoji-data",
+                feature = "ivd-data",
+                feature = "pack-arabic-script",
+                feature = "pack-latin-text",
+                feature = "pack-greek-text",
+                feature = "pack-cyrillic-text",
+                feature = "pack-east-asian-text"
+            ))]
             check_controls_all: on(RuleId::CONTROLS_V1),
-            #[cfg(test)]
+            #[cfg(all(
+                test,
+                feature = "edition-u18",
+                feature = "emoji-data",
+                feature = "ivd-data",
+                feature = "pack-arabic-script",
+                feature = "pack-latin-text",
+                feature = "pack-greek-text",
+                feature = "pack-cyrillic-text",
+                feature = "pack-east-asian-text"
+            ))]
             check_controls_no_lf: on(RuleId::CONTROLS_EXCEPT_LF_V1),
             check_cr: on(RuleId::CR_V1),
             check_lf: on(RuleId::LINE_BREAKS_V1),
@@ -1699,7 +1705,7 @@ impl CompiledSkim {
                     }
                 }
             }
-            let certs = derive_certs_fast(&mode.certs, &killed, &flags);
+            let certs = derive_certs_fast(&mode.certs, &killed, 0, &flags);
             let mut top = Vec::new();
             top.try_reserve_exact(1024)
                 .map_err(|_| BuildError::AllocationFailed)?;
@@ -1759,7 +1765,7 @@ impl CompiledSkim {
                     }
                 }
             }
-            let certs = derive_certs_fast_alive(&mode.certs, &alive, &flags);
+            let certs = derive_certs_fast(&mode.certs, &alive, u64::MAX, &flags);
             let mut top = try_zeroed_vec(1024, 0u16)?;
             for (p, &a) in alive.iter().enumerate() {
                 if a == 0 {
@@ -1811,7 +1817,17 @@ impl CompiledSkim {
     }
 
     /// Reference single-pass BMP table compiler kept as the test oracle only.
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "ivd-data",
+        feature = "pack-arabic-script",
+        feature = "pack-latin-text",
+        feature = "pack-greek-text",
+        feature = "pack-cyrillic-text",
+        feature = "pack-east-asian-text"
+    ))]
     pub(crate) fn try_compile_oracle(
         edition: Edition,
         repertoire: &Repertoire,
