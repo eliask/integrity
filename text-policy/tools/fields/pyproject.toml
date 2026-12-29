@@ -1,0 +1,13 @@
+# The one parser library the fields tool needs outside the standard library: pyarrow, to read
+# WildChat's parquet shard. Wheels only, no newer than a week before the lock, pinned with
+# hashes in uv.lock. fields.py fetch installs it for the container; nothing else imports it.
+[project]
+name = "fields-corpus"
+version = "0"
+requires-python = ">=3.11"
+dependencies = ["pyarrow==27.0.0"]
+
+[tool.uv]
+package = false
+no-build = true
+exclude-newer = "2026-12-22T00:00:00Z"

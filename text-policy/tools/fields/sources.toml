@@ -1,0 +1,101 @@
+# Real values of each field, identified by SHA-256 and size. fields.py fetch caches each
+# download as CACHE/<sha256>; inner.py reads it there, offline, inside the container below.
+# `sample` gives each reader's seeded sample sizes (inner.py: SEED, BottomK).
+
+[container]
+# Debian bookworm with Python 3.11 and git; the parquet wheel is installed for that Python.
+image = "docker.io/library/rust@sha256:4c2fd73ef19c5ef9d54bee03b06b2839a392604fbfcd578ed948b71b37c1d7fb"
+python = "3.11"
+platform = "x86_64-manylinux_2_28"
+
+[[source]]
+id = "paranames"
+fields = ["person-name"]
+reader = "paranames"
+urls = ["https://github.com/bltlab/paranames/releases/download/v2024.05.07.0/paranames.tsv.gz"]
+sha256 = "9ea3c64d3e320a1b914e09dad5d249747453f471dbb58b02428131936821a970"
+size = 999401108
+upstream = "https://github.com/bltlab/paranames/tree/32c6292207e3d231fb47404c270e43387d5e7cd2"
+# Labels are Wikidata's (CC0). The repository is MIT-licensed; the release states no other
+# terms. Its pipeline drops parenthesised parts and labels whose script does not match the
+# language's (recipes/dump.sh), so mixed-script names are under-represented.
+licence = "CC0 1.0 (Wikidata labels)"
+licence_url = "https://www.wikidata.org/wiki/Wikidata:Licensing"
+# Rows of type PER; per language with at least min_language_labels of them, a sample of
+# per_language. A language is in the Latin subset when at least latin_share of its sampled
+# labels spell every letter with a LATIN letter.
+sample = { per_language = 60, min_language_labels = 1000, latin_share = 0.9 }
+
+[[source]]
+id = "enron"
+fields = ["email-display-name", "email-subject", "email-body"]
+reader = "enron"
+urls = ["https://www.cs.cmu.edu/~enron/enron_mail_20150507.tar.gz"]
+sha256 = "b3da1b3fe0369ec3140bb4fbce94702c33b7da810ec15d718b3fadf5cd748ca7"
+size = 443254787
+# Released by the US Federal Energy Regulatory Commission during its investigation; CMU
+# distributes this copy with no licence. It holds personal data: only counts are published.
+licence = "none stated (public record, distributed by CMU)"
+licence_url = "https://www.cs.cmu.edu/~enron/"
+sample = { messages = 5000 }
+
+[[source]]
+id = "ja.stackoverflow"
+fields = ["comment", "post-body", "post-title"]
+reader = "stackexchange"
+site = "ja.stackoverflow.com"
+urls = ["https://archive.org/download/stackexchange/ja.stackoverflow.com.7z"]
+sha256 = "5cdd2006fa5717e7c0b1413c4e4bc2d977ecc59262597b3ff90e76c8813f9c77"
+size = 80753098
+# archive.org item "stackexchange", the 2024-04 dump; its SHA-1 9585321d29a7c7f3ed4a79e5de4bb7b7281c3475.
+licence = "CC BY-SA 4.0"
+licence_url = "https://archive.org/details/stackexchange"
+sample = { per_site = 3000 }
+
+[[source]]
+id = "german.stackexchange"
+fields = ["comment", "post-body", "post-title"]
+reader = "stackexchange"
+site = "german.stackexchange.com"
+urls = ["https://archive.org/download/stackexchange/german.stackexchange.com.7z"]
+sha256 = "77939b7283be2ba4c3ac81af0034ea3be9eb52431478de2fe04f56575bbb9473"
+size = 66002512
+# The same dump; SHA-1 1b347881e73aadf649322062283b5311ad9b7a44.
+licence = "CC BY-SA 4.0"
+licence_url = "https://archive.org/details/stackexchange"
+sample = { per_site = 3000 }
+
+[[source]]
+id = "repo-corpus"
+fields = ["commit-subject", "commit-message", "filename"]
+reader = "repo-corpus"
+# The clones and pinned commits of text-policy/tools/repo-corpus/sources.toml, read with git
+# plumbing. Each repository keeps its own licence.
+licence = "per repository"
+sample = { commits_per_flagship = 800, commits_per_unicode_member = 200, filenames_per_repo = 400 }
+
+[[source]]
+id = "address-formatting"
+fields = ["postal-address"]
+reader = "address-formatting"
+urls = ["https://codeload.github.com/OpenCageData/address-formatting/tar.gz/508583f99b5d230a89ef9ef2502f2cf3591e2183"]
+sha256 = "09d6241fc7c90400ada6e68eae8341f6bea1d42f2757f65bc196c012ce5ab80e"
+size = 133212
+# The expected output of every per-country test case: an OpenStreetMap address, formatted as
+# that country writes it. Formatted by a template, not typed by a person.
+licence = "MIT"
+licence_url = "https://github.com/OpenCageData/address-formatting/blob/508583f99b5d230a89ef9ef2502f2cf3591e2183/LICENSE.txt"
+sample = {}
+
+[[source]]
+id = "wildchat"
+fields = ["llm-user-turn"]
+reader = "wildchat"
+urls = ["https://huggingface.co/datasets/allenai/WildChat-1M/resolve/f12f35c1a0a6084770f68fa40a6167d36b1984e1/data/train-00000-of-00014.parquet"]
+sha256 = "26f20268b34238aa38fe898eed618232c1f6be52371ea398e1bbd983f15c1882"
+size = 230174129
+# The first of 14 shards of WildChat-1M: conversations with ChatGPT through a public chatbot,
+# 2023-2024. It holds personal data: only counts are published.
+licence = "ODC-BY 1.0"
+licence_url = "https://huggingface.co/datasets/allenai/WildChat-1M"
+sample = { turns = 8000 }
