@@ -115,6 +115,7 @@ FIELD_TABLE_ORDER = [
     "paste-debris",
     "word-joiners",
     "space-variants",
+    "ideographic-space",
     "hyphen-variants",
     "apostrophe-variants",
     "latin-ligatures",

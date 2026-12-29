@@ -162,6 +162,7 @@ enum RuleIdInner {
     SourceControls,
     ReplacementCharacters,
     ApostropheVariants,
+    IdeographicSpace,
 }
 
 /// Opaque versioned handle identifying a catalogue rule.
@@ -208,6 +209,7 @@ impl RuleId {
     pub const SOURCE_CONTROLS: Self = Self(RuleIdInner::SourceControls);
     pub const REPLACEMENT_CHARACTERS: Self = Self(RuleIdInner::ReplacementCharacters);
     pub const APOSTROPHE_VARIANTS: Self = Self(RuleIdInner::ApostropheVariants);
+    pub const IDEOGRAPHIC_SPACE: Self = Self(RuleIdInner::IdeographicSpace);
 
     /// Every catalogue rule.
     pub const ALL: &'static [Self] = &[
@@ -245,6 +247,7 @@ impl RuleId {
         Self::SOURCE_CONTROLS,
         Self::REPLACEMENT_CHARACTERS,
         Self::APOSTROPHE_VARIANTS,
+        Self::IDEOGRAPHIC_SPACE,
     ];
 
     /// Exact versioned rule ID, such as `"emoji@1"`.
@@ -298,62 +301,75 @@ impl RuleId {
         None
     }
 
+    const RULES_BY_ID: [(&'static str, RuleId); 35] = [
+        ("apostrophe-variants@1", RuleId::APOSTROPHE_VARIANTS),
+        ("bidi-controls@1", RuleId::BIDI_CONTROLS),
+        ("blank-substitutes@1", RuleId::BLANK_SUBSTITUTES),
+        ("blank@1", RuleId::BLANK),
+        ("controls-except-lf@1", RuleId::CONTROLS_EXCEPT_LF),
+        ("controls-except-tab-lf@1", RuleId::CONTROLS_EXCEPT_TAB_LF),
+        ("controls@1", RuleId::CONTROLS),
+        ("cr@1", RuleId::CR),
+        ("detached-marks@1", RuleId::DETACHED_MARKS),
+        ("direction-marks@1", RuleId::DIRECTION_MARKS),
+        ("emoji@1", RuleId::EMOJI),
+        ("excessive-marks@1", RuleId::EXCESSIVE_MARKS),
+        ("hyphen-variants@1", RuleId::HYPHEN_VARIANTS),
+        ("ideographic-space@1", RuleId::IDEOGRAPHIC_SPACE),
+        ("invisibles@1", RuleId::INVISIBLES),
+        ("latin-ligatures@1", RuleId::LATIN_LIGATURES),
+        ("line-breaks@1", RuleId::LINE_BREAKS),
+        ("line-end-whitespace@1", RuleId::LINE_END_WHITESPACE),
+        ("mixed-script-words@1", RuleId::MIXED_SCRIPT_WORDS),
+        ("non-nfc@1", RuleId::NON_NFC),
+        ("nonstandard-separators@1", RuleId::NONSTANDARD_SEPARATORS),
+        ("object-replacements@1", RuleId::OBJECT_REPLACEMENTS),
+        ("outer-whitespace@1", RuleId::OUTER_WHITESPACE),
+        ("paste-debris@1", RuleId::PASTE_DEBRIS),
+        ("private-use@1", RuleId::PRIVATE_USE),
+        ("repeated-spaces@1", RuleId::REPEATED_SPACES),
+        ("replacement-characters@1", RuleId::REPLACEMENT_CHARACTERS),
+        ("soft-hyphens@1", RuleId::SOFT_HYPHENS),
+        ("source-controls@1", RuleId::SOURCE_CONTROLS),
+        ("space-variants@1", RuleId::SPACE_VARIANTS),
+        ("styled-alphanumerics@1", RuleId::STYLED_ALPHANUMERICS),
+        ("tag-payloads@1", RuleId::TAG_PAYLOADS),
+        ("unassigned@1", RuleId::UNASSIGNED),
+        ("width-forms@1", RuleId::WIDTH_FORMS),
+        ("word-joiners@1", RuleId::WORD_JOINERS),
+    ];
+
     /// Look up a rule by its exact versioned ID, such as `"emoji@1"`.
     /// Bare names return `None`; use [`RuleId::resolve`] for typed inputs.
     pub const fn from_id(id: &str) -> Option<Self> {
-        const RULES_BY_ID: [(&str, RuleId); 34] = [
-            ("apostrophe-variants@1", RuleId::APOSTROPHE_VARIANTS),
-            ("bidi-controls@1", RuleId::BIDI_CONTROLS),
-            ("blank-substitutes@1", RuleId::BLANK_SUBSTITUTES),
-            ("blank@1", RuleId::BLANK),
-            ("controls-except-lf@1", RuleId::CONTROLS_EXCEPT_LF),
-            ("controls-except-tab-lf@1", RuleId::CONTROLS_EXCEPT_TAB_LF),
-            ("controls@1", RuleId::CONTROLS),
-            ("cr@1", RuleId::CR),
-            ("detached-marks@1", RuleId::DETACHED_MARKS),
-            ("direction-marks@1", RuleId::DIRECTION_MARKS),
-            ("emoji@1", RuleId::EMOJI),
-            ("excessive-marks@1", RuleId::EXCESSIVE_MARKS),
-            ("hyphen-variants@1", RuleId::HYPHEN_VARIANTS),
-            ("invisibles@1", RuleId::INVISIBLES),
-            ("latin-ligatures@1", RuleId::LATIN_LIGATURES),
-            ("line-breaks@1", RuleId::LINE_BREAKS),
-            ("line-end-whitespace@1", RuleId::LINE_END_WHITESPACE),
-            ("mixed-script-words@1", RuleId::MIXED_SCRIPT_WORDS),
-            ("non-nfc@1", RuleId::NON_NFC),
-            ("nonstandard-separators@1", RuleId::NONSTANDARD_SEPARATORS),
-            ("object-replacements@1", RuleId::OBJECT_REPLACEMENTS),
-            ("outer-whitespace@1", RuleId::OUTER_WHITESPACE),
-            ("paste-debris@1", RuleId::PASTE_DEBRIS),
-            ("private-use@1", RuleId::PRIVATE_USE),
-            ("repeated-spaces@1", RuleId::REPEATED_SPACES),
-            ("replacement-characters@1", RuleId::REPLACEMENT_CHARACTERS),
-            ("soft-hyphens@1", RuleId::SOFT_HYPHENS),
-            ("source-controls@1", RuleId::SOURCE_CONTROLS),
-            ("space-variants@1", RuleId::SPACE_VARIANTS),
-            ("styled-alphanumerics@1", RuleId::STYLED_ALPHANUMERICS),
-            ("tag-payloads@1", RuleId::TAG_PAYLOADS),
-            ("unassigned@1", RuleId::UNASSIGNED),
-            ("width-forms@1", RuleId::WIDTH_FORMS),
-            ("word-joiners@1", RuleId::WORD_JOINERS),
-        ];
-
         const _: () = {
-            assert!(RULES_BY_ID.len() == RuleId::ALL.len());
+            assert!(RuleId::RULES_BY_ID.len() == RuleId::ALL.len());
             let mut i = 1;
-            while i < RULES_BY_ID.len() {
+            while i < RuleId::RULES_BY_ID.len() {
                 #[allow(clippy::indexing_slicing)]
-                let ord =
-                    RuleId::cmp_bytes(RULES_BY_ID[i - 1].0.as_bytes(), RULES_BY_ID[i].0.as_bytes());
+                let ord = RuleId::cmp_bytes(
+                    RuleId::RULES_BY_ID[i - 1].0.as_bytes(),
+                    RuleId::RULES_BY_ID[i].0.as_bytes(),
+                );
                 assert!(
                     matches!(ord, Ordering::Less),
-                    "RULES_BY_ID must be strictly sorted"
+                    "RuleId::RULES_BY_ID must be strictly sorted"
                 );
                 i += 1;
             }
         };
 
-        Self::lookup_sorted(&RULES_BY_ID, id)
+        Self::lookup_sorted(&Self::RULES_BY_ID, id)
+    }
+
+    /// [`RuleId::from_id`] for a pinned string's many settings: the same table, searched with
+    /// the slice comparison, which compares whole words where the const search compares bytes.
+    pub(crate) fn from_exact_id(id: &str) -> Option<Self> {
+        Self::RULES_BY_ID
+            .binary_search_by(|&(name, _)| name.cmp(id))
+            .ok()
+            .and_then(|at| Self::RULES_BY_ID.get(at))
+            .map(|&(_, rule)| rule)
     }
 
     /// Resolve a typed rule selector: an exact versioned ID such as `"emoji@1"` selects that
@@ -370,7 +386,7 @@ impl RuleId {
             i += 1;
         }
 
-        const RULES_BY_FAMILY: [(&str, RuleId); 34] = [
+        const RULES_BY_FAMILY: [(&str, RuleId); 35] = [
             ("apostrophe-variants", RuleId::APOSTROPHE_VARIANTS),
             ("bidi-controls", RuleId::BIDI_CONTROLS),
             ("blank", RuleId::BLANK),
@@ -384,6 +400,7 @@ impl RuleId {
             ("emoji", RuleId::EMOJI),
             ("excessive-marks", RuleId::EXCESSIVE_MARKS),
             ("hyphen-variants", RuleId::HYPHEN_VARIANTS),
+            ("ideographic-space", RuleId::IDEOGRAPHIC_SPACE),
             ("invisibles", RuleId::INVISIBLES),
             ("latin-ligatures", RuleId::LATIN_LIGATURES),
             ("line-breaks", RuleId::LINE_BREAKS),
@@ -537,7 +554,7 @@ impl RuleId {
                 id: "non-nfc@1",
                 family: "non-nfc",
                 matcher_priority: 14,
-                repair_priority: Some(14),
+                repair_priority: Some(15),
                 impact: Some(RepairImpact::Spelling),
                 deletes_hidden: false,
             },
@@ -585,7 +602,7 @@ impl RuleId {
                 id: "hyphen-variants@1",
                 family: "hyphen-variants",
                 matcher_priority: 20,
-                repair_priority: Some(8),
+                repair_priority: Some(9),
                 impact: Some(RepairImpact::Layout),
                 deletes_hidden: false,
             },
@@ -601,7 +618,7 @@ impl RuleId {
                 id: "line-end-whitespace@1",
                 family: "line-end-whitespace",
                 matcher_priority: 22,
-                repair_priority: Some(9),
+                repair_priority: Some(10),
                 impact: Some(RepairImpact::DiscardedWhitespace),
                 deletes_hidden: false,
             },
@@ -609,7 +626,7 @@ impl RuleId {
                 id: "outer-whitespace@1",
                 family: "outer-whitespace",
                 matcher_priority: 23,
-                repair_priority: Some(10),
+                repair_priority: Some(11),
                 impact: Some(RepairImpact::DiscardedWhitespace),
                 deletes_hidden: false,
             },
@@ -617,7 +634,7 @@ impl RuleId {
                 id: "repeated-spaces@1",
                 family: "repeated-spaces",
                 matcher_priority: 24,
-                repair_priority: Some(11),
+                repair_priority: Some(12),
                 impact: Some(RepairImpact::DiscardedWhitespace),
                 deletes_hidden: false,
             },
@@ -665,7 +682,7 @@ impl RuleId {
                 id: "latin-ligatures@1",
                 family: "latin-ligatures",
                 matcher_priority: 31,
-                repair_priority: Some(12),
+                repair_priority: Some(13),
                 impact: Some(RepairImpact::Spelling),
                 deletes_hidden: false,
             },
@@ -697,8 +714,16 @@ impl RuleId {
                 id: "apostrophe-variants@1",
                 family: "apostrophe-variants",
                 matcher_priority: 35,
-                repair_priority: Some(13),
+                repair_priority: Some(14),
                 impact: Some(RepairImpact::Spelling),
+                deletes_hidden: false,
+            },
+            RuleIdInner::IdeographicSpace => &RuleDescriptor {
+                id: "ideographic-space@1",
+                family: "ideographic-space",
+                matcher_priority: 36,
+                repair_priority: Some(8),
+                impact: Some(RepairImpact::Layout),
                 deletes_hidden: false,
             },
         }
@@ -772,7 +797,7 @@ mod catalogue_growth {
 
     use super::{IndexSet, RuleId, index_set_words, priority_order};
 
-    // Catalogues far wider than today's 34 rules and 4 packs, and than the 32 rules and 8 packs
+    // Catalogues far wider than today's 35 rules and 4 packs, and than the 32 rules and 8 packs
     // the sets once held.
     const ENTRIES: usize = 150;
 

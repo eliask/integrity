@@ -306,6 +306,7 @@ const CATALOGUE_RULES = {
     "source-controls@1": false,
     "replacement-characters@1": false,
     "apostrophe-variants@1": true,
+    "ideographic-space@1": true,
 };
 const CATALOGUE_PACKS = new Set([
     "arabic-script@1",

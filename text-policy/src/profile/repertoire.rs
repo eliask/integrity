@@ -1138,6 +1138,7 @@ pub(crate) struct DelegatedClasses {
     pub(crate) controls: bool,
     pub(crate) whitespace: bool,
     pub(crate) space_variants: bool,
+    pub(crate) ideographic_space: bool,
     pub(crate) line_breaks: bool,
     pub(crate) invisibles: bool,
     pub(crate) bidi_controls: bool,
@@ -1153,6 +1154,7 @@ impl DelegatedClasses {
         controls: false,
         whitespace: false,
         space_variants: false,
+        ideographic_space: false,
         line_breaks: false,
         invisibles: false,
         bidi_controls: false,
@@ -1174,6 +1176,7 @@ impl DelegatedClasses {
                 || active(rules, RuleId::SOURCE_CONTROLS),
             whitespace: active(rules, RuleId::NONSTANDARD_SEPARATORS),
             space_variants: active(rules, RuleId::SPACE_VARIANTS),
+            ideographic_space: active(rules, RuleId::IDEOGRAPHIC_SPACE),
             line_breaks: active(rules, RuleId::LINE_BREAKS),
             invisibles: active(rules, RuleId::INVISIBLES),
             bidi_controls: active(rules, RuleId::BIDI_CONTROLS),
@@ -1224,6 +1227,7 @@ pub(crate) fn is_delegated_to_rules_classes(
     if classes.contains(ScalarClasses::WHITE_SPACE) {
         return delegated.whitespace
             || (delegated.space_variants && space_variants_trigger(scalar))
+            || (delegated.ideographic_space && scalar == '\u{3000}')
             || (delegated.line_breaks && is_line_break(scalar));
     }
     false

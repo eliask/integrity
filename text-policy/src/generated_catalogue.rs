@@ -5,7 +5,7 @@ use crate::PresetId;
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 34] = [
+pub(crate) static RULES: [RuleText; 35] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -207,8 +207,8 @@ pub(crate) static RULES: [RuleText; 34] = [
     RuleText {
         id: "space-variants@1",
         title: "Look-alike spaces",
-        summary: "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison, including a wide ideographic space with no Chinese, Japanese or Korean text beside it, which Japanese input methods type.",
-        description: "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)",
+        summary: "Spaces that differ in width or prevent a line break, and can give text another spelling for comparison.",
+        description: "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F), except a U+00A0 directly before a combining mark (General_Category M), which is the mark's base (The Unicode Standard, section 2.11.4)",
         content_label: None,
         repair_effect: Some("replaces each with an ordinary space"),
         next_step: "Replace the special space with an ordinary space. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
@@ -229,8 +229,8 @@ pub(crate) static RULES: [RuleText; 34] = [
     RuleText {
         id: "nonstandard-separators@1",
         title: "Nonstandard separators",
-        summary: "Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data.",
-        description: "U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)",
+        summary: "Unusual separators, the Unicode line and paragraph separators and the Ogham space outside Ogham text, which programs show inconsistently and which can carry hidden data.",
+        description: "U+2028/U+2029, and Ogham U+1680 outside Ogham letter context",
         content_label: None,
         repair_effect: None,
         next_step: "Replace the separator with an ordinary space or line break. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
@@ -379,6 +379,17 @@ pub(crate) static RULES: [RuleText; 34] = [
         next_step: "Replace the accent with an apostrophe (\u{2019} or ').",
         noun: "an accent typed as an apostrophe",
         found: "contains an accent typed as an apostrophe",
+    },
+    RuleText {
+        id: "ideographic-space@1",
+        title: "Ideographic space outside East Asian text",
+        summary: "A wide ideographic space with no Chinese, Japanese or Korean text beside it, which Japanese input methods type for the space bar, so it appears between Latin words and in code, where it looks like an ordinary space but breaks a command.",
+        description: "U+3000 IDEOGRAPHIC SPACE outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)",
+        content_label: None,
+        repair_effect: Some("replaces each with an ordinary space"),
+        next_step: "Replace the ideographic space with an ordinary space. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
+        noun: "an ideographic space",
+        found: "contains an ideographic space outside East Asian text",
     },
 ];
 

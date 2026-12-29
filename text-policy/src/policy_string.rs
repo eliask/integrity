@@ -1027,9 +1027,16 @@ fn parse_settings(
         } else if let Ok(unit) = key.text.parse::<Unit>() {
             *parsed.limits.get_mut(unit) = parse_bounds(value)?;
         } else {
-            let family = match form {
-                Form::Pinned => classify_pinned_definition(key.text),
-                Form::Short => classify_typed_definition(key.text),
+            // A pin's rule IDs are exact, so a catalogue ID is looked up directly, and only a key
+            // the catalogue lacks is classified, to say whether it is malformed or unknown.
+            let known = match form {
+                Form::Pinned => RuleId::from_exact_id(key.text),
+                Form::Short => None,
+            };
+            let family = match (known, form) {
+                (Some(rule), _) => Some(rule.family()),
+                (None, Form::Pinned) => classify_pinned_definition(key.text),
+                (None, Form::Short) => classify_typed_definition(key.text),
             }
             .ok_or_else(|| {
                 key.syntax(if form == Form::Pinned {
@@ -1073,7 +1080,7 @@ fn parse_settings(
                 }
             }
             let rule = match form {
-                Form::Pinned => RuleId::from_id(key.text),
+                Form::Pinned => known,
                 Form::Short => RuleId::resolve(key.text),
             }
             .ok_or_else(|| key.error(PolicyStringErrorKind::UnknownId))?;

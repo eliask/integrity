@@ -33,7 +33,7 @@ use crate::{
     RuleId, SourceEncoding, Span,
 };
 
-/// Rule bitmask covering all 26 rules in [`RULES`].
+/// Rule bitmask covering all 27 rules in [`RULES`].
 const REVIEW_RULE_MASK: u64 = {
     let mut mask = 0u64;
     let mut i = 0usize;
@@ -7096,7 +7096,7 @@ impl ReviewState {
                 RuleId::HYPHEN_VARIANTS => Reason::HyphenVariant,
                 RuleId::SOFT_HYPHENS => Reason::SoftHyphen,
                 RuleId::WORD_JOINERS => Reason::WordJoiner,
-                RuleId::NONSTANDARD_SEPARATORS => Reason::Separator,
+                RuleId::NONSTANDARD_SEPARATORS | RuleId::IDEOGRAPHIC_SPACE => Reason::Separator,
                 _ => Reason::Invisible,
             }
         };

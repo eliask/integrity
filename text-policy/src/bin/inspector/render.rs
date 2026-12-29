@@ -1133,7 +1133,7 @@ pub(super) fn write_policy_human(
 
 /// What a match is: `U+202E RIGHT-TO-LEFT OVERRIDE`, a styled letter with its kind, or the
 /// kind's label, such as `outer whitespace`, with what the context rules of `invisibles`,
-/// `nonstandard-separators` and the repertoire required.
+/// `ideographic-space` and the repertoire required.
 struct MatchText {
     kind: MatchKind,
     edition: Edition,

@@ -81,7 +81,7 @@ const NON_JOINER_REACH: usize = 4;
 /// and line feeds come from the scan of scalar facts, which also classifies what `direction-marks`,
 /// `object-replacements`, `replacement-characters` and `blank-substitutes` match; those
 /// four run so that a review counts their matches.
-pub const RULES: [RuleId; 26] = [
+pub const RULES: [RuleId; 27] = [
     RuleId::TAG_PAYLOADS,
     RuleId::EMOJI,
     RuleId::BIDI_CONTROLS,
@@ -108,10 +108,11 @@ pub const RULES: [RuleId; 26] = [
     RuleId::MIXED_SCRIPT_WORDS,
     RuleId::WORD_JOINERS,
     RuleId::REPLACEMENT_CHARACTERS,
+    RuleId::IDEOGRAPHIC_SPACE,
 ];
 
 /// The source index of the scan of scalar facts, after the rules.
-#[allow(clippy::cast_possible_truncation, reason = "26 rules")]
+#[allow(clippy::cast_possible_truncation, reason = "27 rules")]
 const SCAN: u8 = RULES.len() as u8;
 
 /// Where the text came from, which decides what a leading U+FEFF is.

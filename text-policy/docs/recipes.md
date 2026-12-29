@@ -251,7 +251,7 @@ Each adapter takes the field's pinned `tp1:` string, never a short form, so that
 text-inspect --print-policy-string --policy-string label:any:graphemes=1..128
 ```
 
-In the examples, `DISPLAY_NAME` holds that string, `tp1:u18.0r1:any:bidi-controls@1=reject,...,word-joiners@1=repair:71465c40e449ef6a` in full. Every adapter writes each problem the same way, here for a display name with a right-to-left override in it:
+In the examples, `DISPLAY_NAME` holds that string, `tp1:u18.0r1:any:bidi-controls@1=reject,...,word-joiners@1=repair:b6fbb4dd0fed4653` in full. Every adapter writes each problem the same way, here for a display name with a right-to-left override in it:
 
 ```text
 1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1]
@@ -408,7 +408,7 @@ The same newtype works in any framework that deserializes requests with serde. A
 Every configuration below ran through all eight libraries above: 369 cases over 23 fields, in Finnish, French, Chinese, Arabic and Yoruba, with paste debris, decomposed accents, CRLF, outer spaces, direction overrides, a Cyrillic letter in a Latin word, an emoji sequence, too long and empty values. All eight gave the same accepted text and the same problems, each at the same place. [The fields and the cases](../../examples/integrations/fields/cases.json)
 
 - **Display name**: `label:any:graphemes=1..128`; `label:latin-text:graphemes=1..128` for Latin letters only. Required, in any writing system.
-- **Legal name**: `label:any:graphemes=1..256` with every repairing rule set to `reject` (`apostrophe-variants`, `controls-except-lf`, `cr`, `hyphen-variants`, `latin-ligatures`, `non-nfc`, `outer-whitespace`, `paste-debris`, `repeated-spaces`, `soft-hyphens`, `space-variants`, `word-joiners`). A record must keep its exact spelling, so it tells the person what to fix instead: a decomposed `Rene\u{0301}e` is refused by `non-nfc`, not composed.
+- **Legal name**: `label:any:graphemes=1..256` with every repairing rule set to `reject` (`apostrophe-variants`, `controls-except-lf`, `cr`, `hyphen-variants`, `ideographic-space`, `latin-ligatures`, `non-nfc`, `outer-whitespace`, `paste-debris`, `repeated-spaces`, `soft-hyphens`, `space-variants`, `word-joiners`). A record must keep its exact spelling, so it tells the person what to fix instead: a decomposed `Rene\u{0301}e` is refused by `non-nfc`, not composed.
 - **Title**: `label:any:graphemes=1..200,styled-alphanumerics=permit`. Titles number steps with circled digits, as in Japanese how-to titles, and cite styled letters, as a title asking about a double-struck Z does, so the title keeps them; it is not an identity, so the styled-letter check, which stops a name spelled in bold or circled lookalike letters, is the one it gives up, while lookalike letters inside a word, direction marks and invisible characters are still refused. `label` stays because its repairs and the rest of its spoofing checks fit a title; `prose` with line breaks refused would also give up those.
 - **Tag**: `label:any:graphemes=1..32`, which refuses styled letters, since a tag is matched as written. A list of tags keeps its own limits in the application, counted over the accepted tags: `["caf\u{00E9}", "cafe\u{0301}"]` holds one tag twice once both are composed.
 - **Comment or CommonMark post**: `prose:any:line-end-whitespace=permit,graphemes=..10000`, which keeps the two spaces of a hard line break.
@@ -627,13 +627,13 @@ text-inspect --print-policy-string --policy prose --refuse-hidden-deletions \
 That prints this pinned policy string (19 rules, `latin-text`, under `u18.0r1`):
 
 ```text
-tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0cbd333f1d7e020d
+tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:334adb585af9a301
 ```
 
 - **Refuses a soft hyphen (U+00AD):**
 
   ```sh
-  PIN='tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0cbd333f1d7e020d'
+  PIN='tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:334adb585af9a301'
   printf '%b' 'hand\u00ADbook\n' | text-inspect --policy-string "$PIN" -
   ```
 

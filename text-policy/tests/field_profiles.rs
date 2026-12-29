@@ -558,8 +558,8 @@ fn packs_refuse_characters_outside_their_spelling_and_space_rules() {
         violation(&refused, Subject::Repertoire, &location);
     }
 
-    // U+3000 is delegated from repertoire to nonstandard-separators only when a rule governs
-    // White_Space / space variants.
+    // U+3000 is delegated from repertoire to ideographic-space only when a rule governs it or
+    // White_Space.
     for (packs, input, range) in [
         (multi, "Latin\u{3000}text", 5..8),
         (multi, "á\u{3000}text", 2..5),
@@ -599,7 +599,7 @@ fn packs_refuse_characters_outside_their_spelling_and_space_rules() {
         );
         violation(
             &refused,
-            Subject::Rule(RuleId::NONSTANDARD_SEPARATORS),
+            Subject::Rule(RuleId::IDEOGRAPHIC_SPACE),
             &exact(range.start, range.end),
         );
     }
@@ -1089,6 +1089,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::CR, Repair),
         (RuleId::DETACHED_MARKS, Reject),
         (RuleId::EXCESSIVE_MARKS, Reject),
+        (RuleId::IDEOGRAPHIC_SPACE, Reject),
         (RuleId::INVISIBLES, Reject),
         (RuleId::LINE_END_WHITESPACE, Repair),
         (RuleId::NON_NFC, Repair),
@@ -1114,6 +1115,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::DIRECTION_MARKS, Reject),
         (RuleId::EXCESSIVE_MARKS, Reject),
         (RuleId::HYPHEN_VARIANTS, Repair),
+        (RuleId::IDEOGRAPHIC_SPACE, Repair),
         (RuleId::INVISIBLES, Reject),
         (RuleId::LATIN_LIGATURES, Repair),
         (RuleId::LINE_BREAKS, Reject),
@@ -1140,6 +1142,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::BIDI_CONTROLS, Reject),
         (RuleId::BLANK_SUBSTITUTES, Reject),
         (RuleId::DIRECTION_MARKS, Reject),
+        (RuleId::IDEOGRAPHIC_SPACE, Reject),
         (RuleId::INVISIBLES, Reject),
         (RuleId::NONSTANDARD_SEPARATORS, Reject),
         (RuleId::OBJECT_REPLACEMENTS, Reject),
@@ -1416,8 +1419,8 @@ fn multilingual_display_name_and_prose_corpus() {
         (" \u{0301}", RuleId::LINE_END_WHITESPACE),
         ("\u{0301}", RuleId::DETACHED_MARKS),
         ("a\u{2028}b", RuleId::NONSTANDARD_SEPARATORS),
-        ("\u{3000}\u{3000}abc", RuleId::NONSTANDARD_SEPARATORS),
-        ("  \u{3000}\u{3000}abc", RuleId::NONSTANDARD_SEPARATORS),
+        ("\u{3000}\u{3000}abc", RuleId::IDEOGRAPHIC_SPACE),
+        ("  \u{3000}\u{3000}abc", RuleId::IDEOGRAPHIC_SPACE),
     ] {
         let refused = refuse(&prose_unrestricted, input);
         assert!(
@@ -1458,9 +1461,15 @@ fn multilingual_display_name_and_prose_corpus() {
         ),
         (
             RuleId::NONSTANDARD_SEPARATORS,
-            "a\u{3000}b",
+            "a\u{1680}b",
             "a\u{0003}b",
             RuleId::CONTROLS_EXCEPT_LF,
+        ),
+        (
+            RuleId::IDEOGRAPHIC_SPACE,
+            "a\u{3000}b",
+            "a\u{1680}b",
+            RuleId::NONSTANDARD_SEPARATORS,
         ),
         (
             RuleId::EXCESSIVE_MARKS,

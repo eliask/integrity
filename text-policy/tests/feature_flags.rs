@@ -600,6 +600,7 @@ fn common_rules_without_emoji_data_work_under_minimal_edition() {
     for rule in [
         RuleId::CONTROLS_EXCEPT_LF,
         RuleId::NONSTANDARD_SEPARATORS,
+        RuleId::IDEOGRAPHIC_SPACE,
         RuleId::DETACHED_MARKS,
         RuleId::EXCESSIVE_MARKS,
         RuleId::BLANK,
@@ -626,7 +627,7 @@ fn common_rules_without_emoji_data_work_under_minimal_edition() {
     for (bad, expected_rule) in [
         ("a\tb", RuleId::CONTROLS_EXCEPT_LF),
         ("a\u{1680}b", RuleId::NONSTANDARD_SEPARATORS),
-        ("a\u{3000}b", RuleId::NONSTANDARD_SEPARATORS),
+        ("a\u{3000}b", RuleId::IDEOGRAPHIC_SPACE),
         ("#\u{FE0F}\u{20E3}\u{0301}", RuleId::DETACHED_MARKS),
         ("a \u{0301}\n", RuleId::DETACHED_MARKS),
         ("!\u{0301}", RuleId::DETACHED_MARKS),

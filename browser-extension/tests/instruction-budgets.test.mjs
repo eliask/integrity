@@ -89,7 +89,7 @@ const LABEL_12B = "Hello, world";
 // Budgets set to measured WASM fuel + 10% margin (rounded up to 1,000 fuel). The module built with
 // WebAssembly SIMD runs fewer instructions on prose and source (a SIMD instruction counts as one),
 // so it has budgets of its own.
-const CUSTOM_TP1_PIN = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..200,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:1c119dad1c376b59";
+const CUSTOM_TP1_PIN = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..200,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:2cb5d039a48ff7a5";
 
 const BASELINE_BUDGETS = {
   clean_ascii_admit: 1_155_000n,

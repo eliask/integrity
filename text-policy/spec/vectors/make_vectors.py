@@ -114,7 +114,7 @@ REPAIRABLE = {
     "apostrophe-variants@1": True, "bidi-controls@1": False, "blank-substitutes@1": False, "blank@1": False,
     "controls-except-lf@1": True, "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
     "detached-marks@1": False, "direction-marks@1": True, "emoji@1": False,
-    "excessive-marks@1": False, "hyphen-variants@1": True, "invisibles@1": False,
+    "excessive-marks@1": False, "hyphen-variants@1": True, "ideographic-space@1": True, "invisibles@1": False,
     "latin-ligatures@1": True, "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
     "non-nfc@1": True, "nonstandard-separators@1": False, "object-replacements@1": False,
     "outer-whitespace@1": True, "paste-debris@1": True, "private-use@1": False,
@@ -189,7 +189,7 @@ PASTE_REPAIRS = ["cr@1", "paste-debris@1"]
 FOLDS = ["soft-hyphens@1", "space-variants@1", "hyphen-variants@1"]
 PRESETS = {
     "prose": {
-        **dict.fromkeys([*COMMON_REJECTS, "controls-except-tab-lf@1"], "reject"),
+        **dict.fromkeys([*COMMON_REJECTS, "controls-except-tab-lf@1", "ideographic-space@1"], "reject"),
         **dict.fromkeys([*PASTE_REPAIRS, "line-end-whitespace@1", "non-nfc@1"], "repair"),
     },
     "label": {
@@ -203,7 +203,8 @@ PRESETS = {
         ),
         **dict.fromkeys(
             [
-                *PASTE_REPAIRS, *FOLDS, "outer-whitespace@1", "latin-ligatures@1", "apostrophe-variants@1",
+                *PASTE_REPAIRS, *FOLDS, "ideographic-space@1", "outer-whitespace@1", "latin-ligatures@1",
+                "apostrophe-variants@1",
                 "non-nfc@1", "word-joiners@1", "controls-except-lf@1", "repeated-spaces@1",
             ],
             "repair",
@@ -213,8 +214,8 @@ PRESETS = {
     # nothing.
     "source": dict.fromkeys(
         [
-            "bidi-controls@1", "blank-substitutes@1", "direction-marks@1", "invisibles@1",
-            "nonstandard-separators@1", "object-replacements@1", "soft-hyphens@1",
+            "bidi-controls@1", "blank-substitutes@1", "direction-marks@1", "ideographic-space@1",
+            "invisibles@1", "nonstandard-separators@1", "object-replacements@1", "soft-hyphens@1",
             "source-controls@1", "tag-payloads@1", "unassigned@1", "word-joiners@1",
         ],
         "reject",

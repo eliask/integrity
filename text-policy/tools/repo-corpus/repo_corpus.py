@@ -428,6 +428,7 @@ FEATURES = (
     "rule/mixed-script-words", "rule/emoji", "rule/tag-payloads",
     "rule/styled-alphanumerics", "rule/width-forms", "rule/space-variants",
     "rule/hyphen-variants", "rule/soft-hyphens", "rule/nonstandard-separators",
+    "rule/ideographic-space",
     "rule/blank-substitutes", "rule/private-use", "rule/unassigned",
     "rule/object-replacements", "rule/paste-debris",
 )

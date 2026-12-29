@@ -712,7 +712,8 @@ class TestTextPolicyBindings(unittest.TestCase):
                 pinned.rsplit(":", 1)[0],
                 f"tp1:{EDITION_ID}:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,bytes=0..,"
                 "controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,"
-                "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair,"
+                "excessive-marks@1=reject,graphemes=..80,ideographic-space@1=reject,invisibles@1=reject,"
+                "non-nfc@1=repair,"
                 "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,"
                 "replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject",
             )
@@ -894,7 +895,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         with self.assertRaises(TypeError):
             tp.Policy.build(**commonmark, rules={"line-end-whitespace@1": "permit"})  # type: ignore[call-arg]
         with tp.Policy.build(**commonmark, actions={"line-end-whitespace@1": "permit"}) as policy:
-            self.assertTrue(policy.policy_string.endswith(":a0cea4af6ef9688c"))
+            self.assertTrue(policy.policy_string.endswith(":b77d12ddfbd4cdbb"))
         for kwargs in (
             {"actions": [("line-end-whitespace", "permit")]},
             {"limits": [("graphemes", {"max": 80})]},

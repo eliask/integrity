@@ -419,8 +419,9 @@ Without --allow
 A policy changed by modifiers is labelled modified; JSON reports and --print-policy-string give
 its pinned string.
 Repairs run in fixed core order: cr, controls-except-lf, soft-hyphens, direction-marks,
-paste-debris, word-joiners, space-variants, hyphen-variants, line-end-whitespace,
-outer-whitespace, repeated-spaces, latin-ligatures, apostrophe-variants, non-nfc. Rejected
+paste-debris, word-joiners, space-variants, ideographic-space, hyphen-variants,
+line-end-whitespace, outer-whitespace, repeated-spaces, latin-ligatures, apostrophe-variants,
+non-nfc. Rejected
 rules guard the candidate before NFC, as does controls-except-lf where it repairs tabs, and
 every selected rule must pass on the output.
 Outcomes (JSON \"outcome\" and exit status):

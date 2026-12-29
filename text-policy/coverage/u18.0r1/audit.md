@@ -81,9 +81,9 @@ Rules whose matches depend on neighbours, such as `repeated-spaces`, match nothi
 | `rule/line-breaks@1` | 7 | 3 | Cc 5, Zl 1, Zp 1 |
 | `rule/soft-hyphens@1` | 1 | 1 | Cf 1 |
 | `rule/paste-debris@1` | 4 | 3 | Cf 4 |
-| `rule/space-variants@1` | 15 | 5 | Zs 15 |
+| `rule/space-variants@1` | 14 | 4 | Zs 14 |
 | `rule/hyphen-variants@1` | 2 | 1 | Pd 2 |
-| `rule/nonstandard-separators@1` | 4 | 3 | Zs 2, Zl 1, Zp 1 |
+| `rule/nonstandard-separators@1` | 3 | 2 | Zl 1, Zp 1, Zs 1 |
 | `rule/line-end-whitespace@1` | 17 | 7 | Zs 16, Cc 1 |
 | `rule/outer-whitespace@1` | 19 | 8 | Zs 16, Cc 3 |
 | `rule/repeated-spaces@1` | 0 | 0 |  |
@@ -97,6 +97,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces`, match nothi
 | `rule/source-controls@1` | 62 | 4 | Cc 62 |
 | `rule/replacement-characters@1` | 1 | 1 | So 1 |
 | `rule/apostrophe-variants@1` | 0 | 0 |  |
+| `rule/ideographic-space@1` | 1 | 1 | Zs 1 |
 | `repertoire/arabic-script@1` | 1,111,657 | 111 | Cn 801,723, Lo 153,241, Co 137,468, So 7,535 |
 | `repertoire/cyrillic-text@1` | 1,111,658 | 89 | Cn 801,723, Lo 153,396, Co 137,468, So 7,535 |
 | `repertoire/east-asian-text@1` | 1,076,973 | 3,094 | Cn 801,723, Co 137,468, Lo 118,666, So 7,533 |
@@ -138,8 +139,9 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/gc/Zl@1` | 1 | rule | `line-breaks@1` | subset |  |
 | `prop/gc/Zl@1` | 1 | rule | `nonstandard-separators@1` | subset |  |
 | `prop/gc/Zp@1` | 1 | rule | `nonstandard-separators@1` | subset |  |
-| `prop/gc/Zs@1` | 17 | rule | `nonstandard-separators@1` | conditional: [ogham-cjk-spacing](#mechanisms) | U+1680 and U+3000 pass beside Ogham or CJK letters. |
-| `prop/gc/Zs@1` | 17 | rule | `space-variants@1` | superset | U+0020 and U+1680 are not variants; U+3000 is one only with no CJK text beside it. |
+| `prop/gc/Zs@1` | 17 | rule | `nonstandard-separators@1` | conditional: [ogham-cjk-spacing](#mechanisms) | U+1680 passes beside Ogham letters. |
+| `prop/gc/Zs@1` | 17 | rule | `space-variants@1` | superset | U+0020, U+1680 and U+3000 are not variants. |
+| `prop/gc/Zs@1` | 17 | rule | `ideographic-space@1` | conditional: [ogham-cjk-spacing](#mechanisms) | U+3000 passes beside CJK letters, listed punctuation, U+3007 or fullwidth forms. |
 | `prop/gc/Pd@1` | 27 | rule | `hyphen-variants@1` | superset | Only U+2010 and U+2011. |
 | `prop/White_Space@1` | 25 | rule | `outer-whitespace@1` | superset | TAB, LF, CR and Zs except U+1680 OGHAM SPACE MARK; U+000B, U+000C, U+0085, U+1680, U+2028 and U+2029 stay for their own rules. |
 | `prop/White_Space@1` | 25 | rule | `line-end-whitespace@1` | superset | Horizontal spaces only: TAB and Zs except U+1680 OGHAM SPACE MARK. |
@@ -183,7 +185,7 @@ A relation compares the predicate's population with the rule's population above.
 | `rule/latin-ligatures@1` | 7 | rule | `latin-ligatures@1` | exact | U+FB00 through U+FB06, the Latin ligatures of the Alphabetic Presentation Forms block. |
 | `rule/apostrophe-variants@1` | 0 | rule | `apostrophe-variants@1` | conditional: [letter-neighbours](#mechanisms) | U+00B4, or U+1FFD, between two letters; alone it has no letters beside it and matches nothing. |
 | `rule/word-joiners@1` | 0 | rule | `word-joiners@1` | conditional: [invisible-contexts](#mechanisms) | U+2060 between two visible characters; alone it has no neighbours, so paste-debris@1 matches it. |
-| `rule/width-forms@1` | 225 | rule | `width-forms@1` | exact | The <wide> and <narrow> compatibility forms other than U+3000, which nonstandard-separators@1 judges in context. |
+| `rule/width-forms@1` | 225 | rule | `width-forms@1` | exact | The <wide> and <narrow> compatibility forms other than U+3000, which ideographic-space@1 judges in context. |
 <!-- END TABLE: coverage-dispositions -->
 
 ## Mechanisms
@@ -205,7 +207,7 @@ A mechanism is a context that decides a match. `exercised` means tests cover it 
 | nfc-segments | exercised | `rule/non-nfc@1` | `whole_and_segmented_nfc_follow_all_five_corpus_columns`, `nfc_can_create_or_remove_an_invisibles_match` |
 | mark-attachment | exercised | `rule/detached-marks@1` | `detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_idempotence` |
 | mark-runs | exercised | `rule/excessive-marks@1` | `an_excessive_mark_run_is_one_occurrence`, `excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotonicity`. One occurrence per run, however far it exceeds six marks; the run length is not yet a fact. |
-| ogham-cjk-spacing | matches only | `rule/nonstandard-separators@1` | `nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions`. An ideographic space beside CJK text passes without a fact. |
+| ogham-cjk-spacing | matches only | `rule/nonstandard-separators@1`, `rule/ideographic-space@1` | `nonstandard_separators_checks_ogham_contexts`, `ideographic_space_checks_cjk_contexts_with_script_extensions`. An ideographic space beside CJK text passes without a fact. |
 | mixed-script-words | exercised | `rule/mixed-script-words@1` | `a_mixed_script_word_is_one_occurrence_over_the_word`, `mixed_script_checks_letter_and_mark_words`. A word is a run of letters and marks that also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script. |
 | pack-spellings | exercised | `repertoire/latin-text@1`, `repertoire/greek-text@1`, `repertoire/cyrillic-text@1`, `repertoire/east-asian-text@1` | `generated_spellings_agree_with_pinned_inputs`, `canonical_spellings_require_admitted_source_scalars` |
 | grapheme-boundaries | deferred |  | a grapheme-cluster count and length facts |

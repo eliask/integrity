@@ -1,4 +1,4 @@
-//! Resumable, chunk-invariant streaming implementations of all 14 `core` repair rules plus
+//! Resumable, chunk-invariant streaming implementations of all 15 `core` repair rules plus
 //! `LineEndMarksCheck` and lazy `StreamingSegCheck`.
 //!
 //! Each repair machine emits [`RepairChunk`] events (`Keep`, `KeepRepeat`, `Edit`, `DeleteRepeat`)
@@ -258,7 +258,7 @@ fn emit_delete_repeat(
     }
 }
 
-/// Trigger mask for the 11 preliminary repair rules on one scalar.
+/// Trigger mask for the preliminary repair rules on one scalar.
 #[inline]
 pub(crate) fn prelim_trigger_mask(
     edition: Edition,
@@ -292,6 +292,9 @@ pub(crate) fn prelim_trigger_mask(
     if (enabled_prelim & prelim_bit(RuleId::SPACE_VARIANTS)) != 0 && space_variants_trigger(scalar)
     {
         mask |= prelim_bit(RuleId::SPACE_VARIANTS);
+    }
+    if (enabled_prelim & prelim_bit(RuleId::IDEOGRAPHIC_SPACE)) != 0 && scalar == '\u{3000}' {
+        mask |= prelim_bit(RuleId::IDEOGRAPHIC_SPACE);
     }
     if (enabled_prelim & prelim_bit(RuleId::HYPHEN_VARIANTS)) != 0 && is_hyphen_variant(scalar) {
         mask |= prelim_bit(RuleId::HYPHEN_VARIANTS);
@@ -335,12 +338,13 @@ pub(crate) const fn prelim_bit(rule: RuleId) -> u16 {
         RuleId::PASTE_DEBRIS => 1 << 4,
         RuleId::WORD_JOINERS => 1 << 5,
         RuleId::SPACE_VARIANTS => 1 << 6,
-        RuleId::HYPHEN_VARIANTS => 1 << 7,
-        RuleId::LINE_END_WHITESPACE => 1 << 8,
-        RuleId::OUTER_WHITESPACE => 1 << 9,
-        RuleId::REPEATED_SPACES => 1 << 10,
-        RuleId::LATIN_LIGATURES => 1 << 11,
-        RuleId::APOSTROPHE_VARIANTS => 1 << 12,
+        RuleId::IDEOGRAPHIC_SPACE => 1 << 7,
+        RuleId::HYPHEN_VARIANTS => 1 << 8,
+        RuleId::LINE_END_WHITESPACE => 1 << 9,
+        RuleId::OUTER_WHITESPACE => 1 << 10,
+        RuleId::REPEATED_SPACES => 1 << 11,
+        RuleId::LATIN_LIGATURES => 1 << 12,
+        RuleId::APOSTROPHE_VARIANTS => 1 << 13,
         _ => 0,
     }
 }
@@ -1273,14 +1277,82 @@ impl WordJoinersRepair {
 // 7. SPACE_VARIANTS
 // ---------------------------------------------------------------------------------------------
 
+/// Each width or no-break space becomes U+0020, except a U+00A0 directly before a combining mark,
+/// which is that mark's base: the U+00A0 waits for the next scalar.
 #[derive(Clone, Copy)]
 pub(crate) struct SpaceVariantsRepair {
+    pending_nbsp: Option<u64>,
+}
+
+impl SpaceVariantsRepair {
+    pub(crate) const fn new() -> Self {
+        Self { pending_nbsp: None }
+    }
+
+    #[inline]
+    pub(crate) const fn is_idle(&self) -> bool {
+        self.pending_nbsp.is_none()
+    }
+
+    fn flush(
+        &mut self,
+        next_is_mark: bool,
+        acct: &mut Accounting<'_>,
+        emit: &mut RepairSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        let Some(at) = self.pending_nbsp.take() else {
+            return Ok(());
+        };
+        if next_is_mark {
+            emit_keep_char(at, '\u{00A0}', acct, emit)
+        } else {
+            emit_edit(at, at.saturating_add(2), Some('\u{00A0}'), " ", acct, emit)
+        }
+    }
+
+    pub(crate) fn push_scalar(
+        &mut self,
+        scalar: char,
+        facts: ScalarFacts,
+        in_start: u64,
+        in_end: u64,
+        acct: &mut Accounting<'_>,
+        emit: &mut RepairSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        self.flush(facts.is_mark(), acct, emit)?;
+        if scalar == '\u{00A0}' {
+            self.pending_nbsp = Some(in_start);
+            Ok(())
+        } else if space_variants_trigger(scalar) {
+            emit_edit(in_start, in_end, Some(scalar), " ", acct, emit)
+        } else {
+            emit_keep_char(in_start, scalar, acct, emit)
+        }
+    }
+
+    pub(crate) fn finish(
+        &mut self,
+        acct: &mut Accounting<'_>,
+        emit: &mut RepairSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        self.flush(false, acct, emit)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 8. IDEOGRAPHIC_SPACE
+// ---------------------------------------------------------------------------------------------
+
+/// Each U+3000 of a run with no East Asian letter, listed punctuation, U+3007 or fullwidth form
+/// beside it becomes U+0020.
+#[derive(Clone, Copy)]
+pub(crate) struct IdeographicSpaceRepair {
     edition: Edition,
     cjk_scripts: ScriptSet,
     pending: Option<(u64, u64, bool)>, // (start, count, prev_cjk)
 }
 
-impl SpaceVariantsRepair {
+impl IdeographicSpaceRepair {
     pub(crate) fn new(edition: Edition) -> Self {
         Self {
             edition,
@@ -1321,7 +1393,6 @@ impl SpaceVariantsRepair {
         &mut self,
         scalar: char,
         in_start: u64,
-        in_end: u64,
         ctx_prev_non_mark: Option<char>,
         acct: &mut Accounting<'_>,
         emit: &mut RepairSink<'_>,
@@ -1337,11 +1408,7 @@ impl SpaceVariantsRepair {
             return Ok(());
         }
         self.flush(Some(scalar), acct, emit)?;
-        if space_variants_trigger(scalar) {
-            emit_edit(in_start, in_end, Some(scalar), " ", acct, emit)
-        } else {
-            emit_keep_char(in_start, scalar, acct, emit)
-        }
+        emit_keep_char(in_start, scalar, acct, emit)
     }
 
     pub(crate) fn finish(
@@ -1359,14 +1426,16 @@ impl SpaceVariantsRepair {
 
 /// A run of two or more horizontal whitespace scalars, each U+0009 or a space separator other than
 /// U+1680, becomes one space, or one ideographic space when the run holds nothing else; any other
-/// run stays for the rules that refuse its scalars. The run is held as `RleWsBuffer` runs, charged
-/// to the storage cap, since a run that stays must be written back.
+/// run stays for the rules that refuse its scalars. A U+00A0 directly before a combining mark is
+/// that mark's base, not part of a run, so it waits for the next scalar. The run is held as
+/// `RleWsBuffer` runs, charged to the storage cap, since a run that stays must be written back.
 pub(crate) struct RepeatedSpacesRepair {
     buf: RleWsBuffer,
     last: char,
     count: u64,
     repairable: bool,
     ideographic: bool,
+    pending_nbsp: Option<u64>,
 }
 
 impl RepeatedSpacesRepair {
@@ -1377,12 +1446,13 @@ impl RepeatedSpacesRepair {
             count: 0,
             repairable: true,
             ideographic: true,
+            pending_nbsp: None,
         }
     }
 
     #[inline]
     pub(crate) const fn is_idle(&self) -> bool {
-        self.buf.is_empty()
+        self.buf.is_empty() && self.pending_nbsp.is_none()
     }
 
     fn flush(
@@ -1410,6 +1480,44 @@ impl RepeatedSpacesRepair {
         Ok(())
     }
 
+    fn push_ws(
+        &mut self,
+        scalar: char,
+        line_end_space: bool,
+        in_start: u64,
+        in_end: u64,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        self.buf.push(scalar, in_start, in_end, acct)?;
+        self.last = scalar;
+        self.count = self.count.saturating_add(1);
+        self.repairable &= line_end_space;
+        self.ideographic &= scalar == '\u{3000}';
+        Ok(())
+    }
+
+    /// Settle a held U+00A0 against the scalar after it: before a combining mark it ends the run
+    /// and stays, and otherwise it joins the run.
+    fn settle_nbsp(
+        &mut self,
+        next_is_mark: bool,
+        acct: &mut Accounting<'_>,
+        emit: &mut RepairSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        let Some(at) = self.pending_nbsp.take() else {
+            return Ok(());
+        };
+        if next_is_mark {
+            if !self.buf.is_empty() {
+                self.flush(acct, emit)?;
+            }
+            emit_keep_char(at, '\u{00A0}', acct, emit)
+        } else {
+            // U+00A0 is a space separator, so a run of it can be repaired.
+            self.push_ws('\u{00A0}', true, at, at.saturating_add(2), acct)
+        }
+    }
+
     pub(crate) fn push_scalar(
         &mut self,
         scalar: char,
@@ -1419,13 +1527,19 @@ impl RepeatedSpacesRepair {
         acct: &mut Accounting<'_>,
         emit: &mut RepairSink<'_>,
     ) -> Result<(), Exhaustion> {
-        if repeated_spaces_trigger(scalar, facts) {
-            self.buf.push(scalar, in_start, in_end, acct)?;
-            self.last = scalar;
-            self.count = self.count.saturating_add(1);
-            self.repairable &= facts.is_line_end_space(scalar);
-            self.ideographic &= scalar == '\u{3000}';
+        self.settle_nbsp(facts.is_mark(), acct, emit)?;
+        if scalar == '\u{00A0}' {
+            self.pending_nbsp = Some(in_start);
             return Ok(());
+        }
+        if repeated_spaces_trigger(scalar, facts) {
+            return self.push_ws(
+                scalar,
+                facts.is_line_end_space(scalar),
+                in_start,
+                in_end,
+                acct,
+            );
         }
         if !self.buf.is_empty() {
             self.flush(acct, emit)?;
@@ -1438,6 +1552,7 @@ impl RepeatedSpacesRepair {
         acct: &mut Accounting<'_>,
         emit: &mut RepairSink<'_>,
     ) -> Result<(), Exhaustion> {
+        self.settle_nbsp(false, acct, emit)?;
         if self.buf.is_empty() {
             return Ok(());
         }
@@ -1446,6 +1561,7 @@ impl RepeatedSpacesRepair {
 
     pub(crate) fn release(&mut self, acct: &mut Accounting<'_>) {
         self.buf.clear(acct);
+        self.pending_nbsp = None;
     }
 }
 
@@ -1757,11 +1873,14 @@ struct PendingLineEndConflict {
     attached_char: char,
 }
 
-/// O(1) streaming check for grapheme-boundary changes on `line-end-whitespace`.
+/// O(1) streaming check for grapheme-boundary changes on `line-end-whitespace`. A U+00A0
+/// directly before a combining mark is that mark's base, not whitespace the mark is attached to.
 pub(crate) struct LineEndMarksCheck {
     boundaries: grapheme::Boundaries,
     cluster_start: u64,
     whitespace: Option<(u64, u64, bool, grapheme::Boundaries)>,
+    /// Whether the whitespace run's last scalar is U+00A0.
+    last_nbsp: bool,
     conflict: Option<PendingLineEndConflict>,
     offset: u64,
 }
@@ -1772,6 +1891,7 @@ impl LineEndMarksCheck {
             boundaries: edition.unicode().grapheme_boundaries(),
             cluster_start: 0,
             whitespace: None,
+            last_nbsp: false,
             conflict: None,
             offset: 0,
         }
@@ -1844,6 +1964,10 @@ impl LineEndMarksCheck {
         if facts.is_line_end_space(scalar) {
             self.whitespace
                 .get_or_insert((at, self.cluster_start, boundary, before));
+            self.last_nbsp = scalar == '\u{00A0}';
+        } else if self.last_nbsp && facts.is_mark() {
+            self.whitespace = None;
+            self.last_nbsp = false;
         } else if let Some((ws_start, preceding, true, mut before_run)) = self.whitespace.take()
             && !boundary
         {
@@ -1888,11 +2012,15 @@ impl LineEndMarksCheck {
     }
 }
 
-/// `outer-whitespace` repair. Leading run is tracked in O(1); trailing run uses `RleWsBuffer`.
+/// `outer-whitespace` repair. Leading run is tracked in O(1); trailing run uses `RleWsBuffer`. A
+/// U+00A0 directly before a combining mark is that mark's base, so it ends the leading run: the
+/// leading run's last U+00A0 waits for the next scalar.
 pub(crate) struct OuterWhitespaceRepair {
     seen_non_ws: bool,
     leading_end: u64,
     leading_last: Option<char>,
+    /// The leading run's end and last scalar before its final U+00A0, while that U+00A0 waits.
+    before_nbsp: Option<(u64, Option<char>)>,
     buf: RleWsBuffer,
 }
 
@@ -1902,6 +2030,7 @@ impl OuterWhitespaceRepair {
             seen_non_ws: false,
             leading_end: 0,
             leading_last: None,
+            before_nbsp: None,
             buf: RleWsBuffer::new(),
         }
     }
@@ -1926,6 +2055,8 @@ impl OuterWhitespaceRepair {
     ) -> Result<(), Exhaustion> {
         if facts.is_outer_whitespace(scalar) {
             if !self.seen_non_ws {
+                self.before_nbsp =
+                    (scalar == '\u{00A0}').then_some((self.leading_end, self.leading_last));
                 self.leading_end = in_end;
                 self.leading_last = Some(scalar);
                 Ok(())
@@ -1935,8 +2066,15 @@ impl OuterWhitespaceRepair {
         } else {
             if !self.seen_non_ws {
                 self.seen_non_ws = true;
-                if self.leading_end > 0 {
-                    emit_edit(0, self.leading_end, self.leading_last, "", acct, emit)?;
+                let (end, last) = match self.before_nbsp.take() {
+                    Some(kept) if facts.is_mark() => kept,
+                    _ => (self.leading_end, self.leading_last),
+                };
+                if end > 0 {
+                    emit_edit(0, end, last, "", acct, emit)?;
+                }
+                if end < self.leading_end {
+                    emit_keep_char(end, '\u{00A0}', acct, emit)?;
                 }
             } else {
                 self.buf.flush_keep(acct, emit)?;
@@ -2196,6 +2334,7 @@ pub(crate) enum PrelimRepair {
     PasteDebris,
     WordJoiners(WordJoinersRepair),
     SpaceVariants(SpaceVariantsRepair),
+    IdeographicSpace(IdeographicSpaceRepair),
     HyphenVariants,
     LineEndWhitespace(LineEndWhitespaceRepair),
     OuterWhitespace(OuterWhitespaceRepair),
@@ -2213,7 +2352,10 @@ impl PrelimRepair {
             RuleId::DIRECTION_MARKS => Self::DirectionMarks,
             RuleId::PASTE_DEBRIS => Self::PasteDebris,
             RuleId::WORD_JOINERS => Self::WordJoiners(WordJoinersRepair::new(edition)),
-            RuleId::SPACE_VARIANTS => Self::SpaceVariants(SpaceVariantsRepair::new(edition)),
+            RuleId::SPACE_VARIANTS => Self::SpaceVariants(SpaceVariantsRepair::new()),
+            RuleId::IDEOGRAPHIC_SPACE => {
+                Self::IdeographicSpace(IdeographicSpaceRepair::new(edition))
+            }
             RuleId::HYPHEN_VARIANTS => Self::HyphenVariants,
             RuleId::LINE_END_WHITESPACE => {
                 Self::LineEndWhitespace(LineEndWhitespaceRepair::new(edition))
@@ -2235,6 +2377,7 @@ impl PrelimRepair {
             Self::PasteDebris => paste_debris.is_none_or(PasteDebrisRepair::is_idle),
             Self::WordJoiners(m) => m.is_idle(),
             Self::SpaceVariants(m) => m.is_idle(),
+            Self::IdeographicSpace(m) => m.is_idle(),
             Self::ApostropheVariants(m) => m.is_idle(),
             Self::LineEndWhitespace(m) => m.is_idle(),
             Self::OuterWhitespace(m) => m.is_idle(),
@@ -2290,8 +2433,9 @@ impl PrelimRepair {
                 }
             }
             Self::WordJoiners(m) => m.push_scalar(scalar, in_start, in_end, acct, emit),
-            Self::SpaceVariants(m) => {
-                m.push_scalar(scalar, in_start, in_end, ctx_prev_non_mark, acct, emit)
+            Self::SpaceVariants(m) => m.push_scalar(scalar, facts, in_start, in_end, acct, emit),
+            Self::IdeographicSpace(m) => {
+                m.push_scalar(scalar, in_start, ctx_prev_non_mark, acct, emit)
             }
             Self::HyphenVariants => {
                 if is_hyphen_variant(scalar) {
@@ -2349,6 +2493,7 @@ impl PrelimRepair {
             }
             Self::WordJoiners(m) => m.finish(acct, emit),
             Self::SpaceVariants(m) => m.finish(acct, emit),
+            Self::IdeographicSpace(m) => m.finish(acct, emit),
             Self::ApostropheVariants(m) => m.finish(acct, emit),
             Self::LineEndWhitespace(m) => m.finish(acct, emit, on_conflict),
             Self::OuterWhitespace(m) => m.finish(acct, emit),
