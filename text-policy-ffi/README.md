@@ -903,6 +903,11 @@ with tp.Policy.build(edition=EDITION, preset="prose") as policy:
   - **Raises.** As `admit`; `UNSUPPORTED` when the library has no experimental tier 7
 - **`policy.close()`**
   - **Returns.** `None`. Frees the policy; a second call does nothing. `with` and garbage collection call it too.
+- **`tp.TextPolicy(pinned, *, max_input, lib_path=None)`**
+  - **Returns.** Experimental: a field validator. Called with a `str`, it returns the accepted text or raises `tp.FieldRefused`, a `ValueError` whose `violations` are `tp.FieldViolation` dicts; in Pydantic v2, `Annotated[str, tp.TextPolicy(...)]` reports them as one `text_policy` error at the field ([Use it in a validation library](../text-policy/docs/recipes.md#use-it-in-a-validation-library))
+  - **Raises.** As `Policy.parse`; once built, `INPUT_TOO_LARGE` becomes an `input-too-large` violation, and other errors raise as in `admit`
+- **`tp.format_violation(violation)`**
+  - **Returns.** Experimental: `LINE:COLUMN (bytes START-END): MESSAGE [ID]`, or `MESSAGE [ID]` for the whole field, as every binding writes it
 - **`tp.transform(recipe, input_data, options, *, encoding=None, lib_path=None)`**
   - **Returns.** Experimental: `tp.Transformed(proposed, changes, history, ingress)` with no admission, or `tp.MalformedInput`
   - **Raises.** As `policy.clean`, less the check of the policy's edition
@@ -935,6 +940,8 @@ The parameters, by name, with their types and defaults:
 - **`value`, `start`, `end`** (`str`, `int`, `int`): A `str` and a code-point range of it, as a finding's `location` gives it
 - **`text`** (`str`): Text whose characters to label, such as a change's `removed` or `replacement`
 - **`max_code_points`** (`int`, code points): The longest `str` the field takes, as `len()` counts it
+- **`max_input`** (`int`, code points): The longest value the field takes, as `max_code_points`
+- **`violation`** (`tp.FieldViolation`): One violation of a `tp.FieldRefused`
 - **`medium`** (`"string"`, the default, or `"file"`): Where a reviewed text came from, which decides what a leading U+FEFF is
 - **`shown`** (`int`; 64): The most locations a review keeps; every count stays exact
 - **`rules`, `packs`, `occurrences`, `occurrences_per_feature`, `characters`, `skip_plain_whitespace`, `scalars`** (As in the signature): What an inspection counts and keeps: [What to count and keep](#what-to-count-and-keep)
@@ -1012,6 +1019,17 @@ Every surrogate code point in a `str` is unpaired, even a high one followed by a
 - **`tp.transform(recipe, input, options, { encoding })`**
   - **Returns.** Experimental: `{ outcome: "complete", proposed, changes, history, ingress }` or `{ outcome: "invalid_encoding", error, ingress, location }`, as in Python
   - **Throws.** As for `policy.clean`, less the check of the policy's edition
+- **`tp.standardSchema(pinned, { maxInput })`**
+  - **Returns.** Experimental: a field's Standard Schema v1 object, `{ "~standard": { version: 1, vendor: "text-policy", validate }, policy, dispose }`; `validate(value)` gives `{ value }`, the accepted text, or `{ issues }`, one `{ message, violation }` per finding ([Use it in a validation library](../text-policy/docs/recipes.md#use-it-in-a-validation-library))
+  - **Throws.** As `tp.Policy.parse`; `STATUS_UNSUPPORTED` when the module has no experimental tier 7, as `text-policy/admit`; `TypeError` for another member. Once built, `STATUS_INPUT_TOO_LARGE` becomes an `input-too-large` issue
+- **`formatViolation(violation)`**
+  - **Returns.** Experimental: the issue message, as in Python's `format_violation`
+- **`zodTransform(schema)`**
+  - **Returns.** Experimental: the function `z.string().transform()` takes in Zod 4: the accepted text, or each violation as a custom issue with the violation in `params.violation`
+- **`valibotTransform(schema)`**
+  - **Returns.** Experimental: the function `v.rawTransform()` takes in Valibot 1: the accepted text, or each violation as an issue
+- **`bindInputValidity(element, schema)`**
+  - **Returns.** Experimental: a function that stops checking. Until then each `input` event checks `element.value` and calls `setCustomValidity` with the first violation's words, or `""`
 - **`tp.wasm.memory`, `tp.wasm.exports`, `tp.wasm.alloc(size)`, `tp.wasm.dealloc(ptr, size)`, `tp.wasm.simd`**
   - **Returns.** The module's memory, its raw exports and its allocator, and whether the SIMD build loaded (`true`, `false`, or `null` for a module you passed), for measurement and tests, outside the compatibility promise
 
@@ -1027,6 +1045,10 @@ The parameters, by name, with their types and defaults:
 - **`id`** (String): A catalogue ID, as Python's `reason_id`
 - **`text`** (String): As in Python
 - **`maxUnits`** (A non-negative safe integer or a BigInt, UTF-16 code units): The longest string the field takes, as `length` and `maxlength` count it
+- **`maxInput`** (As `maxUnits`): The longest value a field schema takes
+- **`violation`** (A `FieldViolation`): One issue's `violation`
+- **`schema`** (What `tp.standardSchema` returns): The field schema
+- **`element`** (An `<input>` or `<textarea>`): The form control to check
 - **`input`** (String, or bytes as a `Uint8Array` or `ArrayBuffer`): The value. A string passes as its UTF-16 code units, two input-cap bytes each, and its ranges count code units ([Where ranges point](#where-ranges-point))
 - **`values`** (Array of what `input` takes): The values to admit, each on its own
 - **`options`** (`Options`): The call's caps

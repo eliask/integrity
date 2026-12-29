@@ -94,6 +94,7 @@ RECORDS = [
     "Findings",
     "Change",
     "CheckMessage",
+    "FieldViolation",
     "TransformEdit",
     "TransformStep",
     "TransformHistory",

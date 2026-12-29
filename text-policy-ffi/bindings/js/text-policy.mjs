@@ -1782,6 +1782,113 @@ if (typeof Symbol !== "undefined" && Symbol.dispose) {
   WasmPolicy.prototype[Symbol.dispose] = WasmPolicy.prototype.dispose;
 }
 
+/**
+ * Experimental: `LINE:COLUMN (bytes START-END): MESSAGE [ID]`, or `MESSAGE [ID]` for the whole
+ * field: the form every binding's adapter writes a field violation in.
+ */
+export function formatViolation(violation) {
+  const where = violation.line === null ? "" : `${violation.line}:${violation.column} (bytes ${violation.bytes[0]}-${violation.bytes[1]}): `;
+  return `${where}${violation.message} [${violation.id}]`;
+}
+
+/** A check message as a field violation, located in UTF-8 bytes and by line and column too. */
+function fieldViolation(value, message) {
+  const violation = {
+    id: message.id, message: message.text, next_step: message.next_step,
+    line: null, column: null, bytes: null, span: message.span,
+  };
+  if (message.span === null) return violation;
+  const [start, end] = message.span;
+  const before = value.slice(0, start);
+  const lineStart = before.lastIndexOf("\n") + 1;
+  violation.line = before.split("\n").length;
+  // A column counts code points, as the other bindings' columns do.
+  violation.column = [...before.slice(lineStart)].length + 1;
+  const byteStart = utf8Encoder.encode(before).length;
+  violation.bytes = [byteStart, byteStart + utf8Encoder.encode(value.slice(start, end)).length];
+  return violation;
+}
+
+/** The Standard Schema v1 object of one field; see `standardSchema` on the loaded module. */
+function fieldSchema(policy, maxInput) {
+  const options = policy.optionsForText(maxInput);
+  const validate = (value) => {
+    if (typeof value !== "string") {
+      return { issues: [{ message: `is ${describe(value)}, not a string [type]` }] };
+    }
+    let result;
+    try {
+      result = policy.admit(value, options);
+    } catch (error) {
+      if (!(error instanceof TextPolicyError) || error.status !== STATUS_INPUT_TOO_LARGE) throw error;
+      const message = `is too long to check (more than ${error.limit} UTF-16 units)`;
+      return issuesResult([{
+        id: "input-too-large", message, next_step: "", line: null, column: null, bytes: null, span: null,
+      }]);
+    }
+    if (result.outcome === OUTCOME_PASS) return { value: result.text };
+    return issuesResult(policy.check(value, options).messages.map((message) => fieldViolation(value, message)));
+  };
+  return {
+    "~standard": { version: 1, vendor: "text-policy", validate },
+    policy,
+    dispose() {
+      policy.dispose();
+    },
+  };
+}
+
+function issuesResult(violations) {
+  return { issues: violations.map((violation) => ({ message: formatViolation(violation), violation })) };
+}
+
+/**
+ * Experimental: a Zod 4 transform for a field schema from `standardSchema`:
+ * `z.string().transform(zodTransform(schema))` gives the accepted text, or adds each violation as
+ * a custom issue whose `params.violation` is the violation.
+ */
+export function zodTransform(schema) {
+  return (value, ctx) => {
+    const result = schema["~standard"].validate(value);
+    if (!result.issues) return result.value;
+    for (const issue of result.issues) {
+      ctx.addIssue({ code: "custom", message: issue.message, params: { violation: issue.violation }, input: value });
+    }
+    return value;
+  };
+}
+
+/**
+ * Experimental: a Valibot action for a field schema from `standardSchema`:
+ * `v.pipe(v.string(), v.rawTransform(valibotTransform(schema)))` gives the accepted text, or adds
+ * each violation as an issue.
+ */
+export function valibotTransform(schema) {
+  return ({ dataset, addIssue, NEVER }) => {
+    const result = schema["~standard"].validate(dataset.value);
+    if (!result.issues) return result.value;
+    for (const issue of result.issues) addIssue({ message: issue.message });
+    return NEVER;
+  };
+}
+
+/**
+ * Experimental: check an `<input>` or `<textarea>` with a field schema from `standardSchema` on
+ * every edit, and give it the first violation's words with `setCustomValidity`, or clear it, so
+ * the browser blocks submission and shows why. Returns a function that stops checking. Store the
+ * accepted text the schema gives on submission, not the element's value.
+ */
+export function bindInputValidity(element, schema) {
+  const update = () => {
+    const result = schema["~standard"].validate(element.value);
+    const first = result.issues?.[0];
+    element.setCustomValidity(first === undefined ? "" : `The text ${first.violation?.message ?? first.message}.`);
+  };
+  element.addEventListener("input", update);
+  update();
+  return () => element.removeEventListener("input", update);
+}
+
 async function instantiateWasm(wasmSource) {
   if (wasmSource instanceof WebAssembly.Module) {
     return WebAssembly.instantiate(wasmSource, {});
@@ -1930,6 +2037,23 @@ export async function loadTextPolicy(wasmSource, options = {}) {
       build(options) {
         return rt.buildPolicy(options);
       },
+    },
+    /**
+     * Experimental: a field's pinned policy as a Standard Schema v1 validator, for validation
+     * libraries: `standardSchema(pinned, { maxInput })` reads the pinned `tp1:` string once (a
+     * short form is refused) and caps values at `maxInput` UTF-16 units. Its
+     * `["~standard"].validate(value)` gives `{ value }`, the accepted text with repairs applied,
+     * the only text to store, or `{ issues }`, one per finding, each `{ message, violation }`:
+     * the message as `formatViolation` writes it, and the violation located by line and column
+     * and in UTF-8 bytes and UTF-16 units. A pass costs one admission; only a refusal runs
+     * `check` for the words, so a module without the experimental tier, such as `text-policy/admit`,
+     * throws STATUS_UNSUPPORTED here. `dispose()` frees its policy.
+     */
+    standardSchema(pinned, options) {
+      checkMembers(plainObject(options, "the standardSchema options"), ["maxInput"], "the standardSchema options");
+      // A refusal's words come from `check`: fail here, at startup, not on the first refusal.
+      rt.checkExperimental();
+      return fieldSchema(rt.parsePolicy(pinned), options.maxInput);
     },
     editions() {
       return rt.editions();

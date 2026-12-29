@@ -1,0 +1,12 @@
+{
+  "name": "text-policy-integrations-js",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hono/standard-validator": "0.4.3",
+    "@tanstack/form-core": "1.33.6",
+    "hono": "5.0.4",
+    "valibot": "1.6.0",
+    "zod": "4.6.7"
+  }
+}
