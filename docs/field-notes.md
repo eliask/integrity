@@ -41,6 +41,13 @@ A mixed-script check looks for one word that mixes scripts. `\u0430\u0440\u0440\
 - **See it:** `printf '\u0430\u0440\u0440\u04CF\u0435.com\n' | text-inspect` and `printf 'a.\u0430.b\n' | text-inspect` both print `no inspection warnings`, while `printf 'a\u0430b\n' | text-inspect` warns.
 - **Do:** for names that must not collide, compare UTS #39 confusable skeletons, or restrict the field to one writing system with a pack. text-policy catches neither case today. [Whole-script substitution](failure-classes.md#whole-script-substitution); [Account names and identifiers](../text-policy/docs/policies.md#account-names-and-identifiers)
 
+### Ossetian and Chechen write Cyrillic words with Latin letters
+
+Ossetian's Cyrillic alphabet has U+04D5 CYRILLIC SMALL LETTER A IE, but Ossetian names are often written with the identical U+00E6 LATIN SMALL LETTER AE: 6 of 60 sampled Ossetian person labels in Wikidata do. Chechen text often writes its palochka, U+04C0, as Latin capital I. To a mixed-script check each looks like a lookalike letter planted in a Cyrillic word.
+
+- **See it:** `printf '\u041c\u0430\u043d\u0443\u044d\u043b\u00e6\n' | text-inspect --policy label` prints `error[mixed-script-words]: U+00E6 LATIN SMALL LETTER AE (Latin) in a Cyrillic word`, and `printf '\u0422I\u0430\u043b\u0445\u0438\u0433\n' | text-inspect --policy label` refuses the I. [Corpus counts](../text-policy/docs/evidence/corpus/fields.md#findings)
+- **Do:** in a name field that serves these languages, fold U+00E6 and U+00C6 to U+04D5 and U+04D4, and I to U+04C0, inside Cyrillic words before checking or comparing, rather than refusing the name.
+
 ### Several characters display as nothing and make blank-looking names
 
 U+3164 HANGUL FILLER and the other Hangul fillers have the `Default_Ignorable_Code_Point` property, so a renderer may show nothing. U+2800 BRAILLE PATTERN BLANK and U+1D159 MUSICAL SYMBOL NULL NOTEHEAD are ordinary symbols that draw nothing. Each is used for names that look empty, and a "not blank" check that only trims whitespace accepts all of them.

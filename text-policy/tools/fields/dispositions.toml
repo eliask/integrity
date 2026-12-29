@@ -1,0 +1,358 @@
+# A disposition for every refused sample and every repair class, from reading the samples
+# (target/fields/work/findings/). inner.py gives each refused sample the first entry that
+# matches one of its refusing rules, so every refusal counts exactly once, and each repair
+# rule of a repaired sample the first entry for that rule. It fails while a refusal or repair
+# has none, or an entry matches nothing.
+#
+# kind: real (the field should refuse or repair this), false-refusal, wrong-repair, or noise
+# (damage in the source, not what the writer typed).
+# Match keys: fields, outcome (refuse or repair), rule (a refusing subject or repair rule),
+# optional policy, scalars (some matched scalar in these), only_scalars (every one in these),
+# context (Markdown: some match in code, or in text), at_fold (a match where a folded header
+# line was joined), ids (sample IDs, for classes too small for a rule).
+# Noise and real problems come before the classes that hurt text, so a sample counts as falsely
+# refused only when nothing else in it is refused.
+
+# ---------------------------------------------------------------- noise
+
+[[disposition]]
+id = "enron-converted-controls"
+kind = "noise"
+note = "CMU's copy of Enron replaced non-ASCII characters with C0 controls: U+0001 before a comma where an apostrophe belongs, U+000F for n with tilde, U+0007 for bullets."
+fields = ["email-body", "email-subject"]
+outcome = "refuse"
+rule = "controls-except-lf"
+scalars = ["U+0001..U+0008", "U+000B", "U+000C", "U+000E..U+001F"]
+
+[[disposition]]
+id = "enron-x400-address"
+kind = "noise"
+note = "An X.400 address in X-From, not a display name."
+fields = ["email-display-name"]
+outcome = "refuse"
+rule = "limit:max:graphemes"
+
+[[disposition]]
+id = "enron-fold-whitespace"
+kind = "noise"
+note = "A tab or a second space where the exporter folded the header line; unfolding keeps it, as RFC 5322 says."
+fields = ["email-subject"]
+outcome = "refuse"
+rule = "repeated-spaces"
+at_fold = true
+
+[[disposition]]
+id = "enron-fold-tab"
+kind = "noise"
+note = "The tab that continues a folded header line."
+fields = ["email-subject"]
+outcome = "refuse"
+rule = "controls-except-lf"
+at_fold = true
+
+[[disposition]]
+id = "enron-wrapped-tab"
+kind = "noise"
+note = "A tab where an earlier mail system wrapped the subject near column 60, often mid-word, as in Preliminar, tab, y Invoice."
+fields = ["email-subject"]
+outcome = "refuse"
+rule = "controls-except-lf"
+only_scalars = ["U+0009"]
+
+[[disposition]]
+id = "stackexchange-break-pairs"
+kind = "noise"
+note = "U+200C U+200B pairs inside long unbroken strings: always the pair, often inside a word no writer would split, so added after typing."
+fields = ["comment", "post-body"]
+outcome = "refuse"
+rule = "invisibles"
+only_scalars = ["U+200C"]
+
+# ---------------------------------------------------------------- real problems the field refuses
+
+[[disposition]]
+id = "pasted-pdf-control"
+kind = "real"
+note = "A C0 control pasted from a PDF where a hyphen or a ligature was, as in bio U+0002 logical."
+fields = ["llm-user-turn"]
+outcome = "refuse"
+rule = "source-controls"
+
+[[disposition]]
+id = "pasted-invisible"
+kind = "real"
+note = "An invisible character pasted with copied text: zero-width spaces after web headings, a byte-order mark inside a sentence, zero-width spaces typed between letters to defeat Markdown. Deleting them would do."
+fields = ["llm-user-turn"]
+outcome = "refuse"
+rule = "invisibles"
+
+[[disposition]]
+id = "pasted-soft-hyphen"
+kind = "real"
+note = "A soft hyphen pasted inside a Russian word from a hyphenated web page. Deleting it would do."
+fields = ["llm-user-turn"]
+outcome = "refuse"
+rule = "soft-hyphens"
+
+[[disposition]]
+id = "pasted-line-separator"
+kind = "real"
+note = "U+2028 LINE SEPARATOR copied from an application that ends lines with it, beside or instead of LF. Replacing it with LF would do."
+fields = ["llm-user-turn", "post-body"]
+outcome = "refuse"
+rule = "nonstandard-separators"
+only_scalars = ["U+2028"]
+
+[[disposition]]
+id = "pasted-bidi-embedding"
+kind = "real"
+note = "U+202A LEFT-TO-RIGHT EMBEDDING before a product name, as Windows adds to copied file properties."
+fields = ["post-body"]
+outcome = "refuse"
+rule = "bidi-controls"
+
+[[disposition]]
+id = "replacement-characters"
+kind = "real"
+note = "Text damaged before it was pasted: U+FFFD where emoji or kanji were lost."
+fields = ["post-body"]
+outcome = "refuse"
+rule = "replacement-characters"
+
+[[disposition]]
+id = "fullwidth-space-in-code"
+kind = "real"
+note = "U+3000 IDEOGRAPHIC SPACE in a code span, block or indented line, where it breaks the code a reader copies (by an approximate CommonMark reading)."
+fields = ["post-body", "comment"]
+outcome = "refuse"
+rule = "nonstandard-separators"
+context = "code"
+
+[[disposition]]
+id = "names-stray-direction-mark"
+kind = "real"
+note = "A left-to-right or right-to-left mark at the edge of a name label: invisible and needed by no reader."
+fields = ["person-name"]
+outcome = "refuse"
+rule = "direction-marks"
+
+[[disposition]]
+id = "names-stray-joiner"
+kind = "real"
+note = "Two zero-width joiners in a row in a Malayalam name: a typing error."
+fields = ["person-name"]
+outcome = "refuse"
+rule = "invisibles"
+
+[[disposition]]
+id = "names-detached-mark"
+kind = "real"
+note = "A Sinhala al-lakuna between spaces: a typing error."
+fields = ["person-name"]
+outcome = "refuse"
+rule = "detached-marks"
+
+[[disposition]]
+id = "names-private-use"
+kind = "real"
+note = "A private-use character standing for an unencoded Han character, legible only with one vendor's font."
+fields = ["person-name"]
+outcome = "refuse"
+rule = "private-use"
+
+[[disposition]]
+id = "palochka-as-latin-i"
+kind = "false-refusal"
+note = "Chechen palochka (U+04C0) typed as Latin capital I, as Chechen writers commonly do."
+fields = ["person-name"]
+outcome = "refuse"
+rule = "mixed-script-words"
+ids = ["ce/Q22919340"]
+
+[[disposition]]
+id = "ossetian-latin-ae"
+kind = "false-refusal"
+note = "Ossetian Cyrillic written with Latin ae (U+00E6) for the Cyrillic letter U+04D5 that looks the same: 6 of the 60 sampled Ossetian names."
+fields = ["person-name"]
+outcome = "refuse"
+rule = "mixed-script-words"
+only_scalars = ["U+0400..U+04FF", "U+00E6", "U+00C6"]
+
+[[disposition]]
+id = "homoglyph-typo"
+kind = "real"
+note = "A letter of another script inside a word: Cyrillic a and o in a Latin name, Latin o or u in Greek and Cyrillic names, Greek gamma for Latin gamma in a Mongolian transliteration. Indistinguishable from a spoof."
+fields = ["person-name", "commit-subject"]
+outcome = "refuse"
+rule = "mixed-script-words"
+ids = ["az/Q141037", "el/Q56231237", "grc/Q116471085", "mk/Q1959875", "tg/Q19956218", "gege-mn_gege-converter/f18608423886"]
+
+# ---------------------------------------------------------------- legitimate text the policy refuses
+
+[[disposition]]
+id = "tab-in-prose"
+kind = "false-refusal"
+note = "Tab-indented lines: ChangeLog entries in commit messages, tables and quoted text in email bodies. prose refuses every tab (controls-except-lf)."
+fields = ["commit-message", "email-body"]
+outcome = "refuse"
+rule = "controls-except-lf"
+only_scalars = ["U+0009"]
+
+[[disposition]]
+id = "tab-in-label"
+kind = "false-refusal"
+note = "A tab inside a one-line value, between a product name and its version. label refuses it; a space would do."
+fields = ["commit-subject"]
+outcome = "refuse"
+rule = "controls-except-lf"
+only_scalars = ["U+0009"]
+
+[[disposition]]
+id = "repeated-spaces-in-label"
+kind = "false-refusal"
+note = "Two or more spaces typed or generated inside a one-line value: a typing slip or a report generator's spacing. label refuses it; collapsing to one space would do."
+fields = ["person-name", "email-subject", "commit-subject", "post-title"]
+outcome = "refuse"
+rule = "repeated-spaces"
+
+[[disposition]]
+id = "ideographic-space-in-prose"
+kind = "false-refusal"
+note = "U+3000 IDEOGRAPHIC SPACE typed by a Japanese input method beside Latin words, code names or at the start of a line: indenting, separating words or list items. prose refuses it because no East Asian letter touches it."
+fields = ["post-body", "comment"]
+outcome = "refuse"
+rule = "nonstandard-separators"
+context = "text"
+
+[[disposition]]
+id = "mark-shown-alone"
+kind = "false-refusal"
+note = "A combining mark shown on its own: on U+00A0 NO-BREAK SPACE, as the Unicode Standard prescribes for showing a mark in isolation, and after a hyphen in the dictionary notation of an umlaut plural."
+fields = ["commit-subject", "commit-message", "post-body"]
+outcome = "refuse"
+rule = "detached-marks"
+
+[[disposition]]
+id = "cross-script-identifier"
+kind = "false-refusal"
+note = "A file name cited in a commit subject joins an Ethiopic word and a Latin one with an underscore, which mixed-script-words reads as one word."
+fields = ["commit-subject"]
+outcome = "refuse"
+rule = "mixed-script-words"
+
+[[disposition]]
+id = "circled-digits-in-title"
+kind = "false-refusal"
+note = "Circled digits numbering steps in Japanese titles, and a double-struck letter cited by a title asking about it. label refuses styled-alphanumerics, a rule for identities, in a title."
+fields = ["post-title"]
+outcome = "refuse"
+rule = "styled-alphanumerics"
+
+[[disposition]]
+id = "long-full-name"
+kind = "false-refusal"
+note = "A full name with six given names and a particle, over 64 graphemes."
+fields = ["person-name"]
+outcome = "refuse"
+rule = "limit:max:graphemes"
+
+[[disposition]]
+id = "modifier-prime-romanization"
+kind = "false-refusal"
+note = "U+02B9 MODIFIER LETTER PRIME for the Cyrillic soft sign in a romanized name, as ISO 9 and scholarly transliteration write it. latin-text lacks it."
+fields = ["person-name"]
+outcome = "refuse"
+policy = "label-latin"
+rule = "repertoire"
+
+# ---------------------------------------------------------------- repairs
+
+[[disposition]]
+id = "crlf-from-forms"
+kind = "real"
+note = "CRLF line endings, as browsers submit form text and Windows tools write commit messages; repaired to LF."
+fields = ["post-body", "commit-message", "email-body"]
+outcome = "repair"
+rule = "cr"
+
+[[disposition]]
+id = "trailing-whitespace"
+kind = "real"
+note = "Spaces at the end of a line or the value; removed."
+fields = ["commit-message"]
+outcome = "repair"
+rule = "line-end-whitespace"
+
+[[disposition]]
+id = "outer-whitespace"
+kind = "real"
+note = "Spaces before or after a one-line value; removed."
+fields = ["commit-subject", "email-display-name"]
+outcome = "repair"
+rule = "outer-whitespace"
+
+[[disposition]]
+id = "acute-for-apostrophe"
+kind = "real"
+note = "An acute accent typed between two letters for an apostrophe, as in can't with U+00B4, or for a closing quote with no space after it; written as U+2019."
+fields = ["post-title"]
+outcome = "repair"
+rule = "apostrophe-variants"
+
+[[disposition]]
+id = "nfc-singleton-cited"
+kind = "wrong-repair"
+note = "NFC replaces a character the text names: U+0387 GREEK ANO TELEIA in a commit about U+0387 becomes U+00B7. Canonically equivalent, but no longer the character discussed."
+fields = ["commit-message"]
+outcome = "repair"
+rule = "non-nfc"
+scalars = ["U+0387"]
+
+[[disposition]]
+id = "nfc-decomposed"
+kind = "real"
+note = "Letters typed decomposed, as macOS input often writes umlauts, and Greek oxia and angle brackets that NFC maps to their canonical equivalents; composed."
+fields = ["post-body", "post-title", "comment", "commit-message"]
+outcome = "repair"
+rule = "non-nfc"
+
+[[disposition]]
+id = "paste-debris-removed"
+kind = "real"
+note = "Zero-width spaces and non-joiners copied with text, as from Microsoft documentation titles, or typed between letters; deleted."
+fields = ["post-body", "post-title", "comment", "person-name"]
+outcome = "repair"
+rule = "paste-debris"
+
+[[disposition]]
+id = "soft-hyphens-removed"
+kind = "real"
+note = "Soft hyphens copied from a dictionary page into a title; deleted."
+fields = ["post-title"]
+outcome = "repair"
+rule = "soft-hyphens"
+
+[[disposition]]
+id = "word-joiner-removed"
+kind = "real"
+note = "A word joiner copied into a title; deleted."
+fields = ["post-title"]
+outcome = "repair"
+rule = "word-joiners"
+
+[[disposition]]
+id = "ideographic-space-flattened"
+kind = "wrong-repair"
+note = "U+3000 IDEOGRAPHIC SPACE between Latin words of a Japanese title, as in Python, U+3000, venv, replaced by U+0020: the writer's full-width spacing is lost."
+fields = ["post-title"]
+outcome = "repair"
+rule = "space-variants"
+scalars = ["U+3000"]
+
+[[disposition]]
+id = "no-break-space-flattened"
+kind = "real"
+note = "A no-break space in a one-line title, replaced by a space: nothing a reader sees changes."
+fields = ["post-title"]
+outcome = "repair"
+rule = "space-variants"

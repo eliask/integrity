@@ -122,11 +122,21 @@ The writing-system packs take the letters, spellings and punctuation of the lang
 
 ```sh
 uv run --no-project python -I text-policy/tools/lookalike/fetch.py
-cargo build --release --locked --offline -p text-policy --bin text-inspect
 uv run --offline --no-project python -I text-policy/tools/cldr/check.py
 ```
 
 After a CLDR upgrade, pin the new zip in [sources.toml](lookalike/sources.toml), rewrite the extract with `check.py --write`, regenerate the tables and read every change to the packs in the generator's report. [check.py](cldr/check.py)
+
+## Measure field policies on real values
+
+Run the fields check after changing a rule, pack or preset that a field uses, and before changing a field's default policy. It checks real values of twelve kinds of field, such as person names, email subjects, Stack Exchange posts, commit messages and chatbot turns, under their policies and the review, and fails while any refused sample or repair class has no disposition in [dispositions.toml](fields/dispositions.toml); read the new samples in `target/fields/work/findings/` and add or correct a disposition. It rewrites the tables of [What field policies do to real values](../docs/evidence/corpus/fields.md) and its summary. It runs outside CI. The first command downloads the sources pinned in [sources.toml](fields/sources.toml) by SHA-256 and installs the locked parquet reader; the last reads them only inside a Podman container with no network. From the repository root:
+
+```sh
+uv run --no-project python -I text-policy/tools/fields/fields.py fetch --cache DIR
+uv run --offline --no-project python -I text-policy/tools/fields/fields.py run --cache DIR --repo-corpus ROOT
+```
+
+`ROOT` is the repo corpus root that [repo_corpus.py](repo-corpus/repo_corpus.py) `run --root` cloned into. Samples and per-sample results stay under `target/fields/work/`, since the Enron and WildChat samples hold personal data. [fields.py](fields/fields.py)
 
 ## Independent property comparison
 
