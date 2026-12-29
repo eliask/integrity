@@ -348,7 +348,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     await capture("increment-b-ctrl-1280x800");
 
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="controls-except-lf@1"]');
+      const sel = document.querySelector('select[data-rule-id="controls-except-tab-lf@1"]');
       sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);

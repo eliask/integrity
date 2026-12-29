@@ -135,7 +135,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     );
     c = await card();
     assert.equal(c.summary, "No step is chosen, so there is no cleaned copy.");
-    assert.deepEqual(c.reasons, ["Control characters: U+0003 END OF TEXT"]);
+    assert.deepEqual(c.reasons, ["Control characters except tabs: U+0003 END OF TEXT"]);
     assert.equal(c.label, null);
     assert.equal(c.copyAccepted, null);
     assert.equal(c.copyProposed, null);

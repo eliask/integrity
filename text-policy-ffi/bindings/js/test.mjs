@@ -1056,7 +1056,9 @@ test("label unrestricted multilingual display names and prose", () => {
     }
     const trimmed = label.admit("  Caf\u{E9} de Paris  ", options);
     assert.equal(trimmed.text, "Caf\u{E9} de Paris");
-    assert.equal(firstRule(label.admit("Caf\u{E9}   de Paris", options)), "repeated-spaces@1");
+    const collapsed = label.admit("Caf\u{E9}   de Paris", options);
+    assert.equal(collapsed.text, "Caf\u{E9} de Paris");
+    assert.deepEqual(collapsed.repairs.map((r) => r.rule), ["repeated-spaces@1"]);
     const crlf = label.admit("a\r\nb", options);
     assert.equal(firstRule(crlf), "line-breaks@1");
     assert.equal(crlf.violations[0].reason.match.kind, "hard_break");

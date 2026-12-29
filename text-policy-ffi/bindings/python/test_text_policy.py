@@ -920,7 +920,9 @@ class TestTextPolicyBindings(unittest.TestCase):
             self.assertEqual((trimmed.outcome, trimmed.text), (tp.OUTCOME_PASS, "Caf\u00e9 de Paris"))
             self.assertEqual([r["rule"] for r in trimmed.repairs], ["outer-whitespace@1", "outer-whitespace@1"])
 
-            self.assertEqual(first_rule(label_policy.admit("Caf\u00e9   de Paris", options)), "repeated-spaces@1")
+            collapsed = label_policy.admit("Caf\u00e9   de Paris", options)
+            self.assertEqual(collapsed.text, "Caf\u00e9 de Paris")
+            self.assertEqual([r["rule"] for r in collapsed.repairs], ["repeated-spaces@1"])
             crlf = label_policy.admit("a\r\nb", options)
             self.assertEqual(first_rule(crlf), "line-breaks@1")
             self.assertEqual(crlf.violations.items[0]["reason"]["match"]["kind"], "hard_break")
