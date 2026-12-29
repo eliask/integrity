@@ -71,7 +71,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces`, match nothi
 | `rule/controls@1` | 65 | 2 | Cc 65 |
 | `rule/controls-except-tab-lf@1` | 63 | 3 | Cc 63 |
 | `rule/controls-except-lf@1` | 64 | 3 | Cc 64 |
-| `rule/styled-alphanumerics@1` | 2,243 | 126 | So 558, Ll 505, Lu 467, Lm 325 |
+| `rule/styled-alphanumerics@1` | 2,218 | 127 | So 558, Ll 505, Lu 467, Lm 320 |
 | `rule/width-forms@1` | 225 | 7 | Lo 107, Ll 26, Lu 26, Po 18 |
 | `rule/private-use@1` | 137,468 | 3 | Co 137,468 |
 | `rule/unassigned@1` | 801,723 | 735 | Cn 801,723 |
@@ -96,11 +96,11 @@ Rules whose matches depend on neighbours, such as `repeated-spaces`, match nothi
 | `rule/word-joiners@1` | 0 | 0 |  |
 | `rule/source-controls@1` | 62 | 4 | Cc 62 |
 | `rule/replacement-characters@1` | 1 | 1 | So 1 |
-| `repertoire/arabic-script@1` | 1,111,795 | 62 | Cn 801,723, Lo 153,241, Co 137,468, So 7,557 |
-| `repertoire/cyrillic-text@1` | 1,111,800 | 41 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
-| `repertoire/east-asian-text@1` | 1,077,129 | 3,043 | Cn 801,723, Co 137,468, Lo 118,667, So 7,555 |
-| `repertoire/greek-text@1` | 1,111,707 | 66 | Cn 801,723, Lo 153,396, Co 137,468, So 7,557 |
-| `repertoire/latin-text@1` | 1,110,657 | 52 | Cn 801,723, Lo 153,377, Co 137,468, So 7,557 |
+| `repertoire/arabic-script@1` | 1,111,657 | 111 | Cn 801,723, Lo 153,241, Co 137,468, So 7,535 |
+| `repertoire/cyrillic-text@1` | 1,111,658 | 89 | Cn 801,723, Lo 153,396, Co 137,468, So 7,535 |
+| `repertoire/east-asian-text@1` | 1,076,973 | 3,094 | Cn 801,723, Co 137,468, Lo 118,666, So 7,533 |
+| `repertoire/greek-text@1` | 1,111,569 | 116 | Cn 801,723, Lo 153,396, Co 137,468, So 7,535 |
+| `repertoire/latin-text@1` | 1,110,504 | 108 | Cn 801,723, Lo 153,377, Co 137,468, So 7,535 |
 | `exempt/invisibles@1/virama-joiner` | 0 | 0 |  |
 | `exempt/invisibles@1/joining-zwnj` | 0 | 0 |  |
 | `exempt/invisibles@1/word-break-zwsp` | 0 | 0 |  |
@@ -166,7 +166,7 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/Noncharacter_Code_Point@1` | 66 | rule | `unassigned@1` | subset |  |
 | `prop/gc/So@1` | 7,561 | rule | `emoji@1` | overlap |  |
 | `rule/emoji@1` | 1,202 | rule | `emoji@1` | conditional: [emoji-sequences](#mechanisms) |  |
-| `rule/styled-alphanumerics@1` | 2,243 | rule | `styled-alphanumerics@1` | exact | Defined by compatibility decomposition tags, the Roman numerals U+2160 to U+217F and the enclosed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A; ordinary superscripts in units match. |
+| `rule/styled-alphanumerics@1` | 2,218 | rule | `styled-alphanumerics@1` | exact | Defined by compatibility decomposition tags, the Roman numerals U+2160 to U+217F and the enclosed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A; ordinary superscripts in units match. |
 | `rule/non-nfc@1` | 1,120 | rule | `non-nfc@1` | conditional: [nfc-segments](#mechanisms) |  |
 | `prop/gc/Mn@1` | 2,090 | rule | `detached-marks@1` | subset |  |
 | `prop/gc/Mc@1` | 477 | rule | `detached-marks@1` | subset |  |

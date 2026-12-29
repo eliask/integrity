@@ -163,7 +163,7 @@ fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
 }
 
 #[test]
-fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
+fn latin_v1_pack_refuses_multi_scalar_spellings_no_language_writes() {
     for field_id in [PresetId::PROSE, PresetId::LABEL] {
         let restricted = PolicyBuilder::new(Edition::U18)
             .preset(field_id)
@@ -176,10 +176,22 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
             .build()
             .unwrap();
 
-        for (label, sample) in [
-            ("yoruba_e_dot_acute", "ẹ́"),
-            ("guarani_g_tilde", "g\u{0303}"),
+        // Yoruba, Guarani, Dutch and Lithuanian spellings pass the pack.
+        for sample in [
+            "\u{1EB9}\u{0301}",
+            "g\u{0303}",
+            "\u{00ED}j\u{0301}",
+            "i\u{0307}\u{0301}",
         ] {
+            assert!(
+                matches!(
+                    restricted.admit(sample, &OPTIONS).unwrap(),
+                    Admission::Pass(_)
+                ),
+                "{sample:?} under {field_id}"
+            );
+        }
+        for (label, sample) in [("q_macron", "q\u{0304}"), ("x_tilde", "x\u{0303}")] {
             // The letter and its marks are one spelling the pack lacks.
             match restricted.admit(sample, &OPTIONS).unwrap() {
                 Admission::Refuse(refused) => {
@@ -213,5 +225,63 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
                 ),
             }
         }
+    }
+}
+
+/// What each pack's writers and their platforms write passes `prose` with that pack alone, and
+/// what stays out of every pack is still refused there.
+#[test]
+fn each_pack_admits_what_its_writers_write() {
+    let prose = |pack: PackId| {
+        PolicyBuilder::new(Edition::U18)
+            .preset(PresetId::PROSE)
+            .repertoire(Repertoire::packs(pack.into()))
+            .build()
+            .unwrap()
+    };
+    let passes = |pack: PackId, text: &str| {
+        matches!(
+            prose(pack).admit(text, &OPTIONS).unwrap(),
+            Admission::Pass(_)
+        )
+    };
+    for (pack, text) in [
+        // Intl.NumberFormat("fi").format(-5) writes U+2212 MINUS SIGN.
+        (PackId::LATIN_TEXT, "\u{2212}5"),
+        (PackId::LATIN_TEXT, "50 m\u{00B2}"),
+        (PackId::LATIN_TEXT, "CO\u{2082}"),
+        (PackId::LATIN_TEXT, "A \u{21D2} B"),
+        (PackId::LATIN_TEXT, "\u{251C}\u{2500}\u{2500} src \u{2502}"),
+        // Yoruba, with tone marks on dotted vowels.
+        (
+            PackId::LATIN_TEXT,
+            "\u{1ECC}j\u{1ECD}\u{0301} \u{1EB9}\u{0300}r\u{1ECD}\u{0300} \u{1ECD}m\u{1ECD}\u{0300}",
+        ),
+        // Dutch stressed ij, in NFC and NFD.
+        (PackId::LATIN_TEXT, "v\u{00ED}j\u{0301}f"),
+        (PackId::LATIN_TEXT, "vi\u{0301}j\u{0301}f"),
+        // "\u{00CD}".toLocaleLowerCase("lt").
+        (PackId::LATIN_TEXT, "i\u{0307}\u{0301}"),
+        (PackId::LATIN_TEXT, "1\u{1D49}\u{02B3}"),
+        (PackId::CYRILLIC_TEXT, "\u{049D}\u{04B9}"),
+        (PackId::GREEK_TEXT, "\u{0399}\u{0308}\u{0301}"),
+        // A Chinese book title.
+        (
+            PackId::EAST_ASIAN_TEXT,
+            "\u{300A}\u{7EA2}\u{697C}\u{68A6}\u{300B}",
+        ),
+        (PackId::EAST_ASIAN_TEXT, "\u{203B}\u{6CE8}\u{610F}"),
+    ] {
+        assert!(passes(pack, text), "{pack} refused {text:?}");
+    }
+    for (pack, text) in [
+        // A spacing acute typed for an apostrophe.
+        (PackId::LATIN_TEXT, "don\u{00B4}t"),
+        // A vertical presentation form, which NFKC folds to U+300A.
+        (PackId::EAST_ASIAN_TEXT, "\u{FE3D}\u{7EA2}"),
+        (PackId::LATIN_TEXT, "ok \u{1F600}"),
+        (PackId::LATIN_TEXT, "a \u{2194} b"),
+    ] {
+        assert!(!passes(pack, text), "{pack} admitted {text:?}");
     }
 }

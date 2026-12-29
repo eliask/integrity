@@ -1242,14 +1242,14 @@ fn a_refusal_lists_its_violations_in_order_and_names_their_characters() {
         Set::Any,
         Set::Action("styled-alphanumerics@1", TP_ACTION_REJECT),
     ]);
-    let (_, squared) = admit_text(styled, "2\u{B2}", false);
+    let (_, circled) = admit_text(styled, "2\u{2460}", false);
     assert!(
-        squared.contains(
-            "\"location\":{\"kind\":\"exact\",\"span\":[1,3]},\"reason\":{\"kind\":\"rule\",\"match\":\
-             {\"kind\":\"styled_compatibility\",\"name\":\"SUPERSCRIPT TWO\",\"scalar\":178,\
-             \"tag\":\"<super>\"},\"rule\":\"styled-alphanumerics@1\"}"
+        circled.contains(
+            "\"location\":{\"kind\":\"exact\",\"span\":[1,4]},\"reason\":{\"kind\":\"rule\",\"match\":\
+             {\"kind\":\"styled_compatibility\",\"name\":\"CIRCLED DIGIT ONE\",\"scalar\":9312,\
+             \"tag\":\"<circle>\"},\"rule\":\"styled-alphanumerics@1\"}"
         ),
-        "{squared}"
+        "{circled}"
     );
     // SAFETY: Freed once.
     unsafe { tp_policy_free(styled) };

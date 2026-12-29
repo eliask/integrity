@@ -18,9 +18,8 @@ use super::marks::{
 use super::non_nfc::{NonNfcMachine, non_nfc_trigger};
 use super::scalars::{
     ControlsExceptTabLfCrMachine, STATELESS_RULES_MASK, SourceControlsMachine,
-    StyledExponentMachine, char_only_stateless_hits, controls_except_tab_lf_cr_trigger,
-    emit_stateless_hit, is_compatibility_note, source_controls_trigger, stateless_hits,
-    styled_exponent_trigger,
+    char_only_stateless_hits, controls_except_tab_lf_cr_trigger, emit_stateless_hit,
+    is_compatibility_note, source_controls_trigger, stateless_hits,
 };
 use super::separators::{
     SeparatorsMachine, nonstandard_separators_trigger, space_variants_trigger,
@@ -51,7 +50,6 @@ const _: () = {
 
 /// Mask of every stateful rule handled by the fused dispatcher.
 pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF)
-    | rule_bit(RuleId::STYLED_ALPHANUMERICS)
     | rule_bit(RuleId::SOURCE_CONTROLS)
     | rule_bit(RuleId::CR)
     | rule_bit(RuleId::LINE_BREAKS)
@@ -76,8 +74,7 @@ pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB
 const CLUSTER_RULES_MASK: u64 = rule_bit(RuleId::EMOJI) | rule_bit(RuleId::INVISIBLES);
 
 /// Mask of stateful rules that can emit narrow review findings with deferred lookahead.
-const REVIEW_NARROW_STATEFUL_MASK: u64 = rule_bit(RuleId::STYLED_ALPHANUMERICS)
-    | rule_bit(RuleId::CR)
+const REVIEW_NARROW_STATEFUL_MASK: u64 = rule_bit(RuleId::CR)
     | rule_bit(RuleId::TAG_PAYLOADS)
     | rule_bit(RuleId::BLANK_SUBSTITUTES)
     | rule_bit(RuleId::NONSTANDARD_SEPARATORS)
@@ -148,8 +145,7 @@ const PREV_ONLY_CTX_RULES: u64 = rule_bit(RuleId::SOURCE_CONTROLS)
 
 /// Rules that need `prev`, `prev_start`, `prev_non_mark`, `prev_before_non_mark`, and
 /// `prev_non_format_extender`.
-const BASIC_CTX_RULES: u64 = rule_bit(RuleId::STYLED_ALPHANUMERICS)
-    | rule_bit(RuleId::DETACHED_MARKS)
+const BASIC_CTX_RULES: u64 = rule_bit(RuleId::DETACHED_MARKS)
     | rule_bit(RuleId::NONSTANDARD_SEPARATORS)
     | rule_bit(RuleId::SPACE_VARIANTS);
 
@@ -173,11 +169,6 @@ pub(crate) fn stateful_trigger_mask(
         && controls_except_tab_lf_cr_trigger(scalar)
     {
         mask |= rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF);
-    }
-    if (enabled_stateful & rule_bit(RuleId::STYLED_ALPHANUMERICS)) != 0
-        && styled_exponent_trigger(scalar)
-    {
-        mask |= rule_bit(RuleId::STYLED_ALPHANUMERICS);
     }
     if (enabled_stateful & rule_bit(RuleId::SOURCE_CONTROLS)) != 0
         && source_controls_trigger(scalar, facts)
@@ -319,17 +310,10 @@ pub(crate) fn run_single_step3_rule(
                 emit,
             )
         }
-        RuleId::STYLED_ALPHANUMERICS => {
-            run_single_hybrid::<{ RuleId::STYLED_ALPHANUMERICS.index() }, _, CTX_BASIC>(
-                edition,
-                text,
-                start,
-                StyledExponentMachine::new(edition),
-                |scalar, _| styled_exponent_trigger(scalar),
-                acct,
-                emit,
-            )
-        }
+        RuleId::STYLED_ALPHANUMERICS => run_single_stateless::<
+            { RuleId::STYLED_ALPHANUMERICS.index() },
+            true,
+        >(edition, text, acct, emit),
         RuleId::WIDTH_FORMS => run_single_stateless::<{ RuleId::WIDTH_FORMS.index() }, false>(
             edition, text, acct, emit,
         ),
@@ -621,7 +605,6 @@ pub(crate) struct FusedDispatcher<'r> {
     offset: usize,
     ctx: SharedContext,
     ctrl_tab_lf_cr: ControlsExceptTabLfCrMachine,
-    styled_exp: StyledExponentMachine,
     source_controls: SourceControlsMachine,
     cr: LineBreaksMachine,
     line_breaks: LineBreaksMachine,
@@ -680,7 +663,6 @@ impl<'r> FusedDispatcher<'r> {
             offset: 0,
             ctx: SharedContext::new(),
             ctrl_tab_lf_cr: ControlsExceptTabLfCrMachine::new(),
-            styled_exp: StyledExponentMachine::new(edition),
             source_controls: SourceControlsMachine::new(),
             cr: LineBreaksMachine::new(true),
             line_breaks: LineBreaksMachine::new(false),
@@ -1018,7 +1000,6 @@ impl<'r> FusedDispatcher<'r> {
             };
         }
         step_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF, ctrl_tab_lf_cr);
-        step_rule!(RuleId::STYLED_ALPHANUMERICS, styled_exp);
         step_rule!(RuleId::SOURCE_CONTROLS, source_controls);
         step_rule!(RuleId::CR, cr);
         step_rule!(RuleId::LINE_BREAKS, line_breaks);
@@ -1224,9 +1205,6 @@ impl<'r> FusedDispatcher<'r> {
                 min = Some(min.map_or(s, |cur| cur.min(s)));
             }
         };
-        if (active & rule_bit(RuleId::STYLED_ALPHANUMERICS)) != 0 {
-            note(self.styled_exp.pending_start());
-        }
         if (active & rule_bit(RuleId::CR)) != 0 {
             note(self.cr.pending_start());
         }
@@ -1455,7 +1433,6 @@ impl<'r> FusedDispatcher<'r> {
             };
         }
         finish_rule!(RuleId::CONTROLS_EXCEPT_TAB_LF, ctrl_tab_lf_cr);
-        finish_rule!(RuleId::STYLED_ALPHANUMERICS, styled_exp);
         finish_rule!(RuleId::SOURCE_CONTROLS, source_controls);
         finish_rule!(RuleId::CR, cr);
         finish_rule!(RuleId::LINE_BREAKS, line_breaks);

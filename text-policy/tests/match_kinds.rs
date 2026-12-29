@@ -152,7 +152,7 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
     ),
     ("latin-text", "a\u{0434}", &["outside_repertoire"]),
     ("latin-text", "\u{0301}a", &["invalid_mark_sequence"]),
-    ("latin-text", "\u{1ECD}\u{0301}", &["unsupported_spelling"]),
+    ("latin-text", "q\u{0304}", &["unsupported_spelling"]),
     ("east-asian-text", "a\u{3000}b", &["outside_repertoire"]),
 ];
 

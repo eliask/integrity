@@ -1278,9 +1278,6 @@ impl SkimBase {
                     if is_blank_rendering(ch, facts) {
                         k |= rule_bit(RuleId::BLANK);
                     }
-                    if crate::matchers::styled_exponent_trigger(ch) {
-                        k |= rule_bit(RuleId::STYLED_ALPHANUMERICS);
-                    }
                     let is_ascii_emoji_base = is_ascii_keycap_base(ch);
                     if !is_ascii_emoji_base && unicode.is_emoji_starter(ch) {
                         k |= rule_bit(RuleId::EMOJI)
@@ -1483,18 +1480,6 @@ struct RuleFlags {
         feature = "pack-cyrillic-text",
         feature = "pack-east-asian-text"
     ))]
-    check_styled: bool,
-    #[cfg(all(
-        test,
-        feature = "edition-u18",
-        feature = "emoji-data",
-        feature = "ivd-data",
-        feature = "pack-arabic-script",
-        feature = "pack-latin-text",
-        feature = "pack-greek-text",
-        feature = "pack-cyrillic-text",
-        feature = "pack-east-asian-text"
-    ))]
     check_controls_all: bool,
     #[cfg(all(
         test,
@@ -1538,18 +1523,6 @@ impl RuleFlags {
             check_detached_marks: on(RuleId::DETACHED_MARKS),
             check_nfc: on(RuleId::NON_NFC),
             repair_nfc,
-            #[cfg(all(
-                test,
-                feature = "edition-u18",
-                feature = "emoji-data",
-                feature = "ivd-data",
-                feature = "pack-arabic-script",
-                feature = "pack-latin-text",
-                feature = "pack-greek-text",
-                feature = "pack-cyrillic-text",
-                feature = "pack-east-asian-text"
-            ))]
-            check_styled: on(RuleId::STYLED_ALPHANUMERICS),
             #[cfg(all(
                 test,
                 feature = "edition-u18",
@@ -2002,13 +1975,21 @@ impl CompiledSkim {
                     let Some(base_leaf) = base_pages.get(usize::from(base_id)) else {
                         continue;
                     };
-                    let mut leaf = *base_leaf;
-                    let mut bits = nz & !surviving;
+                    // Copy the surviving entries into a cold leaf, or cool the others in a copy
+                    // of the base leaf, whichever touches fewer entries: a pack often keeps one
+                    // symbol of a block.
+                    let dead = nz & !surviving;
+                    let (mut leaf, mut bits) = if surviving.count_ones() < dead.count_ones() {
+                        ([SKIM_COLD; 64], surviving)
+                    } else {
+                        (*base_leaf, dead)
+                    };
+                    let copy = bits == surviving;
                     while bits != 0 {
                         let b = bits.trailing_zeros() as usize;
                         bits &= bits - 1;
-                        if let Some(slot) = leaf.get_mut(b) {
-                            *slot = SKIM_COLD;
+                        if let (Some(slot), Some(&hot)) = (leaf.get_mut(b), base_leaf.get(b)) {
+                            *slot = if copy { hot } else { SKIM_COLD };
                         }
                     }
                     let new_id = u16::try_from(base_len + extra_pages.len()).unwrap_or(0);
@@ -2196,10 +2177,6 @@ impl CompiledSkim {
                     // `blank` whatever the rule reads as blank stays cold.
                     || (flags.check_blank && is_blank_rendering(ch, facts))
                 {
-                    continue;
-                }
-                // `styled-alphanumerics` handles U+00B2 / U+00B3 statefully.
-                if flags.check_styled && crate::matchers::styled_exponent_trigger(ch) {
                     continue;
                 }
 
@@ -5662,12 +5639,10 @@ mod tests {
                     && !crate::range_value(ed.tables().prepended_concatenation_marks, ch));
             assert_eq!(delegated, expected_del, "delegation mismatch at U+{cp:04X}");
 
-            // `is_compatibility_note` matches compatibility_notes table + U+00B2/U+00B3.
+            // `is_compatibility_note` matches the compatibility_notes table.
             assert_eq!(
                 is_compatibility_note(ed, ch),
-                !ch.is_ascii()
-                    && (crate::range_value(ed.tables().compatibility_notes, ch)
-                        || matches!(ch, '\u{00B2}' | '\u{00B3}'))
+                !ch.is_ascii() && crate::range_value(ed.tables().compatibility_notes, ch)
             );
 
             // `tag_payload_ascii` matches U+E0020..=U+E007E.
