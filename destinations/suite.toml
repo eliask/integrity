@@ -163,9 +163,9 @@ policy = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject
 [component.prose-repair-typography]
 kind = "text-policy"
 label = "prose replacing space and hyphen variants, deleting soft hyphens"
-does = "text-inspect --policy-string prose:any:hyphen-variants=repair,ideographic-space=repair,soft-hyphens=repair,space-variants=repair"
-args = ["--policy-string", "prose:any:hyphen-variants=repair,ideographic-space=repair,soft-hyphens=repair,space-variants=repair"]
-policy = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:f333169842454a8b"
+does = "text-inspect --policy-string prose:any:hyphen-variants=repair,soft-hyphens=repair,space-variants=repair"
+args = ["--policy-string", "prose:any:hyphen-variants=repair,soft-hyphens=repair,space-variants=repair"]
+policy = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:3efd172c1dbc71a0"
 
 [component.label]
 kind = "text-policy"

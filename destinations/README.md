@@ -691,7 +691,7 @@ The baselines and broken components are written in Python without text-policy. t
 | prose | `text-inspect --policy prose` |
 | prose keeping line-end spaces | `text-inspect --policy-string prose:any:line-end-whitespace=permit` |
 | prose refusing line-end spaces | `text-inspect --policy-string prose:any:line-end-whitespace=reject` |
-| prose replacing space and hyphen variants, deleting soft hyphens | `text-inspect --policy-string prose:any:hyphen-variants=repair,ideographic-space=repair,soft-hyphens=repair,space-variants=repair` |
+| prose replacing space and hyphen variants, deleting soft hyphens | `text-inspect --policy-string prose:any:hyphen-variants=repair,soft-hyphens=repair,space-variants=repair` |
 | label | `text-inspect --policy label` |
 | label with at least 1 character | `text-inspect --policy-string label:any:graphemes=1..` |
 | label up to 5 characters | `text-inspect --policy-string label:any:graphemes=..5` |
