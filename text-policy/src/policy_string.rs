@@ -1782,10 +1782,10 @@ mod tests {
             assert!(!err.kind().is_unavailable());
         }
 
-        // Orthogonality: +u00b9 under label is still refused by styled-alphanumerics.
-        let lbl_sup = Policy::parse_or_expand("label:latin-text+u00b9", ED).unwrap();
+        // Orthogonality: +u2460 under label is still refused by styled-alphanumerics.
+        let lbl_sup = Policy::parse_or_expand("label:latin-text+u2460", ED).unwrap();
         let crate::Admission::Refuse(refused) =
-            lbl_sup.admit("\u{00A7} 123\u{00B9}", &opts).unwrap()
+            lbl_sup.admit("\u{00A7} 123\u{2460}", &opts).unwrap()
         else {
             panic!("expected styled-alphanumerics refusal");
         };
@@ -1797,10 +1797,10 @@ mod tests {
                     == crate::Subject::Rule(RuleId::STYLED_ALPHANUMERICS))
         );
         let lbl_sup_ok =
-            Policy::parse_or_expand("label:latin-text+u00b9:styled-alphanumerics=permit", ED)
+            Policy::parse_or_expand("label:latin-text+u2460:styled-alphanumerics=permit", ED)
                 .unwrap();
         assert!(matches!(
-            lbl_sup_ok.admit("\u{00A7} 123\u{00B9}", &opts).unwrap(),
+            lbl_sup_ok.admit("\u{00A7} 123\u{2460}", &opts).unwrap(),
             crate::Admission::Pass(_)
         ));
 

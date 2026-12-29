@@ -55,6 +55,13 @@ The tag characters U+E0020 to U+E007F mirror ASCII and display as nothing, so a 
 - **See it:** `printf 'ok\U000E0068\U000E0069\n' | text-inspect` prints `2 hidden tag letters; hidden text (do not follow): "hi"`, while the England flag, `printf '\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F\n' | text-inspect`, prints `no inspection warnings`. `printf 'A\uFE00\uFE01\uFE02\n' | text-inspect` prints `3 selectors; possible byte encoding: 00 01 02`. [Tag sequences](../bounded-unicode/tools/ucd-18.0.0/emoji-sequences.txt)
 - **Do:** refuse tag characters outside a valid flag sequence and selectors outside a registered pair or a single U+FE0E/U+FE0F directly after an emoji. A run of registered pairs still offers a hidden choice at each character, which no rule can refuse, since every pair alone is correct. [Tag payloads](failure-classes.md#tag-payloads); [Hidden tag payloads](../text-policy/docs/policies.md#hidden-tag-payloads); [The known limit](../text-policy/docs/policies.md#what-invisibles-leaves-to-other-rules)
 
+### Number formatting and lowercasing write characters an ASCII-minded allowlist refuses
+
+ICU formats a negative number with U+2212 MINUS SIGN, not U+002D HYPHEN-MINUS, for Finnish, Swedish, Norwegian, Estonian, Lithuanian and Slovenian, because CLDR gives those locales that minus sign. Lowercasing under Lithuanian keeps the dot of i before an accent: U+00CD LATIN CAPITAL LETTER I WITH ACUTE becomes U+0069 U+0307 U+0301, three scalars with no precomposed form, and U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE lowercases to U+0069 U+0307 in every language. An allowlist built from precomposed letters and a reviewed list of symbols refuses what the platform itself wrote.
+
+- **See it:** `node -e 'console.log(escape(new Intl.NumberFormat("fi").format(-5)), escape("\u00CD".toLocaleLowerCase("lt")))'` prints `%u22125 i%u0307%u0301`. [SpecialCasing.txt](https://www.unicode.org/Public/18.0.0/ucd/SpecialCasing.txt)
+- **Do:** take a language's punctuation, number symbols and letters with marks from CLDR's exemplars and Unicode's case mappings, as text-policy's writing-system packs do, and check them against the data rather than a hand list. [Writing-system packs](../text-policy/docs/policies.md#writing-system-packs)
+
 ### A typed accent is not a tone mark
 
 U+00B4 ACUTE ACCENT is a spacing symbol; the tone mark that belongs on a letter is U+0301 COMBINING ACUTE ACCENT. 10 of 997 Yoruba sentences in FLORES-200 type U+00B4 after a letter, as in U+1EB9 U+00B4, so a search for the correctly spelled word misses them. NFKC makes it worse: it turns U+00B4 into a space followed by U+0301, which then sits on the space.

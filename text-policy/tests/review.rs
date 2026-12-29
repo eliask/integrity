@@ -186,28 +186,33 @@ fn class_5_is_described_only() {
 #[test]
 fn compatibility_characters_are_noted_unless_another_reason_or_an_orthography_covers_them() {
     use Reason::*;
-    // A ligature, a Roman numeral, a spacing acute standing for a tone mark and an ellipsis:
-    // NFKC spells each with other characters.
+    // A ligature, a Roman numeral and a spacing acute standing for a tone mark: NFKC spells each
+    // with other characters.
     for text in [
         "\u{FB02}ow",
         "Henry \u{2160}",
         "\u{1EB9}l\u{1EB9}\u{B4}",
-        "wait\u{2026}",
         "\u{FEFB}",
     ] {
         assert_reasons(text, Outcome::Clear, &[Typography]);
     }
-    // Curly quotes and dashes have no compatibility decomposition, and get no note.
+    // Curly quotes and dashes have no compatibility decomposition, and get no note; nor do the
+    // compatibility characters the writing-system packs admit as ordinary text, such as the
+    // ellipsis, a fraction, the numero sign and the degree Celsius.
     assert_reasons("\u{201C}a\u{201D} \u{2014} b", Outcome::Clear, &[]);
+    for text in ["wait\u{2026}", "\u{2153} cup", "\u{2116} 5", "20 \u{2103}"] {
+        assert_reasons(text, Outcome::Clear, &[]);
+    }
     // Thai SARA AM, Armenian ech-yiwn and standalone Hangul are ordinary spelling; East Asian
     // width forms are ordinary in East Asian text.
     assert_reasons("\u{E17}\u{E33}", Outcome::Clear, &[]);
     assert_reasons("\u{587}", Outcome::Clear, &[]);
     assert_reasons("\u{314B}\u{314B}", Outcome::Clear, &[]);
     assert_reasons("\u{FF08}\u{30C6}\u{FF09}", Outcome::Clear, &[]);
-    // Other reasons keep theirs: no-break and width spaces, superscripts, emoji.
+    // Other reasons keep theirs: no-break and width spaces, styled letters, emoji. A unit's
+    // superscript is ordinary text.
     assert_reasons("a\u{2009}b", Outcome::Clear, &[SpaceVariant]);
-    assert_reasons("m\u{B2}", Outcome::Clear, &[Typography]);
+    assert_reasons("m\u{B2}", Outcome::Clear, &[]);
     assert_reasons("p\u{1D41A}ypal", Outcome::Attention, &[StyledLetter]);
     assert_reasons("\u{203C}\u{FE0F}", Outcome::Clear, &[Emoji]);
 }
@@ -275,14 +280,13 @@ fn a_direction_mark_between_letters_or_digits_warns() {
 
 #[test]
 fn ordinary_superscripts_subscripts_and_lone_styled_letters_are_typography() {
+    // The superscript and subscript digits are ordinary text and get no note; a lone styled
+    // letter is typography.
     let text = "5 m\u{B2}, CO\u{2082} and \u{211D}; let \u{1D465} = 1";
     let review = string(text);
     assert_eq!(review.outcome(), Outcome::Clear);
-    assert_eq!(reasons(&review), [Reason::Typography; 4]);
-    assert_eq!(
-        extents(&review, text),
-        ["\u{B2}", "\u{2082}", "\u{211D}", "\u{1D465}"]
-    );
+    assert_eq!(reasons(&review), [Reason::Typography; 2]);
+    assert_eq!(extents(&review, text), ["\u{211D}", "\u{1D465}"]);
     // A styled letter beside a letter is a lookalike.
     assert_reasons("\u{1D41A}pple", Outcome::Attention, &[Reason::StyledLetter]);
 }

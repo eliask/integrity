@@ -40,7 +40,9 @@ pub(crate) struct PolicyTables {
     pub(crate) unspaced_scripts: ScriptSet,
     /// The scripts the rules name, resolved once for the edition.
     pub(crate) scripts: NamedScripts,
-    pub(crate) shared_symbols: &'static str,
+    /// The non-ASCII symbols each pack admits, as a bit per pack: bit 0 for `arabic-script`, then
+    /// `latin-text`, `greek-text`, `cyrillic-text` and `east-asian-text`.
+    pub(crate) pack_symbols: &'static [(u32, u32, u8)],
     #[cfg(feature = "pack-arabic-script")]
     pub(crate) arabic_script_letters: &'static [(u32, u32, bool)],
     #[cfg(feature = "pack-latin-text")]
@@ -311,7 +313,7 @@ macro_rules! install {
                 joining_scripts: script_set($unicode, crate::$tables::JOINING_SCRIPTS),
                 unspaced_scripts: script_set($unicode, crate::$tables::UNSPACED_SCRIPTS),
                 scripts: NamedScripts::resolve($unicode),
-                shared_symbols: crate::$tables::SHARED_SYMBOLS,
+                pack_symbols: crate::$tables::PACK_SYMBOLS,
                 #[cfg(feature = "pack-arabic-script")]
                 arabic_script_letters: crate::$tables::ARABIC_SCRIPT_LETTERS,
                 #[cfg(feature = "pack-latin-text")]

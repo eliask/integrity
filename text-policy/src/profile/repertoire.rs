@@ -6,7 +6,7 @@ use crate::accounting::Accounting;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
 use crate::matchers::Event;
-use crate::matchers::context::{CJK_PUNCTUATION, is_direction_mark, is_line_break};
+use crate::matchers::context::{is_direction_mark, is_line_break};
 use crate::matchers::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use crate::matchers::{
     is_hyphen_variant, is_soft_hyphen, space_variants_trigger, word_joiners_trigger,
@@ -599,14 +599,17 @@ impl Pack {
         }
     }
 
+    /// This pack's bit in `PolicyTables::pack_symbols`.
+    const fn symbol_bit(self) -> u8 {
+        1 << self as u8
+    }
+
     fn contains(self, tables: &PolicyTables, scalar: char) -> bool {
-        shared(tables, scalar)
+        shared(scalar)
+            || range_value(tables.pack_symbols, scalar) & self.symbol_bit() != 0
             || (self == Self::ArabicScript
                 && (is_arabic_script_digit(scalar) || is_arabic_script_punctuation(scalar)))
-            || (self == Self::EastAsian
-                && (CJK_PUNCTUATION.contains(scalar)
-                    || EAST_ASIAN_SYMBOLS.contains(scalar)
-                    || is_east_asian_width_form(scalar)))
+            || (self == Self::EastAsian && is_east_asian_width_form(scalar))
             || self.contains_letter(tables, scalar)
     }
 
@@ -686,11 +689,11 @@ impl Pack {
             .iter()
             .map(|&key| {
                 let mut s = String::new();
-                if let Some(base) = char::from_u32(key >> 15) {
+                if let Some(base) = char::from_u32(key >> 18) {
                     s.push(base);
                 }
-                for shift in [10, 5, 0] {
-                    let id = ((key >> shift) & 0x1F) as usize;
+                for shift in [12, 6, 0] {
+                    let id = ((key >> shift) & 0x3F) as usize;
                     if id == 0 {
                         break;
                     }
@@ -956,22 +959,12 @@ pub(crate) fn check_repertoire_features(repertoire: &Repertoire) -> Result<(), B
     Ok(())
 }
 
-/// What every pack admits besides its own letters: LF, ASCII space, digits, punctuation and
-/// symbols, the edition's `shared_symbols` list (sourced from `generate_policy.py` alongside the
-/// clean fast path), and the hyphens U+2010 and U+2011.
-///
-/// Visual confusables (such as U+2212 MINUS SIGN, a confusable of U+002D and U+2013) and
-/// compatibility forms that NFKC folds (the primes U+2032 and U+2033, U+00B5 MICRO SIGN and
-/// the superscript digits U+00B2, U+00B3 and U+00B9) stay out of every pack.
-fn shared(tables: &PolicyTables, scalar: char) -> bool {
-    matches!(scalar, '\n' | ' '..='@' | '['..='`' | '{'..='~')
-        || tables.shared_symbols.contains(scalar)
-        || is_kept_typography(scalar)
+/// What every pack admits besides its own letters and the edition's `pack_symbols`, which
+/// `generate_policy.py` writes from its shared list and each pack's CLDR punctuation: LF, ASCII
+/// space, digits, punctuation and symbols, and the hyphens U+2010 and U+2011.
+fn shared(scalar: char) -> bool {
+    matches!(scalar, '\n' | ' '..='@' | '['..='`' | '{'..='~') || is_kept_typography(scalar)
 }
-
-/// Symbols the East Asian pack adds to the shared ones, reviewed for Japanese labels: U+3012
-/// POSTAL MARK, which starts a postal code, and U+266A EIGHTH NOTE, a common decoration.
-const EAST_ASIAN_SYMBOLS: &str = "\u{3012}\u{266A}";
 
 /// The East Asian pack's width forms: the fullwidth forms of ASCII U+FF01..=U+FF5E and the
 /// halfwidth katakana and their punctuation U+FF61..=U+FF9D. The halfwidth voicing marks
@@ -1047,8 +1040,13 @@ impl Repertoire {
                     | (((1u64 << 6) - 1) << (0x5B - 0x40))
                     | (((1u64 << 4) - 1) << (0x7B - 0x40));
             }
-            for ch in tables.shared_symbols.chars() {
-                set_bit(mask, u32::from(ch));
+            let symbol_bits = packs
+                .iter()
+                .fold(0, |bits, pack| bits | pack.as_pack().symbol_bit());
+            for &(s, e, bits) in tables.pack_symbols {
+                if bits & symbol_bits != 0 {
+                    set_range(mask, s, e);
+                }
             }
             for ch in ['\u{2010}', '\u{2011}'] {
                 if is_kept_typography(ch) {
@@ -1104,9 +1102,6 @@ impl Repertoire {
             }
             #[cfg(feature = "pack-east-asian-text")]
             if packs.contains(PackId::EAST_ASIAN_TEXT) {
-                for ch in CJK_PUNCTUATION.chars().chain(EAST_ASIAN_SYMBOLS.chars()) {
-                    set_bit(mask, u32::from(ch));
-                }
                 for cp in (0xFF01u32..=0xFF5E).chain(0xFF61u32..=0xFF9D) {
                     if let Some(ch) = char::from_u32(cp)
                         && is_east_asian_width_form(ch)
@@ -1411,7 +1406,7 @@ impl<'a> RepertoireMachine<'a> {
             !detached && self.arabic && is_arabic_script_letter(self.tables, base_scalar);
         let base_key =
             (!detached && last_base == base_scalar && u32::from(base_scalar) < (1 << 14))
-                .then(|| u32::from(base_scalar) << 15);
+                .then(|| u32::from(base_scalar) << 18);
         MarkRunState {
             start,
             last_end: end,
@@ -1442,8 +1437,8 @@ impl<'a> RepertoireMachine<'a> {
             if let (Some(key), Some(id)) = (run.base_key.as_mut(), mark_id)
                 && let Some(packs) = self.packs
             {
-                *key |= u32::from(id) << (15 - 5 * run.mark_count);
-                let pad = (3 - run.mark_count) * 5;
+                *key |= u32::from(id) << (18 - 6 * run.mark_count);
+                let pad = (3 - run.mark_count) * 6;
                 for pid in packs.iter() {
                     let pack = pid.as_pack();
                     let (can_extend, exact) = pack.marked_prefix_key(self.tables, *key, pad);

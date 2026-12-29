@@ -81,7 +81,6 @@ const PACKS: [PackId; 4] = [
     PackId::CYRILLIC_TEXT,
     PackId::EAST_ASIAN_TEXT,
 ];
-const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 const PACK_SCRIPTS: [&[&str]; 4] = [
     &["Latn"],
     &["Grek"],
@@ -159,10 +158,17 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
     let mut delegated = vec![false; LIMIT];
     let mut combining_class = vec![0; LIMIT];
     let mut canonical = BTreeMap::new();
+    let mut uppercase = BTreeMap::new();
     let mut range_start = None;
     for line in ucd!("UnicodeData.txt").lines() {
         let columns: Vec<_> = line.split(';').collect();
         let cp = u32::from_str_radix(columns[0], 16).unwrap();
+        if !columns[12].is_empty() {
+            uppercase.insert(
+                char::from_u32(cp).unwrap(),
+                char::from_u32(u32::from_str_radix(columns[12], 16).unwrap()).unwrap(),
+            );
+        }
         if columns[1].ends_with(", First>") {
             range_start = Some(cp);
             continue;
@@ -191,6 +197,12 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
             shared[i] = value <= 0x7F
                 && (matches!(category, b'N' | b'P' | b'S')
                     || (matches!(value, 0x0A | 0x20) && whitespace.contains(&value)));
+            // Every currency sign but the <wide>, <narrow> and <small> forms.
+            shared[i] |= columns[2] == "Sc"
+                && !matches!(
+                    decomposition.split_whitespace().next(),
+                    Some("<wide>" | "<narrow>" | "<small>")
+                );
             if (category != b'L' && !is_letter_number)
                 || ignorables.contains(&value)
                 || non_nfc.contains(&value)
@@ -232,7 +244,7 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
                     || HAN_IDEOGRAPHS.contains(&value)
                     || matches!(
                         char::from_u32(value),
-                        Some('鿔' | '鿭' | '𫟷' | '鿬' | '鿫')
+                        Some('鿔' | '鿭' | '𫟷' | '鿬' | '鿫' | '\u{7CE5}')
                     );
             } else if IDENTIFIER_ALLOWED.contains(&value)
                 || matches!(
@@ -252,9 +264,16 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
             }
         }
     }
-    // The listed quotes, dashes (including U+2015), ordinary symbols (including U+2264 and
-    // U+2265), and the hyphens U+2010 and U+2011.
-    let listed = "‘’‚“”„«»‹›–—\u{2015}…¿¡·×÷±©®™¼½¾•†‡‰←→°¢£¥€§¶\u{2264}\u{2265}\u{2010}\u{2011}";
+    // The listed quotes, dashes, signs of arithmetic, measurement and publishing, primes,
+    // superscript and subscript digits, fractions, arrows, bullets, box-drawing lines, check
+    // marks and music signs, and the hyphens U+2010 and U+2011. U+2194, U+2195 and U+25AA are
+    // Extended_Pictographic, so emoji decides them.
+    let listed = concat!(
+        "‘’‚“”„«»‹›–—\u{2015}…¿¡·×÷±©®™¼½¾•†‡‰←→°§¶\u{2264}\u{2265}\u{2010}\u{2011}",
+        "\u{2212}\u{2248}\u{2243}\u{2260}\u{2261}\u{221E}\u{221A}\u{22C5}\u{2208}\u{2206}",
+        "\u{2234}\u{2032}\u{2033}¹²³⁰⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞\u{2044}µ℃℉№‱⟨⟩",
+        "↑↓⇐⇒⇔●◦‣⁃─│┌┐└┘├┤┬┴┼✓✗♭♮♯¦",
+    );
     for ch in listed.chars() {
         shared[ch as usize] = true;
     }
@@ -265,9 +284,6 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
             .map(|(&l, &s)| l || s)
             .collect::<Vec<_>>()
     });
-    for ch in CJK_PUNCTUATION.chars() {
-        members[3][ch as usize] = true;
-    }
     // Fullwidth ASCII forms, halfwidth katakana, the postal mark and the eighth note; the
     // halfwidth voicing marks U+FF9E and U+FF9F count only after a kana that takes them.
     for cp in (0xFF01..=0xFF5E)
@@ -287,6 +303,65 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
         decomposition: canonical,
         combining_class,
     };
+    // CLDR 49 (tools/cldr/exemplars.txt): the letters of the main and numbers exemplars of the
+    // locales each pack serves, with their simple uppercase, are members, and their letters with
+    // marks are spellings; so are the non-ASCII punctuation, symbols and numbers of every
+    // exemplar and number symbol, but east-asian-text's vertical and small forms U+FE30 to
+    // U+FE6F, which tools/cldr/exclusions.toml leaves out.
+    let mut cldr_spellings: [BTreeSet<String>; 4] = Default::default();
+    let cldr_packs = [
+        "latin-text",
+        "greek-text",
+        "cyrillic-text",
+        "east-asian-text",
+    ];
+    for line in include_str!("../../../tools/cldr/exemplars.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fields: Vec<_> = line.split('\t').collect();
+        let pack = cldr_packs.iter().position(|&p| p == fields[0]).unwrap();
+        let item: String = fields[2]
+            .split(' ')
+            .map(|token| char::from_u32(u32::from_str_radix(&token[2..], 16).unwrap()).unwrap())
+            .collect();
+        // The superscript ordinal suffixes of Anii and Sicilian, which exclusions.toml leaves out.
+        let excluded =
+            pack == 0 && matches!(fields[2], "U+02B2 U+1D43" | "U+1D4F U+1D43" | "U+1D58");
+        if matches!(fields[1], "main" | "numbers") && !excluded {
+            let mut clusters: Vec<Vec<char>> = Vec::new();
+            for ch in reference.nfd(item.chars()).chars() {
+                match clusters.last_mut() {
+                    Some(cluster) if reference.marks[ch as usize] => cluster.push(ch),
+                    _ => clusters.push(vec![ch]),
+                }
+            }
+            for cluster in clusters {
+                if reference.categories[cluster[0] as usize] != b'L' {
+                    continue;
+                }
+                for base in [
+                    cluster[0],
+                    *uppercase.get(&cluster[0]).unwrap_or(&cluster[0]),
+                ] {
+                    letters[pack][base as usize] = true;
+                    reference.members[pack][base as usize] = true;
+                    if cluster.len() > 1 {
+                        let spelling = std::iter::once(base).chain(cluster[1..].iter().copied());
+                        cldr_spellings[pack].insert(spelling.collect());
+                    }
+                }
+            }
+        }
+        for ch in item.chars() {
+            if ch > '\u{7F}'
+                && matches!(reference.categories[ch as usize], b'P' | b'S' | b'N')
+                && !(pack == 3 && ('\u{FE30}'..='\u{FE6F}').contains(&ch))
+            {
+                reference.members[pack][ch as usize] = true;
+            }
+        }
+    }
     for (pack, letters) in letters.iter().enumerate() {
         reference.marked[pack] = reference
             .decomposition
@@ -311,6 +386,19 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
                     .map(|vowel| format!("{vowel}\u{0301}")),
             );
         }
+        if PACKS[pack] == PackId::LATIN_TEXT {
+            // SpecialCasing.txt: U+0130 lowercased, and under lt i, j and i with ogonek keep
+            // U+0307 before a grave, acute or tilde.
+            reference.marked[pack].insert("i\u{0307}".to_owned());
+            // Guarani g with tilde, upper and lower case.
+            reference.marked[pack].extend(["g\u{0303}".to_owned(), "G\u{0303}".to_owned()]);
+            for base in ["i", "j", "i\u{0328}"] {
+                for accent in ['\u{0300}', '\u{0301}', '\u{0303}'] {
+                    reference.marked[pack].insert(format!("{base}\u{0307}{accent}"));
+                }
+            }
+        }
+        reference.marked[pack].extend(std::mem::take(&mut cldr_spellings[pack]));
         reference.admitted_marks[pack] = reference.marked[pack]
             .iter()
             .flat_map(|spelling| spelling.chars().skip(1))
@@ -1107,19 +1195,24 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
 }
 
 #[test]
-fn shared_includes_horizontal_bar_and_inequalities_and_excludes_minus_sign() {
+fn shared_includes_minus_sign_and_leaves_extended_pictographic_to_emoji() {
     for &pack in PackId::ALL {
-        for ch in ['\u{2015}', '\u{2264}', '\u{2265}'] {
+        for ch in [
+            '\u{2015}', '\u{2264}', '\u{2212}', '\u{00B2}', '\u{20B9}', '\u{2500}',
+        ] {
             assert!(
                 pack.contains(Edition::U18, ch),
                 "{pack:?} should admit U+{:04X}",
                 u32::from(ch)
             );
         }
-        assert!(
-            !pack.contains(Edition::U18, '\u{2212}'),
-            "{pack:?} must keep U+2212 outside shared"
-        );
+        for ch in ['\u{2194}', '\u{2195}', '\u{25AA}', '\u{00B4}', '\u{FFE5}'] {
+            assert!(
+                !pack.contains(Edition::U18, ch),
+                "{pack:?} must leave U+{:04X} out",
+                u32::from(ch)
+            );
+        }
     }
 }
 
@@ -1137,7 +1230,7 @@ fn arabic_script_v1_matches_snapshot_and_membership_rules() {
         .filter_map(char::from_u32)
         .filter(|&c| {
             matches!(c, '\n' | ' '..='@' | '['..='`' | '{'..='~' | '\u{2010}' | '\u{2011}')
-                || Edition::U18.tables().shared_symbols.contains(c)
+                || crate::range_value(Edition::U18.tables().pack_symbols, c) == 31
         })
         .count();
     let arabic_count = (0..=0x10FFFF)

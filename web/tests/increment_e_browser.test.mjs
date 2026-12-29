@@ -745,7 +745,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     await cdp.evaluate(`(() => {
       const ta = document.querySelector('textarea[data-role="text-input"]');
       ta.focus();
-      ta.setRangeText('e\\u0323\\u0301', 0, ta.value.length, 'end');
+      ta.setRangeText('q\\u0323\\u0301', 0, ta.value.length, 'end');
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await cdp.waitFor(

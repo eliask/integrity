@@ -13,6 +13,8 @@ from generate_properties import (
     property_values, rows, rust_string_literal, scalar_masks, scripts, span, table,
     unicode_ranges,
 )
+sys.path.insert(0, str(Path(__file__).resolve().parent / "cldr"))
+import data as cldr
 
 
 ORTHOGRAPHY_ADDITIONS = {
@@ -34,6 +36,9 @@ ORTHOGRAPHY_ADDITIONS = {
     0x2B7F7,  # 116 𫟷
     0x9FEC,  # 117 鿬
     0x9FEB,  # 118 鿫
+    # A Cantonese character in CLDR 49's yue exemplars, absent from Allowed, Core 2020 and
+    # JIS X 0213. https://github.com/unicode-org/cldr/blob/release-49/common/main/yue.xml
+    0x7CE5,
 }
 
 # Polytonic Greek: the letters of the Greek Extended block, which UTS #39 marks obsolete for
@@ -46,6 +51,17 @@ POLYTONIC_GREEK = range(0x1F00, 0x2000)
 RUSSIAN_STRESS_VOWELS = "аеиоуыэюяАЕИОУЫЭЮЯ"
 EXTRA_SPELLINGS = {
     "CYRILLIC": {(ord(vowel), 0x0301) for vowel in RUSSIAN_STRESS_VOWELS},
+    # Lowercase mappings of SpecialCasing.txt: U+0130 lowercases to i with dot above in every
+    # language, and under lt the dot is kept before an accent: U+00CC, U+00CD and U+0128 lowercase
+    # to i, U+0307 and the accent, and I, J and U+012E before an accent gain U+0307, as
+    # "\u00CD".toLocaleLowerCase("lt") does. https://www.unicode.org/Public/18.0.0/ucd/SpecialCasing.txt
+    # Guarani g and G with U+0303, a letter of the alphabet the Academia de la Lengua Guarani
+    # approved in 2015, which CLDR 49 has no locale for.
+    # https://www.abc.com.py/nacionales/guarani-con-alfabeto-oficial-1424011.html
+    "LATIN": {(0x67, 0x0303), (0x47, 0x0303), (0x69, 0x0307)} | {
+        (*base, 0x0307, accent)
+        for base in ((0x69,), (0x6A,), (0x69, 0x0328)) for accent in (0x0300, 0x0301, 0x0303)
+    },
 }
 
 
@@ -57,10 +73,6 @@ def unihan_points(data, filename, property_name):
                 if prop == property_name:
                     yield int(code_point[2:], 16)
 
-
-# Ordinals U+00AA and U+00BA, trade mark U+2122 and information sign U+2139: ordinary typography that
-# styled-alphanumerics allows.
-STYLED_ALLOWED = {0xAA, 0xBA, 0x2122, 0x2139}
 
 # The <compat> forms that styled-alphanumerics matches as well, though their tag names no
 # style: the Roman numerals U+2160 to U+217F, an alternative spelling of Latin letters, and the
@@ -92,10 +104,9 @@ ORDINARY_COMPATIBILITY = {
 }
 
 
-def styled_table(out, unicode_data):
+def styled_table(out, unicode_data, allowed):
     styles = {"<font>": "Font", "<super>": "Super", "<sub>": "Sub",
               "<circle>": "Circle", "<square>": "Square", "<compat>": "Compat"}
-    allowed = STYLED_ALLOWED
     alphanumeric = bytearray(LIMIT)
     for start, end, _, category, _ in unicode_data:
         if category.startswith("L") or category == "Nd":
@@ -126,7 +137,7 @@ def width_table(out, unicode_data):
     ))
 
 
-def compatibility_table(out, unicode_data, masks, styled, emoji):
+def compatibility_table(out, unicode_data, masks, styled, emoji, allowed):
     """Scalars the review notes as compatibility characters: every scalar whose decomposition
     has a compatibility tag (UnicodeData.txt), so that NFKC changes it, except the scalars other
     rules and decisions cover: styled-alphanumerics's and the characters it allows, the
@@ -139,7 +150,7 @@ def compatibility_table(out, unicode_data, masks, styled, emoji):
         tag = fields[2].partition(" ")[0]
         if not tag.startswith("<") or tag in ("<wide>", "<narrow>", "<noBreak>"):
             continue
-        if styled[cp] or cp in STYLED_ALLOWED or cp in ORDINARY_COMPATIBILITY:
+        if styled[cp] or cp in allowed or cp in ORDINARY_COMPATIBILITY:
             continue
         if masks[cp] & white_space or emoji[cp]:
             continue
@@ -309,22 +320,100 @@ def bitmap_pages_512(out, prefix, members, cfg):
     out.write("];\n")
 
 
-# Shared non-ASCII punctuation and symbols admitted by every pack (quotes, guillemets, dashes,
-# ellipsis, inverted punctuation, middle dot, ordinary arithmetic/publishing/arrow/degree/currency
-# symbols, U+2015 HORIZONTAL BAR, U+2264 LESS-THAN OR EQUAL TO, U+2265 GREATER-THAN OR EQUAL TO).
-# Lookalikes (such as U+2212 MINUS SIGN, a visual confusable of U+002D and U+2013) and compatibility
-# forms that NFKC folds (such as U+2032/U+2033 primes, U+00B5 micro sign and superscript digits)
-# stay out.
-SHARED_SYMBOLS = (
+# Non-ASCII punctuation and symbols every pack admits: quotes, guillemets, dashes, the ellipsis,
+# inverted punctuation and the middle dot; the signs of arithmetic, measurement and publishing,
+# among them U+2212 MINUS SIGN, which ICU writes in negative numbers for fi, sv, nb, et, lt and
+# sl, the primes, the superscript and subscript digits, the vulgar fractions, the micro, degree
+# and numero signs; arrows, bullets, check marks, the music signs, the light box-drawing lines of
+# plain-text diagrams; and every currency sign (General_Category=Sc) but the <wide>, <narrow> and
+# <small> forms. Simple Wikipedia's articles, CLDR 49's number symbols and a forum's use asked for
+# them. A pack is not a lookalike defence, so lookalikes of ASCII such as U+2212 are in. The ones
+# with Extended_Pictographic, U+2194, U+2195 and U+25AA, stay out: emoji is its own rule. The
+# signs U+00A9, U+00AE and U+2122, which every pack admitted before, stay in.
+SHARED_LISTED = (
     "\u2018\u2019\u201A\u201C\u201D\u201E\u00AB\u00BB\u2039\u203A"
     "\u2013\u2014\u2015\u2026\u00BF\u00A1\u00B7"
     "\u00D7\u00F7\u00B1\u00A9\u00AE\u2122\u00BC\u00BD\u00BE"
-    "\u2022\u2020\u2021\u2030\u2190\u2192\u00B0"
-    "\u00A2\u00A3\u00A5\u20AC\u00A7\u00B6\u2264\u2265"
+    "\u2022\u2020\u2021\u2030\u2190\u2192\u00B0\u00A7\u00B6\u2264\u2265"
+    "\u2212\u2248\u2243\u2260\u2261\u221E\u221A\u22C5\u2208\u2206\u2234"
+    "\u2032\u2033\u00B9\u00B2\u00B3\u2070\u2074\u2075\u2076\u2077\u2078\u2079"
+    "\u2080\u2081\u2082\u2083\u2084\u2085\u2086\u2087\u2088\u2089"
+    "\u2150\u2151\u2152\u2153\u2154\u2155\u2156\u2157\u2158\u2159\u215A\u215B"
+    "\u215C\u215D\u215E\u2044\u00B5\u2103\u2109\u2116\u2031\u27E8\u27E9"
+    "\u2191\u2193\u2194\u2195\u21D0\u21D2\u21D4"
+    "\u25CF\u25E6\u25AA\u2023\u2043"
+    "\u2500\u2502\u250C\u2510\u2514\u2518\u251C\u2524\u252C\u2534\u253C"
+    "\u2713\u2717\u266D\u266E\u266F\u00A6"
 )
 
+# Symbols east-asian-text adds to its CLDR punctuation: U+3012 POSTAL MARK, which starts a
+# Japanese postal code, and U+266A EIGHTH NOTE, a common decoration of Japanese labels.
+EAST_ASIAN_LISTED = "\u3012\u266A"
 
-def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, primary, extensions, letters, marks, canonical, combining):
+
+def extended_pictographic(data):
+    return property_values([
+        (*span(field), key)
+        for field, key, *_ in rows(data, "emoji-data.txt")
+        if key == "Extended_Pictographic"
+    ])
+
+
+def pack_symbols(data, unicode_data):
+    """The shared symbols, and each pack's own: the non-ASCII punctuation, symbols and numbers of
+    the CLDR 49 exemplars and latn number symbols of the locales it serves (tools/cldr/
+    exemplars.txt), less the exclusions there. Spaces and format characters stay with the rules
+    that decide them."""
+    ep = extended_pictographic(data)
+    category = {}
+    tag = {}
+    for start, end, _, cat, fields in unicode_data:
+        for cp in range(start, end + 1):
+            category[cp] = cat
+        tag[end] = fields[2].partition(" ")[0] if fields[2].startswith("<") else ""
+    shared = {ord(c) for c in SHARED_LISTED} | {
+        cp for cp, cat in category.items()
+        if cat == "Sc" and cp > 0x7F and tag.get(cp) not in ("<wide>", "<narrow>", "<small>")
+    }
+    assert {cp for cp in shared if ep[cp]} >= {0x2194, 0x2195, 0x25AA}
+    shared = {cp for cp in shared if not ep[cp] or cp in (0xA9, 0xAE, 0x2122)}
+    entries = cldr.exclusions()
+    own = {name: set() for name in PACK_TABLES.values()}
+    own["EAST_ASIAN"].update(map(ord, EAST_ASIAN_LISTED))
+    # Every pack admits the hyphens U+2010 and U+2011 too, and east-asian-text the fullwidth and
+    # halfwidth forms of ASCII and katakana, by their own rules.
+    admitted = shared | {0x2010, 0x2011}
+    width = {*range(0xFF01, 0xFF5F), *range(0xFF61, 0xFF9E)}
+    for pack, kind, item in cldr.items():
+        name = PACK_TABLES[pack]
+        for scalar in item:
+            cp = ord(scalar)
+            if cp > 0x7F and category[cp][0] in "PSN" and cp not in admitted \
+                    and not (name == "EAST_ASIAN" and cp in width) \
+                    and not cldr.excluded(entries, pack, scalar):
+                own[name].add(cp)
+    return shared, own
+
+
+def styled_allowed(unicode_data, shared, own):
+    """The compatibility characters the packs admit as ordinary text, which styled-alphanumerics
+    passes and the review does not note; the nfkc transform still folds them. Each shared or pack
+    symbol and each CLDR exemplar letter (tools/cldr/exemplars.txt) whose decomposition has a
+    compatibility tag other than <wide>, <narrow> and <noBreak>, such as U+00B2 in m U+00B2,
+    U+2082 in CO U+2082, U+2153, U+2103, U+2116 and the French ordinal U+1D49, and also the
+    ordinals U+00AA and U+00BA and U+2139 INFORMATION SOURCE."""
+    tags = {cp: fields[2].partition(" ")[0] for start, cp, _, _, fields in unicode_data
+            if start == cp and fields[2].startswith("<")}
+    candidates = set(shared).union(*own.values())
+    entries = cldr.exclusions()
+    for pack, kind, item in cldr.items():
+        if kind in ("main", "numbers") and not cldr.excluded(entries, pack, item):
+            candidates.update(map(ord, item))
+    allowed = {cp for cp in candidates if tags.get(cp) not in (None, "<wide>", "<narrow>", "<noBreak>")}
+    return allowed | {0xAA, 0xBA, 0x2139}
+
+
+def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, primary, extensions, letters, marks, canonical, combining, shared_symbols, own_symbols):
     indices = concrete_script_indices(aliases)
     sb = {script: 1 << index for script, index in indices.items()}
     letter_scripts = [None] * LIMIT
@@ -358,8 +447,7 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
     # them, so they never take the clean fast path. Extended_Pictographic shared symbols stay out
     # of the clean fast path too.
     typography = {0x2010, 0x2011}
-    cjkpun = "\u3001\u3002\u300C\u300D\u300E\u300F\u3010\u3011\u30FB\u301C\uFF01\uFF1F\uFF08\uFF09\uFF0C\uFF1A\uFF1B"
-    shared = {10, *range(32, 65), *range(91, 97), *range(123, 127), *map(ord, SHARED_SYMBOLS), *typography}
+    shared = {10, *range(32, 65), *range(91, 97), *range(123, 127), *shared_symbols, *typography}
     exceptions = {
         0xAD, 0x200B, 0x2060, 0xFEFF,
         0xA0, *range(0x2000, 0x200B), 0x202F, 0x205F,
@@ -399,9 +487,7 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
     expected_excluded = typography | {cp for cp in shared if ep[cp]}
     sets = {}
     for name in ("EAST_ASIAN", "CYRILLIC", "GREEK", "LATIN"):
-        allcp = {cp for cp, v in enumerate(letters[name]) if v} | shared
-        if name == "EAST_ASIAN":
-            allcp |= set(map(ord, cjkpun))
+        allcp = {cp for cp, v in enumerate(letters[name]) if v} | shared | own_symbols[name]
         good = {cp for cp in allcp if is_clean_singleton(cp)}
         assert allcp - good == expected_excluded, (name, [hex(x) for x in sorted(allcp - good - expected_excluded)], [hex(x) for x in sorted(expected_excluded - (allcp - good))])
         sets[name] = good
@@ -463,7 +549,51 @@ def script_lists(data, out, unicode_data, concrete, primary):
         table(out, name, "&str", (f'"{script}"' for script in scripts))
 
 
-def repertoire_tables(data, out, unicode_data, masks, styled):
+PACK_TABLES = {"latin-text": "LATIN", "greek-text": "GREEK", "cyrillic-text": "CYRILLIC",
+               "east-asian-text": "EAST_ASIAN"}
+
+
+def cldr_letters(unicode_data, letters, membership_changes, primary, extensions, marks, decompose,
+                 canonical_order, identifier_scripts):
+    """Admit the letters CLDR 49 lists for the locales each pack serves: every letter of their
+    main and numbers exemplars (tools/cldr/exemplars.txt), with its uppercase (the simple mapping
+    of UnicodeData.txt, applied to the base of the decomposed letter), joins the pack, though the
+    default rule leaves out superscript letters such as the French ordinal U+1D49 and Tamazight
+    U+02B7. Return each pack's letters with marks, in NFD, which join its spellings, as the
+    Yoruba U+1EB9 U+0301 and the Dutch j with U+0301 do."""
+    named = {}
+    for start, end, name, category, fields in unicode_data:
+        for cp in range(start, end + 1):
+            named[cp] = (name if start == end else f"{name[1:-8]}-{cp:X}", category, fields[9])
+    pack_scripts = {"LATIN": {"Latn"}, **identifier_scripts}
+    entries = cldr.exclusions()
+    spellings = {name: set() for name in letters}
+    for pack, kind, item in cldr.items():
+        if kind not in ("main", "numbers") or cldr.excluded(entries, pack, item):
+            continue
+        name = PACK_TABLES[pack]
+        clusters = []
+        for cp in (part for scalar in item for part in decompose(ord(scalar))):
+            if marks[cp]:
+                clusters[-1].append(cp)
+            else:
+                clusters.append([cp])
+        for base, *run in clusters:
+            unicode_name, category, upper = named[base]
+            if not category.startswith("L"):
+                continue
+            for letter in {base, int(upper, 16) if upper else base}:
+                if not letters[name][letter]:
+                    scripts = extensions.get(letter, frozenset((primary[letter],)))
+                    assert scripts & pack_scripts[name], (pack, hex(letter))
+                    letters[name][letter] = 1
+                    membership_changes[name].append((True, letter, named[letter][0]))
+                if run:
+                    spellings[name].add((letter, *canonical_order(run)))
+    return spellings
+
+
+def repertoire_tables(data, out, unicode_data, masks, styled, shared_symbols, own_symbols):
     aliases, primary, extensions = scripts(data)
     neutral = {"Zyyy", "Zinh"}
     allowed = bytearray(LIMIT)
@@ -564,14 +694,6 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
                         label = f"CJK UNIFIED IDEOGRAPH-{cp:X}"
                     membership_changes[name].append((admitted, cp, label))
 
-    print("Repertoire changes from the default L* and Identifier_Status=Allowed selector with decomposition exclusions")
-    for name, changes in membership_changes.items():
-        added = sum(admitted for admitted, _, _ in changes)
-        pack_label = f"{name.lower().replace('_', '-')}-text"
-        print(f"{pack_label}  +{added} -{len(changes) - added}")
-        for admitted, cp, unicode_name in changes:
-            print(f"  {'+' if admitted else '-'} U+{cp:04X} {unicode_name}")
-
     def decompose(cp):
         if cp not in canonical:
             yield cp
@@ -588,6 +710,17 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
                 run[start:end] = sorted(run[start:end], key=lambda mark: combining.get(mark, 0))
                 start = end + 1
         return tuple(run)
+
+    cldr_spellings = cldr_letters(unicode_data, letters, membership_changes, primary, extensions,
+                                  marks, decompose, canonical_order, identifier_scripts)
+
+    print("Repertoire changes from the default L* and Identifier_Status=Allowed selector with decomposition exclusions")
+    for name, changes in membership_changes.items():
+        added = sum(admitted for admitted, _, _ in changes)
+        pack_label = f"{name.lower().replace('_', '-')}-text"
+        print(f"{pack_label}  +{added} -{len(changes) - added}")
+        for admitted, cp, unicode_name in changes:
+            print(f"  {'+' if admitted else '-'} U+{cp:04X} {unicode_name}")
 
     pack_features = {
         "LATIN": 'feature = "pack-latin-text"',
@@ -607,8 +740,12 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
 
         # Only the literal NFD marks are admitted. A prefix of a reordered
         # spelling can also be supplied as an admitted precomposed letter.
+        extras = EXTRA_SPELLINGS.get(name, set()) | cldr_spellings[name]
+        for base, *run in extras:
+            assert members[base] and run and all(marks[mark] for mark in run), (name, hex(base))
+            assert canonical_order(run) == tuple(run), (name, hex(base))
         spellings = set()
-        for base, *run in composed:
+        for base, *run in set(composed) | extras:
             nfd_marks = tuple(run)
             for order in set(permutations(run)):
                 if canonical_order(order) != nfd_marks:
@@ -618,10 +755,6 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
                     partial = composed.get((base, *order[:end]))
                     if partial is not None:
                         spellings.add((partial, *order[end:]))
-
-        for word in EXTRA_SPELLINGS.get(name, ()):
-            assert members[word[0]] and word not in composed, (name, word)
-            spellings.add(word)
 
         sorted_spellings = sorted(spellings)
         assert all(2 <= len(w) <= 4 and w[0] < (1 << 14) for w in sorted_spellings), name
@@ -639,10 +772,11 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
     all_words = [w for words in spellings_by_pack.values() for w in words]
     mark_alphabet = sorted({cp for w in all_words for cp in w[1:]})
     mark_ids = {cp: i + 1 for i, cp in enumerate(mark_alphabet)}
-    assert len(mark_ids) <= 31 and max(mark_alphabet) <= 0xFFFF
+    assert len(mark_ids) <= 63 and max(mark_alphabet) <= 0xFFFF
 
+    # A spelling's key: its base in the 14 bits above three 6-bit mark numbers, 0 for none.
     def encode_marked(word):
-        return (word[0] << 15) | sum(mark_ids[m] << (10 - 5 * i) for i, m in enumerate(word[1:]))
+        return (word[0] << 18) | sum(mark_ids[m] << (12 - 6 * i) for i, m in enumerate(word[1:]))
 
     marked_any_cfg = (
         'any(feature = "pack-latin-text", feature = "pack-greek-text", '
@@ -668,7 +802,20 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
             cfg=pack_features[name],
         )
 
-    out.write(f"pub(super) const SHARED_SYMBOLS: &str = {rust_string_literal(SHARED_SYMBOLS)};\n")
+    # The symbols each pack admits beyond ASCII: bit 0 for arabic-script, then latin-text,
+    # greek-text, cyrillic-text and east-asian-text; the shared ones have every bit.
+    bits = {"LATIN": 2, "GREEK": 4, "CYRILLIC": 8, "EAST_ASIAN": 16}
+    symbol_bits = bytearray(LIMIT)
+    for cp in shared_symbols:
+        symbol_bits[cp] = 31
+    for name, symbols in own_symbols.items():
+        # The letter numbers, such as U+3007 in the CJK numbers exemplars, are letters already.
+        symbols -= {cp for cp in symbols if letters[name][cp]}
+        for cp in symbols:
+            symbol_bits[cp] |= bits[name]
+    table(out, "PACK_SYMBOLS", "(u32, u32, u8)", (
+        f"(0x{start:X}, 0x{end:X}, {value})" for start, end, value in contiguous(symbol_bits)
+    ))
 
     # arabic-script: Script=Arabic, Identifier_Status=Allowed, General_Category=Lo.
     # Script membership only; no spelling judgments.
@@ -717,6 +864,7 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
     clean_fast_path_tables(
         data, out, unicode_data, masks, styled,
         aliases, primary, extensions, letters, marks, canonical, combining,
+        shared_symbols, own_symbols,
     )
 
 
@@ -814,7 +962,7 @@ def _base_certs_bits(raw):
     return bits
 
 
-def compiled_skim_tables(data, out, unicode_data, masks, styled):
+def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
     """Emit shared 64-byte leaf pages, unified base skim tables with sparse kill bitsets, and
     1024-entry top maps for prose, label, source, and review."""
     from generate_properties import joining_values, normalization_row_fields, scripts as gp_scripts
@@ -869,7 +1017,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
         tag = fields[2].partition(" ")[0]
         if not tag.startswith("<") or tag in ("<wide>", "<narrow>", "<noBreak>"):
             continue
-        if styled[cp] or cp in STYLED_ALLOWED or cp in ORDINARY_COMPATIBILITY:
+        if styled[cp] or cp in allowed or cp in ORDINARY_COMPATIBILITY:
             continue
         if masks[cp] & white_space or emoji_prop[cp]:
             continue
@@ -1076,14 +1224,14 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
                 add_kill(9, cp)   # WIDTH_FORMS
             if 0xFB00 <= cp <= 0xFB06:
                 add_kill(29, cp)  # LATIN_LIGATURES
-            if styled[cp] or cp in (0xB2, 0xB3):
+            if styled[cp]:
                 add_kill(8, cp)   # STYLED_ALPHANUMERICS
 
             # Stateful cold triggers & review mode
             if cp in (0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029):
                 add_kill(15, cp)  # LINE_BREAKS
                 add_kill(33, cp)  # KILL_REVIEW_MODE_BIT
-            if compat_notes[cp] or (cp >= 0x80 and cp in (0xB2, 0xB3)):
+            if compat_notes[cp]:
                 add_kill(33, cp)  # KILL_REVIEW_MODE_BIT
             if m & tag_bit:
                 add_kill(0, cp)   # TAG_PAYLOADS
@@ -1170,8 +1318,6 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled):
                 or (check_sp_var and (cp in (0x00A0, 0x202F, 0x205F, 0x3000) or 0x2000 <= cp <= 0x200A))
                 or (check_ws_rules and ((m & ws_bit) or mc == 6))
             ):
-                continue
-            if (check_styled or review_mode) and cp in (0xB2, 0xB3):
                 continue
             if check_styled and styled[cp]:
                 continue
@@ -1399,15 +1545,17 @@ def generate(data, out):
     write_edition(out, data)
     unicode_data = list(unicode_ranges(data))
     masks = scalar_masks(data, unicode_data)
-    styled = styled_table(out, unicode_data)
+    shared_symbols, own_symbols = pack_symbols(data, unicode_data)
+    allowed = styled_allowed(unicode_data, shared_symbols, own_symbols)
+    styled = styled_table(out, unicode_data, allowed)
     width_table(out, unicode_data)
     emoji = emoji_table(out, data)
     emoji_modifier_table(out, data)
     prepended_concatenation_mark_table(out, data)
     ligature_table(out, unicode_data)
-    compatibility_table(out, unicode_data, masks, styled, emoji)
-    repertoire_tables(data, out, unicode_data, masks, styled)
-    compiled_skim_tables(data, out, unicode_data, masks, styled)
+    compatibility_table(out, unicode_data, masks, styled, emoji, allowed)
+    repertoire_tables(data, out, unicode_data, masks, styled, shared_symbols, own_symbols)
+    compiled_skim_tables(data, out, unicode_data, masks, styled, allowed)
 
 
 def write_edition(out, data):

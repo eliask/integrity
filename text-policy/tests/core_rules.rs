@@ -1906,7 +1906,7 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
         .action(RuleId::STYLED_ALPHANUMERICS, Action::Reject)
         .build()
         .unwrap();
-    assert!(passes(&profile, "ª º ™ ℹ Ĳ ﬁ Ａ"));
+    assert!(passes(&profile, "ª º ™ ℹ Ĳ ﬁ Ａ ² ₀ ᵉ"));
     // The other letterlike compatibility forms tagged <compat> stay outside the rule: the numero
     // and Celsius signs, a Kangxi radical, the long s, Thai SARA AM, the Armenian ligature ECH
     // YIWN and a CJK telegraph hour.
@@ -1918,8 +1918,8 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
     for (text, scalar, tag) in [
         ("𝐀", '𝐀', DecompositionTag::Font),
         ("①", '①', DecompositionTag::Circle),
-        ("²", '²', DecompositionTag::Super),
-        ("₀", '₀', DecompositionTag::Sub),
+        ("\u{02B0}", '\u{02B0}', DecompositionTag::Super),
+        ("\u{2090}", '\u{2090}', DecompositionTag::Sub),
         ("㊩", '㊩', DecompositionTag::Circle),
         ("㎞", '㎞', DecompositionTag::Square),
         ("\u{2160}", '\u{2160}', DecompositionTag::Compat),
@@ -4462,12 +4462,12 @@ fn a_run_of_one_direction_mark_or_of_soft_hyphens_keeps_one() {
     );
 }
 
-/// A superscript two or three that ends a unit symbol passes `styled-alphanumerics`, so
-/// `label` accepts it: The Unicode Standard calls it "common legacy practice when referring to
-/// units of area and volume in general texts" (section 22.4). After a digit, inside a word, before
-/// a digit or as any other superscript digit, it is still refused.
+/// The superscript and subscript digits and the ordinal and modifier letters that the
+/// writing-system packs admit pass `styled-alphanumerics`, so `label` accepts them wherever they
+/// stand: units, formulas, exponents and ordinals. The other superscript and subscript letters
+/// are still refused.
 #[test]
-fn a_superscript_two_or_three_ending_a_unit_symbol_passes() {
+fn the_superscripts_and_subscripts_the_packs_admit_pass_label() {
     let label = PolicyBuilder::new(Edition::U18)
         .preset(PresetId::LABEL)
         .repertoire(Repertoire::unrestricted())
@@ -4476,26 +4476,16 @@ fn a_superscript_two_or_three_ending_a_unit_symbol_passes() {
     for text in [
         "50 m\u{00B2}",
         "5 km\u{00B3}",
-        "{0}/m\u{00B2}",
-        "\u{043C}/\u{0441}\u{00B2}",
-        "10 vt.\u{00B2}",
-        "\u{0915}\u{093F}\u{092E}\u{0940}\u{00B2} \u{0915}",
-        "5 km\u{00B2}\u{3067}",
-        "m\u{00B2}, m\u{00B3})",
+        "2\u{00B2}",
+        "x\u{2074}",
+        "CO\u{2082}",
+        "1\u{1D49}\u{02B3}",
+        "g\u{02B7}",
+        "m\u{00B2}\u{0301}",
     ] {
         assert!(passes(&label, text), "{text:?}");
     }
-    for (text, start) in [
-        ("2\u{00B2}", 1),
-        ("m\u{00B2}s", 1),
-        ("m\u{00B2}\u{00B3}", 1),
-        ("m\u{00B2}2", 1),
-        ("\u{00B2}", 0),
-        ("Uni\u{00C3}\u{00B3}n", 5),
-        ("s\u{00B9}", 1),
-        ("x\u{2074}", 1),
-        ("m\u{00B2}\u{0301}", 1),
-    ] {
+    for (text, start) in [("x\u{02B0}", 1), ("n\u{207F}", 1), ("a\u{2090}", 1)] {
         assert_eq!(
             witnesses(&refuse(&label, text))
                 .iter()
