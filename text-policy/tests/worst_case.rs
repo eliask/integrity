@@ -837,7 +837,7 @@ fn worst_case_at_the_cap() {
 }
 
 /// Two classes of the storage-density check beyond the suite's own, each another white-space
-/// character before every CR: a no-break space is the densest as native UTF-16.
+/// character before every CR: a tab, which two passes repair, is the densest in both encodings.
 const DENSITY_CLASSES: [Class; 2] = [
     Class {
         name: "nbsp-before-crs",
@@ -855,8 +855,8 @@ const DENSITY_CLASSES: [Class; 2] = [
 
 /// The densest class in each encoding, the one the measured costs name.
 const DENSEST: [(Encoding, &str); 2] = [
-    (Encoding::Utf8, "spaces-before-crs"),
-    (Encoding::Utf16, "nbsp-before-crs"),
+    (Encoding::Utf8, "tabs-before-crs"),
+    (Encoding::Utf16, "tabs-before-crs"),
 ];
 
 impl Text {
