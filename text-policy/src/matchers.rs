@@ -49,9 +49,9 @@ pub(crate) use scalars::is_compatibility_note;
 pub(crate) use scalars::{is_hyphen_variant, is_latin_ligature, is_soft_hyphen};
 pub(crate) use separators::space_variants_trigger;
 pub(crate) use tags::tag_payload_ascii;
-#[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
-pub(crate) use whitespace::repeated_spaces_trigger;
-pub(crate) use whitespace::{cr_trigger, line_end_whitespace_trigger, outer_whitespace_trigger};
+pub(crate) use whitespace::{
+    cr_trigger, line_end_whitespace_trigger, outer_whitespace_trigger, repeated_spaces_trigger,
+};
 pub(crate) use words::{is_word_transparent, joins_word};
 
 /// What a matcher reports.

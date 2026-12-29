@@ -400,12 +400,12 @@ case!(
     cells_to_label,
     CELLS,
     label(),
-    suggests[Replace(scalars(&['\t']), " ".into())],
-    runs[Replace(scalars(&['\t']), " ".into())],
+    suggests[],
+    runs[],
     "Ada Analyst London",
     [
-        "3..4 <U+0009> =>   [replace=U+0009>U+0020]",
-        "11..12 <U+0009> =>   [replace=U+0009>U+0020]",
+        "3..4 <U+0009> =>   [controls-except-lf@1]",
+        "11..12 <U+0009> =>   [controls-except-lf@1]",
         "18..19 <U+000A> =>  [outer-whitespace@1]",
     ],
 );
@@ -414,13 +414,10 @@ case!(
     cells_under_prose,
     CELLS,
     prose(),
-    suggests[Replace(scalars(&['\t']), " ".into())],
-    runs[Replace(scalars(&['\t']), " ".into())],
-    "Ada Analyst London<U+000A>",
-    [
-        "3..4 <U+0009> =>   [replace=U+0009>U+0020]",
-        "11..12 <U+0009> =>   [replace=U+0009>U+0020]",
-    ],
+    suggests[],
+    runs[],
+    "Ada<U+0009>Analyst<U+0009>London<U+000A>",
+    [],
 );
 
 case!(
@@ -469,14 +466,13 @@ case!(
     web_tab_under_prose,
     WEB,
     prose(),
-    suggests[Replace(scalars(&['\t']), " ".into())],
-    runs[Replace(scalars(&['\t']), " ".into())],
-    "Title <U+2013> Site<U+000A><U+000A>  Read more <U+2026><U+000A><U+00AD>caf<U+00E9> caf<U+00E9><U+000A>Tab here<U+000A>",
+    suggests[],
+    runs[],
+    "Title <U+2013> Site<U+000A><U+000A>  Read more <U+2026><U+000A><U+00AD>caf<U+00E9> caf<U+00E9><U+000A>Tab<U+0009>here<U+000A>",
     [
         "14..17 <U+200B> =>  [paste-debris@1]",
         "34..36    =>  [line-end-whitespace@1]",
         "42..45 e<U+0301> => <U+00E9> [non-nfc@1]",
-        "55..56 <U+0009> =>   [replace=U+0009>U+0020]",
     ],
 );
 

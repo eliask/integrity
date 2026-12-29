@@ -136,11 +136,30 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused') && document.querySelector('select[data-rule-id=\"line-breaks@1\"]') !== null",
       "Label refuses line break",
     );
-    const labelCheck = await cdp.evaluate(`({
+    const labelOnly = await cdp.evaluate(`({
       pressed: document.querySelector('[data-role="field-btn"][data-field-id="label@1"]').getAttribute('aria-pressed'),
       decText: document.querySelector('[data-part="decision"]').textContent,
     })`);
-    assert.equal(labelCheck.pressed, "true");
+    assert.equal(labelOnly.pressed, "true");
+    // label writes one space for the double space, so only the line break refuses.
+    assert.match(labelOnly.decText, /A line break is not allowed in this field \(refused by Line breaks\)\./);
+    assert.doesNotMatch(labelOnly.decText, /Two or more spaces in a row/);
+
+    const setAction = (ruleId, action) =>
+      cdp.evaluate(`(() => {
+        const sel = document.querySelector('select[data-rule-id="${ruleId}@1"]');
+        sel.value = '${action}';
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+    // Refusing Repeated interior spaces instead gives two violations.
+    await setAction("repeated-spaces", "reject");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Two or more spaces in a row are not allowed')",
+      "Refusing Repeated interior spaces refuses the double space",
+    );
+    const labelCheck = await cdp.evaluate(`({
+      decText: document.querySelector('[data-part="decision"]').textContent,
+    })`);
     // Both rules refuse the text. The decision first explains the earlier violation, the double
     // space, and lists the line break.
     assert.match(labelCheck.decText, /Two or more spaces in a row are not allowed in this field \(refused by Repeated interior spaces\)\./);
@@ -160,12 +179,6 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     assert.match(selectedCheck.decText, /Also refused:Repeated interior spaces: /);
 
     // Permitting Repeated interior spaces alone still leaves the text refused by Line breaks.
-    const setAction = (ruleId, action) =>
-      cdp.evaluate(`(() => {
-        const sel = document.querySelector('select[data-rule-id="${ruleId}@1"]');
-        sel.value = '${action}';
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-      })()`);
     await setAction("repeated-spaces", "permit");
     await cdp.waitFor(
       "() => { const t = document.querySelector('[data-part=\"decision\"]').textContent; return t.includes('A line break is not allowed in this field (refused by Line breaks).') && !t.includes('Two or more spaces in a row are not allowed'); }",

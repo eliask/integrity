@@ -210,13 +210,13 @@ A thread cannot be stopped from outside; abandoning its result lets the call run
 
 The worst inputs measured complete inside the default caps. These are measurements of this release, not limits, and another release or machine can measure differently. The check of each measurement fails the gate when a build exceeds that measurement's ceiling; the edition measurement has no ceiling and no check.
 
-- **Densest mandatory storage, UTF-8 at 512 KiB: a space before every CR**
-  - **Result.** 46.8 bytes per input byte
+- **Densest mandatory storage, UTF-8 at 512 KiB: a tab before every CR**
+  - **Result.** 67.5 bytes per input byte: `controls-except-lf` writes a space for each tab, and `line-end-whitespace` then deletes it, two repairs per CR
   - **Ceiling.** The default cap, 72.1 bytes per input byte
   - **Gate check.** `storage_density_at_the_cap`, `--full`
-- **Densest mandatory storage, native UTF-16 of the same text: a no-break space before every CR**
-  - **Result.** 35.3 bytes per input byte
-  - **Ceiling.** The default cap, 108.1 bytes per input byte
+- **Densest mandatory storage, native UTF-16 of the same text**
+  - **Result.** 34.5 bytes per input byte
+  - **Ceiling.** The default cap, 72.1 bytes per input byte
   - **Gate check.** `storage_density_at_the_cap`, `--full`
 - **Peak heap at 512 KiB, `prose` unrestricted**
   - **Result.** 24.2 MiB

@@ -137,8 +137,15 @@ impl RuleMachine for ExcessiveMarksMachine {
 enum MarkAttachState {
     Detached,
     Attached,
-    KeycapBase { is_digit: bool },
-    KeycapAfterVs { allow_enclosing: bool },
+    /// After U+00A0 NO-BREAK SPACE, on which The Unicode Standard shows a combining mark alone
+    /// (section 2.11.4): its combining marks attach, any other extender does not.
+    MarksOnly,
+    KeycapBase {
+        is_digit: bool,
+    },
+    KeycapAfterVs {
+        allow_enclosing: bool,
+    },
     EmojiVariationBase,
 }
 
@@ -182,6 +189,7 @@ pub(crate) fn takes_marks(edition: Edition, scalar: char) -> bool {
 
 fn attach_state_after_base(edition: Edition, scalar: char) -> MarkAttachState {
     match scalar {
+        '\u{00A0}' => MarkAttachState::MarksOnly,
         '0'..='9' => MarkAttachState::KeycapBase { is_digit: true },
         '#' | '*' => MarkAttachState::KeycapBase { is_digit: false },
         '\u{203C}' | '\u{2049}' | '\u{3030}' | '\u{303D}' => MarkAttachState::EmojiVariationBase,
@@ -273,6 +281,12 @@ impl RuleMachine for DetachedMarksMachine {
             let mut is_detached = false;
             match self.state {
                 MarkAttachState::Attached => {}
+                MarkAttachState::MarksOnly => {
+                    if !facts.is_mark() {
+                        is_detached = true;
+                        self.state = MarkAttachState::Detached;
+                    }
+                }
                 MarkAttachState::KeycapBase { is_digit } => match scalar {
                     '\u{20E3}' => {
                         self.state = MarkAttachState::Detached;

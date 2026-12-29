@@ -251,7 +251,7 @@ fn a_cleaning_the_policy_still_refuses_is_located_in_the_original_and_writes_not
          pdf.txt:2:25: change[--remove U+0003]: removed U+0003 END OF TEXT; may have stood for a \
          character, in \"... system was tuned [1[[\\u{0003}]] and the e\u{FB00}ect of ...\"; \
          consider --replace\n\
-         pdf.txt:4:1: error[controls-except-lf]: U+000C FORM FEED (FF)\n  \
+         pdf.txt:4:1: error[controls-except-tab-lf]: U+000C FORM FEED (FF)\n  \
          to preview a cleaning: text-inspect clean --policy prose --remove U+0003 --remove U+000C pdf.txt\n  \
          nothing written: the policy refuses the cleaned text\n"
     );

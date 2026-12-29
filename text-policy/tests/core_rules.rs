@@ -44,8 +44,9 @@ const OUTER_WHITESPACE: &[char] = &[
     '\u{3000}',
 ];
 
-const ALL_REPAIRS: [RuleId; 12] = [
+const ALL_REPAIRS: [RuleId; 14] = [
     RuleId::CR,
+    RuleId::CONTROLS_EXCEPT_LF,
     RuleId::SOFT_HYPHENS,
     RuleId::DIRECTION_MARKS,
     RuleId::PASTE_DEBRIS,
@@ -54,6 +55,7 @@ const ALL_REPAIRS: [RuleId; 12] = [
     RuleId::HYPHEN_VARIANTS,
     RuleId::LINE_END_WHITESPACE,
     RuleId::OUTER_WHITESPACE,
+    RuleId::REPEATED_SPACES,
     RuleId::LATIN_LIGATURES,
     RuleId::APOSTROPHE_VARIANTS,
     RuleId::NON_NFC,
@@ -767,6 +769,23 @@ impl ReferenceField {
                 .collect()
         } else if rule == RuleId::CR {
             independent_cr_matches(input)
+        } else if rule == RuleId::CONTROLS_EXCEPT_LF {
+            independent_scalar_matches(input, |c| c == '\t')
+        } else if rule == RuleId::REPEATED_SPACES {
+            // Only runs of tabs and space separators other than U+1680 are rewritten.
+            independent_rule_matches(RuleId::REPEATED_SPACES, input)
+                .into_iter()
+                .map(|(r, _)| r)
+                .filter(|r| {
+                    input[r.clone()].chars().all(|c| {
+                        c == '\t'
+                            || (c != '\u{1680}'
+                                && Edition::U18.unicode().major_category(c)
+                                    == bounded_unicode::MajorCategory::Separator
+                                && !LINE_BREAKS.contains(&c))
+                    })
+                })
+                .collect()
         } else if rule == RuleId::PASTE_DEBRIS {
             independent_paste_debris_matches(input)
         } else if rule == RuleId::DIRECTION_MARKS {
@@ -804,8 +823,14 @@ impl ReferenceField {
         for edit_span in &edits {
             let replacement = if rule == RuleId::CR {
                 "\n".to_owned()
-            } else if rule == RuleId::SPACE_VARIANTS {
+            } else if rule == RuleId::SPACE_VARIANTS || rule == RuleId::CONTROLS_EXCEPT_LF {
                 " ".to_owned()
+            } else if rule == RuleId::REPEATED_SPACES {
+                if input[edit_span.clone()].chars().all(|c| c == '\u{3000}') {
+                    "\u{3000}".to_owned()
+                } else {
+                    " ".to_owned()
+                }
             } else if rule == RuleId::HYPHEN_VARIANTS {
                 "-".to_owned()
             } else if rule == RuleId::NON_NFC {
@@ -874,12 +899,14 @@ fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
 
     for rule in [
         RuleId::CR,
+        RuleId::CONTROLS_EXCEPT_LF,
         RuleId::SOFT_HYPHENS,
         RuleId::PASTE_DEBRIS,
         RuleId::SPACE_VARIANTS,
         RuleId::HYPHEN_VARIANTS,
         RuleId::LINE_END_WHITESPACE,
         RuleId::OUTER_WHITESPACE,
+        RuleId::REPEATED_SPACES,
     ] {
         if has_repair(rule)
             && let Err(at) = field.repair(rule)
@@ -904,7 +931,10 @@ fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
                     found.push((Subject::Repertoire, Some(count)));
                 }
             }
-            if has_reject(rule) || (include_repairs && has_repair(rule)) {
+            // `controls-except-lf` repairs only tabs, so its other matches refuse at the
+            // candidate where it repairs.
+            let partial = rule == RuleId::CONTROLS_EXCEPT_LF && has_repair(rule);
+            if has_reject(rule) || partial || (include_repairs && has_repair(rule)) {
                 let count = independent_rule_matches(rule, text).len() as u64;
                 if count > 0 {
                     found.push((Subject::Rule(rule), Some(count)));
@@ -2245,16 +2275,16 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
         .build()
         .unwrap();
 
-    for profile in [repaired, label] {
-        let refused = refuse(&profile, input);
-        assert_eq!(refused.at(), CheckPoint::Candidate);
-        assert_eq!(witnesses(&refused), ["repeated-spaces D[1,2)[5,6)"]);
-        assert_eq!(
-            Place::location(refused.violations()[0].location()),
-            Place::Disjoint(vec![1..2, 5..6])
-        );
-        assert_eq!(refused.diagnostic().unwrap().text(), "a  b");
-    }
+    let refused = refuse(&repaired, input);
+    assert_eq!(refused.at(), CheckPoint::Candidate);
+    assert_eq!(witnesses(&refused), ["repeated-spaces D[1,2)[5,6)"]);
+    assert_eq!(
+        Place::location(refused.violations()[0].location()),
+        Place::Disjoint(vec![1..2, 5..6])
+    );
+    assert_eq!(refused.diagnostic().unwrap().text(), "a  b");
+    // `label` repairs the run the deletion exposes.
+    assert_eq!(accept(&label, input).as_str(), "a b");
 }
 
 #[test]
@@ -4110,12 +4140,13 @@ fn joiners_pass_where_an_orthography_writes_them_and_nowhere_else() {
 }
 
 #[test]
-fn mixed_script_words_join_across_digits_and_underscores_and_admit_greek_symbols() {
+fn mixed_script_words_join_across_digits_and_admit_greek_symbols() {
     let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)]);
     for (text, refused) in [
         ("a1\u{0430}", "mixed-script-words E[0,4)"),
         ("abc2\u{0430} x", "mixed-script-words E[0,6)"),
-        ("v_\u{0430}", "mixed-script-words E[0,4)"),
+        // An underscore ends a word, so the mixed word before it is one word.
+        ("p\u{0430}y_x", "mixed-script-words E[0,4)"),
         // The word ends at its last letter, not after the digits that follow it.
         ("\u{0430}b12 x", "mixed-script-words E[0,3)"),
         // Omicron looks like o.
@@ -4134,6 +4165,7 @@ fn mixed_script_words_join_across_digits_and_underscores_and_admit_greek_symbols
         "COVID19",
         "\u{0414}\u{043E}\u{043C}2",
         "x_1",
+        "v_\u{0430}",
         "\u{03BB}\u{03CC}\u{03B3}\u{03BF}\u{03C2}",
         "hand\u{00AD}book",
     ] {
@@ -4228,7 +4260,7 @@ fn mixed_script_words_see_through_transparent_characters() {
 }
 
 #[test]
-fn mixed_script_words_do_not_end_at_digit_or_underscore_after_unspaced_lookalike() {
+fn mixed_script_words_do_not_end_at_digit_after_unspaced_lookalike() {
     let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)]);
     let label = PolicyBuilder::new(Edition::U18)
         .preset(PresetId::LABEL)
@@ -4242,7 +4274,6 @@ fn mixed_script_words_do_not_end_at_digit_or_underscore_after_unspaced_lookalike
 
     for (word, label_expected) in [
         ("g\u{101D}1ogle", "mixed-script-words E[0,9)"),
-        ("p\u{101D}_ypal", "mixed-script-words E[0,9)"),
         ("g\u{101D}\u{00AD}ogle", "mixed-script-words D[0,4)[6,10)"),
     ] {
         let expected = format!("mixed-script-words E[0,{})", word.len());
@@ -4268,6 +4299,8 @@ fn mixed_script_words_do_not_end_at_digit_or_underscore_after_unspaced_lookalike
         "\u{0E15}\u{0E49}\u{0E2D}\u{0E07}wfh\u{0E23}\u{0E31}\u{0E1A}",
         "100m\u{3068}200m",
         "\u{0E01}123a",
+        // An underscore ends the word before the unspaced letter could sit between Latin ones.
+        "p\u{101D}_ypal",
     ] {
         assert!(passes(&mixed, text), "{text:?}");
     }
@@ -4298,10 +4331,12 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
     ] {
         assert_eq!(accept(&label, text).as_str(), accepted, "{text:?}");
     }
-    // Two of them leave two spaces, which label refuses.
+    // Two of them leave two spaces, which label writes as one.
+    assert_eq!(accept(&label, "a\u{3000}\u{3000}b").as_str(), "a b");
+    // Two beside CJK text stay ideographic, and become one.
     assert_eq!(
-        witnesses(&refuse(&label, "a\u{3000}\u{3000}b")),
-        ["repeated-spaces E[1,7)"]
+        accept(&label, "\u{7530}\u{4E2D}\u{3000}\u{3000}\u{592A}").as_str(),
+        "\u{7530}\u{4E2D}\u{3000}\u{592A}"
     );
     let prose = PolicyBuilder::new(Edition::U18)
         .preset(PresetId::PROSE)
@@ -4933,5 +4968,70 @@ fn mixed_script_words_through_alm_with_arabic_script_pack() {
             "\u{0633}\u{0644}\u{061C}\u{0627}\u{0645}"
         )),
         ["repertoire E[4,6)"]
+    );
+}
+
+/// The Unicode Standard shows a combining mark alone on U+00A0 NO-BREAK SPACE (section 2.11.4)
+/// and, in its charts, on U+25CC DOTTED CIRCLE, so `detached-marks` gives the mark its base
+/// there; a mark on a hyphen, as a dictionary writes an umlaut plural, is still detached, and so
+/// is an emoji modifier on a no-break space.
+#[test]
+fn a_mark_shown_alone_has_its_base_on_a_no_break_space_or_a_dotted_circle() {
+    let prose = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .build()
+        .unwrap();
+    for text in [
+        "U+0301 (\u{00A0}\u{0301})",
+        "U+0301 (\u{25CC}\u{0301})",
+        "(\u{00A0}\u{0323}\u{0301})",
+    ] {
+        assert_eq!(accept(&prose, text).as_str(), text);
+    }
+    assert_eq!(
+        witnesses(&refuse(&prose, "Haus, -\u{0308}er")),
+        ["detached-marks E[7,9)"]
+    );
+    assert_eq!(
+        witnesses(&refuse(&prose, "a\u{00A0}\u{1F3FB}b")),
+        ["detached-marks E[3,7)"]
+    );
+}
+
+/// An underscore ends a word for `mixed-script-words`, so a file name that joins a word of one
+/// writing system to a word of another passes, and a mixed word on either side is still refused.
+#[test]
+fn an_underscore_ends_a_word_for_mixed_script_words() {
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .build()
+        .unwrap();
+    let file = "\u{12A0}\u{121B}\u{122D}\u{129B}_notes.txt";
+    assert_eq!(accept(&label, file).as_str(), file);
+    assert_eq!(
+        witnesses(&refuse(&label, "p\u{0430}ypal_login")),
+        ["mixed-script-words E[0,7)"]
+    );
+    assert_eq!(
+        witnesses(&refuse(&label, "login_p\u{0430}ypal")),
+        ["mixed-script-words E[6,13)"]
+    );
+}
+
+/// `latin-text` admits U+02B9 and U+02BA, which romanize the Cyrillic soft and hard signs, and
+/// still refuses the Cyrillic signs themselves.
+#[test]
+fn latin_text_admits_the_romanized_soft_and_hard_signs() {
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .build()
+        .unwrap();
+    for name in ["Vladimir Il\u{02B9}ich", "Ob\u{02BA}edinenie"] {
+        assert_eq!(accept(&label, name).as_str(), name);
+    }
+    assert_eq!(
+        witnesses(&refuse(&label, "Il\u{044C}ich")),
+        ["mixed-script-words E[0,7)", "repertoire E[2,4)"]
     );
 }

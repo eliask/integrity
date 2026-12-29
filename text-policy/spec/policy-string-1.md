@@ -220,15 +220,15 @@ A policy holds no preset. `prose`, `label` and `source` are expansions that a bu
 
 - **`prose`**
   - **`repair`.** `cr`, `line-end-whitespace`, `non-nfc`, `paste-debris`
-  - **`reject`.** `bidi-controls`, `controls-except-lf`, `detached-marks`, `excessive-marks`, `invisibles`, `nonstandard-separators`, `object-replacements`, `private-use`, `replacement-characters`, `tag-payloads`, `unassigned`
+  - **`reject`.** `bidi-controls`, `controls-except-tab-lf`, `detached-marks`, `excessive-marks`, `invisibles`, `nonstandard-separators`, `object-replacements`, `private-use`, `replacement-characters`, `tag-payloads`, `unassigned`
 - **`label`**
-  - **`repair`.** `apostrophe-variants`, `cr`, `hyphen-variants`, `latin-ligatures`, `non-nfc`, `outer-whitespace`, `paste-debris`, `soft-hyphens`, `space-variants`, `word-joiners`
-  - **`reject`.** `bidi-controls`, `blank`, `blank-substitutes`, `controls-except-lf`, `detached-marks`, `direction-marks`, `excessive-marks`, `invisibles`, `line-breaks`, `mixed-script-words`, `nonstandard-separators`, `object-replacements`, `private-use`, `repeated-spaces`, `replacement-characters`, `styled-alphanumerics`, `tag-payloads`, `unassigned`
+  - **`repair`.** `apostrophe-variants`, `controls-except-lf`, `cr`, `hyphen-variants`, `latin-ligatures`, `non-nfc`, `outer-whitespace`, `paste-debris`, `repeated-spaces`, `soft-hyphens`, `space-variants`, `word-joiners`
+  - **`reject`.** `bidi-controls`, `blank`, `blank-substitutes`, `detached-marks`, `direction-marks`, `excessive-marks`, `invisibles`, `line-breaks`, `mixed-script-words`, `nonstandard-separators`, `object-replacements`, `private-use`, `replacement-characters`, `styled-alphanumerics`, `tag-payloads`, `unassigned`
 - **`source`**
   - **`repair`.** none
   - **`reject`.** `bidi-controls`, `blank-substitutes`, `direction-marks`, `invisibles`, `nonstandard-separators`, `object-replacements`, `soft-hyphens`, `source-controls`, `tag-payloads`, `unassigned`, `word-joiners`
 
-Spelled out, `prose` with `any` is 388 bytes, `label` with `any` is 703, and `source` with `any` is 309.
+Spelled out, `prose` with `any` is 392 bytes, `label` with `any` is 703, and `source` with `any` is 309.
 
 ## Short forms
 

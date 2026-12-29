@@ -1109,7 +1109,6 @@ impl SkimBase {
                     let k = (1u64 << KILL_REVIEW_MODE_BIT)
                         | rule_bit(RuleId::CONTROLS)
                         | rule_bit(RuleId::CONTROLS_EXCEPT_LF)
-                        | rule_bit(RuleId::LINE_END_WHITESPACE)
                         | rule_bit(RuleId::OUTER_WHITESPACE)
                         | rule_bit(RuleId::REPEATED_SPACES)
                         | rule_bit(RuleId::BLANK);
@@ -1707,7 +1706,7 @@ impl CompiledSkim {
                 // derivation in unit tests).
                 let mut raw_certs = SimdCerts {
                     ascii_prose: true,
-                    ascii_source: preset == PresetId::SOURCE,
+                    ascii_source: preset != PresetId::LABEL,
                     ascii_label: true,
                     latin1_c3: true,
                     cyrillic_2b: true,
@@ -2135,7 +2134,6 @@ impl CompiledSkim {
                     let tab_ok = !flags.review_mode
                         && !flags.check_controls_all
                         && !flags.check_controls_no_lf
-                        && !flags.check_line_end_ws
                         && !flags.check_outer_ws
                         && !flags.check_repeated_sp
                         && !flags.check_blank;
@@ -3046,6 +3044,22 @@ impl CompiledSkim {
             tail,
             word,
         }
+    }
+
+    /// Whether `bytes` starts with spaces or tabs that end their line, or a line feed before
+    /// them, where a skim under `line-end-whitespace` backs off to nothing.
+    pub(crate) fn starts_line_end_run(&self, bytes: &[u8]) -> bool {
+        if !self.certs.reject_space_lf {
+            return false;
+        }
+        // The look ahead is bounded, so a long run is skimmed as before.
+        let mut i = usize::from(bytes.first() == Some(&b'\n'));
+        let from = i;
+        while i < from + 16 && matches!(bytes.get(i), Some(b' ' | b'\t')) {
+            i += 1;
+        }
+        crate::scan_meter::examined!(i + 1);
+        i > from && matches!(bytes.get(i), None | Some(b'\n'))
     }
 
     /// Returns `true` when `bytes` can never start a boring run (nor a failed-word continuation).

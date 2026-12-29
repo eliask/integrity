@@ -78,14 +78,13 @@ pub(crate) const fn is_word_transparent(scalar: char) -> bool {
     )
 }
 
-/// Whether `scalar` stays inside a word that has begun: a number, an underscore, or a
-/// transparent format character (soft hyphen, word joiner or direction mark), as in `a1`,
-/// `v_x` or `p\u{00AD}\u{0430}\u{00AD}ypal`. A letter after it is judged with the letters before
-/// it, so `a1` followed by a Cyrillic letter is one mixed-script word.
+/// Whether `scalar` stays inside a word that has begun: a number or a transparent format
+/// character (soft hyphen, word joiner or direction mark), as in `a1` or
+/// `p\u{00AD}\u{0430}\u{00AD}ypal`. A letter after it is judged with the letters before it, so
+/// `a1` followed by a Cyrillic letter is one mixed-script word. Connector punctuation, such as
+/// the underscore that joins the words of a file name, ends a word like other punctuation.
 pub(crate) fn joins_word(edition: Edition, scalar: char) -> bool {
-    matches!(scalar, '_' | '\u{FF3F}')
-        || is_word_transparent(scalar)
-        || edition.unicode().major_category(scalar) == MajorCategory::Number
+    is_word_transparent(scalar) || edition.unicode().major_category(scalar) == MajorCategory::Number
 }
 
 /// Whether a word can end between two adjacent letters with these scripts: the scripts differ,
@@ -801,7 +800,7 @@ impl RuleMachine for MixedScriptWordsMachine {
         if let Some(fork) = self.fork.as_mut() {
             if scripts.is_none() && !is_mark {
                 if joins_word(edition, scalar) {
-                    // Numbers, underscores and transparent format chars stay inside the unspaced
+                    // Numbers and transparent format chars stay inside the unspaced
                     // lookahead without resolving the fork (matching `letter_after_unspaced_run`).
                     return Ok(());
                 }

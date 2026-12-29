@@ -694,6 +694,15 @@ def repertoire_tables(data, out, unicode_data, masks, styled, shared_symbols, ow
                 assert letters["LATIN"][cp] == 0, hex(cp)
                 letters["LATIN"][cp] = 1
                 membership_changes["LATIN"].append((True, cp, unicode_name))
+            # U+02B9 MODIFIER LETTER PRIME and U+02BA MODIFIER LETTER DOUBLE PRIME, which romanize
+            # the Cyrillic soft and hard signs in names: the ALA-LC Russian table writes ь and ъ
+            # as them, and NamesList annotates them as the transliteration of both signs.
+            # https://www.loc.gov/catdir/cpso/romanization/russian.pdf
+            # https://www.unicode.org/Public/18.0.0/ucd/NamesList.txt
+            if cp in (0x02B9, 0x02BA):
+                assert letters["LATIN"][cp] == 0, hex(cp)
+                letters["LATIN"][cp] = 1
+                membership_changes["LATIN"].append((True, cp, unicode_name))
             if not compatible:
                 continue
             membership = options if script in neutral else {script}
@@ -1117,7 +1126,10 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                 continue
             if cp == 0x09:
                 raw0[cp] = raw1[cp] = 3
-                for b in (5, 7, 21, 22, 23, 26, 34):
+                # The skim refuses a space or tab before LF under line-end-whitespace, so that
+                # rule leaves a tab boring; the rules that match a tab, or a run or edge it starts,
+                # do not.
+                for b in (5, 7, 22, 23, 26, 34):
                     add_kill(b, cp)
                 continue
 
@@ -1198,7 +1210,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                     b1 = cls(sg1) if sg1 is not None else 0
             elif not is_neutral:
                 continue
-            elif mc == 3 or cp in (0x5F, 0xFF3F):
+            elif mc == 3:
                 b0 = b1 = 5
             else:
                 b0 = b1 = 4
@@ -1303,7 +1315,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_ligs, check_ctrl_no_lf, check_src_ctrl, check_cr, check_lf,
         check_ws_rules, check_inv, check_debris, check_dir, check_soft,
         check_hyph, check_wj, check_sp_var, check_nonstd, check_blank_sub,
-        check_emoji, check_repl, check_pua, check_apos, review_mode,
+        check_emoji, check_repl, check_pua, check_apos, review_mode, tab_ok,
     ):
         raw = bytearray(65536)
         for cp in range(65536):
@@ -1317,7 +1329,6 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                     raw[cp] = 2
                 continue
             if cp == 0x09:
-                tab_ok = not review_mode and not check_ctrl_no_lf and not check_ws_rules
                 if tab_ok:
                     raw[cp] = 3
                 continue
@@ -1426,7 +1437,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                 continue
             if not is_neutral:
                 continue
-            if mc == 3 or cp in (0x5F, 0xFF3F):
+            if mc == 3:
                 raw[cp] = 5
             else:
                 raw[cp] = 4
@@ -1458,7 +1469,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_cr=True, check_lf=False, check_ws_rules=True, check_inv=True, check_debris=True,
         check_dir=False, check_soft=False, check_hyph=False, check_wj=False, check_sp_var=False,
         check_nonstd=True, check_blank_sub=False, check_emoji=False, check_repl=True,
-        check_pua=True, check_apos=False, review_mode=False,
+        check_pua=True, check_apos=False, review_mode=False, tab_ok=True,
     )
     # label
     label_top = build(
@@ -1467,7 +1478,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_cr=True, check_lf=True, check_ws_rules=True, check_inv=True, check_debris=True,
         check_dir=True, check_soft=True, check_hyph=True, check_wj=True, check_sp_var=True,
         check_nonstd=True, check_blank_sub=True, check_emoji=False, check_repl=True,
-        check_pua=True, check_apos=True, review_mode=False,
+        check_pua=True, check_apos=True, review_mode=False, tab_ok=False,
     )
     # source
     source_top = build(
@@ -1476,7 +1487,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_cr=False, check_lf=False, check_ws_rules=False, check_inv=True, check_debris=False,
         check_dir=True, check_soft=True, check_hyph=False, check_wj=True, check_sp_var=False,
         check_nonstd=True, check_blank_sub=True, check_emoji=False, check_repl=False,
-        check_pua=False, check_apos=False, review_mode=False,
+        check_pua=False, check_apos=False, review_mode=False, tab_ok=True,
     )
     # review
     review_top = build(
@@ -1485,7 +1496,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_cr=True, check_lf=False, check_ws_rules=True, check_inv=True, check_debris=True,
         check_dir=True, check_soft=True, check_hyph=True, check_wj=True, check_sp_var=True,
         check_nonstd=True, check_blank_sub=True, check_emoji=True, check_repl=True,
-        check_pua=True, check_apos=False, review_mode=True,
+        check_pua=True, check_apos=False, review_mode=True, tab_ok=False,
     )
 
     cert0 = _base_certs_bits(raw0)

@@ -711,7 +711,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             self.assertEqual(
                 pinned.rsplit(":", 1)[0],
                 f"tp1:{EDITION_ID}:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,bytes=0..,"
-                "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,"
+                "controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,"
                 "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair,"
                 "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,"
                 "replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject",
@@ -894,7 +894,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         with self.assertRaises(TypeError):
             tp.Policy.build(**commonmark, rules={"line-end-whitespace@1": "permit"})  # type: ignore[call-arg]
         with tp.Policy.build(**commonmark, actions={"line-end-whitespace@1": "permit"}) as policy:
-            self.assertTrue(policy.policy_string.endswith(":b842980628725304"))
+            self.assertTrue(policy.policy_string.endswith(":a0cea4af6ef9688c"))
         for kwargs in (
             {"actions": [("line-end-whitespace", "permit")]},
             {"limits": [("graphemes", {"max": 80})]},
@@ -920,7 +920,9 @@ class TestTextPolicyBindings(unittest.TestCase):
             self.assertEqual((trimmed.outcome, trimmed.text), (tp.OUTCOME_PASS, "Caf\u00e9 de Paris"))
             self.assertEqual([r["rule"] for r in trimmed.repairs], ["outer-whitespace@1", "outer-whitespace@1"])
 
-            self.assertEqual(first_rule(label_policy.admit("Caf\u00e9   de Paris", options)), "repeated-spaces@1")
+            collapsed = label_policy.admit("Caf\u00e9   de Paris", options)
+            self.assertEqual(collapsed.text, "Caf\u00e9 de Paris")
+            self.assertEqual([r["rule"] for r in collapsed.repairs], ["repeated-spaces@1"])
             crlf = label_policy.admit("a\r\nb", options)
             self.assertEqual(first_rule(crlf), "line-breaks@1")
             self.assertEqual(crlf.violations.items[0]["reason"]["match"]["kind"], "hard_break")
@@ -1073,7 +1075,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             refused = prose.admit(b"a\x00b", options, encoding="utf-8")
         self.assertEqual(
             refused.violations.items[0],
-            rule_violation("controls-except-lf@1", [1, 2], 0, "NULL", ["Cc"]),
+            rule_violation("controls-except-tab-lf@1", [1, 2], 0, "NULL", ["Cc"]),
         )
 
     def test_a_preset_sets_its_byte_order_mark_handling(self) -> None:
@@ -1585,7 +1587,7 @@ class TestCleaning(unittest.TestCase):
         self.assertEqual(cleaned.admission.findings["items"][0]["location"]["span"], [2, 3])
         self.assertEqual(cleaned.proposed[2:3], "\u0007")
         # Its descriptions come from the refusal alone.
-        self.assertEqual(cleaned.admission.descriptions, [f"{_found('controls-except-lf@1')} (U+0007 BELL)"])
+        self.assertEqual(cleaned.admission.descriptions, [f"{_found('controls-except-tab-lf@1')} (U+0007 BELL)"])
         # The changes count code points of the str passed, the admission code points of the
         # proposed text it read as UTF-8, and each ingress says so.
         self.assertEqual(cleaned.ingress, {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "code_points"})

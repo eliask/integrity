@@ -94,7 +94,7 @@ What would settle each: independent use in the same words, and a function in sha
   - **Presets.** `prose`: Passes. `label`: Repairs to `Bonjour !` (`space-variants`). `source`: Passes. Review: Notes: space variant.
   - **Evidence.** Documented spelling. **Implemented context.** `space-variants`: every no-break or width space. **Source.** [TUS 6.2.3](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-6/) Space Characters, Narrow No-Break Space. **FLORES-200.** `space-variants`: 1,705 of 255,143 Latin-script sentences; this sequence: none.
 - **W8n** `Bonjour\u{202F}\u{202F}!`: two narrow no-break spaces, near miss of W8
-  - **Presets.** `prose`: Passes. `label`: Refuses (`repeated-spaces`). `source`: Passes. Review: Notes: space variant.
+  - **Presets.** `prose`: Passes. `label`: Repairs to `Bonjour !` (`repeated-spaces`, `space-variants`). `source`: Passes. Review: Notes: space variant.
 - **W9** `a\u{2060}\u{2009}\u{2060}b`: WJ bracketing a thin space, no break on either side
   - **Presets.** `prose`: Passes. `label`: Repairs to `a b` (`space-variants`, `word-joiners`). `source`: Refuses (`word-joiners`). Review: Notes: space variant, word joiner.
   - **Evidence.** Documented spelling. **Implemented context.** `space-variants`: every no-break or width space; `word-joiners`: a WJ between two visible characters, or both WJs bracketing a thin space. **Source.** [TUS 23.2.1](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/) Line and Word Breaking, Word Joiner. **FLORES-200.** `space-variants`: 1,705 of 255,143 Latin-script sentences; `word-joiners`: 0 of 255,143 Latin-script sentences; this sequence: none.

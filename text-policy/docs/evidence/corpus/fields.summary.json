@@ -1,8 +1,15 @@
 {
  "dispositions": [
   {
-   "count": 152,
+   "count": 4,
    "id": "enron-converted-controls",
+   "kind": "noise",
+   "note": "CMU's copy of Enron replaced non-ASCII characters with C0 controls: U+0001 before a comma where an apostrophe belongs, U+000F for n with tilde, U+0007 for bullets.",
+   "outcome": "refuse"
+  },
+  {
+   "count": 150,
+   "id": "enron-converted-controls-in-bodies",
    "kind": "noise",
    "note": "CMU's copy of Enron replaced non-ASCII characters with C0 controls: U+0001 before a comma where an apostrophe belongs, U+000F for n with tilde, U+0007 for bullets.",
    "outcome": "refuse"
@@ -12,27 +19,6 @@
    "id": "enron-x400-address",
    "kind": "noise",
    "note": "An X.400 address in X-From, not a display name.",
-   "outcome": "refuse"
-  },
-  {
-   "count": 13,
-   "id": "enron-fold-whitespace",
-   "kind": "noise",
-   "note": "A tab or a second space where the exporter folded the header line; unfolding keeps it, as RFC 5322 says.",
-   "outcome": "refuse"
-  },
-  {
-   "count": 3,
-   "id": "enron-fold-tab",
-   "kind": "noise",
-   "note": "The tab that continues a folded header line.",
-   "outcome": "refuse"
-  },
-  {
-   "count": 10,
-   "id": "enron-wrapped-tab",
-   "kind": "noise",
-   "note": "A tab where an earlier mail system wrapped the subject near column 60, often mid-word, as in Preliminar, tab, y Invoice.",
    "outcome": "refuse"
   },
   {
@@ -123,14 +109,14 @@
    "count": 1,
    "id": "palochka-as-latin-i",
    "kind": "false-refusal",
-   "note": "Chechen palochka (U+04C0) typed as Latin capital I, as Chechen writers commonly do.",
+   "note": "Chechen palochka (U+04C0) typed as Latin capital I. No orthography reference, CLDR or Unicode document found states the substitution, only that the letters look alike, so it stays refused.",
    "outcome": "refuse"
   },
   {
    "count": 6,
    "id": "ossetian-latin-ae",
    "kind": "false-refusal",
-   "note": "Ossetian Cyrillic written with Latin ae (U+00E6) for the Cyrillic letter U+04D5 that looks the same: 6 of the 60 sampled Ossetian names.",
+   "note": "Ossetian Cyrillic written with Latin ae (U+00E6) for the Cyrillic letter U+04D5 that looks the same: 6 of the 60 sampled Ossetian names. No orthography reference, CLDR or Unicode document found states the substitution, only that the letters look alike, so it stays refused.",
    "outcome": "refuse"
   },
   {
@@ -138,27 +124,6 @@
    "id": "homoglyph-typo",
    "kind": "real",
    "note": "A letter of another script inside a word: Cyrillic a and o in a Latin name, Latin o or u in Greek and Cyrillic names, Greek gamma for Latin gamma in a Mongolian transliteration. Indistinguishable from a spoof.",
-   "outcome": "refuse"
-  },
-  {
-   "count": 2128,
-   "id": "tab-in-prose",
-   "kind": "false-refusal",
-   "note": "Tab-indented lines: ChangeLog entries in commit messages, tables and quoted text in email bodies. prose refuses every tab (controls-except-lf).",
-   "outcome": "refuse"
-  },
-  {
-   "count": 1,
-   "id": "tab-in-label",
-   "kind": "false-refusal",
-   "note": "A tab inside a one-line value, between a product name and its version. label refuses it; a space would do.",
-   "outcome": "refuse"
-  },
-  {
-   "count": 200,
-   "id": "repeated-spaces-in-label",
-   "kind": "false-refusal",
-   "note": "Two or more spaces typed or generated inside a one-line value: a typing slip or a report generator's spacing. label refuses it; collapsing to one space would do.",
    "outcome": "refuse"
   },
   {
@@ -172,39 +137,11 @@
    "count": 2,
    "id": "mark-shown-alone",
    "kind": "false-refusal",
-   "note": "A combining mark shown on its own: on U+00A0 NO-BREAK SPACE, as the Unicode Standard prescribes for showing a mark in isolation, and after a hyphen in the dictionary notation of an umlaut plural.",
+   "note": "A combining mark shown on its own: after a hyphen in the dictionary notation of an umlaut plural, which detached-marks refuses on purpose, and on U+00A0 NO-BREAK SPACE in a commit subject, which label turns into a space before the check.",
    "outcome": "refuse"
   },
   {
-   "count": 1,
-   "id": "cross-script-identifier",
-   "kind": "false-refusal",
-   "note": "A file name cited in a commit subject joins an Ethiopic word and a Latin one with an underscore, which mixed-script-words reads as one word.",
-   "outcome": "refuse"
-  },
-  {
-   "count": 3,
-   "id": "circled-digits-in-title",
-   "kind": "false-refusal",
-   "note": "Circled digits numbering steps in Japanese titles, and a double-struck letter cited by a title asking about it. label refuses styled-alphanumerics, a rule for identities, in a title.",
-   "outcome": "refuse"
-  },
-  {
-   "count": 2,
-   "id": "long-full-name",
-   "kind": "false-refusal",
-   "note": "A full name with six given names and a particle, over 64 graphemes.",
-   "outcome": "refuse"
-  },
-  {
-   "count": 1,
-   "id": "modifier-prime-romanization",
-   "kind": "false-refusal",
-   "note": "U+02B9 MODIFIER LETTER PRIME for the Cyrillic soft sign in a romanized name, as ISO 9 and scholarly transliteration write it. latin-text lacks it.",
-   "outcome": "refuse"
-  },
-  {
-   "count": 5296,
+   "count": 5352,
    "id": "crlf-from-forms",
    "kind": "real",
    "note": "CRLF line endings, as browsers submit form text and Windows tools write commit messages; repaired to LF.",
@@ -218,10 +155,24 @@
    "outcome": "repair"
   },
   {
-   "count": 9,
+   "count": 10,
    "id": "outer-whitespace",
    "kind": "real",
    "note": "Spaces before or after a one-line value; removed.",
+   "outcome": "repair"
+  },
+  {
+   "count": 217,
+   "id": "repeated-spaces-collapsed",
+   "kind": "real",
+   "note": "Two or more spaces in a row inside a one-line value, from a typing slip, a report generator, header folding or an earlier mail system's wrapping; a one-line display shows one space, and label writes one.",
+   "outcome": "repair"
+  },
+  {
+   "count": 19,
+   "id": "tab-in-label-replaced",
+   "kind": "real",
+   "note": "A tab inside a one-line value: between a product and its version, where a folded header line continues, or where an earlier mail system wrapped a subject near column 60; a one-line display shows a gap, and label writes one space.",
    "outcome": "repair"
   },
   {
@@ -246,7 +197,7 @@
    "outcome": "repair"
   },
   {
-   "count": 11,
+   "count": 12,
    "id": "paste-debris-removed",
    "kind": "real",
    "note": "Zero-width spaces and non-joiners copied with text, as from Microsoft documentation titles, or typed between letters; deleted.",
@@ -1034,54 +985,50 @@
       "flagship": {
        "checked": 7122,
        "error": 0,
-       "pass": 6303,
-       "refuse": 784,
-       "repair": 35
+       "pass": 7086,
+       "refuse": 0,
+       "repair": 36
       },
       "unicode": {
        "checked": 2347,
        "error": 0,
-       "pass": 2330,
-       "refuse": 3,
+       "pass": 2333,
+       "refuse": 0,
        "repair": 14
       }
      },
      "checked": 9469,
      "dispositions": {
       "crlf-from-forms": 36,
-      "mark-shown-alone": 1,
       "nfc-singleton-cited": 1,
-      "tab-in-prose": 786,
+      "paste-debris-removed": 1,
       "trailing-whitespace": 13
      },
      "error": 0,
-     "pass": 8633,
-     "refusals": {
-      "controls-except-lf": 786,
-      "detached-marks": 1
-     },
-     "refuse": 787,
-     "repair": 49,
+     "pass": 9419,
+     "refusals": {},
+     "refuse": 0,
+     "repair": 50,
      "repairs": {
       "cr": 36,
       "line-end-whitespace": 13,
-      "non-nfc": 1
+      "non-nfc": 1,
+      "paste-debris": 1
      },
      "short": "prose:any"
     }
    },
    "review": {
     "outcomes": {
-     "attention": 7,
-     "clear": 9462
+     "attention": 5,
+     "clear": 9464
     },
     "reasons": {
-     "detached-mark": 1,
      "emoji": 30,
      "hyphen-variant": 1,
      "line-end-whitespace": 13,
      "line-ending": 36,
-     "mixed-script-word": 4,
+     "mixed-script-word": 3,
      "not-nfc": 1,
      "outer-whitespace": 375,
      "repeated-spaces": 638,
@@ -1092,8 +1039,7 @@
      "zero-width-space": 1
     },
     "warnings": {
-     "detached-mark": 1,
-     "mixed-script-word": 4,
+     "mixed-script-word": 3,
      "styled-letter": 1,
      "zero-width-space": 1
     }
@@ -1108,58 +1054,56 @@
        "checked": 7122,
        "error": 0,
        "pass": 7088,
-       "refuse": 27,
-       "repair": 7
+       "refuse": 0,
+       "repair": 34
       },
       "unicode": {
        "checked": 2347,
        "error": 0,
-       "pass": 2338,
-       "refuse": 9,
-       "repair": 0
+       "pass": 2339,
+       "refuse": 2,
+       "repair": 6
       }
      },
      "checked": 9469,
      "dispositions": {
-      "cross-script-identifier": 1,
       "homoglyph-typo": 1,
-      "outer-whitespace": 7,
-      "repeated-spaces-in-label": 33,
-      "tab-in-label": 1
+      "mark-shown-alone": 1,
+      "outer-whitespace": 8,
+      "repeated-spaces-collapsed": 32,
+      "tab-in-label-replaced": 1
      },
      "error": 0,
-     "pass": 9426,
+     "pass": 9427,
      "refusals": {
-      "controls-except-lf": 1,
       "detached-marks": 1,
-      "mixed-script-words": 2,
-      "repeated-spaces": 33
+      "mixed-script-words": 1
      },
-     "refuse": 36,
-     "repair": 7,
+     "refuse": 2,
+     "repair": 40,
      "repairs": {
-      "outer-whitespace": 7
+      "controls-except-lf": 1,
+      "outer-whitespace": 8,
+      "repeated-spaces": 32
      },
      "short": "label:any"
     }
    },
    "review": {
     "outcomes": {
-     "attention": 3,
-     "clear": 9466
+     "attention": 1,
+     "clear": 9468
     },
     "reasons": {
-     "detached-mark": 1,
      "emoji": 14,
-     "mixed-script-word": 2,
+     "mixed-script-word": 1,
      "outer-whitespace": 8,
      "repeated-spaces": 32,
      "space-variant": 1,
      "tab": 1
     },
     "warnings": {
-     "detached-mark": 1,
-     "mixed-script-word": 2
+     "mixed-script-word": 1
     }
    },
    "samples": 9469
@@ -1170,19 +1114,18 @@
      "by_source": {},
      "checked": 5000,
      "dispositions": {
-      "crlf-from-forms": 9,
-      "enron-converted-controls": 148,
-      "tab-in-prose": 1342
+      "crlf-from-forms": 65,
+      "enron-converted-controls-in-bodies": 150
      },
      "error": 0,
-     "pass": 3501,
+     "pass": 4785,
      "refusals": {
-      "controls-except-lf": 1490
+      "controls-except-tab-lf": 150
      },
-     "refuse": 1490,
-     "repair": 9,
+     "refuse": 150,
+     "repair": 65,
      "repairs": {
-      "cr": 9
+      "cr": 65
      },
      "short": "prose:any:line-end-whitespace=permit"
     }
@@ -1246,20 +1189,20 @@
      "checked": 5000,
      "dispositions": {
       "enron-converted-controls": 4,
-      "enron-fold-tab": 3,
-      "enron-fold-whitespace": 13,
-      "enron-wrapped-tab": 10,
-      "repeated-spaces-in-label": 153
+      "repeated-spaces-collapsed": 171,
+      "tab-in-label-replaced": 18
      },
      "error": 0,
      "pass": 4817,
      "refusals": {
-      "controls-except-lf": 22,
+      "controls-except-lf": 4
+     },
+     "refuse": 4,
+     "repair": 179,
+     "repairs": {
+      "controls-except-lf": 18,
       "repeated-spaces": 171
      },
-     "refuse": 183,
-     "repair": 0,
-     "repairs": {},
      "short": "label:any:graphemes=..200"
     }
    },
@@ -1389,7 +1332,6 @@
      "checked": 21000,
      "dispositions": {
       "homoglyph-typo": 5,
-      "long-full-name": 1,
       "names-detached-mark": 1,
       "names-private-use": 1,
       "names-stray-direction-mark": 4,
@@ -1397,49 +1339,46 @@
       "ossetian-latin-ae": 6,
       "palochka-as-latin-i": 1,
       "paste-debris-removed": 5,
-      "repeated-spaces-in-label": 8
+      "repeated-spaces-collapsed": 8
      },
      "error": 0,
-     "pass": 20967,
+     "pass": 20968,
      "refusals": {
       "detached-marks": 1,
       "direction-marks": 4,
       "invisibles": 1,
-      "limit:max:graphemes": 1,
       "mixed-script-words": 12,
-      "private-use": 1,
-      "repeated-spaces": 9
+      "private-use": 1
      },
-     "refuse": 28,
-     "repair": 5,
+     "refuse": 19,
+     "repair": 13,
      "repairs": {
-      "paste-debris": 5
+      "paste-debris": 5,
+      "repeated-spaces": 8
      },
-     "short": "label:any:graphemes=1..64"
+     "short": "label:any:graphemes=1..128"
     },
     "label-latin": {
      "by_source": {},
      "checked": 16200,
      "dispositions": {
       "homoglyph-typo": 1,
-      "long-full-name": 1,
-      "modifier-prime-romanization": 1,
       "names-stray-direction-mark": 3,
-      "repeated-spaces-in-label": 4
+      "repeated-spaces-collapsed": 4
      },
      "error": 0,
-     "pass": 16190,
+     "pass": 16192,
      "refusals": {
       "direction-marks": 3,
-      "limit:max:graphemes": 1,
       "mixed-script-words": 1,
-      "repeated-spaces": 4,
-      "repertoire": 2
+      "repertoire": 1
      },
-     "refuse": 10,
-     "repair": 0,
-     "repairs": {},
-     "short": "label:latin-text:graphemes=1..64"
+     "refuse": 4,
+     "repair": 4,
+     "repairs": {
+      "repeated-spaces": 4
+     },
+     "short": "label:latin-text:graphemes=1..128"
     }
    },
    "review": {
@@ -1562,47 +1501,44 @@
       "german.stackexchange.com": {
        "checked": 3000,
        "error": 0,
-       "pass": 2987,
-       "refuse": 2,
-       "repair": 11
+       "pass": 2988,
+       "refuse": 0,
+       "repair": 12
       },
       "ja.stackoverflow.com": {
        "checked": 3000,
        "error": 0,
-       "pass": 2990,
-       "refuse": 3,
-       "repair": 7
+       "pass": 2992,
+       "refuse": 0,
+       "repair": 8
       }
      },
      "checked": 6000,
      "dispositions": {
       "acute-for-apostrophe": 2,
-      "circled-digits-in-title": 3,
       "ideographic-space-flattened": 7,
       "nfc-decomposed": 3,
       "no-break-space-flattened": 2,
       "paste-debris-removed": 1,
-      "repeated-spaces-in-label": 2,
+      "repeated-spaces-collapsed": 2,
       "soft-hyphens-removed": 2,
       "word-joiner-removed": 1
      },
      "error": 0,
-     "pass": 5977,
-     "refusals": {
-      "repeated-spaces": 2,
-      "styled-alphanumerics": 3
-     },
-     "refuse": 5,
-     "repair": 18,
+     "pass": 5980,
+     "refusals": {},
+     "refuse": 0,
+     "repair": 20,
      "repairs": {
       "apostrophe-variants": 2,
       "non-nfc": 3,
       "paste-debris": 1,
+      "repeated-spaces": 2,
       "soft-hyphens": 2,
       "space-variants": 9,
       "word-joiners": 1
      },
-     "short": "label:any:graphemes=1..200"
+     "short": "label:any:graphemes=1..200,styled-alphanumerics=permit"
     }
    },
    "review": {
@@ -1656,15 +1592,15 @@
   }
  },
  "pins": {
-  "label:any": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:fea612d6faddcea5",
-  "label:any:graphemes=..200": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..200,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:7701095fe632de5d",
-  "label:any:graphemes=..64": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..64,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:5749fcec5e895dd6",
-  "label:any:graphemes=1..200": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..200,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:d78b7b5a45977c98",
-  "label:any:graphemes=1..64": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..64,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:9b5e984e5132b811",
-  "label:latin-text:graphemes=1..64": "tp1:u18.0r1:latin-text@1:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..64,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:c019b033a226f82e",
-  "prose:any": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:09cc4936f340a16a",
-  "prose:any:graphemes=1..500": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=1..500,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:4cf65f6e8972a29b",
-  "prose:any:line-end-whitespace=permit": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:b842980628725304",
+  "label:any": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:13f8744f98c8393e",
+  "label:any:graphemes=..200": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..200,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:1194a50c767bc68d",
+  "label:any:graphemes=..64": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..64,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:15a9236a4c64b8a9",
+  "label:any:graphemes=1..128": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..128,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:71465c40e449ef6a",
+  "label:any:graphemes=1..200,styled-alphanumerics=permit": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..200,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:13ca748aea8c5e31",
+  "label:latin-text:graphemes=1..128": "tp1:u18.0r1:latin-text@1:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=1..128,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:1522593ec7926c5b",
+  "prose:any": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:47bae104efd7816b",
+  "prose:any:graphemes=1..500": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=1..500,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:ef3b65b800032dae",
+  "prose:any:line-end-whitespace=permit": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:a0cea4af6ef9688c",
   "source:any": "tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:615a6fa49f0d92d9"
  },
  "seed": "fields-corpus-1"

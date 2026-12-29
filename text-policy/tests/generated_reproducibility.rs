@@ -118,7 +118,7 @@ fn generate_policy_tables(root: &Path, input: &Path, working: &Path) -> io::Resu
             .filter(|line| !line.starts_with(' ') && line.contains("  +"))
             .collect::<Vec<_>>(),
         [
-            "latin-text  +7 -0",
+            "latin-text  +9 -0",
             "greek-text  +181 -0",
             "cyrillic-text  +8 -0",
             "east-asian-text  +3485 -0",

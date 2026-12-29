@@ -113,25 +113,28 @@ fn swar_ascii8_ok(
     }
     let sp_mask = swar_eq_ascii(w, b' ');
     let lf_mask = if allow_lf { swar_eq_ascii(w, b'\n') } else { 0 };
-    let tab_mask = if allow_tab {
-        swar_eq_ascii(w, b'\t')
-    } else {
-        0
-    };
     let mut w_adj = w;
     if allow_lf {
         w_adj ^= (lf_mask >> 7) * 0x2A;
     }
-    if allow_tab {
-        w_adj ^= (tab_mask >> 7) * 0x29;
-    }
     // Every lane of `w_adj` is in `0x00..=0x7F`:
     // `b + 0x60 <= 0xDF` (no carry; bit 7 is 0 iff `b < 0x20`),
     // `b + 0x01 <= 0x80` (no carry; bit 7 is 1 iff `b == 0x7F`).
-    let below_20 = !w_adj.wrapping_add(0x6060_6060_6060_6060);
-    let eq_7f = w_adj.wrapping_add(0x0101_0101_0101_0101);
-    if ((below_20 | eq_7f) & 0x8080_8080_8080_8080) != 0 {
-        return None;
+    let outside = |w_adj: u64| {
+        let below_20 = !w_adj.wrapping_add(0x6060_6060_6060_6060);
+        let eq_7f = w_adj.wrapping_add(0x0101_0101_0101_0101);
+        ((below_20 | eq_7f) & 0x8080_8080_8080_8080) != 0
+    };
+    // A word with no control byte has no tab, so tabs cost nothing on clean text.
+    let mut tab_mask = 0;
+    if outside(w_adj) {
+        if !allow_tab {
+            return None;
+        }
+        tab_mask = swar_eq_ascii(w, b'\t');
+        if outside(w_adj ^ ((tab_mask >> 7) * 0x29)) {
+            return None;
+        }
     }
     let ws_mask = sp_mask | tab_mask;
     let prev_sp_mask = (ws_mask << 8) | if prev_sp { 0x80 } else { 0 };

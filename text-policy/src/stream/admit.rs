@@ -407,6 +407,12 @@ pub(crate) trait AdmitSink {
     /// Record `count` saturated candidate rule violations for `rule`.
     fn record_bulk_candidate_rule(&mut self, _rule: RuleId, _count: u64) {}
 
+    /// Whether the sink keeps the candidate's text for a diagnostic, so a bulk pass cannot leave a
+    /// repair out of it.
+    fn keeps_candidate_text(&self) -> bool {
+        false
+    }
+
     /// Notify the sink that `output_bytes` exceeded its configured cap during an edit at
     /// `stage_idx` (`0..=NFC_STAGE_ID`).
     fn on_output_cap_exceeded(&mut self, stage_idx: usize) -> Result<(), Exhaustion>;
@@ -1174,6 +1180,10 @@ impl AdmitSink for WholeSink<'_> {
     fn record_bulk_candidate_rule(&mut self, rule: RuleId, count: u64) {
         self.candidate_violations
             .record_bulk(crate::admission::Subject::Rule(rule), count);
+    }
+
+    fn keeps_candidate_text(&self) -> bool {
+        self.track_candidate_diag && !self.candidate_diag_overflow
     }
 
     fn on_output_cap_exceeded(&mut self, stage_idx: usize) -> Result<(), Exhaustion> {
@@ -3712,6 +3722,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             if pos >= skim_from
                 && self.tail.can_skim_boring
                 && !skim.fast_reject_prefix(rest.as_bytes())
+                && !skim.starts_line_end_run(rest.as_bytes())
                 && let Some(prior_word) = skim_entry.unwrap_or_else(|| self.skim_entry_word())
             {
                 let res = skim.skim_boring_run_prechecked(
@@ -3819,6 +3830,12 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             && (post_mask & matchers::rule_bit(RuleId::REPEATED_SPACES)) == 0;
         let rej_ctrl = policy.action(RuleId::CONTROLS_EXCEPT_LF) == Action::Reject
             && (post_mask & matchers::rule_bit(RuleId::CONTROLS_EXCEPT_LF)) == 0;
+        // Repaired runs and tabs leave nothing for the candidate guards to count, and in ASCII a
+        // tab or a run that becomes one space cannot change a grapheme boundary.
+        let skip_repairs = !self.tail.sink.keeps_candidate_text();
+        let repair_rs = skip_repairs && policy.action(RuleId::REPEATED_SPACES) == Action::Repair;
+        let repair_tab =
+            skip_repairs && policy.action(RuleId::CONTROLS_EXCEPT_LF) == Action::Repair;
         let latin1_ok = certs.latin1_c3;
 
         let bytes = rest.as_bytes();
@@ -3842,44 +3859,30 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
         let mut last_span_c3 = 0u64;
 
         while let Some(&b) = bytes.get(i) {
-            if b == b' ' {
-                let mut k = 1usize;
-                while bytes.get(i + k) == Some(&b' ') {
+            if b == b' ' || b == b'\t' {
+                let mut k = 0usize;
+                let mut tabs = 0u64;
+                while let Some(&c) = bytes.get(i + k) {
+                    match c {
+                        b' ' => {}
+                        b'\t' => tabs += 1,
+                        _ => break,
+                    }
                     k += 1;
                 }
-                if bytes.get(i + k) == Some(&b'\t') {
-                    break;
-                }
-                if k >= 2 {
-                    if !rej_rs {
+                if tabs > 0 && !repair_tab {
+                    if rej_ctrl && tabs == k as u64 {
+                        add_ctrl += tabs;
+                    } else {
                         break;
                     }
-                    add_rs += 1;
                 }
-                i += k;
-                if bytes.get(i).is_some_and(u8::is_ascii_graphic) {
-                    safe_end = i;
-                    safe_lf = add_lf;
-                    safe_rs = add_rs;
-                    safe_ctrl = add_ctrl;
-                    safe_c3 = add_c3;
-                }
-                continue;
-            }
-            if b == b'\t' && rej_ctrl {
-                let mut k = 1usize;
-                while bytes.get(i + k) == Some(&b'\t') {
-                    k += 1;
-                }
-                if bytes.get(i + k) == Some(&b' ') {
-                    break;
-                }
-                add_ctrl += k as u64;
                 if k >= 2 {
-                    if !rej_rs {
+                    if rej_rs {
+                        add_rs += 1;
+                    } else if !repair_rs {
                         break;
                     }
-                    add_rs += 1;
                 }
                 i += k;
                 if bytes.get(i).is_some_and(u8::is_ascii_graphic) {

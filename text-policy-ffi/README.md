@@ -55,7 +55,7 @@ print(found.scalars["items"][1])
 ```
 
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :eb5c863c22ee3f65
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :f78cc1bfde912354
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
 refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
 RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
@@ -122,7 +122,7 @@ console.log(found.scalars.items[1]);
 ```
 
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :eb5c863c22ee3f65
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :f78cc1bfde912354
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
 refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
 RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
@@ -374,7 +374,7 @@ int main(void) {
 ```
 
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :eb5c863c22ee3f65
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :f78cc1bfde912354
 accept "Café de Paris"
 refuse: 2 violations
   bidi-controls@1 at bytes 5..8
@@ -388,7 +388,7 @@ A later 1.x library may replace or drop tier 7. The same program, unchanged, the
 
 <!-- packaged example output without tier 7: c -->
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :eb5c863c22ee3f65
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :f78cc1bfde912354
 accept "Café de Paris"
 refuse: 2 violations
   bidi-controls@1 at bytes 5..8
@@ -428,7 +428,7 @@ A preset repairs some characters, and the accepted text then simply lacks them o
 policy = tp.Policy.build(edition=EDITION, preset="label", refuse_hidden_deletions=True)
 ```
 
-For `label` this turns `paste-debris`, `soft-hyphens` and `word-joiners` into `reject`, while leaving `apostrophe-variants`, `cr`, `hyphen-variants`, `latin-ligatures`, `non-nfc`, `outer-whitespace` and `space-variants` repairing. For `prose` it turns `paste-debris` into `reject`, while leaving `cr`, `line-end-whitespace` and `non-nfc` repairing. `"Jo\u200bhn"` is then refused, by `invisibles` and `paste-debris` at `[2, 3]`, and `"hand\u00adbook"` by `soft-hyphens` at `[4, 5]`, instead of accepted without them; meanwhile `"12\u2009b\u00a7"` is still normalized to `"12 b\u00a7"` and `"a\u00a0b"` to `"a b"`. `label` refuses a direction mark such as `"a\u200fb"` already, by `direction-marks` at `[1, 2]`. You can override a single rule back after `refuse_hidden_deletions=True` by passing `actions={"soft-hyphens": "repair"}`. The resulting `tp1:` string spells out every action explicitly; store that pinned `tp1:` string, not a preset name, to freeze a policy across releases.
+For `label` this turns `paste-debris`, `soft-hyphens` and `word-joiners` into `reject`, while leaving `apostrophe-variants`, `controls-except-lf`, `cr`, `hyphen-variants`, `latin-ligatures`, `non-nfc`, `outer-whitespace`, `repeated-spaces` and `space-variants` repairing. For `prose` it turns `paste-debris` into `reject`, while leaving `cr`, `line-end-whitespace` and `non-nfc` repairing. `"Jo\u200bhn"` is then refused, by `invisibles` and `paste-debris` at `[2, 3]`, and `"hand\u00adbook"` by `soft-hyphens` at `[4, 5]`, instead of accepted without them; meanwhile `"12\u2009b\u00a7"` is still normalized to `"12 b\u00a7"` and `"a\u00a0b"` to `"a b"`. `label` refuses a direction mark such as `"a\u200fb"` already, by `direction-marks` at `[1, 2]`. You can override a single rule back after `refuse_hidden_deletions=True` by passing `actions={"soft-hyphens": "repair"}`. The resulting `tp1:` string spells out every action explicitly; store that pinned `tp1:` string, not a preset name, to freeze a policy across releases.
 
 To show what a policy that keeps repairing changed, clean the value with an empty recipe, `policy.clean(f"tx-experimental-1:{EDITION}:", value, options)`: the result's `changes` give each change with the text it removed, its replacement, and its range in the value you passed and in the accepted text ([Clean text before admission](#clean-text-before-admission)). A pass's `repairs` is the proof record, not an edit list: its `before` ranges count UTF-8 bytes of intermediate texts you never hold. When a change's removed text and replacement look alike, as a composed `"\u00e9"` and `"e\u0301"` do, show their characters with `tp.scalar_labels(EDITION, text)` (`tp.scalarLabels` in JavaScript, `x->scalar_name()` in C): `['U+0065 LATIN SMALL LETTER E', 'U+0301 COMBINING ACUTE ACCENT']` and `['U+00E9 LATIN SMALL LETTER E WITH ACUTE']`.
 

@@ -135,7 +135,7 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     );
     c = await card();
     assert.equal(c.summary, "No step is chosen, so there is no cleaned copy.");
-    assert.deepEqual(c.reasons, ["Control characters: U+0003 END OF TEXT"]);
+    assert.deepEqual(c.reasons, ["Control characters except tabs: U+0003 END OF TEXT"]);
     assert.equal(c.label, null);
     assert.equal(c.copyAccepted, null);
     assert.equal(c.copyProposed, null);
@@ -222,15 +222,15 @@ test("the cleaning card cleans a copy live and never calls refused text accepted
     // and offers it only as proposed text.
     await open("#label:any");
     await type("see http://p\u0430ypal.com\u0003 now");
-    await cleaned("Still refused", "see http://p\u0430ypal.com now");
+    await cleaned("Still refused", "see http://p\u0430ypal.com  now");
     c = await card();
     assert.deepEqual(c.reasons, [
       "Mixed-script words: contains a word that mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'see http://p'",
     ]);
-    // The suggestion writes a space for the control inside the line, and collapses the two
-    // spaces label would refuse, in one change.
+    // The suggestion writes a space for the control inside the line; label writes one space for
+    // the two that leaves, once nothing else refuses the text.
     assert.equal(c.changes.length, 1);
-    assert.equal(c.changes[0].text, "Replaced U+0003 END OF TEXT and U+0020 with a space");
+    assert.equal(c.changes[0].text, "Replaced U+0003 END OF TEXT with a space");
     assert.equal(c.copyAccepted, null);
     assert.equal(c.copyProposed, "Copy proposed text");
     assert.doesNotMatch(c.all, /Accepted|Copy accepted/);

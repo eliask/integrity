@@ -133,7 +133,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     );
     total_records += l1.len();
 
-    // 2. L, "\t\u{00A0}a\u{2010}e\u{0301} \r\n" -> "a-\u{00E9}" (6 records)
+    // 2. L, "\t\u{00A0}a\u{2010}e\u{0301} \r\n" -> "a-\u{00E9}" (7 records)
     let l2 = assert_ledger_table(
         &label_latin(),
         "\t\u{00A0}a\u{2010}e\u{0301} \r\n",
@@ -145,6 +145,14 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 11..13,
                 "\n",
                 Place::Exact(11..13),
+                None,
+            ),
+            (
+                RuleId::CONTROLS_EXCEPT_LF,
+                RepairImpact::Layout,
+                0..1,
+                " ",
+                Place::Exact(0..1),
                 None,
             ),
             (
@@ -225,7 +233,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     );
     total_records += l3.len();
 
-    // 4. L, "\r\u{200B} \ta\u{00A0}" -> "a" (5 records)
+    // 4. L, "\r\u{200B} \ta\u{00A0}" -> "a" (6 records)
     let disjoint_4 = Place::Disjoint(vec![0..1, 4..6]);
     let l4 = assert_ledger_table(
         &label_latin(),
@@ -238,6 +246,14 @@ fn worked_ledgers_all_eight_through_real_engine() {
                 0..1,
                 "\n",
                 Place::Exact(0..1),
+                None,
+            ),
+            (
+                RuleId::CONTROLS_EXCEPT_LF,
+                RepairImpact::Layout,
+                5..6,
+                " ",
+                Place::Exact(5..6),
                 None,
             ),
             (
@@ -387,7 +403,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     );
     total_records += l8.len();
 
-    assert_eq!(total_records, 25);
+    assert_eq!(total_records, 27);
 }
 
 #[test]

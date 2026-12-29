@@ -562,7 +562,7 @@ test("every options object refuses a member it does not take with a TypeError, a
     invalid(`the Policy.build argument has no member "rules"; ${buildMembers}`),
   );
   withPolicy({ ...COMMONMARK, actions: { "line-end-whitespace@1": "permit" } }, (policy) => {
-    assert.ok(policy.policyString().endsWith(":b842980628725304"));
+    assert.ok(policy.policyString().endsWith(":a0cea4af6ef9688c"));
   });
   assert.throws(
     () => tp.Policy.build({ ...COMMONMARK, limts: { graphemes: { max: 80 } } }),
@@ -802,7 +802,7 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
     assert.equal(
       pinned.slice(0, pinned.lastIndexOf(":")),
       `tp1:${EDITION_ID}:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,bytes=0..,` +
-        "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject," +
+        "controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject," +
         "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair," +
         "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject," +
         "replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject",
@@ -1028,7 +1028,7 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
     assert.equal(withPolicy(NO_RULES, (allowNul) => allowNul.admit(nulBytes, options).text), "a\x00b");
     assert.deepEqual(
       prose.admit(nulBytes, options).violations[0],
-      ruleViolation("controls-except-lf@1", [1, 2], 0, "NULL", ["Cc"]),
+      ruleViolation("controls-except-tab-lf@1", [1, 2], 0, "NULL", ["Cc"]),
     );
 
     // Zeroed Options admit the empty input and nothing longer.
@@ -1056,7 +1056,9 @@ test("label unrestricted multilingual display names and prose", () => {
     }
     const trimmed = label.admit("  Caf\u{E9} de Paris  ", options);
     assert.equal(trimmed.text, "Caf\u{E9} de Paris");
-    assert.equal(firstRule(label.admit("Caf\u{E9}   de Paris", options)), "repeated-spaces@1");
+    const collapsed = label.admit("Caf\u{E9}   de Paris", options);
+    assert.equal(collapsed.text, "Caf\u{E9} de Paris");
+    assert.deepEqual(collapsed.repairs.map((r) => r.rule), ["repeated-spaces@1"]);
     const crlf = label.admit("a\r\nb", options);
     assert.equal(firstRule(crlf), "line-breaks@1");
     assert.equal(crlf.violations[0].reason.match.kind, "hard_break");

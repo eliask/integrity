@@ -22,7 +22,7 @@
 nbsp|U+00A0 NO-BREAK SPACE for a space|0032 0030 0020 0025|0032 0030 00A0 0025|kept|closed:space-variants@1|kept
 narrow-nbsp|U+202F NARROW NO-BREAK SPACE for a space|0032 0030 0020 0025|0032 0030 202F 0025|kept|closed:space-variants@1|kept
 thin-space|U+2009 THIN SPACE for a space|0061 0020 0062|0061 2009 0062|kept|closed:space-variants@1|kept
-two-spaces|Two spaces for one|0061 0020 0062|0061 0020 0020 0062|kept|refused:repeated-spaces@1|kept
+two-spaces|Two spaces for one|0061 0020 0062|0061 0020 0020 0062|kept|closed:repeated-spaces@1|kept
 trailing-space|A space at the end|0061 0062|0061 0062 0020|closed:line-end-whitespace@1|closed:outer-whitespace@1|kept
 crlf|CRLF for LF|0061 000A 0062|0061 000D 000A 0062|closed:cr@1|plain-refused|kept
 nb-hyphen|U+2011 NON-BREAKING HYPHEN for a hyphen|0065 002D 006D 0061 0069 006C|0065 2011 006D 0061 0069 006C|kept|closed:hyphen-variants@1|kept

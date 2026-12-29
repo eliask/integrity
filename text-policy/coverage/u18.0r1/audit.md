@@ -101,7 +101,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces`, match nothi
 | `repertoire/cyrillic-text@1` | 1,111,658 | 89 | Cn 801,723, Lo 153,396, Co 137,468, So 7,535 |
 | `repertoire/east-asian-text@1` | 1,076,973 | 3,094 | Cn 801,723, Co 137,468, Lo 118,666, So 7,533 |
 | `repertoire/greek-text@1` | 1,111,569 | 116 | Cn 801,723, Lo 153,396, Co 137,468, So 7,535 |
-| `repertoire/latin-text@1` | 1,110,504 | 108 | Cn 801,723, Lo 153,377, Co 137,468, So 7,535 |
+| `repertoire/latin-text@1` | 1,110,502 | 108 | Cn 801,723, Lo 153,377, Co 137,468, So 7,535 |
 | `exempt/invisibles@1/virama-joiner` | 0 | 0 |  |
 | `exempt/invisibles@1/joining-zwnj` | 0 | 0 |  |
 | `exempt/invisibles@1/word-break-zwsp` | 0 | 0 |  |

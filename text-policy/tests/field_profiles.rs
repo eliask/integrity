@@ -735,6 +735,8 @@ fn mixed_script_checks_letter_and_mark_words() {
         "ဗမာnameမြန်မာ",
         // Tatweel joins a prefix to any word.
         "ل\u{0640}ABC",
+        // An underscore ends a word.
+        "v_а",
     ] {
         assert_eq!(accepted(&standalone, input).as_str(), input);
     }
@@ -744,9 +746,10 @@ fn mixed_script_checks_letter_and_mark_words() {
         // The Highly Restrictive combinations still judge mixes among their own scripts.
         ("한カ", 0..6),
         ("aα", 0..3),
-        // Numbers and underscores stay inside a word.
+        // Numbers stay inside a word, and an underscore ends one, so a mixed word before it is
+        // refused alone.
         ("a1а", 0..4),
-        ("v_а", 0..4),
+        ("pаy_x", 0..4),
         // A Latin i for the final YEH of a Persian word.
         ("اضافi", 0..9),
         // A lookalike word inside unspaced text or after tatweel is still one word.
@@ -1082,7 +1085,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
     let prose_rules = PresetId::PROSE.expansion().to_vec();
     let expected_prose = vec![
         (RuleId::BIDI_CONTROLS, Reject),
-        (RuleId::CONTROLS_EXCEPT_LF, Reject),
+        (RuleId::CONTROLS_EXCEPT_TAB_LF, Reject),
         (RuleId::CR, Repair),
         (RuleId::DETACHED_MARKS, Reject),
         (RuleId::EXCESSIVE_MARKS, Reject),
@@ -1105,7 +1108,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::BIDI_CONTROLS, Reject),
         (RuleId::BLANK_SUBSTITUTES, Reject),
         (RuleId::BLANK, Reject),
-        (RuleId::CONTROLS_EXCEPT_LF, Reject),
+        (RuleId::CONTROLS_EXCEPT_LF, Repair),
         (RuleId::CR, Repair),
         (RuleId::DETACHED_MARKS, Reject),
         (RuleId::DIRECTION_MARKS, Reject),
@@ -1121,7 +1124,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::OUTER_WHITESPACE, Repair),
         (RuleId::PASTE_DEBRIS, Repair),
         (RuleId::PRIVATE_USE, Reject),
-        (RuleId::REPEATED_SPACES, Reject),
+        (RuleId::REPEATED_SPACES, Repair),
         (RuleId::REPLACEMENT_CHARACTERS, Reject),
         (RuleId::SOFT_HYPHENS, Repair),
         (RuleId::SPACE_VARIANTS, Repair),
@@ -1199,24 +1202,35 @@ fn frozen_profile_boundaries_and_refusals() {
             "a\u{2028}b",
             "candidate: line-breaks@1 [1,4), nonstandard-separators@1 [1,4)",
         ),
-        // The repaired U+202F and the space after it.
-        ("Å\u{202F} ö", "candidate: repeated-spaces@1 [2,6)"),
     ] {
         assert_eq!(describe(&refuse(&label, text)), expected, "{text:?}");
     }
+    // The repaired U+202F and the space after it are one space.
+    let collapsed = accepted(&label, "Å\u{202F} ö");
+    assert_eq!(collapsed.as_str(), "Å ö");
+    assert!(
+        collapsed
+            .repairs()
+            .iter()
+            .any(|repair| repair.rule() == RuleId::REPEATED_SPACES)
+    );
 
     for (scalar, subject) in [
         ('а', Subject::Repertoire),
         ('Ａ', Subject::Repertoire),
         ('𝐀', Subject::Rule(RuleId::STYLED_ALPHANUMERICS)),
-        ('\t', Subject::Rule(RuleId::CONTROLS_EXCEPT_LF)),
+        ('\u{0003}', Subject::Rule(RuleId::CONTROLS_EXCEPT_LF)),
         ('\r', Subject::Rule(RuleId::LINE_BREAKS)),
     ] {
         let text = format!("a{scalar}b");
         for profile in [&prose, &label] {
-            // prose permits styled letters, so only its pack refuses 𝐀.
-            let subject = if scalar == '𝐀' && profile.preset() == Some(PresetId::PROSE) {
+            let is_prose = profile.preset() == Some(PresetId::PROSE);
+            // prose permits styled letters, so only its pack refuses 𝐀, and it passes tabs, so
+            // the control rule that refuses U+0003 there is controls-except-tab-lf.
+            let subject = if scalar == '𝐀' && is_prose {
                 Subject::Repertoire
+            } else if scalar == '\u{0003}' && is_prose {
+                Subject::Rule(RuleId::CONTROLS_EXCEPT_TAB_LF)
             } else {
                 subject
             };
@@ -1287,6 +1301,11 @@ fn multilingual_display_name_and_prose_corpus() {
         ("   ", ""),
         // An ideographic space with no CJK text beside it becomes an ordinary space.
         ("a\u{3000}b", "a b"),
+        // A tab, and a run of spaces, show as one space in one line.
+        ("a\tb", "a b"),
+        ("a \t  b", "a b"),
+        ("a\u{3000}\u{3000}b", "a b"),
+        ("日\u{3000}\u{3000}日", "日\u{3000}日"),
     ] {
         let acc = accepted(&label_unrestricted, input);
         assert_eq!(acc.as_str(), expected_out, "label on {input:?}");
@@ -1300,9 +1319,8 @@ fn multilingual_display_name_and_prose_corpus() {
         ("p\u{0430}ypal", RuleId::MIXED_SCRIPT_WORDS),
         ("\u{24B6}dmin", RuleId::STYLED_ALPHANUMERICS),
         ("p\u{1D41A}ypal", RuleId::STYLED_ALPHANUMERICS),
-        ("a\tb", RuleId::CONTROLS_EXCEPT_LF),
+        ("a\u{0003}b", RuleId::CONTROLS_EXCEPT_LF),
         ("a\u{1680}b", RuleId::NONSTANDARD_SEPARATORS),
-        ("a\u{3000}\u{3000}b", RuleId::REPEATED_SPACES),
         ("a\u{2028}b", RuleId::LINE_BREAKS),
         (
             "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
@@ -1314,7 +1332,6 @@ fn multilingual_display_name_and_prose_corpus() {
         ("!\u{0301}", RuleId::DETACHED_MARKS),
         ("#\u{FE0F}\u{20E3}\u{0301}", RuleId::INVISIBLES),
         (" \u{102C}", RuleId::DETACHED_MARKS),
-        ("日\u{3000}\u{3000}日", RuleId::REPEATED_SPACES),
         ("\u{2800}", RuleId::BLANK),
         (" \u{2800}\t", RuleId::BLANK),
     ] {
@@ -1391,8 +1408,9 @@ fn multilingual_display_name_and_prose_corpus() {
         accepted(&prose_unrestricted, "a\u{200B}b \t\n").as_str(),
         "ab\n"
     );
+    assert_eq!(accepted(&prose_unrestricted, "a\tb").as_str(), "a\tb");
     for (input, expected_rule) in [
-        ("a\tb", RuleId::CONTROLS_EXCEPT_LF),
+        ("a\u{0003}b", RuleId::CONTROLS_EXCEPT_TAB_LF),
         ("a \u{0301} \n", RuleId::DETACHED_MARKS),
         (" \u{0301}a", RuleId::DETACHED_MARKS),
         (" \u{0301}", RuleId::LINE_END_WHITESPACE),
@@ -1441,7 +1459,7 @@ fn multilingual_display_name_and_prose_corpus() {
         (
             RuleId::NONSTANDARD_SEPARATORS,
             "a\u{3000}b",
-            "a\tb",
+            "a\u{0003}b",
             RuleId::CONTROLS_EXCEPT_LF,
         ),
         (

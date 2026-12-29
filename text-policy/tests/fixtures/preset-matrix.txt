@@ -16,7 +16,8 @@ ligature|policies|A Latin ligature, such as U+FB01 for fi|FB01 006E 0065|pass|re
 quotes|policies|Curly quotes and apostrophes|2018 0061 2019 0020 0069 0074 2019 0073|pass|pass|pass|No rule or pack refuses them: every pack shares them; check in the application
 acute-apostrophe|policies|An acute accent (U+00B4) typed for an apostrophe|0064 006F 006E 00B4 0074|pass|repair:apostrophe-variants@1=0064 006F 006E 2019 0074|pass|`apostrophe-variants=repair`; a writing-system pack refuses the accent, and the refusal suggests the repair
 dashes|policies|En and em dashes|0031 2013 0032 0020 2014 0020 0061|pass|pass|pass|The same as curly quotes
-two-spaces|policies|Two spaces in a row|0061 0020 0020 0062|pass|refuse:repeated-spaces@1|pass|`repeated-spaces=reject`
+two-spaces|policies|Two spaces in a row|0061 0020 0020 0062|pass|repair:repeated-spaces@1=0061 0020 0062|pass|`repeated-spaces=reject`
+tab|policies|A tab inside a line|0061 0009 0062|pass|repair:controls-except-lf@1=0061 0020 0062|pass|`controls-except-lf=reject` refuses it in any field
 no-break-space|policies|A no-break space, as in 10 000|0031 0030 00A0 0030 0030 0030|pass|repair:space-variants@1=0031 0030 0020 0030 0030 0030|pass|`space-variants=reject`
 ideographic-space|policies|An ideographic space between Latin words|004A 006F 0068 006E 3000 0053 006D 0069 0074 0068|refuse:nonstandard-separators@1|repair:space-variants@1=004A 006F 0068 006E 0020 0053 006D 0069 0074 0068|refuse:nonstandard-separators@1|Beside Chinese, Japanese or Korean text it passes every preset
 fullwidth|both|Fullwidth letters|FF33 FF2F FF2E FF39|pass|pass|pass|`width-forms=reject`, for identifier-like fields
@@ -64,7 +65,7 @@ unassigned|policies|An unassigned code point, such as U+0378|0061 0378 0062|refu
 private-use|both|A private-use character, such as U+E000|0061 E000 0062|refuse:private-use@1|refuse:private-use@1|pass|`private-use=reject`; `source` keeps icon-font characters
 bom|policies|A byte-order mark at the start of a file|FEFF 0061|repair:paste-debris@1=0061|repair:paste-debris@1=0061|signature|`bom=text` checks the signature as text, which `source` then refuses
 bom-before-shebang|policies|A byte-order mark before the #! of a script|FEFF 0023 0021 002F 0062 0069 006E 002F 0073 0068|repair:paste-debris@1=0023 0021 002F 0062 0069 006E 002F 0073 0068|repair:paste-debris@1=0023 0021 002F 0062 0069 006E 002F 0073 0068|refuse:invisibles@1|Save the script without the signature
-form-feed-alone|policies|A form feed alone on its line, as a page break|0061 000A 000C 000A 0062|refuse:controls-except-lf@1|refuse:controls-except-lf@1+line-breaks@1|pass|`source-controls` passes it; the other control rules refuse it
-form-feed-in-line|policies|A form feed with text on its line|0061 000C 0062|refuse:controls-except-lf@1|refuse:controls-except-lf@1+line-breaks@1|refuse:source-controls@1|Refused by every preset
-escape|techniques|Terminal escape sequences|006F 006B 0020 001B 005B 0038 006D 0068 0069 0064 0064 0065 006E 001B 005B 0030 006D|refuse:controls-except-lf@1|refuse:controls-except-lf@1|refuse:source-controls@1|
+form-feed-alone|policies|A form feed alone on its line, as a page break|0061 000A 000C 000A 0062|refuse:controls-except-tab-lf@1|refuse:controls-except-lf@1+line-breaks@1|pass|`source-controls` passes it; the other control rules refuse it
+form-feed-in-line|policies|A form feed with text on its line|0061 000C 0062|refuse:controls-except-tab-lf@1|refuse:controls-except-lf@1+line-breaks@1|refuse:source-controls@1|Refused by every preset
+escape|techniques|Terminal escape sequences|006F 006B 0020 001B 005B 0038 006D 0068 0069 0064 0064 0065 006E 001B 005B 0030 006D|refuse:controls-except-tab-lf@1|refuse:controls-except-lf@1|refuse:source-controls@1|
 lone-cr|techniques|A carriage return with no line feed after it|0076 0069 0073 0069 0062 006C 0065 000D 0068 0069 0064 0064 0065 006E|repair:cr@1=0076 0069 0073 0069 0062 006C 0065 000A 0068 0069 0064 0064 0065 006E|refuse:line-breaks@1|refuse:source-controls@1|

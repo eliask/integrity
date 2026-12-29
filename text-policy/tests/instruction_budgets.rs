@@ -210,7 +210,7 @@ fn flores_slice(files: &[&str], per_file_limit: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-const CUSTOM_TP1_PIN: &str = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..200,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:67980573bb80934d";
+const CUSTOM_TP1_PIN: &str = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..200,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:1c119dad1c376b59";
 
 fn custom_policy_a() -> Policy {
     PolicyBuilder::new(EDITION)

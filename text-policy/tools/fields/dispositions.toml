@@ -19,9 +19,18 @@
 id = "enron-converted-controls"
 kind = "noise"
 note = "CMU's copy of Enron replaced non-ASCII characters with C0 controls: U+0001 before a comma where an apostrophe belongs, U+000F for n with tilde, U+0007 for bullets."
-fields = ["email-body", "email-subject"]
+fields = ["email-subject"]
 outcome = "refuse"
 rule = "controls-except-lf"
+scalars = ["U+0001..U+0008", "U+000B", "U+000C", "U+000E..U+001F"]
+
+[[disposition]]
+id = "enron-converted-controls-in-bodies"
+kind = "noise"
+note = "CMU's copy of Enron replaced non-ASCII characters with C0 controls: U+0001 before a comma where an apostrophe belongs, U+000F for n with tilde, U+0007 for bullets."
+fields = ["email-body"]
+outcome = "refuse"
+rule = "controls-except-tab-lf"
 scalars = ["U+0001..U+0008", "U+000B", "U+000C", "U+000E..U+001F"]
 
 [[disposition]]
@@ -31,33 +40,6 @@ note = "An X.400 address in X-From, not a display name."
 fields = ["email-display-name"]
 outcome = "refuse"
 rule = "limit:max:graphemes"
-
-[[disposition]]
-id = "enron-fold-whitespace"
-kind = "noise"
-note = "A tab or a second space where the exporter folded the header line; unfolding keeps it, as RFC 5322 says."
-fields = ["email-subject"]
-outcome = "refuse"
-rule = "repeated-spaces"
-at_fold = true
-
-[[disposition]]
-id = "enron-fold-tab"
-kind = "noise"
-note = "The tab that continues a folded header line."
-fields = ["email-subject"]
-outcome = "refuse"
-rule = "controls-except-lf"
-at_fold = true
-
-[[disposition]]
-id = "enron-wrapped-tab"
-kind = "noise"
-note = "A tab where an earlier mail system wrapped the subject near column 60, often mid-word, as in Preliminar, tab, y Invoice."
-fields = ["email-subject"]
-outcome = "refuse"
-rule = "controls-except-lf"
-only_scalars = ["U+0009"]
 
 [[disposition]]
 id = "stackexchange-break-pairs"
@@ -163,7 +145,7 @@ rule = "private-use"
 [[disposition]]
 id = "palochka-as-latin-i"
 kind = "false-refusal"
-note = "Chechen palochka (U+04C0) typed as Latin capital I, as Chechen writers commonly do."
+note = "Chechen palochka (U+04C0) typed as Latin capital I. No orthography reference, CLDR or Unicode document found states the substitution, only that the letters look alike, so it stays refused."
 fields = ["person-name"]
 outcome = "refuse"
 rule = "mixed-script-words"
@@ -172,7 +154,7 @@ ids = ["ce/Q22919340"]
 [[disposition]]
 id = "ossetian-latin-ae"
 kind = "false-refusal"
-note = "Ossetian Cyrillic written with Latin ae (U+00E6) for the Cyrillic letter U+04D5 that looks the same: 6 of the 60 sampled Ossetian names."
+note = "Ossetian Cyrillic written with Latin ae (U+00E6) for the Cyrillic letter U+04D5 that looks the same: 6 of the 60 sampled Ossetian names. No orthography reference, CLDR or Unicode document found states the substitution, only that the letters look alike, so it stays refused."
 fields = ["person-name"]
 outcome = "refuse"
 rule = "mixed-script-words"
@@ -190,32 +172,6 @@ ids = ["az/Q141037", "el/Q56231237", "grc/Q116471085", "mk/Q1959875", "tg/Q19956
 # ---------------------------------------------------------------- legitimate text the policy refuses
 
 [[disposition]]
-id = "tab-in-prose"
-kind = "false-refusal"
-note = "Tab-indented lines: ChangeLog entries in commit messages, tables and quoted text in email bodies. prose refuses every tab (controls-except-lf)."
-fields = ["commit-message", "email-body"]
-outcome = "refuse"
-rule = "controls-except-lf"
-only_scalars = ["U+0009"]
-
-[[disposition]]
-id = "tab-in-label"
-kind = "false-refusal"
-note = "A tab inside a one-line value, between a product name and its version. label refuses it; a space would do."
-fields = ["commit-subject"]
-outcome = "refuse"
-rule = "controls-except-lf"
-only_scalars = ["U+0009"]
-
-[[disposition]]
-id = "repeated-spaces-in-label"
-kind = "false-refusal"
-note = "Two or more spaces typed or generated inside a one-line value: a typing slip or a report generator's spacing. label refuses it; collapsing to one space would do."
-fields = ["person-name", "email-subject", "commit-subject", "post-title"]
-outcome = "refuse"
-rule = "repeated-spaces"
-
-[[disposition]]
 id = "ideographic-space-in-prose"
 kind = "false-refusal"
 note = "U+3000 IDEOGRAPHIC SPACE typed by a Japanese input method beside Latin words, code names or at the start of a line: indenting, separating words or list items. prose refuses it because no East Asian letter touches it."
@@ -227,45 +183,10 @@ context = "text"
 [[disposition]]
 id = "mark-shown-alone"
 kind = "false-refusal"
-note = "A combining mark shown on its own: on U+00A0 NO-BREAK SPACE, as the Unicode Standard prescribes for showing a mark in isolation, and after a hyphen in the dictionary notation of an umlaut plural."
-fields = ["commit-subject", "commit-message", "post-body"]
+note = "A combining mark shown on its own: after a hyphen in the dictionary notation of an umlaut plural, which detached-marks refuses on purpose, and on U+00A0 NO-BREAK SPACE in a commit subject, which label turns into a space before the check."
+fields = ["commit-subject", "post-body"]
 outcome = "refuse"
 rule = "detached-marks"
-
-[[disposition]]
-id = "cross-script-identifier"
-kind = "false-refusal"
-note = "A file name cited in a commit subject joins an Ethiopic word and a Latin one with an underscore, which mixed-script-words reads as one word."
-fields = ["commit-subject"]
-outcome = "refuse"
-rule = "mixed-script-words"
-
-[[disposition]]
-id = "circled-digits-in-title"
-kind = "false-refusal"
-note = "Circled digits numbering steps in Japanese titles, and a double-struck letter cited by a title asking about it. label refuses styled-alphanumerics, a rule for identities, in a title."
-fields = ["post-title"]
-outcome = "refuse"
-rule = "styled-alphanumerics"
-
-[[disposition]]
-id = "long-full-name"
-kind = "false-refusal"
-note = "A full name with six given names and a particle, over 64 graphemes."
-fields = ["person-name"]
-outcome = "refuse"
-rule = "limit:max:graphemes"
-
-[[disposition]]
-id = "modifier-prime-romanization"
-kind = "false-refusal"
-note = "U+02B9 MODIFIER LETTER PRIME for the Cyrillic soft sign in a romanized name, as ISO 9 and scholarly transliteration write it. latin-text lacks it."
-fields = ["person-name"]
-outcome = "refuse"
-policy = "label-latin"
-rule = "repertoire"
-
-# ---------------------------------------------------------------- repairs
 
 [[disposition]]
 id = "crlf-from-forms"
@@ -290,6 +211,22 @@ note = "Spaces before or after a one-line value; removed."
 fields = ["commit-subject", "email-display-name"]
 outcome = "repair"
 rule = "outer-whitespace"
+
+[[disposition]]
+id = "repeated-spaces-collapsed"
+kind = "real"
+note = "Two or more spaces in a row inside a one-line value, from a typing slip, a report generator, header folding or an earlier mail system's wrapping; a one-line display shows one space, and label writes one."
+fields = ["email-subject", "commit-subject", "person-name", "post-title"]
+outcome = "repair"
+rule = "repeated-spaces"
+
+[[disposition]]
+id = "tab-in-label-replaced"
+kind = "real"
+note = "A tab inside a one-line value: between a product and its version, where a folded header line continues, or where an earlier mail system wrapped a subject near column 60; a one-line display shows a gap, and label writes one space."
+fields = ["email-subject", "commit-subject"]
+outcome = "repair"
+rule = "controls-except-lf"
 
 [[disposition]]
 id = "acute-for-apostrophe"
@@ -320,7 +257,7 @@ rule = "non-nfc"
 id = "paste-debris-removed"
 kind = "real"
 note = "Zero-width spaces and non-joiners copied with text, as from Microsoft documentation titles, or typed between letters; deleted."
-fields = ["post-body", "post-title", "comment", "person-name"]
+fields = ["post-body", "post-title", "comment", "person-name", "commit-message"]
 outcome = "repair"
 rule = "paste-debris"
 

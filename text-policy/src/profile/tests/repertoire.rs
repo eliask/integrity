@@ -235,7 +235,9 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
                         && extensions.get(&i).is_some_and(|options| {
                             options.split_whitespace().any(|sc| sc == "Latn")
                         }))
-                        || value == 0x02BB));
+                        || value == 0x02BB))
+                // The romanized Cyrillic soft and hard signs (ALA-LC).
+                || matches!(value, 0x02B9 | 0x02BA);
             if excluded {
                 continue;
             }
@@ -1449,7 +1451,7 @@ fn conditional_delegation_with_zs_edge_whitespace_rules() {
         assert_rules_only(
             &prose_latin,
             &format!("a{ch}"),
-            &[RuleId::CONTROLS_EXCEPT_LF],
+            &[RuleId::CONTROLS_EXCEPT_TAB_LF],
         );
         assert_rules_only(
             &label_latin,
